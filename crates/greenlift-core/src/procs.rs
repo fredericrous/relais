@@ -2531,8 +2531,10 @@ pub mod interrupt {
     //! a spawned child, so nothing it starts inherits the deferral.
 
     use std::io;
-    use std::sync::atomic::{AtomicI32, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
+    /// Raised with [`RECORDED`]: what [`super::run_with_timeout`] watches.
+    static ASKED: AtomicBool = AtomicBool::new(false);
     /// The signal number last recorded; 0 is none.
     static RECORDED: AtomicI32 = AtomicI32::new(0);
 
@@ -2555,6 +2557,22 @@ pub mod interrupt {
         imp::defer()
     }
 
+    /// Gives both signals their usual effect again after [`defer`], unless
+    /// one is already pending. The caller reads [`pending`] after it: a
+    /// signal may come just before.
+    pub fn stop_deferring() -> io::Result<()> {
+        if pending().is_some() {
+            return Ok(());
+        }
+        imp::restore()
+    }
+
+    /// Raised once a deferred signal came: pass it as the `cancel` of a child
+    /// that must not outlive the command.
+    pub fn flag() -> &'static AtomicBool {
+        &ASKED
+    }
+
     /// The signal received since [`defer`], if one was.
     pub fn pending() -> Option<Interrupt> {
         imp::read(RECORDED.load(Ordering::SeqCst))
@@ -2562,7 +2580,7 @@ pub mod interrupt {
 
     #[cfg(unix)]
     mod imp {
-        use super::{Interrupt, Ordering, RECORDED};
+        use super::{Interrupt, Ordering, ASKED, RECORDED};
         use std::io;
         use std::sync::atomic::AtomicBool;
 
@@ -2572,6 +2590,7 @@ pub mod interrupt {
 
         extern "C" fn record(signal: libc::c_int) {
             RECORDED.store(signal, Ordering::SeqCst);
+            ASKED.store(true, Ordering::SeqCst);
         }
 
         pub(super) fn defer() -> io::Result<()> {
@@ -2607,6 +2626,29 @@ pub mod interrupt {
             Ok(())
         }
 
+        pub(super) fn restore() -> io::Result<()> {
+            if !DEFERRED.swap(false, Ordering::SeqCst) {
+                return Ok(());
+            }
+            for signal in [libc::SIGINT, libc::SIGTERM] {
+                // SAFETY: a zeroed sigaction is a valid starting value, and
+                // `current` is read only after `sigaction` filled it.
+                unsafe {
+                    let mut current: libc::sigaction = std::mem::zeroed();
+                    if libc::sigaction(signal, std::ptr::null(), &mut current) != 0 {
+                        return Err(io::Error::last_os_error());
+                    }
+                    if current.sa_sigaction == libc::SIG_IGN {
+                        continue; // inherited: `defer` left it too
+                    }
+                    if libc::signal(signal, libc::SIG_DFL) == libc::SIG_ERR {
+                        return Err(io::Error::last_os_error());
+                    }
+                }
+            }
+            Ok(())
+        }
+
         pub(super) fn read(signal: i32) -> Option<Interrupt> {
             match signal {
                 libc::SIGINT => Some(Interrupt::Int),
@@ -2622,6 +2664,10 @@ pub mod interrupt {
         use std::io;
 
         pub(super) fn defer() -> io::Result<()> {
+            Ok(())
+        }
+
+        pub(super) fn restore() -> io::Result<()> {
             Ok(())
         }
 
@@ -2641,6 +2687,7 @@ pub mod interrupt {
             // SAFETY: raising a signal this process now handles.
             assert_eq!(unsafe { libc::raise(libc::SIGTERM) }, 0);
             assert_eq!(pending(), Some(Interrupt::Term));
+            assert!(flag().load(Ordering::SeqCst));
         }
     }
 

@@ -1,15 +1,27 @@
 //! The pass starts bumped and ready tickets within the budget.
 
+use super::super::repos::{Asker, Cloner};
 use super::super::CliError;
 use super::eligible::{capacity_line, pass_log};
 use super::pass::{command, first_line};
 use super::{alive, CapacityAnswer, Pass, PROBE_WALL};
+use greenlift_core::disk::DiskProbe;
 use greenlift_programme::programme::budget;
 use greenlift_programme::programme::bumps::{Bumps, TicketRef};
 use greenlift_programme::programme::drive::{self, Event, EventKind};
 use greenlift_programme::programme::launch::record;
 use greenlift_programme::programme::model::MapStatus;
+use greenlift_programme::programme::repos::Held;
 use greenlift_programme::programme::worktree_budget;
+
+/// How far one ticket's start went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Start {
+    /// Its claim was asked for, whatever came of it.
+    Tried,
+    /// A repository it needs is not there: nothing was claimed.
+    NoRepository,
+}
 
 impl Pass<'_> {
     /// The bump phase (f205): the queued ready tickets start first, at the
@@ -40,6 +52,7 @@ impl Pass<'_> {
             }
             let key = self.queue_key(id);
             if self.dry_run {
+                self.say_would_clone(id);
                 self.report.say(format!("would launch {id} (bumped)"));
                 self.report.launched += 1;
                 self.ready.retain(|ready| ready != id);
@@ -119,21 +132,29 @@ impl Pass<'_> {
         self.note_budget(budget.as_ref(), take, answer.free);
         let launched_before = self.launched;
         let mut failure = None;
-        for id in self.ready.clone().iter().take(take) {
-            if (self.interrupted)() {
+        let mut tried = 0;
+        for id in &self.ready.clone() {
+            if tried == take || (self.interrupted)() {
                 break;
             }
+            tried += 1;
             if self.dry_run {
                 if self.events.released.contains_key(id) {
                     self.report.say(format!("released {id}: would launch"));
                 }
+                self.say_would_clone(id);
                 self.report.say(format!("would launch {id}"));
                 self.report.launched += 1;
             } else {
                 let before = self.launched;
-                if let Err(error) = self.start_one(id) {
-                    failure = Some(error);
-                    break;
+                match self.start_one(id) {
+                    Ok(Start::Tried) => {}
+                    // It took no slot: the next ticket gets its turn.
+                    Ok(Start::NoRepository) => tried -= 1,
+                    Err(error) => {
+                        failure = Some(error);
+                        break;
+                    }
                 }
                 if self.launched > before {
                     self.settle_bump(id, answer.free, take);
@@ -245,7 +266,61 @@ impl Pass<'_> {
         }
     }
 
-    fn start_one(&mut self, id: &str) -> Result<(), CliError> {
+    /// The repositories the ticket works in: the ones it names, and the
+    /// map's own.
+    fn repositories_of(&self, id: &str) -> Option<(std::path::PathBuf, Vec<String>)> {
+        let guard = self.main_red.as_ref()?;
+        let mut names = guard.tickets.get(id)?.repos.clone();
+        let own = self.disk.repo_dir.file_name();
+        names.extend(own.map(|name| name.to_string_lossy().into_owned()));
+        Some((guard.root.clone(), names))
+    }
+
+    /// Locks the ticket's repositories and clones back the removed ones, or
+    /// says why the ticket waits.
+    fn with_repositories(&mut self, id: &str) -> Option<Vec<Held>> {
+        let Some((root, names)) = self.repositories_of(id) else {
+            return Some(Vec::new());
+        };
+        let disk = (
+            &greenlift_core::disk::StatvfsProbe as &dyn DiskProbe,
+            self.disk.floor,
+        );
+        let brought = Cloner::new(&self.state_dir, &root, disk, Asker::Drive).bring_back(&names);
+        match brought {
+            Ok(held) => Some(held),
+            Err(unmet) => {
+                let line = format!("skipped {id}: {}", unmet.line());
+                if unmet.failed() {
+                    self.warn(line);
+                } else {
+                    eprintln!("relais: {}: {line}", self.slug);
+                    self.report.say(line);
+                }
+                None
+            }
+        }
+    }
+
+    fn say_would_clone(&mut self, id: &str) {
+        let Some((root, names)) = self.repositories_of(id) else {
+            return;
+        };
+        let disk = (
+            &greenlift_core::disk::StatvfsProbe as &dyn DiskProbe,
+            self.disk.floor,
+        );
+        let cloner = Cloner::new(&self.state_dir, &root, disk, Asker::Drive);
+        for name in cloner.removed_among(&names) {
+            self.report.say(format!("would clone {name}"));
+        }
+    }
+
+    fn start_one(&mut self, id: &str) -> Result<Start, CliError> {
+        // Held until the claim is written: from then on the claim keeps them.
+        let Some(repositories) = self.with_repositories(id) else {
+            return Ok(Start::NoRepository);
+        };
         super::super::claim_cli::heal_merge_driver(std::path::Path::new(&self.dir_arg));
         let claimed = self.run(
             &["programme", "claim"],
@@ -258,15 +333,16 @@ impl Pass<'_> {
                 &self.pass_session,
             ],
         )?;
+        drop(repositories);
         if claimed.code != 0 {
             let reason = claimed.stderr.lines().next().unwrap_or("not claimed");
             self.report.say(format!("skipped {id}: {reason}"));
-            return Ok(());
+            return Ok(Start::Tried);
         }
         self.unlaunched.insert(id.to_string());
         self.report.say(format!("claimed {id}"));
         if (self.interrupted)() {
-            return Ok(());
+            return Ok(Start::Tried);
         }
         let choice = budget::ticket_launch(self.budget.step, self.budget.of(Some(id)));
         if let Some(file) = &choice.skipped_by {
@@ -310,7 +386,7 @@ impl Pass<'_> {
                 self.release_unlaunched();
             }
         }
-        Ok(())
+        Ok(Start::Tried)
     }
 
     /// Removes the release of `id` once its launch started (f280). A write

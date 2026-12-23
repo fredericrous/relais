@@ -5,27 +5,38 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use greenlift_core::procs::interrupt;
 use greenlift_programme::programme::disk_floor;
 use greenlift_programme::programme::load;
-use greenlift_programme::programme::reap::Real;
-use greenlift_programme::programme::reclaim::{self, RealHost, Report};
+use greenlift_programme::programme::reap::{Real, RealProbes};
+use greenlift_programme::programme::reclaim::repository::{Checkouts, Removals};
+use greenlift_programme::programme::reclaim::{self, Outcome, RealHost, Report, Source};
+use greenlift_programme::programme::repos::clone_command;
 use greenlift_programme::programme::Effects;
 
 use super::super::ctx::out_line;
 use super::{default_root, programme_error, CliError, CliOutcome, Format};
 
-/// The pass stops listing and starting steps after this long; a step
-/// already running (a cleaner, a `du`) still ends within its own wall.
+/// The worktree, cache and temp sources stop listing and starting steps after
+/// this long together, and so do the two checkout sources, counted from the
+/// first one's turn: `greenbelay board` alone can take the whole of it on a
+/// busy host. A step already running still ends within its own wall.
 const BUDGET: Duration = Duration::from_secs(300);
 
 pub(crate) struct ReclaimArgs<'a> {
     pub(crate) root: Option<&'a Path>,
     pub(crate) effects: Effects,
+    /// Whether whole checkouts may go.
+    pub(crate) removals: Removals,
     pub(crate) format: Format,
 }
 
 /// One pass under `reclaim.lock`; `Ok(None)` when another run holds it.
-fn pass(root: Option<&Path>, effects: Effects, floor: u64) -> Result<Option<Report>, CliError> {
+fn pass(
+    root: Option<&Path>,
+    (effects, removals): (Effects, Removals),
+    floor: u64,
+) -> Result<Option<Report>, CliError> {
     let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
     let home = PathBuf::from(
         std::env::var_os("HOME").ok_or_else(|| io_error("HOME is not set; set HOME"))?,
@@ -54,20 +65,37 @@ fn pass(root: Option<&Path>, effects: Effects, floor: u64) -> Result<Option<Repo
             }
         }
     };
-    let host = RealHost::new(
+    let mut checkouts = Checkouts::new(&RealProbes, gate, &root, &state_dir, &home);
+    let say = || eprintln!("relais: checking which checkouts are idle and safe to free");
+    checkouts.on_check = Some(&say);
+    checkouts.removals = removals;
+    checkouts.projects_dir =
+        greenlift_core::paths::claude_projects_dir().map_err(CliError::Home)?;
+    let mut host = RealHost::new(
         &greenlift_core::disk::StatvfsProbe,
         vec![state_dir.clone(), root, home.clone()],
         repos,
         home,
-        &Real,
+        &RealProbes,
     );
+    host.cleaners = &Real;
+    host.checkouts = Some(checkouts);
     let started = Instant::now();
+    let checkouts_started = std::cell::OnceCell::new();
     Ok(Some(reclaim::reclaim(
         &host,
         floor.saturating_add(disk_floor::CLEAR_MARGIN),
         effects,
         &reclaim::ledger_path(&state_dir),
-        &|| started.elapsed() > BUDGET || greenlift_core::procs::interrupt::pending().is_some(),
+        &|source| {
+            let since = match source {
+                Source::RepoOutput | Source::Repository => {
+                    checkouts_started.get_or_init(Instant::now)
+                }
+                Source::WorktreeTarget | Source::ToolCache | Source::Tmp => &started,
+            };
+            since.elapsed() > BUDGET || interrupt::pending().is_some()
+        },
     )))
 }
 
@@ -85,7 +113,9 @@ pub(crate) fn reclaim_command(args: &ReclaimArgs<'_>) -> Result<CliOutcome, CliE
             detail: error.to_string(),
         }
     })?;
-    let Some(report) = pass(args.root, args.effects, floor)? else {
+    // A step under way ends whole: a removal is never cut between two moves.
+    interrupt::defer().map_err(io_error)?;
+    let Some(report) = pass(args.root, (args.effects, args.removals), floor)? else {
         eprintln!("relais: reclaim already running (reclaim.lock held), skipped; retry shortly");
         return Ok(CliOutcome::OperationalFailure);
     };
@@ -97,6 +127,17 @@ pub(crate) fn reclaim_command(args: &ReclaimArgs<'_>) -> Result<CliOutcome, CliE
             }
         }
     }
+    say_removed(&report);
+    let whole = |entry: &reclaim::Entry| {
+        (entry.source, &entry.outcome) == (Source::Repository, &Outcome::WouldFree)
+    };
+    if args.removals == Removals::NotConfirmed && report.entries.iter().any(whole) {
+        eprintln!("relais: the whole checkouts above (repository) go only with --yes");
+    }
+    if let Some(signal) = interrupt::pending() {
+        eprintln!("relais: interrupted; what was not reached stays");
+        return Ok(super::drive::signal_outcome(signal));
+    }
     Ok(if report.ok() {
         CliOutcome::Accepted
     } else {
@@ -104,11 +145,30 @@ pub(crate) fn reclaim_command(args: &ReclaimArgs<'_>) -> Result<CliOutcome, CliE
     })
 }
 
+/// One stderr line per checkout that was removed, with the way back.
+fn say_removed(report: &Report) {
+    for entry in &report.entries {
+        if let (Source::Repository, Outcome::Removed(_)) = (entry.source, &entry.outcome) {
+            eprintln!(
+                "relais: removed {} ({}), whose work is all on origin; bring it back: {}",
+                entry.label,
+                disk_floor::human(entry.estimate),
+                clone_command(Path::new(&entry.label))
+            );
+        }
+    }
+}
+
 /// The tick's part, run only when the disk reads under the floor: reclaim
 /// quietly on stdout, one line each on stderr, and never fail the tick.
 pub(crate) fn reclaim_for_tick(root: Option<&Path>, floor: u64) {
     eprintln!("relais: disk under the floor; reclaiming regenerable space");
-    match pass(root, Effects::Write, floor) {
+    reclaim_for(root, floor);
+}
+
+/// Reclaims to `floor` and its margin, saying on stderr what it did.
+pub(crate) fn reclaim_for(root: Option<&Path>, floor: u64) {
+    match pass(root, (Effects::Write, Removals::Allowed), floor) {
         Ok(Some(report)) => {
             let ledger = greenlift_core::paths::state_dir()
                 .map(|state| reclaim::ledger_path(&state).display().to_string())
@@ -127,6 +187,7 @@ pub(crate) fn reclaim_for_tick(root: Option<&Path>, floor: u64) {
                     "still below target"
                 },
             );
+            say_removed(&report);
             for note in &report.notes {
                 eprintln!("relais: reclaim: {note}");
             }

@@ -8,13 +8,14 @@ use greenlift_programme::programme::drive::{programme_dir, short_sha};
 use greenlift_programme::programme::gitgate::Gate;
 use greenlift_programme::programme::load::{self, Found};
 use greenlift_programme::programme::main_ci::{cached_verdict, Verdict};
+use greenlift_programme::programme::par::par_map;
 use serde_json::{json, Value};
 
 use crate::cli::outcome::{CliError, CliOutcome};
 use greenlift_programme::programme::analysis::{self, Counts};
 use std::path::PathBuf;
 
-use super::check::{default_root, fetch_all, par_map, OutOfFiles};
+use super::check::{default_root, fetch_all, OutOfFiles};
 use super::ci_gh::repo_ref_for;
 use super::{now_unix, print_stdout, programme_error, view_store, Fetch, Format};
 
@@ -168,6 +169,7 @@ pub(crate) fn list_command(
             }
         }
     }
+    super::repos::say_absent(&root);
     let store = view_store();
     let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
     let now = now_unix();

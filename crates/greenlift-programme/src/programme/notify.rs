@@ -245,6 +245,21 @@ pub fn page_of(event: &Value, now: DateTime<Utc>) -> Option<Page> {
             );
             (format!("kill_switch_tripped {source} {at_text}"), text)
         }
+        // A removed repository could not be cloned back for an hour (t71):
+        // the tickets that name it wait.
+        "repo_clone_failed" => {
+            let repo = field("repo")?;
+            let reason = field("reason").unwrap_or_else(|| "unknown".into());
+            let command = field("command")?;
+            let what = match field("tried").as_deref() {
+                Some("question") => "ORIGIN DOES NOT ANSWER",
+                _ => "CLONE FAILED",
+            };
+            let text = format!(
+                "{what} {repo} - {reason}\nThe tickets that need it wait. It is tried again on its own; to try now:\n{command}"
+            );
+            (format!("repo_clone_failed {repo} {day}"), text)
+        }
         // The disk fell under its floor (t42): one page per episode, which
         // the tick bounds with its episode file; `at` makes the identity.
         "disk_low" => {
@@ -686,6 +701,25 @@ add a pause to docs/programmes/p/map.md, then remove it\nclaude --resume r1"
         assert!(page
             .text
             .ends_with("Free space, or run: relais programme reap --all"));
+    }
+
+    #[test]
+    fn a_failed_clone_pages_the_repository_the_reason_and_the_command() {
+        let event = json!({"at": "2026-12-08T17:59:00Z", "kind": "repo_clone_failed",
+            "repo": "beta", "reason": "not found",
+            "command": "relais programme repos clone beta"});
+        let page = page_of(&event, now()).expect("page");
+        assert_eq!(page.identity, "repo_clone_failed beta 2026-12-08");
+        assert_eq!(
+            page.text,
+            "CLONE FAILED beta - not found\nThe tickets that need it wait. It is tried again on its own; to try now:\nrelais programme repos clone beta"
+        );
+        let mut asked = event;
+        asked["tried"] = json!("question");
+        let page = page_of(&asked, now()).expect("page");
+        assert!(page
+            .text
+            .starts_with("ORIGIN DOES NOT ANSWER beta - not found\n"));
     }
 
     fn held(at: &str, ticket: &str, event: &str) -> Value {

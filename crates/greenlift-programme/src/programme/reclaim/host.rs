@@ -1,11 +1,29 @@
-use super::super::reap::{Out, Runner};
-use super::{
-    Action, Entry, Host, Outcome, Plan, Source, Step, BOARD_WALL, CLEANER_WALL, DU_WALL,
-    PROBE_WALL, TARGET_IDLE_MINUTES, TMP_EXAMINED, TMP_MIN_AGE_DAYS, TMP_MIN_BYTES,
-};
-use greenlift_core::disk::{volumes, DiskProbe};
+//! The machine a reclaim runs on: what its probes find and its steps do.
+
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+
+use greenlift_core::disk::{volumes, DiskProbe};
+
+use super::repository::CheckoutSource;
+use super::{repository, Action, Entry, Gated, Host, Outcome, Plan, Refusal, Source, Step};
+use crate::programme::reap::{self, Out, Runner};
+use crate::programme::Effects;
+
+/// A tmp entry smaller than this frees nothing worth a walk and a removal.
+pub const TMP_MIN_BYTES: u64 = 64 * 1024 * 1024;
+/// A tmp entry younger than this (newest mtime anywhere inside) is kept.
+pub const TMP_MIN_AGE_DAYS: u32 = 3;
+/// A `target/` with a file modified within this many minutes is kept.
+pub const TARGET_IDLE_MINUTES: u32 = 60;
+
+const PROBE_WALL: Duration = Duration::from_secs(30);
+/// `greenbelay board` reads every session of a repository: about 30 s on a busy one.
+const BOARD_WALL: Duration = Duration::from_secs(120);
+/// Tmp entries examined per pass, oldest first.
+const TMP_EXAMINED: usize = 60;
+pub(super) const DU_WALL: Duration = Duration::from_secs(120);
+const CLEANER_WALL: Duration = Duration::from_secs(300);
 
 /// The machine: `lsof`, `find`, `du`, `greenbelay board` and the tools.
 pub struct RealHost<'a> {
@@ -18,9 +36,14 @@ pub struct RealHost<'a> {
     /// The smallest temp entry worth removing: [`TMP_MIN_BYTES`].
     pub tmp_min_bytes: u64,
     pub home: PathBuf,
+    /// Runs the probes.
     pub runner: &'a dyn Runner,
+    /// Runs the tools' own cleaners, each to its end.
+    pub cleaners: &'a dyn Runner,
     /// Process cwds, from one `lsof` at construction.
     pub cwds: Result<Vec<(u32, PathBuf)>, String>,
+    /// The checkouts to free; `None` leaves both of their sources empty.
+    pub checkouts: Option<repository::Checkouts<'a>>,
 }
 
 impl<'a> RealHost<'a> {
@@ -35,7 +58,7 @@ impl<'a> RealHost<'a> {
         if let Some(tmpdir) = std::env::var_os("TMPDIR").filter(|v| !v.is_empty()) {
             tmp_roots.push(PathBuf::from(tmpdir));
         }
-        let cwds = super::super::reap::busy_pids(runner, &home);
+        let cwds = reap::busy_pids(runner, &home);
         Self {
             probe,
             watched,
@@ -44,16 +67,29 @@ impl<'a> RealHost<'a> {
             tmp_min_bytes: TMP_MIN_BYTES,
             home,
             runner,
+            cleaners: runner,
             cwds,
+            checkouts: None,
         }
     }
 
-    pub(super) fn run(&self, program: &str, args: &[&str], wall: Duration) -> Result<Out, String> {
+    fn run(&self, program: &str, args: &[&str], wall: Duration) -> Result<Out, String> {
         self.runner.run(program, args, &self.home, wall)
     }
 
+    fn checkout_steps(
+        &self,
+        source: CheckoutSource,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Plan, String> {
+        match &self.checkouts {
+            Some(checkouts) => checkouts.plan(source, stop),
+            None => Ok(Plan::default()),
+        }
+    }
+
     /// `du -sk`, in bytes; `None` when it cannot say.
-    pub(super) fn size(&self, path: &Path) -> Option<u64> {
+    fn size(&self, path: &Path) -> Option<u64> {
         let text = path.to_string_lossy();
         let out = self.run("du", &["-sk", &text], DU_WALL).ok()?;
         if out.code != 0 {
@@ -65,7 +101,7 @@ impl<'a> RealHost<'a> {
 
     /// Whether anything under `path` changed within `find_args` (a `-mtime`
     /// or `-mmin` test): `Err` when the walk could not finish.
-    pub(super) fn recent(&self, path: &Path, find_args: &[&str]) -> Result<bool, String> {
+    fn recent(&self, path: &Path, find_args: &[&str]) -> Result<bool, String> {
         let text = path.to_string_lossy();
         let mut args = vec![&*text];
         args.extend_from_slice(find_args);
@@ -80,10 +116,7 @@ impl<'a> RealHost<'a> {
     }
 
     /// The worktrees `git worktree list` knows in `repo`, main first.
-    pub(super) fn worktrees_of(
-        &self,
-        repo: &Path,
-    ) -> Result<Vec<super::super::reap::Worktree>, String> {
+    fn worktrees_of(&self, repo: &Path) -> Result<Vec<reap::Worktree>, String> {
         let out = self
             .runner
             .run(
@@ -96,16 +129,16 @@ impl<'a> RealHost<'a> {
         if out.code != 0 {
             return Err(format!("git worktree list exit {}", out.code));
         }
-        Ok(super::super::reap::parse_worktrees(&out.stdout))
+        Ok(reap::parse_worktrees(&out.stdout))
     }
 
-    pub(super) fn registered_worktrees(&self) -> Result<Vec<PathBuf>, String> {
+    fn registered_worktrees(&self) -> Result<Vec<PathBuf>, String> {
         let mut found = Vec::new();
         for repo in &self.repos {
             found.extend(
                 self.worktrees_of(repo)?
                     .into_iter()
-                    .map(|wt| super::super::reap::canonical(&wt.path)),
+                    .map(|wt| reap::canonical(&wt.path)),
             );
         }
         Ok(found)
@@ -113,7 +146,7 @@ impl<'a> RealHost<'a> {
 
     /// The `target/` of a gone worktree of `repo`, as steps; a candidate a
     /// probe cannot clear goes to `plan.kept`.
-    pub(super) fn targets_of(&self, repo: &Path) -> Result<Plan, String> {
+    fn targets_of(&self, repo: &Path) -> Result<Plan, String> {
         let mut plan = Plan::default();
         // The board is slow: ask it only for a repository that has a linked
         // worktree holding a build directory.
@@ -152,7 +185,7 @@ impl<'a> RealHost<'a> {
         Ok(plan)
     }
 
-    pub(super) fn worktree_targets(&self, stop: &dyn Fn() -> bool) -> Plan {
+    fn worktree_targets(&self, stop: &dyn Fn() -> bool) -> Plan {
         let mut plan = Plan::default();
         for repo in &self.repos {
             if stop() {
@@ -175,7 +208,7 @@ impl<'a> RealHost<'a> {
 
     /// Whether `path` holds a `.git` within four levels; `Err` when the
     /// probe could not answer.
-    pub(super) fn holds_git(&self, path: &Path) -> Result<bool, String> {
+    fn holds_git(&self, path: &Path) -> Result<bool, String> {
         let text = path.to_string_lossy();
         let args = [&*text, "-maxdepth", "4", "-name", ".git", "-print", "-quit"];
         let out = self
@@ -189,12 +222,12 @@ impl<'a> RealHost<'a> {
 
     /// The aged candidates of the temp roots that pass the cheap checks,
     /// oldest first.
-    pub(super) fn tmp_candidates(&self, mine: u32, worktrees: &[PathBuf]) -> Vec<PathBuf> {
+    fn tmp_candidates(&self, mine: u32, worktrees: &[PathBuf]) -> Vec<PathBuf> {
         let mut seen = std::collections::BTreeSet::new();
         let mut cheap: Vec<(Option<std::time::SystemTime>, PathBuf)> = Vec::new();
         let min_age = Duration::from_secs(u64::from(TMP_MIN_AGE_DAYS) * 86_400);
         for root in &self.tmp_roots {
-            let root = super::super::reap::canonical(root);
+            let root = reap::canonical(root);
             if !seen.insert(root.clone()) {
                 continue;
             }
@@ -231,7 +264,7 @@ impl<'a> RealHost<'a> {
             .collect()
     }
 
-    pub(super) fn tmp_entries(&self, stop: &dyn Fn() -> bool) -> Result<Plan, String> {
+    fn tmp_entries(&self, stop: &dyn Fn() -> bool) -> Result<Plan, String> {
         let home = std::fs::metadata(&self.home)
             .map_err(|cause| format!("{}: {cause}", self.home.display()))?;
         // Without a file owner (off unix) nothing in the temp roots is provably
@@ -279,7 +312,7 @@ impl<'a> RealHost<'a> {
 
     /// Whether a process named `tool` runs: a cleaner never meets its own
     /// tool mid-run. `None` when `pgrep` could not answer.
-    pub(super) fn tool_running(&self, tool: &str) -> Option<bool> {
+    fn tool_running(&self, tool: &str) -> Option<bool> {
         let out = self.run("pgrep", &["-x", tool], PROBE_WALL).ok()?;
         match out.code {
             0 => Some(true),
@@ -288,7 +321,7 @@ impl<'a> RealHost<'a> {
         }
     }
 
-    pub(super) fn tool_caches(&self) -> Plan {
+    fn tool_caches(&self) -> Plan {
         let in_home = |rel: &str| self.home.join(rel);
         let tools: [(&str, &[&str], PathBuf); 6] = [
             (
@@ -359,12 +392,14 @@ impl Host for RealHost<'_> {
             Source::WorktreeTarget => Ok(self.worktree_targets(stop)),
             Source::Tmp => self.tmp_entries(stop),
             Source::ToolCache => Ok(self.tool_caches()),
+            Source::RepoOutput => self.checkout_steps(CheckoutSource::Output, stop),
+            Source::Repository => self.checkout_steps(CheckoutSource::Whole, stop),
         }
     }
 
     fn holder(&self, path: &Path) -> Result<Option<u32>, String> {
         let table = self.cwds.as_ref().map_err(Clone::clone)?;
-        if let Some(pid) = super::super::reap::inside(table, path) {
+        if let Some(pid) = reap::inside(table, path) {
             return Ok(Some(pid));
         }
         // An open file under it: `lsof -t +D` for a directory, `lsof -t` for
@@ -390,33 +425,46 @@ impl Host for RealHost<'_> {
         }
     }
 
-    fn execute(&self, action: &Action) -> Result<(), String> {
+    fn gate(&self, action: &Action, effects: Effects) -> Gated {
+        match &self.checkouts {
+            Some(checkouts) => checkouts.gate(action, effects),
+            None => Gated::Clear(None),
+        }
+    }
+
+    fn execute(&self, action: &Action) -> Result<(), Refusal> {
         match action {
+            Action::CleanCheckout(path) | Action::RemoveCheckout(path) => match &self.checkouts {
+                Some(checkouts) => checkouts.execute(path),
+                None => Err(Refusal::Failed("no checkout is a candidate".into())),
+            },
             Action::Remove(path) => {
                 // Re-checked at the moment of removal: a link swapped in
                 // since the listing is never followed.
                 let meta = std::fs::symlink_metadata(path)
                     .map_err(|cause| format!("{}: {cause}", path.display()))?;
                 if meta.file_type().is_symlink() {
-                    return Err("now a symlink".into());
+                    return Err(Refusal::Failed("now a symlink".into()));
                 }
                 let removed = if meta.is_dir() {
                     std::fs::remove_dir_all(path)
                 } else {
                     std::fs::remove_file(path)
                 };
-                removed.map_err(|cause| format!("{}: {cause}", path.display()))
+                removed.map_err(|cause| Refusal::Failed(format!("{}: {cause}", path.display())))
             }
             Action::Command(argv) => {
                 let Some((program, rest)) = argv.split_first() else {
-                    return Err("empty command".into());
+                    return Err(Refusal::Failed("empty command".into()));
                 };
                 let args: Vec<&str> = rest.iter().map(String::as_str).collect();
-                let out = self.run(program, &args, CLEANER_WALL)?;
+                let out = self
+                    .cleaners
+                    .run(program, &args, &self.home, CLEANER_WALL)?;
                 if out.code == 0 {
                     Ok(())
                 } else {
-                    Err(format!("exit {}", out.code))
+                    Err(Refusal::Failed(format!("exit {}", out.code)))
                 }
             }
         }
@@ -425,14 +473,14 @@ impl Host for RealHost<'_> {
 
 /// The owner of a file, where the platform has one.
 #[cfg(unix)]
-pub(super) fn file_owner(meta: &std::fs::Metadata) -> Option<u32> {
+fn file_owner(meta: &std::fs::Metadata) -> Option<u32> {
     use std::os::unix::fs::MetadataExt;
     Some(meta.uid())
 }
 
 /// Off unix a file has no owner to read.
 #[cfg(not(unix))]
-pub(super) fn file_owner(_meta: &std::fs::Metadata) -> Option<u32> {
+fn file_owner(_meta: &std::fs::Metadata) -> Option<u32> {
     None
 }
 
@@ -441,7 +489,7 @@ pub fn tmp_name_ok(name: &str) -> bool {
     !(name.starts_with('.') || name.starts_with("claude-") || name.starts_with("com.apple."))
 }
 
-pub(super) fn on_path(binary: &str) -> bool {
+fn on_path(binary: &str) -> bool {
     std::env::var_os("PATH")
         .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(binary).is_file()))
 }
@@ -452,7 +500,7 @@ pub(super) fn on_path(binary: &str) -> bool {
 pub fn gone_worktrees(board: &str, repo: &Path) -> Result<Vec<PathBuf>, String> {
     let document: serde_json::Value =
         serde_json::from_str(board).map_err(|cause| format!("board json: {cause}"))?;
-    let here = super::super::reap::canonical(repo);
+    let here = reap::canonical(repo);
     let boards = match &document {
         serde_json::Value::Array(rows) => rows.as_slice(),
         other => std::slice::from_ref(other),
@@ -461,7 +509,7 @@ pub fn gone_worktrees(board: &str, repo: &Path) -> Result<Vec<PathBuf>, String> 
         entry
             .get("path")
             .and_then(|path| path.as_str())
-            .is_some_and(|path| super::super::reap::canonical(Path::new(path)) == here)
+            .is_some_and(|path| reap::canonical(Path::new(path)) == here)
     });
     let Some(worktrees) = ours
         .and_then(|entry| entry.get("worktrees"))
@@ -480,7 +528,7 @@ pub fn gone_worktrees(board: &str, repo: &Path) -> Result<Vec<PathBuf>, String> 
             .and_then(|state| state.as_str())
             == Some("gone");
         let path = PathBuf::from(path);
-        if gone && super::super::reap::canonical(&path) != here {
+        if gone && reap::canonical(&path) != here {
             found.push(path);
         }
     }

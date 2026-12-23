@@ -120,7 +120,10 @@ fn load_map(
             dir.file_name()
                 .is_some_and(|name| name.to_string_lossy() == repo)
         })
-        .ok_or_else(|| format!("no repository `{repo}` under {}", root.display()))?;
+        .ok_or_else(|| {
+            super::repos::removed_reason(root, repo)
+                .unwrap_or_else(|| format!("no repository `{repo}` under {}", root.display()))
+        })?;
     let listed = load::programmes_of(gate, &dir).map_err(|error| error.to_string())?;
     let found = listed
         .found

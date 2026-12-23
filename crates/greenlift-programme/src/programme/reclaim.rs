@@ -10,18 +10,20 @@
 //!
 //! The never list: `~/Library/Caches` wholesale, Docker/OrbStack, Xcode
 //! simulators, git object stores, untracked files of a worktree that are not
-//! build output. None of these is a source.
+//! build output. None of these is a source. A whole checkout is one only
+//! once origin provably holds its work ([`repository`]).
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use serde_json::json;
 
 use super::Effects;
 
 mod host;
+pub mod repository;
 
-pub use host::*;
+use host::DU_WALL;
+pub use host::{gone_worktrees, tmp_name_ok, RealHost, TMP_MIN_BYTES};
 
 /// Where regenerable space comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,35 +34,33 @@ pub enum Source {
     ToolCache,
     /// Aged entries of the temp directories.
     Tmp,
+    /// What an install or a build puts back in an idle checkout.
+    RepoOutput,
+    /// An idle checkout whose work is all on origin.
+    Repository,
 }
 
 impl Source {
-    /// In the order of their measured yield on this machine.
-    pub const ALL: [Source; 3] = [Source::WorktreeTarget, Source::ToolCache, Source::Tmp];
+    /// In the order of their measured yield on this machine, what costs the
+    /// most to bring back last.
+    pub const ALL: [Source; 5] = [
+        Source::WorktreeTarget,
+        Source::ToolCache,
+        Source::Tmp,
+        Source::RepoOutput,
+        Source::Repository,
+    ];
 
     pub fn word(self) -> &'static str {
         match self {
             Source::WorktreeTarget => "worktree-target",
             Source::ToolCache => "tool-cache",
             Source::Tmp => "tmp",
+            Source::RepoOutput => "repo-output",
+            Source::Repository => "repository",
         }
     }
 }
-
-/// A tmp entry smaller than this frees nothing worth a walk and a removal.
-pub const TMP_MIN_BYTES: u64 = 64 * 1024 * 1024;
-/// A tmp entry younger than this (newest mtime anywhere inside) is kept.
-pub const TMP_MIN_AGE_DAYS: u32 = 3;
-/// A `target/` with a file modified within this many minutes is kept.
-pub const TARGET_IDLE_MINUTES: u32 = 60;
-
-const PROBE_WALL: Duration = Duration::from_secs(30);
-/// `greenbelay board` reads every session of a repository: about 30 s on a busy one.
-const BOARD_WALL: Duration = Duration::from_secs(120);
-/// Tmp entries examined per pass, oldest first.
-const TMP_EXAMINED: usize = 60;
-const DU_WALL: Duration = Duration::from_secs(120);
-const CLEANER_WALL: Duration = Duration::from_secs(300);
 
 /// What one step does.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,12 +69,18 @@ pub enum Action {
     Remove(PathBuf),
     /// Run a tool's own cleaner.
     Command(Vec<String>),
+    /// Remove the build output of a checkout.
+    CleanCheckout(PathBuf),
+    /// Remove a checkout, which stays on the list of repositories.
+    RemoveCheckout(PathBuf),
 }
 
 impl Action {
     pub fn label(&self) -> String {
         match self {
-            Action::Remove(path) => path.display().to_string(),
+            Action::Remove(path) | Action::CleanCheckout(path) | Action::RemoveCheckout(path) => {
+                path.display().to_string()
+            }
             Action::Command(argv) => argv.join(" "),
         }
     }
@@ -110,6 +116,36 @@ impl Plan {
     }
 }
 
+/// What the gates of one step answer, right before it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Gated {
+    /// The step may run; the bytes it frees when only now measured.
+    Clear(Option<u64>),
+    /// A gate holds: the target stays, and nothing is wrong.
+    Kept(String),
+    /// Every gate cleared it, and nobody confirmed its removal; the bytes it
+    /// would free.
+    Unconfirmed(u64),
+    /// A probe could not answer: the target stays.
+    Unknown(String),
+    /// There is nothing to free after all.
+    Nothing,
+}
+
+/// Why a step that started did not free its target.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refusal {
+    /// A gate held at the last moment: nothing is wrong.
+    Kept(String),
+    Failed(String),
+}
+
+impl From<String> for Refusal {
+    fn from(why: String) -> Self {
+        Self::Failed(why)
+    }
+}
+
 /// What the engine needs from the machine.
 pub trait Host {
     /// Free bytes on the tightest watched volume.
@@ -120,8 +156,13 @@ pub trait Host {
     fn plan(&self, source: Source, stop: &dyn Fn() -> bool) -> Result<Plan, String>;
     /// A pid holding `path` (a cwd or an open file), none, or why not known.
     fn holder(&self, path: &Path) -> Result<Option<u32>, String>;
+    /// Runs the gates of a step, after its guard and before it, in a dry run
+    /// too.
+    fn gate(&self, _action: &Action, _effects: Effects) -> Gated {
+        Gated::Clear(None)
+    }
     /// Does the step.
-    fn execute(&self, action: &Action) -> Result<(), String>;
+    fn execute(&self, action: &Action) -> Result<(), Refusal>;
 }
 
 /// How a step ended.
@@ -130,6 +171,10 @@ pub enum Outcome {
     Removed(u64),
     WouldFree,
     Busy(u32),
+    /// A gate holds it: not trouble.
+    Kept(String),
+    /// Only a person's confirmation is missing.
+    Unconfirmed,
     Unknown(String),
     Failed(String),
 }
@@ -139,7 +184,12 @@ impl Outcome {
     pub fn freed_bytes(&self) -> u64 {
         match self {
             Outcome::Removed(bytes) => *bytes,
-            Outcome::WouldFree | Outcome::Busy(_) | Outcome::Unknown(_) | Outcome::Failed(_) => 0,
+            Outcome::WouldFree
+            | Outcome::Busy(_)
+            | Outcome::Kept(_)
+            | Outcome::Unconfirmed
+            | Outcome::Unknown(_)
+            | Outcome::Failed(_) => 0,
         }
     }
 
@@ -147,7 +197,10 @@ impl Outcome {
     pub fn reason(&self) -> Option<String> {
         match self {
             Outcome::Busy(pid) => Some(format!("pid {pid} holds it")),
-            Outcome::Unknown(why) | Outcome::Failed(why) => Some(why.clone()),
+            Outcome::Kept(why) | Outcome::Unknown(why) | Outcome::Failed(why) => Some(why.clone()),
+            Outcome::Unconfirmed => {
+                Some("idle and all on origin; goes only with --yes".to_string())
+            }
             Outcome::Removed(_) | Outcome::WouldFree => None,
         }
     }
@@ -157,6 +210,7 @@ impl Outcome {
             Outcome::Removed(_) => "removed",
             Outcome::WouldFree => "would free",
             Outcome::Busy(_) => "kept:busy",
+            Outcome::Kept(_) | Outcome::Unconfirmed => "kept",
             Outcome::Unknown(_) => "kept:unknown",
             Outcome::Failed(_) => "failed",
         }
@@ -176,20 +230,42 @@ impl Entry {
     pub fn line(&self) -> String {
         let bytes = match &self.outcome {
             Outcome::Removed(freed) => *freed,
-            Outcome::WouldFree | Outcome::Busy(_) | Outcome::Unknown(_) | Outcome::Failed(_) => {
-                self.estimate
-            }
+            Outcome::WouldFree
+            | Outcome::Busy(_)
+            | Outcome::Kept(_)
+            | Outcome::Unconfirmed
+            | Outcome::Unknown(_)
+            | Outcome::Failed(_) => self.estimate,
         };
         let why = match &self.outcome {
             Outcome::Busy(pid) => format!(" (pid {pid})"),
-            Outcome::Unknown(why) | Outcome::Failed(why) => format!(" ({why})"),
-            Outcome::Removed(_) | Outcome::WouldFree => String::new(),
+            Outcome::Kept(_)
+            | Outcome::Unconfirmed
+            | Outcome::Unknown(_)
+            | Outcome::Failed(_)
+            | Outcome::Removed(_)
+            | Outcome::WouldFree => self
+                .outcome
+                .reason()
+                .map_or_else(String::new, |why| format!(" ({why})")),
+        };
+        let size = match &self.outcome {
+            // A gate held before anything was measured.
+            Outcome::Kept(_) | Outcome::Unconfirmed | Outcome::Unknown(_) if bytes == 0 => {
+                String::new()
+            }
+            Outcome::Kept(_)
+            | Outcome::Unconfirmed
+            | Outcome::Unknown(_)
+            | Outcome::Busy(_)
+            | Outcome::Failed(_)
+            | Outcome::Removed(_)
+            | Outcome::WouldFree => format!("{} ", super::disk_floor::human(bytes)),
         };
         format!(
-            "{} {} {} {}{why}",
+            "{} {} {size}{}{why}",
             self.source.word(),
             self.label,
-            super::disk_floor::human(bytes),
             self.outcome.word()
         )
     }
@@ -213,6 +289,26 @@ impl Report {
             .iter()
             .map(|entry| entry.outcome.freed_bytes())
             .sum()
+    }
+
+    /// What a run with `--yes` would add, as the start of a list; empty when
+    /// it would add nothing.
+    fn confirmable(&self) -> String {
+        let waiting: Vec<u64> = self
+            .entries
+            .iter()
+            .filter(|entry| entry.outcome == Outcome::Unconfirmed)
+            .map(|entry| entry.estimate)
+            .collect();
+        let size = if waiting.contains(&0) {
+            String::new() // one was not measured
+        } else {
+            format!(" ({})", super::disk_floor::human(waiting.iter().sum()))
+        };
+        match waiting.len() {
+            0 => String::new(),
+            count => format!("run it again with --yes to remove {count} idle checkout(s){size}, "),
+        }
     }
 
     pub fn removed(&self) -> usize {
@@ -308,17 +404,22 @@ impl Report {
                 String::new()
             } else {
                 format!(
-                    "; still below target: free {now}, need {}; {} kept, free space by hand or lower RELAIS_DISK_FLOOR_GIB",
+                    "; still below target: free {now}, need {}; {} kept, {}free space by hand or lower RELAIS_DISK_FLOOR_GIB",
                     human(self.target),
                     self.entries
                         .iter()
                         .filter(|entry| {
                             matches!(
                                 entry.outcome,
-                                Outcome::Busy(_) | Outcome::Unknown(_) | Outcome::Failed(_)
+                                Outcome::Busy(_)
+                                    | Outcome::Kept(_)
+                                    | Outcome::Unconfirmed
+                                    | Outcome::Unknown(_)
+                                    | Outcome::Failed(_)
                             )
                         })
-                        .count()
+                        .count(),
+                    self.confirmable()
                 )
             }
         ));
@@ -377,12 +478,19 @@ fn execute(host: &dyn Host, step: &Step, ledger: &Path) -> Executed {
             "error": why,
         })
     };
-    if let Err(why) = host.execute(&step.action) {
-        let ledger_note = append(ledger, &outcome_line("failed", None, Some(&why)))
+    if let Err(refusal) = host.execute(&step.action) {
+        let (phase, why) = match &refusal {
+            Refusal::Kept(why) => ("kept", why),
+            Refusal::Failed(why) => ("failed", why),
+        };
+        let ledger_note = append(ledger, &outcome_line(phase, None, Some(why)))
             .err()
             .map(|error| format!("ledger: {error}"));
         return Executed {
-            outcome: Outcome::Failed(why),
+            outcome: match refusal {
+                Refusal::Kept(why) => Outcome::Kept(why),
+                Refusal::Failed(why) => Outcome::Failed(why),
+            },
             ledger_note,
         };
     }
@@ -402,13 +510,14 @@ fn execute(host: &dyn Host, step: &Step, ledger: &Path) -> Executed {
 }
 
 /// One pass. `ledger` is where the real steps are written (ignored in a dry
-/// run); `stop` ends the pass between two steps and inside a listing.
+/// run); `stop` ends a source between two steps and inside its listing: a
+/// slow source never takes the turn of the next one.
 pub fn reclaim(
     host: &dyn Host,
     target: u64,
     effects: Effects,
     ledger: &Path,
-    stop: &dyn Fn() -> bool,
+    stop: &dyn Fn(Source) -> bool,
 ) -> Report {
     let mut report = Report {
         target,
@@ -428,7 +537,11 @@ pub fn reclaim(
     let mut simulated = 0u64;
     let mut last_good = start;
     'sources: for source in Source::ALL {
-        let plan = match host.plan(source, stop) {
+        if stop(source) {
+            report.notes.push(cut_short(source));
+            continue 'sources;
+        }
+        let plan = match host.plan(source, &|| stop(source)) {
             Ok(plan) => plan,
             Err(why) => {
                 report.notes.push(format!("{}: {why}", source.word()));
@@ -436,14 +549,14 @@ pub fn reclaim(
             }
         };
         report.entries.extend(plan.kept);
-        if stop() {
-            report.notes.push("interrupted or out of time".into());
-            break 'sources;
+        if stop(source) {
+            report.notes.push(cut_short(source));
+            continue 'sources;
         }
-        for step in plan.steps {
-            if stop() {
-                report.notes.push("interrupted or out of time".into());
-                break 'sources;
+        for mut step in plan.steps {
+            if stop(source) {
+                report.notes.push(cut_short(source));
+                continue 'sources;
             }
             let current = if effects == Effects::DryRun {
                 start.saturating_add(simulated)
@@ -460,20 +573,33 @@ pub fn reclaim(
                 estimate: step.estimate,
                 outcome: Outcome::WouldFree,
             };
-            let held = match &step.guard {
-                Some(guard) => host.holder(guard),
-                None => Ok(None),
-            };
-            match (held, effects) {
-                (Ok(Some(pid)), _) => entry.outcome = Outcome::Busy(pid),
-                (Err(why), _) => entry.outcome = Outcome::Unknown(why),
-                (Ok(None), Effects::DryRun) => {
-                    simulated = simulated.saturating_add(step.estimate);
+            let gated = match step.guard.as_deref().map(|guard| host.holder(guard)) {
+                None | Some(Ok(None)) => host.gate(&step.action, effects),
+                Some(Ok(Some(pid))) => {
+                    entry.outcome = Outcome::Busy(pid);
+                    report.entries.push(entry);
+                    continue;
                 }
-                (Ok(None), Effects::Write) => {
-                    let done = execute(host, &step, ledger);
-                    entry.outcome = done.outcome;
-                    report.notes.extend(done.ledger_note);
+                Some(Err(why)) => Gated::Unknown(why),
+            };
+            match (gated, effects) {
+                (Gated::Nothing, _) => continue,
+                (Gated::Kept(why), _) => entry.outcome = Outcome::Kept(why),
+                (Gated::Unconfirmed(bytes), _) => {
+                    entry.estimate = bytes;
+                    entry.outcome = Outcome::Unconfirmed;
+                }
+                (Gated::Unknown(why), _) => entry.outcome = Outcome::Unknown(why),
+                (Gated::Clear(measured), effects) => {
+                    step.estimate = measured.unwrap_or(step.estimate);
+                    entry.estimate = step.estimate;
+                    if effects == Effects::DryRun {
+                        simulated = simulated.saturating_add(step.estimate);
+                    } else {
+                        let done = execute(host, &step, ledger);
+                        entry.outcome = done.outcome;
+                        report.notes.extend(done.ledger_note);
+                    }
                 }
             }
             report.entries.push(entry);
@@ -486,6 +612,10 @@ pub fn reclaim(
     report.free_after = Some(end);
     report.reached = end >= target;
     report
+}
+
+fn cut_short(source: Source) -> String {
+    format!("{}: interrupted or out of time", source.word())
 }
 
 #[cfg(test)]

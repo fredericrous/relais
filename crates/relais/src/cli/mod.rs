@@ -71,14 +71,16 @@ use self::programme::{
     reclaim_command as programme_reclaim_command, relaunch_command as programme_relaunch_command,
     release_command as programme_release_command,
     rename_ticket_command as programme_rename_ticket_command,
-    replay_command as programme_replay_command, session_command as programme_session_command,
-    show_command as programme_show_command, tick_command as programme_tick_command,
-    unbump_command as programme_unbump_command, wait_command as programme_wait_command,
-    watch_command as programme_watch_command, AskedFor, BumpArgs as ProgrammeBumpArgs,
-    Caller as ProgrammeNotifyCaller, DriveArgs as ProgrammeDriveArgs, Fetch, Format,
-    GraphArgs as ProgrammeGraphArgs, IdsArgs as ProgrammeIdsArgs,
-    LaunchArgs as ProgrammeLaunchArgs, LaunchesArgs as ProgrammeLaunchesArgs, Listing,
-    MergeMapArgs, NewTicketArgs as ProgrammeNewTicketArgs, NotifyArgs as ProgrammeNotifyArgs,
+    replay_command as programme_replay_command,
+    repos_clone_command as programme_repos_clone_command, repos_command as programme_repos_command,
+    session_command as programme_session_command, show_command as programme_show_command,
+    tick_command as programme_tick_command, unbump_command as programme_unbump_command,
+    wait_command as programme_wait_command, watch_command as programme_watch_command, AskedFor,
+    BumpArgs as ProgrammeBumpArgs, Caller as ProgrammeNotifyCaller,
+    DriveArgs as ProgrammeDriveArgs, Fetch, Format, GraphArgs as ProgrammeGraphArgs,
+    IdsArgs as ProgrammeIdsArgs, LaunchArgs as ProgrammeLaunchArgs,
+    LaunchesArgs as ProgrammeLaunchesArgs, Listing, MergeMapArgs,
+    NewTicketArgs as ProgrammeNewTicketArgs, NotifyArgs as ProgrammeNotifyArgs,
     ReapArgs as ProgrammeReapArgs, RearmArgs as ProgrammeRearmArgs,
     ReclaimArgs as ProgrammeReclaimArgs, RelaunchArgs as ProgrammeRelaunchArgs,
     RenameTicketArgs as ProgrammeRenameTicketArgs, ReplayArgs as ProgrammeReplayArgs,
@@ -601,6 +603,16 @@ pub(crate) enum Command {
         /// Where `--probe` writes the payload
         #[arg(long = "record")]
         record: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum ReposAction {
+    /// Clone a repository back to where it was. Exit 0 when it is there
+    /// after, 1 when it could not be cloned, 2 when it is not on the list
+    Clone {
+        /// Its name on the list
+        name: String,
     },
 }
 
@@ -1155,6 +1167,11 @@ pub(crate) enum ProgrammeCommand {
     /// root in the tick's order. Exit 0 for a pass or a refusal, 1 when a
     /// pass failed, 2 on a usage error.
     ///
+    /// A repository a ticket names and that `reclaim` removed is cloned back
+    /// before the ticket starts. When the disk is too full for the clone, the
+    /// pass first frees space as `reclaim --yes` does: an idle checkout with
+    /// all of its work on origin may go.
+    ///
     /// While main's CI is red the pass launches no ticket except one with
     /// `repairs_main = true`. `RELAIS_MAIN_RED_GUARD=off` is the kill switch
     /// for this main-red guard (machine.toml `[drive] main_red_guard = false`
@@ -1294,7 +1311,13 @@ pub(crate) enum ProgrammeCommand {
     },
     /// Free regenerable disk space until free space reaches the floor plus
     /// its margin: `target/` of worktrees whose owner is gone, then each
-    /// tool's own cache cleaner, then aged entries of the temp directories. A path
+    /// tool's own cache cleaner, then aged entries of the temp directories,
+    /// then the build output of checkouts idle for a day, then those
+    /// checkouts whole. A checkout goes only when nothing works in it and
+    /// origin has all of its work; `relais programme repos clone <name>`
+    /// brings it back, and a drive does when a ticket needs it. By hand it
+    /// goes only with `--yes`; the tick, and a drive that needs the room for
+    /// a clone, need none. A path
     /// a process holds, or a probe that cannot answer, is kept. Every
     /// removal is written to `reclaimed.jsonl`. It never prompts: run
     /// `--dry-run` first to see what it would remove. Exit 0 when the target
@@ -1310,9 +1333,24 @@ pub(crate) enum ProgrammeCommand {
         /// List what would be freed; remove nothing
         #[arg(long)]
         dry_run: bool,
+        /// Remove whole idle checkouts too, once origin has all of their work
+        #[arg(long)]
+        yes: bool,
         /// Machine-readable output
         #[arg(long)]
         json: bool,
+    },
+    /// List the repositories relais may need, those it removed to make room
+    /// included, or clone one back
+    Repos {
+        /// The directory whose repositories hold the maps
+        #[arg(long, global = true)]
+        root: Option<PathBuf>,
+        /// Machine-readable output
+        #[arg(long)]
+        json: bool,
+        #[command(subcommand)]
+        action: Option<ReposAction>,
     },
     /// What the launchd job runs: `watch --all --end-dead --resume`, then
     /// `drive --all` even if the watch failed, then `notify`
@@ -3001,12 +3039,27 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
             ProgrammeCommand::Reclaim {
                 root,
                 dry_run,
+                yes,
                 json,
             } => programme_reclaim_command(&ProgrammeReclaimArgs {
                 root: root.as_deref(),
                 effects: greenlift_programme::programme::Effects::from_dry_run(dry_run),
+                removals: if yes {
+                    greenlift_programme::programme::reclaim::repository::Removals::Allowed
+                } else {
+                    greenlift_programme::programme::reclaim::repository::Removals::NotConfirmed
+                },
                 format: Format::from_json_flag(json),
             }),
+            ProgrammeCommand::Repos { root, json, action } => match action {
+                None => programme_repos_command(root.as_deref(), Format::from_json_flag(json)),
+                Some(ReposAction::Clone { .. }) if json => Err(CliError::Usage {
+                    detail: "`repos clone` has no --json output; its exit status says it".into(),
+                }),
+                Some(ReposAction::Clone { name }) => {
+                    programme_repos_clone_command(root.as_deref(), &name)
+                }
+            },
             ProgrammeCommand::Tick {
                 root,
                 dry_run,

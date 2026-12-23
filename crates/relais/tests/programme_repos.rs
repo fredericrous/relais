@@ -1,0 +1,588 @@
+//! Repositories cloned on demand (t71), through the real binary: a removed
+//! repository comes back before a ticket needs it, and one that cannot come
+//! back holds only its own ticket.
+#![cfg(unix)]
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use greenlift_core::git::git_command;
+use greenlift_core::test_support::{short_temp_dir, TempDir};
+use greenlift_programme::programme::repos::{Entry, Removed, Repos};
+
+const BIN: &str = env!("CARGO_BIN_EXE_relais");
+const APPROVED: &str =
+    "+++\nstatus = \"approved\"\napproved = \"2026-12-06\"\n+++\n# Demo\n\n## Destination\n\nShip it.\n";
+/// Every session answers at once that it is done.
+const FAKE: &str = r#"#!/bin/sh
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "--session-id" ]; then sid="$a"; fi
+  prev="$a"
+done
+printf '{"type":"result","is_error":false,"session_id":"%s","result":"DONE 1"}\n' "$sid"
+"#;
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = git_command(dir)
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+        .args([
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .output()
+        .expect("git runs");
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+fn ticket(more: &str) -> String {
+    format!(
+        "+++\ntype = \"task\"\nmode = \"afk\"\nstatus = \"open\"\nblocked_by = []\n{more}+++\n# T\n\n## Question\n\nWhich?\n"
+    )
+}
+
+struct World {
+    _scratch: TempDir,
+    base: PathBuf,
+    root: PathBuf,
+}
+
+impl World {
+    fn new(tag: &str) -> Self {
+        let scratch = short_temp_dir(&format!("repos-{tag}"));
+        let base = std::fs::canonicalize(&*scratch).expect("canonical");
+        for sub in ["root", "state", "config", "slots", "bin"] {
+            std::fs::create_dir_all(base.join(sub)).expect("dir");
+        }
+        let mode = std::fs::Permissions::from_mode;
+        std::fs::set_permissions(base.join("slots"), mode(0o700)).expect("mode");
+        std::fs::write(base.join("bin/claude"), FAKE).expect("fake");
+        std::fs::set_permissions(base.join("bin/claude"), mode(0o755)).expect("mode");
+        Self {
+            root: base.join("root"),
+            base,
+            _scratch: scratch,
+        }
+    }
+
+    /// `<root>/<name>` with these files of programme `p`, and its origin.
+    fn repository(&self, name: &str, files: &[(&str, &str)]) -> PathBuf {
+        let origin = self.origin(name);
+        let origin = origin.to_string_lossy();
+        git(&self.base, &["init", "-q", "--bare", "-b", "main", &origin]);
+        git(&self.root, &["clone", "-q", &origin, name]);
+        let path = self.root.join(name);
+        git(&path, &["checkout", "-q", "-B", "main"]);
+        std::fs::write(path.join("README.md"), name).expect("write");
+        commit_and_push(&path, files);
+        git(&path, &["remote", "set-head", "origin", "main"]);
+        path
+    }
+
+    fn origin(&self, name: &str) -> PathBuf {
+        self.base.join(format!("{name}.git"))
+    }
+
+    fn repos(&self) -> Repos {
+        Repos::in_state_dir(&self.base.join("state"))
+    }
+
+    /// Takes the checkout away, recorded as a removal at its origin's head.
+    fn remove(&self, name: &str, programmes: &[&str]) {
+        let path = self.root.join(name);
+        let entry = Entry {
+            origin: self.origin(name).to_string_lossy().into_owned(),
+            removed: Some(Removed {
+                at: 1,
+                head: git(&path, &["rev-parse", "HEAD"]),
+                programmes: programmes.iter().map(ToString::to_string).collect(),
+                ..Removed::default()
+            }),
+            failure: None,
+        };
+        self.repos()
+            .update(|repos| repos.insert(path.clone(), entry))
+            .expect("listed");
+        std::fs::remove_dir_all(&path).expect("remove");
+    }
+
+    /// Commits to origin from another machine's clone.
+    fn push_elsewhere(&self, name: &str, files: &[(&str, &str)]) {
+        let other = self.base.join(format!("{name}-elsewhere"));
+        git(
+            &self.base,
+            &[
+                "clone",
+                "-q",
+                &self.origin(name).to_string_lossy(),
+                &other.to_string_lossy(),
+            ],
+        );
+        commit_and_push(&other, files);
+    }
+
+    fn run(&self, args: &[&str]) -> (i32, String, String) {
+        said(self.command(args).output().expect("relais runs"))
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(BIN);
+        for (key, _) in std::env::vars_os() {
+            let name = key.to_string_lossy();
+            if name.starts_with("RELAIS_") || name.starts_with("CLAUDE") {
+                command.env_remove(&key);
+            }
+        }
+        let path = std::env::var("PATH").unwrap_or_default();
+        command
+            .arg("programme")
+            .args(args)
+            .current_dir(&self.base)
+            .env("RELAIS_HERDR", "off")
+            .env("PATH", format!("{}/bin:{path}", self.base.display()))
+            .env("RELAIS_PROGRAMME_ROOT", &self.root)
+            .env("RELAIS_STATE_DIR", self.base.join("state"))
+            .env("RELAIS_CONFIG_DIR", self.base.join("config"))
+            .env("RELAIS_DISK_FLOOR_GIB", "1")
+            .env("GREENGATE_HOST_SLOTS", "4")
+            .env("GREENHARNESS_SLOT_DIR", self.base.join("slots"));
+        command
+    }
+}
+
+fn said(out: Output) -> (i32, String, String) {
+    (
+        out.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+fn commit_and_push(path: &Path, files: &[(&str, &str)]) {
+    let dir = path.join("docs/programmes/p");
+    for (name, text) in files {
+        std::fs::create_dir_all(&dir).expect("dir");
+        std::fs::write(dir.join(format!("{name}.md")), text).expect("write");
+    }
+    git(path, &["add", "."]);
+    git(path, &["commit", "-q", "-m", "change"]);
+    git(path, &["push", "-q", "origin", "HEAD:main"]);
+}
+
+#[test]
+fn a_ticket_that_names_a_removed_repository_starts_after_its_clone() {
+    let world = World::new("named");
+    world.repository(
+        "alpha",
+        &[
+            ("map", APPROVED),
+            ("t1", &ticket("repos = [\"alpha\", \"beta\"]\n")),
+        ],
+    );
+    let beta = world.repository("beta", &[]);
+    world.remove("beta", &[]);
+
+    let (_, stdout, stderr) = world.run(&["drive", "--all", "--dry-run"]);
+    assert!(stdout.contains("would clone beta"), "{stdout}{stderr}");
+    assert!(!beta.exists());
+
+    let (code, stdout, stderr) = world.run(&["drive", "--all"]);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(stdout.contains("launched t1"), "{stdout}{stderr}");
+    assert!(stderr.contains("cloning beta"), "{stderr}");
+    assert!(beta.join("README.md").exists());
+}
+
+#[test]
+fn a_dead_origin_skips_its_own_ticket_and_starts_the_other() {
+    let world = World::new("dead");
+    world.repository(
+        "alpha",
+        &[
+            ("map", APPROVED),
+            ("t1", &ticket("repos = [\"beta\"]\n")),
+            ("t2", &ticket("")),
+        ],
+    );
+    world.repository("beta", &[]);
+    world.remove("beta", &[]);
+    std::fs::rename(world.origin("beta"), world.base.join("gone")).expect("rename");
+
+    let (code, stdout, stderr) = world.run(&["drive", "--all"]);
+    assert_eq!(code, 1, "{stdout}{stderr}");
+    assert!(stdout.contains("launched t2"), "{stdout}");
+    assert!(!stdout.contains("claimed t1"), "{stdout}");
+    assert!(
+        stderr.contains("skipped t1: clone of beta failed: ")
+            && stderr.contains("; retry: relais programme repos clone beta"),
+        "{stderr}"
+    );
+
+    // The next pass waits its turn, which is no failure of its own.
+    let (code, stdout, stderr) = world.run(&["drive", "--all"]);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(
+        stderr.contains("clone of beta waits: ") && stderr.contains("(next try in "),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("cloning beta"), "{stderr}");
+}
+
+#[test]
+fn a_removed_repository_is_driven_again_once_its_origin_moves() {
+    let world = World::new("moved");
+    let proposed = APPROVED.replace("approved\"\napproved = \"2026-12-06\"", "proposed\"");
+    let alpha = world.repository("alpha", &[("map", &proposed), ("t1", &ticket(""))]);
+    world.remove("alpha", &["p"]);
+
+    let (code, stdout, stderr) = world.run(&["drive", "--all"]);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(!alpha.exists(), "origin did not move: {stderr}");
+    let root = world.root.to_string_lossy().into_owned();
+    let (_, _, stderr) = world.run(&["list", "--no-fetch", "--root", &root]);
+    assert!(
+        stderr.contains(
+            "alpha is not on disk (programmes: p); bring it back: relais programme repos clone alpha"
+        ),
+        "{stderr}"
+    );
+    let (code, _, stderr) = world.run(&["bump", "alpha:p/t1", "--why", "now", "--root", &root]);
+    assert_ne!(code, 0);
+    assert!(
+        stderr.contains("relais programme repos clone alpha"),
+        "{stderr}"
+    );
+
+    world.push_elsewhere("alpha", &[("map", APPROVED)]);
+    // Asked again only after five minutes.
+    let (_, _, stderr) = world.run(&["drive", "--all"]);
+    assert!(!alpha.exists(), "{stderr}");
+    world
+        .repos()
+        .update(|repos| {
+            let removed = repos
+                .get_mut(&alpha)
+                .and_then(|entry| entry.removed.as_mut());
+            removed.expect("removed").asked = 0;
+        })
+        .expect("listed");
+    let (code, stdout, stderr) = world.run(&["drive", "--all"]);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(stdout.contains("alpha/p: launched t1"), "{stdout}{stderr}");
+}
+
+#[test]
+fn a_ticket_that_came_due_brings_its_repository_back() {
+    let world = World::new("due");
+    let alpha = world.repository(
+        "alpha",
+        &[("map", APPROVED), ("t1", &ticket("due = \"2026-12-01\"\n"))],
+    );
+    world.remove("alpha", &["p"]);
+    world
+        .repos()
+        .update(|repos| {
+            let removed = repos
+                .get_mut(&alpha)
+                .and_then(|entry| entry.removed.as_mut());
+            removed.expect("removed").wake = "2026-12-01".parse().ok();
+        })
+        .expect("listed");
+    let (code, stdout, stderr) = world.run(&["drive", "--all"]);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(stdout.contains("alpha/p: launched t1"), "{stdout}{stderr}");
+}
+
+#[test]
+fn a_repository_in_use_elsewhere_skips_the_ticket_without_a_failure() {
+    let world = World::new("busy");
+    let alpha = world.repository("alpha", &[("map", APPROVED), ("t1", &ticket(""))]);
+    let held = world.repos().hold(&alpha).expect("lock").expect("free");
+    let (code, stdout, stderr) = world.run(&["drive", "--all"]);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(stdout.contains("skipped t1: "), "{stdout}{stderr}");
+    drop(held);
+    let (_, stdout, _) = world.run(&["drive", "--all"]);
+    assert!(stdout.contains("launched t1"), "{stdout}");
+}
+
+#[test]
+fn a_hand_launch_brings_the_repository_back_or_claims_nothing() {
+    let world = World::new("launch");
+    let alpha = world.repository(
+        "alpha",
+        &[
+            ("map", "# Demo\n\n## Destination\n\nShip it.\n"),
+            ("t1", &ticket("repos = [\"beta\"]\n")),
+        ],
+    );
+    let beta = world.repository("beta", &[]);
+    world.remove("beta", &[]);
+    let dir = alpha.join("docs/programmes/p");
+    let dir = dir.to_string_lossy();
+    let driver = "0a000000-0000-4000-8000-000000000001";
+    let (code, _, stderr) = world.run(&["claim", "p", "t1", "--dir", &dir, "--session", driver]);
+    assert_eq!(code, 0, "{stderr}");
+    let launch = ["launch", "p", "t1", "--dir", &dir, "--driver", driver];
+    std::fs::rename(world.origin("beta"), world.base.join("gone")).expect("rename");
+    let (code, _, stderr) = world.run(&launch);
+    assert_eq!(code, 1, "{stderr}");
+    assert!(
+        stderr.contains("t1 not launched: clone of beta failed"),
+        "{stderr}"
+    );
+    std::fs::rename(world.base.join("gone"), world.origin("beta")).expect("rename");
+    // A person who asks again does not wait ten minutes.
+    let (code, stdout, stderr) = world.run(&launch);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(beta.exists());
+}
+
+#[test]
+fn repos_lists_and_clones_by_hand() {
+    let world = World::new("hand");
+    let alpha = world.repository("alpha", &[("map", APPROVED)]);
+    world.remove("alpha", &["p"]);
+    let (code, stdout, _) = world.run(&["repos"]);
+    assert_eq!(code, 0);
+    assert_eq!(
+        stdout,
+        format!(
+            "alpha removed\n  origin: {}\n  programmes: p\n  bring it back: relais programme repos clone alpha --root {}\n",
+            world.origin("alpha").display(),
+            world.root.display()
+        )
+    );
+    for refused in [
+        ["repos", "clone", "nope"].as_slice(),
+        &["repos", "--json", "clone", "alpha"],
+    ] {
+        let (code, _, stderr) = world.run(refused);
+        assert_eq!(code, 2, "{stderr}");
+    }
+    std::fs::write(&alpha, "a file").expect("write");
+    let (code, _, stderr) = world.run(&["repos", "clone", "alpha"]);
+    assert_eq!(code, 1, "{stderr}");
+    assert!(stderr.contains("in the way"), "{stderr}");
+    std::fs::remove_file(&alpha).expect("remove");
+    for said in ["cloned alpha", "alpha is already there"] {
+        let (code, stdout, stderr) = world.run(&["repos", "clone", "alpha"]);
+        assert_eq!(code, 0, "{stderr}");
+        assert!(stdout.starts_with(said), "{stdout}");
+    }
+    let (_, stdout, _) = world.run(&["repos", "--json"]);
+    let rows: serde_json::Value = serde_json::from_str(&stdout).expect("json");
+    assert_eq!(rows[0]["state"], "present");
+    assert_eq!(rows[0]["programmes"][0], "p");
+    // Deleted by hand: relais still knows where it came from.
+    std::fs::remove_dir_all(&alpha).expect("remove");
+    let (code, _, stderr) = world.run(&["repos", "clone", "alpha"]);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(alpha.exists());
+}
+
+#[test]
+fn what_a_kill_left_is_repaired_and_never_driven() {
+    let world = World::new("kill");
+    let alpha = world.repository("alpha", &[("map", APPROVED), ("t1", &ticket(""))]);
+    std::fs::rename(&alpha, world.root.join(".relais-removing-alpha")).expect("rename");
+    let half = world.root.join(".relais-cloning-gamma/docs/programmes/p");
+    std::fs::create_dir_all(&half).expect("dir");
+    std::fs::write(half.join("map.md"), APPROVED).expect("write");
+    git(
+        &world.root.join(".relais-cloning-gamma"),
+        &["init", "-q", "-b", "main"],
+    );
+    let (code, stdout, stderr) = world.run(&["drive", "--all"]);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(stderr.contains("put back "), "{stderr}");
+    assert!(stdout.contains("alpha/p: launched t1"), "{stdout}");
+    assert!(!stdout.contains("gamma"), "{stdout}");
+}
+
+/// The directory was renamed, so only its origin carries the written name.
+#[test]
+fn a_removed_repository_is_found_by_the_name_of_its_origin() {
+    let world = World::new("renamed");
+    let map = APPROVED;
+    let t1 = ticket("repos = [\"beta\"]\n");
+    world.repository("alpha", &[("map", map), ("t1", &t1)]);
+    let beta = world.repository("beta", &[]);
+    let local = world.root.join("beta-local");
+    std::fs::rename(&beta, &local).expect("rename");
+    let entry = Entry {
+        origin: world.origin("beta").to_string_lossy().into_owned(),
+        removed: Some(Removed::default()),
+        failure: None,
+    };
+    world
+        .repos()
+        .update(|repos| repos.insert(local.clone(), entry))
+        .expect("listed");
+    std::fs::remove_dir_all(&local).expect("remove");
+    let (code, stdout, stderr) = world.run(&["drive", "--all"]);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(stdout.contains("launched t1"), "{stdout}{stderr}");
+    assert!(local.exists() && !beta.exists(), "{stderr}");
+}
+
+#[test]
+fn a_pause_on_a_ticket_of_a_removed_repository_still_lifts() {
+    let world = World::new("pause");
+    let paused = APPROVED.replace(
+        "\n+++\n# Demo",
+        "\npause = { reason = \"later\", until = \"beta:p/t9\" }\n+++\n# Demo",
+    );
+    world.repository("alpha", &[("map", &paused), ("t1", &ticket(""))]);
+    let closed = ticket("").replace("\"open\"", "\"closed\"") + "\n## Resolution\n\nDone.\n";
+    let beta = world.repository("beta", &[("map", APPROVED), ("t9", &closed)]);
+    world.remove("beta", &["p"]);
+    let root = world.root.to_string_lossy().into_owned();
+    let (_, stdout, stderr) = world.run(&["list", "--no-fetch", "--root", &root]);
+    assert!(
+        (stdout.clone() + &stderr).contains("beta is not on disk"),
+        "{stdout}{stderr}"
+    );
+    let (code, stdout, stderr) = world.run(&["drive", "--all"]);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(beta.exists(), "{stderr}");
+    assert!(stdout.contains("alpha/p: launched t1"), "{stdout}{stderr}");
+}
+
+/// An `ssh` that never answers: git would run on after an interrupted relais.
+#[test]
+fn a_stop_during_a_clone_ends_git_and_leaves_nothing() {
+    let world = World::new("sigint");
+    let alpha = world.repository("alpha", &[]);
+    world.remove("alpha", &[]);
+    world
+        .repos()
+        .update(|repos| {
+            repos.get_mut(&alpha).expect("listed").origin = "git@nowhere.invalid:a.git".into();
+        })
+        .expect("listed");
+    let ssh = world.base.join("bin/ssh");
+    let started = world.base.join("ssh.pid");
+    let script = format!(
+        "#!/bin/sh\necho $$ > '{}'\nexec sleep 60\n",
+        started.display()
+    );
+    std::fs::write(&ssh, script).expect("write");
+    std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).expect("mode");
+
+    let child = world
+        .command(&["repos", "clone", "alpha"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("relais runs");
+    let waiting = std::time::Instant::now();
+    let pid = loop {
+        let read = std::fs::read_to_string(&started).unwrap_or_default();
+        if let Ok(pid) = read.trim().parse::<u32>() {
+            break pid;
+        }
+        assert!(waiting.elapsed().as_secs() < 60, "ssh never started");
+        std::thread::yield_now();
+    };
+    // Not INT: a test run in the background inherits it ignored.
+    let signalled = Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .expect("kill runs");
+    assert!(signalled.success());
+    let (code, _, stderr) = said(child.wait_with_output().expect("ends"));
+    assert_eq!(code, 143, "{stderr}");
+    assert!(
+        stderr.contains("interrupted; alpha was not cloned"),
+        "{stderr}"
+    );
+    let ended = std::time::Instant::now();
+    while greenlift_core::procs::alive(pid) {
+        assert!(ended.elapsed().as_secs() < 10, "git's ssh runs on");
+        std::thread::yield_now();
+    }
+    assert!(!alpha.exists() && !world.root.join(".relais-cloning-alpha").exists());
+    let entry = world.repos().read().expect("read").remove(&alpha);
+    assert_eq!(entry.expect("listed").failure, None, "a stop is no failure");
+}
+
+#[test]
+fn an_origin_that_answers_again_ends_its_row_of_failures() {
+    let world = World::new("again");
+    let alpha = world.repository("alpha", &[("map", APPROVED)]);
+    world.remove("alpha", &["p"]);
+    let gone = world.base.join("gone");
+    std::fs::rename(world.origin("alpha"), &gone).expect("rename");
+    let failure = || {
+        let entry = world.repos().read().expect("read").remove(&alpha);
+        entry.expect("listed").failure
+    };
+    let (code, _, stderr) = world.run(&["drive", "--all"]);
+    assert_eq!(code, 1, "{stderr}");
+    assert!(
+        stderr.contains("could not ask the origin of alpha"),
+        "{stderr}"
+    );
+    assert!(failure().is_some());
+    std::fs::rename(&gone, world.origin("alpha")).expect("rename");
+    world
+        .repos()
+        .update(|repos| {
+            let entry = repos.get_mut(&alpha).expect("listed");
+            entry.removed.as_mut().expect("removed").asked = 0;
+            entry.failure.as_mut().expect("failed").last = 0;
+        })
+        .expect("listed");
+    let (code, _, stderr) = world.run(&["drive", "--all"]);
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(failure(), None);
+}
+
+#[test]
+fn a_session_under_a_moved_claude_directory_keeps_its_checkout() {
+    let world = World::new("claude-dir");
+    let alpha = world.repository("alpha", &[]);
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3 * 24 * 60 * 60);
+    for name in ["logs/HEAD", "HEAD"] {
+        let file = std::fs::File::options()
+            .append(true)
+            .open(alpha.join(".git").join(name))
+            .expect("open");
+        file.set_modified(old).expect("age");
+    }
+    let slug: String = alpha
+        .to_string_lossy()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let moved = world.base.join("claude-moved");
+    let project = moved.join("projects").join(slug);
+    std::fs::create_dir_all(&project).expect("dir");
+    std::fs::write(project.join("s.jsonl"), "{}").expect("write");
+    let dry_run = |claude: Option<&Path>| {
+        let mut command = world.command(&["reclaim", "--dry-run"]);
+        command
+            .env("HOME", &world.base)
+            .env("RELAIS_DISK_FLOOR_GIB", "1000000");
+        if let Some(dir) = claude {
+            command.env("CLAUDE_CONFIG_DIR", dir);
+        }
+        let (_, stdout, stderr) = said(command.output().expect("relais runs"));
+        format!("{stdout}{stderr}")
+    };
+    let used = "alpha kept (used 0 h ago)";
+    let with = dry_run(Some(&moved));
+    assert!(with.contains(used), "{with}");
+    let without = dry_run(None);
+    assert!(!without.contains(used), "{without}");
+}

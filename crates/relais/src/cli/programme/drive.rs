@@ -31,7 +31,7 @@ use super::{Fetch, Format};
 use eligible::pass_log;
 use greenlift_core::procs::interrupt;
 pub(crate) use main_red::{GhMainCi, MainCi};
-pub(crate) use tick::{drive_command, driving, tick_command, TickArgs};
+pub(crate) use tick::{drive_command, driving, signal_outcome, tick_command, TickArgs};
 
 mod eligible;
 mod events;
@@ -151,10 +151,8 @@ const PROBE_WALL: Duration = Duration::from_secs(300);
 /// before the kill, on one line.
 fn run_bounded(command: Command, wall: Duration) -> std::io::Result<Ran> {
     use greenlift_core::procs::{run_with_timeout, Ended};
-    // holds-until: `interrupt` exposes its flag as an `AtomicBool` to pass
-    // as `cancel`; until then a signalled pass waits out its probe, at most
-    // the wall. As before: `pass_command`'s own group never got the
-    // terminal's SIGINT, and `output()` waited without any bound.
+    // No `cancel`: a signalled pass waits out its probe, at most the wall,
+    // since a claim cut short would leave the ticket in doubt.
     let end = run_with_timeout(command, wall, None, None)
         .map_err(|error| std::io::Error::other(format!("probe {error}")))?;
     let code = match end.ended {
