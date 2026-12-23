@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = ["t33-crate-programme"]
 repos = ["relais"]
 +++
@@ -19,3 +19,9 @@ repos = ["relais"]
 ## Answer looks like
 
 The script prints `CYCLES: none` for the crate, and the three gate files name it.
+
+## Resolution
+
+gist: the four child cycles of `greenlift-programme` are broken (#1139); `child-cycles-programme` runs in the Makefile and CI, and its `greengate.conf` line is added and trusted by [t39](t39-trust-child-cycles-programme-gate.md) (PR #1317). The checker reports `CYCLES: none`.
+
+decided-by: agent (ADR-0080), closed by the fold of t39, 2026-12-23; reopen: set status = "open" in docs/programmes/relais-modularise/t37-programme-children-cycles.md
