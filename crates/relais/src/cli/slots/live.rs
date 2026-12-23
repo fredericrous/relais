@@ -3,19 +3,23 @@
 //! fails. The terminal is the shared shell's ([`crate::cli::tui::shell`]).
 
 use std::io::Write;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use greenlift_core::procs::terminal;
 use greenlift_programme::programme::render::GlyphSet;
 
+use super::outside::{self, Process};
 use super::view::{self, Context, PoolView, Surface};
-use super::{now_ms, read_pools, stamp, PoolSource, SlotsReadError};
+use super::{now_ms, outside_count, read_pools, stamp, PoolSource, SlotsReadError};
 use crate::cli::tui::shell::{self, Exit, KeyRead, Screen, Typed};
 use crate::cli::tui::{Key, Palette};
 use crate::cli::{CliError, CliOutcome};
 
 const REFRESH_EVERY: Duration = Duration::from_secs(1);
 const NOTICE_FOR: Duration = Duration::from_secs(3);
+const SCAN_EVERY: Duration = Duration::from_secs(5);
 const NO_SUCH_KEY: &str = "no such key; ? for help";
 
 /// The last good read and when it was taken.
@@ -27,8 +31,64 @@ struct Good {
 /// Where one read of the pools comes from.
 type Source<'a> = &'a dyn Fn() -> Result<Vec<PoolView>, SlotsReadError>;
 
+/// How the process table is read; run off the drawing thread.
+type Scan = Arc<dyn Fn() -> Option<Vec<Process>> + Send + Sync>;
+
+/// The last process table, refreshed in the background so a slow scan never
+/// delays a key.
+struct Outside {
+    scan: Scan,
+    /// `None` before the first scan ends and after a failed one.
+    table: Option<Vec<Process>>,
+    pending: Option<Receiver<Option<Vec<Process>>>>,
+    started: Option<Instant>,
+}
+
+impl Outside {
+    fn new(scan: Scan) -> Self {
+        Self {
+            scan,
+            table: None,
+            pending: None,
+            started: None,
+        }
+    }
+
+    /// Take a finished scan, and start the next one when it is due. Never
+    /// waits.
+    fn refresh(&mut self, now: Instant) {
+        if let Some(pending) = &self.pending {
+            match pending.try_recv() {
+                Ok(table) => {
+                    self.table = table;
+                    self.pending = None;
+                }
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => {
+                    self.table = None;
+                    self.pending = None;
+                }
+            }
+        }
+        let due = self
+            .started
+            .is_none_or(|at| now.saturating_duration_since(at) >= SCAN_EVERY);
+        if due {
+            let (sender, receiver) = mpsc::channel();
+            let scan = Arc::clone(&self.scan);
+            std::thread::spawn(move || {
+                let _ = sender.send(scan()); // the viewer quit: nobody left to tell
+            });
+            self.pending = Some(receiver);
+            self.started = Some(now);
+        }
+    }
+}
+
 struct Viewer<'a> {
     source: Source<'a>,
+    outside: Outside,
+    home: Option<String>,
     glyphs: GlyphSet,
     palette: Palette,
     flag_size: (usize, usize),
@@ -112,7 +172,15 @@ impl Viewer<'_> {
                 size.1,
             );
         };
+        // A stale read's holders say nothing about a fresh process table.
+        let table = self
+            .outside
+            .table
+            .as_deref()
+            .filter(|_| self.failure.is_none());
         let context = Context {
+            outside: outside_count(table, &good.pools),
+            home: self.home.as_deref(),
             now_ms: now_ms(),
             updated: &good.updated,
             stale: self.failure.as_deref(),
@@ -143,6 +211,7 @@ impl Viewer<'_> {
             {
                 self.read();
             }
+            self.outside.refresh(Instant::now());
             if let Err(exit) = self.screen.resize(self.flag_size) {
                 return exit;
             }
@@ -175,6 +244,8 @@ pub(super) fn run(
         let source = || read_pools(sources);
         let mut viewer = Viewer {
             source: &source,
+            outside: Outside::new(Arc::new(outside::scan)),
+            home: env("HOME"),
             glyphs,
             palette,
             flag_size,
@@ -233,6 +304,8 @@ mod tests {
     fn viewer(source: Source<'_>) -> Viewer<'_> {
         Viewer {
             source,
+            outside: Outside::new(Arc::new(|| None)),
+            home: None,
             glyphs: GlyphSet::Ascii,
             palette: Palette::Mono,
             flag_size: (80, 24),
@@ -259,6 +332,7 @@ mod tests {
             holders: Vec::new(),
             unrecorded: view::Unrecorded::Counted(0),
             queue: Vec::new(),
+            admission: view::Admission::Open,
         }
     }
 
@@ -314,6 +388,82 @@ mod tests {
         let plain = painted(&|name| (name == "NO_COLOR").then(|| "1".to_string()));
         assert!(plain.contains("relais slots"));
         assert!(!plain.contains('\u{1b}'), "{plain:?}");
+    }
+
+    #[test]
+    fn the_live_frame_counts_outside_cargo_and_drops_the_row_while_stale() {
+        let reads = std::cell::Cell::new(0);
+        let source = || {
+            reads.set(reads.get() + 1);
+            match reads.get() {
+                1 => Ok(vec![pool("host slots")]),
+                _ => Err(SlotsReadError::Status {
+                    dir: "/slots".into(),
+                    source: std::io::Error::other("gone"),
+                }),
+            }
+        };
+        let mut viewer = viewer(&source);
+        viewer.outside.table = Some(outside::parse("9 1 cargo\n"));
+        let shown = |viewer: &Viewer<'_>| {
+            viewer.rows((80, 24)).iter().any(|row| {
+                let text: String = row.iter().map(|cell| cell.ch).collect();
+                text.contains("outside slots: 1 cargo command")
+            })
+        };
+        viewer.read();
+        assert!(shown(&viewer));
+        viewer.read();
+        assert!(!shown(&viewer));
+    }
+
+    /// Refresh at `now` until the scan in flight has ended.
+    fn settle(outside: &mut Outside, now: Instant) {
+        while outside.pending.is_some() {
+            outside.refresh(now);
+            std::thread::yield_now();
+        }
+    }
+
+    #[test]
+    fn a_failed_scan_leaves_no_outside_row_and_the_next_waits_five_seconds() {
+        let scans = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = Arc::clone(&scans);
+        let mut viewer = viewer(&no_pools);
+        viewer.outside = Outside::new(Arc::new(move || {
+            (counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0).then(Vec::new)
+        }));
+        let start = Instant::now();
+        viewer.outside.refresh(start);
+        settle(&mut viewer.outside, start);
+        assert!(viewer.outside.table.is_some());
+        viewer.outside.refresh(start + Duration::from_secs(4));
+        assert!(viewer.outside.pending.is_none());
+        let later = start + SCAN_EVERY;
+        viewer.outside.refresh(later);
+        settle(&mut viewer.outside, later);
+        assert!(viewer.outside.table.is_none());
+        assert_eq!(scans.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn a_hanging_scan_blocks_neither_the_refresh_nor_the_keys() {
+        let (release, blocked) = mpsc::channel::<()>();
+        let blocked = std::sync::Mutex::new(blocked);
+        let mut viewer = viewer(&no_pools);
+        viewer.outside = Outside::new(Arc::new(move || {
+            let _ = blocked.lock().map(|end| end.recv()); // the error is the release: the test dropped its end
+            None
+        }));
+        let start = Instant::now();
+        viewer.outside.refresh(start);
+        viewer.outside.refresh(start + SCAN_EVERY * 2);
+        assert!(viewer.outside.pending.is_some());
+        assert!(matches!(
+            viewer.typed(&typed(vec![Key::Quit], b"q")),
+            Some(Exit::Done)
+        ));
+        drop(release);
     }
 
     #[test]

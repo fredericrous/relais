@@ -86,19 +86,26 @@ impl World {
     }
 
     fn waiter(&self, repo: &str, command: &str) -> Waiter {
+        self.join(self.holder(repo, command))
+    }
+
+    fn join(&self, holder: Holder) -> Waiter {
         Waiter::new_in_on(
             &self.slots(),
             Sizing::Fixed(1),
             1,
-            self.holder(repo, command),
+            holder,
             Machine { cores: 6 },
         )
         .expect("join the queue")
     }
 
-    /// The one slot, held, and one job waiting behind it.
+    /// The one slot, held by a job that queued 5 s before its grant, and one
+    /// job waiting behind it.
     fn busy(&self) -> (Lease, Waiter) {
-        let mut first = self.waiter("holding-repo", "cargo holding");
+        let mut holding = self.holder("holding-repo", "cargo holding");
+        holding.started_ms -= 5_000;
+        let mut first = self.join(holding);
         let Poll::Granted(lease) = first.poll().expect("poll") else {
             panic!("a free slot admits");
         };
@@ -121,7 +128,42 @@ fn once_draws_the_holder_and_the_queued_job() {
     let frame = text(&out.stdout);
     assert!(frame.contains("holding-repo - cargo holding"), "{frame}");
     assert!(frame.contains("#1 queued-repo - cargo queued"), "{frame}");
+    assert!(frame.contains("1 of 1 running"), "{frame}");
+    assert!(frame.lines().any(|line| line == "running"), "{frame}");
+    assert!(frame.lines().any(|line| line == "waiting (1)"), "{frame}");
+    assert!(frame.contains(" - waited "), "{frame}");
     assert!(!frame.contains('\u{1b}'), "{frame:?}");
+}
+
+#[test]
+fn once_counts_the_cargo_commands_outside_the_slots() {
+    use std::os::unix::fs::PermissionsExt;
+    let world = World::new();
+    let _busy = world.busy();
+    let bin = world.root.join("bin");
+    std::fs::create_dir_all(&bin).expect("bin dir");
+    let ps = bin.join("ps");
+    std::fs::write(&ps, "#!/bin/sh\necho ' 10 1 /x/bin/cargo'\n").expect("fake ps");
+    std::fs::set_permissions(&ps, std::fs::Permissions::from_mode(0o755)).expect("executable");
+    // A loaded host can hold even this `ps` past the scan's deadline, which
+    // rightly leaves the row out: ask again.
+    let mut frame = String::new();
+    for _ in 0..10 {
+        let out = world
+            .command()
+            .env("PATH", &bin)
+            .stdin(Stdio::null())
+            .output()
+            .expect("relais runs");
+        frame = text(&out.stdout);
+        if frame.contains("outside slots") {
+            break;
+        }
+    }
+    assert!(
+        frame.contains("  outside slots: 1 cargo command\n"),
+        "{frame}"
+    );
 }
 
 #[test]
