@@ -10,7 +10,7 @@ plan-id: p-01MAG8GWGD7P9ENP6XQZ7TCT03
 
 ## Review panel
 👉 **Decide:** none — approved by the programme's approval (ticket session).
-📍 relais · 2 phases · next: Phase 1. Panel: backend, lang:rust, tui, unix (sonnet), codex.
+📍 relais · 2 phases · next: Phase 2. Panel: backend, lang:rust, tui, unix (sonnet), codex.
 **Changed by review:** plain-id guard with tests; symlinked slugs followed by both; timing thresholds.
 **Verdicts:** 1 approve, 3 approve-with-changes, codex approve-with-changes; 2 carried; words 409 → 567.
 
@@ -83,9 +83,9 @@ it looks up, so a round is not spent listing `subagents/` directories.
 - Phase 1: a test plants `<slug>/sub/x.jsonl` and a `.jsonl` outside
   `<projects>` → `find_transcript` returns `None` for the id `sub/x` and for
   the outside file's absolute path without its extension. Red without the guard.
-- Phase 1: `relais usage import --session <absent uuid>` timed with the
+- Phase 2: `relais usage import --session <absent uuid>` timed with the
   installed binary (before: 31.96 s and 12.78 s, load 83 to 149) and with the
-  branch's release build → under 1 s on the branch.
+  released binary → under 1 s.
 - Phase 2: tick start to `spend.json` written and to the first `pass:` line,
   and the round length, from the tick pane, with the load and the number of
   sessions `measure` imports. Expected: tick start to `spend.json` under
@@ -100,7 +100,14 @@ it looks up, so a round is not spent listing `subagents/` directories.
 - With the old walk put back in `find_transcript`:
   `a_transcript_below_a_slug_is_not_found` FAILED (8 passed, 1 failed); green
   again with the change.
-- clippy was deferred to CI by the busy host.
+- Not run: the plain-id test without its guard, and `Transcripts::index` on
+  the old walk. clippy was deferred to CI by the busy host.
+
+## Implementation review
+- implementation-review: approve-with-changes, Delta approve-with-changes (84k, 41 s; 36k, 31 s); all fixed.
+- backend: approve-with-changes, Delta approve (61k; 19k); deliberate: an unreadable directory stays silent, as before.
+- lang:rust: approve-with-changes, Delta approve (48k; 21k); both fixed.
+- deliberate: no feature file owns `paths.rs`; a feature file is outside this ticket.
 
 ## Full reviews (reference)
 - backend r1 approve-with-changes (36.8k, 41 s): deeper files, symlinks, thresholds, UUID test, stale comments, caption (rejected).
