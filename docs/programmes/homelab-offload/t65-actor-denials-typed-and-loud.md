@@ -22,8 +22,14 @@ code reviews raised findings that were left unfixed:
   or at a time T.
 - Missing tests: a 403 with a non-null `upstream` but empty `details`, and an
   `[egress]` line with an unreadable time.
-
-Make these changes in the module, keeping its existing tests green.
+- From t64's probe (2026-12-22, Substrate v1.1.0): a refused TCP attempt that
+  is not HTTP leaves two JSON forms the parser does not count. A ClientHello
+  that gets no reply is `leg":"clienthello"`, `chain":null`, `flags":"NR"`
+  (count it as a denial). A non-HTTP byte stream on a port is status 400,
+  `details":"http1.codec_error"`, `authority":null`; its port is on the
+  `[egress]` line beside it. Count both, taking the target from that line.
+- `bad address` is a failed lookup. Count it with the NXDOMAIN lookups, not as
+  an unknown line.
 
 ## Look at
 
