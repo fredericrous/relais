@@ -24,6 +24,7 @@ Which of these, alone or together, stops a duplicate without blocking a real new
 - `programme new-ticket` (`NewTicketCli`, `crates/relais/src/cli/mod.rs`) and the `programme check` note path (`programme/check.rs`).
 - Every place that files a ticket: the programme skill's filing text (`claude-plugin/skills/programme/SKILL.md`), the fold brief in `crates/greenlift-programme/src/programme/drive.rs`, and the inbox filing in the worktree-task skill's Handoff (`~/.claude/skills/worktree-task/SKILL.md`, outside this repository).
 - The red-main inbox dedupe in the merge-when-green skill (R&D branch, `grep -qxF`).
+- `beige-pear-file-inbox-lines-as-tickets` (`docs/programmes/follow-ups/beige-pear-file-inbox-lines-as-tickets.md`): the `programme file-inbox` verb, where options 1 (search before filing) and 3 (inbox dedupe) would live.
 - greengate f96 and its PR greenharness/greengate#839: the case that started this.
 
 ## Answer looks like
