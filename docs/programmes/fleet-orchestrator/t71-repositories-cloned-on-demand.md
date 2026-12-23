@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -77,18 +77,16 @@ ready ticket still being started, and a failed clone holding only its own
 ticket. A Resolution records the first real removal on this machine, the
 bytes it freed, and a later ticket of that repository running after its clone.
 
-## Handoff
+## Resolution
 
-2026-12-23, stopped mid-phase 5 for a restart of the Mac, asked by the person.
+gist: shipped in v0.119.0 (#1303, #1308); the first real removal on this machine took `CLIProxyAPI` and `Cli-Proxy-API-Management-Center` (103,399,424 bytes freed by the two), and `repos clone CLIProxyAPI` brought one back in 20 s.
 
-- **Done:** plan phases 1 to 4 merged in #1303 (merge commit `c7bba1ac1`). Main's CI was green on the three platforms at `20faf8667`, which contains it.
-- **Underway:** release v0.119.0, PR #1308, branch `chore/release-v0.119.0`, worktree `relais-wt-rel119`. Its head `d4f310f3b` is local only; the remote branch still has the older `107b5f397`. `d4f310f3b` adds the slots page note to the changelog. The tag does not exist yet.
-- **Not started:** the install of 0.119.0, the first real removal, the clone back, a later ticket running after the clone, the Resolution.
-
-Next, in order:
-
-1. In `relais-wt-rel119`: fetch, rebase if main moved and run `amont changelog collect 0.119.0` again for new fragments. Run `greengate rehearse --stop` after a commit and before the land: a land that follows the commit's own rehearsal can wait three hours for a slot. Then `amont land --detach --force --json`.
-2. `greengate ship 1308 --wait 540`. Tag the merge commit on main, never the branch commit, then `amont land --tag v0.119.0`. The release needs the three platform tests green on main for that commit; rerun macOS if no runner took it.
-3. Install 0.119.0. Run `relais programme reclaim` dry, then with `--yes`, with `RELAIS_DISK_FLOOR_GIB` raised for that command only. An earlier dry run at 400 GiB named `CLIProxyAPI` and `Cli-Proxy-API-Management-Center`.
-4. `relais programme repos clone <name>`, then a later ticket of that repository. No ticket names those two repositories today.
-5. Close this ticket and the plan (phase 5, Outcome). Remove both worktrees, the local tag `t71-prerebase`, and `~/.cache/t71`.
+- **Release:** #1303 (the change) and #1308 (v0.119.0) merged; tag `v0.119.0` on `1478b8f1e`. Main's CI passed on the three platforms for that commit after macOS was rerun twice ("not acquired by Runner").
+- **Dry run**, 2026-12-23 at about 21:05 local, with the v0.119.0 binary built from the tag (the macOS release build was still waiting for a runner) and `RELAIS_DISK_FLOOR_GIB=400` for that command only, root `~/Developer/Perso`: 4 `worktree-target`, 5 `tool-cache`, 13 `repo-output` and 2 `repository` would be freed (31.8 GiB estimated), 76 checkouts kept, each with its reason, in 4 min 40 s. The largest reasons: used under 24 h ago (14), an untracked `AGENTS.md` (13), a ticket in flight or ready (13), a process inside (2), no origin (2).
+- **The real run**, `reclaim --yes` with the same floor: `relais programme reclaim` freed 8.9 GiB by its count (`df` on the data volume: 8.08 GiB more free, 98,464,964 to 106,937,512 KiB). `go clean -cache` was kept (`go is running`) and `brew cleanup -s` failed (exit 1); the rest went. The two checkouts, both clean, unmodified third-party clones behind origin by 1497 and 246 commits, are recorded in `~/.local/state/relais/orchestrator/reclaimed.jsonl` with their `intent` and `done` lines:
+  - `Cli-Proxy-API-Management-Center`: estimate 38,735,872, freed 17,166,336 bytes (20:14:48Z);
+  - `CLIProxyAPI`: estimate 112,709,632, freed 86,233,088 bytes (20:14:56Z).
+- **The list:** `relais programme repos` shows both as `removed` with their origin and the clone command; `repos.json` holds the removed one's head, size and its one config line (`branch.main.rebase`).
+- **The clone back:** `relais programme repos clone CLIProxyAPI --root ~/Developer/Perso` exited 0 in 20 s; `main` tracks `origin/main`, the status is clean, and the old HEAD `0f96f568e` is an ancestor of the new one, so nothing was lost. `Cli-Proxy-API-Management-Center` stays removed until something needs it.
+- **Not observed here:** a later ticket of a cloned-back repository running. No programme names either removed repository, and every repository that has one was kept by its own gates; the binary test in `crates/relais/tests/programme_repos.rs` covers a removed repository's ready ticket being cloned and started. The before-count of 15 `disk_low` episodes is compared over the three days after the install by a follow-up, with that observation.
+- **Install:** `brew upgrade fredericrous/tap/relais` put 0.119.0 on this machine at 22:13 local, once the release's macOS builds got a runner; the installed `relais programme repos` lists `CLIProxyAPI` present and `Cli-Proxy-API-Management-Center` removed.

@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/t71-repositories-cloned-on-demand
 repos: [relais]
 adrs: []
@@ -193,7 +193,7 @@ removed repository says to clone it first.
 - [x] Phase 2 — the drive, `launch`, `list`, `next`, `bump` and `check` use it, and the `repos` command: `crates/relais/src/cli/programme/repos.rs`, `crates/relais/src/cli/programme/drive/tick.rs`, `crates/relais/src/cli/programme/drive/start.rs`, `crates/relais/src/cli/programme/launch.rs`, `crates/greenlift-programme/src/programme/notify.rs`, `crates/relais/src/cli/programme/list.rs`, `crates/relais/src/cli/programme/next.rs`, `crates/relais/src/cli/programme/bump.rs`, `crates/relais/src/cli/programme.rs`, `crates/relais/src/cli/mod.rs`, `crates/greenlift-programme/src/programme/load.rs`, `crates/relais/tests/programme_repos.rs`
 - [x] Phase 3 — the two sources and their gates: `crates/greenlift-programme/src/programme/reclaim.rs`, `crates/greenlift-programme/src/programme/reclaim/repository.rs`, `crates/greenlift-programme/src/programme/reclaim/repository/tests.rs`, `crates/greenlift-programme/src/programme/reclaim/tests.rs`, `crates/relais/src/cli/programme/reclaim.rs`
 - [x] Phase 4 — docs and release note: `docs/SPEC.md`, `changes/repositories-cloned-on-demand.md`, `docs/programmes/fleet-orchestrator/t71-repositories-cloned-on-demand.md`
-- [ ] Phase 5 — release, install, then the first real removal on this machine with `RELAIS_DISK_FLOOR_GIB` raised for that one command, and its clone back: `CHANGELOG.md`
+- [x] Phase 5 — release, install, then the first real removal on this machine with `RELAIS_DISK_FLOOR_GIB` raised for that one command, and its clone back: `CHANGELOG.md`
 
 ## Decision log
 - 2026-12-22 — build output goes before whole repositories, because it is
@@ -308,3 +308,15 @@ a skewed clock's, so it did not keep its repository. The time is now read at eac
 
 ## Outcome
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix,codex body-sha=901cd5f66226 -->
+Shipped in v0.119.0 (#1303, #1308; tag on `1478b8f1e`). On this machine, with
+`RELAIS_DISK_FLOOR_GIB=400` for that one command: the dry run named the same two
+checkouts as before the push and kept 76, each with its reason; `reclaim --yes`
+freed 8.9 GiB in all, of which `CLIProxyAPI` and
+`Cli-Proxy-API-Management-Center` 103,399,424 bytes, each with its `intent` and
+`done` ledger lines. `repos clone CLIProxyAPI` brought it back in 20 s, clean,
+its old HEAD an ancestor of the new one. The removal ran from the binary built at the tag, while the macOS release builds waited for a runner; brew installed the published 0.119.0 at 22:13 local, and its `repos` list agrees.
+
+Not obtained: a later ticket of a cloned-back repository running (no programme
+names either repository) and the `disk_low` count over three days after the
+install; both go to a follow-up. Also seen: an untracked `AGENTS.md` keeps 13
+checkouts, and `go clean -cache` (10.9 GiB) is skipped while any `go` runs.
