@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f221-rearm-held-events
 repos: [relais]
 adrs: []
@@ -11,7 +11,7 @@ plan-id: p-01MAFP239JX8GEDNPF6TW3KN2Q
 ## Review panel
 
 👉 **Decide:** none — approve if one more judgement run per named held event is enough (decided-by: agent, ADR-0080).
-📍 relais · 1 PR, after #1276 · next: implement, then re-arm t34 and t35. Panel: backend, lang:rust, tui, unix (sonnet), codex.
+📍 relais · 1 PR, after #1276 · next: re-arm t34 and t35 with the merged build. Panel: backend, lang:rust, tui, unix (sonnet), codex.
 **Changed by review:** a failed relaunch gives its claim back; a mark with no event is dropped; the store comes from the map.
 **Verdicts:** 3 approve, 2 approve-with-changes; 6 carried into implementation; words 861 → 1104 (×1.28, fixes of wrong statements); remove 0, merge 0.
 📄 Full reviews: [sidecar](2026-12-22-rerun-held-event.reviews.md)
@@ -148,5 +148,41 @@ relaunch whose launch fails, after its claim succeeded, ends the event run
 ## Code review
 
 - relais: backend, lang:rust, unix (tui left out: the new lines are fixed in this plan and tested)
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes three times, last on tree 9333914f; its last finding, the missing full run, is recorded below.
+- backend (sonnet): approve at the Delta. lang:rust (sonnet): approve at the confirming Delta.
+- unix (sonnet): approve-with-changes; low, left after the last round: `rearm --help` says 24 for any unknown id, a mistyped full id exits 2.
+- Deliberate: `RearmArgs` stays a struct; it is the flag shape #1276 merged, and clap enforces the conflicts.
+
+## Outcome
+
+| check | expected | observed |
+|---|---|---|
+| `cargo test -p relais --test programme_drive`, final code | pass | 41 passed |
+| `--test programme_relaunch`, final code | pass | 11 passed |
+| `--test it programme`, and the relais unit tests named `programme`, final code | pass | 93, and 216 + 10 passed |
+| `greenlift-programme` lib, final code | pass | 623 passed, 1 ignored |
+| `--test programme_claims` and `--test programme_launch`, final code | pass | 46 and 27 passed |
+| `cargo test -p relais -p greenlift-programme`, final code, host load 140 to 270 | pass | 3048 passed, 2 failed, both below |
+| an earlier full run of both crates' `programme` tests, host load about 850 | pass | 9 failed: 3 in the `greenlift-programme` lib, 1 relais unit test, 5 in `it`; all pass in the runs above |
+| clippy `-D warnings`, `cargo fmt --check`, final code | clean | clean |
+| pilot, copy of the live state: `rearm relais-modularise --rerun --ticket t34-chart-tool-rename-window` | marked | dry run `would re-arm d9f8ef67…`; `re-armed d9f8ef67…`; again, `already re-armed` |
+| pilot: `drive relais-modularise --dry-run` | the event runs | `would run ended d9f8ef67… on opus (re-armed)` |
+
+Deviation from Phase 1, from the code review: a mark is dropped only when its
+key is no longer listed or its ticket is not open, not whenever its key made no
+event. A budget hold, a session at work or a failed branch listing keeps it.
+
+The two failures of the full run are outside this change.
+`a_session_with_no_pid_is_found_by_its_id_in_argv` passed 3 of 3 alone.
+`bounded_change_end_to_end…` also fails alone, on the same assertion, on the
+base commit `609c27f20` built here: `coordinator status` no longer lists the
+finished run. CI passed on that base. The likely cause, not proved, is that the
+coordinator drops finished runs every 15 s and the test ran longer than that.
+
+The live re-arm of t34 and t35 needs the merged build, so its result goes in
+the pull request.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix,codex body-sha=37bfc331fb48 -->
