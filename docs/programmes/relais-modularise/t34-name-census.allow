@@ -1,0 +1,3 @@
+# Hits that may stay after the window. One ERE per line, matched against
+# "<repo>/<path>:<line>:<text>". Empty at charting: every entry is added by the
+# ticket that keeps the name, with a comment saying which program reads it.
