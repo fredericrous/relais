@@ -42,8 +42,12 @@ release is owed.
 
 ## Verification
 
-- `git diff` touches only a comment; `cargo test` passes in the pre-push gate.
+- `git diff --stat origin/main`: `runs.ts` +3 lines, all comment, and the plan.
+- `make plugin`: 630 pass, 14 fail, all 5 s timeouts in views tests (`tailRows`, watcher, observations) on a host with 17 jobs queued; none touches `drain`. Expected on a comment-only change: the same result as main under that load; CI is the judge.
 
 ## Outcome
 
-Comment added; no behaviour change.
+Comment added; no behaviour change. The cause of the unread pipe is neither
+confirmed nor ruled out: no run can spawn a successor from inside a hook
+frame in the test engine, so the hypothesis stays open and the guard stays,
+with its `holds-until:` line.
