@@ -135,10 +135,11 @@ pub(crate) fn check_command(
         eprintln!("{} problems", problems.len());
     }
     let mut warnings = analysis::warnings(&programme.map, &programme.tickets);
-    // Report-only until the CI job turns the id checks on: they print as
-    // warnings and leave the exit code alone.
+    // Report-only here: they print as warnings and leave the exit code
+    // alone. scripts/check-programmes.sh (the `programmes` CI job) is the gate.
     let allocation = id_allocation_warnings(gate, dir, fetch, with_ref)?;
     if allocation.unverified {
+        // scripts/check-programmes.sh greps this line: keep its wording.
         eprintln!(
             "unverified: id refs not fetched; run git fetch origin '+refs/programmes/ids/*:refs/programmes/ids/*'"
         );

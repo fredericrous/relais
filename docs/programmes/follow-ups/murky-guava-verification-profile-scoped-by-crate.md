@@ -17,4 +17,4 @@ relais's `verification.profiles.default` runs the whole workspace's tests, so a 
 
 ## Answer looks like
 
-A profile that runs `cargo test -p <touched crates and dependants>`, measured on two past runs
+A profile that runs `cargo test -p <touched crates and dependants>`, measured on two past runs.

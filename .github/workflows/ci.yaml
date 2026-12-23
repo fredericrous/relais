@@ -261,16 +261,22 @@ jobs:
           name: sign-result-${{ matrix.os }}
           path: ${{ runner.temp }}/sign-results/${{ matrix.os }}.json
 
-  # Ticket ids of the programme maps. Folds run in parallel, each picks the
-  # next free id from its own base, and git merges them without a conflict
-  # because they add different files. A pull request is checked on its merge
-  # result with main, so a second fold of one id fails here, not on main.
+  # Ticket ids of the programme maps (ADR-0116). Every ticket a branch adds
+  # must carry an id `relais programme new-ticket` reserved: a ref under
+  # refs/programmes/ids/<slug>/<pair> that records the file's stem. One ref
+  # names one stem, so two PRs that each pass cannot merge into a duplicate,
+  # as long as every merge waits for this job (linen-willow: make it required).
+  # Full history for the merge-base with origin/main; the id refs fetched
+  # explicitly, since checkout fetches only branches and tags.
   programmes:
     name: programmes (ticket ids are unique)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: git fetch --no-tags origin '+refs/programmes/ids/*:refs/programmes/ids/*'
       - uses: actions/cache@v4
         with:
           path: |

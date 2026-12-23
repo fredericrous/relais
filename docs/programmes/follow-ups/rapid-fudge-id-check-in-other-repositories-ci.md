@@ -19,4 +19,4 @@ relais `.github/workflows/ci.yaml` `programmes` job and `scripts/check-programme
 
 ## Answer looks like
 
-A list of the map-holding repositories, and one ticket filed with `relais programme new-ticket` in each repository's own follow-ups map (that repository's CI job is its work), or a reason that repository is left out. This ticket's own work stays in relais
+A list of the map-holding repositories, and one ticket filed with `relais programme new-ticket` in each repository's own follow-ups map (that repository's CI job is its work), or a reason that repository is left out, with its cost named: its merge race stays open. Each repository runs relais's gate (the typed check output once it exists, or the script distributed from relais), never a copy that pins the message text on its own. This ticket's own work stays in relais.
