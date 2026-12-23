@@ -1,0 +1,18 @@
+greengate-provenance-v1
+commit a6ee4b300e5e284af53e30fc045c6d9e14a61dc4
+tree e22300cc5888aca40cc73ce43223f8638c529d6c
+canon face98c555026846eb462b858dc22e3c3946c5b4
+patch ca42322b636fe643bcfd92c08633d4cf94608433
+plan docs/plans/2026-12-23-actor-denials-typed-and-loud.md 6e2895232fc84afd185e5bbc042da6231ac3ffbefcefb14a1168e73c98798cb2
+review reviewed acbf3137c6332701a19aec8f07a0e326d858f2f380e3ee539bb080a06e3743c8
+code-review backend reviewed acbf3137c6332701a19aec8f07a0e326d858f2f380e3ee539bb080a06e3743c8
+code-review lang:rust reviewed acbf3137c6332701a19aec8f07a0e326d858f2f380e3ee539bb080a06e3743c8
+preview not-required
+producer greenbelay 6.37.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAS3pxp4RXfZzARkmW57PcatUQrMoPKEKWNuPtNbm0oa
+JWh8pCyH1ouCR1tvZ7HMWp7fNRxAqbowd9BMZzIj+3CQ==
+-----END SSH SIGNATURE-----
