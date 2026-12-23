@@ -50,7 +50,7 @@ v0.118.0 by #1304). Every caller of the two, the spend reading included, gets
 this; no new index was added.
 
 Deeper files (decided-by: agent, ADR-0080): not looked for. No uuid-named
-`.jsonl` sat below a slug on 2026-12-23 (4,692 main transcripts); the 3 deeper
+`.jsonl` sat deeper than `<slug>/<id>.jsonl` on 2026-12-23 (4,692 main transcripts); the 3 deeper
 files counted here were workflow `journal.jsonl` files under `subagents/`.
 
 Measured on this Mac, 2026-12-23, before (0.117.x) and after (0.118.0):
@@ -59,7 +59,7 @@ Measured on this Mac, 2026-12-23, before (0.117.x) and after (0.118.0):
 |---|---|---|
 | `usage import --session <absent id>` | 31.96 s, 12.78 s (load 83-149) | 0.07, 0.06, 0.05 s (load 70) |
 | tick start to the spend written | 23.8 min (load about 100) | 26 s (load 31), 112 s (load 535) |
-| tick start to the first pass line | about 31 min, none printed yet (load about 100) | not captured, see below |
+| tick start to the first pass line | over 30 min, none printed when last checked (load about 100) | not captured, see below |
 | one round | 70 min (load about 100); 55 and 76 min (load not recorded) | 28 min (load 31-500), 70 min (load 535-940) |
 
 The pane's lines carry no time and the first pass line was missed. The nearest
@@ -71,7 +71,7 @@ The number of sessions `measure` imported in each round was not recorded, so
 how much of
 the change in tick-to-spend time is due to the lookup is not known.
 
-A round is still long. The lookup no longer accounts for it: the spend is
-written within two minutes. What the rest of a round is spent on was not
+A round is still long. From the 0.06 s measured for an absent id we infer that
+the lookup is no longer the cost; what the rest of a round is spent on was not
 profiled; [t60](t60-pass-loads-the-map-once.md) is one known cost.
 

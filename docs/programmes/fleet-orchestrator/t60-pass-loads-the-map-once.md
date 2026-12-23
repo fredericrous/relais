@@ -37,5 +37,6 @@ in parallel under their own drive locks with the capacity read safe for it?
 
 A merged change with a test, and a Resolution with the round time before and
 after (release binary, load stated), the git-call count of one pass, and the
-number reached against the two-minute target. The drive lock, judgement caps,
+number reached against the two-minute target, with a profile of one whole round
+and the time from the tick's start to its first pass line. The drive lock, judgement caps,
 capacity read and spend ceiling hold as before.
