@@ -3,6 +3,11 @@
 [[cli.programs]]
 build = ["cargo", "build", "-q", "--bin", "relais"]
 run = ["target/debug/relais"]
+# The build is silent after its `building` line. A cold build measured 212 s
+# and 209 s (1-min load 15-28, cargo jobs 4, 2026-12-23); the limit is three
+# times that, rounded up to 600, with an 1800 s floor (greenspotter 0.24.0;
+# older greenspotter ignores the key and keeps 600 s).
+build_timeout_seconds = 1800
 
 [size]
 # ADR-0089 code.size-signals: warn only. Defaults: ceiling 1000, growth 200 lines in 30 d,
