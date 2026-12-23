@@ -1,5 +1,5 @@
 ---
-status: done
+status: active
 branch: prog/follow-ups/f221-rearm-held-events
 repos: [relais]
 adrs: []
@@ -149,13 +149,6 @@ relaunch whose launch fails, after its claim succeeded, ends the event run
 
 - relais: backend, lang:rust, unix (tui left out: the new lines are fixed in this plan and tested)
 
-## Implementation review
-
-- implementation-review (opus): approve-with-changes three times, last on tree 9333914f; its last finding, the missing full run, is recorded below.
-- backend (sonnet): approve at the Delta. lang:rust (sonnet): approve at the confirming Delta.
-- unix (sonnet): approve-with-changes; low, left after the last round: `rearm --help` says 24 for any unknown id, a mistyped full id exits 2.
-- Deliberate: `RearmArgs` stays a struct; it is the flag shape #1276 merged, and clap enforces the conflicts.
-
 ## Outcome
 
 | check | expected | observed |
@@ -181,6 +174,14 @@ The two failures of the full run are outside this change.
 base commit `609c27f20` built here: `coordinator status` no longer lists the
 finished run. CI passed on that base. The likely cause, not proved, is that the
 coordinator drops finished runs every 15 s and the test ran longer than that.
+
+Unplanned, from CI: the Windows leg overflowed its stack twice on this branch
+(77ed8309e, c9ae8bffa) and on some runs of `main` (4c7d45b1f, 512faf6f4). clap
+builds the whole command tree on the test's thread; with this branch's flags a
+debug build needs between 1.8 and 2 MiB of the 2 MiB a Rust thread gets
+(measured on macOS). `.cargo/config.toml` now sets `RUST_MIN_STACK` to the
+8 MiB `build.rs` links for the Windows binary. Control: the same test overflows
+with 1.5 MiB there and passes with 8 MiB; 399 relais bin tests pass.
 
 The live re-arm of t34 and t35 needs the merged build, so its result goes in
 the pull request.
