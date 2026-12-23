@@ -425,6 +425,9 @@ async function drain(fx: Fx, store: Store, child: Child, stream: any) {
       // The `process.spawn` hook folds the chunks of a child it claimed. A
       // child it did not claim would be read by no one (hypothesis, not proved:
       // a successor launched from inside its predecessor's hook frame, f74).
+      // holds-until: a test engine case spawns a child outside the hook and
+      // shows this read, or run-660aa824c58f1-10c1e's cause is ruled out
+      // (then drop the guard) — the engine cannot spawn from a hook frame yet
       if (!child.hooked) await onChunk(fx, store, child, carry, step.value)
       step = await stream.next()
     }
