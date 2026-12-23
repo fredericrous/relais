@@ -32,6 +32,9 @@ code reviews raised findings that were left unfixed:
   `[egress]` line beside it. Count both, taking the target from that line.
 - `bad address` is a failed lookup. Count it with the NXDOMAIN lookups, not as
   an unknown line.
+- From flat-oyster's probe (2026-12-23): a refused `tlsPassthrough`
+  connection to a blocked address (`leg":"passthrough"`, `flags":"UH"`, no
+  status) counts as nothing. Count it as a denial.
 
 ## Look at
 
