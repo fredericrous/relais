@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -48,20 +48,18 @@ The module skips no line silently, keeps verified denials under Unknown,
 uses typed reasons and a three-state time, and has the two new tests;
 `cargo test -p relais --lib actor_denials` passes.
 
-## Handoff
+## Resolution
 
-2026-12-23, held only because run `run-6634fd14dfb0d-b455` ended
-`blocked (env_missing)`: its gate failed on
-`a_held_event_is_judged_again_once_by_the_pass_after_rearm_rerun`
-(`crates/relais/tests/programme_drive.rs:1311`), which the worker saw fail 5 of 9
-runs with `actor_denials.rs` at `HEAD`.
+gist: `relais::actor_denials::read` counts every line it cannot use, keeps verified denials under Unknown coverage, and counts the three refusal forms the probes found.
 
-The work is complete on this branch: its candidate was applied, the third form
-from flat-oyster added, 31 module tests pass, and the live-log check of the plan
-passed. Plan: `docs/plans/2026-12-23-actor-denials-typed-and-loud.md`.
+- **Skipped lines.** `Skipped { malformed, unreadable_time }` is in both coverage variants, and their text names each non-zero count with its scope. Envoy's own logger lines and their indented continuations are not malformed. Lines of other actors and lines outside the run are filtered by design and not counted.
+- **Coverage.** `DenialCoverage` is `Incomplete(Skipped)` or `Unknown { reason, skipped }`. `UnknownReason` is `LogUnread(LogReadError)`, `LogStartsAfterRun` or `NoLineForActor`. `read` takes `Result<&str, LogReadError>`. Only an unread log empties `verified`.
+- **Time.** `LineTime` is `Absent` (kept in the run's window), `Unreadable` (never in it, counted, and enough to show the actor was seen) or `At(t)`.
+- **New denial forms.** A `clienthello` with no `chain` and `NR` targets `destination`. A 400 `http1.codec_error` with no `authority` targets the last tunnel the same SAN opened, on its `[egress]` line. A `passthrough` with `UH`, no status and no upstream targets `sni`.
+- **Lookups.** `bad address` counts with the NXDOMAIN lookups.
 
-Next: merge. Open the pull request, merge on green, then write the Resolution
-(`gist:`) and set `status = "closed"`.
+Limits: two tunnels of one actor open at once can cross, and a 400 then takes the later one's target. `UH` is Envoy's "no healthy upstream", so an allowed `tlsPassthrough` host that resolves to no address reads as a denial too.
 
-leftovers:
-- file: `a_held_event_is_judged_again_once_by_the_pass_after_rearm_rerun` in `crates/relais/tests/programme_drive.rs` fails intermittently on main (5 of 9 runs under load).
+Checked on the live gateway log for `t64-probe/narrow-1797978747`: the 400s target `10.107.192.69:8317` twice and `10.111.133.163:22` once, with no malformed and no unreadable line. Plan: `docs/plans/2026-12-23-actor-denials-typed-and-loud.md`.
+
+decided-by: agent (ADR-0080); reopen: set status = "open" in docs/programmes/fleet-orchestrator/azure-shore-actor-denials-typed-and-loud.md
