@@ -23,8 +23,8 @@ The `child.hooked` guard in `drain` (claude-plugin/hooks/runs.ts) carries a
 
 ## Non-goals
 
-A test of the guard (the test engine cannot spawn a child from inside a hook
-frame), and any change of behaviour.
+A test of the guard (the test engine always routes the spawn through the hook, so
+no child is unclaimed), and any change of behaviour.
 
 ## Code review
 - relais: none — a comment only
@@ -32,7 +32,7 @@ frame), and any change of behaviour.
 ## Behaviour
 
 Decided by the agent (ADR-0080): the ticket allows a test or a `holds-until:`
-line; the engine cannot reproduce the case, so the line it is. relais#878,
+line; the engine always routes the spawn through the hook, so the line it is. relais#878,
 which added the guard, is in v0.109.0 (and every release since), so no
 release is owed.
 
@@ -43,11 +43,10 @@ release is owed.
 ## Verification
 
 - `git diff --stat origin/main`: `runs.ts` +3 lines, all comment, and the plan.
-- `make plugin` locally: 630 pass, 14 fail, all 5 s timeouts (tailRows in `transcript.test.ts`, observations in `routing.test.ts`, watcher and read-once cases in `tests/views/`), on a host with 17 jobs queued. None calls `drain`. Main was not run; the failures are load timeouts until the CI plugin job on this branch says `success`.
+- `make plugin` locally: 630 pass, 14 fail, all 5 s timeouts (tailRows in `transcript.test.ts`, observations in `routing.test.ts`, watcher and read-once cases in `tests/views/`), on a host with 17 jobs queued. The diff changes only comments, so it cannot change their behaviour. Load is the suspected cause, unconfirmed; main was not run; the CI plugin job on this branch decides.
 
 ## Outcome
 
 Comment added; no behaviour change. The cause of the unread pipe is neither
-confirmed nor ruled out: no run can spawn a successor from inside a hook
-frame in the test engine, so the hypothesis stays open and the guard stays,
+confirmed nor ruled out: the test engine always routes the spawn through the hook, so no unclaimed child exists to read, so the hypothesis stays open and the guard stays,
 with its `holds-until:` line.

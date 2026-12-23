@@ -427,7 +427,7 @@ async function drain(fx: Fx, store: Store, child: Child, stream: any) {
       // a successor launched from inside its predecessor's hook frame, f74).
       // holds-until: the f74 hypothesis is ruled out (run-660aa824c58f1-10c1e
       // has another cause), then drop the guard. Untested: the test engine
-      // cannot spawn a child from inside a hook frame.
+      // always routes the spawn through the hook, so no child is unclaimed.
       if (!child.hooked) await onChunk(fx, store, child, carry, step.value)
       step = await stream.next()
     }
