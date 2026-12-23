@@ -76,3 +76,19 @@ removal. Tests cover each gate keeping a repository, an absent repository's
 ready ticket still being started, and a failed clone holding only its own
 ticket. A Resolution records the first real removal on this machine, the
 bytes it freed, and a later ticket of that repository running after its clone.
+
+## Handoff
+
+2026-12-23, stopped mid-phase 5 for a restart of the Mac, asked by the person.
+
+- **Done:** plan phases 1 to 4 merged in #1303 (merge commit `c7bba1ac1`). Main's CI was green on the three platforms at `20faf8667`, which contains it.
+- **Underway:** release v0.119.0, PR #1308, branch `chore/release-v0.119.0`, worktree `relais-wt-rel119`. Its head `d4f310f3b` is local only; the remote branch still has the older `107b5f397`. `d4f310f3b` adds the slots page note to the changelog. The tag does not exist yet.
+- **Not started:** the install of 0.119.0, the first real removal, the clone back, a later ticket running after the clone, the Resolution.
+
+Next, in order:
+
+1. In `relais-wt-rel119`: fetch, rebase if main moved and run `amont changelog collect 0.119.0` again for new fragments. Run `greengate rehearse --stop` after a commit and before the land: a land that follows the commit's own rehearsal can wait three hours for a slot. Then `amont land --detach --force --json`.
+2. `greengate ship 1308 --wait 540`. Tag the merge commit on main, never the branch commit, then `amont land --tag v0.119.0`. The release needs the three platform tests green on main for that commit; rerun macOS if no runner took it.
+3. Install 0.119.0. Run `relais programme reclaim` dry, then with `--yes`, with `RELAIS_DISK_FLOOR_GIB` raised for that command only. An earlier dry run at 400 GiB named `CLIProxyAPI` and `Cli-Proxy-API-Management-Center`.
+4. `relais programme repos clone <name>`, then a later ticket of that repository. No ticket names those two repositories today.
+5. Close this ticket and the plan (phase 5, Outcome). Remove both worktrees, the local tag `t71-prerebase`, and `~/.cache/t71`.
