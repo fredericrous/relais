@@ -1,7 +1,7 @@
 +++
 type = "research"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = ["t33-crate-programme"]
 repos = ["relais", "decisions"]
 +++
@@ -44,14 +44,14 @@ from outside this repository? This ticket renames nothing.
 
 decided-by: agent (ADR-0080); reopen: set status = "open" in docs/programmes/relais-modularise/t34-chart-tool-rename-window.md
 
-gist: (held) one window in seven tickets: the sibling tools read both names first, then relais ships as greenlift with a one-time machine migration, then the machine cut, the fleet sweep, homelab and the fabric, and a census at 0.
+gist: one window in seven tickets: the sibling tools read both names first, then relais ships as greenlift with a one-time machine migration, then the machine cut, the fleet sweep, homelab and the fabric, and a census at 0.
 
 Charted 2026-12-23 at `fe779c8ad`. Nothing was renamed.
 
-**Held, not closed:** the inspect run behind the in-tree list,
-`run-66347326f5c01-e72d`, ended `blocked` (`admission_queue_ended`: no host
-slot progress for 1800 s while verifying a run that changed nothing). The chart
-below is complete; closing it needs only that verdict settled or waived.
+**The inspect run was waived** (decided-by: agent, ADR-0080):
+`run-66347326f5c01-e72d` changed nothing and ended `blocked` waiting for a host
+slot. Its list of in-tree names is unreviewed and nothing here rests on it:
+`LIST=1` on the census prints every in-tree hit with its `file:line`.
 
 ### The choice: how old names are read
 
@@ -97,10 +97,8 @@ names before relais writes them.
 | Commit identity `relais <relais@localhost>`, CI `ci@relais` | → `greenlift` | git, signature check | old commits stay |
 | `relais-primary`, `relais-actor(-bot)`, `relais-batch`, repo `relais-fabric` | → `greenlift-…` | homelab manifests, database, Forgejo, the fabric client | decided by that ticket |
 
-The in-tree list with `file:line` per name comes from inspect run
-`run-66347326f5c01-e72d` (its `attempt-1-result.txt`). That run ended
-`blocked` in verification, so the list is unreviewed; the rows above were
-checked by hand where they cite a file. One correction to it:
+`LIST=1` on the census gives the in-tree list with `file:line` per name; the
+rows above were checked by hand where they cite a file.
 `RELAIS_MAIN_RED_GUARD` is read at `programme/main_ci.rs:11`.
 
 ### Census
@@ -162,11 +160,11 @@ rewrites.
 
 | # | Ticket | Type, mode | Repositories | After |
 |---|---|---|---|---|
-| A | greengate and greenbelay read both names | task, afk | greengate, greenbelay | t35, t37 |
-| B | grh, the skills and chezmoi tools and homelab launchers read both names | task, afk | grh, skills, chezmoi, homelab | t35, t37 |
-| C | relais is greenlift in the tree, with `greenlift migrate` | task, afk | relais | A, B |
-| D | The repository and formula move to greenlift | task, afk | relais, homebrew-tap, relais-fabric | C |
-| E | This machine switches to greenlift | task, hitl | chezmoi | D |
-| F | The fleet's committed names follow | task, afk | every repository with a `relais.toml` | E |
-| G | homelab's and the fabric's relais names follow | task, afk | homelab, relais-fabric | E |
-| H | The census reads 0 and the old reads go | task, afk | relais, greengate, greenbelay, grh | F, G |
+| A: [pale-glen](pale-glen-greengate-and-greenbelay-read-both-names.md) | greengate and greenbelay read both names | task, afk | greengate, greenbelay | t35, t37 |
+| B: [patchy-bridge](patchy-bridge-outside-tools-read-both-names.md) | grh, the skills and chezmoi tools and homelab launchers read both names | task, afk | grh, skills, chezmoi, homelab | t35, t37 |
+| C: [super-bolt](super-bolt-relais-is-greenlift-in-the-tree.md) | relais is greenlift in the tree, with `greenlift migrate` | task, afk | relais | A, B |
+| D: [urban-timber](urban-timber-repository-and-formula-move-to-greenlift.md) | The repository and formula move to greenlift | task, afk | relais, homebrew-tap, relais-fabric | C |
+| E: [raw-fabric](raw-fabric-this-machine-switches-to-greenlift.md) | This machine switches to greenlift | task, hitl | chezmoi | D |
+| F: [yellow-sail](yellow-sail-fleet-committed-names-follow-greenlift.md) | The fleet's committed names follow | task, afk | every repository with a `relais.toml` | E |
+| G: [genial-violin](genial-violin-homelab-and-fabric-names-follow-greenlift.md) | homelab's and the fabric's relais names follow | task, afk | homelab, relais-fabric | E |
+| H: [acid-garden](acid-garden-census-at-zero-and-old-reads-removed.md) | The census reads 0 and the old reads go | task, afk | relais, greengate, greenbelay, grh | F, G |

@@ -123,6 +123,12 @@ met: the build time after a one-line edit, and the size of the largest file.
   detached live checkout (follow-ups
   [f291](../follow-ups/f291-live-checkout-detached-behind-main.md))
   ([t36](t36-split-cli-programme-files.md)).
+- Rename window (t34): one window in seven steps, with `greenlift migrate` and
+  hard-renamed data names; the outside readers accept both spellings first. The
+  tickets are [pale-glen](pale-glen-greengate-and-greenbelay-read-both-names.md), [patchy-bridge](patchy-bridge-outside-tools-read-both-names.md), [super-bolt](super-bolt-relais-is-greenlift-in-the-tree.md),
+  [urban-timber](urban-timber-repository-and-formula-move-to-greenlift.md), [raw-fabric](raw-fabric-this-machine-switches-to-greenlift.md) (hitl), [yellow-sail](yellow-sail-fleet-committed-names-follow-greenlift.md),
+  [genial-violin](genial-violin-homelab-and-fabric-names-follow-greenlift.md) and [acid-garden](acid-garden-census-at-zero-and-old-reads-removed.md)
+  ([t34](t34-chart-tool-rename-window.md)).
 
 ## Handoff
 
@@ -159,9 +165,6 @@ met: the build time after a one-line edit, and the size of the largest file.
 
 ## Not yet specified
 
-- The tool rename itself: the binary, plugin, `relais.toml` key and
-  `mcp__relais__*` ids move once, in the window t34 charts. Its tickets are
-  written from t34's Resolution.
 - File splits past t26 and t27: 45 files were over 700 production lines
   (2026-12-11). t31 (the seats split, `coordinator/seats.rs`, 909, filed from
   t23) has since split it, so it is no longer one of them. Chart
