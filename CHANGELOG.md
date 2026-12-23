@@ -8,6 +8,10 @@ missing here.
 
 ## Unreleased
 
+## v0.117.1
+
+- Re-release of v0.117.0, whose tag named the release commit instead of main's merge, so its release found no main run and published nothing. Same content.
+
 ## v0.117.0
 
 `relais programme check` asks git for the `origin` of a checkout it matches by name, so an `include`, an `insteadOf` rewrite or an uppercase `URL` key no longer hides a renamed checkout, and it names a checkout whose origin it could not read (follow-ups f359).
