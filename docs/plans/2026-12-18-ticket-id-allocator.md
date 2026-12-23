@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 plan-id: p-01MA54D2KF12BSY4PBBCY53Q9W
 branch: feat/ticket-id-allocator
 repos: [relais, decisions, skills]
@@ -276,7 +276,7 @@ rename-ticket, ids and forge-unreachable. The exact files are named in Phase 1 a
   and the verbs in `crates/relais/src/cli/programme.rs` / `cli/mod.rs` / `cli/outcome.rs`.
 - [x] Phase 3: `analysis.rs` check rules, `load.rs` ref reading and fetch,
   and the `--with-ref` flag, which ships report-only (warning). `scripts/check-programmes.sh` and the `.github/workflows/ci.yaml` job change only in Phase 4 PR 4.
-- [ ] Phase 4: text and cutover, in four PRs that land in this order.
+- [x] Phase 4: text and cutover, in four PRs that land in this order.
   1. (merged: decisions #935, ADR-0116, 2026-12-18) decisions: the ADR amending `work.programme-map` (and the stale layout-rule text). Then
      `greentopo add` refreshes relais's pack in the relais PR.
   2. relais: the programme skill, the `drive.rs` `LEFTOVERS_RULE`, `docs/SPEC.md` (the
@@ -361,6 +361,9 @@ The follow-up ticket decides which to rename and which to close.
 - 2026-12-22, read-back: `relais programme ids follow-ups` listed the nine as `reserved` (stem, date, session). `programme check docs/programmes/follow-ups --with-ref origin/main` reported no id finding.
 - 2026-12-22, claim check: `claim follow-ups <full stem>` resolved and was refused only because the tick drives follow-ups (exit 8); `release` exited 0. `claim follow-ups blue-thorn` exited 24, because claim reads the map from origin/main and the ticket was not merged yet. That source is intended; the message naming the ref it read is in rustic-stork. The bare-pair claim on a merged ticket is not observed live yet (the integration test covers it).
 - 2026-12-22, Phase 5: the plan's three items are shaggy-wigwam (numbered PRs), rapid-fudge (CI in other repositories) and pliant-crow (greenbelay's `WHERE_TO_FILE`, in greenbelay's follow-ups). The other relais tickets are review leftovers filed with them: linen-willow, beige-pear, murky-guava, shy-orchid, salty-eagle, crafty-crown, blue-thorn, rustic-stork. Phase 5 is done; Phase 4 PR 3 (skills) and PR 4 (enforcement) remain.
+- 2026-12-23, Phase 4 PR 2 follow-ups: #1282 merged as 512faf6 (the ten tickets). The release run for v0.117.0 failed (its platforms gate found no main CI on the tagged release-branch commit 01a8b3b); the release session re-tags the same content as v0.117.1 on main's merge commit.
+- 2026-12-23, Phase 4 PR 3: skills #141 (worktree-task files with `new-ticket`, names exits 0/23/8/1, an `unverified` check is not a pass); implementation review approve, then merged after v0.117.1 is published.
+- 2026-12-23, Phase 4 PR 4: `scripts/check-programmes.sh` runs `check --with-ref origin/main` and fails on a duplicate, a never-allocated id or a numbered id added after the allocator (exit 2), and on unfetched id refs (exit 23); the `programmes` job checks out with `fetch-depth: 0` and fetches `refs/programmes/ids/*`. Observed locally: this branch with the refs fetched → 0; a fixture commit adding `f999-hand-numbered.md` and `custom-ticket.md` → 2, both named; a clone without the id refs → 23. The CLI stays report-only (warnings); the script is the gate. The carried code-review findings went into the ten tickets on the same branch.
 - 2026-12-18, Phase 0: greenbelay's push guard refuses a session `git push` to a ref that is neither a branch nor a tag (`greenbelay-guard/src/push_target.rs:300-308`), so the probe could not run; nothing was pushed. The person chose:
   - the namespace is `refs/programmes/ids/<slug>/<pair>`, not `refs/relais/ids/`: it names the concept and survives the relais → greenlift rename. The decisions ADR records this as an exception to ADR-0076's tool-named rule. Every `refs/relais/ids` the review saw now reads `refs/programmes/ids`;
   - greenbelay first: one greenbelay PR and release, in which a push whose every destination is under `refs/programmes/ids/` and whose source is a parentless empty-tree commit is judged a reservation and needs no implementation review. The relais code and its tests (local bare repos) go ahead meanwhile. The live probe, the skills PR and the enforcement PR wait for that release. greengate's pre-push behaviour on such a push is checked in the same probe.
