@@ -21,7 +21,7 @@ Make grh, the skills, the chezmoi tools, the worktree sweep and homelab's launch
 
 ## Resolution
 
-gist: grh, the skills' sweep and retro, the chezmoi sweep and homelab's launchers now read both `relais` and `greenlift`; relais is unchanged.
+gist: merged in grh, skills, dotfiles and homelab: the sweep, retro-weekly, grh's catalog, chezmoi's sweep and matcher and homelab's launchers read both `relais` and `greenlift` (not yet released or installed; the retro skill's cause query stays relais-only); relais is unchanged.
 
 Plan: `docs/plans/2026-12-23-outside-tools-read-both-names.md`. One pull request
 per repository, branch `prog/relais-modularise/patchy-bridge-outside-tools-read-both-names`:
@@ -40,6 +40,13 @@ macOS jobs were never acquired by a runner; every other check green, merged on
 those), homelab #2460 on Forgejo (every check green). Not released as tags: grh
 ships `catalog.toml` with its next release, and chezmoi applies on `chezmoi
 apply`, which the machine cut (ticket E) runs.
+
+Why ticket C may start before the installs: C changes only relais's tree and
+release; nothing on this machine runs a greenlift binary until the machine cut
+(ticket E), which installs, applies chezmoi and restarts sessions. The installs
+are leftovers filed by the fold (see the report): a grh release that carries
+the catalog marker, a skills release and pin bump, and `chezmoi apply` for the
+sweep tool, each to land before E.
 
 Names these tools read that are not changed here: the retro skill's `relais:`
 cause query (reads `~/.local/state/relais` only, in relais), the Dockerfile

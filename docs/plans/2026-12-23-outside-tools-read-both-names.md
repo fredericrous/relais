@@ -1,5 +1,5 @@
 ---
-status: approved
+status: done
 branch: prog/relais-modularise/patchy-bridge-outside-tools-read-both-names
 repos: [grh, skills, chezmoi, homelab]
 ticket: relais:relais-modularise/patchy-bridge-outside-tools-read-both-names
