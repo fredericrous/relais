@@ -8,6 +8,14 @@ missing here.
 
 ## Unreleased
 
+## v0.118.0
+
+`relais programme rearm <slug> --rerun --ticket <id>` has a held drive event judged again. An event run that ended `HELD person` was final; the command marks the ticket's newest held event in `events.json` under the drive lock, and the next pass with a free run starts one more judgement run, which relaunches, closes or holds the ticket (`rearm --held` starts the ticket with no judgement). It reads the map, found from the current directory or `--dir`, and writes nothing when it refuses: exit 8 on a paused map, 3 when a live session holds the ticket, 2 when the ticket is not open or its newest event is not held. A second call prints `already re-armed`; a mark whose event no pass makes any more is dropped, and the pass says so. When `relais programme relaunch` claims a ticket but cannot launch it, it now gives that claim back and prints `"stopped": "launch_failed"` on stdout, and the event run ends `HELD wait: launch failed`, so the tick tries again instead of paging.
+
+The `programmes` CI job now enforces allocated ticket ids. `scripts/check-programmes.sh` runs `relais programme check --with-ref origin/main` with the `refs/programmes/ids/*` refs fetched, and fails (exit 2) on any ticket added since the merge-base whose id `relais programme new-ticket` did not reserve for that stem, including a numbered ticket (`f224-…`) or a name outside the word lists; it exits 23 when the id refs were not fetched. A duplicate legacy id now exits 2 as well (it was 1); 1 now means relais failed to check a map. The never-allocated message now names `relais programme rename-ticket <slug> <stem>`. A pull request that adds a numbered ticket goes red until the ticket is renamed with `relais programme rename-ticket`. Legacy numbered tickets already on main stay valid.
+
+A tick no longer walks every `subagents` directory under `~/.claude/projects` to find a session's transcript: a lookup reads only `<projects>/<slug>/<id>.jsonl`, following a symlinked slug, so a `.jsonl` deeper than that is no longer found.
+
 ## v0.117.1
 
 - Re-release of v0.117.0, whose tag named the release commit instead of main's merge, so its release found no main run and published nothing. Same content.
