@@ -4,9 +4,9 @@
 build = ["cargo", "build", "-q", "--bin", "relais"]
 run = ["target/debug/relais"]
 # The build is silent after its `building` line. A cold build measured 212 s
-# and 209 s (1-min load 15-28, cargo jobs 4, 2026-12-23); the limit is three
-# times that, rounded up to 600, with an 1800 s floor (greenspotter 0.24.0;
-# older greenspotter ignores the key and keeps 600 s).
+# and 209 s (1-min load 15 to 28, cargo jobs 4, 2026-12-23). The limit is
+# three times that, rounded up to the next multiple of 600 (1200), then raised
+# to the 1800 s floor. Read by greenspotter 0.24.0 and later.
 build_timeout_seconds = 1800
 
 [size]
