@@ -27,7 +27,8 @@ build no longer fails on a loaded host.
    requires the exact version, and the plan's own host upgrade to 0.24.0
    broke local `make lint` and `make check` for every relais session on
    this host (implementation review). decided-by: agent (ADR-0080).
-3. Close the ticket in greenspotter (its own PR).
+3. Record the result in the greenspotter ticket; it stays open until a cold
+   run holds a 1-min load of at least 24 at both ends.
 
 ## Verification
 - Cold `greenspotter cli-probe` (0.24.0, new worktree, no `target/`, limit
