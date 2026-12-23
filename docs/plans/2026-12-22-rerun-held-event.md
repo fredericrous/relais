@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f221-rearm-held-events
 repos: [relais]
 adrs: []
@@ -148,6 +148,13 @@ relaunch whose launch fails, after its claim succeeded, ends the event run
 ## Code review
 
 - relais: backend, lang:rust, unix (tui left out: the new lines are fixed in this plan and tested)
+
+## Implementation review
+
+- implementation-review (opus), backend, lang:rust and unix (sonnet): approve on tree 78a8efe7, after a round 1, its Delta and a confirming Delta.
+- Fixed: a stranded event under a `held:` Handoff never reran (backend, blocking); a flag argument; exit codes in the help; launch-failure and word-pair tests.
+- Deliberate: `RearmArgs` stays a struct, the flag shape #1276 merged; clap enforces the conflicts.
+- Left for a follow-up, older than this branch: a launcher that cannot start releases a claim the session already held.
 
 ## Features
 
