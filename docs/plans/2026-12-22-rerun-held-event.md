@@ -149,31 +149,37 @@ relaunch whose launch fails, after its claim succeeded, ends the event run
 
 - relais: backend, lang:rust, unix (tui left out: the new lines are fixed in this plan and tested)
 
+## Features
+
+- `work-programme-tickets`: the `rearm` Outcome gains `--rerun`; its Rules gain the rerun of a held event, a `held:` Handoff included, and the launch failure that ends `HELD wait`.
+
 ## Outcome
 
 | check | expected | observed |
 |---|---|---|
-| `cargo test -p relais --test programme_drive`, final code | pass | 41 passed |
-| `--test programme_relaunch`, final code | pass | 11 passed |
-| `--test it programme`, and the relais unit tests named `programme`, final code | pass | 93, and 216 + 10 passed |
-| `greenlift-programme` lib, final code | pass | 623 passed, 1 ignored |
-| `--test programme_claims` and `--test programme_launch`, final code | pass | 46 and 27 passed |
-| `cargo test -p relais -p greenlift-programme`, final code, host load 140 to 270 | pass | 3048 passed, 2 failed, both below |
-| an earlier full run of both crates' `programme` tests, host load about 850 | pass | 9 failed: 3 in the `greenlift-programme` lib, 1 relais unit test, 5 in `it`; all pass in the runs above |
+| `cargo test -p relais -p greenlift-programme`, final code (69087623a) | pass | 3051 passed, 1 failed, below |
+| in that run: `programme_drive`, `programme_relaunch`, `programme_claims`, `programme_launch` | pass | 42, 11, 46 and 27 passed |
 | clippy `-D warnings`, `cargo fmt --check`, final code | clean | clean |
+| the stranded `held:` test with its fix disabled | fails | fails: `no event to run, mark dropped` |
 | pilot, copy of the live state: `rearm relais-modularise --rerun --ticket t34-chart-tool-rename-window` | marked | dry run `would re-arm d9f8ef67…`; `re-armed d9f8ef67…`; again, `already re-armed` |
 | pilot: `drive relais-modularise --dry-run` | the event runs | `would run ended d9f8ef67… on opus (re-armed)` |
 
-Deviation from Phase 1, from the code review: a mark is dropped only when its
-key is no longer listed or its ticket is not open, not whenever its key made no
-event. A budget hold, a session at work or a failed branch listing keeps it.
+Deviations from Phase 1, from the code review:
 
-The two failures of the full run are outside this change.
-`a_session_with_no_pid_is_found_by_its_id_in_argv` passed 3 of 3 alone.
-`bounded_change_end_to_end…` also fails alone, on the same assertion, on the
-base commit `609c27f20` built here: `coordinator status` no longer lists the
-finished run. CI passed on that base. The likely cause, not proved, is that the
-coordinator drops finished runs every 15 s and the test ran longer than that.
+- a mark is dropped only when its key is no longer listed or its ticket is not
+  open, not whenever its key made no event. A budget hold, a session at work or
+  a failed branch listing keeps it;
+- a stranded event's run may hold its ticket with a `held:` Handoff, and the
+  pass left such a branch out, so the mark never fired. `pass.rs` now keeps
+  that branch head while its event is judged again
+  (`Store::stranded_judged_again`), a due retry included.
+
+The one failure is outside this change: `bounded_change_end_to_end…` fails the
+same way, alone, on the base commit `609c27f20` built here, where CI passed:
+`coordinator status` no longer lists the finished run. The likely cause, not
+proved, is that the coordinator drops finished runs every 15 s and the test ran
+longer than that. `a_session_with_no_pid_is_found_by_its_id_in_argv` failed once
+in an earlier full run, passed 3 of 3 alone and passes in the final run.
 
 Unplanned, from CI: the Windows leg overflowed its stack twice on this branch
 (77ed8309e, c9ae8bffa) and on some runs of `main` (4c7d45b1f, 512faf6f4). clap
