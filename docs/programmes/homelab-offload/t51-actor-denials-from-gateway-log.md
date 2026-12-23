@@ -71,7 +71,7 @@ The actor's own output for the same run, `MARK reach sa-token=absent kube=6/000 
 - **Verified:** each gateway-denied line for the actor's SAN in the run window (the first two table rows). Each carries the destination and the time.
 - **Suspected:** NXDOMAIN counts, taken from the actor's own output (`Could not resolve host`, curl exit 6). Only the actor's text shows them, so they are never verified, as in t10's old model for non-network lines.
 - **Incomplete, at best:** with the log read and reaching back to the run's start, coverage is Incomplete, never Complete, because a denied name leaves no line. An empty verified list is therefore not "clean" for an actor, as t10 already said for any non-Complete coverage.
-- **Unknown:** the read fails or is forbidden; the pod's creation time or the log's first line is later than the run's start (a restart or a rotation lost the beginning); or the log holds no line at all for the actor's SAN while the actor's own output shows an allowed call (the gateway never saw it, so the SAN or the pod read is wrong).
+- **Unknown:** the read fails or is forbidden; the pod's creation time is later than the run's start (a new pod lost the beginning; a container restart or a rotation does the same and is not detected, corrected 2026-12-23); or the log holds no line at all for the actor's SAN while the actor's own output shows an allowed call (the gateway never saw it, so the SAN or the pod read is wrong).
 
 `Coverage` itself does not change; the actor source feeds it and the worker-pod Hubble source (t10) stays for the pod's own traffic.
 
