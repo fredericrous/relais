@@ -434,7 +434,7 @@ continued on the existing `prog/` branches.
     held by its filing branch, #832, until the driver deleted it). Its local
     branch carries the plan commit, so `frontier` shows f82 in flight, not
     blocked: do not relaunch it before f83 closes.
-  - Dated, afk: f70 (2026-12-13), f64 and f65 (2026-12-16), f66 and f49
+  - Dated, afk: f70 (2026-12-13), f64 and f65 (2026-12-16), f49
     (2026-12-23).
 - Lessons:
   - A release branch whose CI passed can still conflict at merge when a PR
@@ -487,6 +487,8 @@ continued on the existing `prog/` branches.
 - Your steps: none.
 
 2026-12-21: filed f293 (lift the `held:` line on f292, now that blue-factory t98 closed as option A, `afk`). Nothing in Not yet specified or Out of scope changed.
+
+2026-12-23: f66 closed by PR #1311. Its Resolution counted 0 claims freed by `--end-dead` and 0 re-taken, but no relais launchd job is loaded, so the watcher has not run `--end-dead` here. Filed gutsy-desert (recount the freed claims once the watcher runs, due 2027-01-02, `afk`). Nothing in Not yet specified or Out of scope changed.
 
 ## Not yet specified
 
