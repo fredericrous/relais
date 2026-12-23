@@ -200,9 +200,9 @@ jobs:
       # to catch drift no push made, so it must never skip. The platform is
       # named, not left to the runner's default, so the leg and the
       # attestation it accepts are read in one place (`plan`'s matrix).
-      # `pre-push-cargo-test-linux` is the cluster's pass (greengate.conf,
-      # t34): a pod signs it `x86_64-linux`, so only the Linux leg can skip
-      # on it; the other legs' platforms never match it.
+      # `pre-push-cargo-test-linux` was the cluster's pass (t34), removed
+      # once relais ran in `rnd` mode: an older tree's pod signature still
+      # skips the Linux leg only; the other legs' platforms never match it.
       - id: attest
         if: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
         uses: greenharness/greensummit@v2
@@ -222,12 +222,12 @@ jobs:
           git config --global user.name "relais ci"
       - id: suite
         if: ${{ !(contains(fromJSON(steps.attest.outputs.gates || '[]'), 'pre-push-cargo-test') || contains(fromJSON(steps.attest.outputs.gates || '[]'), 'pre-push-cargo-test-linux')) }}
-        # On Linux the suite runs as greengate.conf's `cargo-test-linux` gate
-        # does: under `tini -s`, which adopts and reaps orphans (the cluster
+        # On Linux the suite runs as the removed `cargo-test-linux` gate
+        # did: under `tini -s`, which adopts and reaps orphans (the cluster
         # pod has no init that does, and four process-group tests need one). A
         # signature skips this step only for the command it signed
-        # (`ci.skip-needs-the-same-command`); scripts/test_ci_platform.py keeps
-        # the two lines equal.
+        # (`ci.skip-needs-the-same-command`), which an older tree's cluster
+        # pass ran.
         run: |
           if [ "${{ matrix.platform }}" = x86_64-linux ]; then
             sudo apt-get update
