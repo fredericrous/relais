@@ -14,7 +14,9 @@
 //!   `authority` (a non-HTTP byte stream), whose target is taken from the
 //!   actor's `[egress]` line that opened the tunnel;
 //! - JSON with `"leg":"passthrough"`, `"flags":"UH"`, no `status` and no
-//!   `upstream` (a `tlsPassthrough` connection to a blocked address);
+//!   `upstream` (a `tlsPassthrough` connection to a blocked address). `UH`
+//!   is Envoy's "no healthy upstream", so an allowed host that resolves to
+//!   no address would read the same;
 //! - t46's `[egress] ... code=403 ... peer_san=<san>` form, which no
 //!   gateway build prints today.
 //!
@@ -785,11 +787,15 @@ mod tests {
         const BLOCKED: &str = r#"{"actor":"spiffe://substrate-actor.local/worker-for-actor/fo-probe/fo-widepass-1798044314","bytes_rcvd":0,"bytes_sent":0,"dialed":"1.1.1.1:443","duration_ms":1,"flags":"UH","leg":"passthrough","sni":"localtest.me","termination":null,"time":"2026-12-23T16:46:25.753Z","upstream":null,"upstream_failure":null}"#;
         let allowed = BLOCKED.replace(r#""flags":"UH""#, r#""flags":"-""#);
         assert_ne!(allowed, BLOCKED);
+        let reached = BLOCKED.replace(r#""upstream":null"#, r#""upstream":"10.0.0.5:443""#);
+        assert_ne!(reached, BLOCKED);
+        let answered = BLOCKED.replace(r#""flags":"UH""#, r#""flags":"UH","status":503"#);
+        assert_ne!(answered, BLOCKED);
         let mut q = query("");
         q.actor_san =
             "spiffe://substrate-actor.local/worker-for-actor/fo-probe/fo-widepass-1798044314";
         q.run_start = t("2026-12-23T16:46:00Z");
-        let log = format!("{BLOCKED}\n{allowed}\n");
+        let log = format!("{BLOCKED}\n{allowed}\n{reached}\n{answered}\n");
         assert_eq!(targets(&read(&q, Ok(&log))), [Some("localtest.me")]);
     }
 
