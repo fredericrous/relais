@@ -1,0 +1,16 @@
+greengate-provenance-v1
+commit ffbd4d3c7ab5fdb92039309ba58ef7b5fd7a1a9d
+tree 8c4d186d1988503cd4957c7689bf7fdddedd9b65
+canon af29d61d5d24176d16de838418b2c4efc8f9d369
+patch 9f175717829fb1f196a7e9a756aaeba50a442cca
+plan docs/plans/2026-12-23-drain-unclaimed-child-guard.md ae195ca1f01c1e51fc8c59ff7dc414fc4688ad867223ec2a2bb5dc7a2c82666e
+review by-patch 563b4ba4ff6479377be71ca8ff8adb8a7f85a7c2a878a4489009b5aaba1cbf22
+preview not-required
+producer greenbelay 6.37.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABA2DcHJF6opv7N9/2+B1txbGLkZJ5+1GeYsZ7fnRON6O
+n5bnI4RAyRfSj064YKxlXSQJZ34oR402wnv2WwIxdTBw==
+-----END SSH SIGNATURE-----
