@@ -7,6 +7,8 @@ repos = ["relais"]
 +++
 # relais's actor denial source says what it skipped, in typed variants
 
+Moved from homelab-offload t65 on 2026-12-23, when that programme wound down. In this ticket a bare `tNN` other than its own id means a homelab-offload ticket (`../homelab-offload/`), not one of this map's.
+
 ## Question
 
 t62 landed `relais::actor_denials::read` (PR #1238). Its backend and Rust

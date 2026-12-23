@@ -7,6 +7,8 @@ repos = ["homelab", "relais"]
 +++
 # The actor image reaches a shared-state primary
 
+Moved from homelab-offload t48 on 2026-12-23, when that programme wound down. In this ticket a bare `tNN` other than its own id means a homelab-offload ticket (`../homelab-offload/`), not one of this map's.
+
 ## Question
 
 t44 settled that an actor's spend reaches the laptop through the shared counter (`shared_state = "external"`), which needs a conforming primary and the closed client (an-t13) reachable from the actor. Decide and set up the actor image's machine settings so every settle an actor makes lands on the primary.

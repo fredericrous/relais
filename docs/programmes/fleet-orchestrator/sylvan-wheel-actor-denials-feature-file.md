@@ -7,6 +7,8 @@ repos = ["relais"]
 +++
 # A feature file for the actor denial source
 
+Moved from homelab-offload t66 on 2026-12-23, when that programme wound down. In this ticket a bare `tNN` other than its own id means a homelab-offload ticket (`../homelab-offload/`), not one of this map's.
+
 ## Question
 
 t62's code review flagged `actor_denials.rs` as unmapped to any feature

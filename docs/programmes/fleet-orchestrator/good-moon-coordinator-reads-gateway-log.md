@@ -7,6 +7,8 @@ repos = ["homelab"]
 +++
 # The coordinator's grant to read the gateway log
 
+Moved from homelab-offload t63 on 2026-12-23, when that programme wound down. In this ticket a bare `tNN` other than its own id means a homelab-offload ticket (`../homelab-offload/`), not one of this map's.
+
 ## Question
 
 t51 found that `kubectl logs` on the `atenet-egress` pod needs `pods` get and

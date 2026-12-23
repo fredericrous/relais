@@ -2,10 +2,12 @@
 type = "grilling"
 mode = "hitl"
 status = "open"
-blocked_by = ["t02-remote-launcher", "t09-sandbox-floor", "t10-pod-denial-signals", "t51-actor-denials-from-gateway-log"]
+blocked_by = []
 repos = ["relais", "homelab"]
 +++
 # How the sandbox policy adapts from denials by itself
+
+Moved from homelab-offload t11 on 2026-12-23, when that programme wound down. In this ticket a bare `tNN` other than its own id means a homelab-offload ticket (`../homelab-offload/`), not one of this map's.
 
 ## Question
 
