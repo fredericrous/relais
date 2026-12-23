@@ -123,6 +123,7 @@ the ones with no open blocker):
 - [t65](t65-actor-denials-typed-and-loud.md) (relais): t62's unfixed review findings: count skipped lines, keep verified under Unknown, typed reasons and a three-state time, two tests; and t64's parser gaps: the no-reply ClientHello (`chain":null`, `NR`), the non-HTTP 400 `codec_error`, and `bad address` as a failed lookup.
 - [t66](t66-actor-denials-feature-file.md) (relais): a `features/` file mapping `actor_denials.rs`.
 - [t67](t67-probe-untested-wildcard-and-trust.md) (homelab): t64's untested forms: a `*.<domain>` pattern, loopback and metadata under `*`, full logging, and whether an actor trusts the gateway's CA.
+- [t68](t68-gateway-log-read-command-tail.md) (relais): t51's gateway log read command needs `--tail=-1`, and Loki does run, on the monitor cluster; from t63.
 
 ## Handoff
 

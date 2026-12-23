@@ -35,7 +35,11 @@ lines).
 
 ## Handoff
 
-2026-12-23, held: the grant is decided, built, reviewed and pushed, but its
+held: the Mac's mTLS client certificate for git.daddyshome.fr expired 2026-12-22
+16:22:40 GMT; renewing it needs the person's Authelia login (homelab follow-ups
+t182), and the homelab pull request cannot be opened until then.
+
+2026-12-23: the grant is decided, built, reviewed and pushed, but its
 homelab pull request cannot be opened. This Mac's client certificate for
 git.daddyshome.fr expired on 2026-12-22 16:22:40 GMT, so the Forgejo API refuses
 every call (git over SSH still works). Issuing a new one needs the person's
@@ -96,3 +100,12 @@ echo "without --tail: $($K -n ate-system logs -l app=atenet-egress -c envoy --si
 echo "one actor's denials:"; cut -d' ' -f2- $d/a | jq -cR --arg a "$2" 'fromjson?|select(.actor|tostring|endswith($a))|select((.chain=="denied") or (.status==403 and .upstream==null))|{actor,time,destination,authority,chain,status}'
 $K -n ate-system get secrets 2>&1 | head -1
 ```
+
+**Still to file in homelab follow-ups**, once t182 is done (its pull request and
+`next-id` both need the Forgejo API, so it could not be filed now). The session
+that resumes this ticket lists it under `leftovers:` as a `file` item: an `afk`
+ticket "Loki on the monitor cluster crash-loops on a full disk". `loki-0` exits
+with `mkdir /var/loki/tsdb-shipper-active/scratch: no space left on device` after
+more than 200 restarts, and homelab's Alloy is dropping log batches. Done when
+`loki-0` is Ready, a `homelab` tenant query returns fresh lines, and the cause of
+the full disk is fixed or alerted on.
