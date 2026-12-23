@@ -138,17 +138,15 @@ met: the build time after a one-line edit, and the size of the largest file.
   t38 (clap mirror, PR #1128). t37's code landed in #1139 (four cycles broken;
   the check runs in the Makefile and CI).
 - Held, with reasons:
-  - [t37](t37-programme-children-cycles.md) stays open: its
-    `child-cycles-programme` line is not in `greengate.conf`, which waits on
-    `greengate trust`. That step is the filed hitl ticket
-    [t39](t39-trust-child-cycles-programme-gate.md), with the exact line and
-    commands.
+  - [t37](t37-programme-children-cycles.md) is closed (2026-12-23): its
+    `child-cycles-programme` line is in `greengate.conf`, trusted by
+    [t39](t39-trust-child-cycles-programme-gate.md) (PR #1317).
   - [t35](t35-split-programme-crate-files.md) is closed (PR #1302): ten
     `greenlift-programme` files split, each at most 700 non-blank lines.
-  - `status` stays "approved" (approved 2026-11-26) while t37 and the rename
+  - `status` stays "approved" (approved 2026-11-26) while the rename
     tickets are open.
 - t34 is closed (2026-12-23); its eight rename tickets are filed.
-- Next: the rename window starts once t37 closes; chart the next file splits
+- Next: the rename window starts (t37 is closed); chart the next file splits
   from a fresh count of production files over 700 non-blank lines.
 - Held for the person:
   [raw-fabric](raw-fabric-this-machine-switches-to-greenlift.md) (hitl), the
