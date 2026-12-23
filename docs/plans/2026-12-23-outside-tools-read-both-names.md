@@ -38,5 +38,16 @@ and the `relais-actor` names belong to later tickets (E, G).
 
 ## Verification
 
-skills `python3 -m unittest discover -s tests`; grh `cargo test --lib skills`;
-homelab `bash scripts/substrate/ticket-launch/test-launch.sh`.
+Observed on 2026-12-23: skills `python3 -I -m unittest discover -s tests`, 317
+tests OK before the review fixes, the sweep and retro tests OK after; grh
+`cargo test --lib skills`, 12 passed (one asserts the shipped `catalog.toml`
+lists both markers); homelab `bash scripts/substrate/ticket-launch/test-launch.sh`,
+PASS including the `GREENLIFT_BIN` case; chezmoi `settings.json.tmpl` renders to
+valid JSON and the sweep template renders and compiles.
+
+Review (implementation-review): the state variable of one tool no longer hides
+the other's directory; the catalog test reads the shipped file; the retro skill
+keeps its relais-only ledger condition until the cause query reads both. Not
+changed here: greenbelay's fork rule matches only `mcp__relais__run` (ticket
+pale-glen), and the launcher's `relais programme holders` call follows the
+binary it finds.
