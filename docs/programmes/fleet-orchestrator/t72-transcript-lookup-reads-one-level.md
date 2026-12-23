@@ -68,7 +68,8 @@ start of the two rounds above. The orchestrator was stopped by the person at
 14:59, so no further round could be timed.
 
 The number of sessions `measure` imported in each round was not recorded, so
-the change in tick-to-spend time is not all attributable to the lookup.
+how much of
+the change in tick-to-spend time is due to the lookup is not known.
 
 A round is still long. The lookup no longer accounts for it: the spend is
 written within two minutes. What the rest of a round is spent on was not
