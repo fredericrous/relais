@@ -137,14 +137,15 @@ met: the build time after a one-line edit, and the size of the largest file.
     `greengate trust`. That step is the filed hitl ticket
     [t39](t39-trust-child-cycles-programme-gate.md), with the exact line and
     commands.
-  - [t34](t34-chart-tool-rename-window.md) and
-    [t35](t35-split-programme-crate-files.md) are open and afk. Their earlier
-    launches (2026-12-17) ended on a network error before any work; the front
-    matter `pause` named f210, which is closed, so the pause is cleared
-    (decided-by: agent, ADR-0080). The drive relaunches them.
-  - `status` stays "approved" (approved 2026-11-26) while t34, t35, t37 and t39
+  - [t34](t34-chart-tool-rename-window.md) is open and afk. Its earlier launch
+    (2026-12-17) ended on a network error before any work; the front matter
+    `pause` named f210, which is closed, so the pause is cleared
+    (decided-by: agent, ADR-0080). The drive relaunches it.
+  - [t35](t35-split-programme-crate-files.md) is closed (PR #1302): ten
+    `greenlift-programme` files split, each at most 700 non-blank lines.
+  - `status` stays "approved" (approved 2026-11-26) while t34, t37 and t39
     are open.
-- Next, in order: t34, with t35 beside it; then chart the next file splits from
+- Next, in order: t34; then chart the next file splits from
   a fresh count of production files over 700 non-blank lines (45 on
   2026-12-11, before t31; `cli/mod.rs` at 1438 is the largest free to split).
 - Filed from t36: lint findings on the moved code (follow-ups
@@ -166,7 +167,7 @@ met: the build time after a one-line edit, and the size of the largest file.
   (2026-12-11). t31 (the seats split, `coordinator/seats.rs`, 909, filed from
   t23) has since split it, so it is no longer one of them. Chart
   the rest a few at a time, from a fresh count. The `programme` crate files
-  are charted ([t35](t35-split-programme-crate-files.md)); `cli/programme`
+  are done ([t35](t35-split-programme-crate-files.md)); `cli/programme`
   is done ([t36](t36-split-cli-programme-files.md)).
 
 ## Out of scope
@@ -177,3 +178,6 @@ met: the build time after a one-line edit, and the size of the largest file.
 - Putting admission's shared `dispatches`, `queue` and `runs` behind a store
   type. t30 left them in `admission/mod.rs`; this is past the crate split, so
   it is filed as [f102](../follow-ups/f102-dispatch-store-owns-dispatch-queue-runs.md).
+- [Split the four waived functions t35 moved](../follow-ups/humble-pear-split-the-four-waived-functions-t35-moved.md): past the Destination, which names the largest file, not function length. The four functions carry `holds-until: 2027-03-31` waivers.
+- [Add reasons to the herdr let _ = discards](../follow-ups/iron-branch-add-reasons-to-the-herdr-let-discards.md): past the Destination; ten discards moved unchanged, and reasons on them change no file size or build time.
+- [Add a header to each split child file](../follow-ups/shy-desert-add-a-header-to-each-split-child-file.md): past the Destination; a low-severity documentation finding on the 22 child files.
