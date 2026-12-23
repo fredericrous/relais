@@ -394,6 +394,8 @@ ticket here until it is resolved or moved into a programme of its own.
   that unblock it now, a person's step
   ([f296](f296-price-claude-5-6-models.md)).
 
+- [f192](f192-raise-changelog-check-to-block.md) (2026-12-23, closed, #1292): every host that runs the pre-push hook has amont 6.3.1 or newer (laptop greengate 6.24.0; the relais-actor image runs 6.13.0 but pushes only homelab branches; the Coder and relais-primary pods run no hook), so the `changelog` check is `block`. The v0.114.0 release run concluded `success`. Filed from its answer: the probe slot wait ([square-donkey](square-donkey-cap-the-greenspotter-cli-probe-pre-push-wait-for.md)), the manifest owner ([stable-saddle](stable-saddle-name-an-owner-for-the-greengate-conf-push-gate-m.md)), clone trust ([azure-daisy](azure-daisy-accept-the-new-greengate-conf-in-every-relais-cl.md)), and the main checkout ([hidden-chess](hidden-chess-fast-forward-the-main-relais-checkout-to-origin.md)).
+
 ## Handoff
 
 2026-12-16, f172 closed by PR #1101: `features/work-programme-tickets.md`
