@@ -31,6 +31,16 @@ per repository, branch `prog/relais-modularise/patchy-bridge-outside-tools-read-
 - chezmoi: the sweep template likewise; the run-fork hook matcher accepts `mcp__(relais|greenlift)__run`; `greenlift.toml` is ignored like `relais.toml`. The `relais hook` command lines stay for the machine cut.
 - homelab: the ticket launcher takes `GREENLIFT_BIN`, else `greenlift`, else `relais`; the handoff script reads both ledgers.
 
+Merged 2026-12-24, each on its own default branch: skills
+[#168](https://github.com/greenharness/skills/pull/168) (all checks green;
+the skills sweep and retro are read from the repository, so a `grh` update
+places them), grh [#100](https://github.com/greenharness/grh/pull/100) and
+dotfiles [#84](https://github.com/fredericrous/dotfiles/pull/84) (their
+macOS jobs were never acquired by a runner; every other check green, merged on
+those), homelab #2460 on Forgejo (every check green). Not released as tags: grh
+ships `catalog.toml` with its next release, and chezmoi applies on `chezmoi
+apply`, which the machine cut (ticket E) runs.
+
 Names these tools read that are not changed here: the retro skill's `relais:`
 cause query (reads `~/.local/state/relais` only, in relais), the Dockerfile
 pin and the `relais-actor-*` names (tickets E and G).

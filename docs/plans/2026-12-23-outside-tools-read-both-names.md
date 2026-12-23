@@ -39,11 +39,11 @@ and the `relais-actor` names belong to later tickets (E, G).
 ## Verification
 
 Observed on 2026-12-23: skills `python3 -I -m unittest discover -s tests`, 317
-tests OK before the review fixes, the sweep and retro tests OK after; grh
+tests before the review fixes and 318 after, on the final commit, both OK; grh
 `cargo test --lib skills`, 12 passed (one asserts the shipped `catalog.toml`
 lists both markers); homelab `bash scripts/substrate/ticket-launch/test-launch.sh`,
 PASS including the `GREENLIFT_BIN` case; chezmoi `settings.json.tmpl` renders to
-valid JSON and the sweep template renders and compiles.
+valid JSON (the widened matcher was not exercised against a live hook) and the sweep template renders and compiles. Not checked by an input and a result: grh's e2e script (two lines of environment and exclusions, a CI job runs it) and homelab's handoff script (a one-off proof script; its binary and ledger choice is shell, read, not run).
 
 Review (implementation-review): the state variable of one tool no longer hides
 the other's directory; the catalog test reads the shipped file; the retro skill
