@@ -1203,8 +1203,8 @@ pub(crate) enum ProgrammeCommand {
     /// next drive pass with a free run starts one more model run, which
     /// relaunches, closes or holds the ticket. Refused, with nothing
     /// written: exit 8 on a paused map, 3 when a live session holds the
-    /// ticket, 2 when the ticket is not open or its event is not held, 24
-    /// when the id names no ticket or more than one.
+    /// ticket, 2 when the id is not an open ticket or its event is not
+    /// held, 24 when a word pair names no ticket or more than one.
     Rearm {
         /// The programme's slug (or `--all`)
         #[arg(required_unless_present = "all", value_parser = programme_slug)]
