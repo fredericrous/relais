@@ -1,0 +1,262 @@
+use super::super::gitgate::Gate;
+use super::super::model::MAP_FILE;
+use super::{programme_path, read_error, ProgrammeError, GIT_TIMEOUT};
+use greenlift_core::procs::{ProcessEnd, RunError};
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+/// The ticket ids (stems of the `.md` files other than `map.md`) directly
+/// in `<checkout>/docs/programmes/<slug>` on disk: the branch's own
+/// listing, whatever source the programme itself is read from. A directory
+/// absent on disk lists nothing.
+pub fn branch_ticket_ids(checkout: &Path, slug: &str) -> Result<BTreeSet<String>, ProgrammeError> {
+    let dir = programme_path(checkout, slug);
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeSet::new()),
+        Err(e) => return Err(read_error(&dir)(e)),
+    };
+    let mut ids = BTreeSet::new();
+    for entry in entries {
+        let entry = entry.map_err(read_error(&dir))?;
+        // As `Programme::load` lists tickets: a symlink to a file counts.
+        if !entry.path().is_file() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name == MAP_FILE {
+            continue;
+        }
+        if let Some(id) = name.strip_suffix(".md") {
+            ids.insert(id.to_string());
+        }
+    }
+    Ok(ids)
+}
+
+/// The merge-base of `HEAD` and `rev` in `checkout`, as a commit id.
+pub fn merge_base(gate: &Gate, checkout: &Path, rev: &str) -> Result<String, ProgrammeError> {
+    // git's own words first (a timeout reads as one), then the likely cause.
+    let base = git_stdout(
+        gate,
+        checkout,
+        &["merge-base", "--end-of-options", "HEAD", rev],
+    )
+    .map_err(|e| match e {
+        ProgrammeError::Git { repo, detail } => ProgrammeError::Git {
+            repo,
+            detail: format!(
+                "merge-base HEAD {rev}: {}; is {rev} a ref sharing history with HEAD?",
+                detail.trim_end_matches(": ")
+            ),
+        },
+        other => other,
+    })?;
+    Ok(base.trim().to_string())
+}
+
+/// The ticket ids (stems of the `.md` files directly in
+/// `docs/programmes/<slug>`, `map.md` aside) that the tree of `rev` holds.
+pub fn ticket_stems_at(
+    gate: &Gate,
+    checkout: &Path,
+    slug: &str,
+    rev: &str,
+) -> Result<BTreeSet<String>, ProgrammeError> {
+    let relative = format!("docs/programmes/{slug}/");
+    let names = git_stdout(
+        gate,
+        checkout,
+        &[
+            "ls-tree",
+            "--name-only",
+            "-z",
+            "--full-name",
+            "--end-of-options",
+            rev,
+            &relative,
+        ],
+    )?;
+    Ok(names
+        .split('\0')
+        .filter_map(|path| path.strip_prefix(relative.as_str()))
+        .filter(|name| !name.contains('/') && *name != MAP_FILE)
+        .filter_map(|name| name.strip_suffix(".md"))
+        .map(str::to_string)
+        .collect())
+}
+
+/// Why a bare word pair names no single ticket.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unresolved {
+    /// No ticket stem is the pair or starts with `<pair>-`.
+    NoMatch,
+    /// Several do (only a hand-made file makes that); each stem, sorted.
+    Ambiguous(Vec<String>),
+}
+
+/// The one resolver every programme verb that takes a ticket id uses. A bare
+/// `<adjective>-<noun>` pair maps to the one stem equal to it or starting
+/// with `<pair>-`; anything else, a full stem included, is returned
+/// unchanged for the caller's own lookup to judge.
+pub fn resolve_ticket<'a>(
+    given: &str,
+    stems: impl IntoIterator<Item = &'a str>,
+) -> Result<String, Unresolved> {
+    let is_bare_pair = super::super::words::word_pair(given)
+        .is_some_and(|(adjective, noun)| given.len() == adjective.len() + 1 + noun.len());
+    if !is_bare_pair {
+        return Ok(given.to_string());
+    }
+    let prefix = format!("{given}-");
+    let mut matches: Vec<String> = stems
+        .into_iter()
+        .filter(|stem| *stem == given || stem.starts_with(&prefix))
+        .map(str::to_string)
+        .collect();
+    matches.sort();
+    matches.dedup();
+    match matches.len() {
+        0 => Err(Unresolved::NoMatch),
+        1 => Ok(matches.remove(0)),
+        _ => Err(Unresolved::Ambiguous(matches)),
+    }
+}
+
+/// The ticket ids (stems of the `.md` files directly in
+/// `docs/programmes/<slug>`, `map.md` aside) that `rev` added since the
+/// merge-base of `HEAD` and `rev`, git being run in `checkout`. Renames
+/// are not followed: a file renamed on `rev` is an addition under its new
+/// name.
+pub fn added_since_merge_base(
+    gate: &Gate,
+    checkout: &Path,
+    slug: &str,
+    rev: &str,
+) -> Result<BTreeSet<String>, ProgrammeError> {
+    let base = merge_base(gate, checkout, rev)?;
+    let base = base.as_str();
+    let relative = format!("docs/programmes/{slug}/");
+    let names = git_stdout(
+        gate,
+        checkout,
+        &[
+            "diff",
+            "--no-renames",
+            "--name-only",
+            "--diff-filter=A",
+            &format!("--relative={relative}"),
+            "-z",
+            "--end-of-options",
+            base,
+            rev,
+            "--",
+            &relative,
+        ],
+    )?;
+    Ok(names
+        .split('\0')
+        .filter(|name| !name.contains('/') && *name != MAP_FILE)
+        .filter_map(|name| name.strip_suffix(".md"))
+        .map(str::to_string)
+        .collect())
+}
+
+/// What `git <args>` prints in `repo`.
+pub(super) fn git_stdout(
+    gate: &Gate,
+    repo: &Path,
+    args: &[&str],
+) -> Result<String, ProgrammeError> {
+    run_git(gate, repo, || {
+        let mut command = greenlift_core::git::git_command(repo);
+        command.args(args);
+        greenlift_core::procs::run_with_timeout(command, GIT_TIMEOUT, None, None)
+    })
+}
+
+/// Runs one git process under a permit of `gate` and reads its stdout: a process that could
+/// not start for lack of file descriptors is tried once more alone, and
+/// then is [`ProgrammeError::OutOfFiles`]. `run` may run twice, so it must
+/// only start a git command that reads.
+pub(super) fn run_git(
+    gate: &Gate,
+    repo: &Path,
+    run: impl FnMut() -> Result<ProcessEnd, RunError>,
+) -> Result<String, ProgrammeError> {
+    let output = run_git_ended(gate, repo, run)?;
+    if !output.ended.succeeded() {
+        return Err(git_failed(repo, &output));
+    }
+    Ok(output.stdout)
+}
+
+/// [`run_git`] without the judgement of the exit status: the caller reads
+/// the [`ProcessEnd`], for a git command whose non-zero exit is an answer.
+pub(super) fn run_git_ended(
+    gate: &Gate,
+    repo: &Path,
+    run: impl FnMut() -> Result<ProcessEnd, RunError>,
+) -> Result<ProcessEnd, ProgrammeError> {
+    #[cfg(test)]
+    if super::tests::OUT_OF_FILES.with(std::cell::Cell::get) {
+        return Err(ProgrammeError::OutOfFiles {
+            repo: repo.to_path_buf(),
+        });
+    }
+    gate.run(run, run_out_of_files)
+        .map_err(|error| run_failed(repo, &error))
+}
+
+/// The error of a git process that did not end with exit 0.
+pub(super) fn git_failed(repo: &Path, output: &ProcessEnd) -> ProgrammeError {
+    ProgrammeError::Git {
+        repo: repo.to_path_buf(),
+        detail: format!("{}: {}", output.ended.describe(), output.stderr.trim()),
+    }
+}
+
+/// Whether a git run failed for lack of file descriptors, read on the io
+/// error before it is turned into text.
+pub(super) fn run_out_of_files(error: &RunError) -> bool {
+    match error {
+        RunError::Spawn(e) | RunError::Wait(e) | RunError::PromptWrite(e) => {
+            super::super::gitgate::is_out_of_files(e)
+        }
+        RunError::ReaderPanicked(_) => false,
+    }
+}
+
+pub(super) fn run_failed(repo: &Path, error: &RunError) -> ProgrammeError {
+    let repo = repo.to_path_buf();
+    if run_out_of_files(error) {
+        ProgrammeError::OutOfFiles { repo }
+    } else {
+        ProgrammeError::Git {
+            repo,
+            detail: error.to_string(),
+        }
+    }
+}
+
+/// The absolute git common directory of the repository `dir` belongs to,
+/// which a linked worktree shares with its main checkout.
+pub fn git_common_dir(gate: &Gate, dir: &Path) -> Result<PathBuf, ProgrammeError> {
+    let printed = git_stdout(
+        gate,
+        dir,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    )?;
+    Ok(PathBuf::from(printed.trim()))
+}
+
+/// The main checkout of the repository `dir` belongs to: the parent of the
+/// git common directory, which a linked worktree shares with it.
+pub fn main_checkout(gate: &Gate, dir: &Path) -> Result<PathBuf, ProgrammeError> {
+    let common = git_common_dir(gate, dir)?;
+    let is_dot_git = common.file_name().is_some_and(|name| name == ".git");
+    match common.parent() {
+        Some(parent) if is_dot_git => Ok(parent.to_path_buf()),
+        _ => Ok(common),
+    }
+}
