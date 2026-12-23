@@ -189,10 +189,10 @@ ticket's `repos` name that is on the list as removed. `bump` of a ticket in a
 removed repository says to clone it first.
 
 ## Phases
-- [ ] Phase 1 — the list and the clone: `crates/greenlift-programme/src/programme/repos.rs`, `crates/greenlift-programme/src/programme/repos/clone.rs`, `crates/greenlift-programme/src/programme/repos/tests.rs`, `crates/greenlift-programme/src/programme/mod.rs`
-- [ ] Phase 2 — the drive, `launch`, `list`, `next`, `bump` and `check` use it, and the `repos` command: `crates/relais/src/cli/programme/repos.rs`, `crates/relais/src/cli/programme/drive/tick.rs`, `crates/relais/src/cli/programme/drive/start.rs`, `crates/relais/src/cli/programme/launch.rs`, `crates/greenlift-programme/src/programme/notify.rs`, `crates/relais/src/cli/programme/list.rs`, `crates/relais/src/cli/programme/next.rs`, `crates/relais/src/cli/programme/bump.rs`, `crates/relais/src/cli/programme.rs`, `crates/relais/src/cli/mod.rs`, `crates/greenlift-programme/src/programme/load.rs`, `crates/relais/tests/programme_repos.rs`
-- [ ] Phase 3 — the two sources and their gates: `crates/greenlift-programme/src/programme/reclaim.rs`, `crates/greenlift-programme/src/programme/reclaim/repository.rs`, `crates/greenlift-programme/src/programme/reclaim/repository/tests.rs`, `crates/greenlift-programme/src/programme/reclaim/tests.rs`, `crates/relais/src/cli/programme/reclaim.rs`
-- [ ] Phase 4 — docs and release note: `docs/SPEC.md`, `changes/repositories-cloned-on-demand.md`, `docs/programmes/fleet-orchestrator/t71-repositories-cloned-on-demand.md`
+- [x] Phase 1 — the list and the clone: `crates/greenlift-programme/src/programme/repos.rs`, `crates/greenlift-programme/src/programme/repos/clone.rs`, `crates/greenlift-programme/src/programme/repos/tests.rs`, `crates/greenlift-programme/src/programme/mod.rs`
+- [x] Phase 2 — the drive, `launch`, `list`, `next`, `bump` and `check` use it, and the `repos` command: `crates/relais/src/cli/programme/repos.rs`, `crates/relais/src/cli/programme/drive/tick.rs`, `crates/relais/src/cli/programme/drive/start.rs`, `crates/relais/src/cli/programme/launch.rs`, `crates/greenlift-programme/src/programme/notify.rs`, `crates/relais/src/cli/programme/list.rs`, `crates/relais/src/cli/programme/next.rs`, `crates/relais/src/cli/programme/bump.rs`, `crates/relais/src/cli/programme.rs`, `crates/relais/src/cli/mod.rs`, `crates/greenlift-programme/src/programme/load.rs`, `crates/relais/tests/programme_repos.rs`
+- [x] Phase 3 — the two sources and their gates: `crates/greenlift-programme/src/programme/reclaim.rs`, `crates/greenlift-programme/src/programme/reclaim/repository.rs`, `crates/greenlift-programme/src/programme/reclaim/repository/tests.rs`, `crates/greenlift-programme/src/programme/reclaim/tests.rs`, `crates/relais/src/cli/programme/reclaim.rs`
+- [x] Phase 4 — docs and release note: `docs/SPEC.md`, `changes/repositories-cloned-on-demand.md`, `docs/programmes/fleet-orchestrator/t71-repositories-cloned-on-demand.md`
 - [ ] Phase 5 — release, install, then the first real removal on this machine with `RELAIS_DISK_FLOOR_GIB` raised for that one command, and its clone back: `CHANGELOG.md`
 
 ## Decision log
@@ -204,6 +204,60 @@ removed repository says to clone it first.
   cwd then stays as it is. decided-by: agent (ADR-0080)
 - 2026-12-22 — idle is 24 h, so one repository is removed and cloned at most
   once a day. decided-by: agent (ADR-0080)
+
+- 2026-12-23 — `.relais/` is copied beside the bundle (at most 16 MiB) and the
+  clone restores it, because `<state>/runs` does not always hold its contracts:
+  old runs are pruned, and one schema-studio contract was in none of 684
+  manifests. decided-by: agent (ADR-0080)
+- 2026-12-23 — links from `PATH` directories, their `lib/node_modules`,
+  `~/.config`, `~/.config/git`, `~/.claude` and the launch agents also keep a
+  checkout: the machine's own tools are linked that way. decided-by: agent
+  (ADR-0080)
+- 2026-12-23 — `.git/info/attributes` and any note beside the inbox keep it, and
+  the `merge.programme-map` config is accepted, since a claim writes it again.
+  decided-by: agent (ADR-0080)
+- 2026-12-23 — a drive exits 1 for a clone it tried, not for one that waits for
+  its next try. decided-by: agent (ADR-0080)
+- 2026-12-23 — the two checkout sources have their own 300 s: in a dry run on
+  this machine `greenbelay board` took the whole budget of the older sources,
+  so a checkout was never reached. decided-by: agent (ADR-0080)
+
+- 2026-12-23 — by hand, `reclaim` removes a whole checkout only with `--yes`
+  (`cli.args.confirm-danger`): two reviewers asked for it, and the tick, which
+  is what the person asked for, still needs none. decided-by: agent (ADR-0080)
+- 2026-12-23 — git-lfs objects, and another clone that borrows its objects, keep a
+  checkout. A printed clone command always names `--root`, since the default
+  root depends on the current directory. decided-by: agent (ADR-0080)
+- 2026-12-23 — a clone refused for lack of room waits like a failed one: each try
+  reclaims first, which is too much to do every minute. decided-by: agent (ADR-0080)
+- 2026-12-23, after the reviews: the confirming Delta found no rework, and two
+  defects (a failed config read taken for "not set"; a catch-all over our own
+  enums). Of overrule, fix and hold, they are fixed, and the new tree gets a
+  fresh round 1. decided-by: agent (ADR-0080).
+- 2026-12-23, kept as they are: a `du` that fails records no size, so a clone
+  back assumes 1 GiB (a clone out of room fails and is tried again); run refs
+  that diverged in a hand clone stay as the person has them, and a line says so.
+- 2026-12-23, the second round 1 (no rework): fixed, among others, a repository
+  committed inside another one, whose own work no gate saw. Kept as they are:
+  a drive run by hand frees room for a clone as the tick does, and its help
+  says so (it is the same pass); a checkout deleted by hand is cloned with
+  nothing to restore; a root whose path is not UTF-8 is refused by the list.
+  decided-by: agent (ADR-0080).
+- 2026-12-23: a third prefix, `.relais-leftover-<time>-<name>`, holds the rest
+  of a deletion that failed when its repository is cloned back. It is only ever
+  deleted, never put back.
+- 2026-12-23, the last Delta left four findings, none of them a rework or a
+  loss of work. They go to the follow-ups instead of a third round 1.
+  decided-by: agent (ADR-0080).
+- 2026-12-23: the four kept findings of that Delta and `CLAUDE_CONFIG_DIR` were fixed after all, before the first push (decided-by: agent, ADR-0080): the last one weakens a gate that guards a deletion.
+- 2026-12-23: main split `load.rs` and `reclaim.rs` into modules, which moved code only. The branch was rebuilt on it as three commits, with its `load.rs` lines now in `load/origins.rs` and `load/fetch.rs`; no added line was lost (decided-by: agent, ADR-0080).
+
+## Features
+
+- `features/work-programme-tickets.md`: new Scenario
+  `### cli:relais programme repos`, and two Rules: an idle checkout goes only
+  when origin holds its work, and a removed repository is cloned back before a
+  ticket that names it is claimed.
 
 ## Verification
 - Tests on real git repositories in temp directories, one per gate, each
@@ -224,6 +278,33 @@ removed repository says to clone it first.
   names what it would remove and why it keeps the rest.
 - On this machine: one real removal, the bytes freed, the list entry, then the
   clone back and a later ticket of that repository running.
+
+### Observed before the push (2026-12-23)
+
+| check | expected | actual |
+|---|---|---|
+| gates, on real repositories (`reclaim::`) | each gate keeps the checkout | 47 tests pass |
+| the list and the clone (`repos::`) | bundle, config and killed runs repaired | 28 tests pass |
+| `programme_repos.rs`, through the binary | ready ticket started after its clone; a dead origin holds only its ticket | 13 pass |
+| `programme_drive`, `_launch`, `_bump`, `_reclaim` | no change for a present repository | 42, 27, 5 and 3 pass on the rebased tree (`_relaunch` 11) |
+| `cargo clippy --workspace --all-targets -- -D warnings` | clean | clean |
+| the binary on a scratch root: `alpha` idle, with `greengate.mode`, `refs/relais/run1` and `.relais/tasks/1.json` that origin lacks, and a `.env`; `reclaim --yes` | stays | `repository …/alpha kept (.env is ignored and only here)` |
+| the same without `.env`: `reclaim` | stays, and names `--yes` | `kept (idle and all on origin; goes only with --yes)`; the last line says `run it again with --yes to remove 1 idle checkout(s)` |
+| `reclaim --yes` | goes, recorded | the directory is gone; `repos.json` holds origin, head, config, bundle and task copy; `reclaimed.jsonl` has its `intent` and `done` lines |
+| `repos clone alpha` | as it was | exit 0; the same HEAD, `refs/relais/run1` at the same sha, `greengate.mode` `rnd`, `tasks/1.json`, a clean status |
+| `reclaim --dry-run` here, floor 400 GiB | names what it would remove and why it keeps the rest | 13 `repo-output` and 2 `repository` (`CLIProxyAPI`, `Cli-Proxy-API-Management-Center`) would be freed; each of the 75 other checkouts is kept with its reason; 8 min at a load average near 110 |
+
+Two faults were found this way and fixed: the older sources spent the whole
+budget, and a claim stamped more than a minute after the pass began was read as
+a skewed clock's, so it did not keep its repository. The time is now read at each use.
+
+## Implementation review
+
+- Two cycles (round 1, Delta, confirming Delta) by `implementation-review` (opus) and backend, lang:rust, unix, tui (sonnet): no rework; last verdicts unix approve, the others approve-with-changes. A Delta after the rebase: unix and tui approve, the others approve-with-changes.
+- Fixed: commits, worktrees, claims and inbox lines that came during a removal; repositories and stray files inside a checkout; saved copies lost on a git timeout, a half-made hand clone or a stale read; Ctrl-C in every phase.
+- Fixed after the rebase: the idle gate reads `CLAUDE_CONFIG_DIR`; an undeletable `.relais-removing-` is set aside; two "waits" lines say what to do. Last Delta: backend, unix, tui approve, the others approve-with-changes. Kept: error wording in `recover_one` and two rarer "waits" lines; `programme bumps` says `map-not-eligible` for a removed repository.
+- After the first CI run: the checkout tests are gated to unix, since three did not compile for Windows (`make lint-windows` clean).
+- Last pass: 101k, 34k, 38k, 30k and 26k tokens, 19 to 89 s. After the rebase: 92k, 44k, 39k, 27k and 25k. First pass: 244k, 89k, 83k, 88k and 73k.
 
 ## Outcome
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix,codex body-sha=901cd5f66226 -->
