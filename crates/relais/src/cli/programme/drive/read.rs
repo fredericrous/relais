@@ -4,7 +4,8 @@ use super::super::CliError;
 use super::eligible::parse_due;
 use super::main_red;
 use super::{
-    alive, ended_at, finished_answer, hold_class_of, run_seen, EndedSession, FrontierRow, Pass,
+    alive, ended_at, event_run_busy, finished_answer, hold_class_of, run_seen, EndedSession,
+    FrontierRow, Pass,
 };
 use greenlift_programme::programme::bumps::Bumps;
 use greenlift_programme::programme::drive::{
@@ -149,10 +150,54 @@ impl Pass<'_> {
         }
     }
 
+    /// Drops a `rearm --rerun` mark that can never fire (f221): its key is
+    /// no longer listed (a newer launch, a moved branch tip), or its ticket
+    /// is not open. A listed key with no event this pass (a budget hold, a
+    /// session at work, a branch listing that failed) keeps its mark. It
+    /// writes the store itself, since `settle` does not see a cleared mark.
+    pub(super) fn drop_idle_reruns(&mut self) {
+        let runs_dir = self.own_dir.join("runs");
+        let idle: Vec<String> = self
+            .events
+            .events
+            .iter()
+            .filter(|(key, entry)| {
+                let open = entry
+                    .ticket
+                    .as_ref()
+                    .is_some_and(|ticket| self.open.contains(ticket));
+                entry.rerun
+                    && !(open && self.listed.contains(*key))
+                    && !event_run_busy(entry, &runs_dir)
+            })
+            .map(|(key, _)| key.clone())
+            .collect();
+        if idle.is_empty() {
+            return;
+        }
+        for key in &idle {
+            if let Some(entry) = self.events.events.get_mut(key) {
+                entry.rerun = false;
+            }
+            self.report
+                .say(format!("re-armed {key}: no event to run, mark dropped"));
+        }
+        if self.dry_run {
+            return;
+        }
+        if let Err(error) = self.events.write(&self.store_path) {
+            self.warn(format!("could not write events.json: {error}"));
+        }
+    }
+
     /// What to do with the event of `key`, given the store and the runs.
     pub(super) fn decide(&self, key: &str) -> Decision {
         let runs_dir = self.own_dir.join("runs");
         let entry = self.events.events.get(key);
+        // Re-armed by the person (f221): one more run, whatever the last said.
+        if entry.is_some_and(|entry| entry.rerun && !event_run_busy(entry, &runs_dir)) {
+            return Decision::Rerun;
+        }
         let decision = drive::decide(entry, &|entry| run_seen(entry, &runs_dir));
         match entry {
             Some(entry)

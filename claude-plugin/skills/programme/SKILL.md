@@ -304,7 +304,10 @@ One pass, under the programme's drive lock (a busy lock skips the pass):
   with `relais programme rearm <slug> --held --ticket <id>`: the launches
   that ended before the release stop pinning it, and the next pass starts it
   (on its `prog/` branch when one exists) once no judgement run of it is at
-  work; that launch clears the release. A hand `claim`, `launch` or
+  work; that launch clears the release. To have the hold judged again
+  instead, `relais programme rearm <slug> --rerun --ticket <id>`: the next
+  pass runs one more model run for the held event, which relaunches, closes
+  or holds the ticket. A hand `claim`, `launch` or
   `relaunch` there exits 8 and names this command. On a hand-driven map (no
   front matter), `relais programme relaunch <slug> <id>` claims it and
   launches it detached; it never steals, and prints JSON facts when a live

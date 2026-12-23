@@ -876,6 +876,9 @@ pub(crate) enum ProgrammeCommand {
     /// `RELAIS_SESSION_ID`, else `CLAUDE_CODE_SESSION_ID`. The pause, the
     /// tick-driven refusal (exit 8; `RELAIS_DRIVE_PASS=1` in a drive pass, or `RELAIS_DRIVE_GRANT=<slug>/<id>` on an event run) and
     /// the kill switch are those of `claim` and `launch`. Prints `started <id>`.
+    /// When the claim succeeded and the launch did not, the claim is given
+    /// back and the JSON line says `launch_failed`; the exit code and the
+    /// reason on stderr are the launch's own.
     Relaunch {
         /// The programme's slug (or a path ending docs/programmes/<slug>)
         #[arg(value_parser = programme_slug)]
@@ -1195,6 +1198,14 @@ pub(crate) enum ProgrammeCommand {
     /// keep it from the frontier, so the next drive pass starts it (on its
     /// branch when one exists). It re-arms no given-up event. Exit 2 when no
     /// event names the ticket, listing the ones that do.
+    ///
+    /// `--rerun --ticket <id>` has a held event judged again instead: the
+    /// next drive pass with a free run starts one more model run, which
+    /// relaunches, closes or holds the ticket. Refused, with nothing
+    /// written: exit 8 on a paused map, 3 when a live session holds the
+    /// ticket, 2 when the id is not an open ticket, is released or has no
+    /// held event, 24 when a word pair names no ticket or more than one, 1
+    /// while a drive pass holds the lock (try again).
     Rearm {
         /// The programme's slug (or `--all`)
         #[arg(required_unless_present = "all", value_parser = programme_slug)]
@@ -1219,6 +1230,17 @@ pub(crate) enum ProgrammeCommand {
             conflicts_with_all = ["all", "from", "to"]
         )]
         held: bool,
+        /// Judge a held ticket's event again (needs `--ticket`)
+        #[arg(
+            long,
+            requires = "ticket",
+            requires = "slug",
+            conflicts_with_all = ["all", "from", "to", "held"]
+        )]
+        rerun: bool,
+        /// With `--rerun`: the programme's directory (default docs/programmes/<slug>)
+        #[arg(long, requires = "rerun")]
+        dir: Option<PathBuf>,
         /// Print what would be re-armed; write nothing
         #[arg(long)]
         dry_run: bool,
@@ -2934,6 +2956,8 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 to,
                 ticket,
                 held,
+                rerun,
+                dir,
                 dry_run,
                 json,
             } => programme_rearm_command(&ProgrammeRearmArgs {
@@ -2942,6 +2966,8 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 to: to.as_deref(),
                 ticket: ticket.as_deref(),
                 held,
+                rerun,
+                dir: dir.as_deref(),
                 dry_run,
                 format: Format::from_json_flag(json),
             }),

@@ -213,7 +213,8 @@ impl Event {
 /// The event of an open ticket parked in flight with nobody on it (t46), if
 /// it makes one: `head` is its branch's newest head, `launched_at` its newest
 /// launch's start. The caller has ruled out a live claim, a running session,
-/// a launch whose own event exists and a `held:` Handoff. The newest of the branch
+/// a launch whose own event exists and a `held:` Handoff (unless the head's
+/// event is being judged again, f221). The newest of the branch
 /// commit and the launch must be over a day old; merged work is briefed as
 /// "close the ticket or say why not".
 pub fn stranded_event(head: &RefHead, launched_at: Option<i64>, now: i64) -> Option<Event> {
@@ -400,6 +401,11 @@ pub struct Entry {
     /// How many times a `HELD wait` answer of this event was re-run (t45).
     #[serde(default)]
     pub waits: u32,
+    /// `rearm --rerun` asked for one more judgement run of this held event
+    /// (f221). The run that follows replaces the entry, so the mark is spent.
+    /// An older relais that rewrites the store drops it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rerun: bool,
 }
 
 /// A failed run of an event, kept when another run replaced it.
@@ -442,8 +448,52 @@ impl Entry {
             drift_hold: false,
             left_checked: false,
             waits: 0,
+            rerun: false,
         }
     }
+
+    /// Whether the entry is held: its judgement run is over and the pass
+    /// recorded the ticket as still held, so no pass runs it again.
+    fn is_held(&self) -> bool {
+        let holds_a_ticket = match self.kind {
+            EventKind::Held | EventKind::Ended => true,
+            EventKind::Done
+            | EventKind::Drained
+            | EventKind::Relay
+            | EventKind::Waiting
+            | EventKind::MainRed => false,
+        };
+        holds_a_ticket && self.state == RunState::Started && self.emitted
+    }
+
+    /// Whether the event is being judged again (f221): re-armed, or given
+    /// another run that is not settled: its hold is not recorded, or it
+    /// failed and a retry is due.
+    fn is_judged_again(&self, seen: &dyn Fn(&Self) -> RunSeen) -> bool {
+        self.rerun
+            || (!self.earlier.is_empty()
+                && (!self.emitted || decide(Some(self), seen) != Decision::Skip))
+    }
+}
+
+/// Why `rearm --rerun` marks nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RerunRefusal {
+    /// No event names the ticket.
+    NoEvent,
+    /// The ticket's newest event is not held.
+    NotHeld,
+    /// The ticket is released (`rearm --held`): its launch makes no event,
+    /// so a mark could not fire.
+    Released,
+}
+
+/// What `rearm --rerun` found for a ticket: the held event's key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Rerun {
+    Marked(String),
+    /// The event was marked before; nothing changed.
+    Already(String),
 }
 
 fn one() -> u32 {
@@ -766,7 +816,63 @@ impl Store {
             return false;
         }
         self.released.insert(ticket.to_string(), now);
+        // The release wins: the ticket starts again with no judgement.
+        for entry in self.events.values_mut() {
+            if entry.ticket.as_deref() == Some(ticket) {
+                entry.rerun = false;
+            }
+        }
         true
+    }
+
+    /// The key of `ticket`'s newest event when that event is held, else why
+    /// `rearm --rerun` refuses it.
+    pub fn held_event(&self, ticket: &str) -> Result<&str, RerunRefusal> {
+        let (key, entry) = self
+            .events
+            .iter()
+            .filter(|(_, entry)| entry.ticket.as_deref() == Some(ticket))
+            .max_by_key(|(_, entry)| entry.started_at)
+            .ok_or(RerunRefusal::NoEvent)?;
+        if self.released.contains_key(ticket) {
+            return Err(RerunRefusal::Released);
+        }
+        if entry.is_held() {
+            Ok(key)
+        } else {
+            Err(RerunRefusal::NotHeld)
+        }
+    }
+
+    /// Marks `ticket`'s newest event, when it is held, for one more
+    /// judgement run by the next pass (f221).
+    pub fn rerun(&mut self, ticket: &str) -> Result<Rerun, RerunRefusal> {
+        let key = self.held_event(ticket)?.to_string();
+        let entry = self.events.get_mut(&key).ok_or(RerunRefusal::NoEvent)?;
+        if entry.rerun {
+            return Ok(Rerun::Already(key));
+        }
+        entry.rerun = true;
+        Ok(Rerun::Marked(key))
+    }
+
+    /// The stranded events being judged again (f221), by key. A stranded
+    /// run may have written a `held:` Handoff, which makes no stranded event,
+    /// so the pass asks this before it leaves such a branch out.
+    pub fn stranded_judged_again(&self, seen: &dyn Fn(&Entry) -> RunSeen) -> BTreeSet<String> {
+        self.events
+            .iter()
+            .filter(|(key, entry)| key.starts_with(STRANDED_PREFIX) && entry.is_judged_again(seen))
+            .map(|(key, _)| key.clone())
+            .collect()
+    }
+
+    /// The tickets `rearm --rerun` can mark, sorted.
+    pub fn rerunnable_tickets(&self) -> Vec<String> {
+        self.held_tickets()
+            .into_iter()
+            .filter(|ticket| self.held_event(ticket).is_ok())
+            .collect()
     }
 
     /// Whether a release of `ticket` covers a launch started at
@@ -972,6 +1078,12 @@ pub struct Said<'a> {
     pub preview_without_plan: Option<&'a str>,
     pub anchored: bool,
 }
+
+/// What an event run does when `relaunch` claimed the ticket but could not
+/// start its session: the cause passes by itself, so the tick tries again.
+const LAUNCH_FAILED_RULE: &str = "When `relais programme relaunch` prints \
+`\"stopped\":\"launch_failed\"`, change nothing and end with `HELD wait: launch failed`: the tick runs you \
+again later.";
 
 /// The closing `left:` line a fold ends with, read back by [`parse_left`].
 const LEFT_LINE: &str = "one plain ASCII line `left: none` or `left: filed <ids|-> ; hitl <ids|->` \
@@ -1316,7 +1428,7 @@ branch prog/{slug}/{id} carries no plan under docs/plans/ with `ticket: {key}` i
 hold it and record no hold. Relaunch it: `relais programme relaunch {slug} {id} --session {session}` (its branch holds the work; the launch \
 brief tells the new session to add the plan `docs/plans/<date>-<slug>.md` with that front matter, land, and \
 not hold for a preview). Hold it only when its report or its branch shows another reason that needs a \
-secret, sudo or a physical step.",
+secret, sudo or a physical step. {LAUNCH_FAILED_RULE}",
             detail = event.detail,
         ),
         (EventKind::Ended, _) if event.stranded() && event.detail == STRANDED_MERGED => format!(
@@ -1324,7 +1436,7 @@ secret, sudo or a physical step.",
 branch and no session works it. Read the branch and its PR: when the work is done, close the ticket \
 (Resolution with a `gist:` line, `status = \"closed\"`) through a PR you merge on green; when the ticket \
 still has work, relaunch it: `relais programme relaunch {slug} {id} --session {session}`; or say why it stays open: record \
-`held: <reason>` in its `## Handoff` through a PR you merge on green.",
+`held: <reason>` in its `## Handoff` through a PR you merge on green. {LAUNCH_FAILED_RULE}",
         ),
         (EventKind::Ended, _) if event.stranded() => format!(
             "Ticket {id} is open and its branch prog/{slug}/{id} was parked ({detail} with no commit or \
@@ -1332,7 +1444,7 @@ launch) with no live claim and no session on it. Read the branch and its PR, the
 continue, relaunch it: `relais programme relaunch {slug} {id} --session {session}` (its branch holds the work); when it is \
 finished, close its ticket; when it needs a secret, sudo or a physical step, or cannot succeed as \
 written, hold it: leave the ticket open and record `held: <reason>` in its `## Handoff` through a PR \
-you merge on green. The pass reads a ticket still held after your run and records it.",
+you merge on green. The pass reads a ticket still held after your run and records it. {LAUNCH_FAILED_RULE}",
             detail = event.detail,
         ),
         (EventKind::Held | EventKind::Ended, _) => format!(
@@ -1345,7 +1457,7 @@ you could not do. When the cause passes by itself (CI still pending, a push gate
 duplicate ticket id on origin/main, a release not out yet), end with `HELD wait: <reason>` and change \
 nothing: the tick runs you again after a growing backoff. End with `HELD person: <reason>` for a secret, \
 sudo or a physical step; a decision is taken, or filed as a `grilling` ticket. The pass reads a ticket \
-still held after your run and records it.",
+still held after your run and records it. {LAUNCH_FAILED_RULE}",
             what = if event.kind == EventKind::Held {
                 "reported HELD"
             } else {
@@ -1652,6 +1764,7 @@ mod tests {
             drift_hold: false,
             left_checked: false,
             waits: 0,
+            rerun: false,
         }
     }
 
@@ -2429,6 +2542,91 @@ mod tests {
         assert!(store.holds_ticket("t1") && store.holds_ticket("t2"));
         assert!(!store.holds_ticket("t3"), "a fold is never released");
         assert_eq!(store.held_tickets(), ["t1", "t2"]);
+    }
+
+    #[test]
+    fn a_rerun_marks_only_the_newest_event_of_a_ticket_when_it_is_held() {
+        let held = |kind, ticket: &str, at| {
+            let mut entry = Entry::pending("s".into(), kind, Some(ticket.into()), at);
+            entry.state = RunState::Started;
+            entry.emitted = true;
+            entry
+        };
+        let mut store = Store::default();
+        store
+            .events
+            .insert("old".into(), held(EventKind::Held, "t1", 1));
+        store
+            .events
+            .insert("new".into(), held(EventKind::Ended, "t1", 2));
+        assert_eq!(store.rerun("t1"), Ok(Rerun::Marked("new".into())));
+        assert_eq!(store.rerun("t1"), Ok(Rerun::Already("new".into())));
+        assert!(store.events["new"].rerun && !store.events["old"].rerun);
+        assert_eq!(store.rerun("t9"), Err(RerunRefusal::NoEvent));
+        // A newer fold, and a `HELD wait` the tick re-runs by itself.
+        store
+            .events
+            .insert("held2".into(), held(EventKind::Held, "t2", 1));
+        store
+            .events
+            .insert("done2".into(), held(EventKind::Done, "t2", 2));
+        assert_eq!(store.rerun("t2"), Err(RerunRefusal::NotHeld));
+        let mut waiting = held(EventKind::Held, "t3", 1);
+        waiting.emitted = false;
+        store.events.insert("wait3".into(), waiting);
+        assert_eq!(store.rerun("t3"), Err(RerunRefusal::NotHeld));
+        assert_eq!(store.rerunnable_tickets(), ["t1"]);
+        // A release wins: it clears the mark and refuses a new one.
+        assert!(store.release("t1", 9));
+        assert!(!store.events["new"].rerun);
+        assert_eq!(store.rerun("t1"), Err(RerunRefusal::Released));
+    }
+
+    #[test]
+    fn an_unmarked_entry_is_written_as_before_and_an_older_one_reads_unmarked() {
+        let mut one = entry(RunState::Started, 1);
+        let text = serde_json::to_string(&one).unwrap();
+        assert!(!text.contains("rerun"), "{text}");
+        assert!(!serde_json::from_str::<Entry>(&text).unwrap().rerun);
+        one.rerun = true;
+        let text = serde_json::to_string(&one).unwrap();
+        assert!(serde_json::from_str::<Entry>(&text).unwrap().rerun);
+    }
+
+    #[test]
+    fn every_brief_that_names_relaunch_says_a_failed_launch_waits() {
+        let ask = |event: &Event, named: Option<&str>| {
+            let said = Said {
+                preview_without_plan: named,
+                ..Said::default()
+            };
+            brief(event, Path::new("/r"), "p", "f.md", "sess", &said)
+        };
+        let of = |kind, key: &str, detail: &str| Event {
+            kind,
+            key: key.into(),
+            detail: detail.into(),
+            ..held("s1", PREVIEW)
+        };
+        let stranded = stranded_key("t3", "abc");
+        for text in [
+            ask(&held("s1", PREVIEW), Some("alpha:p/t3")),
+            ask(&of(EventKind::Held, "s1", "HELD needs sudo"), None),
+            ask(&of(EventKind::Ended, "s1", "no report"), None),
+            ask(&of(EventKind::Ended, &stranded, STRANDED_MERGED), None),
+            ask(&of(EventKind::Ended, &stranded, "2 h ago"), None),
+        ] {
+            assert!(text.contains("relais programme relaunch p t3"), "{text}");
+            assert!(text.contains(r#"`"stopped":"launch_failed"`"#), "{text}");
+            assert!(
+                text.contains("end with `HELD wait: launch failed`"),
+                "{text}"
+            );
+        }
+        assert_eq!(
+            hold_class("HELD wait: launch failed"),
+            Some(HoldClass::Wait)
+        );
     }
 
     #[test]

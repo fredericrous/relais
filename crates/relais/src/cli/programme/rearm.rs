@@ -9,10 +9,12 @@
 
 use std::path::Path;
 
-use greenlift_programme::programme::drive::{self, RearmFilter, Store};
+use greenlift_programme::programme::drive::{self, RearmFilter, Rerun, RerunRefusal, Store};
 use serde_json::{json, Value};
 
-use super::{print_stdout, CliError, CliOutcome, Format};
+use super::claim_cli::{claim_io, claim_target, dir_argument, paused_line};
+use super::take::held_line;
+use super::{claim_store, now_unix, print_stdout, CliError, CliOutcome, Format};
 use greenlift_core::procs::LockFile;
 
 /// What `rearm` was asked for.
@@ -24,6 +26,10 @@ pub(crate) struct RearmArgs<'a> {
     pub(crate) ticket: Option<&'a str>,
     /// Release the held `ticket` instead of re-arming given-up events (f280).
     pub(crate) held: bool,
+    /// Judge the held `ticket`'s event again (f221).
+    pub(crate) rerun: bool,
+    /// The programme's directory, with `rerun`.
+    pub(crate) dir: Option<&'a Path>,
     pub(crate) dry_run: bool,
     pub(crate) format: Format,
 }
@@ -104,6 +110,9 @@ fn clean(text: &str) -> String {
 pub(crate) fn rearm_command(args: &RearmArgs<'_>) -> Result<CliOutcome, CliError> {
     if args.held {
         return release_command(args);
+    }
+    if args.rerun {
+        return rerun_command(args);
     }
     let filter = RearmFilter {
         from: instant("from", args.from)?,
@@ -390,4 +399,186 @@ fn release_command(args: &RearmArgs<'_>) -> Result<CliOutcome, CliError> {
         }
     }
     Ok(CliOutcome::Accepted)
+}
+
+/// Prints `--rerun`'s one envelope: the event it re-armed, or why the
+/// programme was skipped.
+fn print_rerun(
+    dry_run: bool,
+    name: &str,
+    rearmed: Option<(&str, &str)>,
+    skipped: &[Value],
+) -> Result<(), CliError> {
+    let programmes: Vec<Value> = rearmed
+        .iter()
+        .map(|(key, ticket)| {
+            json!({"programme": name, "rearmed": [{"event": key, "ticket": ticket}]})
+        })
+        .collect();
+    let envelope = json!({
+        "dry_run": dry_run,
+        "programmes": programmes,
+        "skipped": skipped,
+    });
+    print_stdout(&format!("{envelope}\n"))
+}
+
+/// `rearm <slug> --rerun --ticket <id>`: marks the ticket's held event for
+/// one more judgement run by the next pass (f221). It reads the map, as
+/// `claim` does, for the pause and the claims, and works on that map's own
+/// store. Refusals go to stderr and write nothing.
+fn rerun_command(args: &RearmArgs<'_>) -> Result<CliOutcome, CliError> {
+    let (Some(slug), Some(ticket)) = (args.slug, args.ticket) else {
+        return Err(usage("--rerun needs a programme and --ticket".to_string()));
+    };
+    let gate = &greenlift_programme::programme::gitgate::Gate::for_open_files();
+    let claims = claim_store()?;
+    let now = now_unix();
+    let loaded = claim_target(gate, slug, args.dir, &claims, now)?;
+    let state = &loaded.state;
+    let ticket = match super::resolve_in_state(state, slug, ticket) {
+        Ok(stem) => stem,
+        Err(outcome) => return Ok(outcome),
+    };
+    let ticket = ticket.as_str();
+    let again = |ticket: &str| {
+        format!(
+            "relais programme rearm {slug} --rerun --ticket {ticket}{}",
+            dir_argument(args.dir)
+        )
+    };
+    if let Some(held) = &loaded.paused {
+        eprintln!("{}", paused_line(slug, held));
+        eprintln!("nothing re-armed");
+        eprintln!("next: once the pause lifts, {}", again(ticket));
+        return Ok(CliOutcome::NeedsDecision);
+    }
+    if !state.open.contains_key(ticket) {
+        eprintln!(
+            "relais: refused: {} {slug} {ticket}: no open ticket",
+            state.repo
+        );
+        eprintln!("nothing re-armed");
+        eprintln!(
+            "next: relais programme show {}",
+            super::shell_quote(&loaded.dir.to_string_lossy())
+        );
+        return Ok(CliOutcome::InvalidInput);
+    }
+    let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
+    let dir = drive::programme_dir(&state_dir, &state.key.repo_key, slug);
+    let name = dir.file_name().map_or_else(
+        || slug.to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    let path = dir.join("events.json");
+    // The pass claims and launches under this lock, so the claims are read
+    // once it is held.
+    let _lock = if args.dry_run || !path.is_file() {
+        None
+    } else {
+        let lock_path = drive::lock_path(&state_dir, &state.key.repo_key, slug);
+        let Some(lock) = LockFile::try_acquire_private(&lock_path).map_err(io_error)? else {
+            eprintln!(
+                "relais: {name}: busy: a pass holds its drive lock; retry: {}",
+                again(ticket)
+            );
+            if args.format == Format::Json {
+                let busy = [json!({"programme": name, "reason": "busy"})];
+                print_rerun(false, &name, None, &busy)?;
+            }
+            return Ok(CliOutcome::OperationalFailure);
+        };
+        Some(lock)
+    };
+    if let Some(hold) = claims.holds(&state.key, now).map_err(claim_io)?.get(ticket) {
+        let age = u64::try_from(now.saturating_sub(hold.since)).unwrap_or(0);
+        eprintln!(
+            "relais: refused: {}",
+            held_line(state, slug, ticket, &hold.holder, age)
+        );
+        eprintln!("nothing re-armed");
+        eprintln!("next: once that claim ends, {}", again(ticket));
+        return Ok(CliOutcome::Blocked);
+    }
+    let mut store = Store::read(&path).map_err(io_error)?;
+    let found = match store.rerun(ticket) {
+        Ok(found) => found,
+        Err(refusal) => {
+            refuse_rerun(&store, slug, args.dir, ticket, refusal, &again);
+            return Ok(CliOutcome::InvalidInput);
+        }
+    };
+    if matches!(found, Rerun::Marked(_)) && !args.dry_run {
+        store.write(&path).map_err(io_error)?;
+    }
+    report_rerun(args, &name, ticket, &found)?;
+    Ok(CliOutcome::Accepted)
+}
+
+/// Prints what `--rerun` did, or would do in a dry run.
+fn report_rerun(
+    args: &RearmArgs<'_>,
+    name: &str,
+    ticket: &str,
+    found: &Rerun,
+) -> Result<(), CliError> {
+    let (key, line) = match found {
+        Rerun::Already(key) => (None, format!("already re-armed {key} ({ticket})")),
+        Rerun::Marked(key) if args.dry_run => (Some(key), format!("would re-arm {key} ({ticket})")),
+        Rerun::Marked(key) => (
+            Some(key),
+            format!(
+                "re-armed {key} ({ticket}); the next drive pass with a free run judges it again"
+            ),
+        ),
+    };
+    match args.format {
+        Format::Json => {
+            let rearmed = key.map(|key| (key.as_str(), ticket));
+            print_rerun(args.dry_run, name, rearmed, &[])
+        }
+        Format::Text => {
+            print_stdout(&format!("{name}: {line}\n"))?;
+            if args.dry_run {
+                eprintln!("run without --dry-run to apply");
+                eprintln!("a dry run takes no lock: it may be stale while a drive pass runs");
+            }
+            Ok(())
+        }
+    }
+}
+
+/// Says why `--rerun` marks nothing, and what to run instead.
+fn refuse_rerun(
+    store: &Store,
+    slug: &str,
+    dir: Option<&Path>,
+    ticket: &str,
+    refusal: RerunRefusal,
+    again: &dyn Fn(&str) -> String,
+) {
+    let why = match refusal {
+        RerunRefusal::NoEvent => format!("no event for {ticket} in {slug}"),
+        RerunRefusal::NotHeld => format!("the newest event of {ticket} is not held"),
+        RerunRefusal::Released => {
+            format!("{ticket} is released: the next drive pass starts it")
+        }
+    };
+    eprintln!("relais: refused: {why}");
+    eprintln!("nothing re-armed");
+    if refusal == RerunRefusal::Released {
+        return;
+    }
+    let held = store.rerunnable_tickets();
+    for id in &held {
+        eprintln!("{id}");
+    }
+    match held.first() {
+        Some(first) => eprintln!("next: {}", again(first)),
+        None => eprintln!(
+            "next: relais programme drive {slug}{} --dry-run",
+            dir_argument(dir)
+        ),
+    }
 }

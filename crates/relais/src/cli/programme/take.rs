@@ -69,7 +69,7 @@ pub(crate) fn claim_command(
         && !greenlift_programme::programme::drive::permitted(slug, id)
         && !holds_live_work_claim(&store, &state, id, &session, now)?
     {
-        return Ok(refuse_tick_driven(slug, &state, id));
+        return Ok(refuse_tick_driven(slug, &state, id, dir));
     }
     let repo = &state.repo;
     if !state.open.contains_key(id) {
@@ -341,7 +341,7 @@ fn holder_details(entry: &plan_holder::Entry) -> String {
 }
 
 /// The line a refused claim prints first, after `relais: `.
-fn held_line(
+pub(super) fn held_line(
     state: &claim::ProgrammeState,
     slug: &str,
     id: &str,

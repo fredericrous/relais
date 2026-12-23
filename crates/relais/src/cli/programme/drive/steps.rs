@@ -21,6 +21,7 @@ impl Pass<'_> {
         self.read_launches()?;
         self.push_ended_branches();
         self.read_stranded();
+        self.drop_idle_reruns();
         self.reap_closed(repo_dir);
         self.measure_and_give_back(repo_dir);
         self.remove_lossless(repo_dir);

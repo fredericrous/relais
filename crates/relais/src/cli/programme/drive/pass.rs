@@ -7,8 +7,8 @@ use super::super::{
 use super::eligible::{io_error, map_file, ticket_overrides};
 use super::main_red;
 use super::{
-    alive, dir_text, interrupt_pending, DriveArgs, MainCi, Pass, PassBudget, PassDisk, Ran, Relais,
-    Report,
+    alive, dir_text, interrupt_pending, run_seen, DriveArgs, MainCi, Pass, PassBudget, PassDisk,
+    Ran, Relais, Report,
 };
 use greenlift_core::procs::LockFile;
 use greenlift_programme::programme::budget;
@@ -226,29 +226,47 @@ pub(super) fn read_drift_while_paused(
 }
 
 /// The branch heads of the open tickets with no `held:` Handoff (f106): the
-/// ones that may be stranded (t46).
+/// ones that may be stranded (t46). A head whose stranded event is being
+/// judged again stays, `held:` or not (f221).
 pub(super) fn parked_heads(
     heads: Vec<RefHead>,
     tickets: &BTreeMap<String, greenlift_programme::programme::model::Ticket>,
+    judged_again: &BTreeSet<String>,
 ) -> Vec<RefHead> {
     heads
         .into_iter()
-        .filter(|head| tickets.get(&head.ticket).is_some_and(parkable))
+        .filter(|head| {
+            let key = drive::stranded_key(&head.ticket, &head.tip);
+            tickets.get(&head.ticket).is_some_and(|ticket| {
+                is_open(ticket) && (!has_handoff_hold(ticket) || judged_again.contains(&key))
+            })
+        })
         .collect()
 }
 
-/// Whether a ticket may be stranded: open, with no `held:` Handoff.
-fn parkable(ticket: &greenlift_programme::programme::model::Ticket) -> bool {
-    ticket.status == Status::Open && ticket.handoff_held.is_none()
+fn is_open(ticket: &greenlift_programme::programme::model::Ticket) -> bool {
+    ticket.status == Status::Open
 }
 
-/// The ids whose branches the pass judges (t53): only a parkable ticket's.
+/// Whether the ticket's `## Handoff` holds it with a `held:` line.
+fn has_handoff_hold(ticket: &greenlift_programme::programme::model::Ticket) -> bool {
+    ticket.handoff_held.is_some()
+}
+
+/// The ids whose branches the pass judges (t53): those of the tickets
+/// [`parked_heads`] can keep a head of.
 pub(super) fn parkable_ids(
     tickets: &BTreeMap<String, greenlift_programme::programme::model::Ticket>,
+    judged_again: &BTreeSet<String>,
 ) -> BTreeSet<String> {
     tickets
         .iter()
-        .filter(|(_, ticket)| parkable(ticket))
+        .filter(|(id, ticket)| {
+            let any_head = drive::stranded_key(id, "");
+            is_open(ticket)
+                && (!has_handoff_hold(ticket)
+                    || judged_again.iter().any(|key| key.starts_with(&any_head)))
+        })
         .map(|(id, _)| id.clone())
         .collect()
 }
@@ -262,9 +280,14 @@ fn read_parked(
     slug: &str,
     loaded: &greenlift_programme::programme::load::Programme,
     events: &Store,
+    runs_dir: &Path,
 ) -> (Vec<RefHead>, BTreeSet<String>) {
-    match loaded.branch_heads(gate, &parkable_ids(&loaded.tickets)) {
-        Ok(heads) => (parked_heads(heads, &loaded.tickets), BTreeSet::new()),
+    let judged_again = events.stranded_judged_again(&|entry| run_seen(entry, runs_dir));
+    match loaded.branch_heads(gate, &parkable_ids(&loaded.tickets, &judged_again)) {
+        Ok(heads) => (
+            parked_heads(heads, &loaded.tickets, &judged_again),
+            BTreeSet::new(),
+        ),
         Err(error) => {
             eprintln!("relais: {slug}: could not read the branches: {error}; stranded tickets skipped this pass");
             let kept = events
@@ -367,7 +390,7 @@ pub(super) fn pass(
         free,
         floor,
     };
-    let (parked, kept_stranded) = read_parked(gate, slug, &loaded, &events);
+    let (parked, kept_stranded) = read_parked(gate, slug, &loaded, &events, &own_dir.join("runs"));
     let env = |name: &str| std::env::var(name).ok();
     let guard = main_red::Guard {
         ci,

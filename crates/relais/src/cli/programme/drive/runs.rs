@@ -52,7 +52,11 @@ impl Pass<'_> {
         };
         let (attempts, earlier, network_retries) = next_attempt(previous.as_ref(), decision, cost);
         // A rerun the guard lifted is no backoff rerun: it never counts.
+        // One the person re-armed (f221) starts its waits over.
         let waits = previous.as_ref().map_or(0, |entry| {
+            if entry.rerun {
+                return 0;
+            }
             let lift = if matches!(self.main_red_wait(entry), Some(main_red::RedState::Clear)) {
                 WaitLift::Lifted
             } else {

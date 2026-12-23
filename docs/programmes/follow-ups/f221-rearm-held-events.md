@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -38,3 +38,27 @@ Filed from the f210 Resolution ("Not built"), 2026-12-17.
 A test holds an event entry, runs the verb, and the next pass reruns the
 event. A live claim, a pause and a non-held entry are refused. A launch failure
 ends the run `HELD wait`.
+
+## Resolution
+
+gist: `rearm --rerun --ticket` has a held drive event judged again, and a relaunch that cannot launch ends the run `HELD wait`.
+
+decided-by: agent (ADR-0080); reopen: set status = "open" in docs/programmes/follow-ups/f221-rearm-held-events.md
+
+- The verb is a flag of the existing one: `relais programme rearm <slug>
+  --rerun --ticket <id> [--dir D] [--dry-run] [--json]`. It marks the ticket's
+  newest held event in `events.json` under the drive lock; the next pass with
+  a free run starts one more judgement run for it and the mark is spent. It
+  stands beside f280's `--held`, which starts the ticket with no judgement.
+- It refuses, writing nothing: a paused map (exit 8), a live claim (exit 3),
+  a ticket that is not open or whose newest event is not held (exit 2). A
+  `HELD wait` with re-runs left is not held: the tick runs it again itself.
+- A mark whose event no pass makes any more (a newer launch, a moved branch
+  tip) is dropped by the next pass, which says so.
+- `relais programme relaunch` that claims a ticket and cannot launch it gives
+  that claim back and prints `"stopped": "launch_failed"`; every brief that
+  names `relaunch` ends such a run `HELD wait: launch failed`.
+- Tests: `programme_drive.rs` (held, re-armed, run once more, paged again; the
+  refusals; an idle mark), `programme_relaunch.rs` (no launcher, the kill
+  switch, a claim held before), unit tests in `drive.rs`.
+- Plan: `docs/plans/2026-12-22-rerun-held-event.md`.

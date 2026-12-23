@@ -386,3 +386,82 @@ fn a_grant_does_not_steal_a_live_claim() {
     assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
     assert!(!world.fake_ran(), "nothing may start");
 }
+
+impl World {
+    /// The kill switch, as the person sets it.
+    fn stop_orchestrator(&self) {
+        let command = self.command(&[]);
+        let program = command.get_program().to_owned();
+        let mut stop = Command::new(program);
+        for (key, value) in command.get_envs() {
+            match value {
+                Some(value) => stop.env(key, value),
+                None => stop.env_remove(key),
+            };
+        }
+        let out = stop
+            .current_dir(self.repo())
+            .args(["orchestrator", "stop", "--reason", "test"])
+            .output()
+            .expect("relais runs");
+        assert!(out.status.success(), "{}", text(&out.stderr));
+    }
+}
+
+/// `relaunch` on a world whose launch cannot succeed: it says so on stdout,
+/// and another session can claim the ticket at once.
+fn assert_launch_failed(world: &World, out: &Output, code: i32) {
+    assert_eq!(out.status.code(), Some(code), "{}", text(&out.stderr));
+    let facts: Value = serde_json::from_slice(&out.stdout).expect("one JSON line");
+    assert_eq!(facts["stopped"], "launch_failed", "{facts}");
+    assert_eq!(facts["ticket"], "t2", "{facts}");
+    assert!(!world.fake_ran(), "nothing may start");
+    world.claim("t2", "sess-retry");
+}
+
+#[test]
+fn a_launcher_that_cannot_start_is_said_as_launch_failed_and_leaves_no_claim() {
+    let world = World::new("relaunch-no-launcher");
+    std::fs::remove_file(&world.fake).expect("fake");
+    let out = world.relaunch("t2", DRIVER);
+    assert_launch_failed(&world, &out, 1);
+}
+
+#[test]
+fn a_stopped_orchestrator_is_said_as_launch_failed_and_leaves_no_claim() {
+    let world = World::new("relaunch-stopped");
+    world.stop_orchestrator();
+    let out = world.relaunch("t2", DRIVER);
+    assert!(
+        text(&out.stderr).contains("orchestrator stopped"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert_launch_failed(&world, &out, 3);
+}
+
+#[test]
+fn a_launch_that_errors_after_the_claim_is_said_as_launch_failed_too() {
+    let world = World::new("relaunch-error");
+    // The launch record cannot be written, which a launch elsewhere needs:
+    // `launch` returns an error, not an outcome.
+    let launches = world.state.join("launches");
+    std::fs::write(&launches, "not a directory").expect("launches");
+    let out = world.relaunch("t2", DRIVER);
+    assert!(
+        text(&out.stderr).contains("the record was not written"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert_launch_failed(&world, &out, 1);
+}
+
+#[test]
+fn a_failed_launch_keeps_the_claim_the_session_already_held() {
+    let world = World::new("relaunch-own-claim");
+    world.claim("t2", DRIVER);
+    world.stop_orchestrator();
+    let out = world.relaunch("t2", DRIVER);
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
+    assert_eq!(world.holds(DRIVER)["programme"]["ticket"], "t2");
+}

@@ -17,7 +17,13 @@
 # `cargo_pins_the_host_slot_for_tests` in verify/heavy/tests.rs fails if this
 # file stops reaching the tests. It is also red, by design, when the test
 # binary is run directly: `[env]` reaches only processes cargo starts (f48).
+#
+# `RUST_MIN_STACK` gives each test thread the 8 MiB that `build.rs` links for
+# the Windows binary. A test that parses `Cli` builds clap's whole command
+# tree on its own thread, which in a debug build needs about the 2 MiB a Rust
+# thread gets by default: on Windows those tests overflowed their stack.
 [env]
+RUST_MIN_STACK = "8388608"
 GREENHARNESS_HOST_SLOT = { value = "", force = true }
 GREENGATE_HOST_SLOTS = { value = "0", force = true }
 
