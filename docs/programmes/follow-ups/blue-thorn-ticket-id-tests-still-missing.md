@@ -17,4 +17,4 @@ Phase 1 tests of the ticket-id allocator plan that were not written: a ref-only 
 
 ## Answer looks like
 
-The three tests added and passing; the kept redraw behaviour pinned by a test
+The three tests added and passing; the kept redraw behaviour pinned by a test.

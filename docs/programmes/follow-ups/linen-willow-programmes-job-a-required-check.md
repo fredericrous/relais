@@ -17,4 +17,4 @@ repos = ["relais"]
 
 ## Answer looks like
 
-A yes/no with the cost named, and the protection change applied if yes
+A yes/no with the cost named, and the protection change applied if yes.
