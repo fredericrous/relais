@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/t72-transcript-lookup-reads-one-level
 repos: [relais]
 adrs: []
@@ -10,7 +10,7 @@ plan-id: p-01MAG8GWGD7P9ENP6XQZ7TCT03
 
 ## Review panel
 👉 **Decide:** none — approved by the programme's approval (ticket session).
-📍 relais · 2 phases · next: Phase 2. Panel: backend, lang:rust, tui, unix (sonnet), codex.
+📍 relais · 2 phases · next: nothing, done. Panel: backend, lang:rust, tui, unix (sonnet), codex.
 **Changed by review:** plain-id guard with tests; symlinked slugs followed by both; timing thresholds.
 **Verdicts:** 1 approve, 3 approve-with-changes, codex approve-with-changes; 2 carried; words 409 → 567.
 
@@ -66,7 +66,7 @@ it looks up, so a round is not spent listing `subagents/` directories.
   `crates/relais/src/cli/programme/launch/transcript.rs` (doc comment; also
   fix the "walks" comments in `host.rs`),
   `changes/transcript-lookup-one-level.md`
-- [ ] Phase 2 — merge, release, upgrade the installed relais, time a tick,
+- [x] Phase 2 — merge, release, upgrade the installed relais, time a tick,
   then close the ticket:
   `docs/programmes/fleet-orchestrator/t72-transcript-lookup-reads-one-level.md`
 
@@ -102,6 +102,17 @@ it looks up, so a round is not spent listing `subagents/` directories.
   again with the change.
 - Not run: the plain-id test without its guard, and `Transcripts::index` on
   the old walk. clippy was deferred to CI by the busy host.
+
+## Outcome
+Shipped in v0.118.0 (PRs #1300, #1304). Absent-id lookup: 0.05-0.07 s. Tick
+start to `spend.json`: 26 s at load 31, 112 s at load 535. The first pass line
+was not captured after the release; the ticket's Resolution has the figures.
+Rounds stayed long (28 min at load 31-500, 70 min at load 535-940); the cause
+was not profiled.
+
+Not obtained: a profile of the remaining round time, the first pass line after
+the release (the orchestrator was stopped at 14:59) and the number of sessions
+`measure` imported. t60 carries the profile and the first pass line.
 
 ## Implementation review
 - implementation-review: approve-with-changes, Delta approve-with-changes (84k, 41 s; 36k, 31 s); all fixed.

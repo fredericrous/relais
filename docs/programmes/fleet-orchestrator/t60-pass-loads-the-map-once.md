@@ -21,6 +21,10 @@ in parallel under their own drive locks with the capacity read safe for it?
 
 ## Look at
 
+- [t72](t72-transcript-lookup-reads-one-level.md) (2026-12-23, v0.118.0): rounds
+  still took 28 and 70 minutes, at load 31-940, after the transcript lookup
+  stopped walking. Profile one whole round before picking a fix, and record the
+  time to its first pass line, which t72 did not capture.
 - `crates/relais/src/cli/programme/drive.rs`: `read_frontier`, `ask`, the
   `Relais` trait and the subprocess calls it makes.
 - `Programme::load` and `resolve_dir` in `crates/greenlift-programme/src/programme/load.rs`.
@@ -33,5 +37,6 @@ in parallel under their own drive locks with the capacity read safe for it?
 
 A merged change with a test, and a Resolution with the round time before and
 after (release binary, load stated), the git-call count of one pass, and the
-number reached against the two-minute target. The drive lock, judgement caps,
+number reached against the two-minute target, with a profile of one whole round
+and the time from the tick's start to its first pass line. The drive lock, judgement caps,
 capacity read and spend ceiling hold as before.
