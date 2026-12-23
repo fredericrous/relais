@@ -23,7 +23,13 @@ pub(crate) const MIN_HEIGHT: usize = 8;
 pub(crate) struct HolderView {
     pub repo: String,
     pub command: String,
+    /// When the job joined the queue.
     pub started_ms: u128,
+    /// When the slot was granted, where a holder record tells.
+    pub granted_ms: Option<u128>,
+    pub pid: u32,
+    /// How many slots this holder has.
+    pub weight: usize,
 }
 
 /// Where a waiting job stands.
@@ -44,14 +50,38 @@ pub(crate) struct QueuedView {
     pub joined_ms: u128,
 }
 
+/// Why the free slots of a pool are open or shut, read at one instant. A
+/// reading, not a verdict on any one waiter.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Admission {
+    Open,
+    /// The last admission is less than the ramp old: this many seconds.
+    Ramp {
+        secs: u128,
+    },
+    Shut {
+        load: f64,
+        limit: u32,
+    },
+}
+
 /// One pool of slots: who holds them and who waits.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PoolView {
     pub name: String,
     pub cap: u32,
     pub holders: Vec<HolderView>,
     pub unrecorded: Unrecorded,
     pub queue: Vec<QueuedView>,
+    pub admission: Admission,
+}
+
+impl PoolView {
+    /// The one held-slot count the title, the bar and the reason all use.
+    pub(crate) fn held(&self) -> usize {
+        let recorded: usize = self.holders.iter().map(|holder| holder.weight).sum();
+        recorded + self.unrecorded.counted()
+    }
 }
 
 /// Slots held by a job that left no record: how many, or that the read was
@@ -64,7 +94,7 @@ pub(crate) enum Unrecorded {
 
 impl Unrecorded {
     /// The count for the bar and the totals; an unknown one draws as 0, and the
-    /// row under the bar says the count is unknown, so nothing is hidden.
+    /// title says the state is unknown, so nothing is hidden.
     fn counted(self) -> usize {
         match self {
             Self::Counted(count) => count,
@@ -93,6 +123,10 @@ pub(crate) struct Context<'a> {
     pub surface: Surface,
     /// A line that replaces the footer, such as the unknown-key answer.
     pub notice: Option<&'a str>,
+    /// Cargo commands running outside the slots; `None` when it cannot be told.
+    pub outside: Option<usize>,
+    /// The home directory, shown as `~`.
+    pub home: Option<&'a str>,
 }
 
 /// A duration in milliseconds as `42s`, `7m`, `3h` or `2d`; an age before
@@ -168,6 +202,63 @@ fn named(repo: &str, command: &str, glyphs: GlyphSet) -> String {
     format!("{repo}{}{command}", separator(glyphs))
 }
 
+/// `repo` with the home directory written `~`.
+fn home_short(repo: &str, home: Option<&str>) -> String {
+    let under_home = home
+        .filter(|home| !home.is_empty())
+        .and_then(|home| repo.strip_prefix(home))
+        .filter(|rest| rest.is_empty() || rest.starts_with('/'));
+    under_home.map_or_else(|| repo.to_string(), |rest| format!("~{rest}"))
+}
+
+fn last_component(repo: &str) -> &str {
+    std::path::Path::new(repo)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or(repo)
+}
+
+/// One holder or waiter before it is fitted to a width.
+struct Job<'a> {
+    prefix: &'a str,
+    repo: &'a str,
+    command: &'a str,
+    age: String,
+    waited: Option<String>,
+}
+
+/// The job's row in `width`: the repository goes to its last component first,
+/// then `waited` drops, and only then is the command cut.
+fn job_row(job: &Job<'_>, context: &Context<'_>, width: usize) -> String {
+    let glyphs = context.glyphs;
+    let sep = separator(glyphs);
+    let age = format!("{sep}{}", job.age);
+    let waited = job
+        .waited
+        .as_ref()
+        .map(|waited| format!("{sep}waited {waited}"))
+        .unwrap_or_default();
+    let full = home_short(job.repo, context.home);
+    let short = last_component(job.repo);
+    let fits = |repo: &str, suffix: &str| {
+        let text = format!("{}{}{suffix}", job.prefix, named(repo, job.command, glyphs));
+        (text.chars().count() <= width).then_some(text)
+    };
+    let suffix = format!("{age}{waited}");
+    fits(&full, &suffix)
+        .or_else(|| fits(short, &suffix))
+        .or_else(|| fits(short, &age))
+        .unwrap_or_else(|| {
+            fit(
+                job.prefix,
+                &named(short, job.command, glyphs),
+                &age,
+                width,
+                glyphs,
+            )
+        })
+}
+
 fn line(text: &str, style: Style, width: usize) -> Vec<Cell> {
     let mut row = cells(&hard_cut(text, width), style);
     row.resize(
@@ -201,67 +292,119 @@ fn bar(held: usize, cap: u32, width: usize) -> Vec<Cell> {
     row
 }
 
-fn pool_lines(pool: &PoolView, context: &Context<'_>, width: usize) -> Vec<Vec<Cell>> {
-    let glyphs = context.glyphs;
-    let held = pool.holders.len() + pool.unrecorded.counted();
-    let mut rows = vec![
-        line(
-            &format!("{}  cap {}", pool.name, pool.cap),
-            Style::Bold,
-            width,
+fn title(pool: &PoolView, context: &Context<'_>) -> String {
+    match pool.unrecorded {
+        Unrecorded::Unknown => format!(
+            "{}  cap {}{}state unknown (read incomplete)",
+            pool.name,
+            pool.cap,
+            separator(context.glyphs)
         ),
-        bar(held, pool.cap, width),
-    ];
-    if held == 0 && pool.queue.is_empty() && pool.unrecorded == Unrecorded::Counted(0) {
-        rows.push(line("0 held, 0 waiting", Style::Dim, width));
-        return rows;
+        Unrecorded::Counted(_) => {
+            format!("{}  {} of {} running", pool.name, pool.held(), pool.cap)
+        }
+    }
+}
+
+/// What to say about the free slots; `None` when there are none or the read
+/// was incomplete.
+fn reason(pool: &PoolView) -> Option<(String, Style)> {
+    if pool.unrecorded == Unrecorded::Unknown {
+        return None;
+    }
+    let cap = usize::try_from(pool.cap).unwrap_or(usize::MAX);
+    let free = cap.saturating_sub(pool.held());
+    if free == 0 {
+        return None;
+    }
+    Some(match pool.admission {
+        Admission::Open => (format!("  {free} free"), Style::Plain),
+        Admission::Ramp { secs } => (format!("  {free} free, ramp {secs}s"), Style::Plain),
+        Admission::Shut { load, limit } => (
+            format!("  {free} free, shut: load {load:.0} >= {limit}"),
+            Style::Yellow,
+        ),
+    })
+}
+
+fn outside_line(outside: usize) -> String {
+    let noun = if outside == 1 { "command" } else { "commands" };
+    format!("  outside slots: {outside} cargo {noun}")
+}
+
+fn holder_row(holder: &HolderView, context: &Context<'_>, width: usize) -> String {
+    let since = holder.granted_ms.unwrap_or(holder.started_ms);
+    let waited = holder
+        .granted_ms
+        .filter(|granted| granted.saturating_sub(holder.started_ms) >= 1000)
+        .map(|granted| age(holder.started_ms, granted));
+    let job = Job {
+        prefix: "  ",
+        repo: &holder.repo,
+        command: &holder.command,
+        age: age(since, context.now_ms),
+        waited,
+    };
+    job_row(&job, context, width)
+}
+
+fn queued_row(queued: &QueuedView, context: &Context<'_>, width: usize) -> Vec<Cell> {
+    let (prefix, style) = match queued.place {
+        Place::Waiting(position) => (format!("  #{} ", position + 1), Style::Yellow),
+        Place::Gone => ("  #- ".to_string(), Style::Dim),
+    };
+    let job = Job {
+        prefix: &prefix,
+        repo: &queued.repo,
+        command: &queued.command,
+        age: age(queued.joined_ms, context.now_ms),
+        waited: None,
+    };
+    line(&job_row(&job, context, width), style, width)
+}
+
+/// The pool's block. The reason and outside rows sit above the bar, so a cut
+/// screen never drops them.
+fn pool_lines(pool: &PoolView, context: &Context<'_>, width: usize) -> Vec<Vec<Cell>> {
+    let mut rows = vec![line(&title(pool, context), Style::Bold, width)];
+    if let Some((text, style)) = reason(pool) {
+        rows.push(line(&text, style, width));
+    }
+    if let Some(outside) = context
+        .outside
+        .filter(|_| pool.unrecorded != Unrecorded::Unknown)
+    {
+        rows.push(line(&outside_line(outside), Style::Plain, width));
+    }
+    rows.push(bar(pool.held(), pool.cap, width));
+    let unrecorded = pool.unrecorded.counted();
+    if !pool.holders.is_empty() || unrecorded > 0 {
+        rows.push(line("running", Style::Bold, width));
     }
     for holder in &pool.holders {
-        let suffix = format!(
-            "{}{}",
-            separator(glyphs),
-            age(holder.started_ms, context.now_ms)
-        );
-        let text = fit(
-            "  ",
-            &named(&holder.repo, &holder.command, glyphs),
-            &suffix,
+        rows.push(line(
+            &holder_row(holder, context, width),
+            Style::Plain,
             width,
-            glyphs,
-        );
-        rows.push(line(&text, Style::Plain, width));
+        ));
     }
-    match pool.unrecorded {
-        Unrecorded::Counted(0) => {}
-        Unrecorded::Counted(count) => rows.push(line(
-            &format!("  {count} held with no record"),
+    if unrecorded > 0 {
+        rows.push(line(
+            &format!("  {unrecorded} held with no record"),
             Style::Dim,
             width,
-        )),
-        Unrecorded::Unknown => rows.push(line(
-            "  held count unknown (the read was incomplete)",
-            Style::Yellow,
-            width,
-        )),
+        ));
+    }
+    if !pool.queue.is_empty() {
+        let waiting = pool
+            .queue
+            .iter()
+            .filter(|job| matches!(job.place, Place::Waiting(_)))
+            .count();
+        rows.push(line(&format!("waiting ({waiting})"), Style::Bold, width));
     }
     for job in &pool.queue {
-        let (prefix, style) = match job.place {
-            Place::Waiting(position) => (format!("  #{} ", position + 1), Style::Yellow),
-            Place::Gone => ("  #- ".to_string(), Style::Dim),
-        };
-        let suffix = format!(
-            "{}{}",
-            separator(glyphs),
-            age(job.joined_ms, context.now_ms)
-        );
-        let text = fit(
-            &prefix,
-            &named(&job.repo, &job.command, glyphs),
-            &suffix,
-            width,
-            glyphs,
-        );
-        rows.push(line(&text, style, width));
+        rows.push(queued_row(job, context, width));
     }
     rows
 }
@@ -293,8 +436,8 @@ const NARROW_FOOTER: usize = LIVE_LEGEND.len();
 #[cfg(any(unix, test))]
 const KEYS_ONLY: &str = "? help  q quit";
 #[cfg(any(unix, test))]
-const LIVE_LEGEND: &str = "[#] held  [ ] free  #n waiting  #- gone  ? help  q quit";
-const ONCE_LEGEND: &str = "[#] held  [ ] free  #n waiting  #- gone";
+const LIVE_LEGEND: &str = "[#] busy  [ ] free  #n waiting  #- gone  ? help  q quit";
+const ONCE_LEGEND: &str = "[#] busy  [ ] free  #n waiting  #- gone";
 
 fn footer(context: &Context<'_>, width: usize) -> Vec<Cell> {
     if let Some(notice) = context.notice {
@@ -404,6 +547,8 @@ mod tests {
             glyphs,
             surface: Surface::Once,
             notice: None,
+            outside: None,
+            home: None,
         }
     }
 
@@ -412,6 +557,9 @@ mod tests {
             repo: repo.to_string(),
             command: command.to_string(),
             started_ms: NOW - ago_s * 1000,
+            granted_ms: None,
+            pid: 1,
+            weight: 1,
         }
     }
 
@@ -431,6 +579,7 @@ mod tests {
             holders,
             unrecorded: Unrecorded::Counted(0),
             queue,
+            admission: Admission::Open,
         }
     }
 
@@ -451,10 +600,14 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_pool_reads_zero_held_zero_waiting() {
+    fn an_empty_pool_reads_none_running_and_all_free() {
         let lines = shown(&[pool(3, vec![], vec![])], (80, 24));
-        assert!(lines.contains(&"[ ] [ ] [ ]".to_string()));
-        assert!(lines.contains(&"0 held, 0 waiting".to_string()));
+        assert_eq!(
+            &lines[1..4],
+            ["host slots  0 of 3 running", "  3 free", "[ ] [ ] [ ]"]
+        );
+        assert!(!lines.iter().any(|l| l == "running"), "{lines:?}");
+        assert!(!lines.iter().any(|l| l.starts_with("waiting")), "{lines:?}");
     }
 
     #[test]
@@ -568,9 +721,9 @@ mod tests {
         let queue: Vec<QueuedView> = (0..12).map(|n| waiting(n, "r", 1)).collect();
         let lines = shown(&[pool(1, vec![], queue)], (80, 8));
         assert_eq!(lines.len(), 8);
-        // title, bar, 3 queue rows, then "+N more": 2 + 12 = 14 lines, 5 shown, 9 hidden.
+        // title, reason, bar, label, 1 queue row, then "+N more": 16 lines, 5 shown, 11 hidden.
         assert!(
-            lines.contains(&"+9 more (--height to see all)".to_string()),
+            lines.contains(&"+11 more (--height to see all)".to_string()),
             "{lines:?}"
         );
     }
@@ -644,11 +797,150 @@ mod tests {
         pool.unrecorded = Unrecorded::Unknown;
         let lines = shown(&[pool], (80, 24));
         assert!(lines.contains(&"[#] [ ]".to_string()), "{lines:?}");
+        assert_eq!(
+            lines[1],
+            "host slots  cap 2 - state unknown (read incomplete)"
+        );
+        assert_eq!(lines[2], "[#] [ ]", "no reason row above the bar");
+    }
+
+    fn with_outside(pools: &[PoolView], size: (usize, usize), outside: usize) -> Vec<String> {
+        let mut context = context(GlyphSet::Ascii);
+        context.outside = Some(outside);
+        text(&frame(pools, &context, size))
+    }
+
+    #[test]
+    fn each_status_variant_has_its_title_and_reason_row() {
+        let mut full = pool(1, vec![holder("r", "c", 1)], vec![]);
+        full.admission = Admission::Shut {
+            load: 490.0,
+            limit: 14,
+        };
+        let lines = shown(&[full], (80, 24));
+        assert_eq!(&lines[1..3], ["host slots  1 of 1 running", "[#]"]);
+
+        let mut shut = pool(3, vec![holder("r", "c", 1)], vec![]);
+        shut.admission = Admission::Shut {
+            load: 490.2,
+            limit: 14,
+        };
+        let lines = shown(&[shut.clone()], (80, 24));
+        assert_eq!(
+            &lines[1..3],
+            [
+                "host slots  1 of 3 running",
+                "  2 free, shut: load 490 >= 14"
+            ]
+        );
+
+        shut.admission = Admission::Ramp { secs: 12 };
+        assert_eq!(shown(&[shut.clone()], (80, 24))[2], "  2 free, ramp 12s");
+        shut.admission = Admission::Open;
+        assert_eq!(shown(&[shut], (80, 24))[2], "  2 free");
+    }
+
+    #[test]
+    fn a_holder_shows_its_age_since_the_grant_and_how_long_it_waited() {
+        let mut held = holder("relais", "cargo test", 2948);
+        held.granted_ms = Some(NOW - 8000);
+        let lines = shown(&[pool(1, vec![held.clone()], vec![])], (80, 24));
         assert!(
-            lines.iter().any(|l| l.contains("held count unknown")),
+            lines.contains(&"  relais - cargo test - 8s - waited 49m".to_string()),
             "{lines:?}"
         );
-        assert!(!lines.contains(&"0 held, 0 waiting".to_string()));
+        held.granted_ms = Some(held.started_ms + 999);
+        let lines = shown(&[pool(1, vec![held.clone()], vec![])], (80, 24));
+        assert!(!lines.iter().any(|l| l.contains("waited")), "{lines:?}");
+        held.granted_ms = None;
+        let lines = shown(&[pool(1, vec![held], vec![])], (80, 24));
+        assert!(
+            lines.contains(&"  relais - cargo test - 49m".to_string()),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn a_long_row_shortens_the_path_then_drops_waited_then_cuts_the_command() {
+        let mut held = holder("/home/me/code/relais-wt", "pre-push-probe", 100);
+        held.granted_ms = Some(NOW - 8000);
+        let pools = [pool(1, vec![held], vec![])];
+        let row = |width: usize| {
+            let mut context = context(GlyphSet::Ascii);
+            context.home = Some("/home/me");
+            text(&frame(&pools, &context, (width, 24)))
+                .into_iter()
+                .find(|l| l.contains("relais-wt"))
+                .expect("holder row")
+        };
+        assert_eq!(
+            row(80),
+            "  ~/code/relais-wt - pre-push-probe - 8s - waited 1m"
+        );
+        assert_eq!(row(51), "  relais-wt - pre-push-probe - 8s - waited 1m");
+        assert_eq!(row(40), "  relais-wt - pre-push-probe - 8s");
+        let cut = shown(
+            &[pool(1, vec![holder("/a/repo", &"x".repeat(60), 8)], vec![])],
+            (40, 24),
+        );
+        assert!(
+            cut.iter()
+                .any(|l| l.starts_with("  repo - xxx") && l.ends_with("- 8s")),
+            "{cut:?}"
+        );
+    }
+
+    #[test]
+    fn the_outside_row_is_drawn_only_when_the_count_is_known() {
+        let idle = [pool(3, vec![], vec![])];
+        assert!(!shown(&idle, (80, 24)).iter().any(|l| l.contains("outside")));
+        assert_eq!(
+            with_outside(&idle, (80, 24), 7)[3],
+            "  outside slots: 7 cargo commands"
+        );
+        assert_eq!(
+            with_outside(&idle, (80, 24), 1)[3],
+            "  outside slots: 1 cargo command"
+        );
+        let mut unknown = pool(3, vec![], vec![]);
+        unknown.unrecorded = Unrecorded::Unknown;
+        assert!(!with_outside(&[unknown], (80, 24), 7)
+            .iter()
+            .any(|l| l.contains("outside")));
+    }
+
+    #[test]
+    fn seventeen_waiters_never_push_the_reason_or_outside_rows_off() {
+        let queue = (0..17).map(|n| waiting(n, "r", 1)).collect();
+        let mut shut = pool(3, vec![holder("r", "c", 1)], queue);
+        shut.admission = Admission::Shut {
+            load: 490.0,
+            limit: 14,
+        };
+        let lines = with_outside(&[shut.clone()], (80, 24), 7);
+        assert_eq!(lines[2], "  2 free, shut: load 490 >= 14");
+        assert_eq!(lines[3], "  outside slots: 7 cargo commands");
+        assert!(lines.contains(&"waiting (17)".to_string()), "{lines:?}");
+        assert!(lines.iter().any(|l| l.starts_with('+')), "{lines:?}");
+        let narrow = with_outside(&[shut], (40, 24), 7);
+        assert_eq!(narrow[2], "  2 free, shut: load 490 >= 14");
+        assert_eq!(narrow[3], "  outside slots: 7 cargo commands");
+        assert!(narrow.iter().all(|l| l.chars().count() <= 40));
+        assert_eq!(
+            narrow.last().map(String::as_str),
+            Some("[#] busy  [ ] free  #n waiting  #- gone")
+        );
+    }
+
+    #[test]
+    fn a_holder_of_two_slots_fills_two_boxes() {
+        let mut heavy = holder("r", "c", 1);
+        heavy.weight = 2;
+        let lines = shown(&[pool(3, vec![heavy], vec![])], (80, 24));
+        assert_eq!(
+            &lines[1..4],
+            ["host slots  2 of 3 running", "  1 free", "[#] [#] [ ]"]
+        );
     }
 
     #[test]

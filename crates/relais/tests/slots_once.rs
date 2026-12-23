@@ -86,19 +86,26 @@ impl World {
     }
 
     fn waiter(&self, repo: &str, command: &str) -> Waiter {
+        self.join(self.holder(repo, command))
+    }
+
+    fn join(&self, holder: Holder) -> Waiter {
         Waiter::new_in_on(
             &self.slots(),
             Sizing::Fixed(1),
             1,
-            self.holder(repo, command),
+            holder,
             Machine { cores: 6 },
         )
         .expect("join the queue")
     }
 
-    /// The one slot, held, and one job waiting behind it.
+    /// The one slot, held by a job that queued 5 s before its grant, and one
+    /// job waiting behind it.
     fn busy(&self) -> (Lease, Waiter) {
-        let mut first = self.waiter("holding-repo", "cargo holding");
+        let mut holding = self.holder("holding-repo", "cargo holding");
+        holding.started_ms -= 5_000;
+        let mut first = self.join(holding);
         let Poll::Granted(lease) = first.poll().expect("poll") else {
             panic!("a free slot admits");
         };
@@ -121,6 +128,10 @@ fn once_draws_the_holder_and_the_queued_job() {
     let frame = text(&out.stdout);
     assert!(frame.contains("holding-repo - cargo holding"), "{frame}");
     assert!(frame.contains("#1 queued-repo - cargo queued"), "{frame}");
+    assert!(frame.contains("1 of 1 running"), "{frame}");
+    assert!(frame.lines().any(|line| line == "running"), "{frame}");
+    assert!(frame.lines().any(|line| line == "waiting (1)"), "{frame}");
+    assert!(frame.contains(" - waited "), "{frame}");
     assert!(!frame.contains('\u{1b}'), "{frame:?}");
 }
 

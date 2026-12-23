@@ -8,9 +8,35 @@ relais slots [--once] [--ascii] [--width N] [--height N]
 
 Shows the host slot holders (repository, command, age) and the queue behind
 them (`#n`, repository, command, time waited), one block per pool, as a bar
-of boxes: `[#]` held, `[ ]` free. It never waits for the admission lock
+of boxes: `[#]` busy, `[ ]` free. It never waits for the admission lock
 (it takes it briefly when free), takes no slot and writes nothing to the slot
 directory.
+
+The block's title says how many slots are running (`1 of 3 running`); a lease
+of weight 2 counts two. When the admission lock was busy the title says
+`state unknown (read incomplete)` instead. A holder's age counts from its
+grant; `waited` is how long it queued before that. A row too long for the
+width shows the repository's last component (the home directory is otherwise
+`~`), then drops `waited`, then cuts the command.
+
+While a slot is free, one row under the title says whether it is open:
+
+- `2 free, shut: load 490 >= 14`: under automatic sizing with a slot held, a
+  further job is admitted only while the one-minute load is below `cores + 4 x
+  the holders' jobs`.
+- `2 free, ramp 12s`: the last admission was 12 seconds ago and admissions are
+  spaced 60 seconds apart. The ramp is for the whole pool; a sibling of a
+  holder skips it, and a heavier job at the head may still wait.
+- `2 free`: neither applies (fixed sizing, no slot held, or the load cannot be
+  read and no ramp runs).
+
+The row is a reading, not a promise of when a waiting job runs.
+
+`outside slots: N cargo commands` counts the `cargo` processes that `ps` lists
+with no `cargo` ancestor and that no holder's process started. The list is
+read at most every 5 seconds, with a 1 second limit. The row is left out when
+`ps` fails or is too slow, when a held slot has no record, when the read was
+incomplete, and off Unix.
 
 - On a terminal at both stdin and stdout it runs full-screen and refreshes
   every second. `?` lists the keys (any key closes the list), `q` quits, any
