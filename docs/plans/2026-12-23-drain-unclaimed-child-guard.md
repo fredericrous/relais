@@ -43,7 +43,7 @@ release is owed.
 ## Verification
 
 - `git diff --stat origin/main`: `runs.ts` +3 lines, all comment, and the plan.
-- `make plugin`: 630 pass, 14 fail, all 5 s timeouts in views tests (`tailRows`, watcher, observations) on a host with 17 jobs queued; none touches `drain`. Expected on a comment-only change: the same result as main under that load; CI is the judge.
+- `make plugin` locally: 630 pass, 14 fail, all 5 s timeouts (tailRows in `transcript.test.ts`, observations in `routing.test.ts`, watcher and read-once cases in `tests/views/`), on a host with 17 jobs queued. None calls `drain`. Main was not run; the failures are load timeouts until the CI plugin job on this branch says `success`.
 
 ## Outcome
 
