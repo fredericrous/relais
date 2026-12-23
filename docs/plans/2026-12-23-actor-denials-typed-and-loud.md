@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/azure-shore-actor-denials-typed-and-loud
 repos: [relais]
 ticket: relais:fleet-orchestrator/azure-shore-actor-denials-typed-and-loud
@@ -10,7 +10,7 @@ plan-id: p-01MAHWCJRQR6V0EWF5GB227B9M
 ## Review panel
 
 none — approve if a parser with no consumer yet should report skipped lines this precisely.
-📍 relais · 1 phase · next: merge the branch. Panel: backend, lang:rust, tui, unix (sonnet).
+📍 relais · 1 phase · next: none, the last phase. Panel: backend, lang:rust, tui, unix (sonnet).
 **Changed by review:** 400 target from open lines only; counts scoped in both texts; continuation lines ignored.
 **Verdicts:** round 2: 2 approve, 2 approve-with-changes; 2 carried; words 578 → 791. ⚠ codex: usage limit.
 
@@ -130,13 +130,15 @@ clienthellos `10.111.133.163:22` and `1.1.1.1:53`, one 403
   no upstream counts as a denial; its target is `sni`, the name asked for,
   rather than `dialed`. Added after the panel.
 - The relais run ended `blocked (env_missing)` on a test that fails without
-  this change too; its candidate was applied and verified by hand.
+  this change too (`a_held_event_is_judged_again_once_by_the_pass_after_rearm_rerun`); its candidate was applied and verified by hand.
 
 ## Implementation review
 
-- implementation: approve (opus; round 1 approve-with-changes: third form, plan, names, all fixed; two deltas approve).
+- implementation: approve (opus; round 1 approve-with-changes: third form, plan, names, all fixed; two deltas approve; closure delta approve-with-changes, 66k, 77 s).
 - backend: approve (sonnet; pinned real lines, dropped-tunnel target, holds-until, passthrough guards all fixed).
 - lang:rust: approve (sonnet; dropped-tunnel target, `Error` impl, private Skipped text all fixed).
+- after the rebase onto ADR-0020: all three approve (84k, 64k, 56k); backend's low finding (a clienthello denial drops its `sni`) goes to the session report as a follow-up.
+- deliberate: the flaky test leaves the ticket file; follow-ups `nomad-lava` holds it.
 - deliberate: plan item 5 and the Picture name two forms; the Decision log carries the third.
 
 ## Full reviews (reference)
