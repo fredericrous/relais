@@ -18,6 +18,18 @@ person reads one daily digest, is paged only for what nothing else can
 do, and holds a kill switch and a spend ceiling. An ADR replaces
 ADR-0092's "starting a programme is the person's call".
 
+The fleet keeps running with the laptop closed (added 2026-12-23, the
+person). Two peer ticks drive it with no leader: one on the homelab, always
+on, and one on the laptop while it is open. Both read one shared state
+(claims, launch records, ledger, spend, the kill switch and the ceiling),
+claim a ticket with a fenced lease before they start it, and start sessions
+only on their own host's seats: the homelab tick in cluster actors, the
+laptop tick on the Mac, so the Mac's CPU and RAM add seats only while it is
+open. Work that would hold the Mac's slots starts in the cluster first
+(t55's rule), and that rule stays deterministic: no model chooses a place.
+Any repository the fleet drives, on GitHub or Forgejo, can start in an
+actor.
+
 ## Notes
 
 - Asked by the person on 2026-12-06: "an agent that is the orchestrator and
@@ -60,6 +72,12 @@ ADR-0092's "starting a programme is the person's call".
   (launch status in the pane).
 
 ## Handoff
+
+2026-12-23: the person added the laptop-closed goal to the Destination (two
+peer ticks, homelab and laptop, no leader) and wound down homelab-offload;
+its seven open tickets moved here (see Not yet specified). Next for that goal:
+[lanky-bay](lanky-bay-two-ticks-share-one-fleet.md) (afk grilling, no
+blocker), then zigzag-horse and dotted-hound; velvet-elder waits on t58.
 
 2026-12-20: t49 closed (the tick appends reap's report to
 `<state>/orchestrator/reap.log`, 256 KiB plus `reap.log.1`); t62 filed to
@@ -140,12 +158,30 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   cluster, proven on a real ticket) and
   [t59](t59-actor-launcher-for-any-forgejo-repo.md) (the actor launcher for
   any Forgejo repository).
-- A tick in a pod (was t25), and with a tick on two hosts, which one owns a
-  programme. Not before t58 closes.
+- The laptop closed (Destination, second paragraph; charted 2026-12-23 at
+  the person's request, replacing "a tick in a pod, was t25"):
+  [lanky-bay](lanky-bay-two-ticks-share-one-fleet.md) (how a homelab tick and a laptop
+  tick share one fleet state with no leader),
+  [zigzag-horse](zigzag-horse-homelab-runs-a-tick.md) (the homelab runs its tick),
+  [dotted-hound](dotted-hound-laptop-tick-joins-and-leaves.md) (the laptop tick joins and
+  leaves across a sleep) and
+  [velvet-elder](velvet-elder-actor-launcher-for-github-repos.md) (the actor launcher for
+  GitHub-hosted repositories, beside t59).
+- Moved from homelab-offload on 2026-12-23, when it wound down (a session in
+  an actor is this map's now, so its sandbox and spend are too):
+  [polar-plow](polar-plow-sandbox-adapts-from-denials.md) (the sandbox adapts from
+  denials; hitl, was t11),
+  [broad-poppy](broad-poppy-actor-image-shared-state-primary.md) (an actor's spend reaches
+  the shared counter, held on relais-fabric's spend slice; was t48, and lanky-bay
+  builds on it), and the actor denials work: [good-moon](good-moon-coordinator-reads-gateway-log.md),
+  [azure-shore](azure-shore-actor-denials-typed-and-loud.md),
+  [sylvan-wheel](sylvan-wheel-actor-denials-feature-file.md),
+  [flat-oyster](flat-oyster-probe-untested-wildcard-and-trust.md) and
+  [lithe-statue](lithe-statue-gateway-log-read-command-tail.md) (were t63, t65 to t68).
 
 ## Out of scope
 
 - Sessions of other agents than Claude Code (Codex, local models).
-- Supervisors for Linux or Windows hosts: launchd on this Mac, and the
-  cluster's own scheduler later, are the places it runs.
+- Supervisors for Windows hosts, or Linux hosts outside the cluster: the
+  Mac and the homelab cluster are the places a tick runs.
 - A long-lived Claude session that supervises the fleet.

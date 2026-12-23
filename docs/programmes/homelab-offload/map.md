@@ -1,5 +1,5 @@
 +++
-status = "approved"
+status = "done"
 approved = "2026-12-13"
 +++
 # Relais runs on the homelab
@@ -66,6 +66,8 @@ production.
 
 ## Decisions so far
 
+- **Wound down, 2026-12-23 (the person).** Two things changed the need. relais runs in `rnd` mode since 2026-12-14 (decisions ADR-0094), so no test gate runs at commit or push, and the gate offload this map built for (t08, t13, t21 to t39) has little left to move: the person removed `cargo-test-linux` from relais's `greengate.conf` the same day. And the two goals behind the work are now: (1) move whatever holds the Mac's slots to the homelab, which today means Claude sessions, not gates; (2) run the whole orchestration with the laptop closed, using the Mac's CPU and RAM when it is open. Both are fleet-orchestrator's Destination now. The open tickets moved there: t11 to [polar-plow](../fleet-orchestrator/polar-plow-sandbox-adapts-from-denials.md), t48 to [broad-poppy](../fleet-orchestrator/broad-poppy-actor-image-shared-state-primary.md), t63 to [good-moon](../fleet-orchestrator/good-moon-coordinator-reads-gateway-log.md), t65 to [azure-shore](../fleet-orchestrator/azure-shore-actor-denials-typed-and-loud.md), t66 to [sylvan-wheel](../fleet-orchestrator/sylvan-wheel-actor-denials-feature-file.md), t67 to [flat-oyster](../fleet-orchestrator/flat-oyster-probe-untested-wildcard-and-trust.md), t68 to [lithe-statue](../fleet-orchestrator/lithe-statue-gateway-log-read-command-tail.md).
+- **The `node` place of [t08](t08-placement-policy.md) for worker runs (the open question under Out of scope), answered 2026-12-23 (the person accepted the recommendation):** a worker run has no place of its own. Since t02 a remote worker run is a native subagent of a session in a cluster actor, so it runs wherever its session runs, and where a session starts is fleet-orchestrator t55's rule (a cluster actor whenever a seat is free, else the Mac). t08's `node` place stays a gate placement only. No model chooses a place: the rules stay deterministic.
 - [Which laptop-load signal and rules choose the place for each run](t08-placement-policy.md): `load5 / ncpu` on the laptop leaves at 0.75 or more and returns below 0.5, and a slot wait over 60 s also sends an eligible run away; `platform=any` gates in opted-in repositories move only above that signal, `x86_64-linux` gates always run on the lane or defer to CI and never run on the laptop, and worker runs wait for t02; order laptop, cluster lane, an agents-many-nodes node, then wait on the laptop; status prints `place <laptop|cluster|node|deferred> [<name>]  reason <code>: <detail>`. *(decided-by agent, ADR-0080, reopenable.)* This supersedes greengate ADR-0016's executor order for `platform=any` gates, which greengate's follow-up records. Recording and printing the place is [t40](t40-place-on-each-run.md); greengate's caller and superseding record are [t42](t42-greengate-places-by-the-signal.md); [t41](t41-revisit-placement-thresholds.md) closed on 2026-12-14 keeping all three values (0.75, 0.5, 60 s), since no placed run existed to measure t13's targets against; it reopens once placed runs exist for a working week.
 - [relais `cargo-test` runs on the cluster and CI's Linux leg skips on it](t34-cargo-test-cluster-gate.md): the pre-push gate `cargo-test-linux` (`platform=x86_64-linux`, 4 CPU, 8Gi, `tini -s -- cargo test`) runs on the lane in 5m39s, is signed by `cluster-signer@x86_64-linux`, and CI's `test (ubuntu-latest)` leg skips on it (#841's last run: the job took 37 s, read from its start and end times, against about 7 min); macOS and Windows still run. A second concurrent run waits one suite (5m24s) for the 8Gi quota, well inside the lane timeout.
 - [`greengate land` publishes the cluster block for a gate the laptop skips](t39-land-publishes-cluster-block.md): with the in-cluster signer, greengate 6.15.1 publishes every filed block that verifies for the pushed tree; it never satisfies the laptop's gate (ADR-0015). npm got it as 6.15.2 (relais follow-ups f81).
@@ -100,70 +102,37 @@ production.
 - [What capacity relais gets on the cluster without starving the services or Forgejo runners](t05-cluster-capacity.md): almost none outside wk-3 until wk-4 returns; the binding limit is OSD disk I/O; a `relais` namespace with a 4 CPU / 8Gi / 8-pod quota, `relais-batch` priority -500 non-preempting, emptyDir scratch.
 - [How a worktree gets into a pod and a patch comes back](t04-worktree-transport.md): a git bundle of an immutable snapshot commit plus a manifest; the result is rebound by sha and digest; Forgejo push optional, rsync rejected.
 - [What launches a worker in a pod](t02-remote-launcher.md): the first remote worker runs on the cluster as a native subagent of a headless Claude Code session with the relais plugin in an Agent Substrate actor, started by agents-many-nodes' `RELAIS_LAUNCHER` (an-t42); relais builds no pod `Backend`, so every dispatch stays native and t01 needs no amendment; t04 and t18 have no user on this path until a run is dispatched across hosts. Open: [t45](t45-caps-on-the-atespace.md), [t46](t46-sandbox-floor-on-gvisor.md). Closed: [t47](t47-actor-image-hook-and-run-wait.md) (the actor image enforces spawns with relais's PreToolUse hook and waits for a run in a Stop hook; the hold shown on a 6 m 47 s run in [t50](t50-actor-hold-shown-on-long-run.md), closed: the session outlived its turn by about 6 m 51 s with nothing waking it; the hook's own log was not captured). *(decided-by agent, ADR-0080, reopenable.)*
-- [The t09 floor and t10 denial signals in a gVisor actor](t46-sandbox-floor-on-gvisor.md): measured live 2026-12-19. PSA restricted, non-root and dropped caps are not held as settings (the worker pod is privileged, the actor is uid 0 in gVisor's sandbox); no token, secrets or hostPath is held in the actor, and world, vault and the apiserver are denied by a per-actor egress allowlist stronger than t09's. Hubble sees only `worker -> atenet-egress` and no drop, so t10's signal does not read per actor; the per-actor signal is the `atenet-egress` log, where a denial is a JSON line (a `chain":"denied"` clienthello, or a `status":403` with no upstream), not a `code=403` line, and a denied name is NXDOMAIN with no log line. Closed: [t51](t51-actor-denials-from-gateway-log.md) (the gateway log as t10's actor source: denials verified, names suspected, never Complete; read by one `kubectl logs` call under a Role not yet applied), [t62](t62-actor-denial-source-parser.md) (`relais::actor_denials::read`, a pure parser of the gateway log for one actor's SAN, with t51's Unknown conditions; no consumer until t63). Open: [t63](t63-coordinator-reads-gateway-log.md), [t65](t65-actor-denials-typed-and-loud.md), [t66](t66-actor-denials-feature-file.md), [t67](t67-probe-untested-wildcard-and-trust.md); closed [t64](t64-probe-denied-name-and-wide-rule.md) (2026-12-22, PR 1281: a denied name is NXDOMAIN with no line, a non-HTTP TCP attempt always leaves one, and a wide rule is not visible in the log); and t11 restates the actor floor. *(decided-by agent, ADR-0080, reopenable.)*
+- [The t09 floor and t10 denial signals in a gVisor actor](t46-sandbox-floor-on-gvisor.md): measured live 2026-12-19. PSA restricted, non-root and dropped caps are not held as settings (the worker pod is privileged, the actor is uid 0 in gVisor's sandbox); no token, secrets or hostPath is held in the actor, and world, vault and the apiserver are denied by a per-actor egress allowlist stronger than t09's. Hubble sees only `worker -> atenet-egress` and no drop, so t10's signal does not read per actor; the per-actor signal is the `atenet-egress` log, where a denial is a JSON line (a `chain":"denied"` clienthello, or a `status":403` with no upstream), not a `code=403` line, and a denied name is NXDOMAIN with no log line. Closed: [t51](t51-actor-denials-from-gateway-log.md) (the gateway log as t10's actor source: denials verified, names suspected, never Complete; read by one `kubectl logs` call under a Role not yet applied), [t62](t62-actor-denial-source-parser.md) (`relais::actor_denials::read`, a pure parser of the gateway log for one actor's SAN, with t51's Unknown conditions; no consumer until t63). Open: [t63](../fleet-orchestrator/good-moon-coordinator-reads-gateway-log.md), [t65](../fleet-orchestrator/azure-shore-actor-denials-typed-and-loud.md), [t66](../fleet-orchestrator/sylvan-wheel-actor-denials-feature-file.md), [t67](../fleet-orchestrator/flat-oyster-probe-untested-wildcard-and-trust.md); closed [t64](t64-probe-denied-name-and-wide-rule.md) (2026-12-22, PR 1281: a denied name is NXDOMAIN with no line, a non-HTTP TCP attempt always leaves one, and a wide rule is not visible in the log); and t11 restates the actor floor. *(decided-by agent, ADR-0080, reopenable.)*
 - [A relais run's grant survives adding `origin` in an actor](t43-actor-grant-keyed-on-origin.md): relais keeps keying on `origin`, since a grant that survived adding `origin` would let any later `git remote add origin <url>` inherit a review made for a directory; the grant is baked with `origin` set instead (an image change, filed in the homelab follow-ups, t139). *(decided-by agent, ADR-0080, reopenable.)*
-- [How an actor's usage survives the actor](t44-actor-usage-out-of-actor.md): per-node ledgers stay and an actor's spend reaches the laptop through the shared counter (`shared_state = "external"`), which `daily_spent` reads on every node; no rows are pushed, and the actor's per-run rows die with it. Open: [t48](t48-actor-image-shared-state-primary.md) (a primary in the actor image), [t49](t49-orchestrator-ceiling-counts-actor-sessions.md) (the orchestrator ceiling counts actor sessions). *(decided-by agent, ADR-0080, reopenable.)*
+- [How an actor's usage survives the actor](t44-actor-usage-out-of-actor.md): per-node ledgers stay and an actor's spend reaches the laptop through the shared counter (`shared_state = "external"`), which `daily_spent` reads on every node; no rows are pushed, and the actor's per-run rows die with it. Open: [t48](../fleet-orchestrator/broad-poppy-actor-image-shared-state-primary.md) (a primary in the actor image), [t49](t49-orchestrator-ceiling-counts-actor-sessions.md) (the orchestrator ceiling counts actor sessions). *(decided-by agent, ADR-0080, reopenable.)*
 - [How remote capacity becomes a slot kind](t07-slot-model.md): *(superseded by t21, now closed: verification now runs through `amont run --stamp`; t14's result contract feeds t22)* a `ClusterJob` class in a `Cluster` cap group (`CapGroup::Remote` renamed `ModelApi`), counted by one Kubernetes Lease per slot, about 60 s TTL renewed by the coordinator, reaped on expiry; amont-slots stays host-only.
 - [How a heavy check runs in a pod and returns its outcome and logs](t14-remote-heavy-checks.md): *(superseded by t21, now closed: verification now runs through `amont run --stamp`; t14's result contract feeds t22)* a remote executor replaces only spawn and wait; verdicts bound to tree, image digest and toolchain; same executor for base and candidate; holdouts stay on the host in v1.
 - [Can litellm per-key budgets cap Claude spend, and does Claude Code run through it](t06-litellm-budgets.md): not today; dollar per-day caps per key only, per-run needs an in-cluster minter, and the route lacks `/v1/messages`; live test before t03.
 
 ## Not yet specified
 
-Open tickets, as of 2026-12-11 (`relais programme frontier` lists
-the ones with no open blocker):
-
-- [t11](t11-auto-adjust-loop.md), [t16](t16-remote-run-visibility.md),
-  [t17](t17-remote-failure-fallback.md): worker pods and placement, now to be
-  read against t02's actor path (t11 adapts the actor's floor, t16 shows the
-  launcher's log and the actor's ledger, t17 falls back through
-  `RELAIS_LAUNCHER_RESUME`). They assumed the laptop is the controller. The programme agents-many-nodes (homelab
-  repository) decides where sessions and the coordinator live; revisit these
-  against it before working them.
-- [t63](t63-coordinator-reads-gateway-log.md) (homelab): the coordinator's grant to read the gateway log, the Role as drafted or a narrower path, once t02 names the identity.
-- [t65](t65-actor-denials-typed-and-loud.md) (relais): t62's unfixed review findings: count skipped lines, keep verified under Unknown, typed reasons and a three-state time, two tests; and t64's parser gaps: the no-reply ClientHello (`chain":null`, `NR`), the non-HTTP 400 `codec_error`, and `bad address` as a failed lookup.
-- [t66](t66-actor-denials-feature-file.md) (relais): a `features/` file mapping `actor_denials.rs`.
-- [t67](t67-probe-untested-wildcard-and-trust.md) (homelab): t64's untested forms: a `*.<domain>` pattern, loopback and metadata under `*`, full logging, and whether an actor trusts the gateway's CA.
-- [t68](t68-gateway-log-read-command-tail.md) (relais): t51's gateway log read command needs `--tail=-1`, and Loki does run, on the monitor cluster; from t63.
+Nothing: the programme is done. Its open tickets moved to fleet-orchestrator (see the first two Decisions).
 
 ## Handoff
 
-2026-12-19, drained (nothing runs, nothing is ready). Two tickets stay
-open, so the programme stays `approved`.
+2026-12-23, wound down by the person (see Decisions). Nothing runs here. What
+was live stays live: the cluster lane, the in-cluster signer, the CLIProxyAPI
+on the homelab and the actor path (t02). relais no longer has a gate on the
+lane. The t63 work (now fleet-orchestrator good-moon) sits built and pushed on the
+homelab branch `prog/homelab-offload/t63-coordinator-reads-gateway-log`,
+held on the expired Forgejo client certificate (homelab follow-ups t182).
+Unobserved, and no longer tracked here: t37's `ci-heavy` change through a
+heavy-runner burst.
 
-- Done: t02 (worker runs in an actor), t24, t45, t46, t47, t49, t50 and t51
-  closed, as did t16 and t17. relais's `cargo test` runs on the cluster and
-  CI's Linux leg skips on its signature (t34, t31 to t39, since 2026-12-11).
-  Placement thresholds (t41) kept 0.75, 0.5 and 60 s.
-- Held:
-  - [t48](t48-actor-image-shared-state-primary.md): relais-fabric's primary has
-    no spend counter (`daily_spent` and `spent_between` answer `None`), so an
-    actor's settle cannot be read back. Needs the spend slice in
-    relais-fabric, an-t152's agent grants and `relais-private` (an-t138) in
-    the actor image. Retry once the spend slice lands.
-  - [t11](t11-auto-adjust-loop.md): a person-led grilling (`mode = "hitl"`),
-    so no tick runs it. All its blockers (t02, t09, t10, t51) are closed.
-- The person's steps:
-  1. Run t11 with them: the adapting loop, its rollback and evidence
-     threshold, restating the actor floor from t46.
-  2. Answer the open question under Out of scope (does the `node` place of t08
-     cover remote worker runs, or is that agents-many-nodes').
-  3. Watch for the relais-fabric spend slice; then reopen t48.
-- Unobserved: t37's `ci-heavy` change has not been seen through a heavy-runner
-  burst with a `gate-batch` pod on wk-3 (no `Preempted` event on a gate pod is
-  the check). Also `atenet-router` has been unready since 2026-12-16 (t45).
-- Lessons:
-  - A held ticket's report is in the launch record's `result`
-    (`~/.local/state/relais/launches/<session>.json`). The ticket's Handoff
-    section can be stale from an earlier hold.
-  - A full disk ends a ticket session silently: its launch record is empty.
-    Check `df -h /` before a Rust-heavy drive.
+Lessons, kept from the 2026-12-19 drain:
+
+- A held ticket's report is in the launch record's `result`
+  (`~/.local/state/relais/launches/<session>.json`). The ticket's Handoff
+  section can be stale from an earlier hold.
+- A full disk ends a ticket session silently: its launch record is empty.
+  Check `df -h /` before a Rust-heavy drive.
 
 ## Out of scope
 
-- Placement on an agents-many-nodes node (the `node` place of
-  [t08](t08-placement-policy.md)): past the Destination, which names the laptop
-  and the homelab cluster. The homelab programme agents-many-nodes decides it.
-  t02 (2026-12-17) runs a remote worker as a session in an actor, which t08
-  calls the `node` place. Whether that line still holds for worker runs, or a
-  remote worker run is left to agents-many-nodes, is the person's call: asked,
-  not yet answered.
+- Placement on an agents-many-nodes node for worker runs: answered
+  2026-12-23, see Decisions (a worker runs where its session runs).

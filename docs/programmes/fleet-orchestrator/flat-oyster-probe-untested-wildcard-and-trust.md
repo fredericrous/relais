@@ -7,6 +7,8 @@ repos = ["homelab"]
 +++
 # Probe the wildcard forms t64 did not try, and whether actors trust the gateway CA
 
+Moved from homelab-offload t67 on 2026-12-23, when that programme wound down. In this ticket a bare `tNN` other than its own id means a homelab-offload ticket (`../homelab-offload/`), not one of this map's.
+
 ## Question
 
 t64 (PR 1281, 2026-12-22) left four forms untested. Each one changes what a

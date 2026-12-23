@@ -7,6 +7,8 @@ repos = ["relais"]
 +++
 # Correct t51's gateway log read command
 
+Moved from homelab-offload t68 on 2026-12-23, when that programme wound down. In this ticket a bare `tNN` other than its own id means a homelab-offload ticket (`../homelab-offload/`), not one of this map's.
+
 ## Question
 
 t63 found two errors in t51's Resolution. Its reading path, `kubectl logs -l`,
