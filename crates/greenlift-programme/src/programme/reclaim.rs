@@ -494,6 +494,8 @@ pub struct RealHost<'a> {
     /// Repositories whose worktrees are candidates.
     pub repos: Vec<PathBuf>,
     pub tmp_roots: Vec<PathBuf>,
+    /// The smallest temp entry worth removing: [`TMP_MIN_BYTES`].
+    pub tmp_min_bytes: u64,
     pub home: PathBuf,
     pub runner: &'a dyn Runner,
     /// Process cwds, from one `lsof` at construction.
@@ -518,6 +520,7 @@ impl<'a> RealHost<'a> {
             watched,
             repos,
             tmp_roots,
+            tmp_min_bytes: TMP_MIN_BYTES,
             home,
             runner,
             cwds,
@@ -736,7 +739,7 @@ impl<'a> RealHost<'a> {
                 }
             }
             match self.size(&path) {
-                Some(estimate) if estimate >= TMP_MIN_BYTES => plan.steps.push(Step {
+                Some(estimate) if estimate >= self.tmp_min_bytes => plan.steps.push(Step {
                     source: Source::Tmp,
                     estimate,
                     guard: Some(path.clone()),

@@ -37,3 +37,5 @@ mod session_state_cli;
 mod successor_intent;
 mod task_type_pin;
 mod task_types_cli;
+#[cfg(unix)]
+mod test_tmpdir;

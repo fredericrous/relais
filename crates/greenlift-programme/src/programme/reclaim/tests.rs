@@ -235,11 +235,12 @@ fn age(path: &Path, days: u64) {
 }
 
 #[cfg(unix)]
+const MIN_BYTES: u64 = 64 * 1024;
+
+#[cfg(unix)]
 fn big_file(path: &Path) {
-    let file = std::fs::File::create(path).expect("create");
-    file.set_len(TMP_MIN_BYTES).expect("len");
-    // Real blocks, so `du` sees them.
-    std::fs::write(path, vec![1u8; (TMP_MIN_BYTES + 4096) as usize]).expect("fill");
+    // Real blocks: `du` sizes a sparse file as empty.
+    std::fs::write(path, vec![1u8; (MIN_BYTES + 4096) as usize]).expect("fill");
 }
 
 #[cfg(unix)]
@@ -276,6 +277,8 @@ fn the_tmp_source_lists_only_aged_plain_entries_without_git() {
         &super::super::reap::Real,
     );
     host.tmp_roots = vec![dir.clone()];
+    assert_eq!(host.tmp_min_bytes, TMP_MIN_BYTES);
+    host.tmp_min_bytes = MIN_BYTES;
     let plan = host.plan(Source::Tmp, &never).expect("plan");
     let listed: Vec<_> = plan.steps.iter().map(|step| step.action.label()).collect();
     assert_eq!(
