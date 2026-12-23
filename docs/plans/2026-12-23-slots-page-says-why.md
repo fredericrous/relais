@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 plan-id: p-01MAG6VFYP7QHWXX0NDQQ99T12
 branch: prog/follow-ups/mobile-comet-slots-page-says-why
 repos: [relais]
@@ -175,5 +175,48 @@ Files: `crates/relais/src/cli/slots/mod.rs`, `crates/relais/src/cli/slots/view.r
 ## Code review
 
 - relais: backend, lang:rust, unix, tui
+
+## Outcome
+
+Phase 1 is implemented in this branch. Observed before the push, on macOS:
+
+| Check | Expected | Actual |
+| --- | --- | --- |
+| slots unit tests (admission, view, `ps` parse, live cache) | pass | 81 passed, 0 failed; repeated 40 times, 0 failed |
+| `crates/relais/tests/slots_once.rs` | pass | 4 passed; repeated 10 times, 0 failed |
+| `cargo clippy --workspace --all-targets -- -D warnings` | exit 0 | exit 0, before the last edit (scan deadline, comments, docs) |
+| `make lint-windows` | exit 0 | exit 0, before the same edit |
+| real host, `relais slots --once`, load 430 | shut reason and outside count | `2 free, shut: load 430 >= 14`; outside row missing: `ps` took 1.13 to 1.95 s, over the 1 s limit |
+| the same with a 4 s limit, load about 530, 25 runs | both rows | 20 with the row, 1 past the limit, 4 `state unknown` (admission lock busy) |
+| page count beside an independent `ps` count, load about 950, 4 runs | equal | 3 runs: page 1, `ps` 1 (of 2 cargo in all); 1 run without the row |
+| live page on a pty, `q` and Ctrl-C | clean exit | exit 0 and 130, terminal restored |
+| `relais slots --once \| head -1` | quiet end | one line, no panic |
+
+Only the 4 s and page-count rows were run after the scan-deadline edit; the
+tests, the lints, the pty and the `head` checks came before it. CI runs the
+tests and lints on the pushed tree.
+
+## Decision log
+
+- The relais run of this contract ended `budget_exhausted` while queued for a
+  host slot; its preserved patch was applied and finished by hand.
+- Scan limit 4 s, not 1 s: at 1 s the row vanished under load, when it
+  matters. `--once` can wait that long; the live page scans in the background.
+- Wording, from the code review: `ramp: last start Ns ago` (`ramp Ns` read as
+  a countdown), `state unknown` without `(read incomplete)` (cut at 40
+  columns), `N busy, details unknown`, and `queue (none waiting)` over gone
+  jobs only.
+- The outside row is also left out while the last read is stale: a fresh
+  process table cannot be judged against old holders.
+- `state unknown` shows for one refresh when a waiter holds the admission
+  lock, about 1 read in 6 with 17 waiting: a follow-up, in the inbox.
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes twice; code findings fixed, the plan-only ones by this commit. 119k, 70 s; delta 52k, 229 s.
+- backend: approve-with-changes, 5 fixed; delta approve. 87k, 95 s; 40k, 162 s.
+- lang:rust: approve-with-changes, Windows dead code fixed; deliberate: hand-read record tolerates a bad optional field; delta approve. 74k, 59 s; 35k, 160 s.
+- unix: approve twice. 61k, 57 s; 30k, 179 s.
+- tui: approve-with-changes, 4 fixed; delta approve. 63k, 44 s; 28k, 125 s.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix,codex body-sha=3c87a2c2d049 -->

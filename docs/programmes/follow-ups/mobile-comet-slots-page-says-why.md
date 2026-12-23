@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -22,3 +22,11 @@ slots stay shut, and what loads the host outside the slots?
 ## Answer looks like
 
 The page change in plan `docs/plans/2026-12-23-slots-page-says-why.md`.
+
+## Resolution
+
+gist: `relais slots` says how many slots run, why the free ones are shut, how long each holder has run since its grant, and how many cargo commands run outside the slots.
+
+Admission itself is unchanged: at a load above the limit the queue still moves
+one job at a time. The checks and the changes from the plan are in
+`docs/plans/2026-12-23-slots-page-says-why.md`, Outcome and Decision log.
