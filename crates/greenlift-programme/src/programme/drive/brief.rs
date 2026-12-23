@@ -324,6 +324,7 @@ pub fn brief(
     brief_with_main_red(event, repo, slug, ticket_file, session, said, None)
 }
 
+// holds-until: 2027-03-31 — moved unchanged by t35; splitting the function is its own change
 /// [`brief`], with the guard's note on a red main added to a `held` or
 /// `ended` event.
 pub fn brief_with_main_red(

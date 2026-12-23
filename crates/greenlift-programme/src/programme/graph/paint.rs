@@ -515,6 +515,7 @@ pub fn frame(
     frame_scrolled(input, width, height, glyphs, draw).map(|(frame, _)| frame)
 }
 
+// holds-until: 2027-03-31 — moved unchanged by t35; splitting the function is its own change
 /// The frame with its window at `draw.scroll` (a free view, the header says
 /// so), or following the worked tickets when it is `None`. A printed frame
 /// never folds. The window it drew is returned beside it; a too-small pane

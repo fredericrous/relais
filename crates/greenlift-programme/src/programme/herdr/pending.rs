@@ -50,6 +50,7 @@ pub fn take_pending(watch_dir: &Path, now: i64) -> Vec<Pending> {
     take_pending_with(watch_dir, now, || {})
 }
 
+// holds-until: 2027-03-31 — moved unchanged by t35; splitting the function is its own change
 /// [`take_pending`], running `after_claim` once the queue is renamed and
 /// before it is read: the point a concurrent append used to be lost at.
 pub(super) fn take_pending_with(
