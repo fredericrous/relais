@@ -107,7 +107,12 @@ it looks up, so a round is not spent listing `subagents/` directories.
 Shipped in v0.118.0 (PRs #1300, #1304). Absent-id lookup: 0.05-0.07 s. Tick
 start to `spend.json`: 26 s at load 31, 112 s at load 535. The first pass line
 was not captured after the release; the ticket's Resolution has the figures.
-Rounds stayed long (28 and 70 min) under the host's load.
+Rounds stayed long (28 min at load 31-500, 70 min at load 535-940); the cause
+was not profiled.
+
+Not obtained: a profile of the remaining round time, the first pass line after
+the release (the orchestrator was stopped at 14:59) and the number of sessions
+`measure` imported. t60 carries the profile and the first pass line.
 
 ## Implementation review
 - implementation-review: approve-with-changes, Delta approve-with-changes (84k, 41 s; 36k, 31 s); all fixed.

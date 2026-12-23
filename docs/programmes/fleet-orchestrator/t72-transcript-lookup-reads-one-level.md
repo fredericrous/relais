@@ -60,12 +60,15 @@ Measured on this Mac, 2026-12-23, before (0.117.x) and after (0.118.0):
 | `usage import --session <absent id>` | 31.96 s, 12.78 s (load 83-149) | 0.07, 0.06, 0.05 s (load 70) |
 | tick start to the spend written | 23.8 min (load about 100) | 26 s (load 31), 112 s (load 535) |
 | tick start to the first pass line | over 31 min, none printed yet (load about 100) | not captured, see below |
-| one round | 70 min (load about 100), 55 and 76 min | 28 min (load 31-500), 70 min (load 535-940) |
+| one round | 70 min (load about 100); 55 and 76 min (load not recorded) | 28 min (load 31-500), 70 min (load 535-940) |
 
 The pane's lines carry no time and the first pass line was missed. The nearest
 record is the first drive event in `events.jsonl`: 89 s and 163 s after the
 start of the two rounds above. The orchestrator was stopped by the person at
 14:59, so no further round could be timed.
+
+The number of sessions `measure` imported in each round was not recorded, so
+the change in tick-to-spend time is not all attributable to the lookup.
 
 A round is still long. The lookup no longer accounts for it: the spend is
 written within two minutes. What the rest of a round is spent on was not
