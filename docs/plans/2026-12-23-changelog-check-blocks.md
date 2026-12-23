@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f192-raise-changelog-check-to-block
 repos: [relais]
 adrs: []
@@ -72,8 +72,8 @@ concluded `success`.
 - On a throwaway local branch, commit a line under `## Unreleased` and run
   `greengate rehearse --wait`: it exits non-zero and names `changelog` as a
   blocking failure. Nothing is pushed, and the branch is deleted.
-- `amont land` pushes this change; `changelog` does not fire, since neither
-  `CHANGELOG.md` nor `changes/` is touched.
+- `greengate list --json --stage pre-push --pushed` on this branch reports
+  `changelog` `inert`, since neither `CHANGELOG.md` nor `changes/` is touched.
 
 ## Decision log
 
@@ -84,10 +84,20 @@ concluded `success`.
 ## Outcome
 
 - `greengate trust` accepted the new manifest; `greengate list` reports
-  `changelog` `block`, `runs`.
+  `changelog` `block`, `runs`, with no untrusted-manifest gap; `greengate
+  trust --show` says `trusted here`.
 - `amont changelog check` on the branch: exit 0.
 - Throwaway branch with a line under `## Unreleased`: `greengate rehearse
   --wait` exit 1, `pre-push-changelog` failed. Branch deleted, nothing pushed.
+- A fragment holding a `##` heading: `greengate run changelog` exit 1.
+- A fragment folded by `amont changelog collect 9.9.9` and committed, as a
+  release does: `greengate run changelog` exit 0.
+- The branch's own `--pushed` list: `changelog` `inert`.
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes; malformed and collect
+  cases exercised, plan closed, wording fixed. 75k, 35 s.
 
 ## Full reviews (reference)
 

@@ -33,4 +33,4 @@ Checked 2026-12-23:
 - The Coder workspace pod and the relais-primary pod: no amont, so no hook runs there. The release workflow pushes only the homebrew tap.
 - The v0.114.0 Release run concluded `success` ([run](https://github.com/fredericrous/relais/actions/runs/49774931722)).
 
-A commit that breaks the rule is now refused: `greengate rehearse --wait` exited 1 on `pre-push-changelog`. A clone that pulls this change has the new `greengate.conf` untrusted until `greengate trust` accepts it; the laptop has.
+A push that breaks the rule is now refused: `greengate rehearse --wait` exited 1 on `pre-push-changelog`. A clone that pulls this change has the new `greengate.conf` untrusted until `greengate trust` accepts it; the laptop has.
