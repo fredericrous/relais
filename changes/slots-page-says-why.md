@@ -1,1 +1,0 @@
-`relais slots` now says how many slots are running (`1 of 3 running`), why a free slot is shut (load test or ramp), and how many cargo commands run outside the slots. A holder's age counts from its grant, with `waited` for the time queued before it, and the legend reads `[#] busy`.
