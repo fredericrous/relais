@@ -43,7 +43,7 @@ release is owed.
 ## Verification
 
 - `git diff --stat origin/main`: `runs.ts` +3 lines, all comment, and the plan.
-- `make plugin` locally: 630 pass, 14 fail, all 5 s timeouts (tailRows in `transcript.test.ts`, observations in `routing.test.ts`, watcher and read-once cases in `tests/views/`), on a host with 17 jobs queued. The diff changes only comments, so it cannot change their behaviour. Load is the suspected cause, unconfirmed; main was not run; the CI plugin job on this branch decides.
+- `make plugin` locally: 630 pass, 14 fail, all 5 s timeouts (tailRows in `transcript.test.ts`, observations in `routing.test.ts`, watcher and read-once cases in `tests/views/`), on a host with 17 jobs queued. The diff changes only comments, so it cannot change their behaviour. Load is the suspected cause, unconfirmed; main was not run; CI run 51295717592 on head ffbd4d3: the plugin job (validate, test) `pass`, lint, msrv and programmes `pass`; `test (macos-latest)` was `cancelled`, not failed.
 
 ## Outcome
 
