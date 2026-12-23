@@ -143,16 +143,14 @@ met: the build time after a one-line edit, and the size of the largest file.
     `greengate trust`. That step is the filed hitl ticket
     [t39](t39-trust-child-cycles-programme-gate.md), with the exact line and
     commands.
-  - [t34](t34-chart-tool-rename-window.md) and
-    [t35](t35-split-programme-crate-files.md) are open and afk. Their earlier
-    launches (2026-12-17) ended on a network error before any work; the front
-    matter `pause` named f210, which is closed, so the pause is cleared
-    (decided-by: agent, ADR-0080). The drive relaunches them.
-  - `status` stays "approved" (approved 2026-11-26) while t34, t35, t37 and t39
-    are open.
-- Next, in order: t34, with t35 beside it; then chart the next file splits from
-  a fresh count of production files over 700 non-blank lines (45 on
-  2026-12-11, before t31; `cli/mod.rs` at 1438 is the largest free to split).
+  - `status` stays "approved" (approved 2026-11-26) while t37 and the rename
+    tickets are open.
+- t34 is closed (2026-12-23); its eight rename tickets are filed. t35 is closed.
+- Next: the rename window starts once t37 closes; chart the next file splits
+  from a fresh count of production files over 700 non-blank lines.
+- Held for the person:
+  [raw-fabric](raw-fabric-this-machine-switches-to-greenlift.md) (hitl), the
+  machine switch.
 - Filed from t36: lint findings on the moved code (follow-ups
   [f289](../follow-ups/f289-lint-moved-programme-code.md)) and the stale
   detached live checkout (follow-ups

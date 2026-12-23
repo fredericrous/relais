@@ -168,10 +168,3 @@ rewrites.
 | F: [yellow-sail](yellow-sail-fleet-committed-names-follow-greenlift.md) | The fleet's committed names follow | task, afk | every repository with a `relais.toml` | E |
 | G: [genial-violin](genial-violin-homelab-and-fabric-names-follow-greenlift.md) | homelab's and the fabric's relais names follow | task, afk | homelab, relais-fabric | E |
 | H: [acid-garden](acid-garden-census-at-zero-and-old-reads-removed.md) | The census reads 0 and the old reads go | task, afk | relais, greengate, greenbelay, grh | F, G |
-
-## Handoff
-
-2026-12-23, stopped for a Mac restart. The closure and the eight tickets are
-pushed on `prog/relais-modularise/fold-t34-close` at `f032fcdf`; this note is a
-later local commit. Next: push this branch, open its PR, merge on green. No
-relaunch of the ticket is needed. The census script was not re-run to the end.
