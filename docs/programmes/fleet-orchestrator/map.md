@@ -192,3 +192,5 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
 - Supervisors for Windows hosts, or Linux hosts outside the cluster: the
   Mac and the homelab cluster are the places a tick runs.
 - A long-lived Claude session that supervises the fleet.
+- Removing the old relais 0.115.0 Homebrew keg on this Mac: a host chore, not
+  a tick job. Filed as relais follow-up f301, not here.
