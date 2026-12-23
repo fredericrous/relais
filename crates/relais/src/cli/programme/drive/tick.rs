@@ -1,5 +1,6 @@
 //! `drive` and `tick`: the commands that run the passes.
 
+use super::super::repos::{Asker, Cloner};
 use super::super::{
     fetch_all, now_unix, print_stdout, programme_error, CliError, CliOutcome, Fetch, Format,
 };
@@ -27,8 +28,19 @@ pub(crate) fn driving() -> relais::doctor::Driving {
         Err(error) => return Driving::Unknown(error.to_string()),
     };
     let gate = greenlift_programme::programme::gitgate::Gate::for_open_files();
-    match programme_root(&gate).and_then(|root| eligible(&gate, &root, &state_dir)) {
-        Ok(found) if found.targets.is_empty() => Driving::No,
+    let root = match programme_root(&gate) {
+        Ok(root) => root,
+        Err(error) => return Driving::Unknown(error.to_string()),
+    };
+    match eligible(&gate, &root, &state_dir) {
+        // A removed repository's maps are watched, so they are driven too.
+        Ok(found) if found.targets.is_empty() => {
+            match super::super::repos::drives_absent(&state_dir, &root) {
+                Ok(true) => Driving::Yes,
+                Ok(false) => Driving::No,
+                Err(error) => Driving::Unknown(error.to_string()),
+            }
+        }
         Ok(_) => Driving::Yes,
         Err(error) => Driving::Unknown(error.to_string()),
     }
@@ -54,6 +66,7 @@ pub(crate) fn drive_command(args: &DriveArgs<'_>) -> Result<CliOutcome, CliError
 pub(super) fn targets(
     gate: &greenlift_programme::programme::gitgate::Gate,
     args: &DriveArgs<'_>,
+    disk: (&dyn greenlift_core::disk::DiskProbe, u64),
 ) -> Result<Eligible, CliError> {
     let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
     Ok(match args.slug {
@@ -77,6 +90,15 @@ pub(super) fn targets(
                 Some(root) => root.to_path_buf(),
                 None => programme_root(gate)?,
             };
+            let cloner = Cloner::new(&state_dir, &root, disk, Asker::Drive);
+            let would_clone = |name: &String| format!("would clone {name}");
+            let mut notes = Vec::new();
+            let mut unlisted = if args.dry_run {
+                notes.extend(cloner.due_today().iter().map(would_clone));
+                Vec::new()
+            } else {
+                cloner.sync(args.fetch)
+            };
             // One fetch per repository for the whole round, before the maps
             // are read and ordered; every pass then reads that fetch (t52).
             if args.fetch == Fetch::Origin {
@@ -86,7 +108,18 @@ pub(super) fn targets(
                 repos.dedup();
                 fetch_all(gate, &repos);
             }
-            eligible(gate, &root, &state_dir)?
+            let mut found = eligible(gate, &root, &state_dir)?;
+            // A pause lifts when its ticket closes, which only a clone reads.
+            for name in cloner.removed_among(&found.awaited) {
+                if args.dry_run {
+                    notes.push(would_clone(&name));
+                } else {
+                    unlisted.extend(cloner.bring_back_or_say(&name));
+                }
+            }
+            found.unlisted = unlisted;
+            found.notes = notes;
+            found
         }
     })
 }
@@ -133,13 +166,20 @@ pub(crate) fn drive_with(
         drive::model_for(kind, &env).map_err(model_error)?;
     }
     let gate = &greenlift_programme::programme::gitgate::Gate::for_open_files();
+    if !args.dry_run {
+        // Before the first removal or clone: neither is cut between two moves.
+        interrupt::defer().map_err(io_error)?;
+    }
     let Eligible {
         targets,
         problems,
         skipped,
-    } = targets(gate, args)?;
+        unlisted,
+        notes,
+        awaited: _,
+    } = targets(gate, args, disk)?;
     interrupt::defer().map_err(io_error)?;
-    let mut failed: Vec<String> = Vec::new();
+    let mut failed: Vec<String> = unlisted;
     for problem in problems {
         eprintln!("relais: cannot drive {problem}");
         failed.push(problem);
@@ -154,9 +194,16 @@ pub(crate) fn drive_with(
         );
         failed.push(format!("{} skipped for too many open files", skipped.len()));
     }
+    let notes: String = notes.iter().map(|note| format!("{note}\n")).collect();
     let mut driven = Driven {
         objects: Vec::new(),
-        out: String::new(),
+        out: match args.format {
+            Format::Text => notes,
+            Format::Json => {
+                eprint!("{notes}"); // stdout is one document
+                String::new()
+            }
+        },
         failed,
     };
     drive_targets(&targets, args, &mut driven, &mut |target, report| {
@@ -479,7 +526,7 @@ fn tick_outcome(
     }
 }
 
-fn signal_outcome(signal: Interrupt) -> CliOutcome {
+pub(crate) fn signal_outcome(signal: Interrupt) -> CliOutcome {
     match signal {
         Interrupt::Int => CliOutcome::Sigint,
         Interrupt::Term => CliOutcome::Sigterm,

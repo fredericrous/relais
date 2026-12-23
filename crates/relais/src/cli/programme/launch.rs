@@ -299,6 +299,16 @@ pub(crate) fn launch_command(args: &LaunchArgs<'_>) -> Result<CliOutcome, CliErr
         claimed_at: None,
         root: programme.repo_dir.clone(),
     };
+    // Held until the claim moves, so no removal starts in between. A pass has
+    // done this before it claimed.
+    let repositories = if greenlift_programme::programme::drive::in_pass() {
+        Vec::new()
+    } else {
+        match hold_repositories(gate, &programme, id, &state_dir)? {
+            Ok(held) => held,
+            Err(outcome) => return Ok(outcome),
+        }
+    };
     match drivers_claim(&target, now)? {
         Ok(since) => target.claimed_at = Some(since),
         Err(refused) => return Ok(refused),
@@ -329,6 +339,7 @@ pub(crate) fn launch_command(args: &LaunchArgs<'_>) -> Result<CliOutcome, CliErr
             return Err(error);
         }
     }
+    drop(repositories);
     let plan_missing = ticket_plan_missing(gate, &programme.repo_dir, &target.repo, slug, id);
     let launch = Launch {
         session: session_id.clone(),
@@ -366,6 +377,45 @@ pub(crate) fn launch_command(args: &LaunchArgs<'_>) -> Result<CliOutcome, CliErr
         },
         now,
     )
+}
+
+/// Locks the repositories the ticket names and clones back the removed ones
+/// (t71). The launch's outcome, once said, when one cannot be there: nothing
+/// is claimed.
+fn hold_repositories(
+    gate: &greenlift_programme::programme::gitgate::Gate,
+    programme: &greenlift_programme::programme::load::Programme,
+    id: &str,
+    state_dir: &Path,
+) -> Result<Result<Vec<greenlift_programme::programme::repos::Held>, CliOutcome>, CliError> {
+    use super::repos::{Asker, Cloner};
+    use greenlift_core::procs::interrupt;
+    let interrupts = |error: std::io::Error| CliError::Operational {
+        operation: "programme launch",
+        cause: error.into(),
+    };
+    let mut names = vec![programme.default_repo()];
+    if let Some(ticket) = programme.tickets.get(id) {
+        names.extend(programme.repos_of(gate, ticket).map_err(programme_error)?);
+    }
+    let floor = greenlift_programme::programme::disk_floor::floor_or_default();
+    let disk: (&dyn greenlift_core::disk::DiskProbe, u64) =
+        (&greenlift_core::disk::StatvfsProbe, floor);
+    // A stop during a clone ends git too; the session keeps the usual effect.
+    interrupt::defer().map_err(interrupts)?;
+    let brought = Cloner::new(state_dir, &programme.root, disk, Asker::Person).bring_back(&names);
+    interrupt::stop_deferring().map_err(interrupts)?;
+    if let Some(signal) = interrupt::pending() {
+        eprintln!("relais: {id} not launched: interrupted; nothing was claimed");
+        return Ok(Err(super::drive::signal_outcome(signal)));
+    }
+    match brought {
+        Ok(held) => Ok(Ok(held)),
+        Err(unmet) => {
+            eprintln!("relais: {id} not launched: {}", unmet.line());
+            Ok(Err(CliOutcome::OperationalFailure))
+        }
+    }
 }
 
 /// The refusal of a launch on a paused map: the `claim` pause line first

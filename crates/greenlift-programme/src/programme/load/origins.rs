@@ -1,6 +1,7 @@
 use super::super::gitgate::Gate;
 use super::super::merge_driver::shell_quote;
 use super::super::model::MAP_FILE;
+use super::super::repos::{self, Absent, Repos};
 use super::{
     checkout_state, choose, git_failed, git_stdout, linked_worktrees, local_slugs, main_checkout,
     may_hold_programmes, origin_view, programme_path, programme_rel, read_error, run_git_ended,
@@ -48,7 +49,11 @@ pub(super) fn read_origins(gate: &Gate, root: &Path) -> Result<Origins, Programm
     };
     let mut checkouts = Vec::new();
     for entry in std::fs::read_dir(root).map_err(read_error(root))? {
-        let path = entry.map_err(read_error(root))?.path();
+        let entry = entry.map_err(read_error(root))?;
+        if repos::is_temporary(&entry.file_name()) {
+            continue;
+        }
+        let path = entry.path();
         match std::fs::metadata(path.join(".git")) {
             Ok(git_dir) if git_dir.is_dir() => checkouts.push(path),
             Ok(_) => {}
@@ -120,10 +125,22 @@ pub(super) struct NameResolution {
     pub(super) unread: Vec<String>,
 }
 
+/// The repositories removed from under `root`, or why the list is unread.
+fn removed_under(root: &Path) -> (Vec<Absent>, Option<String>) {
+    let Ok(state_dir) = greenlift_core::paths::state_dir() else {
+        return (Vec::new(), None); // no state directory: nothing was ever removed
+    };
+    match Repos::in_state_dir(&state_dir).absent(root) {
+        Ok(absent) => (absent, None),
+        Err(error) => (Vec::new(), Some(format!("removed repositories: {error}"))),
+    }
+}
+
 /// The one rule for every reader of a written name: the directory of that
 /// name when it is a checkout, else the only checkout whose `origin` has that
 /// repository name (a renamed checkout directory). A name that is not one
-/// path component is never resolved.
+/// path component is never resolved. A repository relais removed to make room
+/// (t71) answers as if it were there: its directory may be absent.
 pub(super) fn resolve_names(
     gate: &Gate,
     root: &Path,
@@ -131,6 +148,7 @@ pub(super) fn resolve_names(
 ) -> Result<NameResolution, ProgrammeError> {
     let mut dirs = BTreeMap::new();
     let mut origins = None;
+    let (removed, removed_unread) = removed_under(root);
     for &name in names {
         let mut components = Path::new(name).components();
         if !matches!(
@@ -139,12 +157,22 @@ pub(super) fn resolve_names(
         ) {
             continue;
         }
-        let dir = if root.join(name).is_dir() && root.join(name).join(".git").exists() {
+        let on_disk = root.join(name).is_dir() && root.join(name).join(".git").exists();
+        let dir = if on_disk || removed.iter().any(|absent| absent.name == name) {
             Some(name.to_string())
         } else {
             let read = match origins.take() {
                 Some(read) => read,
-                None => read_origins(gate, root)?,
+                None => {
+                    let mut read = read_origins(gate, root)?;
+                    // A removed checkout still claims its origin's name.
+                    read.found.extend(removed.iter().filter_map(|absent| {
+                        let origin = origin_name(&absent.origin)?;
+                        Some((absent.name.clone(), origin.to_string()))
+                    }));
+                    read.unread.extend(removed_unread.clone());
+                    read
+                }
             };
             origins.insert(read).only_dir(name).map(str::to_owned)
         };
@@ -188,8 +216,9 @@ pub(in crate::programme) fn checkout_named(
 pub fn repositories(root: &Path) -> Result<Vec<PathBuf>, ProgrammeError> {
     let mut repos = Vec::new();
     for entry in std::fs::read_dir(root).map_err(read_error(root))? {
-        let path = entry.map_err(read_error(root))?.path();
-        if path.join(".git").is_dir() {
+        let entry = entry.map_err(read_error(root))?;
+        let path = entry.path();
+        if !repos::is_temporary(&entry.file_name()) && path.join(".git").is_dir() {
             repos.push(path);
         }
     }

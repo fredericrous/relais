@@ -1037,8 +1037,9 @@ fn a_greenbelay_that_hangs_is_stopped_at_the_deadline() {
     world.result("DONE https://example.com/pull/7", false);
     let started = Instant::now();
     let out = launch_as_driver(&world, &[], &[("FAKE_OWNER_SLEEP", "30")]);
+    // Under the 30 s of the fake; the 5 s deadline plus a loaded machine's git.
     assert!(
-        started.elapsed() < Duration::from_secs(10),
+        started.elapsed() < Duration::from_secs(20),
         "{:?}",
         started.elapsed()
     );

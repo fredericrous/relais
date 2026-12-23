@@ -4,6 +4,7 @@ use crate::cli::outcome::{CliError, CliOutcome};
 use greenlift_programme::programme::analysis;
 use greenlift_programme::programme::ids;
 use greenlift_programme::programme::load::{self, main_checkout, Found, ProgrammeError, Source};
+use greenlift_programme::programme::par::par_map;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -274,45 +275,14 @@ impl OutOfFiles {
     }
 }
 
-/// How many repositories `list` fetches at once.
-const FETCH_PARALLEL: usize = 8;
-
 /// Whether stderr is a terminal: progress lines go only there.
 pub(super) fn stderr_is_terminal() -> bool {
     use std::io::IsTerminal;
     std::io::stderr().is_terminal()
 }
 
-/// `f` over `items` on up to [`FETCH_PARALLEL`] threads, the results in
-/// the items' order. Every git call costs a process, so the repositories
-/// under a root are read side by side, as they are fetched.
-pub(super) fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
-    let next = std::sync::atomic::AtomicUsize::new(0);
-    let results: std::sync::Mutex<Vec<(usize, R)>> = std::sync::Mutex::new(Vec::new());
-    std::thread::scope(|scope| {
-        for _ in 0..FETCH_PARALLEL.min(items.len()) {
-            scope.spawn(|| loop {
-                let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let Some(item) = items.get(index) else {
-                    break;
-                };
-                let mapped = f(item);
-                results
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .push((index, mapped));
-            });
-        }
-    });
-    let mut results = results
-        .into_inner()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    results.sort_by_key(|(index, _)| *index);
-    results.into_iter().map(|(_, result)| result).collect()
-}
-
 /// Fetches origin in each of `repos` that has one, up to
-/// [`FETCH_PARALLEL`] at once, and names each failure on stderr, in
+/// [`PARALLEL`](greenlift_programme::programme::par::PARALLEL) at once, and names each failure on stderr, in
 /// repository order, before anything else is printed (SPEC §31). A
 /// failure leaves the last fetch to be read and never changes the exit code.
 pub(super) fn fetch_all(gate: &greenlift_programme::programme::gitgate::Gate, repos: &[PathBuf]) {

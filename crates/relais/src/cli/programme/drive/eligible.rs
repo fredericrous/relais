@@ -7,7 +7,8 @@ use greenlift_programme::programme::bumps::Bumps;
 use greenlift_programme::programme::claim;
 use greenlift_programme::programme::drive;
 use greenlift_programme::programme::load;
-use greenlift_programme::programme::model::MapStatus;
+use greenlift_programme::programme::model::{MapStatus, Until};
+use greenlift_programme::programme::pause;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -188,6 +189,7 @@ pub(super) fn eligible(
             eprintln!("relais: bump queue unread, no map ordered first: {error}");
             Vec::new()
         });
+    let mut awaited = Vec::new();
     let mut rows: Vec<EligibleRow> = Vec::new();
     for one in found {
         let programme = match one.load(gate) {
@@ -202,6 +204,12 @@ pub(super) fn eligible(
         };
         if !matches!(status, MapStatus::Approved | MapStatus::Standing) {
             continue;
+        }
+        if let Some(Until::Ticket { repo, .. }) = programme.map.pause.as_ref().map(|p| &p.until) {
+            // A name that resolves to nothing holds the pause, which says why.
+            if let Ok(dir) = pause::repository_named(gate, root, repo) {
+                awaited.push(dir);
+            }
         }
         let repo_name = one.repo.file_name().map_or_else(
             || one.repo.display().to_string(),
@@ -240,6 +248,9 @@ pub(super) fn eligible(
         targets: rows.into_iter().map(|row| row.4).collect(),
         problems,
         skipped,
+        awaited,
+        unlisted: Vec::new(),
+        notes: Vec::new(),
     })
 }
 
@@ -269,6 +280,12 @@ pub(super) struct Eligible {
     pub(super) targets: Vec<Target>,
     pub(super) problems: Vec<String>,
     pub(super) skipped: Vec<PathBuf>,
+    /// Repositories whose ticket a pause of a driven map waits on.
+    pub(super) awaited: Vec<String>,
+    /// Repositories that could not be listed, asked or cloned back; said.
+    pub(super) unlisted: Vec<String>,
+    /// What a dry run would do before the passes.
+    pub(super) notes: Vec<String>,
 }
 
 /// The root `drive --all` reads: `RELAIS_PROGRAMME_ROOT`, else the default.

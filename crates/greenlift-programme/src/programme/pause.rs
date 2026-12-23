@@ -40,6 +40,16 @@ impl Programme {
     }
 }
 
+/// The directory of the repository a pause's ticket is in, as [`held`]
+/// resolves it.
+pub fn repository_named(
+    gate: &super::gitgate::Gate,
+    root: &Path,
+    repo: &str,
+) -> Result<String, String> {
+    checkout_named(gate, root, repo)
+}
+
 /// `Some` while `pause` holds on `today`; `root` is the directory whose
 /// children are the repositories (the map's repository's parent).
 pub fn held(
@@ -63,6 +73,14 @@ pub fn held(
                 Ok(dir) => dir,
                 Err(why) => return Some(held(Some(why))),
             };
+            // Removed to make room (t71): the next drive clones it back.
+            if !root.join(&dir).exists() {
+                let why = format!(
+                    "{dir} is not on disk; {}",
+                    super::repos::clone_command(&root.join(&dir))
+                );
+                return Some(held(Some(why)));
+            }
             let looked = if dir == *repo {
                 String::new()
             } else {

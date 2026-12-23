@@ -3,11 +3,12 @@
 use crate::cli::outcome::{CliError, CliOutcome};
 use greenlift_programme::programme::claim;
 use greenlift_programme::programme::load;
+use greenlift_programme::programme::par::par_map;
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use super::check::{default_root, par_map, OutOfFiles};
+use super::check::{default_root, OutOfFiles};
 use super::claim_cli::{
     claim_outcome, claim_store, programme_state, shell_quote, skipped, SkipKind, Skipped,
 };
@@ -95,6 +96,7 @@ pub(crate) fn next_command(
         }
     }
     out_of_files.report();
+    super::repos::say_absent(&root);
     let from_state = match from {
         Some((repo, slug)) => {
             let Some(position) = states

@@ -1,6 +1,7 @@
 use super::super::gitgate::Gate;
 use super::super::sections::prose_lines;
 use super::git_stdout;
+use greenlift_core::procs::interrupt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -15,6 +16,8 @@ pub(super) const FETCH_GRACE: Duration = Duration::from_secs(2);
 pub enum FetchFailureKind {
     /// It was still running at the backstop.
     TimedOut(Duration),
+    /// A deferred signal ended it.
+    Interrupted,
     /// git ended with a failure; its most telling stderr line.
     Git(String),
     /// git could not be started or waited for.
@@ -25,6 +28,7 @@ impl std::fmt::Display for FetchFailureKind {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::TimedOut(after) => write!(f, "timed out after {} s", after.as_secs()),
+            Self::Interrupted => f.write_str("interrupted"),
             Self::Git(line) => f.write_str(line),
             Self::Process(error) => write!(f, "git: {error}"),
         }
@@ -66,7 +70,9 @@ impl std::error::Error for FetchFailure {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match &self.kind {
             FetchFailureKind::Process(error) => Some(error),
-            FetchFailureKind::TimedOut(_) | FetchFailureKind::Git(_) => None,
+            FetchFailureKind::TimedOut(_)
+            | FetchFailureKind::Interrupted
+            | FetchFailureKind::Git(_) => None,
         }
     }
 }
@@ -78,7 +84,7 @@ pub fn has_origin(gate: &Gate, repo: &Path) -> bool {
 
 /// The line of git's stderr that says why: the first `fatal:` or `error:`
 /// line, else the first non-empty one (a `warning:` often comes first).
-pub(super) fn telling_line(stderr: &str) -> Option<String> {
+pub(in crate::programme) fn telling_line(stderr: &str) -> Option<String> {
     let lines: Vec<&str> = stderr
         .lines()
         .map(str::trim)
@@ -119,26 +125,28 @@ pub fn fetch_origin(gate: &Gate, repo: &Path, backstop: Duration) -> Result<(), 
     })
 }
 
-/// One `git fetch` process of [`fetch_origin`], spawned, watched and reaped.
-pub(super) fn fetch_process(repo: &Path, backstop: Duration) -> Result<(), FetchFailureKind> {
-    use std::io::Read;
+/// A git in `repo` that talks to a remote, and fails rather than ask for a
+/// password or wait on a dead line.
+pub(in crate::programme) fn remote_git(repo: &Path) -> std::process::Command {
     let mut command = greenlift_core::git::git_command(repo);
     command
-        .args([
-            "-c",
-            "credential.interactive=never",
-            "fetch",
-            "--prune",
-            "-q",
-            "origin",
-        ])
+        .args(["-c", "credential.interactive=never"])
         .env("GIT_TERMINAL_PROMPT", "0")
         .env(
             "GIT_SSH_COMMAND",
             "ssh -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=1",
         )
         .env("GIT_HTTP_LOW_SPEED_LIMIT", "1000")
-        .env("GIT_HTTP_LOW_SPEED_TIME", "5")
+        .env("GIT_HTTP_LOW_SPEED_TIME", "5");
+    command
+}
+
+/// One `git fetch` process of [`fetch_origin`], spawned, watched and reaped.
+pub(super) fn fetch_process(repo: &Path, backstop: Duration) -> Result<(), FetchFailureKind> {
+    use std::io::Read;
+    let mut command = remote_git(repo);
+    command
+        .args(["fetch", "--prune", "-q", "origin"])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped());
@@ -168,7 +176,7 @@ pub(super) fn fetch_process(repo: &Path, backstop: Duration) -> Result<(), Fetch
             }
         }
         match asked {
-            None if started.elapsed() >= backstop => {
+            None if started.elapsed() >= backstop || interrupt::pending().is_some() => {
                 drop(greenlift_core::procs::terminate(child.id())); // already gone: the next try_wait says so
                 asked = Some(std::time::Instant::now());
             }
@@ -180,6 +188,9 @@ pub(super) fn fetch_process(repo: &Path, backstop: Duration) -> Result<(), Fetch
         }
         std::thread::sleep(Duration::from_millis(50));
     };
+    if asked.is_some() && interrupt::pending().is_some() {
+        return Err(FetchFailureKind::Interrupted);
+    }
     if asked.is_some() {
         return Err(FetchFailureKind::TimedOut(backstop));
     }

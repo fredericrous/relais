@@ -116,6 +116,11 @@ code:
 **Trigger.** The tick's drive pass, its hourly sweep, or a person runs it for one programme or every one, optionally with `--dry-run`.
 **Outcome.** The worktree of each closed ticket with no session at work is removed when its work is on origin, its tree is clean and no process is inside it, and each one kept is printed with the reason; nothing is removed when a probe cannot answer.
 
+### cli:relais programme repos
+
+**Trigger.** A person asks which repositories relais keeps on this machine, or to bring a removed one back with `repos clone <name>`.
+**Outcome.** Each repository is printed as present, removed or missing, with its origin, its programmes and its last clone failure; a clone puts the checkout back at its path with its saved config, or says why it could not.
+
 ### cli:relais programme notify
 
 **Trigger.** The tick, or a person, asks for what nothing else can settle to be paged, and for the day's digest.
@@ -256,6 +261,8 @@ code:
 - A ticket session pushes its branch before it reports `HELD`. `ticket_held` records whether the branch was on origin, and an unpushed hold prints the push command.
 
 - A ticket id is handed out only once its create-only reservation ref `refs/programmes/ids/<slug>/<pair>` was accepted by the forge; a taken pair is redrawn, any other refusal exits 1 without a redraw.
+- Under the free-space floor the tick removes an idle checkout only when origin has all its commits, it holds no uncommitted, unpushed or stashed work, no ignored file that cannot be rebuilt (such as `.env`), and no driven programme with work left; a probe that cannot answer keeps it.
+- A removed repository is cloned back before a ticket that names it is claimed, and when its programmes may have work again. A clone that fails holds only the tickets that need it.
 - A reservation ref is never deleted, so an id is never handed out again, also after it expires.
 - A forge that cannot be reached makes `new-ticket` exit 23 and write nothing; it never falls back to an unproven id.
 - A bare pair that names no ticket, or several, exits 24 and lists what it found.
@@ -275,6 +282,7 @@ After, per Scenario (the source of `depends_on`):
 - `cli:relais programme session`: -
 - `cli:relais programme next`: -
 - `cli:relais programme launch`: -
+- `cli:relais programme repos`: -
 - `cli:relais programme launches`: -
 - `cli:relais programme wait`: -
 - `cli:relais programme holders`: -

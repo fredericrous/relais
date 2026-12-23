@@ -17,7 +17,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.8"
 # Timestamps; same version and features as relais, nothing new pulled.
-chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
 # Draws the two words of a ticket id and the nonce of its reservation commit.
 # Why not the rungs above: std has no seeded generator, and the draw must be
 # reproducible under RELAIS_ID_SEED. rand 0.9.5 and its chacha/getrandom tree

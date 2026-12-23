@@ -56,7 +56,7 @@ impl Host for Stub {
     fn holder(&self, path: &Path) -> Result<Option<u32>, String> {
         self.holders.get(path).cloned().unwrap_or(Ok(None))
     }
-    fn execute(&self, action: &Action) -> Result<(), String> {
+    fn execute(&self, action: &Action) -> Result<(), Refusal> {
         let label = action.label();
         let gained = self
             .steps
@@ -76,7 +76,7 @@ fn scratch(name: &str) -> PathBuf {
     path
 }
 
-fn never() -> bool {
+fn never(_: Source) -> bool {
     false
 }
 
@@ -159,14 +159,55 @@ fn a_target_that_cannot_be_reached_says_so_and_is_not_ok() {
 }
 
 #[test]
+fn a_short_run_by_hand_names_what_a_confirmation_would_free() {
+    let entry = |outcome| Entry {
+        source: Source::Repository,
+        label: "/r/alpha".into(),
+        estimate: 2 * GIB,
+        outcome,
+    };
+    let report = Report {
+        entries: vec![entry(Outcome::Unconfirmed)],
+        ..Report::default()
+    };
+    let lines = report.lines(Effects::Write);
+    assert_eq!(
+        lines[1],
+        "repository /r/alpha 2.0 GiB kept (idle and all on origin; goes only with --yes)"
+    );
+    let last = lines.last().expect("a last line");
+    assert!(
+        last.contains("with --yes to remove 1 idle checkout(s) (2.0 GiB)"),
+        "{last}"
+    );
+}
+
+#[test]
 fn an_interrupt_ends_the_pass_between_steps() {
     let host = Stub::new(1)
         .step(Source::Tmp, "/a", 2)
         .step(Source::Tmp, "/b", 2);
     let ledger = scratch("stop").join("l.jsonl");
-    let report = reclaim(&host, 16 * GIB, Effects::Write, &ledger, &|| true);
+    let report = reclaim(&host, 16 * GIB, Effects::Write, &ledger, &|_| true);
     assert!(host.executed.borrow().is_empty());
     assert!(report.notes.iter().any(|note| note.contains("interrupted")));
+}
+
+#[test]
+fn a_source_out_of_time_leaves_the_next_one_its_turn() {
+    let host =
+        Stub::new(1)
+            .step(Source::WorktreeTarget, "/slow", 2)
+            .step(Source::Repository, "/repo", 2);
+    let ledger = scratch("turn").join("l.jsonl");
+    let report = reclaim(&host, 3 * GIB, Effects::Write, &ledger, &|source| {
+        source == Source::WorktreeTarget
+    });
+    assert_eq!(*host.executed.borrow(), ["/repo"]);
+    assert_eq!(
+        report.notes,
+        ["worktree-target: interrupted or out of time"]
+    );
 }
 
 #[test]
@@ -279,7 +320,7 @@ fn the_tmp_source_lists_only_aged_plain_entries_without_git() {
     host.tmp_roots = vec![dir.clone()];
     assert_eq!(host.tmp_min_bytes, TMP_MIN_BYTES);
     host.tmp_min_bytes = MIN_BYTES;
-    let plan = host.plan(Source::Tmp, &never).expect("plan");
+    let plan = host.plan(Source::Tmp, &|| false).expect("plan");
     let listed: Vec<_> = plan.steps.iter().map(|step| step.action.label()).collect();
     assert_eq!(
         listed,

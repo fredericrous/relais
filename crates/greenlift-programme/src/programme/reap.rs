@@ -15,9 +15,10 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use greenlift_core::procs::{run_with_timeout, Ended};
+use greenlift_core::procs::{interrupt, run_with_timeout, Ended};
 use serde_json::json;
 
 use super::Effects;
@@ -48,17 +49,35 @@ pub struct Real;
 
 impl Runner for Real {
     fn run(&self, program: &str, args: &[&str], cwd: &Path, wall: Duration) -> Result<Out, String> {
-        let mut command = std::process::Command::new(program);
-        command.args(args).current_dir(cwd);
-        let end = run_with_timeout(command, wall, None, None).map_err(|e| format!("{e:?}"))?;
-        match end.ended {
-            Ended::Exited(code) => Ok(Out {
-                code,
-                stdout: end.stdout,
-                stderr: end.stderr,
-            }),
-            other => Err(other.describe()),
-        }
+        run_process((program, args), cwd, wall, None)
+    }
+}
+
+/// [`Real`], for probes alone: a deferred signal ends the one under way.
+pub struct RealProbes;
+
+impl Runner for RealProbes {
+    fn run(&self, program: &str, args: &[&str], cwd: &Path, wall: Duration) -> Result<Out, String> {
+        run_process((program, args), cwd, wall, Some(interrupt::flag()))
+    }
+}
+
+fn run_process(
+    (program, args): (&str, &[&str]),
+    cwd: &Path,
+    wall: Duration,
+    cancel: Option<&AtomicBool>,
+) -> Result<Out, String> {
+    let mut command = std::process::Command::new(program);
+    command.args(args).current_dir(cwd);
+    let end = run_with_timeout(command, wall, None, cancel).map_err(|e| format!("{e:?}"))?;
+    match end.ended {
+        Ended::Exited(code) => Ok(Out {
+            code,
+            stdout: end.stdout,
+            stderr: end.stderr,
+        }),
+        other => Err(other.describe()),
     }
 }
 
