@@ -24,7 +24,7 @@
 /// on macOS.
 pub const SCRATCH_PREFIX: &str = "rl-";
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 /// The environment variables that relocate the two directories. Named
@@ -186,29 +186,38 @@ pub fn claude_projects_dir() -> Result<PathBuf, HomeUnset> {
     }
 }
 
-/// A session's main transcript, found by searching the projects
-/// directory for `<session_id>.jsonl` — the session id, not its project
-/// slug, is what a run's `root_session` records, so the slug's own
-/// directory name is not knowable ahead of the search. `None` when no
-/// such file exists anywhere under `projects_dir`, which is a fact
-/// ("transcript missing"), not an error.
+/// A session's main transcript, `<projects_dir>/<slug>/<session_id>.jsonl`.
+/// The session id, not its project slug, is what a run's `root_session`
+/// records, so every slug is asked: one listing of `projects_dir`, then one
+/// stat per slug, never a listing below it. A symlinked slug is followed.
+/// `None` when no slug holds such a file, or `session_id` is not one plain
+/// path component, which is a fact ("transcript missing"), not an error.
 pub fn find_transcript(projects_dir: &Path, session_id: &str) -> Option<PathBuf> {
-    let target = format!("{session_id}.jsonl");
-    let mut stack = vec![projects_dir.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                stack.push(path);
-            } else if path.file_name().and_then(|name| name.to_str()) == Some(target.as_str()) {
-                return Some(path);
-            }
-        }
+    find_transcript_listing(projects_dir, session_id, list_dir)
+}
+
+/// [`find_transcript`] through the given directory lister, so a test can
+/// record what a lookup lists.
+pub fn find_transcript_listing(
+    projects_dir: &Path,
+    session_id: &str,
+    mut list: impl FnMut(&Path) -> Vec<PathBuf>,
+) -> Option<PathBuf> {
+    let file = format!("{session_id}.jsonl");
+    if Path::new(&file).file_name() != Some(OsStr::new(&file)) {
+        return None;
     }
-    None
+    list(projects_dir)
+        .into_iter()
+        .map(|slug| slug.join(&file))
+        .find(|path| path.is_file())
+}
+
+/// The paths of a directory's entries; none when it cannot be read.
+pub fn list_dir(dir: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(dir)
+        .map(|entries| entries.flatten().map(|entry| entry.path()).collect())
+        .unwrap_or_default()
 }
 
 /// A session's subagent transcripts: sibling files of its main
@@ -310,6 +319,22 @@ mod tests {
         std::fs::write(&transcript, "{}\n").expect("transcript");
         assert_eq!(find_transcript(&dir, "sess-1"), Some(transcript));
         assert_eq!(find_transcript(&dir, "sess-missing"), None);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn find_transcript_finds_only_a_plain_id() {
+        let dir = scratch("plain-id");
+        let projects = dir.join("projects");
+        let slug_dir = projects.join("-some-project-slug");
+        std::fs::create_dir_all(slug_dir.join("sub")).expect("sub dir");
+        std::fs::write(slug_dir.join("sub").join("x.jsonl"), "{}\n").expect("nested");
+        let outside = dir.join("outside.jsonl");
+        std::fs::write(&outside, "{}\n").expect("outside");
+        let absolute = dir.join("outside");
+        let absolute = absolute.to_str().expect("utf-8 path");
+        assert_eq!(find_transcript(&projects, "sub/x"), None);
+        assert_eq!(find_transcript(&projects, absolute), None);
         std::fs::remove_dir_all(&dir).ok();
     }
 

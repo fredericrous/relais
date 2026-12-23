@@ -14,8 +14,8 @@ pub use greenlift_core::procs::{
 /// Unix seconds of the newest write to `session`'s transcripts under
 /// `projects`: its main `.jsonl` and its subagents'. `None` when none is
 /// found, or the id is not a uuid.
-/// A single lookup: it walks the whole tree. A reader of many sessions
-/// indexes them once with [`Transcripts`].
+/// A single lookup: it lists `projects` and asks each slug. A reader of many
+/// sessions indexes them once with [`Transcripts`].
 pub fn transcript_at(projects: &Path, session: &str) -> Option<i64> {
     if !is_uuid(session) {
         return None;
@@ -39,47 +39,47 @@ pub fn transcript_mtime(main: &Path) -> Option<i64> {
         .max()
 }
 
-/// Every main transcript under a `projects` directory, by session id,
-/// found in one walk: a tick that reads many sessions walks the tree once
-/// instead of once per read (the tree held 7.2 GB in 1,397 directories on
-/// 2026-12-03, about 0.4 s a walk under load). The first file found for a
-/// session wins, as [`greenlift_core::paths::find_transcript`] picks it.
+/// Every main transcript, `<projects>/<slug>/<id>.jsonl`, by session id,
+/// read once: a tick that reads many sessions lists `projects` and each slug
+/// once instead of once per read. The first file found for a session wins,
+/// as [`greenlift_core::paths::find_transcript`] picks it.
 #[derive(Debug, Clone, Default)]
 pub struct Transcripts {
     by_session: std::collections::HashMap<String, PathBuf>,
 }
 
 impl Transcripts {
-    /// Walks `projects` once. An unreadable directory is skipped, as
-    /// `find_transcript` skips it.
+    /// Lists `projects` and each slug, a symlinked one included, and nothing
+    /// below. An unreadable directory is skipped, as `find_transcript` skips
+    /// it.
     pub fn index(projects: &Path) -> Self {
+        Self::index_listing(projects, greenlift_core::paths::list_dir)
+    }
+
+    /// [`Transcripts::index`] through the given directory lister, so a test
+    /// can record what it lists.
+    fn index_listing(projects: &Path, mut list: impl FnMut(&Path) -> Vec<PathBuf>) -> Self {
         let mut by_session = std::collections::HashMap::new();
-        let mut stack = vec![projects.to_path_buf()];
-        while let Some(dir) = stack.pop() {
-            let Ok(entries) = std::fs::read_dir(&dir) else {
-                continue;
-            };
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-                    stack.push(path);
-                    continue;
-                }
+        for slug in list(projects).into_iter().filter(|slug| slug.is_dir()) {
+            for path in list(&slug) {
                 let Some(session) = path
                     .file_name()
                     .and_then(|name| name.to_str())
                     .and_then(|name| name.strip_suffix(".jsonl"))
                     .filter(|stem| is_uuid(stem))
+                    .map(str::to_string)
                 else {
                     continue;
                 };
-                by_session.entry(session.to_string()).or_insert(path);
+                if path.is_file() {
+                    by_session.entry(session).or_insert(path);
+                }
             }
         }
         Self { by_session }
     }
 
-    /// The session's main transcript, when the walk found one.
+    /// The session's main transcript, when the index found one.
     pub fn path(&self, session: &str) -> Option<&Path> {
         self.by_session.get(session).map(PathBuf::as_path)
     }
@@ -259,6 +259,76 @@ mod tests {
             "a subagent file is not a session"
         );
         assert_eq!(transcript_mtime(&main), Some(NOW - 60));
+    }
+
+    #[test]
+    fn a_transcript_below_a_slug_is_not_found() {
+        let projects = greenlift_core::test_support::temp_dir("watch-deeper");
+        let subagents = projects.join("-r").join(S).join("subagents");
+        std::fs::create_dir_all(&subagents).unwrap();
+        std::fs::write(subagents.join(format!("{S}.jsonl")), "{}").unwrap();
+        assert_eq!(
+            greenlift_core::paths::find_transcript(&projects, S),
+            None,
+            "deeper than one level"
+        );
+        assert_eq!(Transcripts::index(&projects).path(S), None);
+        // The positive control: the same id one level down is found by both.
+        let main = projects.join("-r").join(format!("{S}.jsonl"));
+        std::fs::write(&main, "{}").unwrap();
+        assert_eq!(
+            greenlift_core::paths::find_transcript(&projects, S),
+            Some(main.clone())
+        );
+        assert_eq!(Transcripts::index(&projects).path(S), Some(main.as_path()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_slug_is_followed_and_a_directory_is_no_transcript() {
+        let dir = greenlift_core::test_support::temp_dir("watch-symlink");
+        let projects = dir.join("projects");
+        let target = dir.join("elsewhere");
+        let directory = "0f0e0d0c-0b0a-4908-8706-050403020100";
+        std::fs::create_dir_all(&projects).unwrap();
+        std::fs::create_dir_all(target.join(format!("{directory}.jsonl"))).unwrap();
+        std::fs::write(target.join(format!("{S}.jsonl")), "{}").unwrap();
+        std::os::unix::fs::symlink(&target, projects.join("-r")).unwrap();
+        let main = projects.join("-r").join(format!("{S}.jsonl"));
+        let index = Transcripts::index(&projects);
+        assert_eq!(
+            greenlift_core::paths::find_transcript(&projects, S),
+            Some(main.clone())
+        );
+        assert_eq!(index.path(S), Some(main.as_path()));
+        assert_eq!(
+            greenlift_core::paths::find_transcript(&projects, directory),
+            None
+        );
+        assert_eq!(index.path(directory), None);
+    }
+
+    #[test]
+    fn neither_lookup_lists_a_directory_below_a_slug() {
+        let projects = greenlift_core::test_support::temp_dir("watch-listed");
+        let slug = projects.join("-r");
+        std::fs::create_dir_all(slug.join(S).join("subagents")).unwrap();
+        std::fs::write(slug.join(format!("{S}.jsonl")), "{}").unwrap();
+        let mut listed = Vec::new();
+        let mut record = |dir: &Path| {
+            listed.push(dir.to_path_buf());
+            greenlift_core::paths::list_dir(dir)
+        };
+        // An absent id, so the lookup cannot stop early.
+        let absent = "0f0e0d0c-0b0a-4908-8706-050403020100";
+        greenlift_core::paths::find_transcript_listing(&projects, absent, &mut record);
+        assert_eq!(listed, [projects.to_path_buf()]);
+        listed.clear();
+        Transcripts::index_listing(&projects, |dir| {
+            listed.push(dir.to_path_buf());
+            greenlift_core::paths::list_dir(dir)
+        });
+        assert_eq!(listed, [projects.to_path_buf(), slug]);
     }
 
     fn tool_line(name: &str, input: serde_json::Value, stamp: &str) -> String {

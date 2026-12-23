@@ -1,0 +1,1 @@
+A tick no longer walks every `subagents` directory under `~/.claude/projects` to find a session's transcript: a lookup reads only `<projects>/<slug>/<id>.jsonl`, following a symlinked slug, so a `.jsonl` deeper than that is no longer found.
