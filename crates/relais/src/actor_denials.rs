@@ -1,6 +1,14 @@
 //! An actor's denials, read from the egress gateway's log (programme
 //! homelab-offload, t62, from t51's Resolution).
 //!
+//! Whoever reads the log with `kubectl logs -l` must pass `--tail=-1`: with a
+//! selector the default is the last 10 lines of each pod, even with
+//! `--since-time`, and earlier denials vanish with exit 0. Pass neither
+//! `--prefix` nor `--timestamps`: a prefixed line is skipped. Hand on stdout
+//! as `Ok` only when `kubectl` exits 0, and its stderr as `Err` otherwise.
+//! Even then the read covers the current log file only, so a rotation can
+//! have dropped the oldest lines.
+//!
 //! A per-actor denial is not visible to Hubble (actors share their pod's
 //! identity), so the source is `atenet-egress`'s log, filtered by the
 //! actor's SAN. These line forms count as a verified denial:
