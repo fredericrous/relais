@@ -23,8 +23,8 @@ name they read, so relais can ship as greenlift without breaking them.
   excludes both state directories.
 - skills: the worktree sweep reads `GREENLIFT_STATE_DIR` or `RELAIS_STATE_DIR`
   and both state directories, and runs `greenlift` else `relais`; retro-weekly
-  runs `greenlift` else `relais`; the retro skill checks both ledgers; the
-  content check lists `greenlift:begin`.
+  runs `greenlift` else `relais`; the retro skill keeps its relais-only ledger
+  condition until the cause query reads both; the content check lists `greenlift:begin`.
 - chezmoi: the sweep template gets the same change; the `mcp__…__run` hook
   matcher accepts both ids; `greenlift.toml` is ignored like `relais.toml`.
   The `relais hook` command lines stay: they change with the machine cut (E).
