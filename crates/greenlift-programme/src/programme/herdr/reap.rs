@@ -3,7 +3,7 @@ use serde_json::Value;
 use std::path::Path;
 
 /// The most closes one [`reap`] pass makes, failed attempts included, so the
-/// shared [`Cli`] time budget holds and a backlog drains over ticks.
+/// shared [`Cli`](super::Cli) time budget holds and a backlog drains over ticks.
 pub const REAP_CLOSES: usize = 8;
 
 /// A tab younger than this, in seconds, is never reaped: its session may
