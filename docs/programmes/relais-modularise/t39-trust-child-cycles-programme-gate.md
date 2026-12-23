@@ -33,3 +33,5 @@ Filed by the drained-event fold of relais-modularise, 2026-12-20; t37 closes whe
 gist: `child-cycles-programme` added to `greengate.conf` after `child-cycles-doctor` and trusted by the ticket session (the drive's brief delegates host steps that need no secret or sudo, and `greengate trust` needs neither; `greengate trust` ran in the task worktree); the checker reports `CYCLES: none` on `crates/greenlift-programme/src/programme`.
 
 AGENTS.md is unchanged by this line. t37 closes when this lands.
+
+decided-by: agent (ADR-0080), trust run by the ticket session, 2026-12-23; reopen: set status = "open" in docs/programmes/relais-modularise/t39-trust-child-cycles-programme-gate.md
