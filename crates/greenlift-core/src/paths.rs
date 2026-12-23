@@ -198,7 +198,7 @@ pub fn find_transcript(projects_dir: &Path, session_id: &str) -> Option<PathBuf>
 
 /// [`find_transcript`] through the given directory lister, so a test can
 /// record what a lookup lists.
-pub fn find_transcript_listing(
+fn find_transcript_listing(
     projects_dir: &Path,
     session_id: &str,
     mut list: impl FnMut(&Path) -> Vec<PathBuf>,
@@ -335,7 +335,21 @@ mod tests {
         let absolute = absolute.to_str().expect("utf-8 path");
         assert_eq!(find_transcript(&projects, "sub/x"), None);
         assert_eq!(find_transcript(&projects, absolute), None);
-        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_lookup_lists_no_directory_below_the_projects_one() {
+        let projects = scratch("lookup-listed");
+        std::fs::create_dir_all(projects.join("-r").join("sess-1").join("subagents"))
+            .expect("subagents dir");
+        let mut listed = Vec::new();
+        // An absent id, so the lookup cannot stop early.
+        let found = find_transcript_listing(&projects, "sess-missing", |dir| {
+            listed.push(dir.to_path_buf());
+            list_dir(dir)
+        });
+        assert_eq!(found, None);
+        assert_eq!(listed, [projects.to_path_buf()]);
     }
 
     #[test]

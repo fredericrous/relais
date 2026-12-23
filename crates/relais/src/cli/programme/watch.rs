@@ -40,8 +40,9 @@ pub(crate) struct WatchArgs<'a> {
 /// prompt (as `programme launch` starts a ticket session).
 const RESUME_PERMISSION_MODE: &str = "bypassPermissions";
 
-/// Where the host's evidence is read. The transcripts are indexed by one
-/// walk of the projects tree, made when a tick first needs one.
+/// Where the host's evidence is read. The transcripts are indexed once, by
+/// one listing of the projects directory and its slugs, when a tick first
+/// needs one.
 struct Host {
     registry: Option<PathBuf>,
     projects: Option<PathBuf>,

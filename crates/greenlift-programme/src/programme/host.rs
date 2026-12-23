@@ -67,12 +67,11 @@ impl Transcripts {
                     .and_then(|name| name.to_str())
                     .and_then(|name| name.strip_suffix(".jsonl"))
                     .filter(|stem| is_uuid(stem))
-                    .map(str::to_string)
                 else {
                     continue;
                 };
                 if path.is_file() {
-                    by_session.entry(session).or_insert(path);
+                    by_session.entry(session.to_string()).or_insert(path);
                 }
             }
         }
@@ -309,21 +308,12 @@ mod tests {
     }
 
     #[test]
-    fn neither_lookup_lists_a_directory_below_a_slug() {
+    fn the_index_lists_no_directory_below_a_slug() {
         let projects = greenlift_core::test_support::temp_dir("watch-listed");
         let slug = projects.join("-r");
         std::fs::create_dir_all(slug.join(S).join("subagents")).unwrap();
         std::fs::write(slug.join(format!("{S}.jsonl")), "{}").unwrap();
         let mut listed = Vec::new();
-        let mut record = |dir: &Path| {
-            listed.push(dir.to_path_buf());
-            greenlift_core::paths::list_dir(dir)
-        };
-        // An absent id, so the lookup cannot stop early.
-        let absent = "0f0e0d0c-0b0a-4908-8706-050403020100";
-        greenlift_core::paths::find_transcript_listing(&projects, absent, &mut record);
-        assert_eq!(listed, [projects.to_path_buf()]);
-        listed.clear();
         Transcripts::index_listing(&projects, |dir| {
             listed.push(dir.to_path_buf());
             greenlift_core::paths::list_dir(dir)
