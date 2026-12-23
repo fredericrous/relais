@@ -50,16 +50,18 @@ uses typed reasons and a three-state time, and has the two new tests;
 
 ## Handoff
 
-2026-12-23, held. Phase 1 of `docs/plans/2026-12-23-actor-denials-typed-and-loud.md`
-is implemented on this branch; `cargo test -p relais --lib actor_denials` passes
-(28 tests). Run `run-6634fd14dfb0d-b455` ended `blocked (env_missing)`: its gate
-failed on `a_held_event_is_judged_again_once_by_the_pass_after_rearm_rerun`
+2026-12-23, held only because run `run-6634fd14dfb0d-b455` ended
+`blocked (env_missing)`: its gate failed on
+`a_held_event_is_judged_again_once_by_the_pass_after_rearm_rerun`
 (`crates/relais/tests/programme_drive.rs:1311`), which the worker saw fail 5 of 9
 runs with `actor_denials.rs` at `HEAD`.
 
-Next: verify the committed tree, run the live-log check of the plan's
-Verification, write the Resolution, run the implementation review and the
-`backend` and `lang:rust` profiles, then push and merge.
+The work is complete on this branch: its candidate was applied, the third form
+from flat-oyster added, 31 module tests pass, and the live-log check of the plan
+passed. Plan: `docs/plans/2026-12-23-actor-denials-typed-and-loud.md`.
+
+Next: merge. Open the pull request, merge on green, then write the Resolution
+(`gist:`) and set `status = "closed"`.
 
 leftovers:
-- file: `a_held_event_is_judged_again_once_by_the_pass_after_rearm_rerun` is flaky on main.
+- file: `a_held_event_is_judged_again_once_by_the_pass_after_rearm_rerun` in `crates/relais/tests/programme_drive.rs` fails intermittently on main (5 of 9 runs under load).

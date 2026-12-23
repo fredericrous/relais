@@ -13,6 +13,8 @@
 //! - JSON with `"status":400`, `"details":"http1.codec_error"` and no
 //!   `authority` (a non-HTTP byte stream), whose target is taken from the
 //!   actor's `[egress]` line that opened the tunnel;
+//! - JSON with `"leg":"passthrough"`, `"flags":"UH"`, no `status` and no
+//!   `upstream` (a `tlsPassthrough` connection to a blocked address);
 //! - t46's `[egress] ... code=403 ... peer_san=<san>` form, which no
 //!   gateway build prints today.
 //!
@@ -39,7 +41,7 @@ pub struct ActorDenial {
     /// `None` when the line carries no time.
     pub time: Option<DateTime<Utc>>,
     /// `destination` for a clienthello denial, `authority` for a 403, the
-    /// tunnel's `authority` for a codec error.
+    /// tunnel's `authority` for a codec error, `sni` for a passthrough one.
     pub target: Option<String>,
 }
 
@@ -55,9 +57,10 @@ pub struct Skipped {
     pub unreadable_time: usize,
 }
 
-impl fmt::Display for Skipped {
-    /// The non-zero counts, each with its scope, each led by `; `.
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Skipped {
+    /// The non-zero counts, each with its scope, each led by `; `: a tail
+    /// of the coverage text, not a sentence.
+    fn write_tail(self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.malformed > 0 {
             write!(
                 f,
@@ -91,6 +94,8 @@ impl fmt::Display for LogReadError {
         }
     }
 }
+
+impl std::error::Error for LogReadError {}
 
 /// Why the log cannot be trusted to reach back over the run.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -137,11 +142,14 @@ pub enum DenialCoverage {
 impl fmt::Display for DenialCoverage {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Incomplete(skipped) => write!(
-                f,
-                "a denied name is NXDOMAIN and leaves no gateway line{skipped}"
-            ),
-            Self::Unknown { reason, skipped } => write!(f, "{reason}{skipped}"),
+            Self::Incomplete(skipped) => {
+                f.write_str("a denied name is NXDOMAIN and leaves no gateway line")?;
+                skipped.write_tail(f)
+            }
+            Self::Unknown { reason, skipped } => {
+                reason.fmt(f)?;
+                skipped.write_tail(f)
+            }
         }
     }
 }
@@ -180,6 +188,8 @@ pub struct Query<'a> {
 /// earlier tunnel the same SAN opened. Lines of different actors are
 /// interleaved, hence the match by SAN. Two tunnels of one actor open at
 /// once can cross, and the target is then the later one's.
+// holds-until: one tunnel open per actor at a time; lifting it needs a
+// connection id shared by the `[egress]` and JSON lines.
 #[must_use]
 pub fn read(query: &Query<'_>, log: Result<&str, LogReadError>) -> ActorDenials {
     let suspected_nxdomain = count_nxdomain(query.actor_output);
@@ -262,10 +272,15 @@ fn scan(query: &Query<'_>, log: &str) -> Scan {
             {
                 Some(at)
             }
-            LineTime::At(_) => continue,
-            LineTime::Unreadable => {
-                skipped.unreadable_time += 1;
-                seen_for_actor = true;
+            dropped @ (LineTime::At(_) | LineTime::Unreadable) => {
+                if matches!(dropped, LineTime::Unreadable) {
+                    skipped.unreadable_time += 1;
+                    seen_for_actor = true;
+                }
+                // A later codec error must not take an earlier tunnel's target.
+                if matches!(access.form, Form::TunnelOpened { .. }) {
+                    tunnel_target = None;
+                }
                 continue;
             }
         };
@@ -340,10 +355,10 @@ fn parse_access(line: &str) -> Option<AccessLine> {
 }
 
 fn parse_json(line: &str) -> Option<AccessLine> {
-    let v: Value = serde_json::from_str(line).ok()?;
-    let text = |k: &str| v.get(k).and_then(Value::as_str);
-    let is_null = |k: &str| v.get(k).is_none_or(Value::is_null);
-    let status = v.get("status").and_then(Value::as_i64);
+    let record: Value = serde_json::from_str(line).ok()?;
+    let text = |k: &str| record.get(k).and_then(Value::as_str);
+    let is_null = |k: &str| record.get(k).is_none_or(Value::is_null);
+    let status = record.get("status").and_then(Value::as_i64);
     let details = text("details");
 
     let chain_denied = text("chain") == Some("denied");
@@ -355,10 +370,16 @@ fn parse_json(line: &str) -> Option<AccessLine> {
     let codec_error =
         status == Some(400) && details == Some("http1.codec_error") && is_null("authority");
 
-    let form = if chain_denied || unrouted_clienthello || upstream_less_403 {
+    let blocked_passthrough = text("leg") == Some("passthrough")
+        && text("flags") == Some("UH")
+        && is_null("status")
+        && is_null("upstream");
+
+    let form = if chain_denied || unrouted_clienthello || upstream_less_403 || blocked_passthrough {
         Form::Denied {
             target: text("destination")
                 .or_else(|| text("authority"))
+                .or_else(|| text("sni"))
                 .map(str::to_owned),
         }
     } else if codec_error {
@@ -366,9 +387,9 @@ fn parse_json(line: &str) -> Option<AccessLine> {
     } else {
         Form::Other
     };
-    let time = match v.get("time") {
+    let time = match record.get("time") {
         None | Some(Value::Null) => LineTime::Absent,
-        Some(value) => value.as_str().map_or(LineTime::Unreadable, parse_time),
+        Some(raw_time) => raw_time.as_str().map_or(LineTime::Unreadable, parse_time),
     };
     Some(AccessLine {
         san: text("actor")?.to_owned(),
@@ -756,6 +777,44 @@ mod tests {
         .join("\n");
         let r = read(&probe_query(), Ok(&log));
         assert_eq!(targets(&r), [Some("10.107.192.69:8317")]);
+    }
+
+    #[test]
+    fn a_blocked_passthrough_connection_is_a_denial_named_by_its_sni() {
+        // Verbatim from the gateway log, the probe of 2026-12-23.
+        const BLOCKED: &str = r#"{"actor":"spiffe://substrate-actor.local/worker-for-actor/fo-probe/fo-widepass-1798044314","bytes_rcvd":0,"bytes_sent":0,"dialed":"1.1.1.1:443","duration_ms":1,"flags":"UH","leg":"passthrough","sni":"localtest.me","termination":null,"time":"2026-12-23T16:46:25.753Z","upstream":null,"upstream_failure":null}"#;
+        let allowed = BLOCKED.replace(r#""flags":"UH""#, r#""flags":"-""#);
+        assert_ne!(allowed, BLOCKED);
+        let mut q = query("");
+        q.actor_san =
+            "spiffe://substrate-actor.local/worker-for-actor/fo-probe/fo-widepass-1798044314";
+        q.run_start = t("2026-12-23T16:46:00Z");
+        let log = format!("{BLOCKED}\n{allowed}\n");
+        assert_eq!(targets(&read(&q, Ok(&log))), [Some("localtest.me")]);
+    }
+
+    #[test]
+    fn real_tunnel_lines_give_a_codec_error_its_target() {
+        // Verbatim from the gateway log: open, the 400, then the close.
+        const OPEN: &str = "[egress] authority=10.107.192.69:8317 peer_san=spiffe://substrate-actor.local/worker-for-actor/t64-probe/narrow-1797978747 peer_serial=188388957a37bebc697ab6410df00bdfa2773f8f protocol=HTTP/2 code=200 flags=- up_bytes=0 down_bytes=0";
+        const REFUSED: &str = r#"{"actor":"spiffe://substrate-actor.local/worker-for-actor/t64-probe/narrow-1797978747","authority":null,"bytes_rcvd":0,"bytes_sent":11,"details":"http1.codec_error","duration_ms":0,"flags":"DPE","grpc_status":null,"leg":"cleartext","method":null,"path":null,"protocol":"HTTP/1.1","status":400,"termination":null,"time":"2026-12-22T22:33:01.616Z","upstream":null,"upstream_failure":null}"#;
+        const CLOSE: &str = "[egress] authority=10.107.192.69:8317 peer_san=spiffe://substrate-actor.local/worker-for-actor/t64-probe/narrow-1797978747 peer_serial=188388957a37bebc697ab6410df00bdfa2773f8f protocol=HTTP/2 code=200 flags=UC up_bytes=9 down_bytes=156";
+        let log = format!("{OPEN}\n{REFUSED}\n{CLOSE}\n");
+        let r = read(&probe_query(), Ok(&log));
+        assert_eq!(targets(&r), [Some("10.107.192.69:8317")]);
+    }
+
+    #[test]
+    fn a_skipped_open_line_does_not_leave_an_earlier_tunnels_target() {
+        for dropped_time in ["yesterday", "2026-12-19T00:00:00Z"] {
+            let dropped = format!("{} time={dropped_time}", open(PROBE, "10.0.0.2:22"));
+            let log = [open(PROBE, "10.0.0.1:80"), dropped, codec_error(PROBE)].join("\n");
+            assert_eq!(
+                targets(&read(&probe_query(), Ok(&log))),
+                [None],
+                "{dropped_time}"
+            );
+        }
     }
 
     #[test]

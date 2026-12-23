@@ -9,7 +9,10 @@ plan-id: p-01MAHWCJRQR6V0EWF5GB227B9M
 
 ## Review panel
 
-placeholder
+none — approve if a parser with no consumer yet should report skipped lines this precisely.
+📍 relais · 1 phase · next: implementation review and merge. Panel: backend, lang:rust, tui, unix (sonnet).
+**Changed by review:** 400 target from open lines only; counts scoped in both texts; continuation lines ignored.
+**Verdicts:** round 2: 2 approve, 2 approve-with-changes; 2 carried; words 578 → 791. ⚠ codex: usage limit.
 
 ## Picture
 
@@ -41,7 +44,7 @@ lookup that t64 measured. The map has no `## Goal anchor`.
 
 ## Phases
 
-- [ ] Phase 1 — the parser and its tests:
+- [x] Phase 1 — the parser and its tests:
   `crates/relais/src/actor_denials.rs`,
   `docs/programmes/fleet-orchestrator/azure-shore-actor-denials-typed-and-loud.md`
 
@@ -115,4 +118,24 @@ connection (a client that closes at once) stays uncounted, as t64 found.
 | the parser over the live gateway log for `t64-probe/narrow-1797978747` (a throwaway test, not committed) | 400 targets `10.107.192.69:8317` twice and `10.111.133.163:22` once; clienthellos include `10.111.133.163:22` and `1.1.1.1:53`; malformed 0, unreadable 0 |
 | repository gates at commit and `amont land` | pass |
 
-<!-- panel: repos=relais -->
+Observed (2026-12-23): 31 module tests pass. Live log, `narrow-1797978747`:
+400s target `10.107.192.69:8317` twice and `10.111.133.163:22` once,
+clienthellos `10.111.133.163:22` and `1.1.1.1:53`, one 403
+`cliproxy.cliproxy:8317`, malformed 0, unreadable 0. Commit gates pass.
+
+## Decision log
+
+- decided-by: agent (ADR-0080): the ticket gained a third form while the work
+  ran (flat-oyster's fold): `leg":"passthrough"`, `flags":"UH"`, no status and
+  no upstream counts as a denial; its target is `sni`, the name asked for,
+  rather than `dialed`. Added after the panel.
+- The relais run ended `blocked (env_missing)` on a test that fails without
+  this change too; its candidate was applied and verified by hand.
+
+## Full reviews (reference)
+
+Round 1: backend (51k, 81 s), lang:rust (35k, 69 s), tui (20k, 23 s), unix (32k, 45 s), all approve-with-changes; all findings accepted.
+Round 2: tui and unix approve; backend and lang:rust approve-with-changes, one low finding each, carried: committed tests for indented continuation lines, an indented line after no logger line, and a line with no `actor` or `peer_san`.
+Codex: not run, usage limit reached.
+
+<!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=a428d251b821 -->
