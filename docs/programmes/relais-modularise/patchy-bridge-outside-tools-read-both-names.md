@@ -39,12 +39,12 @@ dotfiles [#84](https://github.com/fredericrous/dotfiles/pull/84) (their
 macOS jobs were never acquired by a runner; every other check green, merged on
 those), homelab #2460 on Forgejo (every check green). Not released as tags: grh
 ships `catalog.toml` with its next release, and chezmoi applies on `chezmoi
-apply`, which the machine cut (ticket E) runs.
+apply`; an apply before E installs the sweep tool, and E runs it again for the `relais hook` entries.
 
 Why ticket C may start before the installs: C changes only relais's tree and
 release; nothing on this machine runs a greenlift binary until the machine cut
 (ticket E), which installs, applies chezmoi and restarts sessions. The installs
-are leftovers filed by the fold (see the report): a grh release that carries
+are leftovers for the fold to file, each added to the machine switch ticket's `blocked_by` (see the report): a grh release that carries
 the catalog marker, a skills release and pin bump, and `chezmoi apply` for the
 sweep tool, each to land before E.
 
