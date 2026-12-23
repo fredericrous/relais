@@ -20,3 +20,8 @@ refused at pre-commit. The checker reports `CYCLES: none` on that tree today.
 1. Add the line (exact text from the ticket).
 2. `greengate trust` in the worktree.
 3. Close the ticket with a Resolution.
+
+## Verification
+
+- `python3 scripts/check-child-cycles.py crates/greenlift-programme/src/programme` exits 0, prints `CYCLES: none`.
+- `greengate trust` accepted the config (trusted 02e034a4c); the next commit ran `pre-commit-child-cycles-programme` with 29 checks passed, none unable to run.
