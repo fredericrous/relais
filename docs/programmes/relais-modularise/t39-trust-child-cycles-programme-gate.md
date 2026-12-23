@@ -30,6 +30,6 @@ Filed by the drained-event fold of relais-modularise, 2026-12-20; t37 closes whe
 
 ## Resolution
 
-gist: `child-cycles-programme` added to `greengate.conf` after `child-cycles-doctor` and trusted by the ticket session (the programme approval covers the step; `greengate trust` ran in the task worktree); the checker reports `CYCLES: none` on `crates/greenlift-programme/src/programme`.
+gist: `child-cycles-programme` added to `greengate.conf` after `child-cycles-doctor` and trusted by the ticket session (the drive's brief delegates host steps that need no secret or sudo, and `greengate trust` needs neither; `greengate trust` ran in the task worktree); the checker reports `CYCLES: none` on `crates/greenlift-programme/src/programme`.
 
 AGENTS.md is unchanged by this line. t37 closes when this lands.

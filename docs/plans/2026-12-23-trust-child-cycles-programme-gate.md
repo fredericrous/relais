@@ -24,4 +24,4 @@ refused at pre-commit. The checker reports `CYCLES: none` on that tree today.
 ## Verification
 
 - `python3 scripts/check-child-cycles.py crates/greenlift-programme/src/programme` exits 0, prints `CYCLES: none`.
-- `greengate trust` accepted the config (trusted 02e034a4c); the next commit ran `pre-commit-child-cycles-programme` with 29 checks passed, none unable to run.
+- `greengate trust` accepted the config (trusted 02e034a4c); `greengate list` declares `child-cycles-programme` and `greengate trust --show` reports the config "trusted here". The gate only runs on staged `.rs` files under its scope, so no commit here exercised it.
