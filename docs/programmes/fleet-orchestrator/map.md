@@ -160,8 +160,12 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   any Forgejo repository).
 - The laptop closed (Destination, second paragraph; charted 2026-12-23 at
   the person's request, replacing "a tick in a pod, was t25"):
-  [lanky-bay](lanky-bay-two-ticks-share-one-fleet.md) (how a homelab tick and a laptop
-  tick share one fleet state with no leader),
+  [lanky-bay](lanky-bay-two-ticks-share-one-fleet.md) (closed, ADR-0122; its build
+  tickets: [svelte-flock](svelte-flock-the-primary-holds-the-fleet-s-shared-rows.md),
+  [homey-quill](homey-quill-each-tick-claims-a-ticket-on-the-primary-before.md),
+  [jade-grouse](jade-grouse-a-lapsed-lease-is-taken-over-and-the-old-session.md),
+  [steep-quail](steep-quail-an-ended-session-is-folded-once-by-either-tick.md) and
+  [icy-deer](icy-deer-one-kill-switch-and-one-spend-ceiling-for-both-t.md)),
   [zigzag-horse](zigzag-horse-homelab-runs-a-tick.md) (the homelab runs its tick),
   [dotted-hound](dotted-hound-laptop-tick-joins-and-leaves.md) (the laptop tick joins and
   leaves across a sleep) and
