@@ -45,7 +45,7 @@ A drive here is a driver session that asked for capacity and launched a ticket, 
 
 Longest stall on a dead claim: **0 min** (threshold 30). Each of the 9 zeros had at least 2 live ticket sessions of greengate follow-ups.
 
-Longest stall of any cause: **34 min**, `630de2ba` from 2026-12-04 20:39 to 21:13 UTC. Its two claimed tickets were running and a session outside the programme held the third slot, so the answer was right. The threshold was set for dead claims (t24), so this wait does not cross it. The other waits after a `free 0` in that drive were 18 min or less.
+Longest stall of any cause: **35 min**, `630de2ba` from 2026-12-04 20:39 to 21:13 UTC. Its two claimed tickets were running and a session outside the programme held the third slot, so the answer was right. The threshold was set for dead claims (t24), so this wait does not cross it. The other waits after a `free 0` in that drive were 18 min or less.
 
 Wider windows:
 
