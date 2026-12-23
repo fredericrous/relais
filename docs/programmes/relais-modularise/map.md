@@ -143,9 +143,11 @@ met: the build time after a one-line edit, and the size of the largest file.
     `greengate trust`. That step is the filed hitl ticket
     [t39](t39-trust-child-cycles-programme-gate.md), with the exact line and
     commands.
+  - [t35](t35-split-programme-crate-files.md) is closed (PR #1302): ten
+    `greenlift-programme` files split, each at most 700 non-blank lines.
   - `status` stays "approved" (approved 2026-11-26) while t37 and the rename
     tickets are open.
-- t34 is closed (2026-12-23); its eight rename tickets are filed. t35 is closed.
+- t34 is closed (2026-12-23); its eight rename tickets are filed.
 - Next: the rename window starts once t37 closes; chart the next file splits
   from a fresh count of production files over 700 non-blank lines.
 - Held for the person:
@@ -167,7 +169,7 @@ met: the build time after a one-line edit, and the size of the largest file.
   (2026-12-11). t31 (the seats split, `coordinator/seats.rs`, 909, filed from
   t23) has since split it, so it is no longer one of them. Chart
   the rest a few at a time, from a fresh count. The `programme` crate files
-  are charted ([t35](t35-split-programme-crate-files.md)); `cli/programme`
+  are done ([t35](t35-split-programme-crate-files.md)); `cli/programme`
   is done ([t36](t36-split-cli-programme-files.md)).
 
 ## Out of scope
@@ -178,3 +180,6 @@ met: the build time after a one-line edit, and the size of the largest file.
 - Putting admission's shared `dispatches`, `queue` and `runs` behind a store
   type. t30 left them in `admission/mod.rs`; this is past the crate split, so
   it is filed as [f102](../follow-ups/f102-dispatch-store-owns-dispatch-queue-runs.md).
+- [Split the four waived functions t35 moved](../follow-ups/humble-pear-split-the-four-waived-functions-t35-moved.md): past the Destination, which names the largest file, not function length. The four functions carry `holds-until: 2027-03-31` waivers.
+- [Add reasons to the herdr let _ = discards](../follow-ups/iron-branch-add-reasons-to-the-herdr-let-discards.md): past the Destination; ten discards moved unchanged, and reasons on them change no file size or build time.
+- [Add a header to each split child file](../follow-ups/shy-desert-add-a-header-to-each-split-child-file.md): past the Destination; a low-severity documentation finding on the 22 child files.
