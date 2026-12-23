@@ -2,7 +2,7 @@
 type = "task"
 mode = "afk"
 status = "open"
-blocked_by = []
+blocked_by = ["vernal-jaguar-install-the-relais-watcher-on-this-host"]
 repos = ["relais"]
 +++
 # Recount end-dead claims once the watcher runs
