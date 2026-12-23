@@ -613,7 +613,9 @@ mod tests {
         ]
         .into();
         assert_eq!(
-            parkable_ids(&tickets).into_iter().collect::<Vec<_>>(),
+            parkable_ids(&tickets, &BTreeSet::new())
+                .into_iter()
+                .collect::<Vec<_>>(),
             ["open"]
         );
         let head = |ticket: &str| RefHead {
@@ -622,9 +624,66 @@ mod tests {
             committed_unix: 1,
             merged: false,
         };
-        let kept = parked_heads(vec![head("open"), head("held"), head("closed")], &tickets);
+        let kept = parked_heads(
+            vec![head("open"), head("held"), head("closed")],
+            &tickets,
+            &BTreeSet::new(),
+        );
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].ticket, "open");
+    }
+
+    /// f221: a `held:` ticket's branch is judged while the event of that very
+    /// head is re-armed or its new run is unsettled, and not after.
+    #[test]
+    fn a_held_handoff_branch_is_judged_only_while_its_event_is_judged_again() {
+        let tickets: BTreeMap<String, Ticket> =
+            [ticket_with("held", "open", "## Handoff\n\nheld: waiting\n")].into();
+        let settled = Entry {
+            kind: EventKind::Ended,
+            ticket: Some("held".into()),
+            emitted: true,
+            ..entry(1, 0)
+        };
+        let marked = Entry {
+            rerun: true,
+            ..settled.clone()
+        };
+        let running = Entry {
+            emitted: false,
+            earlier: vec![drive::PastRun {
+                session: "s0".into(),
+                started_at: 1,
+                network: false,
+            }],
+            ..settled.clone()
+        };
+        let held_again = Entry {
+            emitted: true,
+            ..running.clone()
+        };
+        for (entry, seen, tips) in [
+            (settled, RunSeen::Fine, vec![]),
+            (marked, RunSeen::Fine, vec!["abc"]),
+            (running, RunSeen::Fine, vec!["abc"]),
+            // Paged, but its run failed with attempts left: a retry is due.
+            (held_again.clone(), RunSeen::Failed, vec!["abc"]),
+            (held_again, RunSeen::Fine, vec![]),
+        ] {
+            let mut store = Store::default();
+            store.events.insert("stranded:held:abc".into(), entry);
+            let judged_again = store.stranded_judged_again(&|_| seen);
+            let ids = parkable_ids(&tickets, &judged_again);
+            assert_eq!(ids.is_empty(), tips.is_empty());
+            let heads = ["abc", "def"]
+                .map(|tip| parked("held", tip, false, 1))
+                .to_vec();
+            let kept: Vec<String> = parked_heads(heads, &tickets, &judged_again)
+                .into_iter()
+                .map(|head| head.tip)
+                .collect();
+            assert_eq!(kept, tips);
+        }
     }
 
     fn entry(attempts: u32, network_retries: u32) -> Entry {
@@ -1898,7 +1957,7 @@ mod tests {
         let heads = ["t1", "t2", "t3", "t9"]
             .map(|id| parked(id, "aaa", false, 0))
             .to_vec();
-        let kept: Vec<String> = parked_heads(heads, &tickets)
+        let kept: Vec<String> = parked_heads(heads, &tickets, &BTreeSet::new())
             .into_iter()
             .map(|head| head.ticket)
             .collect();

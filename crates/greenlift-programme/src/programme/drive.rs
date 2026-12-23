@@ -213,7 +213,8 @@ impl Event {
 /// The event of an open ticket parked in flight with nobody on it (t46), if
 /// it makes one: `head` is its branch's newest head, `launched_at` its newest
 /// launch's start. The caller has ruled out a live claim, a running session,
-/// a launch whose own event exists and a `held:` Handoff. The newest of the branch
+/// a launch whose own event exists and a `held:` Handoff (unless the head's
+/// event is being judged again, f221). The newest of the branch
 /// commit and the launch must be over a day old; merged work is briefed as
 /// "close the ticket or say why not".
 pub fn stranded_event(head: &RefHead, launched_at: Option<i64>, now: i64) -> Option<Event> {
@@ -454,9 +455,24 @@ impl Entry {
     /// Whether the entry is held: its judgement run is over and the pass
     /// recorded the ticket as still held, so no pass runs it again.
     fn is_held(&self) -> bool {
-        matches!(self.kind, EventKind::Held | EventKind::Ended)
-            && self.state == RunState::Started
-            && self.emitted
+        let holds_a_ticket = match self.kind {
+            EventKind::Held | EventKind::Ended => true,
+            EventKind::Done
+            | EventKind::Drained
+            | EventKind::Relay
+            | EventKind::Waiting
+            | EventKind::MainRed => false,
+        };
+        holds_a_ticket && self.state == RunState::Started && self.emitted
+    }
+
+    /// Whether the event is being judged again (f221): re-armed, or given
+    /// another run that is not settled: its hold is not recorded, or it
+    /// failed and a retry is due.
+    fn is_judged_again(&self, seen: &dyn Fn(&Self) -> RunSeen) -> bool {
+        self.rerun
+            || (!self.earlier.is_empty()
+                && (!self.emitted || decide(Some(self), seen) != Decision::Skip))
     }
 }
 
@@ -838,6 +854,17 @@ impl Store {
         }
         entry.rerun = true;
         Ok(Rerun::Marked(key))
+    }
+
+    /// The stranded events being judged again (f221), by key. A stranded
+    /// run may have written a `held:` Handoff, which makes no stranded event,
+    /// so the pass asks this before it leaves such a branch out.
+    pub fn stranded_judged_again(&self, seen: &dyn Fn(&Entry) -> RunSeen) -> BTreeSet<String> {
+        self.events
+            .iter()
+            .filter(|(key, entry)| key.starts_with(STRANDED_PREFIX) && entry.is_judged_again(seen))
+            .map(|(key, _)| key.clone())
+            .collect()
     }
 
     /// The tickets `rearm --rerun` can mark, sorted.

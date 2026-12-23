@@ -1410,6 +1410,95 @@ fn a_mark_whose_event_no_pass_makes_is_dropped_and_said() {
     assert!(gone.get("rerun").is_none(), "{gone}");
 }
 
+/// A stranded event's own run may hold the ticket with a `held:` Handoff,
+/// which makes no stranded event any more: the mark must still fire, and a
+/// failed run of it must still be retried.
+#[test]
+fn a_stranded_event_held_by_its_handoff_is_judged_again_and_retried() {
+    let (world, _, state_dir) = held_t1("rerun-stranded");
+    let repo = world.repo();
+    // t2's branch, idle for days; t2 itself says `held:` on main.
+    git(&repo, &["checkout", "-q", "-b", "prog/p/t2"]);
+    let commit = Command::new("git")
+        .current_dir(&repo)
+        .args(["-c", "user.name=test", "-c", "user.email=test@example.com"])
+        .args([
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(["commit", "-q", "--allow-empty", "-m", "work"])
+        .env("GIT_COMMITTER_DATE", "2026-01-01T00:00:00Z")
+        .status()
+        .expect("git runs");
+    assert!(commit.success());
+    let tip = Command::new("git")
+        .current_dir(&repo)
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .expect("git runs");
+    let key = format!("stranded:t2:{}", text(&tip.stdout).trim());
+    git(&repo, &["push", "-q", "origin", "prog/p/t2"]);
+    git(&repo, &["checkout", "-q", "main"]);
+    let held = format!("{}\n## Handoff\n\nheld: waits\n", ticket("open", "", "Two"));
+    std::fs::write(world.map_dir().join("t2.md"), held).expect("ticket");
+    git(&repo, &["commit", "-q", "-am", "hold t2"]);
+    git(&repo, &["push", "-q", "origin", "main"]);
+    // t2's own launch is long over and off the record.
+    let launches = world.state.join("launches");
+    for file in std::fs::read_dir(&launches).expect("launches").flatten() {
+        let record = std::fs::read_to_string(file.path()).unwrap_or_default();
+        if record.contains("\"ticket\":\"t2\"") || record.contains("\"ticket\": \"t2\"") {
+            std::fs::remove_file(file.path()).expect("removed");
+        }
+    }
+    edit_store(&world, |store| {
+        store["events"][&key] = serde_json::json!({
+            "session": JUDGED, "state": "started", "kind": "ended", "ticket": "t2",
+            "started_at": chrono::Utc::now().timestamp(), "pid": null,
+            "process_start": null, "emitted": true
+        });
+    });
+    let marked = world.run(&["rearm", "p", "--rerun", "--ticket", "t2"]);
+    assert!(marked.status.success(), "{}", text(&marked.stderr));
+    let dir = world.map_dir();
+    let pass = |fake: &str| {
+        let mut pass = world.command(&["drive", "p", "--dir", dir.to_str().expect("utf8")]);
+        pass.env(fake, "1");
+        text(&pass.output().expect("runs").stdout)
+    };
+    let ended = |session: &str| {
+        let exit = state_dir.join("runs").join(format!("{session}.exit"));
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !std::fs::metadata(&exit).is_ok_and(|meta| meta.len() > 0) {
+            assert!(Instant::now() < deadline, "the run did not end");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    let session = || {
+        store_of(&state_dir)["events"][&key]["session"]
+            .as_str()
+            .expect("session")
+            .to_string()
+    };
+    let said = pass("FAKE_FAIL_RUNS");
+    let first = session();
+    assert_ne!(first, JUDGED, "{said}");
+    ended(&first);
+    // The failed run is retried, though the ticket still says `held:`.
+    let said = pass("FAKE_HELD_RUNS");
+    let second = session();
+    assert_ne!(second, first, "{said}");
+    ended(&second);
+    // Held again and settled: no pass runs it a third time.
+    assert!(world.drive(&[]).status.success());
+    assert!(world.drive(&[]).status.success());
+    let entry = store_of(&state_dir)["events"][&key].clone();
+    assert_eq!(entry["session"], second.as_str(), "{entry}");
+    assert_eq!(entry["emitted"], true, "{entry}");
+}
+
 #[test]
 fn rearm_rerun_takes_a_ticket_by_its_word_pair_alone() {
     let world = World::new("rerun-pair");
