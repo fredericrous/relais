@@ -237,20 +237,24 @@ pub(super) fn parked_heads(
         .into_iter()
         .filter(|head| {
             let key = drive::stranded_key(&head.ticket, &head.tip);
-            tickets
-                .get(&head.ticket)
-                .is_some_and(|ticket| parkable(ticket, judged_again.contains(&key)))
+            tickets.get(&head.ticket).is_some_and(|ticket| {
+                is_open(ticket) && (!has_handoff_hold(ticket) || judged_again.contains(&key))
+            })
         })
         .collect()
 }
 
-/// Whether a ticket may be stranded: open, with no `held:` Handoff unless its
-/// stranded event is judged again.
-fn parkable(ticket: &greenlift_programme::programme::model::Ticket, judged_again: bool) -> bool {
-    ticket.status == Status::Open && (ticket.handoff_held.is_none() || judged_again)
+fn is_open(ticket: &greenlift_programme::programme::model::Ticket) -> bool {
+    ticket.status == Status::Open
 }
 
-/// The ids whose branches the pass judges (t53): only a parkable ticket's.
+/// Whether the ticket's `## Handoff` holds it with a `held:` line.
+fn has_handoff_hold(ticket: &greenlift_programme::programme::model::Ticket) -> bool {
+    ticket.handoff_held.is_some()
+}
+
+/// The ids whose branches the pass judges (t53): those of the tickets
+/// [`parked_heads`] can keep a head of.
 pub(super) fn parkable_ids(
     tickets: &BTreeMap<String, greenlift_programme::programme::model::Ticket>,
     judged_again: &BTreeSet<String>,
@@ -259,10 +263,9 @@ pub(super) fn parkable_ids(
         .iter()
         .filter(|(id, ticket)| {
             let any_head = drive::stranded_key(id, "");
-            parkable(
-                ticket,
-                judged_again.iter().any(|key| key.starts_with(&any_head)),
-            )
+            is_open(ticket)
+                && (!has_handoff_hold(ticket)
+                    || judged_again.iter().any(|key| key.starts_with(&any_head)))
         })
         .map(|(id, _)| id.clone())
         .collect()
