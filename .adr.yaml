@@ -29,6 +29,8 @@ keys:
     description: Whether relais chooses the model of the person's own Claude Code session, and within what authority
   learning.automatic-promotion:
     description: Whether relais promotes a gate-passing task artifact without a person, inside what envelope, and how it rolls back
+  sandbox.policy-adaptation:
+    description: Whether relais changes a sandbox's egress rules without a person, in which direction, on what evidence, and how it rolls back
   learning.classifier-capture:
     description: Whether relais keeps the text of the session router's classifier calls to train a local model, where, for how long, and what leaves the machine
   decisions.who-answers:
