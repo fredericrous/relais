@@ -208,6 +208,13 @@ ignores the new tables, and rows of kind `event` stay unread.
   the new binary creates. No authenticated call from the Mac: its operator
   door is homelab an-t151. → pending
 
+## Implementation review
+Round 1 on phase 1, all four `approve-with-changes`; every finding is **open**, none fixed (the ticket is held on its relais run).
+- implementation-review (opus, 159k, 73 s): names `value`, `a`, `b` (blocking: `fleet.rs:202`, `fleet_rows.rs:94`, `:561`); no check resumes or writes an event; the release-then-re-claim case is missing from the docs; stale clause at `conformance.rs:12`.
+- backend (sonnet, 103k, 74 s): the event check again; no check writes under a lapsed lease; round trips leave `report`, `cluster_failed_on`, `Hand`, `Person` and the lift ceiling untested.
+- lang:rust (sonnet, 86k, 69 s): `FleetRow` pairs two `Option`s that move together, twice: group them before v0.120.0; `FleetStop.at` should be a parsed time.
+- architect (sonnet, 81k, 45 s): make `one_segment` public without its `cfg`; `FleetStop.at` again.
+
 ## Outcome
 Open.
 
