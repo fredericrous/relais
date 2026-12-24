@@ -36,12 +36,13 @@ gist: the graph sets isolated tickets apart in trailing columns and adds a legen
 
 - Isolated tickets (no in-programme blocker, blocking no one) leave the depth
   columns for a group of their own after the last connected column, in id
-  order, behind a blank gutter. Within a depth the tickets of one chain stay
-  together (components ordered by their lowest id). With no split (all
+  order, behind a blank gutter. When the graph is split, within a depth the tickets
+  of one chain stay together (components ordered by their lowest id). With no split (all
   connected, or all isolated) the frame is as before: pinned by a test.
 - A split graph of 9 rows or more gains one `legend:` line above the keys
   (columns = depth, `<id` = blocker not drawn, line = blocks, unlinked group on
-  the right, state glyphs), cut in whole items, ASCII under `--ascii`. Its row
+  the right, state glyphs), cut in whole items (at 80 columns only `working`
+  and `ready` are named; the rest is a follow-up), ASCII under `--ascii`. Its row
   comes off the body, so the minimap of such a frame needs 11 rows.
 - Not done, by decision: the column width does not follow the terminal width.
   The 24-cell node is the unit of the scroll, minimap and edge-summary

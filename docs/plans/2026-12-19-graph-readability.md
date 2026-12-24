@@ -36,8 +36,9 @@ on, and the ticket requires a map with no isolated tickets to print as before.
 - A ticket is isolated when `blocker_indexes` gives it no blocker and no ticket
   lists it as a blocker, judged before folding. A ticket whose only blockers
   lie outside the programme is isolated too, though it keeps its `◂id` mark.
-- Within a depth, tickets are ordered by connected component (the component
-  holding the lowest id first), then id, so a chain's rows stay together.
+- When the graph is split, tickets within a depth are ordered by connected
+  component (the component holding the lowest id first), then id, so a
+  chain's rows stay together. Without a split they stay in id order.
 - When the graph holds both isolated and connected tickets, the isolated ones
   leave the by-depth loop and take trailing columns after every connected
   column, in id order, `depth` 0, no lane into the first of them (so its
