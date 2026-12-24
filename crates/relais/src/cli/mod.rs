@@ -1172,9 +1172,11 @@ pub(crate) enum ProgrammeCommand {
     /// is not approved or standing, or its `pause` holds. Exit 0 for a pass
     /// or a refusal, 1 when a pass failed, 2 on a usage error.
     ///
-    /// The host runs at most its slot cap plus a headroom of ticket sessions
-    /// (2, or `RELAIS_DRIVE_SESSION_HEADROOM`), counted over every map, and
-    /// nothing starts while load shuts the host slots. `--all` prepares every
+    /// The host runs at most its slot cap plus a headroom of ticket sessions,
+    /// counted over every map. The headroom is `RELAIS_DRIVE_SESSION_HEADROOM`,
+    /// else machine.toml `[drive] session_headroom`, else 2; with no slot
+    /// manager the cap is 1 session in all. Nothing starts while load shuts
+    /// the host slots. `--all` prepares every
     /// eligible map under the root, then gives the free places to their ready
     /// tickets in one order: resumed from a branch, bumped, factory lane
     /// (`lane = "factory"`), approved map, standing map. While another drive

@@ -527,7 +527,10 @@ impl Pass<'_> {
 
     /// Notes why the ready tickets not started wait, for the summary.
     pub(super) fn wait_for(&mut self, reason: &str) {
-        let left = self.ready.len().saturating_sub(self.report.launched);
+        // `report` alone counts a dry run's starts, `self` alone an
+        // unconfirmed one.
+        let started = self.report.launched.max(self.launched);
+        let left = self.ready.len().saturating_sub(started);
         self.report.waiting = (left > 0).then(|| Waiting {
             ready: left,
             reason: reason.to_string(),
@@ -552,8 +555,10 @@ mod tests {
         answer: RefCell<String>,
         /// The ticket whose claim is refused.
         refused: Option<&'static str>,
-        /// The ticket whose launch reaches its wall.
-        hung: Option<&'static str>,
+        /// The command that reaches its wall, and its ticket.
+        hung: Option<(&'static str, &'static str)>,
+        /// Whether the claims moved to a session, so no pass releases them.
+        moved: bool,
         /// The ticket whose launch fails.
         broken: Option<&'static str>,
         /// Run after each launch, to stop or interrupt the walk.
@@ -569,6 +574,7 @@ mod tests {
                 answer: RefCell::new(answer),
                 refused: None,
                 hung: None,
+                moved: false,
                 broken: None,
                 after_launch: Box::new(|| {}),
                 launched: RefCell::new(Vec::new()),
@@ -593,6 +599,7 @@ mod tests {
                     code = i32::from(self.broken == Some(args[3].as_str()));
                     (self.after_launch)();
                 }
+                "release" if self.moved => code = 1,
                 "release" => self.released.borrow_mut().push(args[3].clone()),
                 _ => {}
             }
@@ -604,7 +611,7 @@ mod tests {
         }
 
         fn run_within(&self, args: &[String], _wall: std::time::Duration) -> std::io::Result<Ran> {
-            if args[1] == "launch" && self.hung == Some(args[3].as_str()) {
+            if self.hung == Some((args[1].as_str(), args[3].as_str())) {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::TimedOut,
                     "timed out after 300 s",
@@ -875,7 +882,8 @@ mod tests {
     fn an_unconfirmed_launch_keeps_its_claim_and_its_place() {
         let state = state("hung");
         let host = FakeHost {
-            hung: Some("t1"),
+            hung: Some(("launch", "t1")),
+            moved: true,
             ..FakeHost::new(capacity_answer(2))
         };
         let seen = live(&state, &host).walk(vec![
@@ -885,8 +893,45 @@ mod tests {
         assert_eq!(*host.launched.borrow(), ["t2"], "t1 took the other place");
         assert!(host.released.borrow().is_empty());
         let said = seen.waiting();
-        assert!(said[0].contains("a launch is unconfirmed"), "{said:?}");
+        assert!(
+            said[0].contains("; 1 ready, a launch is unconfirmed"),
+            "{said:?}"
+        );
         assert!(said[1].contains("host full (2 of 2)"), "{said:?}");
+    }
+
+    #[test]
+    fn a_launch_cut_before_its_claim_moved_gives_the_claim_and_the_place_back() {
+        let state = state("cut");
+        let host = FakeHost {
+            hung: Some(("launch", "t1")),
+            ..FakeHost::new(capacity_answer(1))
+        };
+        live(&state, &host).walk(vec![
+            map("p", MapStatus::Approved, &["t1"]),
+            map("q", MapStatus::Approved, &["t2"]),
+        ]);
+        assert_eq!(*host.released.borrow(), ["t1"]);
+        assert_eq!(*host.launched.borrow(), ["t2"]);
+    }
+
+    #[test]
+    fn a_claim_that_reaches_its_wall_fails_its_map_and_is_released_after() {
+        let state = state("claim");
+        let host = FakeHost {
+            hung: Some(("claim", "t1")),
+            ..FakeHost::new(capacity_answer(1))
+        };
+        let scene = live(&state, &host);
+        let gate = Gate::new(1);
+        let mut report = Report::default();
+        let mut pass = scene.pass(&gate, map("p", MapStatus::Approved, &["t1"]), &mut report);
+        let walked = start_in_order(&mut [&mut pass], &[]);
+        let failure = walked.failures[0].as_ref().expect("fails").to_string();
+        assert!(failure.contains("the next one tries again"), "{failure}");
+        pass.release_unlaunched();
+        assert_eq!(*host.released.borrow(), ["t1"]);
+        assert!(host.launched.borrow().is_empty());
     }
 
     #[test]

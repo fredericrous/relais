@@ -4,7 +4,9 @@ use super::super::drift;
 use super::super::{now_unix, CliError};
 use super::eligible::io_error;
 use super::pass::{command, first_line};
-use super::{alive, event_run_busy, give_back_candidates, run_ended, Pass, PROBE_WALL};
+use super::{
+    alive, event_run_busy, give_back_candidates, run_ended, Pass, Ran, PROBE_WALL, START_WALL,
+};
 use greenlift_programme::programme::claim;
 use greenlift_programme::programme::drive::RunState;
 use greenlift_programme::programme::reap::{self, give_back, push};
@@ -555,7 +557,17 @@ impl Pass<'_> {
     }
 
     pub(super) fn release(&mut self, id: &str, session_id: &str) {
-        let ran = self.relais.run(&command(
+        let ran = self.run_release(id, session_id);
+        if !matches!(&ran, Ok(ran) if ran.code == 0) {
+            self.warn(format!("could not release {id}: {}", first_line(&ran)));
+        }
+    }
+
+    /// `programme release` of a claim `session_id` holds; it exits non-zero
+    /// when another session does. Bounded: the walk calls it under
+    /// `starts.lock`.
+    pub(super) fn run_release(&self, id: &str, session_id: &str) -> std::io::Result<Ran> {
+        let args = command(
             &["programme", "release"],
             &[
                 self.slug,
@@ -565,9 +577,7 @@ impl Pass<'_> {
                 "--session",
                 session_id,
             ],
-        ));
-        if !matches!(&ran, Ok(ran) if ran.code == 0) {
-            self.warn(format!("could not release {id}: {}", first_line(&ran)));
-        }
+        );
+        self.relais.run_within(&args, START_WALL)
     }
 }

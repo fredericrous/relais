@@ -25,7 +25,8 @@ pub(super) enum Start {
     Skipped,
     /// It was claimed and its launch failed; the claim is released.
     Failed,
-    /// Its launch reached the wall: a session may run, so the claim is kept.
+    /// Its launch reached the wall after the claim moved to its session: that
+    /// may run, so the claim is kept.
     Unconfirmed,
 }
 
@@ -66,14 +67,16 @@ impl Pass<'_> {
             self.report.say(format!("starting bumped {key}"));
         }
         let started = self.start_one(&one.id)?;
-        if started == Start::Launched {
-            self.settle_bump(&one.id, room.left());
-        } else if bumped {
-            self.journal_bump(
-                "ticket_bump_failed",
-                &key,
-                &[("reason", "claim or launch did not start it".into())],
-            );
+        let unstarted = match started {
+            Start::Launched => {
+                self.settle_bump(&one.id, room.left());
+                return Ok(started);
+            }
+            Start::Skipped | Start::Failed => "claim or launch did not start it",
+            Start::Unconfirmed => "its launch is unconfirmed",
+        };
+        if bumped {
+            self.journal_bump("ticket_bump_failed", &key, &[("reason", unstarted.into())]);
         }
         Ok(started)
     }
@@ -285,10 +288,13 @@ impl Pass<'_> {
             ],
         );
         self.relais.run_within(&args, START_WALL).map_err(|error| {
-            if error.kind() == std::io::ErrorKind::TimedOut {
+            let next = if error.kind() == std::io::ErrorKind::TimedOut {
                 self.unlaunched.insert(id.to_string());
-            }
-            io_error(format!("programme claim {id}: {error}"))
+                "; this pass releases the claim, the next one tries again"
+            } else {
+                ""
+            };
+            io_error(format!("programme claim {id}: {error}{next}"))
         })
     }
 
@@ -351,13 +357,7 @@ impl Pass<'_> {
                 Ok(Start::Launched)
             }
             Err(error) if error.kind() == std::io::ErrorKind::TimedOut => {
-                // Its session may run: the claim stays, or a second session
-                // would start on the ticket.
-                self.unlaunched.remove(id);
-                self.warn(format!(
-                    "launch of {id} unconfirmed: {error}; its claim is kept, see relais programme holders"
-                ));
-                Ok(Start::Unconfirmed)
+                Ok(self.settle_timed_out(id, error))
             }
             _ => {
                 // A claim whose launch failed to start is released at once.
@@ -366,6 +366,25 @@ impl Pass<'_> {
                 Ok(Start::Failed)
             }
         }
+    }
+
+    /// A launch that reached its wall. The launch moves the claim to its
+    /// session before it starts it, so a claim this pass can still release
+    /// had no session. One it cannot release may have: it stays, or a second
+    /// session would start on the ticket.
+    fn settle_timed_out(&mut self, id: &str, error: &std::io::Error) -> Start {
+        self.unlaunched.remove(id);
+        let released = self.run_release(id, &self.pass_session);
+        if matches!(&released, Ok(ran) if ran.code == 0) {
+            self.warn(format!("failed {id}: launch {error}; claim released"));
+            return Start::Failed;
+        }
+        // Counted as started: it holds a place, and is no more demand.
+        self.launched += 1;
+        self.warn(format!(
+            "launch of {id} unconfirmed: {error}; its claim is kept until that session ends; see relais programme holders"
+        ));
+        Start::Unconfirmed
     }
 
     /// Removes the release of `id` once its launch started (f280). A write

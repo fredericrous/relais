@@ -232,6 +232,7 @@ code:
 - A drive gives each free place to the first ready ticket of one order across the maps: resumed from its branch, bumped, factory lane or repair of a red main, approved map, standing map; within a tier dated ones first, then the one ready longest.
 - A `lane` of `"factory"` or `"normal"` is read from a ticket, else from its map; the check refuses any other value, and a bad one on a map leaves its approval standing.
 - Two drives never start tickets at once: the second starts nothing and says so.
+- The claim, the launch and the release of a start each end at 5 minutes. A launch cut there keeps its claim and its place when the claim had moved to its session; else the claim is released.
 - A map left with ready tickets says why they wait.
 - A drive pass gives each new session report one model run, a small model for a closure and a larger one for a hold, an end with no report or a drained map; judgement runs (every kind but a closure) at most 3 a pass and 60 a programme in 24 hours, closure runs at most 6 a pass and 200 in 24 hours, each counted over its own kind, and an event whose run fails is started at most 3 times in all.
 - A drive pass runs a programme's events in the order ended, held, drained, relay and waiting, then closure; while an ended or held event is left without a run (over its cap, or in network or disk backoff), the pass launches no new ticket of that programme and says so once when a ticket was ready.

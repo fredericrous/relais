@@ -191,8 +191,7 @@ fn run_bounded(command: Command, wall: Duration) -> std::io::Result<Ran> {
     use greenlift_core::procs::{run_with_timeout, Ended};
     // No `cancel`: a signalled pass waits out its probe, at most the wall,
     // since a claim cut short would leave the ticket in doubt.
-    let end = run_with_timeout(command, wall, None, None)
-        .map_err(|error| std::io::Error::other(format!("{error}")))?;
+    let end = run_with_timeout(command, wall, None, None).map_err(std::io::Error::other)?;
     let code = match end.ended {
         Ended::Exited(code) => code,
         Ended::Signalled => -1,
