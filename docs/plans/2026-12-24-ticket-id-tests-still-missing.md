@@ -61,11 +61,12 @@ behaviour in a fourth that says why.
    and pushed on `feature` only. Back on the default branch, where its file does
    not exist, the same seed gives `tries=2` and another pair.
 4. **A lost server-side race redraws.** Origin holds the lock file of the first
-   drawn ref, as a concurrent push does, so git answers `cannot lock ref` or
-   `failed to update ref`. `new-ticket` exits 0 with `tries=2`. The test's comment
-   says why this counts as taken: it is what the loser of two simultaneous
-   creates sees after the lease check passed, a redraw always cures it, and
-   when the cause is something else the cost is bounded by `MAX_TRIES`.
+   drawn ref, as a concurrent push does. `new-ticket` exits 0 with `tries=2`. Git's
+   words depend on its version: 2.56 says `reference already exists`, others
+   `cannot lock ref` or `failed to update ref`. A unit test of `classify` pins those last
+   two and says why they count as taken: the loser of two simultaneous creates sees
+   them after the lease check passed, a redraw cures it, and when the cause is something
+   else the cost is bounded by `MAX_TRIES`.
 
 **When greengate is missing** (`code.test-skip-in-ci`, ADR-0117): test 1 skips on
 a laptop and fails when `CI=true` or `REQUIRE_TEST_DEPS=true`. Both messages say
@@ -87,6 +88,7 @@ missing and `PATH` is not searched.
 ## Phases
 - [ ] Phase 1 — the four tests and the helper:
   `crates/relais/tests/it/programme_ids.rs`,
+  `crates/greenlift-programme/src/programme/ids.rs` (its unit tests only),
   `crates/relais/tests/it/common/test_deps.rs`,
   `crates/relais/tests/it/common/mod.rs`; the pinned download:
   `scripts/ci-install-greengate.sh`, `.github/workflows/ci.yaml`,
@@ -95,8 +97,7 @@ missing and `PATH` is not searched.
 ## Verification
 - Run the four tests → all pass; no `SKIPPED (missing dependency)` line.
 - Mutation: drop `failed to update ref` and `cannot lock ref` from `TAKEN` in
-  `ids.rs` → test 4 fails, the other three pass (the
-  `classify` unit test fails too); restored.
+  `ids.rs` → the two `classify` wording tests fail, test 4 passes; restored.
 - Mutation: remove `--force-with-lease` and force the push in `ids.rs` → tests 2 and 3
   fail; restored.
 - `RELAIS_TEST_GREENGATE=/nonexistent` with `REQUIRE_TEST_DEPS=true` → test 1 fails and
@@ -134,5 +135,6 @@ missing and `PATH` is not searched.
 - backend (sonnet): approve-with-changes; the same two, fixed (74k, 82 s).
 - lang:rust (sonnet): approve-with-changes; inherited `GIT_DIR` fixed (59k, 32 s).
 - platform (sonnet): approve-with-changes; install condition fixed (53k, 27 s).
+- Delta: backend, lang:rust and platform approve; implementation-review approve-with-changes, both plan wordings fixed here (44k + 23k + 25k + 13k).
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,platform,tui,unix body-sha=e9313fafc534 -->
