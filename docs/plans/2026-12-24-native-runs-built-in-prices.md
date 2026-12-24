@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f295-native-runs-use-built-in-prices
 repos: [relais]
 adrs: []
@@ -10,7 +10,7 @@ plan-id: p-01MAM7E1K3T5TQPZTMQMKQ4DWT
 
 ## Review panel
 👉 **Decide:** none — approved by the programme's approval (ticket session).
-📍 relais · 2 phases · 1 release · next: Phase 1. Panel: backend, lang:rust, tui, unix (sonnet).
+📍 relais · 2 phases · 1 release · next: nothing, done. Panel: backend, lang:rust, tui, unix (sonnet).
 **Changed by review:** full `rearm` store name; doctor merges the list itself; refusal states the unit and version.
 **Verdicts:** 2 approve, 2 approve-with-changes; 2 carried into implementation; words 717 → 857 (×1.20); remove 0, merge 0.
 📄 Full reviews: [reviews](2026-12-24-native-runs-built-in-prices.reviews.md)
@@ -87,7 +87,7 @@ already exist in relais, and this makes every command read them.
   `crates/relais/tests/it/session_router.rs`. Docs: `docs/INTEGRATIONS.md`,
   `docs/SPEC.md`, `features/run-a-task-verified.md` (one Rule: a run is
   refused only on a model neither list prices); release note `changes/native-runs-built-in-prices.md`.
-- [ ] Phase 2 — after the merge: release the next version from main
+- [x] Phase 2 — after the merge: release the next version from main
   (`CHANGELOG.md`, `Cargo.toml`, `Cargo.lock`,
   `claude-plugin/.claude-plugin/plugin.json`) unless another session's release
   already carries it, upgrade the installed relais, then release the held
@@ -121,7 +121,9 @@ already exist in relais, and this makes every command read them.
 - `cargo test --workspace` → **passed** but for 3 Ctrl-C tests of the programme
   commands, which fail only in a detached run and pass attached.
 - Phase 2: the installed `relais --version` is the release, and each held
-  ticket's `rearm` exits 0.
+  ticket's `rearm` exits 0 → **passed**: 0.120.0 installed, `relais doctor` finds
+  every model priced, and t177, t183, t189 and f90 are released for the next
+  drive pass. Their next runs were not observed here.
 
 ## Decision log
 - 2026-12-24 — native runs fall back to the built-in list. decided-by: agent
@@ -143,5 +145,10 @@ already exist in relais, and this makes every command read them.
   approve-with-changes, both left were this commit (111k + 48k).
 - backend (sonnet): approve-with-changes, 2 low fixed. Delta: approve (61k + 25k).
 - lang:rust (sonnet): approve-with-changes, 1 low fixed. Delta: approve (67k + 24k).
+
+## Outcome
+Shipped in v0.120.0 with the host session cap (#1361). Two macOS CI jobs never
+got a runner: the release PR merged on its other checks, and the release's Intel
+build was run again before it published.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=f484b628cefa -->
