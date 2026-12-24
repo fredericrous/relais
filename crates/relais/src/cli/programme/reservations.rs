@@ -13,7 +13,7 @@ use chrono::NaiveDate;
 use greenlift_programme::programme::ids::{self, id_state, Landed, Reservation};
 use serde_json::{json, Value};
 
-use super::new_ticket::{remote_name, rev_parse_path};
+use super::ticket::{remote_name, rev_parse_path};
 use super::{print_stdout, CliError, CliOutcome, Format};
 
 /// What `ids` was asked for.

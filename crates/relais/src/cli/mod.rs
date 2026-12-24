@@ -60,7 +60,8 @@ use self::programme::{
     bump_command as programme_bump_command, bumps_command as programme_bumps_command,
     capacity_command as programme_capacity_command, check_command as programme_check_command,
     claim_command as programme_claim_command, close_pane_command as programme_close_pane_command,
-    drive_command as programme_drive_command, follow_command as programme_follow_command,
+    drive_command as programme_drive_command, file_inbox_command as programme_file_inbox_command,
+    follow_command as programme_follow_command,
     follow_resumed_command as programme_follow_resumed_command,
     frontier_command as programme_frontier_command, graph_command as programme_graph_command,
     holders_command as programme_holders_command, ids_command as programme_ids_command,
@@ -78,15 +79,16 @@ use self::programme::{
     stranded_command as programme_stranded_command, tick_command as programme_tick_command,
     unbump_command as programme_unbump_command, wait_command as programme_wait_command,
     watch_command as programme_watch_command, AskedFor, BumpArgs as ProgrammeBumpArgs,
-    Caller as ProgrammeNotifyCaller, DriveArgs as ProgrammeDriveArgs, Fetch, Format,
+    Caller as ProgrammeNotifyCaller, Claimants as ProgrammeClaimants,
+    DriveArgs as ProgrammeDriveArgs, Fetch, FileInboxArgs as ProgrammeFileInboxArgs, Format,
     GraphArgs as ProgrammeGraphArgs, IdsArgs as ProgrammeIdsArgs,
     LaunchArgs as ProgrammeLaunchArgs, LaunchesArgs as ProgrammeLaunchesArgs, Listing,
     MergeMapArgs, NewTicketArgs as ProgrammeNewTicketArgs, NotifyArgs as ProgrammeNotifyArgs,
     ReapArgs as ProgrammeReapArgs, RearmArgs as ProgrammeRearmArgs,
     ReclaimArgs as ProgrammeReclaimArgs, RelaunchArgs as ProgrammeRelaunchArgs,
     RenameTicketArgs as ProgrammeRenameTicketArgs, ReplayArgs as ProgrammeReplayArgs,
-    StrandedArgs as ProgrammeStrandedArgs, TickArgs as ProgrammeTickArgs,
-    WatchArgs as ProgrammeWatchArgs,
+    RunMode as ProgrammeRunMode, StrandedArgs as ProgrammeStrandedArgs,
+    TickArgs as ProgrammeTickArgs, WatchArgs as ProgrammeWatchArgs,
 };
 use self::protocol::{announce_unstarted, open_protocol};
 use self::recipe::{
@@ -829,6 +831,16 @@ pub(crate) enum ProgrammeCommand {
     /// proposed, abandoned or done; 23: the forge cannot be reached (nothing
     /// written; stderr gives a command that queues the ticket in the inbox).
     NewTicket(NewTicketCli),
+    /// File the lines of the repository's inbox as tickets
+    ///
+    /// Claims `<git-common-dir>/greenharness/inbox.md`, commits one ticket per
+    /// line in a `file-inbox` worktree, pushes one branch and opens one pull
+    /// request. A line is removed only after its commit exists. Stdout is one
+    /// `<pair>`, a tab and the path per filed ticket. Exit 0: every line is
+    /// filed; 3: another run holds the inbox; 23: the forge cannot be reached
+    /// and nothing was filed; 25: the inbox is partly filed; 1: a push, pull
+    /// request or local failure (rerun to publish).
+    FileInbox(FileInboxCli),
     /// Give a ticket a fresh reserved id and move its file
     ///
     /// `<ticket>` is a full stem or a bare word pair. Reserves a new pair as
@@ -1547,6 +1559,30 @@ pub(crate) struct NewTicketCli {
     /// `RELAIS_REMOTE`, then `origin`)
     #[arg(long)]
     remote: Option<String>,
+}
+
+/// `programme file-inbox`, as [`NewTicketCli`].
+#[derive(Debug, clap::Args)]
+pub(crate) struct FileInboxCli {
+    /// A directory inside the repository (default: the current one)
+    #[arg(long)]
+    dir: Option<PathBuf>,
+    /// The programme for a line that names none
+    #[arg(long, default_value = "follow-ups", value_parser = programme_slug)]
+    slug: String,
+    /// The git remote that holds the id reservations (default:
+    /// `RELAIS_REMOTE`, then `origin`)
+    #[arg(long)]
+    remote: Option<String>,
+    /// Also file other sessions' lines under two days old
+    #[arg(long)]
+    all: bool,
+    /// Print what a run would do; change and fetch nothing
+    #[arg(short = 'n', long)]
+    dry_run: bool,
+    /// One JSON object per line, then the pull request
+    #[arg(long)]
+    json: bool,
 }
 
 /// `programme rename-ticket`, as [`NewTicketCli`].
@@ -2879,6 +2915,21 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 blocked_by: &blocked_by,
                 dir: dir.as_deref(),
                 remote: remote.as_deref(),
+            }),
+            ProgrammeCommand::FileInbox(FileInboxCli {
+                dir,
+                slug,
+                remote,
+                all,
+                dry_run,
+                json,
+            }) => programme_file_inbox_command(&ProgrammeFileInboxArgs {
+                dir: dir.as_deref(),
+                slug: &slug,
+                remote: remote.as_deref(),
+                claimants: ProgrammeClaimants::from_all_flag(all),
+                mode: ProgrammeRunMode::from_dry_run_flag(dry_run),
+                format: Format::from_json_flag(json),
             }),
             ProgrammeCommand::RenameTicket(RenameTicketCli {
                 slug,

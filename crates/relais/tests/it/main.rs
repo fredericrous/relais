@@ -24,6 +24,8 @@ mod portable_scenarios;
 #[cfg(unix)]
 mod programme_cli;
 #[cfg(unix)]
+mod programme_file_inbox;
+#[cfg(unix)]
 mod programme_ids;
 mod programme_skill;
 mod quiet_watch;

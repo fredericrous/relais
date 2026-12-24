@@ -18,10 +18,8 @@ use greenlift_programme::programme::rename::{
 };
 use greenlift_programme::programme::words::word_pair;
 
-use super::new_ticket::{
-    defer_signals, failed, interrupted, name_slug, raise_test_interrupt, remote_name,
-    repository_name, rev_parse_path, usage,
-};
+use super::new_ticket::{defer_signals, failed, interrupted, raise_test_interrupt};
+use super::ticket::{name_slug, remote_name, repository_name, rev_parse_path, usage};
 use super::{print_stdout, CliError, CliOutcome};
 
 /// What `rename-ticket` was asked for.

@@ -85,6 +85,7 @@ split wherever a caller has to act differently.
 | 19 | `init --detect` found no verification command and none was typed; nothing was written |
 | 20 | `learn cycle`: another cycle holds the Training lease (its pid and start time are named); nothing was queued and no row was written |
 | 21 | relais's own storage is full and the run could not be recorded (one stderr line names the volume); `relais resume <run>` reconciles from the last durable ledger state |
+| 25 | `relais programme file-inbox` only: the inbox is partly filed (some lines filed, or a line kept for a reason other than an unreachable forge); stderr names each kept line with its reason |
 | 70 | `relais programme merge-map` only: the git merge driver failed (an unreadable input, a failed `git merge-file`, a failed write); `%A` is untouched and the configured git command falls back to git's text merge. Exit 1 there is a refusal, with conflict markers in `%A` |
 | 75 | `relais wait run` only (ADR-0114): the run is still running at the cap; the last stderr line is `rerun: <command>`. The same command also ends 0 accepted, 10 failed, budget_exhausted or cancelled, 11 needs_review, needs_decision, blocked, interrupted or unreadable, 3 no such run, 130 and 143 on a signal |
 
