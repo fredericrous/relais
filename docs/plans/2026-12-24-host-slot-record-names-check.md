@@ -105,8 +105,8 @@ tries and the dispatch id use the label inside relais, which keeps the hash.
   (`tool login hunter2` gives `tool login`). The cost: `pnpm run lint` and
   `pnpm run test` both read `pnpm run`; a profile that wants them apart
   declares a `name`.
-- 2026-12-24 — the pack refresh rides this branch when main has not taken it
-  yet (worktree-task, Start).
+- 2026-12-24 — the pack refresh commit was dropped at the rebase: main
+  carries a newer pack.
 - 2026-12-24 — the relais run that wrote this ended `budget_exhausted`: the
   suite hit its 1800 s limit under load with no failing test in its log. A
   second run (kind `verify`) was cancelled by the agent after `cargo-fmt`
@@ -138,11 +138,11 @@ tries and the dispatch id use the label inside relais, which keeps the hash.
 
 Observed on 2026-12-24:
 
-- Unit and integration, `greenlift-verify --lib` at 175c8398f: 244 passed,
+- Unit and integration, `greenlift-verify --lib` at e7fc2b9a8, rebased on main: 244 passed,
   2 ignored; clippy of both crates clean.
 - Holdout call site, `a_holdouts_argv_never_reaches_the_host_slot_directory`
-  at 175c8398f: passed.
-- Driven, at the run's candidate: a scratch program calling the real setup and
+  at e7fc2b9a8: passed.
+- Driven, at the run's candidate (before the review fixes and the rebase): a scratch program calling the real setup and
   profile runners under one real slot, read with `relais slots --once --width 80`
   (not a whole `relais run`; `amont` was a stub that sleeps) → rows
   `setup: sleep 5`, `clippy`, `sh`; labels kept `program@hash`; a word in the
@@ -157,6 +157,7 @@ Observed on 2026-12-24:
 - lang:rust (sonnet): approve-with-changes; both low findings fixed in 175c8398f. 60k, 32 s.
 - unix (sonnet): approve. 53k, 34 s.
 - Delta on 175c8398f: implementation-review approve-with-changes, two plan-text findings (the word limit stands in the Decision log; phases ticked); lang:rust approve. 38k, 24 s; 16k, 8 s.
+- Rebased tree: implementation-review approve-with-changes (these records); backend, lang:rust, unix approve.
 
 ## Handoff
 
@@ -165,7 +166,7 @@ Observed on 2026-12-24:
 - Done: Phases 1 and 2 are committed on this branch; no pull request is open.
 - The ticket file already reads `closed` with its Resolution: that takes
   effect only at the merge.
-- Next: rebase on `origin/main`; have relais accept the branch (or the suite
+- Next: have relais accept the branch (or the suite
   pass once on it); set this plan `done`;
   land, open the pull request, merge on green.
 
