@@ -158,13 +158,13 @@ slots`, or the demand or worktree-budget reason.
 
 ## Phases
 
-- [ ] Phase 1 — the lane key and its display:
+- [x] Phase 1 — the lane key and its display:
   `crates/greenlift-programme/src/programme/model.rs`,
   `crates/greenlift-programme/src/programme/parse.rs`,
   `crates/greenlift-programme/src/programme/parse/map_front.rs`,
   `crates/relais/src/cli/programme/render.rs`. Parse tests for map, ticket,
   override, unknown value.
-- [ ] Phase 2 — host count, cap, headroom, load gate:
+- [x] Phase 2 — host count, cap, headroom, load gate:
   `crates/greenlift-programme/src/programme/capacity.rs`,
   `crates/greenlift-programme/src/programme/claim/store.rs`,
   `crates/greenlift-policy/src/policy/machine.rs`,

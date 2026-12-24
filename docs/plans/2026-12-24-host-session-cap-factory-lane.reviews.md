@@ -28,3 +28,21 @@ status: done
 6. `slot cap + headroom` saturates.
 7. An old binary also reports the unknown key on tagged tickets.
 8. The Resolution lists the tickets tagged here and those to tag elsewhere, bumps standing in.
+
+## Progress (2026-12-24)
+
+- Phases 1 and 2 are committed as `db347d355`. Relais run
+  `run-6635e4b567c07-dc4d` ended `cancelled`: its repair worker hit the wall
+  time. The successor relais recorded, `run-6635f73a07812-eb84`, verified and
+  reviewed the same candidate and ended `accepted`.
+- The run also fixed a timing race in
+  `a_held_event_is_judged_again_once_by_the_pass_after_rearm_rerun`
+  (`tests/programme_drive.rs`). The test failed on the untouched base too.
+- Next: Phase 3 (`start_order.rs`, `drive/queue.rs`, prepare / start / finish),
+  then Phases 4 and 5. The implementation review has not run.
+- Before figures for the Resolution. Most ticket sessions at once, from the
+  launch records: 12 (21 Dec), 17 (22 Dec), 26 (23 Dec), 23 (24 Dec, part day).
+  Admitted slot waits that met the load test, of all admitted: 80 of 224,
+  129 of 196, 179 of 416, 58 of 246, on the same days.
+- The `lemon-cave` ticket does its `drive/` edits on top of this ticket's
+  merge, and takes ADR-0022; ADR-0021 is this ticket's.
