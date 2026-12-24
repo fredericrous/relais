@@ -1,0 +1,19 @@
+greengate-provenance-v1
+commit 57bb7fff4e40164253aae3134c8ef664e6465dc5
+tree 035f0d9f1a5bb087a7eb607b834d98a3dae7886c
+canon 3e852173c739e42edbe53a1670bc0fd7f7b548c6
+patch 6c8bd3c40226cbfe4098f4cc9c2e80eff18c3311
+plan docs/plans/2026-12-24-ticket-id-tests-still-missing.md a0f04728e6cf57379d6bb6465ba3b0219c5d734da668c168c172270c147154e3
+review by-patch dfc7d44ee95b93f7c5cf903a880db23d7ba01b8951c907a90ae6141aa0942a45
+code-review backend by-patch dfc7d44ee95b93f7c5cf903a880db23d7ba01b8951c907a90ae6141aa0942a45
+code-review lang:rust by-patch dfc7d44ee95b93f7c5cf903a880db23d7ba01b8951c907a90ae6141aa0942a45
+code-review platform by-patch dfc7d44ee95b93f7c5cf903a880db23d7ba01b8951c907a90ae6141aa0942a45
+preview not-required
+producer greenbelay 6.38.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAMkF8HpNuHKA++W9bvrli84sgkZOMVTYoSGVxAN3Jay
+mqCgn/ltNt+0BOP0sZfftBmrFnoz/PwSDmRvroAkUJDg==
+-----END SSH SIGNATURE-----
