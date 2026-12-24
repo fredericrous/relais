@@ -172,6 +172,6 @@ release that is out and stays.
   `CI_PR_PROOF_REUSE=off` was set to try a plain rerun, which could not work,
   and removed again.
 - A post-merge platform review found that fix let a lone artifact name another
-  gate; greengate #866 downloads each gate's result by exact name.
+  gate; greengate #868 downloads each gate's result by exact name.
 
 <!-- panel: repos=greengate,greenbelay,relais reviewers=backend,lang:rust,unix,tui body-sha=8eaca8c067eb -->
