@@ -393,13 +393,17 @@ fn layout_folded(
     let mut unlinked: Vec<usize> = Vec::new();
     let mut in_id_order: Vec<usize> = (0..count).collect();
     in_id_order.sort_by_key(|&i| id_order(ids[i]));
-    // The lowest id of each component orders the chains within a depth.
-    let mut rank: BTreeMap<usize, usize> = BTreeMap::new();
-    for &i in &in_id_order {
-        let next = rank.len();
-        rank.entry(component[i]).or_insert(next);
+    // With a split, the lowest id of each component orders the chains within
+    // a depth; an isolated ticket is a component of its own, so the unlinked
+    // group stays in id order. Without one the frame is as before: id order.
+    if split {
+        let mut rank: BTreeMap<usize, usize> = BTreeMap::new();
+        for &i in &in_id_order {
+            let next = rank.len();
+            rank.entry(component[i]).or_insert(next);
+        }
+        in_id_order.sort_by_key(|&i| (rank[&component[i]], id_order(ids[i])));
     }
-    in_id_order.sort_by_key(|&i| (rank[&component[i]], id_order(ids[i])));
     for i in in_id_order {
         if split && isolated[i] {
             unlinked.push(i);
@@ -407,7 +411,6 @@ fn layout_folded(
             groups[depths[i]].push(i);
         }
     }
-    unlinked.sort_by_key(|&i| id_order(ids[i]));
     let mut by_depth: Vec<(usize, Vec<usize>)> = groups.into_iter().enumerate().collect();
     let unlinked_at = by_depth.len();
     if split {
@@ -423,9 +426,11 @@ fn layout_folded(
         if split && group == unlinked_at {
             unlinked_from = Some(columns);
         }
-        let (folded, kept): (Vec<usize>, Vec<usize>) = members
+        let (mut folded, kept): (Vec<usize>, Vec<usize>) = members
             .iter()
             .partition(|&&i| folding == Folding::On && foldable[i]);
+        // Members follow the chain order; a fold lists its own in id order.
+        folded.sort_by_key(|&i| id_order(ids[i]));
         let mut slots: Vec<Slot> = Vec::new();
         if folded.len() >= 2 {
             slots.push(Slot::Fold(folds.len()));
@@ -1511,8 +1516,51 @@ mod tests {
 
     #[test]
     fn chains_sharing_depths_keep_their_rows_together() {
-        // Components: {a1, b2} and {b1, a2}. By id alone depth 1 reads
-        // a2, b2; by component the chain of a1 comes first: b2, a2.
+        // Components: {a1, b2} and {b1, a2}, plus an isolated z9 for the
+        // split. By id alone depth 1 reads a2, b2; by component the chain of
+        // a1 comes first: b2, a2.
+        let g = input(vec![
+            ticket("a1", NodeState::Closed, &[]),
+            ticket("b1", NodeState::Closed, &[]),
+            ticket("a2", NodeState::Ready, &["b1"]),
+            ticket("b2", NodeState::Ready, &["a1"]),
+            ticket("z9", NodeState::Ready, &[]),
+        ]);
+        let laid = layout(&g, 9).expect("lays out");
+        let row = |at: usize| laid.placed[at].row;
+        assert_eq!((row(0), row(1)), (0, 1));
+        assert_eq!((row(3), row(2)), (0, 1));
+    }
+
+    #[test]
+    fn a_fold_across_two_chains_lists_its_members_in_id_order() {
+        // Depth 0 holds a1 and a9 (one chain) and a2 (another), all far and
+        // closed; z0 is isolated, so chains are ordered by component.
+        let g = input(vec![
+            ticket("a1", NodeState::Closed, &[]),
+            ticket("a9", NodeState::Closed, &[]),
+            ticket("m1", NodeState::Closed, &["a1", "a9"]),
+            ticket("m2", NodeState::Closed, &["m1"]),
+            ticket("m3", NodeState::Ready, &["m2"]),
+            ticket("a2", NodeState::Closed, &[]),
+            ticket("p1", NodeState::Closed, &["a2"]),
+            ticket("p2", NodeState::Closed, &["p1"]),
+            ticket("p3", NodeState::Ready, &["p2"]),
+            ticket("z0", NodeState::Ready, &[]),
+        ]);
+        let laid = folded(&g, Folding::On).expect("lays out");
+        let fold = laid
+            .folds
+            .iter()
+            .find(|f| f.members.contains(&0))
+            .expect("depth 0 folds");
+        assert_eq!(fold.members, [0, 5, 1]);
+        assert_eq!((fold.first.as_str(), fold.last.as_str()), ("a1", "a9"));
+    }
+
+    #[test]
+    fn without_a_split_chains_keep_id_order() {
+        // The same two chains with no isolated ticket: depth 1 reads a2, b2.
         let g = input(vec![
             ticket("a1", NodeState::Closed, &[]),
             ticket("b1", NodeState::Closed, &[]),
@@ -1522,7 +1570,7 @@ mod tests {
         let laid = layout(&g, 9).expect("lays out");
         let row = |at: usize| laid.placed[at].row;
         assert_eq!((row(0), row(1)), (0, 1));
-        assert_eq!((row(3), row(2)), (0, 1));
+        assert_eq!((row(2), row(3)), (0, 1));
     }
 
     #[test]
