@@ -132,9 +132,9 @@ release that is out and stays.
 | Check | Expected | Actual |
 |---|---|---|
 | `session_from` given `GREENLIFT_SESSION_ID=g`, then `RELAIS_SESSION_ID=r`, then both | `g`, `r`, `g` | `cargo test -p greenharness-slots session_`: 4 passed |
-| each census row's input (tool name, message, agent, command, toml file, repo key) in the greenlift spelling | the same verdict as the relais spelling | greenbelay suite green apart from 4 signal tests that fail under a detached run and one test of mine, fixed; `--test worktree` then 38 passed; greenbelay #649 CI green |
+| each census row's input (tool name, message, agent, command, toml file, repo key) in the greenlift spelling | the same verdict as the relais spelling | one test per row, each asserting the relais verdict for the greenlift input: tool names `relais_run_forks_advises_the_same_on_the_greenlift_tool`, `a_relais_or_greenlift_tool_call_is_waited_on`; messages `a_greenlift_transcript_reads_as_the_relais_one`, `a_greenlift_transcript_exports_with_its_names_and_replays_the_same`; commands `each_run_and_programme_wait_names_the_spelling_the_command_used`; toml `greenlift_toml_is_read_as_relais_toml_and_wins_over_it`; repo key `relais_and_greenlift_are_one_repository_in_a_tickets_repos`, `the_greenlift_sibling_wins_over_the_relais_one`. Green in greenbelay #649's CI, which runs the whole suite, the signal tests included |
 | released binaries: a `mcp__greenlift__run` PreToolUse payload on `greenbelay hook` in a primary checkout | same advice as `mcp__relais__run` | greenbelay 6.38.0: both payloads got the same `relais-run-forks` advice |
-| with every host slot held, `GREENLIFT_SESSION_ID=x greengate slot run -- true` with the other session variables unset | the wait row names session `x` | greengate 6.25.1: the wait row reads `"session":"pale-glen-x"`, `"reason":"full"` |
+| with every host slot held, `GREENLIFT_SESSION_ID=x greengate slot run -- true` with the other session variables unset | the wait row names session `x` | greengate 6.25.1: given `GREENLIFT_SESSION_ID=pale-glen-x`, the wait row reads `"session":"pale-glen-x"`, `"reason":"full"` |
 | `greengate --version`, `greenbelay --version` | the new releases | greengate 6.25.1, greenbelay 6.38.0; `~/.claude/settings.json` holds the `mcp__greenlift__run` block |
 
 ## Non-goals
@@ -153,7 +153,7 @@ release that is out and stays.
 
 - greengate: backend, lang:rust (unix, tui left out: no output change but one hint list; architect: no new module)
 - greenbelay: backend, lang:rust (unix, tui left out: advice text echoes the command's own spelling; architect: no new module)
-- chezmoi: none — one JSON template block, checked by `chezmoi apply`
+- chezmoi: none — no change was needed (see the Decision log)
 - relais: none — markdown only
 
 ## Decision log
@@ -163,7 +163,8 @@ release that is out and stays.
 - The chezmoi phase needed no change: patchy-bridge had already made the
   matcher `mcp__(relais|greenlift)__run` (dotfiles #84). `greenbelay install
   --write` added the two exact blocks to the live settings; Claude Code runs an
-  identical handler once.
+  identical handler once. Checked: `chezmoi cat ~/.claude/settings.json` from
+  dotfiles `origin/main` renders `"matcher": "mcp__(relais|greenlift)__run"`.
 - greengate v6.25.0 was tagged and never published: main's CI signed nothing
   for macOS, because a lone `attest-result-*` artifact unpacks with no
   directory and the signing plan ignored it. decided-by: agent (ADR-0080): fix
@@ -171,6 +172,6 @@ release that is out and stays.
   `CI_PR_PROOF_REUSE=off` was set to try a plain rerun, which could not work,
   and removed again.
 - A post-merge platform review found that fix let a lone artifact name another
-  gate; a follow-up PR downloads each gate's result by exact name.
+  gate; greengate #866 downloads each gate's result by exact name.
 
 <!-- panel: repos=greengate,greenbelay,relais reviewers=backend,lang:rust,unix,tui body-sha=8eaca8c067eb -->
