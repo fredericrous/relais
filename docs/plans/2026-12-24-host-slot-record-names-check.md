@@ -83,7 +83,7 @@ tries and the dispatch id use the label inside relais, which keeps the hash.
 
 ## Phases
 
-- [ ] Phase 1 — the slot name: a `CheckRole` (`Check`, `Setup`, `Holdout`)
+- [x] Phase 1 — the slot name: a `CheckRole` (`Check`, `Setup`, `Holdout`)
   field on `ObservedRun`, a `slot_name(role, spec)` function, a `slot_name`
   field on `Ask` that `slots::take` and `reuse_kept` give to `slots::holder`:
   `crates/greenlift-verify/src/verify/run.rs`,
@@ -93,7 +93,7 @@ tries and the dispatch id use the label inside relais, which keeps the hash.
   `crates/greenlift-verify/src/verify/heavy/tests.rs`,
   `crates/relais/src/runner/holdouts.rs`,
   `crates/relais/src/runner/tests/holdouts.rs`
-- [ ] Phase 2 — `docs/cli.md` says what the command column holds for a relais
+- [x] Phase 2 — `docs/cli.md` says what the command column holds for a relais
   job; the release note `changes/host-slot-record-names-check.md`; the
   ticket's Resolution in
   `docs/programmes/follow-ups/blue-quartz-host-slot-record-names-the-check.md`
@@ -156,7 +156,7 @@ Observed on 2026-12-24:
 - backend (sonnet): approve. 87k, 78 s.
 - lang:rust (sonnet): approve-with-changes; both low findings fixed in 175c8398f. 60k, 32 s.
 - unix (sonnet): approve. 53k, 34 s.
-- Not done: the Delta on 175c8398f, which changed code after round 1.
+- Delta on 175c8398f: implementation-review approve-with-changes, two plan-text findings (the word limit stands in the Decision log; phases ticked); lang:rust approve. 38k, 24 s; 16k, 8 s.
 
 ## Handoff
 
@@ -166,7 +166,7 @@ Observed on 2026-12-24:
 - The ticket file already reads `closed` with its Resolution: that takes
   effect only at the merge.
 - Next: rebase on `origin/main`; have relais accept the branch (or the suite
-  pass once on it); run the review Delta on the fix; set this plan `done`;
+  pass once on it); set this plan `done`;
   land, open the pull request, merge on green.
 
 ## Outcome
