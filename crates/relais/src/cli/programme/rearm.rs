@@ -283,7 +283,7 @@ fn one_store<'a>(
 /// Where a release leaves its ticket, as `--json` spells it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Released {
-    /// The next drive pass starts it.
+    /// The next drive pass starts it, once it is due.
     NextPass,
     /// A judgement run of the ticket is still under way; the ticket starts
     /// after it ends.
@@ -369,10 +369,10 @@ fn release_command(args: &RearmArgs<'_>) -> Result<CliOutcome, CliError> {
         (Released::Already, _) => format!("{name}: already released {ticket}"),
         (_, true) => format!("{name}: would release {ticket}"),
         (Released::NextPass, false) => {
-            format!("{name}: released {ticket}; the next drive pass starts it")
+            format!("{name}: released {ticket}; the next drive pass starts it once it is due")
         }
         (Released::AfterRun, false) => format!(
-            "{name}: released {ticket}; a judgement run is still under way, it starts after that run ends"
+            "{name}: released {ticket}; a judgement run is still under way, it starts after that run ends and once it is due"
         ),
     };
     match args.format {
@@ -394,7 +394,7 @@ fn release_command(args: &RearmArgs<'_>) -> Result<CliOutcome, CliError> {
                 eprintln!("would release 1 ticket; run without --dry-run to apply");
                 eprintln!("a dry run takes no lock: the list may be stale while a drive pass runs");
             } else if state != Released::Already {
-                eprintln!("released 1 ticket; the next drive pass starts it once no run holds it");
+                eprintln!("released 1 ticket; the next drive pass starts it once it is due and no run holds it");
             }
         }
     }
@@ -562,7 +562,7 @@ fn refuse_rerun(
         RerunRefusal::NoEvent => format!("no event for {ticket} in {slug}"),
         RerunRefusal::NotHeld => format!("the newest event of {ticket} is not held"),
         RerunRefusal::Released => {
-            format!("{ticket} is released: the next drive pass starts it")
+            format!("{ticket} is released: the next drive pass starts it once it is due")
         }
     };
     eprintln!("relais: refused: {why}");

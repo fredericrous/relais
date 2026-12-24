@@ -361,7 +361,7 @@ fn read_lines(path: &Path) -> Vec<String> {
 #[cfg(test)]
 mod tests {
 
-    use super::super::Pass;
+    use super::super::{Dues, Pass};
     use super::*;
     use crate::cli::programme::drive::{
         next_waits, PassBudget, PassDisk, Ran, Relais, Report, WaitLift,
@@ -562,6 +562,7 @@ mod tests {
                 now,
                 open: BTreeSet::new(),
                 titles: BTreeMap::new(),
+                dues: Dues::default(),
                 closed: BTreeSet::new(),
                 status: Some(MapStatus::Approved),
                 anchored: false,
@@ -1053,6 +1054,7 @@ mod tests {
                 now,
                 open: BTreeSet::new(),
                 titles: BTreeMap::new(),
+                dues: Dues::default(),
                 closed: BTreeSet::new(),
                 status: Some(MapStatus::Approved),
                 anchored: false,

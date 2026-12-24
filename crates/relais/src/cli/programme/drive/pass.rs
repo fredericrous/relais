@@ -4,7 +4,7 @@ use super::super::drift;
 use super::super::{
     claim_target_read, now_unix, programme_error, resolve_dir, CliError, Fetch, Loaded,
 };
-use super::eligible::{io_error, map_file, ticket_overrides};
+use super::eligible::{io_error, map_file, ticket_overrides, Dues};
 use super::main_red;
 use super::{
     alive, dir_text, interrupt_pending, run_seen, DriveArgs, MainCi, Pass, PassBudget, PassDisk,
@@ -420,6 +420,7 @@ pub(super) fn pass(
         now,
         open: state.open.keys().cloned().collect(),
         titles: state.open.clone(),
+        dues: Dues::of(&loaded.tickets, chrono::Local::now().date_naive()),
         closed: state.closed.iter().cloned().collect(),
         status,
         anchored: loaded.map.goal_anchor.is_some(),

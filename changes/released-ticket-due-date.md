@@ -1,0 +1,1 @@
+A drive pass no longer starts a ticket released with `relais programme rearm --held` before its `due` date when its `prog/` branch is parked: the release is kept, and the first pass on that date starts it. `drive --dry-run` says `waits until due <date>` for such a ticket.

@@ -7,7 +7,7 @@ use greenlift_programme::programme::bumps::Bumps;
 use greenlift_programme::programme::claim;
 use greenlift_programme::programme::drive;
 use greenlift_programme::programme::load;
-use greenlift_programme::programme::model::{MapStatus, Until};
+use greenlift_programme::programme::model::{MapStatus, Status, Ticket, Until};
 use greenlift_programme::programme::pause;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -36,6 +36,36 @@ pub(super) fn ticket_overrides(
             (id.clone(), resolved)
         })
         .collect()
+}
+
+/// The open tickets' `due` dates, against the local day the pass began on.
+#[derive(Default)]
+pub(super) struct Dues {
+    pub(super) today: chrono::NaiveDate,
+    by_ticket: std::collections::BTreeMap<String, chrono::NaiveDate>,
+}
+
+impl Dues {
+    pub(super) fn of(
+        tickets: &std::collections::BTreeMap<String, Ticket>,
+        today: chrono::NaiveDate,
+    ) -> Self {
+        let by_ticket = tickets
+            .iter()
+            .filter(|(_, ticket)| ticket.status == Status::Open)
+            .filter_map(|(id, ticket)| Some((id.clone(), ticket.due?)))
+            .collect();
+        Self { today, by_ticket }
+    }
+
+    /// The ticket's due date when it is after today: the pass does not start
+    /// it before.
+    pub(super) fn later(&self, id: &str) -> Option<chrono::NaiveDate> {
+        self.by_ticket
+            .get(id)
+            .copied()
+            .filter(|due| *due > self.today)
+    }
 }
 
 /// A frontier `due` date.

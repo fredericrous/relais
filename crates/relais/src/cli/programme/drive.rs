@@ -28,7 +28,7 @@ use serde::Deserialize;
 
 mod main_red;
 use super::{Fetch, Format};
-use eligible::pass_log;
+use eligible::{pass_log, Dues};
 use greenlift_core::procs::interrupt;
 pub(crate) use main_red::{GhMainCi, MainCi};
 pub(crate) use tick::{drive_command, driving, signal_outcome, tick_command, TickArgs};
@@ -438,6 +438,7 @@ struct Pass<'a> {
     open: BTreeSet<String>,
     /// Every open ticket's `# ` name, by id, for the pages.
     titles: BTreeMap<String, String>,
+    dues: Dues,
     closed: BTreeSet<String>,
     status: Option<MapStatus>,
     /// The map has a `## Goal anchor`: its folds write a drift line (f116).
@@ -870,6 +871,7 @@ mod tests {
             now: 0,
             open: BTreeSet::new(),
             titles: BTreeMap::new(),
+            dues: Dues::default(),
             closed: BTreeSet::new(),
             status: Some(MapStatus::Approved),
             anchored: false,
@@ -955,6 +957,7 @@ mod tests {
             now: 0,
             open: BTreeSet::new(),
             titles: BTreeMap::new(),
+            dues: Dues::default(),
             closed: BTreeSet::new(),
             status: Some(MapStatus::Approved),
             anchored: false,
@@ -1041,6 +1044,7 @@ mod tests {
             now: chrono::Utc::now().timestamp(),
             open: BTreeSet::new(),
             titles: BTreeMap::new(),
+            dues: Dues::default(),
             closed: BTreeSet::new(),
             status: Some(MapStatus::Approved),
             anchored: false,
@@ -1262,6 +1266,7 @@ mod tests {
             now,
             open: BTreeSet::new(),
             titles: BTreeMap::new(),
+            dues: Dues::default(),
             closed: BTreeSet::new(),
             status: Some(MapStatus::Approved),
             anchored: false,
@@ -1411,6 +1416,7 @@ mod tests {
             now,
             open: BTreeSet::new(),
             titles: BTreeMap::new(),
+            dues: Dues::default(),
             closed: BTreeSet::new(),
             status: Some(MapStatus::Approved),
             anchored: false,
@@ -1560,6 +1566,7 @@ mod tests {
             now,
             open: BTreeSet::new(),
             titles: BTreeMap::new(),
+            dues: Dues::default(),
             closed: BTreeSet::new(),
             status: Some(MapStatus::Approved),
             anchored: false,
@@ -1743,6 +1750,7 @@ mod tests {
             open: ["t1", "t2", "t3"].map(str::to_string).into(),
             closed: BTreeSet::new(),
             titles: BTreeMap::new(),
+            dues: Dues::default(),
             status: Some(MapStatus::Approved),
             anchored: false,
             running: BTreeSet::new(),
@@ -1837,6 +1845,7 @@ mod tests {
                 .into(),
             closed: BTreeSet::new(),
             titles: BTreeMap::new(),
+            dues: Dues::default(),
             status: Some(MapStatus::Approved),
             anchored: false,
             running: ["t2".to_string()].into(),
@@ -1994,6 +2003,7 @@ mod tests {
             open: ["t1"].map(str::to_string).into(),
             closed: BTreeSet::new(),
             titles: BTreeMap::new(),
+            dues: Dues::default(),
             status: Some(MapStatus::Approved),
             anchored: false,
             running: BTreeSet::new(),
@@ -2100,6 +2110,7 @@ mod tests {
             open: ["t1"].map(str::to_string).into(),
             closed: BTreeSet::new(),
             titles: BTreeMap::new(),
+            dues: Dues::default(),
             status: Some(MapStatus::Approved),
             anchored: true,
             running: BTreeSet::new(),
@@ -2295,6 +2306,7 @@ mod tests {
             open: ["t1", "t2"].map(str::to_string).into(),
             closed: BTreeSet::new(),
             titles: BTreeMap::new(),
+            dues: Dues::default(),
             status: Some(MapStatus::Approved),
             anchored: false,
             running: BTreeSet::new(),
@@ -2546,6 +2558,7 @@ mod tests {
             now: 0,
             open: open.iter().map(|id| id.to_string()).collect(),
             titles: BTreeMap::new(),
+            dues: Dues::default(),
             closed: BTreeSet::new(),
             status: Some(status),
             anchored: false,
@@ -3129,6 +3142,7 @@ mod tests {
             open: ["t1"].map(str::to_string).into(),
             closed: BTreeSet::new(),
             titles: BTreeMap::new(),
+            dues: Dues::default(),
             status: Some(MapStatus::Approved),
             anchored: false,
             running: BTreeSet::new(),
@@ -3380,6 +3394,31 @@ mod tests {
             "{:?}",
             busy.calls
         );
+    }
+
+    #[test]
+    fn only_an_open_ticket_due_after_today_is_due_later() {
+        let day = |d| chrono::NaiveDate::from_ymd_opt(2026, 12, d).expect("a day");
+        let due = |id: &str, status: &str, due: Option<chrono::NaiveDate>| {
+            let (id, mut ticket) = ticket_with(id, status, "");
+            ticket.due = due;
+            (id, ticket)
+        };
+        let tickets = [
+            due("past", "open", Some(day(23))),
+            due("today", "open", Some(day(24))),
+            due("ahead", "open", Some(day(25))),
+            due("undated", "open", None),
+            due("closed", "closed", Some(day(25))),
+        ]
+        .into();
+        let dues = Dues::of(&tickets, day(24));
+        let later: Vec<&str> = ["past", "today", "ahead", "undated", "closed", "unknown"]
+            .into_iter()
+            .filter(|id| dues.later(id).is_some())
+            .collect();
+        assert_eq!(later, ["ahead"]);
+        assert_eq!(dues.later("ahead"), Some(day(25)));
     }
 
     #[test]
