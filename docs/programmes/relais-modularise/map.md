@@ -180,6 +180,11 @@ met: the build time after a one-line edit, and the size of the largest file.
   (bring the live chezmoi checkout to `main`). Both run before raw-fabric.
   Its `blocked_by` names only tickets on this map, so the order is held in
   those two tickets and here, not in raw-fabric's `blocked_by`.
+- windy-kelp is closed (PR #1355): skills 0.39.0 is released with #168, and grh
+  0.16.21 pins it for both the skills tarball and `retro-weekly`. This machine's
+  grh is not upgraded yet, so [fluent-coyote](fluent-coyote-this-machine-s-grh-upgrades-to-0-16-21-and-reins.md)
+  (afk) upgrades it and runs `grh install greengate workflow`; raw-fabric waits
+  for it.
 - Lessons: a slot-quiet host is not a quiet host; read the load, not only the
   slots. relais read fmt/clippy verdicts as absent on split runs; read the
   run's logs before deciding.
