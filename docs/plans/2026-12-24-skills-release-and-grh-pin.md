@@ -146,6 +146,6 @@ at v0.38.4, so grh's part lists needed no edit.
   fixed, the `AGENTS.md` refresh deliberate; 57k tokens, 34 s. Delta: approve;
   24k, 15 s.
 - relais, implementation-review (opus): approve-with-changes, two findings in
-  the Resolution fixed; 83k, 56 s.
+  the Resolution fixed; 83k, 56 s. Delta: approve; 26k, 20 s.
 
 <!-- panel: repos=skills,grh,relais adds= reviewers=backend,language,tui,unix body-sha=f2aac1e38f03 -->
