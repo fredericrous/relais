@@ -306,8 +306,10 @@ export function register(on: any) {
   on('session.attach', ($: any, e: any, next: any) => {
     try {
       ensureWatcher(effects($), store)
-    } catch {
-      // The watcher is a view's feed: its start never refuses the attach.
+    } catch (error) {
+      // The watcher is a view's feed: its start never refuses the attach,
+      // and why it did not start is kept where the watcher's own failures are.
+      store.quiet.lastError = error instanceof Error ? error.message : String(error)
     }
     return next(e)
   })
