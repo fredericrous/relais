@@ -32,6 +32,9 @@ if path.endswith("/annotations"):
     body = [{"message": m} for m in job["notes"]]
 elif "/jobs" in path:
     body = {"jobs": [dict(j, id=i, steps=[{}] * j["steps"]) for i, j in enumerate(attempt["jobs"])]}
+elif "/workflows/77/runs" in path:
+    assert "event=" + state["event"] in path and "branch=feat/x" in path, path
+    body = {"workflow_runs": [{"id": state.get("newest", 42)}]}
 elif path.endswith("/pulls"):
     assert "head=someone:feat/x" in args, args
     body = [{"head": {"sha": state["pr_head"]}}] if state["pr_head"] else []
@@ -40,7 +43,7 @@ else:
         sys.exit("HTTP 502")
     bad = any(j["conclusion"] not in ("success", "skipped") for j in attempt["jobs"])
     body = {"status": "completed", "conclusion": "failure" if bad else "success",
-            "run_attempt": done + 1, "event": state["event"], "head_sha": "abc",
+            "run_attempt": done + 1, "workflow_id": 77, "event": state["event"], "head_sha": "abc",
             "head_repository": {"owner": {"login": "someone"}}, "head_branch": "feat/x"}
 jq = args[args.index("--jq") + 1]
 sys.exit(subprocess.run(["jq", "-r", jq], input=json.dumps(body), text=True).returncode)
@@ -57,7 +60,8 @@ MAC_UNSTARTED = job("test (macos-15-intel)", "cancelled", 0, [NO_RUNNER])
 
 
 class RerunUnstarted(unittest.TestCase):
-    def watch(self, *attempts, event="push", pr_head="abc", **extra):
+    def watch(self, *attempts, event="push", pr_head="abc", latest_only="false",
+              **extra):
         with tempfile.TemporaryDirectory() as tmp:
             gh = os.path.join(tmp, "gh")
             with open(gh, "w") as f:
@@ -67,7 +71,8 @@ class RerunUnstarted(unittest.TestCase):
                 json.dump({"attempts": [{"jobs": a} for a in attempts], "event": event,
                            "pr_head": pr_head, **extra}, f)
             env = dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"],
-                       GITHUB_REPOSITORY="o/r", POLL_SECONDS="0", MAX_ATTEMPTS="3")
+                       GITHUB_REPOSITORY="o/r", POLL_SECONDS="0", MAX_ATTEMPTS="3",
+                       LATEST_ONLY=latest_only)
             out = subprocess.run(["sh", SCRIPT, "42"], env=env, capture_output=True,
                                  text=True, timeout=60)
             reruns = 0
@@ -117,6 +122,12 @@ class RerunUnstarted(unittest.TestCase):
     def test_a_current_pull_request_is_rerun(self):
         _, reruns = self.watch([MAC_UNSTARTED], [MAC_PASSED], event="pull_request")
         self.assertEqual(reruns, 1)
+
+    def test_latest_only_leaves_a_run_with_a_newer_one_alone(self):
+        for latest_only, newest, expected in (("true", 43, 0), ("true", 42, 1), ("false", 43, 1)):
+            out, reruns = self.watch([MAC_UNSTARTED], [MAC_PASSED], latest_only=latest_only,
+                                     newest=newest)
+            self.assertEqual((out.returncode, reruns), (0, expected), out.stderr)
 
     def test_an_unreadable_run_fails_loudly(self):
         out, reruns = self.watch([MAC_UNSTARTED], unreadable=True)

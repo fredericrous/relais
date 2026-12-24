@@ -16,7 +16,10 @@
 #     never retried until it passes. A job with "advisory" in its name does
 #     not count;
 #   - it belongs to a pull request that is closed or has a newer head. That
-#     re-run would share the newer run's concurrency group and cancel it.
+#     re-run would share the newer run's concurrency group and cancel it;
+#   - LATEST_ONLY=true and the same workflow has a newer run for the same
+#     branch and event. A repository whose main runs cancel each other needs
+#     it; relais's do not, since a release wants each commit's own run.
 #
 # Exit 0 when there is nothing (more) to do, also when the attempts ran out:
 # the run itself is already red. Exit 1 when GitHub could not be read or
@@ -27,6 +30,7 @@ run=${1:?usage: ci-rerun-unstarted.sh <run-id>}
 repo=${GITHUB_REPOSITORY:?}
 max=${MAX_ATTEMPTS:-5}
 poll=${POLL_SECONDS:-60}
+latest_only=${LATEST_ONLY:-false}
 unstarted_message='not acquired by Runner'
 
 say() { echo "ci-rerun-unstarted: $*"; }
@@ -42,6 +46,11 @@ api() {
 }
 
 superseded() {
+  if [ "$latest_only" = true ]; then
+    newest=$(api "repos/$repo/actions/workflows/$workflow/runs?per_page=1&event=$event&branch=$branch" \
+      --jq '.workflow_runs[0].id // "none"')
+    [ "$newest" = "$run" ] || return 0
+  fi
   [ "$event" = pull_request ] || return 1
   head=$(api -X GET "repos/$repo/pulls" -f state=open -f "head=$owner:$branch" \
     --jq '.[0].head.sha // "none"')
@@ -74,8 +83,8 @@ EOF
 
 while :; do
   info=$(api "repos/$repo/actions/runs/$run" --jq '
-    "\(.status) \(.conclusion // "none") \(.run_attempt) \(.event) \(.head_sha) \(.head_repository.owner.login // "none") \(.head_branch)"')
-  read -r state conclusion attempt event sha owner branch << EOF
+    "\(.status) \(.conclusion // "none") \(.run_attempt) \(.workflow_id) \(.event) \(.head_sha) \(.head_repository.owner.login // "none") \(.head_branch)"')
+  read -r state conclusion attempt workflow event sha owner branch << EOF
 $info
 EOF
   if [ "$state" != completed ]; then
@@ -96,7 +105,7 @@ EOF
     exit 0
   fi
   if superseded; then
-    say "left alone, the pull request is closed or has a newer head than $sha"
+    say "left alone, superseded: a newer run exists, or the pull request is closed or has a newer head than $sha"
     exit 0
   fi
   if [ "$attempt" -ge "$max" ]; then

@@ -6,10 +6,20 @@ name: Rerun unstarted jobs
 #
 # `workflow_run` always runs this file and the script from the default
 # branch, so a pull request cannot change what the write token does.
+#
+# The other repositories call this file (`workflow_call`) from a workflow of
+# their own with the same `workflow_run` trigger: the event, the token and
+# the repository are then the caller's, and only the script comes from here.
 on:
   workflow_run:
     workflows: [CI, Release]
     types: [completed]
+  workflow_call:
+    inputs:
+      latest_only:
+        description: "Leave a run alone when its branch has a newer one: for a repository whose main runs cancel each other"
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -32,7 +42,12 @@ jobs:
       pull-requests: read
     steps:
       - uses: actions/checkout@v4
+        with:
+          repository: fredericrous/relais
+          ref: main
+          sparse-checkout: scripts
       - run: sh scripts/ci-rerun-unstarted.sh "$RUN_ID"
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ github.event.workflow_run.id }}
+          LATEST_ONLY: ${{ inputs.latest_only || false }}
