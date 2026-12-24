@@ -2479,6 +2479,14 @@ fn a_backlog_left_by_a_stop_drains_under_the_event_run_cap() {
     let first = world.gated_pass(&gate);
     assert_eq!(world.event_runs_recorded().len(), 5, "{first}");
     world.wait_for_runs(5);
+    let viewer = world
+        .relais()
+        .args(["slots", "--once"])
+        .env("GREENGATE_HOST_SLOTS", "3")
+        .output()
+        .expect("relais runs");
+    let frame = text(&viewer.stdout);
+    assert!(frame.contains("event runs: 5 of 5 running"), "{frame}");
     let second = world.gated_pass(&gate);
     assert_eq!(world.event_runs_recorded().len(), 5, "{second}");
 
