@@ -2,6 +2,7 @@
 type = "task"
 mode = "afk"
 status = "open"
+lane = "factory"
 blocked_by = ["t55-which-sessions-start-in-the-cluster"]
 repos = ["relais", "homelab"]
 +++

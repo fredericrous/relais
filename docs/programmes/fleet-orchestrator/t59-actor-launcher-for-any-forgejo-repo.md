@@ -2,6 +2,7 @@
 type = "task"
 mode = "afk"
 status = "open"
+lane = "factory"
 blocked_by = ["t58-drive-launches-into-the-cluster"]
 repos = ["homelab", "relais"]
 +++

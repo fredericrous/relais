@@ -300,6 +300,25 @@ fn frontier_json_carries_the_ticket_fields() {
 }
 
 #[test]
+fn the_frontier_marks_a_factory_lane_ticket() {
+    let world = World::new("lane");
+    let plain = ticket("open", "[]", None, "Name of D", None);
+    world.write(
+        "D.md",
+        &plain.replacen("+++\n", "+++\nlane = \"factory\"\n", 1),
+    );
+    let out = world.programme(&["frontier"]);
+    assert_eq!(
+        text(&out.stdout),
+        "B\ttask/afk\talpha\tName of B\nD\ttask/afk\talpha\t[factory] Name of D\n"
+    );
+    let out = world.programme(&["frontier", "--json"]);
+    let rows: serde_json::Value = serde_json::from_slice(&out.stdout).expect("json");
+    assert_eq!(rows[0].get("lane"), None);
+    assert_eq!(rows[1]["lane"], "factory");
+}
+
+#[test]
 fn show_gives_the_destination_counts_blockers_and_branches() {
     let world = World::new("show");
     git(&world.root.join("alpha"), &["branch", "prog/demo/D"]);

@@ -1,6 +1,7 @@
 +++
 status = "approved"
 approved = "2026-11-26"
+lane = "factory"
 +++
 # relais becomes a workspace of smaller crates, then is renamed once
 

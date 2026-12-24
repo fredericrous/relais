@@ -16,6 +16,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use greenlift_programme::programme::budget;
+use greenlift_programme::programme::capacity::{Host, LoadGate, LoadShut, LoadWord};
 use greenlift_programme::programme::drive::{
     self, Decision, Entry, Event, EventKind, HoldClass, RunSeen, RunState, Store,
 };
@@ -36,6 +37,8 @@ pub(crate) use tick::{drive_command, driving, signal_outcome, tick_command, Tick
 mod eligible;
 mod events;
 mod pass;
+mod prepare;
+mod queue;
 mod read;
 mod runs;
 mod start;
@@ -111,15 +114,45 @@ struct FrontierRow {
 /// `programme capacity --json`, as far as a pass reads it.
 #[derive(Deserialize)]
 struct CapacityAnswer {
-    free: usize,
-    /// The slots a standing map leaves to waiting ticket maps; absent in a
-    /// fake's answer.
-    #[serde(default)]
-    demand: usize,
-    #[serde(default)]
-    cushion: usize,
-    #[serde(default)]
+    free: u32,
+    /// The places a standing map leaves to waiting ticket maps.
+    demand: u32,
+    cushion: u32,
     yielded_to: Vec<String>,
+    host: Host,
+    load_gate: LoadWord,
+    load_shut: Option<LoadShut>,
+}
+
+impl CapacityAnswer {
+    /// The load gate with its numbers. `shut` without them proves nothing.
+    fn gate(&self) -> LoadGate {
+        match (self.load_shut, self.load_gate) {
+            (Some(shut), _) => LoadGate::Shut(shut),
+            (None, LoadWord::Open) => LoadGate::Open,
+            (None, LoadWord::Shut | LoadWord::Unknown) => LoadGate::Unknown,
+        }
+    }
+}
+
+/// One ticket the walk started, or would start in a dry run.
+struct Started {
+    id: String,
+    tier: &'static str,
+    /// Its place among the drive's starts, from 1.
+    order: u32,
+}
+
+/// The ready tickets a pass left, and why.
+struct Waiting {
+    ready: usize,
+    reason: String,
+}
+
+impl std::fmt::Display for Waiting {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} ready, {}", self.ready, self.reason)
+    }
 }
 
 /// Runs one of relais's own commands: the real one re-executes this
@@ -127,11 +160,11 @@ struct CapacityAnswer {
 pub(crate) trait Relais {
     fn run(&self, args: &[String]) -> std::io::Result<Ran>;
 
-    /// One of the pass's read probes, ended at `wall` (t51): a probe that
-    /// hangs fails its map's pass instead of holding the whole tick. A probe
-    /// that reaches its wall is an `ErrorKind::TimedOut` error, which
-    /// `Pass::ask` names; a fake answers as `run` does.
-    fn probe(&self, args: &[String], _wall: Duration) -> std::io::Result<Ran> {
+    /// One of the pass's read probes (t51), or a claim or launch of the start
+    /// walk, ended at `wall`: one that hangs fails its map's pass instead of
+    /// holding the whole tick, or `starts.lock`. One that reaches its wall is
+    /// an `ErrorKind::TimedOut` error; a fake answers as `run` does.
+    fn run_within(&self, args: &[String], _wall: Duration) -> std::io::Result<Ran> {
         self.run(args)
     }
 }
@@ -143,18 +176,22 @@ pub(crate) trait Relais {
 /// across every map of a reap, this one gates a whole map's pass.
 const PROBE_WALL: Duration = Duration::from_secs(300);
 
+/// How long the claim or the launch of one ticket may run: the walk holds
+/// the host's `starts.lock` over both. A launch only starts its session.
+const START_WALL: Duration = Duration::from_secs(300);
+
 /// Runs `command` to its end or to `wall`, whichever comes first; the
 /// child's process group is killed at the wall (and after a normal exit,
-/// harmless here: no probe leaves a child behind; a survivor holding a pipe
-/// adds at most the 5 s drain grace). A timeout is an
+/// harmless here: no probe leaves a child behind, and a launched session has
+/// its own session and group; a survivor holding a pipe adds at most the 5 s
+/// drain grace). A timeout is an
 /// `ErrorKind::TimedOut` error that carries the stderr the child wrote
 /// before the kill, on one line.
 fn run_bounded(command: Command, wall: Duration) -> std::io::Result<Ran> {
     use greenlift_core::procs::{run_with_timeout, Ended};
     // No `cancel`: a signalled pass waits out its probe, at most the wall,
     // since a claim cut short would leave the ticket in doubt.
-    let end = run_with_timeout(command, wall, None, None)
-        .map_err(|error| std::io::Error::other(format!("probe {error}")))?;
+    let end = run_with_timeout(command, wall, None, None).map_err(std::io::Error::other)?;
     let code = match end.ended {
         Ended::Exited(code) => code,
         Ended::Signalled => -1,
@@ -165,7 +202,7 @@ fn run_bounded(command: Command, wall: Duration) -> std::io::Result<Ran> {
             ));
         }
         // No cancel flag is passed, so this end does not occur today.
-        Ended::Cancelled => return Err(std::io::Error::other("probe cancelled")),
+        Ended::Cancelled => return Err(std::io::Error::other("cancelled")),
     };
     // A pipe cut short is said beside the stderr, so an unreadable answer
     // names its cause.
@@ -232,7 +269,7 @@ impl Relais for SelfExec {
         })
     }
 
-    fn probe(&self, args: &[String], wall: Duration) -> std::io::Result<Ran> {
+    fn run_within(&self, args: &[String], wall: Duration) -> std::io::Result<Ran> {
         run_bounded(pass_command(&std::env::current_exe()?, args), wall)
     }
 }
@@ -254,11 +291,32 @@ struct Report {
     own_dir: Option<PathBuf>,
     /// What the main-red guard held back and why.
     main_red: main_red::MainRedReport,
+    starts: Vec<Started>,
+    /// Which of `lines` the walk's own output already prints.
+    walked: std::ops::Range<usize>,
+    waiting: Option<Waiting>,
 }
 
 impl Report {
     fn say(&mut self, line: String) {
         self.lines.push(line);
+    }
+
+    /// Marks the lines from `before` on as the walk's, and gives them. The
+    /// walk is the only one to say lines between its first and its last.
+    fn walked(&mut self, before: usize) -> Vec<String> {
+        if self.walked.is_empty() {
+            self.walked.start = before;
+        }
+        self.walked.end = self.lines.len();
+        self.lines[before..].to_vec()
+    }
+
+    /// `; 3 ready, <why>`, or nothing when no ready ticket was left.
+    fn waiting_suffix(&self) -> String {
+        self.waiting
+            .as_ref()
+            .map_or_else(String::new, |waiting| format!("; {waiting}"))
     }
 
     fn summary(&self) -> String {
@@ -269,7 +327,11 @@ impl Report {
                     (Some(line), _) => format!("idle: {line}"),
                     (None, Some(text)) => text,
                     (None, None) => {
-                        format!("idle: nothing to start{}", self.main_red.pass_suffix())
+                        let why = self
+                            .waiting
+                            .as_ref()
+                            .map_or_else(|| "nothing to start".to_string(), Waiting::to_string);
+                        format!("idle: {why}{}", self.main_red.pass_suffix())
                     }
                 }
             }
@@ -279,7 +341,7 @@ impl Report {
                 } else {
                     ""
                 };
-                let held_back = self.main_red.pass_suffix();
+                let held_back = format!("{}{}", self.main_red.pass_suffix(), self.waiting_suffix());
                 if self.failures > 0 {
                     format!(
                         "pass: {} launched, {} events, {} held, {} failed{tripped}{held_back}",
@@ -454,6 +516,7 @@ struct Pass<'a> {
     parked: Vec<RefHead>,
     pending: Vec<Event>,
     ready: Vec<String>,
+    ranks: Ranks,
     /// Claims this pass holds that no session has taken over.
     unlaunched: BTreeSet<String>,
     /// The launch records that are over: session, ticket, launch time.
@@ -472,6 +535,19 @@ struct Pass<'a> {
     /// The main-red guard's wiring; `None` leaves the step out.
     main_red: Option<main_red::Guard<'a>>,
     report: &'a mut Report,
+}
+
+/// What ranks this map's ready tickets among the host's.
+#[derive(Default)]
+struct Ranks {
+    /// The ready tickets the pass resumes from their branch.
+    resumed: BTreeSet<String>,
+    /// The queued bumps of open tickets, by Unix milliseconds of arrival.
+    bumped: BTreeMap<String, u64>,
+    /// The open tickets in the factory lane.
+    factory: BTreeSet<String>,
+    /// Unix seconds since which each ready ticket has been ready.
+    ready_since: BTreeMap<String, i64>,
 }
 
 /// An open ticket whose newest launch is over, with no session at work.
@@ -542,7 +618,39 @@ mod tests {
     use super::pass::{
         next_attempt, parkable_ids, parked_heads, read_drift_while_paused, skip_reason, RetryCost,
     };
-    use super::tick::{drive_targets, failure_text, pass_fetch, Driven};
+    use super::queue::{drive_maps, DriveMode, Readied};
+    use super::tick::{failure_text, pass_fetch, Driven};
+    /// `programme capacity --json` of an open host with `free` places.
+    pub(super) fn capacity_answer(free: u32) -> String {
+        json!({
+            "free": free, "demand": 0, "cushion": 0, "yielded_to": [],
+            "host": {"cap": free, "sessions": 0, "headroom": 0, "free": free},
+            "load_gate": "open", "load_shut": null,
+        })
+        .to_string()
+    }
+
+    /// The walk over one prepared map.
+    pub(super) fn start_ready(pass: &mut Pass<'_>) -> Result<(), CliError> {
+        let walked = queue::start_in_order(&mut [pass], &[]);
+        walked
+            .failures
+            .into_iter()
+            .flatten()
+            .next()
+            .map_or(Ok(()), Err)
+    }
+
+    /// One map's whole pass.
+    fn run_steps(pass: &mut Pass<'_>, repo_dir: &Path) -> Result<(), CliError> {
+        match pass.prepare(repo_dir)? {
+            steps::Next::Start => start_ready(pass)?,
+            steps::Next::Finish => {}
+            steps::Next::Leave => return Ok(()),
+        }
+        pass.finish(repo_dir)
+    }
+
     #[test]
     fn a_ticket_event_grants_that_ticket_and_a_map_event_none() {
         assert_eq!(event_grant("p", Some("t1")).as_deref(), Some("p/t1"));
@@ -562,8 +670,11 @@ mod tests {
     use super::*;
     use crate::cli::outcome::CliError;
 
+    use super::super::now_unix;
     use greenlift_programme::programme::budget;
     use greenlift_programme::programme::bumps::{Bumps, TicketRef};
+    use greenlift_programme::programme::claim::ClaimKey;
+    use greenlift_programme::programme::wants::Wants;
 
     use greenlift_programme::programme::drive::{
         self, Decision, Entry, Event, EventKind, RunState, Store,
@@ -833,7 +944,7 @@ mod tests {
                 self.raised.set(true);
             }
             let stdout = if name == "capacity" {
-                r#"{"free":2}"#.to_string()
+                capacity_answer(2)
             } else {
                 String::new()
             };
@@ -881,6 +992,7 @@ mod tests {
             parked: Vec::new(),
             pending: Vec::new(),
             ready: vec!["t1".to_string(), "t2".to_string()],
+            ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
             over: Vec::new(),
             done: BTreeSet::new(),
@@ -892,7 +1004,7 @@ mod tests {
             main_red: None,
             report: &mut report,
         };
-        pass.start_ready().expect("the pass runs");
+        start_ready(&mut pass).expect("the pass runs");
         pass.release_unlaunched();
         relais.calls.into_inner()
     }
@@ -922,7 +1034,7 @@ mod tests {
             mode,
             (own_dir.to_path_buf(), PathBuf::new()),
             &mut report,
-            |pass: &mut Pass<'_>| pass.start_ready(),
+            |pass: &mut Pass<'_>| start_ready(pass),
         );
         (
             result,
@@ -967,6 +1079,7 @@ mod tests {
             parked: Vec::new(),
             pending: Vec::new(),
             ready: vec!["t1".to_string(), "t2".to_string()],
+            ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
             over: Vec::new(),
             done: BTreeSet::new(),
@@ -990,29 +1103,28 @@ mod tests {
                 Some("claim") => Err(std::io::Error::other("no relais")),
                 _ => Ok(Ran {
                     code: 0,
-                    stdout: r#"{"free":2}"#.to_string(),
+                    stdout: capacity_answer(2),
                     stderr: String::new(),
                 }),
             }
         }
     }
 
-    /// f200: capacity answers free 7, `claim` refuses (so nothing starts),
-    /// every call recorded whole.
+    /// f200: capacity answers free 7, every launch starts and leaves no
+    /// record, every call recorded whole.
     struct Budgeted(RefCell<Vec<Vec<String>>>);
 
     impl Relais for Budgeted {
         fn run(&self, args: &[String]) -> std::io::Result<Ran> {
             self.0.borrow_mut().push(args.to_vec());
-            let (code, stdout) = match args.get(1).map(String::as_str) {
-                Some("capacity") => (0, r#"{"free":7}"#.to_string()),
-                Some("claim") => (1, String::new()),
-                _ => (0, String::new()),
+            let stdout = match args.get(1).map(String::as_str) {
+                Some("capacity") => capacity_answer(7),
+                _ => String::new(),
             };
             Ok(Ran {
-                code,
+                code: 0,
                 stdout,
-                stderr: "taken\n".to_string(),
+                stderr: String::new(),
             })
         }
     }
@@ -1054,6 +1166,7 @@ mod tests {
             parked: Vec::new(),
             pending: Vec::new(),
             ready: (1..=7).map(|n| format!("f0{n}")).collect(),
+            ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
             over: Vec::new(),
             done: BTreeSet::new(),
@@ -1070,7 +1183,7 @@ mod tests {
             main_red: None,
             report: &mut report,
         };
-        pass.start_ready().expect("the pass runs");
+        start_ready(&mut pass).expect("the pass runs");
         let calls = relais.0.into_inner();
         (calls, report.lines.clone())
     }
@@ -1276,6 +1389,7 @@ mod tests {
             parked: Vec::new(),
             pending: Vec::new(),
             ready: Vec::new(),
+            ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
             over: Vec::new(),
             done: BTreeSet::new(),
@@ -1310,7 +1424,7 @@ mod tests {
         // The next start is capped by that footprint: room for one more.
         pass.disk.free = Some(footprint + footprint / 2);
         pass.ready = (1..=3).map(|n| format!("f1{n}")).collect();
-        pass.start_ready().expect("the pass runs");
+        start_ready(&mut pass).expect("the pass runs");
         drop(pass);
         let calls = relais.0.into_inner();
         assert_eq!(claims(&calls), 1, "{calls:?}");
@@ -1426,6 +1540,7 @@ mod tests {
             parked: Vec::new(),
             pending: Vec::new(),
             ready: Vec::new(),
+            ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
             over: Vec::new(),
             done: BTreeSet::new(),
@@ -1576,6 +1691,7 @@ mod tests {
             parked: Vec::new(),
             pending: Vec::new(),
             ready: Vec::new(),
+            ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
             over: Vec::new(),
             done: BTreeSet::new(),
@@ -1662,15 +1778,18 @@ mod tests {
 
     #[test]
     fn capacity_line_names_the_answer() {
-        let answer: CapacityAnswer = serde_json::from_str(
-            r#"{"free":0,"demand":1,"cushion":1,"yielded_to":["a","b"],"pools":[]}"#,
-        )
-        .expect("parses");
+        let bare: CapacityAnswer = serde_json::from_str(&capacity_answer(2)).expect("parses");
+        let answer = CapacityAnswer {
+            free: 0,
+            demand: 1,
+            cushion: 1,
+            yielded_to: vec!["a".to_string(), "b".to_string()],
+            ..serde_json::from_str(&capacity_answer(0)).expect("parses")
+        };
         assert_eq!(
             capacity_line(3, &answer, 0, None),
             "capacity ready=3 free=0 demand=1 cushion=1 launched=0 yielded=a,b budget=off"
         );
-        let bare: CapacityAnswer = serde_json::from_str(r#"{"free":2}"#).expect("parses");
         assert_eq!(
             capacity_line(2, &bare, 2, Some(4)),
             "capacity ready=2 free=2 demand=0 cushion=0 launched=2 budget=4"
@@ -1688,7 +1807,7 @@ mod tests {
         fn run(&self, args: &[String]) -> std::io::Result<Ran> {
             let name = args.get(1).cloned().unwrap_or_default();
             let stdout = match name.as_str() {
-                "capacity" => r#"{"free":5}"#.to_string(),
+                "capacity" => capacity_answer(5),
                 "launches" => self.launches.clone(),
                 "frontier" => "[]".to_string(),
                 _ => String::new(),
@@ -1759,6 +1878,7 @@ mod tests {
             parked: Vec::new(),
             pending: Vec::new(),
             ready: ready.iter().map(|id| id.to_string()).collect(),
+            ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
             over: Vec::new(),
             done: BTreeSet::new(),
@@ -1778,7 +1898,7 @@ mod tests {
         };
         pass.read_launches().expect("launches");
         pass.read_frontier().expect("frontier");
-        pass.start_ready().expect("the pass runs");
+        start_ready(&mut pass).expect("the pass runs");
         let pending = pass.pending.len();
         let store = pass.events.clone();
         let events = std::fs::read_to_string(
@@ -1854,6 +1974,7 @@ mod tests {
             parked: heads,
             pending: Vec::new(),
             ready: Vec::new(),
+            ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
             over,
             done: BTreeSet::new(),
@@ -2012,6 +2133,7 @@ mod tests {
             parked: Vec::new(),
             pending: Vec::new(),
             ready: Vec::new(),
+            ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
             over: Vec::new(),
             done: BTreeSet::new(),
@@ -2023,7 +2145,7 @@ mod tests {
             main_red: None,
             report: &mut report,
         };
-        pass.steps(&state).expect("the pass runs");
+        run_steps(&mut pass, &state).expect("the pass runs");
         let skipped = pass.report.skipped.clone();
         let names = relais
             .calls
@@ -2058,7 +2180,7 @@ mod tests {
         fn run(&self, args: &[String]) -> std::io::Result<Ran> {
             let name = args.get(1).cloned().unwrap_or_default();
             let stdout = match name.as_str() {
-                "capacity" => r#"{"free":5}"#,
+                "capacity" => &capacity_answer(5),
                 "launches" => "[]",
                 "frontier" => r#"[{"id":"t1"}]"#,
                 _ => "",
@@ -2119,6 +2241,7 @@ mod tests {
             parked: Vec::new(),
             pending: Vec::new(),
             ready: Vec::new(),
+            ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
             over: Vec::new(),
             done: BTreeSet::new(),
@@ -2130,7 +2253,7 @@ mod tests {
             main_red: None,
             report: &mut report,
         };
-        pass.steps(state).expect("the pass runs");
+        run_steps(&mut pass, state).expect("the pass runs");
         let said = pass.report.lines.clone();
         let store = pass.events.clone();
         (relais.0.into_inner(), said, store)
@@ -2175,7 +2298,7 @@ mod tests {
         assert!(!store.events["done:t9"].drift_said);
         assert!(calls.contains(&"capacity".to_string()), "{calls:?}");
         assert!(
-            said.iter().any(|line| line == "would launch t1"),
+            said.iter().any(|line| line == "would launch t1 (approved)"),
             "{said:?}"
         );
         let mut held = fold_run(&runs, "DONE 7");
@@ -2315,6 +2438,7 @@ mod tests {
             parked: Vec::new(),
             pending: Vec::new(),
             ready: Vec::new(),
+            ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
             over: Vec::new(),
             done: BTreeSet::new(),
@@ -2461,11 +2585,10 @@ mod tests {
         );
     }
 
-    /// f205: a script of the slots. `--bumped` capacity answers `bumped`, the
-    /// plain one `plain`; `claim` and `launch` succeed; every call recorded.
+    /// f205: a host with `free` places; `claim` and `launch` succeed; every
+    /// call recorded.
     struct Slots {
-        bumped: u32,
-        plain: u32,
+        free: u32,
         /// The exit code of `launch`.
         launch_code: i32,
         calls: RefCell<Vec<Vec<String>>>,
@@ -2475,14 +2598,7 @@ mod tests {
         fn run(&self, args: &[String]) -> std::io::Result<Ran> {
             self.calls.borrow_mut().push(args.to_vec());
             let stdout = match args.get(1).map(String::as_str) {
-                Some("capacity") => {
-                    let free = if args.iter().any(|arg| arg == "--bumped") {
-                        self.bumped
-                    } else {
-                        self.plain
-                    };
-                    format!(r#"{{"free":{free}}}"#)
-                }
+                Some("capacity") => capacity_answer(self.free),
                 Some("launch") => "started s".to_string(),
                 Some("launches") => "[]".to_string(),
                 Some("frontier") => r#"[{"id":"t1"},{"id":"t2"}]"#.to_string(),
@@ -2502,10 +2618,9 @@ mod tests {
     }
 
     impl Slots {
-        fn new(bumped: u32, plain: u32) -> Self {
+        fn new(free: u32) -> Self {
             Self {
-                bumped,
-                plain,
+                free,
                 launch_code: 0,
                 calls: RefCell::new(Vec::new()),
             }
@@ -2568,6 +2683,7 @@ mod tests {
             parked: Vec::new(),
             pending: Vec::new(),
             ready: Vec::new(),
+            ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
             over: Vec::new(),
             done: BTreeSet::new(),
@@ -2593,9 +2709,8 @@ mod tests {
 
     #[test]
     fn a_bumped_ticket_goes_first_and_waits_on_a_full_host() {
-        // Full host: capacity answers free 0 to both asks, so nothing starts and
-        // the entry stays.
-        let full = Slots::new(0, 0);
+        // Full host: nothing starts and the entry stays.
+        let full = Slots::new(0);
         let state = bump_pass(
             "f205-full",
             MapStatus::Approved,
@@ -2604,8 +2719,7 @@ mod tests {
             &["t1", "t2"],
             |pass| {
                 pass.read_frontier().expect("frontier");
-                assert_eq!(pass.ready, ["t2", "t1"], "the bumped ticket leads");
-                pass.start_ready().expect("pass");
+                start_ready(pass).expect("pass");
             },
         );
         assert!(full.launched().is_empty(), "{:?}", full.calls.borrow());
@@ -2613,7 +2727,7 @@ mod tests {
         assert_eq!(queued.len(), 1);
         assert!(!events_of(&state).contains("ticket_bump_launched"));
         // One slot frees: the bumped ticket starts, not the earlier-ready t1.
-        let one = Slots::new(1, 0);
+        let one = Slots::new(1);
         let state = bump_pass(
             "f205-one",
             MapStatus::Approved,
@@ -2622,7 +2736,7 @@ mod tests {
             &["t1", "t2"],
             |pass| {
                 pass.read_frontier().expect("frontier");
-                pass.start_ready().expect("pass");
+                start_ready(pass).expect("pass");
                 assert_eq!(pass.launched, 1);
             },
         );
@@ -2650,30 +2764,39 @@ mod tests {
     }
 
     #[test]
-    fn a_standing_map_asks_for_its_bumped_slots_as_a_ticket_map() {
-        let slots = Slots::new(1, 0);
+    fn a_standing_maps_bumped_ticket_takes_the_place_demand_asks_for() {
+        let slots = Slots::new(1);
         bump_pass(
             "f205-standing",
             MapStatus::Standing,
             &slots,
-            &["t1"],
+            &["t2"],
             &["t1", "t2"],
             |pass| {
+                let asking = ClaimKey {
+                    repo_key: "k".to_string(),
+                    slug: "asking".to_string(),
+                };
+                Wants::in_state_dir(&pass.state_dir)
+                    .write(&asking, 3, now_unix())
+                    .expect("want record");
                 pass.read_frontier().expect("frontier");
-                pass.start_ready().expect("pass");
+                start_ready(pass).expect("pass");
+                assert_eq!(
+                    pass.report
+                        .starts
+                        .iter()
+                        .map(|one| one.id.as_str())
+                        .collect::<Vec<_>>(),
+                    ["t2"]
+                );
             },
         );
-        let bumped_ask = slots.calls.borrow().iter().any(|call| {
-            call.get(1).map(String::as_str) == Some("capacity")
-                && call.iter().any(|a| a == "--bumped")
-        });
-        assert!(bumped_ask);
-        assert_eq!(slots.launched().len(), 1);
     }
 
     #[test]
     fn a_bump_never_launches_past_the_bumped_free_count_or_in_a_dry_run() {
-        let two = Slots::new(1, 0);
+        let two = Slots::new(1);
         bump_pass(
             "f205-cap",
             MapStatus::Approved,
@@ -2682,12 +2805,12 @@ mod tests {
             &["t1", "t2"],
             |pass| {
                 pass.read_frontier().expect("frontier");
-                pass.start_ready().expect("pass");
+                start_ready(pass).expect("pass");
                 assert_eq!(pass.launched, 1);
             },
         );
         assert_eq!(two.launched().len(), 1);
-        let dry = Slots::new(1, 1);
+        let dry = Slots::new(1);
         let state = bump_pass(
             "f205-dry",
             MapStatus::Approved,
@@ -2697,7 +2820,7 @@ mod tests {
             |pass| {
                 pass.dry_run = true;
                 pass.read_frontier().expect("frontier");
-                pass.start_ready().expect("pass");
+                start_ready(pass).expect("pass");
             },
         );
         assert!(dry.launched().is_empty());
@@ -2706,7 +2829,7 @@ mod tests {
 
     #[test]
     fn a_closed_ticket_leaves_the_queue_with_a_journal_line() {
-        let slots = Slots::new(1, 1);
+        let slots = Slots::new(1);
         let state = bump_pass(
             "f205-closed",
             MapStatus::Approved,
@@ -2714,7 +2837,7 @@ mod tests {
             &["t2"],
             &["t1"],
             |pass| {
-                assert!(pass.queued_ids().is_empty());
+                assert!(pass.queued_bumps().is_empty());
             },
         );
         assert!(Bumps::in_state_dir(&state)
@@ -2730,7 +2853,7 @@ mod tests {
 
     #[test]
     fn a_failed_bumped_launch_keeps_its_entry_and_is_not_retried_in_the_pass() {
-        let mut slots = Slots::new(1, 1);
+        let mut slots = Slots::new(1);
         slots.launch_code = 1;
         let state = bump_pass(
             "f205-fail",
@@ -2740,7 +2863,7 @@ mod tests {
             &["t1", "t2"],
             |pass| {
                 pass.read_frontier().expect("frontier");
-                pass.start_ready().expect("pass");
+                start_ready(pass).expect("pass");
                 assert_eq!(pass.launched, 0);
             },
         );
@@ -2759,7 +2882,7 @@ mod tests {
 
     #[test]
     fn under_the_disk_floor_a_bump_starts_nothing() {
-        let slots = Slots::new(3, 3);
+        let slots = Slots::new(3);
         let state = bump_pass(
             "f205-floor",
             MapStatus::Approved,
@@ -2772,7 +2895,7 @@ mod tests {
                     free: 5 << 30,
                     floor: 20 << 30,
                 });
-                pass.steps(Path::new(".")).expect("steps");
+                run_steps(pass, Path::new(".")).expect("steps");
             },
         );
         assert!(slots.launched().is_empty(), "{:?}", slots.calls.borrow());
@@ -2870,7 +2993,7 @@ mod tests {
             let name = args.get(1).cloned().unwrap_or_default();
             self.calls.borrow_mut().push(name.clone());
             let stdout = match name.as_str() {
-                "capacity" => r#"{"free":5}"#,
+                "capacity" => &capacity_answer(5),
                 "launches" | "frontier" => "[]",
                 _ => "",
             };
@@ -2881,7 +3004,7 @@ mod tests {
             })
         }
 
-        fn probe(&self, args: &[String], wall: Duration) -> std::io::Result<Ran> {
+        fn run_within(&self, args: &[String], wall: Duration) -> std::io::Result<Ran> {
             if args.get(1).map(String::as_str) == Some(self.what) {
                 self.calls
                     .borrow_mut()
@@ -2996,19 +3119,28 @@ mod tests {
             calls: RefCell::new(Vec::new()),
         };
         let mut ran = Vec::new();
-        drive_targets(&targets, &args, &mut driven, &mut |target, report| {
-            ran.push(target.slug.clone());
-            let own = scratch.join(&target.slug);
-            report.own_dir = Some(own.clone());
-            let relais: &dyn Relais = if target.slug == "a" { &hangs } else { &answers };
-            on_pass(
-                relais,
-                PassMode::Live,
-                (own, scratch.to_path_buf()),
-                report,
-                |pass: &mut Pass<'_>| pass.read_frontier(),
-            )
-        });
+        let mut reports = [Report::default(), Report::default()];
+        let maps = drive_maps(
+            &targets,
+            &mut reports,
+            &scratch,
+            DriveMode::Live,
+            &mut |target, report| {
+                ran.push(target.slug.clone());
+                let own = scratch.join(&target.slug);
+                report.own_dir = Some(own.clone());
+                let relais: &dyn Relais = if target.slug == "a" { &hangs } else { &answers };
+                on_pass(
+                    relais,
+                    PassMode::Live,
+                    (own, scratch.to_path_buf()),
+                    report,
+                    |pass: &mut Pass<'_>| pass.read_frontier(),
+                )
+                .map(|()| Readied::Skipped)
+            },
+        );
+        driven.say_maps(&targets, &reports, &maps, &args);
         assert_eq!(ran, ["a", "b"]);
         assert_eq!(driven.failed, ["repo/a"]);
         let results: Vec<&str> = driven
@@ -3056,7 +3188,7 @@ mod tests {
         fn run(&self, args: &[String]) -> std::io::Result<Ran> {
             let name = args.get(1).cloned().unwrap_or_default();
             let (code, stdout) = match name.as_str() {
-                "capacity" => (0, r#"{"free":5}"#.to_string()),
+                "capacity" => (0, capacity_answer(5)),
                 "launches" => (0, self.launches.clone()),
                 "frontier" => (0, self.frontier.clone()),
                 "launch" => (self.launch_code, "started sx".to_string()),
@@ -3151,6 +3283,7 @@ mod tests {
             parked: Vec::new(),
             pending: Vec::new(),
             ready: Vec::new(),
+            ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
             over: Vec::new(),
             done: BTreeSet::new(),
@@ -3200,7 +3333,7 @@ mod tests {
         pass.read_launches().expect("launches");
         pass.read_stranded();
         pass.read_frontier().expect("frontier");
-        pass.start_ready().expect("the pass runs");
+        start_ready(&mut pass).expect("the pass runs");
         let pending = pass.pending.iter().map(|event| event.kind).collect();
         let lines = pass.report.lines.clone();
         let store = pass.events.clone();

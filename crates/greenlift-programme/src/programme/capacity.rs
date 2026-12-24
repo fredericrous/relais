@@ -1,20 +1,23 @@
-//! How many ready tickets a driver may start now (drive-only t12, t24):
-//! the host's slot cap less the programme's tickets in flight and the
-//! slots other sessions hold, or, with no slot manager, one less the
-//! tickets in flight. Pure: the caller reads the claims and the slots, and
-//! this module only judges them. A standing map's driver also leaves slots
-//! for the demand of ticket maps ([`Demand`]). The serialised field names of
-//! [`Capacity`] and [`Pool`] are the public `--json` contract of `relais
-//! programme capacity`.
+//! How many ready tickets a driver may start now. One count covers the
+//! whole host: the sessions holding a live claim, over every programme,
+//! against the slot cap plus a headroom, and nothing while the slots are
+//! shut by load. With no slot manager the cap is 1 and there is no
+//! headroom. Pure: the caller reads the claims, the slots and the load
+//! gate, and this module only judges them. A standing map's driver also
+//! leaves room for the demand of ticket maps ([`Demand`]). The slots held
+//! by other sessions are reported and not subtracted: the slot queue and the
+//! load gate already hold that work. The serialised field names of
+//! [`Capacity`], [`Host`] and [`Pool`] are the public `--json` contract of
+//! `relais programme capacity`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::claim::{Hold, Holder, Kind};
 
-/// The free count with no slot manager: a host with nothing measuring its
-/// load runs one ticket at a time (t12), never a constant 3.
+/// The host's session cap with no slot manager: a host with nothing
+/// measuring its load runs one ticket at a time (t12), never a constant 3.
 pub const FALLBACK_CAP: u32 = 1;
 
 /// A programme's tickets in flight, from its live claims.
@@ -112,12 +115,91 @@ pub struct Demand {
     pub ready: u32,
     /// The slugs of those records, for `yielded_to`. Any slug means a
     /// ticket driver is live, which earns the cushion of 1 slot where the
-    /// cap is 2 or more ([`judge`] owns that rule).
+    /// cap is 2 or more ([`cushion`] owns that rule).
     pub from: Vec<String>,
 }
 
-/// The whole answer: `free` over the pools, or the fallback with none.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// The load test that shuts the host slots: the load and the limit it met.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct LoadShut {
+    pub load: f64,
+    pub limit: u32,
+}
+
+/// What the load test of the host slots answered.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum LoadGate {
+    Open,
+    Shut(LoadShut),
+    /// The pool or the load could not be read: it shuts nothing, and it
+    /// proves nothing open either.
+    Unknown,
+}
+
+impl LoadGate {
+    /// The load and its limit, while shut.
+    pub fn shut(self) -> Option<LoadShut> {
+        match self {
+            Self::Shut(shut) => Some(shut),
+            Self::Open | Self::Unknown => None,
+        }
+    }
+
+    fn word(self) -> LoadWord {
+        match self {
+            Self::Open => LoadWord::Open,
+            Self::Shut(_) => LoadWord::Shut,
+            Self::Unknown => LoadWord::Unknown,
+        }
+    }
+}
+
+/// [`LoadGate`] without its numbers, as `--json` says it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LoadWord {
+    Open,
+    Shut,
+    Unknown,
+}
+
+/// What the caller read about the host, beside its slots.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HostReading {
+    /// The live claims of every programme.
+    pub sessions: u32,
+    /// The sessions allowed beyond the slot cap.
+    pub headroom: u32,
+    pub load_gate: LoadGate,
+}
+
+/// The host's session count against its cap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Host {
+    /// The slot cap plus `headroom`; [`FALLBACK_CAP`] with no slot manager.
+    pub cap: u32,
+    pub sessions: u32,
+    /// 0 with no slot manager.
+    pub headroom: u32,
+    /// `cap - sessions`, at least 0, and 0 while shut by load.
+    pub free: u32,
+}
+
+impl Host {
+    /// The slots the cap was made from.
+    pub fn slot_cap(&self) -> u32 {
+        self.cap.saturating_sub(self.headroom)
+    }
+}
+
+/// The places kept free of a standing map while any of `ticket_maps` asks
+/// for some: 1 where the slot cap is 2 or more.
+pub fn cushion(ticket_maps: &[String], slot_cap: u32) -> u32 {
+    u32::from(!ticket_maps.is_empty() && slot_cap >= 2)
+}
+
+/// The whole answer: `free` for the asking map, and what it was judged from.
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Capacity {
     pub free: u32,
     pub held_by_driver: u32,
@@ -125,13 +207,17 @@ pub struct Capacity {
     pub fallback: Option<String>,
     pub pools: Vec<Pool>,
     pub priority: Priority,
-    /// The slots reserved for waiting ticket maps; 0 for a ticket map.
+    /// The places reserved for waiting ticket maps; 0 for a ticket map.
     pub demand: u32,
-    /// The slot kept free while a ticket driver is live, as applied: 0 at
-    /// cap 1, in fallback, and for a ticket map.
+    /// The place kept free while a ticket driver is live, as applied: 0 at
+    /// slot cap 1, in fallback, and for a ticket map.
     pub cushion: u32,
-    /// The slugs of the ticket maps the standing map leaves slots to.
+    /// The slugs of the ticket maps the standing map leaves room to.
     pub yielded_to: Vec<String>,
+    pub host: Host,
+    pub load_gate: LoadWord,
+    /// The load and its limit while `load_gate` is shut.
+    pub load_shut: Option<LoadShut>,
 }
 
 /// The slots held by others than the tickets in flight: a session of a
@@ -157,69 +243,69 @@ pub fn held_by_others(flight: &InFlight, slots: &Slots) -> u32 {
     others
 }
 
-/// The answer for `flight` and the laptop's `slots`: `cap -
-/// held_by_driver - held_by_others`, at least 0, and for a standing map
-/// also less `max(demand, cushion)`: a max, not a sum, since demand implies
-/// a live ticket driver. The cushion needs a cap of 2 or more. With no
-/// slots, no pool, `fallback` says why, and the answer is [`FALLBACK_CAP`]
-/// less the tickets in flight (and the demand). A ticket map ignores
-/// `demand`.
+/// The answer for `host` and the laptop's `slots`. The host has `slot cap +
+/// headroom - sessions` places, at least 0 and none while shut by load. A
+/// ticket map may use them all; a standing map's `free` is also less
+/// `max(demand, cushion)`: a max, not a sum, since demand implies a live
+/// ticket driver. The cushion needs a slot cap of 2 or more. With no slots,
+/// no pool, `fallback` says why, and the cap is [`FALLBACK_CAP`] with no
+/// headroom. `flight` is the asking programme's own tickets, reported only.
+/// A ticket map ignores `demand`.
 pub fn judge(
     flight: &InFlight,
+    host: HostReading,
     slots: Result<&Slots, &str>,
     priority: Priority,
     demand: Demand,
 ) -> Capacity {
-    let cap = slots.map_or(FALLBACK_CAP, |slots| slots.cap);
+    let slot_cap = slots.map_or(FALLBACK_CAP, |slots| slots.cap);
     let (ready, cushion, yielded_to) = match priority {
         Priority::Ticket => (0, 0, Vec::new()),
         Priority::Standing => {
-            let live = !demand.from.is_empty();
-            let cushion = u32::from(live && cap >= 2);
-            (demand.ready, cushion, demand.from)
+            let kept = cushion(&demand.from, slot_cap);
+            (demand.ready, kept, demand.from)
         }
     };
-    let reserved = ready.max(cushion);
-    let slots = match slots {
-        Ok(slots) => slots,
-        Err(why) => {
-            return Capacity {
-                free: FALLBACK_CAP
-                    .saturating_sub(flight.count)
-                    .saturating_sub(reserved),
+    let headroom = slots.map_or(0, |_| host.headroom);
+    let cap = slot_cap.saturating_add(headroom);
+    let load_shut = host.load_gate.shut();
+    let host_free = match load_shut {
+        Some(_) => 0,
+        None => cap.saturating_sub(host.sessions),
+    };
+    let free = host_free.saturating_sub(ready.max(cushion));
+    let (fallback, pools) = match slots {
+        Ok(slots) => {
+            let pool = Pool {
+                kind: PoolKind::Laptop,
+                cap: slots.cap,
                 held_by_driver: flight.count,
-                fallback: Some(why.to_string()),
-                pools: Vec::new(),
-                priority,
-                demand: ready,
-                cushion,
-                yielded_to,
-            }
+                held_by_others: held_by_others(flight, slots),
+                waiting: slots.waiting,
+                free,
+                source: slots.source.clone(),
+            };
+            (None, vec![pool])
         }
+        Err(why) => (Some(why.to_string()), Vec::new()),
     };
-    let others = held_by_others(flight, slots);
-    let free = slots
-        .cap
-        .saturating_sub(flight.count)
-        .saturating_sub(others)
-        .saturating_sub(reserved);
     Capacity {
         free,
         held_by_driver: flight.count,
-        fallback: None,
+        fallback,
+        pools,
         priority,
         demand: ready,
         cushion,
         yielded_to,
-        pools: vec![Pool {
-            kind: PoolKind::Laptop,
-            cap: slots.cap,
-            held_by_driver: flight.count,
-            held_by_others: others,
-            waiting: slots.waiting,
-            free,
-            source: slots.source.clone(),
-        }],
+        host: Host {
+            cap,
+            sessions: host.sessions,
+            headroom,
+            free: host_free,
+        },
+        load_gate: host.load_gate.word(),
+        load_shut,
     }
 }
 
@@ -280,31 +366,37 @@ mod tests {
         assert!(flight.claims_by_session.is_empty());
     }
 
-    #[test]
-    fn unknown_slots_and_unnamed_holders_count_as_others() {
-        let flight = InFlight::default();
-        let answer = judge(
-            &flight,
-            Ok(&slots(3, &["", "X"], 1)),
+    /// A host with `sessions` live claims, headroom 2 and an open gate.
+    fn host(sessions: u32) -> HostReading {
+        HostReading {
+            sessions,
+            headroom: 2,
+            load_gate: LoadGate::Open,
+        }
+    }
+
+    fn ticket_map(sessions: u32, slots: &Slots) -> Capacity {
+        judge(
+            &InFlight::default(),
+            host(sessions),
+            Ok(slots),
             Priority::Ticket,
             Demand::default(),
-        );
+        )
+    }
+
+    #[test]
+    fn unknown_slots_and_unnamed_holders_are_reported_and_not_subtracted() {
+        let answer = ticket_map(0, &slots(3, &["", "X"], 1));
         assert_eq!(answer.pools[0].held_by_others, 3);
-        assert_eq!(answer.free, 0);
+        assert_eq!(answer.free, 5);
     }
 
     #[test]
     fn a_ticket_sessions_own_slot_is_not_counted_twice() {
         let holds = BTreeMap::from([("t1".to_string(), hold("S", Kind::Work))]);
         let flight = in_flight(&holds, &open(&["t1"]));
-        let answer = judge(
-            &flight,
-            Ok(&slots(3, &["S"], 0)),
-            Priority::Ticket,
-            Demand::default(),
-        );
-        assert_eq!(answer.pools[0].held_by_others, 0);
-        assert_eq!(answer.free, 2);
+        assert_eq!(held_by_others(&flight, &slots(3, &["S"], 0)), 0);
     }
 
     #[test]
@@ -314,55 +406,105 @@ mod tests {
             ("t2".to_string(), hold("D", Kind::Work)),
         ]);
         let flight = in_flight(&holds, &open(&["t1", "t2"]));
-        let answer = judge(
-            &flight,
-            Ok(&slots(3, &["D", "D", "D"], 0)),
-            Priority::Ticket,
-            Demand::default(),
-        );
-        assert_eq!(answer.pools[0].held_by_driver, 2);
-        assert_eq!(answer.pools[0].held_by_others, 1);
-        assert_eq!(answer.free, 0);
+        assert_eq!(held_by_others(&flight, &slots(3, &["D", "D", "D"], 0)), 1);
     }
 
     #[test]
-    fn free_saturates_at_zero() {
-        let holds = BTreeMap::from([
-            ("t1".to_string(), hold("A", Kind::Work)),
-            ("t2".to_string(), hold("B", Kind::Work)),
-        ]);
-        let flight = in_flight(&holds, &open(&["t1", "t2"]));
-        let answer = judge(
-            &flight,
-            Ok(&slots(1, &["X", "Y"], 0)),
-            Priority::Ticket,
-            Demand::default(),
+    fn the_host_count_is_taken_from_the_slot_cap_plus_the_headroom() {
+        let three = slots(3, &[], 0);
+        let answer = ticket_map(3, &three);
+        assert_eq!(answer.free, 2);
+        assert_eq!(
+            answer.host,
+            Host {
+                cap: 5,
+                sessions: 3,
+                headroom: 2,
+                free: 2
+            }
         );
-        assert_eq!(answer.free, 0);
-        assert_eq!(answer.fallback, None);
+        assert_eq!(ticket_map(9, &three).free, 0);
+        assert_eq!(ticket_map(9, &three).host.free, 0);
     }
 
     #[test]
-    fn no_slots_falls_back_to_one_and_says_why() {
-        let none = InFlight::default();
+    fn a_huge_headroom_saturates() {
+        let reading = HostReading {
+            headroom: u32::MAX,
+            ..host(0)
+        };
         let answer = judge(
-            &none,
-            Err("GREENGATE_HOST_SLOTS=0 turns them off"),
+            &InFlight::default(),
+            reading,
+            Ok(&slots(3, &[], 0)),
             Priority::Ticket,
             Demand::default(),
         );
+        assert_eq!(answer.free, u32::MAX);
+    }
+
+    #[test]
+    fn a_host_shut_by_load_has_no_free_place() {
+        let shut = LoadShut {
+            load: 19.0,
+            limit: 14,
+        };
+        let reading = HostReading {
+            load_gate: LoadGate::Shut(shut),
+            ..host(0)
+        };
+        for priority in [Priority::Ticket, Priority::Standing] {
+            let answer = judge(
+                &InFlight::default(),
+                reading,
+                Ok(&slots(3, &["X"], 0)),
+                priority,
+                Demand::default(),
+            );
+            assert_eq!((answer.free, answer.host.free), (0, 0));
+            assert_eq!(answer.load_shut, Some(shut));
+            assert_eq!(answer.load_gate, LoadWord::Shut);
+        }
+    }
+
+    #[test]
+    fn an_unread_load_shuts_nothing_and_is_not_said_open() {
+        let reading = HostReading {
+            load_gate: LoadGate::Unknown,
+            ..host(0)
+        };
+        let answer = judge(
+            &InFlight::default(),
+            reading,
+            Ok(&slots(3, &["X"], 0)),
+            Priority::Ticket,
+            Demand::default(),
+        );
+        assert_eq!(answer.free, 5);
+        assert_eq!(answer.load_gate, LoadWord::Unknown);
+        assert_eq!(answer.load_shut, None);
+    }
+
+    #[test]
+    fn no_slot_manager_gives_a_cap_of_1_and_no_headroom() {
+        let ask = |sessions| {
+            judge(
+                &InFlight::default(),
+                host(sessions),
+                Err("GREENGATE_HOST_SLOTS=0 turns them off"),
+                Priority::Ticket,
+                Demand::default(),
+            )
+        };
+        let answer = ask(0);
         assert_eq!(answer.free, 1);
+        assert_eq!((answer.host.cap, answer.host.headroom), (1, 0));
         assert!(answer.pools.is_empty());
         assert_eq!(
             answer.fallback.as_deref(),
             Some("GREENGATE_HOST_SLOTS=0 turns them off")
         );
-        let holds = BTreeMap::from([("t1".to_string(), hold("S", Kind::Work))]);
-        let one = in_flight(&holds, &open(&["t1"]));
-        assert_eq!(
-            judge(&one, Err("off"), Priority::Ticket, Demand::default()).free,
-            0
-        );
+        assert_eq!(ask(1).free, 0);
     }
 
     /// The demand of one live ticket driver with `ready` unclaimed tickets.
@@ -373,10 +515,11 @@ mod tests {
         }
     }
 
-    fn standing(flight: &InFlight, cap: u32, sessions: &[&str], asked: Demand) -> Capacity {
+    fn standing(sessions: u32, cap: u32, asked: Demand) -> Capacity {
         judge(
-            flight,
-            Ok(&slots(cap, sessions, 0)),
+            &InFlight::default(),
+            host(sessions),
+            Ok(&slots(cap, &[], 0)),
             Priority::Standing,
             asked,
         )
@@ -384,9 +527,14 @@ mod tests {
 
     #[test]
     fn a_ticket_maps_answer_ignores_demand() {
-        let flight = InFlight::default();
-        let answer = judge(&flight, Ok(&slots(4, &[], 0)), Priority::Ticket, demand(3));
-        assert_eq!(answer.free, 4);
+        let answer = judge(
+            &InFlight::default(),
+            host(0),
+            Ok(&slots(4, &[], 0)),
+            Priority::Ticket,
+            demand(3),
+        );
+        assert_eq!(answer.free, 6);
         assert_eq!(answer.demand, 0);
         assert_eq!(answer.cushion, 0);
         assert!(answer.yielded_to.is_empty());
@@ -395,23 +543,20 @@ mod tests {
 
     #[test]
     fn standing_leaves_the_larger_of_demand_and_cushion_not_the_sum() {
-        let holds = BTreeMap::from([("t1".to_string(), hold("S", Kind::Work))]);
-        let flight = in_flight(&holds, &open(&["t1"]));
-        // cap 4, 1 in flight, 1 held by another: 4 - 1 - 1 - max(2, 1) = 0.
-        let answer = standing(&flight, 4, &["S", "X"], demand(2));
-        assert_eq!(answer.free, 0);
-        let answer = standing(&InFlight::default(), 4, &[], demand(2));
+        // cap 4 + 2, 2 sessions, 2 asked: 4 - max(2, 1) = 2.
+        let answer = standing(2, 4, demand(2));
         assert_eq!(answer.free, 2);
+        assert_eq!(answer.host.free, 4);
         assert_eq!(answer.demand, 2);
         assert_eq!(answer.cushion, 1);
         assert_eq!(answer.yielded_to, ["tickets"]);
+        assert_eq!(standing(5, 4, demand(2)).free, 0);
     }
 
     #[test]
-    fn standing_with_no_demand_and_no_cushion_is_todays_answer() {
-        let flight = InFlight::default();
-        let answer = standing(&flight, 3, &["X"], Demand::default());
-        assert_eq!(answer.free, 2);
+    fn standing_with_no_demand_has_the_whole_host() {
+        let answer = standing(1, 3, Demand::default());
+        assert_eq!(answer.free, 4);
         assert_eq!(answer.demand, 0);
         assert_eq!(answer.cushion, 0);
         assert!(answer.yielded_to.is_empty());
@@ -419,18 +564,25 @@ mod tests {
 
     #[test]
     fn standing_at_cap_2_with_a_cushion_leaves_one() {
-        let answer = standing(&InFlight::default(), 2, &[], demand(0));
-        assert_eq!(answer.free, 1);
+        let answer = standing(0, 2, demand(0));
+        assert_eq!(answer.free, 3);
         assert_eq!(answer.cushion, 1);
     }
 
     #[test]
     fn at_cap_1_or_in_fallback_only_demand_counts() {
-        let none = InFlight::default();
-        assert_eq!(standing(&none, 1, &[], demand(0)).free, 1);
-        assert_eq!(standing(&none, 1, &[], demand(0)).cushion, 0);
-        assert_eq!(standing(&none, 1, &[], demand(1)).free, 0);
-        let fallback = |asked: Demand| judge(&none, Err("off"), Priority::Standing, asked);
+        assert_eq!(standing(0, 1, demand(0)).free, 3);
+        assert_eq!(standing(0, 1, demand(0)).cushion, 0);
+        assert_eq!(standing(0, 1, demand(3)).free, 0);
+        let fallback = |asked: Demand| {
+            judge(
+                &InFlight::default(),
+                host(0),
+                Err("off"),
+                Priority::Standing,
+                asked,
+            )
+        };
         assert_eq!(fallback(demand(0)).free, 1);
         assert_eq!(fallback(demand(0)).cushion, 0);
         assert_eq!(fallback(demand(1)).free, 0);

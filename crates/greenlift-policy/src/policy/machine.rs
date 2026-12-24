@@ -189,6 +189,10 @@ pub struct DriveSettings {
     /// guard on.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub main_red_guard: Option<bool>,
+    /// How many ticket sessions beyond the host slot cap may run at once.
+    /// `None` is 2; `RELAIS_DRIVE_SESSION_HEADROOM` beats it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_headroom: Option<u32>,
 }
 
 impl DriveSettings {
@@ -1112,6 +1116,18 @@ mod tests {
         let err = MachineSettings::from_toml_str(&format!("tick = \"cron\"\n{base}"))
             .expect_err("unknown value");
         assert!(err.to_string().contains("tick"), "{err}");
+    }
+
+    /// `[drive] session_headroom` is optional and takes a whole number only.
+    #[test]
+    fn drive_session_headroom_is_optional_and_typed() {
+        let read = |table: &str| MachineSettings::from_toml_str(&machine_toml(table));
+        assert_eq!(read("").expect("parses").drive.session_headroom, None);
+        let set = read("[drive]\nsession_headroom = 0\n").expect("parses");
+        assert_eq!(set.drive.session_headroom, Some(0));
+        for bad in ["\"2\"", "-1", "1.5"] {
+            assert!(read(&format!("[drive]\nsession_headroom = {bad}\n")).is_err());
+        }
     }
 
     /// `[drive]` is optional; `main_red_guard` is read when present.

@@ -364,7 +364,9 @@ mod tests {
     use super::super::{Dues, Pass};
     use super::*;
     use crate::cli::programme::drive::{
-        next_waits, PassBudget, PassDisk, Ran, Relais, Report, WaitLift,
+        next_waits,
+        tests::{capacity_answer, start_ready},
+        PassBudget, PassDisk, Ran, Ranks, Relais, Report, WaitLift,
     };
     use greenlift_programme::programme::drive::Store;
     use greenlift_programme::programme::drive::{Entry, Event, EventKind, RunState};
@@ -436,7 +438,7 @@ mod tests {
         fn run(&self, args: &[String]) -> std::io::Result<Ran> {
             let name = args.get(1).cloned().unwrap_or_default();
             let stdout = if name == "capacity" {
-                r#"{"free":5}"#.to_string()
+                capacity_answer(5)
             } else {
                 String::new()
             };
@@ -572,6 +574,7 @@ mod tests {
                 parked: Vec::new(),
                 pending: Vec::new(),
                 ready: ready.iter().map(|id| id.to_string()).collect(),
+                ranks: Ranks::default(),
                 unlaunched: BTreeSet::new(),
                 over: Vec::new(),
                 done: BTreeSet::new(),
@@ -584,7 +587,7 @@ mod tests {
                 report: &mut report,
             };
             pass.guard_main_red();
-            pass.start_ready().expect("the pass starts");
+            start_ready(&mut pass).expect("the pass starts");
             pass.add_drained();
             let done = Done {
                 ready: pass.ready.clone(),
@@ -1064,6 +1067,7 @@ mod tests {
                 parked: Vec::new(),
                 pending: Vec::new(),
                 ready: Vec::new(),
+                ranks: Ranks::default(),
                 unlaunched: BTreeSet::new(),
                 over: Vec::new(),
                 done: BTreeSet::new(),

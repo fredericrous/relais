@@ -2069,3 +2069,147 @@ fn a_map_without_charter_tickets_has_no_tripwire() {
     assert!(text(&out.stdout).contains("launched t1"));
     assert_eq!(tripwire_lines(&world), 0);
 }
+
+const STANDING: &str = "+++\nstatus = \"standing\"\n";
+
+/// One programme of a world: its slug, its map's front matter lines, and its
+/// open tickets with theirs.
+type MapFixture<'a> = (&'a str, &'a str, &'a [(&'a str, &'a str)]);
+
+impl World {
+    /// Replaces the programmes with `maps`, on origin too.
+    fn set_maps(&self, maps: &[MapFixture<'_>]) {
+        let programmes = self.repo().join("docs/programmes");
+        std::fs::remove_dir_all(&programmes).expect("clear");
+        let body = MAP.split_once("+++\n# Demo").expect("front matter").1;
+        for (slug, front, tickets) in maps {
+            let dir = programmes.join(slug);
+            std::fs::create_dir_all(&dir).expect("programme dir");
+            std::fs::write(dir.join("map.md"), format!("{front}+++\n# Demo{body}")).expect("map");
+            for (id, more) in *tickets {
+                let text = ticket("open", "", id).replacen(
+                    "status = \"open\"\n",
+                    &format!("status = \"open\"\n{more}"),
+                    1,
+                );
+                std::fs::write(dir.join(format!("{id}.md")), text).expect("ticket");
+            }
+        }
+        git(&self.repo(), &["add", "-A"]);
+        git(&self.repo(), &["commit", "-q", "-m", "maps"]);
+        git(&self.repo(), &["push", "-q", "origin", "main"]);
+        git(&self.repo(), &["fetch", "-q", "origin"]);
+    }
+
+    /// `drive --all` over every map of the world, on 3 host slots.
+    fn drive_all(&self, extra: &[&str]) -> Output {
+        self.command(&[
+            "drive",
+            "--all",
+            "--root",
+            self.root.to_str().expect("utf8"),
+        ])
+        .args(extra)
+        .env("GREENGATE_HOST_SLOTS", "3")
+        .output()
+        .expect("relais runs")
+    }
+}
+
+const APPROVED: &str = "+++\nstatus = \"approved\"\napproved = \"2026-12-06\"\n";
+
+fn launched_lines(stdout: &str) -> Vec<&str> {
+    stdout
+        .lines()
+        .filter(|line| line.contains(": launched "))
+        .collect()
+}
+
+#[test]
+fn two_maps_share_one_cap_and_a_second_pass_starts_nothing() {
+    let world = World::new("host-cap");
+    // The sessions must outlive both passes: they wait for the release file,
+    // or for the scratch directory to go, 10 minutes at most.
+    let release = world.root.join("release");
+    let fake = format!(
+        "#!/bin/sh\ntries=0\nwhile [ -d '{}' ] && [ ! -e '{}' ] && [ \"$tries\" -lt 3000 ]; do\n  tries=$((tries + 1))\n  sleep 0.2\ndone\n",
+        world.root.display(),
+        release.display()
+    );
+    std::fs::write(world.bin_dir.join("claude"), fake).expect("fake");
+    let four: &[(&str, &str)] = &[("t5", ""), ("t6", ""), ("t7", ""), ("t8", "")];
+    world.set_maps(&[("p", APPROVED, four), ("q", APPROVED, four)]);
+    let out = world.drive_all(&[]);
+    let stdout = text(&out.stdout);
+    assert!(out.status.success(), "{stdout}\n{}", text(&out.stderr));
+    assert_eq!(launched_lines(&stdout).len(), 5, "{stdout}");
+    let out = world.drive_all(&[]);
+    let stdout = text(&out.stdout);
+    assert_eq!(launched_lines(&stdout).len(), 0, "{stdout}");
+    assert!(stdout.contains("host full (5 of 5)"), "{stdout}");
+    let out = world
+        .command(&[
+            "capacity",
+            "--dir",
+            world.map_dir().to_str().expect("utf8"),
+            "--json",
+        ])
+        .env("GREENGATE_HOST_SLOTS", "3")
+        .output()
+        .expect("relais runs");
+    let answer: Value = serde_json::from_slice(&out.stdout).expect("json");
+    assert_eq!(answer["host"]["sessions"], 5, "{answer}");
+    assert_eq!(answer["host"]["cap"], 5, "{answer}");
+    std::fs::write(&release, "").expect("release the sessions");
+}
+
+#[test]
+fn a_dry_drive_orders_the_lanes_across_maps_and_json_stays_one_document() {
+    let world = World::new("host-lanes");
+    let factory_map = format!("{STANDING}lane = \"factory\"\n");
+    world.set_maps(&[
+        ("p", APPROVED, &[("t5", ""), ("t6", "lane = \"factory\"\n")]),
+        (
+            "q",
+            &factory_map,
+            &[("t7", ""), ("t8", "lane = \"normal\"\n")],
+        ),
+    ]);
+    let out = world.drive_all(&["--dry-run"]);
+    let stdout = text(&out.stdout);
+    assert!(out.status.success(), "{stdout}\n{}", text(&out.stderr));
+    let order: Vec<&str> = stdout
+        .lines()
+        .filter_map(|line| line.split_once("would launch "))
+        .map(|(_, start)| start)
+        .collect();
+    assert_eq!(order.len(), 4, "{stdout}");
+    let mut factory = order[..2].to_vec();
+    factory.sort_unstable();
+    assert_eq!(factory, ["t6 (factory)", "t7 (factory)"], "{stdout}");
+    assert_eq!(order[2..], ["t5 (approved)", "t8 (standing)"], "{stdout}");
+    let out = world.drive_all(&["--dry-run", "--json"]);
+    let maps: Value = serde_json::from_slice(&out.stdout).expect("one JSON document");
+    let starts: usize = maps
+        .as_array()
+        .expect("maps")
+        .iter()
+        .map(|map| map["starts"].as_array().expect("starts").len())
+        .sum();
+    assert_eq!(starts, 4, "{maps}");
+    assert_eq!(maps[0]["waiting"], Value::Null, "{maps}");
+}
+
+#[test]
+fn a_bad_map_lane_is_said_on_every_pass_and_the_map_still_starts() {
+    let world = World::new("host-badlane");
+    let bad = format!("{APPROVED}lane = \"fast\"\n");
+    world.set_maps(&[("p", &bad, &[("t5", "")])]);
+    let out = world.drive_all(&["--dry-run"]);
+    let stderr = text(&out.stderr);
+    assert!(
+        stderr.contains("lane must be \"factory\" or \"normal\", got \"fast\""),
+        "{stderr}"
+    );
+    assert!(text(&out.stdout).contains("would launch t5 (approved)"));
+}

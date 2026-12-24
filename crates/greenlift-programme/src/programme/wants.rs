@@ -207,7 +207,15 @@ impl Wants {
     /// whose `refreshed` lies more than 60 s ahead, is judged by its file's
     /// modification time under the same window. A missing directory is empty.
     pub fn fresh(&self, except: &ClaimKey, now: i64) -> Result<Fresh, WantError> {
-        let own = format!("{}{RECORD_SUFFIX}", stem(except));
+        self.fresh_outside(std::slice::from_ref(except), now)
+    }
+
+    /// [`Self::fresh`], leaving out every map of `except`.
+    pub fn fresh_outside(&self, except: &[ClaimKey], now: i64) -> Result<Fresh, WantError> {
+        let left_out: Vec<String> = except
+            .iter()
+            .map(|key| format!("{}{RECORD_SUFFIX}", stem(key)))
+            .collect();
         let entries = match std::fs::read_dir(&self.dir) {
             Ok(entries) => entries,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -219,7 +227,8 @@ impl Wants {
         for entry in entries {
             let entry = entry.map_err(io_error("listing", &self.dir))?;
             let name = entry.file_name().to_string_lossy().into_owned();
-            if name.ends_with(RECORD_SUFFIX) && name != own && !name.starts_with('.') {
+            if name.ends_with(RECORD_SUFFIX) && !left_out.contains(&name) && !name.starts_with('.')
+            {
                 names.push(name);
             }
         }
@@ -302,6 +311,19 @@ mod tests {
         assert_eq!(found.ready, 1);
         assert_eq!(found.slugs, ["r-broken"]);
         assert_eq!(found.unreadable, [path]);
+    }
+
+    #[test]
+    fn every_map_left_out_is_left_out_of_the_sum() {
+        let (_dir, wants) = scratch("outside");
+        let now = now_unix();
+        for (slug, ready) in [("a", 1), ("b", 2), ("c", 4)] {
+            wants.write(&key(slug), ready, now).expect("write");
+        }
+        let found = wants
+            .fresh_outside(&[key("a"), key("b")], now)
+            .expect("fresh");
+        assert_eq!((found.ready, found.slugs), (4, vec!["c".to_string()]));
     }
 
     #[test]

@@ -822,6 +822,7 @@ mod tests {
             invariant: None,
             repairs_main: false,
             overrides: Default::default(),
+            lane: None,
         }
     }
 

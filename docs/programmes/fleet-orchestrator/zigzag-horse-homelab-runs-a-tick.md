@@ -2,6 +2,7 @@
 type = "task"
 mode = "afk"
 status = "open"
+lane = "factory"
 blocked_by = ["lanky-bay-two-ticks-share-one-fleet", "t58-drive-launches-into-the-cluster", "svelte-flock-the-primary-holds-the-fleet-s-shared-rows", "homey-quill-each-tick-claims-a-ticket-on-the-primary-before", "jade-grouse-a-lapsed-lease-is-taken-over-and-the-old-session", "steep-quail-an-ended-session-is-folded-once-by-either-tick", "icy-deer-one-kill-switch-and-one-spend-ceiling-for-both-t"]
 repos = ["homelab", "relais"]
 +++

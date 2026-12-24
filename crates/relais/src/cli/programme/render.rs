@@ -8,7 +8,7 @@ use greenlift_programme::programme::frontier::{
     due_mark, format_age, is_overdue, is_ready, order_frontier,
 };
 use greenlift_programme::programme::load::{Programme, ProgrammeError, Source};
-use greenlift_programme::programme::model::{Status, Ticket};
+use greenlift_programme::programme::model::{Lane, Status, Ticket};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -161,6 +161,10 @@ fn frontier_rows(
             if let (true, Some(row)) = (bumped.contains(&ticket.id), row.as_object_mut()) {
                 row.insert("bumped".to_string(), Value::Bool(true));
             }
+            let lane = Lane::of(ticket, &programme.map);
+            if let (Lane::Factory, Some(row)) = (lane, row.as_object_mut()) {
+                row.insert("lane".to_string(), Value::from(lane.as_str()));
+            }
             Ok(row)
         })
         .collect()
@@ -253,6 +257,10 @@ pub(crate) fn frontier_command(
                     (None, Listing::ReadyOnly) => String::new(),
                 };
                 let mut mark = due_mark(ticket.due, today);
+                match Lane::of(ticket, &programme.map) {
+                    Lane::Factory => mark = format!("[factory] {mark}"),
+                    Lane::Normal => {}
+                }
                 if bumped.contains(&ticket.id) {
                     mark = format!("[bumped] {mark}");
                 }

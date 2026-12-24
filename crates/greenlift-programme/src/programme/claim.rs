@@ -784,6 +784,35 @@ mod tests {
         assert!(own.expired.is_empty());
     }
 
+    #[test]
+    fn the_host_count_drops_expired_and_ended_claims_over_every_programme() {
+        let fixture = fixture("host-count");
+        write_work(&fixture.store, "p", "t1", "s1", NOW);
+        write_work(&fixture.store, "q", "t1", "s2", NOW);
+        assert_eq!(fixture.store.live_work_claims(NOW).unwrap(), 2);
+        let expired = NOW + WORK_HOLD_SECS + 1;
+        assert_eq!(fixture.store.live_work_claims(expired).unwrap(), 0);
+        fixture.store.mark_ended("s2", NOW).unwrap();
+        assert_eq!(fixture.store.live_work_claims(NOW).unwrap(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_host_count_of_a_programme_it_cannot_examine_is_an_error() {
+        use std::os::unix::fs::PermissionsExt;
+        let fixture = fixture("host-blind");
+        write_work(&fixture.store, "p", "t1", "s1", NOW);
+        let claims = fixture.store.claims_dir_for_test(&key_of("p"));
+        let repository = claims.parent().unwrap();
+        let chmod = |mode| {
+            std::fs::set_permissions(repository, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        chmod(0o600);
+        let counted = fixture.store.live_work_claims(NOW);
+        chmod(0o700);
+        assert!(counted.is_err(), "{counted:?}");
+    }
+
     /// A claim file of the retired `handoff` kind, as an older relais wrote
     /// it, with a fresh mtime.
     fn write_old_handoff(fixture: &Fixture, id: &str) {

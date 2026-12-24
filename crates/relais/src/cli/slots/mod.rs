@@ -11,6 +11,7 @@ use std::io::IsTerminal;
 use std::path::Path;
 
 use greenharness_slots::{Holder, JobState, Machine, Sizing};
+use greenlift_programme::programme::capacity::{LoadGate, LoadShut};
 use greenlift_programme::programme::render::{Cell, GlyphSet};
 
 use super::host_slots::{resolve_host_pool, slot_settings, NoSlots};
@@ -325,6 +326,39 @@ fn read_pools(sources: &[PoolSource]) -> Result<Vec<PoolView>, SlotsReadError> {
     sources.iter().map(read_pool).collect()
 }
 
+/// Whether load shuts the pool in `dir` to new jobs, as the viewer reads
+/// its admission. A ramp is open. A load that cannot be read is unknown.
+pub(crate) fn load_gate(
+    dir: std::path::PathBuf,
+    sizing: Sizing,
+    machine: Machine,
+) -> Result<LoadGate, SlotsReadError> {
+    load_gate_at(dir, sizing, machine, greenharness_slots::load1(), now_ms())
+}
+
+/// [`load_gate`] against a given load and clock.
+fn load_gate_at(
+    dir: std::path::PathBuf,
+    sizing: Sizing,
+    machine: Machine,
+    load1: Option<f64>,
+    now_ms: u128,
+) -> Result<LoadGate, SlotsReadError> {
+    if load1.is_none() {
+        return Ok(LoadGate::Unknown);
+    }
+    let source = PoolSource {
+        name: "host slots".to_string(),
+        dir,
+        sizing,
+        machine,
+    };
+    Ok(match read_pool_at(&source, load1, now_ms)?.admission {
+        Admission::Shut { load, limit } => LoadGate::Shut(LoadShut { load, limit }),
+        Admission::Open | Admission::Ramp { .. } => LoadGate::Open,
+    })
+}
+
 fn now_ms() -> u128 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -597,6 +631,31 @@ mod tests {
                 limit: greenharness_slots::load_limit(18, 7)
             }
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_load_gate_shuts_at_the_limit_with_a_slot_held_and_opens_with_none() {
+        let scratch = greenlift_core::test_support::short_temp_dir("slots-gate");
+        let source = scratch_source(&scratch);
+        let limit = greenharness_slots::load_limit(18, 7);
+        let gate = |load1: Option<f64>| {
+            load_gate_at(
+                source.dir.clone(),
+                Sizing::Auto,
+                Machine { cores: 18 },
+                load1,
+                now_ms() + 120_000,
+            )
+            .expect("read")
+        };
+        assert_eq!(gate(Some(490.0)), LoadGate::Open, "no slot held");
+        let _lease = granted(scratch_waiter(&source.dir, 2, Some(7)));
+        read_after_the_ramp(&source, 1.0);
+        let load = f64::from(limit);
+        assert_eq!(gate(Some(load)), LoadGate::Shut(LoadShut { load, limit }));
+        assert_eq!(gate(Some(load - 0.1)), LoadGate::Open);
+        assert_eq!(gate(None), LoadGate::Unknown);
     }
 
     #[cfg(unix)]
