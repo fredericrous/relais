@@ -3,7 +3,7 @@ type = "task"
 mode = "afk"
 status = "open"
 lane = "factory"
-blocked_by = []
+blocked_by = ["mighty-flurry-cap-concurrent-headless-runs-by-load-and-find-wh"]
 repos = ["relais"]
 +++
 # Event model runs count against the host session cap
@@ -47,10 +47,12 @@ Event model runs are counted against a cap, the host's or their own, and the cho
 - **This ticket's part**: the `event runs: 4 of 5 running` row of `relais slots`,
   the test that lifts a stop over 25 queued events, and the docs. Plan:
   `docs/plans/2026-12-24-slots-show-event-runs.md`, panel passed.
-- **On this branch**: the plan, the docs (they describe the row, which is not in
-  the code yet) and the candidate as
-  `docs/plans/2026-12-24-slots-show-event-runs.candidate.patch`. It is a file
-  because it needs mighty-flurry's code, which was not on origin.
+- **On this branch**: the plan, the docs and the candidate as
+  `docs/plans/2026-12-24-slots-show-event-runs.candidate.patch`, a file because
+  it needs mighty-flurry's code, which was not on origin. The docs, the feature
+  rules and the `changes/` note already describe the row and the cap, and neither
+  is in this tree's code: merge nothing from here before mighty-flurry has merged
+  and the patch is applied.
 - **What the run showed**: attempt 1 passed fmt, clippy, the cycle checks, the
   plugin tests, and the new backlog and viewer unit tests. `cargo test` then
   stopped at `twenty_parallel_claims_exit_zero_and_write_one_value` (the claim
@@ -63,4 +65,22 @@ Event model runs are counted against a cap, the host's or their own, and the cho
   `crates/relais/src/cli/programme/capacity.rs` conflicts: `cap_and_live` became
   `count() -> HostCount`, with a new line when there is no slot manager. Keep
   `read_event_runs` as the one reading both use, and let the drive print that
-  line. Then run the checks, the pilot of the plan, F4b, and land.
+  line. Then run the
+  checks, the plan's pilot and the implementation review of the applied code
+  (`implementation-review` and the four declared profiles), and land. The patch's
+  base blobs come from a local snapshot commit: in a clone without them `--3way`
+  fails, so use `git apply --reject`, or work on this Mac.
+- **To fix while applying it** (review of the patch, 2026-12-24):
+  - `read_event_runs` returns the no-slot-manager reason as data and prints
+    nothing, since the live viewer calls it behind its full screen; `--once`
+    prints it. An unusable slot pool leaves the row out instead of reading `of 1`.
+  - An unlistable `drive` directory is its own variant of the reading, not a path
+    comparison, with its own warning text (no run is counted).
+  - `--once` writes its warnings with `writeln!` and ignores a closed stderr;
+    `eprintln!` panics there.
+  - A bad headroom value is said once before the full screen opens, and the
+    unreadable count points to `relais slots --once` when the width allows.
+  - Put the shared reading where `slots` and `capacity` can both import it, as
+    `host_slots.rs` asks.
+  - The backlog test does not pin the load reading: check that mighty-flurry's
+    fixture does, or a busy host starts 0 runs. It ran over 60 s there.
