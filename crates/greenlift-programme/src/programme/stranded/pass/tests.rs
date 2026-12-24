@@ -353,6 +353,7 @@ fn pass_with(
     let mut persisted = 0;
     let hooks = Hooks {
         should_stop: setup.should_stop,
+        before_step: &|_, _| {},
         persist: &mut |_| {
             persisted += 1;
             Ok(())
@@ -604,6 +605,28 @@ fn a_hold_is_said_once_over_two_passes() {
     assert_eq!(first.events[0].reason.as_deref(), Some("uncommitted files"));
     let second = pass(&world, &stub, &mut ledger, &["x"]);
     assert!(second.events.is_empty());
+}
+
+#[test]
+fn a_hold_on_an_open_tickets_branch_is_not_said_again_when_its_head_moves() {
+    let world = World::new();
+    let ticket = "docs/programmes/p/t.md";
+    let front = "+++\ntype = \"task\"\nmode = \"afk\"\nstatus = \"open\"\n+++\n\n# T\n";
+    std::fs::create_dir_all(world.clone.join("docs/programmes/p")).expect("dirs");
+    world.commit(&world.clone, ticket, front);
+    sh(&world.clone, &["push", "origin", "main"]);
+    world.pushed("prog/p/t", "x.txt");
+    let path = world.worktree("prog/p/t");
+    std::fs::write(path.join("new.txt"), "n").expect("write");
+    let stub = stub();
+    let mut ledger = Repository::default();
+    let first = pass(&world, &stub, &mut ledger, &["prog/p/t"]);
+    assert_eq!(first.kinds(), ["stranded_held"]);
+    world.commit(&path, "y.txt", "y");
+    sh(&path, &["push", "origin", "prog/p/t"]);
+    let second = pass(&world, &stub, &mut ledger, &["prog/p/t"]);
+    assert_eq!(second.report.rows.len(), 1);
+    assert!(second.events.is_empty(), "{:?}", second.events);
 }
 
 #[test]

@@ -445,6 +445,10 @@ pub(crate) fn tick_command(args: &TickArgs<'_>) -> Result<CliOutcome, CliError> 
         eprintln!("relais: interrupted after the watch; the drive did not run");
         return Ok(signal_outcome(signal));
     }
+    // Before the drive, and detached: the board alone outlasts a tick.
+    if !args.dry_run {
+        start_stranded(&state_dir, args.root);
+    }
     // The tick tolerates a bad floor variable (`floor_or_default` said so):
     // it must keep guarding the disk, so it does not go through the strict
     // `drive_command`.
@@ -513,6 +517,32 @@ fn sweep_hourly(state_dir: &Path, root: Option<&Path>, cadence: Cadence) {
             "relais: sweep started (pid {pid}); see sweep.log in the orchestrator directory"
         ),
         Started::Running => {}
+    }
+}
+
+/// Starts `programme stranded` detached when it is due; never a tick failure.
+fn start_stranded(state_dir: &Path, root: Option<&Path>) {
+    use greenlift_programme::programme::stranded::spawn::{self, Started};
+    let exe = match std::env::current_exe() {
+        Ok(exe) => exe,
+        Err(cause) => {
+            eprintln!("relais: stranded pass not started: {cause}");
+            return;
+        }
+    };
+    let request = spawn::Request {
+        state_dir,
+        exe: &exe,
+        root,
+        now: chrono::Utc::now(),
+    };
+    match spawn::start(&request) {
+        Started::Spawned(pid) => eprintln!(
+            "relais: stranded pass started (pid {pid}); see {}",
+            spawn::log_path(state_dir).display()
+        ),
+        Started::Skipped(why) => eprintln!("relais: stranded pass not started: {why}"),
+        Started::Stopped | Started::Running | Started::NotDue => {}
     }
 }
 

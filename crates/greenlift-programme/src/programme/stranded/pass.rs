@@ -29,6 +29,8 @@ pub struct Options {
 pub struct Hooks<'a> {
     /// The stop file or a signal: asked before each step.
     pub should_stop: &'a dyn Fn() -> bool,
+    /// Told the branch and the step right before a step runs.
+    pub before_step: &'a dyn Fn(&str, Step),
     /// Stores this repository's part of the ledger.
     pub persist: &'a mut dyn FnMut(&Repository) -> Result<(), LedgerError>,
     /// Appends one event.
@@ -172,7 +174,13 @@ impl Pass<'_, '_> {
             return Ok(Outcome::WouldDo);
         }
         let reason = branch.class.reason();
-        if !self.ledger.first_hold(&branch.name, &branch.head, &reason) {
+        // An open ticket's session moves the head as it resumes: its hold is
+        // said once for the branch and reason, not again at each head.
+        let head = match branch.facts.ticket_open {
+            Some(true) => "",
+            Some(false) | None => &branch.head,
+        };
+        if !self.ledger.first_hold(&branch.name, head, &reason) {
             return Ok(Outcome::Nothing);
         }
         self.emit(Event::Held, branch, Ran::judged(branch), Some(reason));
@@ -189,6 +197,7 @@ impl Pass<'_, '_> {
         let outcome = if self.options.dry_run {
             Outcome::WouldDo
         } else {
+            (self.hooks.before_step)(&branch.name, step);
             self.run(branch, step)?
         };
         // A step refused or not yet due leaves its place to the next branch.

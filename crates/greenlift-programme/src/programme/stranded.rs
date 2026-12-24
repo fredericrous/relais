@@ -13,6 +13,7 @@ pub mod forge;
 pub mod ledger;
 pub mod pass;
 pub mod probe;
+pub mod spawn;
 
 use board::Owner;
 use body::{docs_only, plain, BodyLines, Change, MergeAfter, PrName};
@@ -245,7 +246,8 @@ impl Step {
         }
     }
 
-    const fn words(self) -> &'static str {
+    /// The step in words, for a listing.
+    pub const fn words(self) -> &'static str {
         match self {
             Self::Leave => "leave",
             Self::Wait => "wait",

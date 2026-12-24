@@ -309,20 +309,28 @@ impl Repo<'_> {
     }
 
     /// Whether the ticket reads open at `head`, and the `held:` reasons of
-    /// its Handoff at `head` and on the base.
+    /// its Handoff at `head` and on the base. A branch with no ticket file in
+    /// either is no ticket branch (a fold branch); `None` is a failed read.
     fn ticket(&self, branch: &str, head: &str) -> (Option<bool>, Option<Vec<String>>) {
         let Some((slug, id)) = ticket_of(branch) else {
             return (Some(false), Some(Vec::new()));
         };
         let path = format!("docs/programmes/{slug}/{id}.md");
-        let Some(Some(at_head)) = self.file_at(head, &path) else {
+        let Some(at_head) = self.file_at(head, &path) else {
             return (None, None);
         };
-        let open = parse_ticket(id, &at_head)
+        let at_base = self.file_at(&self.base, &path);
+        // The ticket as the head has it, else as the base does.
+        let text = match (&at_head, &at_base) {
+            (Some(text), _) | (None, Some(Some(text))) => text,
+            (None, Some(None)) => return (Some(false), Some(Vec::new())),
+            (None, None) => return (None, None),
+        };
+        let open = parse_ticket(id, text)
             .0
             .map(|ticket| ticket.status == Status::Open);
-        let held = self.file_at(&self.base, &path).map(|at_base| {
-            let mut held = handoff_held(&at_head);
+        let held = at_base.as_ref().map(|at_base| {
+            let mut held = handoff_held(text);
             for reason in at_base.as_deref().map(handoff_held).unwrap_or_default() {
                 if !held.contains(&reason) {
                     held.push(reason);
@@ -335,7 +343,7 @@ impl Repo<'_> {
 }
 
 /// The slug and ticket id of a `prog/<slug>/<id>` branch.
-pub(super) fn ticket_of(branch: &str) -> Option<(&str, &str)> {
+pub fn ticket_of(branch: &str) -> Option<(&str, &str)> {
     let (slug, id) = branch.strip_prefix("prog/")?.split_once('/')?;
     (!id.contains('/')).then_some((slug, id))
 }
@@ -467,7 +475,11 @@ impl Listing<'_> {
         // Forgejo's "not mergeable" names no cause; git can show a conflict.
         if conflicting.is_none() && same_head && self.forge.kind() == ForgeKind::Forgejo {
             let merged = repo.out(&["merge-tree", "--write-tree", &repo.base, &pr.head_sha]);
-            conflicting = merged.filter(|out| out.code == 1).map(|_| true);
+            conflicting = merged.and_then(|out| match out.code {
+                0 => Some(false),
+                1 => Some(true),
+                _ => None,
+            });
         }
         let body = body_lines(&pr.body);
         let merge_after_merged = match &body.merge_after {

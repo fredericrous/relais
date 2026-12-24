@@ -1,0 +1,367 @@
+//! `relais programme stranded`, end to end: the real binary on a git origin
+//! with worktrees, and stub `gh`, `greengate`, `greenbelay` and `lsof` that
+//! record their arguments. Origins are reached through a stub ssh, so the
+//! remote reads as GitHub's.
+
+// The stubs are shell scripts.
+#![cfg(unix)]
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use greenlift_core::procs::LockFile;
+use greenlift_core::test_support::{temp_dir, TempDir};
+use serde_json::{json, Value};
+
+const BIN: &str = env!("CARGO_BIN_EXE_relais");
+const MAP: &str = "+++\nstatus = \"approved\"\napproved = \"2026-01-01\"\n+++\n\n# P\n\n\
+## Destination\n\nDone.\n\n## Notes\n\nNone.\n\n## Decisions so far\n\n## Not yet specified\n\n## Out of scope\n";
+
+struct World {
+    root: TempDir,
+}
+
+impl World {
+    fn new() -> Self {
+        let world = Self {
+            root: temp_dir("stranded-cli"),
+        };
+        for dir in ["bin", "home", "repos", "origins", "boards", "pulls", "wt"] {
+            std::fs::create_dir_all(world.path(dir)).expect("dir");
+        }
+        let log = world.path("calls.log").display().to_string();
+        let record = format!("#!/bin/sh\necho \"${{0##*/}} $*\" >> '{log}'\n");
+        let data = world.root.display().to_string();
+        world.script(
+            "ssh-stub",
+            &format!(
+                "#!/bin/sh\nfor last; do :; done\nrepo=${{last##*/}}\nrepo=${{repo%\\'}}\n\
+                 exec ${{last%% *}} '{data}/origins/'\"$repo\"\n"
+            ),
+        );
+        world.script(
+            "greenbelay",
+            &format!(
+                "{record}case $1 in\nboard) cat '{data}/boards/'\"$3\" ;;\n\
+                 tree-sha) printf '%064d\\n' 0 ;;\nesac\n"
+            ),
+        );
+        world.script(
+            "gh",
+            &format!("{record}[ \"$1 $2\" = 'pr list' ] && cat '{data}/pulls/'\"${{4##*/}}\"\n"),
+        );
+        world.script(
+            "greengate",
+            &format!("{record}case $1 in\nci|ship) exit 0 ;;\n*) exit 1 ;;\nesac\n"),
+        );
+        world.script("lsof", &format!("{record}exit 1\n"));
+        world
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.root.join(name)
+    }
+
+    fn script(&self, name: &str, text: &str) {
+        let path = self.path("bin").join(name);
+        std::fs::write(&path, text).expect("script");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    }
+
+    fn command(&self, program: &str) -> Command {
+        let path = std::env::var("PATH").unwrap_or_default();
+        let mut command = Command::new(program);
+        command
+            .env("PATH", format!("{}:{path}", self.path("bin").display()))
+            .env("HOME", self.path("home"))
+            .env("RELAIS_STATE_DIR", self.path("state"))
+            .env("RELAIS_PROGRAMME_ROOT", self.path("repos"))
+            .env("RELAIS_DISK_FLOOR_GIB", "1")
+            .env("GIT_CONFIG_NOSYSTEM", "1");
+        command
+    }
+
+    fn git(&self, dir: &Path, args: &[&str]) -> String {
+        let out = self
+            .command("git")
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .expect("git runs");
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    fn commit(&self, dir: &Path, file: &str, text: &str) -> String {
+        let path = dir.join(file);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("dirs");
+        std::fs::write(path, text).expect("write");
+        self.git(dir, &["add", file]);
+        self.git(dir, &["commit", "-qm", file]);
+        self.git(dir, &["rev-parse", "HEAD"])
+    }
+
+    /// A clone holding an approved map, its origin named as GitHub's.
+    fn repository(&self, name: &str) -> PathBuf {
+        let origin = self.path("origins").join(format!("{name}.git"));
+        let clone = self.path("repos").join(name);
+        let (origin, at) = (origin.display().to_string(), clone.display().to_string());
+        self.git(&self.root, &["init", "-q", "--bare", "-b", "main", &origin]);
+        self.git(&self.root, &["clone", "-q", &origin, &at]);
+        let url = format!("git@github.com:acme/{name}.git");
+        let ssh = self.path("bin/ssh-stub").display().to_string();
+        for (key, value) in [
+            ("user.name", "t"),
+            ("user.email", "t@t"),
+            ("commit.gpgsign", "false"),
+            ("ssh.variant", "simple"),
+            ("core.sshCommand", ssh.as_str()),
+            ("remote.origin.url", url.as_str()),
+        ] {
+            self.git(&clone, &["config", key, value]);
+        }
+        self.git(&clone, &["checkout", "-qB", "main"]);
+        self.commit(&clone, "docs/programmes/p/map.md", MAP);
+        self.git(&clone, &["push", "-qu", "origin", "main"]);
+        self.git(&clone, &["remote", "set-head", "origin", "main"]);
+        self.pulls(name, &[]);
+        clone
+    }
+
+    /// A branch of one commit in its own worktree; the worktree and head.
+    fn branch(&self, clone: &Path, name: &str) -> (PathBuf, String) {
+        let path = self.path("wt").join(name.replace('/', "-"));
+        let at = path.display().to_string();
+        let args = [
+            "worktree",
+            "add",
+            "-q",
+            "--no-track",
+            "-b",
+            name,
+            &at,
+            "origin/main",
+        ];
+        self.git(clone, &args);
+        let file = format!("{}.txt", name.replace('/', "-"));
+        let head = self.commit(&path, &file, name);
+        (path, head)
+    }
+
+    fn pushed(&self, clone: &Path, name: &str) -> (PathBuf, String) {
+        let made = self.branch(clone, name);
+        self.git(&made.0, &["push", "-q", "origin", name]);
+        made
+    }
+
+    /// The board of `repo`: each of `branches` with a gone owner.
+    fn board(&self, repo: &str, branches: &[&str]) {
+        let entries: Vec<Value> = branches
+            .iter()
+            .map(|branch| {
+                json!({"path": null, "branch": branch, "sessions": [],
+                    "owner": {"state": "gone"}, "pushed": null})
+            })
+            .collect();
+        let board = json!([{"path": self.path("repos").join(repo), "worktrees": entries}]);
+        std::fs::write(self.path("boards").join(repo), board.to_string()).expect("board");
+    }
+
+    fn pulls(&self, repo: &str, open: &[(u64, &str, &str)]) {
+        let listed: Vec<Value> = open
+            .iter()
+            .map(|(number, branch, head)| {
+                json!({"number": number, "state": "OPEN", "headRefName": branch,
+                    "headRefOid": head, "isDraft": false, "mergeable": "MERGEABLE",
+                    "url": format!("https://github.com/acme/{repo}/pull/{number}"),
+                    "body": "", "isCrossRepository": false})
+            })
+            .collect();
+        std::fs::write(
+            self.path("pulls").join(repo),
+            Value::from(listed).to_string(),
+        )
+        .expect("pulls");
+    }
+
+    /// `widget` with a green reviewed PR and a dirty worktree.
+    fn widget(&self) -> PathBuf {
+        let clone = self.repository("widget");
+        let (_, head) = self.pushed(&clone, "chore/green");
+        let (dirty, _) = self.pushed(&clone, "chore/dirty");
+        std::fs::write(dirty.join("new.txt"), "n").expect("write");
+        self.pulls("widget", &[(7, "chore/green", &head)]);
+        self.board("widget", &["chore/green", "chore/dirty"]);
+        let reviews = self.path("home/.claude/greenbelay/implementation-review/by-tree/widget");
+        std::fs::create_dir_all(&reviews).expect("reviews");
+        let verdict = reviews.join(format!("{}.json", "0".repeat(64)));
+        std::fs::write(verdict, r#"{"verdict":"approve"}"#).expect("verdict");
+        clone
+    }
+
+    fn stranded(&self, args: &[&str]) -> Output {
+        self.command(BIN)
+            .args(["programme", "stranded"])
+            .args(args)
+            .current_dir(&*self.root)
+            .output()
+            .expect("relais runs")
+    }
+
+    fn read(&self, name: &str) -> String {
+        std::fs::read_to_string(self.path(name)).unwrap_or_default()
+    }
+
+    fn events(&self, kind: &str) -> Vec<Value> {
+        self.read("state/orchestrator/events.jsonl")
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).expect("event"))
+            .filter(|event| event["kind"] == kind)
+            .collect()
+    }
+
+    fn assert_nothing_mutated(&self) {
+        let calls = self.read("calls.log");
+        for mutating in [
+            "greengate land",
+            "greengate ship",
+            "gh pr create",
+            "gh run rerun",
+        ] {
+            assert!(!calls.contains(mutating), "{mutating}: {calls}");
+        }
+    }
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+#[test]
+fn a_dry_run_lists_the_classes_takes_no_lock_and_mutates_nothing() {
+    let world = World::new();
+    let clone = world.widget();
+    world.branch(&clone, "chore/local");
+    world.board("widget", &["chore/green", "chore/dirty", "chore/local"]);
+    std::fs::create_dir_all(world.path("state/orchestrator")).expect("state");
+    let lock_path = world.path("state/orchestrator/stranded.lock");
+    let held = LockFile::try_acquire_private(&lock_path).expect("lock");
+
+    let out = world.stranded(&["--dry-run"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let listed = text(&out.stdout);
+    for wanted in [
+        "-> would push\n  widget chore/local\n",
+        "green, contains the base (1) -> would merge\n  widget #7 chore/green\n",
+        "held (1) -> would hold\n  widget chore/dirty\n    uncommitted files\n",
+        "Branches older than 14 days are not read.",
+    ] {
+        assert!(listed.contains(wanted), "{wanted}: {listed}");
+    }
+    drop(held);
+    assert!(!world.path("state/orchestrator/stranded.json").exists());
+    assert!(!world.path("state/orchestrator/events.jsonl").exists());
+    world.assert_nothing_mutated();
+}
+
+#[test]
+fn a_live_pass_merges_and_journals_a_hold_once_over_two_passes() {
+    let world = World::new();
+    world.widget();
+
+    let out = world.stranded(&[]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(text(&out.stderr).contains("widget: reading the board"));
+    assert!(text(&out.stderr).contains("widget chore/green: merge"));
+    assert!(world.read("calls.log").contains("greengate ship 7"));
+    let merged = world.events("stranded_merged");
+    assert_eq!(merged.len(), 1, "{merged:?}");
+    assert_eq!(merged[0]["branch"], "chore/green");
+    assert!(merged[0]["at"].as_str().is_some_and(|at| at.contains('T')));
+
+    let out = world.stranded(&["--quiet"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stderr), "");
+    let held = world.events("stranded_held");
+    assert_eq!(held.len(), 1, "{held:?}");
+    assert_eq!(held[0]["reason"], "uncommitted files");
+    assert!(held[0]["path"]
+        .as_str()
+        .is_some_and(|path| path.ends_with("chore-dirty")));
+}
+
+#[test]
+fn a_held_lock_exits_1_naming_the_pid() {
+    let world = World::new();
+    world.widget();
+    std::fs::create_dir_all(world.path("state/orchestrator")).expect("state");
+    let lock_path = world.path("state/orchestrator/stranded.lock");
+    let mut held = LockFile::try_acquire_private(&lock_path)
+        .expect("lock")
+        .expect("free");
+    held.write_pid().expect("pid");
+
+    let out = world.stranded(&[]);
+    assert_eq!(out.status.code(), Some(1));
+    let said = text(&out.stderr);
+    let pid = format!("(pid {})", std::process::id());
+    assert!(
+        said.contains(&pid) && said.contains("stranded.log"),
+        "{said}"
+    );
+    world.assert_nothing_mutated();
+}
+
+#[test]
+fn json_is_whole_and_exits_1_when_one_repository_fails() {
+    let world = World::new();
+    world.widget();
+    let gadget = world.repository("gadget");
+    world.pushed(&gadget, "chore/x");
+    // No board for `gadget`: the stub fails.
+
+    let out = world.stranded(&["--json", "--dry-run"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    let rows: Value = serde_json::from_slice(&out.stdout).expect("one JSON array");
+    let rows = rows.as_array().expect("array");
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert!(rows.iter().all(|row| row["repo"] == "widget"));
+    let said = text(&out.stderr);
+    assert!(said.contains("gadget: greenbelay board exit 1"), "{said}");
+    assert!(said.contains("next: relais programme stranded --dry-run --repo gadget"));
+
+    // The third failed pass in a row is one event, and only the third.
+    for _ in 0..4 {
+        world.stranded(&["--quiet", "--repo", "gadget"]);
+    }
+    let unread = world.events("stranded_unread");
+    assert_eq!(unread.len(), 1, "{unread:?}");
+    assert_eq!(unread[0]["repo"], "gadget");
+}
+
+#[test]
+fn an_unknown_repository_is_a_usage_error() {
+    let world = World::new();
+    world.widget();
+    let out = world.stranded(&["--repo", "nothing"]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+    assert!(text(&out.stderr).contains("--repo nothing"));
+}
+
+#[test]
+fn a_tick_started_pass_takes_no_step_under_the_stop_file() {
+    let world = World::new();
+    world.widget();
+    std::fs::create_dir_all(world.path("state/orchestrator")).expect("state");
+    std::fs::write(world.path("state/orchestrator/stop.json"), "stop").expect("stop");
+
+    let out = world.stranded(&["--from-tick", "--quiet"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(world.read("calls.log"), "");
+    assert!(world.events("stranded_merged").is_empty());
+}

@@ -405,6 +405,49 @@ fn a_held_line_in_the_base_handoff_holds_the_ticket_branch() {
 }
 
 #[test]
+fn a_fold_branch_is_no_ticket_branch_and_a_base_only_ticket_is_read() {
+    let world = World::new();
+    world.pushed("prog/follow-ups/fold-x", "f.txt");
+    world.pushed("prog/p/t", "t.txt");
+    let front = "+++\ntype = \"task\"\nmode = \"afk\"\nstatus = \"open\"\n+++\n\n# T\n";
+    let ticket = format!("{front}\n## Handoff\n\n- held: ask first\n");
+    world.commit(&world.clone, "docs/programmes/p/t.md", &ticket);
+    sh(&world.clone, &["push", "origin", "main"]);
+
+    let probed = gone(&world, &stub(), &["prog/follow-ups/fold-x", "prog/p/t"]);
+    let fold = of(&probed, "prog/follow-ups/fold-x");
+    assert_eq!(fold.facts.ticket_open, Some(false));
+    assert_eq!(fold.facts.handoff_held, Some(Vec::new()));
+    assert_eq!(fold.class, Class::NoPr);
+    let ticket = of(&probed, "prog/p/t");
+    assert_eq!(ticket.facts.ticket_open, Some(true));
+    assert_eq!(
+        ticket.facts.handoff_held,
+        Some(vec!["ask first".to_string()])
+    );
+}
+
+#[test]
+fn a_forgejo_pr_git_can_merge_does_not_conflict() {
+    let world = World::new();
+    let head = world.pushed("x", "x.txt");
+    let pr = serde_json::json!({
+        "number": 1, "state": "open", "merged": false, "draft": false,
+        "title": "t", "mergeable": false, "html_url": "f/1", "body": null,
+        "head": {"ref": "x", "label": "x", "sha": head, "repo_id": 1},
+        "base": {"repo_id": 1},
+    });
+    let stub = Stub {
+        remote: FORGEJO,
+        pages: vec![serde_json::Value::from(vec![pr]).to_string()],
+        ..stub()
+    };
+    let probed = gone(&world, &stub, &["x"]);
+    let prs = of(&probed, "x").facts.prs.clone().expect("prs");
+    assert_eq!(prs.open.expect("open").conflicting, Some(false));
+}
+
+#[test]
 fn an_active_plan_and_both_names_of_a_rename_are_read() {
     let world = World::new();
     let path = world.branch("planned");
