@@ -94,12 +94,12 @@ code:
 ### cli:relais programme capacity
 
 **Trigger.** A driver asks how many ready tickets it may start now.
-**Outcome.** The number of tickets it may start is printed, from the host's free slots less the tickets in flight.
+**Outcome.** The number of tickets it may start is printed, from one count of the host: the slot cap plus a headroom, less the live ticket sessions of every programme, and 0 while load shuts the slots.
 
 ### cli:relais programme drive
 
 **Trigger.** The tick, or a person, runs one pass of the drive loop over a programme or every eligible one.
-**Outcome.** The ready tickets the free slots allow are claimed and started as sessions, and each new session report gets one model run that folds it into the map.
+**Outcome.** The ready tickets of every map stand in one order, the first ones the host has places for are claimed and started as sessions, and each new session report gets one model run that folds it into the map.
 
 ### cli:relais programme rearm
 
@@ -227,6 +227,12 @@ code:
 - The check reports a word-pair id that was never allocated (no reservation ref, or a ref recording another stem), a numbered ticket added after the allocator, and refs that were not fetched (`unverified`); in the CLI these stay warnings and leave the exit code alone; `scripts/check-programmes.sh`, run by the `programmes` CI job, fails on them (exit 2, or 23 when the refs were not fetched).
 - A drive pass starts nothing while the orchestrator is stopped, the map is not approved or standing, or its pause holds; a pass already running on the programme is not doubled.
 - A drive pass, and a reap over every programme, go on when a ticket worktree they read is removed under them: they use what the main checkout resolves. A copy still on disk that cannot be read is said and fails that programme.
+- `drive --all` starts at most the slot cap plus a headroom (2 unless `RELAIS_DRIVE_SESSION_HEADROOM` or machine.toml `[drive] session_headroom` says otherwise) ticket sessions on the host, counted over every programme.
+- A drive starts nothing while load shuts the host slots. `events.jsonl` gets one `load_shut` with the load and its limit per episode, and one `load_open` when it ends.
+- A drive gives each free place to the first ready ticket of one order across the maps: resumed from its branch, bumped, factory lane or repair of a red main, approved map, standing map; within a tier dated ones first, then the one ready longest.
+- A `lane` of `"factory"` or `"normal"` is read from a ticket, else from its map; the check refuses any other value, and a bad one on a map leaves its approval standing.
+- Two drives never start tickets at once: the second starts nothing and says so.
+- A map left with ready tickets says why they wait.
 - A drive pass gives each new session report one model run, a small model for a closure and a larger one for a hold, an end with no report or a drained map; judgement runs (every kind but a closure) at most 3 a pass and 60 a programme in 24 hours, closure runs at most 6 a pass and 200 in 24 hours, each counted over its own kind, and an event whose run fails is started at most 3 times in all.
 - A drive pass runs a programme's events in the order ended, held, drained, relay and waiting, then closure; while an ended or held event is left without a run (over its cap, or in network or disk backoff), the pass launches no new ticket of that programme and says so once when a ticket was ready.
 - A drive pass turns an open ticket whose `prog/<slug>/<id>` branch has had no commit or launch for over 24 hours, with no live claim, no session, no event of its own launch and no `held:` Handoff, into one `ended` event per branch head (`stranded:<id>:<head>`), briefed to close it when the branch is already merged into the default branch; the same head never makes a second event, and the frontier does not relaunch the ticket unless the person released it.

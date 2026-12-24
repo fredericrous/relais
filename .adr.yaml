@@ -43,6 +43,10 @@ keys:
     description: How a run started in a Claude Code bypass-permissions session is admitted without a grant, and what it may never write
   programme.standing-yields-to-tickets:
     description: How many host slots a standing map's driver leaves for the ready tickets of approved programmes, and how that demand is recorded and ages out
+  programme.host-session-cap:
+    description: How many ticket sessions a host runs at once over every programme, what counts as one, and what stops new ones
+  programme.start-order:
+    description: Which ready ticket of the host's programmes starts next, and how a map or a ticket asks for the factory lane
   routing.learned-adjustment:
     description: What router-state serves for an activated stratum (one tier step down, never a model or a probability), whether the stratum keeps exploring, and what it yields to
   routing.learned-activation:

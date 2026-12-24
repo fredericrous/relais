@@ -413,7 +413,7 @@ impl Pass<'_> {
     fn open_line(&mut self) -> MapLine {
         let budget = self.worktree_budget();
         // A map the budget holds back publishes only the demand it can run,
-        // so standing maps do not yield places to it (ADR-0017).
+        // so standing maps do not yield places to it (ADR-0021).
         let admissible = budget.as_ref().map_or(self.ready.len(), |budget| {
             budget.allowed.min(self.ready.len())
         });
