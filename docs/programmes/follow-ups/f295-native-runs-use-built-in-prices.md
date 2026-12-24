@@ -2,7 +2,6 @@
 type = "task"
 mode = "afk"
 status = "open"
-lane = "factory"
 blocked_by = []
 repos = ["relais"]
 +++

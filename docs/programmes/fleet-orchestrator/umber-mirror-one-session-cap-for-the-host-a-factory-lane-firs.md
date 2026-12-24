@@ -171,7 +171,6 @@ Tagged here with `lane = "factory"`:
 
 - the map [relais-modularise](../relais-modularise/map.md);
 - in follow-ups:
-  - [Native runs ignore the built-in prices, so a new model blocks them](../follow-ups/f295-native-runs-use-built-in-prices.md)
   - [An idle quiet watcher costs far less](../follow-ups/f297-idle-quiet-watch-costs-less.md)
   - [Cap concurrent headless runs by load, and find why runs sleep 1-2 h](../follow-ups/mighty-flurry-cap-concurrent-headless-runs-by-load-and-find-wh.md)
   - [verification profile scoped by crate](../follow-ups/murky-guava-verification-profile-scoped-by-crate.md)
@@ -190,7 +189,8 @@ Tagged here with `lane = "factory"`:
   - [The actor launcher serves repositories hosted on GitHub](velvet-elder-actor-launcher-for-github-repos.md)
   - [The homelab runs a relais tick that drives programmes with the laptop closed](zigzag-horse-homelab-runs-a-tick.md)
 
-Left out because a session held them: bare-farm and lemon-cave.
+Left out because a session held them: bare-farm and lemon-cave, and f295 in
+follow-ups.
 
 To tag in each repository's next pull request that touches the map, never in
 one of its own; `relais programme bump` stands in until then. Only once every
