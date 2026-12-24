@@ -198,17 +198,16 @@ impl Pass<'_> {
                 model = moved;
             }
             self.report.events += 1;
-            let rearmed = self
-                .events
-                .events
-                .get(&event.key)
-                .is_some_and(|entry| entry.rerun);
             if self.dry_run {
                 self.report.say(format!(
                     "would run {} {} on {model}{}",
                     event.kind.word(),
                     event.key,
-                    if rearmed { " (re-armed)" } else { "" }
+                    if self.is_rearmed(&event.key) {
+                        " (re-armed)"
+                    } else {
+                        ""
+                    }
                 ));
                 // A dry run counts what it would start, so it says what a
                 // real pass does.
@@ -220,21 +219,7 @@ impl Pass<'_> {
                 }
                 continue;
             }
-            if decision == Decision::Retry {
-                self.report.say(format!(
-                    "event {} {}: the last run failed, starting another",
-                    event.kind.word(),
-                    event.key
-                ));
-            }
-            if decision == Decision::Rerun {
-                self.report.say(format!(
-                    "event {} {}: {}, running it again",
-                    event.kind.word(),
-                    event.key,
-                    if rearmed { "re-armed" } else { "HELD wait" }
-                ));
-            }
+            self.say_again(&event, decision);
             if self.start_run(&launcher, &event, decision, &model, repo_dir)? {
                 self.take_place(&event.key);
                 if event.kind.small() {
@@ -247,16 +232,46 @@ impl Pass<'_> {
             }
         }
         if let Some((count, why)) = held_back {
-            let runs = if count == 1 {
-                "event run"
-            } else {
-                "event runs"
-            };
-            let line = format!("held back {count} {runs}: {why}; the next pass retries");
-            self.report.say(line.clone());
-            self.report.held_back_runs = Some(line);
+            self.say_held_back(count, why);
         }
         Ok(())
+    }
+
+    /// Whether the person re-armed the event of `key` (f221).
+    fn is_rearmed(&self, key: &str) -> bool {
+        self.events.events.get(key).is_some_and(|entry| entry.rerun)
+    }
+
+    /// Says why an event that had a run gets another.
+    fn say_again(&mut self, event: &Event, decision: Decision) {
+        let (kind, key) = (event.kind.word(), &event.key);
+        match decision {
+            Decision::Retry => self.report.say(format!(
+                "event {kind} {key}: the last run failed, starting another"
+            )),
+            Decision::Rerun => {
+                let why = if self.is_rearmed(key) {
+                    "re-armed"
+                } else {
+                    "HELD wait"
+                };
+                self.report
+                    .say(format!("event {kind} {key}: {why}, running it again"));
+            }
+            Decision::Run | Decision::Skip => {}
+        }
+    }
+
+    /// Says once a pass how many runs found no host place, and why.
+    fn say_held_back(&mut self, count: usize, why: HeldBack) {
+        let runs = if count == 1 {
+            "event run"
+        } else {
+            "event runs"
+        };
+        let line = format!("held back {count} {runs}: {why}; the next pass retries");
+        self.report.say(line.clone());
+        self.report.held_back_runs = Some(line);
     }
 
     /// Whether the last run of `key` failed on a dead network (no API turn
