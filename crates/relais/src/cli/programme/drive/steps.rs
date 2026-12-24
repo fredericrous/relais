@@ -81,7 +81,7 @@ impl Pass<'_> {
         self.add_drained();
         let ran = self.run_events(repo_dir);
         // What the map reserved and did not start is free for the next one.
-        self.give_back_places();
+        self.reserved.clear();
         ran?;
         self.settle()
     }

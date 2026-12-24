@@ -2306,11 +2306,14 @@ fn two_maps_share_one_event_place_in_a_real_and_a_dry_pass() {
     let dry = text(&world.drive_all_one_place(&["--dry-run"]).stdout);
     assert_eq!(dry.matches("would run ended ").count(), 1, "{dry}");
     assert!(dry.contains(held), "{dry}");
+    let waits = "q: held back launches: 1 ended/held ticket(s) wait for their event run";
+    assert!(dry.contains(waits), "{dry}");
     assert!(!dry.contains("would launch t10"), "{dry}");
     let out = world.drive_all_one_place(&[]);
     let stdout = text(&out.stdout);
     assert!(out.status.success(), "{stdout}\n{}", text(&out.stderr));
     assert!(stdout.contains(held), "{stdout}");
+    assert!(stdout.contains(waits), "{stdout}");
     assert!(!stdout.contains("launched t10"), "{stdout}");
     world.wait_for_runs(1);
     assert_eq!(world.event_entries(), 1, "{stdout}");

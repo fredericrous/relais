@@ -13,12 +13,12 @@ use std::path::Path;
 use crate::cli::host_slots::{
     resolve_host_pool, slot_settings, NoSlots, SlotSettings, HEADROOM_ENV,
 };
-use crate::cli::slots::load_gate;
+use crate::cli::slots::{load_gate, SlotsReadError};
 use greenlift_programme::programme::capacity::{
     self, Capacity, Demand, HostReading, LoadGate, Priority, Slots,
 };
 use greenlift_programme::programme::claim::ClaimKey;
-use greenlift_programme::programme::drive::{live_event_runs, EventHost};
+use greenlift_programme::programme::drive::{live_event_runs, EventHost, HostCount};
 use greenlift_programme::programme::model::{MapStatus, Status};
 use greenlift_programme::programme::wants::Wants;
 
@@ -49,15 +49,23 @@ fn read_slots(settings: &SlotSettings) -> Result<Slots, NoSlots> {
         .map_err(|error| NoSlots::Unusable(format!("reading {}: {error}", dir.display())))
 }
 
-/// Whether load shuts the slots, as `relais slots` reads them. A pool that
-/// cannot be read is unknown, with a warning; with no pool the answer's
-/// fallback says why.
+/// The load gate of the host slots' pool ([`load_gate`]), unknown with no
+/// pool: the answer's fallback says why.
+fn judge_load(settings: &SlotSettings) -> Result<LoadGate, SlotsReadError> {
+    match resolve_host_pool(settings) {
+        Ok((dir, sizing, machine)) => load_gate(dir, sizing, machine),
+        Err(_) => Ok(LoadGate::Unknown),
+    }
+}
+
+fn unjudged(error: &SlotsReadError) -> String {
+    format!("relais: warning: {error}; not judging the load")
+}
+
+/// [`judge_load`], a pool that cannot be read being unknown, with a warning.
 fn read_load_gate(settings: &SlotSettings) -> LoadGate {
-    let Ok((dir, sizing, machine)) = resolve_host_pool(settings) else {
-        return LoadGate::Unknown;
-    };
-    load_gate(dir, sizing, machine).unwrap_or_else(|error| {
-        eprintln!("relais: warning: {error}; not judging the load");
+    judge_load(settings).unwrap_or_else(|error| {
+        eprintln!("{}", unjudged(&error));
         LoadGate::Unknown
     })
 }
@@ -65,26 +73,37 @@ fn read_load_gate(settings: &SlotSettings) -> LoadGate {
 /// The host as the tally of event-run places reads it.
 pub(super) struct HostNow {
     state_dir: std::path::PathBuf,
+    /// An unreadable load is said once: the gate is read before every run.
+    load_warned: std::cell::Cell<bool>,
 }
 
 impl HostNow {
     pub(super) fn in_state(state_dir: &Path) -> Self {
         Self {
             state_dir: state_dir.to_path_buf(),
+            load_warned: std::cell::Cell::new(false),
         }
     }
 }
 
 impl EventHost for HostNow {
-    fn cap_and_live(&self) -> (u32, u32) {
+    fn count(&self) -> HostCount {
         let (settings, settings_warning) = slot_settings();
         let (headroom, headroom_warning) = session_headroom(&settings);
         for line in [settings_warning, headroom_warning].into_iter().flatten() {
             eprintln!("{line}");
         }
-        let cap = read_slots(&settings).map_or(capacity::FALLBACK_CAP, |slots| {
-            slots.cap.saturating_add(headroom)
-        });
+        let cap = match read_slots(&settings) {
+            Ok(slots) => slots.cap.saturating_add(headroom),
+            Err(no_slots) => {
+                eprintln!(
+                    "relais: no host slots ({}); at most {} event run at once",
+                    no_slots.why(),
+                    capacity::FALLBACK_CAP
+                );
+                capacity::FALLBACK_CAP
+            }
+        };
         let live = live_event_runs(&self.state_dir, now_unix(), &super::drive::alive);
         for (path, error) in &live.unreadable {
             eprintln!(
@@ -92,11 +111,19 @@ impl EventHost for HostNow {
                 path.display()
             );
         }
-        (cap, live.count)
+        HostCount {
+            cap,
+            live: live.count,
+        }
     }
 
     fn load_gate(&self) -> LoadGate {
-        read_load_gate(&slot_settings().0)
+        judge_load(&slot_settings().0).unwrap_or_else(|error| {
+            if !self.load_warned.replace(true) {
+                eprintln!("{}", unjudged(&error));
+            }
+            LoadGate::Unknown
+        })
     }
 }
 

@@ -18,7 +18,8 @@ use std::time::Duration;
 use greenlift_programme::programme::budget;
 use greenlift_programme::programme::capacity::{Host, LoadGate, LoadShut, LoadWord};
 use greenlift_programme::programme::drive::{
-    self, Decision, Entry, Event, EventKind, EventPlaces, HoldClass, RunSeen, RunState, Store,
+    self, Decision, Entry, Event, EventKind, EventPlaces, HoldClass, Place, RunSeen, RunState,
+    Store,
 };
 use greenlift_programme::programme::launch as session;
 use greenlift_programme::programme::launch::record;
@@ -528,8 +529,8 @@ struct Pass<'a> {
     pending: Vec<Event>,
     /// The drive's places for event runs, shared by all its maps.
     places: &'a EventPlaces,
-    /// The keys of the events this map holds a place for.
-    reserved: BTreeSet<String>,
+    /// The places this map holds, by the event each is for.
+    reserved: BTreeMap<String, Place>,
     ready: Vec<String>,
     ranks: Ranks,
     /// Claims this pass holds that no session has taken over.
@@ -635,24 +636,6 @@ mod tests {
     };
     use super::queue::{drive_maps, DriveMode, Readied};
     use super::tick::{failure_text, pass_fetch, Driven};
-    struct FixedHost;
-
-    impl EventHost for FixedHost {
-        fn cap_and_live(&self) -> (u32, u32) {
-            (u32::MAX, 0)
-        }
-
-        fn load_gate(&self) -> LoadGate {
-            LoadGate::Open
-        }
-    }
-
-    /// Places for any number of event runs. Leaked, so a test pass of any
-    /// lifetime can hold them.
-    pub(super) fn open_places() -> &'static EventPlaces {
-        Box::leak(Box::new(EventPlaces::new(Box::new(FixedHost))))
-    }
-
     /// `programme capacity --json` of an open host with `free` places.
     pub(super) fn capacity_answer(free: u32) -> String {
         json!({
@@ -702,13 +685,34 @@ mod tests {
 
     use super::*;
     use crate::cli::outcome::CliError;
-    use greenlift_programme::programme::drive::EventHost;
+    use greenlift_programme::programme::drive::{EventHost, HostCount};
 
     use super::super::now_unix;
     use greenlift_programme::programme::budget;
     use greenlift_programme::programme::bumps::{Bumps, TicketRef};
     use greenlift_programme::programme::claim::ClaimKey;
     use greenlift_programme::programme::wants::Wants;
+
+    struct FixedHost;
+
+    impl EventHost for FixedHost {
+        fn count(&self) -> HostCount {
+            HostCount {
+                cap: u32::MAX,
+                live: 0,
+            }
+        }
+
+        fn load_gate(&self) -> LoadGate {
+            LoadGate::Open
+        }
+    }
+
+    /// Places for any number of event runs. Leaked, so a test pass of any
+    /// lifetime can hold them.
+    pub(super) fn open_places() -> &'static EventPlaces {
+        Box::leak(Box::new(EventPlaces::new(Box::new(FixedHost))))
+    }
 
     use greenlift_programme::programme::drive::{
         self, Decision, Entry, Event, EventKind, RunState, Store,
@@ -1026,7 +1030,7 @@ mod tests {
             parked: Vec::new(),
             pending: Vec::new(),
             places: open_places(),
-            reserved: BTreeSet::new(),
+            reserved: BTreeMap::new(),
             ready: vec!["t1".to_string(), "t2".to_string()],
             ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
@@ -1115,7 +1119,7 @@ mod tests {
             parked: Vec::new(),
             pending: Vec::new(),
             places: open_places(),
-            reserved: BTreeSet::new(),
+            reserved: BTreeMap::new(),
             ready: vec!["t1".to_string(), "t2".to_string()],
             ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
@@ -1204,7 +1208,7 @@ mod tests {
             parked: Vec::new(),
             pending: Vec::new(),
             places: open_places(),
-            reserved: BTreeSet::new(),
+            reserved: BTreeMap::new(),
             ready: (1..=7).map(|n| format!("f0{n}")).collect(),
             ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
@@ -1429,7 +1433,7 @@ mod tests {
             parked: Vec::new(),
             pending: Vec::new(),
             places: open_places(),
-            reserved: BTreeSet::new(),
+            reserved: BTreeMap::new(),
             ready: Vec::new(),
             ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
@@ -1582,7 +1586,7 @@ mod tests {
             parked: Vec::new(),
             pending: Vec::new(),
             places: open_places(),
-            reserved: BTreeSet::new(),
+            reserved: BTreeMap::new(),
             ready: Vec::new(),
             ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
@@ -1735,7 +1739,7 @@ mod tests {
             parked: Vec::new(),
             pending: Vec::new(),
             places: open_places(),
-            reserved: BTreeSet::new(),
+            reserved: BTreeMap::new(),
             ready: Vec::new(),
             ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
@@ -1924,7 +1928,7 @@ mod tests {
             parked: Vec::new(),
             pending: Vec::new(),
             places: open_places(),
-            reserved: BTreeSet::new(),
+            reserved: BTreeMap::new(),
             ready: ready.iter().map(|id| id.to_string()).collect(),
             ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
@@ -2022,7 +2026,7 @@ mod tests {
             parked: heads,
             pending: Vec::new(),
             places: open_places(),
-            reserved: BTreeSet::new(),
+            reserved: BTreeMap::new(),
             ready: Vec::new(),
             ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
@@ -2183,7 +2187,7 @@ mod tests {
             parked: Vec::new(),
             pending: Vec::new(),
             places: open_places(),
-            reserved: BTreeSet::new(),
+            reserved: BTreeMap::new(),
             ready: Vec::new(),
             ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
@@ -2293,7 +2297,7 @@ mod tests {
             parked: Vec::new(),
             pending: Vec::new(),
             places: open_places(),
-            reserved: BTreeSet::new(),
+            reserved: BTreeMap::new(),
             ready: Vec::new(),
             ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
@@ -2492,7 +2496,7 @@ mod tests {
             parked: Vec::new(),
             pending: Vec::new(),
             places: open_places(),
-            reserved: BTreeSet::new(),
+            reserved: BTreeMap::new(),
             ready: Vec::new(),
             ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
@@ -2739,7 +2743,7 @@ mod tests {
             parked: Vec::new(),
             pending: Vec::new(),
             places: open_places(),
-            reserved: BTreeSet::new(),
+            reserved: BTreeMap::new(),
             ready: Vec::new(),
             ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
@@ -3308,8 +3312,8 @@ mod tests {
     struct GatedHost(std::rc::Rc<Cell<LoadGate>>);
 
     impl EventHost for GatedHost {
-        fn cap_and_live(&self) -> (u32, u32) {
-            (1, 0)
+        fn count(&self) -> HostCount {
+            HostCount { cap: 1, live: 0 }
         }
 
         fn load_gate(&self) -> LoadGate {
@@ -3357,6 +3361,75 @@ mod tests {
         );
     }
 
+    /// Starts nothing, or starts a run and then makes the store unwritable.
+    enum Breaking {
+        Spawn,
+        Store(std::path::PathBuf),
+    }
+
+    impl Launcher for Breaking {
+        fn start(&self, _: &Launch) -> std::io::Result<Box<dyn session::Running>> {
+            let store = match self {
+                Self::Spawn => return Err(std::io::Error::other("no claude")),
+                Self::Store(path) => path,
+            };
+            std::fs::remove_file(store)?;
+            std::fs::create_dir_all(store.join("in-the-way"))?;
+            Ok(Box::new(NoProcess))
+        }
+
+        fn describe(&self) -> String {
+            "a fake".to_string()
+        }
+    }
+
+    /// Starts a run through `launcher` in the host's one place: what
+    /// `start_run` answered, and the places free once the pass is gone.
+    fn free_after_a_start(name: &str, launcher: impl Fn(&Path) -> Breaking) -> (Option<bool>, u32) {
+        let temp = greenlift_core::test_support::short_temp_dir(name);
+        let open = std::rc::Rc::new(Cell::new(LoadGate::Open));
+        let places = EventPlaces::new(Box::new(GatedHost(open)));
+        let relais = ReleaseSeam::new("[]", 0);
+        let interrupted = || false;
+        let mut report = Report::default();
+        let gate = greenlift_programme::programme::gitgate::Gate::new(1);
+        let mut pass = release_test_pass(
+            &gate,
+            &relais,
+            &interrupted,
+            &mut report,
+            &temp,
+            Store::default(),
+        );
+        pass.places = &places;
+        let event = Event {
+            key: "k".to_string(),
+            kind: EventKind::Ended,
+            ticket: Some("t1".to_string()),
+            detail: String::new(),
+        };
+        pass.pending.push(event.clone());
+        assert_eq!(pass.reserve_event_runs(), 0);
+        let launcher = launcher(&pass.store_path);
+        let started = pass
+            .start_run(&launcher, &event, Decision::Run, "m", &temp)
+            .ok();
+        drop(pass);
+        (started, places.free())
+    }
+
+    #[test]
+    fn a_failed_spawn_gives_the_place_back() {
+        let after = free_after_a_start("spawn-fails", |_| Breaking::Spawn);
+        assert_eq!(after, (Some(false), 1));
+    }
+
+    #[test]
+    fn a_started_run_keeps_its_place_when_the_store_write_fails() {
+        let after = free_after_a_start("write-fails", |store| Breaking::Store(store.to_path_buf()));
+        assert_eq!(after, (None, 0), "the write failed and the run is alive");
+    }
+
     /// A pass at second 1 000 over `state`, with `store`, t1 open and the
     /// rest empty; a test sets the fields it needs.
     fn release_test_pass<'a>(
@@ -3393,7 +3466,7 @@ mod tests {
             parked: Vec::new(),
             pending: Vec::new(),
             places: open_places(),
-            reserved: BTreeSet::new(),
+            reserved: BTreeMap::new(),
             ready: Vec::new(),
             ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),

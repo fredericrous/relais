@@ -1130,8 +1130,9 @@ pub(crate) enum ProgrammeCommand {
     /// every programme, those of ended sessions left out. The headroom is 2,
     /// unless machine.toml `[drive] session_headroom` or the environment's
     /// RELAIS_DRIVE_SESSION_HEADROOM, which wins, sets it. A standing map also leaves room for the
-    /// ticket maps' demand; `--bumped` does not. No place is free while load
-    /// shuts the host slots, as `relais slots` reads it. Slots other
+    /// ticket maps' demand; `--bumped` does not. No place is free while the
+    /// load is over its limit: the slots' own while one is held, a full
+    /// pool's while none is. Slots other
     /// sessions hold are reported and not subtracted. With no host slots
     /// (off, or the directory unusable) the cap is 1 with no headroom, and
     /// `fallback` says why. No claim, no fetch, no write to a programme

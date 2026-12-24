@@ -175,7 +175,7 @@ pub(super) fn prepare<'a>(
         parked,
         pending: Vec::new(),
         places,
-        reserved: BTreeSet::new(),
+        reserved: BTreeMap::new(),
         ready: Vec::new(),
         ranks: Ranks {
             factory: factory_tickets(&loaded),

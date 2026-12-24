@@ -122,6 +122,8 @@ impl Pass<'_> {
         };
         match launcher.start(&launch) {
             Ok(running_run) => {
+                // Before a write can fail: the run is alive.
+                self.take_place(&event.key);
                 if let Some(entry) = self.events.events.get_mut(&event.key) {
                     entry.state = RunState::Started;
                     entry.pid = running_run.pid();
@@ -141,13 +143,15 @@ impl Pass<'_> {
         }
     }
 
-    /// A spawn that failed puts the event's key back as it was, then warns.
+    /// A spawn that failed gives its place back and puts the event's key back
+    /// as it was, then warns.
     fn start_failed(
         &mut self,
         event: &Event,
         previous: Option<Entry>,
         error: &std::io::Error,
     ) -> Result<bool, CliError> {
+        self.reserved.remove(&event.key);
         match previous {
             Some(entry) => self.events.events.insert(event.key.clone(), entry),
             None => self.events.events.remove(&event.key),

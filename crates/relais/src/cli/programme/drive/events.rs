@@ -51,11 +51,11 @@ impl Pass<'_> {
                 waiting += 1;
                 continue;
             }
-            if self.places.reserve().is_err() {
+            let Ok(place) = self.places.reserve() else {
                 waiting += 1;
                 continue;
-            }
-            placed.push(event.key.clone());
+            };
+            placed.push((event.key.clone(), place));
             started += 1;
             let free = env_cause
                 && previous.is_some_and(|entry| entry.network_retries < drive::NETWORK_RETRIES_MAX);
@@ -63,44 +63,29 @@ impl Pass<'_> {
                 added += 1;
             }
         }
-        for key in placed {
-            // A key listed twice holds one place.
-            if !self.reserved.insert(key) {
-                self.places.give_back();
-            }
-        }
+        // A key listed twice holds one place: the other is dropped.
+        self.reserved.extend(placed);
         waiting
     }
 
     /// The place the run of `key` starts in: the one reserved for it, or a
     /// free one. A load gate shut since the reservation gives it back.
     fn claim_place(&mut self, key: &str) -> Result<(), HeldBack> {
-        if !self.reserved.contains(key) {
-            self.places.reserve()?;
-            self.reserved.insert(key.to_string());
-        } else if let Some(shut) = self.places.shut() {
-            self.give_back_place(key);
+        if let Some(shut) = self.places.shut() {
+            self.reserved.remove(key);
             return Err(HeldBack::Load(shut));
+        }
+        if !self.reserved.contains_key(key) {
+            let place = self.places.reserve()?;
+            self.reserved.insert(key.to_string(), place);
         }
         Ok(())
     }
 
-    fn take_place(&mut self, key: &str) {
-        if self.reserved.remove(key) {
-            self.places.take();
-        }
-    }
-
-    fn give_back_place(&mut self, key: &str) {
-        if self.reserved.remove(key) {
-            self.places.give_back();
-        }
-    }
-
-    /// Gives back every place the map reserved and did not start.
-    pub(super) fn give_back_places(&mut self) {
-        for _ in std::mem::take(&mut self.reserved) {
-            self.places.give_back();
+    /// The run of `key` started: its place is used for the rest of the drive.
+    pub(super) fn take_place(&mut self, key: &str) {
+        if let Some(place) = self.reserved.remove(key) {
+            place.take();
         }
     }
 
@@ -221,14 +206,11 @@ impl Pass<'_> {
             }
             self.say_again(&event, decision);
             if self.start_run(&launcher, &event, decision, &model, repo_dir)? {
-                self.take_place(&event.key);
                 if event.kind.small() {
                     started_done += 1;
                 } else {
                     started_judgement += 1;
                 }
-            } else {
-                self.give_back_place(&event.key);
             }
         }
         if let Some((count, why)) = held_back {

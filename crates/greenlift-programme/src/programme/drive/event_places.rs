@@ -6,11 +6,19 @@ use crate::programme::capacity::{LoadGate, LoadShut};
 use std::cell::{Cell, OnceCell};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+/// The host's session cap and the event runs alive on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HostCount {
+    pub cap: u32,
+    pub live: u32,
+}
 
 /// The host as the tally reads it.
 pub trait EventHost {
-    /// The host's session cap and the event runs alive now. Asked once.
-    fn cap_and_live(&self) -> (u32, u32);
+    /// Asked once a drive.
+    fn count(&self) -> HostCount;
 
     /// The load gate, read afresh.
     fn load_gate(&self) -> LoadGate;
@@ -37,14 +45,39 @@ impl std::fmt::Display for HeldBack {
     }
 }
 
-/// `cap - live - taken - reserved` places, and none while load shuts the
-/// host. A place is reserved, then taken by the run that starts or given
-/// back.
+/// `cap - live - held` places, and none while load shuts the host. A place
+/// is held by a [`Place`] until it is dropped, or for the rest of the drive
+/// once its run started.
+/// holds-until: one drive at a time starts runs. Two drives at once (a hand
+/// drive beside the tick) can pass the cap by what each starts between the
+/// other's count and its spawns; count under a host lock if that is seen.
 pub struct EventPlaces {
     host: Box<dyn EventHost>,
-    counted: OnceCell<(u32, u32)>,
-    taken: Cell<u32>,
-    reserved: Cell<u32>,
+    counted: OnceCell<HostCount>,
+    held: Rc<Cell<u32>>,
+}
+
+/// One reserved place. Dropped, it is free again; [`Place::take`] keeps it
+/// for the run that started.
+#[must_use = "a dropped place is given back at once"]
+pub struct Place {
+    held: Rc<Cell<u32>>,
+    taken: bool,
+}
+
+impl Place {
+    /// Its run started (or, in a dry run, would).
+    pub fn take(mut self) {
+        self.taken = true;
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        if !self.taken {
+            self.held.set(self.held.get() - 1);
+        }
+    }
 }
 
 impl EventPlaces {
@@ -52,8 +85,7 @@ impl EventPlaces {
         Self {
             host,
             counted: OnceCell::new(),
-            taken: Cell::new(0),
-            reserved: Cell::new(0),
+            held: Rc::new(Cell::new(0)),
         }
     }
 
@@ -62,13 +94,10 @@ impl EventPlaces {
         self.host.load_gate().shut()
     }
 
-    /// The places used, and the cap.
-    fn used(&self) -> (u32, u32) {
-        let (cap, live) = *self.counted.get_or_init(|| self.host.cap_and_live());
-        let used = live
-            .saturating_add(self.taken.get())
-            .saturating_add(self.reserved.get());
-        (used, cap)
+    /// The host's places, and how many of them are used.
+    fn count(&self) -> (HostCount, u32) {
+        let host = *self.counted.get_or_init(|| self.host.count());
+        (host, host.live.saturating_add(self.held.get()))
     }
 
     /// The places a run can still reserve.
@@ -76,32 +105,24 @@ impl EventPlaces {
         if self.shut().is_some() {
             return 0;
         }
-        let (used, cap) = self.used();
-        cap.saturating_sub(used)
+        let (host, used) = self.count();
+        host.cap.saturating_sub(used)
     }
 
     /// Reserves a place, or says why there is none.
-    pub fn reserve(&self) -> Result<(), HeldBack> {
+    pub fn reserve(&self) -> Result<Place, HeldBack> {
         if let Some(shut) = self.shut() {
             return Err(HeldBack::Load(shut));
         }
-        let (used, cap) = self.used();
+        let (HostCount { cap, .. }, used) = self.count();
         if used >= cap {
             return Err(HeldBack::Full { used, cap });
         }
-        self.reserved.set(self.reserved.get().saturating_add(1));
-        Ok(())
-    }
-
-    /// A reserved place's run started (or, in a dry run, would).
-    pub fn take(&self) {
-        self.give_back();
-        self.taken.set(self.taken.get().saturating_add(1));
-    }
-
-    /// A reserved place's run did not start.
-    pub fn give_back(&self) {
-        self.reserved.set(self.reserved.get().saturating_sub(1));
+        self.held.set(self.held.get() + 1);
+        Ok(Place {
+            held: Rc::clone(&self.held),
+            taken: false,
+        })
     }
 }
 
@@ -143,7 +164,7 @@ pub fn live_event_runs(state_dir: &Path, now: i64, alive: &dyn Fn(&Entry) -> boo
                 let running = store
                     .events
                     .values()
-                    .filter(|run| now - run.started_at < STALE_SECS && alive(run))
+                    .filter(|run| now.saturating_sub(run.started_at) < STALE_SECS && alive(run))
                     .count();
                 live.count = live
                     .count
@@ -170,8 +191,11 @@ mod tests {
     }
 
     impl EventHost for Host {
-        fn cap_and_live(&self) -> (u32, u32) {
-            (self.cap, self.live)
+        fn count(&self) -> HostCount {
+            HostCount {
+                cap: self.cap,
+                live: self.live,
+            }
         }
 
         fn load_gate(&self) -> LoadGate {
@@ -193,23 +217,27 @@ mod tests {
     fn a_place_is_reserved_then_taken_or_given_back() {
         let (places, _) = places(5, 3);
         assert_eq!(places.free(), 2);
-        places.reserve().expect("first");
-        places.reserve().expect("second");
+        let first = places.reserve().expect("first");
+        let second = places.reserve().expect("second");
         assert_eq!(places.free(), 0);
-        assert_eq!(places.reserve(), Err(HeldBack::Full { used: 5, cap: 5 }));
-        places.take();
+        assert_eq!(
+            places.reserve().err(),
+            Some(HeldBack::Full { used: 5, cap: 5 })
+        );
+        first.take();
         assert_eq!(places.free(), 0, "a started run keeps its place");
-        places.give_back();
-        assert_eq!(places.free(), 1);
-        places.give_back();
-        assert_eq!(places.free(), 1, "no reservation left to give back");
+        drop(second);
+        assert_eq!(places.free(), 1, "a dropped place is free again");
     }
 
     #[test]
     fn more_live_runs_than_the_cap_leave_no_place_not_a_negative_one() {
         let (places, _) = places(5, 9);
         assert_eq!(places.free(), 0);
-        assert_eq!(places.reserve(), Err(HeldBack::Full { used: 9, cap: 5 }));
+        assert_eq!(
+            places.reserve().err(),
+            Some(HeldBack::Full { used: 9, cap: 5 })
+        );
     }
 
     #[test]
@@ -221,7 +249,7 @@ mod tests {
         };
         gate.set(LoadGate::Shut(shut));
         assert_eq!(places.free(), 0);
-        assert_eq!(places.reserve(), Err(HeldBack::Load(shut)));
+        assert_eq!(places.reserve().err(), Some(HeldBack::Load(shut)));
         assert_eq!(HeldBack::Load(shut).to_string(), "load 381 >= 14");
         gate.set(LoadGate::Unknown);
         assert_eq!(places.free(), 5);
