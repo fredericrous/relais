@@ -39,10 +39,42 @@ status: done
   `a_held_event_is_judged_again_once_by_the_pass_after_rearm_rerun`
   (`tests/programme_drive.rs`). The test failed on the untouched base too.
 - Next: Phase 3 (`start_order.rs`, `drive/queue.rs`, prepare / start / finish),
-  then Phases 4 and 5. The implementation review has not run.
+  then Phases 4 and 5. The review of Phases 1 and 2 is below.
 - Before figures for the Resolution. Most ticket sessions at once, from the
   launch records: 12 (21 Dec), 17 (22 Dec), 26 (23 Dec), 23 (24 Dec, part day).
   Admitted slot waits that met the load test, of all admitted: 80 of 224,
   129 of 196, 179 of 416, 58 of 246, on the same days.
 - The `lemon-cave` ticket does its `drive/` edits on top of this ticket's
   merge, and takes ADR-0022; ADR-0021 is this ticket's.
+
+## Implementation review of Phases 1 and 2 (tree d3205b752b53)
+
+Five reviewers, all `approve-with-changes`: implementation-review (opus),
+backend, lang:rust, unix and tui (sonnet). Every finding below is OPEN: none
+is fixed. Fix them with Phase 3, then review the finished tree as a fresh
+round 1. Do not merge, release or install this tree on its own: the drive has
+no `starts.lock` yet, and ADR-0017 still states the old formula.
+
+1. [blocking] `tests/programme_capacity.rs:426`: rename `value` to
+   `headroom_text` (`names.reveal-intent`).
+2. [medium] Nothing tests `shut_by_load` and `read_load_gate`; only `judge`
+   is tested, with a hand-built `LoadShut`. Split out a variant that takes the
+   load and the clock; assert shut with a held slot at the limit, open with none.
+3. [medium] The `0o600` case of the unreadable-claims test passes without the
+   change: `store.holds` fails first. Test `live_work_claims` directly.
+4. [medium] `read_load_gate` gives `None` for open, no pool and unreadable. Use
+   `LoadGate { Open, Shut, Unknown }`, so that one failed read never ends a
+   `load_shut` episode. Decide what an unreadable load is.
+5. [medium] `free` in `--json` now counts session places, not slots. Say so in
+   the `changes/` fragment, as a breaking change.
+6. [medium] "slot" names two things in the text. Say "places" for the demand
+   and cushion lines and in the `--ready` and `--bumped` help.
+7. [low] Test that `live_work_claims` drops an expired claim.
+8. [low] An empty `RELAIS_DRIVE_SESSION_HEADROOM` counts as unset.
+9. [low] Reword the `capacity` help sentence on headroom; word the bad-value
+   warning `ignored`.
+10. [low] `shut_by_load` returns a tuple its caller rebuilds; drop `Default`
+    from `HostReading`; rename the "two live claims count, open or not" test.
+11. Check by hand: `keys()` now fails on an entry it cannot examine, and
+    `programmes()`, `watch --all` and `watch --end-dead` read through it.
+12. Phase 3 carries the drive's warning for a bad map `lane`.
