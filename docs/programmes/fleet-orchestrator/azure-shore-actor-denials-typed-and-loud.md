@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -47,3 +47,19 @@ code reviews raised findings that were left unfixed:
 The module skips no line silently, keeps verified denials under Unknown,
 uses typed reasons and a three-state time, and has the two new tests;
 `cargo test -p relais --lib actor_denials` passes.
+
+## Resolution
+
+gist: `relais::actor_denials::read` counts every line it cannot use, keeps verified denials under Unknown coverage, and counts the three refusal forms the probes found.
+
+- **Skipped lines.** `Skipped { malformed, unreadable_time }` is in both coverage variants, and their text names each non-zero count with its scope. Envoy's own logger lines and their indented continuations are not malformed. Lines of other actors and lines outside the run are filtered by design and not counted.
+- **Coverage.** `DenialCoverage` is `Incomplete(Skipped)` or `Unknown { reason, skipped }`. `UnknownReason` is `LogUnread(LogReadError)`, `LogStartsAfterRun` or `NoLineForActor`. `read` takes `Result<&str, LogReadError>`. Only an unread log empties `verified`.
+- **Time.** `LineTime` is `Absent` (kept in the run's window), `Unreadable` (never in it, counted, and enough to show the actor was seen) or `At(t)`.
+- **New denial forms.** A `clienthello` with no `chain` and `NR` targets `destination`. A 400 `http1.codec_error` with no `authority` targets the last tunnel the same SAN opened, on its `[egress]` line. A `passthrough` with `UH`, no status and no upstream targets `sni`.
+- **Lookups.** `bad address` counts with the NXDOMAIN lookups.
+
+Limits: two tunnels of one actor open at once can cross, and a 400 then takes the later one's target. `UH` is Envoy's "no healthy upstream", so an allowed `tlsPassthrough` host that resolves to no address reads as a denial too.
+
+Checked on the live gateway log for `t64-probe/narrow-1797978747`: the 400s target `10.107.192.69:8317` twice and `10.111.133.163:22` once, with no malformed and no unreadable line. Plan: `docs/plans/2026-12-23-actor-denials-typed-and-loud.md`.
+
+decided-by: agent (ADR-0080); reopen: set status = "open" in docs/programmes/fleet-orchestrator/azure-shore-actor-denials-typed-and-loud.md
