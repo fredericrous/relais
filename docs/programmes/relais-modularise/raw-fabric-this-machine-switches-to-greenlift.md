@@ -2,7 +2,7 @@
 type = "task"
 mode = "hitl"
 status = "open"
-blocked_by = ["urban-timber-repository-and-formula-move-to-greenlift"]
+blocked_by = ["urban-timber-repository-and-formula-move-to-greenlift", "hasty-alder-grh-releases-the-catalog-marker", "windy-kelp-skills-release-and-grh-pin-bump", "solid-amulet-chezmoi-applies-the-sweep-tool"]
 repos = ["chezmoi"]
 +++
 # This machine switches to greenlift

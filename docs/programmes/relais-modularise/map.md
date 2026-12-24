@@ -157,6 +157,15 @@ met: the build time after a one-line edit, and the size of the largest file.
   [f291](../follow-ups/f291-live-checkout-detached-behind-main.md)).
 - Decided by the person, 2026-12-10: test time is not a target of this
   programme.
+- Outside tools read both names ([patchy-bridge](patchy-bridge-outside-tools-read-both-names.md)):
+  the retro skill's `relais:` cause query stays relais-only (it reads
+  `~/.local/state/relais` only); the Dockerfile pin and the `relais-actor-*`
+  names stay for tickets E and G (decided-by: agent (ADR-0080)). The grh release, the skills release and pin
+  bump, and `chezmoi apply` for the sweep tool are filed as
+  [hasty-alder](hasty-alder-grh-releases-the-catalog-marker.md),
+  [windy-kelp](windy-kelp-skills-release-and-grh-pin-bump.md) and
+  [solid-amulet](solid-amulet-chezmoi-applies-the-sweep-tool.md), each ahead of
+  [raw-fabric](raw-fabric-this-machine-switches-to-greenlift.md) (its `blocked_by`).
 - Lessons: a slot-quiet host is not a quiet host; read the load, not only the
   slots. relais read fmt/clippy verdicts as absent on split runs; read the
   run's logs before deciding.
