@@ -9,7 +9,9 @@ use std::path::{Path, PathBuf};
 use greenlift_core::fsutil::write_atomic_with_mode;
 use serde::{Deserialize, Serialize};
 
-use super::{Attempt, Class};
+use super::board::nullable;
+use super::body::plain;
+use super::{Attempt, Class, FailedStep, Step};
 
 /// A failed head is left alone this long.
 const BACKOFF_SECS: i64 = 60 * 60;
@@ -37,20 +39,37 @@ impl fmt::Display for LedgerError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Read { path, cause } => write!(f, "read {}: {cause}", path.display()),
-            Self::Parse { path, cause } => write!(f, "parse {}: {cause}", path.display()),
+            Self::Parse { path, cause } => {
+                let path = path.display().to_string();
+                let quoted = path.replace('\'', r"'\''");
+                write!(
+                    f,
+                    "parse {path}: {cause}; run `mv '{quoted}' '{quoted}.bad'`, \
+                     the next pass rebuilds it"
+                )
+            }
             Self::Write { path, cause } => write!(f, "write {}: {cause}", path.display()),
         }
     }
 }
 
-impl std::error::Error for LedgerError {}
+impl std::error::Error for LedgerError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Read { cause, .. } | Self::Write { cause, .. } => Some(cause),
+            Self::Parse { cause, .. } => Some(cause),
+        }
+    }
+}
 
 /// One branch as the last pass that read its repository judged it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Listed {
     pub class: Class,
     pub reason: String,
     pub head: String,
+    #[serde(deserialize_with = "nullable")]
     pub pr: Option<u64>,
     /// When this head was first seen (Unix seconds).
     pub first_seen: i64,
@@ -65,13 +84,16 @@ pub struct Judged {
     pub pr: Option<u64>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Failure {
     at: i64,
     count: u32,
+    last: FailedStep,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Hold {
     branch: String,
     head: String,
@@ -80,6 +102,7 @@ struct Hold {
 
 /// A head the pass replaced by rebasing it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Rebased {
     pub old_head: String,
     pub new_head: String,
@@ -91,13 +114,14 @@ pub struct Rebased {
 // holds-until: failures, holds, reruns and rebases are never pruned — once
 // `stranded.json` passes 1 MiB, drop those whose head no branch lists
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(deny_unknown_fields)]
 pub struct Repository {
     pub branches: BTreeMap<String, Listed>,
     failed: BTreeMap<String, Failure>,
     held: BTreeSet<Hold>,
     reran: BTreeSet<String>,
     rebased: Vec<Rebased>,
+    #[serde(deserialize_with = "nullable")]
     pub last_success: Option<i64>,
     pub consecutive_failures: u32,
 }
@@ -130,19 +154,30 @@ impl Repository {
             .collect();
     }
 
-    pub fn step_failed(&mut self, head: &str, now: i64) {
-        let failure = self
-            .failed
-            .entry(head.to_string())
-            .or_insert(Failure { at: now, count: 0 });
-        failure.at = now;
-        failure.count = failure.count.saturating_add(1);
+    /// Counts a failed step on `head`, keeping the step and the last line of
+    /// `error` that says something.
+    pub fn step_failed(&mut self, head: &str, step: Step, error: &str, now: i64) {
+        let error = error
+            .lines()
+            .rev()
+            .map(|line| plain(line).trim().to_string())
+            .find(|line| !line.is_empty())
+            .unwrap_or_default();
+        let count = self.failed.get(head).map_or(0, |failure| failure.count);
+        let failure = Failure {
+            at: now,
+            count: count.saturating_add(1),
+            last: FailedStep { step, error },
+        };
+        self.failed.insert(head.to_string(), failure);
     }
 
     pub fn attempt(&self, head: &str, now: i64) -> Attempt {
         match self.failed.get(head) {
-            Some(failure) if failure.count >= 2 => Attempt::NeedsSession,
-            Some(failure) if now.saturating_sub(failure.at) < BACKOFF_SECS => Attempt::BackingOff,
+            Some(failure) if failure.count >= 2 => Attempt::NeedsSession(failure.last.clone()),
+            Some(failure) if now.saturating_sub(failure.at) < BACKOFF_SECS => {
+                Attempt::BackingOff(failure.last.clone())
+            }
             Some(_) | None => Attempt::Clear,
         }
     }
@@ -196,6 +231,7 @@ impl Repository {
 
 /// The document. A pass changes only the repositories it read.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Ledger {
     pub repos: BTreeMap<String, Repository>,
 }
@@ -276,10 +312,11 @@ mod tests {
         let dir = temp_dir("stranded-unreadable");
         let path = dir.join("stranded.json");
         std::fs::write(&path, "not json").expect("write");
-        assert!(matches!(
-            Ledger::load(&path),
-            Err(LedgerError::Parse { .. })
-        ));
+        let error = Ledger::load(&path).expect_err("not json");
+        assert!(matches!(error, LedgerError::Parse { .. }));
+        assert!(std::error::Error::source(&error).is_some());
+        let next = format!("mv '{0}' '{0}.bad'", path.display());
+        assert!(error.to_string().contains(&next), "{error}");
         assert!(matches!(Ledger::load(&dir), Err(LedgerError::Read { .. })));
         std::fs::remove_dir_all(&dir).ok(); // best-effort scratch cleanup
     }
@@ -298,14 +335,74 @@ mod tests {
 
     #[test]
     fn a_failed_head_waits_an_hour_and_fails_only_twice() {
+        let failed = |step, error: &str| FailedStep {
+            step,
+            error: error.into(),
+        };
         let mut repo = Repository::default();
         assert_eq!(repo.attempt("h", 0), Attempt::Clear);
-        repo.step_failed("h", 100);
-        assert_eq!(repo.attempt("h", 100 + 3599), Attempt::BackingOff);
+        let output = "hint\n\u{1b}[31mrejected\u{1b}[0m\r\n\n";
+        repo.step_failed("h", Step::Push, output, 100);
+        let backing = Attempt::BackingOff(failed(Step::Push, "rejected"));
+        assert_eq!(repo.attempt("h", 100 + 3599), backing);
         assert_eq!(repo.attempt("h", 100 + 3600), Attempt::Clear);
         assert_eq!(repo.attempt("other", 100), Attempt::Clear);
-        repo.step_failed("h", 9000);
-        assert_eq!(repo.attempt("h", 1_000_000), Attempt::NeedsSession);
+        repo.step_failed("h", Step::Merge, "exit 13", 9000);
+        assert_eq!(
+            repo.attempt("h", 1_000_000),
+            Attempt::NeedsSession(failed(Step::Merge, "exit 13"))
+        );
+    }
+
+    #[test]
+    fn a_missing_or_unknown_key_is_an_error_in_every_struct() {
+        let dir = temp_dir("stranded-strict");
+        let path = dir.join("stranded.json");
+        let mut ledger = Ledger::default();
+        let repo = ledger.repository("a");
+        repo.replace_branches(vec![judged("x", "1")], 10);
+        repo.step_failed("1", Step::Push, "no", 10);
+        repo.first_hold("x", "1", "dirty");
+        repo.record_rebase(Rebased {
+            old_head: "1".into(),
+            new_head: "2".into(),
+            patch_id: "p".into(),
+            old_reviewed: true,
+        });
+        let whole = serde_json::to_value(&ledger).expect("value");
+        for object in [
+            "",
+            "/repos/a",
+            "/repos/a/branches/x",
+            "/repos/a/failed/1",
+            "/repos/a/failed/1/last",
+            "/repos/a/held/0",
+            "/repos/a/rebased/0",
+        ] {
+            let keys = whole
+                .pointer(object)
+                .and_then(|found| found.as_object())
+                .expect("object")
+                .keys();
+            // Each key removed in turn, then one added.
+            for key in keys.map(Some).chain([None]) {
+                let mut changed = whole.clone();
+                let target = changed
+                    .pointer_mut(object)
+                    .and_then(|found| found.as_object_mut())
+                    .expect("object");
+                match key {
+                    Some(key) => target.remove(key),
+                    None => target.insert("extra".into(), 1.into()),
+                };
+                std::fs::write(&path, changed.to_string()).expect("write");
+                assert!(
+                    matches!(Ledger::load(&path), Err(LedgerError::Parse { .. })),
+                    "{object} {key:?}"
+                );
+            }
+        }
+        std::fs::remove_dir_all(&dir).ok(); // best-effort scratch cleanup
     }
 
     #[test]

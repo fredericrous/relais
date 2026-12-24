@@ -1,4 +1,4 @@
-use super::body::body_lines;
+use super::body::{body_lines, ChangeKind};
 use super::*;
 
 const DAY: i64 = 24 * 60 * 60;
@@ -29,11 +29,18 @@ fn ready() -> Facts {
         handoff_held: Some(Vec::new()),
         ticket_open: Some(false),
         plan_active: Some(false),
-        changed_paths: Some(vec!["src/lib.rs".into()]),
+        changes: Some(vec![modified("src/lib.rs")]),
         reviewed: true,
         contains_base: Some(true),
         reran: false,
         head_age_secs: 0,
+    }
+}
+
+fn modified(path: &str) -> Change {
+    Change {
+        kind: ChangeKind::Modified,
+        path: path.into(),
     }
 }
 
@@ -138,11 +145,12 @@ fn row_held_lines_and_several_merge_after_names_hold() {
     let handoff = with(|f| f.handoff_held = Some(vec!["ask".into()]));
     row(&handoff, line("ask"), Step::Hold);
     let several = with(|f| open(f).body = body_lines("merge-after: a#1, b#2"));
-    row(
-        &several,
-        Class::Held(HoldReason::SeveralMergeAfter),
-        Step::Hold,
-    );
+    let names = [("a", 1), ("b", 2)].map(|(repo, number)| PrName {
+        repo: Some(repo.into()),
+        number,
+    });
+    let held = Class::Held(HoldReason::SeveralMergeAfter(names.to_vec()));
+    row(&several, held, Step::Hold);
     let unreadable = with(|f| open(f).body = body_lines("merge-after: soon"));
     assert_eq!(classify(&unreadable).step(), Step::Hold);
 }
@@ -247,7 +255,7 @@ fn row_unreviewed_code_needs_a_session() {
     row(&code, Class::Unreviewed, Step::NeedSession);
     let docs = with(|f| {
         f.reviewed = false;
-        f.changed_paths = Some(vec!["docs/a.md".into()]);
+        f.changes = Some(vec![modified("docs/a.md")]);
     });
     row(&docs, Class::Ready, Step::Merge);
 }
@@ -297,34 +305,95 @@ fn an_unknown_or_live_owner_never_yields_a_write_step() {
     }
 }
 
+/// Takes one fact away.
+type Hide = fn(&mut Facts);
+
 #[test]
-fn a_fact_that_cannot_be_read_leads_to_no_step() {
-    let unreadable: [fn(&mut Facts); 10] = [
-        |f| f.prs = None,
-        |f| f.unpushed = None,
-        |f| f.uncommitted = None,
-        |f| f.in_base = None,
-        |f| f.handoff_held = None,
-        |f| f.ticket_open = None,
-        |f| open(f).checks = None,
-        |f| open(f).conflicting = None,
-        |f| f.contains_base = None,
-        |f| {
-            f.reviewed = false;
-            f.changed_paths = None;
-        },
+fn a_fact_that_cannot_be_read_leads_to_no_step_and_is_named() {
+    let unreadable: [(Hide, Fact); 10] = [
+        (|f| f.prs = None, Fact::PullRequests),
+        (|f| f.unpushed = None, Fact::Unpushed),
+        (|f| f.uncommitted = None, Fact::Uncommitted),
+        (|f| f.in_base = None, Fact::InBase),
+        (|f| f.handoff_held = None, Fact::HandoffHeld),
+        (|f| f.ticket_open = None, Fact::TicketOpen),
+        (|f| open(f).checks = None, Fact::Checks),
+        (|f| open(f).conflicting = None, Fact::Conflicting),
+        (|f| f.contains_base = None, Fact::ContainsBase),
+        (
+            |f| {
+                f.reviewed = false;
+                f.changes = None;
+            },
+            Fact::Changes,
+        ),
     ];
-    for hide in unreadable {
-        row(&with(hide), Class::Unknown, Step::Leave);
+    for (hide, fact) in unreadable {
+        row(&with(hide), Class::Unknown(fact), Step::Leave);
     }
     let mut origin = unpushed();
     origin.origin = None;
-    row(&origin, Class::Unknown, Step::Leave);
+    row(&origin, Class::Unknown(Fact::Origin), Step::Leave);
     let mut plan = no_pr();
     plan.plan_active = None;
-    row(&plan, Class::Unknown, Step::Leave);
+    row(&plan, Class::Unknown(Fact::PlanActive), Step::Leave);
     let after = with(|f| open(f).body = body_lines("merge-after: a#1"));
-    row(&after, Class::Unknown, Step::Leave);
+    row(&after, Class::Unknown(Fact::MergeAfterMerged), Step::Leave);
+}
+
+#[test]
+fn a_reason_says_what_failed_and_what_is_waited_on() {
+    let failed = FailedStep {
+        step: Step::Push,
+        error: "rejected".into(),
+    };
+    assert_eq!(
+        Class::Unknown(Fact::Checks).reason(),
+        "could not read the PR's checks"
+    );
+    assert_eq!(
+        Class::BackingOff(failed.clone()).reason(),
+        "push failed under an hour ago: rejected"
+    );
+    assert_eq!(
+        Class::FailedTwice(failed).reason(),
+        "push failed twice on this head: rejected"
+    );
+    let several = with(|f| open(f).body = body_lines("merge-after: a#1, #2"));
+    assert_eq!(
+        classify(&several).reason(),
+        "merge-after names several PRs: a#1, #2"
+    );
+    let bare = with(|f| open(f).body = body_lines("merge-after:"));
+    assert_eq!(
+        classify(&bare).reason(),
+        "merge-after cannot be read: (empty)"
+    );
+    assert_eq!(Class::Ready.reason(), "green, contains the base");
+    let handoff = with(|f| f.handoff_held = Some(vec!["\u{1b}[31mask\u{7}".into()]));
+    assert_eq!(classify(&handoff).reason(), "held: ask");
+}
+
+#[test]
+fn events_and_classes_have_stable_names() {
+    let events = [Step::Push, Step::OpenPr, Step::Merge, Step::Hold]
+        .map(|step| step.event().map(Event::name));
+    assert_eq!(
+        events,
+        [
+            Some("stranded_pushed"),
+            Some("stranded_pr_opened"),
+            Some("stranded_merged"),
+            Some("stranded_held"),
+        ]
+    );
+    assert_eq!(Step::Rerun.event(), None);
+    assert_eq!(Class::Unknown(Fact::Origin).name(), "unknown");
+    assert_eq!(Class::Held(HoldReason::Uncommitted).name(), "held");
+    assert_eq!(
+        Class::WaitedTooLong(WaitFor::Draft).name(),
+        "waited-too-long"
+    );
 }
 
 #[test]
@@ -339,17 +408,21 @@ fn the_local_head_is_judged_while_it_holds_unpushed_commits() {
 
 #[test]
 fn failures_hold_back_only_a_step_that_acts() {
+    let failed = FailedStep {
+        step: Step::Merge,
+        error: "no".into(),
+    };
     assert_eq!(
-        after_failures(Class::Ready, Attempt::BackingOff),
-        Class::BackingOff
+        after_failures(Class::Ready, Attempt::BackingOff(failed.clone())),
+        Class::BackingOff(failed.clone())
     );
     assert_eq!(
-        after_failures(Class::Unpushed, Attempt::NeedsSession).step(),
+        after_failures(Class::Unpushed, Attempt::NeedsSession(failed.clone())).step(),
         Step::NeedSession
     );
     assert_eq!(after_failures(Class::Ready, Attempt::Clear), Class::Ready);
     assert_eq!(
-        after_failures(Class::InBase, Attempt::NeedsSession),
+        after_failures(Class::InBase, Attempt::NeedsSession(failed)),
         Class::InBase
     );
 }

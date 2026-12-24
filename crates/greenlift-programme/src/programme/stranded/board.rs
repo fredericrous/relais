@@ -1,6 +1,6 @@
 //! `greenbelay board --json` as the pass reads it, and who still owns a
-//! branch. The parse is strict: a document of another shape is an error, so
-//! a renamed key never reads as "nobody".
+//! branch. A document of another shape is an error, so a renamed key never
+//! reads as "nobody"; keys the pass does not read are ignored.
 
 use std::fmt;
 use std::path::Path;
@@ -13,10 +13,10 @@ use crate::programme::reap;
 const UNRECORDED_GONE_SECS: u64 = 24 * 60 * 60;
 
 /// Why a board could not be read.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 pub enum BoardError {
     /// Not JSON, or a worktree entry of another shape.
-    Shape(String),
+    Shape(serde_json::Error),
     /// No entry with a `worktrees` list for the repository asked about.
     NoRepository,
 }
@@ -30,13 +30,40 @@ impl fmt::Display for BoardError {
     }
 }
 
-impl std::error::Error for BoardError {}
+impl std::error::Error for BoardError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Shape(cause) => Some(cause),
+            Self::NoRepository => None,
+        }
+    }
+}
 
+/// The owner states the board emits; only `gone` says the owner left.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(from = "String")]
 pub enum OwnerState {
     Live,
     Gone,
+    Cleared,
+    Stale,
+    /// The board could not tell, an unreadable record included.
+    Unknown,
+    /// A state this pass does not know: that one entry's owner is unknown.
+    Unrecognised,
+}
+
+impl From<String> for OwnerState {
+    fn from(state: String) -> Self {
+        match state.as_str() {
+            "live" => Self::Live,
+            "gone" => Self::Gone,
+            "cleared" => Self::Cleared,
+            "stale" => Self::Stale,
+            "unknown" => Self::Unknown,
+            _ => Self::Unrecognised,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -72,7 +99,7 @@ pub struct BoardBranch {
 }
 
 /// An `Option` whose key has to be present.
-fn nullable<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+pub(super) fn nullable<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
 where
     D: Deserializer<'de>,
     T: Deserialize<'de>,
@@ -82,8 +109,7 @@ where
 
 /// The entries of `repo` in the output of `greenbelay board --json`.
 pub fn parse_board(board: &str, repo: &Path) -> Result<Vec<BoardBranch>, BoardError> {
-    let shape = |cause: serde_json::Error| BoardError::Shape(cause.to_string());
-    let document: serde_json::Value = serde_json::from_str(board).map_err(shape)?;
+    let document: serde_json::Value = serde_json::from_str(board).map_err(BoardError::Shape)?;
     let here = reap::canonical(repo);
     let boards = match document {
         serde_json::Value::Array(rows) => rows,
@@ -99,7 +125,7 @@ pub fn parse_board(board: &str, repo: &Path) -> Result<Vec<BoardBranch>, BoardEr
         })
         .and_then(|mut entry| entry.get_mut("worktrees").map(serde_json::Value::take))
         .ok_or(BoardError::NoRepository)?;
-    serde_json::from_value(worktrees).map_err(shape)
+    serde_json::from_value(worktrees).map_err(BoardError::Shape)
 }
 
 /// What relais's own record of a session says.
@@ -159,10 +185,18 @@ pub fn judge_owner(
             SessionRecord::Missing => *age > UNRECORDED_GONE_SECS,
             SessionRecord::Running | SessionRecord::Unreadable => false,
         });
-    if state == Some(OwnerState::Gone) || all_gone {
-        Owner::Gone
-    } else {
-        Owner::Unknown
+    match state {
+        Some(OwnerState::Gone) => Owner::Gone,
+        // The sessions speak only for a branch the board gives no owner.
+        None if all_gone => Owner::Gone,
+        None
+        | Some(
+            OwnerState::Live
+            | OwnerState::Cleared
+            | OwnerState::Stale
+            | OwnerState::Unknown
+            | OwnerState::Unrecognised,
+        ) => Owner::Unknown,
     }
 }
 
@@ -215,6 +249,59 @@ mod tests {
         assert_eq!(judged(&live, SessionRecord::Missing), Owner::Live);
         let gone = entry(json!({"state": "gone", "session": "s"}), &[("s", 9)]);
         assert_eq!(judged(&gone, SessionRecord::Missing), Owner::Gone);
+    }
+
+    /// The shape `greenbelay board --json` prints, keys the pass ignores
+    /// included, with one entry per owner state.
+    #[test]
+    fn every_owner_state_of_a_captured_board_is_read() {
+        let owned = |branch: &str, owner: Value| {
+            json!({
+                "path": "/r-wt", "branch": branch, "merged": false, "plans": [],
+                "tickets": [], "tip_age_secs": null, "programme_ticket": null,
+                "sessions": [{"id": "99d99e6e", "last_seen_secs": 200_000}],
+                "owner": owner, "pushed": null,
+            })
+        };
+        let state = |state: &str| {
+            json!({"session": "4a8a451a", "name": "a session", "ref": null,
+                   "pid": 59873, "state": state, "claimed_at": 1_798_100_431})
+        };
+        let board = json!([{"repo": "r", "path": "/r", "landed": [], "worktrees": [
+            owned("live", state("live")),
+            owned("gone", state("gone")),
+            owned("cleared", state("cleared")),
+            owned("stale", state("stale")),
+            owned("unknown", json!({"state": "unknown", "record": "unreadable"})),
+            owned("later", state("asleep")),
+            owned("nobody", Value::Null),
+        ]}]);
+        let found: Vec<(String, Owner)> = parse_board(&board.to_string(), Path::new("/r"))
+            .expect("parse")
+            .iter()
+            .map(|entry| (entry.branch.clone(), judged(entry, SessionRecord::Ended)))
+            .collect();
+        let expected = [
+            ("live", Owner::Live),
+            ("gone", Owner::Gone),
+            ("cleared", Owner::Unknown),
+            ("stale", Owner::Unknown),
+            ("unknown", Owner::Unknown),
+            ("later", Owner::Unknown),
+            ("nobody", Owner::Gone),
+        ]
+        .map(|(branch, owner)| (branch.to_string(), owner));
+        assert_eq!(found, expected);
+    }
+
+    #[test]
+    fn a_running_record_or_a_claim_beats_an_undecided_owner() {
+        for state in ["cleared", "stale", "unknown"] {
+            let entry = entry(json!({"state": state}), &[("s", 9)]);
+            assert_eq!(judged(&entry, SessionRecord::Running), Owner::Live);
+            let claimed = judge_owner(Some(&entry), &|_| SessionRecord::Ended, Some(true), NOW);
+            assert_eq!(claimed, Owner::Live);
+        }
     }
 
     #[test]
@@ -290,11 +377,8 @@ mod tests {
             json!([{"path": "/r"}]),
             json!({"repos": []}),
         ] {
-            assert_eq!(
-                parse_board(&other.to_string(), repo),
-                Err(BoardError::NoRepository),
-                "{other}"
-            );
+            let parsed = parse_board(&other.to_string(), repo);
+            assert!(matches!(parsed, Err(BoardError::NoRepository)), "{other}");
         }
         for worktrees in [
             json!({}),
@@ -302,7 +386,7 @@ mod tests {
             json!([{"path": null, "branch": "b", "sessions": [], "owner": null}]),
             json!([{"branch": "b", "sessions": [], "owner": null, "pushed": null}]),
             json!([{"path": null, "branch": "b", "sessions": [], "pushed": null,
-                    "owner": {"state": "asleep"}}]),
+                    "owner": {}}]),
         ] {
             let board = json!([{"path": "/r", "worktrees": worktrees}]).to_string();
             assert!(
