@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f297-idle-quiet-watch-costs-less
 repos: [relais]
 adrs: []
@@ -72,7 +72,7 @@ All three are safe and are built:
 
 ## Phases
 
-- [ ] Phase 1 — the watcher parses less and polls slower when quiet:
+- [x] Phase 1 — the watcher parses less and polls slower when quiet:
   `crates/relais/src/quiet.rs`. An `EntryCache` (id → stamp, parsed entry)
   pruned to the files present; `poll` takes it. The stamp is taken before
   the file is read (a write in between costs one extra read, never a stale
@@ -85,7 +85,7 @@ All three are safe and are built:
   replaced by garbage with the same stamp still yields the old entry; a
   changed stamp yields the new one); the `Pacer` is busy, idle after 8 quiet polls, and busy again after one
   event; `POLL_IDLE` is under the 2 s announcement bound.
-- [ ] Phase 2 — a headless session starts no watcher:
+- [x] Phase 2 — a headless session starts no watcher:
   `claude-plugin/hooks/register.ts`, `claude-plugin/hooks/fx.ts`,
   `claude-plugin/tests/spawn.test.ts`, `claude-plugin/tests/support.ts`
   (answers `session.surfaces` with `['terminal']` unless a test scripts `[]`,
@@ -97,21 +97,27 @@ All three are safe and are built:
   Tests, asserting on `engine.calls.quiet` (not `calls.spawn`): one when
   `surfaces()` throws; none with no surfaces; one after attach; one at start with a terminal; still one after an
   attach on top of a terminal.
-- [ ] Phase 3 — docs and release note: `docs/quiet-runs.md` (the pace and
+- [x] Phase 3 — docs and release note: `docs/quiet-runs.md` (the pace and
   the headless rule) and a fragment under `changes/`, from
   `amont changelog new`.
 
 ## Verification
 
-| Check | Input | Expected |
-| --- | --- | --- |
-| CPU, before | origin/main binary, 17 live entries with static logs, 60 s | recorded |
-| CPU, after | branch binary, same fixture, 60 s | at most one third of before |
-| New run latency | branch binary idle, an entry added | `started` within 2 s |
-| Rust tests | `cargo test -p relais quiet` | pass |
-| Plugin tests | the plugin's test suite | pass |
-| Headless, real host | `claude -p` with the branch plugin, `pgrep -fl 'quiet watch'` under that session while it runs | no watcher |
-| Interactive, real host | a terminal session with the branch plugin, then one quiet run | one watcher; the quiet row appears within 2 s plus the anti-flash delay |
+Bench: `/tmp/f297-bench/scripts/bench.sh` (one watcher, its own
+`QUIET_ACTIVE_DIR`, 17 entries whose pid is a live `sleep`, static logs, CPU
+read with `ps -o time=` after 60 s), the two binaries run one after the other
+on the same host (load about 10–17).
+
+| Check | Input | Expected | Observed |
+| --- | --- | --- | --- |
+| CPU, before | origin/main 332592ad01 release binary, the bench, 60 s | recorded | 0.56 s (an earlier run at lower load: 0.33 s) |
+| CPU, after | branch release binary, the bench, 60 s | at most one third of before | 0.14 s, 25% of before; 46 events, 17 `started`, as before |
+| New run latency | idle watcher (5 s with nothing), an entry renamed in | `started` within 2 s | 800 ms after (366 ms before) |
+| Dead run end | idle watcher, the run's pid killed with no `ended` | `ended` within 2 s | 1737 ms after (1046 ms before) |
+| Rust tests | `cargo test -p relais --lib quiet` | pass | 21 passed |
+| Plugin tests | `claude plugin test` in `claude-plugin/` | pass | 649 pass, 0 fail; `claude plugin validate` passed |
+| Headless, real host | `claude -p --plugin-dir claude-plugin`, installed relais plugin disabled, `pgrep -P <claude pid> -f 'quiet watch'` 15 s in | no watcher | 0; control (installed plugin, same command) 1; the branch plugin was loaded (its `relais learn cycle` child) |
+| Interactive, real host | Claude Code 2.1.358 in tmux, branch plugin, one prompt; then an entry for that session renamed into `~/.local/state/quiet/active` (a live writer pid appending a line every 0.5 s), later closed with `ended` | one watcher; the row within 2 s plus the anti-flash | 1 `relais quiet watch` child; the row `amont · f297probe` with its lines drawn 1436 ms after the entry appeared |
 
 ## Non-goals
 
@@ -119,8 +125,48 @@ All three are safe and are built:
   three cuts already remove.
 - No change to the entry format or to amont's writers.
 
+## Features
+
+- `watch-quiet-runs`: `plugin:session.start` qualified (only a session that
+  draws starts a watcher), `plugin:session.attach` added, two Rules added.
+  `claude-plugin/hooks/register.ts` stays out of its `code`: it already
+  belongs to `work-programme-tickets` and its hooks have no symbol to split by.
+
 ## Code review
 
 - relais: backend, lang:rust, lang:typescript (unix, tui left out: no command-line output, flag or protocol line changes)
+
+## Decision log
+
+- 2026-12-24: Phase 2 reads `e.surface` from the `session.start` input
+  (documented as `$.session.surfaces()[0]`, null for `-p` and the SDK)
+  instead of calling `fx.session.surfaces()`: no extra async call, nothing
+  that can throw, so `fx.ts` and the harness need no surfaces answer. An
+  absent field (an engine that does not say) starts the watcher, which
+  replaces the planned throwing-`surfaces()` test. The CI pin, Claude Code
+  2.1.291, knows `session.attach` (checked in its binary).
+- 2026-12-24: the entry cache is a field of `Runs`, which became a struct,
+  instead of an `EntryCache` passed to `poll`: `poll`'s signature and its
+  existing tests stay as they were.
+- 2026-12-24: the pace takes a `PollActivity` enum (review round 1), and
+  `watch` takes its wait from a private `step()` the tests drive.
+- 2026-12-24: the size gate warns on `register.ts`'s `register` function
+  (539 lines; it was over 520 before this branch); deliberate: the two
+  added hooks belong beside the others, and splitting it is not this
+  ticket.
+
+## Implementation review
+
+- implementation-review (opus): round 1 approve-with-changes, 2 blocking (flag arguments, `e`) fixed; Delta approve-with-changes, Rule wording fixed; confirming Delta: no new blocker, its plan items (status, results, Decision log, Features) closed here.
+- backend (sonnet): round 1 approve-with-changes, 3 fixed (tested `step`, inode test, attach error kept); Delta approve.
+- lang:rust (sonnet): round 1 approve-with-changes, 3 fixed (`Rc<Entry>`, private `Pacer`, enum); Delta: doc link to a private item fixed; confirming Delta approve.
+- lang:typescript (sonnet): round 1 approve, no findings.
+
+## Outcome
+
+All three cuts are built. An idle watcher's CPU over 60 s fell from 0.56 s to
+0.14 s on the same fixture. A headless session starts none (0 against 1),
+and an interactive pane still draws a new run in 1.4 s.
+
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,lang:typescript,tui,unix body-sha=4aa2f8c8de8f -->
