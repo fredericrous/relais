@@ -1,0 +1,16 @@
+greengate-provenance-v1
+commit f6f06f2443a4195808414e55430c9f2769ea811a
+tree dd57cb46272f35a6ad3079886eac734704e62d3a
+canon 5f4802fbcf17aef8841051130f440439a43ddabf
+patch e883066deae8c7c4ec646c34ad389fa38f5abec2
+plan docs/plans/2026-12-23-outside-tools-read-both-names.md e61b96957a444bb513f7edd15518f95e552f83b54529ddfcd5dc280af002a97c
+review reviewed d3b40be42c1f2933fd3828935ec25c5ae70f47b78e320c94767da258a97c89c7
+preview not-required
+producer greenbelay 6.37.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAmLWcbZTbWTpchVglChonRyEYntAVsJIRvNVWUOEJVo
+takk+9cBzilE65dEc/yxQNOWTR8ljhrx/WkrAMZ3edAA==
+-----END SSH SIGNATURE-----
