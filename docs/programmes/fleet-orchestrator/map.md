@@ -173,8 +173,6 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   GitHub-hosted repositories, beside t59).
 - Moved from homelab-offload on 2026-12-23, when it wound down (a session in
   an actor is this map's now, so its sandbox and spend are too):
-  [polar-plow](polar-plow-sandbox-adapts-from-denials.md) (the sandbox adapts from
-  denials; hitl, was t11),
   [broad-poppy](broad-poppy-actor-image-shared-state-primary.md) (an actor's spend reaches
   the shared counter, held on relais-fabric's spend slice; was t48, and lanky-bay
   builds on it), and the actor denials work: [good-moon](good-moon-coordinator-reads-gateway-log.md),
