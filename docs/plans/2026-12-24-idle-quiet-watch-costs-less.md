@@ -111,7 +111,7 @@ on the same host (load about 10–17).
 | Check | Input | Expected | Observed |
 | --- | --- | --- | --- |
 | CPU, before | origin/main 332592ad01 release binary, the bench, 60 s | recorded | 0.56 s (an earlier run at lower load: 0.33 s) |
-| CPU, after | branch release binary, the bench, 60 s | at most one third of before | 0.14 s, 25% of before; 46 events, 17 `started`, as before |
+| CPU, after | branch release binary (built at the first code commit; the review refactor after it changes no behaviour), the bench, 60 s | at most one third of before | 0.14 s, 25% of before; two more interleaved pairs: 0.51 → 0.16 s (31%), 0.68 → 0.13 s (19%); 46 events, 17 `started`, as before |
 | New run latency | idle watcher (5 s with nothing), an entry renamed in | `started` within 2 s | 800 ms after (366 ms before) |
 | Dead run end | idle watcher, the run's pid killed with no `ended` | `ended` within 2 s | 1737 ms after (1046 ms before) |
 | Rust tests | `cargo test -p relais --lib quiet` | pass | 21 passed |
