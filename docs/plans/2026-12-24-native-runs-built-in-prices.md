@@ -73,7 +73,7 @@ already exist in relais, and this makes every command read them.
   price`.
 
 ## Phases
-- [ ] Phase 1 — the two rows, the date label and the header:
+- [x] Phase 1 — the two rows, the date label and the header:
   `crates/greenlift-core/src/orchestration/pricing.rs`. `price_table_of`
   applies `with_built_in_defaults()`, `load_machine_pricing` goes and
   `native usage` reads the same table: `crates/relais/src/cli/ctx.rs`,
@@ -97,18 +97,29 @@ already exist in relais, and this makes every command read them.
 
 ## Verification
 - Core test: one million tokens of each kind on each new model → $18.60 for
-  Sonnet 5.6, $37.20 for Opus 5.6, and $61.20 for Opus 5.6 in fast mode.
+  Sonnet 5.6, $37.20 for Opus 5.6, and $61.20 for Opus 5.6 in fast mode →
+  **passed** (`greenlift-core`); rates read on the live page 2026-12-24.
 - `relais run` through the binary, no `[pricing]` table, alias last observed
   as `claude-sonnet-5-6` → passes the preflight and books a known cost. The
-  same run with the alias last observed as a made-up model → `native_unpriced`.
-- Preflight, no `[pricing]` table, alias never observed → a warning, no refusal.
+  same run with the alias last observed as a made-up model → `native_unpriced` →
+  **passed**: $0.0003 booked, then exit 3 with no worker launched.
+- Preflight, no `[pricing]` table, alias never observed → a warning, no refusal →
+  **passed**.
 - `relais usage import`, no `[pricing]` table, a `claude-sonnet-5-6` transcript →
-  a known cost.
+  a known cost → **passed**: 210 micro-USD, labelled `relais built-in 2026-12-24`.
 - `relais native usage` with no `[pricing]` table on `claude-sonnet-5-6` → a
-  cost event with an amount; on a made-up model → unknown, naming the model.
-- A machine entry for a built-in model → its rate is the one booked.
+  cost event with an amount; on a made-up model → unknown, naming the model →
+  **passed**.
+- A machine entry for a built-in model → its rate is the one booked →
+  **passed**.
 - `relais doctor` on this machine with the built binary → no pricing warning
-  for `claude-sonnet-5-6`, `claude-opus-5-6` or `claude-fable-5-2`.
+  for `claude-sonnet-5-6`, `claude-opus-5-6` or `claude-fable-5-2` →
+  **passed**: "every model in use in the last 30 days has a price"; the
+  installed 0.119.0 warns on `claude-fable-5-2` and `claude-opus-5-6`.
+- The fallback removed from the loader → the run, usage and import tests
+  **failed**, as they should.
+- `cargo test --workspace` → **passed** but for 3 Ctrl-C tests of the programme
+  commands, which fail only in a detached run and pass attached.
 - Phase 2: the installed `relais --version` is the release, and each held
   ticket's `rearm` exits 0.
 
@@ -119,5 +130,18 @@ already exist in relais, and this makes every command read them.
 - 2026-12-24 — the fallback sits in the one loader every command shares, not
   in the native path alone, because two tables would book a worker's cost and
   a session's cost at different coverage.
+- 2026-12-24 — the merge lives in `MachineSettings::price_table()`
+  (`crates/greenlift-policy/src/policy/machine.rs`), which the router
+  (`crates/greenlift-routing/src/router/state.rs`) calls too, because the review
+  found it written three times.
+- 2026-12-24 — the fast-mode reason is reworded after all: two reviewers read it
+  as claiming an entry that may not exist, and the plugin reads only its first
+  word.
+
+## Implementation review
+- implementation-review (opus): approve-with-changes; docs and records fixed. Delta:
+  approve-with-changes, both left were this commit (111k + 48k).
+- backend (sonnet): approve-with-changes, 2 low fixed. Delta: approve (61k + 25k).
+- lang:rust (sonnet): approve-with-changes, 1 low fixed. Delta: approve (67k + 24k).
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=f484b628cefa -->
