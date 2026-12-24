@@ -86,7 +86,7 @@ the ticket `good-moon-coordinator-reads-gateway-log`). No map edit.
 
 ## Implementation review
 - implementation-review (opus): approve; contradiction, wording, lost-lines, gist lines fixed; 92k, 30k, 24k, 90k, 72k.
-- backend (sonnet): approve; restart, empty selector fixed; deliberate: good-moon, t64 (other tickets), empty selector not repeated in t51.
+- backend (sonnet): approve; restart, empty selector fixed; deliberate: good-moon, t64 (other tickets), empty selector not repeated in t51; deliberate: stderr hint, third Unknown case in gist.
 - lang:rust (sonnet): approve; `read` link fixed; 44k/15 s, Delta 18k/11 s.
 
 ## Full reviews (reference)
