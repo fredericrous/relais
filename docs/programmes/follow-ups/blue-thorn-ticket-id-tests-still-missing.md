@@ -18,3 +18,24 @@ Phase 1 tests of the ticket-id allocator plan that were not written: a ref-only 
 ## Answer looks like
 
 The three tests added and passing; the kept redraw behaviour pinned by a test.
+
+## Handoff
+
+2026-12-24, held on two relais runs that did not end accepted.
+
+- Plan: `docs/plans/2026-12-24-ticket-id-tests-still-missing.md` (panel passed; Codex
+  not run, usage limit). Phase 1 is committed on this branch and is not reviewed yet.
+- `run-663582ffdee51-126fe` ended `cancelled`: the worker's wall time ran out while its
+  own test gate waited on a loaded host. Its candidate is the committed change.
+- `run-66359250ba208-118b9` verified that candidate and ended `needs_decision`
+  (`verification_gap`: no recorded verdict for `pre-commit-cargo-fmt`). In its log the
+  four new tests pass and the greengate test did not skip. The suite's one failure is
+  `a_held_event_is_judged_again_once_by_the_pass_after_rearm_rerun`, the flake of ticket
+  `nomad-lava-the-rearm-rerun-drive-test-is-flaky-under-load`. No decision is recorded.
+- The plan commit's background rehearsal was stopped by hand to free a host slot.
+
+Next, in order: answer the open decision; run the plan's Verification (both mutations of
+`ids.rs`, the missing-greengate cases, `GIT_HOOKS_BIN=/usr/bin/false`,
+`make lint-windows`, clippy, which the commit deferred); one `mutants.yaml` dispatch;
+the Resolution; the reviews of F4b (implementation-review, backend, lang:rust,
+platform); then the pull request, reading test 1 in the macOS and Ubuntu logs.
