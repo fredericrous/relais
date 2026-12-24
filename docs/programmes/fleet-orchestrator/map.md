@@ -76,12 +76,12 @@ actor.
 2026-12-23: t62 closed (PR #1283): on relais 0.116.0 the tick's hourly reap
 writes `reap.log` with its header and each kept worktree's gate; t44's three
 worktrees were already gone (swept 2026-12-16). Filed from its answer:
-[bare-farm-pass-survives-removed-worktree](bare-farm-pass-survives-removed-worktree.md)
-(a pass survives a worktree removed mid-pass); in relais follow-ups
-[f301](../follow-ups/rainy-magpie-brew-cleanup-old-relais.md)
-(remove the 0.115.0 keg); in skills follow-ups t33 (the sweep removes a
-live, claimed, commitless worktree); in greenspotter follow-ups f10 (the
-cli-probe 600 s build deadline on a loaded host).
+[bare-farm](bare-farm-pass-survives-removed-worktree.md) (a drive pass
+survives a worktree removed mid-pass; afk); in relais follow-ups
+[rainy-magpie](../follow-ups/rainy-magpie-brew-cleanup-old-relais.md)
+(remove the 0.115.0 keg); in skills follow-ups t33 (greenharness/skills#142,
+merged); in greenspotter follow-ups f10 (greenharness/greenspotter#103,
+merged).
 
 2026-12-23: the person added the laptop-closed goal to the Destination (two
 peer ticks, homelab and laptop, no leader) and wound down homelab-offload;
@@ -140,7 +140,7 @@ Steps only the person can run:
   the drive relaunches them.
 
 The programme stays `approved`, not `done`, until t19, t47, t51, t56 to
-t60, t63 to t66, t68 to t72 and bare-farm-pass-survives-removed-worktree close.
+t60, t63 to t66 and bare-farm-pass-survives-removed-worktree close.
 
 Spend: the daily ceiling was lifted by the person on 2026-12-08 and
 2026-12-09; t28 and t34 replace it with a graded budget once installed.
@@ -194,6 +194,6 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
 - Supervisors for Windows hosts, or Linux hosts outside the cluster: the
   Mac and the homelab cluster are the places a tick runs.
 - A long-lived Claude session that supervises the fleet.
-- Removing the old relais 0.115.0 Homebrew keg on this Mac: a host chore, not
-  a tick job. Filed as relais follow-up
-  [f301](../follow-ups/rainy-magpie-brew-cleanup-old-relais.md), not here.
+- Removing the old relais 0.115.0 Homebrew keg on this Mac: a host chore, not a
+  tick job. Filed as relais follow-up
+  [rainy-magpie](../follow-ups/rainy-magpie-brew-cleanup-old-relais.md).
