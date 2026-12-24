@@ -111,7 +111,7 @@ for the whole host, none while load shuts it. This branch starts from
 | test: `slots --once` with one live run seeded in a store | `event runs: 1 of N running`, nothing written | `1 of 3 running`, state tree unchanged |
 | test: `slots --once` with one corrupt store | row on stdout with `(1 map unreadable)`, its path on stderr, exit 0 | pass; an unlistable `drive` directory leaves the row out |
 | pilot: built binary, `relais slots --once` on this host while an event run is live, against a hand count | equal, at least 1 | 0 of 5, equal to the hand count of 0. No live run was possible: the orchestrator stop is on until this ships. The count of a real drive is the 5 of 5 above |
-| `make check` gates | green | clippy and the commit gates green; the push gates run at the land |
+| `make check` gates | green | clippy and the commit gates green; `make lint-windows` failed on a Unix-only variant in the first CI run, then green after the fix |
 
 ## Rollback
 
