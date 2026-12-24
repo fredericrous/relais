@@ -40,6 +40,7 @@ pub mod render;
 pub mod repos;
 pub(crate) mod sections;
 pub mod session_state;
+pub mod start_order;
 pub mod sweep_spawn;
 pub mod wants;
 pub mod watch;

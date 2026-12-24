@@ -68,6 +68,10 @@ impl Dues {
             .filter(|due| self.is_later(*due))
     }
 
+    pub(super) fn of_ticket(&self, id: &str) -> Option<chrono::NaiveDate> {
+        self.by_ticket.get(id).copied()
+    }
+
     /// Whether `due` is after the day the pass began on.
     pub(super) fn is_later(&self, due: chrono::NaiveDate) -> bool {
         due > self.today

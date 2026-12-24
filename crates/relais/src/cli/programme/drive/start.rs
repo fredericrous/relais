@@ -4,81 +4,82 @@ use super::super::repos::{Asker, Cloner};
 use super::super::CliError;
 use super::eligible::{capacity_line, pass_log};
 use super::pass::{command, first_line};
-use super::{alive, CapacityAnswer, Pass, PROBE_WALL};
+use super::{alive, CapacityAnswer, Pass, Started, PROBE_WALL};
 use greenlift_core::disk::DiskProbe;
 use greenlift_programme::programme::budget;
 use greenlift_programme::programme::bumps::{Bumps, TicketRef};
+use greenlift_programme::programme::capacity::{LoadShut, Priority};
 use greenlift_programme::programme::drive::{self, Event, EventKind};
 use greenlift_programme::programme::launch::record;
 use greenlift_programme::programme::model::MapStatus;
 use greenlift_programme::programme::repos::Held;
+use greenlift_programme::programme::start_order::{Candidate, Room};
 use greenlift_programme::programme::worktree_budget;
 
 /// How far one ticket's start went.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Start {
-    /// Its claim was asked for, whatever came of it.
-    Tried,
-    /// A repository it needs is not there: nothing was claimed.
-    NoRepository,
+pub(super) enum Start {
+    Launched,
+    /// Its claim was refused, a signal came, or a repository it needs is
+    /// not there: no session runs.
+    Skipped,
+    /// It was claimed and its launch failed; the claim is released.
+    Failed,
 }
 
 impl Pass<'_> {
-    /// The bump phase (f205): the queued ready tickets start first, at the
-    /// slots `capacity --bumped` frees, never over the worktree budget.
-    fn start_bumped(&mut self) -> Result<(), CliError> {
-        let queued = self.queued_ids();
-        let bumped: Vec<String> = self
-            .ready
-            .iter()
-            .filter(|id| queued.contains(id))
-            .cloned()
-            .collect();
-        if bumped.is_empty() || (self.interrupted)() {
-            return Ok(());
+    /// Starts one ticket of the walk, or says it would in a dry run.
+    pub(super) fn start_candidate(
+        &mut self,
+        one: &Candidate,
+        room: &Room,
+    ) -> Result<Start, CliError> {
+        let id = &one.id;
+        let started = if self.dry_run {
+            if self.events.released.contains_key(id) {
+                self.report.say(format!("released {id}: would launch"));
+            }
+            self.say_would_clone(id);
+            let tier = one.tier.word();
+            self.report.say(format!("would launch {id} ({tier})"));
+            self.report.launched += 1;
+            Start::Launched
+        } else {
+            self.start_live(one, room)?
+        };
+        if started == Start::Launched {
+            self.report.starts.push(Started {
+                id: id.clone(),
+                tier: one.tier.word(),
+                order: room.launched.saturating_add(1),
+            });
         }
-        let budget = self.worktree_budget();
-        let admissible = budget
-            .as_ref()
-            .map_or(bumped.len(), |budget| budget.allowed.min(bumped.len()));
-        let answer: CapacityAnswer = self.ask(
-            &["programme", "capacity"],
-            &["--dir", &self.dir_arg, "--json", "--bumped"],
-        )?;
-        let take = answer.free.min(admissible);
-        for id in bumped.iter().take(take) {
-            if (self.interrupted)() {
-                break;
-            }
-            let key = self.queue_key(id);
-            if self.dry_run {
-                self.say_would_clone(id);
-                self.report.say(format!("would launch {id} (bumped)"));
-                self.report.launched += 1;
-                self.ready.retain(|ready| ready != id);
-                continue;
-            }
+        Ok(started)
+    }
+
+    fn start_live(&mut self, one: &Candidate, room: &Room) -> Result<Start, CliError> {
+        let key = self.queue_key(&one.id);
+        let bumped = self.ranks.bumped.contains_key(&one.id);
+        if bumped {
             self.report.say(format!("starting bumped {key}"));
-            let before = self.launched;
-            self.start_one(id)?;
-            if self.launched > before {
-                self.settle_bump(id, answer.free, take);
-            } else {
-                self.journal_bump(
-                    "ticket_bump_failed",
-                    &key,
-                    &[("reason", "claim or launch did not start it".into())],
-                );
-            }
-            // Started or failed, it was tried: the normal phase does not retry it.
-            self.ready.retain(|ready| ready != id);
         }
-        Ok(())
+        let started = self.start_one(&one.id)?;
+        if started == Start::Launched {
+            self.settle_bump(&one.id, room.left());
+        } else if bumped {
+            self.journal_bump(
+                "ticket_bump_failed",
+                &key,
+                &[("reason", "claim or launch did not start it".into())],
+            );
+        }
+        Ok(started)
     }
 
     /// A launched ticket that was queued leaves the queue and its launch is
-    /// journalled with who bumped it and why. Any other ticket is a no-op.
-    fn settle_bump(&mut self, id: &str, free: usize, take: usize) {
+    /// journalled with who bumped it, why, and the `free` places it found.
+    /// Any other ticket is a no-op.
+    fn settle_bump(&mut self, id: &str, free: u32) {
         let key = self.queue_key(id);
         let Ok(ticket) = TicketRef::parse(&key) else {
             return;
@@ -96,82 +97,33 @@ impl Pass<'_> {
                     ("by", entry.by.into()),
                     ("why", entry.why.into()),
                     ("free", free.into()),
-                    ("take", take.into()),
                 ],
             ),
         }
     }
 
-    /// Capacity, then claim and start each ticket it allows.
-    pub(super) fn start_ready(&mut self) -> Result<(), CliError> {
-        if self.ready.is_empty() || (self.interrupted)() {
-            return Ok(());
-        }
-        self.start_bumped()?;
-        if self.ready.is_empty() {
-            // Only bumped tickets were ready: what is unclaimed is nothing.
-            if self.launched > 0 && !self.dry_run {
-                self.record_demand(0);
-            }
-            return Ok(());
-        }
-        let normal_from = self.launched;
-        let budget = self.worktree_budget();
-        // A map the budget holds back publishes only the demand it can run,
-        // so standing maps do not yield slots to it (ADR-0017).
-        let admissible = budget.as_ref().map_or(self.ready.len(), |budget| {
-            budget.allowed.min(self.ready.len())
-        });
+    /// The host as `programme capacity` reads it. An approved map's
+    /// `admissible` ready tickets are recorded as demand by the ask.
+    pub(super) fn ask_capacity(&self, admissible: usize) -> Result<CapacityAnswer, CliError> {
         let count = admissible.to_string();
         let mut tail = vec!["--dir", &self.dir_arg, "--json"];
-        if !self.dry_run {
+        if !self.dry_run && self.priority() == Priority::Ticket {
             tail.extend(["--ready", &count]);
         }
-        let answer: CapacityAnswer = self.ask(&["programme", "capacity"], &tail)?;
-        let take = answer.free.min(admissible);
-        self.note_budget(budget.as_ref(), take, answer.free);
-        let launched_before = self.launched;
-        let mut failure = None;
-        let mut tried = 0;
-        for id in &self.ready.clone() {
-            if tried == take || (self.interrupted)() {
-                break;
-            }
-            tried += 1;
-            if self.dry_run {
-                if self.events.released.contains_key(id) {
-                    self.report.say(format!("released {id}: would launch"));
-                }
-                self.say_would_clone(id);
-                self.report.say(format!("would launch {id}"));
-                self.report.launched += 1;
-            } else {
-                let before = self.launched;
-                match self.start_one(id) {
-                    Ok(Start::Tried) => {}
-                    // It took no slot: the next ticket gets its turn.
-                    Ok(Start::NoRepository) => tried -= 1,
-                    Err(error) => {
-                        failure = Some(error);
-                        break;
-                    }
-                }
-                if self.launched > before {
-                    self.settle_bump(id, answer.free, take);
-                }
-            }
-        }
-        if !self.dry_run {
-            self.log_capacity(&answer, launched_before, budget.as_ref().map(|b| b.allowed));
-        }
-        if let Some(error) = failure {
-            return Err(error);
-        }
-        if self.launched > 0 {
-            // What is still unclaimed stops counting the launched as demand.
-            self.record_demand(admissible.saturating_sub(self.launched - normal_from));
-        }
-        Ok(())
+        self.ask(&["programme", "capacity"], &tail)
+    }
+
+    /// Whether the worktree budget still admits a start. `at_first` is the
+    /// budget the walk opened with; it is read again, since another map of
+    /// the repository may have started tickets since.
+    pub(super) fn has_worktree_room(&mut self, at_first: Option<&worktree_budget::Budget>) -> bool {
+        let Some(at_first) = at_first else {
+            return true;
+        };
+        self.report.launched < at_first.allowed
+            && self
+                .worktree_budget()
+                .is_none_or(|budget| budget.allowed > 0)
     }
 
     /// Records the map's remaining unclaimed ready count as demand.
@@ -193,20 +145,19 @@ impl Pass<'_> {
 
     /// The pass's capacity answer, one `pass.log` line (f109), so the wait of
     /// ready tickets can be counted later: `capacity ready=R free=F demand=D
-    /// cushion=C launched=L`, and ` yielded=<slugs>` when a standing map
-    /// left slots to ticket maps.
-    fn log_capacity(
+    /// cushion=C launched=L`, ` yielded=<slugs>` when a standing map left
+    /// places to ticket maps, and ` shut=load:<load>>=<limit>` when load
+    /// shut the host slots.
+    pub(super) fn log_capacity(
         &mut self,
         answer: &CapacityAnswer,
-        launched_before: usize,
+        shut: Option<LoadShut>,
         budget: Option<usize>,
     ) {
-        let line = capacity_line(
-            self.ready.len(),
-            answer,
-            self.launched.saturating_sub(launched_before),
-            budget,
-        );
+        let mut line = capacity_line(self.ready.len(), answer, self.launched, budget);
+        if let Some(shut) = shut {
+            line.push_str(&format!(" shut=load:{:.0}>={}", shut.load, shut.limit));
+        }
         if let Err(error) = pass_log(&self.own_dir, &line) {
             self.warn(format!("could not write pass.log: {error}"));
         }
@@ -242,11 +193,12 @@ impl Pass<'_> {
 
     /// Says a pass the budget caps, and pages it once per episode: capped is
     /// the budget starting fewer than the ready tickets the host would take.
-    fn note_budget(&mut self, budget: Option<&worktree_budget::Budget>, take: usize, host: usize) {
+    pub(super) fn note_budget(&mut self, budget: Option<&worktree_budget::Budget>, host: u32) {
         let ready = self.ready.len();
-        let capped = budget.filter(|budget| budget.allowed < ready.min(host));
+        let takes = ready.min(usize::try_from(host).unwrap_or(usize::MAX));
+        let capped = budget.filter(|budget| budget.allowed < takes);
         if let Some(budget) = capped {
-            let line = budget.line(take, ready);
+            let line = budget.line(self.report.launched, ready);
             if !self.dry_run {
                 eprintln!("relais: {}: {line}", self.slug);
                 if let Err(error) = pass_log(&self.own_dir, &line) {
@@ -319,7 +271,7 @@ impl Pass<'_> {
     fn start_one(&mut self, id: &str) -> Result<Start, CliError> {
         // Held until the claim is written: from then on the claim keeps them.
         let Some(repositories) = self.with_repositories(id) else {
-            return Ok(Start::NoRepository);
+            return Ok(Start::Skipped);
         };
         super::super::claim_cli::heal_merge_driver(std::path::Path::new(&self.dir_arg));
         let claimed = self.run(
@@ -337,12 +289,12 @@ impl Pass<'_> {
         if claimed.code != 0 {
             let reason = claimed.stderr.lines().next().unwrap_or("not claimed");
             self.report.say(format!("skipped {id}: {reason}"));
-            return Ok(Start::Tried);
+            return Ok(Start::Skipped);
         }
         self.unlaunched.insert(id.to_string());
         self.report.say(format!("claimed {id}"));
         if (self.interrupted)() {
-            return Ok(Start::Tried);
+            return Ok(Start::Skipped);
         }
         let choice = budget::ticket_launch(self.budget.step, self.budget.of(Some(id)));
         if let Some(file) = &choice.skipped_by {
@@ -379,14 +331,15 @@ impl Pass<'_> {
                 }
                 self.report.say(line);
                 self.consume_release(id);
+                Ok(Start::Launched)
             }
             _ => {
                 // A claim whose launch failed to start is released at once.
                 self.warn(format!("failed {id}: {}", first_line(&started)));
                 self.release_unlaunched();
+                Ok(Start::Failed)
             }
         }
-        Ok(Start::Tried)
     }
 
     /// Removes the release of `id` once its launch started (f280). A write

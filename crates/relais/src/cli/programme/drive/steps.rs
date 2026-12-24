@@ -14,8 +14,20 @@ use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+/// What is left to do for a map once everything before its starts is done.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Next {
+    /// Its ready tickets join the walk, then it finishes.
+    Start,
+    /// It starts nothing, and finishes.
+    Finish,
+    /// The disk is under its floor: its events stay for a later pass.
+    Leave,
+}
+
 impl Pass<'_> {
-    pub(super) fn steps(&mut self, repo_dir: &Path) -> Result<(), CliError> {
+    /// Every step before the starts, and what the map does next.
+    pub(super) fn prepare(&mut self, repo_dir: &Path) -> Result<Next, CliError> {
         self.promote_executed()?;
         self.read_drift()?;
         self.read_launches()?;
@@ -31,10 +43,11 @@ impl Pass<'_> {
             let line = low.line();
             eprintln!("relais: {}: {line}", self.slug);
             self.report.skipped = Some(line);
-            return Ok(());
+            return Ok(Next::Leave);
         }
         self.read_frontier()?;
         self.guard_main_red();
+        self.note_ready_since();
         let waiting = self.events_waiting_for_a_run();
         let drift_held = drift::holding(&self.events);
         if !drift_held.is_empty() {
@@ -44,15 +57,25 @@ impl Pass<'_> {
                 }
                 self.report.say(line);
             }
+            self.wait_for("held by a drift verdict");
         } else if let Some(line) = &self.report.tripwire {
             eprintln!("relais: {}: {line}", self.slug);
+        } else if self.ready.is_empty() {
+            return Ok(Next::Finish);
         } else if waiting == 0 {
-            self.start_ready()?;
-        } else if !self.ready.is_empty() {
-            self.report.say(format!(
-                "held back launches: {waiting} ended/held ticket(s) wait for their event run"
-            ));
+            return Ok(Next::Start);
+        } else {
+            let line = format!("{waiting} ended/held ticket(s) wait for their event run");
+            self.report.say(format!("held back launches: {line}"));
+            self.wait_for(&line);
         }
+        Ok(Next::Finish)
+    }
+
+    /// Every step after the starts. The claims no session took over are
+    /// released first and whatever fails.
+    pub(super) fn finish(&mut self, repo_dir: &Path) -> Result<(), CliError> {
+        self.release_unlaunched();
         self.add_drained();
         self.run_events(repo_dir)?;
         self.settle()

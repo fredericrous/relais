@@ -7,10 +7,32 @@ use super::{
     alive, ended_at, event_run_busy, finished_answer, hold_class_of, run_seen, EndedSession,
     FrontierRow, Pass,
 };
-use greenlift_programme::programme::bumps::Bumps;
+use greenlift_programme::programme::bumps::{Bumps, TicketRef};
 use greenlift_programme::programme::drive::{
     self, Decision, Entry, EventKind, LaunchRow, RunSeen, RunState,
 };
+use std::collections::BTreeMap;
+use std::path::Path;
+
+/// The recorded times, empty when there is no file yet.
+fn read_ready_since(path: &Path) -> std::io::Result<BTreeMap<String, i64>> {
+    match std::fs::read(path) {
+        Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+        Err(error) => Err(error),
+    }
+}
+
+/// Written beside the file and renamed into place, so a reader never sees
+/// half of it.
+fn write_ready_since(path: &Path, since: &BTreeMap<String, i64>) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let temporary = path.with_extension("json.tmp");
+    std::fs::write(&temporary, serde_json::to_vec(since)?)?;
+    std::fs::rename(&temporary, path)
+}
 
 impl Pass<'_> {
     /// What the launches are now: release what ended, make its events.
@@ -123,6 +145,7 @@ impl Pass<'_> {
             // One due later keeps its release and waits for the date.
             if self.events.released.contains_key(&head.ticket) {
                 if self.dues.later(&head.ticket).is_none() && !self.ready.contains(&head.ticket) {
+                    self.ranks.resumed.insert(head.ticket.clone());
                     self.ready.push(head.ticket.clone());
                 }
                 continue;
@@ -265,11 +288,13 @@ impl Pass<'_> {
             }
         }
         for id in std::mem::take(&mut self.budget.relaunch) {
-            if !self.evented.contains(&id) && !self.running.contains(&id) {
+            let startable = !self.evented.contains(&id) && !self.running.contains(&id);
+            if startable && self.dues.later(&id).is_none() {
+                self.ranks.resumed.insert(id.clone());
                 self.ready.push(id);
             }
         }
-        let queued = self.queued_ids();
+        self.ranks.bumped = self.queued_bumps();
         for row in rows {
             let due_later = match row.due.as_deref().map(parse_due) {
                 Some(Ok(due)) => self.dues.is_later(due),
@@ -288,13 +313,6 @@ impl Pass<'_> {
             }
             self.ready.push(row.id);
         }
-        // The bumped ready tickets first, in queue order; the rest keep theirs.
-        let ready = std::mem::take(&mut self.ready);
-        let (mut first, rest): (Vec<String>, Vec<String>) =
-            ready.into_iter().partition(|id| queued.contains(id));
-        first.sort_by_key(|id| queued.iter().position(|queued_id| queued_id == id));
-        first.extend(rest);
-        self.ready = first;
         if self.dry_run {
             let stuck: Vec<String> = self
                 .events
@@ -329,17 +347,42 @@ impl Pass<'_> {
         format!("{}:{}/{id}", self.repo, self.slug)
     }
 
-    /// This map's bump queue, oldest first. An entry whose ticket is no
-    /// longer open (closed, out of scope or gone) is dropped here and
+    /// Since when each ready ticket has been ready, kept from pass to pass in
+    /// `ready-since.json`; a ticket that left the ready set is dropped. A
+    /// file that cannot be read counts every ticket as ready now.
+    pub(super) fn note_ready_since(&mut self) {
+        let path = self.own_dir.join("ready-since.json");
+        let seen = read_ready_since(&path).unwrap_or_else(|error| {
+            self.warn(format!(
+                "{}: {error}; every ready ticket counts as ready now",
+                path.display()
+            ));
+            BTreeMap::new()
+        });
+        let since: BTreeMap<String, i64> = self
+            .ready
+            .iter()
+            .map(|id| (id.clone(), seen.get(id).copied().unwrap_or(self.now)))
+            .collect();
+        if !self.dry_run && since != seen {
+            if let Err(error) = write_ready_since(&path, &since) {
+                self.warn(format!("could not write {}: {error}", path.display()));
+            }
+        }
+        self.ranks.ready_since = since;
+    }
+
+    /// This map's queued bumps of open tickets, with their arrival. An entry
+    /// whose ticket is no longer open (closed, out of scope or gone) is dropped here and
     /// journalled; a dry run only skips it. A queue that cannot be read is
     /// said once and reads as empty.
-    pub(super) fn queued_ids(&mut self) -> Vec<String> {
+    pub(super) fn queued_bumps(&mut self) -> BTreeMap<String, u64> {
         let bumps = Bumps::in_state_dir(&self.state_dir);
-        let keys = match bumps.for_map(&self.repo, self.slug) {
-            Ok(keys) => keys,
+        let entries = match bumps.list() {
+            Ok(entries) => entries,
             Err(error) => {
                 self.warn(format!("bump queue unread: {error}"));
-                return Vec::new();
+                return BTreeMap::new();
             }
         };
         for path in bumps.unreadable() {
@@ -348,10 +391,14 @@ impl Pass<'_> {
                 path.display()
             ));
         }
-        let mut live = Vec::new();
-        for key in keys {
+        let mut live = BTreeMap::new();
+        for entry in entries {
+            let own = |key: &TicketRef| key.repo == self.repo && key.slug == self.slug;
+            let Some(key) = entry.key().filter(own) else {
+                continue;
+            };
             if self.open.contains(&key.id) {
-                live.push(key.id);
+                live.insert(key.id, entry.at_ms);
             } else if !self.dry_run {
                 match bumps.remove(&key) {
                     Ok(Some(entry)) => self.journal_bump(

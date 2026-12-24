@@ -12,7 +12,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::claim::{Hold, Holder, Kind};
 
@@ -120,7 +120,7 @@ pub struct Demand {
 }
 
 /// The load test that shuts the host slots: the load and the limit it met.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct LoadShut {
     pub load: f64,
     pub limit: u32,
@@ -154,7 +154,7 @@ impl LoadGate {
 }
 
 /// [`LoadGate`] without its numbers, as `--json` says it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum LoadWord {
     Open,
@@ -173,7 +173,7 @@ pub struct HostReading {
 }
 
 /// The host's session count against its cap.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Host {
     /// The slot cap plus `headroom`; [`FALLBACK_CAP`] with no slot manager.
     pub cap: u32,
