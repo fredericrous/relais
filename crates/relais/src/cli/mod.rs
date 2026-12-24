@@ -1127,9 +1127,9 @@ pub(crate) enum ProgrammeCommand {
     /// One count covers the host: at most the slot cap (greengate's sizing,
     /// read from the slot directory relais's heavy commands queue on) plus a
     /// headroom of ticket sessions, counted as the live `work` claims of
-    /// every programme, those of ended sessions left out. The headroom is
-    /// RELAIS_DRIVE_SESSION_HEADROOM, else machine.toml `[drive]
-    /// session_headroom`, else 2. A standing map also leaves room for the
+    /// every programme, those of ended sessions left out. The headroom is 2,
+    /// unless machine.toml `[drive] session_headroom` or the environment's
+    /// RELAIS_DRIVE_SESSION_HEADROOM, which wins, sets it. A standing map also leaves room for the
     /// ticket maps' demand; `--bumped` does not. No place is free while load
     /// shuts the host slots, as `relais slots` reads it. Slots other
     /// sessions hold are reported and not subtracted. With no host slots
@@ -1147,18 +1147,19 @@ pub(crate) enum ProgrammeCommand {
         #[arg(long)]
         dir: Option<PathBuf>,
         /// Record this ticket map's unclaimed ready ticket count as demand,
-        /// so a standing map leaves slots for it; 0 clears it. The command's
+        /// so a standing map leaves places for it; 0 clears it. The command's
         /// only write. A standing or unapproved map records nothing and
         /// warns; the answer still prints, exit 0
         #[arg(long, value_name = "N")]
         ready: Option<u32>,
         /// Answer for a bumped ticket (f205): as a ticket map, so a standing
-        /// map yields no slot to demand for it, and record no demand
+        /// map yields no place to demand for it, and record no demand
         #[arg(long)]
         bumped: bool,
         /// Machine-readable output: {free, held_by_driver, fallback, pools,
         /// priority, demand, cushion, yielded_to, host: {cap, sessions,
-        /// headroom, free}, load_shut: null or {load, limit}}
+        /// headroom, free}, load_gate: open, shut or unknown, load_shut:
+        /// null or {load, limit}}
         #[arg(long)]
         json: bool,
     },

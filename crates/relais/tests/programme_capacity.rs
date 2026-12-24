@@ -358,7 +358,7 @@ fn shared_host_slots_is_honoured() {
 }
 
 #[test]
-fn a_claim_on_a_closed_or_unknown_id_is_not_counted() {
+fn a_claim_on_a_closed_or_unknown_id_takes_a_place_and_is_not_in_flight() {
     let world = World::new("closed");
     world.claim("t3", "sess-a");
     world.claim("t4", "sess-b");
@@ -402,6 +402,7 @@ fn another_programmes_unreadable_claims_are_an_error() {
     world.claim_in("q", "t1", "sess-b");
     let claims = claims_dir(&world.root.join("state"), "q");
     let repository = claims.parent().expect("repository").to_path_buf();
+    // 0o600 on the repository lists its programmes and examines none.
     for (dir, mode) in [(&claims, 0o000), (&repository, 0o600)] {
         std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).expect("chmod");
         let out = world.capacity(&["--json"]);
@@ -423,10 +424,10 @@ fn the_headroom_is_the_environment_else_machine_toml_else_2() {
     assert_eq!(answer["host"]["headroom"], 4, "{answer}");
     assert_eq!(answer["free"], 7, "{answer}");
     let dir = world.programme_dir();
-    let ask = |value: &str| {
+    let ask = |headroom_text: &str| {
         let out = world
             .command(&["capacity", "--dir", dir.to_str().expect("utf8"), "--json"])
-            .env("RELAIS_DRIVE_SESSION_HEADROOM", value)
+            .env("RELAIS_DRIVE_SESSION_HEADROOM", headroom_text)
             .output()
             .expect("relais runs");
         let answer: Value = serde_json::from_slice(&out.stdout).expect("JSON");
@@ -438,7 +439,7 @@ fn the_headroom_is_the_environment_else_machine_toml_else_2() {
     let (answer, stderr) = ask("lots");
     assert_eq!(answer["free"], 7, "{answer}");
     assert!(
-        stderr.contains("RELAIS_DRIVE_SESSION_HEADROOM=\"lots\" is not a whole number"),
+        stderr.contains("RELAIS_DRIVE_SESSION_HEADROOM=\"lots\" ignored: not a whole number"),
         "{stderr}"
     );
 }
@@ -486,6 +487,7 @@ fn errors_and_json_contract() {
             "free",
             "held_by_driver",
             "host",
+            "load_gate",
             "load_shut",
             "pools",
             "priority",
@@ -608,7 +610,7 @@ fn a_ticket_maps_ready_count_is_demand_for_a_standing_map() {
     assert_eq!(answer["host"]["free"], 6);
     let out = world.capacity_in(&standing, &[]);
     assert!(
-        text(&out.stderr).contains("relais: 3 slots left for ticket demand (p)"),
+        text(&out.stderr).contains("relais: 3 places left for ticket demand (p)"),
         "{}",
         text(&out.stderr)
     );

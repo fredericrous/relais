@@ -13,9 +13,9 @@ use std::path::Path;
 use crate::cli::host_slots::{
     resolve_host_pool, slot_settings, NoSlots, SlotSettings, HEADROOM_ENV,
 };
-use crate::cli::slots::shut_by_load;
+use crate::cli::slots::load_gate;
 use greenlift_programme::programme::capacity::{
-    self, Capacity, Demand, HostReading, LoadShut, Priority, Slots,
+    self, Capacity, Demand, HostReading, LoadGate, Priority, Slots,
 };
 use greenlift_programme::programme::claim::ClaimKey;
 use greenlift_programme::programme::model::{MapStatus, Status};
@@ -49,16 +49,16 @@ fn read_slots(settings: &SlotSettings) -> Result<Slots, NoSlots> {
 }
 
 /// Whether load shuts the slots, as `relais slots` reads them. A pool that
-/// cannot be read shuts nothing, with a warning.
-fn read_load_gate(settings: &SlotSettings) -> Option<LoadShut> {
-    let (dir, sizing, machine) = resolve_host_pool(settings).ok()?; // no pool: the fallback says why
-    match shut_by_load(dir, sizing, machine) {
-        Ok(shut) => shut.map(|(load, limit)| LoadShut { load, limit }),
-        Err(error) => {
-            eprintln!("relais: warning: {error}; not judging the load");
-            None
-        }
-    }
+/// cannot be read is unknown, with a warning; with no pool the answer's
+/// fallback says why.
+fn read_load_gate(settings: &SlotSettings) -> LoadGate {
+    let Ok((dir, sizing, machine)) = resolve_host_pool(settings) else {
+        return LoadGate::Unknown;
+    };
+    load_gate(dir, sizing, machine).unwrap_or_else(|error| {
+        eprintln!("relais: warning: {error}; not judging the load");
+        LoadGate::Unknown
+    })
 }
 
 fn host_line(answer: &Capacity) -> String {
@@ -88,14 +88,18 @@ fn yielding_lines(answer: &Capacity) -> Vec<String> {
         if more > 0 {
             slugs.push_str(&format!(", +{more} more"));
         }
-        let noun = if answer.demand == 1 { "slot" } else { "slots" };
+        let noun = if answer.demand == 1 {
+            "place"
+        } else {
+            "places"
+        };
         lines.push(format!(
             "relais: {} {noun} left for ticket demand ({slugs})",
             answer.demand
         ));
     }
     if answer.cushion > answer.demand {
-        lines.push("relais: 1 slot cushion for ready tickets".to_string());
+        lines.push("relais: 1 place kept for ready tickets".to_string());
     }
     lines
 }
@@ -137,7 +141,7 @@ fn read_demand(key: &ClaimKey) -> Demand {
     let wants = match want_store() {
         Ok(wants) => wants,
         Err(error) => {
-            eprintln!("relais: warning: {error}; leaving no slots for ticket demand");
+            eprintln!("relais: warning: {error}; leaving no places for ticket demand");
             return Demand::default();
         }
     };
@@ -156,7 +160,7 @@ fn read_demand(key: &ClaimKey) -> Demand {
             }
         }
         Err(error) => {
-            eprintln!("relais: warning: {error}; leaving no slots for ticket demand");
+            eprintln!("relais: warning: {error}; leaving no places for ticket demand");
             Demand::default()
         }
     }
@@ -246,7 +250,7 @@ pub(crate) fn capacity_command(
     let host = HostReading {
         sessions,
         headroom,
-        load_shut: read_load_gate(&settings),
+        load_gate: read_load_gate(&settings),
     };
     // A bumped ticket (f205) goes ahead of every map, a standing one included:
     // the answer is a ticket map's, which yields to no demand and records none.

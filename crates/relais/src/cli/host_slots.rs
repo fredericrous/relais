@@ -22,17 +22,18 @@ const DEFAULT_HEADROOM: u32 = 2;
 
 impl SlotSettings {
     /// The ticket sessions allowed beyond the slot cap: `env` (the value of
-    /// [`HEADROOM_ENV`]), else machine.toml, else 2, with the warning for an
-    /// `env` that is not a whole number.
+    /// [`HEADROOM_ENV`], an empty one counting as unset), else machine.toml,
+    /// else 2, with the warning for an `env` that is not a whole number.
     pub(crate) fn session_headroom(&self, env: Option<&str>) -> (u32, Option<String>) {
         let configured = self.session_headroom.unwrap_or(DEFAULT_HEADROOM);
-        match env.map(|text| (text, text.trim().parse::<u32>())) {
+        let env = env.map(str::trim).filter(|text| !text.is_empty());
+        match env.map(|text| (text, text.parse::<u32>())) {
             None => (configured, None),
             Some((_, Ok(headroom))) => (headroom, None),
             Some((text, Err(_))) => (
                 configured,
                 Some(format!(
-                    "relais: warning: {HEADROOM_ENV}={text:?} is not a whole number; using {configured}"
+                    "relais: warning: {HEADROOM_ENV}={text:?} ignored: not a whole number; using {configured}"
                 )),
             ),
         }
@@ -146,5 +147,6 @@ mod tests {
         let warning = warning.expect("a bad value warns");
         assert!(warning.contains("RELAIS_DRIVE_SESSION_HEADROOM=\"many\""));
         assert_eq!(unset.session_headroom(Some("-1")).0, 2);
+        assert_eq!(set.session_headroom(Some(" ")), (5, None));
     }
 }

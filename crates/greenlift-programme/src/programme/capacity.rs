@@ -126,15 +126,50 @@ pub struct LoadShut {
     pub limit: u32,
 }
 
+/// What the load test of the host slots answered.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum LoadGate {
+    Open,
+    Shut(LoadShut),
+    /// The pool or the load could not be read: it shuts nothing, and it
+    /// proves nothing open either.
+    Unknown,
+}
+
+impl LoadGate {
+    fn shut(self) -> Option<LoadShut> {
+        match self {
+            Self::Shut(shut) => Some(shut),
+            Self::Open | Self::Unknown => None,
+        }
+    }
+
+    fn word(self) -> LoadWord {
+        match self {
+            Self::Open => LoadWord::Open,
+            Self::Shut(_) => LoadWord::Shut,
+            Self::Unknown => LoadWord::Unknown,
+        }
+    }
+}
+
+/// [`LoadGate`] without its numbers, as `--json` says it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LoadWord {
+    Open,
+    Shut,
+    Unknown,
+}
+
 /// What the caller read about the host, beside its slots.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HostReading {
     /// The live claims of every programme.
     pub sessions: u32,
     /// The sessions allowed beyond the slot cap.
     pub headroom: u32,
-    /// Set while the slots are shut by load.
-    pub load_shut: Option<LoadShut>,
+    pub load_gate: LoadGate,
 }
 
 /// The host's session count against its cap.
@@ -166,6 +201,8 @@ pub struct Capacity {
     /// The slugs of the ticket maps the standing map leaves room to.
     pub yielded_to: Vec<String>,
     pub host: Host,
+    pub load_gate: LoadWord,
+    /// The load and its limit while `load_gate` is shut.
     pub load_shut: Option<LoadShut>,
 }
 
@@ -218,7 +255,8 @@ pub fn judge(
     };
     let headroom = slots.map_or(0, |_| host.headroom);
     let cap = slot_cap.saturating_add(headroom);
-    let host_free = match host.load_shut {
+    let load_shut = host.load_gate.shut();
+    let host_free = match load_shut {
         Some(_) => 0,
         None => cap.saturating_sub(host.sessions),
     };
@@ -253,7 +291,8 @@ pub fn judge(
             headroom,
             free: host_free,
         },
-        load_shut: host.load_shut,
+        load_gate: host.load_gate.word(),
+        load_shut,
     }
 }
 
@@ -319,7 +358,7 @@ mod tests {
         HostReading {
             sessions,
             headroom: 2,
-            load_shut: None,
+            load_gate: LoadGate::Open,
         }
     }
 
@@ -398,7 +437,7 @@ mod tests {
             limit: 14,
         };
         let reading = HostReading {
-            load_shut: Some(shut),
+            load_gate: LoadGate::Shut(shut),
             ..host(0)
         };
         for priority in [Priority::Ticket, Priority::Standing] {
@@ -411,7 +450,26 @@ mod tests {
             );
             assert_eq!((answer.free, answer.host.free), (0, 0));
             assert_eq!(answer.load_shut, Some(shut));
+            assert_eq!(answer.load_gate, LoadWord::Shut);
         }
+    }
+
+    #[test]
+    fn an_unread_load_shuts_nothing_and_is_not_said_open() {
+        let reading = HostReading {
+            load_gate: LoadGate::Unknown,
+            ..host(0)
+        };
+        let answer = judge(
+            &InFlight::default(),
+            reading,
+            Ok(&slots(3, &["X"], 0)),
+            Priority::Ticket,
+            Demand::default(),
+        );
+        assert_eq!(answer.free, 5);
+        assert_eq!(answer.load_gate, LoadWord::Unknown);
+        assert_eq!(answer.load_shut, None);
     }
 
     #[test]
