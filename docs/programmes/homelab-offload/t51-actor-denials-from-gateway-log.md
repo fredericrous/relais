@@ -23,7 +23,7 @@ The reading path (command or query, the RBAC or Loki grant it needs), the covera
 
 ## Resolution
 
-gist: the coordinator reads an actor's denials with `kubectl logs` on the `atenet-egress` pod (`pods/log` get and `pods` get, list in `ate-system`), filtered by the actor's SAN; a gateway denial is a JSON line with `chain=denied` or an upstream-less 403, the actor source is verified for those lines, suspected for NXDOMAIN counts from the actor's own output, never Complete, and Unknown when the log cannot be read or does not reach back to the run's start.
+gist: the coordinator reads an actor's denials with `kubectl logs` on the `atenet-egress` pod (`pods/log` get and `pods` get, list in `ate-system`), filtered by the actor's SAN; a gateway denial is a JSON line with `chain=denied` or an upstream-less 403, the actor source is verified for those lines, suspected for NXDOMAIN counts from the actor's own output, never Complete, and Unknown when the log cannot be read or the gateway pod was created after the run's start.
 
 Measured 2026-12-19 on the homelab cluster with read-only `kubectl` as admin; no actor was started and nothing was written to the cluster. The one-actor read below is the log of an existing run, the an-t71 proof (homelab `scripts/substrate/bot-tokens/actor.sh`), whose own output names every attempt.
 
