@@ -9,8 +9,10 @@
 //! public, so a failing one can be run alone. The properties in [`run_all`]
 //! are the ones both a single node and a primary must hold;
 //! [`run_all_with_clock`] adds what only a primary holds (a decision grant
-//! lapses). Expiry of `work` holds and a degraded mode stay tested on the
-//! fake itself.
+//! lapses, and the fleet rows of [`fleet_rows`]). Expiry of `work` holds and
+//! a degraded mode stay tested on the fake itself.
+
+pub mod fleet_rows;
 
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -129,6 +131,7 @@ pub fn run_all_with_clock<S: SharedState>(make: impl Fn() -> S, advance: impl Fn
     let state = make();
     let fixture = Fixture::new("a_primary_lists_intents_and_drops_expired");
     a_primary_lists_intents_and_drops_expired(&state, &fixture, &|secs| advance(&state, secs));
+    fleet_rows::run(&make, &advance);
 }
 
 fn holder(fixture: &Fixture, who: &str) -> Principal {
@@ -996,6 +999,75 @@ mod tests {
             }
             fn mode(&self) -> Mode {
                 self.0.mode()
+            }
+            fn resume(
+                &self,
+                lease: &super::super::LeaseToken,
+            ) -> Result<super::super::Shared<super::super::LeaseToken>, SharedStateError>
+            {
+                self.0.resume(lease)
+            }
+            fn claim_event(
+                &self,
+                request: &super::super::EventRequest,
+            ) -> Result<super::super::TicketAnswer, SharedStateError> {
+                self.0.claim_event(request)
+            }
+            fn write_fleet_row(
+                &self,
+                lease: &super::super::LeaseToken,
+                record: &super::super::FleetRecord,
+            ) -> Result<super::super::Shared<()>, SharedStateError> {
+                self.0.write_fleet_row(lease, record)
+            }
+            fn fleet_rows(
+                &self,
+                repo_key: &str,
+                slug: &str,
+            ) -> Result<super::super::Shared<super::super::FleetRows>, SharedStateError>
+            {
+                self.0.fleet_rows(repo_key, slug)
+            }
+            fn beat_node(
+                &self,
+                beat: &super::super::NodeBeat,
+            ) -> Result<super::super::Shared<()>, SharedStateError> {
+                self.0.beat_node(beat)
+            }
+            fn fleet_nodes(
+                &self,
+            ) -> Result<super::super::Shared<super::super::FleetNodes>, SharedStateError>
+            {
+                self.0.fleet_nodes()
+            }
+            fn record_day_spend(
+                &self,
+                node: &str,
+                day: &super::super::UtcDay,
+                spent: greenlift_core::money::MicroUsd,
+            ) -> Result<super::super::Shared<greenlift_core::money::MicroUsd>, SharedStateError>
+            {
+                self.0.record_day_spend(node, day, spent)
+            }
+            fn fleet_day_spend(
+                &self,
+                day: &super::super::UtcDay,
+            ) -> Result<super::super::Shared<Vec<super::super::NodeSpend>>, SharedStateError>
+            {
+                self.0.fleet_day_spend(day)
+            }
+            fn fleet_control(
+                &self,
+            ) -> Result<super::super::Shared<super::super::FleetControl>, SharedStateError>
+            {
+                self.0.fleet_control()
+            }
+            fn swap_fleet_control(
+                &self,
+                expected: u64,
+                settings: &super::super::ControlSettings,
+            ) -> Result<super::super::Shared<u64>, SharedStateError> {
+                self.0.swap_fleet_control(expected, settings)
             }
         }
         match Stub(LocalState::new()).holds() {

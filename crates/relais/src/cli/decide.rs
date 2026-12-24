@@ -1256,6 +1256,79 @@ mod tests {
         fn mode(&self) -> relais::shared_state::Mode {
             self.local.mode()
         }
+        fn resume(
+            &self,
+            lease: &relais::shared_state::LeaseToken,
+        ) -> Result<relais::shared_state::Shared<relais::shared_state::LeaseToken>, SharedStateError>
+        {
+            self.local.resume(lease)
+        }
+        fn claim_event(
+            &self,
+            request: &relais::shared_state::EventRequest,
+        ) -> Result<relais::shared_state::TicketAnswer, SharedStateError> {
+            self.local.claim_event(request)
+        }
+        fn write_fleet_row(
+            &self,
+            lease: &relais::shared_state::LeaseToken,
+            record: &relais::shared_state::FleetRecord,
+        ) -> Result<relais::shared_state::Shared<()>, SharedStateError> {
+            self.local.write_fleet_row(lease, record)
+        }
+        fn fleet_rows(
+            &self,
+            repo_key: &str,
+            slug: &str,
+        ) -> Result<relais::shared_state::Shared<relais::shared_state::FleetRows>, SharedStateError>
+        {
+            self.local.fleet_rows(repo_key, slug)
+        }
+        fn beat_node(
+            &self,
+            beat: &relais::shared_state::NodeBeat,
+        ) -> Result<relais::shared_state::Shared<()>, SharedStateError> {
+            self.local.beat_node(beat)
+        }
+        fn fleet_nodes(
+            &self,
+        ) -> Result<relais::shared_state::Shared<relais::shared_state::FleetNodes>, SharedStateError>
+        {
+            self.local.fleet_nodes()
+        }
+        fn record_day_spend(
+            &self,
+            node: &str,
+            day: &relais::shared_state::UtcDay,
+            spent: greenlift_core::money::MicroUsd,
+        ) -> Result<relais::shared_state::Shared<greenlift_core::money::MicroUsd>, SharedStateError>
+        {
+            self.local.record_day_spend(node, day, spent)
+        }
+        fn fleet_day_spend(
+            &self,
+            day: &relais::shared_state::UtcDay,
+        ) -> Result<
+            relais::shared_state::Shared<Vec<relais::shared_state::NodeSpend>>,
+            SharedStateError,
+        > {
+            self.local.fleet_day_spend(day)
+        }
+        fn fleet_control(
+            &self,
+        ) -> Result<
+            relais::shared_state::Shared<relais::shared_state::FleetControl>,
+            SharedStateError,
+        > {
+            self.local.fleet_control()
+        }
+        fn swap_fleet_control(
+            &self,
+            expected: u64,
+            settings: &relais::shared_state::ControlSettings,
+        ) -> Result<relais::shared_state::Shared<u64>, SharedStateError> {
+            self.local.swap_fleet_control(expected, settings)
+        }
     }
 
     /// `answer` for `run_id` through `shared`.

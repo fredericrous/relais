@@ -221,6 +221,11 @@ fn key(resource: &ResourceId) -> String {
         ResourceId::Seat { node, dispatch } => format!("{node}/{dispatch}"),
         ResourceId::Ticket { repo_key, slug, id } => format!("{repo_key}/{slug}/{id}"),
         ResourceId::Intent(id) => id.clone(),
+        ResourceId::Event {
+            repo_key,
+            slug,
+            key,
+        } => format!("{repo_key}/{slug}/{key}"),
     }
 }
 
@@ -229,6 +234,7 @@ fn kind_name(kind: HoldKind) -> &'static str {
         HoldKind::Seat => "seat",
         HoldKind::Ticket => "ticket",
         HoldKind::Intent => "intent",
+        HoldKind::Event => "event",
     }
 }
 
@@ -482,6 +488,28 @@ mod tests {
             "no holds\n"
         );
         assert!(render_text(&view, Header::Shown).starts_with("kind\tkey\t"));
+    }
+
+    #[test]
+    fn an_event_row_follows_an_intent_row_in_text_and_json() {
+        let event = Hold::new(
+            ResourceId::Event {
+                repo_key: "r".into(),
+                slug: "s".into(),
+                key: "k".into(),
+            },
+            Principal::operator("a"),
+        );
+        let intent = Hold::new(ResourceId::Intent("z".into()), Principal::task("run-1"));
+        let view = merge(Ok(Holds::new(vec![event, intent], true)), vec![]);
+        assert_eq!(
+            render_text(&view, Header::Omitted),
+            "intent\tz\trun-1\t-\t-\t-\t-\t-\tprimary\n\
+             event\tr/s/k\ta\t-\t-\t-\t-\t-\tprimary\n"
+        );
+        let json = render_json(&view, &[]).expect("json");
+        assert_eq!(json["holds"][1]["kind"], "event");
+        assert_eq!(json["holds"][1]["key"], "r/s/k");
     }
 
     #[test]

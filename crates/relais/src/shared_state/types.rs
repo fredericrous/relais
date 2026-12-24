@@ -67,6 +67,12 @@ pub enum ResourceId {
     },
     /// A successor intent claimed by the run minted for it.
     Intent(String),
+    /// A programme event: repository key, programme slug, event key.
+    Event {
+        repo_key: String,
+        slug: String,
+        key: String,
+    },
 }
 
 impl std::fmt::Display for ResourceId {
@@ -77,6 +83,11 @@ impl std::fmt::Display for ResourceId {
                 write!(f, "ticket:{repo_key}/{slug}/{id}")
             }
             ResourceId::Intent(id) => write!(f, "intent:{id}"),
+            ResourceId::Event {
+                repo_key,
+                slug,
+                key,
+            } => write!(f, "event:{repo_key}/{slug}/{key}"),
         }
     }
 }
@@ -288,6 +299,7 @@ pub enum HoldKind {
     Seat,
     Ticket,
     Intent,
+    Event,
 }
 
 /// One live hold, as a read-only view lists it. A field is `None` where
@@ -313,6 +325,7 @@ impl ResourceId {
             ResourceId::Seat { .. } => HoldKind::Seat,
             ResourceId::Ticket { .. } => HoldKind::Ticket,
             ResourceId::Intent(_) => HoldKind::Intent,
+            ResourceId::Event { .. } => HoldKind::Event,
         }
     }
 }

@@ -12,6 +12,10 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use super::fleet::{
+    ControlSettings, EventRequest, FleetControl, FleetNodes, FleetRecord, FleetRows, NodeBeat,
+    NodeSpend, Shared, UtcDay,
+};
 use super::types::{
     DecisionGrant, Hold, Holds, IntentAnswer, LeaseToken, Mode, Pointer, Principal, PrincipalKind,
     PublishReceipt, PublishRow, Reservation, ResourceId, SettingsEdit, SettingsWhen, SettingsWrite,
@@ -376,7 +380,7 @@ impl SharedState for LocalState {
             let Some(holder) = holder else { continue };
             let node = match resource {
                 ResourceId::Seat { node, .. } => Some(node.clone()),
-                ResourceId::Ticket { .. } => None,
+                ResourceId::Ticket { .. } | ResourceId::Event { .. } => None,
                 ResourceId::Intent(_) => continue,
             };
             let mut hold = Hold::new(resource.clone(), holder.clone()).with_epoch(*epoch);
@@ -387,5 +391,65 @@ impl SharedState for LocalState {
         }
         holds.sort_by_cached_key(|hold| hold.resource.to_string());
         Ok(Holds::new(holds, false))
+    }
+
+    // One node shares no fleet rows: each answers `NodeDecides` and keeps
+    // nothing.
+
+    fn resume(&self, _lease: &LeaseToken) -> Result<Shared<LeaseToken>, SharedStateError> {
+        Ok(Shared::NodeDecides)
+    }
+
+    fn claim_event(&self, _request: &EventRequest) -> Result<TicketAnswer, SharedStateError> {
+        Ok(TicketAnswer::NodeDecides)
+    }
+
+    fn write_fleet_row(
+        &self,
+        _lease: &LeaseToken,
+        _record: &FleetRecord,
+    ) -> Result<Shared<()>, SharedStateError> {
+        Ok(Shared::NodeDecides)
+    }
+
+    fn fleet_rows(
+        &self,
+        _repo_key: &str,
+        _slug: &str,
+    ) -> Result<Shared<FleetRows>, SharedStateError> {
+        Ok(Shared::NodeDecides)
+    }
+
+    fn beat_node(&self, _beat: &NodeBeat) -> Result<Shared<()>, SharedStateError> {
+        Ok(Shared::NodeDecides)
+    }
+
+    fn fleet_nodes(&self) -> Result<Shared<FleetNodes>, SharedStateError> {
+        Ok(Shared::NodeDecides)
+    }
+
+    fn record_day_spend(
+        &self,
+        _node: &str,
+        _day: &UtcDay,
+        _spent: MicroUsd,
+    ) -> Result<Shared<MicroUsd>, SharedStateError> {
+        Ok(Shared::NodeDecides)
+    }
+
+    fn fleet_day_spend(&self, _day: &UtcDay) -> Result<Shared<Vec<NodeSpend>>, SharedStateError> {
+        Ok(Shared::NodeDecides)
+    }
+
+    fn fleet_control(&self) -> Result<Shared<FleetControl>, SharedStateError> {
+        Ok(Shared::NodeDecides)
+    }
+
+    fn swap_fleet_control(
+        &self,
+        _expected: u64,
+        _settings: &ControlSettings,
+    ) -> Result<Shared<u64>, SharedStateError> {
+        Ok(Shared::NodeDecides)
     }
 }

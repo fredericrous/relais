@@ -13,6 +13,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use super::fake_fleet::FleetStore;
+use super::fleet::{
+    ControlSettings, EventRequest, FleetControl, FleetNodes, FleetRecord, FleetRows, NodeBeat,
+    NodeSpend, Shared, UtcDay,
+};
 use super::types::{
     DecisionGrant, Hold, Holds, IntentAnswer, LeaseToken, Mode, Pointer, Principal, PublishReceipt,
     PublishRow, Reservation, ResourceId, SettingsEdit, SettingsWhen, SettingsWrite, Settlement,
@@ -37,16 +42,22 @@ pub const SEAT_TTL_SECS: i64 = 90;
 pub const TICKET_TTL_SECS: i64 = 30 * 60;
 
 #[derive(Debug, Clone)]
-struct Row {
-    holder: Option<Principal>,
-    epoch: u64,
-    expires_at: i64,
+pub(super) struct Row {
+    /// `None` once released.
+    pub(super) holder: Option<Principal>,
+    /// Who had it last, kept through a release.
+    last_holder: Option<Principal>,
+    pub(super) epoch: u64,
+    /// The epoch at which the holder last changed.
+    pub(super) tenure_epoch: u64,
+    pub(super) expires_at: i64,
     claimed_at: i64,
 }
 
 #[derive(Debug, Default)]
-struct Inner {
-    rows: HashMap<ResourceId, Row>,
+pub(super) struct Inner {
+    pub(super) rows: HashMap<ResourceId, Row>,
+    pub(super) fleet: FleetStore,
     /// Remaining slice, micro-USD.
     slice: i64,
     /// The global counter: what every settle booked.
@@ -184,7 +195,7 @@ impl FakeState {
         MicroUsd::from_micros(self.lock().spent)
     }
 
-    fn now(&self) -> i64 {
+    pub(super) fn now(&self) -> i64 {
         self.clock.load(Ordering::SeqCst)
     }
 
@@ -192,7 +203,7 @@ impl FakeState {
         self.lock().settings.clone().unwrap_or_else(bare_settings)
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
+    pub(super) fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(|p| p.into_inner())
     }
 
@@ -207,7 +218,7 @@ impl FakeState {
         }
     }
 
-    fn online(&self) -> Result<(), SharedStateError> {
+    pub(super) fn online(&self) -> Result<(), SharedStateError> {
         match &self.lock().degraded {
             Some(reason) => Err(SharedStateError::Unreachable {
                 detail: reason.clone(),
@@ -232,7 +243,7 @@ impl FakeState {
 
     /// [`Self::acquire`], answering the live holder and its age when
     /// refused, read under the same lock as the refusal.
-    fn try_acquire(
+    pub(super) fn try_acquire(
         &self,
         resource: ResourceId,
         holder: &Principal,
@@ -243,7 +254,9 @@ impl FakeState {
         let mut inner = self.lock();
         let row = inner.rows.entry(resource.clone()).or_insert(Row {
             holder: None,
+            last_holder: None,
             epoch: 0,
+            tenure_epoch: 0,
             expires_at: 0,
             claimed_at: now,
         });
@@ -256,6 +269,10 @@ impl FakeState {
             row.claimed_at = now;
         }
         row.epoch += 1;
+        if row.last_holder.as_ref() != Some(holder) {
+            row.tenure_epoch = row.epoch;
+            row.last_holder = Some(holder.clone());
+        }
         row.holder = Some(holder.clone());
         row.expires_at = now + ttl;
         Ok(Ok(LeaseToken {
@@ -268,8 +285,14 @@ impl FakeState {
 
     fn fence(&self, lease: &LeaseToken) -> Result<(), SharedStateError> {
         let now = self.now();
-        let inner = self.lock();
-        match inner.rows.get(&lease.resource) {
+        self.lock().fence(lease, now)
+    }
+}
+
+impl Inner {
+    /// Whether `lease` is the current, live hold of its resource at `now`.
+    pub(super) fn fence(&self, lease: &LeaseToken, now: i64) -> Result<(), SharedStateError> {
+        match self.rows.get(&lease.resource) {
             Some(row)
                 if row.epoch == lease.epoch
                     && row.holder.as_ref() == Some(&lease.holder)
@@ -671,6 +694,63 @@ impl SharedState for FakeState {
         }
         holds.sort_by_cached_key(|hold| hold.resource.to_string());
         Ok(Holds::new(holds, true))
+    }
+
+    fn resume(&self, lease: &LeaseToken) -> Result<Shared<LeaseToken>, SharedStateError> {
+        self.resume_hold(lease)
+    }
+
+    fn claim_event(&self, request: &EventRequest) -> Result<TicketAnswer, SharedStateError> {
+        self.claim_event_row(request)
+    }
+
+    fn write_fleet_row(
+        &self,
+        lease: &LeaseToken,
+        record: &FleetRecord,
+    ) -> Result<Shared<()>, SharedStateError> {
+        self.write_record(lease, record)
+    }
+
+    fn fleet_rows(
+        &self,
+        repo_key: &str,
+        slug: &str,
+    ) -> Result<Shared<FleetRows>, SharedStateError> {
+        self.programme_rows(repo_key, slug)
+    }
+
+    fn beat_node(&self, beat: &NodeBeat) -> Result<Shared<()>, SharedStateError> {
+        self.take_beat(beat)
+    }
+
+    fn fleet_nodes(&self) -> Result<Shared<FleetNodes>, SharedStateError> {
+        self.beats()
+    }
+
+    fn record_day_spend(
+        &self,
+        node: &str,
+        day: &UtcDay,
+        spent: MicroUsd,
+    ) -> Result<Shared<MicroUsd>, SharedStateError> {
+        self.keep_day_spend(node, day, spent)
+    }
+
+    fn fleet_day_spend(&self, day: &UtcDay) -> Result<Shared<Vec<NodeSpend>>, SharedStateError> {
+        self.day_spend(day)
+    }
+
+    fn fleet_control(&self) -> Result<Shared<FleetControl>, SharedStateError> {
+        self.control()
+    }
+
+    fn swap_fleet_control(
+        &self,
+        expected: u64,
+        settings: &ControlSettings,
+    ) -> Result<Shared<u64>, SharedStateError> {
+        self.swap_control(expected, settings)
     }
 }
 

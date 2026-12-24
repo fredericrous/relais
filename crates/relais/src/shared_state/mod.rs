@@ -9,7 +9,9 @@
 //! answers), the learned registry's pointer, the schema version, and a
 //! publish sink for each node's append-only rows. [`SharedState`] names
 //! them; [`LocalState`] is today's single-node behaviour behind it, and
-//! the default.
+//! the default. It also names the rows a fleet of ticks shares (ADR-0122:
+//! events, a record on each lease, node beats, day spend, fleet control),
+//! which a single node has none of.
 //!
 //! `machine.toml` selects the implementation with a top-level key:
 //! `shared_state = "local"` (or no key) or `"external"`. External means a
@@ -26,6 +28,7 @@
 //! scratch settings path so a check never writes the real one.
 
 mod error;
+mod fleet;
 mod local;
 pub mod node;
 mod types;
@@ -34,11 +37,18 @@ mod types;
 pub mod conformance;
 #[cfg(any(test, feature = "conformance"))]
 pub mod fake;
+#[cfg(any(test, feature = "conformance"))]
+mod fake_fleet;
 
 use std::path::Path;
 use std::sync::Arc;
 
 pub use error::SharedStateError;
+pub use fleet::{
+    ControlSettings, EventRequest, FleetControl, FleetLift, FleetNodes, FleetRecord, FleetRow,
+    FleetRows, FleetStop, Launched, NodeBeat, NodeSpend, RowState, SeenBeat, Shared, StopSource,
+    UtcDay, EVENT_TTL_SECS,
+};
 pub use greenlift_policy::policy::SharedStateSelection as Selection;
 pub use local::LocalState;
 pub use node::{TicketClaim, TicketGrant};
@@ -261,6 +271,78 @@ pub trait SharedState: Send + Sync {
             reason: HOLDS_UNSUPPORTED.into(),
         })
     }
+
+    // The fleet rows (ADR-0122). Each method is required: a client that
+    // lacks one does not compile. `NodeDecides` means there is no shared
+    // half and nothing was kept. An unreachable primary is
+    // [`SharedStateError::Unreachable`] on every one, reads included: nothing
+    // is answered from a cache.
+
+    /// Extend a ticket or event hold by its full TTL and answer the row's
+    /// current epoch, when the row's current holder is the lease's holder, it
+    /// is not released, and no other holder has had it since the lease's
+    /// epoch (so the holder's own re-claims, which bump the epoch, do not
+    /// lose it). A hold that lapsed with no taker is resumed, and a live one
+    /// is extended too. Taken over, taken over and released, or released by
+    /// its own holder is [`SharedStateError::LeaseLost`], and only this
+    /// method's `LeaseLost` means the hold is lost. A seat or an intent is
+    /// [`SharedStateError::Refused`].
+    fn resume(&self, lease: &LeaseToken) -> Result<Shared<LeaseToken>, SharedStateError>;
+
+    /// [`SharedState::claim_ticket`]'s rule on [`ResourceId::Event`], for
+    /// [`EVENT_TTL_SECS`]. [`SharedState::release_ticket`] gives it back and
+    /// [`SharedState::resume`] extends it; [`SharedState::renew_tickets`] and
+    /// [`SharedState::release_tickets`] leave it alone. A `/` in the slug or
+    /// the key is [`SharedStateError::Refused`].
+    fn claim_event(&self, request: &EventRequest) -> Result<TicketAnswer, SharedStateError>;
+
+    /// Replace the record on the lease's row. A lease that is not current is
+    /// [`SharedStateError::LeaseLost`] and changes nothing; that may only
+    /// mean the holder claimed again, so the caller resumes and writes again.
+    /// A seat or intent lease, or a `/` in the slug, ticket id or event key,
+    /// is [`SharedStateError::Refused`]. `state_since` moves only when the
+    /// record's state changes.
+    fn write_fleet_row(
+        &self,
+        lease: &LeaseToken,
+        record: &FleetRecord,
+    ) -> Result<Shared<()>, SharedStateError>;
+
+    /// The programme's tickets and events that have a lease or a record, in
+    /// byte order of the resource (events before tickets), with the primary's
+    /// clock. A `/` in `slug` is [`SharedStateError::Refused`].
+    fn fleet_rows(&self, repo_key: &str, slug: &str)
+        -> Result<Shared<FleetRows>, SharedStateError>;
+
+    /// Replace the node's beat, stamped by the primary's clock.
+    fn beat_node(&self, beat: &NodeBeat) -> Result<Shared<()>, SharedStateError>;
+
+    /// Every node's last beat, with the primary's clock.
+    fn fleet_nodes(&self) -> Result<Shared<FleetNodes>, SharedStateError>;
+
+    /// Keep the larger of the stored and the given spend of `node` on `day`,
+    /// and answer what is kept.
+    fn record_day_spend(
+        &self,
+        node: &str,
+        day: &UtcDay,
+        spent: MicroUsd,
+    ) -> Result<Shared<MicroUsd>, SharedStateError>;
+
+    /// The spend of `day`, one figure per node, sorted by node.
+    fn fleet_day_spend(&self, day: &UtcDay) -> Result<Shared<Vec<NodeSpend>>, SharedStateError>;
+
+    /// The one control row: revision 0 and empty settings when never written.
+    fn fleet_control(&self) -> Result<Shared<FleetControl>, SharedStateError>;
+
+    /// Write the control settings when the revision still is `expected`, and
+    /// answer the next one; else [`SharedStateError::CasConflict`] naming
+    /// both revisions.
+    fn swap_fleet_control(
+        &self,
+        expected: u64,
+        settings: &ControlSettings,
+    ) -> Result<Shared<u64>, SharedStateError>;
 }
 
 /// Builds the closed client. A private build passes one to
