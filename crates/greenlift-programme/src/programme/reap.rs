@@ -363,23 +363,19 @@ fn kept_all(mine: &[(String, Worktree)], verdict: fn(String) -> Verdict, why: &s
         .collect()
 }
 
-/// The worktrees of `slug`'s closed tickets, each with its branch name.
-fn owned_by(listed: &[Worktree], slug: &str, closed: &BTreeSet<String>) -> Vec<(String, Worktree)> {
+/// The listed worktrees on a ticket branch of `slug`, the primary checkout
+/// (listed first) left out, in listing order: each ticket id, its branch name
+/// without `refs/heads/`, and the worktree.
+fn owned_by<'a>(
+    listed: &'a [Worktree],
+    slug: &str,
+) -> impl Iterator<Item = (&'a str, &'a str, &'a Worktree)> {
     let prefix = format!("refs/heads/prog/{slug}/");
-    listed
-        .iter()
-        .skip(1)
-        .filter_map(|wt| {
-            let branch = wt.branch.as_ref()?;
-            let id = branch.strip_prefix(&prefix)?;
-            closed.contains(id).then(|| {
-                (
-                    branch.trim_start_matches("refs/heads/").to_string(),
-                    wt.clone(),
-                )
-            })
-        })
-        .collect()
+    listed.iter().skip(1).filter_map(move |wt| {
+        let full = wt.branch.as_deref()?;
+        let id = full.strip_prefix(&prefix)?;
+        Some((id, full.strip_prefix("refs/heads/")?, wt))
+    })
 }
 
 /// For a map whose launches probe failed (t50): every closed ticket's
@@ -402,11 +398,11 @@ pub fn kept_unprobed(
         return Err(format!("git worktree list exit {}", out.code));
     }
     let listed = parse_worktrees(&out.stdout);
-    Ok(owned_by(&listed, slug, closed)
-        .into_iter()
-        .map(|(branch, wt)| Entry {
-            branch,
-            path: wt.path,
+    Ok(owned_by(&listed, slug)
+        .filter(|(id, _, _)| closed.contains(*id))
+        .map(|(_, branch, wt)| Entry {
+            branch: branch.to_string(),
+            path: wt.path.clone(),
             verdict: Verdict::Kept(why.to_string()),
         })
         .collect())
@@ -431,7 +427,10 @@ pub fn reap(request: &Request<'_>, runner: &dyn Runner) -> Reaped {
             return reaped;
         }
     };
-    let mine = owned_by(&listed, request.slug, request.reapable);
+    let mine: Vec<(String, Worktree)> = owned_by(&listed, request.slug)
+        .filter(|(id, _, _)| request.reapable.contains(*id))
+        .map(|(_, branch, wt)| (branch.to_string(), wt.clone()))
+        .collect();
     if mine.is_empty() {
         return reaped;
     }
@@ -821,6 +820,28 @@ mod tests {
             }
             Real.run(program, args, cwd, wall)
         }
+    }
+
+    #[test]
+    fn owned_by_yields_this_slugs_linked_ticket_worktrees_in_listing_order() {
+        let listed = parse_worktrees(
+            "worktree /primary\nbranch refs/heads/prog/pp/t0\n\n\
+             worktree /second\nbranch refs/heads/prog/pp/t2\n\n\
+             worktree /detached\ndetached\n\n\
+             worktree /other\nbranch refs/heads/prog/q/t3\n\n\
+             worktree /shorter\nbranch refs/heads/prog/p/t4\n\n\
+             worktree /first\nbranch refs/heads/prog/pp/t1\n",
+        );
+        let owned: Vec<_> = owned_by(&listed, "pp")
+            .map(|(id, branch, wt)| (id, branch, wt.path.as_path()))
+            .collect();
+        assert_eq!(
+            owned,
+            vec![
+                ("t2", "prog/pp/t2", Path::new("/second")),
+                ("t1", "prog/pp/t1", Path::new("/first")),
+            ]
+        );
     }
 
     #[test]

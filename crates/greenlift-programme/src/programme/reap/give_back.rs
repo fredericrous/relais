@@ -19,7 +19,8 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use super::{
-    busy_pids, git, local_gates, owns_toplevel, parse_worktrees, Gate, Runner, Worktree, PROBE_WALL,
+    busy_pids, git, local_gates, owned_by, owns_toplevel, parse_worktrees, Gate, Runner, Worktree,
+    PROBE_WALL,
 };
 use crate::programme::disk_floor::human;
 use crate::programme::worktree_budget::{MeasureSource, NewMeasure};
@@ -226,26 +227,15 @@ pub fn give_back(request: &Request<'_>, runner: &dyn Runner) -> GaveBack {
             return done;
         }
     };
-    let prefix = format!("refs/heads/prog/{}/", request.slug);
     // Only a worktree that still holds a dependency directory is worth a
     // look: a given-back one costs one directory walk per pass, no probe.
-    let mine: Vec<(String, Worktree, Vec<PathBuf>)> = listed
-        .iter()
-        .skip(1)
-        .filter_map(|wt| {
-            let branch = wt.branch.as_deref()?;
-            let id = branch.strip_prefix(&prefix)?;
+    let mine: Vec<(String, Worktree, Vec<PathBuf>)> = owned_by(&listed, request.slug)
+        .filter_map(|(id, branch, wt)| {
             if !request.candidates.contains(id) || !wt.path.exists() {
                 return None;
             }
             let deps = dependency_dirs(&wt.path);
-            (!deps.is_empty()).then(|| {
-                (
-                    branch.trim_start_matches("refs/heads/").to_string(),
-                    wt.clone(),
-                    deps,
-                )
-            })
+            (!deps.is_empty()).then(|| (branch.to_string(), wt.clone(), deps))
         })
         .collect();
     if mine.is_empty() {
@@ -493,11 +483,11 @@ pub fn worktree_of(runner: &dyn Runner, repo_dir: &Path, slug: &str, id: &str) -
     if out.code != 0 {
         return None;
     }
-    let wanted = format!("refs/heads/prog/{slug}/{id}");
-    parse_worktrees(&out.stdout)
-        .into_iter()
-        .skip(1)
-        .find(|wt| wt.branch.as_deref() == Some(wanted.as_str()) && wt.path.exists())
+    let listed = parse_worktrees(&out.stdout);
+    let found = owned_by(&listed, slug)
+        .find(|(owned, _, wt)| *owned == id && wt.path.exists())
+        .map(|(_, _, wt)| wt.clone());
+    found
 }
 
 /// The full size of each ticket's worktree, for a session that ended
@@ -522,13 +512,10 @@ pub fn measure(
     if out.code != 0 {
         return Err(format!("git worktree list exit {}", out.code));
     }
-    let prefix = format!("refs/heads/prog/{slug}/");
-    Ok(parse_worktrees(&out.stdout)
-        .into_iter()
-        .skip(1)
-        .filter_map(|wt| {
-            let id = wt.branch.as_deref()?.strip_prefix(&prefix)?.to_string();
-            if !ids.contains(&id) || !wt.path.exists() {
+    let listed = parse_worktrees(&out.stdout);
+    Ok(owned_by(&listed, slug)
+        .filter_map(|(id, _, wt)| {
+            if !ids.contains(id) || !wt.path.exists() {
                 return None;
             }
             let bytes = if shrunk(&wt.path) {
@@ -536,7 +523,7 @@ pub fn measure(
             } else {
                 greenlift_core::disk::tree_bytes(&wt.path)
             };
-            Some((id, bytes))
+            Some((id.to_string(), bytes))
         })
         .collect())
 }
@@ -740,5 +727,22 @@ mod tests {
             measure(&Stub::default(), &nowhere, "p", &ids(&["t1"])).is_err(),
             "a repository that cannot be listed is an error, not an empty answer"
         );
+    }
+
+    #[test]
+    fn a_listed_worktree_whose_directory_is_gone_is_not_measured_nor_found() {
+        let fixture = world("gone-directory");
+        let gone = fixture.worktree("t1");
+        fixture.worktree("t2");
+        std::fs::remove_dir_all(&gone).expect("remove");
+        let sizes =
+            measure(&Stub::default(), &fixture.clone, "p", &ids(&["t1", "t2"])).expect("listed");
+        let measured: Vec<&str> = sizes.iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(measured, ["t2"]);
+        assert_eq!(
+            worktree_of(&Stub::default(), &fixture.clone, "p", "t1"),
+            None
+        );
+        assert!(worktree_of(&Stub::default(), &fixture.clone, "p", "t2").is_some());
     }
 }
