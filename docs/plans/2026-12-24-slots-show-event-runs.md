@@ -116,4 +116,11 @@ for the whole host, none while load shuts it. This branch starts from
 
 Revert the change; it writes no state.
 
+## Implementation review
+
+- Hold push only, no code in the tree; the applied patch needs its own round 1.
+- implementation-review: approve on the confirming delta; the Handoff's hold, absent cap and wording fixed.
+- backend, lang:rust: approve on the confirming delta; unix, tui: approve on the delta.
+- Findings on the patch: kept in the ticket's Handoff, "To fix while applying it".
+
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=5608c86e25cb -->
