@@ -18,7 +18,7 @@ use std::time::Duration;
 use greenlift_programme::programme::budget;
 use greenlift_programme::programme::capacity::{Host, LoadGate, LoadShut, LoadWord};
 use greenlift_programme::programme::drive::{
-    self, Decision, Entry, Event, EventKind, HoldClass, RunSeen, RunState, Store,
+    self, Decision, Entry, Event, EventKind, EventPlaces, HoldClass, RunSeen, RunState, Store,
 };
 use greenlift_programme::programme::launch as session;
 use greenlift_programme::programme::launch::record;
@@ -295,6 +295,8 @@ struct Report {
     /// Which of `lines` the walk's own output already prints.
     walked: std::ops::Range<usize>,
     waiting: Option<Waiting>,
+    /// The line that says which event runs got no host place, and why.
+    held_back_runs: Option<String>,
 }
 
 impl Report {
@@ -320,17 +322,22 @@ impl Report {
     }
 
     fn summary(&self) -> String {
+        let runs = self
+            .held_back_runs
+            .as_ref()
+            .map_or_else(String::new, |line| format!("; {line}"));
         match &self.skipped {
             Some(reason) => format!("idle: {reason}"),
             None if self.launched + self.events + self.held + self.failures == 0 => {
                 match (&self.tripwire, self.main_red.idle_text()) {
-                    (Some(line), _) => format!("idle: {line}"),
-                    (None, Some(text)) => text,
+                    (Some(line), _) => format!("idle: {line}{runs}"),
+                    (None, Some(text)) => format!("{text}{runs}"),
                     (None, None) => {
-                        let why = self
-                            .waiting
-                            .as_ref()
-                            .map_or_else(|| "nothing to start".to_string(), Waiting::to_string);
+                        let why = match (&self.waiting, &self.held_back_runs) {
+                            (Some(waiting), _) => format!("{waiting}{runs}"),
+                            (None, Some(line)) => line.clone(),
+                            (None, None) => "nothing to start".to_string(),
+                        };
                         format!("idle: {why}{}", self.main_red.pass_suffix())
                     }
                 }
@@ -341,7 +348,11 @@ impl Report {
                 } else {
                     ""
                 };
-                let held_back = format!("{}{}", self.main_red.pass_suffix(), self.waiting_suffix());
+                let held_back = format!(
+                    "{}{}{runs}",
+                    self.main_red.pass_suffix(),
+                    self.waiting_suffix()
+                );
                 if self.failures > 0 {
                     format!(
                         "pass: {} launched, {} events, {} held, {} failed{tripped}{held_back}",
@@ -515,6 +526,10 @@ struct Pass<'a> {
     /// The branch heads of open, not `held:` tickets (t46).
     parked: Vec<RefHead>,
     pending: Vec<Event>,
+    /// The drive's places for event runs, shared by all its maps.
+    places: &'a EventPlaces,
+    /// The keys of the events this map holds a place for.
+    reserved: BTreeSet<String>,
     ready: Vec<String>,
     ranks: Ranks,
     /// Claims this pass holds that no session has taken over.
@@ -620,6 +635,24 @@ mod tests {
     };
     use super::queue::{drive_maps, DriveMode, Readied};
     use super::tick::{failure_text, pass_fetch, Driven};
+    struct FixedHost;
+
+    impl EventHost for FixedHost {
+        fn cap_and_live(&self) -> (u32, u32) {
+            (u32::MAX, 0)
+        }
+
+        fn load_gate(&self) -> LoadGate {
+            LoadGate::Open
+        }
+    }
+
+    /// Places for any number of event runs. Leaked, so a test pass of any
+    /// lifetime can hold them.
+    pub(super) fn open_places() -> &'static EventPlaces {
+        Box::leak(Box::new(EventPlaces::new(Box::new(FixedHost))))
+    }
+
     /// `programme capacity --json` of an open host with `free` places.
     pub(super) fn capacity_answer(free: u32) -> String {
         json!({
@@ -669,6 +702,7 @@ mod tests {
 
     use super::*;
     use crate::cli::outcome::CliError;
+    use greenlift_programme::programme::drive::EventHost;
 
     use super::super::now_unix;
     use greenlift_programme::programme::budget;
@@ -991,6 +1025,8 @@ mod tests {
             listed: BTreeSet::new(),
             parked: Vec::new(),
             pending: Vec::new(),
+            places: open_places(),
+            reserved: BTreeSet::new(),
             ready: vec!["t1".to_string(), "t2".to_string()],
             ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
@@ -1078,6 +1114,8 @@ mod tests {
             listed: BTreeSet::new(),
             parked: Vec::new(),
             pending: Vec::new(),
+            places: open_places(),
+            reserved: BTreeSet::new(),
             ready: vec!["t1".to_string(), "t2".to_string()],
             ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
@@ -1165,6 +1203,8 @@ mod tests {
             listed: BTreeSet::new(),
             parked: Vec::new(),
             pending: Vec::new(),
+            places: open_places(),
+            reserved: BTreeSet::new(),
             ready: (1..=7).map(|n| format!("f0{n}")).collect(),
             ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
@@ -1388,6 +1428,8 @@ mod tests {
             listed: BTreeSet::new(),
             parked: Vec::new(),
             pending: Vec::new(),
+            places: open_places(),
+            reserved: BTreeSet::new(),
             ready: Vec::new(),
             ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
@@ -1539,6 +1581,8 @@ mod tests {
             listed: BTreeSet::new(),
             parked: Vec::new(),
             pending: Vec::new(),
+            places: open_places(),
+            reserved: BTreeSet::new(),
             ready: Vec::new(),
             ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
@@ -1690,6 +1734,8 @@ mod tests {
             listed: BTreeSet::new(),
             parked: Vec::new(),
             pending: Vec::new(),
+            places: open_places(),
+            reserved: BTreeSet::new(),
             ready: Vec::new(),
             ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
@@ -1877,6 +1923,8 @@ mod tests {
             listed: BTreeSet::new(),
             parked: Vec::new(),
             pending: Vec::new(),
+            places: open_places(),
+            reserved: BTreeSet::new(),
             ready: ready.iter().map(|id| id.to_string()).collect(),
             ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
@@ -1973,6 +2021,8 @@ mod tests {
             listed: BTreeSet::new(),
             parked: heads,
             pending: Vec::new(),
+            places: open_places(),
+            reserved: BTreeSet::new(),
             ready: Vec::new(),
             ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
@@ -2132,6 +2182,8 @@ mod tests {
             listed: BTreeSet::new(),
             parked: Vec::new(),
             pending: Vec::new(),
+            places: open_places(),
+            reserved: BTreeSet::new(),
             ready: Vec::new(),
             ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
@@ -2240,6 +2292,8 @@ mod tests {
             listed: BTreeSet::new(),
             parked: Vec::new(),
             pending: Vec::new(),
+            places: open_places(),
+            reserved: BTreeSet::new(),
             ready: Vec::new(),
             ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
@@ -2437,6 +2491,8 @@ mod tests {
             listed: BTreeSet::new(),
             parked: Vec::new(),
             pending: Vec::new(),
+            places: open_places(),
+            reserved: BTreeSet::new(),
             ready: Vec::new(),
             ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
@@ -2682,6 +2738,8 @@ mod tests {
             listed: BTreeSet::new(),
             parked: Vec::new(),
             pending: Vec::new(),
+            places: open_places(),
+            reserved: BTreeSet::new(),
             ready: Vec::new(),
             ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
@@ -3247,6 +3305,58 @@ mod tests {
         assert_eq!(kept, ["listed", "unread"]);
     }
 
+    struct GatedHost(std::rc::Rc<Cell<LoadGate>>);
+
+    impl EventHost for GatedHost {
+        fn cap_and_live(&self) -> (u32, u32) {
+            (1, 0)
+        }
+
+        fn load_gate(&self) -> LoadGate {
+            self.0.get()
+        }
+    }
+
+    #[test]
+    fn a_gate_shut_after_a_reservation_gives_the_place_back_and_the_summary_says_so() {
+        let temp = greenlift_core::test_support::short_temp_dir("event-gate");
+        let gate_state = std::rc::Rc::new(Cell::new(LoadGate::Open));
+        let places = EventPlaces::new(Box::new(GatedHost(std::rc::Rc::clone(&gate_state))));
+        let relais = ReleaseSeam::new("[]", 0);
+        let interrupted = || false;
+        let mut report = Report::default();
+        let gate = greenlift_programme::programme::gitgate::Gate::new(1);
+        let mut pass = release_test_pass(
+            &gate,
+            &relais,
+            &interrupted,
+            &mut report,
+            &temp,
+            Store::default(),
+        );
+        pass.places = &places;
+        pass.pending.push(Event {
+            key: "k".to_string(),
+            kind: EventKind::Ended,
+            ticket: Some("t1".to_string()),
+            detail: String::new(),
+        });
+        assert_eq!(pass.reserve_event_runs(), 0);
+        assert_eq!(places.free(), 0, "the place is reserved");
+        gate_state.set(LoadGate::Shut(LoadShut {
+            load: 381.0,
+            limit: 14,
+        }));
+        pass.run_events(&temp).expect("runs");
+        gate_state.set(LoadGate::Open);
+        assert_eq!(places.free(), 1, "the place was given back");
+        assert!(pass.events.events.is_empty(), "the event stays pending");
+        assert_eq!(
+            report.summary(),
+            "idle: held back 1 event run: load 381 >= 14; the next pass retries"
+        );
+    }
+
     /// A pass at second 1 000 over `state`, with `store`, t1 open and the
     /// rest empty; a test sets the fields it needs.
     fn release_test_pass<'a>(
@@ -3282,6 +3392,8 @@ mod tests {
             listed: BTreeSet::new(),
             parked: Vec::new(),
             pending: Vec::new(),
+            places: open_places(),
+            reserved: BTreeSet::new(),
             ready: Vec::new(),
             ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),

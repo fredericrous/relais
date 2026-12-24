@@ -326,8 +326,10 @@ fn read_pools(sources: &[PoolSource]) -> Result<Vec<PoolView>, SlotsReadError> {
     sources.iter().map(read_pool).collect()
 }
 
-/// Whether load shuts the pool in `dir` to new jobs, as the viewer reads
-/// its admission. A ramp is open. A load that cannot be read is unknown.
+/// Whether load is too high to launch beside the pool in `dir`: its
+/// admission as the viewer reads it, a ramp being open, and, with no slot
+/// held under automatic sizing, the limit of a full pool. A load that cannot
+/// be read is unknown.
 pub(crate) fn load_gate(
     dir: std::path::PathBuf,
     sizing: Sizing,
@@ -353,10 +355,31 @@ fn load_gate_at(
         sizing,
         machine,
     };
-    Ok(match read_pool_at(&source, load1, now_ms)?.admission {
+    let pool = read_pool_at(&source, load1, now_ms)?;
+    // A slot waiter is always admitted to an empty pool, since one job must
+    // run; a launch is not.
+    let admission = match load1 {
+        Some(load) if pool.held() == 0 && matches!(sizing, Sizing::Auto) => {
+            let limit = full_pool_limit(sizing, machine.cores);
+            if load >= f64::from(limit) {
+                Admission::Shut { load, limit }
+            } else {
+                Admission::Open
+            }
+        }
+        _ => pool.admission,
+    };
+    Ok(match admission {
         Admission::Shut { load, limit } => LoadGate::Shut(LoadShut { load, limit }),
         Admission::Open | Admission::Ramp { .. } => LoadGate::Open,
     })
+}
+
+/// The load limit of a pool full of weight-1 holders.
+fn full_pool_limit(sizing: Sizing, cores: u32) -> u32 {
+    let cap = sizing.cap_for(cores);
+    let jobs = cap.saturating_mul(greenharness_slots::parallelism(1, cores, cap));
+    greenharness_slots::load_limit(cores, jobs)
 }
 
 fn now_ms() -> u128 {
@@ -635,7 +658,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn the_load_gate_shuts_at_the_limit_with_a_slot_held_and_opens_with_none() {
+    fn the_load_gate_shuts_at_the_limit_of_the_holders_jobs_with_a_slot_held() {
         let scratch = greenlift_core::test_support::short_temp_dir("slots-gate");
         let source = scratch_source(&scratch);
         let limit = greenharness_slots::load_limit(18, 7);
@@ -649,13 +672,37 @@ mod tests {
             )
             .expect("read")
         };
-        assert_eq!(gate(Some(490.0)), LoadGate::Open, "no slot held");
         let _lease = granted(scratch_waiter(&source.dir, 2, Some(7)));
         read_after_the_ramp(&source, 1.0);
         let load = f64::from(limit);
         assert_eq!(gate(Some(load)), LoadGate::Shut(LoadShut { load, limit }));
         assert_eq!(gate(Some(load - 0.1)), LoadGate::Open);
         assert_eq!(gate(None), LoadGate::Unknown);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn with_no_slot_held_the_load_gate_shuts_at_the_limit_of_a_full_pool() {
+        let scratch = greenlift_core::test_support::short_temp_dir("slots-empty");
+        let gate = |sizing: Sizing, load1: Option<f64>| {
+            load_gate_at(
+                scratch.join("slots"),
+                sizing,
+                Machine { cores: 6 },
+                load1,
+                now_ms(),
+            )
+            .expect("read")
+        };
+        // 6 cores: 3 slots of 2 jobs, so the limit is 30.
+        let shut = LoadShut {
+            load: 30.0,
+            limit: 30,
+        };
+        assert_eq!(gate(Sizing::Auto, Some(30.0)), LoadGate::Shut(shut));
+        assert_eq!(gate(Sizing::Auto, Some(29.9)), LoadGate::Open);
+        assert_eq!(gate(Sizing::Auto, None), LoadGate::Unknown);
+        assert_eq!(gate(Sizing::Fixed(3), Some(490.0)), LoadGate::Open);
     }
 
     #[cfg(unix)]

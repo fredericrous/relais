@@ -14,7 +14,7 @@ use super::{
 };
 use greenlift_core::procs::LockFile;
 use greenlift_programme::programme::budget;
-use greenlift_programme::programme::drive::{self, Store};
+use greenlift_programme::programme::drive::{self, EventPlaces, Store};
 use greenlift_programme::programme::gitgate::Gate;
 use greenlift_programme::programme::launch as session;
 use greenlift_programme::programme::load::{Programme, ProgrammeError};
@@ -30,6 +30,8 @@ pub(super) struct Tools<'a> {
     pub(super) ci: &'a dyn MainCi,
     pub(super) disk: &'a dyn greenlift_core::disk::DiskProbe,
     pub(super) disk_floor: u64,
+    /// The host's places for event runs, one tally for every map.
+    pub(super) places: &'a EventPlaces,
 }
 
 fn process_env(name: &str) -> Option<String> {
@@ -37,9 +39,8 @@ fn process_env(name: &str) -> Option<String> {
 }
 
 /// One programme up to its starts: the gate, its lock, then the steps. A
-/// map with ready tickets that may start is kept, its lock with it; any
-/// other is finished here. `report` holds what the pass did even when it
-/// ends in an error.
+/// map that is to be finished is kept, its lock with it, until the walk is
+/// over. `report` holds what the pass did even when it ends in an error.
 // holds-until: 2027-03-01 — the pass setup splits from its steps once the fleet-orchestrator tickets settle
 pub(super) fn prepare<'a>(
     tools: &Tools<'a>,
@@ -53,6 +54,7 @@ pub(super) fn prepare<'a>(
         ci,
         disk: probe,
         disk_floor: floor,
+        places,
     } = *tools;
     let (slug, dir) = (target.slug.as_str(), target.dir.as_path());
     let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
@@ -172,6 +174,8 @@ pub(super) fn prepare<'a>(
         listed: kept_stranded,
         parked,
         pending: Vec::new(),
+        places,
+        reserved: BTreeSet::new(),
         ready: Vec::new(),
         ranks: Ranks {
             factory: factory_tickets(&loaded),
@@ -189,19 +193,17 @@ pub(super) fn prepare<'a>(
         report,
     };
     let key = state.key.clone();
-    Ok(match pass.prepare(&repo_dir)? {
-        Next::Start => Readied::Kept(
-            key,
-            Box::new(Kept {
-                pass,
-                repo_dir,
-                _lock: lock,
-            }),
-        ),
-        Next::Finish => {
-            pass.finish(&repo_dir)?;
-            Readied::Finished(key)
-        }
+    let next = pass.prepare(&repo_dir)?;
+    let held = |pass, repo_dir| {
+        Box::new(Kept {
+            pass,
+            repo_dir,
+            _lock: lock,
+        })
+    };
+    Ok(match next {
+        Next::Start => Readied::Kept(key, held(pass, repo_dir)),
+        Next::Finish => Readied::Unwalked(key, held(pass, repo_dir)),
         Next::Leave => Readied::Finished(key),
     })
 }

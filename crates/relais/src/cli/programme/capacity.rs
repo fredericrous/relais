@@ -18,6 +18,7 @@ use greenlift_programme::programme::capacity::{
     self, Capacity, Demand, HostReading, LoadGate, Priority, Slots,
 };
 use greenlift_programme::programme::claim::ClaimKey;
+use greenlift_programme::programme::drive::{live_event_runs, EventHost};
 use greenlift_programme::programme::model::{MapStatus, Status};
 use greenlift_programme::programme::wants::Wants;
 
@@ -59,6 +60,54 @@ fn read_load_gate(settings: &SlotSettings) -> LoadGate {
         eprintln!("relais: warning: {error}; not judging the load");
         LoadGate::Unknown
     })
+}
+
+/// The host as the tally of event-run places reads it.
+pub(super) struct HostNow {
+    state_dir: std::path::PathBuf,
+}
+
+impl HostNow {
+    pub(super) fn in_state(state_dir: &Path) -> Self {
+        Self {
+            state_dir: state_dir.to_path_buf(),
+        }
+    }
+}
+
+impl EventHost for HostNow {
+    fn cap_and_live(&self) -> (u32, u32) {
+        let (settings, settings_warning) = slot_settings();
+        let (headroom, headroom_warning) = session_headroom(&settings);
+        for line in [settings_warning, headroom_warning].into_iter().flatten() {
+            eprintln!("{line}");
+        }
+        let cap = read_slots(&settings).map_or(capacity::FALLBACK_CAP, |slots| {
+            slots.cap.saturating_add(headroom)
+        });
+        let live = live_event_runs(&self.state_dir, now_unix(), &super::drive::alive);
+        for (path, error) in &live.unreadable {
+            eprintln!(
+                "relais: warning: {}: {error}; its event runs are not counted",
+                path.display()
+            );
+        }
+        (cap, live.count)
+    }
+
+    fn load_gate(&self) -> LoadGate {
+        read_load_gate(&slot_settings().0)
+    }
+}
+
+/// The session headroom the environment or `settings` give, with its warning.
+fn session_headroom(settings: &SlotSettings) -> (u32, Option<String>) {
+    let env = std::env::var_os(HEADROOM_ENV);
+    settings.session_headroom(
+        env.as_deref()
+            .map(std::ffi::OsStr::to_string_lossy)
+            .as_deref(),
+    )
 }
 
 fn host_line(answer: &Capacity) -> String {
@@ -127,7 +176,7 @@ fn explain(answer: &Capacity, no_slots: Option<&NoSlots>) -> Vec<String> {
     lines.push(host_line(answer));
     if let Some(shut) = answer.load_shut {
         lines.push(format!(
-            "relais: host slots shut: load {:.0} >= {}; see relais slots",
+            "relais: load too high to start: load {:.0} >= {}",
             shut.load, shut.limit
         ));
     }
@@ -245,13 +294,7 @@ pub(crate) fn capacity_command(
     let sessions = store.live_work_claims(now).map_err(claim_io)?;
     let (settings, settings_warning) = slot_settings();
     let slots = read_slots(&settings);
-    let headroom_env = std::env::var_os(HEADROOM_ENV);
-    let (headroom, headroom_warning) = settings.session_headroom(
-        headroom_env
-            .as_deref()
-            .map(std::ffi::OsStr::to_string_lossy)
-            .as_deref(),
-    );
+    let (headroom, headroom_warning) = session_headroom(&settings);
     let host = HostReading {
         sessions,
         headroom,
