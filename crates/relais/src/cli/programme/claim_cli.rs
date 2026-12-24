@@ -5,7 +5,7 @@ use greenlift_programme::programme::analysis::{Holder, Standing};
 use greenlift_programme::programme::claim;
 use greenlift_programme::programme::drive;
 use greenlift_programme::programme::frontier::order_frontier;
-use greenlift_programme::programme::load::{main_checkout, Found, Source};
+use greenlift_programme::programme::load::{main_checkout, Found, ProgrammeError, Source};
 use greenlift_programme::programme::model::{ClaimRefusal, MapDoc, MapMetadata, Ticket};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -411,7 +411,12 @@ pub(super) fn claim_target(
 /// disk even when only origin holds the programme; any other path is itself.
 fn checkout_of(base: &Path) -> Result<PathBuf, CliError> {
     // Absolute first: the checkout of a relative path would be empty.
-    let base = std::path::absolute(base).map_err(CliError::Cwd)?;
+    let base = std::path::absolute(base).map_err(|cause| {
+        programme_error(ProgrammeError::Read {
+            path: base.to_path_buf(),
+            cause,
+        })
+    })?;
     let checkout = base
         .parent()
         .filter(|programmes| programmes.ends_with("docs/programmes"))

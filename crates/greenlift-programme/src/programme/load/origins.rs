@@ -367,6 +367,7 @@ pub fn programmes_of(gate: &Gate, repo: &Path) -> Result<Listed, ProgrammeError>
         match state {
             Ok(state) => states.push(state),
             Err(error) if error.is_out_of_files() => out_of_files.push(path.clone()),
+            Err(_) if is_removed(path) => {} // it holds no work to miss
             Err(error) => notes.push(format!("{}: {error}; skipped", path.display())),
         }
     }
@@ -536,16 +537,19 @@ pub fn resolve(gate: &Gate, located: &Located) -> Result<Resolved, ProgrammeErro
 
 impl Found {
     /// [`Self::load`], or the programme as the main checkout resolves it when
-    /// the linked worktree that held this copy was removed since the listing.
-    /// A copy still on disk that does not load is an error.
-    pub fn load_or_main(&self, gate: &Gate) -> Result<Programme, ProgrammeError> {
+    /// the linked worktree that held this copy was removed since the listing,
+    /// with the lines that resolution has for stderr. A copy still on disk
+    /// that does not load is an error.
+    pub fn load_or_main(&self, gate: &Gate) -> Result<(Programme, Vec<String>), ProgrammeError> {
         let error = match self.load(gate) {
-            Ok(programme) => return Ok(programme),
+            Ok(programme) => return Ok((programme, Vec::new())),
             Err(error) => error,
         };
-        let gone = is_removed(&self.checkout) || !self.dir().join(MAP_FILE).exists();
+        // A removal under way takes the files before `.git`.
+        let file_gone = matches!(&error, ProgrammeError::Read { cause, .. }
+            if cause.kind() == std::io::ErrorKind::NotFound);
         let linked = self.source == Source::WorkingTree && self.checkout != self.repo;
-        if error.is_out_of_files() || !linked || !gone {
+        if error.is_out_of_files() || !linked || !(file_gone || is_removed(&self.checkout)) {
             return Err(error);
         }
         let main = Located {
@@ -554,6 +558,7 @@ impl Found {
             slug: self.slug.clone(),
             dir: self.main_dir(),
         };
-        resolve(gate, &main)?.found.load(gate)
+        let resolved = resolve(gate, &main)?;
+        Ok((resolved.found.load(gate)?, resolved.notes))
     }
 }

@@ -1,5 +1,6 @@
 //! Map order and the eligible tickets of a pass.
 
+use super::super::check::load_listed;
 use super::super::{default_root, now_unix, programme_error, CliError};
 use super::CapacityAnswer;
 use greenlift_programme::programme::budget;
@@ -227,7 +228,7 @@ pub(super) fn eligible(
     let mut awaited = Vec::new();
     let mut rows: Vec<EligibleRow> = Vec::new();
     for one in found {
-        let programme = match one.load_or_main(gate) {
+        let programme = match load_listed(gate, &one) {
             Ok(programme) => programme,
             Err(error) => {
                 problems.push(format!("{}: {error}", one.dir().display()));

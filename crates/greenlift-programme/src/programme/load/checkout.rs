@@ -189,9 +189,10 @@ pub(super) fn linked_worktrees(repo: &Path) -> Vec<PathBuf> {
     linked
 }
 
-/// Whether a checkout is no longer one: a worktree removed since it was listed.
+/// Whether a checkout is no longer one: a worktree removed since it was
+/// listed. One that cannot be asked is not known to be removed.
 pub(super) fn is_removed(checkout: &Path) -> bool {
-    !checkout.join(".git").exists()
+    matches!(checkout.join(".git").try_exists(), Ok(false))
 }
 
 /// The slugs whose `map.md` a checkout's files hold.
