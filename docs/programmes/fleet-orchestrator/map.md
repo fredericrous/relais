@@ -180,6 +180,9 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   [sylvan-wheel](sylvan-wheel-actor-denials-feature-file.md),
   [flat-oyster](flat-oyster-probe-untested-wildcard-and-trust.md) and
   [lithe-statue](lithe-statue-gateway-log-read-command-tail.md) (were t63, t65 to t68).
+- Filed by azure-shore's fold:
+  [deep-sail](deep-sail-actor-denial-keeps-the-sni-host-name.md) and
+  [firm-ember](firm-ember-clean-run-needs-full-coverage-and-bounded-target.md).
 
 ## Out of scope
 
