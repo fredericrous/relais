@@ -178,8 +178,7 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   builds on it), and the actor denials work: [good-moon](good-moon-coordinator-reads-gateway-log.md),
   [azure-shore](azure-shore-actor-denials-typed-and-loud.md),
   [sylvan-wheel](sylvan-wheel-actor-denials-feature-file.md),
-  [flat-oyster](flat-oyster-probe-untested-wildcard-and-trust.md) and
-  [lithe-statue](lithe-statue-gateway-log-read-command-tail.md) (were t63, t65 to t68).
+  [flat-oyster](flat-oyster-probe-untested-wildcard-and-trust.md) (were t65 to t68).
 
 ## Out of scope
 
