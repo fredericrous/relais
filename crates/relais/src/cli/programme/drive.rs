@@ -693,6 +693,26 @@ mod tests {
     use greenlift_programme::programme::claim::ClaimKey;
     use greenlift_programme::programme::wants::Wants;
 
+    use greenlift_programme::programme::drive::{
+        self, Decision, Entry, Event, EventKind, RunState, Store,
+    };
+
+    use greenlift_programme::programme::launch::record;
+    use greenlift_programme::programme::launch::{self as session, Launch, Launcher};
+    use greenlift_programme::programme::load::{RefHead, Source};
+    use greenlift_programme::programme::model::MapStatus;
+    use greenlift_programme::programme::model::Ticket;
+    use greenlift_programme::programme::reap;
+
+    use greenlift_programme::programme::worktree_budget;
+
+    use serde_json::{json, Value};
+    use std::cell::{Cell, RefCell};
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+    use std::time::Duration;
+
     struct FixedHost;
 
     impl EventHost for FixedHost {
@@ -713,26 +733,6 @@ mod tests {
     pub(super) fn open_places() -> &'static EventPlaces {
         Box::leak(Box::new(EventPlaces::new(Box::new(FixedHost))))
     }
-
-    use greenlift_programme::programme::drive::{
-        self, Decision, Entry, Event, EventKind, RunState, Store,
-    };
-
-    use greenlift_programme::programme::launch::record;
-    use greenlift_programme::programme::launch::{self as session, Launch, Launcher};
-    use greenlift_programme::programme::load::{RefHead, Source};
-    use greenlift_programme::programme::model::MapStatus;
-    use greenlift_programme::programme::model::Ticket;
-    use greenlift_programme::programme::reap;
-
-    use greenlift_programme::programme::worktree_budget;
-
-    use serde_json::{json, Value};
-    use std::cell::{Cell, RefCell};
-    use std::collections::{BTreeMap, BTreeSet};
-    use std::path::{Path, PathBuf};
-    use std::process::Command;
-    use std::time::Duration;
 
     #[test]
     fn pass_fetch_reads_the_last_fetch_unless_a_map_is_named() {
@@ -3384,8 +3384,11 @@ mod tests {
     }
 
     /// Starts a run through `launcher` in the host's one place: what
-    /// `start_run` answered, and the places free once the pass is gone.
-    fn free_after_a_start(name: &str, launcher: impl Fn(&Path) -> Breaking) -> (Option<bool>, u32) {
+    /// `start_run` answered, and the places free then and once the pass is gone.
+    fn free_after_a_start(
+        name: &str,
+        launcher: impl Fn(&Path) -> Breaking,
+    ) -> (Option<bool>, u32, u32) {
         let temp = greenlift_core::test_support::short_temp_dir(name);
         let open = std::rc::Rc::new(Cell::new(LoadGate::Open));
         let places = EventPlaces::new(Box::new(GatedHost(open)));
@@ -3414,20 +3417,21 @@ mod tests {
         let started = pass
             .start_run(&launcher, &event, Decision::Run, "m", &temp)
             .ok();
+        let then = places.free();
         drop(pass);
-        (started, places.free())
+        (started, then, places.free())
     }
 
     #[test]
     fn a_failed_spawn_gives_the_place_back() {
         let after = free_after_a_start("spawn-fails", |_| Breaking::Spawn);
-        assert_eq!(after, (Some(false), 1));
+        assert_eq!(after, (Some(false), 1, 1));
     }
 
     #[test]
     fn a_started_run_keeps_its_place_when_the_store_write_fails() {
         let after = free_after_a_start("write-fails", |store| Breaking::Store(store.to_path_buf()));
-        assert_eq!(after, (None, 0), "the write failed and the run is alive");
+        assert_eq!(after, (None, 0, 0), "the write failed and the run is alive");
     }
 
     /// A pass at second 1 000 over `state`, with `store`, t1 open and the

@@ -1,7 +1,7 @@
 //! `relais programme capacity`: how many ready tickets the driver may
 //! start now (drive-only t24). It reads the live claims of every
 //! programme, the host slots relais's heavy commands queue on and whether
-//! load shuts them, and the judgement
+//! the load is over its limit, and the judgement
 //! lives in [`greenlift_programme::programme::capacity`]. It claims, writes to no
 //! programme and fetches nothing; the slots crate may create its own empty
 //! private slot directory, as every reader of it does. Its one write is

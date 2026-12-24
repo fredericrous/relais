@@ -151,8 +151,8 @@ impl Pass<'_> {
     /// The pass's capacity answer, one `pass.log` line (f109), so the wait of
     /// ready tickets can be counted later: `capacity ready=R free=F demand=D
     /// cushion=C launched=L`, ` yielded=<slugs>` when a standing map left
-    /// places to ticket maps, and ` shut=load:<load>>=<limit>` when load
-    /// shut the host slots.
+    /// places to ticket maps, and ` shut=load:<load>>=<limit>` when the
+    /// load was over its limit.
     pub(super) fn log_capacity(
         &mut self,
         answer: &CapacityAnswer,

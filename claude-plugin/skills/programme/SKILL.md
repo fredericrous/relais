@@ -291,8 +291,8 @@ One pass, under the programme's drive lock (a busy lock skips the pass):
 - it reads the frontier and `relais programme capacity`, and `--all` puts
   every map's ready tickets in one order: resumed from a branch, bumped,
   factory lane, approved map, standing map. It claims the first ones the host
-  has places for (slot cap + 2, counted over every map; none while load shuts
-  the slots) and starts each with `relais programme launch --detach`. A pass
+  has places for (slot cap + 2, counted over every map; none while the load
+  is over its limit) and starts each with `relais programme launch --detach`. A pass
   that finds no free slot does nothing but say why; the next tick tries again.
   A ticket session is never a subagent: it outlives the pass and has
   its own working directory. The panel and the implementation review still
