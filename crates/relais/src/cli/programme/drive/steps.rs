@@ -4,7 +4,7 @@ use super::super::drift;
 use super::super::{now_unix, CliError};
 use super::eligible::io_error;
 use super::pass::{command, first_line};
-use super::{alive, event_run_busy, give_back_candidates, run_ended, Pass, Ran, PROBE_WALL};
+use super::{alive, event_run_busy, give_back_candidates, run_ended, Pass, PROBE_WALL};
 use greenlift_programme::programme::claim;
 use greenlift_programme::programme::drive::RunState;
 use greenlift_programme::programme::reap::{self, give_back, push};
@@ -331,10 +331,6 @@ impl Pass<'_> {
         self.record_footprints(&reaped.measures);
     }
 
-    pub(super) fn run(&self, parts: &[&str], tail: &[&str]) -> Result<Ran, CliError> {
-        self.relais.run(&command(parts, tail)).map_err(io_error)
-    }
-
     /// Records measured worktree sizes as the repository's footprint (f200);
     /// a dry run records nothing.
     fn record_footprints(&mut self, measures: &[worktree_budget::NewMeasure]) {
@@ -528,7 +524,7 @@ impl Pass<'_> {
         tail: &[&str],
     ) -> Result<T, CliError> {
         let what = parts.last().copied().unwrap_or("command");
-        let ran = match self.relais.probe(&command(parts, tail), PROBE_WALL) {
+        let ran = match self.relais.run_within(&command(parts, tail), PROBE_WALL) {
             Ok(ran) => ran,
             Err(error) if error.kind() == std::io::ErrorKind::TimedOut => {
                 return Err(io_error(format!(

@@ -2128,12 +2128,15 @@ fn launched_lines(stdout: &str) -> Vec<&str> {
 #[test]
 fn two_maps_share_one_cap_and_a_second_pass_starts_nothing() {
     let world = World::new("host-cap");
-    // The sessions must outlive both passes.
-    std::fs::write(
-        world.bin_dir.join("claude"),
-        "#!/bin/sh\ncat > /dev/null\nsleep 30\n",
-    )
-    .expect("fake");
+    // The sessions must outlive both passes: they wait for the release file,
+    // or for the scratch directory to go, 10 minutes at most.
+    let release = world.root.join("release");
+    let fake = format!(
+        "#!/bin/sh\ntries=0\nwhile [ -d '{}' ] && [ ! -e '{}' ] && [ \"$tries\" -lt 3000 ]; do\n  tries=$((tries + 1))\n  sleep 0.2\ndone\n",
+        world.root.display(),
+        release.display()
+    );
+    std::fs::write(world.bin_dir.join("claude"), fake).expect("fake");
     let four: &[(&str, &str)] = &[("t5", ""), ("t6", ""), ("t7", ""), ("t8", "")];
     world.set_maps(&[("p", APPROVED, four), ("q", APPROVED, four)]);
     let out = world.drive_all(&[]);
@@ -2157,6 +2160,7 @@ fn two_maps_share_one_cap_and_a_second_pass_starts_nothing() {
     let answer: Value = serde_json::from_slice(&out.stdout).expect("json");
     assert_eq!(answer["host"]["sessions"], 5, "{answer}");
     assert_eq!(answer["host"]["cap"], 5, "{answer}");
+    std::fs::write(&release, "").expect("release the sessions");
 }
 
 #[test]

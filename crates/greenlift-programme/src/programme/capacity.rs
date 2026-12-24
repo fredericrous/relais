@@ -115,7 +115,7 @@ pub struct Demand {
     pub ready: u32,
     /// The slugs of those records, for `yielded_to`. Any slug means a
     /// ticket driver is live, which earns the cushion of 1 slot where the
-    /// cap is 2 or more ([`judge`] owns that rule).
+    /// cap is 2 or more ([`cushion`] owns that rule).
     pub from: Vec<String>,
 }
 
@@ -137,7 +137,8 @@ pub enum LoadGate {
 }
 
 impl LoadGate {
-    fn shut(self) -> Option<LoadShut> {
+    /// The load and its limit, while shut.
+    pub fn shut(self) -> Option<LoadShut> {
         match self {
             Self::Shut(shut) => Some(shut),
             Self::Open | Self::Unknown => None,
@@ -182,6 +183,19 @@ pub struct Host {
     pub headroom: u32,
     /// `cap - sessions`, at least 0, and 0 while shut by load.
     pub free: u32,
+}
+
+impl Host {
+    /// The slots the cap was made from.
+    pub fn slot_cap(&self) -> u32 {
+        self.cap.saturating_sub(self.headroom)
+    }
+}
+
+/// The places kept free of a standing map while a ticket driver is live: 1
+/// where the slot cap is 2 or more.
+pub fn cushion(ticket_driver_live: bool, slot_cap: u32) -> u32 {
+    u32::from(ticket_driver_live && slot_cap >= 2)
 }
 
 /// The whole answer: `free` for the asking map, and what it was judged from.
@@ -248,9 +262,8 @@ pub fn judge(
     let (ready, cushion, yielded_to) = match priority {
         Priority::Ticket => (0, 0, Vec::new()),
         Priority::Standing => {
-            let live = !demand.from.is_empty();
-            let cushion = u32::from(live && slot_cap >= 2);
-            (demand.ready, cushion, demand.from)
+            let kept = cushion(!demand.from.is_empty(), slot_cap);
+            (demand.ready, kept, demand.from)
         }
     };
     let headroom = slots.map_or(0, |_| host.headroom);

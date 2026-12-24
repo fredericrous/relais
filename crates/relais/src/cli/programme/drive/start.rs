@@ -2,9 +2,9 @@
 
 use super::super::repos::{Asker, Cloner};
 use super::super::CliError;
-use super::eligible::{capacity_line, pass_log};
+use super::eligible::{capacity_line, io_error, pass_log};
 use super::pass::{command, first_line};
-use super::{alive, CapacityAnswer, Pass, Started, PROBE_WALL};
+use super::{alive, CapacityAnswer, Pass, Ran, Started, PROBE_WALL, START_WALL};
 use greenlift_core::disk::DiskProbe;
 use greenlift_programme::programme::budget;
 use greenlift_programme::programme::bumps::{Bumps, TicketRef};
@@ -25,6 +25,8 @@ pub(super) enum Start {
     Skipped,
     /// It was claimed and its launch failed; the claim is released.
     Failed,
+    /// Its launch reached the wall: a session may run, so the claim is kept.
+    Unconfirmed,
 }
 
 impl Pass<'_> {
@@ -131,7 +133,7 @@ impl Pass<'_> {
         let left = left.to_string();
         // A probe too: its want record is written to a temporary file and
         // renamed, so a kill at the wall leaves no half record.
-        let ran = self.relais.probe(
+        let ran = self.relais.run_within(
             &command(
                 &["programme", "capacity"],
                 &["--dir", &self.dir_arg, "--ready", &left, "--json"],
@@ -268,13 +270,10 @@ impl Pass<'_> {
         }
     }
 
-    fn start_one(&mut self, id: &str) -> Result<Start, CliError> {
-        // Held until the claim is written: from then on the claim keeps them.
-        let Some(repositories) = self.with_repositories(id) else {
-            return Ok(Start::Skipped);
-        };
-        super::super::claim_cli::heal_merge_driver(std::path::Path::new(&self.dir_arg));
-        let claimed = self.run(
+    /// Claims the ticket for this pass. A claim that reached its wall may
+    /// have been written: the pass releases it when it finishes.
+    fn claim(&mut self, id: &str) -> Result<Ran, CliError> {
+        let args = command(
             &["programme", "claim"],
             &[
                 self.slug,
@@ -284,8 +283,24 @@ impl Pass<'_> {
                 "--session",
                 &self.pass_session,
             ],
-        )?;
+        );
+        self.relais.run_within(&args, START_WALL).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::TimedOut {
+                self.unlaunched.insert(id.to_string());
+            }
+            io_error(format!("programme claim {id}: {error}"))
+        })
+    }
+
+    fn start_one(&mut self, id: &str) -> Result<Start, CliError> {
+        // Held until the claim is written: from then on the claim keeps them.
+        let Some(repositories) = self.with_repositories(id) else {
+            return Ok(Start::Skipped);
+        };
+        super::super::claim_cli::heal_merge_driver(std::path::Path::new(&self.dir_arg));
+        let claimed = self.claim(id);
         drop(repositories);
+        let claimed = claimed?;
         if claimed.code != 0 {
             let reason = claimed.stderr.lines().next().unwrap_or("not claimed");
             self.report.say(format!("skipped {id}: {reason}"));
@@ -315,7 +330,9 @@ impl Pass<'_> {
         if let Some(cap) = choice.cap {
             tail.extend(["--budget-cap", cap]);
         }
-        let started = self.relais.run(&command(&["programme", "launch"], &tail));
+        let started = self
+            .relais
+            .run_within(&command(&["programme", "launch"], &tail), START_WALL);
         match &started {
             Ok(ran) if ran.code == 0 => {
                 self.unlaunched.remove(id);
@@ -332,6 +349,15 @@ impl Pass<'_> {
                 self.report.say(line);
                 self.consume_release(id);
                 Ok(Start::Launched)
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::TimedOut => {
+                // Its session may run: the claim stays, or a second session
+                // would start on the ticket.
+                self.unlaunched.remove(id);
+                self.warn(format!(
+                    "launch of {id} unconfirmed: {error}; its claim is kept, see relais programme holders"
+                ));
+                Ok(Start::Unconfirmed)
             }
             _ => {
                 // A claim whose launch failed to start is released at once.

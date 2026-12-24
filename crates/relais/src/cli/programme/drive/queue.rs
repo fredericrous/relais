@@ -7,12 +7,13 @@
 //! walk. The order and the room are
 //! [`greenlift_programme::programme::start_order`]'s.
 
+use super::super::capacity::warn_unreadable_want;
 use super::super::{now_unix, CliError};
 use super::eligible::Target;
 use super::start::Start;
 use super::{main_red, CapacityAnswer, Pass, Report, Waiting};
 use greenlift_core::procs::{interrupt, LockFile};
-use greenlift_programme::programme::capacity::{Host, LoadShut, LoadWord, Priority};
+use greenlift_programme::programme::capacity::{self, Host, LoadGate, Priority};
 use greenlift_programme::programme::claim::ClaimKey;
 use greenlift_programme::programme::model::MapStatus;
 use greenlift_programme::programme::orchestrator;
@@ -31,18 +32,21 @@ pub(super) struct Kept<'a> {
 }
 
 impl Kept<'_> {
-    fn finish(mut self) -> Result<(), CliError> {
-        self.pass.finish(&self.repo_dir)
+    /// Finishes the map whatever its starts did.
+    fn finish(mut self, start_failure: Option<CliError>) -> Option<CliError> {
+        let finished = self.pass.finish(&self.repo_dir).err();
+        self.pass.first_failure(start_failure, finished)
     }
 }
 
 /// What preparing one map left.
-#[derive(Default)]
-pub(super) struct Readied<'a> {
-    /// The map's key once its pass ran; `None` for a skipped map.
-    pub(super) key: Option<ClaimKey>,
-    /// Set when its ready tickets join the walk; else the map is finished.
-    pub(super) kept: Option<Kept<'a>>,
+pub(super) enum Readied<'a> {
+    /// No pass ran: a stop, a busy lock or a refusal.
+    Skipped,
+    /// The map's pass is over.
+    Finished(ClaimKey),
+    /// Its ready tickets join the walk.
+    Kept(ClaimKey, Box<Kept<'a>>),
 }
 
 /// What one drive did to its maps.
@@ -76,15 +80,20 @@ pub(super) fn drive_maps<'a>(
 ) -> DrivenMaps {
     let mut driven = DrivenMaps::default();
     let mut prepared = Vec::new();
-    let mut kept: Vec<(usize, Kept<'a>)> = Vec::new();
+    let mut kept: Vec<(usize, Box<Kept<'a>>)> = Vec::new();
     for (index, (target, report)) in targets.iter().zip(reports).enumerate() {
         if interrupt::pending().is_some() {
             break;
         }
         driven.failures.push(match prepare(target, report) {
-            Ok(readied) => {
-                prepared.extend(readied.key);
-                kept.extend(readied.kept.map(|map| (index, map)));
+            Ok(Readied::Skipped) => None,
+            Ok(Readied::Finished(key)) => {
+                prepared.push(key);
+                None
+            }
+            Ok(Readied::Kept(key, map)) => {
+                prepared.push(key);
+                kept.push((index, map));
                 None
             }
             Err(error) => Some(error),
@@ -99,8 +108,7 @@ pub(super) fn drive_maps<'a>(
         .map(|(place, line)| (maps[place], line))
         .collect();
     for ((index, map), start_failure) in kept.into_iter().zip(walked.failures) {
-        let finished = map.finish().err();
-        driven.failures[index] = start_failure.or(finished);
+        driven.failures[index] = map.finish(start_failure);
     }
     driven
 }
@@ -142,7 +150,9 @@ fn start_under_lock(
     match locked {
         Ok(Some(_lock)) => start_in_order(passes, prepared),
         Ok(None) => {
-            eprintln!("relais: another drive is starting tickets; nothing started");
+            eprintln!(
+                "relais: another drive is starting tickets; nothing started; run again when it ends"
+            );
             for pass in passes.iter_mut() {
                 pass.wait_for("another drive is starting tickets");
             }
@@ -188,7 +198,7 @@ impl Halt {
 /// The host as the maps' answers gave it, and the demand from outside.
 struct HostView {
     host: Host,
-    shut: Option<LoadShut>,
+    load: LoadGate,
     room: Room,
     /// The slugs of the maps the outside demand comes from.
     asking: Vec<String>,
@@ -198,7 +208,7 @@ struct HostView {
 /// the one order while the host has room. `prepared` are the maps this
 /// drive read: their want records are not outside demand.
 pub(super) fn start_in_order(passes: &mut [&mut Pass<'_>], prepared: &[ClaimKey]) -> Walked {
-    let mut lines = ask_maps(passes);
+    let lines = ask_maps(passes);
     let Some(mut view) = host_view(passes, &lines, prepared) else {
         for (pass, line) in passes.iter_mut().zip(&lines) {
             pass.wait_for(match line.failure {
@@ -211,16 +221,21 @@ pub(super) fn start_in_order(passes: &mut [&mut Pass<'_>], prepared: &[ClaimKey]
             lines: Vec::new(),
         };
     };
-    let (said, halt) = if view.shut.is_some() {
-        (Vec::new(), None)
-    } else {
-        walk(passes, &mut lines, &mut view.room)
+    let mut walk = Walk {
+        lines,
+        room: view.room,
+        said: Vec::new(),
     };
+    let halt = match view.load {
+        LoadGate::Shut(_) => None,
+        LoadGate::Open | LoadGate::Unknown => walk.start_tickets(passes),
+    };
+    view.room = walk.room;
     let mut walked = Walked {
         failures: Vec::new(),
-        lines: said,
+        lines: walk.said,
     };
-    for (pass, line) in passes.iter_mut().zip(lines) {
+    for (pass, line) in passes.iter_mut().zip(walk.lines) {
         pass.close_line(&line, &view, halt);
         walked.failures.push(line.failure);
     }
@@ -259,14 +274,13 @@ fn host_view(
     // the smallest count is the safe reading of answers a moment apart.
     let last = answers().min_by_key(|answer| answer.host.free)?;
     let host = last.host;
-    let shut = answers().find_map(|answer| answer.load_shut);
-    let load = match shut {
-        Some(_) => LoadWord::Shut,
-        None => last.load_gate,
-    };
+    let load = answers()
+        .map(CapacityAnswer::gate)
+        .find(|gate| gate.shut().is_some())
+        .unwrap_or_else(|| last.gate());
     let first = passes.first_mut()?;
     if !first.dry_run {
-        if let Err(error) = note_load(&first.state_dir, load, shut) {
+        if let Err(error) = note_load(&first.state_dir, load) {
             first.warn(format!("could not record the load gate: {error}"));
         }
     }
@@ -277,15 +291,17 @@ fn host_view(
             Default::default()
         }
     };
-    let slot_cap = host.cap.saturating_sub(host.headroom);
+    for path in &outside.unreadable {
+        warn_unreadable_want(path);
+    }
     Some(HostView {
         host,
-        shut,
+        load,
         room: Room {
             free: host.free,
             launched: 0,
             outside_demand: outside.ready,
-            cushion: u32::from(!outside.slugs.is_empty() && slot_cap >= 2),
+            cushion: capacity::cushion(!outside.slugs.is_empty(), host.slot_cap()),
         },
         asking: outside.slugs,
     })
@@ -295,66 +311,82 @@ fn host_view(
 /// reads the gate open. A gate that could not be read changes nothing. The
 /// event goes before the marker, so a crash between them repeats one event
 /// and loses none.
-fn note_load(state_dir: &Path, load: LoadWord, shut: Option<LoadShut>) -> std::io::Result<()> {
+fn note_load(state_dir: &Path, load: LoadGate) -> std::io::Result<()> {
     let marker = orchestrator::dir(state_dir).join("load_shut");
     let at = orchestrator::now_rfc3339();
-    match (load, shut) {
-        (LoadWord::Shut, Some(shut)) if !marker.exists() => {
+    match load {
+        LoadGate::Shut(shut) => {
+            if marker.exists() {
+                return Ok(());
+            }
             let event =
                 json!({"at": at, "kind": "load_shut", "load": shut.load, "limit": shut.limit});
             orchestrator::append_json(state_dir, &event)?;
             std::fs::write(&marker, format!("{at}\n"))
         }
-        (LoadWord::Open, _) if marker.exists() => {
+        LoadGate::Open => {
+            if !marker.exists() {
+                return Ok(());
+            }
             orchestrator::append_json(state_dir, &json!({"at": at, "kind": "load_open"}))?;
             std::fs::remove_file(&marker)
         }
-        _ => Ok(()),
+        LoadGate::Unknown => Ok(()),
     }
 }
 
-/// Starts the list's tickets while there is room; the lines said, and what
-/// halted it.
-fn walk(
-    passes: &mut [&mut Pass<'_>],
-    lines: &mut [MapLine],
-    room: &mut Room,
-) -> (Vec<(usize, String)>, Option<Halt>) {
-    let mut said = Vec::new();
-    for one in candidates(passes, lines) {
-        let (pass, line) = (&mut *passes[one.map], &mut lines[one.map]);
-        if room.left() == 0 {
-            break;
-        }
-        if (pass.interrupted)() {
-            return (said, Some(Halt::Interrupted));
-        }
-        if orchestrator::stopped(&pass.state_dir).is_some() {
-            return (said, Some(Halt::Stopped));
-        }
-        if line.over.is_some() || !room.admits(&one) {
-            continue;
-        }
-        if !pass.has_worktree_room(line.budget.as_ref()) {
-            line.over = Some("worktree budget full; see relais programme reap --all --dry-run");
-            continue;
-        }
-        let before = pass.report.lines.len();
-        match pass.start_candidate(&one, room) {
-            Ok(Start::Launched) => room.launched += 1,
-            // It took no place: the next ticket gets its turn.
-            Ok(Start::Skipped) => {}
-            // What failed one launch fails its siblings': the other maps go on.
-            Ok(Start::Failed) => line.over = Some("a launch failed; see the lines above"),
-            Err(error) => {
-                line.failure = Some(error);
-                line.over = Some("a start failed");
+/// The walk under way: each map's line, the room left, and what was said.
+struct Walk {
+    lines: Vec<MapLine>,
+    room: Room,
+    /// The start lines, each with its map's place.
+    said: Vec<(usize, String)>,
+}
+
+impl Walk {
+    /// Starts the list's tickets while there is room; what halted it.
+    fn start_tickets(&mut self, passes: &mut [&mut Pass<'_>]) -> Option<Halt> {
+        for one in candidates(passes, &self.lines) {
+            let (pass, line) = (&mut *passes[one.map], &mut self.lines[one.map]);
+            if self.room.left() == 0 {
+                break;
             }
+            if (pass.interrupted)() {
+                return Some(Halt::Interrupted);
+            }
+            if orchestrator::stopped(&pass.state_dir).is_some() {
+                return Some(Halt::Stopped);
+            }
+            if line.over.is_some() || !self.room.admits(&one) {
+                continue;
+            }
+            if !pass.has_worktree_room(line.budget.as_ref()) {
+                line.over = Some("worktree budget full; see relais programme reap --all --dry-run");
+                continue;
+            }
+            let before = pass.report.lines.len();
+            match pass.start_candidate(&one, &self.room) {
+                Ok(Start::Launched) => self.room.launched += 1,
+                // It took no place: the next ticket gets its turn.
+                Ok(Start::Skipped) => {}
+                // What failed one launch fails its siblings': the other maps
+                // go on.
+                Ok(Start::Failed) => line.over = Some("a launch failed; see the lines above"),
+                Ok(Start::Unconfirmed) => {
+                    self.room.launched += 1;
+                    line.over = Some("a launch is unconfirmed; see the lines above");
+                }
+                Err(error) => {
+                    line.failure = Some(error);
+                    line.over = Some("a start failed");
+                }
+            }
+            let new = pass.report.walked(before);
+            self.said
+                .extend(new.into_iter().map(|text| (one.map, text)));
         }
-        let new = pass.report.walked(before);
-        said.extend(new.into_iter().map(|text| (one.map, text)));
+        None
     }
-    (said, None)
 }
 
 /// The ready tickets of every answered map, in the host's order.
@@ -378,7 +410,7 @@ impl HostView {
     /// Why a map's ready ticket was not started, when neither its own map
     /// nor a halt says so.
     fn reason(&self, priority: Priority) -> String {
-        if let Some(shut) = self.shut {
+        if let Some(shut) = self.load.shut() {
             return format!(
                 "host slots shut (load {:.0} >= {}); see relais slots",
                 shut.load, shut.limit
@@ -398,7 +430,7 @@ impl HostView {
                 self.asking.join(", ")
             );
         }
-        "not startable; see the lines above".to_string()
+        "not started; see the skipped lines above".to_string()
     }
 }
 
@@ -406,7 +438,10 @@ impl Pass<'_> {
     pub(super) fn priority(&self) -> Priority {
         match self.status {
             Some(MapStatus::Standing) => Priority::Standing,
-            _ => Priority::Ticket,
+            Some(
+                MapStatus::Proposed | MapStatus::Approved | MapStatus::Abandoned | MapStatus::Done,
+            )
+            | None => Priority::Ticket,
         }
     }
 
@@ -456,7 +491,11 @@ impl Pass<'_> {
         if let Some(answer) = &line.answer {
             self.note_budget(line.budget.as_ref(), view.host.free);
             if !self.dry_run {
-                self.log_capacity(answer, view.shut, line.budget.as_ref().map(|b| b.allowed));
+                self.log_capacity(
+                    answer,
+                    view.load.shut(),
+                    line.budget.as_ref().map(|b| b.allowed),
+                );
             }
         }
         if self.launched > 0 && self.priority() == Priority::Ticket {
@@ -471,6 +510,21 @@ impl Pass<'_> {
         self.wait_for(&reason);
     }
 
+    /// The failure the map ends with; one after it is said, never dropped.
+    fn first_failure(
+        &mut self,
+        start: Option<CliError>,
+        finish: Option<CliError>,
+    ) -> Option<CliError> {
+        match (start, finish) {
+            (Some(start), Some(finish)) => {
+                self.warn(finish.to_string());
+                Some(start)
+            }
+            (start, finish) => start.or(finish),
+        }
+    }
+
     /// Notes why the ready tickets not started wait, for the summary.
     pub(super) fn wait_for(&mut self, reason: &str) {
         let left = self.ready.len().saturating_sub(self.report.launched);
@@ -483,6 +537,7 @@ impl Pass<'_> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::eligible::io_error;
     use super::super::tests::capacity_answer;
     use super::super::{Dues, PassBudget, PassDisk, Ran, Ranks, Relais};
     use super::*;
@@ -497,11 +552,14 @@ mod tests {
         answer: RefCell<String>,
         /// The ticket whose claim is refused.
         refused: Option<&'static str>,
+        /// The ticket whose launch reaches its wall.
+        hung: Option<&'static str>,
         /// The ticket whose launch fails.
         broken: Option<&'static str>,
         /// Run after each launch, to stop or interrupt the walk.
         after_launch: Box<dyn Fn()>,
         launched: RefCell<Vec<String>>,
+        released: RefCell<Vec<String>>,
         demand: RefCell<Vec<Vec<String>>>,
     }
 
@@ -510,9 +568,11 @@ mod tests {
             Self {
                 answer: RefCell::new(answer),
                 refused: None,
+                hung: None,
                 broken: None,
                 after_launch: Box::new(|| {}),
                 launched: RefCell::new(Vec::new()),
+                released: RefCell::new(Vec::new()),
                 demand: RefCell::new(Vec::new()),
             }
         }
@@ -533,6 +593,7 @@ mod tests {
                     code = i32::from(self.broken == Some(args[3].as_str()));
                     (self.after_launch)();
                 }
+                "release" => self.released.borrow_mut().push(args[3].clone()),
                 _ => {}
             }
             Ok(Ran {
@@ -540,6 +601,16 @@ mod tests {
                 stdout,
                 stderr: String::new(),
             })
+        }
+
+        fn run_within(&self, args: &[String], _wall: std::time::Duration) -> std::io::Result<Ran> {
+            if args[1] == "launch" && self.hung == Some(args[3].as_str()) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "timed out after 300 s",
+                ));
+            }
+            self.run(args)
         }
     }
 
@@ -798,6 +869,40 @@ mod tests {
                 "pass: 1 launched, 0 events, 0 held"
             ]
         );
+    }
+
+    #[test]
+    fn an_unconfirmed_launch_keeps_its_claim_and_its_place() {
+        let state = state("hung");
+        let host = FakeHost {
+            hung: Some("t1"),
+            ..FakeHost::new(capacity_answer(2))
+        };
+        let seen = live(&state, &host).walk(vec![
+            map("p", MapStatus::Approved, &["t1", "t3"]),
+            map("q", MapStatus::Approved, &["t2", "t4"]),
+        ]);
+        assert_eq!(*host.launched.borrow(), ["t2"], "t1 took the other place");
+        assert!(host.released.borrow().is_empty());
+        let said = seen.waiting();
+        assert!(said[0].contains("a launch is unconfirmed"), "{said:?}");
+        assert!(said[1].contains("host full (2 of 2)"), "{said:?}");
+    }
+
+    #[test]
+    fn a_map_whose_start_and_finish_both_fail_says_both() {
+        let state = state("both");
+        let host = FakeHost::new(capacity_answer(1));
+        let scene = live(&state, &host);
+        let gate = Gate::new(1);
+        let mut report = Report::default();
+        let failure = scene
+            .pass(&gate, map("p", MapStatus::Standing, &[]), &mut report)
+            .first_failure(Some(io_error("the start")), Some(io_error("the finish")))
+            .expect("fails");
+        assert!(failure.to_string().contains("the start"), "{failure}");
+        assert_eq!(report.lines, ["programme drive: the finish"]);
+        assert_eq!(report.failures, 1);
     }
 
     #[test]

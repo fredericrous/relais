@@ -1169,10 +1169,18 @@ pub(crate) enum ProgrammeCommand {
     ///
     /// Holds the programme's drive lock for the pass (a busy lock skips it).
     /// Starts nothing while `relais orchestrator stop` is in force, the map
-    /// is not approved or standing, or its `pause` holds. A pass that finds
-    /// no free slot does nothing. `--all` runs every eligible map under the
-    /// root in the tick's order. Exit 0 for a pass or a refusal, 1 when a
-    /// pass failed, 2 on a usage error.
+    /// is not approved or standing, or its `pause` holds. Exit 0 for a pass
+    /// or a refusal, 1 when a pass failed, 2 on a usage error.
+    ///
+    /// The host runs at most its slot cap plus a headroom of ticket sessions
+    /// (2, or `RELAIS_DRIVE_SESSION_HEADROOM`), counted over every map, and
+    /// nothing starts while load shuts the host slots. `--all` prepares every
+    /// eligible map under the root, then gives the free places to their ready
+    /// tickets in one order: resumed from a branch, bumped, factory lane
+    /// (`lane = "factory"`), approved map, standing map. While another drive
+    /// is starting tickets this one starts none and exits 0. A map left with
+    /// ready tickets says why they wait; `--json` has `starts` ({id, tier,
+    /// order}) and `waiting` per map.
     ///
     /// A repository a ticket names and that `reclaim` removed is cloned back
     /// before the ticket starts. When the disk is too full for the clone, the

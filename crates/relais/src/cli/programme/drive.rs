@@ -16,7 +16,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use greenlift_programme::programme::budget;
-use greenlift_programme::programme::capacity::{Host, LoadShut, LoadWord};
+use greenlift_programme::programme::capacity::{Host, LoadGate, LoadShut, LoadWord};
 use greenlift_programme::programme::drive::{
     self, Decision, Entry, Event, EventKind, HoldClass, RunSeen, RunState, Store,
 };
@@ -124,6 +124,17 @@ struct CapacityAnswer {
     load_shut: Option<LoadShut>,
 }
 
+impl CapacityAnswer {
+    /// The load gate with its numbers. `shut` without them proves nothing.
+    fn gate(&self) -> LoadGate {
+        match (self.load_shut, self.load_gate) {
+            (Some(shut), _) => LoadGate::Shut(shut),
+            (None, LoadWord::Open) => LoadGate::Open,
+            (None, LoadWord::Shut | LoadWord::Unknown) => LoadGate::Unknown,
+        }
+    }
+}
+
 /// One ticket the walk started, or would start in a dry run.
 struct Started {
     id: String,
@@ -149,11 +160,11 @@ impl std::fmt::Display for Waiting {
 pub(crate) trait Relais {
     fn run(&self, args: &[String]) -> std::io::Result<Ran>;
 
-    /// One of the pass's read probes, ended at `wall` (t51): a probe that
-    /// hangs fails its map's pass instead of holding the whole tick. A probe
-    /// that reaches its wall is an `ErrorKind::TimedOut` error, which
-    /// `Pass::ask` names; a fake answers as `run` does.
-    fn probe(&self, args: &[String], _wall: Duration) -> std::io::Result<Ran> {
+    /// One of the pass's read probes (t51), or a claim or launch of the start
+    /// walk, ended at `wall`: one that hangs fails its map's pass instead of
+    /// holding the whole tick, or `starts.lock`. One that reaches its wall is
+    /// an `ErrorKind::TimedOut` error; a fake answers as `run` does.
+    fn run_within(&self, args: &[String], _wall: Duration) -> std::io::Result<Ran> {
         self.run(args)
     }
 }
@@ -165,10 +176,15 @@ pub(crate) trait Relais {
 /// across every map of a reap, this one gates a whole map's pass.
 const PROBE_WALL: Duration = Duration::from_secs(300);
 
+/// How long the claim or the launch of one ticket may run: the walk holds
+/// the host's `starts.lock` over both. A launch only starts its session.
+const START_WALL: Duration = Duration::from_secs(300);
+
 /// Runs `command` to its end or to `wall`, whichever comes first; the
 /// child's process group is killed at the wall (and after a normal exit,
-/// harmless here: no probe leaves a child behind; a survivor holding a pipe
-/// adds at most the 5 s drain grace). A timeout is an
+/// harmless here: no probe leaves a child behind, and a launched session has
+/// its own session and group; a survivor holding a pipe adds at most the 5 s
+/// drain grace). A timeout is an
 /// `ErrorKind::TimedOut` error that carries the stderr the child wrote
 /// before the kill, on one line.
 fn run_bounded(command: Command, wall: Duration) -> std::io::Result<Ran> {
@@ -176,7 +192,7 @@ fn run_bounded(command: Command, wall: Duration) -> std::io::Result<Ran> {
     // No `cancel`: a signalled pass waits out its probe, at most the wall,
     // since a claim cut short would leave the ticket in doubt.
     let end = run_with_timeout(command, wall, None, None)
-        .map_err(|error| std::io::Error::other(format!("probe {error}")))?;
+        .map_err(|error| std::io::Error::other(format!("{error}")))?;
     let code = match end.ended {
         Ended::Exited(code) => code,
         Ended::Signalled => -1,
@@ -187,7 +203,7 @@ fn run_bounded(command: Command, wall: Duration) -> std::io::Result<Ran> {
             ));
         }
         // No cancel flag is passed, so this end does not occur today.
-        Ended::Cancelled => return Err(std::io::Error::other("probe cancelled")),
+        Ended::Cancelled => return Err(std::io::Error::other("cancelled")),
     };
     // A pipe cut short is said beside the stderr, so an unreadable answer
     // names its cause.
@@ -254,7 +270,7 @@ impl Relais for SelfExec {
         })
     }
 
-    fn probe(&self, args: &[String], wall: Duration) -> std::io::Result<Ran> {
+    fn run_within(&self, args: &[String], wall: Duration) -> std::io::Result<Ran> {
         run_bounded(pass_command(&std::env::current_exe()?, args), wall)
     }
 }
@@ -604,7 +620,7 @@ mod tests {
         next_attempt, parkable_ids, parked_heads, read_drift_while_paused, skip_reason, RetryCost,
     };
     use super::queue::{drive_maps, DriveMode, Readied};
-    use super::tick::{failure_text, pass_fetch, say_maps, Driven};
+    use super::tick::{failure_text, pass_fetch, Driven};
     /// `programme capacity --json` of an open host with `free` places.
     pub(super) fn capacity_answer(free: u32) -> String {
         json!({
@@ -2989,7 +3005,7 @@ mod tests {
             })
         }
 
-        fn probe(&self, args: &[String], wall: Duration) -> std::io::Result<Ran> {
+        fn run_within(&self, args: &[String], wall: Duration) -> std::io::Result<Ran> {
             if args.get(1).map(String::as_str) == Some(self.what) {
                 self.calls
                     .borrow_mut()
@@ -3122,10 +3138,10 @@ mod tests {
                     report,
                     |pass: &mut Pass<'_>| pass.read_frontier(),
                 )
-                .map(|()| Readied::default())
+                .map(|()| Readied::Skipped)
             },
         );
-        say_maps(&targets, &reports, &maps, &args, &mut driven);
+        driven.say_maps(&targets, &reports, &maps, &args);
         assert_eq!(ran, ["a", "b"]);
         assert_eq!(driven.failed, ["repo/a"]);
         let results: Vec<&str> = driven

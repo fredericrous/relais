@@ -127,7 +127,7 @@ fn explain(answer: &Capacity, no_slots: Option<&NoSlots>) -> Vec<String> {
     lines.push(host_line(answer));
     if let Some(shut) = answer.load_shut {
         lines.push(format!(
-            "relais: host slots shut: load {:.0} >= {}",
+            "relais: host slots shut: load {:.0} >= {}; see relais slots",
             shut.load, shut.limit
         ));
     }
@@ -148,11 +148,7 @@ fn read_demand(key: &ClaimKey) -> Demand {
     match wants.fresh(key, now_unix()) {
         Ok(fresh) => {
             for path in &fresh.unreadable {
-                eprintln!(
-                    "relais: warning: {}: unreadable want record; delete it with: rm '{}'",
-                    path.display(),
-                    path.display()
-                );
+                warn_unreadable_want(path);
             }
             Demand {
                 ready: fresh.ready,
@@ -164,6 +160,15 @@ fn read_demand(key: &ClaimKey) -> Demand {
             Demand::default()
         }
     }
+}
+
+/// Names a want record that does not parse, and how to remove it.
+pub(super) fn warn_unreadable_want(path: &std::path::Path) {
+    eprintln!(
+        "relais: warning: {}: unreadable want record; delete it with: rm '{}'",
+        path.display(),
+        path.display()
+    );
 }
 
 fn want_store() -> Result<Wants, String> {

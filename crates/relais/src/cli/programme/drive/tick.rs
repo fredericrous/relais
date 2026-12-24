@@ -232,7 +232,7 @@ pub(crate) fn drive_with(
         mode,
         &mut |target, report| prepare(&tools, target, report),
     );
-    say_maps(&targets, &reports, &driven, args, &mut said);
+    said.say_maps(&targets, &reports, &driven, args);
     finish(args, said.objects, &said.out, &said.failed)
 }
 
@@ -244,67 +244,69 @@ pub(super) struct Driven {
     pub(super) failed: Vec<String>,
 }
 
-/// Says what the drive did: the walk's start lines in its order, then each
-/// map reached with its other lines and its summary. A map that failed is
-/// said on stderr and in pass.log and counted failed.
-pub(super) fn say_maps(
-    targets: &[Target],
-    reports: &[Report],
-    maps: &DrivenMaps,
-    args: &DriveArgs<'_>,
-    said: &mut Driven,
-) {
-    let many = args.slug.is_none();
-    let prefix_of = |target: &Target| match many {
-        true => format!("{}: ", target.label),
-        false => String::new(),
-    };
-    for (index, line) in &maps.start_lines {
-        let prefix = prefix_of(&targets[*index]);
-        said.out.push_str(&format!("{prefix}{line}\n"));
-    }
-    for ((target, report), failure) in targets.iter().zip(reports).zip(&maps.failures) {
-        let prefix = prefix_of(target);
-        for (_, line) in report
-            .lines
-            .iter()
-            .enumerate()
-            .filter(|(place, _)| !report.walked.contains(place))
-        {
-            said.out.push_str(&format!("{prefix}{line}\n"));
+impl Driven {
+    /// Says what the drive did: the walk's start lines in its order, then
+    /// each map reached with its other lines and its summary. A map that
+    /// failed is said on stderr and in pass.log and counted failed.
+    pub(super) fn say_maps(
+        &mut self,
+        targets: &[Target],
+        reports: &[Report],
+        maps: &DrivenMaps,
+        args: &DriveArgs<'_>,
+    ) {
+        let many = args.slug.is_none();
+        let prefix_of = |target: &Target| match many {
+            true => format!("{}: ", target.label),
+            false => String::new(),
+        };
+        for (index, line) in &maps.start_lines {
+            let prefix = prefix_of(&targets[*index]);
+            self.out.push_str(&format!("{prefix}{line}\n"));
         }
-        say_end(target, report, failure.as_ref(), args, said, &prefix);
-        if !args.dry_run {
-            log_pass(report, failure.as_ref(), &prefix);
+        for ((target, report), failure) in targets.iter().zip(reports).zip(&maps.failures) {
+            let prefix = prefix_of(target);
+            for (_, line) in report
+                .lines
+                .iter()
+                .enumerate()
+                .filter(|(place, _)| !report.walked.contains(place))
+            {
+                self.out.push_str(&format!("{prefix}{line}\n"));
+            }
+            self.say_end(target, report, failure.as_ref(), args, &prefix);
+            if !args.dry_run {
+                log_pass(report, failure.as_ref(), &prefix);
+            }
+            self.objects
+                .push(map_object(&target.label, report, failure.as_ref()));
         }
-        said.objects
-            .push(map_object(&target.label, report, failure.as_ref()));
     }
-}
 
-/// One map's summary, or its failure.
-fn say_end(
-    target: &Target,
-    report: &Report,
-    failure: Option<&CliError>,
-    args: &DriveArgs<'_>,
-    said: &mut Driven,
-    prefix: &str,
-) {
-    if let Some(error) = failure {
-        said.failed.push(target.label.clone());
-        eprintln!("{}", failure_text(prefix, error, &target.slug));
-        return;
-    }
-    said.out
-        .push_str(&format!("{prefix}{}\n", report.summary()));
-    // A hand pass says why it skipped; the tick, every minute, leaves
-    // routine skips to stdout and pass.log.
-    if let (Some(reason), Format::Text, Some(_)) = (&report.skipped, args.format, args.slug) {
-        eprintln!("skipped: {reason}");
-    }
-    if report.failures > 0 {
-        said.failed.push(target.label.clone());
+    /// One map's summary, or its failure.
+    fn say_end(
+        &mut self,
+        target: &Target,
+        report: &Report,
+        failure: Option<&CliError>,
+        args: &DriveArgs<'_>,
+        prefix: &str,
+    ) {
+        if let Some(error) = failure {
+            self.failed.push(target.label.clone());
+            eprintln!("{}", failure_text(prefix, error, &target.slug));
+            return;
+        }
+        self.out
+            .push_str(&format!("{prefix}{}\n", report.summary()));
+        // A hand pass says why it skipped; the tick, every minute, leaves
+        // routine skips to stdout and pass.log.
+        if let (Some(reason), Format::Text, Some(_)) = (&report.skipped, args.format, args.slug) {
+            eprintln!("skipped: {reason}");
+        }
+        if report.failures > 0 {
+            self.failed.push(target.label.clone());
+        }
     }
 }
 
@@ -356,7 +358,7 @@ fn finish(
         Format::Text => print_stdout(out)?,
     }
     if let Some(signal) = interrupt::pending() {
-        eprintln!("relais: interrupted; nothing new was started");
+        eprintln!("relais: interrupted; nothing more was started");
         return Ok(signal_outcome(signal));
     }
     if failed.is_empty() {

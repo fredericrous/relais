@@ -61,7 +61,7 @@ pub(super) fn prepare<'a>(
             "stopped ({}): run 'relais orchestrator start' to lift",
             stop.source.word()
         ));
-        return Ok(Readied::default());
+        return Ok(Readied::Skipped);
     }
     let store = super::super::claim_store()?;
     let now = now_unix();
@@ -80,7 +80,7 @@ pub(super) fn prepare<'a>(
             read_drift_while_paused(&state_dir, &state.key.repo_key, slug, &map, held);
         }
         report.skipped = Some(reason);
-        return Ok(Readied::default());
+        return Ok(Readied::Skipped);
     }
     let lock_path = drive::lock_path(&state_dir, &state.key.repo_key, slug);
     if let Some(parent) = lock_path.parent() {
@@ -88,7 +88,7 @@ pub(super) fn prepare<'a>(
     }
     let Some(lock) = LockFile::try_acquire_private(&lock_path).map_err(io_error)? else {
         report.skipped = Some(format!("busy: another pass holds {}", lock_path.display()));
-        return Ok(Readied::default());
+        return Ok(Readied::Skipped);
     };
     let own_dir = drive::programme_dir(&state_dir, &state.key.repo_key, slug);
     report.own_dir = Some(own_dir.clone());
@@ -188,20 +188,22 @@ pub(super) fn prepare<'a>(
         main_red: Some(guard),
         report,
     };
-    let key = Some(state.key.clone());
-    let kept = match pass.prepare(&repo_dir)? {
-        Next::Start => Some(Kept {
-            pass,
-            repo_dir,
-            _lock: lock,
-        }),
+    let key = state.key.clone();
+    Ok(match pass.prepare(&repo_dir)? {
+        Next::Start => Readied::Kept(
+            key,
+            Box::new(Kept {
+                pass,
+                repo_dir,
+                _lock: lock,
+            }),
+        ),
         Next::Finish => {
             pass.finish(&repo_dir)?;
-            None
+            Readied::Finished(key)
         }
-        Next::Leave => None,
-    };
-    Ok(Readied { key, kept })
+        Next::Leave => Readied::Finished(key),
+    })
 }
 
 /// The open tickets in the factory lane, by their own `lane` or the map's.
