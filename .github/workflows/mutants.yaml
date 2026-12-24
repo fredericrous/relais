@@ -120,6 +120,11 @@ jobs:
           git config --global user.email "ci@relais.invalid"
           git config --global user.name "relais ci"
           git config --global init.defaultBranch main
+      # The suite runs with `CI=true`, where a missing greengate is a failure.
+      - name: install greengate for the hook test
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci-install-greengate.sh
       - name: the deleted tests' mutants are still caught
         env:
           FILE: ${{ matrix.file }}
