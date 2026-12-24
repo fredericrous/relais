@@ -73,6 +73,12 @@ actor.
 
 ## Handoff
 
+2026-12-24: bare-farm closed (PR #1360, merged as e54600c3): a drive pass
+gives its programme the main checkout, so a worktree removed mid-pass no
+longer fails the pass. Filed from its answer: [noble-dingo](noble-dingo-reap-all-exit-code-has-no-test-for-a-failed-list.md)
+(afk; tests for `reap --all` exiting 1 on a failed listing or a skipped
+checkout, relais). Open: t19, t47, t51, t56 to t60, t63 to t66, noble-dingo.
+
 2026-12-23: t62 closed (PR #1283): on relais 0.116.0 the tick's hourly reap
 writes `reap.log` with its header and each kept worktree's gate; t44's three
 worktrees were already gone (swept 2026-12-16). Filed from its answer:
@@ -140,7 +146,7 @@ Steps only the person can run:
   the drive relaunches them.
 
 The programme stays `approved`, not `done`, until t19, t47, t51, t56 to
-t60, t63 to t66 and bare-farm-pass-survives-removed-worktree close.
+t60, t63 to t66 and noble-dingo close.
 
 Spend: the daily ceiling was lifted by the person on 2026-12-08 and
 2026-12-09; t28 and t34 replace it with a graded budget once installed.
