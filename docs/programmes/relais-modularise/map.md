@@ -138,6 +138,10 @@ met: the build time after a one-line edit, and the size of the largest file.
 - Done: t33 (crate `greenlift-programme`), t36 (cli/programme split, PR #1253),
   t38 (clap mirror, PR #1128). t37's code landed in #1139 (four cycles broken;
   the check runs in the Makefile and CI).
+- Closed 2026-12-24: [pale-glen](pale-glen-greengate-and-greenbelay-read-both-names.md)
+  (PR #1351). Its leftover, greenbelay's owner records and `denyAgents` globs,
+  is filed as [giant-apron](giant-apron-greenbelay-owner-records-and-denyagents-globs-mo.md),
+  blocked by super-bolt.
 - Held, with reasons:
   - [t37](t37-programme-children-cycles.md) is closed (2026-12-23): its
     `child-cycles-programme` line is in `greengate.conf`, trusted by
