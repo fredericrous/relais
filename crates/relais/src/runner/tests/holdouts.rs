@@ -3723,3 +3723,119 @@ fn the_review_lists_a_store_holdout_a_machine_table_shadows_as_shadowed() {
     assert_eq!(states, vec![("other", "new"), ("report", "shadowed")]);
     std::fs::remove_dir_all(&fixture.dir).ok(); // best-effort temp cleanup; a leftover dir fails nothing
 }
+
+/// A holdout queues under the word `holdout`: its argv reaches no file of the
+/// host slot directory, which any process of the user reads (SPEC §10).
+#[cfg(unix)]
+#[test]
+fn a_holdouts_argv_never_reaches_the_host_slot_directory() {
+    use std::os::unix::fs::DirBuilderExt;
+
+    const WORD: &str = "hunter2-holdout-word";
+    // `.cargo/config.toml` turns the host queue off for every test, and the
+    // run reads the sizing from its environment: the body runs in a child
+    // that sizes one slot, in a directory of the fixture's own.
+    const CHILD: &str = "RELAIS_TEST_HOLDOUT_HOST_SLOT";
+    if std::env::var_os(CHILD).is_none() {
+        let child = std::process::Command::new(std::env::current_exe().expect("test binary"))
+            .args([
+                "runner::tests::holdouts::a_holdouts_argv_never_reaches_the_host_slot_directory",
+                "--exact",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .env("GREENGATE_HOST_SLOTS", "1")
+            .output()
+            .expect("the child runs");
+        let stdout = String::from_utf8_lossy(&child.stdout);
+        assert!(
+            child.status.success() && stdout.contains("1 passed"),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&child.stderr)
+        );
+        return;
+    }
+    let fixture = Fixture::new();
+    let (store, _) = store_with(&fixture, &[(STORE_PATH_IN_STORE, &writes(PASSING))]);
+    let repo = fixture.repo_policy(vec![passing_check()], 3);
+    let slots = fixture.dir.join("host-slots");
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&slots)
+        .expect("slot dir");
+    let mut machine = fixture.machine_for(&repo);
+    machine.holdouts = settings_for(
+        &fixture,
+        &store,
+        script_declaration(&["sh", OVERLAY, WORD], None),
+    );
+    machine.resources.shared_host_slots = Some(slots.to_string_lossy().into_owned());
+    // Only an admitted command queues for a host slot.
+    let gate = greenlift_admission::admission::LocalGate::new(
+        ConcurrencyLimits::default(),
+        greenlift_ledger::now_rfc3339,
+    );
+    let backend = counting_worker(Arc::default(), Arc::default());
+    let resolver = |_: &str, _: Option<&str>| GreentopoVerdict::Active {
+        adr: "ADR-0001".into(),
+        choice: None,
+        reason: None,
+    };
+    let outcome = execute(&RunConfig {
+        workspace: greenlift_admission::workspace::reuse::Workspace::Isolated,
+        tier_cap: None,
+        repo_dir: &fixture.repo,
+        contract: &holdout_contract(&fixture, true),
+        repo_policy: &repo,
+        machine: &machine,
+        ledger: &fixture.ledger,
+        ids: &fixture.ids,
+        home: &fixture.home,
+        backend: &backend,
+        git: &greenlift_admission::workspace::SystemGit,
+        hooks: &greenlift_verify::verify::FixedInventory(None),
+        attest: &greenlift_verify::verify::FixedAttest::default(),
+        artifacts_dir: fixture.artifacts.clone(),
+        greentopo_resolver: &resolver,
+        predictor: None,
+        gate: Some(&gate),
+        session_id: "test-session".into(),
+        heartbeat_every: Duration::from_millis(50),
+        settle_retry_pause: Duration::ZERO,
+        task_override: None,
+        purpose: None,
+        run_id: None,
+        wire: Wire::process(),
+        design: DesignSource::Contract,
+        declarations: &greenlift_routing::trust::NoHistory,
+        shared_state: &crate::shared_state::LocalState::new(),
+        node_host: Some("test-node".into()),
+        host_marker: &greenlift_verify::verify::HostMarker::absent(),
+        bypass_session: false,
+    })
+    .expect("the fixture's id source mints identifiers");
+    assert!(
+        matches!(outcome.terminal, Terminal::Accepted(_)),
+        "{outcome:?}"
+    );
+
+    let journal = std::fs::read_to_string(slots.join("waits.jsonl")).expect("journal");
+    assert!(journal.contains("\"command\":\"holdout\""), "{journal}");
+    let mut pending = vec![slots.clone()];
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(&dir).expect("slot dir") {
+            let path = entry.expect("entry").path();
+            if path.is_dir() {
+                pending.push(path);
+                continue;
+            }
+            let bytes = std::fs::read(&path).expect("slot file");
+            assert!(
+                !String::from_utf8_lossy(&bytes).contains(WORD),
+                "{} holds the holdout's argument",
+                path.display()
+            );
+        }
+    }
+    std::fs::remove_dir_all(&fixture.dir).ok(); // best-effort temp cleanup; a leftover dir fails nothing
+}

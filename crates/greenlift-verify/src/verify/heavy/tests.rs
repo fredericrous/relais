@@ -1,5 +1,5 @@
 use super::*;
-use crate::verify::{run_observed_within, ObservedRun};
+use crate::verify::{run_observed_within, CheckRole, ObservedRun};
 use greenlift_admission::admission::{
     Enforcement, HeartbeatStatus, LifecycleOutcome, LocalGate, ReleaseWriteOutcome, ResumeOutcome,
     RunRegistration, WaitOutcome, WithdrawOutcome, WriteLeaseOutcome,
@@ -234,6 +234,7 @@ fn ask<'a>(env: &'a BTreeMap<String, String>, weight: u32) -> Ask<'a> {
     Ask {
         phase: "base-cmd0",
         label: "cmd0",
+        slot_name: "cmd0",
         weight,
         env,
         cancel: None,
@@ -654,6 +655,7 @@ fn with_host_slots_off_two_heavy_runs_start_without_a_wait() {
                     events: &Events::silent(),
                     cancel: None,
                     admission: &admission,
+                    role: CheckRole::Check,
                 })
                 .expect("run");
             });
@@ -697,6 +699,7 @@ fn an_admitted_check_carries_parallelism_bounds_and_its_own_env_wins() {
         events: &Events::silent(),
         cancel: None,
         admission: &admission,
+        role: CheckRole::Check,
     })
     .expect("run");
     let log = std::fs::read_to_string(&outcome.log_path).expect("log");
@@ -715,6 +718,7 @@ fn an_admitted_check_carries_parallelism_bounds_and_its_own_env_wins() {
         events: &Events::silent(),
         cancel: None,
         admission: &admission,
+        role: CheckRole::Check,
     })
     .expect("run");
     let log = std::fs::read_to_string(&outcome.log_path).expect("log");
@@ -738,6 +742,7 @@ fn a_weight_above_max_heavy_commands_is_no_longer_refused_by_the_coordinator() {
         events: &Events::silent(),
         cancel: None,
         admission: &admission,
+        role: CheckRole::Check,
     });
     assert!(outcome.is_ok(), "{outcome:?}");
     assert!(dir.join("ran").exists());
@@ -780,6 +785,7 @@ fn queued_time_is_charged_to_the_admission_wait_and_the_total_not_to_work() {
         events: &Events::silent(),
         cancel: None,
         admission: &queued,
+        role: CheckRole::Check,
     });
     assert!(
         matches!(
@@ -1076,6 +1082,7 @@ fn a_lease_the_coordinator_could_not_tie_to_the_group_is_kept_alive_while_the_ch
         events: &with_events.events.clone(),
         cancel: None,
         admission: &with_events,
+        role: CheckRole::Check,
     })
     .expect("run");
     let events = gate.events();
@@ -1122,6 +1129,7 @@ fn an_ancestor_that_holds_host_slots_is_not_queued_behind_and_the_fact_is_passed
         events: &Events::silent(),
         cancel: None,
         admission: &inside,
+        role: CheckRole::Check,
     })
     .expect("run");
     let log = std::fs::read_to_string(outcome.log_path).expect("log");
@@ -1611,6 +1619,7 @@ mod host_slots {
             events: &with_slots.events.clone(),
             cancel: None,
             admission: &with_slots,
+            role: CheckRole::Check,
         })
         .expect("run");
         order.lock().expect("order").push("check finished".into());
@@ -2677,6 +2686,7 @@ fn the_floor_is_checked_again_after_the_grant_and_the_command_queues_instead_of_
         events: &Events::silent(),
         cancel: None,
         admission: &stuck,
+        role: CheckRole::Check,
     });
     assert!(
         matches!(
@@ -2736,6 +2746,7 @@ fn a_checks_growth_is_recorded_and_is_its_next_estimate_with_two_gib_before() {
         events: &Events::silent(),
         cancel: None,
         admission: &measured,
+        role: CheckRole::Check,
     })
     .expect("run");
     assert!(outcome.ended.succeeded());
@@ -3083,7 +3094,9 @@ fn a_cancel_during_a_long_backoff_is_seen_within_one_poll() {
 #[cfg(unix)]
 mod setup_keeps_one_slot {
     use super::*;
-    use crate::verify::{run_setup_gated_within, SetupGate, SetupRun};
+    use crate::verify::{
+        check_label, run_profile_within, run_setup_gated_within, setup_label, SetupGate, SetupRun,
+    };
     use greenlift_policy::policy::VerificationProfile;
     use std::os::unix::fs::DirBuilderExt;
 
@@ -3346,9 +3359,10 @@ mod setup_keeps_one_slot {
             assert_eq!(marker, first, "step {n} runs under the kept lease's marker");
             let holder = std::fs::read_to_string(work.join(format!("holder{n}"))).expect("holder");
             assert!(
-                holder.contains(&format!("\"command\":\"{}\"", outcome.label)),
+                holder.contains("\"command\":\"setup: sh\""),
                 "step {n} is the named holder: {holder}"
             );
+            assert_eq!(outcome.label, setup_label(&steps.setup[n]));
         }
         let written = events(&work);
         assert_eq!(written.matches("host_slot_kept").count(), 2, "{written}");
@@ -3359,6 +3373,69 @@ mod setup_keeps_one_slot {
                 .is_none_or(|at| at < first_kept),
             "no step after the first waits: {written}"
         );
+        std::fs::remove_dir_all(&slots).ok(); // best-effort: a scratch dir
+    }
+
+    /// The holder record names each check and setup step readably, a kept
+    /// slot's relabel included, while the events and the outcomes keep the
+    /// `program@hash` label everything pairs them by.
+    #[test]
+    fn the_holder_record_carries_the_slot_name_and_the_outcome_the_label() {
+        let work = temp_dir("kept-names");
+        let slots = slot_dir("names");
+        let gate = Recording::new(gate_with(1));
+        let admission = admission_on(&gate, "run-n", &slots, &work);
+        let mut named = step(1, &slots);
+        named.name = Some("make toolchain".into());
+        let mut check = step(2, &slots);
+        check.name = Some("clippy".into());
+        let mut steps = profile(vec![step(0, &slots), named]);
+        steps.commands = vec![check];
+        let mut outcomes = run_setup_gated_within(SetupRun {
+            dir: &work,
+            profile: &steps,
+            logs_dir: &work.join("logs"),
+            prefix: "base",
+            events: &admission.events,
+            cancel: None,
+            gate: &mut crate::verify::RunEveryStep,
+            admission: &admission,
+        })
+        .expect("setup");
+        outcomes.extend(
+            run_profile_within(
+                &work,
+                &steps,
+                &work.join("logs"),
+                "base",
+                &admission.events,
+                None,
+                &admission,
+            )
+            .expect("checks"),
+        );
+        for (n, name) in ["setup: sh", "setup: make toolchain", "clippy"]
+            .iter()
+            .enumerate()
+        {
+            let holder = std::fs::read_to_string(work.join(format!("holder{n}"))).expect("holder");
+            assert!(
+                holder.contains(&format!("\"command\":\"{name}\"")),
+                "{n}: {holder}"
+            );
+        }
+        let labels = [
+            setup_label(&steps.setup[0]),
+            setup_label(&steps.setup[1]),
+            check_label(&steps.commands[0]),
+        ];
+        let written = events(&work);
+        assert_eq!(outcomes.len(), labels.len());
+        for (outcome, label) in outcomes.iter().zip(&labels) {
+            assert_eq!(&outcome.label, label);
+            assert!(label.contains("sh@"), "{label}");
+            assert!(written.contains(label.as_str()), "{label}: {written}");
+        }
         std::fs::remove_dir_all(&slots).ok(); // best-effort: a scratch dir
     }
 
@@ -3422,6 +3499,7 @@ mod setup_keeps_one_slot {
         Ask {
             phase: "base-setup",
             label,
+            slot_name: label,
             weight,
             env,
             cancel: None,

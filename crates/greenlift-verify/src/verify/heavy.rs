@@ -676,6 +676,8 @@ pub struct Ask<'a> {
     /// `base` or the candidate's attempt prefix.
     pub phase: &'a str,
     pub label: &'a str,
+    /// What the host slot record names the command by.
+    pub slot_name: &'a str,
     pub weight: u32,
     /// The check's own `env`, which wins over the bounds.
     pub env: &'a BTreeMap<String, String>,
@@ -803,7 +805,7 @@ impl SetupSlot {
 ///
 /// deliberate: relais installs no SIGINT/SIGTERM handler, so a killed runner
 /// never drops this guard: the kernel frees the flock, but no `released` row
-/// is written and the holder record keeps the last step's label, for the
+/// is written and the holder record keeps the last step's name, for the
 /// whole setup. holds-until: relais handles a terminating signal by
 /// unwinding its run.
 #[must_use = "dropping the guard gives the kept slot back at once"]
@@ -943,7 +945,7 @@ impl<'a> HeavyAdmission<'a> {
             };
             let weight = lease.weight();
             if weight == asked {
-                let renamed = match lease.rename(&slots::holder(self, ask.label)) {
+                let renamed = match lease.rename(&slots::holder(self, ask.slot_name)) {
                     Err(e) if !*rename_said => {
                         *rename_said = true;
                         Err(e)
@@ -1687,7 +1689,7 @@ mod slots {
         Ok(Some(dir.to_path_buf()))
     }
 
-    /// The holder record of a relais command: its label, under the session
+    /// The holder record of a relais command: its slot name, under the session
     /// that dispatched the run, so that session may move it ahead with
     /// `greengate slot promote` (amont host-slot-admission t06, t24). With
     /// no session, or only the `unattributed-` stand-in, the run id names
@@ -1695,9 +1697,9 @@ mod slots {
     /// an 8-character `unattrib` would not.
     pub(super) fn holder(
         admission: &HeavyAdmission<'_>,
-        label: &str,
+        slot_name: &str,
     ) -> greenharness_slots::Holder {
-        let mut holder = greenharness_slots::Holder::here("relais", label);
+        let mut holder = greenharness_slots::Holder::here("relais", slot_name);
         let session = &admission.session_id;
         holder.session =
             if session.is_empty() || session.starts_with(super::UNATTRIBUTED_SESSION_PREFIX) {
@@ -1721,7 +1723,7 @@ mod slots {
         let Some(sizing) = admission.sizing else {
             return Ok(None);
         };
-        let holder = holder(admission, ask.label);
+        let holder = holder(admission, ask.slot_name);
         let started = std::time::Instant::now();
         let slot_cap = sizing.cap_for(admission.machine.cores);
         let width = admission.width(ask.weight, super::Placement::UnderHostSlot);
