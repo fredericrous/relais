@@ -309,7 +309,11 @@ One pass, under the programme's drive lock (a busy lock skips the pass):
   (slot cap + 2, a count of its own), none started while the load is over its
   limit: one held back spends no attempt and the next pass tries it again.
   Their cost counts toward the spend ceiling. A run that fails is retried up to 3 times, then reported;
-  each run works in its own worktree;
+  each run works in its own worktree. After a long stop the queued events are
+  released a few at a time, not as one run per map: a pass starts runs only for
+  the free places, and the rest stay pending for the next passes. `ended` and
+  `held` events reserve their places first; `relais slots` shows the runs alive
+  (`event runs: 4 of 5 running`);
 - a ticket whose newest launch ended held (or with no report) stays out of
   the frontier until it is released. On a map the tick drives, release it
   with `relais programme rearm <slug> --held --ticket <id>`: the launches

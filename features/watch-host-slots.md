@@ -23,6 +23,8 @@ code:
 - A failed read keeps the last frame marked stale; with no usable first read `--once` exits 1 with the cause, never a frame that reads "no holders".
 - While a slot is free, the page says why it is shut (load or ramp) when it is; the reason survives a screen too short for the queue.
 - The page counts the cargo commands running outside the slots, and leaves the count out, never zero, when it cannot tell.
+- The page's first row counts the live event model runs against their host cap, as the drive counts them; a record that cannot be read is said beside the count, and the row is left out, never zero, when the count is unknown.
+- A slow or hung process listing neither hides nor freezes the event-run row.
 - A holder's age counts from its grant; time spent queued is said apart.
 - A frame is never told by colour alone, and `NO_COLOR` removes colour, bold and dim.
 - Exit status: 0, 1 on a runtime failure, 2 on usage, 128 plus the signal number on a signal; a closed output pipe ends quietly.
