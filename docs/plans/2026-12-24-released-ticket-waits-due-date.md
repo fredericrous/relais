@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/blond-plaza-a-released-ticket-on-a-branch-ignores-its-due-da
 repos: [relais]
 adrs: []
@@ -10,7 +10,7 @@ plan-id: p-01MAJPDH21XJMYQ5TZJ6A774WK
 
 ## Review panel
 👉 **Decide:** none — approved by the programme's approval (ticket session).
-📍 relais · 1 phase · next: Phase 1. Panel: backend, lang:rust, tui, unix (sonnet).
+📍 relais · 1 phase · next: nothing, done. Panel: backend, lang:rust, tui, unix (sonnet).
 **Changed by review:** a binary test covers the `due` wiring; one `today` per pass; `rearm` wording qualified.
 **Verdicts:** 3 approve, 1 approve-with-changes; 1 carried; words 425 → 541 (×1.27); remove 0, merge 0.
 📄 Full reviews: [reviews](2026-12-24-released-ticket-waits-due-date.reviews.md)
@@ -63,7 +63,7 @@ first pass on or after that date starts the ticket.
   `rearm --held` adds that one due later keeps its release until that date.
 
 ## Phases
-- [ ] Phase 1 — `Pass` gets one field `dues`: the pass's local `today` (not
+- [x] Phase 1 — `Pass` gets one field `dues`: the pass's local `today` (not
   the budget's UTC `day`) and each open ticket's `due`, filled in `pass` from
   the loaded tickets, with `later(id)` giving a date after today:
   `crates/relais/src/cli/programme/drive.rs`,
@@ -81,13 +81,34 @@ first pass on or after that date starts the ticket.
   `changes/released-ticket-due-date.md`.
 
 ## Verification
-- Binary drive test, released and parked ticket, `due` far ahead → no launch,
-  release still in `events.json`; `drive --dry-run` prints
-  `released <id>: waits until due <date>` and no `not startable`. Same ticket,
-  `due` today → one launch, release cleared.
-- That test with the filling in `pass.rs` removed, then with the skip in
-  `read.rs` removed → fails both times (launched early); with both → passes.
-- The existing release and stranded drive tests → still pass.
-- Pushed through `greengate land` → every push gate passes.
+- Binary drive test, released and parked ticket, `due` 2999-01-01 → no launch,
+  release still in `events.json`; `drive --dry-run` prints `released t1: waits
+  until due 2999-01-01` and no `not startable`. Same ticket, `due` today → one
+  launch, release cleared → **passed**.
+- The same test with the filling in `pass.rs` removed → **failed** at the launch
+  count (2, expected 1). With the skip in `read.rs` removed → **failed** at the
+  same assertion (2, expected 1).
+- The drive unit tests and binary tests that name due, release, rearm, stranded
+  or parked → **passed** (18 and 9). An earlier run at load 45 failed
+  `a_held_event_is_judged_again_once_by_the_pass_after_rearm_rerun` at line 1311,
+  the flake of ticket `nomad-lava-the-rearm-rerun-drive-test-is-flaky-under-load`;
+  it passed on the final code.
+
+## Implementation review
+- implementation-review (opus): approve-with-changes; name and test order fixed, plan
+  records here. Delta: approve-with-changes, both left were this commit (107k + 28k).
+- backend (sonnet): approve, no finding (80k, 50 s).
+- lang:rust (sonnet): approve-with-changes; `is_later` and test-only `Default` fixed.
+  Delta: approve (59k + 17k).
+
+## Decision log
+- 2026-12-24 — the fleet decisions pack refresh (`.adr/packs/decisions.pack`,
+  `.adr/records/HEADS.md`) rides this branch as its own commit, because the
+  worktree start step found the pack behind and refreshes travel with a task.
+- 2026-12-24 — the carried review finding is done: the result line for a
+  judgement run still under way also says "once it is due".
+
+## Outcome
+Shipped as planned: a released ticket parked on its branch waits for its date.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=6df20fa74346 -->
