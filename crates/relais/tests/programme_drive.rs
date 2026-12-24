@@ -1547,6 +1547,57 @@ fn a_release_while_a_judgement_run_is_under_way_says_it_starts_after_that_run() 
     );
 }
 
+/// A released ticket parked on its pushed branch keeps its release while its
+/// `due` is ahead, and the pass of that day starts it.
+#[test]
+fn a_released_parked_ticket_starts_on_its_due_date_not_before() {
+    let (world, _, state_dir) = held_t1("release-due");
+    let repo = world.repo();
+    git(
+        &repo,
+        &["push", "-q", "origin", "main:refs/heads/prog/p/t1"],
+    );
+    let set_due = |due: &str| {
+        let dated = ticket("open", "", "One").replace(
+            "blocked_by = []\n",
+            &format!("blocked_by = []\ndue = \"{due}\"\n"),
+        );
+        std::fs::write(world.map_dir().join("t1.md"), dated).expect("ticket");
+        git(&repo, &["commit", "-q", "-am", "due"]);
+        git(&repo, &["push", "-q", "origin", "main"]);
+    };
+    let t1_launches = || {
+        std::fs::read_dir(world.state.join("launches"))
+            .expect("launches")
+            .flatten()
+            .filter_map(|file| std::fs::read_to_string(file.path()).ok())
+            .filter_map(|record| serde_json::from_str::<Value>(&record).ok())
+            .filter(|record| record["ticket"] == "t1")
+            .count()
+    };
+    assert_eq!(t1_launches(), 1);
+
+    set_due("2999-01-01");
+    let released = world.run(&["rearm", "p", "--held", "--ticket", "t1"]);
+    assert!(released.status.success(), "{}", text(&released.stderr));
+    let early = world.drive(&[]);
+    assert!(early.status.success(), "{}", text(&early.stderr));
+    assert_eq!(t1_launches(), 1, "{}", text(&early.stdout));
+    assert!(store_of(&state_dir)["released"]["t1"].is_i64());
+    let dry = text(&world.drive(&["--dry-run"]).stdout);
+    assert!(
+        dry.contains("released t1: waits until due 2999-01-01"),
+        "{dry}"
+    );
+    assert!(!dry.contains("not startable"), "{dry}");
+
+    set_due(&chrono::Local::now().date_naive().to_string());
+    let on_the_day = world.drive(&[]);
+    assert!(on_the_day.status.success(), "{}", text(&on_the_day.stderr));
+    assert_eq!(t1_launches(), 2, "{}", text(&on_the_day.stdout));
+    assert!(store_of(&state_dir)["released"].get("t1").is_none());
+}
+
 #[test]
 fn a_given_up_event_is_rearmed_by_the_command_and_handled_on_the_next_pass() {
     let world = World::new("rearm");

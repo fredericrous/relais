@@ -1212,8 +1212,8 @@ pub(crate) enum ProgrammeCommand {
     ///
     /// `--held --ticket <id>` releases a held ticket instead, on a map the
     /// tick drives: the launches that ended before the release no longer
-    /// keep it from the frontier, so the next drive pass starts it (on its
-    /// branch when one exists). It re-arms no given-up event. Exit 2 when no
+    /// keep it from the frontier, so the next drive pass starts it once it
+    /// is due (on its branch when one exists). It re-arms no given-up event. Exit 2 when no
     /// event names the ticket, listing the ones that do.
     ///
     /// `--rerun --ticket <id>` has a held event judged again instead: the

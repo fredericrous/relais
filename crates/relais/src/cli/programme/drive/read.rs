@@ -120,8 +120,9 @@ impl Pass<'_> {
             // Released by the person (f280): the frontier never lists a ticket
             // parked on its branch, so it joins `ready`, as a budget relaunch
             // does, and its launch resumes the branch.
+            // One due later keeps its release and waits for the date.
             if self.events.released.contains_key(&head.ticket) {
-                if !self.ready.contains(&head.ticket) {
+                if self.dues.later(&head.ticket).is_none() && !self.ready.contains(&head.ticket) {
                     self.ready.push(head.ticket.clone());
                 }
                 continue;
@@ -235,7 +236,6 @@ impl Pass<'_> {
             &["programme", "frontier"],
             &[&self.dir_arg, "--json", "--no-fetch"],
         )?;
-        let today = chrono::Local::now().date_naive();
         // A run still at work (a relaunch it makes, say) also holds its ticket.
         let runs_dir = self.own_dir.join("runs");
         let under_way: Vec<String> = self
@@ -272,7 +272,7 @@ impl Pass<'_> {
         let queued = self.queued_ids();
         for row in rows {
             let due_later = match row.due.as_deref().map(parse_due) {
-                Some(Ok(due)) => due > today,
+                Some(Ok(due)) => self.dues.is_later(due),
                 Some(Err(text)) => {
                     self.warn(format!("{}: unreadable due date {text:?}", row.id));
                     continue;
@@ -308,9 +308,18 @@ impl Pass<'_> {
                 .cloned()
                 .collect();
             for ticket in stuck {
-                self.report.say(format!("released {ticket}: not startable"));
-                self.report
-                    .say("  blocked, closed, or held in its Handoff".to_string());
+                let (state, reason) = match self.dues.later(&ticket) {
+                    Some(due) => (
+                        format!("waits until due {due}"),
+                        "  starts then unless blocked, closed, or held in its Handoff",
+                    ),
+                    None => (
+                        "not startable".to_string(),
+                        "  blocked, closed, or held in its Handoff",
+                    ),
+                };
+                self.report.say(format!("released {ticket}: {state}"));
+                self.report.say(reason.to_string());
             }
         }
         Ok(())
