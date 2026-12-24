@@ -204,23 +204,48 @@ impl MapRef {
     }
 }
 
+/// Every map under `root`, and whether one that could not be read was left out;
+/// stderr says which.
+fn list_maps(gate: &Gate, root: &Path) -> Result<(Vec<MapRef>, bool), CliError> {
+    let mut maps = Vec::new();
+    let mut failed = false;
+    for repo in load::repositories_with_programmes(root).map_err(programme_error)? {
+        match load::programmes_of(gate, &repo) {
+            Ok(listed) => {
+                for note in &listed.notes {
+                    eprintln!("relais: {note}");
+                }
+                for skipped in &listed.out_of_files {
+                    eprintln!(
+                        "relais: {}: too many open files; skipped",
+                        skipped.display()
+                    );
+                }
+                failed |= !listed.unreadable.is_empty();
+                maps.extend(listed.found.into_iter().map(MapRef::Listed));
+            }
+            Err(error) => eprintln!("relais: {}: {error}", repo.display()),
+        }
+    }
+    Ok((maps, failed))
+}
+
 /// The reap without printing: its outcome and what it did, for a caller that
 /// sends the report elsewhere (the tick's `reap.log`).
 pub(super) fn reap_collect(args: &ReapArgs<'_>) -> Result<(CliOutcome, Reaped), CliError> {
     let gate = &Gate::for_open_files();
     let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
-    let mut maps: Vec<MapRef> = Vec::new();
-    let mut failed = false;
-    match args.slug {
+    let (maps, mut failed) = match args.slug {
         Some(slug) => {
             let dir = args.dir.map_or_else(
                 || PathBuf::from(format!("docs/programmes/{slug}")),
                 Path::to_path_buf,
             );
-            maps.push(MapRef::Named {
+            let named = MapRef::Named {
                 slug: slug.to_string(),
                 dir,
-            });
+            };
+            (vec![named], false)
         }
         None => {
             let root = match args.root {
@@ -232,26 +257,9 @@ pub(super) fn reap_collect(args: &ReapArgs<'_>) -> Result<(CliOutcome, Reaped), 
                         |configured| Ok(PathBuf::from(configured)),
                     )?,
             };
-            for repo in load::repositories_with_programmes(&root).map_err(programme_error)? {
-                match load::programmes_of(gate, &repo) {
-                    Ok(listed) => {
-                        for note in &listed.notes {
-                            eprintln!("relais: {note}");
-                        }
-                        for skipped in &listed.out_of_files {
-                            eprintln!(
-                                "relais: {}: too many open files; skipped",
-                                skipped.display()
-                            );
-                        }
-                        failed |= !listed.unreadable.is_empty();
-                        maps.extend(listed.found.into_iter().map(MapRef::Listed));
-                    }
-                    Err(error) => eprintln!("relais: {}: {error}", repo.display()),
-                }
-            }
+            list_maps(gate, &root)?
         }
-    }
+    };
     let mut all = Reaped::default();
     for map in maps {
         let (slug, dir) = (map.slug().to_string(), map.dir());
