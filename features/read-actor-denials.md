@@ -20,11 +20,11 @@ code:
 ## Rules
 
 - Only lines that name the actor's exact SAN count, and only those inside the run window; a line with no time counts as inside it.
-- A verified denial is a line in which the gateway itself refused the connection or request: TLS to an address no rule names, a 403 with no upstream, a non-HTTP attempt, or a passthrough connection with no healthy upstream.
+- A verified denial is a line in which the gateway itself refused the connection or request: TLS to an address no rule names, a 403 with no upstream, a non-HTTP attempt, or a passthrough connection with no healthy upstream. An `[egress]` line with code 403 counts too, though no gateway build prints one today.
 - A passthrough to an allowed host that resolves to no address reads the same as a refused one, and is counted as verified.
 - A 403 that the called service answered is not a denial.
 - A verified denial names its target and its time when the log gives them, and leaves them out otherwise.
-- A non-HTTP byte stream names no target, so it takes that of the actor's latest opened tunnel, which can be the wrong one when two are open at once.
+- A non-HTTP byte stream names no target, so it takes that of the actor's latest opened tunnel, which can be the wrong one when two are open at once; it names none when that tunnel's opening line is missing, outside the run window or has an unreadable time.
 - A failed name lookup leaves no gateway line, so it is only suspected: it is counted from the actor's own output and never listed as verified.
 - Coverage is never complete: with the log read back to the run's start it is Incomplete, so an empty list of denials does not mean the actor was refused nothing.
 - Coverage is Unknown when the log was not read, when the gateway pod is newer than the run's start, or when the actor's output shows an allowed call yet the log holds no line of it in the run window (a line of it with an unreadable time is enough to rule this out).
