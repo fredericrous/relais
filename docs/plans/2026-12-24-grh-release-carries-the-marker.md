@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/relais-modularise/hasty-alder-grh-releases-the-catalog-marker
 repos: [grh, relais]
 adrs: []
@@ -65,7 +65,7 @@ places alone, as it does for relais, before this machine switches
 
 ## Phases
 
-- [ ] Phase 1 — bump grh to 0.16.20 with its changelog section, one PR merged
+- [x] Phase 1 — bump grh to 0.16.20 with its changelog section, one PR merged
   on green: `Cargo.toml`, `Cargo.lock`, `CHANGELOG.md`. The section says:
   `grh install` and `grh uninstall` now leave alone a skill or agent file that
   holds a `greenlift:begin` line, as they do for `relais:begin`; they report it
@@ -73,7 +73,7 @@ places alone, as it does for relais, before this machine switches
   `--replace` does not override this; nothing to run after upgrading.
   A `macos-latest` job
   that GitHub never assigned to a runner does not block the merge.
-- [ ] Phase 2 — tag `v0.16.20` on that PR's merge commit, checked to be on
+- [x] Phase 2 — tag `v0.16.20` on that PR's merge commit, checked to be on
   main's first-parent line, with `greengate land --tag`; then check what was
   published (Verification). Nothing is committed: the tag carries
   `CHANGELOG.md`. A transient failure, before or after the GitHub release
@@ -81,7 +81,7 @@ places alone, as it does for relais, before this machine switches
   `publish-crates` error), is fixed by rerunning the failed or cancelled jobs.
   A failure that needs a change to the tagged source is fixed by 0.16.21. A
   pushed tag is never moved.
-- [ ] Phase 3 — close the ticket, one relais PR:
+- [x] Phase 3 — close the ticket, one relais PR:
   `docs/programmes/relais-modularise/hasty-alder-grh-releases-the-catalog-marker.md`,
   with this plan (`docs/plans/2026-12-24-grh-release-carries-the-marker.md`):
   phases ticked, Actual filled, status closed.
@@ -90,14 +90,14 @@ places alone, as it does for relais, before this machine switches
 
 | Check | Expected | Actual |
 |---|---|---|
-| `cargo test --lib skills` in grh at the tag | `a_greenlift_file_is_never_written_or_removed`, `a_relais_file_is_never_written_or_removed` and `the_shipped_catalog_keeps_both_names_marked` run and pass | |
-| `git merge-base --is-ancestor 1776187 v0.16.20` | exit 0 | |
-| `git ls-remote origin 'refs/tags/v0.16.20*'` against the merge commit | the peeled `^{}` sha (the plain ref if there is none) is the merge commit | |
-| Release workflow | conclusion `success` | |
-| GitHub release | five tarballs and `SHA256SUMS`; the host's tarball matches its sum | |
-| binary from that tarball | prints 0.16.20; every run is `env -i HOME=<scratch> PATH=/usr/bin:/bin`; after a clean `grh install`, a `greenlift:begin` line is added to a skill file it placed; `grh install --replace`, then `grh uninstall`, each name the mark and leave that file unchanged (`cmp` with a copy) | |
-| crate 0.16.20 from crates.io | its `catalog.toml` lists both markers | |
-| Homebrew tap formula | version 0.16.20 | |
+| `cargo test --lib skills` in grh at the tag | `a_greenlift_file_is_never_written_or_removed`, `a_relais_file_is_never_written_or_removed` and `the_shipped_catalog_keeps_both_names_marked` run and pass | 12 passed at the tag, the three among them |
+| `git merge-base --is-ancestor 1776187 v0.16.20` | exit 0 | exit 0 |
+| `git ls-remote origin 'refs/tags/v0.16.20*'` against the merge commit | the peeled `^{}` sha (the plain ref if there is none) is the merge commit | lightweight tag, `972967b`, the merge commit of grh #101 |
+| Release workflow | conclusion `success` | `success`, all nine jobs (run 51501988977) |
+| GitHub release | five tarballs and `SHA256SUMS`; the host's tarball matches its sum | five tarballs and `SHA256SUMS`; `x86_64-apple-darwin` matches |
+| binary from that tarball | prints 0.16.20; every run is `env -i HOME=<scratch> PATH=/usr/bin:/bin`; after a clean `grh install`, a `greenlift:begin` line is added to a skill file it placed; `grh install --replace`, then `grh uninstall`, each name the mark and leave that file unchanged (`cmp` with a copy) | `grh 0.16.20`; both commands named the mark and `cmp` passed after each; an edited file without the mark was backed up and overwritten |
+| crate 0.16.20 from crates.io | its `catalog.toml` lists both markers | `foreign_markers = ["relais:begin", "greenlift:begin"]` |
+| Homebrew tap formula | version 0.16.20 | 0.16.20, its four sums equal to `SHA256SUMS` |
 
 ## Decision log
 
@@ -106,5 +106,15 @@ places alone, as it does for relais, before this machine switches
 - 2026-12-24 — released without waiting for windy-kelp's skills pin: the two
   tickets are independent, and that bump is its own release.
   decided-by: agent (ADR-0080).
+- 2026-12-24 — the binary check installs the `greengate` part, not `workflow`.
+  A first run with `workflow` loaded its `retro-weekly` launchd job into the
+  real login session, since launchd does not follow `HOME`. The job was
+  unloaded and the machine's own plist loaded again; it had not run.
+
+## Outcome
+
+grh 0.16.20 is published on GitHub, crates.io and the Homebrew tap, each
+checked. The first tag push was refused before anything left: the lockfile
+audit wants the checkout at the tagged commit.
 
 <!-- panel: repos=grh,relais adds= reviewers=backend,language,tui,unix body-sha=0120be57f039 -->
