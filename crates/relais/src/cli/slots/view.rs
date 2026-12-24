@@ -362,7 +362,7 @@ fn event_runs_row(runs: EventRunsView, surface: Surface, width: usize) -> Vec<Ce
         let maps = if unreadable == 1 { "map" } else { "maps" };
         format!("event runs: {live} of {cap} ({unreadable} {maps} unreadable)")
     };
-    if unreadable > 0 && surface == Surface::Live && text.len() + UNREADABLE_HINT.len() <= width {
+    if unreadable > 0 && surface != Surface::Once && text.len() + UNREADABLE_HINT.len() <= width {
         text.push_str(UNREADABLE_HINT);
     }
     let style = if live >= cap {
