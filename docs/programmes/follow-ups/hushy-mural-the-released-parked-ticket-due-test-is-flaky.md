@@ -1,0 +1,29 @@
++++
+type = "task"
+mode = "afk"
+status = "open"
+blocked_by = []
+repos = ["relais"]
++++
+# The released parked ticket due test is flaky
+
+## Question
+
+`a_released_parked_ticket_starts_on_its_due_date_not_before` failed once on
+ubuntu-latest and passed on a rerun of the same commit. After the early drive,
+`released.t1` in the store was not an integer: the release was lost or not
+yet written. The merge (#1365) changed no Rust. If the drive can lose a
+release, this is a bug in relais and not only in the test.
+
+## Look at
+
+- `crates/relais/tests/programme_drive.rs:1608`, the failing assertion.
+- 1032370ca2, which made a released ticket wait for its due date.
+- Run 51666672013, attempt 1, job `test (ubuntu-latest)`.
+
+## Answer looks like
+
+- The cause, shown by a run that fails every time under a forced ordering or
+  load, or a written account of what was tried.
+- A fix that removes the race. A longer timeout or a retry is not enough.
+- 50 runs in a row pass under load.
