@@ -34,8 +34,21 @@ This page says only what relais does with it.
 ## The protocol
 
 `relais quiet watch --protocol` prints one JSON object per line on stdout,
-each with `"relais":"quiet"`. It polls every 250 ms, never reads stdin,
-and exits when a stdout write fails or its parent pid changes.
+each with `"relais":"quiet"`. It never reads stdin, and exits when a
+stdout write fails or its parent pid changes.
+
+It polls every 250 ms while anything happens. After 8 polls in a row with
+no event (2 s; the heartbeat does not count) it polls once a second, so a
+new run is announced within 1 s. It stays at 250 ms while an announced
+run's pid is dead with no `ended`, so such a run still ends within 2 s:
+at most 1 s to notice, then the rest of its four grace polls at 250 ms. An entry file is read and parsed again only when its length,
+modification time or inode changed. After a 1 s pause, the first poll's
+10-line cap covers up to 1 s of log.
+
+The plugin starts one watcher per session, and only in a session that draws:
+`session.start` with a `surface` (a terminal), or the first
+`session.attach` of a session that started with none (`claude -p`, the
+SDK). Every reader of these lines is the pane, the status line or its toast.
 
 - `{"relais":"quiet","event":"started","id","session","tool","check","repo","started"}`
   when an entry is first seen live, or first seen already ended.

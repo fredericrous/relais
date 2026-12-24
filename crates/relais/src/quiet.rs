@@ -21,8 +21,13 @@ use serde_json::{json, Value};
 
 use greenlift_core::procs;
 
-/// How often the directory and the logs are read.
-const POLL: Duration = Duration::from_millis(250);
+/// How often the directory and the logs are read while anything happens.
+const POLL_BUSY: Duration = Duration::from_millis(250);
+/// How often they are read once nothing has happened for [`IDLE_AFTER`]
+/// polls: a new run is still announced well inside 2 s.
+const POLL_IDLE: Duration = Duration::from_secs(1);
+/// Polls in a row with no event before the watcher slows to [`POLL_IDLE`].
+const IDLE_AFTER: u32 = 8;
 /// A heartbeat line makes a dead reader visible to a watcher that is
 /// otherwise silent.
 const HEARTBEAT: Duration = Duration::from_secs(5);
@@ -53,7 +58,7 @@ pub fn active_dir(get: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
 
 /// One active-run entry file (amont `docs/quiet-runs.md`). Unknown fields are
 /// ignored so a newer writer does not blind an older watcher.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 struct Entry {
     v: u64,
     tool: String,
@@ -255,8 +260,107 @@ impl Run {
     }
 }
 
-/// The runs a watcher has announced, by entry id.
-pub type Runs = BTreeMap<String, Run>;
+/// What identifies one version of an entry file without reading it: a
+/// writer that renames a new file in changes the inode, one that rewrites
+/// in place changes the length or the modification time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Stamp {
+    len: u64,
+    modified: Option<SystemTime>,
+    #[cfg(unix)]
+    ino: u64,
+}
+
+impl Stamp {
+    fn of(meta: &fs::Metadata) -> Self {
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
+        Stamp {
+            len: meta.len(),
+            modified: meta.modified().ok(),
+            #[cfg(unix)]
+            ino: meta.ino(),
+        }
+    }
+}
+
+/// What a watcher holds between polls: the runs it has announced, by entry
+/// id, and the last successful parse of each entry file with its stamp.
+#[derive(Debug, Default)]
+pub struct Runs {
+    runs: BTreeMap<String, Run>,
+    entries: BTreeMap<String, (Stamp, Entry)>,
+}
+
+impl Runs {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// No run is held, announced or closed.
+    pub fn is_empty(&self) -> bool {
+        self.runs.is_empty()
+    }
+
+    fn get(&self, id: &str) -> Option<&Run> {
+        self.runs.get(id)
+    }
+
+    /// A run whose pid died without `ended` is counting its grace polls: the
+    /// watcher keeps the busy pace so it ends in about 1 s, not 4.
+    fn in_grace(&self) -> bool {
+        self.runs.values().any(|r| r.dead_polls > 0 && !r.closed)
+    }
+
+    /// The entry at `path`, read and parsed only when its stamp changed. The
+    /// stamp is taken before the read, so a write between the two costs one
+    /// more read and never pairs old content with a new stamp; only a
+    /// successful parse is kept.
+    fn entry(&mut self, id: &str, path: &Path) -> Option<Entry> {
+        let stamp = Stamp::of(&fs::metadata(path).ok()?);
+        if let Some((seen, entry)) = self.entries.get(id) {
+            if *seen == stamp {
+                return Some(entry.clone());
+            }
+        }
+        let Some(entry) = read_entry(path) else {
+            self.entries.remove(id);
+            return None;
+        };
+        self.entries.insert(id.to_string(), (stamp, entry.clone()));
+        Some(entry)
+    }
+
+    /// Forget the parses of entry files no longer in the directory.
+    fn keep_entries(&mut self, files: &[(String, PathBuf)]) {
+        self.entries
+            .retain(|id, _| files.iter().any(|(present, _)| present == id));
+    }
+}
+
+/// Picks the wait before the next poll: [`POLL_BUSY`] while polls yield
+/// events or a run is in its dead-pid grace, [`POLL_IDLE`] after
+/// [`IDLE_AFTER`] polls in a row that yielded nothing. The heartbeat is not
+/// an event.
+#[derive(Debug, Default)]
+pub struct Pacer {
+    quiet_polls: u32,
+}
+
+impl Pacer {
+    pub fn next(&mut self, had_events: bool, in_grace: bool) -> Duration {
+        if had_events || in_grace {
+            self.quiet_polls = 0;
+        } else {
+            self.quiet_polls = self.quiet_polls.saturating_add(1);
+        }
+        if self.quiet_polls >= IDLE_AFTER {
+            POLL_IDLE
+        } else {
+            POLL_BUSY
+        }
+    }
+}
 
 fn started_event(id: &str, e: &Entry) -> Value {
     json!({"relais": "quiet", "event": "started", "id": id, "session": e.session,
@@ -323,7 +427,7 @@ fn finish_ended(
     let mut events = Vec::new();
     let was_closed = matches!(runs.get(id), Some(r) if r.closed);
     let old = now_ms.saturating_sub(ended) > ENDED_KEEP_MS;
-    let seen = runs.remove(id);
+    let seen = runs.runs.remove(id);
     if !was_closed && (seen.is_some() || !old) {
         let mut run = seen.unwrap_or_else(|| {
             events.push(started_event(id, e));
@@ -335,7 +439,7 @@ fn finish_ended(
     let mut closed = Run::new(&e.log);
     closed.closed = true;
     if !old {
-        runs.insert(id.to_string(), closed);
+        runs.runs.insert(id.to_string(), closed);
         return events;
     }
     if let Err(err) = fs::remove_file(path) {
@@ -348,7 +452,7 @@ fn finish_ended(
                     path.display()
                 );
             }
-            runs.insert(id.to_string(), closed);
+            runs.runs.insert(id.to_string(), closed);
         }
     }
     events
@@ -380,18 +484,21 @@ fn finish_vanished(id: &str, run: &mut Run, now_ms: u64) -> Vec<Value> {
 pub fn poll(dir: &Path, runs: &mut Runs, now_ms: u64) -> Vec<Value> {
     let mut events = Vec::new();
     let files = entry_files(dir);
+    runs.keep_entries(&files);
     for (id, path) in &files {
-        let Some(e) = read_entry(path) else { continue };
+        let Some(e) = runs.entry(id, path) else {
+            continue;
+        };
         if let Some(ended) = e.ended {
             events.extend(finish_ended(id, path, &e, ended, runs, now_ms));
         } else if procs::alive(e.pid) && plausibly_live(&e, now_ms) {
-            let run = runs.entry(id.clone()).or_insert_with(|| {
+            let run = runs.runs.entry(id.clone()).or_insert_with(|| {
                 events.push(started_event(id, &e));
                 Run::new(&e.log)
             });
             run.dead_polls = 0;
             events.extend(output_event(id, read_lines(&e.log, &mut run.tail, false)));
-        } else if let Some(run) = runs.get_mut(id) {
+        } else if let Some(run) = runs.runs.get_mut(id) {
             run.dead_polls += 1;
             if run.dead_polls >= DEAD_GRACE_POLLS && !run.closed {
                 run.closed = true;
@@ -409,19 +516,20 @@ pub fn poll(dir: &Path, runs: &mut Runs, now_ms: u64) -> Vec<Value> {
                     );
                     let mut run = Run::new(&e.log);
                     run.closed = true;
-                    runs.insert(id.clone(), run);
+                    runs.runs.insert(id.clone(), run);
                 }
             }
         }
     }
     let present: Vec<&String> = files.iter().map(|(id, _)| id).collect();
     let gone: Vec<String> = runs
+        .runs
         .keys()
         .filter(|id| !present.contains(id))
         .cloned()
         .collect();
     for id in gone {
-        if let Some(mut run) = runs.remove(&id) {
+        if let Some(mut run) = runs.runs.remove(&id) {
             if !run.closed {
                 events.extend(finish_vanished(&id, &mut run, now_ms));
             }
@@ -443,23 +551,26 @@ fn emit(out: &mut impl Write, event: &Value) -> io::Result<()> {
 
 /// Poll until a stdout write fails or the parent changes. Never reads
 /// stdin. The dead reader shows as a failed write, which the heartbeat
-/// guarantees within 5 s; the first one goes out at once.
+/// guarantees within 5 s; the first one goes out at once. The pace is the
+/// [`Pacer`]'s: 250 ms while anything happens, 1 s once nothing has.
 pub fn watch(dir: &Path, out: &mut impl Write) -> io::Result<()> {
     let parent = procs::parent_pid();
     let mut runs = Runs::new();
+    let mut pacer = Pacer::default();
     let mut last_beat: Option<std::time::Instant> = None;
     loop {
         if procs::parent_pid() != parent {
             return Ok(());
         }
-        for event in poll(dir, &mut runs, now_ms()) {
-            emit(out, &event)?;
+        let events = poll(dir, &mut runs, now_ms());
+        for event in &events {
+            emit(out, event)?;
         }
         if last_beat.is_none_or(|at| at.elapsed() >= HEARTBEAT) {
             emit(out, &heartbeat())?;
             last_beat = Some(std::time::Instant::now());
         }
-        std::thread::sleep(POLL);
+        std::thread::sleep(pacer.next(!events.is_empty(), runs.in_grace()));
     }
 }
 
@@ -756,5 +867,103 @@ mod tests {
             "{first:?} {second:?}"
         );
         assert!(runs.get("1-0").is_some_and(|r| r.closed), "not held");
+    }
+
+    #[test]
+    fn an_entry_whose_stamp_did_not_change_is_not_read_again() {
+        let dir = scratch_dir("stamp");
+        let log = dir.join("x.log");
+        fs::write(&log, "line\n").unwrap();
+        let now = super::now_ms();
+        let path = dir.join("1-0.json");
+        let body = entry_json(&log, std::process::id(), now, "");
+        fs::write(&path, &body).unwrap();
+        let mut runs = Runs::new();
+        let first = runs.entry("1-0", &path).expect("parsed");
+        let modified = fs::metadata(&path).unwrap().modified().unwrap();
+        // The same length and modification time over the same inode: the
+        // watcher keeps its parse and does not read the garbage.
+        fs::write(&path, "x".repeat(body.len())).unwrap();
+        let file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+        file.set_modified(modified).unwrap();
+        let cached = runs.entry("1-0", &path).expect("kept");
+        assert_eq!((cached.pid, cached.started), (first.pid, first.started));
+        // A new modification time is a new version: read, and it fails.
+        file.set_modified(modified + Duration::from_secs(1))
+            .unwrap();
+        assert!(runs.entry("1-0", &path).is_none());
+        assert!(runs.entries.is_empty(), "a failed parse was cached");
+    }
+
+    #[test]
+    fn a_failed_parse_is_read_again_and_a_gone_file_is_forgotten() {
+        let dir = scratch_dir("reparse");
+        let log = dir.join("x.log");
+        fs::write(&log, "line\n").unwrap();
+        let now = super::now_ms();
+        let path = dir.join("1-0.json");
+        fs::write(&path, "{").unwrap();
+        let mut runs = Runs::new();
+        assert!(poll(&dir, &mut runs, now).is_empty());
+        fs::write(&path, entry_json(&log, std::process::id(), now, "")).unwrap();
+        let events = poll(&dir, &mut runs, now + 250);
+        assert!(events.iter().any(|e| e["event"] == "started"), "{events:?}");
+        assert!(runs.entries.contains_key("1-0"));
+        fs::remove_file(&path).unwrap();
+        poll(&dir, &mut runs, now + 500);
+        assert!(runs.entries.is_empty(), "kept the parse of a gone file");
+    }
+
+    #[test]
+    fn the_pacer_slows_after_quiet_polls_and_speeds_up_on_an_event() {
+        let mut pacer = Pacer::default();
+        for _ in 1..IDLE_AFTER {
+            assert_eq!(pacer.next(false, false), POLL_BUSY);
+        }
+        assert_eq!(pacer.next(false, false), POLL_IDLE);
+        assert_eq!(pacer.next(false, false), POLL_IDLE);
+        assert_eq!(pacer.next(true, false), POLL_BUSY);
+        for _ in 0..IDLE_AFTER * 2 {
+            assert_eq!(pacer.next(false, true), POLL_BUSY, "grace must stay busy");
+        }
+        const { assert!(POLL_IDLE.as_millis() < 2000) };
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_run_whose_pid_died_holds_the_busy_pace_until_it_ends() {
+        let dir = scratch_dir("grace");
+        let log = dir.join("x.log");
+        fs::write(&log, "line\n").unwrap();
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let now = super::now_ms();
+        fs::write(dir.join("1-0.json"), entry_json(&log, child.id(), now, "")).unwrap();
+        let mut runs = Runs::new();
+        let started = poll(&dir, &mut runs, now);
+        assert!(
+            started.iter().any(|e| e["event"] == "started"),
+            "{started:?}"
+        );
+        assert!(!runs.in_grace());
+        child.kill().unwrap();
+        child.wait().unwrap();
+        let mut pacer = Pacer::default();
+        for _ in 0..IDLE_AFTER {
+            pacer.next(false, false);
+        }
+        let mut ended = Vec::new();
+        for step in 1..=DEAD_GRACE_POLLS as u64 {
+            let events = poll(&dir, &mut runs, now + step * 250);
+            if step < DEAD_GRACE_POLLS as u64 {
+                assert!(runs.in_grace(), "step {step}");
+                assert_eq!(pacer.next(!events.is_empty(), runs.in_grace()), POLL_BUSY);
+            }
+            ended.extend(events);
+        }
+        assert_eq!(ended_events(&ended).len(), 1, "{ended:?}");
+        assert!(!runs.in_grace(), "a closed run is not in grace");
     }
 }
