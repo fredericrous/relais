@@ -103,24 +103,34 @@ How is it built? Open points:
 
 ## Handoff
 
-2026-12-24, session 393ea030. Held on relais run `run-6635ead3e6401-8bc3`,
-`blocked (env_missing)`: `pre-commit-cargo-test` is red on the base commit, in
-`a_held_event_is_judged_again_once_by_the_pass_after_rearm_rerun`. It failed in
-all four runs of today (candidate, baseline, twice alone), so every relais run
-in this repository that reaches the full suite stops the same way until
-[the rearm rerun drive test](../follow-ups/nomad-lava-the-rearm-rerun-drive-test-is-flaky-under-load.md)
-is fixed on `main`.
+2026-12-24, session 3ad044e7. Held: relais starts no run on this machine.
+Both starts of the Phase 1 fix run (contract `eff256dc4344be0e`) ended
+`blocked` with no run id. Cause, read from `relais doctor` and the preflight
+code, not from the refusal text, which a `claude -p` session does not see:
+since 12:02Z `opus`, the escalation tier, resolves to `claude-opus-5-6`,
+which has no price entry in this machine's config, so every run is refused
+`native_unpriced`. Agents may not edit that file.
 
+- Unblocks it, either one:
+  [the price entries](../follow-ups/f296-price-claude-5-6-models.md), a step
+  of the person, or
+  [the built-in price fallback](../follow-ups/f295-native-runs-use-built-in-prices.md),
+  afk, once released and installed. Check: `relais doctor` prints no
+  `! pricing` line for `claude-opus-5-6`.
+- The earlier blocker, the rearm rerun drive test, is fixed on `main` (#1359)
+  and this branch is rebased on it.
 - The spec is the plan
   [tick-finishes-stranded-work](../../plans/2026-12-24-tick-finishes-stranded-work.md);
-  its panel is done.
-- Phase 1 (`programme/stranded.rs` and `stranded/`) is on this branch: facts,
-  board, owner, class table, ledger. It was applied by hand from the blocked
-  run's patch; its own tests, fmt and clippy pass. It has had no
-  implementation review.
-- Next: rebase on a `main` with that test fixed, then Phase 2 (`probe.rs`,
-  `forge.rs`, `act.rs`). Nothing calls Phase 1 yet, and nothing was merged,
-  pushed or held for any stranded branch.
+  its panel is done. Phase 1 is on this branch and nothing calls it. Its review
+  left nine findings, listed in the plan, none fixed yet.
+- Next: start the saved contract again
+  (`.relais/tasks/eff256dc4344be0e.json` in the worktree, not tracked; it
+  covers findings 1 to 8), record finding 9 in the plan, then Phase 2
+  (`probe.rs`, `forge.rs`, `act.rs`).
+- Facts for that work: the board's `owner.state` is `live`, `gone`, `cleared`,
+  `stale` or `unknown`; an unreadable record is
+  `{"state": "unknown", "record": "unreadable"}`. A stored review is
+  `implementation-review/by-tree/<repo>/<tree id>.json` with a `verdict` key.
 - Phase 3's `drive/` edits go after umber-mirror merges: it reworks those files.
 - A Forgejo head with null statuses made `greengate ci wait` exit 1; greengate
-  6.25.2 fixes it, so check the installed version before the live pass.
+  6.25.2 fixes it and 6.25.1 is installed, so upgrade before the live pass.
