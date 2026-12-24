@@ -60,7 +60,7 @@ signature because the callers want different things from it:
 - `lossless::select`: a candidate, or a fold branch while no event run lives.
 
 ## Phases
-- [ ] Phase 1 — `owned_by` yields the id and all six callers use it:
+- [x] Phase 1 — `owned_by` yields the id and all six callers use it:
   `crates/greenlift-programme/src/programme/reap.rs`,
   `crates/greenlift-programme/src/programme/reap/give_back.rs`,
   `crates/greenlift-programme/src/programme/reap/lossless.rs` (its
@@ -70,7 +70,7 @@ signature because the callers want different things from it:
   prefix of it skipped, listing order kept). One test is added in
   `reap/give_back.rs`: after a listed worktree's directory is removed,
   `measure` leaves its id out and `worktree_of` returns `None`.
-- [ ] Phase 2 — close the ticket with its Resolution:
+- [x] Phase 2 — close the ticket with its Resolution:
   `docs/programmes/fleet-orchestrator/t63-reap-owned-by-single-owner.md`.
 
 ## Decision log
@@ -82,17 +82,30 @@ signature because the callers want different things from it:
 
 ## Verification
 - Phase 1: `cargo test -p greenlift-programme --lib reap` → the same tests
-  pass as on the base, plus the two new ones → pending
-- Phase 1: `cargo test -p relais --bin relais programme::reap` → passes → pending
+  pass as on the base, plus the two new ones → observed: base 65
+  passed, branch 67 passed
+- Phase 1: `cargo test -p relais --bin relais programme::reap` → passes → observed: 14
+  passed
 - Phase 1: in `crates/greenlift-programme/src/programme/`,
   `grep -n 'prog/{' reap.rs reap/give_back.rs reap/lossless.rs` → three lines:
-  `owned_by`, `pushed`, `is_fold` → pending
+  `owned_by`, `pushed`, `is_fold` → observed: `reap.rs:373`,
+  `give_back.rs:466`, `lossless.rs:426`
 - Phase 1: piloted run, `relais programme reap fleet-orchestrator --dry-run`
   with the base build and the new build, back to back from one repository root
   → same stdout, stderr and exit code, with at least one worktree listed (an
   empty report is recorded as not informative). It covers `reap` only; the
-  other callers rest on their tests → pending
+  other callers rest on their tests → observed: identical, exit 0, one worktree
+  listed (t72 kept). The base was the installed 0.119.0, whose reap code has no
+  diff with the base commit
+
+- Full suite (relais run `run-66358ffa427c9-fffa`): one failure,
+  `a_held_event_is_judged_again_once_by_the_pass_after_rearm_rerun`, the load
+  flake already filed as follow-ups `nomad-lava`; rerun on this change,
+  `programme_drive` → 43 passed.
 
 ## Outcome
+`owned_by` is the only match of listed worktrees to a programme; six callers
+filter what it yields. The ticket named two files; `give_back.rs` held three of
+the copies.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=5e187427095f -->
