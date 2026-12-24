@@ -279,7 +279,9 @@ fold it into `relais report` beside worker spend.
   `~/.config/relais/machine.toml`, because Anthropic changes them without
   a relais release to match. For a model the table does not name, relais
   uses the price built into it, so a new model runs before anyone edits
-  the file; your entry always wins for its model, whole. A cost's version
+  the file; your entry always wins for its model, whole:
+  it replaces the built-in rates of every id of that model, so list each
+  id you use. A cost's version
   label names the built-in list (`relais built-in <date>`, after your own
   `version` when you have one) whenever that list filled a gap in the
   table. Shape:

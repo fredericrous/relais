@@ -76,8 +76,7 @@ pub(super) enum PricingConfig {
 impl PricingConfig {
     /// What a machine.toml that could be read says about `[pricing]`.
     pub(super) fn of(settings: &greenlift_policy::policy::MachineSettings) -> Self {
-        let table = settings.pricing.clone().unwrap_or_else(PriceTable::empty);
-        Self::Table(table.with_built_in_defaults())
+        Self::Table(settings.price_table())
     }
 }
 

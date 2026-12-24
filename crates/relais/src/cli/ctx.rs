@@ -299,10 +299,7 @@ pub(crate) fn load_price_table() -> Result<PriceTable, CliError> {
 
 /// [`load_price_table`] through a state the caller already built.
 pub(crate) fn price_table_of(state: &dyn SharedState) -> Result<PriceTable, CliError> {
-    Ok(machine_of(state)?
-        .pricing
-        .unwrap_or_else(PriceTable::empty)
-        .with_built_in_defaults())
+    Ok(machine_of(state)?.price_table())
 }
 
 /// The machine's settings for the session router's native commands: a

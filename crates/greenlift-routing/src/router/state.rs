@@ -326,12 +326,7 @@ pub fn build(inputs: Inputs<'_>) -> RouterState {
     );
     let draw = holdout::draw(inputs.session, routing.holdout_rate);
     let tiers = tiers(&inputs);
-    let pricing = inputs
-        .machine
-        .pricing
-        .clone()
-        .unwrap_or_else(PriceTable::empty)
-        .with_built_in_defaults();
+    let pricing = inputs.machine.price_table();
     let mut models: Vec<String> = tiers.values().map(|tier| tier.model.clone()).collect();
     models.extend(routing.resolved_model_ids().into_values());
     let mut pins: BTreeMap<String, String> = BTreeMap::new();

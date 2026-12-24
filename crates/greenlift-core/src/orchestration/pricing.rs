@@ -47,9 +47,9 @@ pub struct PriceTable {
 }
 
 impl PriceTable {
-    /// An empty table: every record prices as `Unknown`, never zero.
-    /// What a caller uses when machine.toml has no `[pricing]` block at
-    /// all, rather than treating "no table configured" as an error.
+    /// An empty table: every record prices as `Unknown`, never zero. What
+    /// [`Self::with_built_in_defaults`] fills when machine.toml has no
+    /// `[pricing]` block.
     pub fn empty() -> Self {
         Self {
             version: String::new(),
@@ -209,7 +209,8 @@ pub fn unpriced_reason(record: &UsageRecord, table: &PriceTable) -> Option<Strin
         Speed::Other(_) => match (rate.fast_input, rate.fast_output) {
             (Some(_), Some(_)) => None,
             _ => Some(format!(
-                "{}'s [[pricing.models]] entry has no fast-mode rate (fast_input, fast_output)",
+                "{}'s price has no fast-mode rate: its [[pricing.models]] entry needs fast_input \
+                 and fast_output",
                 record.model
             )),
         },
