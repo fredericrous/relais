@@ -96,10 +96,12 @@ jobs:
           # that could not be reached (greengate#575).
           - target: aarch64-unknown-linux-gnu
             os: ubuntu-24.04-arm
+          # Both on Intel (decisions ADR-0123, `ci.macos-runner`): the arm64
+          # pool cancels jobs it cannot start. arm64 is cross-compiled.
           - target: aarch64-apple-darwin
-            os: macos-latest
+            os: macos-15-intel
           - target: x86_64-apple-darwin
-            os: macos-latest
+            os: macos-15-intel
           # Windows: the coordinator's endpoint is a loopback port plus a
           # nonce in the socket file (`ipc`), and process facts come from
           # process handles (`procs`). The first dry run failed here on
@@ -153,7 +155,7 @@ jobs:
       # asset that cannot execute is the one defect no amount of `cargo test`
       # catches, because tests never touch the packaged artifact.
       - name: The packaged binary runs
-        if: matrix.target != 'x86_64-apple-darwin'
+        if: matrix.target != 'aarch64-apple-darwin'
         run: |
           set -euo pipefail
           version="${{ needs.guard.outputs.version }}"
@@ -165,6 +167,16 @@ jobs:
           "$bin" --help | grep -q 'doctor'
           "$bin" --version | grep -q "$version"
           echo "the packaged binary answers --help and --version"
+
+      # An Intel host cannot execute it, so check what macOS checks before it
+      # would: the architecture, and the signature arm64 binaries must carry.
+      - name: The packaged arm64 binary is signed for Apple Silicon
+        if: matrix.target == 'aarch64-apple-darwin'
+        run: |
+          set -euo pipefail
+          bin="dist/relais-${{ needs.guard.outputs.version }}-${{ matrix.target }}/relais"
+          test "$(lipo -archs "$bin")" = arm64
+          codesign --verify --verbose "$bin"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -181,8 +193,8 @@ jobs:
   # not count), which the release PR's merge started.
   # It also requires the signed `pre-push-cargo-test` (on x86_64-linux, the
   # cluster's `pre-push-cargo-test-linux` counts too) attestation for the
-  # tagged tree on all three platforms (ATTEST_CHECK=1), proven on main
-  # 7a53f9a3 where CI signed linux, windows and aarch64-macos.
+  # tagged tree on all three platforms (ATTEST_CHECK=1); macOS is
+  # x86_64-macos (decisions ADR-0123).
   # A dry run reports and does not block.
   platforms:
     name: every platform passed on main for this commit
@@ -493,7 +505,7 @@ jobs:
     # macOS because that is where nearly every brew user of this tool is, and
     # because the bottle-less formula builds from the darwin release asset —
     # the same bytes an actual user downloads.
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 20
     permissions:
       contents: read

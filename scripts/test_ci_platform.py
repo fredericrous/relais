@@ -148,7 +148,7 @@ class Plan(unittest.TestCase):
     def test_a_portable_pull_request_tests_macos_and_says_what_it_deferred(self):
         values, summary = self.plan(EVENT="pull_request", PLATFORM_CODE="false", FULL_CI="false")
         self.assertEqual(values["run_other"], "false")
-        self.assertEqual(self.oses(values), ["macos-latest"])
+        self.assertEqual(self.oses(values), ["macos-15-intel"])
         self.assertIn("test (ubuntu-latest), test (windows-latest): deferred to the push to main", summary)
 
     def test_platform_code_or_the_label_runs_every_platform(self):
@@ -158,7 +158,7 @@ class Plan(unittest.TestCase):
             with self.subTest(env=env):
                 values, summary = self.plan(EVENT="pull_request", **env)
                 self.assertEqual(values["run_other"], "true")
-                self.assertEqual(self.oses(values), ["macos-latest", "ubuntu-latest", "windows-latest"])
+                self.assertEqual(self.oses(values), ["macos-15-intel", "ubuntu-latest", "windows-latest"])
                 self.assertNotIn("deferred", summary)
 
     def test_main_and_the_schedule_test_every_platform(self):
@@ -166,12 +166,26 @@ class Plan(unittest.TestCase):
             with self.subTest(event=event):
                 values, _ = self.plan(EVENT=event, PLATFORM_CODE="false", FULL_CI="false")
                 self.assertEqual(values["run_other"], "true")
-                self.assertEqual(len(self.oses(values)), 3)
+                self.assertEqual(self.oses(values)[:3],
+                                 ["macos-15-intel", "ubuntu-latest", "windows-latest"])
+
+    def test_apple_silicon_runs_on_the_schedule_only_and_is_advisory(self):
+        values, _ = self.plan(EVENT="schedule")
+        legs = json.loads(values["test_matrix"])
+        self.assertEqual([leg for leg in legs if leg.get("advisory")],
+                         [{"os": "macos-latest", "platform": "aarch64-macos", "advisory": True}])
+        self.assertEqual(len(legs), 4)
+        for env in [dict(EVENT="push"), dict(EVENT="pull_request"),
+                    dict(EVENT="pull_request", PLATFORM_CODE="false")]:
+            with self.subTest(env=env):
+                values, summary = self.plan(**env)
+                self.assertNotIn("macos-latest", self.oses(values))
+                self.assertIn("Apple Silicon is left to the weekly run", summary)
 
     def test_each_leg_names_the_platform_its_attestation_must_match(self):
         values, _ = self.plan(EVENT="push")
         platforms = {leg["os"]: leg["platform"] for leg in json.loads(values["test_matrix"])}
-        self.assertEqual(platforms, {"macos-latest": "aarch64-macos",
+        self.assertEqual(platforms, {"macos-15-intel": "x86_64-macos",
                                      "ubuntu-latest": "x86_64-linux",
                                      "windows-latest": "x86_64-windows"})
 
@@ -208,16 +222,16 @@ class ReleasePlatforms(unittest.TestCase):
                     GITHUB_REPOSITORY="o/r", GH_LOG=os.path.join(directory, "gh.log"))
 
     def test_every_leg_passed_releases(self):
-        guard = self.run_with([self.leg("macos-latest"), self.leg("ubuntu-latest"),
+        guard = self.run_with([self.leg("macos-15-intel"), self.leg("ubuntu-latest"),
                                self.leg("windows-latest"), self.leg("lint", "success")])
         self.assertEqual(guard.returncode, 0, guard.stderr)
 
     def test_a_missing_or_failed_leg_blocks_and_is_named(self):
-        guard = self.run_with([self.leg("macos-latest"), self.leg("ubuntu-latest"),
+        guard = self.run_with([self.leg("macos-15-intel"), self.leg("ubuntu-latest"),
                                self.leg("windows-latest", "failure")])
         self.assertEqual(guard.returncode, 1)
         self.assertIn("test (windows-latest)", guard.stderr)
-        guard = self.run_with([self.leg("macos-latest")])
+        guard = self.run_with([self.leg("macos-15-intel")])
         self.assertEqual(guard.returncode, 1)
         self.assertIn("test (ubuntu-latest)", guard.stderr)
 
@@ -234,7 +248,7 @@ class ReleasePlatforms(unittest.TestCase):
         self.assertEqual(guard.returncode, 1)
         self.assertIn("::warning::check-runs query failed", guard.stderr)
         self.assertIn("HTTP 403 rate limited", guard.stderr)
-        self.assertIn("test (macos-latest)", guard.stderr)
+        self.assertIn("test (macos-15-intel)", guard.stderr)
 
     def fake_attest(self, directory, covered_by_platform):
         """A `greensummit` that answers `covered --platform P` from a dict."""
@@ -248,7 +262,7 @@ class ReleasePlatforms(unittest.TestCase):
         return path
 
     def guard_with_attest(self, covered, attest_check):
-        jobs = [self.leg("macos-latest"), self.leg("ubuntu-latest"), self.leg("windows-latest")]
+        jobs = [self.leg("macos-15-intel"), self.leg("ubuntu-latest"), self.leg("windows-latest")]
         with tempfile.TemporaryDirectory() as directory:
             env = dict(os.environ, GREENSUMMIT_BIN=self.fake_attest(directory, covered),
                        ATTEST_CHECK=attest_check)
@@ -268,7 +282,7 @@ class ReleasePlatforms(unittest.TestCase):
 
     def test_attestation_on_requires_a_signature_on_every_platform(self):
         covered = {"x86_64-linux": ["pre-push-cargo-test"],
-                   "aarch64-macos": ["pre-push-cargo-test"],
+                   "x86_64-macos": ["pre-push-cargo-test"],
                    "x86_64-windows": []}
         guard = self.guard_with_attest(covered, "1")
         self.assertNotEqual(guard.returncode, 0, guard.stdout)
@@ -276,7 +290,7 @@ class ReleasePlatforms(unittest.TestCase):
 
     def test_attestation_on_passes_when_every_platform_is_signed(self):
         covered = {p: ["pre-push-cargo-test"]
-                   for p in ("x86_64-linux", "aarch64-macos", "x86_64-windows")}
+                   for p in ("x86_64-linux", "x86_64-macos", "x86_64-windows")}
         guard = self.guard_with_attest(covered, "1")
         self.assertEqual(guard.returncode, 0, guard.stderr)
 
@@ -285,15 +299,15 @@ class ReleasePlatforms(unittest.TestCase):
         x86_64-linux alone: it stands for the suite there, and nowhere else."""
         others = ["pre-push-cargo-test"]
         covered = {"x86_64-linux": ["pre-push-cargo-test-linux"],
-                   "aarch64-macos": others, "x86_64-windows": others}
+                   "x86_64-macos": others, "x86_64-windows": others}
         self.assertEqual(self.guard_with_attest(covered, "1").returncode, 0)
-        covered["aarch64-macos"] = ["pre-push-cargo-test-linux"]
+        covered["x86_64-macos"] = ["pre-push-cargo-test-linux"]
         guard = self.guard_with_attest(covered, "1")
         self.assertNotEqual(guard.returncode, 0, guard.stdout)
-        self.assertIn("aarch64-macos pre-push-cargo-test (attested)", guard.stderr)
+        self.assertIn("x86_64-macos pre-push-cargo-test (attested)", guard.stderr)
 
     def test_only_push_to_main_runs_count(self):
-        legs = json.dumps({"jobs": [self.leg("macos-latest"), self.leg("ubuntu-latest"),
+        legs = json.dumps({"jobs": [self.leg("macos-15-intel"), self.leg("ubuntu-latest"),
                                     self.leg("windows-latest")]})
         body = (
             'echo "$@" >> "$GH_LOG"\n'
