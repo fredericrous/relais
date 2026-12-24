@@ -1,0 +1,38 @@
+name: Rerun unstarted jobs
+
+# GitHub often has no macOS machine free and cancels the job after about 15
+# minutes, unstarted (decisions ADR-0123, `ci.macos-runner`). This re-runs
+# those jobs, and only those: scripts/ci-rerun-unstarted.sh has the rules.
+#
+# `workflow_run` always runs this file and the script from the default
+# branch, so a pull request cannot change what the write token does.
+on:
+  workflow_run:
+    workflows: [CI, Release]
+    types: [completed]
+
+permissions: {}
+
+# One watcher per run: it waits for the attempts it starts.
+concurrency:
+  group: rerun-unstarted-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  rerun:
+    name: rerun jobs that got no runner
+    if: github.event.workflow_run.conclusion != 'success'
+    runs-on: ubuntu-latest
+    # Four more attempts, each up to 15 minutes of queue and a 60 minute leg.
+    timeout-minutes: 330
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+      - run: sh scripts/ci-rerun-unstarted.sh "$RUN_ID"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
