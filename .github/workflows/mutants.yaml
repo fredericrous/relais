@@ -122,6 +122,7 @@ jobs:
           git config --global init.defaultBranch main
       # The suite runs with `CI=true`, where a missing greengate is a failure.
       - name: install greengate for the hook test
+        timeout-minutes: 5
         env:
           GH_TOKEN: ${{ github.token }}
         run: scripts/ci-install-greengate.sh

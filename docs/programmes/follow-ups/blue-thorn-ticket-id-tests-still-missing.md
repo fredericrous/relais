@@ -24,7 +24,8 @@ The three tests added and passing; the kept redraw behaviour pinned by a test.
 2026-12-24, held on two relais runs that did not end accepted.
 
 - Plan: `docs/plans/2026-12-24-ticket-id-tests-still-missing.md` (panel passed; Codex
-  not run, usage limit). Phase 1 is committed on this branch and is not reviewed yet.
+  not run, usage limit). Phase 1 is committed on this branch and
+  reviewed; the plan's `## Observed so far` lists what was checked.
 - `run-663582ffdee51-126fe` ended `cancelled`: the worker's wall time ran out while its
   own test gate waited on a loaded host. Its candidate is the committed change.
 - `run-66359250ba208-118b9` verified that candidate and ended `needs_decision`
@@ -34,8 +35,6 @@ The three tests added and passing; the kept redraw behaviour pinned by a test.
   `nomad-lava-the-rearm-rerun-drive-test-is-flaky-under-load`. No decision is recorded.
 - The plan commit's background rehearsal was stopped by hand to free a host slot.
 
-Next, in order: answer the open decision; run the plan's Verification (both mutations of
-`ids.rs`, the missing-greengate cases, `GIT_HOOKS_BIN=/usr/bin/false`,
-`make lint-windows`, clippy, which the commit deferred); one `mutants.yaml` dispatch;
-the Resolution; the reviews of F4b (implementation-review, backend, lang:rust,
-platform); then the pull request, reading test 1 in the macOS and Ubuntu logs.
+Next, in order: answer the open decision; `make lint-windows`; one `mutants.yaml`
+dispatch; the Resolution and the closing commit; then the pull request, reading test 1
+in the macOS and Ubuntu logs.

@@ -1062,15 +1062,29 @@ fn a_ref_only_push_from_a_worktree_passes_the_hook_that_refuses_a_branch_push() 
     let env = [
         ("HOME", home.to_str().expect("utf8")),
         ("XDG_CONFIG_HOME", config.to_str().expect("utf8")),
+        ("XDG_STATE_HOME", home.to_str().expect("utf8")),
+        ("XDG_DATA_HOME", home.to_str().expect("utf8")),
         ("GIT_CONFIG_GLOBAL", gitconfig.to_str().expect("utf8")),
         ("GIT_CONFIG_NOSYSTEM", "1"),
         ("GIT_HOOKS_BIN", greengate.to_str().expect("utf8")),
     ];
 
     for verb in ["init", "trust"] {
-        let out = std::process::Command::new(&greengate)
-            .arg(verb)
-            .current_dir(&repo)
+        let mut command = std::process::Command::new(&greengate);
+        command.arg(verb).current_dir(&repo);
+        // As `git_command` does: inherited from a git hook, these name the
+        // developer's repository, and `init` would write its hooks there.
+        for variable in [
+            "GIT_DIR",
+            "GIT_WORK_TREE",
+            "GIT_INDEX_FILE",
+            "GIT_COMMON_DIR",
+            "GIT_OBJECT_DIRECTORY",
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        ] {
+            command.env_remove(variable);
+        }
+        let out = command
             .envs(env)
             .stdin(std::process::Stdio::null())
             .output()
@@ -1153,10 +1167,10 @@ fn an_id_held_by_an_unmerged_branch_is_not_handed_out_again() {
     assert_redrawn(&second, &pair_of(&first));
 }
 
-/// A held ref lock on the forge counts as "taken". It is what the loser of
-/// two simultaneous creates sees once its lease check has passed, a redraw
-/// always cures that, and when the cause is something else (a lock left by a
-/// crash) the cost is bounded by `MAX_TRIES`.
+/// A ref lock held on the forge, as a concurrent create holds it, costs a
+/// redraw. Which words git answers with depends on its version (2.56 says
+/// `reference already exists`); the unit tests of `ids::classify` pin each one
+/// and say why it counts as taken.
 #[test]
 fn a_lost_server_side_race_redraws() {
     let world = World::new("locked", MAP);

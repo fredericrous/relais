@@ -109,5 +109,30 @@ missing and `PATH` is not searched.
 ## Decision log
 - 2026-12-24 — CI installs greengate rather than skipping, because ADR-0117 makes
   a missing tool a failure in CI (decided-by: agent, ADR-0080).
+- 2026-12-24 — the two questioned wordings are pinned by a unit test in
+  `crates/greenlift-programme/src/programme/ids.rs`, not by test 4, because the
+  `TAKEN` mutation left test 4 green: git 2.56 answers a held ref lock with
+  `reference already exists`. Test 4 stays as the end-to-end redraw.
+- 2026-12-24 — the CI install step runs only when the suite does, against the round-2
+  note that wanted it unconditional: three code reviewers found that a failed download
+  would fail a leg a signature had already proven.
+
+## Observed so far
+- The 28 `programme_ids` tests → passed, no `SKIPPED` line.
+- `TAKEN` without the two wordings → the new unit test and the older wording test
+  failed; test 4 passed (see the Decision log). Restored → 12 of 12 passed.
+- No lease and a forced push → tests 2 and 3 failed, the other two passed. Restored.
+- `RELAIS_TEST_GREENGATE=/nonexistent` → skipped with its line; with
+  `REQUIRE_TEST_DEPS=true` → failed, naming that variable.
+- `GIT_HOOKS_BIN=/usr/bin/false`, and `GIT_DIR` set to another repository → test 1
+  passed, and that repository gained no hook.
+- clippy on both crates, all targets → exit 0.
+- Not run: `make lint-windows`, the `mutants.yaml` dispatch, the CI logs.
+
+## Implementation review
+- implementation-review (opus): approve-with-changes; inherited `GIT_DIR` and the install condition fixed (93k, 85 s).
+- backend (sonnet): approve-with-changes; the same two, fixed (74k, 82 s).
+- lang:rust (sonnet): approve-with-changes; inherited `GIT_DIR` fixed (59k, 32 s).
+- platform (sonnet): approve-with-changes; install condition fixed (53k, 27 s).
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,platform,tui,unix body-sha=e9313fafc534 -->
