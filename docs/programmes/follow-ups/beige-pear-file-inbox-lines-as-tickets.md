@@ -23,6 +23,18 @@ A merged `file-inbox` verb with tests; one PR per repository filing its inbox. T
 
 ## Handoff
 
+2026-12-24, second session, held again: the fix run run-66359d0244977-11e25 ended
+`blocked (admission_wait_exhausted)` after 39 min in the host slot queue (load
+260). No worker started, so no finding below is fixed. A rebase onto
+origin/main b1291175d was clean and changed no patch; it was not kept, so that
+the push stays a fast-forward. Next action: rebase, then launch a new `change`
+run with the contract `.relais/tasks/35d9af70a43cd398.json` of this worktree (it
+covers the findings below, except the two done by hand: the feature delta, a
+`cli:relais programme file-inbox` scenario in `features/work-programme-tickets.md`,
+and the plan's Verification rows with observed results), then F4b as a Delta.
+
+First session:
+
 2026-12-24, held mid-phase. Branch `prog/follow-ups/beige-pear-file-inbox-lines-as-tickets`
 holds the reviewed plan (`docs/plans/2026-12-24-file-inbox.md`) and the
 implementation commit `feat(programme): file inbox lines as tickets` (the
