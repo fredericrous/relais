@@ -190,7 +190,8 @@ jobs:
     needs: plan
     runs-on: ${{ matrix.os }}
     continue-on-error: ${{ matrix.advisory || false }}
-    timeout-minutes: 30
+    # The Intel macOS leg took 29 minutes with a cold cache (2026-12-24).
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
