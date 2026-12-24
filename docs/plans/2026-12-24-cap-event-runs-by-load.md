@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/mighty-flurry-cap-concurrent-headless-runs-by-load-and-find-wh
 repos: [relais]
 adrs: [ADR-0021, ADR-0022]
@@ -11,7 +11,7 @@ plan-id: p-01MAMNM5AP74BB4KZ4GH23VHQT
 ## Review panel
 
 👉 **Decide:** none — approved by the programme's approval (ticket session, ADR-0080).
-📍 relais · 3 phases · next: Phase 1. Panel: backend, lang:rust, tui, unix (sonnet); ⚠ codex: usage limit, not run.
+📍 relais · 3 phases · shipped in this PR · next: none. Panel: backend, lang:rust, tui, unix (sonnet); ⚠ codex: usage limit, not run.
 **Changed by review:** one tally of places per drive, reserved before any run; hung runs left out; dry runs counted.
 **Verdicts:** 1 approve, 3 approve-with-changes; 4 carried; words 937 → 1250 (×1.33, blocking fixes); remove 0, merge 0.
 📄 Full reviews: [reviews](2026-12-24-cap-event-runs-by-load.reviews.md)
@@ -135,7 +135,7 @@ ADR-0021 (relais 0.120.0) capped ticket sessions. Two gaps remain, measured on
 | test: two maps, one place, an `ended` event each, real and dry | one run (or would-run); the other map launches no ticket | as expected; the other map says `held back launches: 1 ended/held ticket(s) wait` in both passes |
 | test: one place; a first map with a `done` event and no ready ticket, a later map with an `ended` event | the `ended` run starts; the `done` one is held back | as expected |
 | test: the binary, with live runs at the cap in another map's store | starts no event run and says the count | no run; `held back 3 event runs: 1 of 1 event run places taken` |
-| `make check` | green | |
+| `make check` | green | no single run was green: two runs stopped at `twenty_parallel_claims_exit_zero_and_write_one_value` (claim lock held 2 s). Every other target, msrv, audit and plugin (649) pass on base f2344dfe, before the last rebase (which brought CI scripts only), and that test's file passes run alone. The test also fails on a build of `origin/main`: in 15 interleaved rounds 0 there and 4 here, in 50 more 4 there and 3 here |
 | pilot: built binary, `programme capacity --json` and `drive --all --dry-run` on this host | gate and lines match `uptime` | load 8.06, limit 30: `open`, host cap 5. With an empty slot pool and one core, load 7.58: `load too high to start: load 8 >= 5`; 0.120.0 prints no such line. The dry run exits 0, every map `stopped (person)`, so it exercised no held-back run |
 
 ## Notes for the reviewer
@@ -164,5 +164,15 @@ Revert the change; no state is written that an older relais reads.
   5 event runs`: a place can be reserved with no run alive yet.
 - 2026-12-24: a place is a drop guard. It is taken as soon as its run is alive,
   before the store is written.
+- 2026-12-24: the claim-lock test that failed `make check` is left as it is. It
+  fails on `origin/main` too, and this change touches no claim code; the
+  ticket session's report lists it as a leftover to file.
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes, 4 rounds; all fixed. `make check` deliberate: see its row. 430k, 296 s.
+- backend (sonnet): approve; swallowed slot cause, leaked place, weak spawn test fixed. 216k, 138 s.
+- lang:rust (sonnet): approve; drop guard, named count, test layout fixed. 160k, 76 s.
+- unix (sonnet): approve; help and skill wording fixed. 145k, 95 s.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=c5584c81c378 -->
