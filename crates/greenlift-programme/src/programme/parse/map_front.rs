@@ -3,7 +3,9 @@ use super::super::model::{
     MAP_FILE, MAP_SECTIONS, MAP_SECTION_ORDER,
 };
 use super::super::sections::{heading_title, prose_lines, HANDOFF_SECTION};
-use super::{key_line_in, parse_due, parse_overrides, problem, FrontMatter, FENCE_OF_FRONTMATTER};
+use super::{
+    key_line_in, parse_due, parse_lane, parse_overrides, problem, FrontMatter, FENCE_OF_FRONTMATTER,
+};
 
 // holds-until: 2027-03-01 — the programme command surface is split into a module per command once the fleet-orchestrator tickets settle
 /// The optional leading `+++` block of `map.md`: its status and approval
@@ -56,6 +58,7 @@ pub(super) fn parse_map_front_matter(lines: &[&str]) -> FrontMatter {
             "charter_tickets",
             "model_floor",
             "budget_downshift",
+            "lane",
         ]
         .contains(&key.as_str())
         {
@@ -137,6 +140,12 @@ pub(super) fn parse_map_front_matter(lines: &[&str]) -> FrontMatter {
             .map_err(|why| problems.push(problem(MAP_FILE, key_line("charter_tickets"), why)))
             .ok()
     });
+    // Like a bad `charter_tickets`: reported, unset, the approval kept.
+    let lane = table.get("lane").and_then(|raw| {
+        parse_lane(raw)
+            .map_err(|why| problems.push(problem(MAP_FILE, key_line("lane"), why)))
+            .ok()
+    });
     // Like a bad `pause`, a bad override is reported without voiding the
     // map's approval: it only reads as unset.
     let (overrides, override_problems) = parse_overrides(&table, MAP_FILE, &key_line);
@@ -146,6 +155,7 @@ pub(super) fn parse_map_front_matter(lines: &[&str]) -> FrontMatter {
         pause,
         charter_tickets,
         overrides,
+        lane,
         problems,
     }
 }
@@ -211,6 +221,7 @@ pub fn parse_map(text: &str) -> (MapDoc, Vec<Problem>) {
         pause,
         charter_tickets,
         overrides,
+        lane,
         mut problems,
     } = parse_map_front_matter(&lines);
     let headings: Vec<(usize, String)> = prose_lines(&lines, 0)
@@ -298,6 +309,7 @@ pub fn parse_map(text: &str) -> (MapDoc, Vec<Problem>) {
         pause,
         charter_tickets,
         overrides,
+        lane,
     };
     (doc, problems)
 }

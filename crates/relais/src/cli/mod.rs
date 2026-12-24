@@ -1124,18 +1124,23 @@ pub(crate) enum ProgrammeCommand {
     },
     /// How many ready tickets the driver may start now, on stdout
     ///
-    /// The host's slot cap (greengate's sizing, read from the slot
-    /// directory relais's heavy commands queue on) less the programme's
-    /// tickets in flight (its live `work` claims on open tickets) and the
-    /// slots other sessions hold; a slot held by the session of a claim
-    /// counts only beyond that session's claims. With no host slots (off,
-    /// or the directory unusable) it is 1 less the tickets in flight, and
+    /// One count covers the host: at most the slot cap (greengate's sizing,
+    /// read from the slot directory relais's heavy commands queue on) plus a
+    /// headroom of ticket sessions, counted as the live `work` claims of
+    /// every programme, those of ended sessions left out. The headroom is
+    /// RELAIS_DRIVE_SESSION_HEADROOM, else machine.toml `[drive]
+    /// session_headroom`, else 2. A standing map also leaves room for the
+    /// ticket maps' demand; `--bumped` does not. No place is free while load
+    /// shuts the host slots, as `relais slots` reads it. Slots other
+    /// sessions hold are reported and not subtracted. With no host slots
+    /// (off, or the directory unusable) the cap is 1 with no headroom, and
     /// `fallback` says why. No claim, no fetch, no write to a programme
     /// (the slots crate may create its empty slot directory). The
     /// explanation goes to stderr, before stdout; with `--json`, stderr
-    /// carries only the fallback and a machine.toml that cannot be read.
-    /// Exit 0 with a number, 1 when the claims cannot be read, 2 when the
-    /// directory is not a programme's.
+    /// carries only the fallback and what a caller must not miss (an
+    /// unreadable machine.toml or pool, a bad headroom). Exit 0 with a
+    /// number, 1 when the claims cannot be read, 2 when the directory is not
+    /// a programme's.
     Capacity {
         /// The programme directory, docs/programmes/<slug> (default: the
         /// current directory)
@@ -1152,7 +1157,8 @@ pub(crate) enum ProgrammeCommand {
         #[arg(long)]
         bumped: bool,
         /// Machine-readable output: {free, held_by_driver, fallback, pools,
-        /// priority, demand, cushion, yielded_to}
+        /// priority, demand, cushion, yielded_to, host: {cap, sessions,
+        /// headroom, free}, load_shut: null or {load, limit}}
         #[arg(long)]
         json: bool,
     },

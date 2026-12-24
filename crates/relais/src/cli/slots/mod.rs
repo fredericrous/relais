@@ -325,6 +325,25 @@ fn read_pools(sources: &[PoolSource]) -> Result<Vec<PoolView>, SlotsReadError> {
     sources.iter().map(read_pool).collect()
 }
 
+/// The load and limit that shut the pool in `dir` to new jobs, or `None`
+/// while the viewer's admission reading is open or ramping.
+pub(crate) fn shut_by_load(
+    dir: std::path::PathBuf,
+    sizing: Sizing,
+    machine: Machine,
+) -> Result<Option<(f64, u32)>, SlotsReadError> {
+    let pool = read_pool(&PoolSource {
+        name: "host slots".to_string(),
+        dir,
+        sizing,
+        machine,
+    })?;
+    Ok(match pool.admission {
+        Admission::Shut { load, limit } => Some((load, limit)),
+        Admission::Open | Admission::Ramp { .. } => None,
+    })
+}
+
 fn now_ms() -> u128 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

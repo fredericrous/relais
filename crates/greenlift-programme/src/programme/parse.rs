@@ -4,7 +4,7 @@
 
 use crate::programme::budget::Overrides;
 
-use super::model::{MapMetadata, Mode, Pause, Problem, Status, Ticket, TicketType};
+use super::model::{Lane, MapMetadata, Mode, Pause, Problem, Status, Ticket, TicketType};
 use super::sections::prose_lines;
 
 mod map_front;
@@ -193,6 +193,17 @@ fn parse_overrides(
     (Overrides { model_floor, never }, problems)
 }
 
+/// A `lane` value, of a ticket or of a map.
+fn parse_lane(raw: &toml::Value) -> Result<Lane, String> {
+    raw.as_str().and_then(Lane::parse).ok_or_else(|| {
+        let shown = match raw {
+            toml::Value::String(text) => format!("\"{text}\""),
+            other => other.to_string(),
+        };
+        format!("lane must be {}, got {shown}", Lane::NAMES)
+    })
+}
+
 /// A `due` value: a quoted `YYYY-MM-DD` string naming a real day. chrono's
 /// `%Y-%m-%d` also takes a signed or longer year and one-digit fields, so the
 /// day must print back as the exact text it was read from.
@@ -216,6 +227,7 @@ struct FrontMatter {
     pause: Option<Pause>,
     charter_tickets: Option<u32>,
     overrides: Overrides,
+    lane: Option<Lane>,
     problems: Vec<Problem>,
 }
 
@@ -280,6 +292,7 @@ pub fn parse_ticket(id: &str, text: &str) -> (Option<Ticket>, Vec<Problem>) {
             "serves",
             "invariant",
             "repairs_main",
+            "lane",
         ]
         .contains(&key.as_str())
         {
@@ -393,6 +406,11 @@ pub fn parse_ticket(id: &str, text: &str) -> (Option<Ticket>, Vec<Problem>) {
 
     let (overrides, override_problems) = parse_overrides(&table, &file, &key_line);
     problems.extend(override_problems);
+    let lane = table.get("lane").and_then(|raw| {
+        parse_lane(raw)
+            .map_err(|why| problems.push(problem(&file, key_line("lane"), why)))
+            .ok()
+    });
 
     let body = prose_lines(&lines, close + 1);
     let heading = body
@@ -456,6 +474,7 @@ pub fn parse_ticket(id: &str, text: &str) -> (Option<Ticket>, Vec<Problem>) {
         invariant,
         repairs_main,
         overrides,
+        lane,
     };
     (Some(ticket), problems)
 }
@@ -1092,6 +1111,53 @@ mod tests {
             "section `## Notes` is out of order: the order is `## Destination`, `## Notes`, \
              `## Decisions so far`, `## Not yet specified`, `## Out of scope`"
         );
+    }
+
+    /// A ticket and a map carrying `ticket_key` and `map_key`.
+    fn lanes(ticket_key: &str, map_key: &str) -> (Ticket, MapDoc, Vec<Problem>) {
+        let ticket = TICKET.replacen("+++\n", &format!("+++\n{ticket_key}\n"), 1);
+        let (ticket, mut problems) = parse_ticket("t1", &ticket);
+        let text = format!("+++\nstatus = \"standing\"\n{map_key}\n+++\n{MAP_BODY}");
+        let (map, map_problems) = parse_map(&text);
+        problems.extend(map_problems);
+        (ticket.expect("the ticket is read"), map, problems)
+    }
+
+    #[test]
+    fn a_tickets_lane_is_its_own_else_the_maps_else_normal() {
+        let factory = "lane = \"factory\"";
+        let normal = "lane = \"normal\"";
+        for (ticket_key, map_key, expected) in [
+            ("", "", Lane::Normal),
+            ("", factory, Lane::Factory),
+            (factory, "", Lane::Factory),
+            (factory, normal, Lane::Factory),
+            (normal, factory, Lane::Normal),
+        ] {
+            let (ticket, map, problems) = lanes(ticket_key, map_key);
+            assert_eq!(problems, Vec::new(), "{ticket_key} / {map_key}");
+            assert_eq!(
+                Lane::of(&ticket, &map),
+                expected,
+                "{ticket_key} / {map_key}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_bad_lane_is_refused_naming_both_words_and_a_map_keeps_its_approval() {
+        for bad in ["lane = \"fast\"", "lane = 1", "lane = true"] {
+            let (ticket, map, problems) = lanes(bad, bad);
+            assert_eq!((ticket.lane, map.lane), (None, None), "{bad}");
+            assert_eq!(map.status(), Some(MapStatus::Standing), "{bad}");
+            assert_eq!(problems.len(), 2, "{problems:?}");
+            for found in &problems {
+                assert!(
+                    found.message.contains("\"factory\" or \"normal\""),
+                    "{found:?}"
+                );
+            }
+        }
     }
 
     #[test]
