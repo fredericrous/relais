@@ -586,3 +586,205 @@ fn a_session_under_a_moved_claude_directory_keeps_its_checkout() {
     let without = dry_run(None);
     assert!(!without.contains(used), "{without}");
 }
+
+/// A `git` that runs the real one, except for the calls whose arguments
+/// contain `GONE_ON` made from the directory `GONE_WT`: `GONE_HOW` removes
+/// that directory `before` or `after` the call, removes only its programme
+/// (`files`) after it, or makes the call `fail`.
+const GIT_WRAPPER: &str = r#"#!/bin/sh
+case " $* " in *"$GONE_ON"*) hit=$GONE_HOW ;; *) hit= ;; esac
+[ "$(pwd -P)" = "$GONE_WT" ] || hit=
+case "$hit" in
+  fail) echo "fatal: broken on purpose" >&2; exit 128 ;;
+  before) rm -rf "$GONE_WT"; exec "$REAL_GIT" "$@" ;;
+  after) "$REAL_GIT" "$@"; rc=$?; rm -rf "$GONE_WT"; exit $rc ;;
+  files) "$REAL_GIT" "$@"; rc=$?; rm -rf "$GONE_WT/docs/programmes/p"; exit $rc ;;
+  *) exec "$REAL_GIT" "$@" ;;
+esac
+"#;
+/// The call of `choose` that dates a checkout's local work.
+const DATES_LOCAL_WORK: &str = " log -1 --format=%ct ";
+/// The call that ends the load of a worktree's copy of a map.
+const ENDS_THE_LOAD: &str = " --git-common-dir ";
+
+impl World {
+    /// `alpha`, whose map `p` has newer work committed in a linked worktree,
+    /// so the listing reads the worktree's copy.
+    fn with_ticket_worktree(&self) -> PathBuf {
+        let closed = ticket("").replace("\"open\"", "\"closed\"");
+        let files = [("map", APPROVED), ("t1", &ticket("")), ("t2", &closed)];
+        let alpha = self.repository("alpha", &files);
+        let worktree = self.root.join("alpha-wt");
+        git(
+            &alpha,
+            &["worktree", "add", "-q", "-b", "work", "../alpha-wt"],
+        );
+        let note = format!("{}\nMore.\n", ticket(""));
+        std::fs::write(worktree.join("docs/programmes/p/t1.md"), note).expect("write");
+        git(&worktree, &["commit", "-q", "-am", "local work"]);
+        worktree
+    }
+
+    /// Runs relais with [`GIT_WRAPPER`] acting in `worktree`.
+    fn run_with_git(
+        &self,
+        args: &[&str],
+        worktree: &Path,
+        how: &str,
+        on: &str,
+    ) -> (i32, String, String) {
+        let path = std::env::var_os("PATH").expect("PATH");
+        let real = std::env::split_paths(&path)
+            .map(|dir| dir.join("git"))
+            .find(|git| git.is_file())
+            .expect("git on PATH");
+        let wrapper = self.base.join("bin/git");
+        std::fs::write(&wrapper, GIT_WRAPPER).expect("wrapper");
+        std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).expect("mode");
+        let mut command = self.command(args);
+        command
+            .env("REAL_GIT", real)
+            .env("GONE_WT", worktree)
+            .env("GONE_HOW", how)
+            .env("GONE_ON", on);
+        said(command.output().expect("relais runs"))
+    }
+}
+
+/// Drives every map while the worktree is removed at the call `on`.
+fn drives_past_a_removal(tag: &str, how: &str, on: &str) {
+    let world = World::new(tag);
+    let worktree = world.with_ticket_worktree();
+    let (code, stdout, stderr) = world.run_with_git(&["drive", "--all"], &worktree, how, on);
+    assert!(
+        !worktree.exists(),
+        "the wrapper never fired: {stdout}{stderr}"
+    );
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(stdout.contains("alpha/p: launched t1"), "{stdout}{stderr}");
+}
+
+#[test]
+fn a_worktree_removed_before_its_local_work_is_dated_is_skipped() {
+    drives_past_a_removal("wt-choose", "before", DATES_LOCAL_WORK);
+}
+
+#[test]
+fn a_worktree_removed_before_its_map_is_loaded_leaves_the_main_checkouts() {
+    drives_past_a_removal("wt-load", "after", DATES_LOCAL_WORK);
+}
+
+#[test]
+fn a_worktree_removed_between_the_listing_and_its_pass_costs_nothing() {
+    drives_past_a_removal("wt-pass", "after", ENDS_THE_LOAD);
+}
+
+#[test]
+fn a_worktree_whose_files_went_before_its_git_file_leaves_the_main_checkouts() {
+    let world = World::new("wt-half");
+    let worktree = world.with_ticket_worktree();
+    let (code, stdout, stderr) =
+        world.run_with_git(&["drive", "--all"], &worktree, "files", DATES_LOCAL_WORK);
+    assert!(
+        worktree.join(".git").exists() && !worktree.join("docs/programmes/p").exists(),
+        "the wrapper never fired: {stdout}{stderr}"
+    );
+    assert!(
+        stderr.contains("reading what the main checkout resolves"),
+        "{stderr}"
+    );
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(stdout.contains("alpha/p: launched t1"), "{stdout}{stderr}");
+}
+
+#[test]
+fn a_reap_reports_a_worktree_still_on_disk_that_git_cannot_read() {
+    let world = World::new("wt-reap-broken");
+    let worktree = world.with_ticket_worktree();
+    let (code, stdout, stderr) =
+        world.run_with_git(&["reap", "--all"], &worktree, "fail", DATES_LOCAL_WORK);
+    assert_eq!(code, 1, "{stdout}{stderr}");
+    assert!(stderr.contains("broken on purpose"), "{stderr}");
+}
+
+#[test]
+fn a_worktree_still_on_disk_that_git_cannot_read_is_reported() {
+    let world = World::new("wt-broken");
+    let worktree = world.with_ticket_worktree();
+    let (code, stdout, stderr) =
+        world.run_with_git(&["drive", "--all"], &worktree, "fail", DATES_LOCAL_WORK);
+    assert_eq!(code, 1, "{stdout}{stderr}");
+    assert!(
+        stderr.contains("cannot drive ") && stderr.contains("broken on purpose"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn a_copy_still_on_disk_that_does_not_load_is_reported() {
+    let world = World::new("wt-unread");
+    let worktree = world.with_ticket_worktree();
+    let not_text = worktree.join("docs/programmes/p/t2.md");
+    std::fs::write(not_text, [0xff, 0xfe]).expect("write");
+    let (code, stdout, stderr) = world.run(&["drive", "--all"]);
+    assert_eq!(code, 1, "{stdout}{stderr}");
+    assert!(
+        stderr.contains("cannot drive ") && stderr.contains("t2.md"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn a_map_only_origin_holds_is_driven() {
+    let world = World::new("origin-only");
+    let alpha = world.repository("alpha", &[]);
+    std::fs::create_dir_all(alpha.join("docs/programmes")).expect("dir");
+    world.push_elsewhere("alpha", &[("map", APPROVED), ("t1", &ticket(""))]);
+    let (code, stdout, stderr) = world.run(&["drive", "--all"]);
+    assert!(!alpha.join("docs/programmes/p").exists());
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(stdout.contains("alpha/p: launched t1"), "{stdout}{stderr}");
+}
+
+#[test]
+fn a_named_drive_reads_its_relative_default_directory() {
+    let world = World::new("relative");
+    let alpha = world.repository("alpha", &[("map", APPROVED), ("t1", &ticket(""))]);
+    let mut command = world.command(&["drive", "p", "--dry-run"]);
+    let (code, stdout, stderr) = said(command.current_dir(&alpha).output().expect("relais runs"));
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(stdout.contains("t1"), "{stdout}{stderr}");
+}
+
+#[test]
+fn a_reap_survives_a_worktree_removed_after_the_listing() {
+    let world = World::new("wt-reap");
+    let worktree = world.with_ticket_worktree();
+    let (code, stdout, stderr) =
+        world.run_with_git(&["reap", "--all"], &worktree, "after", DATES_LOCAL_WORK);
+    assert!(
+        !worktree.exists(),
+        "the wrapper never fired: {stdout}{stderr}"
+    );
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(!stderr.contains("relais: reap"), "{stderr}");
+}
+
+#[test]
+fn a_reap_reads_a_map_only_a_linked_worktree_holds() {
+    let world = World::new("wt-only");
+    let alpha = world.repository("alpha", &[]);
+    std::fs::create_dir_all(alpha.join("docs/programmes")).expect("dir");
+    let worktree = world.root.join("alpha-wt");
+    git(
+        &alpha,
+        &["worktree", "add", "-q", "-b", "work", "../alpha-wt"],
+    );
+    let dir = worktree.join("docs/programmes/p");
+    std::fs::create_dir_all(&dir).expect("dir");
+    std::fs::write(dir.join("map.md"), APPROVED).expect("write");
+    std::fs::write(dir.join("t1.md"), ticket("")).expect("write");
+    let (code, stdout, stderr) = world.run(&["reap", "--all"]);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(!stderr.contains("relais: reap"), "{stderr}");
+}

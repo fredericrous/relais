@@ -53,6 +53,13 @@ impl Found {
         }
     }
 
+    /// Its directory in the main checkout, which outlives the linked worktree
+    /// [`Self::dir`] may name, so a later pass is given it. It may be absent
+    /// on disk.
+    pub fn main_dir(&self) -> PathBuf {
+        programme_path(&self.repo, &self.slug)
+    }
+
     /// The text of its `map.md`, read from the same source as its tickets.
     pub fn map_text(&self, gate: &Gate) -> Result<String, ProgrammeError> {
         match &self.source {
