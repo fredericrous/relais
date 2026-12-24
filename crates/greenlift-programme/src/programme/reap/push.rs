@@ -40,7 +40,7 @@ pub fn marker_path(marker_dir: &Path, slug: &str, id: &str) -> PathBuf {
     marker_dir.join(format!("{slug}.{id}"))
 }
 
-fn read_marker(marker_dir: &Path, slug: &str, id: &str) -> Option<(String, i64)> {
+pub(crate) fn read_marker(marker_dir: &Path, slug: &str, id: &str) -> Option<(String, i64)> {
     let text = std::fs::read_to_string(marker_path(marker_dir, slug, id)).ok()?;
     let (head, at) = text.trim().split_once(' ')?;
     Some((head.to_string(), at.parse().ok()?))
@@ -49,7 +49,13 @@ fn read_marker(marker_dir: &Path, slug: &str, id: &str) -> Option<(String, i64)>
 /// Written to a temp file and renamed, so a crash leaves no torn marker.
 /// The empty string when it landed, else a note for the failure's reason: a
 /// marker that cannot be written loses the hour's wait, and the event says so.
-fn write_marker(marker_dir: &Path, slug: &str, id: &str, head: &str, now: i64) -> String {
+pub(crate) fn write_marker(
+    marker_dir: &Path,
+    slug: &str,
+    id: &str,
+    head: &str,
+    now: i64,
+) -> String {
     let write = || -> std::io::Result<()> {
         std::fs::create_dir_all(marker_dir)?;
         let tmp = marker_dir.join(format!(".{slug}.{id}.{}.tmp", std::process::id()));

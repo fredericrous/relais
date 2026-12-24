@@ -15,6 +15,8 @@ use super::{Attempt, Class, FailedStep, Step};
 
 /// A failed head is left alone this long.
 const BACKOFF_SECS: i64 = 60 * 60;
+/// A head with this many failed steps needs a session.
+const FAILURES_FOR_A_SESSION: u32 = 2;
 /// The failed pass in a row that pages.
 const PAGE_AT_FAILURES: u32 = 3;
 
@@ -157,16 +159,32 @@ impl Repository {
     /// Counts a failed step on `head`, keeping the step and the last line of
     /// `error` that says something.
     pub fn step_failed(&mut self, head: &str, step: Step, error: &str, now: i64) {
+        let count = self.failed.get(head).map_or(0, |failure| failure.count);
+        self.record_failure(head, count.saturating_add(1), step, error, now);
+    }
+
+    /// Records a head no retry can help: [`Self::attempt`] then answers
+    /// [`Attempt::NeedsSession`] at once.
+    pub fn needs_session(&mut self, head: &str, failed: &FailedStep, now: i64) {
+        self.record_failure(
+            head,
+            FAILURES_FOR_A_SESSION,
+            failed.step,
+            &failed.error,
+            now,
+        );
+    }
+
+    fn record_failure(&mut self, head: &str, count: u32, step: Step, error: &str, now: i64) {
         let error = error
             .lines()
             .rev()
             .map(|line| plain(line).trim().to_string())
             .find(|line| !line.is_empty())
             .unwrap_or_default();
-        let count = self.failed.get(head).map_or(0, |failure| failure.count);
         let failure = Failure {
             at: now,
-            count: count.saturating_add(1),
+            count,
             last: FailedStep { step, error },
         };
         self.failed.insert(head.to_string(), failure);
@@ -174,7 +192,9 @@ impl Repository {
 
     pub fn attempt(&self, head: &str, now: i64) -> Attempt {
         match self.failed.get(head) {
-            Some(failure) if failure.count >= 2 => Attempt::NeedsSession(failure.last.clone()),
+            Some(failure) if failure.count >= FAILURES_FOR_A_SESSION => {
+                Attempt::NeedsSession(failure.last.clone())
+            }
             Some(failure) if now.saturating_sub(failure.at) < BACKOFF_SECS => {
                 Attempt::BackingOff(failure.last.clone())
             }

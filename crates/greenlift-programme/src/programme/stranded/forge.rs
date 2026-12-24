@@ -1,5 +1,6 @@
-//! The forge of one repository's `origin`, read only: its pull requests, the
-//! checks of one and whether another is merged. GitHub is asked through
+//! The forge of one repository's `origin`: its pull requests, the checks of
+//! one and whether another is merged; it opens a pull request and reruns
+//! failed checks. GitHub is asked through
 //! `gh`, any other host through Forgejo's API with `curl`.
 
 use std::fmt;
@@ -337,14 +338,9 @@ fn run(
 }
 
 fn failed(operation: &'static str, out: &Out) -> ForgeError {
-    let last = out
-        .stderr
-        .lines()
-        .rev()
-        .find(|line| !line.trim().is_empty());
     ForgeError::Run {
         operation,
-        detail: format!("exit {}: {}", out.code, last.unwrap_or_default().trim()),
+        detail: format!("exit {}: {}", out.code, super::body::last_line(out)),
     }
 }
 
@@ -411,6 +407,16 @@ impl<'a> Forge<'a> {
         operation: &'static str,
         path: &str,
     ) -> Result<T, ForgeError> {
+        self.curl_with(operation, path, &[])
+    }
+
+    /// `curl` against the API, `extra` going before the URL.
+    fn curl_with<T: DeserializeOwned>(
+        &self,
+        operation: &'static str,
+        path: &str,
+        extra: &[&str],
+    ) -> Result<T, ForgeError> {
         let netrc = self.auth.netrc.to_string_lossy();
         let url = format!("https://{}/api/v1/repos/{path}", self.remote.host);
         let mut args = vec![
@@ -428,6 +434,7 @@ impl<'a> Forge<'a> {
         if let Some(key) = &self.auth.key {
             args.extend(["--key", key]);
         }
+        args.extend_from_slice(extra);
         args.push(&url);
         self.json(operation, ("curl", &args), FORGE_WALL)
     }
@@ -488,6 +495,113 @@ impl<'a> Forge<'a> {
             operation,
             limit: MAX_PAGES * PAGE_SIZE,
         })
+    }
+
+    /// Opens a pull request of `head` into `base`; its number and URL.
+    pub fn create(
+        &self,
+        head: &str,
+        base: &str,
+        title: &str,
+        body: &str,
+    ) -> Result<(u64, String), ForgeError> {
+        match self.remote.kind {
+            ForgeKind::Github => self.gh_create(head, base, title, body),
+            ForgeKind::Forgejo => {
+                #[derive(Deserialize)]
+                struct Created {
+                    number: u64,
+                    html_url: String,
+                }
+                let data = serde_json::json!({
+                    "head": head, "base": base, "title": title, "body": body,
+                })
+                .to_string();
+                let extra = [
+                    "--request",
+                    "POST",
+                    "--header",
+                    "Content-Type: application/json",
+                    "--data-raw",
+                    &data,
+                ];
+                let path = format!("{}/pulls", self.slug());
+                let created: Created = self.curl_with("forgejo pull create", &path, &extra)?;
+                Ok((created.number, created.html_url))
+            }
+        }
+    }
+
+    fn gh_create(
+        &self,
+        head: &str,
+        base: &str,
+        title: &str,
+        body: &str,
+    ) -> Result<(u64, String), ForgeError> {
+        let operation = "gh pr create";
+        let slug = self.slug();
+        let args = [
+            "pr", "create", "--repo", &slug, "--head", head, "--base", base, "--title", title,
+            "--body", body,
+        ];
+        let out = run(self.runner, operation, ("gh", &args), self.dir, FORGE_WALL)?;
+        if out.code != 0 {
+            return Err(failed(operation, &out));
+        }
+        // `gh` prints the new pull request's URL last.
+        let url = out.stdout.split_whitespace().last().unwrap_or_default();
+        let number = url.rsplit('/').next().and_then(|last| last.parse().ok());
+        match number {
+            Some(number) => Ok((number, url.to_string())),
+            None => Err(ForgeError::Run {
+                operation,
+                detail: "printed no pull request URL".into(),
+            }),
+        }
+    }
+
+    /// Reruns the failed jobs of every GitHub run of `head` that concluded
+    /// cancelled or failure.
+    pub fn rerun_failed(&self, head: &str) -> Result<(), ForgeError> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Run {
+            database_id: u64,
+            conclusion: Option<String>,
+        }
+        let slug = self.slug();
+        let args = [
+            "run",
+            "list",
+            "--commit",
+            head,
+            "--json",
+            "databaseId,conclusion",
+            "--repo",
+            &slug,
+        ];
+        let runs: Vec<Run> = self.json("gh run list", ("gh", &args), FORGE_WALL)?;
+        let ids: Vec<String> = runs
+            .iter()
+            .filter(|run| matches!(run.conclusion.as_deref(), Some("cancelled" | "failure")))
+            .map(|run| run.database_id.to_string())
+            .collect();
+        let operation = "gh run rerun";
+        if ids.is_empty() {
+            return Err(ForgeError::Run {
+                operation,
+                detail: "no cancelled or failed run of this head".into(),
+            });
+        }
+        for id in ids {
+            let args = ["run", "rerun", &id, "--failed", "--repo", &slug];
+            let out = run(self.runner, operation, ("gh", &args), self.dir, FORGE_WALL)?;
+            if out.code != 0 {
+                return Err(failed(operation, &out));
+            }
+        }
+        Ok(())
     }
 
     /// The checks of the open pull request `number`, as `greengate ci wait`

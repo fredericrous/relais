@@ -9,7 +9,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use super::board::{judge_owner, BoardBranch, Owner, SessionRecord};
+use super::board::{judge_owner, owner_id, BoardBranch, Owner, SessionRecord};
 use super::body::{body_lines, Change, ChangeKind, MergeAfter};
 use super::forge::{Forge, ForgeError, ForgeKind, PrState, PullRequest};
 use super::ledger::{Judged, Repository};
@@ -73,6 +73,12 @@ pub struct Branch {
     pub name: String,
     /// The head judged; for an owner not gone, the local or else origin's tip.
     pub head: String,
+    /// The local tip as judged; `None` with no local branch.
+    pub local: Option<String>,
+    /// Origin's tip as judged; `None` when it has no such branch.
+    pub origin: Option<String>,
+    /// The board owner's session, else the last one seen.
+    pub owner_id: Option<String>,
     pub worktree: Option<PathBuf>,
     /// The open pull request, else the newest one: its number and URL.
     pub pr: Option<(u64, String)>,
@@ -329,7 +335,7 @@ impl Repo<'_> {
 }
 
 /// The slug and ticket id of a `prog/<slug>/<id>` branch.
-fn ticket_of(branch: &str) -> Option<(&str, &str)> {
+pub(super) fn ticket_of(branch: &str) -> Option<(&str, &str)> {
     let (slug, id) = branch.strip_prefix("prog/")?.split_once('/')?;
     (!id.contains('/')).then_some((slug, id))
 }
@@ -570,45 +576,27 @@ fn gather(
     (facts, judged.map(str::to_string))
 }
 
-/// Judges every branch of the repository but the default one, local or on
-/// origin. The forge and the costly facts are read only for branches whose
-/// owner is gone.
-pub fn probe(runner: &dyn Runner, inputs: &Inputs<'_>) -> Result<Probed, ProbeError> {
-    let runner = LockFree(runner);
-    let dir = inputs.repo_dir;
-    let read = |operation: &'static str, args: &[&str]| {
-        let failed = |detail: String| ProbeError::Git {
-            operation,
-            repo: dir.to_path_buf(),
-            detail,
-        };
-        let out = git(&runner, dir, args, PROBE_WALL).map_err(failed)?;
-        if out.code != 0 {
-            return Err(failed(format!("exit {}: {}", out.code, out.stderr.trim())));
-        }
-        Ok(out.stdout)
+/// A git read the probe cannot go on without.
+fn required(
+    runner: &dyn Runner,
+    dir: &Path,
+    operation: &'static str,
+    args: &[&str],
+) -> Result<String, ProbeError> {
+    let failed = |detail: String| ProbeError::Git {
+        operation,
+        repo: dir.to_path_buf(),
+        detail,
     };
-    let base_name = base_of(&runner, dir);
-    let base = read(
-        "rev-parse",
-        &["rev-parse", "--verify", &format!("{base_name}^{{commit}}")],
-    )?;
-    let repo = Repo {
-        runner: &runner,
-        dir,
-        base: base.trim().to_string(),
-    };
-    let default = base_name.strip_prefix("origin/").unwrap_or(&base_name);
+    let out = git(runner, dir, args, PROBE_WALL).map_err(failed)?;
+    if out.code != 0 {
+        return Err(failed(format!("exit {}: {}", out.code, out.stderr.trim())));
+    }
+    Ok(out.stdout)
+}
 
-    let refs = read(
-        "for-each-ref",
-        &[
-            "for-each-ref",
-            "--format=%(refname)%09%(objectname)",
-            "refs/heads/",
-            "refs/remotes/origin/",
-        ],
-    )?;
+/// The tips of every branch but `default`, from `for-each-ref`'s lines.
+fn branch_tips<'a>(refs: &'a str, default: &str) -> BTreeMap<&'a str, Tips> {
     let mut branches: BTreeMap<&str, Tips> = BTreeMap::new();
     for (name, id) in refs.lines().filter_map(|line| line.split_once('\t')) {
         let (name, local) = match name.strip_prefix("refs/heads/") {
@@ -629,71 +617,151 @@ pub fn probe(runner: &dyn Runner, inputs: &Inputs<'_>) -> Result<Probed, ProbeEr
         };
         *tip = Some(id.to_string());
     }
-    let worktrees = parse_worktrees(&read(
+    branches
+}
+
+/// A branch with its owner judged.
+struct Owned<'a> {
+    name: &'a str,
+    tips: Tips,
+    owner: Owner,
+    owner_id: Option<String>,
+}
+
+fn owned<'a>(inputs: &Inputs<'_>, name: &'a str, tips: Tips) -> Owned<'a> {
+    let entry = inputs.board.iter().find(|entry| entry.branch == name);
+    let claim = (inputs.live_claim)(name);
+    Owned {
+        name,
+        tips,
+        owner: judge_owner(entry, inputs.record, claim, inputs.now),
+        owner_id: entry.and_then(|entry| owner_id(entry, inputs.now)),
+    }
+}
+
+/// What the judging of every branch reads.
+struct Judging<'a> {
+    repo: Repo<'a>,
+    inputs: &'a Inputs<'a>,
+    worktrees: Vec<Worktree>,
+    listing: Option<Listing<'a>>,
+    review_name: Option<String>,
+}
+
+impl Judging<'_> {
+    /// `None` for a branch with no tip to judge.
+    fn branch(&self, found: Owned<'_>) -> Option<Branch> {
+        let Owned {
+            name,
+            tips,
+            owner,
+            owner_id,
+        } = found;
+        let full = format!("refs/heads/{name}");
+        let worktree = self
+            .worktrees
+            .iter()
+            .find(|wt| wt.branch.as_deref() == Some(full.as_str()));
+        let tip = tips.local.clone().or_else(|| tips.origin.clone());
+        let (mut facts, judged) = match owner {
+            Owner::Gone => gather(
+                &self.repo,
+                self.inputs,
+                (name, &tips),
+                worktree,
+                self.listing.as_ref(),
+                self.review_name.as_deref(),
+            ),
+            Owner::Live | Owner::Unknown => (untouched(owner), None),
+        };
+        let head = judged.or(tip)?;
+        let ledger = self.inputs.ledger;
+        facts.head_age_secs = ledger.head_age_secs(name, &head, self.inputs.now);
+        let attempt = ledger.attempt(&head, self.inputs.now);
+        let class = after_failures(classify(&facts), attempt);
+        let pr = self
+            .listing
+            .as_ref()
+            .filter(|_| owner == Owner::Gone)
+            .and_then(|listing| {
+                let found = listing.of(name);
+                found
+                    .iter()
+                    .find(|pr| pr.state == PrState::Open)
+                    .or_else(|| found.first())
+                    .map(|pr| (pr.number, pr.url.clone()))
+            });
+        Some(Branch {
+            name: name.to_string(),
+            head,
+            local: tips.local,
+            origin: tips.origin,
+            owner_id,
+            worktree: worktree.map(|wt| wt.path.clone()),
+            pr,
+            facts,
+            class,
+        })
+    }
+}
+
+/// Judges every branch of the repository but the default one, local or on
+/// origin. The forge and the costly facts are read only for branches whose
+/// owner is gone.
+pub fn probe(runner: &dyn Runner, inputs: &Inputs<'_>) -> Result<Probed, ProbeError> {
+    let runner = LockFree(runner);
+    let dir = inputs.repo_dir;
+    let base_name = base_of(&runner, dir);
+    let base = required(
+        &runner,
+        dir,
+        "rev-parse",
+        &["rev-parse", "--verify", &format!("{base_name}^{{commit}}")],
+    )?;
+    let repo = Repo {
+        runner: &runner,
+        dir,
+        base: base.trim().to_string(),
+    };
+    let default = base_name.strip_prefix("origin/").unwrap_or(&base_name);
+    let refs = required(
+        &runner,
+        dir,
+        "for-each-ref",
+        &[
+            "for-each-ref",
+            "--format=%(refname)%09%(objectname)",
+            "refs/heads/",
+            "refs/remotes/origin/",
+        ],
+    )?;
+    let worktrees = parse_worktrees(&required(
+        &runner,
+        dir,
         "worktree list",
         &["worktree", "list", "--porcelain"],
     )?);
-
-    let owned: Vec<(&str, Tips, Owner)> = branches
+    let branches: Vec<Owned<'_>> = branch_tips(&refs, default)
         .into_iter()
-        .map(|(name, tips)| {
-            let entry = inputs.board.iter().find(|entry| entry.branch == name);
-            let claim = (inputs.live_claim)(name);
-            let owner = judge_owner(entry, inputs.record, claim, inputs.now);
-            (name, tips, owner)
-        })
+        .map(|(name, tips)| owned(inputs, name, tips))
         .collect();
-    let gone = owned.iter().any(|(_, _, owner)| *owner == Owner::Gone);
+    let gone = branches.iter().any(|found| found.owner == Owner::Gone);
     let (listing, forge_error) = match gone.then(|| listing(&runner, dir, inputs.netrc)) {
         Some(Ok(listing)) => (Some(listing), None),
         Some(Err(error)) => (None, Some(error)),
         None => (None, None),
     };
     let review_name = gone.then(|| repository_name(&repo)).flatten();
-
-    let branches = owned
+    let judging = Judging {
+        repo,
+        inputs,
+        worktrees,
+        listing,
+        review_name,
+    };
+    let branches = branches
         .into_iter()
-        .filter_map(|(name, tips, owner)| {
-            let full = format!("refs/heads/{name}");
-            let worktree = worktrees
-                .iter()
-                .find(|wt| wt.branch.as_deref() == Some(full.as_str()));
-            let tip = tips.local.clone().or_else(|| tips.origin.clone());
-            let (mut facts, judged) = match owner {
-                Owner::Gone => gather(
-                    &repo,
-                    inputs,
-                    (name, &tips),
-                    worktree,
-                    listing.as_ref(),
-                    review_name.as_deref(),
-                ),
-                Owner::Live | Owner::Unknown => (untouched(owner), None),
-            };
-            let head = judged.or(tip)?;
-            facts.head_age_secs = inputs.ledger.head_age_secs(name, &head, inputs.now);
-            let attempt = inputs.ledger.attempt(&head, inputs.now);
-            let class = after_failures(classify(&facts), attempt);
-            let pr = listing
-                .as_ref()
-                .filter(|_| owner == Owner::Gone)
-                .and_then(|listing| {
-                    let found = listing.of(name);
-                    found
-                        .iter()
-                        .find(|pr| pr.state == PrState::Open)
-                        .or_else(|| found.first())
-                        .map(|pr| (pr.number, pr.url.clone()))
-                });
-            Some(Branch {
-                name: name.to_string(),
-                head,
-                worktree: worktree.map(|wt| wt.path.clone()),
-                pr,
-                facts,
-                class,
-            })
-        })
+        .filter_map(|found| judging.branch(found))
         .collect();
     Ok(Probed {
         branches,

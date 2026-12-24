@@ -124,7 +124,7 @@ claim, a process inside the worktree and an unmoved head.
   the target must be the branch itself, never the default one. `ls-remote`
   confirms it afterwards.
 - *Rebase* runs in a throwaway worktree under the state directory, on a
-  `salvage/` branch whose upstream is the PR's branch, then `land --force` (a
+  `relais-salvage/` branch whose upstream is the PR's branch, then `land --force` (a
   lease). The next pass reads the new head's checks. A conflict aborts and needs
   a session. The ledger records the replaced head, so the dead worktree still at
   it has nothing unpushed, and the new head with its patch id when the old head
@@ -178,7 +178,7 @@ count.
   `crates/greenlift-programme/src/programme/stranded/body.rs`,
   `crates/greenlift-programme/src/programme/stranded/ledger.rs`,
   `crates/greenlift-programme/src/programme/mod.rs`
-- [ ] Phase 2 — probes and steps through the `Runner`: git facts, the forge's PR
+- [x] Phase 2 — probes and steps through the `Runner`: git facts, the forge's PR
   list and create (`gh`, or `curl` with greengate's certificate keys and
   `~/.netrc`), push, rebase, merge.
   `crates/greenlift-programme/src/programme/stranded/probe.rs`,
@@ -289,5 +289,15 @@ All are to be fixed before Phase 2's first commit that calls this code:
   decided-by: agent (ADR-0080)
 - 2026-12-24 — unreviewed code goes to a session, not to the person and not to
   main. decided-by: agent (ADR-0080)
+- 2026-12-24 — the class table departs from the plan in three places: a closed
+  PR beside an open one still pushes; commits beyond a merged PR are their own
+  class (`merged-with-more`, needs a session); an unreadable `merge-after:`
+  holds. decided-by: agent (ADR-0080)
+- 2026-12-24 — one repository's bounded pass is `stranded/pass.rs` in the
+  library, so the fixtures run it with no command line. decided-by: agent
+  (ADR-0080)
+- 2026-12-24 — the rebase branch is `relais-salvage/…`, not `salvage/…`: the
+  clean-up of a killed pass deletes by that prefix, and must never meet a
+  person's own branch. decided-by: agent (ADR-0080)
 
 <!-- panel: repos=relais adds=contract reviewers=architect,backend,lang:rust,po,tui,unix body-sha=dea093a5cb5b -->

@@ -69,6 +69,8 @@ impl From<String> for OwnerState {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct BoardOwner {
     pub state: OwnerState,
+    /// The owning session, when the board names one.
+    pub session: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -198,6 +200,17 @@ pub fn judge_owner(
             | OwnerState::Unrecognised,
         ) => Owner::Unknown,
     }
+}
+
+/// The board owner's session, else the one last seen.
+pub fn owner_id(entry: &BoardBranch, now: i64) -> Option<String> {
+    let owner = entry.owner.as_ref().and_then(|owner| owner.session.clone());
+    owner.or_else(|| {
+        sessions_on_record(entry, now)
+            .into_iter()
+            .min_by_key(|(_, age)| *age)
+            .map(|(id, _)| id.to_string())
+    })
 }
 
 /// The listed sessions and the pushing one, each with how long ago it was

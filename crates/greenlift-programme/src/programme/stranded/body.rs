@@ -7,6 +7,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use super::board::nullable;
+use crate::programme::reap::Out;
 
 /// A pull request named in a `merge-after:` line: `<repo>#<n>`, or `#<n>`
 /// for one of the same repository.
@@ -133,6 +134,21 @@ fn after_control_sequence(text: &str) -> &str {
     text.trim_start_matches(|c| matches!(c, ' '..='?'))
         .strip_prefix(|c| matches!(c, '@'..='~'))
         .unwrap_or(text)
+}
+
+/// The last line a tool said that is not empty: stderr's, or stdout's when
+/// stderr is empty.
+pub(super) fn last_line(out: &Out) -> String {
+    let said = if out.stderr.trim().is_empty() {
+        &out.stdout
+    } else {
+        &out.stderr
+    };
+    said.lines()
+        .rev()
+        .map(|line| plain(line).trim().to_string())
+        .find(|line| !line.is_empty())
+        .unwrap_or_default()
 }
 
 /// `line` past every quote, list and task marker it opens with, in any order.

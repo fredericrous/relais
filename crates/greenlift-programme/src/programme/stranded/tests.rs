@@ -357,7 +357,7 @@ fn a_reason_says_what_failed_and_what_is_waited_on() {
     );
     assert_eq!(
         Class::FailedTwice(failed).reason(),
-        "push failed twice on this head: rejected"
+        "push failed for good on this head: rejected"
     );
     let several = with(|f| open(f).body = body_lines("merge-after: a#1, #2"));
     assert_eq!(
