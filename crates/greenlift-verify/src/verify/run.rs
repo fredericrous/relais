@@ -205,7 +205,7 @@ fn run_attempt(run: ObservedRun<'_>) -> Result<CheckOutcome, VerifyError> {
         events,
         cancel,
         admission,
-        ..
+        role: _,
     } = run;
     let own_timeout = command_timeout(spec)?;
     std::fs::create_dir_all(logs_dir)?;
@@ -687,12 +687,12 @@ fn slot_name(role: CheckRole, spec: &CommandSpec) -> String {
         CheckRole::Check => "",
         CheckRole::Setup => "setup: ",
     };
-    let declared = spec.name.as_deref().map(one_line).unwrap_or_default();
-    let command = if declared.is_empty() {
-        one_line(&command_words(&spec.argv))
-    } else {
-        declared
-    };
+    let command = spec
+        .name
+        .as_deref()
+        .map(one_line)
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| one_line(&command_words(&spec.argv)));
     let command = if command.is_empty() { "?" } else { &command };
     let name = format!("{prefix}{command}");
     if name.chars().count() <= SLOT_NAME_CHARS {
