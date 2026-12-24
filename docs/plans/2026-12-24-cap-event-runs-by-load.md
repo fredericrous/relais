@@ -101,11 +101,11 @@ ADR-0021 (relais 0.120.0) capped ticket sessions. Two gaps remain, measured on
 
 ## Phases
 
-- [ ] Phase 1 — the launch gate over an empty pool, and its words:
+- [x] Phase 1 — the launch gate over an empty pool, and its words:
   `crates/relais/src/cli/slots/mod.rs`,
   `crates/relais/src/cli/programme/capacity.rs`,
   `crates/relais/src/cli/programme/drive/queue.rs`
-- [ ] Phase 2 — the host count and gate of event runs, with tests:
+- [x] Phase 2 — the host count and gate of event runs, with tests:
   `crates/greenlift-programme/src/programme/drive.rs`,
   `crates/greenlift-programme/src/programme/drive/event_places.rs`,
   `crates/relais/src/cli/programme/capacity.rs`,
@@ -116,7 +116,7 @@ ADR-0021 (relais 0.120.0) capped ticket sessions. Two gaps remain, measured on
   `crates/relais/src/cli/programme/drive/main_red.rs`,
   `crates/relais/src/cli/programme/drive/queue.rs`,
   `crates/relais/tests/programme_drive.rs`
-- [ ] Phase 3 — record and docs, and the ticket's Resolution with the cause:
+- [x] Phase 3 — record and docs, and the ticket's Resolution with the cause:
   `.adr/records/0022-one-event-run-cap-for-the-host.md`, `.adr.yaml`,
   `.adr/records/HEADS.md`, `claude-plugin/skills/programme/SKILL.md`,
   `features/work-programme-tickets.md`, `crates/relais/src/cli/mod.rs`,
@@ -127,16 +127,16 @@ ADR-0021 (relais 0.120.0) capped ticket sessions. Two gaps remain, measured on
 
 | Check | Expected | Observed |
 | --- | --- | --- |
-| unit: gate, no slot held, load at the full-pool limit / just under / unread | shut / open / unknown | |
-| unit: gate, fixed sizing, load 490 | open | |
-| unit: tally under the cap, at the cap, shut; reserve, take, give back | free counts match; never negative | |
-| unit: live count with a live, a dead and a 7 h old entry, a lock file and a corrupt store | 1, one warning | |
-| test: every event held back | no run, event pending, attempts and day count unchanged, no launch on an `ended` event, the summary names it; the next pass with room starts it | |
-| test: two maps, one place, an `ended` event each, real and dry | one run (or would-run); the other map launches no ticket | |
-| test: one place; a first map with a `done` event and no ready ticket, a later map with an `ended` event | the `ended` run starts; the `done` one is held back | |
-| test: the binary, with live runs at the cap in another map's store | starts no event run and says the count | |
+| unit: gate, no slot held, load at the full-pool limit / just under / unread | shut / open / unknown | shut / open / unknown |
+| unit: gate, fixed sizing, load 490 | open | open |
+| unit: tally under the cap, at the cap, shut; reserve, take, give back | free counts match; never negative | as expected; also a failed spawn frees the place, a failed store write after a spawn does not |
+| unit: live count with a live, a dead and a 7 h old entry, a lock file and a corrupt store | 1, one warning | 1, one unreadable store named |
+| test: every event held back | no run, event pending, attempts and day count unchanged, no launch on an `ended` event, the summary names it; the next pass with room starts it | as expected (`a_gate_shut_after_a_reservation…`, `live_runs_at_the_cap…`) |
+| test: two maps, one place, an `ended` event each, real and dry | one run (or would-run); the other map launches no ticket | as expected; the other map says `held back launches: 1 ended/held ticket(s) wait` in both passes |
+| test: one place; a first map with a `done` event and no ready ticket, a later map with an `ended` event | the `ended` run starts; the `done` one is held back | as expected |
+| test: the binary, with live runs at the cap in another map's store | starts no event run and says the count | no run; `held back 3 event runs: 1 of 1 event run places taken` |
 | `make check` | green | |
-| pilot: built binary, `programme capacity --json` and `drive --all --dry-run` on this host | gate and lines match `uptime` | |
+| pilot: built binary, `programme capacity --json` and `drive --all --dry-run` on this host | gate and lines match `uptime` | load 8.06, limit 30: `open`, host cap 5. With an empty slot pool and one core, load 7.58: `load too high to start: load 8 >= 5`; 0.120.0 prints no such line. The dry run exits 0, every map `stopped (person)`, so it exercised no held-back run |
 
 ## Notes for the reviewer
 
@@ -155,5 +155,14 @@ ADR-0021 (relais 0.120.0) capped ticket sessions. Two gaps remain, measured on
 ## Rollback
 
 Revert the change; no state is written that an older relais reads.
+
+## Decision log
+
+- 2026-12-24: the load gate is read before every start, not once a drive as
+  Behaviour 2 says: the runs a pass starts raise the load themselves.
+- 2026-12-24: the words are `5 of 5 event run places taken`, not `host has 5 of
+  5 event runs`: a place can be reserved with no run alive yet.
+- 2026-12-24: a place is a drop guard. It is taken as soon as its run is alive,
+  before the store is written.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=c5584c81c378 -->
