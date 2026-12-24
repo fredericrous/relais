@@ -2,9 +2,10 @@ use super::super::frontier::format_age;
 use super::super::render::{blank, cells, cut};
 use super::super::render::{Cell, Frame, GlyphSet, Style};
 use super::{
-    layout_folded, reach_of, short_id, Fold, Folding, GraphInput, GraphTicket, Lane, Layout,
-    LayoutError, NodeState, Placed, Reach, Slot, FOOTER_MIN_HEIGHT, GUTTER_WIDTH, KEYS_HINT,
-    MARKS_SHOWN, MINIMAP_MIN_HEIGHT, MIN_HEIGHT, MIN_WIDTH, NODE_CONTENT, NODE_WIDTH,
+    has_split, layout_folded, reach_of, short_id, Fold, Folding, GraphInput, GraphTicket, Lane,
+    Layout, LayoutError, NodeState, Placed, Reach, Slot, FOOTER_MIN_HEIGHT, GUTTER_WIDTH,
+    KEYS_HINT, LEGEND_MIN_HEIGHT, MARKS_SHOWN, MINIMAP_MIN_HEIGHT, MIN_HEIGHT, MIN_WIDTH,
+    NODE_CONTENT, NODE_WIDTH,
 };
 
 pub(super) const UP: u8 = 1;
@@ -82,6 +83,37 @@ impl GlyphSet {
                 m if m == UP | LEFT | RIGHT => '┴',
                 _ => '┼',
             },
+        }
+    }
+
+    /// The legend line of a graph with an unlinked group, cut to `width` in
+    /// whole items: what the columns, the lines and the marks mean, then the
+    /// state glyphs. The glyph list is dropped first.
+    pub(super) fn legend(self, width: usize) -> String {
+        let mut items = vec![
+            "cols=depth".to_string(),
+            "unlinked=right".to_string(),
+            "line=blocks".to_string(),
+            format!("{}id=blocker", self.left()),
+        ];
+        // The state only picks the glyph; its age is not drawn.
+        for (state, name) in [
+            (NodeState::Worked { age_secs: 0 }, "working"),
+            (NodeState::Ready, "ready"),
+            (NodeState::Held, "held"),
+            (NodeState::Blocked, "blocked"),
+            (NodeState::Closed, "closed"),
+            (NodeState::OutOfScope, "out"),
+        ] {
+            items.push(format!("{}={name}", self.status(state)));
+        }
+        let mut kept = items.len();
+        loop {
+            let line = format!("legend: {}", items[..kept].join(" "));
+            if line.chars().count() <= width || kept == 0 {
+                return cut_hard(&line, width);
+            }
+            kept -= 1;
         }
     }
 
@@ -537,8 +569,11 @@ pub fn frame_scrolled(
     let reach = reach_of(input);
     let footer = height >= FOOTER_MIN_HEIGHT;
     let visible = visible_columns(width);
-    let rows_without_minimap = height - 2 - usize::from(footer);
-    let (laid, with_minimap) = if height >= MINIMAP_MIN_HEIGHT {
+    // The legend row is known from the input alone, so it comes off the body
+    // before the layout and the minimap check.
+    let legend = height >= LEGEND_MIN_HEIGHT && has_split(input);
+    let rows_without_minimap = height - 2 - usize::from(footer) - usize::from(legend);
+    let (laid, with_minimap) = if height - usize::from(legend) >= MINIMAP_MIN_HEIGHT {
         let laid = layout_folded(input, rows_without_minimap - 1, folding, &reach)?;
         if laid.columns > visible {
             (laid, true)
@@ -631,6 +666,9 @@ pub fn frame_scrolled(
     ));
     if with_minimap {
         rows.push(minimap(input, &laid, width, first..end, glyphs));
+    }
+    if legend {
+        rows.push(cells(&glyphs.legend(width), Style::Dim));
     }
     if footer {
         rows.push(cells(
