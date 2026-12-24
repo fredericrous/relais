@@ -399,6 +399,7 @@ ticket here until it is resolved or moved into a programme of its own.
 - 2026-12-23, filed from fleet-orchestrator t62's answer: remove the old
   relais 0.115.0 keg once no process uses it
   ([rainy-magpie](rainy-magpie-brew-cleanup-old-relais.md)).
+- [nomad-lava](nomad-lava-the-rearm-rerun-drive-test-is-flaky-under-load.md) (2026-12-24, closed, #1359): `a_held_event_is_judged_again_once_by_the_pass_after_rearm_rerun` was flaky because it asserted too much. The drive's `settle` pages a held ticket whose run is already over, and the fake rerun ended at once, so the page count depended on host load. The fake run now waits for a gate file that the test creates after the starting pass has paged nothing; the drive is unchanged. Decided by agent (ADR-0080). No leftovers were filed.
 
 ## Handoff
 
