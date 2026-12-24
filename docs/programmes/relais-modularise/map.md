@@ -167,6 +167,15 @@ met: the build time after a one-line edit, and the size of the largest file.
   [windy-kelp](windy-kelp-skills-release-and-grh-pin-bump.md) and
   [solid-amulet](solid-amulet-chezmoi-applies-the-sweep-tool.md), each ahead of
   [raw-fabric](raw-fabric-this-machine-switches-to-greenlift.md) (its `blocked_by`).
+- Folded from [solid-amulet](solid-amulet-chezmoi-applies-the-sweep-tool.md)
+  (PR #1349, merged 2026-12-24): the sweep tool and run-fork matcher are
+  installed, and a full `chezmoi apply` was not run. Two machine-config leftovers
+  are filed in follow-ups as [nutmeg-vessel](../follow-ups/nutmeg-vessel-reconcile-dotfiles-source-with-live-machine-conf.md)
+  (reconcile the dotfiles source with live config) and
+  [weary-stork](../follow-ups/weary-stork-bring-live-chezmoi-checkout-to-main.md)
+  (bring the live chezmoi checkout to `main`). Both run before raw-fabric.
+  Its `blocked_by` names only tickets on this map, so the order is held in
+  those two tickets and here, not in raw-fabric's `blocked_by`.
 - Lessons: a slot-quiet host is not a quiet host; read the load, not only the
   slots. relais read fmt/clippy verdicts as absent on split runs; read the
   run's logs before deciding.
@@ -191,3 +200,5 @@ met: the build time after a one-line edit, and the size of the largest file.
 - [Split the four waived functions t35 moved](../follow-ups/humble-pear-split-the-four-waived-functions-t35-moved.md): past the Destination, which names the largest file, not function length. The four functions carry `holds-until: 2027-03-31` waivers.
 - [Add reasons to the herdr let _ = discards](../follow-ups/iron-branch-add-reasons-to-the-herdr-let-discards.md): past the Destination; ten discards moved unchanged, and reasons on them change no file size or build time.
 - [Add a header to each split child file](../follow-ups/shy-desert-add-a-header-to-each-split-child-file.md): past the Destination; a low-severity documentation finding on the 22 child files.
+- [Reconcile the dotfiles source with live machine config](../follow-ups/nutmeg-vessel-reconcile-dotfiles-source-with-live-machine-conf.md): past the Destination; dotfiles and this machine's live settings, not the relais crates.
+- [Bring the live chezmoi checkout to main](../follow-ups/weary-stork-bring-live-chezmoi-checkout-to-main.md): past the Destination; the machine's chezmoi checkout, not the relais crates.
