@@ -1,0 +1,353 @@
+//! `stranded.json`: what the pass remembers, per repository. It is replaced
+//! atomically, and a file that cannot be read is an error, never empty.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use greenlift_core::fsutil::write_atomic_with_mode;
+use serde::{Deserialize, Serialize};
+
+use super::{Attempt, Class};
+
+/// A failed head is left alone this long.
+const BACKOFF_SECS: i64 = 60 * 60;
+/// The failed pass in a row that pages.
+const PAGE_AT_FAILURES: u32 = 3;
+
+/// Why `stranded.json` could not be read or written.
+#[derive(Debug)]
+pub enum LedgerError {
+    Read {
+        path: PathBuf,
+        cause: io::Error,
+    },
+    Parse {
+        path: PathBuf,
+        cause: serde_json::Error,
+    },
+    Write {
+        path: PathBuf,
+        cause: io::Error,
+    },
+}
+
+impl fmt::Display for LedgerError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Read { path, cause } => write!(f, "read {}: {cause}", path.display()),
+            Self::Parse { path, cause } => write!(f, "parse {}: {cause}", path.display()),
+            Self::Write { path, cause } => write!(f, "write {}: {cause}", path.display()),
+        }
+    }
+}
+
+impl std::error::Error for LedgerError {}
+
+/// One branch as the last pass that read its repository judged it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Listed {
+    pub class: Class,
+    pub reason: String,
+    pub head: String,
+    pub pr: Option<u64>,
+    /// When this head was first seen (Unix seconds).
+    pub first_seen: i64,
+}
+
+/// What a pass found of one branch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Judged {
+    pub branch: String,
+    pub class: Class,
+    pub head: String,
+    pub pr: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+struct Failure {
+    at: i64,
+    count: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+struct Hold {
+    branch: String,
+    head: String,
+    reason: String,
+}
+
+/// A head the pass replaced by rebasing it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rebased {
+    pub old_head: String,
+    pub new_head: String,
+    pub patch_id: String,
+    pub old_reviewed: bool,
+}
+
+/// One repository's part of the document.
+// holds-until: failures, holds, reruns and rebases are never pruned — once
+// `stranded.json` passes 1 MiB, drop those whose head no branch lists
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Repository {
+    pub branches: BTreeMap<String, Listed>,
+    failed: BTreeMap<String, Failure>,
+    held: BTreeSet<Hold>,
+    reran: BTreeSet<String>,
+    rebased: Vec<Rebased>,
+    pub last_success: Option<i64>,
+    pub consecutive_failures: u32,
+}
+
+impl Repository {
+    /// How long `head` of `branch` has been seen; 0 for a new or moved head.
+    pub fn head_age_secs(&self, branch: &str, head: &str, now: i64) -> i64 {
+        self.branches
+            .get(branch)
+            .filter(|listed| listed.head == head)
+            .map_or(0, |listed| now.saturating_sub(listed.first_seen))
+    }
+
+    /// Replaces the branches with what a pass that read this repository
+    /// found. A head that stands keeps the time it was first seen.
+    pub fn replace_branches(&mut self, judged: Vec<Judged>, now: i64) {
+        self.branches = judged
+            .into_iter()
+            .map(|found| {
+                let age = self.head_age_secs(&found.branch, &found.head, now);
+                let listed = Listed {
+                    reason: found.class.reason(),
+                    class: found.class,
+                    head: found.head,
+                    pr: found.pr,
+                    first_seen: now.saturating_sub(age),
+                };
+                (found.branch, listed)
+            })
+            .collect();
+    }
+
+    pub fn step_failed(&mut self, head: &str, now: i64) {
+        let failure = self
+            .failed
+            .entry(head.to_string())
+            .or_insert(Failure { at: now, count: 0 });
+        failure.at = now;
+        failure.count = failure.count.saturating_add(1);
+    }
+
+    pub fn attempt(&self, head: &str, now: i64) -> Attempt {
+        match self.failed.get(head) {
+            Some(failure) if failure.count >= 2 => Attempt::NeedsSession,
+            Some(failure) if now.saturating_sub(failure.at) < BACKOFF_SECS => Attempt::BackingOff,
+            Some(_) | None => Attempt::Clear,
+        }
+    }
+
+    /// Records a hold; true the first time for this branch, head and reason,
+    /// which is when it is said and paged.
+    pub fn first_hold(&mut self, branch: &str, head: &str, reason: &str) -> bool {
+        self.held.insert(Hold {
+            branch: branch.to_string(),
+            head: head.to_string(),
+            reason: reason.to_string(),
+        })
+    }
+
+    pub fn was_rerun(&self, head: &str) -> bool {
+        self.reran.contains(head)
+    }
+
+    pub fn record_rerun(&mut self, head: &str) {
+        self.reran.insert(head.to_string());
+    }
+
+    pub fn record_rebase(&mut self, rebased: Rebased) {
+        self.rebased.push(rebased);
+    }
+
+    /// Whether the pass itself replaced `head`: a worktree still at it has
+    /// nothing unpushed.
+    pub fn replaced(&self, head: &str) -> bool {
+        self.rebased.iter().any(|rebased| rebased.old_head == head)
+    }
+
+    /// Whether `head` is a rebase of a reviewed head with the same patch.
+    pub fn rebased_reviewed(&self, head: &str, patch_id: &str) -> bool {
+        self.rebased.iter().any(|rebased| {
+            rebased.old_reviewed && rebased.new_head == head && rebased.patch_id == patch_id
+        })
+    }
+
+    pub fn pass_succeeded(&mut self, now: i64) {
+        self.last_success = Some(now);
+        self.consecutive_failures = 0;
+    }
+
+    /// Counts a failed pass; true on the one that pages, and on no other.
+    pub fn pass_failed(&mut self) -> bool {
+        self.consecutive_failures = self.consecutive_failures.saturating_add(1);
+        self.consecutive_failures == PAGE_AT_FAILURES
+    }
+}
+
+/// The document. A pass changes only the repositories it read.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ledger {
+    pub repos: BTreeMap<String, Repository>,
+}
+
+impl Ledger {
+    pub fn repository(&mut self, name: &str) -> &mut Repository {
+        self.repos.entry(name.to_string()).or_default()
+    }
+
+    /// The document at `path`; an absent file is an empty one.
+    pub fn load(path: &Path) -> Result<Self, LedgerError> {
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(cause) if cause.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(cause) => {
+                return Err(LedgerError::Read {
+                    path: path.to_path_buf(),
+                    cause,
+                })
+            }
+        };
+        serde_json::from_str(&text).map_err(|cause| LedgerError::Parse {
+            path: path.to_path_buf(),
+            cause,
+        })
+    }
+
+    /// Replaces the file at `path`, whose directory exists.
+    pub fn store(&self, path: &Path) -> Result<(), LedgerError> {
+        let failed = |cause: io::Error| LedgerError::Write {
+            path: path.to_path_buf(),
+            cause,
+        };
+        let text = serde_json::to_string_pretty(self).map_err(|cause| failed(cause.into()))?;
+        write_atomic_with_mode(path, &text, Some(0o600)).map_err(failed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use greenlift_core::test_support::temp_dir;
+
+    fn judged(branch: &str, head: &str) -> Judged {
+        Judged {
+            branch: branch.into(),
+            class: Class::NoPr,
+            head: head.into(),
+            pr: None,
+        }
+    }
+
+    #[test]
+    fn replacing_one_repository_keeps_the_other_on_disk() {
+        let dir = temp_dir("stranded-ledger");
+        let path = dir.join("stranded.json");
+        assert_eq!(Ledger::load(&path).expect("absent"), Ledger::default());
+        let mut ledger = Ledger::default();
+        ledger
+            .repository("a")
+            .replace_branches(vec![judged("x", "1")], 10);
+        ledger
+            .repository("b")
+            .replace_branches(vec![judged("y", "2")], 10);
+        ledger.store(&path).expect("store");
+        let mut read = Ledger::load(&path).expect("load");
+        read.repository("a")
+            .replace_branches(vec![judged("z", "3")], 20);
+        read.store(&path).expect("store");
+        let read = Ledger::load(&path).expect("load");
+        assert_eq!(read.repos["a"].branches.keys().collect::<Vec<_>>(), ["z"]);
+        assert_eq!(read.repos["b"], ledger.repos["b"]);
+        std::fs::remove_dir_all(&dir).ok(); // best-effort scratch cleanup
+    }
+
+    #[test]
+    fn an_unreadable_file_is_an_error() {
+        let dir = temp_dir("stranded-unreadable");
+        let path = dir.join("stranded.json");
+        std::fs::write(&path, "not json").expect("write");
+        assert!(matches!(
+            Ledger::load(&path),
+            Err(LedgerError::Parse { .. })
+        ));
+        assert!(matches!(Ledger::load(&dir), Err(LedgerError::Read { .. })));
+        std::fs::remove_dir_all(&dir).ok(); // best-effort scratch cleanup
+    }
+
+    #[test]
+    fn first_seen_stands_with_the_head_and_resets_when_it_moves() {
+        let mut repo = Repository::default();
+        repo.replace_branches(vec![judged("x", "1")], 10);
+        repo.replace_branches(vec![judged("x", "1")], 50);
+        assert_eq!(repo.branches["x"].first_seen, 10);
+        assert_eq!(repo.head_age_secs("x", "1", 70), 60);
+        assert_eq!(repo.head_age_secs("x", "2", 70), 0);
+        repo.replace_branches(vec![judged("x", "2")], 90);
+        assert_eq!(repo.branches["x"].first_seen, 90);
+    }
+
+    #[test]
+    fn a_failed_head_waits_an_hour_and_fails_only_twice() {
+        let mut repo = Repository::default();
+        assert_eq!(repo.attempt("h", 0), Attempt::Clear);
+        repo.step_failed("h", 100);
+        assert_eq!(repo.attempt("h", 100 + 3599), Attempt::BackingOff);
+        assert_eq!(repo.attempt("h", 100 + 3600), Attempt::Clear);
+        assert_eq!(repo.attempt("other", 100), Attempt::Clear);
+        repo.step_failed("h", 9000);
+        assert_eq!(repo.attempt("h", 1_000_000), Attempt::NeedsSession);
+    }
+
+    #[test]
+    fn a_hold_is_said_once_per_head_and_reason() {
+        let mut repo = Repository::default();
+        assert!(repo.first_hold("x", "1", "dirty"));
+        assert!(!repo.first_hold("x", "1", "dirty"));
+        assert!(repo.first_hold("x", "1", "held: ask"));
+        assert!(repo.first_hold("x", "2", "dirty"));
+        assert!(repo.first_hold("y", "1", "dirty"));
+    }
+
+    #[test]
+    fn a_rerun_and_a_rebase_are_remembered_by_head() {
+        let mut repo = Repository::default();
+        assert!(!repo.was_rerun("h"));
+        repo.record_rerun("h");
+        assert!(repo.was_rerun("h"));
+        for (old, new, old_reviewed) in [("a", "b", true), ("c", "d", false)] {
+            repo.record_rebase(Rebased {
+                old_head: old.into(),
+                new_head: new.into(),
+                patch_id: "p".into(),
+                old_reviewed,
+            });
+        }
+        assert!(repo.replaced("a") && repo.replaced("c") && !repo.replaced("b"));
+        assert!(repo.rebased_reviewed("b", "p"));
+        assert!(!repo.rebased_reviewed("b", "q"));
+        assert!(!repo.rebased_reviewed("d", "p"));
+    }
+
+    #[test]
+    fn the_third_failed_pass_pages_and_only_the_third() {
+        let mut repo = Repository::default();
+        let pages: Vec<bool> = (0..5).map(|_| repo.pass_failed()).collect();
+        assert_eq!(pages, [false, false, true, false, false]);
+        repo.pass_succeeded(42);
+        assert_eq!(
+            (repo.last_success, repo.consecutive_failures),
+            (Some(42), 0)
+        );
+        assert!(!repo.pass_failed());
+    }
+}
