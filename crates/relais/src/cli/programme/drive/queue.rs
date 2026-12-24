@@ -301,7 +301,7 @@ fn host_view(
             free: host.free,
             launched: 0,
             outside_demand: outside.ready,
-            cushion: capacity::cushion(!outside.slugs.is_empty(), host.slot_cap()),
+            cushion: capacity::cushion(&outside.slugs, host.slot_cap()),
         },
         asking: outside.slugs,
     })

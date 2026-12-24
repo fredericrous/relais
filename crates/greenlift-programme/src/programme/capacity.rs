@@ -192,10 +192,10 @@ impl Host {
     }
 }
 
-/// The places kept free of a standing map while a ticket driver is live: 1
-/// where the slot cap is 2 or more.
-pub fn cushion(ticket_driver_live: bool, slot_cap: u32) -> u32 {
-    u32::from(ticket_driver_live && slot_cap >= 2)
+/// The places kept free of a standing map while any of `ticket_maps` asks
+/// for some: 1 where the slot cap is 2 or more.
+pub fn cushion(ticket_maps: &[String], slot_cap: u32) -> u32 {
+    u32::from(!ticket_maps.is_empty() && slot_cap >= 2)
 }
 
 /// The whole answer: `free` for the asking map, and what it was judged from.
@@ -262,7 +262,7 @@ pub fn judge(
     let (ready, cushion, yielded_to) = match priority {
         Priority::Ticket => (0, 0, Vec::new()),
         Priority::Standing => {
-            let kept = cushion(!demand.from.is_empty(), slot_cap);
+            let kept = cushion(&demand.from, slot_cap);
             (demand.ready, kept, demand.from)
         }
     };
