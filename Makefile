@@ -27,9 +27,9 @@ toolchain:
 ## The two binaries `greenspotter check` needs. CI installs the same
 ## versions (.github/workflows/ci.yaml, "install greenspotter and
 ## ast-grep") and then runs `make lint-tools`, so the two pins cannot drift.
-GREENSPOTTER_VERSION := greenspotter 0.22.1
+GREENSPOTTER_VERSION := greenspotter 0.24.0
 AST_GREP_VERSION := ast-grep 0.51.0
-GREENSPOTTER_INSTALL := https://github.com/greenharness/greenspotter/releases/tag/v0.22.1
+GREENSPOTTER_INSTALL := https://github.com/greenharness/greenspotter/releases/tag/v0.24.0
 AST_GREP_INSTALL := https://github.com/ast-grep/ast-grep/releases/tag/0.51.0
 
 ## Fails in about a second, naming each tool that is missing or at another

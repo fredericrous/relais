@@ -89,8 +89,8 @@ jobs:
       # download, before the checksum.
       - name: install greenspotter and ast-grep
         env:
-          GREENSPOTTER: "0.22.1"
-          GREENSPOTTER_SHA256: 2d41aaa2fe2b442d1a282784476924e2f8c74e6ad4c08d348927deb36403442f
+          GREENSPOTTER: "0.24.0"
+          GREENSPOTTER_SHA256: 6f1d61ae09d1bdcefdcb7ef405c3c07c13dff481f40c662dc331dce8bee57f8a
           AST_GREP: "0.51.0"
           AST_GREP_SHA256: a7eead5552d3a8daad70f5d50d935da44bd0c138e946b5b0a96b1d38169fa639
           GH_TOKEN: ${{ github.token }}
