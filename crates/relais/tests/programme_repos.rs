@@ -689,6 +689,10 @@ fn a_worktree_whose_files_went_before_its_git_file_leaves_the_main_checkouts() {
         worktree.join(".git").exists() && !worktree.join("docs/programmes/p").exists(),
         "the wrapper never fired: {stdout}{stderr}"
     );
+    assert!(
+        stderr.contains("reading what the main checkout resolves"),
+        "{stderr}"
+    );
     assert_eq!(code, 0, "{stdout}{stderr}");
     assert!(stdout.contains("alpha/p: launched t1"), "{stdout}{stderr}");
 }

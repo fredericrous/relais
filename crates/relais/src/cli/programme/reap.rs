@@ -221,10 +221,13 @@ fn list_maps(gate: &Gate, root: &Path) -> Result<(Vec<MapRef>, bool), CliError> 
                         skipped.display()
                     );
                 }
-                failed |= !listed.unreadable.is_empty();
+                failed |= !listed.unreadable.is_empty() || !listed.out_of_files.is_empty();
                 maps.extend(listed.found.into_iter().map(MapRef::Listed));
             }
-            Err(error) => eprintln!("relais: {}: {error}", repo.display()),
+            Err(error) => {
+                eprintln!("relais: {}: {error}", repo.display());
+                failed = true;
+            }
         }
     }
     Ok((maps, failed))

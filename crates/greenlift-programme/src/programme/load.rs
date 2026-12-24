@@ -941,6 +941,25 @@ mod tests {
     }
 
     #[test]
+    fn a_file_gone_while_git_stands_is_a_removal_and_a_file_not_read_is_not() {
+        let checkout = committed_repo("load-lost");
+        let read = |kind: std::io::ErrorKind| ProgrammeError::Read {
+            path: checkout.join("docs/programmes/p/t1.md"),
+            cause: kind.into(),
+        };
+        let gone = read(std::io::ErrorKind::NotFound);
+        let refused = read(std::io::ErrorKind::PermissionDenied);
+        let no_files = ProgrammeError::OutOfFiles {
+            repo: checkout.to_path_buf(),
+        };
+        assert!(lost_to_a_removal(&gone, &checkout));
+        assert!(!lost_to_a_removal(&refused, &checkout));
+        std::fs::remove_dir_all(checkout.join(".git")).expect("remove");
+        assert!(lost_to_a_removal(&refused, &checkout));
+        assert!(!lost_to_a_removal(&no_files, &checkout));
+    }
+
+    #[test]
     fn a_missing_origin_and_an_unborn_head_read_as_before() {
         let repo = committed_repo("load-no-origin");
         let gate = Gate::new(4);

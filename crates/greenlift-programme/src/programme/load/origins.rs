@@ -545,11 +545,8 @@ impl Found {
             Ok(programme) => return Ok((programme, Vec::new())),
             Err(error) => error,
         };
-        // A removal under way takes the files before `.git`.
-        let file_gone = matches!(&error, ProgrammeError::Read { cause, .. }
-            if cause.kind() == std::io::ErrorKind::NotFound);
         let linked = self.source == Source::WorkingTree && self.checkout != self.repo;
-        if error.is_out_of_files() || !linked || !(file_gone || is_removed(&self.checkout)) {
+        if !linked || !lost_to_a_removal(&error, &self.checkout) {
             return Err(error);
         }
         let main = Located {
@@ -558,7 +555,22 @@ impl Found {
             slug: self.slug.clone(),
             dir: self.main_dir(),
         };
-        let resolved = resolve(gate, &main)?;
+        let mut resolved = resolve(gate, &main)?;
+        if !is_removed(&self.checkout) {
+            resolved.notes.push(format!(
+                "{}: {error}; reading what the main checkout resolves",
+                self.dir().display()
+            ));
+        }
         Ok((resolved.found.load(gate)?, resolved.notes))
     }
+}
+
+/// Whether `error`, met reading a linked worktree, is what its removal causes.
+/// A removal under way takes the files before `.git`, so a file gone between
+/// the listing and its read counts while `.git` still stands.
+pub(super) fn lost_to_a_removal(error: &ProgrammeError, checkout: &Path) -> bool {
+    let file_gone = matches!(error, ProgrammeError::Read { cause, .. }
+        if cause.kind() == std::io::ErrorKind::NotFound);
+    !error.is_out_of_files() && (file_gone || is_removed(checkout))
 }
