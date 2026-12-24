@@ -571,8 +571,8 @@ fn emit(out: &mut impl Write, event: &Value) -> io::Result<()> {
 
 /// Poll until a stdout write fails or the parent changes. Never reads
 /// stdin. The dead reader shows as a failed write, which the heartbeat
-/// guarantees within 5 s; the first one goes out at once. The pace is the
-/// [`Pacer`]'s: 250 ms while anything happens, 1 s once nothing has.
+/// guarantees within 5 s; the first one goes out at once. The wait between
+/// polls is 250 ms while anything happens, 1 s once nothing has.
 pub fn watch(dir: &Path, out: &mut impl Write) -> io::Result<()> {
     let parent = procs::parent_pid();
     let mut runs = Runs::new();

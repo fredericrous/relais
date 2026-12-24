@@ -36,7 +36,7 @@ code:
 - A quiet run's end removes it from the pane.
 - Watching never changes a quiet run; it only clears the registry entry of a run that ended or whose process is gone.
 - Only a session that draws runs a watcher: every reader of its lines is the pane, the status line or its toast.
-- An idle watcher costs little: it polls once a second after 2 s without an event, and reads an entry file again only when it changed. A new run is still shown within 1 s.
+- An idle watcher costs little: it polls once a second after 2 s without an event, and reads an entry file again only when it changed. A new run is still announced to the plugin within 1 s.
 
 ## Notes
 
