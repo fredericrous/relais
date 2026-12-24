@@ -1,0 +1,113 @@
+---
+status: active
+branch: prog/follow-ups/blue-thorn-ticket-id-tests-still-missing
+repos: [relais]
+adrs: []
+ticket: relais:follow-ups/blue-thorn-ticket-id-tests-still-missing
+plan-id: p-01MAJYQ6HV5QXMYYR6040WPW1T
+---
+# Ticket id tests still missing
+
+## Review panel
+👉 **Decide:** none — approved by the programme's approval (ticket session).
+📍 relais · 1 phase · next: Phase 1. Panel: backend, lang:rust, platform, tui, unix (sonnet). ⚠ codex: usage limit until 2026-12-26, not run.
+**Changed by review:** the hook test's environment is fixed; the mutants job installs greengate too; the skip is visible.
+**Verdicts:** 3 approve, 2 approve-with-changes; 3 carried into implementation; words 623 → 796 (×1.28); remove 0, merge 0.
+📄 Full reviews: [reviews](2026-12-24-ticket-id-tests-still-missing.reviews.md)
+
+## Picture
+
+```
+new test                      real thing it crosses
+----------------------------  -----------------------------------------
+ref-only push, session tree   git push -> greengate pre-push -> origin
+expired id                    old ref on origin -> refused -> redraw
+unmerged branch's id          ref on origin, no file here -> redraw
+lost server-side race         origin's ref lock held -> redraw
+```
+
+Each test runs the real `relais` binary against a local bare origin.
+
+## Goal
+The ticket-id allocator plan (`docs/plans/2026-12-18-ticket-id-allocator.md`)
+listed three Phase 1 tests that were never written, and kept on purpose a
+behaviour its review questioned. Write the three tests, and pin the kept
+behaviour in a fourth that says why.
+
+## Non-goals
+- No change to the allocator, its exit codes or its messages.
+- No change to greengate.
+
+## Code review
+- relais: backend, lang:rust, platform (unix, tui left out: tests and CI only, no command or output changes)
+
+## Behaviour
+1. **Ref-only push through the real hook.** In a repository where
+   `greengate init` installed the hooks, with a trusted `greengate.conf`
+   declaring a blocking pre-push check that always fails, `new-ticket` run from
+   a linked worktree exits 0 and its ref is on origin. The control: a branch
+   push from the same worktree is refused, and its output names that check.
+   Without the control the test would pass with no hook installed.
+   `init`, `trust`, `new-ticket` and the control push share one environment:
+   `HOME`, `XDG_CONFIG_HOME` and `GIT_CONFIG_GLOBAL` under the scratch directory,
+   so the developer's trust store is never written, and `GIT_HOOKS_BIN` set to the
+   chosen greengate, which the hook shim reads first. The control push does not use
+   the `git()` helper, which disables hooks.
+2. **An expired reservation is not reused.** The pair the seed draws first is
+   already held by a reservation dated 2020-01-01, which `ids` prints as
+   `expired`. `new-ticket` with that seed exits 0 with `tries=2` and another
+   pair, and the old ref still points at the same commit.
+3. **An unmerged branch's id is not handed out again.** A ticket is committed
+   and pushed on `feature` only. Back on the default branch, where its file does
+   not exist, the same seed gives `tries=2` and another pair.
+4. **A lost server-side race redraws.** Origin holds the lock file of the first
+   drawn ref, as a concurrent push does, so git answers `cannot lock ref` or
+   `failed to update ref`. `new-ticket` exits 0 with `tries=2`. The test's comment
+   says why this counts as taken: it is what the loser of two simultaneous
+   creates sees after the lease check passed, a redraw always cures it, and
+   when the cause is something else the cost is bounded by `MAX_TRIES`.
+
+**When greengate is missing** (`code.test-skip-in-ci`, ADR-0117): test 1 skips on
+a laptop and fails when `CI=true` or `REQUIRE_TEST_DEPS=true`. Both messages say
+that greengate is missing, where it was looked for, and the fix; the failure also names
+the variable that made it fatal. The skip line goes through `std::io::stderr()`, which
+libtest does not capture, so plain `cargo test` shows it.
+The helper is `test_deps.rs`, declared `#[cfg(unix)]` because its only caller is
+unix-only and the Windows clippy step refuses dead code. It has only the missing-dependency kind: relais's
+platform cases are `#[cfg(unix)]`, so the second helper would have no caller.
+
+**In CI** `scripts/ci-install-greengate.sh` downloads greengate 6.24.0, pinned by
+sha256, and passes its path as `RELAIS_TEST_GREENGATE`. The macOS and Ubuntu test legs
+run it, and so does the mutants job, which runs the whole suite with `CI=true`. It stays off `PATH`, so the
+rest of the suite keeps running with no sibling tool present
+(`harness.standalone-tools`, ADR-0073). Locally the test takes greengate from `PATH`.
+A set `RELAIS_TEST_GREENGATE` is final: when it names no executable, greengate is
+missing and `PATH` is not searched.
+
+## Phases
+- [ ] Phase 1 — the four tests and the helper:
+  `crates/relais/tests/it/programme_ids.rs`,
+  `crates/relais/tests/it/common/test_deps.rs`,
+  `crates/relais/tests/it/common/mod.rs`; the pinned download:
+  `scripts/ci-install-greengate.sh`, `.github/workflows/ci.yaml`,
+  `.github/workflows/mutants.yaml`.
+
+## Verification
+- Run the four tests → all pass; no `SKIPPED (missing dependency)` line.
+- Mutation: drop `failed to update ref` and `cannot lock ref` from `TAKEN` in
+  `ids.rs` → test 4 fails, the other three pass (the
+  `classify` unit test fails too); restored.
+- Mutation: remove `--force-with-lease` and force the push in `ids.rs` → tests 2 and 3
+  fail; restored.
+- `RELAIS_TEST_GREENGATE=/nonexistent` with `REQUIRE_TEST_DEPS=true` → test 1 fails and
+  names the variable; with neither variable set to true → it skips and says so.
+- Test 1 with `GIT_HOOKS_BIN=/usr/bin/false` in the parent shell → passes.
+- `make lint-windows` → exits 0.
+- The CI logs of the macOS and Ubuntu legs, read before the merge, show test 1 as `ok`.
+  A leg skipped on a signature does not count.
+
+## Decision log
+- 2026-12-24 — CI installs greengate rather than skipping, because ADR-0117 makes
+  a missing tool a failure in CI (decided-by: agent, ADR-0080).
+
+<!-- panel: repos=relais reviewers=backend,lang:rust,platform,tui,unix body-sha=e9313fafc534 -->
