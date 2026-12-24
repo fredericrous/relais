@@ -1,6 +1,7 @@
 ---
 id: watch-host-slots
 code:
+  - crates/relais/src/cli/event_runs.rs
   - crates/relais/src/cli/host_slots.rs
   - crates/relais/src/cli/slots/
   - crates/relais/src/cli/tui/

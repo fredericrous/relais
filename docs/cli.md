@@ -43,12 +43,13 @@ for events (a ticket's report, an end with no report, a drained map) that are al
 now, over every programme, against the host's cap for them: the slot cap plus the
 session headroom. It is the count a drive pass uses before it starts one; a run older
 than 6 hours is not counted. `RELAIS_DRIVE_SESSION_HEADROOM` set for the drive only,
-or for the viewer only, gives them different caps. `event runs: 4 of 5, 1 unreadable`
-means that one programme's record could not be read and is not in the count; `--once`
-names it on stderr, as the full-screen row says when it is wide enough. The row is
-read at most every 5 seconds. It is left out, never zero, when the count or the cap is
-unknown (no state directory, its `drive` directory cannot be listed, or the slot pool
-cannot be read) and while the slots shown are stale.
+or for the viewer only, gives them different caps.
+`event runs: 4 of 5 (1 map unreadable)` means that one programme's record could not be
+read and is not in the count; `--once` names it on stderr, as the full-screen row says
+when it is wide enough. The row is read at most every 5 seconds. It is left out, never
+zero, when the count or the cap is unknown (no state directory, its `drive` directory
+cannot be listed, or the slot pool cannot be read) and while the slots shown are
+stale.
 
 - On a terminal at both stdin and stdout it runs full-screen and refreshes
   every second. `?` lists the keys (any key closes the list), `q` quits, any

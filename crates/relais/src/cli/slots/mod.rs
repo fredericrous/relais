@@ -15,7 +15,7 @@ use greenlift_programme::programme::capacity::{LoadGate, LoadShut};
 use greenlift_programme::programme::render::{Cell, GlyphSet};
 
 use super::event_runs::{read_event_runs, uncounted_warnings};
-use super::host_slots::{resolve_host_pool, session_headroom, slot_settings, NoSlots};
+use super::host_slots::{resolve_host_pool, session_headroom, slot_cap, slot_settings, NoSlots};
 use super::stdout::print_stdout;
 use super::tui::{dimension, glyph_set, interactive_terminal, measured_terminal_size};
 use super::{CliError, CliOutcome};
@@ -405,7 +405,7 @@ fn event_runs() -> EventRunsRead {
 }
 
 fn event_runs_in(state_dir: &Path) -> EventRunsRead {
-    let now = read_event_runs(state_dir);
+    let now = read_event_runs(state_dir, slot_cap);
     let mut warnings = uncounted_warnings(&now.live);
     if let Err(no_slots) = &now.cap {
         warnings.push(format!(
@@ -425,9 +425,9 @@ fn event_runs_in(state_dir: &Path) -> EventRunsRead {
     EventRunsRead { row, warnings }
 }
 
-/// Says `line` on stderr. With stderr closed there is nobody to tell.
+/// Says `line` on stderr.
 fn warn(line: &str) {
-    let _ = writeln!(std::io::stderr(), "{line}");
+    let _ = writeln!(std::io::stderr(), "{line}"); // stderr closed: nobody to tell
 }
 
 fn now_ms() -> u128 {

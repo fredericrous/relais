@@ -40,7 +40,7 @@ type Reader<T> = Arc<dyn Fn() -> Option<T> + Send + Sync>;
 struct Background<T> {
     read: Reader<T>,
     /// `None` before the first read ends and after a failed one.
-    value: Option<T>,
+    reading: Option<T>,
     pending: Option<Receiver<Option<T>>>,
     started: Option<Instant>,
 }
@@ -49,7 +49,7 @@ impl<T: Send + 'static> Background<T> {
     fn new(read: Reader<T>) -> Self {
         Self {
             read,
-            value: None,
+            reading: None,
             pending: None,
             started: None,
         }
@@ -60,13 +60,13 @@ impl<T: Send + 'static> Background<T> {
     fn refresh(&mut self, now: Instant) {
         if let Some(pending) = &self.pending {
             match pending.try_recv() {
-                Ok(value) => {
-                    self.value = value;
+                Ok(reading) => {
+                    self.reading = reading;
                     self.pending = None;
                 }
                 Err(TryRecvError::Empty) => return,
                 Err(TryRecvError::Disconnected) => {
-                    self.value = None;
+                    self.reading = None;
                     self.pending = None;
                 }
             }
@@ -177,12 +177,12 @@ impl Viewer<'_> {
         // A stale read's holders say nothing about a fresh process table.
         let table = self
             .outside
-            .value
+            .reading
             .as_deref()
             .filter(|_| self.failure.is_none());
         let context = Context {
             outside: outside_count(table, &good.pools),
-            event_runs: self.event_runs.value.filter(|_| self.failure.is_none()),
+            event_runs: self.event_runs.reading.filter(|_| self.failure.is_none()),
             home: self.home.as_deref(),
             now_ms: now_ms(),
             updated: &good.updated,
@@ -414,7 +414,7 @@ mod tests {
             }
         };
         let mut viewer = viewer(&source);
-        viewer.outside.value = Some(outside::parse("9 1 cargo\n"));
+        viewer.outside.reading = Some(outside::parse("9 1 cargo\n"));
         let shown = |viewer: &Viewer<'_>| {
             viewer.rows((80, 24)).iter().any(|row| {
                 let text: String = row.iter().map(|cell| cell.ch).collect();
@@ -446,13 +446,13 @@ mod tests {
         let start = Instant::now();
         viewer.outside.refresh(start);
         settle(&mut viewer.outside, start);
-        assert!(viewer.outside.value.is_some());
+        assert!(viewer.outside.reading.is_some());
         viewer.outside.refresh(start + Duration::from_secs(4));
         assert!(viewer.outside.pending.is_none());
         let later = start + SCAN_EVERY;
         viewer.outside.refresh(later);
         settle(&mut viewer.outside, later);
-        assert!(viewer.outside.value.is_none());
+        assert!(viewer.outside.reading.is_none());
         assert_eq!(scans.load(std::sync::atomic::Ordering::SeqCst), 2);
     }
 

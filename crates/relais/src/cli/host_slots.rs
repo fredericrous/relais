@@ -5,7 +5,6 @@
 use std::path::PathBuf;
 
 use greenlift_policy::policy::MachineSettings;
-use greenlift_programme::programme::capacity::Slots;
 use greenlift_verify::verify::{host_plan, host_queue_for, HostQueue};
 
 /// machine.toml's two slot settings, `[resources] host_slots` and
@@ -129,26 +128,10 @@ pub(crate) fn resolve_host_pool(
     }
 }
 
-/// A count the crate gives as `usize`, as the JSON's `u32`. A host never
-/// holds 2^32 slots; the clamp only keeps the conversion total.
-fn count(slot_count: usize) -> u32 {
-    u32::try_from(slot_count).unwrap_or(u32::MAX)
-}
-
-/// The laptop's slots under `settings`, or why none can be read.
-pub(crate) fn read_slots(settings: &SlotSettings) -> Result<Slots, NoSlots> {
-    let (dir, sizing, machine) = resolve_host_pool(settings)?;
-    // A busy admission lock is not an error: the crate then reads every
-    // slot's record without probing, so `held_by_others` can only be high.
-    greenharness_slots::status_in_on(&dir, sizing, machine)
-        .map(|status| Slots {
-            cap: status.cap,
-            holder_sessions: status.holders.into_iter().map(|h| h.session).collect(),
-            unknown: count(status.unknown),
-            waiting: count(status.waiting),
-            source: format!("greenharness-slots {}", dir.display()),
-        })
-        .map_err(|error| NoSlots::Unusable(format!("reading {}: {error}", dir.display())))
+/// The slot cap under `settings`, or why there is no pool. It reads no slot,
+/// so a viewer can ask often without holding the admission lock.
+pub(crate) fn slot_cap(settings: &SlotSettings) -> Result<u32, NoSlots> {
+    resolve_host_pool(settings).map(|(_, sizing, machine)| sizing.cap_for(machine.cores))
 }
 
 /// The session headroom the environment or `settings` give, with its warning.

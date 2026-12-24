@@ -12,11 +12,11 @@ use std::path::Path;
 
 use crate::cli::event_runs::{read_event_runs, uncounted_warnings};
 use crate::cli::host_slots::{
-    read_slots, resolve_host_pool, session_headroom, slot_settings, NoSlots, SlotSettings,
+    resolve_host_pool, session_headroom, slot_settings, NoSlots, SlotSettings,
 };
 use crate::cli::slots::{load_gate, SlotsReadError};
 use greenlift_programme::programme::capacity::{
-    self, Capacity, Demand, HostReading, LoadGate, Priority,
+    self, Capacity, Demand, HostReading, LoadGate, Priority, Slots,
 };
 use greenlift_programme::programme::claim::ClaimKey;
 use greenlift_programme::programme::drive::{EventHost, HostCount};
@@ -27,6 +27,28 @@ use super::{
     claim_io, claim_store, now_unix, print_stdout, programme_error, resolve_dir, CliError,
     CliOutcome, Fetch, Format,
 };
+
+/// A count the crate gives as `usize`, as the JSON's `u32`. A host never
+/// holds 2^32 slots; the clamp only keeps the conversion total.
+fn count(slot_count: usize) -> u32 {
+    u32::try_from(slot_count).unwrap_or(u32::MAX)
+}
+
+/// The laptop's slots under `settings`, or why none can be read.
+fn read_slots(settings: &SlotSettings) -> Result<Slots, NoSlots> {
+    let (dir, sizing, machine) = resolve_host_pool(settings)?;
+    // A busy admission lock is not an error: the crate then reads every
+    // slot's record without probing, so `held_by_others` can only be high.
+    greenharness_slots::status_in_on(&dir, sizing, machine)
+        .map(|status| Slots {
+            cap: status.cap,
+            holder_sessions: status.holders.into_iter().map(|h| h.session).collect(),
+            unknown: count(status.unknown),
+            waiting: count(status.waiting),
+            source: format!("greenharness-slots {}", dir.display()),
+        })
+        .map_err(|error| NoSlots::Unusable(format!("reading {}: {error}", dir.display())))
+}
 
 /// The load gate of the host slots' pool ([`load_gate`]), unknown with no
 /// pool: the answer's fallback says why.
@@ -67,7 +89,9 @@ impl HostNow {
 
 impl EventHost for HostNow {
     fn count(&self) -> HostCount {
-        let now = read_event_runs(&self.state_dir);
+        let now = read_event_runs(&self.state_dir, |settings| {
+            read_slots(settings).map(|slots| slots.cap)
+        });
         for line in now.settings_warning.iter().chain(&now.headroom_warning) {
             eprintln!("{line}");
         }

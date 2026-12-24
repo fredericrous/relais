@@ -347,7 +347,7 @@ fn outside_line(outside: usize) -> String {
 }
 
 /// Where the live viewer sends a person for the unreadable stores' paths.
-const UNREADABLE_HINT: &str = " (named by relais slots --once)";
+const UNREADABLE_HINT: &str = " (see relais slots --once)";
 
 fn event_runs_row(runs: EventRunsView, surface: Surface, width: usize) -> Vec<Cell> {
     let EventRunsView {
@@ -359,7 +359,8 @@ fn event_runs_row(runs: EventRunsView, surface: Surface, width: usize) -> Vec<Ce
     let mut text = if unreadable == 0 {
         format!("event runs: {live} of {cap} running")
     } else {
-        format!("event runs: {live} of {cap}, {unreadable} unreadable")
+        let maps = if unreadable == 1 { "map" } else { "maps" };
+        format!("event runs: {live} of {cap} ({unreadable} {maps} unreadable)")
     };
     if unreadable > 0 && surface == Surface::Live && text.len() + UNREADABLE_HINT.len() <= width {
         text.push_str(UNREADABLE_HINT);
@@ -516,8 +517,9 @@ pub(crate) fn frame(
     // First, so a long queue never pushes it off the screen.
     let mut body: Vec<Vec<Cell>> = context
         .event_runs
-        .map(|runs| event_runs_row(runs, context.surface, width))
+        .map(|runs| [event_runs_row(runs, context.surface, width), blank(width)])
         .into_iter()
+        .flatten()
         .collect();
     for (index, pool) in pools.iter().enumerate() {
         if index > 0 {
@@ -1082,7 +1084,8 @@ mod tests {
             let rows = with_event_runs(&pools, (80, 24), event_runs(live, 5, 0));
             assert_eq!(text(&rows)[1], format!("event runs: {live} of 5 running"));
             assert_eq!(rows[1][0].style, style, "{live} of 5");
-            assert_eq!(text(&rows)[2], "host slots  0 of 1 running");
+            assert_eq!(text(&rows)[2], "");
+            assert_eq!(text(&rows)[3], "host slots  0 of 1 running");
         }
     }
 
@@ -1090,7 +1093,9 @@ mod tests {
     fn an_unreadable_store_drops_the_word_running_and_fits_forty_columns() {
         let pools = [pool(1, vec![], vec![])];
         let rows = with_event_runs(&pools, (40, 24), event_runs(4, 5, 1));
-        assert_eq!(text(&rows)[1], "event runs: 4 of 5, 1 unreadable");
+        assert_eq!(text(&rows)[1], "event runs: 4 of 5 (1 map unreadable)");
+        let rows = with_event_runs(&pools, (40, 24), event_runs(4, 5, 2));
+        assert_eq!(text(&rows)[1], "event runs: 4 of 5 (2 maps unreadable)");
     }
 
     #[test]
@@ -1100,10 +1105,10 @@ mod tests {
         context.surface = Surface::Live;
         let row =
             |width| text(&frame(&[pool(1, vec![], vec![])], &context, (width, 24)))[1].clone();
-        assert_eq!(row(40), "event runs: 4 of 5, 1 unreadable");
+        assert_eq!(row(40), "event runs: 4 of 5 (1 map unreadable)");
         assert_eq!(
             row(80),
-            "event runs: 4 of 5, 1 unreadable (named by relais slots --once)"
+            "event runs: 4 of 5 (1 map unreadable) (see relais slots --once)"
         );
     }
 

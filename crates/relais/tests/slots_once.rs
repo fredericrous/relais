@@ -259,7 +259,7 @@ fn once_keeps_the_row_with_a_corrupt_store_and_names_it_on_stderr() {
     let frame = text(&out.stdout);
     assert_eq!(
         event_run_row(&frame),
-        Some("event runs: 1 of 3, 1 unreadable"),
+        Some("event runs: 1 of 3 (1 map unreadable)"),
         "{frame}"
     );
     assert!(stderr.contains(corrupt.to_str().expect("utf8")), "{stderr}");

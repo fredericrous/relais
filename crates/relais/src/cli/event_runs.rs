@@ -6,7 +6,7 @@ use std::path::Path;
 
 use greenlift_programme::programme::drive::{live_event_runs, Entry, LiveRuns};
 
-use super::host_slots::{read_slots, session_headroom, slot_settings, NoSlots};
+use super::host_slots::{session_headroom, slot_settings, NoSlots, SlotSettings};
 
 /// Whether an event run's process lives.
 pub(crate) fn alive(entry: &Entry) -> bool {
@@ -25,14 +25,18 @@ pub(crate) struct EventRunsNow {
     pub(crate) headroom_warning: Option<String>,
 }
 
-/// Reads the count the drive's cap on event runs uses. It prints nothing: the
-/// live viewer calls it behind its full screen.
-pub(crate) fn read_event_runs(state_dir: &Path) -> EventRunsNow {
+/// Reads the count the drive's cap on event runs uses, over the slot cap
+/// `slot_cap` gives. It prints nothing: the live viewer calls it behind its
+/// full screen.
+pub(crate) fn read_event_runs(
+    state_dir: &Path,
+    slot_cap: impl FnOnce(&SlotSettings) -> Result<u32, NoSlots>,
+) -> EventRunsNow {
     let (settings, settings_warning) = slot_settings();
     let (headroom, headroom_warning) = session_headroom(&settings);
     let now = chrono::Utc::now().timestamp();
     EventRunsNow {
-        cap: read_slots(&settings).map(|slots| slots.cap.saturating_add(headroom)),
+        cap: slot_cap(&settings).map(|cap| cap.saturating_add(headroom)),
         live: live_event_runs(state_dir, now, &alive),
         settings_warning,
         headroom_warning,
@@ -44,13 +48,15 @@ pub(crate) fn read_event_runs(state_dir: &Path) -> EventRunsNow {
 pub(crate) fn uncounted_warnings(live: &LiveRuns) -> Vec<String> {
     let unlisted = live.unlisted.iter().map(|(path, error)| {
         format!(
-            "relais: warning: listing {}: {error}; the event runs are not all counted",
+            "relais: warning: listing {}: {error}; the event runs are not all counted; \
+             check that it is a readable directory",
             path.display()
         )
     });
     let unreadable = live.unreadable.iter().map(|(path, error)| {
         format!(
-            "relais: warning: {}: {error}; its event runs are not counted",
+            "relais: warning: {}: {error}; its event runs are not counted; \
+             check that it is readable and holds valid JSON",
             path.display()
         )
     });

@@ -159,7 +159,7 @@ pub fn live_event_runs(state_dir: &Path, now: i64, alive: &dyn Fn(&Entry) -> boo
         let path = match entry {
             Ok(entry) => entry.path().join("events.json"),
             Err(error) => {
-                live.unlisted = Some((stores.clone(), error));
+                live.unlisted.get_or_insert((stores.clone(), error));
                 continue;
             }
         };
