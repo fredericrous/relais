@@ -78,7 +78,7 @@ directory as `--dir`, and `claim_target_read` uses it as a cwd.
 - Which copy of a map a pass reads: still the main checkout's resolution.
 
 ## Code review
-- relais: backend, lang:rust (unix, tui left out: no output, flag or exit code changes)
+- relais: backend, lang:rust (unix, tui left out: no flag changes; the lines `reap --all` prints go to stderr)
 
 ## Behaviour
 - The pass gets the repository's main checkout as its directory, never a
@@ -92,8 +92,8 @@ directory as `--dir`, and `claim_target_read` uses it as a cwd.
 - A checkout whose local work cannot be read and whose `.git` is then gone
   (tested after the failure, never before the git call) is skipped, as `linked_worktrees` already leaves out one gone before the listing.
   A git failure in a checkout that still exists stays an error.
-- A map whose worktree copy cannot be loaded because that worktree is gone (its
-  `.git` or its `map.md` is missing after the failure) is loaded again as the
+- A map whose worktree copy cannot be loaded because that worktree is gone or
+  going (its `.git` is missing after the failure, or the failure is a file not found) is loaded again as the
   main checkout resolves it, which is what its pass reads. A copy still on disk
   that does not load is reported as today (`cannot drive <dir>: <error>`). Git
   out of file descriptors stays an error, and so does a failure of the main
@@ -102,7 +102,10 @@ directory as `--dir`, and `claim_target_read` uses it as a cwd.
   still loads each from the listed directory, and from the main checkout's only
   when that worktree is gone, by the same test. Its `running` probe is always
   given the main checkout's directory, which is what the probe reads.
-- No new output line for a removed worktree: it holds no work to report.
+- `reap --all` prints what the listing skipped, and exits 1 when a map was left
+  out for it.
+- No new output line for a removed worktree: it holds no work to report. One
+  only partly gone is named on stderr.
 
 ## Phases
 - [x] Phase 1 — tests first, then the fix.
@@ -145,7 +148,7 @@ directory as `--dir`, and `claim_target_read` uses it as a cwd.
   observed: 5 failed, that message included; the 4 guards passed.
 - They pass after the fix; the guards (a worktree still on disk, `drive p`
   without `--dir`, `reap --all` on a worktree-only map) pass before and after →
-  observed: 22 of 22 in `programme_repos`.
+  observed: 24 of 24 in `programme_repos`, two more added by the review.
 - `relais programme drive p --dry-run` from a repository root with no `--dir`
   → exit 0 → observed as the test `a_named_drive_reads_its_relative_default_directory`,
   and by hand on `fleet-orchestrator`: exit 0.
