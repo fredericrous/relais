@@ -29,7 +29,7 @@ The person decided on 2026-12-24: one cap for the whole host, `slot cap + 2` to 
 
 1. **Count.** `Store::live_work_claims` reads the claims of every programme of the node. A claim on a closed ticket counts, since its session still runs. A directory that cannot be read is an error, never 0.
 2. **Load.** Capacity reads the same admission `relais slots` prints. Shut gives no free place. A load that cannot be read shuts nothing, and ends no episode. `events.jsonl` gets one `load_shut` per episode and one `load_open` at its end.
-3. **Order.** Every map is prepared first and keeps its lock when it has tickets to start. `starts.lock` keeps two drives from reading the same free place; it is never waited for. The claim and the launch of a ticket each end at 5 minutes, since the lock is held over them. Only a launch that happened takes a place, or one that reached that wall after its claim moved to the session: that session may run, so the claim is kept. A claim still the pass's own is released. A map whose launch failed starts no more in that walk; the others go on.
+3. **Order.** Every map is prepared first and keeps its lock when it has tickets to start. `starts.lock` keeps two drives from reading the same free place; it is never waited for. The claim, the launch and the release of a ticket each end at 5 minutes, since the lock is held over them. Only a launch that happened takes a place, or one that reached that wall after its claim moved to the session: that session may run, so the claim is kept. A claim still the pass's own is released. A map whose launch failed starts no more in that walk; the others go on.
 4. **Yield.** As the head above states it.
 
 ## Consequences

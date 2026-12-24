@@ -242,5 +242,7 @@ live or the slots shut.
   every tick start stopped until it ships. The fragment says **Breaking**.
 - After round 1 two printed lines grew: the busy line ends `; run again when it
   ends`, and `capacity`'s shut line `; see relais slots`. A claim and a launch
-  each end at 5 minutes; a launch that reaches the wall keeps its claim.
+  each end at 5 minutes; a launch that reaches
+  the wall keeps its claim only once it moved to the session, else the claim is
+  released.
 - The panel's approval is of the body without the ticks and the Observed column.

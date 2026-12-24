@@ -382,7 +382,8 @@ impl Pass<'_> {
         // Counted as started: it holds a place, and is no more demand.
         self.launched += 1;
         self.warn(format!(
-            "launch of {id} unconfirmed: {error}; its claim is kept until that session ends; see relais programme holders"
+            "launch of {id} unconfirmed: {error}; its claim stays ({}); see relais programme holders",
+            first_line(&released)
         ));
         Start::Unconfirmed
     }
