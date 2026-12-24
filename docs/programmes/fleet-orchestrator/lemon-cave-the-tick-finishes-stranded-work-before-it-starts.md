@@ -100,3 +100,27 @@ How is it built? Open points:
 3. A live pass after the install: the count per class across every driven
    repository, before and after, and how many worktrees and GiB were freed
    as a result.
+
+## Handoff
+
+2026-12-24, session 393ea030. Held on relais run `run-6635ead3e6401-8bc3`,
+`blocked (env_missing)`: `pre-commit-cargo-test` is red on the base commit, in
+`a_held_event_is_judged_again_once_by_the_pass_after_rearm_rerun`. It failed in
+all four runs of today (candidate, baseline, twice alone), so every relais run
+in this repository that reaches the full suite stops the same way until
+[the rearm rerun drive test](../follow-ups/nomad-lava-the-rearm-rerun-drive-test-is-flaky-under-load.md)
+is fixed on `main`.
+
+- The spec is the plan
+  [tick-finishes-stranded-work](../../plans/2026-12-24-tick-finishes-stranded-work.md);
+  its panel is done.
+- Phase 1 (`programme/stranded.rs` and `stranded/`) is on this branch: facts,
+  board, owner, class table, ledger. It was applied by hand from the blocked
+  run's patch; its own tests, fmt and clippy pass. It has had no
+  implementation review.
+- Next: rebase on a `main` with that test fixed, then Phase 2 (`probe.rs`,
+  `forge.rs`, `act.rs`). Nothing calls Phase 1 yet, and nothing was merged,
+  pushed or held for any stranded branch.
+- Phase 3's `drive/` edits go after umber-mirror merges: it reworks those files.
+- A Forgejo head with null statuses made `greengate ci wait` exit 1; greengate
+  6.25.2 fixes it, so check the installed version before the live pass.
