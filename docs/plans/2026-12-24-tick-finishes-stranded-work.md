@@ -11,7 +11,7 @@ plan-id: p-01MAKS7S20WQ5WEZPPX57TW9SR
 ## Review panel
 
 none — approve if a separate pass that merges only reviewed or docs-only work of gone sessions is the bet.
-📍 relais · 5 phases · 1 release · next: Phase 1. Panel: architect, backend, rust, po, tui, unix (sonnet); ⚠ codex: usage limit until 2026-12-26.
+📍 relais · 5 phases · 1 release · next: fix the Phase 1 findings, then Phase 2. Panel: architect, backend, rust, po, tui, unix (sonnet); ⚠ codex: usage limit until 2026-12-26.
 **Changed by review:** a push is no proof of review; failed heads back off; closed PRs are never reopened.
 **Verdicts:** 6 approve-with-changes, then backend approve-with-changes twice; 3 carried into implementation; words 1593 → 2390.
 📄 Full reviews: [reviews](2026-12-24-tick-finishes-stranded-work.reviews.md)
@@ -172,9 +172,10 @@ count.
 
 ## Phases
 
-- [ ] Phase 1 — the pure part: facts, board parse, owner, holds, the class
+- [x] Phase 1 — the pure part: facts, board parse, owner, holds, the class
   table, the ledger. `crates/greenlift-programme/src/programme/stranded.rs`,
   `crates/greenlift-programme/src/programme/stranded/board.rs`,
+  `crates/greenlift-programme/src/programme/stranded/body.rs`,
   `crates/greenlift-programme/src/programme/stranded/ledger.rs`,
   `crates/greenlift-programme/src/programme/mod.rs`
 - [ ] Phase 2 — probes and steps through the `Runner`: git facts, the forge's PR
@@ -240,6 +241,37 @@ Fixtures use a real git origin and worktrees, with stub `gh`, `greengate` and
 
 Before (ticket, 2026-12-24, relais alone): 6 open PRs with a gone owner, about
 40 pushed branches with no PR, 5 worktrees with unpushed commits.
+
+## Implementation review
+
+Phase 1 only, tree `1cc375af8d90`, round 1: five seats, all
+`approve-with-changes`; no delta was run. No finding is fixed. deliberate:
+deferred, since nothing calls Phase 1 yet and Phase 2 needs a fresh round.
+All are to be fixed before Phase 2's first commit that calls this code:
+
+1. **Owner states** (implementation-review high, backend blocking): the board
+   also emits `cleared`, `stale` and `unknown`, and one of them fails the whole
+   repository in `parse_board`. Read each of them, act on none, use the
+   no-owner fallback only when `owner` is null, and add a captured board.
+2. **A missed hold** (medium): `**held:** x`, `> held:`, `1. held:`,
+   `- [ ] held:` and the same forms of `merge-after:` are not read, so a held
+   PR could merge.
+3. **Docs only** (backend, medium): it lets an added, deleted or renamed
+   Markdown file, and agent instructions (`SKILL.md`, `CLAUDE.md`), merge
+   with no review; greengate's `docs-skip` takes modifications only.
+4. **What failed** (tui, medium): `Unknown` names no fact; `FailedTwice` and
+   `BackingOff` name no step and no error.
+5. **Control characters** (unix, tui, low): strip them from `held:`,
+   `merge-after:` and Handoff text.
+6. **The ledger** (rust, tui, low): refuse unknown keys, drop the serde
+   default, implement `source()`, name a next command for a corrupt file.
+7. **Types** (rust, unix, low): an event enum instead of strings; a `--json` row
+   whose `class` is always a string.
+8. **Words** (tui, low): "green, holds the base" reads as held; name the PRs of
+   a long `merge-after:`; print `(empty)` for a bare one.
+9. **This plan** (low): record three departures from the class table: a closed
+   PR beside an open one still pushes, `MergedWithMore`, and the hold on an
+   unreadable `merge-after:`.
 
 ## Decision log
 
