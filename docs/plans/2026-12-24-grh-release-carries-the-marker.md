@@ -119,4 +119,10 @@ audit wants the checkout at the tagged commit. `greensummit/main-tests` was
 `success` on `972967b` before the tag; main's `ci` run there ended `failure`
 after it, only because `e2e (macos-latest)` was never acquired by a runner.
 
+## Implementation review
+
+- grh, implementation-review (opus): approve, no findings; 36k tokens, 26 s.
+- relais, implementation-review (opus): approve-with-changes, two wording
+  findings fixed; 82k, 32 s. Delta: approve; 17k, 8 s.
+
 <!-- panel: repos=grh,relais adds= reviewers=backend,language,tui,unix body-sha=0120be57f039 -->
