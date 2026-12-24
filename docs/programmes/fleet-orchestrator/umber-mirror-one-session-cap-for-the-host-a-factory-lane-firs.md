@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -131,3 +131,91 @@ How is it built? Open points:
 6. A live measure a day after the install: the largest number of ticket
    sessions at once, and how many tick passes had slots 2 and 3 shut by
    load, before and after.
+
+## Resolution
+
+Done, plan `docs/plans/2026-12-24-host-session-cap-factory-lane.md`, record
+[ADR-0021](../../../.adr/records/0021-one-session-cap-for-the-host.md).
+decided-by: agent (ADR-0080); reopen: set `status = "open"` in this file.
+
+gist: one session cap covers the host (slot cap + 2), nothing starts while load shuts the slots, and `drive --all` gives places in one order: resumed, bumped, factory lane, approved, standing.
+
+The four points under "The person decided" are built as stated there. The open
+points, decided by the agent:
+
+- **Key.** `lane = "factory"` or `"normal"`, on a map and on a ticket; the
+  ticket's wins, and `"normal"` takes a ticket out of its map's lane. `check`
+  refuses any other value and names both. relais 0.119.0 and older read a map
+  with the key as invalid.
+- **Count.** The live `work` claims of every programme on the node, those of
+  ended sessions left out. A claim directory that cannot be read is an error.
+- **Setting.** `RELAIS_DRIVE_SESSION_HEADROOM`, else machine.toml `[drive]
+  session_headroom`, else 2. `capacity --json` reports
+  `host: {cap, sessions, headroom, free}`. `free` now counts session places,
+  which is a breaking change.
+- **Load.** The admission `relais slots` prints, read as open, shut or
+  unknown. Shut starts nothing. `events.jsonl` gets one `load_shut` (load and
+  limit) per episode and one `load_open` at its end.
+- **Order.** Resumed from a branch, bumped, factory lane (or the repair of a
+  red main), approved (or a standing map's due ticket), standing. Within a
+  tier, dated first, then the one ready longest. `starts.lock` keeps two
+  drives from using the same free place. The salvage that needs no session is
+  still [lemon-cave](lemon-cave-the-tick-finishes-stranded-work-before-it-starts.md)'s.
+- **Records.** ADR-0021 replaces ADR-0017's head. The fleet record behind
+  `work.programme-map` (ADR-0105) has three clauses to amend in the decisions
+  repository.
+- **Standing yield.** Only the demand of maps outside the walk, or the
+  cushion, is kept free, and only from a standing map's plain tickets.
+
+Tagged here with `lane = "factory"`:
+
+- the map [relais-modularise](../relais-modularise/map.md);
+- in follow-ups:
+  - [Native runs ignore the built-in prices, so a new model blocks them](../follow-ups/f295-native-runs-use-built-in-prices.md)
+  - [An idle quiet watcher costs far less](../follow-ups/f297-idle-quiet-watch-costs-less.md)
+  - [Cap concurrent headless runs by load, and find why runs sleep 1-2 h](../follow-ups/mighty-flurry-cap-concurrent-headless-runs-by-load-and-find-wh.md)
+  - [verification profile scoped by crate](../follow-ups/murky-guava-verification-profile-scoped-by-crate.md)
+  - [Orphaned yes processes leaked by an under-load test](../follow-ups/nutty-moth-orphaned-yes-processes-leaked-by-an-under-load-t.md)
+  - [cli-probe reuse debug binary](../follow-ups/pearly-dusk-cli-probe-reuse-debug-binary.md)
+  - [programme_watch tests collide under nextest](../follow-ups/polite-pebble-programme-watch-tests-collide-under-nextest.md)
+  - [Cap the greenspotter-cli-probe pre-push wait for a host slot](../follow-ups/square-donkey-cap-the-greenspotter-cli-probe-pre-push-wait-for.md)
+  - [An inspect run waited 7244 s for a host slot to verify nothing](../follow-ups/stormy-stork-an-inspect-run-waited-7244-s-for-a-host-slot-to.md)
+- in fleet-orchestrator:
+  - [The actor image reaches a shared-state primary](broad-poppy-actor-image-shared-state-primary.md)
+  - [`relais programme capacity` counts the cluster's free actor seats](t56-cluster-seats-in-capacity.md)
+  - [A ticket session in an actor can start relais runs](t57-relais-runs-inside-an-actor.md)
+  - [The tick starts a ready ticket in a cluster actor and folds its report](t58-drive-launches-into-the-cluster.md)
+  - [The actor launcher serves any Forgejo repository, not only homelab](t59-actor-launcher-for-any-forgejo-repo.md)
+  - [A pass loads its map from git once](t60-pass-loads-the-map-once.md)
+  - [The actor launcher serves repositories hosted on GitHub](velvet-elder-actor-launcher-for-github-repos.md)
+  - [The homelab runs a relais tick that drives programmes with the laptop closed](zigzag-horse-homelab-runs-a-tick.md)
+
+Left out because a session held them: bare-farm and lemon-cave.
+
+To tag in each repository's next pull request that touches the map, never in
+one of its own; `relais programme bump` stands in until then. Only once every
+node that drives the map runs a relais newer than 0.119.0:
+
+- homelab: the map agents-many-nodes; in follow-ups groovy-bishop, t85, t198,
+  t199, t241;
+- greengate follow-ups: f10, f18, f67, f73, obtuse-zephyr, rare-geyser,
+  tidal-mirror, tasty-ink, sage-coyote;
+- greenbelay follow-ups: t78, t99, t105, proud-branch;
+- skills follow-ups: t35, t38, sober-book.
+
+The measure, a day after the install (the agent judges, on request):
+
+- **Peak ticket sessions a day.** In `~/.local/state/relais/launches`, each
+  `<id>.launch.json` is one session from its `launched_at` to the modification
+  time of `<id>.exit`; when that file is empty, to now if its `pid` lives, else
+  to the newest `<id>.*` file. Take the largest overlap per local day.
+  Before-count: 12, 17, 26, 23 (2026-12-21 to 24, the last until 14:59 CET).
+  Expected: at most 5 once the sessions running at the install have ended.
+- **Passes with the slots shut by load.** After: the `load_shut` to `load_open`
+  episodes in `~/.local/state/relais/orchestrator/events.jsonl`, and the tick
+  passes inside them. Before: no line recorded it. The stand-in is the slot
+  waits in `~/.local/state/greenharness-slots/waits.jsonl` with `load_ms` above
+  0, of all waits that day.
+  Before-count: 87 of 493, 119 of 539, 187 of 1355, 68 of 877 (same days).
+- `relais orchestrator stop` again if a pass starts a ticket with 5 or more
+  claims live, or with the slots shut.
