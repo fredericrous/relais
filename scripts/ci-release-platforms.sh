@@ -35,7 +35,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-required='test (macos-latest)
+required='test (macos-15-intel)
 test (ubuntu-latest)
 test (windows-latest)'
 
@@ -66,7 +66,7 @@ attested() {
   [ "${ATTEST_CHECK:-0}" = 1 ] || return 0
   bin=${GREENSUMMIT_BIN:-greensummit}
   missing_att=
-  for p in x86_64-linux aarch64-macos x86_64-windows; do
+  for p in x86_64-linux x86_64-macos x86_64-windows; do
     # stderr is not hidden: a failed verifier call says why in the log.
     # On x86_64-linux the cluster's pass counts too: greengate.conf's
     # `cargo-test-linux` gate (t34) is signed `pre-push-cargo-test-linux`.
