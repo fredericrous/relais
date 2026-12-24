@@ -33,3 +33,34 @@ Event model runs are counted against a cap, the host's or their own, and the cho
 - A drive over a backlog of events starts no more model runs at once than the cap, with a test.
 - `relais slots` shows the event runs it counts.
 - The release of a backlog is described in the drive docs.
+
+## Handoff
+
+2026-12-24: held, the code is written and not accepted. Run
+`run-66366542a4d86-17261` ended `budget_exhausted`.
+
+- **Decided** (decided-by: agent, ADR-0080): event runs get their own host cap, of
+  the same size as the session cap, built by the ticket mighty-flurry (ADR-0022,
+  its plan `2026-12-24-cap-event-runs-by-load.md`). Its session agreed to the
+  split. A backlog drains a few runs a pass under that cap, not as one run per
+  map: attempts, retries and `HELD` answers are kept per event.
+- **This ticket's part**: the `event runs: 4 of 5 running` row of `relais slots`,
+  the test that lifts a stop over 25 queued events, and the docs. Plan:
+  `docs/plans/2026-12-24-slots-show-event-runs.md`, panel passed.
+- **On this branch**: the plan, the docs (they describe the row, which is not in
+  the code yet) and the candidate as
+  `docs/plans/2026-12-24-slots-show-event-runs.candidate.patch`. It is a file
+  because it needs mighty-flurry's code, which was not on origin.
+- **What the run showed**: attempt 1 passed fmt, clippy, the cycle checks, the
+  plugin tests, and the new backlog and viewer unit tests. `cargo test` then
+  stopped at `twenty_parallel_claims_exit_zero_and_write_one_value` (the claim
+  lock stayed held for 2 s), a test the change does not touch, green on the base
+  and in a rerun of its file. The new `slots_once` tests come later in the order;
+  the worker reports that file green on its own. Attempt 2 changed nothing and
+  ran out of wall time in `cargo test`, after long waits for host slots.
+- **Next**: once mighty-flurry has merged, rebase on `origin/main`, then
+  `git apply --3way` the patch and delete the file. On its commit b358cc0817 only
+  `crates/relais/src/cli/programme/capacity.rs` conflicts: `cap_and_live` became
+  `count() -> HostCount`, with a new line when there is no slot manager. Keep
+  `read_event_runs` as the one reading both use, and let the drive print that
+  line. Then run the checks, the pilot of the plan, F4b, and land.
