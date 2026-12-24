@@ -206,3 +206,5 @@ met: the build time after a one-line edit, and the size of the largest file.
 - [Add a header to each split child file](../follow-ups/shy-desert-add-a-header-to-each-split-child-file.md): past the Destination; a low-severity documentation finding on the 22 child files.
 - [Reconcile the dotfiles source with live machine config](../follow-ups/nutmeg-vessel-reconcile-dotfiles-source-with-live-machine-conf.md): past the Destination; dotfiles and this machine's live settings, not the relais crates.
 - [Bring the live chezmoi checkout to main](../follow-ups/weary-stork-bring-live-chezmoi-checkout-to-main.md): past the Destination; the machine's chezmoi checkout, not the relais crates.
+- [Hint for skipped marked files in grh install](../follow-ups/obtuse-cub-grh-install-hint-for-skipped-marked-files.md): past the Destination; a grh summary line, not the workspace split. grh has no follow-ups map, so the ticket sits in this one.
+- retro-weekly install under a scratch `HOME` replaces the login session's launchd job: filed as `wet-gannet` in the skills repository's follow-ups map; past the Destination, which names no skills behaviour.
