@@ -289,29 +289,20 @@ pub(crate) fn datasets_dir() -> Result<PathBuf, CliError> {
     Ok(paths::state_dir().map_err(CliError::Home)?.join("datasets"))
 }
 
-/// `~/.config/relais/machine.toml`'s `[pricing]` table, or an empty one
-/// when the file is absent — the same "absent settings means the
-/// defaults" posture `coordinator daemon` already takes reading this
-/// file, not an error just because nobody has priced anything yet.
+/// `~/.config/relais/machine.toml`'s `[pricing]` table, with relais's
+/// built-in prices for the models it does not name: the one table every
+/// command prices from. An absent file is the built-in list alone, not an
+/// error just because nobody has priced anything yet.
 pub(crate) fn load_price_table() -> Result<PriceTable, CliError> {
     price_table_of(&*shared_state()?)
 }
 
 /// [`load_price_table`] through a state the caller already built.
 pub(crate) fn price_table_of(state: &dyn SharedState) -> Result<PriceTable, CliError> {
-    Ok(machine_pricing_of(state)?.unwrap_or_else(PriceTable::empty))
-}
-
-/// The machine's `[pricing]` table; `None` when it has none, so a cost can
-/// say that no table is the reason it is unknown.
-pub(crate) fn load_machine_pricing() -> Result<Option<PriceTable>, CliError> {
-    machine_pricing_of(&*shared_state()?)
-}
-
-/// [`load_machine_pricing`] through a state the caller already built.
-fn machine_pricing_of(state: &dyn SharedState) -> Result<Option<PriceTable>, CliError> {
-    // Absent is the defaults, which carry no `[pricing]` table.
-    Ok(machine_of(state)?.pricing)
+    Ok(machine_of(state)?
+        .pricing
+        .unwrap_or_else(PriceTable::empty)
+        .with_built_in_defaults())
 }
 
 /// The machine's settings for the session router's native commands: a
@@ -895,7 +886,6 @@ mod home_drift_warning_tests {
             "shared_state",
             "load_machine",
             "load_price_table",
-            "load_machine_pricing",
             "machine_for_router",
             "write_settings",
             "tuning_bounds",
@@ -1037,7 +1027,7 @@ mod home_drift_warning_tests {
         #[test]
         fn the_census_counts_calls_not_their_lookalikes() {
             assert_eq!(builder_calls("let s = shared_state()?;"), 1);
-            assert_eq!(builder_calls("load_machine_pricing()?"), 1);
+            assert_eq!(builder_calls("load_price_table()?"), 1);
             assert_eq!(builder_calls("machine_of(&*shared)?"), 0);
             assert_eq!(builder_calls("route::default_tuning_bounds(a, b)"), 0);
             assert_eq!(builder_calls("state.write_settings(who, edit)"), 0);

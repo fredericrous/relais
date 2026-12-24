@@ -353,6 +353,7 @@ amont_agent = "off"
             state: self.state.clone(),
             config: self.config.clone(),
             claude: self.claude.clone(),
+            resolves_to: None,
         }
     }
 
@@ -450,6 +451,9 @@ struct ScriptedPlugin {
     state: PathBuf,
     config: PathBuf,
     claude: PathBuf,
+    /// The model id every agent reports it ran as; `None` reports the alias
+    /// it was asked for.
+    resolves_to: Option<&'static str>,
 }
 
 impl ScriptedPlugin {
@@ -554,7 +558,7 @@ impl ScriptedPlugin {
                 "output_tokens": usage["output_tokens"],
                 "cache_read_input_tokens": 0,
                 "cache_creation_input_tokens": 0,
-                "model": model,
+                "model": self.resolves_to.unwrap_or(model),
             },
             "answer": result["result"],
         });
@@ -5326,11 +5330,60 @@ fn a_replay_under_an_absent_external_layer_is_refused_at_its_one_state() {
     assert_eq!(world.worker_launches(), launches);
 }
 
+/// A machine with no price table runs on relais's built-in prices: a model
+/// they name passes the preflight and books a known cost, and one that no
+/// list names still ends in a refusal (SPEC §11).
+#[test]
+fn a_model_only_the_built_in_list_prices_runs_and_an_unlisted_one_is_refused() {
+    let world = World::new("built-in-prices");
+    let hash = world.write_policy(1);
+    world.write_machine(&hash, "");
+    let machine = world.config.join("machine.toml");
+    let text_of = std::fs::read_to_string(&machine).expect("machine.toml");
+    assert!(text_of.contains(PRICING));
+    std::fs::write(&machine, text_of.replace(PRICING, "")).expect("machine.toml");
+    let task = world.write_task_for("task.json", "an easy one", "optional");
+    let run_as = |model: &'static str| {
+        let plugin = ScriptedPlugin {
+            resolves_to: Some(model),
+            ..world.plugin()
+        };
+        plugin.run(&["run", "--task", task.to_str().unwrap()], &[])
+    };
+    let unobserved = "sonnet has no observed resolution yet";
+
+    // Never observed: a warning, not a refusal. 100 input and 10 output
+    // tokens at $2 and $10 per million are $0.0003.
+    let first = run_as("claude-sonnet-5-6");
+    let (stdout, stderr) = (text(&first.stdout), text(&first.stderr));
+    assert_eq!(first.status.code(), Some(0), "{stderr}");
+    assert!(stderr.contains(unobserved), "{stderr}");
+    assert!(stdout.contains("$0.0003"), "{stdout}");
+
+    // Last observed as a model the built-in list prices: it passes.
+    let second = run_as("claude-sonnet-9-9");
+    let stderr = text(&second.stderr);
+    assert_eq!(second.status.code(), Some(0), "{stderr}");
+    assert!(!stderr.contains(unobserved), "{stderr}");
+
+    // Last observed as a model neither list prices: refused, unspawned.
+    let launches = world.worker_launches();
+    let third = run_as("claude-sonnet-9-9");
+    let stderr = text(&third.stderr);
+    assert_eq!(third.status.code(), Some(3), "{stderr}");
+    assert!(
+        stderr.contains("native_unpriced: sonnet runs as claude-sonnet-9-9"),
+        "{stderr}"
+    );
+    assert_eq!(world.worker_launches(), launches);
+}
+
 #[test]
 fn a_replay_naming_an_unpriced_model_is_refused_before_any_spawn() {
     let (world, task_id, recipe) = world_with_accepted_run("replay-unpriced");
-    // The same machine with no price table: nothing the candidate names
-    // can be priced, so `relais run` would refuse it too.
+    // The same machine with no price table: the world's agents report bare
+    // aliases, which the built-in list does not name either, so nothing the
+    // candidate names can be priced and `relais run` would refuse it too.
     let machine = world.config.join("machine.toml");
     let text_of = std::fs::read_to_string(&machine).expect("machine.toml");
     assert!(text_of.contains(PRICING));

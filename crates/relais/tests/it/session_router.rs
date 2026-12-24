@@ -594,7 +594,7 @@ fn the_report_prices_routing_spend_and_says_unknown_for_an_unpriced_model() {
     assert_eq!(code(&output), 0, "{}", stderr(&output));
     let text = stdout(&output);
     assert!(
-        text.contains("session routing (API-equivalent estimate, [pricing] 2026-10 + relais built-in 2026-12-18)"),
+        text.contains("session routing (API-equivalent estimate, [pricing] 2026-10 + relais built-in 2026-12-24)"),
         "{text}"
     );
     assert!(

@@ -276,8 +276,13 @@ fold it into `relais report` beside worker spend.
   and so can never have a transcript; such a run is reported
   `unattributable`, counted, never guessed at.
 - **`[pricing]` in `machine.toml`.** Prices live in
-  `~/.config/relais/machine.toml`, never in the binary, because Anthropic
-  changes them without a relais release to match. Shape:
+  `~/.config/relais/machine.toml`, because Anthropic changes them without
+  a relais release to match. For a model the table does not name, relais
+  uses the price built into it, so a new model runs before anyone edits
+  the file; your entry always wins for its model, whole. A cost's version
+  label names the built-in list (`relais built-in <date>`, after your own
+  `version` when you have one) whenever that list filled a gap in the
+  table. Shape:
 
   ```toml
   [pricing]
@@ -299,17 +304,16 @@ fold it into `relais report` beside worker spend.
 
   `ids` names every model string that bills at this rate — a model is
   commonly addressed both by its bare family name and by a dated
-  snapshot id, and both belong in the same list. A model absent from the
-  table, or a non-standard speed the table has no `fast_input`/
-  `fast_output` for, prices as unknown, never as zero. **Update this
-  table by hand** whenever Anthropic changes a price; nothing in relais
-  fetches or infers one. Adding or editing `[pricing]` is machine policy,
+  snapshot id, and both belong in the same list. A model neither the
+  table nor the built-in list names, or a non-standard speed its entry has
+  no `fast_input`/`fast_output` for, prices as unknown, never as zero.
+  Nothing in relais fetches a price: when Anthropic changes one, **update
+  this table by hand**, or wait for a release that carries it. Adding or editing `[pricing]` is machine policy,
   not repo policy — it never moves a repository's authority hash or
   invalidates a trust grant reviewed before it existed. `relais doctor`
   warns, once per model, when an effective model seen in the last 30 days
-  has no entry (`! pricing  claude-sonnet-5-5 has no [pricing] entry`), and
-  says pricing is unconfigured when there is no table; it never suggests a
-  price.
+  has no price (`! pricing  claude-x has no built-in price and no [pricing]
+  entry`); it never suggests a price.
 - **Idempotent.** Every imported message is keyed by the transcript's
   own `message.id`; importing the same session twice inserts nothing the
   second time.
@@ -318,8 +322,8 @@ fold it into `relais report` beside worker spend.
   across them (8, 8, 316). Import keeps the line with the most output,
   and a message imported while still streaming is raised to its final
   count on the next import — never lowered.
-- **Estimated, not billed.** The figure is tokens times the `[pricing]`
-  table: labelled `estimated`, never `actual`. On a subscription it is
+- **Estimated, not billed.** The figure is tokens times the prices
+  above: labelled `estimated`, never `actual`. On a subscription it is
   what the same usage would cost at API rates, not what was paid.
 - **`relais report` imports every orchestrating session**, not only those
   whose run started inside the window: a session that keeps working
