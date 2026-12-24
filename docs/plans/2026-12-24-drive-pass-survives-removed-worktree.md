@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/bare-farm-pass-survives-removed-worktree
 repos: [relais]
 adrs: []
@@ -159,7 +159,17 @@ directory as `--dir`, and `claim_target_read` uses it as a cwd.
 - The project's gates pass at commit → observed: 32 checks passed;
   `greenspotter-size` warns on `eligible` (101 lines, as before this change).
 
+## Implementation review
+- implementation-review (opus): approve-with-changes, then approve-with-changes, then approve (117k + 52k + 42k tokens). Fixed: `reap --all` notes and exit code.
+- backend (sonnet): approve-with-changes three times (78k + 34k + 33k). Fixed: half-removed worktree, note on fallback.
+- backend, last low finding: no test pins `reap --all`'s exit 1 for a failed listing. Deliberate: raised by the confirming delta; reported as a follow-up.
+- lang:rust (sonnet): approve-with-changes twice, then approve (60k + 39k + 26k). Fixed: `try_exists`, `MapRef`, typed path error.
+
 ## Outcome
-Pending.
+Shipped: a drive pass and `reap --all` survive a ticket worktree removed under
+them, and a map only origin holds is driven. The surprise: the failing read was
+neither of the two found by reading the listing code; the tick's own line, kept
+in a session transcript, named the directory. Not shown on this host: a real
+tick pass over a removed worktree, since the orchestrator is stopped.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=71b3dbfa9c34 -->
