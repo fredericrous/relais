@@ -272,7 +272,7 @@ impl Pass<'_> {
         let queued = self.queued_ids();
         for row in rows {
             let due_later = match row.due.as_deref().map(parse_due) {
-                Some(Ok(due)) => due > self.dues.today,
+                Some(Ok(due)) => self.dues.is_later(due),
                 Some(Err(text)) => {
                     self.warn(format!("{}: unreadable due date {text:?}", row.id));
                     continue;

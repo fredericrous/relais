@@ -1580,16 +1580,16 @@ fn a_released_parked_ticket_starts_on_its_due_date_not_before() {
     set_due("2999-01-01");
     let released = world.run(&["rearm", "p", "--held", "--ticket", "t1"]);
     assert!(released.status.success(), "{}", text(&released.stderr));
+    let early = world.drive(&[]);
+    assert!(early.status.success(), "{}", text(&early.stderr));
+    assert_eq!(t1_launches(), 1, "{}", text(&early.stdout));
+    assert!(store_of(&state_dir)["released"]["t1"].is_i64());
     let dry = text(&world.drive(&["--dry-run"]).stdout);
     assert!(
         dry.contains("released t1: waits until due 2999-01-01"),
         "{dry}"
     );
     assert!(!dry.contains("not startable"), "{dry}");
-    let early = world.drive(&[]);
-    assert!(early.status.success(), "{}", text(&early.stderr));
-    assert_eq!(t1_launches(), 1, "{}", text(&early.stdout));
-    assert!(store_of(&state_dir)["released"]["t1"].is_i64());
 
     set_due(&chrono::Local::now().date_naive().to_string());
     let on_the_day = world.drive(&[]);

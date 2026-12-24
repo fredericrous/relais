@@ -39,9 +39,9 @@ pub(super) fn ticket_overrides(
 }
 
 /// The open tickets' `due` dates, against the local day the pass began on.
-#[derive(Default)]
+#[cfg_attr(test, derive(Default))]
 pub(super) struct Dues {
-    pub(super) today: chrono::NaiveDate,
+    today: chrono::NaiveDate,
     by_ticket: std::collections::BTreeMap<String, chrono::NaiveDate>,
 }
 
@@ -64,7 +64,12 @@ impl Dues {
         self.by_ticket
             .get(id)
             .copied()
-            .filter(|due| *due > self.today)
+            .filter(|due| self.is_later(*due))
+    }
+
+    /// Whether `due` is after the day the pass began on.
+    pub(super) fn is_later(&self, due: chrono::NaiveDate) -> bool {
+        due > self.today
     }
 }
 

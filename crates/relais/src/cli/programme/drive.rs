@@ -3398,7 +3398,8 @@ mod tests {
 
     #[test]
     fn only_an_open_ticket_due_after_today_is_due_later() {
-        let day = |d| chrono::NaiveDate::from_ymd_opt(2026, 12, d).expect("a day");
+        let day =
+            |day_of_month| chrono::NaiveDate::from_ymd_opt(2026, 12, day_of_month).expect("a day");
         let due = |id: &str, status: &str, due: Option<chrono::NaiveDate>| {
             let (id, mut ticket) = ticket_with(id, status, "");
             ticket.due = due;
