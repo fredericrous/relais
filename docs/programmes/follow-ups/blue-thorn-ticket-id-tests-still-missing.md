@@ -32,9 +32,16 @@ The three tests added and passing; the kept redraw behaviour pinned by a test.
   (`verification_gap`: no recorded verdict for `pre-commit-cargo-fmt`). In its log the
   four new tests pass and the greengate test did not skip. The suite's one failure is
   `a_held_event_is_judged_again_once_by_the_pass_after_rearm_rerun`, the flake of ticket
-  `nomad-lava-the-rearm-rerun-drive-test-is-flaky-under-load`. No decision is recorded.
+  `nomad-lava-the-rearm-rerun-drive-test-is-flaky-under-load`.
 - The plan commit's background rehearsal was stopped by hand to free a host slot.
 
-Next, in order: answer the open decision; `make lint-windows`; one `mutants.yaml`
-dispatch; the Resolution and the closing commit; then the pull request, reading test 1
-in the macOS and Ubuntu logs.
+The decision on `run-66359250ba208-118b9` is settled: `salvaged`, decided-by: agent
+(ADR-0080). No person approved it; the `accepted_by_person` label is ticket
+`nifty-window-salvaged-runs-are-labelled-accepted-by-person`. Its one gap, formatting,
+passes on this branch. Neither run's state holds this ticket any more; the merge rests
+on the remaining checks, the recorded review and green CI.
+
+Next, in order: merge `origin/main` (the flake above is fixed there); `make lint-windows`; one `mutants.yaml` dispatch; the Resolution and the
+closing commit; then the pull request, reading test 1 in the macOS and Ubuntu logs.
+The `greenspotter-size-tree` warning at a push is `actor_denials.rs`, already on main
+(ticket `obtuse-gull-actor-denials-over-size-tree-limit`).
