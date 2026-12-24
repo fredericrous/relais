@@ -307,7 +307,7 @@ impl Released {
 fn run_under_way(store: &Store, ticket: &str, runs_dir: &Path) -> bool {
     store.events.values().any(|entry| {
         entry.ticket.as_deref() == Some(ticket)
-            && (entry.state == drive::RunState::Pending || super::drive::alive(entry))
+            && (entry.state == drive::RunState::Pending || crate::cli::event_runs::alive(entry))
             && super::drive::run_seen(entry, runs_dir) != drive::RunSeen::NeverRan
     })
 }

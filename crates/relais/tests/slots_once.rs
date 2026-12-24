@@ -192,6 +192,122 @@ fn a_reader_that_stops_after_one_line_leaves_exit_zero_and_no_panic() {
     );
 }
 
+/// Seeds one programme's event store with a run this process stands for.
+fn seed_live_run(world: &World) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_secs();
+    let store = serde_json::json!({"events": {"k": {
+        "session": "00000000-0000-4000-8000-000000000001",
+        "state": "started", "kind": "ended", "ticket": null,
+        "started_at": now, "pid": std::process::id(), "process_start": null,
+    }}});
+    let dir = world.root.join("state/drive/x");
+    std::fs::create_dir_all(&dir).expect("store dir");
+    std::fs::write(dir.join("events.json"), store.to_string()).expect("store");
+}
+
+/// Every path under `dir` with its contents, a directory's being empty.
+fn tree(dir: &std::path::Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir).expect("dir").flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            found.push((path.clone(), Vec::new()));
+            found.extend(tree(&path));
+        } else {
+            let contents = std::fs::read(&path).expect("file");
+            found.push((path, contents));
+        }
+    }
+    found.sort();
+    found
+}
+
+fn event_run_row(frame: &str) -> Option<&str> {
+    frame.lines().find(|line| line.starts_with("event runs"))
+}
+
+#[test]
+fn once_counts_a_live_event_run_and_writes_nothing_under_the_state_directory() {
+    let world = World::new();
+    seed_live_run(&world);
+    let before = tree(&world.root.join("state"));
+    let out = world.run();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    // One host slot and the default headroom of 2.
+    let frame = text(&out.stdout);
+    assert_eq!(
+        event_run_row(&frame),
+        Some("event runs: 1 of 3 running"),
+        "{frame}"
+    );
+    assert_eq!(tree(&world.root.join("state")), before);
+}
+
+#[test]
+fn once_keeps_the_row_with_a_corrupt_store_and_names_it_on_stderr() {
+    let world = World::new();
+    seed_live_run(&world);
+    let corrupt = world.root.join("state/drive/y/events.json");
+    std::fs::create_dir_all(corrupt.parent().expect("parent")).expect("store dir");
+    std::fs::write(&corrupt, "{").expect("corrupt store");
+    let out = world.run();
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    let frame = text(&out.stdout);
+    assert_eq!(
+        event_run_row(&frame),
+        Some("event runs: 1 of 3, 1 unreadable"),
+        "{frame}"
+    );
+    assert!(stderr.contains(corrupt.to_str().expect("utf8")), "{stderr}");
+}
+
+#[test]
+fn once_leaves_the_row_out_when_the_stores_cannot_be_listed() {
+    let world = World::new();
+    let stores = world.root.join("state/drive");
+    std::fs::write(&stores, "not a directory").expect("a file");
+    let out = world.run();
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    let frame = text(&out.stdout);
+    assert_eq!(event_run_row(&frame), None, "{frame}");
+    assert!(frame.contains("host slots"), "{frame}");
+    assert!(stderr.contains(stores.to_str().expect("utf8")), "{stderr}");
+}
+
+#[test]
+fn a_bad_headroom_is_said_once_and_a_closed_stderr_stops_nothing() {
+    let world = World::new();
+    seed_live_run(&world);
+    let start = || {
+        world
+            .command()
+            .env("RELAIS_DRIVE_SESSION_HEADROOM", "many")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("relais starts")
+    };
+    let stderr = text(&start().wait_with_output().expect("ends").stderr);
+    let said = stderr.matches("RELAIS_DRIVE_SESSION_HEADROOM").count();
+    assert_eq!(said, 1, "{stderr}");
+    let mut deaf = start();
+    drop(deaf.stderr.take());
+    let out = deaf.wait_with_output().expect("ends");
+    assert_eq!(out.status.code(), Some(0));
+    let frame = text(&out.stdout);
+    assert_eq!(
+        event_run_row(&frame),
+        Some("event runs: 1 of 3 running"),
+        "{frame}"
+    );
+}
+
 #[test]
 fn an_unusable_slot_directory_exits_one_with_the_cause() {
     let world = World::new();

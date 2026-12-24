@@ -5,6 +5,7 @@
 use std::path::PathBuf;
 
 use greenlift_policy::policy::MachineSettings;
+use greenlift_programme::programme::capacity::Slots;
 use greenlift_verify::verify::{host_plan, host_queue_for, HostQueue};
 
 /// machine.toml's two slot settings, `[resources] host_slots` and
@@ -17,7 +18,7 @@ pub(crate) struct SlotSettings {
 }
 
 /// Beats machine.toml's `[drive] session_headroom`.
-pub(crate) const HEADROOM_ENV: &str = "RELAIS_DRIVE_SESSION_HEADROOM";
+const HEADROOM_ENV: &str = "RELAIS_DRIVE_SESSION_HEADROOM";
 const DEFAULT_HEADROOM: u32 = 2;
 
 impl SlotSettings {
@@ -126,6 +127,38 @@ pub(crate) fn resolve_host_pool(
             machine,
         } => Ok((dir, sizing, machine)),
     }
+}
+
+/// A count the crate gives as `usize`, as the JSON's `u32`. A host never
+/// holds 2^32 slots; the clamp only keeps the conversion total.
+fn count(slot_count: usize) -> u32 {
+    u32::try_from(slot_count).unwrap_or(u32::MAX)
+}
+
+/// The laptop's slots under `settings`, or why none can be read.
+pub(crate) fn read_slots(settings: &SlotSettings) -> Result<Slots, NoSlots> {
+    let (dir, sizing, machine) = resolve_host_pool(settings)?;
+    // A busy admission lock is not an error: the crate then reads every
+    // slot's record without probing, so `held_by_others` can only be high.
+    greenharness_slots::status_in_on(&dir, sizing, machine)
+        .map(|status| Slots {
+            cap: status.cap,
+            holder_sessions: status.holders.into_iter().map(|h| h.session).collect(),
+            unknown: count(status.unknown),
+            waiting: count(status.waiting),
+            source: format!("greenharness-slots {}", dir.display()),
+        })
+        .map_err(|error| NoSlots::Unusable(format!("reading {}: {error}", dir.display())))
+}
+
+/// The session headroom the environment or `settings` give, with its warning.
+pub(crate) fn session_headroom(settings: &SlotSettings) -> (u32, Option<String>) {
+    let env = std::env::var_os(HEADROOM_ENV);
+    settings.session_headroom(
+        env.as_deref()
+            .map(std::ffi::OsStr::to_string_lossy)
+            .as_deref(),
+    )
 }
 
 #[cfg(test)]

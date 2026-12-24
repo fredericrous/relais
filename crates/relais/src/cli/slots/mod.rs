@@ -7,14 +7,15 @@
 //! frame and exits.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::IsTerminal;
+use std::io::{IsTerminal, Write};
 use std::path::Path;
 
 use greenharness_slots::{Holder, JobState, Machine, Sizing};
 use greenlift_programme::programme::capacity::{LoadGate, LoadShut};
 use greenlift_programme::programme::render::{Cell, GlyphSet};
 
-use super::host_slots::{resolve_host_pool, slot_settings, NoSlots};
+use super::event_runs::{read_event_runs, uncounted_warnings};
+use super::host_slots::{resolve_host_pool, session_headroom, slot_settings, NoSlots};
 use super::stdout::print_stdout;
 use super::tui::{dimension, glyph_set, interactive_terminal, measured_terminal_size};
 use super::{CliError, CliOutcome};
@@ -24,7 +25,7 @@ mod live;
 mod outside;
 mod view;
 
-use view::{Admission, HolderView, Place, PoolView, QueuedView, Unrecorded};
+use view::{Admission, EventRunsView, HolderView, Place, PoolView, QueuedView, Unrecorded};
 
 const DEFAULT_WIDTH: usize = 80;
 const DEFAULT_HEIGHT: usize = 24;
@@ -87,11 +88,13 @@ fn operational(
     }
 }
 
-/// The pools there are: the host's one, or why it cannot be read.
+/// The pools there are: the host's one, or why it cannot be read. A setting
+/// that is ignored is said here, once, before any full screen opens.
 fn pool_sources() -> Result<Vec<PoolSource>, NoSlots> {
-    let (settings, warning) = slot_settings();
-    if let Some(line) = warning {
-        eprintln!("{line}");
+    let (settings, settings_warning) = slot_settings();
+    let (_, headroom_warning) = session_headroom(&settings);
+    for line in settings_warning.iter().chain(&headroom_warning) {
+        warn(line);
     }
     let (dir, sizing, machine) = resolve_host_pool(&settings)?;
     Ok(vec![PoolSource {
@@ -382,6 +385,51 @@ fn full_pool_limit(sizing: Sizing, cores: u32) -> u32 {
     greenharness_slots::load_limit(cores, jobs)
 }
 
+/// The event runs for their row, and what `--once` says on stderr.
+struct EventRunsRead {
+    /// `None` when the count is unknown: the row is left out, never zero.
+    row: Option<EventRunsView>,
+    warnings: Vec<String>,
+}
+
+fn event_runs() -> EventRunsRead {
+    match greenlift_core::paths::state_dir() {
+        Ok(state_dir) => event_runs_in(&state_dir),
+        Err(error) => EventRunsRead {
+            row: None,
+            warnings: vec![format!(
+                "relais: warning: {error}; event runs are not counted"
+            )],
+        },
+    }
+}
+
+fn event_runs_in(state_dir: &Path) -> EventRunsRead {
+    let now = read_event_runs(state_dir);
+    let mut warnings = uncounted_warnings(&now.live);
+    if let Err(no_slots) = &now.cap {
+        warnings.push(format!(
+            "relais: warning: no host slots ({}); event runs are not shown",
+            no_slots.why()
+        ));
+    }
+    let row = now
+        .cap
+        .ok()
+        .filter(|_| now.live.unlisted.is_none())
+        .map(|cap| EventRunsView {
+            live: now.live.count,
+            cap,
+            unreadable: now.live.unreadable.len(),
+        });
+    EventRunsRead { row, warnings }
+}
+
+/// Says `line` on stderr. With stderr closed there is nobody to tell.
+fn warn(line: &str) {
+    let _ = writeln!(std::io::stderr(), "{line}");
+}
+
 fn now_ms() -> u128 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -447,8 +495,13 @@ pub(crate) fn slots_command(args: SlotsArgs) -> Result<CliOutcome, CliError> {
     let pools = read_pools(&sources).map_err(|cause| operational("slots", cause))?;
     let table = outside::scan();
     let home = env("HOME");
+    let runs = event_runs();
+    for line in &runs.warnings {
+        warn(line);
+    }
     let context = view::Context {
         outside: outside_count(table.as_deref(), &pools),
+        event_runs: runs.row,
         home: home.as_deref(),
         now_ms: now_ms(),
         updated: &stamp(),

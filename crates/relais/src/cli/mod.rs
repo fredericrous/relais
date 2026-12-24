@@ -9,6 +9,7 @@ pub(crate) mod decision_proof;
 pub(crate) mod decision_record;
 use self::decision_record::error_object_under_json;
 pub(crate) mod doctor;
+pub(crate) mod event_runs;
 pub(crate) mod evidence;
 pub(crate) mod feedback;
 pub(crate) mod find_session;
