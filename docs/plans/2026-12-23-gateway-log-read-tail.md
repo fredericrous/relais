@@ -83,11 +83,11 @@ the ticket `good-moon-coordinator-reads-gateway-log`). No map edit.
 | grep `app=atenet-egress` in t51 | one command, it carries `--tail=-1` |
 | `cargo test -p relais --lib actor_denials` | exit 0; `cargo doc -p relais --no-deps` exit 0 after the review fixes |
 | `relais programme check`, both programmes | exit 0 |
-| rebased on PR 1333 (typed reads), 2026-12-24 | doc names `LogReadError` and `Skipped::malformed`; `cargo test` and `cargo doc` exit 0 |
+| rebased on PR 1333 (typed reads), 2026-12-24 | doc names `LogReadError` and `Skipped::malformed`; `cargo test` and `cargo doc` exit 0; a prefixed line is now counted, not skipped in silence |
 
 ## Implementation review
 - implementation-review (opus): approve; contradiction, wording, lost-lines, gist lines fixed; 92k, 30k, 24k, 90k, 72k.
-- backend (sonnet): approve; restart, empty selector fixed; deliberate: good-moon, t64 (other tickets), empty selector not repeated in t51; deliberate: stderr hint, third Unknown case in gist.
+- backend (sonnet): approve; restart, empty selector fixed; deliberate: good-moon, t64 (other tickets), empty selector not repeated in t51; deliberate: stderr hint, third Unknown case in gist, how to detect an empty selector.
 - lang:rust (sonnet): approve; `read` link fixed; 44k/15 s, Delta 18k/11 s.
 
 ## Full reviews (reference)
