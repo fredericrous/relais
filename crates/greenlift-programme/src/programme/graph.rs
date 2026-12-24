@@ -355,7 +355,7 @@ pub enum Folding {
     On,
 }
 
-// holds-until: 2027-03-31 — moved unchanged by t35; splitting the function is its own change
+// holds-until: 2027-03-31 — moved by t35, grown by f218 (column grouping, ~140 lines); splitting the function is its own change
 /// Lays the tickets out for a body of `body_rows` lines. Depths come from
 /// the whole graph; folding only replaces the far closed tickets of a depth
 /// (two or more) with one slot at the top of its column. `reach` is

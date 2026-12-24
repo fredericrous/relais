@@ -74,7 +74,7 @@ Isolated tickets (t05..) leave the chain's column and form their own group.
 
 ## Phases
 
-- [x] Phase 1 — layout, legend and ticket resolution: `crates/greenlift-programme/src/programme/graph.rs`, `docs/programmes/follow-ups/f218-graph-readability.md`
+- [x] Phase 1 — layout, legend and ticket resolution: `crates/greenlift-programme/src/programme/graph.rs`, `crates/greenlift-programme/src/programme/graph/paint.rs` (the legend, after the rebase onto the t35 split), `crates/relais/src/cli/programme/graph.rs`, `features/work-programme-tickets.md`, `docs/programmes/follow-ups/f218-graph-readability.md`
 
 ## Verification
 
