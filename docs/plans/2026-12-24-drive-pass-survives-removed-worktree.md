@@ -105,7 +105,7 @@ directory as `--dir`, and `claim_target_read` uses it as a cwd.
 - No new output line for a removed worktree: it holds no work to report.
 
 ## Phases
-- [ ] Phase 1 — tests first, then the fix.
+- [x] Phase 1 — tests first, then the fix.
   `crates/relais/tests/programme_repos.rs`: `drive --all` with a `git` wrapper
   first on `PATH` that removes the ticket worktree at one chosen call: during
   `choose`'s `git log`, after it (so `eligible`'s load fails), and after that
@@ -122,7 +122,7 @@ directory as `--dir`, and `claim_target_read` uses it as a cwd.
   `crates/relais/src/cli/programme/claim_cli.rs`,
   `crates/greenlift-programme/src/programme/load/checkout.rs`,
   `crates/greenlift-programme/src/programme/load/origins.rs`.
-- [ ] Phase 2 — `docs/SPEC.md` §31 (one sentence on a worktree removed while
+- [x] Phase 2 — `docs/SPEC.md` §31 (one sentence on a worktree removed while
   it is read), a fragment under `changes/`, and the ticket's Resolution in
   `docs/programmes/fleet-orchestrator/bare-farm-pass-survives-removed-worktree.md`.
 
@@ -133,19 +133,28 @@ directory as `--dir`, and `claim_target_read` uses it as a cwd.
 - 2026-12-24 — the missing programme directory (2026-12-13) is fixed here,
   because it is the same read in the same function.
   decided-by: agent (ADR-0080)
+- 2026-12-24 — Phase 1 was written by hand: `relais run` refused it twice before
+  starting (`native_unpriced`: no price for claude-opus-5-6; follow-ups f296).
+- 2026-12-24 — the reload lives in `load/origins.rs`, beside `resolve`, because
+  `child-cycles-programme` refuses the cycle it made in `load/source.rs`.
 
 ## Verification
 - The removed-worktree, origin-only and removed-worktree `reap --all` tests
   fail on the code before the fix, the third race test with the observed
   `git failed in …/docs/programmes/p: spawn: No such file or directory` →
+  observed: 5 failed, that message included; the 4 guards passed.
 - They pass after the fix; the guards (a worktree still on disk, `drive p`
   without `--dir`, `reap --all` on a worktree-only map) pass before and after →
+  observed: 22 of 22 in `programme_repos`.
 - `relais programme drive p --dry-run` from a repository root with no `--dir`
-  → exit 0 →
+  → exit 0 → observed as the test `a_named_drive_reads_its_relative_default_directory`,
+  and by hand on `fleet-orchestrator`: exit 0.
 - Smoke check only (it does not reproduce the race): `relais programme drive
   --all --dry-run 2>&1` built from the branch, on this host's real root, prints
-  no `git failed in` line →
-- The project's gates pass at commit →
+  no `git failed in` line → observed: exit 0, none. The orchestrator was stopped
+  by the person, so it exercised the listing and not the passes.
+- The project's gates pass at commit → observed: 32 checks passed;
+  `greenspotter-size` warns on `eligible` (101 lines, as before this change).
 
 ## Outcome
 Pending.
