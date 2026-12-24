@@ -100,6 +100,17 @@ tries and the dispatch id use the label inside relais, which keeps the hash.
 
 ## Decision log
 
+- 2026-12-24 — rule 4 is read as two words in all, the program counted, as the
+  round 2 unix review asked: a second plain word can be a secret
+  (`tool login hunter2` gives `tool login`). The cost: `pnpm run lint` and
+  `pnpm run test` both read `pnpm run`; a profile that wants them apart
+  declares a `name`.
+- 2026-12-24 — the pack refresh rides this branch when main has not taken it
+  yet (worktree-task, Start).
+- 2026-12-24 — the relais run that wrote this ended `budget_exhausted`: the
+  suite hit its 1800 s limit under load with no failing test in its log. A
+  second run (kind `verify`) was cancelled by the agent after `cargo-fmt`
+  passed, still queued. No run accepted this candidate, so the ticket is held.
 - 2026-12-24 — a role, not a free `slot_name` string at each caller, because
   the holdout rule is then one match arm and not something a caller can forget.
 - 2026-12-24 — the gate id is shown as the profile writes it
@@ -124,6 +135,39 @@ tries and the dispatch id use the label inside relais, which keeps the hash.
   `sleep` and an `amont run --stamp <gate>` command whose gate sleeps,
   `relais slots --once --width 80` during each check → the row shows the
   program's name, then the gate id, each with its age.
+
+Observed on 2026-12-24:
+
+- Unit and integration, `greenlift-verify --lib` at 175c8398f: 244 passed,
+  2 ignored; clippy of both crates clean.
+- Holdout call site, `a_holdouts_argv_never_reaches_the_host_slot_directory`
+  at 175c8398f: passed.
+- Driven, at the run's candidate: a scratch program calling the real setup and
+  profile runners under one real slot, read with `relais slots --once --width 80`
+  (not a whole `relais run`; `amont` was a stub that sleeps) → rows
+  `setup: sleep 5`, `clippy`, `sh`; labels kept `program@hash`; a word in the
+  `sh -c` script was in no file of the slot directory.
+- Whole suite (`pre-commit-cargo-test`): **not passed**. It timed out at 1800 s
+  in run-66356efa2c12b-6045, with every finished test green.
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes; word count and pack refresh recorded above. 108k, 54 s.
+- backend (sonnet): approve. 87k, 78 s.
+- lang:rust (sonnet): approve-with-changes; both low findings fixed in 175c8398f. 60k, 32 s.
+- unix (sonnet): approve. 53k, 34 s.
+- Not done: the Delta on 175c8398f, which changed code after round 1.
+
+## Handoff
+
+2026-12-24, held: run-66356efa2c12b-6045 ended `budget_exhausted`.
+
+- Done: Phases 1 and 2 are committed on this branch; no pull request is open.
+- The ticket file already reads `closed` with its Resolution: that takes
+  effect only at the merge.
+- Next: rebase on `origin/main`; have relais accept the branch (or the suite
+  pass once on it); run the review Delta on the fix; set this plan `done`;
+  land, open the pull request, merge on green.
 
 ## Outcome
 
