@@ -39,6 +39,11 @@ Event model runs are counted against a cap, the host's or their own, and the cho
 2026-12-24: held, the code is written and not accepted. Run
 `run-66366542a4d86-17261` ended `budget_exhausted`.
 
+Until mighty-flurry's pull request has merged, a judgement run does not relaunch
+this ticket: it ends `HELD wait: mighty-flurry not merged`, which the tick asks
+again later. The `blocked_by` above only documents the order: this branch makes
+the ticket read as in flight, and `origin/main` does not carry the line.
+
 - **Decided** (decided-by: agent, ADR-0080): event runs get their own host cap, of
   the same size as the session cap, built by the ticket mighty-flurry (ADR-0022,
   its plan `2026-12-24-cap-event-runs-by-load.md`). Its session agreed to the
