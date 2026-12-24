@@ -1,0 +1,608 @@
+//! The forge of one repository's `origin`, read only: its pull requests, the
+//! checks of one and whether another is merged. GitHub is asked through
+//! `gh`, any other host through Forgejo's API with `curl`.
+
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde::de::DeserializeOwned;
+use serde::Deserialize;
+
+use super::Checks;
+use crate::programme::reap::{Out, Runner, PROBE_WALL};
+
+/// `gh pr list` stops here: a list that reaches it may be cut.
+pub const GH_LIMIT: usize = 2000;
+/// Forgejo's page size; a shorter page is the last.
+const PAGE_SIZE: usize = 50;
+/// A list still full after this many pages is cut.
+const MAX_PAGES: usize = 200;
+
+const LIST_WALL: Duration = Duration::from_secs(120);
+const FORGE_WALL: Duration = Duration::from_secs(60);
+const CHECKS_WALL: Duration = Duration::from_secs(120);
+
+/// Why the forge could not be read.
+#[derive(Debug)]
+pub enum ForgeError {
+    /// `origin`'s URL names no host, owner and repository. The URL is kept
+    /// without its user part.
+    Remote { url: String },
+    /// A command did not run, or exited non-zero.
+    Run {
+        operation: &'static str,
+        detail: String,
+    },
+    /// The answer is not the document expected.
+    Response {
+        operation: &'static str,
+        cause: serde_json::Error,
+    },
+    /// The list reached its limit, so pull requests may be missing.
+    Cut {
+        operation: &'static str,
+        limit: usize,
+    },
+}
+
+impl fmt::Display for ForgeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Remote { url } => write!(f, "cannot parse git remote `{url}`"),
+            Self::Run { operation, detail } => write!(f, "{operation}: {detail}"),
+            Self::Response { operation, cause } => write!(f, "{operation}: {cause}"),
+            Self::Cut { operation, limit } => {
+                write!(f, "{operation}: list cut at {limit} pull requests")
+            }
+        }
+    }
+}
+
+impl std::error::Error for ForgeError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Response { cause, .. } => Some(cause),
+            Self::Remote { .. } | Self::Run { .. } | Self::Cut { .. } => None,
+        }
+    }
+}
+
+/// Which API a host speaks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ForgeKind {
+    Github,
+    Forgejo,
+}
+
+/// The repository `origin` names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Remote {
+    pub kind: ForgeKind,
+    pub host: String,
+    pub owner: String,
+    pub name: String,
+}
+
+/// An owner or repository name that cannot leave its place in a URL.
+fn is_segment(part: &str) -> bool {
+    !matches!(part, "" | "." | "..")
+        && part
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+/// `url` without the user part of its authority, which may hold a token.
+fn without_user(url: &str) -> String {
+    let (scheme, rest) = url
+        .split_once("://")
+        .map_or(("", url), |(scheme, rest)| (scheme, rest));
+    let end = rest.find('/').unwrap_or(rest.len());
+    let rest = rest[..end].rfind('@').map_or(rest, |at| &rest[at + 1..]);
+    if scheme.is_empty() {
+        rest.to_string()
+    } else {
+        format!("{scheme}://{rest}")
+    }
+}
+
+/// Parses `https://host/o/r(.git)`, `ssh://[user@]host[:port]/o/r` and
+/// scp-like `[user@]host:o/r(.git)`, as greengate does: `github.com` is
+/// GitHub and any other host is Forgejo.
+pub fn parse_remote(url: &str) -> Result<Remote, ForgeError> {
+    let trimmed = url.trim();
+    let bad = || ForgeError::Remote {
+        url: without_user(trimmed),
+    };
+    let (authority, path) = match trimmed.split_once("://") {
+        Some((_, rest)) => rest.split_once('/').ok_or_else(bad)?,
+        None => trimmed
+            .split_once(':')
+            .filter(|(authority, _)| !authority.contains('/'))
+            .ok_or_else(bad)?,
+    };
+    let host = authority.rsplit('@').next().unwrap_or(authority);
+    let host = host.split(':').next().unwrap_or(host).to_ascii_lowercase();
+    let path = path.trim_matches('/');
+    let path = path.strip_suffix(".git").unwrap_or(path);
+    let (owner, name) = path.split_once('/').ok_or_else(bad)?;
+    if !is_segment(&host) || !is_segment(owner) || !is_segment(name) {
+        return Err(bad());
+    }
+    let kind = if host == "github.com" {
+        ForgeKind::Github
+    } else {
+        ForgeKind::Forgejo
+    };
+    Ok(Remote {
+        kind,
+        host,
+        owner: owner.to_string(),
+        name: name.to_string(),
+    })
+}
+
+/// Where a pull request stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrState {
+    Open,
+    Merged,
+    /// Closed unmerged.
+    Closed,
+}
+
+/// One pull request as the forge lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullRequest {
+    pub number: u64,
+    pub state: PrState,
+    pub head_branch: String,
+    pub head_sha: String,
+    pub draft: bool,
+    /// `None` when the forge has not decided.
+    pub conflicting: Option<bool>,
+    pub url: String,
+    pub body: String,
+    /// Its head is in another repository (a fork).
+    pub cross_repository: bool,
+}
+
+#[derive(Deserialize)]
+enum GhState {
+    #[serde(rename = "OPEN")]
+    Open,
+    #[serde(rename = "MERGED")]
+    Merged,
+    #[serde(rename = "CLOSED")]
+    Closed,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GhPr {
+    number: u64,
+    state: GhState,
+    head_ref_name: String,
+    head_ref_oid: String,
+    is_draft: bool,
+    mergeable: String,
+    url: String,
+    body: String,
+    is_cross_repository: bool,
+}
+
+impl From<GhPr> for PullRequest {
+    fn from(pr: GhPr) -> Self {
+        Self {
+            number: pr.number,
+            state: match pr.state {
+                GhState::Open => PrState::Open,
+                GhState::Merged => PrState::Merged,
+                GhState::Closed => PrState::Closed,
+            },
+            head_branch: pr.head_ref_name,
+            head_sha: pr.head_ref_oid,
+            draft: pr.is_draft,
+            conflicting: match pr.mergeable.as_str() {
+                "MERGEABLE" => Some(false),
+                "CONFLICTING" => Some(true),
+                _ => None,
+            },
+            url: pr.url,
+            body: pr.body,
+            cross_repository: pr.is_cross_repository,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct FjHead {
+    #[serde(rename = "ref")]
+    name: String,
+    label: String,
+    sha: String,
+    repo_id: i64,
+}
+
+#[derive(Deserialize)]
+struct FjBase {
+    repo_id: i64,
+}
+
+#[derive(Deserialize)]
+struct FjPr {
+    number: u64,
+    state: String,
+    merged: bool,
+    draft: Option<bool>,
+    title: String,
+    mergeable: bool,
+    html_url: String,
+    body: Option<String>,
+    head: FjHead,
+    base: FjBase,
+}
+
+impl From<FjPr> for PullRequest {
+    fn from(pr: FjPr) -> Self {
+        let state = match (pr.merged, pr.state.as_str()) {
+            (true, _) => PrState::Merged,
+            (false, "open") => PrState::Open,
+            (false, _) => PrState::Closed,
+        };
+        // A Forgejo without the key marks a draft by its title.
+        let draft = pr.draft.unwrap_or_else(|| {
+            let title = pr.title.to_ascii_uppercase();
+            title.starts_with("WIP:") || title.starts_with("[WIP]")
+        });
+        // A deleted branch is listed by its pull ref; the label keeps its name.
+        let head_branch = if pr.head.name.starts_with("refs/pull/") {
+            pr.head.label
+        } else {
+            pr.head.name
+        };
+        Self {
+            number: pr.number,
+            state,
+            head_branch,
+            head_sha: pr.head.sha,
+            draft,
+            // `false` also covers a check still running: not a conflict yet.
+            conflicting: pr.mergeable.then_some(false),
+            url: pr.html_url,
+            body: pr.body.unwrap_or_default(),
+            cross_repository: pr.head.repo_id != pr.base.repo_id,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct Rollup {
+    #[serde(rename = "statusCheckRollup")]
+    checks: Vec<RollupCheck>,
+}
+
+/// A check run (`status`, `conclusion`) or a commit status (`state`).
+#[derive(Deserialize)]
+struct RollupCheck {
+    status: Option<String>,
+    conclusion: Option<String>,
+    state: Option<String>,
+}
+
+impl RollupCheck {
+    fn passes(&self) -> bool {
+        match &self.state {
+            Some(state) => state == "SUCCESS",
+            None => {
+                self.status.as_deref() == Some("COMPLETED")
+                    && matches!(
+                        self.conclusion.as_deref(),
+                        Some("SUCCESS" | "NEUTRAL" | "SKIPPED")
+                    )
+            }
+        }
+    }
+
+    fn cancelled(&self) -> bool {
+        self.conclusion.as_deref() == Some("CANCELLED")
+    }
+}
+
+/// What `curl` authenticates with.
+struct CurlAuth {
+    netrc: PathBuf,
+    cert: Option<String>,
+    key: Option<String>,
+}
+
+/// The forge of one checkout.
+pub struct Forge<'a> {
+    runner: &'a dyn Runner,
+    dir: &'a Path,
+    remote: Remote,
+    auth: CurlAuth,
+}
+
+fn run(
+    runner: &dyn Runner,
+    operation: &'static str,
+    (program, args): (&str, &[&str]),
+    dir: &Path,
+    wall: Duration,
+) -> Result<Out, ForgeError> {
+    runner
+        .run(program, args, dir, wall)
+        .map_err(|detail| ForgeError::Run { operation, detail })
+}
+
+fn failed(operation: &'static str, out: &Out) -> ForgeError {
+    let last = out
+        .stderr
+        .lines()
+        .rev()
+        .find(|line| !line.trim().is_empty());
+    ForgeError::Run {
+        operation,
+        detail: format!("exit {}: {}", out.code, last.unwrap_or_default().trim()),
+    }
+}
+
+/// A git config path; `None` when unset.
+fn config_path(runner: &dyn Runner, dir: &Path, key: &str) -> Result<Option<String>, ForgeError> {
+    let operation = "git config";
+    let args = ["config", "--type=path", "--get", key];
+    let out = run(runner, operation, ("git", &args), dir, PROBE_WALL)?;
+    match out.code {
+        0 => Ok(Some(out.stdout.trim().to_string()).filter(|value| !value.is_empty())),
+        1 => Ok(None),
+        _ => Err(failed(operation, &out)),
+    }
+}
+
+impl<'a> Forge<'a> {
+    /// The forge `origin` of the checkout at `dir` names; `netrc` holds the
+    /// Forgejo token.
+    pub fn open(runner: &'a dyn Runner, dir: &'a Path, netrc: &Path) -> Result<Self, ForgeError> {
+        let operation = "git remote get-url origin";
+        let args = ["remote", "get-url", "origin"];
+        let out = run(runner, operation, ("git", &args), dir, PROBE_WALL)?;
+        if out.code != 0 {
+            return Err(failed(operation, &out));
+        }
+        let remote = parse_remote(&out.stdout)?;
+        let mut auth = CurlAuth {
+            netrc: netrc.to_path_buf(),
+            cert: None,
+            key: None,
+        };
+        if remote.kind == ForgeKind::Forgejo {
+            auth.cert = config_path(runner, dir, "greengate.ship.client-cert")?;
+            auth.key = config_path(runner, dir, "greengate.ship.client-key")?;
+        }
+        Ok(Self {
+            runner,
+            dir,
+            remote,
+            auth,
+        })
+    }
+
+    /// Which API the repository speaks.
+    pub fn kind(&self) -> ForgeKind {
+        self.remote.kind
+    }
+
+    fn json<T: DeserializeOwned>(
+        &self,
+        operation: &'static str,
+        command: (&str, &[&str]),
+        wall: Duration,
+    ) -> Result<T, ForgeError> {
+        let out = run(self.runner, operation, command, self.dir, wall)?;
+        if out.code != 0 {
+            return Err(failed(operation, &out));
+        }
+        serde_json::from_str(&out.stdout).map_err(|cause| ForgeError::Response { operation, cause })
+    }
+
+    fn curl<T: DeserializeOwned>(
+        &self,
+        operation: &'static str,
+        path: &str,
+    ) -> Result<T, ForgeError> {
+        let netrc = self.auth.netrc.to_string_lossy();
+        let url = format!("https://{}/api/v1/repos/{path}", self.remote.host);
+        let mut args = vec![
+            "--fail",
+            "--silent",
+            "--show-error",
+            "--max-time",
+            "30",
+            "--netrc-file",
+            &netrc,
+        ];
+        if let Some(cert) = &self.auth.cert {
+            args.extend(["--cert", cert]);
+        }
+        if let Some(key) = &self.auth.key {
+            args.extend(["--key", key]);
+        }
+        args.push(&url);
+        self.json(operation, ("curl", &args), FORGE_WALL)
+    }
+
+    fn slug(&self) -> String {
+        format!("{}/{}", self.remote.owner, self.remote.name)
+    }
+
+    /// Every pull request of the repository, in every state. A list that
+    /// failed or may be cut is an error.
+    pub fn pull_requests(&self) -> Result<Vec<PullRequest>, ForgeError> {
+        match self.remote.kind {
+            ForgeKind::Github => self.gh_pull_requests(),
+            ForgeKind::Forgejo => self.forgejo_pull_requests(),
+        }
+    }
+
+    fn gh_pull_requests(&self) -> Result<Vec<PullRequest>, ForgeError> {
+        let operation = "gh pr list";
+        let slug = self.slug();
+        let limit = GH_LIMIT.to_string();
+        let args = [
+            "pr",
+            "list",
+            "--repo",
+            &slug,
+            "--state",
+            "all",
+            "--limit",
+            &limit,
+            "--json",
+            "number,state,headRefName,headRefOid,isDraft,mergeable,url,body,isCrossRepository",
+        ];
+        let listed: Vec<GhPr> = self.json(operation, ("gh", &args), LIST_WALL)?;
+        if listed.len() >= GH_LIMIT {
+            return Err(ForgeError::Cut {
+                operation,
+                limit: GH_LIMIT,
+            });
+        }
+        Ok(listed.into_iter().map(PullRequest::from).collect())
+    }
+
+    fn forgejo_pull_requests(&self) -> Result<Vec<PullRequest>, ForgeError> {
+        let operation = "forgejo pull list";
+        let slug = self.slug();
+        let mut all = Vec::new();
+        for page in 1..=MAX_PAGES {
+            let path = format!("{slug}/pulls?state=all&limit={PAGE_SIZE}&page={page}");
+            let listed: Vec<FjPr> = self.curl(operation, &path)?;
+            let last = listed.len() < PAGE_SIZE;
+            all.extend(listed.into_iter().map(PullRequest::from));
+            if last {
+                return Ok(all);
+            }
+        }
+        Err(ForgeError::Cut {
+            operation,
+            limit: MAX_PAGES * PAGE_SIZE,
+        })
+    }
+
+    /// The checks of the open pull request `number`, as `greengate ci wait`
+    /// judges them; `None` when they cannot be read.
+    pub fn checks(&self, number: u64) -> Option<Checks> {
+        let number = number.to_string();
+        let args = ["ci", "wait", "--pr", &number, "--wait", "0"];
+        let out = self
+            .runner
+            .run("greengate", &args, self.dir, CHECKS_WALL)
+            .ok()?;
+        match out.code {
+            0 => Some(Checks::Green),
+            10 => match self.remote.kind {
+                ForgeKind::Github => self.gh_red(&number),
+                ForgeKind::Forgejo => Some(Checks::Red),
+            },
+            11 | 75 => Some(Checks::Pending),
+            _ => None,
+        }
+    }
+
+    /// Red, or cancelled when nothing else failed.
+    fn gh_red(&self, number: &str) -> Option<Checks> {
+        let slug = self.slug();
+        let args = [
+            "pr",
+            "view",
+            number,
+            "--repo",
+            &slug,
+            "--json",
+            "statusCheckRollup",
+        ];
+        let rollup: Rollup = self.json("gh pr view", ("gh", &args), FORGE_WALL).ok()?;
+        let mut failing = rollup.checks.iter().filter(|c| !c.passes()).peekable();
+        let cancelled = failing.peek().is_some() && failing.all(RollupCheck::cancelled);
+        Some(if cancelled {
+            Checks::Cancelled
+        } else {
+            Checks::Red
+        })
+    }
+
+    /// Whether pull request `number` of `repo` is merged: `None` for this
+    /// repository, a bare name for one of the same owner, else
+    /// `<owner>/<repo>`. `None` when that cannot be read.
+    pub fn merged(&self, repo: Option<&str>, number: u64) -> Option<bool> {
+        let (owner, name) = match repo {
+            None => (self.remote.owner.as_str(), self.remote.name.as_str()),
+            Some(repo) => repo
+                .split_once('/')
+                .unwrap_or((self.remote.owner.as_str(), repo)),
+        };
+        if !is_segment(owner) || !is_segment(name) {
+            return None;
+        }
+        match self.remote.kind {
+            ForgeKind::Github => {
+                #[derive(Deserialize)]
+                struct View {
+                    state: GhState,
+                }
+                let (slug, number) = (format!("{owner}/{name}"), number.to_string());
+                let args = ["pr", "view", &number, "--repo", &slug, "--json", "state"];
+                let view: View = self.json("gh pr view", ("gh", &args), FORGE_WALL).ok()?;
+                Some(matches!(view.state, GhState::Merged))
+            }
+            ForgeKind::Forgejo => {
+                #[derive(Deserialize)]
+                struct View {
+                    merged: bool,
+                }
+                let path = format!("{owner}/{name}/pulls/{number}");
+                let view: View = self.curl("forgejo pull", &path).ok()?;
+                Some(view.merged)
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_three_remote_forms_parse_and_the_host_picks_the_kind() {
+        for url in [
+            "https://github.com/acme/widget\n",
+            "git@github.com:acme/widget.git",
+            "ssh://git@github.com:22/acme/widget.git",
+        ] {
+            let remote = parse_remote(url).expect(url);
+            assert_eq!(
+                (remote.kind, remote.owner.as_str(), remote.name.as_str()),
+                (ForgeKind::Github, "acme", "widget"),
+                "{url}"
+            );
+        }
+        let other = parse_remote("git@git.example.org:a/b.git").expect("forgejo");
+        assert_eq!(
+            (other.kind, other.host.as_str()),
+            (ForgeKind::Forgejo, "git.example.org")
+        );
+        for url in ["/tmp/origin.git", "https://host/only", "host:a/../b"] {
+            assert!(parse_remote(url).is_err(), "{url}");
+        }
+    }
+
+    #[test]
+    fn a_remote_error_never_repeats_the_user_part() {
+        let error = parse_remote("https://me:s3cret@host/only").expect_err("one segment");
+        assert_eq!(
+            error.to_string(),
+            "cannot parse git remote `https://host/only`"
+        );
+    }
+}

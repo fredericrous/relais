@@ -1,13 +1,16 @@
 //! Stranded work, the pure part: what is known of one branch, and the class
 //! and step that follow (docs/plans/2026-12-24-tick-finishes-stranded-work.md).
-//! No process and no network here. An unknown fact never leads to a step:
-//! a row that cannot be decided ends the table at [`Class::Unknown`].
+//! No process and no network in the table: [`probe`] and [`forge`] read the
+//! facts and change nothing. An unknown fact never leads to a step: a row
+//! that cannot be decided ends the table at [`Class::Unknown`].
 
 use serde::{Deserialize, Serialize};
 
 pub mod board;
 pub mod body;
+pub mod forge;
 pub mod ledger;
+pub mod probe;
 
 use board::Owner;
 use body::{docs_only, plain, BodyLines, Change, MergeAfter, PrName};

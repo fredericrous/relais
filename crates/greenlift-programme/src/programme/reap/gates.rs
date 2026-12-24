@@ -153,7 +153,7 @@ pub(crate) fn owns_toplevel(runner: &dyn Runner, wt: &Worktree) -> bool {
         .is_some_and(|out| real(Path::new(out.stdout.trim())) == real(&wt.path))
 }
 
-pub(super) fn base_of(runner: &dyn Runner, repo: &Path) -> String {
+pub(crate) fn base_of(runner: &dyn Runner, repo: &Path) -> String {
     git(
         runner,
         repo,
