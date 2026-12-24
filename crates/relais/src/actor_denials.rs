@@ -4,12 +4,13 @@
 //! Whoever reads the log with `kubectl logs -l` must pass `--tail=-1`: with a
 //! selector the default is the last 10 lines of each pod, even with
 //! `--since-time`, and earlier denials vanish with exit 0. Pass neither
-//! `--prefix` nor `--timestamps`: a prefixed line is skipped. Hand [`read`]
-//! the stdout as `Ok` only when `kubectl` exits 0, and its stderr as `Err`
-//! otherwise. A selector that matches no pod also exits 0, with empty stdout:
-//! that is an `Err` too. Even a good read covers each current container's
-//! current log file only, so a rotation or a container restart can have
-//! dropped older lines, and [`Query::log_origin`] detects neither.
+//! `--prefix` nor `--timestamps`: a prefixed line is not parsed, only counted
+//! in [`Skipped::malformed`]. Hand [`read`] the stdout as `Ok` only when
+//! `kubectl` exits 0, and a [`LogReadError`] otherwise. A selector that
+//! matches no pod also exits 0, with empty stdout: that is an error too. Even
+//! a good read covers each current container's current log file only, so a
+//! rotation or a container restart can have dropped older lines, and
+//! [`Query::log_origin`] detects neither.
 //!
 //! A per-actor denial is not visible to Hubble (actors share their pod's
 //! identity), so the source is `atenet-egress`'s log, filtered by the
