@@ -137,11 +137,15 @@ skills and for `retro-weekly`, and is published on GitHub, crates.io and the
 Homebrew tap (grh [#102](https://github.com/greenharness/grh/pull/102), tag on
 its merge commit `c9eb687`, where `greensummit/main-tests` was `success`). The
 copies installed on this machine are still the old ones.
+Before the skills tag, the skill and agent names at `136bd45` were the same as
+at v0.38.4, so grh's part lists needed no edit.
 
 ## Implementation review
 
 - grh, implementation-review (opus): approve-with-changes, one changelog line
   fixed, the `AGENTS.md` refresh deliberate; 57k tokens, 34 s. Delta: approve;
   24k, 15 s.
+- relais, implementation-review (opus): approve-with-changes, two findings in
+  the Resolution fixed; 83k, 56 s.
 
 <!-- panel: repos=skills,grh,relais adds= reviewers=backend,language,tui,unix body-sha=f2aac1e38f03 -->

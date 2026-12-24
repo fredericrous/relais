@@ -43,7 +43,12 @@ Plan: `docs/plans/2026-12-24-skills-release-and-grh-pin.md`.
   an upgrade from 0.16.20 each placed a `sweep.py` and a `retro-weekly`
   byte-identical to the 0.39.0 release. The crate and the tap formula carry the
   same version and sums.
-- On this machine, the installed `sweep.py` and `retro-weekly` do not read
-  greenlift's names yet, and the commands of
-  [raw-fabric](raw-fabric-this-machine-switches-to-greenlift.md) do not upgrade
-  them.
+- On this machine, the copies grh placed, `~/.claude/skills/worktree-sweep/sweep.py`
+  and `~/.local/bin/retro-weekly`, do not read greenlift's names yet. The sweep
+  tool chezmoi places already does
+  ([solid-amulet](solid-amulet-chezmoi-applies-the-sweep-tool.md)).
+- Leftover to file: before
+  [raw-fabric](raw-fabric-this-machine-switches-to-greenlift.md), whose commands
+  do not cover it, upgrade this machine's grh to 0.16.21, then run
+  `grh install greengate workflow`. Its receipt records the installed
+  `retro-weekly` as placed by grh and unchanged, so grh will upgrade it.
