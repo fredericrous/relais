@@ -3,9 +3,10 @@ use super::super::merge_driver::shell_quote;
 use super::super::model::MAP_FILE;
 use super::super::repos::{self, Absent, Repos};
 use super::{
-    checkout_state, choose, git_failed, git_stdout, linked_worktrees, local_slugs, main_checkout,
-    may_hold_programmes, origin_view, programme_path, programme_rel, read_error, run_git_ended,
-    telling_line, Choice, Found, OriginView, ProgrammeError, Source, GIT_TIMEOUT,
+    checkout_state, choose, git_failed, git_stdout, is_removed, linked_worktrees, local_slugs,
+    main_checkout, may_hold_programmes, origin_view, programme_path, programme_rel, read_error,
+    run_git_ended, telling_line, Choice, Found, OriginView, Programme, ProgrammeError, Source,
+    GIT_TIMEOUT,
 };
 use greenlift_core::procs::Ended;
 use std::collections::{BTreeMap, BTreeSet};
@@ -531,4 +532,28 @@ pub fn resolve(gate: &Gate, located: &Located) -> Result<Resolved, ProgrammeErro
         }
     };
     Ok(Resolved { found, notes })
+}
+
+impl Found {
+    /// [`Self::load`], or the programme as the main checkout resolves it when
+    /// the linked worktree that held this copy was removed since the listing.
+    /// A copy still on disk that does not load is an error.
+    pub fn load_or_main(&self, gate: &Gate) -> Result<Programme, ProgrammeError> {
+        let error = match self.load(gate) {
+            Ok(programme) => return Ok(programme),
+            Err(error) => error,
+        };
+        let gone = is_removed(&self.checkout) || !self.dir().join(MAP_FILE).exists();
+        let linked = self.source == Source::WorkingTree && self.checkout != self.repo;
+        if error.is_out_of_files() || !linked || !gone {
+            return Err(error);
+        }
+        let main = Located {
+            checkout: self.repo.clone(),
+            repo: self.repo.clone(),
+            slug: self.slug.clone(),
+            dir: self.main_dir(),
+        };
+        resolve(gate, &main)?.found.load(gate)
+    }
 }

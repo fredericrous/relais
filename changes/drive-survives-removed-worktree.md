@@ -1,0 +1,1 @@
+A `relais programme drive --all` pass, the tick's included, no longer fails a whole programme with `git failed in …: spawn: No such file or directory` when a ticket's worktree is removed while the maps are read: the pass always runs from the main checkout. `reap --all` survives the same removal, and a map that origin holds but the main checkout's disk lacks is now driven.

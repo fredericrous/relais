@@ -407,6 +407,19 @@ pub(super) fn claim_target(
     claim_target_read(gate, slug, dir, store, now, Fetch::LastFetch)
 }
 
+/// The checkout a `<checkout>/docs/programmes/<slug>` path names, which is on
+/// disk even when only origin holds the programme; any other path is itself.
+fn checkout_of(base: &Path) -> Result<PathBuf, CliError> {
+    // Absolute first: the checkout of a relative path would be empty.
+    let base = std::path::absolute(base).map_err(CliError::Cwd)?;
+    let checkout = base
+        .parent()
+        .filter(|programmes| programmes.ends_with("docs/programmes"))
+        .and_then(|programmes| programmes.ancestors().nth(2))
+        .map(Path::to_path_buf);
+    Ok(checkout.unwrap_or(base))
+}
+
 /// [`claim_target`], fetching origin first when `fetch` says so.
 pub(super) fn claim_target_read(
     gate: &greenlift_programme::programme::gitgate::Gate,
@@ -421,7 +434,7 @@ pub(super) fn claim_target_read(
         None => std::env::current_dir().map_err(CliError::Cwd)?,
     };
     let relative = Path::new("docs").join("programmes").join(slug);
-    let main = main_checkout(gate, &base).map_err(programme_error)?;
+    let main = main_checkout(gate, &checkout_of(&base)?).map_err(programme_error)?;
     let candidates = [base.join(&relative), main.join(&relative)];
     let programme_dir = candidates
         .iter()

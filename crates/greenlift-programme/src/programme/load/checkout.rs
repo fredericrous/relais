@@ -189,6 +189,11 @@ pub(super) fn linked_worktrees(repo: &Path) -> Vec<PathBuf> {
     linked
 }
 
+/// Whether a checkout is no longer one: a worktree removed since it was listed.
+pub(super) fn is_removed(checkout: &Path) -> bool {
+    !checkout.join(".git").exists()
+}
+
 /// The slugs whose `map.md` a checkout's files hold.
 pub(super) fn local_slugs(checkout: &Path) -> BTreeSet<String> {
     let Ok(entries) = std::fs::read_dir(checkout.join("docs").join("programmes")) else {
@@ -255,7 +260,13 @@ pub(super) fn choose(
         if !programme_path(&state.path, slug).join(MAP_FILE).is_file() {
             continue;
         }
-        if let Some(at) = local_work(gate, state, slug, &origin)? {
+        let work = match local_work(gate, state, slug, &origin) {
+            // Asked after the failure: asked before the read, a removal
+            // during it would still fail the programme.
+            Err(error) if !error.is_out_of_files() && is_removed(&state.path) => continue,
+            work => work?,
+        };
+        if let Some(at) = work {
             if best.is_none_or(|(newest, _)| at > newest) {
                 best = Some((at, state));
             }

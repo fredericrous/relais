@@ -227,7 +227,7 @@ pub(super) fn eligible(
     let mut awaited = Vec::new();
     let mut rows: Vec<EligibleRow> = Vec::new();
     for one in found {
-        let programme = match one.load(gate) {
+        let programme = match one.load_or_main(gate) {
             Ok(programme) => programme,
             Err(error) => {
                 problems.push(format!("{}: {error}", one.dir().display()));
@@ -274,7 +274,7 @@ pub(super) fn eligible(
             Target {
                 label: format!("{repo_name}/{}", one.slug),
                 slug: one.slug.clone(),
-                dir: one.dir(),
+                dir: one.main_dir(),
             },
         ));
     }

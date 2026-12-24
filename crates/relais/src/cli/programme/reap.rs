@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use greenlift_programme::programme::disk_floor;
-use greenlift_programme::programme::load;
+use greenlift_programme::programme::load::{self, Found};
 use greenlift_programme::programme::model::Status;
 use greenlift_programme::programme::reap::{self, Reaped};
 use greenlift_programme::programme::Effects;
@@ -175,14 +175,14 @@ pub(super) fn reap_with(args: &ReapArgs<'_>) -> Result<CliOutcome, CliError> {
 pub(super) fn reap_collect(args: &ReapArgs<'_>) -> Result<(CliOutcome, Reaped), CliError> {
     let gate = &greenlift_programme::programme::gitgate::Gate::for_open_files();
     let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
-    let mut maps: Vec<(String, PathBuf)> = Vec::new();
+    let mut maps: Vec<(String, PathBuf, Option<Found>)> = Vec::new();
     match args.slug {
         Some(slug) => {
             let dir = args.dir.map_or_else(
                 || PathBuf::from(format!("docs/programmes/{slug}")),
                 Path::to_path_buf,
             );
-            maps.push((slug.to_string(), dir));
+            maps.push((slug.to_string(), dir, None));
         }
         None => {
             let root = match args.root {
@@ -197,7 +197,12 @@ pub(super) fn reap_collect(args: &ReapArgs<'_>) -> Result<(CliOutcome, Reaped), 
             for repo in load::repositories_with_programmes(&root).map_err(programme_error)? {
                 match load::programmes_of(gate, &repo) {
                     Ok(listed) => {
-                        maps.extend(listed.found.iter().map(|one| (one.slug.clone(), one.dir())));
+                        maps.extend(
+                            listed
+                                .found
+                                .into_iter()
+                                .map(|one| (one.slug.clone(), one.main_dir(), Some(one))),
+                        );
                     }
                     Err(error) => eprintln!("relais: {}: {error}", repo.display()),
                 }
@@ -206,10 +211,13 @@ pub(super) fn reap_collect(args: &ReapArgs<'_>) -> Result<(CliOutcome, Reaped), 
     }
     let mut all = Reaped::default();
     let mut failed = false;
-    for (slug, dir) in maps {
-        let programme = match resolve_dir(gate, &dir, Fetch::LastFetch)
-            .and_then(|found| found.load(gate).map_err(programme_error))
-        {
+    for (slug, dir, listed) in maps {
+        let loaded = match listed {
+            Some(found) => found.load_or_main(gate).map_err(programme_error),
+            None => resolve_dir(gate, &dir, Fetch::LastFetch)
+                .and_then(|found| found.load(gate).map_err(programme_error)),
+        };
+        let programme = match loaded {
             Ok(programme) => programme,
             Err(error) => {
                 eprintln!("relais: reap {slug}: {error}");
