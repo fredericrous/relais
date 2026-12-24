@@ -143,6 +143,8 @@ jobs:
       # The CI platform scripts (classifier, plan, release guard), on
       # fixtures and a throwaway history.
       - run: python3 scripts/test_ci_platform.py
+      # The re-run of jobs that got no runner, on a fake `gh`.
+      - run: python3 scripts/test_ci_rerun_unstarted.py
 
   # `make test`: the library suite plus the release scenarios, which drive
   # the real binary against a fake `claude`, a temporary repository and a
