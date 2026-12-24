@@ -5,7 +5,7 @@ code:
   - crates/relais/src/cli/slots/
   - crates/relais/src/cli/tui/
   - crates/relais/src/cli/stdout.rs
-  - crates/relais/src/cli/outcome.rs
+  - crates/relais/src/cli/outcome.rs:Sighup
   - crates/relais/tests/slots_once.rs
 ---
 # Watch the host's slots
