@@ -1,0 +1,19 @@
+greengate-provenance-v1
+commit 73bcb5a2827ff3ffc9bc67a799f9389558b543b5
+tree acba76846fe7dca3b79db788fdbf2e5350ae561a
+canon b667b90df9cb1a3eb2c614286a470fbeb83d0bb2
+patch d599a3e43a5d633f42597f338ab216e32b81ce08
+plan docs/plans/2026-12-24-idle-quiet-watch-costs-less.md 2375123ae68b192700c4af32b7951e473991cac1e717e865ce44f7c152b1070c
+review reviewed 6bdc2642935f258f49db1274c872092a8e91dd3695fec54f16875d5cff0e2fcc
+code-review backend reviewed 6bdc2642935f258f49db1274c872092a8e91dd3695fec54f16875d5cff0e2fcc
+code-review lang:rust reviewed 6bdc2642935f258f49db1274c872092a8e91dd3695fec54f16875d5cff0e2fcc
+code-review lang:typescript reviewed 6bdc2642935f258f49db1274c872092a8e91dd3695fec54f16875d5cff0e2fcc
+preview not-required
+producer greenbelay 6.38.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAhY3z896noNPTLs1SLjWNSfJrhdYKXWMgqYKNAUH7gd
+YuO0Tru6mFqft2PCwqcPaUq46viu6kuvwYXg4sAiZ9Dg==
+-----END SSH SIGNATURE-----
