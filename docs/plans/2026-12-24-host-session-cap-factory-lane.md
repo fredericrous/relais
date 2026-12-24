@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/umber-mirror-one-session-cap-for-the-host-a-factory-lane-firs
 repos: [relais]
 adrs: [ADR-0021]
@@ -11,7 +11,7 @@ plan-id: p-01MAKQKFEF779QJKACX3A87XR3
 ## Review panel
 
 none — approve if one ordered queue over a host count of live claims is the bet.
-📍 relais · 5 phases · 1 release · next: Phase 5. Panel: architect, backend, rust, po, tui, unix (sonnet); ⚠ codex: usage limit until 2026-12-26.
+📍 relais · 5 phases · 1 release · done. Panel: architect, backend, rust, po, tui, unix (sonnet); ⚠ codex: usage limit until 2026-12-26.
 **Changed by review:** demand is never subtracted twice; one start list and `starts.lock`; every kept map settles.
 **Verdicts:** 6 approve-with-changes, then backend approve on the final body; 9 carried into implementation; words 1313 → 1886.
 📄 Full reviews: [reviews](2026-12-24-host-session-cap-factory-lane.reviews.md)
@@ -194,7 +194,7 @@ slots`, or the demand or worktree-budget reason.
   `lane = "factory"` in `docs/programmes/relais-modularise/map.md` and on the
   open, unclaimed factory tickets of `docs/programmes/follow-ups/` and
   `docs/programmes/fleet-orchestrator/`; the ticket's Resolution.
-- [ ] Phase 5 — after the merge: release relais (`CHANGELOG.md`) and install it
+- [x] Phase 5 — after the merge: release relais (`CHANGELOG.md`) and install it
   here. relais 0.119.0 reads an unknown map key as an invalid map, so
   relais-modularise cannot be claimed by an old binary between the merge and
   the install; the tick is stopped meanwhile. Reported as leftovers, not done
@@ -245,6 +245,11 @@ live or the slots shut.
   a release each end at 5 minutes. A launch cut there keeps its claim only once
   it moved to the session; else the claim is released.
 - The panel's approval is of the body without the ticks and the Observed column.
+- Phase 5: released in v0.120.0, cut by the f295 session (one release for both
+  tickets, PR #1363). Its first build had no Intel macOS runner; the rerun
+  passed. Installed here on 2026-12-24: `relais programme check` exits 0 on the
+  three tagged maps, and `relais programme capacity --json` prints
+  `host: {cap: 5, sessions: 2, headroom: 2, free: 3}`.
 
 ## Implementation review
 
