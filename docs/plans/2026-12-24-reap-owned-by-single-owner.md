@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/t63-reap-owned-by-single-owner
 repos: [relais]
 adrs: []
@@ -101,7 +101,14 @@ signature because the callers want different things from it:
 - Full suite (relais run `run-66358ffa427c9-fffa`): one failure,
   `a_held_event_is_judged_again_once_by_the_pass_after_rearm_rerun`, the load
   flake already filed as follow-ups `nomad-lava`; rerun on this change,
-  `programme_drive` → 43 passed.
+  `programme_drive` → 43 passed. The failure stopped the suite, so the 14
+  `relais` test targets after it were run apart → all passed. Clippy passed in
+  the same run.
+
+## Implementation review
+- implementation-review (opus): approve, no findings; 98k, 31 s.
+- backend (sonnet): approve, no findings; 58k, 27 s.
+- lang:rust (sonnet): approve, no findings; 49k, 19 s.
 
 ## Outcome
 `owned_by` is the only match of listed worktrees to a programme; six callers
