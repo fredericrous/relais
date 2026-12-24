@@ -111,7 +111,7 @@ for the whole host, none while load shuts it. This branch starts from
 | test: `slots --once` with one live run seeded in a store | `event runs: 1 of N running`, nothing written | `1 of 3 running`, state tree unchanged |
 | test: `slots --once` with one corrupt store | row on stdout with `(1 map unreadable)`, its path on stderr, exit 0 | pass; an unlistable `drive` directory leaves the row out |
 | pilot: built binary, `relais slots --once` on this host while an event run is live, against a hand count | equal, at least 1 | 0 of 5, equal to the hand count of 0. No live run was possible: the orchestrator stop is on until this ships. The count of a real drive is the 5 of 5 above |
-| `make check` gates | green | clippy and the commit gates green; `make lint-windows` failed on a Unix-only variant in the first CI run, then green after the fix |
+| `make check` gates | green | clippy and the commit gates green; `make lint-windows` failed on a Unix-only variant in the first CI run, then green after the fix; the CLI file census wanted `event_runs.rs`, added. Full local suite: green but for 3 signal tests (an artefact of `nohup`, green in the foreground) and `twenty_parallel_claims_exit_zero_and_write_one_value` (a lock timeout under load, 3 of 3 green alone) |
 
 ## Rollback
 
@@ -125,6 +125,7 @@ Revert the change; it writes no state.
 ## Implementation review
 
 - implementation-review: approve-with-changes twice; code findings fixed, the Delta's two were this plan's text (107k + 71k tokens).
+- After the CI fixes: Windows build, approve on a fresh round 1; census line, reviewed on its Delta by all five, no code finding.
 - backend: approve on the Delta; the viewer's slot probe removed (99k + 37k).
 - tui: approve on the Delta; row wording, next steps and blank row (52k + 39k).
 - lang:rust: approve; two low findings fixed (57k).
