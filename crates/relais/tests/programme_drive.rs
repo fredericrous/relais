@@ -20,7 +20,9 @@ const MAP: &str = "+++\nstatus = \"approved\"\napproved = \"2026-12-06\"\n+++\n#
 
 /// The fake `claude`: a ticket session answers by its ticket id (t1 `DONE`,
 /// t2 no report, t3 `HELD`); a model run of the tick records its model and
-/// event and answers `DONE none`.
+/// event and answers `DONE none`. With `FAKE_GATE` set, a model run first waits
+/// for that file, so a test decides when the run ends; it gives up, with no
+/// answer, after 60 s or once the scratch directory is gone.
 const FAKE: &str = r#"#!/bin/sh
 if [ -n "$FAKE_SLEEP" ]; then sleep "$FAKE_SLEEP"; fi
 brief=""
@@ -36,6 +38,17 @@ done
 case "$brief" in
   "You are a model run of the relais tick"*)
     printf '%s\t%s\n' "$model" "$(printf '%s' "$brief" | sed -n 's/^Event: \([a-z]*\)\..*/\1/p' | head -1)" >> "$FAKE_DIR/runs"
+    if [ -n "$FAKE_GATE" ]; then
+      tries=0
+      while [ ! -e "$FAKE_GATE" ]; do
+        if [ ! -d "$FAKE_DIR" ] || [ "$tries" -ge 600 ]; then
+          echo "fake claude: gave up on FAKE_GATE $FAKE_GATE" >&2
+          exit 1
+        fi
+        tries=$((tries + 1))
+        sleep 0.1
+      done
+    fi
     if [ -n "$FAKE_NET_DOWN" ]; then
       printf '{"type":"result","is_error":true,"session_id":"%s","terminal_reason":"api_error","result":"API Error: Connection refused (ECONNREFUSED)"}\n' "$sid"
       exit 1
@@ -1274,9 +1287,12 @@ fn a_held_event_is_judged_again_once_by_the_pass_after_rearm_rerun() {
     let failed = text(&broken.output().expect("runs").stdout);
     assert!(failed.contains("failed event"), "{failed}");
     assert_eq!(store_of(&state_dir)["events"][&t1]["rerun"], true);
-    // The next pass runs the same event again, once, with a fresh entry.
+    // The next pass runs the same event again, once, with a fresh entry. The
+    // run waits at the gate: one that ended within the pass would be paged by
+    // it, rightly.
+    let gate = world.root.join("gate");
     let mut pass = world.command(&["drive", "p", "--dir", dir.to_str().expect("utf8")]);
-    pass.env("FAKE_HELD_RUNS", "1");
+    pass.env("FAKE_HELD_RUNS", "1").env("FAKE_GATE", &gate);
     let out = pass.output().expect("runs");
     let said = text(&out.stdout);
     assert!(
@@ -1289,13 +1305,6 @@ fn a_held_event_is_judged_again_once_by_the_pass_after_rearm_rerun() {
     assert_eq!(entry["earlier"][0]["session"], JUDGED, "{entry}");
     assert_eq!(entry["waits"], 0, "{entry}");
     assert!(entry.get("rerun").is_none(), "{entry}");
-    let exit = state_dir.join("runs").join(format!("{session}.exit"));
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while !std::fs::metadata(&exit).is_ok_and(|meta| meta.len() > 0) {
-        assert!(Instant::now() < deadline, "the rerun did not end");
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    // Still held after it: paged again, and not run a third time.
     let paged = || {
         std::fs::read_to_string(world.state.join("orchestrator/events.jsonl"))
             .unwrap_or_default()
@@ -1304,12 +1313,25 @@ fn a_held_event_is_judged_again_once_by_the_pass_after_rearm_rerun() {
             .count()
     };
     let pages = paged();
+    let exit = state_dir.join("runs").join(format!("{session}.exit"));
+    let ended = || std::fs::read_to_string(&exit).unwrap_or_default();
+    assert_eq!(ended(), "", "the rerun ended before FAKE_GATE opened");
+    assert_eq!(pages, 0, "the page waits for the run to end");
+    std::fs::write(&gate, "").expect("gate");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while ended().is_empty() {
+        assert!(Instant::now() < deadline, "the rerun did not end");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(ended().trim(), "0", "the rerun gave up on FAKE_GATE");
+    // Still held after it: paged once, and not run a third time.
     assert!(world.drive(&[]).status.success());
+    assert_eq!(paged(), 1, "the pass after the run ended pages it");
+    assert!(world.drive(&[]).status.success());
+    assert_eq!(paged(), 1, "a later pass does not page it again");
     let entry = store_of(&state_dir)["events"][&t1].clone();
     assert_eq!(entry["session"], session.as_str(), "{entry}");
     assert_eq!(entry["emitted"], true, "{entry}");
-    assert_eq!(pages, 0, "the page waits for the run to end");
-    assert_eq!(paged(), 1);
 }
 
 #[test]
