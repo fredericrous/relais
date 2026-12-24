@@ -68,24 +68,21 @@ pub(super) enum PricingConfig {
     /// `machine.toml` is missing or invalid: that is its own finding, and
     /// says nothing about pricing.
     Unread,
-    /// Readable, with no `[pricing]` block.
-    Unconfigured,
+    /// What relais prices from: the `[pricing]` block, if any, and the
+    /// built-in list for the models it does not name.
     Table(PriceTable),
 }
 
 impl PricingConfig {
     /// What a machine.toml that could be read says about `[pricing]`.
     pub(super) fn of(settings: &greenlift_policy::policy::MachineSettings) -> Self {
-        match &settings.pricing {
-            Some(table) => Self::Table(table.clone()),
-            None => Self::Unconfigured,
-        }
+        Self::Table(settings.price_table())
     }
 }
 
 /// The `models` and `pricing` lines, from the ledger: alias drift over
 /// everything recorded, and effective models in use during the last
-/// [`PRICING_WINDOW_DAYS`] that `[pricing]` has no entry for.
+/// [`PRICING_WINDOW_DAYS`] that have no price.
 pub(super) fn model_findings(pricing: &PricingConfig) -> Vec<Finding> {
     let unreadable = |what: &str, e: &dyn std::fmt::Display| Finding {
         component: "models",
@@ -141,36 +138,23 @@ fn alias_drift_findings(switches: &[AliasSwitch]) -> Vec<Finding> {
         .collect()
 }
 
-/// A warning for each model in use that `[pricing]` has no entry for; one
-/// line when there is no `[pricing]` table at all. It never suggests a
-/// price: rates are the machine owner's to state (SPEC §11).
+/// A warning for each model in use that neither `[pricing]` nor the built-in
+/// list prices. It never suggests a price: a rate relais does not know is
+/// the machine owner's to state (SPEC §11).
 fn pricing_findings(models: &[String], pricing: &PricingConfig) -> Vec<Finding> {
     let table = match pricing {
         PricingConfig::Unread => return Vec::new(),
-        PricingConfig::Unconfigured => {
-            return vec![Finding {
-                component: "pricing",
-                level: Level::Warn,
-                detail: "pricing is unconfigured: machine.toml has no [pricing] table, so \
-                         orchestration usage prices as unknown"
-                    .into(),
-            }]
-        }
         PricingConfig::Table(table) => table,
     };
     let unpriced: Vec<Finding> = models
         .iter()
-        .filter(|model| {
-            !table
-                .models
-                .iter()
-                .any(|price| price.ids.iter().any(|id| id == *model))
-        })
+        .filter(|model| !table.prices(model))
         .map(|model| Finding {
             component: "pricing",
             level: Level::Warn,
             detail: format!(
-                "{model} has no [pricing] entry; orchestration usage on it prices as unknown"
+                "{model} has no built-in price and no [pricing] entry; usage on it prices as \
+                 unknown"
             ),
         })
         .collect();
@@ -179,7 +163,7 @@ fn pricing_findings(models: &[String], pricing: &PricingConfig) -> Vec<Finding> 
             component: "pricing",
             level: Level::Ok,
             detail: format!(
-                "every model in use in the last {PRICING_WINDOW_DAYS} days has a [pricing] entry"
+                "every model in use in the last {PRICING_WINDOW_DAYS} days has a price"
             ),
         }];
     }
@@ -647,17 +631,29 @@ mod tests {
         assert_eq!(findings[0].level, Level::Warn);
         assert_eq!(
             findings[0].detail,
-            "claude-sonnet-5-5 has no [pricing] entry; orchestration usage on it prices as \
-             unknown"
+            "claude-sonnet-5-5 has no built-in price and no [pricing] entry; usage on it prices \
+             as unknown"
         );
     }
 
     #[test]
-    fn a_machine_without_a_pricing_table_gets_one_line_not_one_per_model() {
-        let models = vec!["a".to_string(), "b".to_string(), "c".to_string()];
-        let findings = pricing_findings(&models, &PricingConfig::Unconfigured);
+    fn a_machine_without_a_pricing_table_is_warned_only_for_a_model_no_list_prices() {
+        let settings =
+            greenlift_policy::policy::MachineSettings::from_toml_str("schema_version = 1\n")
+                .expect("settings");
+        assert!(settings.pricing.is_none());
+        let pricing = PricingConfig::of(&settings);
+        let mut models = vec!["claude-sonnet-5-6".to_string()];
+        let findings = pricing_findings(&models, &pricing);
         assert_eq!(findings.len(), 1);
-        assert!(findings[0].detail.contains("unconfigured"), "{findings:?}");
+        assert_eq!(findings[0].level, Level::Ok, "{findings:?}");
+        models.push("claude-mystery-9".into());
+        let findings = pricing_findings(&models, &pricing);
+        assert_eq!(findings.len(), 1);
+        assert!(
+            findings[0].detail.starts_with("claude-mystery-9 "),
+            "{findings:?}"
+        );
         assert!(pricing_findings(&models, &PricingConfig::Unread).is_empty());
     }
 

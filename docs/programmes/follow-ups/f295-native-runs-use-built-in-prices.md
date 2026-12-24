@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -52,3 +52,26 @@ Both rows, with a test that they price. A native run whose alias resolves to a
 model only the built-in list prices passes the preflight and books a known
 cost, with a test, and the docs say so; or the fallback is refused with a
 reason and only the rows land. Merged and released.
+
+## Resolution
+
+gist: every command prices from the machine's table plus the built-in list, now with Sonnet and Opus 5.6.
+
+decided-by: agent (ADR-0080); reopen: set status = "open" in
+docs/programmes/follow-ups/f295-native-runs-use-built-in-prices.md.
+
+- **Rows.** `built_in_prices()` prices `claude-sonnet-5-6` and
+  `claude-opus-5-6`; every row was read again on 2026-12-24 and the others are
+  unchanged.
+- **Fallback: yes.** The one loader every command shares (`price_table_of`)
+  fills the models the machine does not price from the built-in list, so runs,
+  replay, `native usage`, `usage import`, `report` and the spend measure agree;
+  `doctor` applies the same list. A machine entry wins for its model, whole. A
+  model neither list names is still refused `native_unpriced`.
+- **Why.** The cost label already names the built-in list, and refusing a run
+  over a published price protected nobody.
+- Tests through the binary: a run, a turn's usage and a session import on
+  `claude-sonnet-5-6` with no price table book a known cost, and all three fail
+  without the fallback.
+
+Plan: [native-runs-built-in-prices](../../plans/2026-12-24-native-runs-built-in-prices.md).

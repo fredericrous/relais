@@ -1,10 +1,10 @@
 //! Pricing an orchestration usage record from a machine-owned price
 //! table (SPEC §11). Prices come from `[pricing]` in
 //! `~/.config/relais/machine.toml`, read and parsed by the caller, so an
-//! Anthropic price change is a config edit, not a code change. The one
-//! exception is [`built_in_prices`], which the session router (SPEC §30)
-//! falls back to for a model machine.toml does not price; a machine entry
-//! always wins.
+//! Anthropic price change is a config edit, not a code change. For a model
+//! machine.toml does not price, every command falls back to
+//! [`built_in_prices`], so a new model does not block a native run; a
+//! machine entry always wins.
 
 use serde::{Deserialize, Serialize};
 
@@ -47,9 +47,9 @@ pub struct PriceTable {
 }
 
 impl PriceTable {
-    /// An empty table: every record prices as `Unknown`, never zero.
-    /// What a caller uses when machine.toml has no `[pricing]` block at
-    /// all, rather than treating "no table configured" as an error.
+    /// An empty table: every record prices as `Unknown`, never zero. What
+    /// [`Self::with_built_in_defaults`] fills when machine.toml has no
+    /// `[pricing]` block.
     pub fn empty() -> Self {
         Self {
             version: String::new(),
@@ -95,19 +95,19 @@ impl PriceTable {
 }
 
 /// The version recorded for a cost priced only from [`built_in_prices`].
-pub const BUILT_IN_PRICES_VERSION: &str = "relais built-in 2026-12-18";
+pub const BUILT_IN_PRICES_VERSION: &str = "relais built-in 2026-12-24";
 
 /// The built-in rates, micro-USD per million tokens, used where machine.toml
 /// prices no entry for a model (a machine.toml entry wins per model).
 /// Source: platform.claude.com/docs/en/about-claude/pricing, every row read
-/// again 2026-12-18, when claude-fable-5-2 was added (the other rows were
-/// unchanged from the 2026-10-07 read). Where the page gives two values,
-/// the lower-saving one is kept, so a switch's saving is never overstated:
+/// again 2026-12-24, when claude-sonnet-5-6 and claude-opus-5-6 were added
+/// (the other rows were unchanged). Where the page gives two values, the
+/// higher one is kept, so a switch's saving is never overstated and a run's
+/// cost never understated:
 /// - claude-haiku-5-5: the over-100k-prompt tier ($0.50 / $2.50).
 ///
-/// Cache reads are not 0.1x input on every model: 0.05x on
-/// claude-sonnet-5-5 and claude-opus-5-5, 0.025x on claude-fable-5-1 and
-/// claude-fable-5-2.
+/// Cache reads are not 0.1x input on every model: 0.05x on the Sonnet and
+/// Opus 5.5 and 5.6 models, 0.025x on claude-fable-5-1 and claude-fable-5-2.
 pub fn built_in_prices() -> Vec<ModelPrice> {
     let price = |ids: &[&str], rates: [i64; 5], fast: Option<(i64, i64)>| ModelPrice {
         ids: ids.iter().map(|id| id.to_string()).collect(),
@@ -131,6 +131,11 @@ pub fn built_in_prices() -> Vec<ModelPrice> {
             None,
         ),
         price(
+            &["claude-sonnet-5-6"],
+            [2_000_000, 10_000_000, 100_000, 2_500_000, 4_000_000],
+            None,
+        ),
+        price(
             &["claude-sonnet-5-5"],
             [2_000_000, 10_000_000, 100_000, 2_500_000, 4_000_000],
             None,
@@ -139,6 +144,11 @@ pub fn built_in_prices() -> Vec<ModelPrice> {
             &["claude-sonnet-5"],
             [2_000_000, 10_000_000, 200_000, 2_500_000, 4_000_000],
             None,
+        ),
+        price(
+            &["claude-opus-5-6"],
+            [4_000_000, 20_000_000, 200_000, 5_000_000, 8_000_000],
+            Some((8_000_000, 40_000_000)),
         ),
         price(
             &["claude-opus-5-5"],
@@ -199,7 +209,8 @@ pub fn unpriced_reason(record: &UsageRecord, table: &PriceTable) -> Option<Strin
         Speed::Other(_) => match (rate.fast_input, rate.fast_output) {
             (Some(_), Some(_)) => None,
             _ => Some(format!(
-                "{}'s [[pricing.models]] entry has no fast-mode rate (fast_input, fast_output)",
+                "{}'s price has no fast-mode rate: its [[pricing.models]] entry needs fast_input \
+                 and fast_output",
                 record.model
             )),
         },
@@ -307,6 +318,41 @@ mod tests {
             price(&rec, &table).cost,
             Some(MicroUsd::from_micros(122_200_000))
         );
+    }
+
+    #[test]
+    fn the_built_in_list_prices_the_5_6_models() {
+        let table = PriceTable::empty().with_built_in_defaults();
+        // One million tokens of each kind, so the cost is the sum of the rates.
+        let mut rec = record(
+            1_000_000,
+            1_000_000,
+            1_000_000,
+            CacheWrites {
+                ephemeral_5m_input_tokens: 1_000_000,
+                ephemeral_1h_input_tokens: 1_000_000,
+            },
+        );
+        // $2 input + $10 output + $0.10 cache read + $2.50 and $4 cache writes.
+        rec.model = "claude-sonnet-5-6".into();
+        assert_eq!(
+            price(&rec, &table).cost,
+            Some(MicroUsd::from_micros(18_600_000))
+        );
+        // $4 input + $20 output + $0.20 cache read + $5 and $8 cache writes.
+        rec.model = "claude-opus-5-6".into();
+        assert_eq!(
+            price(&rec, &table).cost,
+            Some(MicroUsd::from_micros(37_200_000))
+        );
+        // Opus has a fast mode ($8 input, $40 output); Sonnet has none.
+        rec.speed = Speed::Other("fast".into());
+        assert_eq!(
+            price(&rec, &table).cost,
+            Some(MicroUsd::from_micros(61_200_000))
+        );
+        rec.model = "claude-sonnet-5-6".into();
+        assert_eq!(price(&rec, &table).cost, None);
     }
 
     fn record(input: u64, output: u64, cache_read: u64, cache: CacheWrites) -> UsageRecord {

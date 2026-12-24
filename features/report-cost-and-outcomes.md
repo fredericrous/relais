@@ -51,6 +51,7 @@ code:
 - A report over a ledger with no runs says so rather than showing zeros as results.
 - A seeded ledger yields the figures its description implies.
 - The report's machine-readable form carries the same figures as its text.
+- Usage is priced from the machine's own price table, then relais's built-in list; usage on a model neither names has an unknown cost, never zero.
 - Importing usage twice does not count it twice.
 - A machine-readable failure is one `{"error","exit"}` object on stdout.
 - Outcomes by worker model count each run once, under the model that wrote its candidate; a contained salvage counts toward that model's success, an infrastructure stop is kept out of its rate, and who answered a salvage is shown beside the count.

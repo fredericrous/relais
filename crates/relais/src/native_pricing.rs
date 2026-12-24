@@ -1,11 +1,12 @@
 //! Whether a `--native` run can price what it dispatches (SPEC §11, §23).
 //!
 //! A native attempt's cost is estimated from its transcript at the machine's
-//! prices. A model with no price has an unknown cost, which settles as the
-//! attempt's whole reservation — the run's budget — and the next attempt is
-//! refused for it. So a native run is refused before anything is dispatched
-//! when a model it can dispatch is known not to be priced, and ends blocked
-//! rather than on a budget refusal when one turns out not to be.
+//! prices, and relais's built-in ones for a model the machine does not price.
+//! A model with no price has an unknown cost, which settles as the attempt's
+//! whole reservation — the run's budget — and the next attempt is refused for
+//! it. So a native run is refused before anything is dispatched when a model
+//! it can dispatch is known not to be priced, and ends blocked rather than on
+//! a budget refusal when one turns out not to be.
 
 use std::path::Path;
 
@@ -15,6 +16,10 @@ use greenlift_ledger::ModelObservation;
 /// Where a model's current rates are published.
 const RATES_URL: &str = "https://platform.claude.com/docs/en/about-claude/pricing";
 
+/// What the rates page does not say about the table: its unit, and the key
+/// a first entry needs beside it.
+const TABLE_HINT: &str = "$1 is 1000000, and [pricing] needs a version";
+
 /// What the price table and the ledger say about one configured model.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Verdict {
@@ -23,7 +28,7 @@ pub enum Verdict {
     /// Never observed and not priced as written: the alias's resolution is
     /// not known yet, so only the runtime check can tell.
     Unobserved,
-    /// The model the alias last ran as has no entry (or there is no table).
+    /// The model the alias last ran as has no price.
     Unpriced { effective: String },
 }
 
@@ -40,16 +45,10 @@ fn latest_effective<'a>(alias: &str, observations: &'a [ModelObservation]) -> Op
 /// The verdict on one alias. Pure: the table and the observations are
 /// arguments.
 pub fn verdict(alias: &str, prices: &PriceTable, observations: &[ModelObservation]) -> Verdict {
-    let latest = latest_effective(alias, observations);
-    if prices.models.is_empty() {
-        return Verdict::Unpriced {
-            effective: latest.unwrap_or(alias).to_string(),
-        };
-    }
     if prices.prices(alias) {
         return Verdict::Priced;
     }
-    match latest {
+    match latest_effective(alias, observations) {
         Some(effective) if prices.prices(effective) => Verdict::Priced,
         Some(effective) => Verdict::Unpriced {
             effective: effective.to_string(),
@@ -84,8 +83,9 @@ pub fn preflight(
                  priced; the runtime check applies"
             )),
             Verdict::Unpriced { effective } => decided.refusals.push(format!(
-                "native_unpriced: {alias} runs as {effective}, which has no [[pricing.models]] \
-                 entry in {}; add one (rates: {RATES_URL})",
+                "native_unpriced: {alias} runs as {effective}, which has no built-in \
+                 price and no [[pricing.models]] entry in {}; add one (rates: {RATES_URL}; \
+                 {TABLE_HINT})",
                 machine_toml.display()
             )),
         }
@@ -98,9 +98,9 @@ pub fn preflight(
 /// fast-mode rate), never inferred from the attempt's total.
 pub fn backstop_detail(reasons: &[String], machine_toml: &Path) -> String {
     format!(
-        "native_unpriced: {}; add the missing rates to {} (rates: {RATES_URL}). The attempt's \
-         cost is unknown, which settles as its whole reservation, so no further attempt is \
-         dispatched",
+        "native_unpriced: {}; add the missing rates to {} (rates: {RATES_URL}; {TABLE_HINT}). \
+         The attempt's cost is unknown, which settles as its whole reservation, so no further \
+         attempt is dispatched",
         reasons.join("; "),
         machine_toml.display()
     )
@@ -173,9 +173,10 @@ mod tests {
         assert_eq!(
             decided.refusals,
             [
-                "native_unpriced: sonnet runs as claude-sonnet-5-5, which has no \
-                 [[pricing.models]] entry in /home/me/machine.toml; add one \
-                 (rates: https://platform.claude.com/docs/en/about-claude/pricing)"
+                "native_unpriced: sonnet runs as claude-sonnet-5-5, which has no built-in price \
+                 and no [[pricing.models]] entry in /home/me/machine.toml; add one (rates: \
+                 https://platform.claude.com/docs/en/about-claude/pricing; $1 is 1000000, and \
+                 [pricing] needs a version)"
             ]
         );
         assert!(decided.warnings.is_empty());
@@ -204,18 +205,21 @@ mod tests {
     }
 
     #[test]
-    fn no_price_table_refuses_every_alias() {
-        let observations = [seen("sonnet", "claude-sonnet-5", "2026-10-01T00:00:00Z")];
+    fn with_only_built_in_prices_a_listed_model_passes_and_an_unlisted_one_is_refused() {
+        let observations = [
+            seen("sonnet", "claude-sonnet-5-6", "2026-12-22T00:00:00Z"),
+            seen("fable", "claude-mystery-9", "2026-12-22T00:00:00Z"),
+        ];
         let decided = preflight(
-            &["sonnet".into(), "opus".into()],
-            &PriceTable::empty(),
+            &["sonnet".into(), "fable".into(), "opus".into()],
+            &PriceTable::empty().with_built_in_defaults(),
             &observations,
             &machine(),
         );
-        assert_eq!(decided.refusals.len(), 2);
-        assert!(decided.refusals[0].starts_with("native_unpriced: sonnet runs as claude-sonnet-5,"));
-        assert!(decided.refusals[1].starts_with("native_unpriced: opus runs as opus,"));
-        assert!(decided.warnings.is_empty());
+        assert_eq!(decided.refusals.len(), 1, "{decided:?}");
+        assert!(decided.refusals[0].starts_with("native_unpriced: fable runs as claude-mystery-9,"));
+        assert_eq!(decided.warnings.len(), 1, "{decided:?}");
+        assert!(decided.warnings[0].contains("opus has no observed resolution yet"));
     }
 
     #[test]
@@ -246,5 +250,6 @@ mod tests {
         assert!(detail.starts_with("native_unpriced: claude-sonnet-5-5 has no [[pricing.models]]"));
         assert!(detail.contains("/home/me/machine.toml"));
         assert!(detail.contains("platform.claude.com/docs/en/about-claude/pricing"));
+        assert!(detail.contains("$1 is 1000000, and [pricing] needs a version"));
     }
 }

@@ -1,7 +1,7 @@
 //! The native subcommands.
 
 use super::ctx::cwd;
-use super::ctx::load_machine_pricing;
+use super::ctx::load_price_table;
 use super::ctx::open_ledger;
 use super::ctx::out_line;
 use super::ctx::print_document;
@@ -791,10 +791,10 @@ pub(crate) fn native_usage_command(dispatch: &str) -> Result<CliOutcome, CliErro
     let report: TurnReport = serde_json::from_str(&payload).map_err(|e| CliError::Usage {
         detail: format!("native usage: the payload on stdin is not a usage report: {e}"),
     })?;
-    let prices = load_machine_pricing()?;
+    let prices = load_price_table()?;
     let ledger = open_ledger()?;
     match operational(
-        book_turn_usage(&ledger, dispatch, &report, prices.as_ref()),
+        book_turn_usage(&ledger, dispatch, &report, Some(&prices)),
         "native usage",
     )? {
         TurnBooked::NoSuchDispatch => {

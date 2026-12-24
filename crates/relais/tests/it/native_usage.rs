@@ -215,6 +215,87 @@ fn empty_stdin_exits_2_and_never_blocks() {
     assert_eq!(world.rows(), 0);
 }
 
+/// The first cost event the world's run recorded.
+fn cost_event(world: &World) -> serde_json::Value {
+    world
+        .events()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .find(|line| line["event"]["kind"] == "cost")
+        .expect("a cost event")["event"]
+        .clone()
+}
+
+#[test]
+fn a_turn_is_priced_from_the_built_in_list_and_a_machine_entry_wins() {
+    // 100 input tokens and 1 output token at $2 and $10 per million.
+    let world = World::new("built-in");
+    let output = world.usage(Some(&report(100, "claude-sonnet-5-6")));
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let event = cost_event(&world);
+    assert_eq!(event["booked"], 210, "{event}");
+    assert_eq!(event["completeness"], "estimated", "{event}");
+
+    // The machine prices the same model at $1 for both.
+    drop(world);
+    let world = World::new("own-price");
+    let config = world.root.join("cfg");
+    std::fs::create_dir_all(&config).expect("config");
+    std::fs::write(
+        config.join("machine.toml"),
+        "schema_version = 1\n[pricing]\nversion = \"mine\"\n[[pricing.models]]\n\
+         ids = [\"claude-sonnet-5-6\"]\ninput = 1000000\noutput = 1000000\ncache_read = 0\n\
+         cache_write_5m = 0\ncache_write_1h = 0\n",
+    )
+    .expect("machine.toml");
+    let output = world.usage(Some(&report(100, "claude-sonnet-5-6")));
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let event = cost_event(&world);
+    assert_eq!(event["booked"], 101, "{event}");
+}
+
+#[test]
+fn a_session_import_prices_from_the_built_in_list() {
+    let world = World::new("import");
+    let projects = world.root.join("projects");
+    std::fs::create_dir_all(projects.join("-slug")).expect("projects");
+    std::fs::write(
+        projects.join("-slug").join("s.jsonl"),
+        serde_json::json!({
+            "type": "assistant",
+            "timestamp": "2026-12-22T10:00:00Z",
+            "message": {
+                "id": "msg-i",
+                "model": "claude-sonnet-5-6",
+                "usage": { "input_tokens": 100, "output_tokens": 1, "cache_read_input_tokens": 0 },
+            },
+        })
+        .to_string(),
+    )
+    .expect("transcript");
+    let output = common::relais(BIN)
+        .args(["usage", "import", "--session", "s", "--projects-dir"])
+        .arg(&projects)
+        .current_dir(&world.root)
+        .env("RELAIS_STATE_DIR", &world.state)
+        .env("RELAIS_CONFIG_DIR", world.root.join("cfg"))
+        .env("HOME", &world.root)
+        .env("USERPROFILE", &world.root)
+        .output()
+        .expect("relais runs");
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let conn = rusqlite::Connection::open(world.state.join("ledger.sqlite")).expect("conn");
+    let row: (Option<i64>, Option<String>) = conn
+        .query_row(
+            "SELECT cost_micros, pricing_version FROM orchestration_usage",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .expect("one row");
+    assert_eq!(row.0, Some(210));
+    assert_eq!(row.1.as_deref(), Some("relais built-in 2026-12-24"));
+}
+
 #[test]
 fn an_unpriced_model_is_named_in_the_cost_event_with_a_clean_short_name() {
     let world = World::new("unpriced");
@@ -231,7 +312,7 @@ fn an_unpriced_model_is_named_in_the_cost_event_with_a_clean_short_name() {
         .as_str()
         .expect("a reason");
     assert!(!reason.chars().any(char::is_control), "{reason:?}");
-    let name = reason.split(':').next().expect("name");
+    let name = reason.split(" has no ").next().expect("name");
     assert!(name.starts_with("evil"), "{name}");
     assert!(name.chars().count() <= 40, "{name}");
 }
