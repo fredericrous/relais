@@ -218,7 +218,7 @@ slots`, or the demand or worktree-budget reason.
 | the head ticket's claim is refused, one place free | the next ticket starts; other maps settle | the next one starts, no map fails (`a_refused_claim_gives_its_place_to_the_next_ticket`) |
 | stop file written after the first start; a signal | no further start; every map settles | one start, then none; each map says why (`the_stop_file_ends_the_walk_after_the_start_under_way`, `a_signal_ends_the_walk_and_every_map_says_what_it_left`) |
 | an ended session's claim; an unreadable claim directory | not counted; an error | both as expected (`the_host_count_drops_expired_and_ended_claims_over_every_programme`, `the_host_count_of_a_programme_it_cannot_examine_is_an_error`) |
-| piloted: the built binary, `drive --all --dry-run` and `capacity --json` on this host | the order across the real maps, the real count | 2026-12-24, on a copy of this host's state: `sessions 3, cap 5, free 2`; the dry drive over every real map would launch 2 approved-map tickets, and every other map with ready tickets said `host full (5 of 5)`; it wrote no lock and no marker |
+| piloted: the built binary, `drive --all --dry-run` and `capacity --json` on this host | the order across the real maps, the real count | 2026-12-24, on a copy of this host's state: `sessions 3, cap 5, free 2`; the dry drive over every real map would launch 2 approved-map tickets, and every other map with ready tickets said `host full (5 of 5)`; it wrote no lock and no marker. Again on the final code: `sessions 2`, 3 launches in the order, 13 maps `host full (5 of 5)` |
 
 Before (2026-12-23 and 24, launch records): at most 26 and 23 ticket sessions
 at once.
@@ -241,8 +241,15 @@ live or the slots shut.
   warning release before it: the person decided the host cap on 2026-12-24 with
   every tick start stopped until it ships. The fragment says **Breaking**.
 - After round 1 two printed lines grew: the busy line ends `; run again when it
-  ends`, and `capacity`'s shut line `; see relais slots`. A claim and a launch
-  each end at 5 minutes; a launch that reaches
-  the wall keeps its claim only once it moved to the session, else the claim is
-  released.
+  ends`, and `capacity`'s shut line `; see relais slots`. A claim, a launch and
+  a release each end at 5 minutes. A launch cut there keeps its claim only once
+  it moved to the session; else the claim is released.
 - The panel's approval is of the body without the ticks and the Observed column.
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes, four passes (205k + 145k + 85k + 65k tokens). Fixed: out-parameters, wildcard arms, unbounded release, this text.
+- backend (sonnet): approve-with-changes three times, then approve (121k + 72k + 75k + 27k). Fixed: dropped finish error, unbounded claim and launch, orphaned claim.
+- lang:rust (sonnet): approve-with-changes three times, then approve (89k + 49k + 39k + 21k). Fixed: one cushion rule, typed `Readied` and load gate.
+- unix (sonnet): approve-with-changes three times, then approve (85k + 49k + 29k + 23k). Fixed: `drive --help`.
+- tui (sonnet): approve-with-changes twice, approve, approve-with-changes (129k + 53k + 33k + 54k). Last two, on the unconfirmed-launch warning's words: deliberate, wording after the Delta.
