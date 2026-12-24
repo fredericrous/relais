@@ -22,9 +22,9 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use super::{
-    busy_pids, common_gates_skipping, git, junk_path, now_secs, parse_worktrees, remove_recorded,
-    work_lines, Entry, Reaped, Removal, Runner, Verdict, Worktree, FETCH_WALL, MAX_REMOVALS,
-    PROBE_WALL,
+    busy_pids, common_gates_skipping, git, junk_path, now_secs, owned_by, parse_worktrees,
+    remove_recorded, work_lines, Entry, Reaped, Removal, Runner, Verdict, Worktree, FETCH_WALL,
+    MAX_REMOVALS, PROBE_WALL,
 };
 use crate::programme::Effects;
 
@@ -160,12 +160,6 @@ fn session_seen(request: &Request<'_>, wt: &Worktree) -> Option<Verdict> {
         }
     }
     None
-}
-
-fn branch_of(wt: &Worktree) -> Option<String> {
-    wt.branch
-        .as_deref()
-        .map(|b| b.strip_prefix("refs/heads/").unwrap_or(b).to_string())
 }
 
 fn head_of(runner: &dyn Runner, wt: &Worktree) -> Result<String, Verdict> {
@@ -548,18 +542,12 @@ fn decide(
 
 /// The candidates' worktrees of the programme, with their branch names.
 fn select(request: &Request<'_>, listed: &[Worktree]) -> Vec<(String, Worktree)> {
-    let prefix = format!("refs/heads/prog/{}/", request.slug);
-    listed
-        .iter()
-        .skip(1)
-        .filter_map(|wt| {
-            let id = wt.branch.as_deref()?.strip_prefix(&prefix)?;
-            let fold = request.events_idle
-                && is_fold(request.slug, &format!("prog/{}/{id}", request.slug));
-            (fold || request.candidates.contains(id))
-                .then(|| branch_of(wt).map(|branch| (branch, wt.clone())))
-                .flatten()
+    owned_by(listed, request.slug)
+        .filter(|(id, branch, _)| {
+            let fold = request.events_idle && is_fold(request.slug, branch);
+            fold || request.candidates.contains(*id)
         })
+        .map(|(_, branch, wt)| (branch.to_string(), wt.clone()))
         .collect()
 }
 
