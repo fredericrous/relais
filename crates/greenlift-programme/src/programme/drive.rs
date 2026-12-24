@@ -17,10 +17,12 @@ use serde::{Deserialize, Serialize};
 use super::load::{BranchPlan, RefHead};
 
 mod brief;
+mod event_places;
 mod rerun;
 mod store;
 
 pub use brief::*;
+pub use event_places::*;
 pub use rerun::*;
 pub use store::*;
 

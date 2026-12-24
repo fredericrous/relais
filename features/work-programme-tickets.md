@@ -94,7 +94,7 @@ code:
 ### cli:relais programme capacity
 
 **Trigger.** A driver asks how many ready tickets it may start now.
-**Outcome.** The number of tickets it may start is printed, from one count of the host: the slot cap plus a headroom, less the live ticket sessions of every programme, and 0 while load shuts the slots.
+**Outcome.** The number of tickets it may start is printed, from one count of the host: the slot cap plus a headroom, less the live ticket sessions of every programme, and 0 while the load is over its limit.
 
 ### cli:relais programme drive
 
@@ -228,14 +228,15 @@ code:
 - A drive pass starts nothing while the orchestrator is stopped, the map is not approved or standing, or its pause holds; a pass already running on the programme is not doubled.
 - A drive pass, and a reap over every programme, go on when a ticket worktree they read is removed under them: they use what the main checkout resolves. A copy still on disk that cannot be read is said and fails that programme.
 - `drive --all` starts at most the slot cap plus a headroom (2 unless `RELAIS_DRIVE_SESSION_HEADROOM` or machine.toml `[drive] session_headroom` says otherwise) ticket sessions on the host, counted over every programme.
-- A drive starts nothing while load shuts the host slots. `events.jsonl` gets one `load_shut` with the load and its limit per episode, and one `load_open` when it ends.
+- A drive starts nothing while the load is over its limit: the one that shuts the host slots while a slot is held, and a full pool's while none is. `events.jsonl` gets one `load_shut` with the load and its limit per episode, and one `load_open` when it ends.
 - A drive gives each free place to the first ready ticket of one order across the maps: resumed from its branch, bumped, factory lane or repair of a red main, approved map, standing map; within a tier dated ones first, then the one ready longest.
 - A `lane` of `"factory"` or `"normal"` is read from a ticket, else from its map; the check refuses any other value, and a bad one on a map leaves its approval standing.
 - Two drives never start tickets at once: the second starts nothing and says so.
 - The claim, the launch and the release of a start each end at 5 minutes. A launch cut there keeps its claim and its place when the claim had moved to its session; else the claim is released.
 - A map left with ready tickets says why they wait.
 - A drive pass gives each new session report one model run, a small model for a closure and a larger one for a hold, an end with no report or a drained map; judgement runs (every kind but a closure) at most 3 a pass and 60 a programme in 24 hours, closure runs at most 6 a pass and 200 in 24 hours, each counted over its own kind, and an event whose run fails is started at most 3 times in all.
-- A drive pass runs a programme's events in the order ended, held, drained, relay and waiting, then closure; while an ended or held event is left without a run (over its cap, or in network or disk backoff), the pass launches no new ticket of that programme and says so once when a ticket was ready.
+- Event model runs also have one host-wide limit, the ticket sessions' number (slot cap plus headroom) counted apart from them, and none starts while the load is over its limit; one held back stays pending with no attempt spent, the pass says how many and why, and an ended or held event is given its place before any closure.
+- A drive pass runs a programme's events in the order ended, held, drained, relay and waiting, then closure; while an ended or held event is left without a run (over its cap, with no place on the host, or in network or disk backoff), the pass launches no new ticket of that programme and says so once when a ticket was ready.
 - A drive pass turns an open ticket whose `prog/<slug>/<id>` branch has had no commit or launch for over 24 hours, with no live claim, no session, no event of its own launch and no `held:` Handoff, into one `ended` event per branch head (`stranded:<id>:<head>`), briefed to close it when the branch is already merged into the default branch; the same head never makes a second event, and the frontier does not relaunch the ticket unless the person released it.
 - A drive pass says an event's `over the run cap` line once per event and day, not on every pass.
 - A drive tells the event run of a `HELD` whose reason names a preview to relaunch the ticket, not hold it, once per ticket, when the ticket's branch exists and no plan on it names the ticket (a preview is never a hold reason, ADR-0098), unless the report shows a secret, `sudo` or a physical step; a retry of the same event keeps that, while a preview `HELD` whose branch has a plan naming the ticket, or whose branch cannot be read, gets the ordinary held-event run as before, and so does a later preview `HELD` of the same ticket.

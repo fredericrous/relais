@@ -4,7 +4,9 @@ use super::super::CliError;
 use super::eligible::model_error;
 use super::{run_seen, EnvCause, Pass};
 use greenlift_programme::programme::budget;
-use greenlift_programme::programme::drive::{self, Decision, Entry, Event, EventKind, RunSeen};
+use greenlift_programme::programme::drive::{
+    self, Decision, Entry, Event, EventKind, HeldBack, RunSeen,
+};
 use greenlift_programme::programme::launch::record;
 use greenlift_programme::programme::launch::{self as session, ClaudeCode};
 use greenlift_programme::programme::load;
@@ -12,11 +14,12 @@ use serde_json::json;
 use std::path::Path;
 
 impl Pass<'_> {
-    /// How many pending `ended` and `held` events this pass will leave
-    /// without a model run: over the judgement cap, or in network or disk
-    /// backoff. A ticket half done is finished before a new one starts, so
-    /// a pass with any starts no ready ticket. It changes nothing.
-    pub(super) fn events_waiting_for_a_run(&self) -> usize {
+    /// Reserves a host place for each pending `ended` and `held` event the
+    /// pass will run, and counts those it will leave without a model run:
+    /// over the judgement cap, in network or disk backoff, or with no place.
+    /// A ticket half done is finished before a new one starts, so a pass with
+    /// any starts no ready ticket.
+    pub(super) fn reserve_event_runs(&mut self) -> usize {
         let mut events: Vec<&Event> = self
             .pending
             .iter()
@@ -29,6 +32,7 @@ impl Pass<'_> {
         // as `start_run` keeps its dead run out of the count.
         let mut added = 0usize;
         let mut waiting = 0usize;
+        let mut placed = Vec::new();
         for event in events {
             let decision = self.decide(&event.key);
             if decision == Decision::Skip {
@@ -47,6 +51,11 @@ impl Pass<'_> {
                 waiting += 1;
                 continue;
             }
+            let Ok(place) = self.places.reserve() else {
+                waiting += 1;
+                continue;
+            };
+            placed.push((event.key.clone(), place));
             started += 1;
             let free = env_cause
                 && previous.is_some_and(|entry| entry.network_retries < drive::NETWORK_RETRIES_MAX);
@@ -54,7 +63,30 @@ impl Pass<'_> {
                 added += 1;
             }
         }
+        // A key listed twice holds one place: the other is dropped.
+        self.reserved.extend(placed);
         waiting
+    }
+
+    /// The place the run of `key` starts in: the one reserved for it, or a
+    /// free one. A load gate shut since the reservation gives it back.
+    fn claim_place(&mut self, key: &str) -> Result<(), HeldBack> {
+        if let Some(shut) = self.places.shut() {
+            self.reserved.remove(key);
+            return Err(HeldBack::Load(shut));
+        }
+        if !self.reserved.contains_key(key) {
+            let place = self.places.reserve()?;
+            self.reserved.insert(key.to_string(), place);
+        }
+        Ok(())
+    }
+
+    /// The run of `key` started: its place is used for the rest of the drive.
+    pub(super) fn take_place(&mut self, key: &str) {
+        if let Some(place) = self.reserved.remove(key) {
+            place.take();
+        }
     }
 
     /// Whether the over-the-cap line of `key` is new today. Said keys are
@@ -99,6 +131,8 @@ impl Pass<'_> {
         let launcher = ClaudeCode::from_environment();
         let mut started_judgement = 0usize;
         let mut started_done = 0usize;
+        // How many runs found no host place, and why the first did not.
+        let mut held_back: Option<(usize, HeldBack)> = None;
         let mut events = std::mem::take(&mut self.pending);
         events.sort_by_key(|event| event.kind.priority());
         for event in events {
@@ -132,6 +166,10 @@ impl Pass<'_> {
                 }
                 continue;
             }
+            if let Err(why) = self.claim_place(&event.key) {
+                held_back.get_or_insert((0, why)).0 += 1;
+                continue;
+            }
             let mut model = drive::model_for(event.kind, &env).map_err(model_error)?;
             if !event.kind.small() {
                 let (moved, held_by) = budget::moved_model(
@@ -145,20 +183,20 @@ impl Pass<'_> {
                 model = moved;
             }
             self.report.events += 1;
-            let rearmed = self
-                .events
-                .events
-                .get(&event.key)
-                .is_some_and(|entry| entry.rerun);
             if self.dry_run {
                 self.report.say(format!(
                     "would run {} {} on {model}{}",
                     event.kind.word(),
                     event.key,
-                    if rearmed { " (re-armed)" } else { "" }
+                    if self.is_rearmed(&event.key) {
+                        " (re-armed)"
+                    } else {
+                        ""
+                    }
                 ));
                 // A dry run counts what it would start, so it says what a
                 // real pass does.
+                self.take_place(&event.key);
                 if event.kind.small() {
                     started_done += 1;
                 } else {
@@ -166,21 +204,7 @@ impl Pass<'_> {
                 }
                 continue;
             }
-            if decision == Decision::Retry {
-                self.report.say(format!(
-                    "event {} {}: the last run failed, starting another",
-                    event.kind.word(),
-                    event.key
-                ));
-            }
-            if decision == Decision::Rerun {
-                self.report.say(format!(
-                    "event {} {}: {}, running it again",
-                    event.kind.word(),
-                    event.key,
-                    if rearmed { "re-armed" } else { "HELD wait" }
-                ));
-            }
+            self.say_again(&event, decision);
             if self.start_run(&launcher, &event, decision, &model, repo_dir)? {
                 if event.kind.small() {
                     started_done += 1;
@@ -189,7 +213,47 @@ impl Pass<'_> {
                 }
             }
         }
+        if let Some((count, why)) = held_back {
+            self.say_held_back(count, why);
+        }
         Ok(())
+    }
+
+    /// Whether the person re-armed the event of `key` (f221).
+    fn is_rearmed(&self, key: &str) -> bool {
+        self.events.events.get(key).is_some_and(|entry| entry.rerun)
+    }
+
+    /// Says why an event that had a run gets another.
+    fn say_again(&mut self, event: &Event, decision: Decision) {
+        let (kind, key) = (event.kind.word(), &event.key);
+        match decision {
+            Decision::Retry => self.report.say(format!(
+                "event {kind} {key}: the last run failed, starting another"
+            )),
+            Decision::Rerun => {
+                let why = if self.is_rearmed(key) {
+                    "re-armed"
+                } else {
+                    "HELD wait"
+                };
+                self.report
+                    .say(format!("event {kind} {key}: {why}, running it again"));
+            }
+            Decision::Run | Decision::Skip => {}
+        }
+    }
+
+    /// Says once a pass how many runs found no host place, and why.
+    fn say_held_back(&mut self, count: usize, why: HeldBack) {
+        let runs = if count == 1 {
+            "event run"
+        } else {
+            "event runs"
+        };
+        let line = format!("held back {count} {runs}: {why}; the next pass retries");
+        self.report.say(line.clone());
+        self.report.held_back_runs = Some(line);
     }
 
     /// Whether the last run of `key` failed on a dead network (no API turn

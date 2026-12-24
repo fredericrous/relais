@@ -1,8 +1,8 @@
 //! The start walk (ADR-0021): the ready tickets of every kept map stand in
 //! one order, and each free place of the host goes to the first of them.
 //!
-//! A drive prepares every map, keeps those with ready tickets that may
-//! start (their lock and their [`Pass`] with them), walks the one list
+//! A drive prepares every map, keeps those to finish (their lock and their
+//! [`Pass`] with them), walks the one list of the ready tickets that may start
 //! under `starts.lock`, then finishes every kept map, whatever ended the
 //! walk. The order and the room are
 //! [`greenlift_programme::programme::start_order`]'s.
@@ -23,7 +23,7 @@ use greenlift_programme::programme::worktree_budget::Budget;
 use serde_json::json;
 use std::path::{Path, PathBuf};
 
-/// A prepared map with ready tickets that may start.
+/// A prepared map that is not finished yet.
 pub(super) struct Kept<'a> {
     pub(super) pass: Pass<'a>,
     pub(super) repo_dir: PathBuf,
@@ -47,6 +47,16 @@ pub(super) enum Readied<'a> {
     Finished(ClaimKey),
     /// Its ready tickets join the walk.
     Kept(ClaimKey, Box<Kept<'a>>),
+    /// It starts no ticket, and finishes after the walk: every map has then
+    /// reserved its event runs' places before any run starts.
+    Unwalked(ClaimKey, Box<Kept<'a>>),
+}
+
+/// Whether a held map's ready tickets are in the walk.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InWalk {
+    Yes,
+    No,
 }
 
 /// What one drive did to its maps.
@@ -69,8 +79,8 @@ pub(super) type Prepare<'p, 'a> =
     &'p mut dyn FnMut(&'a Target, &'a mut Report) -> Result<Readied<'a>, CliError>;
 
 /// Prepares every target in order, starts the kept ones' tickets in the one
-/// order, then finishes every kept map. A map that fails never holds the
-/// rest (t51).
+/// order, then finishes every map still held, in the maps' order. A map that
+/// fails never holds the rest (t51).
 pub(super) fn drive_maps<'a>(
     targets: &'a [Target],
     reports: &'a mut [Report],
@@ -80,7 +90,7 @@ pub(super) fn drive_maps<'a>(
 ) -> DrivenMaps {
     let mut driven = DrivenMaps::default();
     let mut prepared = Vec::new();
-    let mut kept: Vec<(usize, Box<Kept<'a>>)> = Vec::new();
+    let mut held: Vec<(usize, InWalk, Box<Kept<'a>>)> = Vec::new();
     for (index, (target, report)) in targets.iter().zip(reports).enumerate() {
         if interrupt::pending().is_some() {
             break;
@@ -93,21 +103,34 @@ pub(super) fn drive_maps<'a>(
             }
             Ok(Readied::Kept(key, map)) => {
                 prepared.push(key);
-                kept.push((index, map));
+                held.push((index, InWalk::Yes, map));
+                None
+            }
+            Ok(Readied::Unwalked(key, map)) => {
+                prepared.push(key);
+                held.push((index, InWalk::No, map));
                 None
             }
             Err(error) => Some(error),
         });
     }
-    let mut passes: Vec<&mut Pass<'a>> = kept.iter_mut().map(|(_, map)| &mut map.pass).collect();
+    let (maps, mut passes): (Vec<usize>, Vec<&mut Pass<'a>>) = held
+        .iter_mut()
+        .filter(|(_, in_walk, _)| *in_walk == InWalk::Yes)
+        .map(|(index, _, map)| (*index, &mut map.pass))
+        .unzip();
     let walked = start_under_lock(&mut passes, &prepared, state_dir, mode);
-    let maps: Vec<usize> = kept.iter().map(|(index, _)| *index).collect();
     driven.start_lines = walked
         .lines
         .into_iter()
         .map(|(place, line)| (maps[place], line))
         .collect();
-    for ((index, map), start_failure) in kept.into_iter().zip(walked.failures) {
+    let mut start_failures = walked.failures.into_iter();
+    for (index, in_walk, map) in held {
+        let start_failure = match in_walk {
+            InWalk::Yes => start_failures.next().flatten(),
+            InWalk::No => None,
+        };
         driven.failures[index] = map.finish(start_failure);
     }
     driven
@@ -412,7 +435,7 @@ impl HostView {
     fn reason(&self, priority: Priority) -> String {
         if let Some(shut) = self.load.shut() {
             return format!(
-                "host slots shut (load {:.0} >= {}); see relais slots",
+                "load too high to start: load {:.0} >= {}",
                 shut.load, shut.limit
             );
         }
@@ -704,6 +727,8 @@ mod tests {
                 listed: BTreeSet::new(),
                 parked: Vec::new(),
                 pending: Vec::new(),
+                places: super::super::tests::open_places(),
+                reserved: Default::default(),
                 ready: map.ready.iter().map(|id| id.to_string()).collect(),
                 ranks: map.ranks,
                 unlaunched: BTreeSet::new(),
@@ -977,7 +1002,7 @@ mod tests {
         assert!(host.launched.borrow().is_empty());
         assert_eq!(
             seen.waiting(),
-            ["idle: 1 ready, host slots shut (load 19 >= 14); see relais slots"]
+            ["idle: 1 ready, load too high to start: load 19 >= 14"]
         );
         let journal = events(&state);
         assert_eq!(journal.len(), 1, "{journal:?}");

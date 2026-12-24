@@ -2213,3 +2213,130 @@ fn a_bad_map_lane_is_said_on_every_pass_and_the_map_still_starts() {
     );
     assert!(text(&out.stdout).contains("would launch t5 (approved)"));
 }
+
+impl World {
+    /// `drive --all` with one place for event runs: one host slot and no
+    /// session headroom.
+    fn drive_all_one_place(&self, extra: &[&str]) -> Output {
+        self.command(&[
+            "drive",
+            "--all",
+            "--root",
+            self.root.to_str().expect("utf8"),
+        ])
+        .args(extra)
+        .env("GREENGATE_HOST_SLOTS", "1")
+        .env("RELAIS_DRIVE_SESSION_HEADROOM", "0")
+        .output()
+        .expect("relais runs")
+    }
+
+    /// The runs recorded for events in every programme's store.
+    fn event_entries(&self) -> usize {
+        std::fs::read_dir(self.state.join("drive"))
+            .expect("drive")
+            .flatten()
+            .filter_map(|dir| std::fs::read_to_string(dir.path().join("events.json")).ok())
+            .map(|text| {
+                let store: Value = serde_json::from_str(&text).expect("json");
+                store["events"].as_object().map_or(0, |events| events.len())
+            })
+            .sum()
+    }
+}
+
+#[test]
+fn live_runs_at_the_cap_in_another_maps_store_start_no_event_run() {
+    let world = World::new("host-full");
+    assert!(world.drive(&[]).status.success());
+    world.wait_for_results(3);
+    std::fs::write(world.map_dir().join("t5.md"), ticket("open", "", "Five")).expect("ticket");
+    git(&world.repo(), &["add", "docs/programmes/p/t5.md"]);
+    git(&world.repo(), &["commit", "-q", "-m", "t5"]);
+    git(&world.repo(), &["push", "-q", "origin", "main"]);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_secs();
+    let other = world.state.join("drive/other-map");
+    std::fs::create_dir_all(&other).expect("dir");
+    // This test's own process stands for a run that lives.
+    let live = serde_json::json!({"events": {"k": {
+        "session": "00000000-0000-4000-8000-000000000001",
+        "state": "started", "kind": "ended", "ticket": null,
+        "started_at": now, "pid": std::process::id(), "process_start": null,
+    }}});
+    std::fs::write(other.join("events.json"), live.to_string()).expect("seed");
+    let dir = world.map_dir();
+    let out = world
+        .command(&["drive", "p", "--dir", dir.to_str().expect("utf8")])
+        .env("GREENGATE_HOST_SLOTS", "1")
+        .env("RELAIS_DRIVE_SESSION_HEADROOM", "0")
+        .output()
+        .expect("relais runs");
+    let stdout = text(&out.stdout);
+    assert!(out.status.success(), "{stdout}\n{}", text(&out.stderr));
+    let held = "held back 3 event runs: 1 of 1 event run places taken; the next pass retries";
+    let summary = stdout.lines().last().unwrap_or_default();
+    assert!(summary.contains(held), "{stdout}");
+    assert!(!stdout.contains("launched t5"), "{stdout}");
+    assert_eq!(world.event_entries(), 1, "only the seeded run: {stdout}");
+    assert_eq!(world.runs(), "", "{stdout}");
+    // With room again, the pending events start.
+    std::fs::remove_dir_all(&other).expect("end the other run");
+    let out = world.drive(&[]);
+    assert!(out.status.success(), "{}", text(&out.stdout));
+    world.wait_for_runs(3);
+}
+
+#[test]
+fn two_maps_share_one_event_place_in_a_real_and_a_dry_pass() {
+    let world = World::new("one-place");
+    world.set_maps(&[
+        ("p", APPROVED, &[("t2", "")]),
+        ("q", APPROVED, &[("t6", "")]),
+    ]);
+    assert!(world.drive_all(&[]).status.success());
+    world.wait_for_results(2);
+    world.set_maps(&[
+        ("p", APPROVED, &[("t2", ""), ("t9", "")]),
+        ("q", APPROVED, &[("t6", ""), ("t10", "")]),
+    ]);
+    let held = "q: held back 1 event run: 1 of 1 event run places taken; the next pass retries";
+    let dry = text(&world.drive_all_one_place(&["--dry-run"]).stdout);
+    assert_eq!(dry.matches("would run ended ").count(), 1, "{dry}");
+    assert!(dry.contains(held), "{dry}");
+    let waits = "q: held back launches: 1 ended/held ticket(s) wait for their event run";
+    assert!(dry.contains(waits), "{dry}");
+    assert!(!dry.contains("would launch t10"), "{dry}");
+    let out = world.drive_all_one_place(&[]);
+    let stdout = text(&out.stdout);
+    assert!(out.status.success(), "{stdout}\n{}", text(&out.stderr));
+    assert!(stdout.contains(held), "{stdout}");
+    assert!(stdout.contains(waits), "{stdout}");
+    assert!(!stdout.contains("launched t10"), "{stdout}");
+    world.wait_for_runs(1);
+    assert_eq!(world.event_entries(), 1, "{stdout}");
+}
+
+#[test]
+fn a_done_run_does_not_take_the_place_a_later_maps_ended_event_reserved() {
+    let world = World::new("reserved");
+    world.set_maps(&[
+        ("p", APPROVED, &[("t1", "")]),
+        ("q", APPROVED, &[("t6", "")]),
+    ]);
+    assert!(world.drive_all(&[]).status.success());
+    world.wait_for_results(2);
+    let out = world.drive_all_one_place(&[]);
+    let stdout = text(&out.stdout);
+    assert!(out.status.success(), "{stdout}\n{}", text(&out.stderr));
+    assert!(
+        stdout.contains("p: held back 1 event run: 1 of 1 event run places taken"),
+        "{stdout}"
+    );
+    world.wait_for_runs(1);
+    let runs = world.runs();
+    assert!(runs.ends_with("\tended\n"), "{runs}: {stdout}");
+    assert_eq!(world.event_entries(), 1, "{stdout}");
+}

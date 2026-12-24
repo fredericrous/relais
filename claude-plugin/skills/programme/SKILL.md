@@ -291,8 +291,8 @@ One pass, under the programme's drive lock (a busy lock skips the pass):
 - it reads the frontier and `relais programme capacity`, and `--all` puts
   every map's ready tickets in one order: resumed from a branch, bumped,
   factory lane, approved map, standing map. It claims the first ones the host
-  has places for (slot cap + 2, counted over every map; none while load shuts
-  the slots) and starts each with `relais programme launch --detach`. A pass
+  has places for (slot cap + 2, counted over every map; none while the load
+  is over its limit) and starts each with `relais programme launch --detach`. A pass
   that finds no free slot does nothing but say why; the next tick tries again.
   A ticket session is never a subagent: it outlives the pass and has
   its own working directory. The panel and the implementation review still
@@ -305,7 +305,10 @@ One pass, under the programme's drive lock (a busy lock skips the pass):
   PR and, when every ticket is closed, `status = "done"`). Both are named by
   `RELAIS_DRIVE_SMALL_MODEL` and `RELAIS_DRIVE_LARGE_MODEL`. At most 3 judgement
   runs a pass and 60 a day per programme (`done` runs have their own 6 a pass
-  and 200 a day), and their cost counts toward the spend ceiling. A run that fails is retried up to 3 times, then reported;
+  and 200 a day), and the host runs at most as many at once as ticket sessions
+  (slot cap + 2, a count of its own), none started while the load is over its
+  limit: one held back spends no attempt and the next pass tries it again.
+  Their cost counts toward the spend ceiling. A run that fails is retried up to 3 times, then reported;
   each run works in its own worktree;
 - a ticket whose newest launch ended held (or with no report) stays out of
   the frontier until it is released. On a map the tick drives, release it

@@ -50,7 +50,7 @@ impl Pass<'_> {
         self.read_frontier()?;
         self.guard_main_red();
         self.note_ready_since();
-        let waiting = self.events_waiting_for_a_run();
+        let waiting = self.reserve_event_runs();
         let drift_held = drift::holding(&self.events);
         if !drift_held.is_empty() {
             for line in drift::held_lines(self.slug, &drift_held) {
@@ -79,7 +79,10 @@ impl Pass<'_> {
     pub(super) fn finish(&mut self, repo_dir: &Path) -> Result<(), CliError> {
         self.release_unlaunched();
         self.add_drained();
-        self.run_events(repo_dir)?;
+        let ran = self.run_events(repo_dir);
+        // What the map reserved and did not start is free for the next one.
+        self.reserved.clear();
+        ran?;
         self.settle()
     }
 

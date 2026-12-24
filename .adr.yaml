@@ -45,6 +45,10 @@ keys:
     description: How many host slots a standing map's driver leaves for the ready tickets of approved programmes, and how that demand is recorded and ages out
   programme.host-session-cap:
     description: How many ticket sessions a host runs at once over every programme, what counts as one, and what stops new ones
+  programme.host-event-run-cap:
+    description: How many event model runs the drive keeps alive on a host over every programme, what counts as one, and what holds one back
+  programme.launch-load-gate:
+    description: At what load the drive starts no headless run, with and without a host slot held
   programme.start-order:
     description: Which ready ticket of the host's programmes starts next, and how a map or a ticket asks for the factory lane
   routing.learned-adjustment:

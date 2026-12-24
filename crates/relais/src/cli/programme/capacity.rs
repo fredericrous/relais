@@ -1,7 +1,7 @@
 //! `relais programme capacity`: how many ready tickets the driver may
 //! start now (drive-only t24). It reads the live claims of every
 //! programme, the host slots relais's heavy commands queue on and whether
-//! load shuts them, and the judgement
+//! the load is over its limit, and the judgement
 //! lives in [`greenlift_programme::programme::capacity`]. It claims, writes to no
 //! programme and fetches nothing; the slots crate may create its own empty
 //! private slot directory, as every reader of it does. Its one write is
@@ -13,11 +13,12 @@ use std::path::Path;
 use crate::cli::host_slots::{
     resolve_host_pool, slot_settings, NoSlots, SlotSettings, HEADROOM_ENV,
 };
-use crate::cli::slots::load_gate;
+use crate::cli::slots::{load_gate, SlotsReadError};
 use greenlift_programme::programme::capacity::{
     self, Capacity, Demand, HostReading, LoadGate, Priority, Slots,
 };
 use greenlift_programme::programme::claim::ClaimKey;
+use greenlift_programme::programme::drive::{live_event_runs, EventHost, HostCount};
 use greenlift_programme::programme::model::{MapStatus, Status};
 use greenlift_programme::programme::wants::Wants;
 
@@ -48,17 +49,92 @@ fn read_slots(settings: &SlotSettings) -> Result<Slots, NoSlots> {
         .map_err(|error| NoSlots::Unusable(format!("reading {}: {error}", dir.display())))
 }
 
-/// Whether load shuts the slots, as `relais slots` reads them. A pool that
-/// cannot be read is unknown, with a warning; with no pool the answer's
-/// fallback says why.
+/// The load gate of the host slots' pool ([`load_gate`]), unknown with no
+/// pool: the answer's fallback says why.
+fn judge_load(settings: &SlotSettings) -> Result<LoadGate, SlotsReadError> {
+    match resolve_host_pool(settings) {
+        Ok((dir, sizing, machine)) => load_gate(dir, sizing, machine),
+        Err(_) => Ok(LoadGate::Unknown),
+    }
+}
+
+fn unjudged(error: &SlotsReadError) -> String {
+    format!("relais: warning: {error}; not judging the load")
+}
+
+/// [`judge_load`], a pool that cannot be read being unknown, with a warning.
 fn read_load_gate(settings: &SlotSettings) -> LoadGate {
-    let Ok((dir, sizing, machine)) = resolve_host_pool(settings) else {
-        return LoadGate::Unknown;
-    };
-    load_gate(dir, sizing, machine).unwrap_or_else(|error| {
-        eprintln!("relais: warning: {error}; not judging the load");
+    judge_load(settings).unwrap_or_else(|error| {
+        eprintln!("{}", unjudged(&error));
         LoadGate::Unknown
     })
+}
+
+/// The host as the tally of event-run places reads it.
+pub(super) struct HostNow {
+    state_dir: std::path::PathBuf,
+    /// An unreadable load is said once: the gate is read before every run.
+    load_warned: std::cell::Cell<bool>,
+}
+
+impl HostNow {
+    pub(super) fn in_state(state_dir: &Path) -> Self {
+        Self {
+            state_dir: state_dir.to_path_buf(),
+            load_warned: std::cell::Cell::new(false),
+        }
+    }
+}
+
+impl EventHost for HostNow {
+    fn count(&self) -> HostCount {
+        let (settings, settings_warning) = slot_settings();
+        let (headroom, headroom_warning) = session_headroom(&settings);
+        for line in [settings_warning, headroom_warning].into_iter().flatten() {
+            eprintln!("{line}");
+        }
+        let cap = match read_slots(&settings) {
+            Ok(slots) => slots.cap.saturating_add(headroom),
+            Err(no_slots) => {
+                eprintln!(
+                    "relais: no host slots ({}); at most {} event run at once",
+                    no_slots.why(),
+                    capacity::FALLBACK_CAP
+                );
+                capacity::FALLBACK_CAP
+            }
+        };
+        let live = live_event_runs(&self.state_dir, now_unix(), &super::drive::alive);
+        for (path, error) in &live.unreadable {
+            eprintln!(
+                "relais: warning: {}: {error}; its event runs are not counted",
+                path.display()
+            );
+        }
+        HostCount {
+            cap,
+            live: live.count,
+        }
+    }
+
+    fn load_gate(&self) -> LoadGate {
+        judge_load(&slot_settings().0).unwrap_or_else(|error| {
+            if !self.load_warned.replace(true) {
+                eprintln!("{}", unjudged(&error));
+            }
+            LoadGate::Unknown
+        })
+    }
+}
+
+/// The session headroom the environment or `settings` give, with its warning.
+fn session_headroom(settings: &SlotSettings) -> (u32, Option<String>) {
+    let env = std::env::var_os(HEADROOM_ENV);
+    settings.session_headroom(
+        env.as_deref()
+            .map(std::ffi::OsStr::to_string_lossy)
+            .as_deref(),
+    )
 }
 
 fn host_line(answer: &Capacity) -> String {
@@ -127,7 +203,7 @@ fn explain(answer: &Capacity, no_slots: Option<&NoSlots>) -> Vec<String> {
     lines.push(host_line(answer));
     if let Some(shut) = answer.load_shut {
         lines.push(format!(
-            "relais: host slots shut: load {:.0} >= {}; see relais slots",
+            "relais: load too high to start: load {:.0} >= {}",
             shut.load, shut.limit
         ));
     }
@@ -245,13 +321,7 @@ pub(crate) fn capacity_command(
     let sessions = store.live_work_claims(now).map_err(claim_io)?;
     let (settings, settings_warning) = slot_settings();
     let slots = read_slots(&settings);
-    let headroom_env = std::env::var_os(HEADROOM_ENV);
-    let (headroom, headroom_warning) = settings.session_headroom(
-        headroom_env
-            .as_deref()
-            .map(std::ffi::OsStr::to_string_lossy)
-            .as_deref(),
-    );
+    let (headroom, headroom_warning) = session_headroom(&settings);
     let host = HostReading {
         sessions,
         headroom,

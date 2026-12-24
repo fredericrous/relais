@@ -1,5 +1,6 @@
 //! `drive` and `tick`: the commands that run the passes.
 
+use super::super::capacity::HostNow;
 use super::super::repos::{Asker, Cloner};
 use super::super::{
     fetch_all, now_unix, print_stdout, programme_error, CliError, CliOutcome, Fetch, Format,
@@ -11,7 +12,7 @@ use super::prepare::{prepare, Tools};
 use super::queue::{drive_maps, DriveMode, DrivenMaps};
 use super::{interrupt_pending, DriveArgs, GhMainCi, MainCi, Relais, Report, SelfExec};
 use greenlift_core::procs::interrupt::{self, Interrupt};
-use greenlift_programme::programme::drive::{self, EventKind};
+use greenlift_programme::programme::drive::{self, EventKind, EventPlaces};
 use greenlift_programme::programme::heartbeat;
 use greenlift_programme::programme::load;
 use greenlift_programme::programme::sweep_spawn::Cadence;
@@ -208,7 +209,9 @@ pub(crate) fn drive_with(
         },
         failed,
     };
+    let places = EventPlaces::new(Box::new(HostNow::in_state(&state_dir)));
     let tools = Tools {
+        places: &places,
         gate,
         args: DriveArgs {
             fetch: pass_fetch(args.slug, args.fetch),

@@ -1130,8 +1130,9 @@ pub(crate) enum ProgrammeCommand {
     /// every programme, those of ended sessions left out. The headroom is 2,
     /// unless machine.toml `[drive] session_headroom` or the environment's
     /// RELAIS_DRIVE_SESSION_HEADROOM, which wins, sets it. A standing map also leaves room for the
-    /// ticket maps' demand; `--bumped` does not. No place is free while load
-    /// shuts the host slots, as `relais slots` reads it. Slots other
+    /// ticket maps' demand; `--bumped` does not. No place is free while the
+    /// load is over its limit: the slots' own while one is held, a full
+    /// pool's while none is. Slots other
     /// sessions hold are reported and not subtracted. With no host slots
     /// (off, or the directory unusable) the cap is 1 with no headroom, and
     /// `fallback` says why. No claim, no fetch, no write to a programme
@@ -1175,8 +1176,10 @@ pub(crate) enum ProgrammeCommand {
     /// The host runs at most its slot cap plus a headroom of ticket sessions,
     /// counted over every map. The headroom is `RELAIS_DRIVE_SESSION_HEADROOM`,
     /// else machine.toml `[drive] session_headroom`, else 2; with no slot
-    /// manager the cap is 1 session in all. Nothing starts while load shuts
-    /// the host slots. `--all` prepares every
+    /// manager the cap is 1 session in all. Event model runs have the same
+    /// number of places, counted apart. Nothing starts while the load is over
+    /// its limit; what is held back is tried again by the next pass. `--all`
+    /// prepares every
     /// eligible map under the root, then gives the free places to their ready
     /// tickets in one order: resumed from a branch, bumped, factory lane
     /// (`lane = "factory"`), approved map, standing map. While another drive
