@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/relais-modularise/pale-glen-greengate-and-greenbelay-read-both-names
 repos: [greengate, greenbelay, chezmoi, relais]
 ticket: relais:relais-modularise/pale-glen-greengate-and-greenbelay-read-both-names
@@ -69,7 +69,7 @@ release that is out and stays.
 
 ## Phases
 
-### Phase 1 — greengate (one PR)
+### Phase 1 — greengate (one PR) ✔
 
 - `crates/greenharness-slots/src/lib.rs`: `SESSION_ENVS` gains
   `GREENLIFT_SESSION_ID` before `RELAIS_SESSION_ID` (array length 3 → 4; the
@@ -81,7 +81,7 @@ release that is out and stays.
   `GREENLIFT_SESSION_ID` where it removes the others.
 - A `changes/` fragment.
 
-### Phase 2 — greenbelay (one PR)
+### Phase 2 — greenbelay (one PR) ✔
 
 - `crates/greenbelay-guard/src/rules/relais_run_forks.rs`, `payload.rs`,
   `settings.rs`: both run tools; `install` adds a second matcher block for
@@ -113,7 +113,7 @@ release that is out and stays.
 - A test per name read, in both spellings; `CHANGELOG.md` entry per the
   repository's convention.
 
-### Phase 3 — release and install
+### Phase 3 — release and install ✔
 
 - Version files of each repository (`Cargo.toml`, `Cargo.lock`, `CHANGELOG.md`). Release greengate and greenbelay with the `tag-release` skill, upgrade the
   installed binaries from the tap, run `greenbelay install`, and check the
@@ -123,19 +123,19 @@ release that is out and stays.
   renders both. No `chezmoi apply` here: the live files already differ from the
   source for reasons outside this ticket, and apply would overwrite them.
 
-### Phase 4 — close the ticket (relais PR)
+### Phase 4 — close the ticket (relais PR) ✔
 
 - `docs/programmes/relais-modularise/pale-glen-greengate-and-greenbelay-read-both-names.md`: Resolution, `status = "closed"`, `gist:`; this plan `done`.
 
 ## Verification
 
-| Check | Expected |
-|---|---|
-| `session_from` given `GREENLIFT_SESSION_ID=g`, then `RELAIS_SESSION_ID=r`, then both | `g`, `r`, `g` |
-| each census row's input (tool name, message, agent, command, toml file, repo key) in the greenlift spelling | the same verdict as the relais spelling |
-| released binaries: a `mcp__greenlift__run` PreToolUse payload on `greenbelay hook` in a primary checkout | same advice as `mcp__relais__run` |
-| with every host slot held, `GREENLIFT_SESSION_ID=x greengate slot run -- true` with the other session variables unset | the wait row names session `x` |
-| `greengate --version`, `greenbelay --version` | the new releases |
+| Check | Expected | Actual |
+|---|---|---|
+| `session_from` given `GREENLIFT_SESSION_ID=g`, then `RELAIS_SESSION_ID=r`, then both | `g`, `r`, `g` | `cargo test -p greenharness-slots session_`: 4 passed |
+| each census row's input (tool name, message, agent, command, toml file, repo key) in the greenlift spelling | the same verdict as the relais spelling | greenbelay suite green apart from 4 signal tests that fail under a detached run and one test of mine, fixed; `--test worktree` then 38 passed; greenbelay #649 CI green |
+| released binaries: a `mcp__greenlift__run` PreToolUse payload on `greenbelay hook` in a primary checkout | same advice as `mcp__relais__run` | greenbelay 6.38.0: both payloads got the same `relais-run-forks` advice |
+| with every host slot held, `GREENLIFT_SESSION_ID=x greengate slot run -- true` with the other session variables unset | the wait row names session `x` | greengate 6.25.1: the wait row reads `"session":"pale-glen-x"`, `"reason":"full"` |
+| `greengate --version`, `greenbelay --version` | the new releases | greengate 6.25.1, greenbelay 6.38.0; `~/.claude/settings.json` holds the `mcp__greenlift__run` block |
 
 ## Non-goals
 
@@ -160,5 +160,17 @@ release that is out and stays.
 
 - decided-by: agent (ADR-0080): both spellings are matched in code, with no
   configuration and no shared alias table, because acid-garden deletes them.
+- The chezmoi phase needed no change: patchy-bridge had already made the
+  matcher `mcp__(relais|greenlift)__run` (dotfiles #84). `greenbelay install
+  --write` added the two exact blocks to the live settings; Claude Code runs an
+  identical handler once.
+- greengate v6.25.0 was tagged and never published: main's CI signed nothing
+  for macOS, because a lone `attest-result-*` artifact unpacks with no
+  directory and the signing plan ignored it. decided-by: agent (ADR-0080): fix
+  the signer (greengate #865) and release 6.25.1, rather than move the tag.
+  `CI_PR_PROOF_REUSE=off` was set to try a plain rerun, which could not work,
+  and removed again.
+- A post-merge platform review found that fix let a lone artifact name another
+  gate; a follow-up PR downloads each gate's result by exact name.
 
 <!-- panel: repos=greengate,greenbelay,relais reviewers=backend,lang:rust,unix,tui body-sha=8eaca8c067eb -->
