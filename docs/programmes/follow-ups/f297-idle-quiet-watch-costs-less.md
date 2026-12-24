@@ -37,3 +37,8 @@ Which of these cut that cost without changing what an interactive pane shows?
 The options that are safe are built, with a test for each. The CPU time of one
 idle watcher over 60 s, with the same entries in the directory, is recorded
 before and after. An interactive session still shows a new run within 2 s.
+
+## Evidence, 2026-12-24
+
+Count checked with `ps -Ao etime,ppid,args | grep 'quiet watch'` at about 19:35 CET: 32 `relais quiet watch --protocol` processes. Their 31 distinct parent pids were all live `claude` processes: 24 headless `claude -p` runs (18 tick model runs for follow-ups, agents-many-nodes, relais-modularise and fleet-orchestrator, 6 ticket agents) and 4 interactive sessions. None was orphaned (no parent pid 1). Most were 6 to 10 minutes old. Only 2 were 1 day 2 h old, and their parents were two interactive `claude --resume` sessions of the same age. So no watcher outlived its session in this sample; the count follows the session count, and 24 of 32 sit under headless runs. This adds weight to option 1: the burst of 25 event runs after the 18:16 UTC stop lift (see `alpine-bakery-event-model-runs-count-against-the-host-session.md`) started as many watchers. The report of 35 watchers all 1 day 2 h old was not reproduced; if it recurs, record the parent pids of the old ones, since `quiet.rs` exits when the parent changes or a stdout write fails.
+
