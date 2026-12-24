@@ -115,6 +115,8 @@ places alone, as it does for relais, before this machine switches
 
 grh 0.16.20 is published on GitHub, crates.io and the Homebrew tap, each
 checked. The first tag push was refused before anything left: the lockfile
-audit wants the checkout at the tagged commit.
+audit wants the checkout at the tagged commit. `greensummit/main-tests` was
+`success` on `972967b` before the tag; main's `ci` run there ended `failure`
+after it, only because `e2e (macos-latest)` was never acquired by a runner.
 
 <!-- panel: repos=grh,relais adds= reviewers=backend,language,tui,unix body-sha=0120be57f039 -->

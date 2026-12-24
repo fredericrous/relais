@@ -33,11 +33,14 @@ Plan: `docs/plans/2026-12-24-grh-release-carries-the-marker.md`.
 
 - The bump merged as grh [#101](https://github.com/greenharness/grh/pull/101).
   Tag [v0.16.20](https://github.com/greenharness/grh/releases/tag/v0.16.20) is
-  on its merge commit `972967b`, which contains #100. Main's tests were green
-  on that commit before the tag, and every job of the Release workflow passed.
+  on its merge commit `972967b`, which contains #100. The status
+  `greensummit/main-tests` was `success` on that commit before the tag. Main's
+  `ci` run there ended `failure` after it, only because `e2e (macos-latest)`
+  was never acquired by a runner. Every job of the Release workflow passed.
 - Published copies checked: the crate's `catalog.toml` lists both markers, the
   tap formula is at 0.16.20 with the release's checksums, and the macOS x86_64
   tarball matches its sum.
 - The released binary, run in a scratch home: `grh install --replace` and
   `grh uninstall` each named the mark and left a file holding
-  `greenlift:begin` unchanged. A file without the mark was overwritten.
+  `greenlift:begin` unchanged. An edited file without the mark was backed up,
+  then overwritten.
