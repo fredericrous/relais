@@ -10,6 +10,7 @@ pub mod act;
 pub mod board;
 pub mod body;
 pub mod forge;
+pub mod intake;
 pub mod ledger;
 pub mod pass;
 pub mod probe;

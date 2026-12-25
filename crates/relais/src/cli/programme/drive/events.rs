@@ -2,7 +2,7 @@
 
 use super::super::CliError;
 use super::eligible::model_error;
-use super::{run_seen, EnvCause, Pass};
+use super::{finish_run_live, run_seen, EnvCause, Pass};
 use greenlift_programme::programme::budget;
 use greenlift_programme::programme::drive::{
     self, Decision, Entry, Event, EventKind, HeldBack, RunSeen,
@@ -14,16 +14,22 @@ use serde_json::json;
 use std::path::Path;
 
 impl Pass<'_> {
-    /// Reserves a host place for each pending `ended` and `held` event the
-    /// pass will run, and counts those it will leave without a model run:
-    /// over the judgement cap, in network or disk backoff, or with no place.
-    /// A ticket half done is finished before a new one starts, so a pass with
-    /// any starts no ready ticket.
+    /// Reserves a host place for each pending `ended`, `held` and `finish`
+    /// event the pass will run, and counts those it will leave without a model
+    /// run: over the judgement cap, in network or disk backoff, or with no
+    /// place. A ticket half done is finished before a new one starts, so a
+    /// pass with any starts no ready ticket. Of the `finish` events only the
+    /// one a map may run counts, and none while one is live.
     pub(super) fn reserve_event_runs(&mut self) -> usize {
         let mut events: Vec<&Event> = self
             .pending
             .iter()
-            .filter(|event| matches!(event.kind, EventKind::Ended | EventKind::Held))
+            .filter(|event| {
+                matches!(
+                    event.kind,
+                    EventKind::Ended | EventKind::Held | EventKind::Finish
+                )
+            })
             .collect();
         events.sort_by_key(|event| event.kind.priority());
         let in_day = drive::runs_in_day(&self.events.events, self.now, EventKind::Ended);
@@ -33,7 +39,13 @@ impl Pass<'_> {
         let mut added = 0usize;
         let mut waiting = 0usize;
         let mut placed = Vec::new();
+        let finish_live = self.finish_live();
+        let (mut finish_started, mut finish_waiting) = (false, false);
         for event in events {
+            let finish = event.kind == EventKind::Finish;
+            if finish && (finish_live || finish_started) {
+                continue;
+            }
             let decision = self.decide(&event.key);
             if decision == Decision::Skip {
                 continue;
@@ -48,14 +60,23 @@ impl Pass<'_> {
                 || started >= event.kind.runs_per_pass()
                 || in_day + added >= event.kind.runs_per_day()
             {
-                waiting += 1;
+                if finish {
+                    finish_waiting = true;
+                } else {
+                    waiting += 1;
+                }
                 continue;
             }
             let Ok(place) = self.places.reserve() else {
-                waiting += 1;
+                if finish {
+                    finish_waiting = true;
+                } else {
+                    waiting += 1;
+                }
                 continue;
             };
             placed.push((event.key.clone(), place));
+            finish_started |= finish;
             started += 1;
             let free = env_cause
                 && previous.is_some_and(|entry| entry.network_retries < drive::NETWORK_RETRIES_MAX);
@@ -65,7 +86,16 @@ impl Pass<'_> {
         }
         // A key listed twice holds one place: the other is dropped.
         self.reserved.extend(placed);
-        waiting
+        waiting + usize::from(finish_waiting && !finish_started)
+    }
+
+    /// Whether a `finish` run of this map is at work.
+    fn finish_live(&self) -> bool {
+        let runs_dir = self.own_dir.join("runs");
+        self.events
+            .events
+            .values()
+            .any(|entry| finish_run_live(entry, &runs_dir))
     }
 
     /// The place the run of `key` starts in: the one reserved for it, or a
@@ -133,6 +163,8 @@ impl Pass<'_> {
         let mut started_done = 0usize;
         // How many runs found no host place, and why the first did not.
         let mut held_back: Option<(usize, HeldBack)> = None;
+        // One `finish` run lives per map: the others stay for a later pass.
+        let mut finish_taken = self.finish_live();
         let mut events = std::mem::take(&mut self.pending);
         events.sort_by_key(|event| event.kind.priority());
         for event in events {
@@ -148,6 +180,9 @@ impl Pass<'_> {
             if decision == Decision::Retry && self.network_backoff(&event.key) {
                 continue;
             }
+            if event.kind == EventKind::Finish && finish_taken {
+                continue;
+            }
             let started_now = if event.kind.small() {
                 started_done
             } else {
@@ -161,7 +196,7 @@ impl Pass<'_> {
                     self.report.say(format!(
                         "event {} {}: over the run cap",
                         event.kind.word(),
-                        event.key
+                        event.subject()
                     ));
                 }
                 continue;
@@ -187,7 +222,7 @@ impl Pass<'_> {
                 self.report.say(format!(
                     "would run {} {} on {model}{}",
                     event.kind.word(),
-                    event.key,
+                    event.subject(),
                     if self.is_rearmed(&event.key) {
                         " (re-armed)"
                     } else {
@@ -202,6 +237,7 @@ impl Pass<'_> {
                 } else {
                     started_judgement += 1;
                 }
+                finish_taken |= event.kind == EventKind::Finish;
                 continue;
             }
             self.say_again(&event, decision);
@@ -211,6 +247,7 @@ impl Pass<'_> {
                 } else {
                     started_judgement += 1;
                 }
+                finish_taken |= event.kind == EventKind::Finish;
             }
         }
         if let Some((count, why)) = held_back {
@@ -226,13 +263,13 @@ impl Pass<'_> {
 
     /// Says why an event that had a run gets another.
     fn say_again(&mut self, event: &Event, decision: Decision) {
-        let (kind, key) = (event.kind.word(), &event.key);
+        let (kind, key) = (event.kind.word(), event.subject());
         match decision {
             Decision::Retry => self.report.say(format!(
                 "event {kind} {key}: the last run failed, starting another"
             )),
             Decision::Rerun => {
-                let why = if self.is_rearmed(key) {
+                let why = if self.is_rearmed(&event.key) {
                     "re-armed"
                 } else {
                     "HELD wait"

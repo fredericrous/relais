@@ -38,6 +38,7 @@ pub(crate) use tick::{drive_command, driving, signal_outcome, tick_command, Tick
 
 mod eligible;
 mod events;
+mod intake;
 mod pass;
 mod prepare;
 mod queue;
@@ -423,6 +424,14 @@ pub(super) fn run_seen(entry: &Entry, runs_dir: &Path) -> RunSeen {
     } else {
         RunSeen::Fine
     }
+}
+
+/// Whether `entry` is a `finish` run still at work. A recorded one that
+/// never spawned is not: its own event starts it.
+fn finish_run_live(entry: &Entry, runs_dir: &Path) -> bool {
+    entry.kind == EventKind::Finish
+        && event_run_busy(entry, runs_dir)
+        && run_seen(entry, runs_dir) != RunSeen::NeverRan
 }
 
 /// The pass's interrupt check, as a function the `gh` reader can hold.
@@ -3430,7 +3439,7 @@ mod tests {
 
     /// A pass at second 1 000 over `state`, with `store`, t1 open and the
     /// rest empty; a test sets the fields it needs.
-    fn release_test_pass<'a>(
+    pub(super) fn release_test_pass<'a>(
         gate: &'a greenlift_programme::programme::gitgate::Gate,
         relais: &'a dyn Relais,
         interrupted: &'a dyn Fn() -> bool,

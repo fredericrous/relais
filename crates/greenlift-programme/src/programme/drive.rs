@@ -71,6 +71,8 @@ pub enum EventKind {
     Waiting,
     /// A repository's main CI is red and no repair ticket or PR exists: file one.
     MainRed,
+    /// A branch no ticket session owns needs a session to finish it.
+    Finish,
 }
 
 impl EventKind {
@@ -83,6 +85,7 @@ impl EventKind {
             Self::Relay => "relay",
             Self::Waiting => "waiting",
             Self::MainRed => "main_red",
+            Self::Finish => "finish",
         }
     }
 
@@ -117,9 +120,10 @@ impl EventKind {
         match self {
             Self::Ended => 0,
             Self::Held => 1,
-            Self::Drained | Self::MainRed => 2,
-            Self::Relay | Self::Waiting => 3,
-            Self::Done => 4,
+            Self::Finish => 2,
+            Self::Drained | Self::MainRed => 3,
+            Self::Relay | Self::Waiting => 4,
+            Self::Done => 5,
         }
     }
 }
@@ -209,8 +213,18 @@ pub const STRANDED_SECS: i64 = DAY_SECS;
 pub const STRANDED_PREFIX: &str = "stranded:";
 /// The detail of a stranded event whose branch is already merged.
 pub const STRANDED_MERGED: &str = "merged";
+/// How the detail of a stranded event made by the 24 h rule starts.
+const STRANDED_IDLE: &str = "idle ";
+/// The key prefix of a `finish` event.
+const FINISH_PREFIX: &str = "stranded:branch:";
 
 impl Event {
+    /// What a report line names the event by: a `finish` event's branch,
+    /// else its key.
+    pub fn subject(&self) -> &str {
+        finish_branch(&self.key).unwrap_or(&self.key)
+    }
+
     /// Whether the event is a stranded ticket's, not a launch's end.
     pub fn stranded(&self) -> bool {
         self.key.starts_with(STRANDED_PREFIX)
@@ -237,9 +251,32 @@ pub fn stranded_event(head: &RefHead, launched_at: Option<i64>, now: i64) -> Opt
         detail: if head.merged {
             STRANDED_MERGED.to_string()
         } else {
-            format!("idle {}h", idle / 3600)
+            format!("{STRANDED_IDLE}{}h", idle / 3600)
         },
     })
+}
+
+/// The stranded event of a ticket branch the stranded pass parked for a
+/// session: made at once, with the pass's `reason` for its detail.
+pub fn parked_event(head: &RefHead, reason: &str) -> Event {
+    Event {
+        key: stranded_key(&head.ticket, &head.tip),
+        kind: EventKind::Ended,
+        ticket: Some(head.ticket.clone()),
+        detail: reason.to_string(),
+    }
+}
+
+/// The key of the `finish` event of `branch` at `head`.
+pub fn finish_key(branch: &str, head: &str) -> String {
+    format!("{FINISH_PREFIX}{branch}:{head}")
+}
+
+/// The branch a `finish` key names; a branch name holds no `:`.
+pub fn finish_branch(key: &str) -> Option<&str> {
+    key.strip_prefix(FINISH_PREFIX)?
+        .rsplit_once(':')
+        .map(|(branch, _)| branch)
 }
 
 /// The key of the stranded event of `ticket` at branch head `tip`.
@@ -468,7 +505,8 @@ impl Entry {
             | EventKind::Drained
             | EventKind::Relay
             | EventKind::Waiting
-            | EventKind::MainRed => false,
+            | EventKind::MainRed
+            | EventKind::Finish => false,
         };
         holds_a_ticket && self.state == RunState::Started && self.emitted
     }

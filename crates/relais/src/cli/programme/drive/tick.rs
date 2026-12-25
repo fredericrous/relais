@@ -395,35 +395,7 @@ pub(crate) fn tick_command(args: &TickArgs<'_>) -> Result<CliOutcome, CliError> 
         heartbeat::Guard::new(&watch_dir)
     });
     let floor = greenlift_programme::programme::disk_floor::floor_or_default();
-    let effects = Effects::from_dry_run(args.dry_run);
-    let mut watched_paths = vec![state_dir.clone()];
-    watched_paths.extend(
-        args.root
-            .map(Path::to_path_buf)
-            .or_else(|| std::env::var_os("RELAIS_PROGRAMME_ROOT").map(PathBuf::from))
-            .or_else(|| std::env::var_os("HOME").map(PathBuf::from)),
-    );
-    // Under the floor, free regenerable space first: the page below opens
-    // only if free space is still short afterwards.
-    if !args.dry_run
-        && greenlift_programme::programme::disk_floor::check(
-            &greenlift_core::disk::StatvfsProbe,
-            &watched_paths,
-            floor,
-        )
-        .is_some()
-    {
-        super::super::reclaim::reclaim_for_tick(args.root, floor);
-    }
-    // The page is once per episode (the episode file); the line is the
-    // pass's own, so a dry run prints it from the drive below.
-    let low = greenlift_programme::programme::disk_floor::tick(
-        &state_dir,
-        &greenlift_core::disk::StatvfsProbe,
-        &watched_paths,
-        floor,
-        effects,
-    );
+    let low = guard_disk(args, &state_dir, floor);
     let watched = if args.dry_run {
         eprintln!("relais: --dry-run: the watch is skipped (it ends and resumes sessions)");
         Ok(CliOutcome::Accepted)
@@ -485,6 +457,44 @@ pub(crate) fn tick_command(args: &TickArgs<'_>) -> Result<CliOutcome, CliError> 
         (Ok(CliOutcome::Accepted), false) => Ok(CliOutcome::OperationalFailure),
         (ticked, _) => ticked,
     }
+}
+
+/// Guards the disk before the tick does anything: reclaims under the floor,
+/// then pages once per episode; the low filesystem, when one still is.
+fn guard_disk(
+    args: &TickArgs<'_>,
+    state_dir: &Path,
+    floor: u64,
+) -> Option<greenlift_programme::programme::disk_floor::Low> {
+    let effects = Effects::from_dry_run(args.dry_run);
+    let mut watched_paths = vec![state_dir.to_path_buf()];
+    watched_paths.extend(
+        args.root
+            .map(Path::to_path_buf)
+            .or_else(|| std::env::var_os("RELAIS_PROGRAMME_ROOT").map(PathBuf::from))
+            .or_else(|| std::env::var_os("HOME").map(PathBuf::from)),
+    );
+    // Under the floor, free regenerable space first: the page below opens
+    // only if free space is still short afterwards.
+    if !args.dry_run
+        && greenlift_programme::programme::disk_floor::check(
+            &greenlift_core::disk::StatvfsProbe,
+            &watched_paths,
+            floor,
+        )
+        .is_some()
+    {
+        super::super::reclaim::reclaim_for_tick(args.root, floor);
+    }
+    // The page is once per episode (the episode file); the line is the
+    // pass's own, so a dry run prints it from the drive below.
+    greenlift_programme::programme::disk_floor::tick(
+        state_dir,
+        &greenlift_core::disk::StatvfsProbe,
+        &watched_paths,
+        floor,
+        effects,
+    )
 }
 
 /// About once an hour (every 10 minutes while the disk is low): claim the
