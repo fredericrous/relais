@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/stormy-stork-an-inspect-run-waited-7244-s-for-a-host-slot-to
 repos: [relais]
 adrs: [ADR-0013]
@@ -138,5 +138,11 @@ Revert the change; it writes no new state, and an older relais reads the receipt
   one keeps the checks; reading the effective criteria is a safeguard.
 - The budget tests passed at 8 s and 20 s totals in a full suite run under the
   host's load; the totals are now 16 s and 40 s.
+
+## Implementation review
+
+- implementation-review (opus): approve on the delta. Round 1's two findings fixed: the feature Rule, a binary test of the skip (183k tokens, 93 s).
+- backend (sonnet): approve on the delta. Budget totals doubled; the attached-holdout case cannot occur (127k tokens, 144 s).
+- lang:rust (sonnet): approve on the delta. `ran_commands` is false on the skip (117k tokens, 60 s).
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=4f692a545ddc -->
