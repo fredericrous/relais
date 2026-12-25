@@ -15,6 +15,9 @@ ubuntu-latest and passed on a rerun of the same commit. After the early drive,
 yet written. The merge (#1365) changed no Rust. If the drive can lose a
 release, this is a bug in relais and not only in the test.
 
+It failed twice more on `main` on ubuntu-latest on 2026-12-25 (jobs
+160251702210 and 160290130724), now at line 1632.
+
 ## Look at
 
 - `crates/relais/tests/programme_drive.rs:1608`, the failing assertion.

@@ -18,6 +18,7 @@ too short for a slow Windows runner?
 It is not only Windows: the test failed the same way on a loaded macOS host on
 2026-12-25, in the verification of relais run `run-6637507133ebb-12149`
 (cool-heron), again with `suspended_ms` 0. The other 1300 tests passed.
+It also failed on `main` that day on macos-15-intel (job 160251702164).
 
 ## Look at
 
