@@ -1,0 +1,19 @@
+greengate-provenance-v1
+commit e126c8e1b7f3d148bc1a7fa9dba8092d8e4a3d24
+tree 4db22541125e442213fc04c17575349e0fe00587
+canon 473a9d45d7de6b9a5b4f369b9c38c0bfbbb0fa48
+patch 8564c8bc9288e20e3a22843a77832b3eed95dda7
+plan docs/plans/2026-12-25-cli-probe-reuses-test-build.md 6f5aaa0e65bdd3a66a425145ee19452be893c7e634b2a3c2ec95e3fb06b95363
+review reviewed ae1123cb4fce42160bcf325e04c7a298ce507f6fd1d432497d8ea30192324fdf
+code-review backend reviewed ae1123cb4fce42160bcf325e04c7a298ce507f6fd1d432497d8ea30192324fdf
+code-review unix reviewed ae1123cb4fce42160bcf325e04c7a298ce507f6fd1d432497d8ea30192324fdf
+code-review platform carried 32493f5ef1e1b5082be2a84bd58546f4e0ff0f452e6aaea120fe5e68bb050c68
+preview not-required
+producer greenbelay 6.38.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAjtUWUt4vwSuCoIig8LqBv0+zR+7NXgGljHbj8kOWqK
+oqFRYfhr4RK1pLZ0v2FnHwBS7E5szAdvsVBtXVf/5SAA==
+-----END SSH SIGNATURE-----
