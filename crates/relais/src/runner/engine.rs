@@ -87,6 +87,7 @@ impl<'a> RunEngine<'a> {
             fed_counter: std::sync::Mutex::new(std::collections::BTreeSet::new()),
             inplace: None,
             last_snapshot: None,
+            last_report: None,
             timed_out_settled: None,
             base_memo: BaseMemo::default(),
             reviewer_gap: None,
@@ -224,7 +225,22 @@ impl<'a> RunEngine<'a> {
     }
 
     /// Record a decision the machine made and hand back its step.
-    fn record_decision(&mut self, decision: super::machine::Decision) -> Result<Next, RunError> {
+    fn record_decision(
+        &mut self,
+        mut decision: super::machine::Decision,
+    ) -> Result<Next, RunError> {
+        // An inspection's report is its deliverable: one that ran out of
+        // budget after a worker answered says where the answer is.
+        let inspecting = self.config.contract.kind() == greenlift_core::contract::Kind::Inspect;
+        if let (true, Some(report), Next::Stop(Terminal::BudgetExhausted { detail, .. })) =
+            (inspecting, &self.last_report, &mut decision.next)
+        {
+            detail.push_str(&format!(
+                "; the worker's report is kept at {}",
+                report.display()
+            ));
+            decision.detail["detail"] = serde_json::Value::String(detail.clone());
+        }
         let what = match &decision.next {
             Next::Attempt { kind, .. } => kind.as_str(),
             Next::Accept => "accept",

@@ -85,14 +85,14 @@ and evidence are preserved".
 
 ## Phases
 
-- [ ] Phase 1 — the skip: `crates/greenlift-verify/src/verify/settle.rs` (which
+- [x] Phase 1 — the skip: `crates/greenlift-verify/src/verify/settle.rs` (which
   evidence reads a run, an exhaustive match), `crates/relais/src/runner/verification.rs`
   (the verification with nothing to run), `crates/relais/src/runner/attempt.rs`,
   `crates/relais/src/runner/tests/mod.rs`
-- [ ] Phase 2 — the report named: `crates/relais/src/runner/attempt.rs`,
+- [x] Phase 2 — the report named: `crates/relais/src/runner/attempt.rs`,
   `crates/relais/src/runner/engine.rs`, `crates/relais/src/runner/tests/budgets.rs`,
   `crates/relais/tests/it/release_scenarios.rs`
-- [ ] Phase 3 — docs: `docs/SPEC.md` §10, `changes/inspect-skips-unused-checks.md`,
+- [x] Phase 3 — docs: `docs/SPEC.md` §10, `changes/inspect-skips-unused-checks.md`,
   the ticket's Resolution
 
 Existing inspect tests that pin how a check is judged on the base's tree (red
@@ -104,19 +104,28 @@ observes.
 
 | Check | Expected | Observed |
 | --- | --- | --- |
-| runner test: inspect, bare criterion, setup and check that each write a marker file | accepted; no marker from the verification, no `verify-1` tree, no check on the receipt, the note and the event | |
-| runner test: inspect, `human_sign_off` criterion | no check runs; `needs_decision` naming the sign-off only | |
-| runner test: skip with a profile naming `amont_checks` | accepted; no amont entry in the gaps, judged or not | |
-| runner test: baseline cache hit, bare criterion | the base's outcomes are on the receipt; no `checks_not_needed` | |
-| runner test: a `check` criterion, also as optional | the checks run | |
-| unit: each evidence kind, reads a run or not | `check`, named `test`, `amont_gate`, `holdout` do; the others do not | |
-| runner test: inspect with a `check` criterion cut by the total | `budget_exhausted`; the terminal's and the ledger's detail name the path; the file holds the report | |
-| binary test: the same with `--protocol` | exit 5; the `done` line's `detail` and stderr name the path | |
-| existing test: a `change` that exhausts its budget | no report named | |
-| the first runner test on the old code | red | |
+| runner test: inspect, bare criterion, setup and check that each write a marker file | accepted; no marker from the verification, no `verify-1` tree, no check on the receipt, the note and the event | as expected |
+| runner test: inspect, `human_sign_off` criterion | no check runs; `needs_decision` naming the sign-off only | as expected; amont is not named in the pending receipt |
+| runner test: skip with a profile naming `amont_checks` | accepted; no amont entry in the gaps, judged or not | as expected |
+| runner test: baseline cache hit, bare criterion | the base's outcomes are on the receipt; no `checks_not_needed` | as expected |
+| runner test: a `check` criterion, also as optional | the checks run | one run of the check in both cases |
+| unit: each evidence kind, reads a run or not | `check`, named `test`, `amont_gate`, `holdout` do; the others do not | as expected |
+| runner test: inspect with a `check` criterion cut by the total | `budget_exhausted`; the terminal's and the ledger's detail name the path; the file holds the report | as expected |
+| binary test: the same with `--protocol` | exit 5; the `done` line's `detail` and stderr name the path | as expected |
+| existing test: a `change` that exhausts its budget | no report named | a new test instead, with a slow check: no report named |
+| the first runner test on the old code | red | red with the skip off; with the skip and the naming off, 4 of the new tests fail and the other 522 pass |
 
 ## Rollback
 
 Revert the change; it writes no new state, and an older relais reads the receipt.
+
+## Decision log
+
+- relais implemented Phases 1 and 2 (run-6636be82c46c6-1a7a); its worker hit its
+  wall time with the work done, and the successor verified the tree: every gate
+  passed but `programme_clear`, a session start that timed out under load. That
+  file passes alone (14 tests), and so do the test binaries after it.
+- An inspection's last line now says "the evidence is preserved", without a
+  patch (carried from the panel).
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=4f692a545ddc -->

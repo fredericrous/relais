@@ -702,7 +702,8 @@ fn text(bytes: &[u8]) -> String {
 /// Prompt markers select misbehaviour, so one script covers every
 /// scenario: "blockage-please" claims blockage; "sleep-please" outlives
 /// the run's wall clock and is killed; "tests-only-please" writes only
-/// `tests/extra_test.rs`; "policy-edit-please" edits the
+/// `tests/extra_test.rs`; "report-please" answers and writes nothing;
+/// "policy-edit-please" edits the
 /// repository's own `relais.toml`; "late-write-please" writes a file in
 /// the background AFTER printing its terminal result.
 ///
@@ -754,6 +755,11 @@ if printf '%s' "$prompt" | grep -q "late-write-please"; then
   ( sleep 2; echo late > src/late.txt; echo done > "$here/late-write.log" ) >/dev/null 2>&1 &
   rm -f src/main.rs
   printf '{"result":"DONE","session_id":"w-l","total_cost_usd":0.01,"modelUsage":{"%s":{"outputTokens":10}},"permission_denials":[],"usage":{"input_tokens":100,"output_tokens":10}}\n' "$model"
+  exit 0
+fi
+if printf '%s' "$prompt" | grep -q "report-please"; then
+  # An inspection's worker: it answers and writes nothing.
+  printf '{"result":"the entry point is src/main.rs","session_id":"w-r","total_cost_usd":0.01,"modelUsage":{"%s":{"outputTokens":10}},"permission_denials":[],"usage":{"input_tokens":100,"output_tokens":10}}\n' "$model"
   exit 0
 fi
 if printf '%s' "$prompt" | grep -q "tests-only-please"; then
@@ -1619,6 +1625,57 @@ fn a_failed_protocol_run_ends_with_its_outcome_on_stdout() {
     assert_eq!(last["event"]["state"], "budget_exhausted");
     assert!(last["event"]["receipt"].is_null());
     assert!(lines.iter().any(|line| line["event"]["kind"] == "decision"));
+}
+
+// An inspection out of budget after its worker answered names the report
+// on stderr and in the `done` line's detail.
+#[test]
+fn an_inspection_out_of_budget_names_its_report() {
+    let world = World::new("inspect-report");
+    let hash = world.write_policy_verifying(
+        3,
+        120,
+        "[[verification.profiles.default.commands]]\n\
+         name = \"gate\"\n\
+         argv = [\"sh\", \"-c\", \"sleep 60\"]\n\
+         timeout_seconds = 90\n",
+    );
+    world.write_machine(&hash, "");
+    let task = world.root.join("inspect.json");
+    std::fs::write(
+        &task,
+        serde_json::json!({
+            "schema_version": 1,
+            "kind": "inspect",
+            "objective": "Say what the entry point is (report-please)",
+            "base_ref": "HEAD",
+            "acceptance": [
+                {"statement": "the gate is green", "evidence": {"kind": "check", "name": "gate"}},
+            ],
+            "verification_profile": "default",
+            "review": "off",
+            "limits": {"total_seconds": 20},
+        })
+        .to_string(),
+    )
+    .expect("task");
+    let run = world.relais(&["run", "--task", task.to_str().unwrap(), "--protocol"]);
+    let stderr = text(&run.stderr);
+    assert_eq!(run.status.code(), Some(5), "{stderr}");
+    let report = world
+        .run_dir(&world.only_run_id())
+        .join("attempt-1-result.txt");
+    let named = format!("the worker's report is kept at {}", report.display());
+    assert!(stderr.contains(&named), "{stderr}");
+    assert!(stderr.contains("the evidence is preserved"), "{stderr}");
+    let done: serde_json::Value =
+        serde_json::from_str(text(&run.stdout).lines().last().expect("a line")).expect("json");
+    assert_eq!(done["relais"], "done");
+    assert_eq!(done["outcome"], "budget_exhausted");
+    assert!(
+        done["detail"].as_str().is_some_and(|d| d.contains(&named)),
+        "{done}"
+    );
 }
 
 // SPEC §14: budget exhaustion preserves the patch and evidence and

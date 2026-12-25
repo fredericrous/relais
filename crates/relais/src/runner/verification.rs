@@ -18,6 +18,11 @@ use greenlift_policy::policy::EffectiveAuthority;
 use greenlift_routing::route::Recipe;
 use greenlift_verify::verify::{self, amont_gaps, Receipt, VerificationReport};
 
+/// Why a run skipped the profile's commands: the decision's reason and the
+/// receipt's note.
+pub(super) const CHECKS_NOT_NEEDED: &str = "the profile's checks did not run: the tree is the \
+     base's and no criterion reads one";
+
 /// What `candidate_receipt` builds a receipt from.
 struct CandidateReceiptInput<'a> {
     attempt: &'a AttemptContext<'a>,
@@ -783,6 +788,43 @@ impl<'a> RunEngine<'a> {
         }
         fresh.extend(carried);
         fresh
+    }
+
+    /// The verification of a candidate nothing needs to run on: no setup,
+    /// no command, no worktree, no host slot, and amont is asked nothing.
+    /// The only gaps are those the criteria leave by themselves, an
+    /// unrecorded sign-off (SPEC §10).
+    pub(super) fn verify_nothing(
+        &self,
+        authority: &EffectiveAuthority,
+    ) -> Result<verify::Verified, RunError> {
+        let signoffs = self
+            .config
+            .ledger
+            .human_signoffs(&self.run_id)?
+            .into_iter()
+            .map(|(criterion_id, _actor)| criterion_id)
+            .collect();
+        let acceptance_gaps = verify::acceptance_gaps(
+            &self.effective_acceptance()?,
+            &authority.verification_profile,
+            &[],
+            &signoffs,
+            &BTreeMap::new(),
+            &[],
+        );
+        self.events.emit(greenlift_core::protocol::Event::Decision {
+            what: "checks_not_needed".to_string(),
+            reason: CHECKS_NOT_NEEDED.to_string(),
+        });
+        Ok(verify::Verified {
+            gaps: acceptance_gaps
+                .iter()
+                .map(verify::AcceptanceGap::message)
+                .collect(),
+            acceptance_gaps,
+            ..Default::default()
+        })
     }
 
     /// Verify the immutable candidate copy: a throwaway worktree at the

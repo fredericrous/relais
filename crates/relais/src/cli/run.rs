@@ -701,10 +701,12 @@ pub(crate) fn run_command(
         }
         Terminal::BudgetExhausted { detail, .. } => {
             eprintln!("budget_exhausted: {detail}");
-            eprintln!(
-                "the patch and evidence are preserved under {}",
-                run_dir.display()
-            );
+            // An inspection makes no patch to preserve.
+            let preserved = match contract.kind() {
+                greenlift_core::contract::Kind::Inspect => "the evidence is",
+                greenlift_core::contract::Kind::Change => "the patch and evidence are",
+            };
+            eprintln!("{preserved} preserved under {}", run_dir.display());
             Ok(CliOutcome::BudgetExhausted)
         }
         Terminal::Interrupted { detail } => {
