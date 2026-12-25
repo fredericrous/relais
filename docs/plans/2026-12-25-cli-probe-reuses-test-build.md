@@ -87,7 +87,7 @@ test helpers, no command-line flag.
 
 ## Phases
 
-- [ ] Phase 1 — `scripts/cli-probe-build.sh`, its test
+- [x] Phase 1 — `scripts/cli-probe-build.sh`, its test
   `scripts/test_cli_probe_build.py` run by `.github/workflows/ci.yaml`, the
   `build` line of `greenspotter.toml`, and the Resolution in
   `docs/programmes/follow-ups/pearly-dusk-cli-probe-reuse-debug-binary.md`
@@ -119,6 +119,7 @@ test helpers, no command-line flag.
 - gate hold time in `waits.jsonl`, relais worktrees, before → median 248 s on a
   worktree's first run (523 runs), 205 s on later ones (798 runs).
 - gate hold time in the rehearsal of this branch, after → under 30 s →
+  7.7 s, against 404 s for the rehearsal of the first version.
 
 ## Outcome
 
