@@ -35,3 +35,36 @@ limit that lasts until 2026-12-26.
 4. tui: the hint starts with `time env`.
 5. tui: the failure line names the later read that was cut.
 6. unix: `<dir>` goes through `shell_quote`, tested with a space.
+
+## Implementation review, round 1 (tree 7ea4e18c4d12): open findings
+
+Blocking:
+
+1. implementation: `Gate::enter` writes through a `&mut State` parameter; make
+   it `State::enter(&mut self, now)` (`gitgate.rs:183`).
+2. implementation: rename `wall_of`'s parameter `value` (`reads.rs:31`).
+
+To fix:
+
+3. backend, lang:rust (high): a fetch cut by the budget reports no leftover
+   lock files, since `lock_files` is then refused its `rev-parse`; resolve the
+   git common directory before the fetch, and test a shortened fetch.
+4. backend: a cut at "the map" writes no `pass.log` line, because
+   `report.own_dir` is not set yet (`prepare.rs:72`).
+5. implementation, lang:rust: `tick.rs` falls back to the unbudgeted gate.
+6. implementation: the driven-maps test does not reach the `was_cut` guard.
+7. implementation: assert exactly one failure line in the end-to-end test.
+8. tui: say how to raise the wall, in the failure line and in SKILL.md; print
+   no "git cut" line before the failure when a later step is cut.
+9. tui: `--json` gives the skip line as `reason` for a map that left early
+   after a cut.
+10. unix: name the variable in `drive --help` (`cli/mod.rs`).
+11. lang:rust: one `Cut` enum for `cut` and `cut_at`; `Gate::cut` as
+    `pub(crate)`; test the default through the fallback itself.
+12. implementation: add to the Decision log the carried findings that changed
+    the Behaviour, tick the phases, copy the results into Verification.
+13. implementation, unix: `docs/features/work-programme-tickets.md` has no rule
+    for the wall.
+
+To decide: unix and tui want `--no-fetch` back in the by-hand command; the plan
+panel had it removed so that a cut fetch can be reproduced.

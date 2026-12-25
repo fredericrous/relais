@@ -164,6 +164,18 @@ One PR carries the three phases.
   recorded in the Resolution; the same pass with
   `RELAIS_DRIVE_READS_WALL_SECS=1` prints the failure line and exits 1.
 
+## Implementation review
+
+- Round 1, tree 7ea4e18c4d12: implementation-review (opus, 162k, 77 s),
+  backend (103k, 88 s), lang:rust (89k, 48 s), unix (87k, 47 s), tui (89k,
+  39 s) (sonnet): approve-with-changes each, no rework.
+- No finding is fixed yet. All are open, listed in the reviews file; two are
+  blocking for a merge. The branch is pushed as a held ticket.
+
 ## Outcome
+
+Held 2026-12-25: code on the branch, not merged. See the ticket's `## Handoff`,
+written before the rebase and the review above; next is the open findings, one
+delta, the 20 loaded runs, the Resolution, then the merge.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=05e7e799d507 -->
