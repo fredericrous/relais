@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/timely-barn-the-host-session-cap-of-5-was-passed-10-ticket-s
 repos: [relais]
 adrs: [ADR-0021, ADR-0022, ADR-0024]
@@ -11,7 +11,7 @@ plan-id: p-01MANVKPGM7ZTR48HMJ4AJ1DCD
 ## Review panel
 
 none — approve if every start should take one of the host's places, and a refused relaunch should be queued.
-📍 relais · 4 phases · 1 release · next: Phase 1. Panel: backend, rust, tui, unix (sonnet); ⚠ codex: usage limit until 2026-12-26.
+📍 relais · 4 phases built · next: merge. Panel: backend, rust, tui, unix (sonnet); ⚠ codex: usage limit until 2026-12-26.
 **Changed by review:** a refusal releases once; the lock never spans a session; other refusals come first.
 **Verdicts:** 4 approve-with-changes, twice; 10 carried into implementation; words 1092 → 1397 (×1.28, tests and wrong statements); remove 0, merge 0.
 📄 Full reviews: [reviews](2026-12-25-host-cap-on-every-start.reviews.md)
@@ -123,7 +123,7 @@ run cap held.
 
 ## Phases
 
-- [ ] Phase 1 — the place: `launch` and `relaunch` ask for it, with the reasons' wording moved beside `judge`:
+- [x] Phase 1 — the place: `launch` and `relaunch` ask for it, with the reasons' wording moved beside `judge`:
   `crates/relais/src/cli/programme/host_place.rs`,
   `crates/relais/src/cli/programme.rs`,
   `crates/relais/src/cli/programme/capacity.rs`,
@@ -135,7 +135,7 @@ run cap held.
   `crates/greenlift-programme/src/programme/claim/store.rs`,
   `crates/relais/tests/programme_relaunch.rs`,
   `crates/relais/tests/programme_launch.rs`
-- [ ] Phase 2 — the refusal reaches the drive: the brief rule, the answer's
+- [x] Phase 2 — the refusal reaches the drive: the brief rule, the answer's
   reading and the release, with the backlog test:
   `crates/greenlift-programme/src/programme/drive/brief.rs`,
   `crates/greenlift-programme/src/programme/drive/rerun.rs`,
@@ -144,10 +144,10 @@ run cap held.
   `crates/relais/src/cli/programme/drive/read.rs`,
   `crates/relais/src/cli/programme/drive.rs`,
   `crates/relais/tests/programme_drive.rs`
-- [ ] Phase 3 — the row in `relais slots`:
+- [x] Phase 3 — the row in `relais slots`:
   `crates/relais/src/cli/slots/mod.rs`, `crates/relais/src/cli/slots/view.rs`,
   `crates/relais/src/cli/slots/live.rs`, `crates/relais/tests/slots_once.rs`
-- [ ] Phase 4 — the record and the docs:
+- [x] Phase 4 — the record and the docs:
   `.adr/records/0024-every-start-path-asks-the-host-cap.md`, `.adr.yaml`,
   `.adr/records/HEADS.md`, `docs/cli.md`,
   `claude-plugin/skills/programme/SKILL.md`, `changes/host-cap-every-start.md`,
@@ -157,27 +157,60 @@ run cap held.
 
 | check | expected | observed |
 |---|---|---|
-| test: `relaunch` with the cap taken by other claims | exit 3, `host_full` with the counts, no claim left, nothing started | |
-| test: `relaunch` of a ticket its own session already holds, at the cap | started: its own claim is not counted twice | |
-| test: `launch` by hand at the cap | exit 3, the reason and `next:` on stderr, the driver keeps the claim | |
-| test: a load gate that is shut, judged on a given reading | `load_high` with load and limit | |
-| test: `starts.lock` held past the wait | `starts_busy`, the waiting line at once, no claim left | |
-| test: `launch` by hand without `--detach`, its session still running | `starts.lock` is free | |
-| test: binary, two `relaunch` at once with one place left | at most one starts, live claims never above the cap | |
-| test: `relaunch` at the cap with the kill switch set | the stop is reported, not `host_full` | |
-| test: a refused stranded ticket, released, launched, then more passes with the tip unmoved | one release line, one launch, the new session's own event | |
-| test: a `HELD wait` answer worded otherwise | ordinary backoff, no release | |
-| test: `relaunch` with no slot manager and one claim | `host_full`, 1 of 1 | |
-| test: `relaunch` with unreadable claims | an error, no claim left, nothing started | |
-| test: `launch` inside a pass at the cap | starts: the walk counted it | |
-| test: binary, 25 ended sessions behind a stop, event runs that relaunch, cap 5 | live work claims never above 5; the refused tickets start later with one event run each; red on origin/main | |
-| test: `slots --once` against `programme holders` after that backlog | the same number | |
-| pilot: the built binary on a scratch state with 5 claims | the refusal line as above | |
-| `make lint`, the full test suite | green | |
+| test: `relaunch` with the cap taken by other claims | exit 3, `host_full` with the counts, no claim left, nothing started | `relaunch_at_the_cap_is_refused_and_claims_nothing` passes |
+| test: `relaunch` of a ticket its own session already holds, at the cap | started: its own claim is not counted twice | `relaunch_does_not_count_the_tickets_own_claim` passes |
+| test: `launch` by hand at the cap | exit 3, the reason and `next:` on stderr, the driver keeps the claim | `a_hand_launch_at_the_cap_is_refused_and_keeps_the_drivers_claim` passes |
+| test: a load gate that is shut, judged on a given reading | `load_high` with load and limit | `a_shut_load_gate_is_load_high_with_its_numbers` passes: load 36.2, limit 14 |
+| test: `starts.lock` held past the wait | `starts_busy`, the waiting line at once, no claim left | `a_lock_held_past_the_wait_is_busy_and_says_so_once` passes on the lock function; the busy refusal through `relaunch` was not run in this suite, so "no claim left" is read from the code |
+| test: `launch` by hand without `--detach`, its session still running | `starts.lock` is free | `a_waiting_hand_launch_leaves_the_starts_lock_free` passes |
+| test: binary, two `relaunch` at once with one place left | at most one starts, live claims never above the cap | `two_relaunches_with_one_place_left_start_one` passes |
+| test: `relaunch` at the cap with the kill switch set | the stop is reported, not `host_full` | `relaunch_at_the_cap_says_the_kill_switch_before_the_host` passes |
+| test: a refused stranded ticket, released, launched, then more passes with the tip unmoved | one release line, one launch, the new session's own event | `a_refused_stranded_ticket_is_released_and_launched_once` passes |
+| test: a `HELD wait` answer worded otherwise | ordinary backoff, no release | `a_wait_worded_otherwise_keeps_the_ordinary_backoff` passes |
+| test: `relaunch` with no slot manager and one claim | `host_full`, 1 of 1 | `relaunch_with_no_slot_manager_has_one_place` passes: 1 of 1, with why the slots gave no cap |
+| test: `relaunch` with unreadable claims | an error, no claim left, nothing started | `relaunch_with_unreadable_claims_is_an_error_that_starts_nothing` passes |
+| test: `launch` inside a pass at the cap | starts: the walk counted it | `a_launch_inside_a_pass_takes_no_second_place` passes |
+| test: binary, 25 ended sessions behind a stop, event runs that relaunch, cap 5 | live work claims never above 5; the refused tickets start later with one event run each; red on origin/main | `a_backlog_of_relaunches_stays_under_the_session_cap` passes; with the same test on origin/main f998aab9bc it fails on `live_claims <= 5` after the first pass's event runs |
+| test: `slots --once` against `programme holders` after that backlog | the same number | the same number, 5, after the first pass of that backlog, not after it drained; also 2 of 3 and 4 of 3 in `slots_once` |
+| pilot: the built binary on a scratch state with 5 claims | the refusal line as above | `host full (5 of 5); see relais programme holders`, the `next:` line and the JSON line, exit 3, nothing started; `slots --once` said 5 of 5 and `holders` listed 5 |
+| `make lint`, the full test suite | green | `make lint` exit 0; nextest over the workspace: 5124 of 5124 passed, 7 skipped, 2582 s |
 
 ## Rollback
 
 Revert the change. A release already written in `events.json` is one an older
 relais reads.
+
+## Decision log
+
+- 2026-12-25: files no phase names. `drive/runs.rs` and `drive/steps.rs` carry
+  phase 2 (a released ticket is not paged; the release runs before the launches
+  are read), `claim.rs` a test of phase 1's count, `tests/programme_clear.rs`
+  pins the slot settings so the test host never reads the real load, and the two
+  feature files hold the new rules.
+- 2026-12-25: added in review: a refused `launch --json` prints the same JSON
+  line as `relaunch`, and a refusal under the fallback cap of 1 says why the
+  slots gave none.
+- 2026-12-25: left as it is: a pause or stop that lifts between `relaunch`'s two
+  reads makes `launch` ask for the place, and its refusal reads `launch_failed`.
+  The event run then takes the ordinary backoff.
+- 2026-12-25: `an_interrupt_during_the_wait_for_the_starts_lock_exits_130` and an
+  older test in `programme_clear` fail when run from a shell's `&` job: it starts
+  its children with SIGINT ignored, and relais keeps an inherited ignore. With
+  SIGINT at its default, 60 of 60 runs passed, 12 at once.
+
+## Outcome
+
+Every start path takes one of the host's places. The five extra sessions of
+2026-12-25 came from event runs that called `relaunch`; the same call is now
+refused, and the drive starts the ticket when a place is free. The 21 event runs
+were a line count, so the event run cap did not change.
+
+## Implementation review
+
+- implementation-review: approve-with-changes three times; the code findings are fixed, this record closes the rest (218k + 83k + 62k tokens, 102 + 61 + 37 s).
+- backend: approve; its one low finding is deliberate, see the Decision log (138k, 173 s).
+- lang:rust: approve on the Delta; the release line and a typed error fixed (79k + 31k, 60 + 16 s).
+- unix: approve, no finding (85k, 57 s).
+- tui: approve on the Delta; four findings fixed (73k + 37k, 48 + 22 s).
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=3782a5bb9745 -->
