@@ -7,7 +7,8 @@
 #
 # usage: under-load.sh <burners> <command> [args...]
 # exit: the command's own status; 126 or 127 when it cannot run, 2 on bad
-# usage, 1 when a burner cannot start.
+# usage. A burner that cannot start ends the script before the command, with 1
+# or the shell's own status (128 from macOS's `sh`).
 
 usage='usage: under-load.sh <burners> <command> [args...]'
 usage() {
