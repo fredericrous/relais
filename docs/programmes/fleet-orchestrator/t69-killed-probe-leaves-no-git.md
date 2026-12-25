@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -21,28 +21,13 @@ Filed from [t51](t51-frontier-no-fetch-hangs-agents-many-nodes.md)'s Resolution.
 
 A merged change, with a test, after which a probe killed at its wall leaves no `git` process from its run: the test starts a probe whose git child sleeps, kills the probe at its wall, and asserts that no process with that child's pid is alive. The Resolution states the mechanism chosen (a shared process group, or a reap by pid) and the test that pins it.
 
-## Handoff
+## Resolution
 
-2026-12-25, held. The code is on this branch in full (plan: `docs/plans/2026-12-25-killed-probe-leaves-no-git.md`); the ticket is still
-open and no pull request exists. The plan's `## Implementation review` holds
-the review's state.
+gist: yes; a probe that a drive pass or a reap ends at its wall, or on a signal, now takes its `git` processes with it: relais runs it in a session of its own and kills every process of that session.
 
-- relais run `run-663737cb0f02a-14202` ended `blocked (baseline_unrunnable)`:
-  `pre-commit-cargo-test` failed on the candidate, then the base revision hit
-  the 1800 s wall limit twice, so there was no verdict to compare with. The
-  committed code is that run's candidate 1, plus the rebase below.
-- The candidate's one red test was
-  `closing_the_terminal_ends_the_viewer_within_a_second`
-  (`programme_graph_tty.rs`), a 1 s limit on code this change does not touch.
-  Alone, with the candidate applied, it passed 3 times out of 3. The full
-  suite has no green run on this change.
-- Rebased by hand over t70, which lets a signal end a probe. That kill left
-  the git running too, so `run_session_with_timeout` takes the cancel flag and
-  kills the session on both ends. The plan speaks of the wall only.
-- Observed on macOS: the `procs` tests (30) and the drive and reap tests (141) pass after the rebase,
-  a git killed on a signal included.
-  With `run_bounded` put back on `run_with_timeout`, the own-group and
-  the orphan git tests fail
-  ("git 20420 outlived its probe"). Linux and Windows: not run.
-- Next: a green full suite, then the ticket's Resolution, the pull request with the `full-ci` label, and the
-  merge once green.
+- Mechanism: a shared session, killed by scan, neither of the two the ticket names. `run_session_with_timeout` (`crates/greenlift-core/src/procs.rs`) starts the probe with `setsid`. At the wall or on a cancel it kills the probe's group, then every process whose `getsid` is the probe's pid, and scans again until none is left, for at most 2 s. The probe is reaped only after that, so its pid cannot be recycled meanwhile.
+- Why not a shared process group: the 30 s supervisor inside the probe kills one hung git by its group, and could no longer do so without killing the probe. Why not a reap by parent pid: it misses a git whose own parent already died.
+- What survives: a ticket session that a `launch` started has a session of its own, so it is not touched.
+- When something is left after 2 s, or the processes cannot be listed, the timeout error says so with the pids.
+- Pinned by `a_bounded_run_ends_the_git_a_probe_put_in_its_own_group` (`crates/relais/src/cli/programme/drive.rs`): a probe starts a real git that sleeps in its own group, the wall is reached, and neither that pid nor its group is alive. It fails on the code before the change ("git 20420 outlived its probe"). Beside it: an orphaned git, a git ended on a signal, and a child in its own session that must survive.
+- Windows is unchanged (`taskkill /T` already walks the tree). On a Unix other than Linux and macOS there is no process list to read, and the group alone is killed, as before.

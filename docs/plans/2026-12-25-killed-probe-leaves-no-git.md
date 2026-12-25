@@ -126,6 +126,11 @@ shows), as `/bin/sh` with `perl` (already used by `programme_watch.rs`) for
   the wall, beyond what Behaviour says; leftovers of a cancel go to stderr.
 - 2026-12-25: reap prints the detail right after `timed out`, before its
   stderr, not after it: reap prints that stderr whole.
+- 2026-12-26: rebased over t58's cluster start; the one conflict was in
+  `pass_command`, which keeps its launcher variables and sets no group.
+  On the rebased tree `cargo test -p greenlift-core procs` and
+  `cargo test -p relais --bin relais programme::` pass on macOS. The full
+  suite, Linux and Windows are CI's, through the `full-ci` label (ADR-0100).
 
 ## Implementation review
 
