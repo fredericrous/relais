@@ -8,6 +8,14 @@ missing here.
 
 ## Unreleased
 
+## v0.121.0
+
+The quiet-run watcher costs far less when nothing happens. A headless `claude -p` session no longer starts one: it starts once a surface attaches, since only a screen reads it. A running watcher reads and parses an entry file only when the file changed, and polls once a second after 2 s without an event instead of every 250 ms. A new run still shows within 1 s, and a run whose process died without saying so still ends within 2 s.
+
+The tick no longer starts dozens of model runs at once. Runs that fold a closed ticket or judge a held one now share one limit for the whole host, the same number as ticket sessions (slot cap + 2), and none starts while the load is too high; a run held back is tried again by the next pass and spends no attempt. The load check also works when no host slot is held, where it used to read `open` at any load.
+
+`relais slots` shows the event model runs alive against their host cap (`event runs: 4 of 5 running`), as the drive counts them.
+
 ## v0.120.0
 
 A drive pass no longer starts a ticket released with `relais programme rearm --held` before its `due` date when its `prog/` branch is parked: the release is kept, and the first pass on that date starts it. `drive --dry-run` says `waits until due <date>` for such a ticket.
