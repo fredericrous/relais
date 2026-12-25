@@ -1032,8 +1032,8 @@ mod tests {
             &local,
             &["remote", "add", "origin", "/nonexistent/f74-upstream"],
         );
-        // One permit: the fetch takes it, and must give it back before
-        // `lock_files` asks for one.
+        // One permit: the git directory is read before the fetch takes it,
+        // so nothing waits on a permit the fetch holds.
         let gate = std::sync::Arc::new(Gate::new(1));
         let (sent, done) = std::sync::mpsc::channel();
         let path = local.to_path_buf();
@@ -1365,7 +1365,45 @@ mod tests {
             "{:?}",
             started.elapsed()
         );
-        assert_eq!(lock_files(&Gate::new(4), &local), Vec::<PathBuf>::new());
+        assert_eq!(locks_under(&local.join(".git")), Vec::<PathBuf>::new());
+    }
+
+    #[test]
+    fn a_fetch_the_budget_cuts_short_names_the_locks_it_left() {
+        let scratch = greenlift_core::test_support::short_temp_dir("fetch-budget-cut");
+        let upstream = scratch.join("upstream");
+        let local = scratch.join("local");
+        for repo in [&upstream, &local] {
+            std::fs::create_dir_all(repo).expect("dir");
+            git(repo, &["init", "-q"]);
+            git(repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
+        }
+        let url = upstream.to_str().expect("utf8");
+        git(&local, &["remote", "add", "origin", url]);
+        let held = local.join(".git").join("refs").join("held.lock");
+        let pack = format!("touch '{}'; sleep 60; git-upload-pack", held.display());
+        git(&local, &["config", "remote.origin.uploadpack", &pack]);
+        // The backstop is 30 s; the budget, 1 s, shortens it.
+        let gate = Gate::new(4).budgeted(Duration::from_secs(1));
+        let started = std::time::Instant::now();
+        let failure = fetch_origin(&gate, &local, Duration::from_secs(30)).expect_err("it hangs");
+        assert!(
+            matches!(failure.kind, FetchFailureKind::TimedOut(after) if after <= Duration::from_secs(1)),
+            "{failure}"
+        );
+        assert!(gate.was_cut());
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            started.elapsed()
+        );
+        let held = std::fs::canonicalize(&held).expect("the lock was left");
+        let named: Vec<PathBuf> = failure
+            .locks
+            .iter()
+            .filter_map(|lock| std::fs::canonicalize(lock).ok())
+            .collect();
+        assert_eq!(named, vec![held], "{failure}");
     }
 
     #[test]

@@ -3256,6 +3256,12 @@ fn a_map_whose_git_reads_pass_their_wall_fails_and_the_next_map_runs() {
         ),
         "{stderr}"
     );
+    let failures = stderr
+        .lines()
+        .filter(|line| line.contains("timed out after"))
+        .count();
+    assert_eq!(failures, 1, "one failure line: {stderr}");
+    assert!(!stderr.contains("git cut"), "{stderr}");
     assert!(!stderr.contains("skipped this pass"), "{stderr}");
     assert!(stdout.contains("alpha/q: launched t1"), "{stdout}");
 }

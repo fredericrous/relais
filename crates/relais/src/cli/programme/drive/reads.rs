@@ -28,8 +28,8 @@ impl std::fmt::Display for BadWall {
     }
 }
 
-fn wall_of(value: Option<String>) -> Result<Duration, BadWall> {
-    match value {
+fn wall_of(set: Option<String>) -> Result<Duration, BadWall> {
+    match set {
         None => Ok(READS_WALL),
         Some(text) => match text.trim().parse::<u64>() {
             Ok(secs) if (1..=MOST_SECS).contains(&secs) => Ok(Duration::from_secs(secs)),
@@ -41,7 +41,11 @@ fn wall_of(value: Option<String>) -> Result<Duration, BadWall> {
 /// The wall of each map's reads, a bad value named on stderr and the default
 /// used: a drive must not stop for it. A drive asks once.
 pub(super) fn wall_or_default() -> Duration {
-    wall_of(std::env::var(WALL_ENV).ok()).unwrap_or_else(|error| {
+    wall_or_default_of(std::env::var(WALL_ENV).ok())
+}
+
+fn wall_or_default_of(set: Option<String>) -> Duration {
+    wall_of(set).unwrap_or_else(|error| {
         eprintln!("relais: {error}; using {} s", READS_WALL.as_secs());
         READS_WALL
     })
@@ -66,7 +70,8 @@ impl std::fmt::Display for TimedOut {
         } = self;
         write!(
             f,
-            "programme git reads: timed out after {} s (cut at {step}); time it by hand: \
+            "programme git reads: timed out after {} s (cut at {step}); \
+             set {WALL_ENV} to raise the wall; time it by hand: \
              time env {WALL_ENV}={BY_HAND_SECS} relais programme drive {slug} --dir {} --dry-run",
             wall.as_secs(),
             shell_quote(dir)
@@ -118,10 +123,14 @@ mod tests {
             assert_eq!(given(bad), Err(BadWall(bad.to_string())), "{bad}");
         }
         assert_eq!(
-            given("x").unwrap_or(READS_WALL),
-            Duration::from_secs(300),
-            "what `wall_or_default` falls back to"
+            wall_or_default_of(Some("x".to_string())),
+            Duration::from_secs(300)
         );
+        assert_eq!(
+            wall_or_default_of(Some("7".to_string())),
+            Duration::from_secs(7)
+        );
+        assert_eq!(wall_or_default_of(None), Duration::from_secs(300));
     }
 
     #[test]
@@ -133,7 +142,7 @@ mod tests {
         assert_eq!(
             error.to_string(),
             "programme drive: programme git reads: timed out after 0 s (cut at the branch heads); \
-             time it by hand: time env RELAIS_DRIVE_READS_WALL_SECS=3600 relais programme drive p \
+             set RELAIS_DRIVE_READS_WALL_SECS to raise the wall; time it by hand: time env RELAIS_DRIVE_READS_WALL_SECS=3600 relais programme drive p \
              --dir 'a dir/p' --dry-run"
         );
     }

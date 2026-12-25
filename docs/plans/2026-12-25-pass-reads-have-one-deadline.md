@@ -72,7 +72,7 @@ Measured on 2026-12-25, load average 13 to 16, installed relais 0.122.0, a
   on the answer, even when a caller turned the failure into "no such ref":
 
   ```
-  relais/p: drive failed: programme drive: programme git reads: timed out after 300 s (cut at the branch heads); time it by hand: RELAIS_DRIVE_READS_WALL_SECS=3600 relais programme drive p --dir <dir> --dry-run --no-fetch
+  relais/p: drive failed: programme drive: programme git reads: timed out after 300 s (cut at the branch heads); set RELAIS_DRIVE_READS_WALL_SECS to raise the wall; time it by hand: time env RELAIS_DRIVE_READS_WALL_SECS=3600 relais programme drive p --dir <dir> --dry-run
   next: relais programme drive p
   ```
 
@@ -93,7 +93,7 @@ Measured on 2026-12-25, load average 13 to 16, installed relais 0.122.0, a
 
 One PR carries the three phases.
 
-- [ ] Phase 1 — a gate can hold a budget.
+- [x] Phase 1 — a gate can hold a budget.
   `crates/greenlift-programme/src/programme/gitgate.rs`:
   `Gate::budgeted(&self, wall)` gives a new gate of the same limit (the passes
   of one drive run one after another, so permits need no sharing). `State`
@@ -112,7 +112,7 @@ One PR carries the three phases.
   `origin_project_mode` reads its file through the gate.
   `crates/greenlift-programme/src/programme/load/fetch.rs`: the fetch does the
   same with its backstop.
-- [ ] Phase 2 — each pass reads through a budgeted gate.
+- [x] Phase 2 — each pass reads through a budgeted gate.
   `crates/relais/src/cli/programme/drive/tick.rs` reads the wall once and makes
   one gate per target; `crates/relais/src/cli/programme/drive/prepare.rs`
   checks it after each setup read, before that read's own error;
@@ -123,7 +123,7 @@ One PR carries the three phases.
   (`read_parked`) and `crates/relais/src/cli/programme/drive/intake.rs`
   (`driven_slugs` answers `None` after a cut, since a pause it could not read
   looks like a held map).
-- [ ] Phase 3 — tests, and the ticket's Resolution.
+- [x] Phase 3 — tests, and the ticket's Resolution.
   Unit: a spent gate starts no process; a hung call on a shortened wall marks
   the cut with no later call; many short calls spend one budget; idle time is
   not counted; overlapping calls count once; a cut passes `answered`; a bad
@@ -148,6 +148,20 @@ One PR carries the three phases.
 - 2026-12-25 — the budget sits in the gate, not at each call site: every git
   read of a load already goes through it, and a load that swallows a git
   failure cannot hide the cut.
+- 2026-12-25 — carried from the panel into the Behaviour: a held event whose
+  preview read was cut is neither run nor written, so the next pass judges it
+  (backend); the hint drops `--no-fetch`, so it also times a cut fetch, and
+  starts with `time env` (backend, tui); the failure names the later read
+  that was cut (tui); `<dir>` is shell-quoted (unix).
+- 2026-12-25 — implementation review, round 1: unix and tui asked for
+  `--no-fetch` back in the hint; kept out, as the panel decided, since a
+  fetch the budget cut is only reproduced with the fetch (decided-by: agent
+  (ADR-0080)). The fetch resolves the git directory before it starts, so a
+  fetch the budget cut still names its lock files; a map whose first read was
+  cut finds its `pass.log` from the claim key, or from one git call outside
+  the spent budget; a map that leaves early after a cut reports the failure,
+  not the skip, as its reason; a step's warning about a cut read is not
+  printed, since the failure says it once.
 
 ## Verification
 
@@ -169,13 +183,13 @@ One PR carries the three phases.
 - Round 1, tree 7ea4e18c4d12: implementation-review (opus, 162k, 77 s),
   backend (103k, 88 s), lang:rust (89k, 48 s), unix (87k, 47 s), tui (89k,
   39 s) (sonnet): approve-with-changes each, no rework.
-- No finding is fixed yet. All are open, listed in the reviews file; two are
-  blocking for a merge. The branch is pushed as a held ticket.
+- Every finding of round 1 is fixed on the rebased branch (see the reviews
+  file); the `--no-fetch` question is in the Decision log.
 
 ## Outcome
 
-Held 2026-12-25: code on the branch, not merged. See the ticket's `## Handoff`,
-written before the rebase and the review above; next is the open findings, one
-delta, the 20 loaded runs, the Resolution, then the merge.
+Held 2026-12-25 after round 1, then resumed the same day: rebased on
+`origin/main`, round 1's findings fixed, delta review, loaded runs and the
+measure below, the Resolution written in the ticket.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=05e7e799d507 -->

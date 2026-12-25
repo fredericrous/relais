@@ -75,8 +75,9 @@ pub(super) enum DriveMode {
     DryRun,
 }
 
+/// Prepares one target, given with its index in the targets.
 pub(super) type Prepare<'p, 'a> =
-    &'p mut dyn FnMut(&'a Target, &'a mut Report) -> Result<Readied<'a>, CliError>;
+    &'p mut dyn FnMut(usize, &'a Target, &'a mut Report) -> Result<Readied<'a>, CliError>;
 
 /// Prepares every target in order, starts the kept ones' tickets in the one
 /// order, then finishes every map still held, in the maps' order. A map that
@@ -95,7 +96,7 @@ pub(super) fn drive_maps<'a>(
         if interrupt::pending().is_some() {
             break;
         }
-        driven.failures.push(match prepare(target, report) {
+        driven.failures.push(match prepare(index, target, report) {
             Ok(Readied::Skipped) => None,
             Ok(Readied::Finished(key)) => {
                 prepared.push(key);

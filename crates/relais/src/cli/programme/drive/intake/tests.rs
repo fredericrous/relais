@@ -230,6 +230,37 @@ fn a_cut_gate_leaves_the_driven_maps_unknown() {
 }
 
 #[test]
+fn a_listing_that_answers_on_a_cut_gate_is_still_unknown() {
+    // No map on disk and no origin: the listing asks git whether origin holds
+    // maps, and on a spent gate that read is cut and read as "none", so the
+    // listing answers with no map. Only the cut tells it from a real "none".
+    let world = World::new("intake-cut-listed");
+    std::fs::remove_dir_all(world.repo.join("docs")).expect("no maps on disk");
+    let driven = spent_pass(&world, "follow-ups", Store::default(), |pass| {
+        pass.driven_slugs()
+    });
+    assert_eq!(driven, None, "a cut listing is no answer");
+    let relais = Host;
+    let interrupted = || false;
+    let mut report = Report::default();
+    let gate = Gate::new(1);
+    let mut pass = release_test_pass(
+        &gate,
+        &relais,
+        &interrupted,
+        &mut report,
+        &world.state,
+        Store::default(),
+    );
+    pass.disk.repo_dir = world.repo.clone();
+    assert_eq!(
+        pass.driven_slugs(),
+        Some(std::collections::BTreeSet::new()),
+        "uncut: none"
+    );
+}
+
+#[test]
 fn a_map_that_leaves_early_after_a_cut_fails() {
     let world = World::new("intake-cut-leave");
     let failure = spent_pass(&world, "p", Store::default(), |pass| {

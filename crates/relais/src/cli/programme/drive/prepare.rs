@@ -18,7 +18,7 @@ use greenlift_programme::programme::budget;
 use greenlift_programme::programme::drive::{self, EventPlaces, Store};
 use greenlift_programme::programme::gitgate::Gate;
 use greenlift_programme::programme::launch as session;
-use greenlift_programme::programme::load::{Programme, ProgrammeError};
+use greenlift_programme::programme::load::{self, Programme, ProgrammeError};
 use greenlift_programme::programme::model::{Lane, Status};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -37,6 +37,25 @@ pub(super) struct Tools<'a> {
 
 fn process_env(name: &str) -> Option<String> {
     std::env::var(name).ok()
+}
+
+/// Where the map in `dir` keeps its `pass.log` when the budget cut its first
+/// read: from the claim key when the read answered, else from one git call
+/// outside the spent budget, bounded by its own limit.
+fn own_dir_after_cut(
+    state_dir: &std::path::Path,
+    slug: &str,
+    dir: &std::path::Path,
+    claimed: Option<&Loaded>,
+) -> Option<std::path::PathBuf> {
+    let repo_key = match claimed {
+        Some(loaded) => loaded.state.key.repo_key.clone(),
+        None => {
+            let common = load::git_common_dir(&Gate::new(1), dir).ok()?;
+            greenlift_programme::programme::claim::repo_key(&common)
+        }
+    };
+    Some(drive::programme_dir(state_dir, &repo_key, slug))
 }
 
 /// One programme up to its starts: the gate, its lock, then the steps. A
@@ -69,6 +88,10 @@ pub(super) fn prepare<'a>(
     let store = super::super::claim_store()?;
     let now = now_unix();
     let claimed = claim_target_read(gate, slug, Some(dir), &store, now, args.fetch);
+    if gate.was_cut() {
+        // So that `pass.log` names the cut, though the read did not answer.
+        report.own_dir = own_dir_after_cut(&state_dir, slug, dir, claimed.as_ref().ok());
+    }
     reads::check_after(gate, "the map", slug, &dir_text(dir))?;
     let Loaded {
         state,

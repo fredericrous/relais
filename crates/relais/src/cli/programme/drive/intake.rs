@@ -39,9 +39,12 @@ impl Pass<'_> {
         let standing = self.standing();
         self.gate.note_cut_at("the stranded entries");
         standing.unwrap_or_else(|error| {
-            let line = format!("stranded work not taken: {error}");
-            eprintln!("relais: {}: {line}", self.slug);
-            self.report.say(line);
+            // A cut fails the pass at its end, which says it once.
+            if !self.gate.was_cut() {
+                let line = format!("stranded work not taken: {error}");
+                eprintln!("relais: {}: {line}", self.slug);
+                self.report.say(line);
+            }
             let kept = self
                 .events
                 .events
@@ -174,7 +177,9 @@ impl Pass<'_> {
             Ok(listed) => listed,
             Err(error) => {
                 self.gate.note_cut_at("the driven maps");
-                eprintln!("relais: {}: {error}", self.slug);
+                if !error.is_out_of_time() {
+                    eprintln!("relais: {}: {error}", self.slug);
+                }
                 return None;
             }
         };
@@ -184,13 +189,15 @@ impl Pass<'_> {
         let extra = listed.notes.len() + listed.out_of_files.len() > listed.unreadable.len();
         if extra {
             self.gate.note_cut_at("the driven maps");
-            for note in &listed.notes {
-                eprintln!("relais: {}: {note}", self.slug);
+            if !self.gate.was_cut() {
+                for note in &listed.notes {
+                    eprintln!("relais: {}: {note}", self.slug);
+                }
+                eprintln!(
+                    "relais: {}: not every map was listed; other maps' stranded branches wait",
+                    self.slug
+                );
             }
-            eprintln!(
-                "relais: {}: not every map was listed; other maps' stranded branches wait",
-                self.slug
-            );
             return None;
         }
         let today = chrono::Local::now().date_naive();

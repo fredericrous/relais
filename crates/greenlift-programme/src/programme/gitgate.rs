@@ -51,10 +51,32 @@ struct State {
     /// callers wait behind them, so the drain ends.
     draining: usize,
     busy: Busy,
-    /// The budget refused or shortened a call to its end.
-    cut: bool,
-    /// The step a caller saw the cut at first.
-    cut_at: Option<&'static str>,
+    cut: Cut,
+}
+
+/// Whether the budget refused or shortened a call to its end, and the step a
+/// caller saw it at first.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum Cut {
+    #[default]
+    None,
+    /// Cut, and no caller has named the step yet.
+    Unnamed,
+    At(&'static str),
+}
+
+impl State {
+    /// One more process runs from `now`.
+    fn enter(&mut self, now: Instant) {
+        self.running += 1;
+        self.busy.start(now);
+    }
+
+    fn mark_cut(&mut self) {
+        if self.cut == Cut::None {
+            self.cut = Cut::Unnamed;
+        }
+    }
 }
 
 /// The time a gate has been busy, on the instants its caller read.
@@ -136,32 +158,37 @@ impl Gate {
         let mut state = self.lock();
         let left = budget.saturating_sub(state.busy.used(Instant::now()));
         let allowed = allowance(own, left);
-        state.cut |= allowed.is_none();
+        if allowed.is_none() {
+            state.mark_cut();
+        }
         allowed
     }
 
     /// Records that a process ran into a wall the budget had shortened.
-    pub fn cut(&self) {
-        self.lock().cut = true;
+    pub(crate) fn cut(&self) {
+        self.lock().mark_cut();
     }
 
     /// Whether the budget ever cut a call.
     pub fn was_cut(&self) -> bool {
-        self.lock().cut
+        self.lock().cut != Cut::None
     }
 
     /// Names `step` as where the cut happened, if there was one and no step
     /// is named yet. Called after each step that reads through the gate.
     pub fn note_cut_at(&self, step: &'static str) {
         let mut state = self.lock();
-        if state.cut {
-            state.cut_at.get_or_insert(step);
+        if state.cut == Cut::Unnamed {
+            state.cut = Cut::At(step);
         }
     }
 
     /// The first step [`Gate::note_cut_at`] saw the cut at.
     pub fn cut_at(&self) -> Option<&'static str> {
-        self.lock().cut_at
+        match self.lock().cut {
+            Cut::At(step) => Some(step),
+            Cut::None | Cut::Unnamed => None,
+        }
     }
 
     /// How many processes the gate lets run at once.
@@ -176,13 +203,8 @@ impl Gate {
         while state.running >= self.limit || state.draining > 0 {
             state = self.wait(state);
         }
-        self.enter(&mut state);
+        state.enter(Instant::now());
         Permit { gate: self }
-    }
-
-    fn enter(&self, state: &mut State) {
-        state.running += 1;
-        state.busy.start(Instant::now());
     }
 
     /// A permit taken once no other is held. The caller must hold none:
@@ -199,7 +221,7 @@ impl Gate {
             state = self.wait(state);
         }
         state.draining -= 1;
-        self.enter(&mut state);
+        state.enter(Instant::now());
         Permit { gate: self }
     }
 

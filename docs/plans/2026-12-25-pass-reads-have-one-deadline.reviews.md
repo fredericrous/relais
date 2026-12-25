@@ -68,3 +68,29 @@ To fix:
 
 To decide: unix and tui want `--no-fetch` back in the by-hand command; the plan
 panel had it removed so that a cut fetch can be reproduced.
+
+## Round 1 findings, as fixed (rebased on origin/main)
+
+1. `State::enter(&mut self, now)`; the permit paths call it.
+2. `wall_of(set)`.
+3. `fetch_origin` resolves the common git directory before the fetch;
+   `a_fetch_the_budget_cuts_short_names_the_locks_it_left` tests it.
+4. A cut at "the map" sets `own_dir` from the claim key, else from one
+   unbudgeted `git rev-parse --git-common-dir` (`own_dir_after_cut`).
+5. `drive_maps` hands `prepare` the target's index, and the tick takes that
+   target's gate: no fallback.
+6. `a_listing_that_answers_on_a_cut_gate_is_still_unknown`: the listing
+   answers with no map on a spent gate, and only the guard makes it `None`.
+7. The end-to-end test asserts one failure line and no `git cut` line.
+8. The failure line says `set RELAIS_DRIVE_READS_WALL_SECS to raise the
+   wall`, as SKILL.md does; `read_standing` and `driven_slugs` print no
+   warning for a cut read.
+9. `leave` judges the cut before it records the skip.
+10. `drive --help` names the variable and its default.
+11. `Cut` is one enum (`None`, `Unnamed`, `At`); `Gate::cut` is
+    `pub(crate)`; the default is tested through `wall_or_default_of`.
+12. The plan's Decision log, phases and Verification are filled in.
+13. `features/work-programme-tickets.md` states the wall.
+
+To decide: `--no-fetch` stays out of the hint, as the panel had it
+(decided-by: agent (ADR-0080)).

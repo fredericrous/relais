@@ -75,8 +75,9 @@ impl Pass<'_> {
     /// here.
     pub(super) fn leave(&mut self, line: String) -> Result<Next, CliError> {
         eprintln!("relais: {}: {line}", self.slug);
-        self.report.skipped = Some(line);
+        // A cut fails the pass, and its failure, not the skip, is the reason.
         reads::check(self.gate, self.slug, &self.dir_arg)?;
+        self.report.skipped = Some(line);
         Ok(Next::Leave)
     }
 

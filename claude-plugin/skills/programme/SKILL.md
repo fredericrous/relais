@@ -368,7 +368,8 @@ One pass, under the programme's drive lock (a busy lock skips the pass):
 - the git reads a map's pass makes itself share 300 s of the time at least
   one of them runs (`RELAIS_DRIVE_READS_WALL_SECS`, 1 to 86400). Past it the
   pass fails, naming the read that was cut and the command that times it by
-  hand, and the next map runs. A read cut in a later step takes that step's
+  hand, and the next map runs; raise the wall with the variable when a map
+  needs more. A read cut in a later step takes that step's
   fallback, and the pass fails once it has settled;
 - a repository's ticket worktrees share one disk budget (f200). A worktree
   is measured when its session ends, and again at its reap. The footprint

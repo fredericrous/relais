@@ -1225,6 +1225,10 @@ pub(crate) enum ProgrammeCommand {
     /// `repairs_main = true`. `RELAIS_MAIN_RED_GUARD=off` is the kill switch
     /// for this main-red guard (machine.toml `[drive] main_red_guard = false`
     /// does the same).
+    ///
+    /// A map's pass shares one wall among its own git reads, 300 s of busy
+    /// git time by default (`RELAIS_DRIVE_READS_WALL_SECS`, 1 to 86400). Past
+    /// it the pass fails with `timed out after <n> s`, and the next map runs.
     Drive {
         /// The programme's slug (or `--all`)
         #[arg(required_unless_present = "all", value_parser = programme_slug)]
