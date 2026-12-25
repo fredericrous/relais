@@ -149,7 +149,7 @@ Observed on 2026-12-24:
   `sh -c` script was in no file of the slot directory.
 - Whole suite (`pre-commit-cargo-test`): **not passed**. It timed out at 1800 s
   in run-66356efa2c12b-6045, with every finished test green.
-- 2026-12-25, rebased on main at 8371f71ae: `cargo-fmt` and `clippy` stamped;
+- 2026-12-25, rebased on main 3c797c77a (later main commits touch docs only): `cargo-fmt` and `clippy` stamped;
   `pre-commit-cargo-test` ran 14 test binaries green (the library 1295 passed,
   the CLI unit tests 459) before the session's 1 h limit cut it at load near
   40, inside the `it` binary; `slots_once` and `wait_run` passed on their own.
@@ -166,12 +166,13 @@ Observed on 2026-12-24:
 
 ## Handoff
 
-2026-12-25: relaunched after the hold; rebased, verified as above, landed.
+2026-12-25: relaunched after the hold; rebased, verified as above; lands with
+its pull request once CI's `make check` is green.
 
 ## Outcome
 
 The slot record names the check: `clippy`, `setup: make toolchain`,
-`holdout`, where it read `amont@<hash>`. Landed with its pull request on
-2026-12-25.
+`holdout`, where it read `amont@<hash>`. It lands with its pull request once
+CI is green.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=ae26ff3b6cec -->
