@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/svelte-flock-the-primary-holds-the-fleet-s-shared-rows
 repos: [relais, relais-fabric, homelab]
 adrs: [ADR-0122]
@@ -153,9 +153,9 @@ ignores the new tables, and rows of kind `event` stay unread.
   `crates/relais/src/coordinator/seats/settle_queue.rs`,
   `docs/shared-state.md`, `features/work-programme-tickets.md`,
   `changes/fleet-rows.md`
-- [ ] Phase 2 — release relais v0.120.0, which the client pins:
+- [x] Phase 2 — release relais v0.120.0, which the client pins:
   `Cargo.toml`, `Cargo.lock`, `CHANGELOG.md`
-- [ ] Phase 3 — relais-fabric serves them, pinned to v0.120.0 (closing the
+- [x] Phase 3 — relais-fabric serves them, pinned to v0.120.0 (closing the
   pull request `bump.yaml` may open for that tag):
   `crates/wire/src/lib.rs`, `crates/primary/src/lib.rs`,
   `crates/primary/src/families.rs`, `crates/primary/src/fleet.rs`,
@@ -163,11 +163,11 @@ ignores the new tables, and rows of kind `event` stay unread.
   `crates/client/src/lib.rs`, `crates/client/Cargo.toml`,
   `crates/client/tests/conformance.rs`, `Cargo.lock`, `RELAIS_VERSION`,
   `FABRIC_N`, `locks/v0.120.0.Cargo.lock`
-- [ ] Phase 4 — homelab pins the digest that merge built, in both containers
+- [x] Phase 4 — homelab pins the digest that merge built, in both containers
   (revert the pin at once when the pod is not Ready in 5 minutes: `Recreate`
   leaves no old pod):
   `kubernetes/homelab/apps/relais-primary/deployment.yaml`
-- [ ] Phase 5 — close the ticket and this plan in a docs pull request, once the
+- [x] Phase 5 — close the ticket and this plan in a docs pull request, once the
   rollout is observed:
   `docs/programmes/fleet-orchestrator/svelte-flock-the-primary-holds-the-fleet-s-shared-rows.md`
 
@@ -212,20 +212,27 @@ ignores the new tables, and rows of kind `event` stay unread.
   `tenure_epoch` below its `epoch`; the previous image's claim statement for
   holder A, B, then A turns A's first token into `LeaseLost`; while another
   connection holds the lease's lock, `write_fleet_row` waits; a pod's token is
-  refused `beat_node`. CI's `conformance` job is green. → pending
+  refused `beat_node`. CI's `conformance` job is green. → 102 passed, 0 failed, on a
+  real Postgres against the v0.124.0 tag; the workspace, 99 passed; without
+  `FOR UPDATE` the lock-wait test fails; the job is green on relais-fabric #19.
 - Phase 4: the pod's `containerStatuses` → both `imageID`s are the digest of the
   relais-fabric merge, `ready` true, `restartCount` 0 after 10 minutes; `psql` on
   its database → the four `fleet_*` tables and `lease.tenure_epoch`, which only
   the new binary creates. No authenticated call from the Mac: its operator
-  door is homelab an-t151. → pending
+  door is homelab an-t151. → homelab #2535 merged 22:35 UTC; the new pod was
+  Ready by 22:41, both `imageID`s `sha256:aa4c8a2b839b…`; ready, 0 restarts at 22:51; the four tables,
+  `tenure_epoch` and the `lease_tenure` trigger exist, no lease has a null
+  tenure, and both leases from before the rollout are kept.
 
 ## Implementation review
 Phase 1, round 1: four `approve-with-changes`, every finding fixed. Delta on the rebased tree:
 - implementation-review (opus, 172k, 41 s): approve-with-changes; all nine resolved; the plan's record is fixed here; two overlong lines, deliberate: wording, after the Delta.
 - backend (sonnet, 75k, 37 s): approve. lang:rust (sonnet, 71k, 26 s): approve.
 - architect (sonnet, 58k, 27 s): approve; the tick tickets read the types in `fleet.rs`, since Behaviour shows the old row.
+- Phases 3 and 4: relais-fabric's three reviewers and homelab's two passed; each pointer plan holds the lines.
 
 ## Outcome
-Phase 1 done; next is phase 2, the release of v0.124.0.
+Done. relais v0.124.0 (#1411, #1414) defines the fleet rows, relais-fabric #19
+serves them, and homelab #2535 rolled the primary out to that build.
 
 <!-- panel: repos=relais,relais-fabric,homelab adds=contract reviewers=backend,architect,lang:rust,platform,po,tui,unix body-sha=2c593d084126 -->
