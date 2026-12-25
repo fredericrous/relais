@@ -163,8 +163,8 @@ the plan is
    refused because a process still ran in its worktree.
 
    "Needs a session" rose by 14, and no row left that class. The new rows:
-   6 branches the pass left alone before (owner live or unknown) now have
-   red checks, 4 PRs this pass opened are conflicting, red or unreviewed,
+   6 `happier` branches that were unreadable before (the Forgejo timeout)
+   now read as red checks, 4 PRs this pass opened are conflicting, red or unreviewed,
    and 4 of the 5 it reran are conflicting or unreviewed. The drive takes them within its caps.
 
    **Merge: proven by fixtures only.** The pass merged nothing, because no
