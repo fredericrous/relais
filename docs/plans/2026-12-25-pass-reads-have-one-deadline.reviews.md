@@ -94,3 +94,25 @@ panel had it removed so that a cut fetch can be reproduced.
 
 To decide: `--no-fetch` stays out of the hint, as the panel had it
 (decided-by: agent (ADR-0080)).
+
+## Implementation review, round 2 (delta, tree 4da31512227c)
+
+- implementation-review (opus): approve-with-changes; backend (sonnet):
+  approve-with-changes; lang:rust, unix (sonnet): approve; tui (sonnet):
+  approve-with-changes. Round 1 resolved but for the points below.
+- Fixed:
+  1. tui: a named drive's fetch that the budget cut printed "fetch failed
+     (timed out after 0 s); reading the last fetch" and the `--no-fetch` hint
+     before the failure. `fetch_all` now skips a cut fetch
+     (`FetchFailure::is_cut`) and names only the locks it left.
+  2. implementation, backend: `own_dir_after_cut` ran git in the map
+     directory, which may be absent on disk; it now runs in `checkout_of(dir)`
+     and says on stderr why no `pass.log` line is written.
+     `a_cut_first_read_still_finds_the_pass_log` tests both arms and a
+     directory outside any repository.
+  3. implementation, backend: the fetch test's budget is 5 s, the elapsed
+     bound 20 s.
+  4. implementation: the negative run of the end-to-end test (the
+     unbudgeted gate) was done and is recorded in the plan.
+  5. implementation: the Decision log says a map that leaves early after a
+     cut is `failed` with no skip `reason`.

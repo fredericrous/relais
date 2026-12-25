@@ -62,6 +62,16 @@ impl std::fmt::Display for FetchFailure {
 }
 
 impl FetchFailure {
+    /// Whether the budget of `gate` cut this fetch: it started none, or the
+    /// fetch ran into a wall the budget had shortened.
+    pub fn is_cut(&self, gate: &Gate) -> bool {
+        match self.kind {
+            FetchFailureKind::OutOfTime => true,
+            FetchFailureKind::TimedOut(_) => gate.was_cut(),
+            _ => false,
+        }
+    }
+
     /// Whether git could not start for lack of file descriptors, even on
     /// its retry alone.
     pub fn is_out_of_files(&self) -> bool {

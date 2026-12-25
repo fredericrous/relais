@@ -409,7 +409,7 @@ pub(super) fn claim_target(
 
 /// The checkout a `<checkout>/docs/programmes/<slug>` path names, which is on
 /// disk even when only origin holds the programme; any other path is itself.
-fn checkout_of(base: &Path) -> Result<PathBuf, CliError> {
+pub(super) fn checkout_of(base: &Path) -> Result<PathBuf, CliError> {
     // Absolute first: the checkout of a relative path would be empty.
     let base = std::path::absolute(base).map_err(|cause| {
         programme_error(ProgrammeError::Read {

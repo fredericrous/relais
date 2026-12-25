@@ -1,7 +1,7 @@
 //! One map of a drive, up to its starts: the gate, its lock, then the
 //! steps before them.
 
-use super::super::{claim_target_read, now_unix, programme_error, resolve_dir};
+use super::super::{checkout_of, claim_target_read, now_unix, programme_error, resolve_dir};
 use super::super::{CliError, Fetch, Loaded};
 use super::eligible::{cut_by_signal, io_error, map_file, ticket_overrides, Dues, Target};
 use super::main_red;
@@ -40,19 +40,30 @@ fn process_env(name: &str) -> Option<String> {
 }
 
 /// Where the map in `dir` keeps its `pass.log` when the budget cut its first
-/// read: from the claim key when the read answered, else from one git call
-/// outside the spent budget, bounded by its own limit.
+/// read: from `repo_key`, the claim key's, when the read answered; else from
+/// one git call in the map's checkout (`dir` may be absent on disk), outside
+/// the spent budget and bounded by its own limit.
 fn own_dir_after_cut(
     state_dir: &std::path::Path,
     slug: &str,
     dir: &std::path::Path,
-    claimed: Option<&Loaded>,
+    repo_key: Option<&str>,
 ) -> Option<std::path::PathBuf> {
-    let repo_key = match claimed {
-        Some(loaded) => loaded.state.key.repo_key.clone(),
+    let repo_key = match repo_key {
+        Some(key) => key.to_string(),
         None => {
-            let common = load::git_common_dir(&Gate::new(1), dir).ok()?;
-            greenlift_programme::programme::claim::repo_key(&common)
+            let common = checkout_of(dir)
+                .map_err(|error| error.to_string())
+                .and_then(|checkout| {
+                    load::git_common_dir(&Gate::new(1), &checkout).map_err(|e| e.to_string())
+                });
+            match common {
+                Ok(common) => greenlift_programme::programme::claim::repo_key(&common),
+                Err(error) => {
+                    eprintln!("relais: {slug}: pass.log not written: {error}");
+                    return None;
+                }
+            }
         }
     };
     Some(drive::programme_dir(state_dir, &repo_key, slug))
@@ -90,7 +101,8 @@ pub(super) fn prepare<'a>(
     let claimed = claim_target_read(gate, slug, Some(dir), &store, now, args.fetch);
     if gate.was_cut() {
         // So that `pass.log` names the cut, though the read did not answer.
-        report.own_dir = own_dir_after_cut(&state_dir, slug, dir, claimed.as_ref().ok());
+        let key = claimed.as_ref().ok().map(|l| l.state.key.repo_key.as_str());
+        report.own_dir = own_dir_after_cut(&state_dir, slug, dir, key);
     }
     reads::check_after(gate, "the map", slug, &dir_text(dir))?;
     let Loaded {
@@ -325,5 +337,31 @@ mod tests {
             &["remote", "add", "origin", "h:p/old-name"],
         );
         assert_eq!(repos(), ["old-name"], "two claimants: the name stays");
+    }
+
+    #[test]
+    fn a_cut_first_read_still_finds_the_pass_log() {
+        let root = greenlift_core::test_support::short_temp_dir("cut-own-dir");
+        let repo = root.join("repo");
+        std::fs::create_dir(&repo).expect("dir");
+        let out = greenlift_core::git::git_command(&repo)
+            .args(["init", "-q"])
+            .output()
+            .expect("git runs");
+        assert!(out.status.success());
+        let state = root.join("state");
+        // A map only origin holds: its directory is not on disk.
+        let dir = repo.join("docs/programmes/p");
+        let common = load::git_common_dir(&Gate::new(1), &repo).expect("common dir");
+        let key = greenlift_programme::programme::claim::repo_key(&common);
+        let expected = drive::programme_dir(&state, &key, "p");
+        assert_eq!(own_dir_after_cut(&state, "p", &dir, None), Some(expected));
+        assert_eq!(
+            own_dir_after_cut(&state, "p", &dir, Some("k")),
+            Some(drive::programme_dir(&state, "k", "p")),
+            "the claim key when the read answered"
+        );
+        let outside = root.join("nowhere/docs/programmes/p");
+        assert_eq!(own_dir_after_cut(&state, "p", &outside, None), None);
     }
 }

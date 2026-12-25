@@ -1383,17 +1383,19 @@ mod tests {
         let held = local.join(".git").join("refs").join("held.lock");
         let pack = format!("touch '{}'; sleep 60; git-upload-pack", held.display());
         git(&local, &["config", "remote.origin.uploadpack", &pack]);
-        // The backstop is 30 s; the budget, 1 s, shortens it.
-        let gate = Gate::new(4).budgeted(Duration::from_secs(1));
+        // The backstop is 30 s; the budget, 5 s, shortens it, and leaves the
+        // git directory's read and upload-pack's `touch` time on a loaded host.
+        let gate = Gate::new(4).budgeted(Duration::from_secs(5));
         let started = std::time::Instant::now();
         let failure = fetch_origin(&gate, &local, Duration::from_secs(30)).expect_err("it hangs");
         assert!(
-            matches!(failure.kind, FetchFailureKind::TimedOut(after) if after <= Duration::from_secs(1)),
+            matches!(failure.kind, FetchFailureKind::TimedOut(after) if after <= Duration::from_secs(5)),
             "{failure}"
         );
         assert!(gate.was_cut());
+        assert!(failure.is_cut(&gate));
         assert!(
-            started.elapsed() < Duration::from_secs(10),
+            started.elapsed() < Duration::from_secs(20),
             "{:?}",
             started.elapsed()
         );

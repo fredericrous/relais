@@ -307,10 +307,28 @@ pub(super) fn fetch_all(gate: &greenlift_programme::programme::gitgate::Gate, re
     .enumerate()
     .filter_map(|(index, fetched)| fetched.err().map(|failure| (index, failure)))
     .collect();
-    let mut out_of_files = 0;
+    let (mut out_of_files, mut cut) = (0, 0);
     for (index, failure) in &failures {
         if failure.is_out_of_files() {
             out_of_files += 1;
+            continue;
+        }
+        // A fetch the budget cut fails the pass, whose failure says so once:
+        // only the locks it left are named here.
+        if failure.is_cut(gate) {
+            cut += 1;
+            if !failure.locks.is_empty() {
+                let named: Vec<String> = failure
+                    .locks
+                    .iter()
+                    .map(|lock| lock.display().to_string())
+                    .collect();
+                eprintln!(
+                    "relais: {}: fetch cut short; lock left: {} (remove it if no git is running)",
+                    with_origin[*index].display(),
+                    named.join(", ")
+                );
+            }
             continue;
         }
         eprintln!(
@@ -326,7 +344,7 @@ pub(super) fn fetch_all(gate: &greenlift_programme::programme::gitgate::Gate, re
             with_origin.len()
         );
     }
-    if !failures.is_empty() {
+    if failures.len() > cut {
         eprintln!("relais: run with --no-fetch to skip fetching");
     }
 }

@@ -159,9 +159,9 @@ One PR carries the three phases.
   (ADR-0080)). The fetch resolves the git directory before it starts, so a
   fetch the budget cut still names its lock files; a map whose first read was
   cut finds its `pass.log` from the claim key, or from one git call outside
-  the spent budget; a map that leaves early after a cut reports the failure,
-  not the skip, as its reason; a step's warning about a cut read is not
-  printed, since the failure says it once.
+  the spent budget; a map that leaves early after a cut is `failed`, with no
+  skip `reason`; a step's warning about a cut read, a cut fetch's included, is
+  not printed, since the failure says it once.
 
 ## Verification
 
@@ -180,7 +180,8 @@ One PR carries the three phases.
 
 Results, 2026-12-25: the unit tests pass (`programme::drive`: 126;
 `gitgate`, fetch and cut tests: 19). The end-to-end test passed 20 of 20 runs
-under `scripts/under-load.sh 4`, 18 to 23 s each. The dry-run pass of
+under `scripts/under-load.sh 4`, 18 to 23 s each; with the tick handing
+each pass the unbudgeted gate instead, it failed (exit 0, not 1) after 63 s. The dry-run pass of
 `fleet-orchestrator` took 23 s at load 10 to 19; with
 `RELAIS_DRIVE_READS_WALL_SECS=1` it ended in 1.2 s with the failure line
 (`cut at the map`) and exit 1.

@@ -70,8 +70,9 @@ mod watch;
 pub(crate) use check::{check_command, default_root};
 use check::{fetch_all, resolve_dir};
 use claim_cli::{
-    claim_io, claim_outcome, claim_store, claim_target, claim_target_read, dir_argument,
-    paused_line, refuse_tick_driven, shell_quote, tick_driven, writing_session, Loaded,
+    checkout_of, claim_io, claim_outcome, claim_store, claim_target, claim_target_read,
+    dir_argument, paused_line, refuse_tick_driven, shell_quote, tick_driven, writing_session,
+    Loaded,
 };
 pub(crate) use launches::{launches_command, wait_command, LaunchesArgs};
 pub(crate) use list::list_command;
