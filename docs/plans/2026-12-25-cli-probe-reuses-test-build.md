@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/pearly-dusk-cli-probe-reuse-debug-binary
 repos: [relais]
 adrs: []
@@ -128,8 +128,22 @@ test helpers, no command-line flag.
 - gate hold time in `waits.jsonl`, relais worktrees, before → median 248 s on a
   worktree's first run (523 runs), 205 s on later ones (798 runs).
 - gate hold time in the rehearsal of this branch, after → under 30 s →
-  7.7 s, against 404 s for the rehearsal of the first version.
+  7.7 s, and 2.2 s for the final script; 404 s for the rehearsal of the first
+  version (`--examples` alone, cold checkout).
 
 ## Outcome
+
+The gate builds in the worktree being pushed and holds its host slot for
+seconds when that worktree has built the same tree. The surprise: the gate never
+ran in the worktree, so the first, reviewed fix saved nothing. Only the
+rehearsal's hold time showed it. Left out: greenspotter kills only the script at
+the build limit, so its cargo goes on.
+
+## Implementation review
+
+- implementation-review: approve-with-changes, then approve (delta); 5 fixed, this commit closes the sixth; 88k + 40k tokens, 64 + 34 s.
+- backend: approve-with-changes twice; 3 fixed, 1 low `deliberate: the surviving cargo is greenspotter's to end, reported as a follow-up`; 57k + 22k, 59 s.
+- unix: approve-with-changes, then approve; 2 fixed; 55k + 18k, 57 s.
+- platform: approve, round 1; 49k, 30 s.
 
 <!-- panel: repos=relais reviewers=backend,lang:python,platform,tui,unix body-sha=2afa03ea2012 -->
