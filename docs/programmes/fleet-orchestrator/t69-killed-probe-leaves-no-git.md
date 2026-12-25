@@ -24,7 +24,8 @@ A merged change, with a test, after which a probe killed at its wall leaves no `
 ## Handoff
 
 2026-12-25, held. The code is on this branch in full (plan: `docs/plans/2026-12-25-killed-probe-leaves-no-git.md`); the ticket is still
-open, no pull request exists and the implementation review has not run.
+open and no pull request exists. The plan's `## Implementation review` holds
+the review's state.
 
 - relais run `run-663737cb0f02a-14202` ended `blocked (baseline_unrunnable)`:
   `pre-commit-cargo-test` failed on the candidate, then the base revision hit
@@ -40,8 +41,8 @@ open, no pull request exists and the implementation review has not run.
   kills the session on both ends. The plan speaks of the wall only.
 - Observed on macOS: the `procs` tests (30) and the drive and reap tests (141) pass after the rebase,
   a git killed on a signal included.
-  With `run_bounded` put back on `run_with_timeout`, both git tests fail
+  With `run_bounded` put back on `run_with_timeout`, the own-group and
+  the orphan git tests fail
   ("git 20420 outlived its probe"). Linux and Windows: not run.
-- Next: the implementation review and its declared profiles (F4b), then the
-  ticket's Resolution, the pull request with the `full-ci` label, and the
+- Next: a green full suite, then the ticket's Resolution, the pull request with the `full-ci` label, and the
   merge once green.
