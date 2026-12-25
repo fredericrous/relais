@@ -23,6 +23,9 @@ const TWO: &str =
 const GH: &str = r#"#!/bin/sh
 root="$(dirname "$0")/.."
 echo "$1 $2" >> "$root/gh.log"
+if [ -e "$root/gh-unserved" ]; then
+  echo 'none of the git remotes point to a known GitHub host' >&2; exit 1
+fi
 case "$2" in
   list) echo '[]' ;;
   create)
@@ -248,4 +251,50 @@ fn a_dry_run_changes_neither_the_inbox_nor_a_ref() {
     assert_eq!(std::fs::read_to_string(world.inbox()).expect("inbox"), TWO);
     assert_eq!(world.git(&world.repo(), &["for-each-ref"]), before);
     assert!(world.refs("refs/programmes/ids/").is_empty());
+}
+
+#[test]
+fn a_remote_gh_does_not_serve_gets_the_branch_and_no_pull_request() {
+    let world = World::new("unserved", TWO);
+    std::fs::write(world.root.join("gh-unserved"), "").expect("flag");
+    let out = world.file_inbox(&["--json"]);
+    assert_exit(&out, 0);
+    let branch = world.pushed_branch();
+    let name = branch.trim_start_matches("refs/heads/");
+    assert!(
+        text(&out.stderr).contains(&format!("open the pull request for branch {name} by hand")),
+        "{}",
+        text(&out.stderr)
+    );
+    assert!(text(&out.stdout).trim_end().ends_with("{\"pr\":null}"));
+    assert_eq!(world.created_pull_requests(), 0);
+}
+
+#[test]
+fn a_reservation_marked_file_inbox_is_taken_over_by_the_rerun() {
+    let world = World::new("takeover", "2026-01-05 aaaaaaaa Drain the inbox\n");
+    let hooks = world.root.join("hooks");
+    std::fs::create_dir_all(&hooks).expect("hooks");
+    std::fs::write(hooks.join("pre-commit"), "#!/bin/sh\nexit 1\n").expect("hook");
+    std::fs::set_permissions(
+        hooks.join("pre-commit"),
+        std::fs::Permissions::from_mode(0o755),
+    )
+    .expect("executable");
+    let hooks = hooks.display().to_string();
+    world.git(&world.repo(), &["config", "core.hooksPath", &hooks]);
+    assert_exit(&world.file_inbox(&[]), 1);
+    let reserved = world.refs("refs/programmes/ids/");
+    assert_eq!(reserved.len(), 1);
+
+    world.git(&world.repo(), &["config", "--unset", "core.hooksPath"]);
+    let out = world.file_inbox(&[]);
+    assert_exit(&out, 0);
+    assert_eq!(world.refs("refs/programmes/ids/"), reserved);
+    let pair = reserved[0].rsplit('/').next().expect("pair");
+    assert!(
+        text(&out.stdout).starts_with(&format!("{pair}\t")),
+        "{}",
+        text(&out.stdout)
+    );
 }

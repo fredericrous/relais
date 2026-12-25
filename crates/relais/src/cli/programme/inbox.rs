@@ -35,7 +35,7 @@ pub(super) fn session8(session: &str) -> String {
 pub(super) struct InboxLine {
     pub(super) date: NaiveDate,
     pub(super) session: String,
-    pub(super) due: Option<String>,
+    pub(super) due: Option<NaiveDate>,
     pub(super) text: String,
 }
 
@@ -65,8 +65,7 @@ pub(super) fn parse_line(raw: &str) -> Option<InboxLine> {
     let mut due = None;
     if let Some(tail) = text.strip_prefix("due=") {
         let (day, after) = tail.split_once(' ')?;
-        date_of(day)?;
-        due = Some(day.to_string());
+        due = Some(date_of(day)?);
         text = after.trim();
     }
     if text.is_empty() {

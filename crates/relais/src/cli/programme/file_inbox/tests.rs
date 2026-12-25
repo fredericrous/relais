@@ -2,6 +2,7 @@
 
 use std::cell::Cell;
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::rc::Rc;
 
 use greenlift_core::test_support::{short_temp_dir, TempDir};
 use greenlift_programme::programme::ids::Reserved;
@@ -18,6 +19,9 @@ struct Fake {
     unreachable_from: Option<usize>,
     fail_commit: bool,
     panic_after_commit: bool,
+    fail_publish: bool,
+    /// Raised while publishing, as a signal would be.
+    signal_on_publish: Option<Rc<Cell<bool>>>,
     /// Appended to this file while a ticket is committed.
     append: Option<(PathBuf, String)>,
 }
@@ -100,10 +104,19 @@ impl InboxPort for Fake {
         Ok((self.unpublished > 0).then(|| "chore/file-inbox-x".to_string()))
     }
 
-    fn publish(&mut self) -> Result<Published, PortError> {
+    fn publish(&mut self) -> Result<Publication, PortError> {
         self.published += 1;
+        if let Some(signal) = &self.signal_on_publish {
+            signal.set(true);
+        }
+        if self.fail_publish {
+            return Err(PortError("push refused".into()));
+        }
         self.unpublished = 0;
-        Ok(Published::PullRequest("https://forge/pr/1".into()))
+        Ok(Publication {
+            published: Published::PullRequest("https://forge/pr/1".into()),
+            worktree_left: None,
+        })
     }
 }
 
@@ -266,6 +279,10 @@ fn an_unreachable_forge_keeps_the_line() {
     assert!(talk
         .said
         .contains(&"kept: forge unreachable: 2026-12-24 aaaaaaaa First thing".to_string()));
+    assert_eq!(
+        talk.said.last().map(String::as_str),
+        Some("rerun: relais programme file-inbox")
+    );
 }
 
 #[test]
@@ -325,6 +342,9 @@ fn a_dry_run_changes_no_file() {
     assert_eq!(world.claimed(), None);
     assert!(!inbox::lock_path(&world.scratch).exists());
     assert_eq!(talk.data.len(), 2);
+    assert!(talk
+        .said
+        .contains(&"file-inbox filed=0 already=0 kept=0 would_file=2".to_string()));
     assert_eq!(talk.data[0], "would_file\tfollow-ups\tFirst thing");
 }
 
@@ -337,4 +357,65 @@ fn a_held_lock_blocks_the_run() {
     let (outcome, _) = world.run(&mut Fake::default());
     assert_eq!(code(outcome), CliOutcome::Blocked);
     assert_eq!(world.inbox().as_deref(), Some(TWO));
+}
+
+#[test]
+fn lines_of_one_name_and_different_text_are_each_filed() {
+    let world = World::new(
+        "namesake",
+        "2026-12-24 aaaaaaaa First thing. Alpha\n2026-12-24 aaaaaaaa First thing. Beta\n",
+    );
+    let mut fake = Fake::default();
+    // A ticket whose Question only contains the first line's text.
+    fake.tickets.push((
+        "pair-old-first-thing".into(),
+        "## Question\n\nFirst thing. Alpha and more\n".into(),
+    ));
+    let (outcome, _) = world.run(&mut fake);
+    assert_eq!(code(outcome), CliOutcome::Accepted);
+    assert_eq!((fake.reserved, fake.tickets.len()), (2, 3));
+}
+
+fn run_signalled_during_publish(fail_publish: bool) -> (CliOutcome, Vec<String>) {
+    let world = World::new(&format!("publish-{fail_publish}"), TWO);
+    let signal = Rc::new(Cell::new(false));
+    let mut fake = Fake {
+        fail_publish,
+        signal_on_publish: Some(Rc::clone(&signal)),
+        ..Fake::default()
+    };
+    let mut talk = Captured::default();
+    let cancel = || signal.get().then_some(Interrupt::Int);
+    let outcome = file(&mut fake, &world.settings(), &mut talk, &cancel);
+    assert_eq!(fake.published, 1);
+    (code(outcome), talk.said)
+}
+
+#[test]
+fn a_signal_during_a_publish_that_succeeds_interrupts_the_run() {
+    let (outcome, said) = run_signalled_during_publish(false);
+    assert_eq!(outcome, CliOutcome::Sigint);
+    assert!(said.contains(&"resume: relais programme file-inbox".to_string()));
+}
+
+#[test]
+fn a_signal_during_a_publish_that_fails_interrupts_the_run() {
+    let (outcome, said) = run_signalled_during_publish(true);
+    assert_eq!(outcome, CliOutcome::Sigint);
+    assert!(said.iter().any(|line| line.contains("push refused")));
+    assert!(said.contains(&"file-inbox filed=2 already=0 kept=0".to_string()));
+}
+
+#[test]
+fn a_failed_publish_still_prints_the_summary() {
+    let world = World::new("unpublished", TWO);
+    let mut fake = Fake {
+        fail_publish: true,
+        ..Fake::default()
+    };
+    let (outcome, talk) = world.run(&mut fake);
+    assert!(outcome.is_err());
+    assert!(talk
+        .said
+        .contains(&"file-inbox filed=2 already=0 kept=0".to_string()));
 }

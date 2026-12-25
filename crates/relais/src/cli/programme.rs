@@ -35,6 +35,7 @@ mod rename_ticket;
 mod replay;
 mod repos;
 mod reservations;
+mod signals;
 mod stranded;
 mod ticket;
 pub(crate) use bump::{bump_command, bumps_command, unbump_command, BumpArgs};

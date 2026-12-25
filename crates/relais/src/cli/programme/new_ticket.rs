@@ -18,6 +18,7 @@ use greenlift_programme::programme::model::MapStatus;
 use greenlift_programme::programme::parse::parse_map;
 
 use super::inbox::inbox_command;
+use super::signals::defer_signals;
 use super::ticket::{
     name_slug, remote_name, repository_name, rev_parse_path, ticket_text, usage, Ticket,
 };
@@ -34,15 +35,6 @@ pub(crate) struct NewTicketArgs<'a> {
     pub(crate) blocked_by: &'a [String],
     pub(crate) dir: Option<&'a Path>,
     pub(crate) remote: Option<&'a str>,
-}
-
-/// Defers SIGINT and SIGTERM so a reservation, once pushed, is carried to
-/// its end instead of being left behind by a dying process.
-pub(super) fn defer_signals(operation: &'static str) -> Result<(), CliError> {
-    interrupt::defer().map_err(|cause| CliError::Operational {
-        operation,
-        cause: Box::new(cause),
-    })
 }
 
 /// The test seam `RELAIS_TEST_INTERRUPT_AFTER_RESERVE` (`INT` or `TERM`):

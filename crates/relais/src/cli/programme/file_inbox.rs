@@ -21,10 +21,12 @@ use greenlift_core::procs::LockFile;
 use greenlift_programme::programme::ids::{self, Failure};
 use serde_json::{json, Value};
 
-use self::line::{asked, is_ours_or_orphan, Asked, Proof, SlugHint};
-use self::port::{GitInboxPort, Held, InboxPort, MapState, PortError, Published, SESSION_PREFIX};
+use self::line::{asked, is_ours_or_orphan, question_of, Asked, Proof, SlugHint, FOOTER};
+use self::port::{
+    GitInboxPort, Held, InboxPort, MapState, PortError, Publication, Published, SESSION_PREFIX,
+};
 use super::inbox::{self, parse_line, InboxLine};
-use super::new_ticket::defer_signals;
+use super::signals::defer_signals;
 use super::ticket::{remote_name, repository_name, rev_parse_path, ticket_text, Ticket};
 use super::{print_stdout, CliError, CliOutcome, Format};
 
@@ -107,7 +109,7 @@ impl Talk for Terminal {
     }
 
     fn say(&mut self, text: &str) {
-        eprintln!("{text}");
+        let _ = writeln!(std::io::stderr(), "{text}"); // stderr closed: nobody to tell
     }
 }
 
@@ -118,7 +120,26 @@ enum Reason {
     Unreadable,
     Unreachable,
     Refused(String),
-    NoOpenMap(String),
+    NoOpenMap { slug: String, from: SlugFrom },
+}
+
+/// Where a line's programme came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SlugFrom {
+    Line,
+    /// `--slug`, or its default: naming another changes the target.
+    Flag,
+}
+
+impl Reason {
+    /// Whether the forge did not take a reservation: no further one is
+    /// tried in this run, and a rerun may.
+    fn is_forge(&self) -> bool {
+        match self {
+            Self::Unreachable | Self::Refused(_) => true,
+            Self::OtherSession | Self::Unreadable | Self::NoOpenMap { .. } => false,
+        }
+    }
 }
 
 impl std::fmt::Display for Reason {
@@ -128,7 +149,14 @@ impl std::fmt::Display for Reason {
             Self::Unreadable => f.write_str("unreadable (expected <date> <session8> <text>)"),
             Self::Unreachable => f.write_str("forge unreachable"),
             Self::Refused(reason) => write!(f, "forge refused: {reason}"),
-            Self::NoOpenMap(slug) => write!(f, "no open map {slug} (--slug names another)"),
+            Self::NoOpenMap {
+                slug,
+                from: SlugFrom::Flag,
+            } => write!(f, "no open map {slug} (--slug names another)"),
+            Self::NoOpenMap {
+                slug,
+                from: SlugFrom::Line,
+            } => write!(f, "no open map {slug}"),
         }
     }
 }
@@ -151,16 +179,30 @@ enum Step {
 struct Wanted {
     line: InboxLine,
     slug: String,
+    slug_from: SlugFrom,
     asked: Asked,
 }
 
 /// What a line came to.
 enum Outcome {
-    Filed { pair: String },
-    Already { stem: String },
-    Duplicate,
-    Kept(Reason),
-    WouldFile { pair: Option<String> },
+    Filed {
+        wanted: Wanted,
+        pair: String,
+    },
+    Already {
+        wanted: Wanted,
+        stem: String,
+    },
+    Duplicate(Wanted),
+    /// `wanted` is `None` for a line that asks for no ticket of this run's.
+    Kept {
+        wanted: Option<Wanted>,
+        reason: Reason,
+    },
+    WouldFile {
+        wanted: Wanted,
+        pair: Option<String>,
+    },
 }
 
 fn port_failure(error: PortError) -> CliError {
@@ -203,6 +245,11 @@ fn without_line(text: &str, line: &str) -> String {
 }
 
 /// Removes one line from the claimed file as it is now, never from a copy.
+// holds-until: appenders of the inbox stay short one-line `>>` writes, and
+// only one opened before the claim's rename reaches the claimed file. A
+// write landing between this read and the rename is lost; a writer that
+// appends to the claimed file on purpose ends the acceptance, and then
+// appenders and this verb must share a lock.
 fn drop_line(claimed: &Path, line: &str) -> Result<(), CliError> {
     let Some(text) = read_optional(claimed)? else {
         return Ok(());
@@ -266,23 +313,28 @@ fn wanted<P: InboxPort>(
     let Some(asked) = asked(&line.text) else {
         return Ok(Err(Reason::Unreadable));
     };
-    let slug = match &asked.hint {
-        SlugHint::Named(slug) => slug.clone(),
+    let (slug, slug_from) = match &asked.hint {
+        SlugHint::Named(slug) => (slug.clone(), SlugFrom::Line),
         SlugHint::FileIn(slug)
             if port.map_state(slug).map_err(port_failure)? != MapState::Missing =>
         {
-            slug.clone()
+            (slug.clone(), SlugFrom::Line)
         }
-        SlugHint::FileIn(_) | SlugHint::Unnamed => settings.default_slug.clone(),
+        SlugHint::FileIn(_) | SlugHint::Unnamed => (settings.default_slug.clone(), SlugFrom::Flag),
     };
-    Ok(Ok(Wanted { line, slug, asked }))
+    Ok(Ok(Wanted {
+        line,
+        slug,
+        slug_from,
+        asked,
+    }))
 }
 
 /// The dedupe key: a committed ticket that holds the line, else this verb's
 /// own open reservation of the name, else a new reservation.
 fn step(held: &[Held], wanted: &Wanted) -> Step {
     let holds = |body: &str| match wanted.asked.proof {
-        Proof::Text => body.contains(&wanted.line.text),
+        Proof::Text => question_of(body).as_deref() == Some(wanted.line.text.as_str()),
         Proof::Heading => {
             let heading = format!("# {}", wanted.asked.name);
             body.lines().any(|line| line.trim_end() == heading)
@@ -321,20 +373,24 @@ fn next_step<P: InboxPort>(port: &P, wanted: &Wanted) -> Result<Result<Step, Rea
     }
     Ok(match port.map_state(&wanted.slug).map_err(port_failure)? {
         MapState::Open => Ok(step),
-        MapState::Closed | MapState::Missing => Err(Reason::NoOpenMap(wanted.slug.clone())),
+        MapState::Closed | MapState::Missing => Err(Reason::NoOpenMap {
+            slug: wanted.slug.clone(),
+            from: wanted.slug_from,
+        }),
     })
 }
 
 fn body_of(wanted: &Wanted, repository: &str) -> String {
+    let due = wanted.line.due.map(|date| date.to_string());
     let ticket = Ticket {
         name: &wanted.asked.name,
         kind: "task",
         mode: "afk",
-        due: wanted.line.due.as_deref(),
+        due: due.as_deref(),
         blocked_by: &[],
     };
     format!(
-        "{}{}\n\nFiled from the inbox line of {} by session {}.\n",
+        "{}{}\n\n{FOOTER}{} by session {}.\n",
         ticket_text(&ticket, repository),
         wanted.line.text,
         wanted.line.date,
@@ -355,15 +411,32 @@ fn escaped(line: &str) -> String {
 }
 
 /// The counts a run ends with.
-#[derive(Default)]
+#[derive(Debug, Clone, Copy, Default)]
 struct Tally {
     filed: usize,
     already: usize,
+    would_file: usize,
     kept: usize,
     unreachable: usize,
+    /// Lines the forge did not take, unreachable or refusing.
+    forge_kept: usize,
 }
 
 impl Tally {
+    fn counting(mut self, outcome: &Outcome) -> Self {
+        match outcome {
+            Outcome::Filed { .. } => self.filed += 1,
+            Outcome::Already { .. } | Outcome::Duplicate(_) => self.already += 1,
+            Outcome::WouldFile { .. } => self.would_file += 1,
+            Outcome::Kept { reason, .. } => {
+                self.kept += 1;
+                self.unreachable += usize::from(*reason == Reason::Unreachable);
+                self.forge_kept += usize::from(reason.is_forge());
+            }
+        }
+        self
+    }
+
     fn outcome(&self) -> CliOutcome {
         if self.kept == 0 {
             CliOutcome::Accepted
@@ -375,46 +448,48 @@ impl Tally {
     }
 }
 
-/// Counts one line's outcome and prints it.
+/// Prints one line's outcome.
 fn report(
     talk: &mut impl Talk,
     format: Format,
-    tally: &mut Tally,
     raw: &str,
-    wanted: Option<&Wanted>,
     outcome: &Outcome,
 ) -> Result<(), CliError> {
+    let (word, wanted) = match outcome {
+        Outcome::Filed { wanted, .. } => ("filed", Some(wanted)),
+        Outcome::Already { wanted, .. } => ("already_filed", Some(wanted)),
+        Outcome::Duplicate(wanted) => ("duplicate", Some(wanted)),
+        Outcome::Kept { wanted, .. } => ("kept", wanted.as_ref()),
+        Outcome::WouldFile { wanted, .. } => ("would_file", Some(wanted)),
+    };
     let slug = wanted.map(|wanted| wanted.slug.as_str());
     let name = wanted.map(|wanted| wanted.asked.name.as_str());
-    let path_of = |stem: &str| slug.map(|slug| format!("docs/programmes/{slug}/{stem}.md"));
-    let stem_of = |pair: &str| wanted.map(|wanted| format!("{pair}-{}", wanted.asked.name_slug));
-    let (word, pair, path, reason) = match outcome {
-        Outcome::Filed { pair } => {
-            tally.filed += 1;
-            let path = stem_of(pair).and_then(|stem| path_of(&stem));
-            ("filed", Some(pair.clone()), path, None)
+    let path_of =
+        |wanted: &Wanted, stem: &str| format!("docs/programmes/{}/{stem}.md", wanted.slug);
+    let path_for = |wanted: &Wanted, pair: &str| {
+        path_of(wanted, &format!("{pair}-{}", wanted.asked.name_slug))
+    };
+    let (pair, path, reason) = match outcome {
+        Outcome::Filed { wanted, pair } => {
+            (Some(pair.as_str()), Some(path_for(wanted, pair)), None)
         }
-        Outcome::Already { stem } => {
-            tally.already += 1;
-            ("already_filed", None, path_of(stem), None)
+        Outcome::Already { wanted, stem } => {
+            talk.say(&format!("already filed: {stem}: {}", escaped(raw)));
+            (None, Some(path_of(wanted, stem)), None)
         }
-        Outcome::Duplicate => {
-            tally.already += 1;
-            ("duplicate", None, None, None)
+        Outcome::Duplicate(_) => {
+            talk.say(&format!("duplicate: {}", escaped(raw)));
+            (None, None, None)
         }
-        Outcome::Kept(reason) => {
-            tally.kept += 1;
-            tally.unreachable += usize::from(*reason == Reason::Unreachable);
+        Outcome::Kept { reason, .. } => {
             talk.say(&format!("kept: {reason}: {}", escaped(raw)));
-            ("kept", None, None, Some(reason.to_string()))
+            (None, None, Some(reason.to_string()))
         }
-        Outcome::WouldFile { pair } => {
-            let path = pair
-                .as_deref()
-                .and_then(stem_of)
-                .and_then(|stem| path_of(&stem));
-            ("would_file", pair.clone(), path, None)
-        }
+        Outcome::WouldFile { wanted, pair } => (
+            pair.as_deref(),
+            pair.as_deref().map(|pair| path_for(wanted, pair)),
+            None,
+        ),
     };
     match format {
         Format::Json => {
@@ -440,7 +515,7 @@ fn report(
                 slug.unwrap_or_default(),
                 name.unwrap_or_default()
             )),
-            Outcome::Already { .. } | Outcome::Duplicate | Outcome::Kept(_) => Ok(()),
+            Outcome::Already { .. } | Outcome::Duplicate(_) | Outcome::Kept { .. } => Ok(()),
         },
     }
 }
@@ -452,8 +527,12 @@ fn conclude(
     tally: &Tally,
     url: Option<&str>,
 ) -> Result<(), CliError> {
+    let would_file = match tally.would_file {
+        0 => String::new(),
+        count => format!(" would_file={count}"),
+    };
     talk.say(&format!(
-        "file-inbox filed={} already={} kept={}",
+        "file-inbox filed={} already={} kept={}{would_file}",
         tally.filed, tally.already, tally.kept
     ));
     match format {
@@ -483,30 +562,29 @@ fn preview<P: InboxPort>(
     let mut tally = Tally::default();
     let mut seen = BTreeSet::new();
     for raw in lines_of(&text) {
-        let (wanted, outcome) = match wanted(port, settings, &raw)? {
-            Err(reason) => (None, Outcome::Kept(reason)),
-            Ok(wanted) => {
-                let outcome = if seen.insert((wanted.slug.clone(), wanted.line.text.clone())) {
-                    match next_step(port, &wanted)? {
-                        Ok(Step::Already { stem }) => Outcome::Already { stem },
-                        Ok(Step::Reuse { pair }) => Outcome::WouldFile { pair: Some(pair) },
-                        Ok(Step::Reserve) => Outcome::WouldFile { pair: None },
-                        Err(reason) => Outcome::Kept(reason),
-                    }
-                } else {
-                    Outcome::Duplicate
-                };
-                (Some(wanted), outcome)
+        let outcome = match wanted(port, settings, &raw)? {
+            Err(reason) => Outcome::Kept {
+                wanted: None,
+                reason,
+            },
+            Ok(wanted) if !seen.insert((wanted.slug.clone(), wanted.line.text.clone())) => {
+                Outcome::Duplicate(wanted)
             }
+            Ok(wanted) => match next_step(port, &wanted)? {
+                Ok(Step::Already { stem }) => Outcome::Already { wanted, stem },
+                Ok(Step::Reuse { pair }) => Outcome::WouldFile {
+                    wanted,
+                    pair: Some(pair),
+                },
+                Ok(Step::Reserve) => Outcome::WouldFile { wanted, pair: None },
+                Err(reason) => Outcome::Kept {
+                    wanted: Some(wanted),
+                    reason,
+                },
+            },
         };
-        report(
-            talk,
-            settings.format,
-            &mut tally,
-            &raw,
-            wanted.as_ref(),
-            &outcome,
-        )?;
+        tally = tally.counting(&outcome);
+        report(talk, settings.format, &raw, &outcome)?;
     }
     conclude(talk, settings.format, &tally, None)?;
     Ok(CliOutcome::Accepted)
@@ -530,44 +608,41 @@ fn interrupted(signal: Interrupt, settings: &Settings, talk: &mut impl Talk) -> 
     }
 }
 
-/// The state of one filing run.
-#[derive(Default)]
-struct Progress {
-    tally: Tally,
-    /// Why each `(programme, text)` was kept; `None` when it was filed.
-    seen: HashMap<(String, String), Option<Reason>>,
-    /// Set by the first reservation the forge did not take.
-    stopped: Option<Reason>,
-}
-
 fn commit<P: InboxPort>(
     port: &mut P,
     settings: &Settings,
-    wanted: &Wanted,
+    wanted: Wanted,
     pair: String,
 ) -> Result<Outcome, CliError> {
     let stem = format!("{pair}-{}", wanted.asked.name_slug);
-    port.commit_ticket(&wanted.slug, &stem, &body_of(wanted, &settings.repository))
+    port.commit_ticket(&wanted.slug, &stem, &body_of(&wanted, &settings.repository))
         .map_err(|error| port_failure(PortError(format!("{error}\nrerun:\n{}", settings.rerun))))?;
-    Ok(Outcome::Filed { pair })
+    Ok(Outcome::Filed { wanted, pair })
 }
 
 /// Files one wanted line: reserves unless it need not, and commits.
+/// `stopped` is why this run reserves no more, once the forge said so.
 fn file_one<P: InboxPort>(
     port: &mut P,
     settings: &Settings,
-    wanted: &Wanted,
-    stopped: &mut Option<Reason>,
+    wanted: Wanted,
+    stopped: Option<&Reason>,
     position: (usize, usize),
     talk: &mut impl Talk,
 ) -> Result<Outcome, CliError> {
-    let pair = match next_step(port, wanted)? {
-        Err(reason) => return Ok(Outcome::Kept(reason)),
-        Ok(Step::Already { stem }) => return Ok(Outcome::Already { stem }),
+    let kept = |wanted, reason| {
+        Ok(Outcome::Kept {
+            wanted: Some(wanted),
+            reason,
+        })
+    };
+    let pair = match next_step(port, &wanted)? {
+        Err(reason) => return kept(wanted, reason),
+        Ok(Step::Already { stem }) => return Ok(Outcome::Already { wanted, stem }),
         Ok(Step::Reuse { pair }) => pair,
         Ok(Step::Reserve) => {
             if let Some(reason) = stopped {
-                return Ok(Outcome::Kept(reason.clone()));
+                return kept(wanted, reason.clone());
             }
             talk.say(&format!("filing {}/{}", position.0, position.1));
             let asked = &wanted.asked;
@@ -580,75 +655,83 @@ fn file_one<P: InboxPort>(
                 }
                 Err(Failure::Local { cause }) => return Err(port_failure(PortError(cause))),
             };
-            *stopped = Some(reason.clone());
-            return Ok(Outcome::Kept(reason));
+            return kept(wanted, reason);
         }
     };
     commit(port, settings, wanted, pair)
 }
 
-/// Files the claimed lines one at a time. `Some` is a signal that stopped it.
+/// How far the claimed lines got.
+enum Filing {
+    Stopped(Interrupt),
+    Finished(Tally),
+}
+
+/// Files the claimed lines one at a time.
 fn file_lines<P: InboxPort>(
     port: &mut P,
     settings: &Settings,
     talk: &mut impl Talk,
     cancel: &dyn Fn() -> Option<Interrupt>,
-    progress: &mut Progress,
-) -> Result<Option<Interrupt>, CliError> {
+) -> Result<Filing, CliError> {
     let claimed = inbox::claimed_path(&settings.common_dir);
     let lines = lines_of(&read_optional(&claimed)?.unwrap_or_default());
+    let mut tally = Tally::default();
+    // Why each `(programme, text)` was kept; `None` when it was filed.
+    let mut seen: HashMap<(String, String), Option<Reason>> = HashMap::new();
+    let mut stopped: Option<Reason> = None;
     for (index, raw) in lines.iter().enumerate() {
         if let Some(signal) = cancel() {
-            return Ok(Some(signal));
+            return Ok(Filing::Stopped(signal));
         }
-        let (wanted, outcome) = match wanted(port, settings, raw)? {
-            Err(reason) => (None, Outcome::Kept(reason)),
+        let outcome = match wanted(port, settings, raw)? {
+            Err(reason) => Outcome::Kept {
+                wanted: None,
+                reason,
+            },
             Ok(wanted) => {
                 let key = (wanted.slug.clone(), wanted.line.text.clone());
-                let outcome = match progress.seen.get(&key) {
-                    Some(None) => Outcome::Duplicate,
-                    Some(Some(reason)) => Outcome::Kept(reason.clone()),
+                match seen.get(&key) {
+                    Some(None) => Outcome::Duplicate(wanted),
+                    Some(Some(reason)) => Outcome::Kept {
+                        reason: reason.clone(),
+                        wanted: Some(wanted),
+                    },
                     None => {
                         let outcome = file_one(
                             port,
                             settings,
-                            &wanted,
-                            &mut progress.stopped,
+                            wanted,
+                            stopped.as_ref(),
                             (index + 1, lines.len()),
                             talk,
                         )?;
                         let kept = match &outcome {
-                            Outcome::Kept(reason) => Some(reason.clone()),
+                            Outcome::Kept { reason, .. } => Some(reason.clone()),
                             Outcome::Filed { .. }
                             | Outcome::Already { .. }
-                            | Outcome::Duplicate
+                            | Outcome::Duplicate(_)
                             | Outcome::WouldFile { .. } => None,
                         };
-                        progress.seen.insert(key, kept);
+                        stopped = stopped.or_else(|| kept.clone().filter(Reason::is_forge));
+                        seen.insert(key, kept);
                         outcome
                     }
-                };
-                (Some(wanted), outcome)
+                }
             }
         };
         // The commit exists, so the line goes before anything can fail to
         // print.
         match outcome {
-            Outcome::Filed { .. } | Outcome::Already { .. } | Outcome::Duplicate => {
+            Outcome::Filed { .. } | Outcome::Already { .. } | Outcome::Duplicate(_) => {
                 drop_line(&claimed, raw)?;
             }
-            Outcome::Kept(_) | Outcome::WouldFile { .. } => {}
+            Outcome::Kept { .. } | Outcome::WouldFile { .. } => {}
         }
-        report(
-            talk,
-            settings.format,
-            &mut progress.tally,
-            raw,
-            wanted.as_ref(),
-            &outcome,
-        )?;
+        tally = tally.counting(&outcome);
+        report(talk, settings.format, raw, &outcome)?;
     }
-    Ok(cancel())
+    Ok(cancel().map_or(Filing::Finished(tally), Filing::Stopped))
 }
 
 /// Publishes what the inbox worktree holds; the pull request's URL, if any.
@@ -661,9 +744,15 @@ fn publish<P: InboxPort>(
         return Ok(None);
     };
     talk.say(&format!("publishing {branch}"));
-    let published = port
+    let Publication {
+        published,
+        worktree_left,
+    } = port
         .publish()
         .map_err(|error| port_failure(PortError(format!("{error}\nrerun:\n{}", settings.rerun))))?;
+    if let Some(warning) = worktree_left {
+        talk.say(&format!("relais: {warning}"));
+    }
     Ok(match published {
         Published::PullRequest(url) => {
             talk.say(&format!("pr: {url}"));
@@ -724,10 +813,10 @@ fn file<P: InboxPort>(
         std::fs::rename(&inbox_file, &claimed)
             .map_err(|error| file_failure(&inbox_file, &error))?;
     }
-    let mut progress = Progress::default();
-    if let Some(signal) = file_lines(port, settings, talk, cancel, &mut progress)? {
-        return Ok(interrupted(signal, settings, talk));
-    }
+    let tally = match file_lines(port, settings, talk, cancel)? {
+        Filing::Stopped(signal) => return Ok(interrupted(signal, settings, talk)),
+        Filing::Finished(tally) => tally,
+    };
     let still_waiting = if resumed {
         lines_of(&read_optional(&inbox_file)?.unwrap_or_default()).len()
     } else {
@@ -736,8 +825,20 @@ fn file<P: InboxPort>(
     if claimed.exists() {
         give_back(&claimed, &inbox_file)?;
     }
-    let url = publish(port, settings, talk)?;
-    conclude(talk, settings.format, &progress.tally, url.as_deref())?;
+    let published = publish(port, settings, talk);
+    let url = published.as_ref().ok().and_then(|url| url.as_deref());
+    conclude(talk, settings.format, &tally, url)?;
+    // A signal during the push or `gh` is the outcome, however they ended.
+    if let Some(signal) = cancel() {
+        if let Err(error) = &published {
+            talk.say(&format!("relais: {error}"));
+        }
+        return Ok(interrupted(signal, settings, talk));
+    }
+    published?;
+    if tally.forge_kept > 0 {
+        talk.say(&format!("rerun: {}", settings.rerun));
+    }
     if still_waiting > 0 {
         talk.say(&format!(
             "{still_waiting} lines still in inbox.md; run: {}",
@@ -745,7 +846,7 @@ fn file<P: InboxPort>(
         ));
         return Ok(CliOutcome::PartlyFiled);
     }
-    Ok(progress.tally.outcome())
+    Ok(tally.outcome())
 }
 
 /// The command that repeats this run, with the flags it was given.
@@ -801,6 +902,7 @@ pub(crate) fn file_inbox_command(args: &FileInboxArgs<'_>) -> Result<CliOutcome,
         remote: remote.clone(),
         session8: session8.clone(),
         date: now.format("%Y-%m-%d").to_string(),
+        today: now.date_naive(),
         allocate: Box::new(move |request| ids::reserve(request, &mut pairs, &mut nonces)),
     };
     let settings = Settings {

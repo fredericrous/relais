@@ -839,7 +839,8 @@ pub(crate) enum ProgrammeCommand {
     /// `<pair>`, a tab and the path per filed ticket. Exit 0: every line is
     /// filed; 3: another run holds the inbox; 23: the forge cannot be reached
     /// and nothing was filed; 25: the inbox is partly filed; 1: a push, pull
-    /// request or local failure (rerun to publish).
+    /// request or local failure (rerun to publish); 2: an invalid invocation;
+    /// 130 or 143: SIGINT or SIGTERM stopped it (rerun to resume).
     FileInbox(FileInboxCli),
     /// Give a ticket a fresh reserved id and move its file
     ///
@@ -3323,6 +3324,10 @@ mod tests {
                 for flag in &required {
                     argv.extend([flag.as_str(), "v"]);
                 }
+                // `file-inbox` takes it as an option.
+                if sub.get_opts().any(|option| option.get_id() == "slug") {
+                    argv.extend(["--slug", "docs/programmes/x"]);
+                }
                 let matches = root
                     .clone()
                     .try_get_matches_from(&argv)
@@ -3337,7 +3342,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(seen, 14);
+        assert_eq!(seen, 15);
     }
 
     #[test]

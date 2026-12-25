@@ -218,6 +218,25 @@ Then `file-inbox --dry-run --all --json` over the real relais, homelab and
 duro-app inboxes: every line shows a target and a name a person accepts, or a
 kept reason.
 
+### Results
+
+| Check | Expected | Actual |
+|---|---|---|
+| fmt, clippy `-D warnings` on `relais` | clean | clean |
+| unit tests `file_inbox` | pass | 22 passed |
+| `--test it programme_file_inbox` | pass | 8 passed |
+| `--test it programme_ids`, unmodified | pass | passed, in a run of 32 with the 8 above |
+| two lines, bare origin | two tickets on the pushed branch, one `gh pr create`, empty inbox; a second run reserves nothing | as expected (integration test) |
+| unreachable origin | exit 23, inbox unchanged | as expected (integration test) |
+| `gh` fails once | exit 1; the rerun opens the pull request with no new commit | as expected (integration test) |
+| `--dry-run --all --json` on the real relais, homelab and duro-app inboxes | exit 0; inbox and refs unchanged; an acceptable name per line | 5, 9 and 5 lines `would_file`, inbox and ref digests unchanged. Three duro-app names were a word quoted in the prose ("Email"): fixed, then acceptable |
+
+## Decision log
+
+- 2026-12-25: only a `file in <slug>` line takes its name from the quoted
+  segment; any other line takes its first clause. The dry run over duro-app
+  showed quoted prose becoming the name. decided-by: agent (ADR-0080).
+
 ## After release
 
 One PR per repository filing its inbox: run `relais programme file-inbox` in
