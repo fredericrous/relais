@@ -434,16 +434,12 @@ impl HostView {
     /// nor a halt says so.
     fn reason(&self, priority: Priority) -> String {
         if let Some(shut) = self.load.shut() {
-            return format!(
-                "load too high to start: load {:.0} >= {}",
-                shut.load, shut.limit
-            );
+            return capacity::load_shut_reason(shut);
         }
         if self.room.left() == 0 {
-            return format!(
-                "host full ({} of {}); see relais programme holders",
+            return capacity::host_full_reason(
                 self.host.sessions.saturating_add(self.room.launched),
-                self.host.cap
+                self.host.cap,
             );
         }
         if priority == Priority::Standing && self.room.left() <= self.room.reserved() {

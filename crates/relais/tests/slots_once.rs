@@ -319,3 +319,104 @@ fn an_unusable_slot_directory_exits_one_with_the_cause() {
     assert!(stderr.contains("slots"), "{stderr}");
     assert!(stderr.trim().len() > "relais: slots".len() + 4, "{stderr}");
 }
+
+/// `count` live `work` claims in the scratch state, one per ticket.
+fn seed_claims(world: &World, count: u32) {
+    use greenlift_programme::programme::claim::{self, ClaimKey, Contest, Store};
+    let now = chrono::Utc::now().timestamp();
+    let store = Store::in_state_dir(&world.root.join("state"));
+    let key = ClaimKey {
+        repo_key: "r".to_string(),
+        slug: "p".to_string(),
+    };
+    let lock = store.lock(&key, claim::LOCK_WAIT, now).expect("lock");
+    for n in 0..count {
+        lock.claim_work(
+            &format!("t{n}"),
+            &format!("session-{n}"),
+            "/r",
+            Contest::Refuse,
+            now,
+        )
+        .expect("claim");
+    }
+}
+
+fn ticket_session_row(frame: &str) -> Option<&str> {
+    frame
+        .lines()
+        .find(|line| line.starts_with("ticket sessions"))
+}
+
+/// The `ticket` rows `programme holders` lists.
+fn ticket_holders(world: &World) -> usize {
+    let out = Command::new(BIN)
+        .args(["programme", "holders", "--json"])
+        .env("RELAIS_HERDR", "off")
+        .env("RELAIS_STATE_DIR", world.root.join("state"))
+        .env("RELAIS_CONFIG_DIR", world.root.join("config"))
+        .current_dir(&world.root)
+        .output()
+        .expect("relais runs");
+    let listed: serde_json::Value = serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|error| panic!("{error}: {}", text(&out.stderr)));
+    listed["holds"]
+        .as_array()
+        .expect("holds")
+        .iter()
+        .filter(|hold| hold["kind"] == "ticket")
+        .count()
+}
+
+#[test]
+fn once_counts_the_ticket_sessions_holders_lists_under_the_event_runs() {
+    let world = World::new();
+    seed_claims(&world, 2);
+    let out = world.run();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let frame = text(&out.stdout);
+    // One host slot and the default headroom of 2.
+    assert_eq!(
+        ticket_session_row(&frame),
+        Some("ticket sessions: 2 of 3 running"),
+        "{frame}"
+    );
+    assert_eq!(ticket_holders(&world), 2);
+    let lines: Vec<&str> = frame.lines().collect();
+    assert!(lines[1].starts_with("event runs"), "{frame}");
+    assert!(lines[2].starts_with("ticket sessions"), "{frame}");
+}
+
+#[test]
+fn once_says_when_the_ticket_sessions_are_over_the_cap() {
+    let world = World::new();
+    seed_claims(&world, 4);
+    let out = world.run();
+    let frame = text(&out.stdout);
+    assert_eq!(
+        ticket_session_row(&frame),
+        Some("ticket sessions: 4 of 3, over the cap"),
+        "{frame}"
+    );
+}
+
+#[test]
+fn once_says_why_the_ticket_sessions_are_not_counted() {
+    let world = World::new();
+    let claims = world.root.join("state/claims");
+    std::fs::write(&claims, "not a directory").expect("a file");
+    let out = world.run();
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    let frame = text(&out.stdout);
+    assert_eq!(
+        ticket_session_row(&frame),
+        Some("ticket sessions: not counted"),
+        "{frame}"
+    );
+    assert!(stderr.contains(claims.to_str().expect("utf8")), "{stderr}");
+    assert!(
+        stderr.contains("ticket sessions are not counted"),
+        "{stderr}"
+    );
+}

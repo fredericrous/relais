@@ -858,6 +858,7 @@ mod tests {
             left_checked: false,
             waits: 0,
             rerun: false,
+            place_released: false,
         }
     }
 

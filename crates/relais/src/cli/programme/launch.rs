@@ -19,6 +19,7 @@ use relais::shared_state::SharedState;
 use super::super::ctx::out_line;
 use super::super::ctx::shared_state;
 
+use super::host_place;
 use super::{
     claim_io, claim_outcome, claim_store, claim_target, dir_argument, now_unix, paused_line,
     programme_error, resolve_dir, take_ticket, writing_session, CliError, CliOutcome, Fetch,
@@ -212,8 +213,108 @@ fn forget_record(launches: &Path, session: &str) {
     }
 }
 
-// holds-until: 2027-03-01 — `launch` is split into its claim check, its record and its start once the fleet-orchestrator tickets settle
+/// The kill switch's refusal, said, when it is set.
+fn stopped_refusal(state_dir: &Path) -> Option<CliOutcome> {
+    let stop = greenlift_programme::programme::orchestrator::stopped(state_dir)?;
+    eprintln!(
+        "orchestrator stopped ({}): {}",
+        stop.source.word(),
+        stop.reason
+    );
+    eprintln!("lift with: relais orchestrator start");
+    Some(CliOutcome::Blocked)
+}
+
+/// Whether a launch takes its own place under the host's cap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HostCap {
+    Ask,
+    /// The caller counted this start.
+    Counted,
+}
+
 pub(crate) fn launch_command(args: &LaunchArgs<'_>) -> Result<CliOutcome, CliError> {
+    // A drive walk holds `starts.lock` and has counted the place.
+    let cap = if greenlift_programme::programme::drive::in_pass() {
+        HostCap::Counted
+    } else {
+        HostCap::Ask
+    };
+    launch(args, cap)
+}
+
+/// [`launch_command`] for a caller that took the place itself.
+pub(super) fn launch_counted(args: &LaunchArgs<'_>) -> Result<CliOutcome, CliError> {
+    launch(args, HostCap::Counted)
+}
+
+/// The launch command repeating the flags it was given.
+fn retry_as_given(args: &LaunchArgs<'_>, id: &str, driver: &str) -> String {
+    use super::shell_quote;
+    let mut retry = format!(
+        "relais programme launch {} {id}{} --driver {driver}",
+        args.slug,
+        dir_argument(args.dir)
+    );
+    if let Some(model) = args.model {
+        retry.push_str(&format!(" --model {}", shell_quote(model)));
+    }
+    if let Some(cap) = args.budget_cap {
+        retry.push_str(&format!(" --budget-cap {}", shell_quote(cap)));
+    }
+    if args.permission_mode != "bypassPermissions" {
+        retry.push_str(&format!(
+            " --permission-mode {}",
+            shell_quote(args.permission_mode)
+        ));
+    }
+    if args.actor {
+        retry.push_str(" --actor");
+    }
+    if args.detach {
+        retry.push_str(" --detach");
+    }
+    if args.format == Format::Json {
+        retry.push_str(" --json");
+    }
+    retry
+}
+
+/// Asks for the host's place under the driver's confirmed claim, which is
+/// already counted by others, so the lock is let go at once. The refusal,
+/// once said, when there is none: the driver keeps its claim.
+fn host_refusal(
+    args: &LaunchArgs<'_>,
+    target: &Target<'_>,
+    state_dir: &Path,
+) -> Result<Option<CliOutcome>, CliError> {
+    let asked = host_place::ask(state_dir, &target.store, &target.state.key, target.id)?;
+    Ok(match asked {
+        host_place::Asked::Place(_lock) => None,
+        host_place::Asked::Interrupted(signal) => Some(super::drive::signal_outcome(signal)),
+        host_place::Asked::Refused(refused) => {
+            eprintln!(
+                "relais: {} {} {}: {}",
+                target.repo,
+                target.slug,
+                target.id,
+                refused.reason()
+            );
+            eprintln!("next: {}", retry_as_given(args, target.id, &target.driver));
+            eprintln!(
+                "or give the ticket back: relais programme release {} {}{} --session {}",
+                target.slug,
+                target.id,
+                dir_argument(args.dir),
+                target.driver
+            );
+            Some(CliOutcome::Blocked)
+        }
+    })
+}
+
+// holds-until: 2027-03-01 — `launch` is split into its claim check, its record and its start once the fleet-orchestrator tickets settle
+fn launch(args: &LaunchArgs<'_>, cap: HostCap) -> Result<CliOutcome, CliError> {
     let gate = &greenlift_programme::programme::gitgate::Gate::for_open_files();
     let driver = writing_session(args.driver).map_err(|error| match error {
         CliError::Usage { .. } => CliError::Usage {
@@ -266,14 +367,8 @@ pub(crate) fn launch_command(args: &LaunchArgs<'_>) -> Result<CliOutcome, CliErr
     let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
     // The kill switch (t23): refused before the claim moves, so the driver
     // still holds the ticket and reports the refusal, and nothing starts.
-    if let Some(stop) = greenlift_programme::programme::orchestrator::stopped(&state_dir) {
-        eprintln!(
-            "orchestrator stopped ({}): {}",
-            stop.source.word(),
-            stop.reason
-        );
-        eprintln!("lift with: relais orchestrator start");
-        return Ok(CliOutcome::Blocked);
+    if let Some(refused) = stopped_refusal(&state_dir) {
+        return Ok(refused);
     }
     let mut target = Target {
         slug,
@@ -312,6 +407,16 @@ pub(crate) fn launch_command(args: &LaunchArgs<'_>) -> Result<CliOutcome, CliErr
     match drivers_claim(&target, now)? {
         Ok(since) => target.claimed_at = Some(since),
         Err(refused) => return Ok(refused),
+    }
+    if cap == HostCap::Ask {
+        if let Some(refused) = host_refusal(args, &target, &state_dir)? {
+            return Ok(refused);
+        }
+        // The wait for a place lasts up to a minute: a stop set meanwhile
+        // still starts nothing.
+        if let Some(refused) = stopped_refusal(&state_dir) {
+            return Ok(refused);
+        }
     }
     let session_id = session::new_session_id().map_err(|cause| CliError::Operational {
         operation: "programme launch: a session id",

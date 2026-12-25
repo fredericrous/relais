@@ -35,6 +35,47 @@ fn write_ready_since(path: &Path, since: &BTreeMap<String, i64>) -> std::io::Res
 }
 
 impl Pass<'_> {
+    /// Releases the ticket of each event run that answered `HELD wait: no
+    /// host place`, once, so the walk starts it when a place is free. It runs
+    /// before the launches and the stranded branches are read, which both
+    /// decide on the release. The release is dated at the refused run's
+    /// start, so a launch made after it clears it. A `Done` entry's fold is
+    /// never released.
+    pub(super) fn release_refused_places(&mut self) {
+        let runs_dir = self.own_dir.join("runs");
+        let refused: Vec<(String, String, i64)> = self
+            .events
+            .events
+            .iter()
+            .filter(|(_, entry)| entry.state == RunState::Started && !entry.place_released)
+            .filter(|(_, entry)| matches!(entry.kind, EventKind::Held | EventKind::Ended))
+            .filter_map(|(key, entry)| {
+                let ticket = entry.ticket.as_ref()?;
+                let answer = finished_answer(entry, &runs_dir)?;
+                (self.open.contains(ticket) && drive::waits_on_host_place(&answer))
+                    .then(|| (key.clone(), ticket.clone(), entry.started_at))
+            })
+            .collect();
+        if refused.is_empty() {
+            return;
+        }
+        for (key, ticket, refused_at) in refused {
+            if let Some(entry) = self.events.events.get_mut(&key) {
+                entry.place_released = true;
+            }
+            self.events.release(&ticket, refused_at);
+            self.report.say(format!(
+                "released {ticket}: no host place; starts when one is free"
+            ));
+        }
+        if self.dry_run {
+            return;
+        }
+        if let Err(error) = self.events.write(&self.store_path) {
+            self.warn(format!("could not write events.json: {error}"));
+        }
+    }
+
     /// What the launches are now: release what ended, make its events.
     pub(super) fn read_launches(&mut self) -> Result<(), CliError> {
         let rows: Vec<LaunchRow> = self.ask(
@@ -74,7 +115,7 @@ impl Pass<'_> {
             if row.claim_held && !self.dry_run {
                 self.release(&row.ticket, &row.session);
             }
-            // Released by the person: this launch no longer pins its ticket
+            // Released: this launch no longer pins its ticket
             // to its event, so the frontier offers it again.
             if !covered && self.events.events.contains_key(&row.session) {
                 self.evented.insert(row.ticket.clone());
@@ -142,10 +183,10 @@ impl Pass<'_> {
             {
                 continue;
             }
-            // Released by the person (f280): the frontier never lists a ticket
-            // parked on its branch, so it joins `ready`, as a budget relaunch
-            // does, and its launch resumes the branch.
-            // One due later keeps its release and waits for the date.
+            // Released, by the person (f280) or by a refused host place: the
+            // frontier never lists a ticket parked on its branch, so it joins
+            // `ready`, as a budget relaunch does, and its launch resumes the
+            // branch. One due later keeps its release and waits for the date.
             if self.events.released.contains_key(&head.ticket) {
                 if self.dues.later(&head.ticket).is_none() && !self.ready.contains(&head.ticket) {
                     self.ranks.resumed.insert(head.ticket.clone());

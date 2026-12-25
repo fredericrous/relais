@@ -112,6 +112,18 @@ pub(crate) struct EventRunsView {
     pub unreadable: usize,
 }
 
+/// The ticket sessions alive on the host against the cap `programme
+/// capacity` reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TicketSessionsView {
+    Counted {
+        live: u32,
+        cap: u32,
+    },
+    /// The claims could not be read: never shown as a count.
+    NotCounted,
+}
+
 /// Where the frame is shown: the live viewer lists its keys, a plain frame
 /// only what the marks mean.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,6 +148,8 @@ pub(crate) struct Context<'a> {
     pub outside: Option<usize>,
     /// `None` when the event runs cannot be told.
     pub event_runs: Option<EventRunsView>,
+    /// `None` before the live viewer has read them.
+    pub ticket_sessions: Option<TicketSessionsView>,
     /// The home directory, shown as `~`.
     pub home: Option<&'a str>,
 }
@@ -373,6 +387,28 @@ fn event_runs_row(runs: EventRunsView, surface: Surface, width: usize) -> Vec<Ce
     line(&text, style, width)
 }
 
+fn ticket_sessions_row(sessions: TicketSessionsView, width: usize) -> Vec<Cell> {
+    let (text, style) = match sessions {
+        TicketSessionsView::Counted { live, cap } => {
+            let tail = if live > cap {
+                ", over the cap"
+            } else {
+                " running"
+            };
+            let style = if live >= cap {
+                Style::Yellow
+            } else {
+                Style::Plain
+            };
+            (format!("ticket sessions: {live} of {cap}{tail}"), style)
+        }
+        TicketSessionsView::NotCounted => {
+            ("ticket sessions: not counted".to_string(), Style::Yellow)
+        }
+    };
+    line(&text, style, width)
+}
+
 fn holder_row(holder: &HolderView, context: &Context<'_>, width: usize) -> String {
     let since = holder.granted_ms.unwrap_or(holder.started_ms);
     let waited = holder
@@ -499,7 +535,8 @@ fn footer(context: &Context<'_>, width: usize) -> Vec<Cell> {
     line(text, Style::Dim, width)
 }
 
-/// The whole screen at `size`: header, the event runs, the pools, a footer.
+/// The whole screen at `size`: header, the event runs and ticket sessions,
+/// the pools, a footer.
 /// Lines past the rows there are become `+N more`.
 pub(crate) fn frame(
     pools: &[PoolView],
@@ -514,13 +551,20 @@ pub(crate) fn frame(
             height,
         );
     }
-    // First, so a long queue never pushes it off the screen.
+    // First, so a long queue never pushes them off the screen.
     let mut body: Vec<Vec<Cell>> = context
         .event_runs
-        .map(|runs| [event_runs_row(runs, context.surface, width), blank(width)])
+        .map(|runs| event_runs_row(runs, context.surface, width))
         .into_iter()
-        .flatten()
+        .chain(
+            context
+                .ticket_sessions
+                .map(|sessions| ticket_sessions_row(sessions, width)),
+        )
         .collect();
+    if !body.is_empty() {
+        body.push(blank(width));
+    }
     for (index, pool) in pools.iter().enumerate() {
         if index > 0 {
             body.push(blank(width));
@@ -601,6 +645,7 @@ mod tests {
             notice: None,
             outside: None,
             event_runs: None,
+            ticket_sessions: None,
             home: None,
         }
     }
@@ -1124,6 +1169,41 @@ mod tests {
         let rows = with_event_runs(&[pool(3, vec![], queue)], (40, 8), event_runs(4, 5, 0));
         assert_eq!(rows.len(), 8);
         assert_eq!(text(&rows)[1], "event runs: 4 of 5 running");
+    }
+
+    #[test]
+    fn the_ticket_session_row_sits_under_the_event_runs() {
+        let pools = [pool(1, vec![], vec![])];
+        for (sessions, said, style) in [
+            (
+                TicketSessionsView::Counted { live: 4, cap: 5 },
+                "ticket sessions: 4 of 5 running",
+                Style::Plain,
+            ),
+            (
+                TicketSessionsView::Counted { live: 5, cap: 5 },
+                "ticket sessions: 5 of 5 running",
+                Style::Yellow,
+            ),
+            (
+                TicketSessionsView::Counted { live: 10, cap: 5 },
+                "ticket sessions: 10 of 5, over the cap",
+                Style::Yellow,
+            ),
+            (
+                TicketSessionsView::NotCounted,
+                "ticket sessions: not counted",
+                Style::Yellow,
+            ),
+        ] {
+            let mut context = context(GlyphSet::Ascii);
+            context.event_runs = event_runs(1, 5, 0);
+            context.ticket_sessions = Some(sessions);
+            let rows = frame(&pools, &context, (80, 24));
+            assert_eq!(text(&rows)[2], said);
+            assert_eq!(rows[2][0].style, style, "{said}");
+            assert_eq!(text(&rows)[3], "");
+        }
     }
 
     #[test]

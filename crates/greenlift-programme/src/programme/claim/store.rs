@@ -259,10 +259,29 @@ impl Store {
     /// does not parse counts while [`held`] says so. A directory that cannot
     /// be read is an error, never a count of 0.
     pub fn live_work_claims(&self, now: i64) -> Result<u32, ClaimError> {
+        self.count_live(now, None)
+    }
+
+    /// [`Self::live_work_claims`] without the claim on ticket `id` of
+    /// programme `key`: the sessions that stand beside one about to start on
+    /// that ticket. The same id under another key counts.
+    pub fn live_work_claims_without(
+        &self,
+        key: &ClaimKey,
+        id: &str,
+        now: i64,
+    ) -> Result<u32, ClaimError> {
+        self.count_live(now, Some((key, id)))
+    }
+
+    fn count_live(&self, now: i64, without: Option<(&ClaimKey, &str)>) -> Result<u32, ClaimError> {
         let ended: BTreeSet<String> = self.ended_sessions()?.into_iter().collect();
         let mut live = 0u32;
         for key in self.keys()? {
-            for record in read_all(&self.slug_dir(&key))?.values() {
+            for (id, record) in &read_all(&self.slug_dir(&key))? {
+                if without.is_some_and(|(left, ticket)| *left == key && ticket == id) {
+                    continue;
+                }
                 let over = matches!(
                     record,
                     ClaimRecord::Parsed(claim) if ended.contains(&claim.session)

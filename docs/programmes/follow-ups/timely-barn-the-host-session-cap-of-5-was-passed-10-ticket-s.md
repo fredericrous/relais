@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 lane = "factory"
 blocked_by = []
 repos = ["relais"]
@@ -57,3 +57,17 @@ The path that started the second 5 sessions is named from the claim log and run 
 - The cause of the event run count of 21 is either reproduced and fixed, or recorded as a pgrep artefact with its evidence.
 - The drive docs state that every start path asks the host cap.
 - Only after that fix lands: lift the orchestrator stop that this ticket's reason holds (the person's `relais orchestrator start`; this ticket does not do it).
+
+## Resolution
+
+gist: event runs relaunched tickets with `relais programme relaunch`, which never counted the host; every start path now asks the host cap, and a refused relaunch is queued for the drive.
+
+decided-by: agent (ADR-0080); reopen: set status = "open" in docs/programmes/follow-ups/timely-barn-the-host-session-cap-of-5-was-passed-10-ticket-s.md
+
+1. **The path.** The launch records name it. The first five sessions (02:07:14Z to 02:07:45Z) have one drive pass as `driver`. Each of the second five has an event run's session: lemon-cave `da0772f9`, blue-quartz `0dbab4c3`, blue-thorn `53aec7d0`, beige-pear `01b60fc8`, and chilly-oak `7d4f9a1c` (a homelab ticket, not a second clone of relais). Those five event runs started together at 02:07:46Z to 02:07:48Z and each ran `relaunch`, which read neither the claims nor the load.
+2. **The cap on every start path.** `relaunch` and a hand `launch` take a place under `orchestrator/starts.lock`, as the drive's walk does. With none they start nothing, exit 3 and say `host_full`, `load_high` or `starts_busy`. A refused event run answers `HELD wait: no host place`; the next pass releases the ticket and the walk starts it when a place is free. Decision: [ADR-0024](../../../.adr/records/0024-every-start-path-asks-the-host-cap.md).
+3. **The backlog test.** `a_backlog_of_relaunches_stays_under_the_session_cap` lifts a stop over 25 ended sessions whose event runs all relaunch, with a cap of 5. On the code before the fix it fails on the live claims; with it they never pass 5.
+4. **The two counts.** `relais slots` has a row, `ticket sessions: 5 of 5 running`, from the count capacity uses. A test holds it equal to the `ticket` rows of `relais programme holders`. Above the cap it reads `10 of 5, over the cap`.
+5. **The 21 event runs are a pgrep artefact.** The command was `pgrep -fl '^claude -p You are a model run' | wc -l`; `-l` prints the whole multi-line brief. One process carrying the brief of run `7d4f9a1c` gives 1 process and 21 lines. By the `.err` and `.exit` files that run was the only one alive at 02:31Z. The event run cap held.
+
+Plan: [every start path asks the host cap](../../plans/2026-12-25-host-cap-on-every-start.md). The orchestrator stop is not lifted by this ticket; lift it once a release with this fix is installed.

@@ -61,12 +61,36 @@ case "$brief" in
       printf '{"type":"result","is_error":true,"session_id":"%s","result":"rate limited"}\n' "$sid"
       exit 1
     fi
+    if [ -n "$FAKE_RELAUNCH" ]; then
+      set -- $(printf '%s' "$brief" | sed -n 's/.*`relais programme relaunch \([^ ]*\) \([^ ]*\) --session \([^ `]*\)`.*/\1 \2 \3/p' | head -1)
+      if [ -n "$3" ]; then
+        if ! "$FAKE_RELAUNCH" programme relaunch "$1" "$2" --session "$3" > /dev/null 2>&1; then
+          printf '{"type":"result","is_error":false,"session_id":"%s","result":"full\\nHELD wait: no host place"}\n' "$sid"
+          exit 0
+        fi
+      fi
+    fi
     if [ -n "$FAKE_HELD_RUNS" ]; then
       printf '{"type":"result","is_error":false,"session_id":"%s","result":"read\\nHELD person: a secret"}\n' "$sid"
       exit 0
     fi
     printf '{"type":"result","is_error":false,"session_id":"%s","result":"done\\nDONE none"}\n' "$sid"
     ;;
+  *"Do ticket "*)
+    # With `FAKE_TICKETS` set a ticket session runs until the test ends it.
+    if [ -n "$FAKE_TICKETS" ]; then
+      tries=0
+      while [ ! -e "$FAKE_DIR/end-$sid" ] && [ -d "$FAKE_DIR" ] && [ "$tries" -lt 600 ]; do
+        tries=$((tries + 1))
+        sleep 0.1
+      done
+      printf '{"type":"result","is_error":false,"session_id":"%s","result":"I stopped"}\n' "$sid"
+      exit 0
+    fi
+    ;;
+esac
+case "$brief" in
+  "You are a model run of the relais tick"*) ;;
   *"Do ticket t1 "*) printf '{"type":"result","is_error":false,"session_id":"%s","result":"finished\\nDONE 11"}\n' "$sid" ;;
   *"Do ticket t3 "*) printf '{"type":"result","is_error":false,"session_id":"%s","result":"stuck\\nHELD needs a secret"}\n' "$sid" ;;
   *) printf '{"type":"result","is_error":false,"session_id":"%s","result":"I stopped"}\n' "$sid" ;;
@@ -2513,4 +2537,362 @@ fn a_backlog_left_by_a_stop_drains_under_the_event_run_cap() {
     assert_eq!(handled, sessions, "one run for each event");
     world.wait_for_runs(world.event_runs_recorded().len());
     assert_eq!(world.ticket_runs(), 25, "{}", world.runs());
+}
+
+/// The launch records of the sessions a relaunch or a walk started, past the
+/// seeded ones, as `(slug, ticket, session)`.
+fn started_sessions(world: &World) -> Vec<(String, String, String)> {
+    use greenlift_programme::programme::launch::record;
+    std::fs::read_dir(record::launches_dir(&world.state))
+        .expect("launches")
+        .flatten()
+        .filter(|entry| entry.path().extension().is_some_and(|x| x == "json"))
+        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+        .filter_map(|text| serde_json::from_str::<Value>(&text).ok())
+        .filter(|record| record["driver"].is_string() && record["driver"] != "seed")
+        .map(|record| {
+            let field = |name: &str| record[name].as_str().expect("field").to_string();
+            (field("slug"), field("ticket"), field("session"))
+        })
+        .collect()
+}
+
+fn live_claims(world: &World) -> u32 {
+    let store = greenlift_programme::programme::claim::Store::in_state_dir(&world.state);
+    store
+        .live_work_claims(chrono::Utc::now().timestamp())
+        .expect("claims")
+}
+
+#[test]
+fn a_backlog_of_relaunches_stays_under_the_session_cap() {
+    let world = World::new("relaunch-backlog");
+    let slugs = ["p1", "p2", "p3", "p4", "p5"];
+    let tickets: &[(&str, &str)] = &[("t1", ""), ("t2", ""), ("t3", ""), ("t4", ""), ("t5", "")];
+    let maps: Vec<MapFixture<'_>> = slugs.map(|slug| (slug, APPROVED, tickets)).to_vec();
+    world.set_maps(&maps);
+    seed_ended_sessions(&world, &slugs, tickets.len());
+    let orchestrator = |args: &[&str]| {
+        let out = world
+            .relais()
+            .arg("orchestrator")
+            .args(args)
+            // `start` measures the spend: never of the person's transcripts.
+            .env("HOME", &world.root)
+            .output()
+            .expect("relais runs");
+        assert!(out.status.success(), "{}", text(&out.stderr));
+    };
+    let pass = || {
+        let out = world
+            .command(&[
+                "drive",
+                "--all",
+                "--root",
+                world.root.to_str().expect("utf8"),
+            ])
+            .env("GREENGATE_HOST_SLOTS", "3")
+            .env("FAKE_RELAUNCH", BIN)
+            .env("FAKE_TICKETS", "1")
+            .output()
+            .expect("relais runs");
+        let stdout = text(&out.stdout);
+        assert!(out.status.success(), "{stdout}\n{}", text(&out.stderr));
+        stdout
+    };
+    orchestrator(&["stop", "--reason", "test"]);
+    let stopped = pass();
+    assert!(world.event_runs_recorded().is_empty(), "{stopped}");
+    assert_eq!(live_claims(&world), 0, "{stopped}");
+    orchestrator(&["start"]);
+    let mut ended = std::collections::BTreeSet::new();
+    let mut released = Vec::new();
+    let mut passes = 0;
+    while ended.len() < 25 {
+        passes += 1;
+        assert!(passes <= 40, "{} of 25 after 40 passes", ended.len());
+        let stdout = pass();
+        released.extend(
+            stdout
+                .lines()
+                .filter(|line| line.contains(": no host place; starts when one is free"))
+                .map(str::to_string),
+        );
+        assert!(live_claims(&world) <= 5, "{stdout}");
+        world.wait_for_runs_gone();
+        assert!(live_claims(&world) <= 5, "{stdout}");
+        // The second pass sees a full host; from then on the running
+        // sessions finish and close their tickets after every pass.
+        if passes < 2 {
+            continue;
+        }
+        let running: Vec<_> = started_sessions(&world)
+            .into_iter()
+            .filter(|(_, _, session)| !ended.contains(session))
+            .collect();
+        for (slug, id, _) in &running {
+            let path = world.repo().join(format!("docs/programmes/{slug}/{id}.md"));
+            let open = std::fs::read_to_string(&path).expect("ticket");
+            std::fs::write(
+                &path,
+                open.replace("status = \"open\"", "status = \"closed\""),
+            )
+            .expect("close");
+        }
+        if running.is_empty() {
+            continue;
+        }
+        git(&world.repo(), &["commit", "-q", "-am", "close"]);
+        git(&world.repo(), &["push", "-q", "origin", "main"]);
+        git(&world.repo(), &["fetch", "-q", "origin"]);
+        for (_, _, session) in running {
+            std::fs::write(world.out.join(format!("end-{session}")), "").expect("end");
+            ended.insert(session);
+        }
+        let launches = world.state.join("launches");
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while ended.iter().any(|session| {
+            !std::fs::metadata(launches.join(format!("{session}.exit")))
+                .is_ok_and(|meta| meta.len() > 0)
+        }) {
+            assert!(Instant::now() < deadline, "the sessions did not end");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+    let started = started_sessions(&world);
+    let tickets_started: std::collections::BTreeSet<_> =
+        started.iter().map(|(slug, id, _)| (slug, id)).collect();
+    assert_eq!((started.len(), tickets_started.len()), (25, 25));
+    let event_runs: Vec<_> = world
+        .event_runs_recorded()
+        .into_iter()
+        .filter(|(_, run)| run["kind"] == "ended")
+        .collect();
+    assert_eq!(event_runs.len(), 25, "one run for each ticket");
+    for (event, run) in &event_runs {
+        assert_eq!(run["attempts"], 1, "{event}: {run}");
+        assert!(
+            run["earlier"].as_array().is_none_or(Vec::is_empty),
+            "{event}: {run}"
+        );
+        assert_eq!(run["waits"].as_u64().unwrap_or(0), 0, "{event}: {run}");
+    }
+    // A line starts with its programme, then names the ticket: no ticket was
+    // released twice. The second pass sees a full host, so its five event
+    // runs at least were refused.
+    let pairs: std::collections::BTreeSet<_> = released.iter().collect();
+    assert_eq!(pairs.len(), released.len(), "{released:?}");
+    assert!(released.len() >= 5, "{released:?}");
+    let marked = event_runs
+        .iter()
+        .filter(|(_, run)| run["place_released"] == true)
+        .count();
+    assert_eq!(marked, released.len(), "{released:?}");
+}
+
+/// The run that answered for t2's stranded branch.
+const REFUSED: &str = "00000000-0000-4000-8000-0000000000f2";
+
+/// A world where t2's branch is parked and the event run for it has answered
+/// `answer`: the programme's state directory and the event's key.
+fn refused_stranded(tag: &str, t2: &str, answer: &str, waits: u32) -> (World, PathBuf, String) {
+    let (world, _, state_dir) = held_t1(tag);
+    let repo = world.repo();
+    git(&repo, &["checkout", "-q", "-b", "prog/p/t2"]);
+    // Idle for days: the pass reads the branch as parked.
+    let commit = git_command(&repo)
+        .args(["-c", "user.name=test", "-c", "user.email=test@example.com"])
+        .args(["-c", "core.hooksPath=/dev/null"])
+        .args(["-c", "commit.gpgsign=false"])
+        .args(["commit", "-q", "--allow-empty", "-m", "work"])
+        .env("GIT_COMMITTER_DATE", "2026-01-01T00:00:00Z")
+        .status()
+        .expect("git runs");
+    assert!(commit.success());
+    let tip = git_command(&repo)
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .expect("git runs");
+    let key = format!("stranded:t2:{}", text(&tip.stdout).trim());
+    git(&repo, &["push", "-q", "origin", "prog/p/t2"]);
+    git(&repo, &["checkout", "-q", "main"]);
+    std::fs::write(world.map_dir().join("t2.md"), t2).expect("ticket");
+    git(&repo, &["commit", "-q", "--allow-empty", "-am", "t2"]);
+    git(&repo, &["push", "-q", "origin", "main"]);
+    for file in std::fs::read_dir(world.state.join("launches"))
+        .expect("launches")
+        .flatten()
+    {
+        let record = std::fs::read_to_string(file.path()).unwrap_or_default();
+        if record.contains("\"ticket\":\"t2\"") || record.contains("\"ticket\": \"t2\"") {
+            std::fs::remove_file(file.path()).expect("removed");
+        }
+    }
+    let runs = state_dir.join("runs");
+    std::fs::write(runs.join(format!("{REFUSED}.exit")), "0\n").expect("exit");
+    let result = serde_json::json!({
+        "type": "result", "is_error": false, "session_id": REFUSED, "result": answer,
+    });
+    std::fs::write(runs.join(format!("{REFUSED}.json")), result.to_string()).expect("result");
+    edit_store(&world, |store| {
+        store["events"][&key] = serde_json::json!({
+            "session": REFUSED, "state": "started", "kind": "ended", "ticket": "t2",
+            "started_at": chrono::Utc::now().timestamp(), "pid": null,
+            "process_start": null, "waits": waits
+        });
+    });
+    (world, state_dir, key)
+}
+
+/// The `ticket_held` pages of the event `key`.
+fn pages_of(world: &World, key: &str) -> usize {
+    std::fs::read_to_string(world.state.join("orchestrator/events.jsonl"))
+        .unwrap_or_default()
+        .lines()
+        .filter(|line| line.contains("\"ticket_held\"") && line.contains(key))
+        .count()
+}
+
+const RELEASE_LINE: &str = "released t2: no host place; starts when one is free";
+
+#[test]
+fn a_refused_stranded_ticket_is_released_and_launched_once() {
+    let (world, state_dir, key) = refused_stranded(
+        "refused-stranded",
+        &ticket("open", "", "Two"),
+        "full\nHELD wait: no host place",
+        0,
+    );
+    let mut said = String::new();
+    for _ in 0..4 {
+        let out = world.drive(&[]);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        let stdout = text(&out.stdout);
+        // A session this pass started ends before the next pass reads it.
+        if let Some(line) = stdout.lines().find(|line| line.starts_with("launched t2 ")) {
+            let session = line.split_whitespace().nth(2).expect("session");
+            let exit = world.state.join("launches").join(format!("{session}.exit"));
+            let deadline = Instant::now() + Duration::from_secs(20);
+            while !std::fs::metadata(&exit).is_ok_and(|meta| meta.len() > 0) {
+                assert!(Instant::now() < deadline, "the session did not end");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+        said.push_str(&stdout);
+    }
+    assert_eq!(said.matches(RELEASE_LINE).count(), 1, "{said}");
+    assert_eq!(said.matches("launched t2").count(), 1, "{said}");
+    // The new session's own end made an event.
+    assert_eq!(said.matches("event ended t2").count(), 1, "{said}");
+    let entry = store_of(&state_dir)["events"][&key].clone();
+    assert_eq!(entry["session"], REFUSED, "{entry}");
+    assert_eq!(entry["place_released"], true, "{entry}");
+}
+
+#[test]
+fn a_launch_after_the_refused_run_clears_its_release() {
+    use greenlift_programme::programme::claim::repo_key;
+    use greenlift_programme::programme::launch::record;
+    let (world, state_dir, key) = refused_stranded(
+        "refused-then-launched",
+        &ticket("open", "", "Two"),
+        "HELD wait: no host place",
+        0,
+    );
+    let now = chrono::Utc::now().timestamp();
+    edit_store(&world, |store| {
+        store["events"][&key]["started_at"] = (now - 100).into();
+    });
+    let session = "00000000-0000-4000-8000-0000000000f3";
+    let launches = record::launches_dir(&world.state);
+    let common = std::fs::canonicalize(world.repo().join(".git")).expect("git dir");
+    record::write(
+        &launches,
+        &record::LaunchRecord {
+            version: record::RECORD_VERSION,
+            repo: "alpha".into(),
+            repo_key: repo_key(&common),
+            slug: "p".into(),
+            ticket: "t2".into(),
+            session: session.into(),
+            driver: "seed".into(),
+            pid: Some(std::process::id()),
+            started: Some("gone".into()),
+            launcher_pid: None,
+            launched_at: now - 50,
+            actor: false,
+            resume: None,
+            heartbeat: None,
+            claimed_at: None,
+        },
+    )
+    .expect("launch record");
+    let result = serde_json::json!({
+        "type": "result", "is_error": false, "session_id": session,
+        "result": "stuck\nHELD needs a secret",
+    });
+    std::fs::write(record::result_path(&launches, session), result.to_string()).expect("result");
+    let out = world.drive(&[]);
+    let stdout = text(&out.stdout);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(stdout.contains("event held t2"), "{stdout}");
+    let store = store_of(&state_dir);
+    assert!(store["released"]["t2"].is_null(), "{store}");
+}
+
+#[test]
+fn a_done_entry_answering_no_host_place_keeps_the_ordinary_backoff() {
+    let (world, state_dir, key) = refused_stranded(
+        "refused-done",
+        &ticket("open", "", "Two"),
+        "HELD wait: no host place",
+        0,
+    );
+    edit_store(&world, |store| {
+        store["events"][&key]["kind"] = "done".into();
+        store["events"][&key]["started_at"] = (chrono::Utc::now().timestamp() - 2 * 86_400).into();
+    });
+    let out = world.drive(&[]);
+    let stdout = text(&out.stdout);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(!stdout.contains(RELEASE_LINE), "{stdout}");
+    let store = store_of(&state_dir);
+    assert!(store["released"]["t2"].is_null(), "{store}");
+    let entry = &store["events"][&key];
+    assert!(entry["place_released"].is_null(), "{entry}");
+    // The wait's own re-run.
+    assert_eq!(entry["waits"], 1, "{entry}");
+}
+
+#[test]
+fn a_released_ticket_that_cannot_start_yet_is_not_paged() {
+    let due = ticket("open", "", "Two").replacen(
+        "status = \"open\"\n",
+        "status = \"open\"\ndue = \"2999-01-01\"\n",
+        1,
+    );
+    let (world, _, key) = refused_stranded("refused-due", &due, "HELD wait: no host place", 5);
+    let out = world.drive(&[]);
+    let stdout = text(&out.stdout);
+    assert!(stdout.contains(RELEASE_LINE), "{stdout}");
+    assert!(!stdout.contains("launched t2"), "{stdout}");
+    assert_eq!(pages_of(&world, &key), 0, "{stdout}");
+}
+
+#[test]
+fn a_wait_worded_otherwise_keeps_the_ordinary_backoff() {
+    let (world, state_dir, key) = refused_stranded(
+        "refused-otherwise",
+        &ticket("open", "", "Two"),
+        "HELD wait: no host placement",
+        0,
+    );
+    let out = world.drive(&[]);
+    let stdout = text(&out.stdout);
+    assert!(!stdout.contains("released t2"), "{stdout}");
+    assert!(!stdout.contains("launched t2"), "{stdout}");
+    assert_eq!(pages_of(&world, &key), 0, "{stdout}");
+    let store = store_of(&state_dir);
+    assert_eq!(store["events"][&key]["session"], REFUSED, "{store}");
+    assert!(store["released"]["t2"].is_null(), "{store}");
 }

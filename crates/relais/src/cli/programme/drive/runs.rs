@@ -216,7 +216,9 @@ impl Pass<'_> {
             };
             // A `HELD wait` with re-runs left is not paged: the tick runs it
             // again (t45).
-            let waiting = drive::wait_pending(entry, hold_class_of(entry, &runs_dir))
+            // One that released its ticket is the walk's to start.
+            let waiting = entry.place_released
+                || drive::wait_pending(entry, hold_class_of(entry, &runs_dir))
                 || red_waits.contains(key);
             let held = entry.state == RunState::Started
                 && !entry.emitted

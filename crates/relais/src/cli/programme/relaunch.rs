@@ -1,17 +1,19 @@
 //! `relais programme relaunch`: the claim and the detached launch of a held
 //! ticket, as one command (mechanical-verbs t10). It adds no policy: the
 //! pause, tick-driven and kill-switch refusals are `claim`'s and `launch`'s
-//! own, and it never steals a claim.
+//! own, and it never steals a claim. It takes one of the host's places for
+//! the session it starts ([`super::host_place`]).
 
 use std::path::Path;
 
 use greenlift_programme::programme::claim;
 use serde_json::json;
 
-use super::launch::release_claim;
+use super::host_place;
+use super::launch::{launch_counted, release_claim};
 use super::{
-    claim_command, claim_store, claim_target, launch_command, now_unix, print_stdout,
-    writing_session, CliError, CliOutcome, Format, LaunchArgs,
+    claim_command, claim_store, claim_target, dir_argument, launch_command, now_unix, print_stdout,
+    shell_quote, tick_driven, writing_session, CliError, CliOutcome, Format, LaunchArgs, Loaded,
 };
 
 /// What `relaunch` was asked for.
@@ -20,6 +22,29 @@ pub(crate) struct RelaunchArgs<'a> {
     pub(crate) id: &'a str,
     pub(crate) dir: Option<&'a Path>,
     pub(crate) session: Option<&'a str>,
+}
+
+/// Whether `claim` or `launch` will refuse the ticket for a reason of its
+/// own: the pause, the map's status, a tick-driven map or the kill switch.
+/// Such a stop keeps its own output, so no place is asked for.
+fn refused_elsewhere(loaded: &Loaded, slug: &str, id: &str, state_dir: &Path) -> bool {
+    use greenlift_programme::programme::{drive, orchestrator};
+    loaded.paused.is_some()
+        || loaded.map.claim_refusal().is_some()
+        || (tick_driven(&loaded.map) && !drive::permitted(slug, id))
+        || orchestrator::stopped(state_dir).is_some()
+}
+
+/// The command that asks again, with the flags given.
+fn retry_line(args: &RelaunchArgs<'_>, id: &str) -> String {
+    let session = args.session.map_or_else(String::new, |session| {
+        format!(" --session {}", shell_quote(session))
+    });
+    format!(
+        "relais programme relaunch {} {id}{}{session}",
+        args.slug,
+        dir_argument(args.dir)
+    )
 }
 
 /// Prints the facts of a ticket that stays as it is, as one JSON line.
@@ -70,11 +95,36 @@ pub(crate) fn relaunch_command(args: &RelaunchArgs<'_>) -> Result<CliOutcome, Cl
             }));
         }
     }
+    let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
+    // Held until the claim below is written, so the claims never pass the cap.
+    let place = if refused_elsewhere(&loaded, slug, id, &state_dir) {
+        None
+    } else {
+        match host_place::ask(&state_dir, &store, &state.key, id)? {
+            host_place::Asked::Place(lock) => Some(lock),
+            host_place::Asked::Interrupted(signal) => {
+                return Ok(super::drive::signal_outcome(signal))
+            }
+            host_place::Asked::Refused(refused) => {
+                eprintln!("relais: {} {slug} {id}: {}", state.repo, refused.reason());
+                eprintln!("next: {}", retry_line(args, id));
+                return stop(&refused.facts(&state.repo, slug, id));
+            }
+        }
+    };
     let claimed = claim_command(slug, id, args.dir, Some(&session), claim::Contest::Refuse)?;
+    // With no place taken here, a refusal that has since lifted leaves
+    // `launch` to ask for one itself.
+    let launch = if place.is_some() {
+        launch_counted
+    } else {
+        launch_command
+    };
+    drop(place);
     if !matches!(claimed, CliOutcome::Accepted) {
         return Ok(claimed);
     }
-    let launched = launch_command(&LaunchArgs {
+    let launched = launch(&LaunchArgs {
         slug,
         id,
         dir: args.dir,

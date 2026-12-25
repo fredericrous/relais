@@ -35,7 +35,7 @@ fn count(slot_count: usize) -> u32 {
 }
 
 /// The laptop's slots under `settings`, or why none can be read.
-fn read_slots(settings: &SlotSettings) -> Result<Slots, NoSlots> {
+pub(super) fn read_slots(settings: &SlotSettings) -> Result<Slots, NoSlots> {
     let (dir, sizing, machine) = resolve_host_pool(settings)?;
     // A busy admission lock is not an error: the crate then reads every
     // slot's record without probing, so `held_by_others` can only be high.
@@ -64,7 +64,7 @@ fn unjudged(error: &SlotsReadError) -> String {
 }
 
 /// [`judge_load`], a pool that cannot be read being unknown, with a warning.
-fn read_load_gate(settings: &SlotSettings) -> LoadGate {
+pub(super) fn read_load_gate(settings: &SlotSettings) -> LoadGate {
     judge_load(settings).unwrap_or_else(|error| {
         eprintln!("{}", unjudged(&error));
         LoadGate::Unknown

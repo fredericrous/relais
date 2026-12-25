@@ -20,7 +20,9 @@ pub struct Said<'a> {
 /// start its session: the cause passes by itself, so the tick tries again.
 pub(super) const LAUNCH_FAILED_RULE: &str = "When `relais programme relaunch` prints \
 `\"stopped\":\"launch_failed\"`, change nothing and end with `HELD wait: launch failed`: the tick runs you \
-again later.";
+again later. When it prints `\"stopped\":\"host_full\"`, `\"load_high\"` or \
+`\"starts_busy\"`, change nothing and end with `HELD wait: no host place`: the tick starts the ticket \
+when a place is free.";
 
 /// The closing `left:` line a fold ends with, read back by [`parse_left`].
 pub(super) const LEFT_LINE: &str = "one plain ASCII line `left: none` or `left: filed <ids|-> ; hitl <ids|->` \

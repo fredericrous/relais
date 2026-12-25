@@ -120,6 +120,17 @@ pub fn hold_class(answer: &str) -> Option<HoldClass> {
 /// with any text after it: the one wait the main-red guard lifts, not the
 /// backoff.
 pub fn waits_on_main_red(answer: &str) -> bool {
+    waits_on(answer, "main red")
+}
+
+/// Whether the answer's `HELD` line is `HELD wait: no host place`, read as
+/// [`waits_on_main_red`] reads its own: the wait a release ends.
+pub fn waits_on_host_place(answer: &str) -> bool {
+    waits_on(answer, "no host place")
+}
+
+/// Whether the last line is `HELD wait: <fixed>`, `fixed` ASCII.
+fn waits_on(answer: &str, fixed: &str) -> bool {
     let Some(last) = answer
         .lines()
         .rev()
@@ -143,11 +154,11 @@ pub fn waits_on_main_red(answer: &str) -> bool {
         return false;
     }
     let reason = rest[5..].trim_start();
-    // "main red", then the end or a non-letter: "main redo" is another reason.
+    // `fixed`, then the end or a non-letter: "main redo" is another reason.
     reason
-        .get(..8)
-        .is_some_and(|word| word.eq_ignore_ascii_case("main red"))
-        && !reason[8..].starts_with(|c: char| c.is_alphanumeric())
+        .get(..fixed.len())
+        .is_some_and(|word| word.eq_ignore_ascii_case(fixed))
+        && !reason[fixed.len()..].starts_with(|c: char| c.is_alphanumeric())
 }
 
 /// How many times a `HELD wait` event is run again before it pages.
@@ -173,7 +184,7 @@ pub fn wait_due(entry: &Entry, class: Option<HoldClass>, now: i64) -> bool {
 
 /// Whether a `HELD wait` answer still has re-runs left, so it does not page.
 pub fn wait_pending(entry: &Entry, class: Option<HoldClass>) -> bool {
-    class == Some(HoldClass::Wait) && entry.waits < WAIT_RERUNS_MAX
+    !entry.place_released && class == Some(HoldClass::Wait) && entry.waits < WAIT_RERUNS_MAX
 }
 
 /// Whether a run that ended failed: an exit other than 0, or a result that

@@ -14,10 +14,11 @@ pub struct Store {
     /// What the budget brownout (t28) remembers between passes.
     #[serde(default, skip_serializing_if = "BudgetMemo::is_empty")]
     pub budget: BudgetMemo,
-    /// Tickets the person released with `rearm --held` (f280), each with
-    /// the Unix second of the release: the launches that started before it
-    /// no longer pin the ticket to their events. The pass that launches the
-    /// ticket removes it. An older relais that rewrites the store drops it.
+    /// Tickets released, by the person with `rearm --held` (f280) or by a
+    /// pass for an event run refused a host place, each with the Unix second
+    /// of the release: the launches that started before it no longer pin the
+    /// ticket to their events. The pass that launches the ticket removes it.
+    /// An older relais that rewrites the store drops it.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub released: BTreeMap<String, i64>,
 }
@@ -100,8 +101,9 @@ pub fn budget_hold(
 }
 
 impl Store {
-    /// Records that the person released `ticket` at `now`; false when it
-    /// was already released (the earlier release stands).
+    /// Records that `ticket` was released at `now`, by the person or for a
+    /// refused host place; false when it was already released (the earlier
+    /// release stands).
     pub fn release(&mut self, ticket: &str, now: i64) -> bool {
         if self.released.contains_key(ticket) {
             return false;

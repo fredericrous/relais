@@ -450,6 +450,11 @@ pub struct Entry {
     /// An older relais that rewrites the store drops it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub rerun: bool,
+    /// The run answered `HELD wait: no host place` and a pass released its
+    /// ticket for it: that answer releases nothing more, runs nothing again
+    /// and is not paged. An older relais that rewrites the store drops it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub place_released: bool,
 }
 
 /// A failed run of an event, kept when another run replaced it.
@@ -493,6 +498,7 @@ impl Entry {
             left_checked: false,
             waits: 0,
             rerun: false,
+            place_released: false,
         }
     }
 
@@ -816,6 +822,7 @@ mod tests {
             left_checked: false,
             waits: 0,
             rerun: false,
+            place_released: false,
         }
     }
 
@@ -1673,11 +1680,33 @@ mod tests {
                 text.contains("end with `HELD wait: launch failed`"),
                 "{text}"
             );
+            for stop in ["host_full", "load_high", "starts_busy"] {
+                assert!(text.contains(stop), "{text}");
+            }
+            assert!(
+                text.contains("end with `HELD wait: no host place`"),
+                "{text}"
+            );
         }
         assert_eq!(
             hold_class("HELD wait: launch failed"),
             Some(HoldClass::Wait)
         );
+    }
+
+    #[test]
+    fn only_no_host_place_is_the_wait_a_release_ends() {
+        for yes in ["HELD wait: no host place", "x\n`held wait: No Host Place.`"] {
+            assert!(waits_on_host_place(yes), "{yes}");
+        }
+        for no in [
+            "HELD wait: no host placement",
+            "HELD wait: host load",
+            "HELD person: no host place",
+            "HELD wait: no host place\nDONE 4",
+        ] {
+            assert!(!waits_on_host_place(no), "{no}");
+        }
     }
 
     #[test]

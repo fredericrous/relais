@@ -305,6 +305,13 @@ One pass, under the programme's drive lock (a busy lock skips the pass):
   A ticket session is never a subagent: it outlives the pass and has
   its own working directory. The panel and the implementation review still
   run on every ticket; their recorded verdicts are the audit record;
+- every start path asks the host cap (ADR-0024): this walk, `relais programme
+  relaunch` and a hand `relais programme launch` count the same live claims and
+  read the same load gate. With no place the two commands start nothing, exit 3
+  and say `host_full`, `load_high` or `starts_busy`. An event run refused this
+  way ends with `HELD wait: no host place`; the next pass releases its ticket,
+  and the walk starts it when a place is free, with no further model run and no
+  page. `relais slots` shows the count (`ticket sessions: 4 of 5 running`);
 - a model runs only for an event, as one fresh `claude -p` with the ticket
   file and the event as its whole context: a `DONE` goes to the small model
   (fold the closure, sort every leftover: file, decide or hold), a `HELD`, a session that ended with
