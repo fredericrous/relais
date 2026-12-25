@@ -1,1 +1,0 @@
-The git reads a drive pass makes itself now share 300 s for each map (`RELAIS_DRIVE_READS_WALL_SECS` sets 1 to 86400), where only each call was bounded. A map whose reads run past it fails with `programme git reads: timed out` and the command to time them by hand, `drive` exits 1, and the next map runs.

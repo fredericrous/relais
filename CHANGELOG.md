@@ -8,6 +8,14 @@ missing here.
 
 ## Unreleased
 
+## v0.125.0
+
+The git reads a drive pass makes itself now share 300 s for each map (`RELAIS_DRIVE_READS_WALL_SECS` sets 1 to 86400), where only each call was bounded. A map whose reads run past it fails with `programme git reads: timed out` and the command to time them by hand, `drive` exits 1, and the next map runs.
+
+The drive can start a ready ticket in a cluster actor instead of on this machine. Add `[resources] cluster_seats = <n>` and, per repository, `[drive.cluster.<repo>]` with `launcher = "/abs/path"`, `fork = "<owner>/<repo>"` and an optional `resume` command to machine.toml. An eligible ticket then takes a free seat before a place on this machine, also when this machine is full or loaded; a ticket that must stay says `place = "mac"`. The drive merges an actor's pull request itself (`greengate ship`) and folds the ticket as done. An actor that never started sends its ticket back to this machine for the rest of the UTC day. Without these settings nothing changes. An older relais refuses a machine.toml with `[drive.cluster]`, so remove the table before a downgrade.
+
+`relais programme launch --cluster` starts one ticket that way by hand, when a seat is free, `relais programme capacity --no-cluster` skips listing the actors, and `relais programme launches --json` gains `actor`, `cluster` and `unstarted`. Sessions in a cluster actor no longer count against the host session cap.
+
 ## v0.124.0
 
 A Ctrl-C or SIGTERM sent to `relais programme tick` or `drive` now ends the read probe it is waiting on at once, so the command exits within a few seconds instead of after up to 300 s; the map that was cut is reported as `skipped: interrupted`, not as failed. A claim, a launch and a release still run to their end before the command exits.
