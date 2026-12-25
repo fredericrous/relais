@@ -135,7 +135,8 @@ enum Launches {
     /// The tickets with a session at work.
     AtWork(BTreeSet<String>),
     /// A signal ended the probe: the reap stops here, and no map failed.
-    Cut,
+    /// `left` is what the kill left running, if anything.
+    Cut { left: Option<String> },
 }
 
 /// The tickets with a session at work, from how `programme launches --json`
@@ -148,11 +149,9 @@ fn read_launches(
     group: &greenlift_core::procs::GroupKill,
 ) -> Result<Launches, ProbeFailure> {
     if ended == greenlift_core::procs::Ended::Cancelled {
-        // A cut reap prints no error for this map, so this is said here.
-        if let Some(detail) = group.refusal() {
-            eprintln!("relais: launches {slug} interrupted; {detail}");
-        }
-        return Ok(Launches::Cut);
+        return Ok(Launches::Cut {
+            left: group.refusal().map(str::to_owned),
+        });
     }
     if ended == greenlift_core::procs::Ended::TimedOut {
         return Err(ProbeFailure::TimedOut {
@@ -332,7 +331,12 @@ pub(super) fn reap_collect(args: &ReapArgs<'_>) -> Result<(CliOutcome, Reaped), 
         }
         let at_work = match running(&slug, &dir) {
             Ok(Launches::AtWork(rows)) => rows,
-            Ok(Launches::Cut) => break,
+            Ok(Launches::Cut { left }) => {
+                if let Some(detail) = left {
+                    eprintln!("relais: launches {slug} interrupted; {detail}");
+                }
+                break;
+            }
             Err(probe) => {
                 let (kept, lines) =
                     skipped_map(&reap::Real, &programme.repo_dir, &slug, &closed, &probe);
@@ -737,7 +741,19 @@ mod tests {
     fn a_probe_cut_by_a_signal_is_no_probe_failure() {
         // Only a probe failure keeps worktrees with a gate (`skipped_map`).
         let read = read_launches("p", Ended::Cancelled, "", "", &GroupKill::Killed);
-        assert!(matches!(read, Ok(Launches::Cut)));
+        assert!(matches!(read, Ok(Launches::Cut { left: None })));
+    }
+
+    #[test]
+    fn a_cut_probe_carries_what_the_kill_left_running() {
+        let group = GroupKill::Refused {
+            detail: "still running after the kill: pid 7".to_string(),
+        };
+        let Ok(Launches::Cut { left }) = read_launches("p", Ended::Cancelled, "", "", &group)
+        else {
+            panic!("a cancelled probe is cut");
+        };
+        assert_eq!(left.as_deref(), Some("still running after the kill: pid 7"));
     }
 
     #[test]

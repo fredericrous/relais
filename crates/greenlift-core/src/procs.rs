@@ -600,7 +600,7 @@ pub fn kill_tree(child: &mut Child) -> io::Result<()> {
         // to stop, and its failure is the caller's to see.
         GroupKill::Refused { detail } => child
             .kill()
-            .map_err(|e| io::Error::new(e.kind(), format!("process group: {detail}; child: {e}"))),
+            .map_err(|e| io::Error::new(e.kind(), format!("{detail}; child: {e}"))),
     }
 }
 
