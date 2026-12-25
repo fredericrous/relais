@@ -1,0 +1,16 @@
+greengate-provenance-v1
+commit a0829c181d7bb5f958d2e2b50473bab422a6ccff
+tree e29d1de747fb8dddc8abdbaca036ad39ca80fc3d
+canon be58b659a5e984b88ca662878eb6431b2729deb2
+patch f41578366e9d3c359a0daff197d34a551aa53165
+plan docs/plans/2026-12-19-relais-rejoins-a-vanished-slot-line.md 0665f62bc5fa1357fad3fe5b720452c4bb878ddf06b1b7da58a0b2d19d2ad9b0
+review reviewed 3888612b0a8b367fec1b025ce607bc15085400af5a3e8de97abea6bf2c6b52b1
+preview not-required
+producer greenbelay 6.38.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAx9/TY6UE/Aao8FON8RyxGm+ISEQK0wI2Ilbp0EeXqR
+xk08OzkvmtmPNKw3eXXmq0olqPcsocQY3EgHTsUzkXCw==
+-----END SSH SIGNATURE-----
