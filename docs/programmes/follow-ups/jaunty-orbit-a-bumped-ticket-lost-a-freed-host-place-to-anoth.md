@@ -38,6 +38,8 @@ Two readings are fair, and the fix must pick one:
 
 The ticket's author's lean: 2, plus a bound on how long a bump may wait (a bump older than N hours with a budget block pages once). Holding a place for a disk that only a reap frees is a deadlock risk.
 
+**The person's decision (2026-12-25):** reading 2. Their words: "so something should say !". Keep the skip, and say why the bumped ticket waits: the journal line, `relais programme bumps` naming the block (`waits: worktree budget (relais allows 0)`), and the pass log naming the bumped ticket that was passed over. The bound on how long a bump may wait stays the author's lean; the implementer may pick N. They also called this ticket "an absolute priority"; it is bumped.
+
 Not established here: whether `in flight 4` were all legitimately running (the board shows several relais ticket worktrees held by the babysit session) or included stale launch records; `in_flight` counts the newest `Running` record per ticket (`worktree_budget.rs:296`), so a stale `Running` record would hold the budget at 0 for no reason.
 
 ## Look at
