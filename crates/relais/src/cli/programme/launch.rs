@@ -21,6 +21,7 @@ use super::super::ctx::out_line;
 use super::super::ctx::shared_state;
 
 use super::host_place;
+use super::repos::Brought;
 use super::{
     claim_io, claim_outcome, claim_store, claim_target, dir_argument, now_unix, paused_line,
     programme_error, resolve_dir, take_ticket, writing_session, CliError, CliOutcome, Fetch,
@@ -463,13 +464,7 @@ fn launch(args: &LaunchArgs<'_>, cap: HostCap) -> Result<CliOutcome, CliError> {
     };
     let id = id.as_str();
     if !state.open.contains_key(id) {
-        return Err(CliError::Usage {
-            detail: format!(
-                "{} {slug} {id}: no open ticket\nsee: relais programme show {}",
-                state.repo,
-                super::shell_quote(&programme_dir.to_string_lossy())
-            ),
-        });
+        return Err(not_open(&state.repo, slug, id, &programme_dir));
     }
     let place = SessionPlace::of(args.runs, &state.repo)?;
     // A pause stops new work (fleet-orchestrator t30): read before the kill
@@ -520,13 +515,18 @@ fn launch(args: &LaunchArgs<'_>, cap: HostCap) -> Result<CliOutcome, CliError> {
     // Held until the claim moves, so no removal starts in between. A pass has
     // done this before it claimed.
     let repositories = if greenlift_programme::programme::drive::in_pass() {
-        Vec::new()
+        Brought {
+            locks: Vec::new(),
+            waited: false,
+        }
     } else {
-        match hold_repositories(gate, &programme, id, &state_dir)? {
+        match hold_repositories(gate, &programme, args, &target, &state_dir)? {
             Ok(held) => held,
             Err(outcome) => return Ok(outcome),
         }
     };
+    // Read again: a wait for a repository may have passed.
+    let now = now_unix();
     match drivers_claim(&target, now)? {
         Ok(since) => target.claimed_at = Some(since),
         Err(refused) => return Ok(refused),
@@ -540,11 +540,28 @@ fn launch(args: &LaunchArgs<'_>, cap: HostCap) -> Result<CliOutcome, CliError> {
         if let Some(refused) = refused {
             return Ok(refused);
         }
-        // The wait for a place lasts up to a minute: a stop set meanwhile
-        // still starts nothing.
-        if let Some(refused) = stopped_refusal(&state_dir) {
-            return Ok(refused);
+    }
+    // Nothing read before a wait is trusted after it: a pause, a closure or a
+    // stop set meanwhile still starts nothing.
+    if repositories.waited {
+        let again = claim_target(gate, slug, dir, &target.store, now_unix())?;
+        if let Some(held) = again.paused {
+            return Ok(refuse_paused(
+                &target.store,
+                &target.state,
+                slug,
+                id,
+                &target.driver,
+                &held,
+                now_unix(),
+            ));
         }
+        if !again.state.open.contains_key(id) {
+            return Err(not_open(&target.repo, slug, id, &programme_dir));
+        }
+    }
+    if let Some(refused) = stopped_refusal(&state_dir) {
+        return Ok(refused);
     }
     // Read again: the record and the claim date the start, not the wait.
     let now = now_unix();
@@ -574,7 +591,7 @@ fn launch(args: &LaunchArgs<'_>, cap: HostCap) -> Result<CliOutcome, CliError> {
             return Err(error);
         }
     }
-    drop(repositories);
+    drop(repositories.locks);
     let plan_missing = ticket_plan_missing(gate, &programme.repo_dir, &target.repo, slug, id);
     let launch = Launch {
         session: session_id.clone(),
@@ -617,17 +634,29 @@ fn launch(args: &LaunchArgs<'_>, cap: HostCap) -> Result<CliOutcome, CliError> {
     )
 }
 
+/// The refusal of a ticket the map does not hold open.
+fn not_open(repo: &str, slug: &str, id: &str, programme_dir: &Path) -> CliError {
+    CliError::Usage {
+        detail: format!(
+            "{repo} {slug} {id}: no open ticket\nsee: relais programme show {}",
+            super::shell_quote(&programme_dir.to_string_lossy())
+        ),
+    }
+}
+
 /// Locks the repositories the ticket names and clones back the removed ones
 /// (t71). The launch's outcome, once said, when one cannot be there: nothing
 /// is claimed.
 fn hold_repositories(
     gate: &greenlift_programme::programme::gitgate::Gate,
     programme: &greenlift_programme::programme::load::Programme,
-    id: &str,
+    args: &LaunchArgs<'_>,
+    target: &Target<'_>,
     state_dir: &Path,
-) -> Result<Result<Vec<greenlift_programme::programme::repos::Held>, CliOutcome>, CliError> {
-    use super::repos::{Asker, Cloner};
+) -> Result<Result<Brought, CliOutcome>, CliError> {
+    use super::repos::{Asker, Cloner, Unmet};
     use greenlift_core::procs::interrupt;
+    let id = target.id;
     let interrupts = |error: std::io::Error| CliError::Operational {
         operation: "programme launch",
         cause: error.into(),
@@ -641,7 +670,8 @@ fn hold_repositories(
         (&greenlift_core::disk::StatvfsProbe, floor);
     // A stop during a clone ends git too; the session keeps the usual effect.
     interrupt::defer().map_err(interrupts)?;
-    let brought = Cloner::new(state_dir, &programme.root, disk, Asker::Person).bring_back(&names);
+    let brought =
+        Cloner::new(state_dir, &programme.root, disk, Asker::Person).bring_back_waiting(&names);
     interrupt::stop_deferring().map_err(interrupts)?;
     if let Some(signal) = interrupt::pending() {
         eprintln!("relais: {id} not launched: interrupted; nothing was claimed");
@@ -651,6 +681,9 @@ fn hold_repositories(
         Ok(held) => Ok(Ok(held)),
         Err(unmet) => {
             eprintln!("relais: {id} not launched: {}", unmet.line());
+            if matches!(unmet, Unmet::InUse(_)) {
+                eprintln!("next: {}", retry_as_given(args, id, &target.driver));
+            }
             Ok(Err(CliOutcome::OperationalFailure))
         }
     }

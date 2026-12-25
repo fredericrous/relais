@@ -195,6 +195,53 @@ impl World {
         std::fs::write(self.out.join(format!("p_{id}.go")), "").expect("gate");
     }
 
+    /// Waits until the session of every `(ticket, launcher)` has started and
+    /// its pid is recorded. A launcher that exits before its session started
+    /// fails the test at once, and so does the deadline; both stop the
+    /// launchers and print their stderr.
+    fn wait_for_starts(&self, deadline: Instant, launchers: &mut [(&str, Child)]) {
+        let started = |id: &str| self.out.join(format!("p_{id}.started")).exists();
+        loop {
+            let mut waiting = false;
+            let mut failed = None;
+            for (id, launcher) in launchers.iter_mut() {
+                if started(id) {
+                    continue;
+                }
+                waiting = true;
+                let status = launcher.try_wait().expect("launcher status");
+                // It may have started between the two looks.
+                if let Some(status) = status.filter(|_| !started(id)) {
+                    failed = Some(format!(
+                        "the launcher of {id} exited before its session started: {status}"
+                    ));
+                }
+            }
+            if !waiting {
+                break;
+            }
+            if failed.is_none() && Instant::now() >= deadline {
+                failed = Some("timed out waiting for the sessions to start".to_string());
+            }
+            if let Some(why) = failed {
+                let said: Vec<String> = launchers
+                    .iter_mut()
+                    .map(|(id, launcher)| format!("{id}: {}", stop(launcher)))
+                    .collect();
+                panic!("{why}\n{}", said.join("\n"));
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        // The launcher records the session's pid just after the spawn: a test
+        // that kills it sooner leaves a session nothing can follow.
+        self.wait_for("the pids in the launch records", deadline, || {
+            let rows = self.launches_json(DRIVER_A);
+            launchers
+                .iter()
+                .all(|(id, _)| row(&rows, id)["pid"].is_u64())
+        });
+    }
+
     fn wait_for(&self, what: &str, deadline: Instant, ready: impl Fn() -> bool) {
         while !ready() {
             assert!(Instant::now() < deadline, "timed out waiting for {what}");
@@ -205,6 +252,21 @@ impl World {
 
 fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
+}
+
+/// Stops `launcher` and its descendants when it still runs: its exit status
+/// and stderr.
+fn stop(launcher: &mut Child) -> String {
+    use std::io::Read;
+    if launcher.try_wait().expect("launcher status").is_none() {
+        kill_tree(launcher.id());
+    }
+    let status = launcher.wait().expect("reaped");
+    let mut said = String::new();
+    if let Some(mut stderr) = launcher.stderr.take() {
+        stderr.read_to_string(&mut said).expect("stderr");
+    }
+    format!("{status}\n{said}")
 }
 
 fn row<'a>(rows: &'a [Value], ticket: &str) -> &'a Value {
@@ -222,17 +284,13 @@ fn a_driver_clears_with_three_running_and_the_next_one_adopts_them() {
     let mut launchers = Vec::new();
     for id in ["t1", "t2", "t3"] {
         assert_eq!(world.claim(id, DRIVER_A), Some(0), "driver A claims {id}");
-        launchers.push(world.spawn_launch(id, DRIVER_A));
+        launchers.push((id, world.spawn_launch(id, DRIVER_A)));
     }
-    for id in ["t1", "t2", "t3"] {
-        world.wait_for(&format!("{id} to start"), deadline, || {
-            world.out.join(format!("p_{id}.started")).exists()
-        });
-    }
+    world.wait_for_starts(deadline, &mut launchers);
     // The clear: driver A's launch calls are stopped as Claude Code's
     // TaskStop stops a background call, the launcher and every descendant
     // it still has. The sessions are detached from that tree and go on.
-    for mut launcher in launchers {
+    for (_, mut launcher) in launchers {
         kill_tree(launcher.id());
         launcher.wait().expect("reaped");
     }
@@ -314,15 +372,9 @@ fn wait_reports_the_exit_status_of_a_session_that_lingers_after_its_result() {
     let deadline = Instant::now() + Duration::from_secs(60);
     assert_eq!(world.claim("t1", DRIVER_A), Some(0));
     std::fs::write(world.out.join("p_t1.linger"), "").expect("linger");
-    let mut launcher = world.spawn_launch("t1", DRIVER_A);
-    world.wait_for("t1 to start", deadline, || {
-        world.out.join("p_t1.started").exists()
-    });
-    // The launcher records the session's pid just after the spawn: kill it
-    // only then, so `wait` follows the session by its pid.
-    world.wait_for("t1's pid in its record", deadline, || {
-        row(&world.launches_json(DRIVER_A), "t1")["pid"].is_u64()
-    });
+    let mut launchers = [("t1", world.spawn_launch("t1", DRIVER_A))];
+    world.wait_for_starts(deadline, &mut launchers);
+    let [(_, mut launcher)] = launchers;
     kill_tree(launcher.id());
     launcher.wait().expect("reaped");
 
@@ -405,11 +457,10 @@ fn prune_drops_closed_tickets_and_keeps_an_open_report() {
 fn a_session_gone_with_its_claim_is_ended_and_wait_releases_it() {
     let world = World::new("gone");
     assert_eq!(world.claim("t1", DRIVER_A), Some(0));
-    let mut launcher = world.spawn_launch("t1", DRIVER_A);
+    let mut launchers = [("t1", world.spawn_launch("t1", DRIVER_A))];
     let deadline = Instant::now() + Duration::from_secs(30);
-    world.wait_for("t1 to start", deadline, || {
-        world.out.join("p_t1.started").exists()
-    });
+    world.wait_for_starts(deadline, &mut launchers);
+    let [(_, mut launcher)] = launchers;
     let rows = world.launches_json(DRIVER_B);
     let pid = row(&rows, "t1")["pid"].as_u64().expect("pid") as i32;
     // Launcher and session both die: no result, no SessionEnd.
@@ -571,13 +622,9 @@ fn a_record_that_cannot_be_written_is_a_warning_and_unreadable_launches_exit_1()
 fn running_session(world: &World, id: &str) -> u32 {
     let deadline = Instant::now() + Duration::from_secs(60);
     assert_eq!(world.claim(id, DRIVER_A), Some(0));
-    let mut launcher = world.spawn_launch(id, DRIVER_A);
-    world.wait_for("the session to start", deadline, || {
-        world.out.join(format!("p_{id}.started")).exists()
-    });
-    world.wait_for("its pid in the record", deadline, || {
-        row(&world.launches_json(DRIVER_A), id)["pid"].is_u64()
-    });
+    let mut launchers = [(id, world.spawn_launch(id, DRIVER_A))];
+    world.wait_for_starts(deadline, &mut launchers);
+    let [(_, mut launcher)] = launchers;
     let pid = row(&world.launches_json(DRIVER_A), id)["pid"]
         .as_u64()
         .expect("pid") as u32;

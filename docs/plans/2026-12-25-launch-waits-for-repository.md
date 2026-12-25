@@ -90,7 +90,7 @@ exits 1 every time and `t2.started` never appears; with nothing forced, 31 of
 
 ## Phases
 
-- [ ] Phase 1 — the wait, its tests and the note:
+- [x] Phase 1 — the wait, its tests and the note:
   `crates/relais/src/cli/programme/repos.rs`,
   `crates/relais/src/cli/programme/launch.rs`,
   `crates/relais/src/cli/mod.rs` (the `launch` and `relaunch` help: both
@@ -117,13 +117,13 @@ exits 1 every time and `t2.started` never appears; with nothing forced, 31 of
 | --- | --- | --- |
 | before: `launch t2` with the lock held elsewhere, 3 times | exit 1, t2 never starts | exit 1, 3 of 3 |
 | before: 60 worlds, 8 at a time, 3 launches each | refusals | 31 of 180 |
-| the new integration test without the fix | red | |
-| the same 60 worlds, 8 at a time, after | none refused | |
-| 24 worlds at a time, after | no repository refusal; claim-lock timeouts counted | |
-| the clear test 200 times in a row beside a CPU load | 200 pass; time per run no worse than before (7.3 to 8.6 s) | |
-| longest launch over the 60 worlds, 8 at a time | well under 60 s | |
-| SIGINT and SIGTERM during the wait | exit 130 and 143 at once, nothing claimed | |
-| kill switch, pause or ticket close during the wait | each refuses, no session starts | |
+| the new integration test without the fix | red | red with the wait set to zero: all 6 `wait` tests; with the re-reads off, the pause, close and `relaunch` kill-switch tests |
+| the same 60 worlds, 8 at a time, after | none refused | 0 of 180 refused |
+| 24 worlds at a time, after | no repository refusal; claim-lock timeouts counted | no repository refusal; 16 of 180 ended on the claim lock's 2 s bound |
+| the clear test 200 times in a row beside a CPU load | 200 pass; time per run no worse than before (7.3 to 8.6 s) | 222 of 222 passed beside a CPU load, host load 18 to 50 at the end of each batch, at most 25.4 s; interleaved on a calmer host: 9.7 s before, 10.1 s after, means of 8 runs each |
+| longest launch over the 60 worlds, 8 at a time | well under 60 s | 7.1 s for a world's three claims and launches together |
+| SIGINT and SIGTERM during the wait | exit 130 and 143 at once, nothing claimed | 130 and 143, `nothing was claimed`, with the lock still held |
+| kill switch, pause or ticket close during the wait | each refuses, no session starts | exit 3, 8 and 2, no session, no launch record |
 
 ## Rollback
 
@@ -136,5 +136,17 @@ Revert the commit: a launch tries once again.
   refusal. decided-by: agent (ADR-0080).
 - 2026-12-25: wait over a shared lock for launches, because the holder may also
   clone, which must stay exclusive.
+- 2026-12-25: the relais run `run-6637507133ebb-12149` wrote the candidate and
+  ended `budget_exhausted` after queueing for host slots; its one failure was
+  `a_queue_does_not_spend_the_work_budget`, a known flake (follow-ups
+  `smart-belfry`). The candidate was applied by hand and checked here.
+- 2026-12-25: the start wait also waits for the session's pid in the launch
+  record, because a launcher killed between the spawn and that write leaves a
+  session with no pid, the next race in the same test.
+
+## Outcome
+
+Two hand launches on one repository no longer refuse each other, and a clear
+test whose launcher ends early says why at once.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=2f2661da913a -->

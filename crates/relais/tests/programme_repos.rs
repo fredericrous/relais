@@ -135,6 +135,12 @@ impl World {
     }
 
     fn command(&self, args: &[&str]) -> Command {
+        let mut command = self.relais();
+        command.arg("programme").args(args);
+        command
+    }
+
+    fn relais(&self) -> Command {
         let mut command = Command::new(BIN);
         for (key, _) in std::env::vars_os() {
             let name = key.to_string_lossy();
@@ -144,8 +150,6 @@ impl World {
         }
         let path = std::env::var("PATH").unwrap_or_default();
         command
-            .arg("programme")
-            .args(args)
             .current_dir(&self.base)
             .env("RELAIS_HERDR", "off")
             .env("PATH", format!("{}/bin:{path}", self.base.display()))
@@ -787,4 +791,177 @@ fn a_reap_reads_a_map_only_a_linked_worktree_holds() {
     let (code, stdout, stderr) = world.run(&["reap", "--all"]);
     assert_eq!(code, 0, "{stdout}{stderr}");
     assert!(!stderr.contains("relais: reap"), "{stderr}");
+}
+
+const DRIVER: &str = "0a000000-0000-4000-8000-000000000001";
+const WAITING: &str = "relais: alpha is in use by a removal or another start; waiting up to 60 s";
+
+/// `alpha` with the open ticket `t1`, on a map a hand launch may start.
+fn hand_world(tag: &str) -> (World, PathBuf) {
+    let world = World::new(tag);
+    let map = "# Demo\n\n## Destination\n\nShip it.\n";
+    let alpha = world.repository("alpha", &[("map", map), ("t1", &ticket(""))]);
+    (world, alpha)
+}
+
+fn claimed(world: &World, dir: &str) {
+    let (code, _, stderr) = world.run(&["claim", "p", "t1", "--dir", dir, "--session", DRIVER]);
+    assert_eq!(code, 0, "{stderr}");
+}
+
+/// Runs `args` while the test holds `alpha`'s lock, calls `meanwhile` once
+/// the command says it waits, then lets the lock go unless `keep`. The exit
+/// code, stdout and the whole of stderr.
+fn during_the_wait(
+    world: &World,
+    alpha: &Path,
+    args: &[&str],
+    keep: bool,
+    meanwhile: impl FnOnce(u32),
+) -> (i32, String, String) {
+    use std::io::{BufRead, BufReader, Read};
+    let held = world.repos().hold(alpha).expect("lock").expect("free");
+    let mut child = world
+        .command(args)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("relais runs");
+    let mut stderr = BufReader::new(child.stderr.take().expect("stderr"));
+    let mut heard = String::new();
+    while !heard.contains(WAITING) {
+        let read = stderr.read_line(&mut heard).expect("stderr");
+        assert!(read > 0, "ended without waiting: {heard}");
+    }
+    meanwhile(child.id());
+    let held = keep.then_some(held);
+    stderr.read_to_string(&mut heard).expect("stderr");
+    let out = child.wait_with_output().expect("ends");
+    drop(held);
+    assert_eq!(heard.matches(WAITING).count(), 1, "{heard}");
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+    (out.status.code().unwrap_or(-1), stdout, heard)
+}
+
+fn assert_no_session(world: &World, stderr: &str) {
+    assert!(!stderr.contains("relais: launching"), "{stderr}");
+    let records =
+        std::fs::read_dir(world.base.join("state/launches")).map_or(0, |entries| entries.count());
+    assert_eq!(records, 0, "{stderr}");
+}
+
+#[test]
+fn a_hand_launch_waits_for_a_held_repository_and_then_starts() {
+    let (world, alpha) = hand_world("wait");
+    let dir = alpha.join("docs/programmes/p");
+    let dir = dir.to_string_lossy();
+    claimed(&world, &dir);
+    let launch = ["launch", "p", "t1", "--dir", &dir, "--driver", DRIVER];
+    let (code, stdout, stderr) = during_the_wait(&world, &alpha, &launch, false, |_| {});
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(stdout.contains("DONE 1"), "{stdout}{stderr}");
+}
+
+#[test]
+fn a_signal_ends_the_wait_for_a_repository_with_nothing_claimed() {
+    for (signal, expected) in [("INT", 130), ("TERM", 143)] {
+        let (world, alpha) = hand_world(&format!("wait-{signal}"));
+        let dir = alpha.join("docs/programmes/p");
+        let dir = dir.to_string_lossy();
+        claimed(&world, &dir);
+        let launch = ["launch", "p", "t1", "--dir", &dir, "--driver", DRIVER];
+        // The lock is kept: only the signal can end the wait this soon.
+        let began = std::time::Instant::now();
+        let (code, stdout, stderr) = during_the_wait(&world, &alpha, &launch, true, |pid| {
+            let sent = Command::new("kill")
+                .args([&format!("-{signal}"), &pid.to_string()])
+                .status()
+                .expect("kill runs");
+            assert!(sent.success());
+        });
+        assert!(began.elapsed().as_secs() < 30, "{stderr}");
+        assert_eq!(code, expected, "{stdout}{stderr}");
+        assert!(
+            stderr.contains("t1 not launched: interrupted; nothing was claimed"),
+            "{stderr}"
+        );
+        assert_no_session(&world, &stderr);
+    }
+}
+
+fn set_kill_switch(world: &World) {
+    let out = world
+        .relais()
+        .args(["orchestrator", "stop", "--reason", "test"])
+        .output()
+        .expect("relais runs");
+    let (code, _, stderr) = said(out);
+    assert_eq!(code, 0, "{stderr}");
+}
+
+#[test]
+fn a_kill_switch_set_during_the_wait_starts_nothing() {
+    let (world, alpha) = hand_world("wait-stop");
+    let dir = alpha.join("docs/programmes/p");
+    let dir = dir.to_string_lossy();
+    claimed(&world, &dir);
+    let launch = ["launch", "p", "t1", "--dir", &dir, "--driver", DRIVER];
+    let (code, stdout, stderr) =
+        during_the_wait(&world, &alpha, &launch, false, |_| set_kill_switch(&world));
+    assert_eq!(code, 3, "{stdout}{stderr}");
+    assert!(stderr.contains("orchestrator stopped"), "{stderr}");
+    assert_no_session(&world, &stderr);
+}
+
+/// `relaunch` took the host's place itself, so only the launch's own read of
+/// the switch can see it.
+#[test]
+fn a_kill_switch_set_during_a_relaunchs_wait_starts_nothing() {
+    let (world, alpha) = hand_world("wait-relaunch");
+    let dir = alpha.join("docs/programmes/p");
+    let dir = dir.to_string_lossy();
+    let relaunch = ["relaunch", "p", "t1", "--dir", &dir, "--session", DRIVER];
+    let (code, stdout, stderr) = during_the_wait(&world, &alpha, &relaunch, false, |_| {
+        set_kill_switch(&world)
+    });
+    assert_eq!(code, 3, "{stdout}{stderr}");
+    assert!(stdout.contains("launch_failed"), "{stdout}{stderr}");
+    assert!(stderr.contains("orchestrator stopped"), "{stderr}");
+    assert_no_session(&world, &stderr);
+}
+
+#[test]
+fn a_pause_set_during_the_wait_starts_nothing() {
+    let (world, alpha) = hand_world("wait-pause");
+    let dir = alpha.join("docs/programmes/p");
+    let dir = dir.to_string_lossy();
+    claimed(&world, &dir);
+    let launch = ["launch", "p", "t1", "--dir", &dir, "--driver", DRIVER];
+    let paused = APPROVED.replace(
+        "\n+++\n# Demo",
+        "\npause = { reason = \"later\", until = \"2999-01-01\" }\n+++\n# Demo",
+    );
+    let (code, stdout, stderr) = during_the_wait(&world, &alpha, &launch, false, |_| {
+        commit_and_push(&alpha, &[("map", &paused)]);
+    });
+    assert_eq!(code, 8, "{stdout}{stderr}");
+    assert!(stderr.contains("p is paused: "), "{stderr}");
+    assert!(stderr.contains("released the claim of"), "{stderr}");
+    assert_no_session(&world, &stderr);
+}
+
+#[test]
+fn a_ticket_closed_during_the_wait_starts_nothing() {
+    let (world, alpha) = hand_world("wait-close");
+    let dir = alpha.join("docs/programmes/p");
+    let dir = dir.to_string_lossy();
+    claimed(&world, &dir);
+    let launch = ["launch", "p", "t1", "--dir", &dir, "--driver", DRIVER];
+    let closed = ticket("").replace("\"open\"", "\"closed\"") + "\n## Resolution\n\nDone.\n";
+    let (code, stdout, stderr) = during_the_wait(&world, &alpha, &launch, false, |_| {
+        commit_and_push(&alpha, &[("t1", &closed)]);
+    });
+    assert_eq!(code, 2, "{stdout}{stderr}");
+    assert!(stderr.contains("t1: no open ticket"), "{stderr}");
+    assert_no_session(&world, &stderr);
 }
