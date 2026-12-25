@@ -39,7 +39,7 @@ code:
 ### cli:relais programme graph
 
 **Trigger.** A person opens a programme's ticket graph.
-**Outcome.** The tickets are drawn by dependency depth, with the worked ones in view; the live viewer folds closed work far from open tickets into one row per column, and `--once` draws every ticket.
+**Outcome.** The tickets are drawn by dependency depth, with the worked ones in view and the tickets that link to nothing in columns of their own after the last depth; the live viewer folds closed work far from open tickets into one row per column, and `--once` draws every ticket.
 
 ### cli:relais programme check
 
@@ -94,12 +94,12 @@ code:
 ### cli:relais programme capacity
 
 **Trigger.** A driver asks how many ready tickets it may start now.
-**Outcome.** The number of tickets it may start is printed, from the host's free slots less the tickets in flight.
+**Outcome.** The number of tickets it may start is printed, from one count of the host: the slot cap plus a headroom, less the live ticket sessions of every programme, and 0 while the load is over its limit.
 
 ### cli:relais programme drive
 
 **Trigger.** The tick, or a person, runs one pass of the drive loop over a programme or every eligible one.
-**Outcome.** The ready tickets the free slots allow are claimed and started as sessions, and each new session report gets one model run that folds it into the map.
+**Outcome.** The ready tickets of every map stand in one order, the first ones the host has places for are claimed and started as sessions, and each new session report gets one model run that folds it into the map.
 
 ### cli:relais programme rearm
 
@@ -226,9 +226,19 @@ code:
 - A programme map that does not follow the layout is reported, never silently read.
 - The check reports a word-pair id that was never allocated (no reservation ref, or a ref recording another stem), a numbered ticket added after the allocator, and refs that were not fetched (`unverified`); in the CLI these stay warnings and leave the exit code alone; `scripts/check-programmes.sh`, run by the `programmes` CI job, fails on them (exit 2, or 23 when the refs were not fetched).
 - A drive pass starts nothing while the orchestrator is stopped, the map is not approved or standing, or its pause holds; a pass already running on the programme is not doubled.
+- A drive pass, and a reap over every programme, go on when a ticket worktree they read is removed under them: they use what the main checkout resolves. A copy still on disk that cannot be read is said and fails that programme.
+- `drive --all` starts at most the slot cap plus a headroom (2 unless `RELAIS_DRIVE_SESSION_HEADROOM` or machine.toml `[drive] session_headroom` says otherwise) ticket sessions on the host, counted over every programme.
+- A drive starts nothing while the load is over its limit: the one that shuts the host slots while a slot is held, and a full pool's while none is. `events.jsonl` gets one `load_shut` with the load and its limit per episode, and one `load_open` when it ends.
+- A drive gives each free place to the first ready ticket of one order across the maps: resumed from its branch, bumped, factory lane or repair of a red main, approved map, standing map; within a tier dated ones first, then the one ready longest.
+- A `lane` of `"factory"` or `"normal"` is read from a ticket, else from its map; the check refuses any other value, and a bad one on a map leaves its approval standing.
+- Two drives never start tickets at once: the second starts nothing and says so.
+- The claim, the launch and the release of a start each end at 5 minutes. A launch cut there keeps its claim and its place when the claim had moved to its session; else the claim is released.
+- A map left with ready tickets says why they wait.
 - A drive pass gives each new session report one model run, a small model for a closure and a larger one for a hold, an end with no report or a drained map; judgement runs (every kind but a closure) at most 3 a pass and 60 a programme in 24 hours, closure runs at most 6 a pass and 200 in 24 hours, each counted over its own kind, and an event whose run fails is started at most 3 times in all.
-- A drive pass runs a programme's events in the order ended, held, drained, relay and waiting, then closure; while an ended or held event is left without a run (over its cap, or in network or disk backoff), the pass launches no new ticket of that programme and says so once when a ticket was ready.
+- Event model runs also have one host-wide limit, the ticket sessions' number (slot cap plus headroom) counted apart from them, and none starts while the load is over its limit; one held back stays pending with no attempt spent, the pass says how many and why, and an ended or held event is given its place before any closure.
+- A drive pass runs a programme's events in the order ended, held, drained, relay and waiting, then closure; while an ended or held event is left without a run (over its cap, with no place on the host, or in network or disk backoff), the pass launches no new ticket of that programme and says so once when a ticket was ready.
 - A drive pass turns an open ticket whose `prog/<slug>/<id>` branch has had no commit or launch for over 24 hours, with no live claim, no session, no event of its own launch and no `held:` Handoff, into one `ended` event per branch head (`stranded:<id>:<head>`), briefed to close it when the branch is already merged into the default branch; the same head never makes a second event, and the frontier does not relaunch the ticket unless the person released it.
+- Events queued during a stop are released a few at a time: each pass starts model runs only for the places free under the host's event-run cap, and an event left waiting keeps its attempts for a later pass.
 - A drive pass says an event's `over the run cap` line once per event and day, not on every pass.
 - A drive tells the event run of a `HELD` whose reason names a preview to relaunch the ticket, not hold it, once per ticket, when the ticket's branch exists and no plan on it names the ticket (a preview is never a hold reason, ADR-0098), unless the report shows a secret, `sudo` or a physical step; a retry of the same event keeps that, while a preview `HELD` whose branch has a plan naming the ticket, or whose branch cannot be read, gets the ordinary held-event run as before, and so does a later preview `HELD` of the same ticket.
 - A launch brief for a ticket whose branch exists and carries no plan naming the ticket tells the session, when the ticket changes code or config, to add the plan as the next commit before any push and then land, and that a push-preview refusal is never a hold reason (ADR-0098); a brief for a branch that has such a plan, or none yet, does not say it.
@@ -306,5 +316,6 @@ After, per Scenario (the source of `depends_on`):
 - `bare-pair-resolved`: -
 - `forge-unreachable`: -
 - The graph keeps the leftmost ticket with a live session in view, and every other one that fits beside it.
+- A graph holding both linked and unlinked tickets sets the unlinked ones in trailing columns and, in a frame of 9 rows or more, adds a legend line above the keys; a ready unlinked ticket never draws the window away from the chains.
 - The graph counts, by state, the tickets in the columns hidden on each side, and a minimap row brackets the window among all columns.
 - A herdr programme tab shows the programme's graph while it has a live session, and closes it with the tab.

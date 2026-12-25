@@ -253,6 +253,28 @@ impl Store {
             .collect())
     }
 
+    /// The sessions at work on the host: the claims that hold their ticket
+    /// at `now`, over every programme, without the lock. A parsed claim of a
+    /// session with an `ended/` tombstone is left out; a claim file that
+    /// does not parse counts while [`held`] says so. A directory that cannot
+    /// be read is an error, never a count of 0.
+    pub fn live_work_claims(&self, now: i64) -> Result<u32, ClaimError> {
+        let ended: BTreeSet<String> = self.ended_sessions()?.into_iter().collect();
+        let mut live = 0u32;
+        for key in self.keys()? {
+            for record in read_all(&self.slug_dir(&key))?.values() {
+                let over = matches!(
+                    record,
+                    ClaimRecord::Parsed(claim) if ended.contains(&claim.session)
+                );
+                if held(record, now) && !over {
+                    live = live.saturating_add(1);
+                }
+            }
+        }
+        Ok(live)
+    }
+
     /// Every claim of a programme, without the lock.
     pub fn records(&self, key: &ClaimKey) -> Result<BTreeMap<String, ClaimRecord>, ClaimError> {
         read_all(&self.slug_dir(key))
@@ -536,7 +558,7 @@ impl Store {
         };
         for repo in repos {
             let repo = repo.map_err(io_error("listing", &self.dir))?.path();
-            if !repo.is_dir() {
+            if !is_directory(&repo)? {
                 continue;
             }
             let Some(repo_key) = repo.file_name().map(|n| n.to_string_lossy().into_owned()) else {
@@ -545,9 +567,15 @@ impl Store {
             if repo_key == ENDED_DIR {
                 continue;
             }
-            for slug in std::fs::read_dir(&repo).map_err(io_error("listing", &repo))? {
+            let slugs = match std::fs::read_dir(&repo) {
+                Ok(slugs) => slugs,
+                // Removed since it was listed: it holds no claim.
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(io_error("listing", &repo)(e)),
+            };
+            for slug in slugs {
                 let slug = slug.map_err(io_error("listing", &repo))?.path();
-                if let (true, Some(name)) = (slug.is_dir(), slug.file_name()) {
+                if let (true, Some(name)) = (is_directory(&slug)?, slug.file_name()) {
                     keys.push(ClaimKey {
                         repo_key: repo_key.clone(),
                         slug: name.to_string_lossy().into_owned(),
@@ -557,6 +585,16 @@ impl Store {
         }
         keys.sort_by(|a, b| (&a.repo_key, &a.slug).cmp(&(&b.repo_key, &b.slug)));
         Ok(keys)
+    }
+}
+
+/// Whether `path` is a directory. One that is gone is not; one that cannot
+/// be examined is an error, so its claims are never read as none.
+fn is_directory(path: &Path) -> Result<bool, ClaimError> {
+    match std::fs::metadata(path) {
+        Ok(metadata) => Ok(metadata.is_dir()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(io_error("examining", path)(e)),
     }
 }
 

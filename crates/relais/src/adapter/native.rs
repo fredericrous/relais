@@ -2384,7 +2384,8 @@ mod tests {
         assert_eq!(
             booked.unpriced,
             vec![
-                "sonnet-x's [[pricing.models]] entry has no fast-mode rate (fast_input, fast_output)"
+                "sonnet-x's price has no fast-mode rate: its [[pricing.models]] entry needs fast_input \
+                 and fast_output"
                     .to_string()
             ]
         );

@@ -1,5 +1,6 @@
 //! `drive` and `tick`: the commands that run the passes.
 
+use super::super::capacity::HostNow;
 use super::super::repos::{Asker, Cloner};
 use super::super::{
     fetch_all, now_unix, print_stdout, programme_error, CliError, CliOutcome, Fetch, Format,
@@ -7,10 +8,11 @@ use super::super::{
 use super::eligible::{
     eligible, io_error, model_error, pass_log, programme_root, Eligible, Target,
 };
-use super::pass::pass;
+use super::prepare::{prepare, Tools};
+use super::queue::{drive_maps, DriveMode, DrivenMaps};
 use super::{interrupt_pending, DriveArgs, GhMainCi, MainCi, Relais, Report, SelfExec};
 use greenlift_core::procs::interrupt::{self, Interrupt};
-use greenlift_programme::programme::drive::{self, EventKind};
+use greenlift_programme::programme::drive::{self, EventKind, EventPlaces};
 use greenlift_programme::programme::heartbeat;
 use greenlift_programme::programme::load;
 use greenlift_programme::programme::sweep_spawn::Cadence;
@@ -195,7 +197,8 @@ pub(crate) fn drive_with(
         failed.push(format!("{} skipped for too many open files", skipped.len()));
     }
     let notes: String = notes.iter().map(|note| format!("{note}\n")).collect();
-    let mut driven = Driven {
+    let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
+    let mut said = Driven {
         objects: Vec::new(),
         out: match args.format {
             Format::Text => notes,
@@ -206,22 +209,34 @@ pub(crate) fn drive_with(
         },
         failed,
     };
-    drive_targets(&targets, args, &mut driven, &mut |target, report| {
-        let pass_args = DriveArgs {
+    let places = EventPlaces::new(Box::new(HostNow::in_state(&state_dir)));
+    let tools = Tools {
+        places: &places,
+        gate,
+        args: DriveArgs {
             fetch: pass_fetch(args.slug, args.fetch),
             ..*args
-        };
-        pass(
-            gate,
-            &target.slug,
-            &target.dir,
-            &pass_args,
-            (relais, ci),
-            disk,
-            report,
-        )
-    });
-    finish(args, driven.objects, &driven.out, &driven.failed)
+        },
+        relais,
+        ci,
+        disk: disk.0,
+        disk_floor: disk.1,
+    };
+    let mode = if args.dry_run {
+        DriveMode::DryRun
+    } else {
+        DriveMode::Live
+    };
+    let mut reports: Vec<Report> = targets.iter().map(|_| Report::default()).collect();
+    let driven = drive_maps(
+        &targets,
+        &mut reports,
+        &state_dir,
+        mode,
+        &mut |target, report| prepare(&tools, target, report),
+    );
+    said.say_maps(&targets, &reports, &driven, args);
+    finish(args, said.objects, &said.out, &said.failed)
 }
 
 /// What the passes of one drive left: the JSON objects, the text, and the
@@ -232,67 +247,93 @@ pub(super) struct Driven {
     pub(super) failed: Vec<String>,
 }
 
-/// One pass per target, in order. A pass that fails (a probe that timed
-/// out at its wall included, t51) is said on stderr and in pass.log and
-/// counted failed, and the next target runs: one map never holds the rest.
-pub(super) fn drive_targets(
-    targets: &[Target],
-    args: &DriveArgs<'_>,
-    driven: &mut Driven,
-    run_pass: &mut dyn FnMut(&Target, &mut Report) -> Result<(), CliError>,
-) {
-    let many = args.slug.is_none();
-    for target in targets {
-        if interrupt::pending().is_some() {
-            break;
-        }
-        let (slug, label) = (&target.slug, &target.label);
-        let mut report = Report::default();
-        let failure = run_pass(target, &mut report).err();
-        let prefix = if many {
-            format!("{label}: ")
-        } else {
-            String::new()
+impl Driven {
+    /// Says what the drive did: the walk's start lines in its order, then
+    /// each map reached with its other lines and its summary. A map that
+    /// failed is said on stderr and in pass.log and counted failed.
+    pub(super) fn say_maps(
+        &mut self,
+        targets: &[Target],
+        reports: &[Report],
+        maps: &DrivenMaps,
+        args: &DriveArgs<'_>,
+    ) {
+        let many = args.slug.is_none();
+        let prefix_of = |target: &Target| match many {
+            true => format!("{}: ", target.label),
+            false => String::new(),
         };
-        for line in &report.lines {
-            driven.out.push_str(&format!("{prefix}{line}\n"));
+        for (index, line) in &maps.start_lines {
+            let prefix = prefix_of(&targets[*index]);
+            self.out.push_str(&format!("{prefix}{line}\n"));
         }
-        match &failure {
-            None => {
-                driven
-                    .out
-                    .push_str(&format!("{prefix}{}\n", report.summary()));
-                // A hand pass says why it skipped; the tick, every minute,
-                // leaves routine skips to stdout and pass.log.
-                if let (Some(reason), Format::Text, false) = (&report.skipped, args.format, many) {
-                    eprintln!("skipped: {reason}");
-                }
-                if report.failures > 0 {
-                    driven.failed.push(label.clone());
-                }
+        for ((target, report), failure) in targets.iter().zip(reports).zip(&maps.failures) {
+            let prefix = prefix_of(target);
+            for (_, line) in report
+                .lines
+                .iter()
+                .enumerate()
+                .filter(|(place, _)| !report.walked.contains(place))
+            {
+                self.out.push_str(&format!("{prefix}{line}\n"));
             }
-            Some(error) => {
-                driven.failed.push(label.clone());
-                eprintln!("{}", failure_text(&prefix, error, slug));
+            self.say_end(target, report, failure.as_ref(), args, &prefix);
+            if !args.dry_run {
+                log_pass(report, failure.as_ref(), &prefix);
             }
+            self.objects
+                .push(map_object(&target.label, report, failure.as_ref()));
         }
-        if !args.dry_run {
-            log_pass(&report, failure.as_ref(), &prefix);
-        }
-        driven.objects.push(json!({
-            "programme": label,
-            "result": match (&failure, &report.skipped) {
-                (Some(_), _) => "failed",
-                (None, Some(_)) => "skipped",
-                (None, None) => "pass",
-            },
-            "reason": report.skipped,
-            "launched": report.launched,
-            "events": report.events,
-            "held": report.held,
-            "lines": report.lines,
-        }));
     }
+
+    /// One map's summary, or its failure.
+    fn say_end(
+        &mut self,
+        target: &Target,
+        report: &Report,
+        failure: Option<&CliError>,
+        args: &DriveArgs<'_>,
+        prefix: &str,
+    ) {
+        if let Some(error) = failure {
+            self.failed.push(target.label.clone());
+            eprintln!("{}", failure_text(prefix, error, &target.slug));
+            return;
+        }
+        self.out
+            .push_str(&format!("{prefix}{}\n", report.summary()));
+        // A hand pass says why it skipped; the tick, every minute, leaves
+        // routine skips to stdout and pass.log.
+        if let (Some(reason), Format::Text, Some(_)) = (&report.skipped, args.format, args.slug) {
+            eprintln!("skipped: {reason}");
+        }
+        if report.failures > 0 {
+            self.failed.push(target.label.clone());
+        }
+    }
+}
+
+fn map_object(label: &str, report: &Report, failure: Option<&CliError>) -> Value {
+    let starts: Vec<Value> = report
+        .starts
+        .iter()
+        .map(|one| json!({"id": one.id, "tier": one.tier, "order": one.order}))
+        .collect();
+    json!({
+        "programme": label,
+        "result": match (failure, &report.skipped) {
+            (Some(_), _) => "failed",
+            (None, Some(_)) => "skipped",
+            (None, None) => "pass",
+        },
+        "reason": report.skipped,
+        "launched": report.launched,
+        "events": report.events,
+        "held": report.held,
+        "lines": report.lines,
+        "starts": starts,
+        "waiting": report.waiting.as_ref().map(ToString::to_string),
+    })
 }
 
 /// The stderr lines of a failed pass.
@@ -320,7 +361,7 @@ fn finish(
         Format::Text => print_stdout(out)?,
     }
     if let Some(signal) = interrupt::pending() {
-        eprintln!("relais: interrupted; nothing new was started");
+        eprintln!("relais: interrupted; nothing more was started");
         return Ok(signal_outcome(signal));
     }
     if failed.is_empty() {

@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use greenlift_core::money::MicroUsd;
+use greenlift_core::orchestration::PriceTable;
 use serde::{Deserialize, Serialize};
 
 use super::budgets::{DEFAULT_ADMISSION_WAIT_SECONDS, DEFAULT_DISK_WAIT_SECONDS};
@@ -134,11 +135,10 @@ pub struct MachineSettings {
     /// rather than being redeclared.
     #[serde(default)]
     pub admission: HookAdmissionSettings,
-    /// Orchestration usage prices (SPEC §11), read from `[pricing]` and
-    /// never from constants in the code — an Anthropic price change is a
-    /// config edit. `None` when machine.toml has no `[pricing]` block;
-    /// callers treat that the same as an empty table (every record prices
-    /// `Unknown`). Machine policy, not repo policy: this field belongs to
+    /// The machine's own usage prices (SPEC §11), read from `[pricing]`, so
+    /// an Anthropic price change is a config edit. `None` when machine.toml
+    /// has no `[pricing]` block. What relais prices from is
+    /// [`Self::price_table`], never this field alone. Machine policy, not repo policy: this field belongs to
     /// `MachineSettings`, not [`RepoPolicy`](crate::policy::RepoPolicy), so it never feeds
     /// [`RepoPolicy::authority_hash`](crate::policy::RepoPolicy::authority_hash) and never invalidates a trust
     /// grant.
@@ -189,6 +189,10 @@ pub struct DriveSettings {
     /// guard on.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub main_red_guard: Option<bool>,
+    /// How many ticket sessions beyond the host slot cap may run at once.
+    /// `None` is 2; `RELAIS_DRIVE_SESSION_HEADROOM` beats it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_headroom: Option<u32>,
 }
 
 impl DriveSettings {
@@ -1005,6 +1009,15 @@ fn strip_tick(text: &str) -> Result<Option<String>, PolicyError> {
 }
 
 impl MachineSettings {
+    /// The table relais prices from: the machine's `[pricing]` entries,
+    /// each winning for its model, and the built-in list for the rest.
+    pub fn price_table(&self) -> PriceTable {
+        self.pricing
+            .clone()
+            .unwrap_or_else(PriceTable::empty)
+            .with_built_in_defaults()
+    }
+
     pub fn from_toml_str(text: &str) -> Result<Self, PolicyError> {
         // `shared_state` selects the shared-state implementation before
         // these settings are read (the shared-state module's `current`), so it
@@ -1103,6 +1116,18 @@ mod tests {
         let err = MachineSettings::from_toml_str(&format!("tick = \"cron\"\n{base}"))
             .expect_err("unknown value");
         assert!(err.to_string().contains("tick"), "{err}");
+    }
+
+    /// `[drive] session_headroom` is optional and takes a whole number only.
+    #[test]
+    fn drive_session_headroom_is_optional_and_typed() {
+        let read = |table: &str| MachineSettings::from_toml_str(&machine_toml(table));
+        assert_eq!(read("").expect("parses").drive.session_headroom, None);
+        let set = read("[drive]\nsession_headroom = 0\n").expect("parses");
+        assert_eq!(set.drive.session_headroom, Some(0));
+        for bad in ["\"2\"", "-1", "1.5"] {
+            assert!(read(&format!("[drive]\nsession_headroom = {bad}\n")).is_err());
+        }
     }
 
     /// `[drive]` is optional; `main_red_guard` is read when present.

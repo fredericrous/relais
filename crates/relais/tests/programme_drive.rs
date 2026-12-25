@@ -20,7 +20,9 @@ const MAP: &str = "+++\nstatus = \"approved\"\napproved = \"2026-12-06\"\n+++\n#
 
 /// The fake `claude`: a ticket session answers by its ticket id (t1 `DONE`,
 /// t2 no report, t3 `HELD`); a model run of the tick records its model and
-/// event and answers `DONE none`.
+/// event and answers `DONE none`. With `FAKE_GATE` set, a model run first waits
+/// for that file, so a test decides when the run ends; it gives up, with no
+/// answer, after 60 s or once the scratch directory is gone.
 const FAKE: &str = r#"#!/bin/sh
 if [ -n "$FAKE_SLEEP" ]; then sleep "$FAKE_SLEEP"; fi
 brief=""
@@ -36,6 +38,17 @@ done
 case "$brief" in
   "You are a model run of the relais tick"*)
     printf '%s\t%s\n' "$model" "$(printf '%s' "$brief" | sed -n 's/^Event: \([a-z]*\)\..*/\1/p' | head -1)" >> "$FAKE_DIR/runs"
+    if [ -n "$FAKE_GATE" ]; then
+      tries=0
+      while [ ! -e "$FAKE_GATE" ]; do
+        if [ ! -d "$FAKE_DIR" ] || [ "$tries" -ge 600 ]; then
+          echo "fake claude: gave up on FAKE_GATE $FAKE_GATE" >&2
+          exit 1
+        fi
+        tries=$((tries + 1))
+        sleep 0.1
+      done
+    fi
     if [ -n "$FAKE_NET_DOWN" ]; then
       printf '{"type":"result","is_error":true,"session_id":"%s","terminal_reason":"api_error","result":"API Error: Connection refused (ECONNREFUSED)"}\n' "$sid"
       exit 1
@@ -1274,9 +1287,12 @@ fn a_held_event_is_judged_again_once_by_the_pass_after_rearm_rerun() {
     let failed = text(&broken.output().expect("runs").stdout);
     assert!(failed.contains("failed event"), "{failed}");
     assert_eq!(store_of(&state_dir)["events"][&t1]["rerun"], true);
-    // The next pass runs the same event again, once, with a fresh entry.
+    // The next pass runs the same event again, once, with a fresh entry. The
+    // run waits at the gate: one that ended within the pass would be paged by
+    // it, rightly.
+    let gate = world.root.join("gate");
     let mut pass = world.command(&["drive", "p", "--dir", dir.to_str().expect("utf8")]);
-    pass.env("FAKE_HELD_RUNS", "1");
+    pass.env("FAKE_HELD_RUNS", "1").env("FAKE_GATE", &gate);
     let out = pass.output().expect("runs");
     let said = text(&out.stdout);
     assert!(
@@ -1289,13 +1305,6 @@ fn a_held_event_is_judged_again_once_by_the_pass_after_rearm_rerun() {
     assert_eq!(entry["earlier"][0]["session"], JUDGED, "{entry}");
     assert_eq!(entry["waits"], 0, "{entry}");
     assert!(entry.get("rerun").is_none(), "{entry}");
-    let exit = state_dir.join("runs").join(format!("{session}.exit"));
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while !std::fs::metadata(&exit).is_ok_and(|meta| meta.len() > 0) {
-        assert!(Instant::now() < deadline, "the rerun did not end");
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    // Still held after it: paged again, and not run a third time.
     let paged = || {
         std::fs::read_to_string(world.state.join("orchestrator/events.jsonl"))
             .unwrap_or_default()
@@ -1304,12 +1313,25 @@ fn a_held_event_is_judged_again_once_by_the_pass_after_rearm_rerun() {
             .count()
     };
     let pages = paged();
+    let exit = state_dir.join("runs").join(format!("{session}.exit"));
+    let ended = || std::fs::read_to_string(&exit).unwrap_or_default();
+    assert_eq!(ended(), "", "the rerun ended before FAKE_GATE opened");
+    assert_eq!(pages, 0, "the page waits for the run to end");
+    std::fs::write(&gate, "").expect("gate");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while ended().is_empty() {
+        assert!(Instant::now() < deadline, "the rerun did not end");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(ended().trim(), "0", "the rerun gave up on FAKE_GATE");
+    // Still held after it: paged once, and not run a third time.
     assert!(world.drive(&[]).status.success());
+    assert_eq!(paged(), 1, "the pass after the run ended pages it");
+    assert!(world.drive(&[]).status.success());
+    assert_eq!(paged(), 1, "a later pass does not page it again");
     let entry = store_of(&state_dir)["events"][&t1].clone();
     assert_eq!(entry["session"], session.as_str(), "{entry}");
     assert_eq!(entry["emitted"], true, "{entry}");
-    assert_eq!(pages, 0, "the page waits for the run to end");
-    assert_eq!(paged(), 1);
 }
 
 #[test]
@@ -2046,4 +2068,449 @@ fn a_map_without_charter_tickets_has_no_tripwire() {
     let out = world.drive(&[]);
     assert!(text(&out.stdout).contains("launched t1"));
     assert_eq!(tripwire_lines(&world), 0);
+}
+
+const STANDING: &str = "+++\nstatus = \"standing\"\n";
+
+/// One programme of a world: its slug, its map's front matter lines, and its
+/// open tickets with theirs.
+type MapFixture<'a> = (&'a str, &'a str, &'a [(&'a str, &'a str)]);
+
+impl World {
+    /// Replaces the programmes with `maps`, on origin too.
+    fn set_maps(&self, maps: &[MapFixture<'_>]) {
+        let programmes = self.repo().join("docs/programmes");
+        std::fs::remove_dir_all(&programmes).expect("clear");
+        let body = MAP.split_once("+++\n# Demo").expect("front matter").1;
+        for (slug, front, tickets) in maps {
+            let dir = programmes.join(slug);
+            std::fs::create_dir_all(&dir).expect("programme dir");
+            std::fs::write(dir.join("map.md"), format!("{front}+++\n# Demo{body}")).expect("map");
+            for (id, more) in *tickets {
+                let text = ticket("open", "", id).replacen(
+                    "status = \"open\"\n",
+                    &format!("status = \"open\"\n{more}"),
+                    1,
+                );
+                std::fs::write(dir.join(format!("{id}.md")), text).expect("ticket");
+            }
+        }
+        git(&self.repo(), &["add", "-A"]);
+        git(&self.repo(), &["commit", "-q", "-m", "maps"]);
+        git(&self.repo(), &["push", "-q", "origin", "main"]);
+        git(&self.repo(), &["fetch", "-q", "origin"]);
+    }
+
+    /// `drive --all` over every map of the world, on 3 host slots.
+    fn drive_all(&self, extra: &[&str]) -> Output {
+        self.command(&[
+            "drive",
+            "--all",
+            "--root",
+            self.root.to_str().expect("utf8"),
+        ])
+        .args(extra)
+        .env("GREENGATE_HOST_SLOTS", "3")
+        .output()
+        .expect("relais runs")
+    }
+}
+
+const APPROVED: &str = "+++\nstatus = \"approved\"\napproved = \"2026-12-06\"\n";
+
+fn launched_lines(stdout: &str) -> Vec<&str> {
+    stdout
+        .lines()
+        .filter(|line| line.contains(": launched "))
+        .collect()
+}
+
+#[test]
+fn two_maps_share_one_cap_and_a_second_pass_starts_nothing() {
+    let world = World::new("host-cap");
+    // The sessions must outlive both passes: they wait for the release file,
+    // or for the scratch directory to go, 10 minutes at most.
+    let release = world.root.join("release");
+    let fake = format!(
+        "#!/bin/sh\ntries=0\nwhile [ -d '{}' ] && [ ! -e '{}' ] && [ \"$tries\" -lt 3000 ]; do\n  tries=$((tries + 1))\n  sleep 0.2\ndone\n",
+        world.root.display(),
+        release.display()
+    );
+    std::fs::write(world.bin_dir.join("claude"), fake).expect("fake");
+    let four: &[(&str, &str)] = &[("t5", ""), ("t6", ""), ("t7", ""), ("t8", "")];
+    world.set_maps(&[("p", APPROVED, four), ("q", APPROVED, four)]);
+    let out = world.drive_all(&[]);
+    let stdout = text(&out.stdout);
+    assert!(out.status.success(), "{stdout}\n{}", text(&out.stderr));
+    assert_eq!(launched_lines(&stdout).len(), 5, "{stdout}");
+    let out = world.drive_all(&[]);
+    let stdout = text(&out.stdout);
+    assert_eq!(launched_lines(&stdout).len(), 0, "{stdout}");
+    assert!(stdout.contains("host full (5 of 5)"), "{stdout}");
+    let out = world
+        .command(&[
+            "capacity",
+            "--dir",
+            world.map_dir().to_str().expect("utf8"),
+            "--json",
+        ])
+        .env("GREENGATE_HOST_SLOTS", "3")
+        .output()
+        .expect("relais runs");
+    let answer: Value = serde_json::from_slice(&out.stdout).expect("json");
+    assert_eq!(answer["host"]["sessions"], 5, "{answer}");
+    assert_eq!(answer["host"]["cap"], 5, "{answer}");
+    std::fs::write(&release, "").expect("release the sessions");
+}
+
+#[test]
+fn a_dry_drive_orders_the_lanes_across_maps_and_json_stays_one_document() {
+    let world = World::new("host-lanes");
+    let factory_map = format!("{STANDING}lane = \"factory\"\n");
+    world.set_maps(&[
+        ("p", APPROVED, &[("t5", ""), ("t6", "lane = \"factory\"\n")]),
+        (
+            "q",
+            &factory_map,
+            &[("t7", ""), ("t8", "lane = \"normal\"\n")],
+        ),
+    ]);
+    let out = world.drive_all(&["--dry-run"]);
+    let stdout = text(&out.stdout);
+    assert!(out.status.success(), "{stdout}\n{}", text(&out.stderr));
+    let order: Vec<&str> = stdout
+        .lines()
+        .filter_map(|line| line.split_once("would launch "))
+        .map(|(_, start)| start)
+        .collect();
+    assert_eq!(order.len(), 4, "{stdout}");
+    let mut factory = order[..2].to_vec();
+    factory.sort_unstable();
+    assert_eq!(factory, ["t6 (factory)", "t7 (factory)"], "{stdout}");
+    assert_eq!(order[2..], ["t5 (approved)", "t8 (standing)"], "{stdout}");
+    let out = world.drive_all(&["--dry-run", "--json"]);
+    let maps: Value = serde_json::from_slice(&out.stdout).expect("one JSON document");
+    let starts: usize = maps
+        .as_array()
+        .expect("maps")
+        .iter()
+        .map(|map| map["starts"].as_array().expect("starts").len())
+        .sum();
+    assert_eq!(starts, 4, "{maps}");
+    assert_eq!(maps[0]["waiting"], Value::Null, "{maps}");
+}
+
+#[test]
+fn a_bad_map_lane_is_said_on_every_pass_and_the_map_still_starts() {
+    let world = World::new("host-badlane");
+    let bad = format!("{APPROVED}lane = \"fast\"\n");
+    world.set_maps(&[("p", &bad, &[("t5", "")])]);
+    let out = world.drive_all(&["--dry-run"]);
+    let stderr = text(&out.stderr);
+    assert!(
+        stderr.contains("lane must be \"factory\" or \"normal\", got \"fast\""),
+        "{stderr}"
+    );
+    assert!(text(&out.stdout).contains("would launch t5 (approved)"));
+}
+
+impl World {
+    /// `drive --all` with one place for event runs: one host slot and no
+    /// session headroom.
+    fn drive_all_one_place(&self, extra: &[&str]) -> Output {
+        self.command(&[
+            "drive",
+            "--all",
+            "--root",
+            self.root.to_str().expect("utf8"),
+        ])
+        .args(extra)
+        .env("GREENGATE_HOST_SLOTS", "1")
+        .env("RELAIS_DRIVE_SESSION_HEADROOM", "0")
+        .output()
+        .expect("relais runs")
+    }
+
+    /// The runs recorded for events in every programme's store.
+    fn event_entries(&self) -> usize {
+        std::fs::read_dir(self.state.join("drive"))
+            .expect("drive")
+            .flatten()
+            .filter_map(|dir| std::fs::read_to_string(dir.path().join("events.json")).ok())
+            .map(|text| {
+                let store: Value = serde_json::from_str(&text).expect("json");
+                store["events"].as_object().map_or(0, |events| events.len())
+            })
+            .sum()
+    }
+}
+
+#[test]
+fn live_runs_at_the_cap_in_another_maps_store_start_no_event_run() {
+    let world = World::new("host-full");
+    assert!(world.drive(&[]).status.success());
+    world.wait_for_results(3);
+    std::fs::write(world.map_dir().join("t5.md"), ticket("open", "", "Five")).expect("ticket");
+    git(&world.repo(), &["add", "docs/programmes/p/t5.md"]);
+    git(&world.repo(), &["commit", "-q", "-m", "t5"]);
+    git(&world.repo(), &["push", "-q", "origin", "main"]);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_secs();
+    let other = world.state.join("drive/other-map");
+    std::fs::create_dir_all(&other).expect("dir");
+    // This test's own process stands for a run that lives.
+    let live = serde_json::json!({"events": {"k": {
+        "session": "00000000-0000-4000-8000-000000000001",
+        "state": "started", "kind": "ended", "ticket": null,
+        "started_at": now, "pid": std::process::id(), "process_start": null,
+    }}});
+    std::fs::write(other.join("events.json"), live.to_string()).expect("seed");
+    let dir = world.map_dir();
+    let out = world
+        .command(&["drive", "p", "--dir", dir.to_str().expect("utf8")])
+        .env("GREENGATE_HOST_SLOTS", "1")
+        .env("RELAIS_DRIVE_SESSION_HEADROOM", "0")
+        .output()
+        .expect("relais runs");
+    let stdout = text(&out.stdout);
+    assert!(out.status.success(), "{stdout}\n{}", text(&out.stderr));
+    let held = "held back 3 event runs: 1 of 1 event run places taken; the next pass retries";
+    let summary = stdout.lines().last().unwrap_or_default();
+    assert!(summary.contains(held), "{stdout}");
+    assert!(!stdout.contains("launched t5"), "{stdout}");
+    assert_eq!(world.event_entries(), 1, "only the seeded run: {stdout}");
+    assert_eq!(world.runs(), "", "{stdout}");
+    // With room again, the pending events start.
+    std::fs::remove_dir_all(&other).expect("end the other run");
+    let out = world.drive(&[]);
+    assert!(out.status.success(), "{}", text(&out.stdout));
+    world.wait_for_runs(3);
+}
+
+#[test]
+fn two_maps_share_one_event_place_in_a_real_and_a_dry_pass() {
+    let world = World::new("one-place");
+    world.set_maps(&[
+        ("p", APPROVED, &[("t2", "")]),
+        ("q", APPROVED, &[("t6", "")]),
+    ]);
+    assert!(world.drive_all(&[]).status.success());
+    world.wait_for_results(2);
+    world.set_maps(&[
+        ("p", APPROVED, &[("t2", ""), ("t9", "")]),
+        ("q", APPROVED, &[("t6", ""), ("t10", "")]),
+    ]);
+    let held = "q: held back 1 event run: 1 of 1 event run places taken; the next pass retries";
+    let dry = text(&world.drive_all_one_place(&["--dry-run"]).stdout);
+    assert_eq!(dry.matches("would run ended ").count(), 1, "{dry}");
+    assert!(dry.contains(held), "{dry}");
+    let waits = "q: held back launches: 1 ended/held ticket(s) wait for their event run";
+    assert!(dry.contains(waits), "{dry}");
+    assert!(!dry.contains("would launch t10"), "{dry}");
+    let out = world.drive_all_one_place(&[]);
+    let stdout = text(&out.stdout);
+    assert!(out.status.success(), "{stdout}\n{}", text(&out.stderr));
+    assert!(stdout.contains(held), "{stdout}");
+    assert!(stdout.contains(waits), "{stdout}");
+    assert!(!stdout.contains("launched t10"), "{stdout}");
+    world.wait_for_runs(1);
+    assert_eq!(world.event_entries(), 1, "{stdout}");
+}
+
+#[test]
+fn a_done_run_does_not_take_the_place_a_later_maps_ended_event_reserved() {
+    let world = World::new("reserved");
+    world.set_maps(&[
+        ("p", APPROVED, &[("t1", "")]),
+        ("q", APPROVED, &[("t6", "")]),
+    ]);
+    assert!(world.drive_all(&[]).status.success());
+    world.wait_for_results(2);
+    let out = world.drive_all_one_place(&[]);
+    let stdout = text(&out.stdout);
+    assert!(out.status.success(), "{stdout}\n{}", text(&out.stderr));
+    assert!(
+        stdout.contains("p: held back 1 event run: 1 of 1 event run places taken"),
+        "{stdout}"
+    );
+    world.wait_for_runs(1);
+    let runs = world.runs();
+    assert!(runs.ends_with("\tended\n"), "{runs}: {stdout}");
+    assert_eq!(world.event_entries(), 1, "{stdout}");
+}
+
+/// Seeds `count` ticket sessions of each map that ended with no report, as
+/// launch records, and answers their session ids.
+fn seed_ended_sessions(world: &World, slugs: &[&str], count: usize) -> Vec<String> {
+    use greenlift_programme::programme::claim::repo_key;
+    use greenlift_programme::programme::launch::record;
+    let common = std::fs::canonicalize(world.repo().join(".git")).expect("git dir");
+    let launched_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_secs();
+    let launched_at = i64::try_from(launched_at).expect("time") - 60;
+    let launches = record::launches_dir(&world.state);
+    let mut sessions = Vec::new();
+    for (map, slug) in slugs.iter().enumerate() {
+        for ticket in 1..=count {
+            let session = format!("00000000-0000-4000-8000-0000000{map:02}{ticket:03}");
+            record::write(
+                &launches,
+                &record::LaunchRecord {
+                    version: record::RECORD_VERSION,
+                    repo: "alpha".into(),
+                    repo_key: repo_key(&common),
+                    slug: (*slug).into(),
+                    ticket: format!("t{ticket}"),
+                    session: session.clone(),
+                    driver: "seed".into(),
+                    // A pid with a start token that is not its own reads
+                    // as gone, with no process scan.
+                    pid: Some(std::process::id()),
+                    started: Some("gone".into()),
+                    launcher_pid: None,
+                    launched_at,
+                    actor: false,
+                    resume: None,
+                    heartbeat: None,
+                    claimed_at: None,
+                },
+            )
+            .expect("launch record");
+            sessions.push(session);
+        }
+    }
+    sessions
+}
+
+impl World {
+    /// The events of ended sessions that have a run; a map with no such event
+    /// left also gets a `drained` run, which shares the cap.
+    fn ended_events_run(&self) -> Vec<String> {
+        self.event_runs_recorded()
+            .into_iter()
+            .filter(|(_, run)| run["kind"] == "ended")
+            .map(|(event, _)| event)
+            .collect()
+    }
+
+    /// Every event run recorded in every programme's store.
+    fn event_runs_recorded(&self) -> Vec<(String, Value)> {
+        std::fs::read_dir(self.state.join("drive"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|dir| std::fs::read_to_string(dir.path().join("events.json")).ok())
+            .flat_map(|text| {
+                let store: Value = serde_json::from_str(&text).expect("json");
+                store["events"].as_object().cloned().unwrap_or_default()
+            })
+            .collect()
+    }
+
+    /// Waits until every recorded event run wrote its exit status and its
+    /// process is gone, so the next pass counts none of them as live.
+    fn wait_for_runs_gone(&self) {
+        let recorded = self.event_runs_recorded();
+        self.wait_for_run_exits(recorded.len());
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while recorded.iter().any(|(_, run)| {
+            run["pid"].as_u64().is_some_and(|pid| {
+                greenlift_core::procs::same_process(
+                    u32::try_from(pid).expect("pid"),
+                    run["process_start"].as_str(),
+                )
+            })
+        }) {
+            assert!(Instant::now() < deadline, "the model runs did not exit");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    /// A `drive --all` pass on 3 host slots, so a cap of 5 event runs, whose
+    /// runs wait for the file `gate`.
+    fn gated_pass(&self, gate: &Path) -> String {
+        let out = self
+            .command(&[
+                "drive",
+                "--all",
+                "--root",
+                self.root.to_str().expect("utf8"),
+            ])
+            .env("GREENGATE_HOST_SLOTS", "3")
+            .env("FAKE_GATE", gate)
+            .output()
+            .expect("relais runs");
+        let stdout = text(&out.stdout);
+        assert!(out.status.success(), "{stdout}\n{}", text(&out.stderr));
+        stdout
+    }
+}
+
+#[test]
+fn a_backlog_left_by_a_stop_drains_under_the_event_run_cap() {
+    let world = World::new("backlog");
+    let slugs = ["p1", "p2", "p3", "p4", "p5"];
+    let tickets: &[(&str, &str)] = &[("t1", ""), ("t2", ""), ("t3", ""), ("t4", ""), ("t5", "")];
+    let maps: Vec<MapFixture<'_>> = slugs.map(|slug| (slug, APPROVED, tickets)).to_vec();
+    world.set_maps(&maps);
+    let sessions = seed_ended_sessions(&world, &slugs, tickets.len());
+    let gate = world.root.join("gate");
+
+    let orchestrator = |args: &[&str]| {
+        let out = world
+            .relais()
+            .arg("orchestrator")
+            .args(args)
+            // `start` measures the spend: never of the person's transcripts.
+            .env("HOME", &world.root)
+            .output()
+            .expect("relais runs");
+        assert!(out.status.success(), "{}", text(&out.stderr));
+    };
+    orchestrator(&["stop", "--reason", "test"]);
+    let stopped = world.gated_pass(&gate);
+    assert!(world.event_runs_recorded().is_empty(), "{stopped}");
+
+    orchestrator(&["start"]);
+    let first = world.gated_pass(&gate);
+    assert_eq!(world.event_runs_recorded().len(), 5, "{first}");
+    world.wait_for_runs(5);
+    let viewer = world
+        .relais()
+        .args(["slots", "--once"])
+        .env("GREENGATE_HOST_SLOTS", "3")
+        .output()
+        .expect("relais runs");
+    let frame = text(&viewer.stdout);
+    assert!(frame.contains("event runs: 5 of 5 running"), "{frame}");
+    let second = world.gated_pass(&gate);
+    assert_eq!(world.event_runs_recorded().len(), 5, "{second}");
+
+    std::fs::write(&gate, "").expect("let the runs go");
+    let mut passes = 0;
+    while world.ended_events_run().len() < sessions.len() {
+        passes += 1;
+        assert!(passes <= 10, "events still waiting after 10 passes");
+        world.wait_for_runs_gone();
+        let ended = world.ended_events_run().len();
+        let all = world.event_runs_recorded().len();
+        let stdout = world.gated_pass(&gate);
+        assert!(world.ended_events_run().len() > ended, "{stdout}");
+        let started = world.event_runs_recorded().len() - all;
+        assert!(started <= 5, "{started} started: {stdout}");
+    }
+    world.wait_for_runs_gone();
+
+    for (event, run) in world.event_runs_recorded() {
+        assert_eq!(run["attempts"], 1, "{event}: {run}");
+    }
+    let mut handled = world.ended_events_run();
+    handled.sort();
+    assert_eq!(handled, sessions, "one run for each event");
+    world.wait_for_runs(world.event_runs_recorded().len());
+    assert_eq!(world.ticket_runs(), 25, "{}", world.runs());
 }

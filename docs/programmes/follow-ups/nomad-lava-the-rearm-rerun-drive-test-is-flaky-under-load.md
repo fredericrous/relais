@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -35,3 +35,23 @@ the page then right (the test asserts too much) or early (the drive is wrong)?
 The cause is reproduced and named, and the test or the drive is fixed so that
 the order is forced, not timed. The test then passes 20 times in a row on a
 loaded host, and still fails when the held event is paged twice.
+
+## Resolution
+
+gist: the test asserted too much; its fake rerun now ends when the test says, so the page count no longer depends on the host's load
+
+decided-by: agent (ADR-0080); reopen: set status = "open" in docs/programmes/follow-ups/nomad-lava-the-rearm-rerun-drive-test-is-flaky-under-load.md
+
+The cause is the one suspected. A drive pass starts the rerun detached, then
+calls `settle` (`drive/runs.rs`), which pages a held ticket whose run is over.
+The fake `claude` ended at once, so it could be over before `settle` looked.
+That page is right, and the drive is unchanged. With a 2 s sleep before
+`settle`, the old test failed on both runs with this ticket's message.
+
+The fake run now waits for a gate file (`FAKE_GATE`) that the test creates
+after it has checked that the starting pass paged nothing. The next pass pages
+once, and a third pass pages nothing more. The test passed 20 times in a row
+with 24 busy loops on 12 cores, and with the sleep in place. It fails when
+`settle` pages the event twice, and when it pages a live run. The old test also
+passed 12 of 12 under that load: the forced sleep is the proof, not the load.
+Plan: `docs/plans/2026-12-24-rearm-rerun-test-forced-order.md`.

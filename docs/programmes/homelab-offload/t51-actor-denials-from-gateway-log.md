@@ -23,22 +23,28 @@ The reading path (command or query, the RBAC or Loki grant it needs), the covera
 
 ## Resolution
 
-gist: the coordinator reads an actor's denials with `kubectl logs` on the `atenet-egress` pod (`pods/log` get and `pods` get, list in `ate-system`), filtered by the actor's SAN; a gateway denial is a JSON line with `chain=denied` or an upstream-less 403, the actor source is verified for those lines, suspected for NXDOMAIN counts from the actor's own output, never Complete, and Unknown when the log cannot be read or does not reach back to the run's start.
+gist: the coordinator reads an actor's denials with `kubectl logs` on the `atenet-egress` pod (`pods/log` get and `pods` get, list in `ate-system`), filtered by the actor's SAN; a gateway denial is a JSON line with `chain=denied` or an upstream-less 403, the actor source is verified for those lines, suspected for NXDOMAIN counts from the actor's own output, never Complete, and Unknown when the log cannot be read or the gateway pod was created after the run's start.
 
 Measured 2026-12-19 on the homelab cluster with read-only `kubectl` as admin; no actor was started and nothing was written to the cluster. The one-actor read below is the log of an existing run, the an-t71 proof (homelab `scripts/substrate/bot-tokens/actor.sh`), whose own output names every attempt.
 
 **Reading path.**
 
 ```
-kubectl -n ate-system logs -l app=atenet-egress -c envoy --since-time=<run start, RFC 3339>
+kubectl -n ate-system logs -l app=atenet-egress -c envoy --since-time=<run start, RFC 3339> --tail=-1
 ```
 
-then keep the JSON lines whose `actor` is `spiffe://substrate-actor.local/worker-for-actor/<atespace>/<actor>`, and the `[egress]` lines whose `peer_san` is the same. The coordinator reads once when the run ends. The gateway is one replica today; `-l` also covers a second one (`--prefix`, `--max-log-requests`).
+then keep the JSON lines whose `actor` is `spiffe://substrate-actor.local/worker-for-actor/<atespace>/<actor>`, and the `[egress]` lines whose `peer_san` is the same. The coordinator reads once when the run ends. The gateway is one replica today; `-l` also covers a second one.
+
+- **`--tail=-1` is required.** With `-l`, `kubectl logs` defaults `--tail` to 10, even with `--since-time`, so without it each pod returns only its last 10 lines and earlier denials vanish with exit 0.
+- **No line prefix.** Pass neither `--prefix` nor `--timestamps`: the parser reads no denial from a line that does not start with `{` or `[egress]`.
+- **A failed read is not a log.** Pass stdout on only when `kubectl` exits 0.
+
+(Corrected 2026-12-23, after t63. Measured that day since 2026-12-21: 10 lines without `--tail=-1`, 2158 with it, and none starting with `{` once `--prefix` was added.)
 
 - **Grant.** A Role in `ate-system`: `pods` get, list and `pods/log` get, bound to the coordinator's identity (t12; the `relais/relais-coordinator` ServiceAccount does not exist yet, and `relais-primary` has no such right: `kubectl auth can-i get pods/log -n ate-system` answers no for it). It is not applied here, so the grant was not exercised.
-- **What it grants, and its width.** RBAC cannot select pods by label, and a `resourceNames` rule would pin a pod name that changes at each rollout (this one is `atenet-egress-6d9f4565c7-pzg48`). So the Role reads the logs of all 12 pods of `ate-system` (api server, idp, controller, atelet, router, credential provider, postgres), not only the gateway. The gateway's own lines carry actor, destination, method, path, status and byte counts, and no header or body. I read no other pod's log, so what they print is unchecked. A narrower grant needs Loki or a small reader; that is follow-up 2.
-- **Retention.** The log is the container's stdout: kubelet keeps 10Mi in up to 5 files (`containerLogMaxSize`, `containerLogMaxFiles`) and `kubectl logs` returns the current file. The gateway wrote 177 kB in 6 h (545 lines), so a run does not rotate it; a pod restart empties it (`restartCount` 0, pod created 2026-12-19T04:04Z).
-- **Loki: unusable today.** The Service `monitoring/loki` has no endpoints: no Loki pod, StatefulSet or Deployment exists, and a port-forward timed out. Alloy runs on every node and tails pods, so a Loki that came back might hold the gateway log past a restart; not tried, not assumed.
+- **What it grants, and its width.** RBAC cannot select pods by label, and a `resourceNames` rule would pin a pod name that changes at each rollout (this one is `atenet-egress-6d9f4565c7-pzg48`). So the Role reads the logs of all 12 pods of `ate-system` (api server, idp, controller, atelet, router, credential provider, postgres), not only the gateway. The gateway's own lines carry actor, destination, method, path, status and byte counts, and no header or body. I read no other pod's log, so what they print is unchecked. A narrower grant needs a small reader; that is follow-up 2.
+- **Retention.** The log is the container's stdout: kubelet keeps 10Mi in up to 5 files (`containerLogMaxSize`, `containerLogMaxFiles`) and `kubectl logs` returns the current file. The gateway wrote 177 kB in 6 h (545 lines), so a run does not rotate it; a pod restart empties it (`restartCount` 0, pod created 2026-12-19T04:04Z), and so does a container restart, which the pod's creation time does not show (added 2026-12-23).
+- **Loki: runs on the monitor cluster, and was down on 2026-12-23.** Homelab's `monitoring/loki` Service is an empty stub with no endpoints; that does not mean no Loki exists, as this Resolution first said (corrected 2026-12-23, after t63). Alloy on every homelab node ships pod logs to the monitor cluster's Loki, one tenant per cluster (homelab ADR-0019). t63 found `loki-0` crash-looping on a full disk, and found the query wider than the Role: any reader who sends the tenant header reads every homelab pod. Whether Loki holds the gateway log past a restart is not tried.
 
 **What a denial looks like in this log.** Two forms, both JSON, and neither is the `[egress] ... code=403` line t46 recorded (none of the 545 lines carries `code=403`; every `[egress]` line says `code=200`, including the ones whose connection was then reset):
 
@@ -65,7 +71,7 @@ The actor's own output for the same run, `MARK reach sa-token=absent kube=6/000 
 - **Verified:** each gateway-denied line for the actor's SAN in the run window (the first two table rows). Each carries the destination and the time.
 - **Suspected:** NXDOMAIN counts, taken from the actor's own output (`Could not resolve host`, curl exit 6). Only the actor's text shows them, so they are never verified, as in t10's old model for non-network lines.
 - **Incomplete, at best:** with the log read and reaching back to the run's start, coverage is Incomplete, never Complete, because a denied name leaves no line. An empty verified list is therefore not "clean" for an actor, as t10 already said for any non-Complete coverage.
-- **Unknown:** the read fails or is forbidden; the pod's creation time or the log's first line is later than the run's start (a restart or a rotation lost the beginning); or the log holds no line at all for the actor's SAN while the actor's own output shows an allowed call (the gateway never saw it, so the SAN or the pod read is wrong).
+- **Unknown:** the read fails or is forbidden; the pod's creation time is later than the run's start (a new pod lost the beginning; a container restart or a rotation does the same and is not detected, corrected 2026-12-23); or the log holds no line at all for the actor's SAN while the actor's own output shows an allowed call (the gateway never saw it, so the SAN or the pod read is wrong).
 
 `Coverage` itself does not change; the actor source feeds it and the worker-pod Hubble source (t10) stays for the pod's own traffic.
 
@@ -74,7 +80,7 @@ The actor's own output for the same run, `MARK reach sa-token=absent kube=6/000 
 Follow-ups for the fold:
 
 1. relais (t10's build): an actor denial source that parses these two JSON forms (and accepts t46's `code=403` form if a gateway build prints it), with the Unknown conditions above; a test over the three lines quoted here.
-2. homelab: the Role and RoleBinding in `ate-system` for the coordinator's identity, once t02 names it; or a narrower path (a label-scoped Loki query once Loki runs, or a reader that returns one actor's lines), if reading all 12 pods' logs is not accepted.
+2. homelab: the Role and RoleBinding in `ate-system` for the coordinator's identity, once t02 names it; or a narrower path (a reader that returns one actor's lines), if reading all 12 pods' logs is not accepted. A Loki query is not a narrower grant (see "Loki" above).
 3. Probe a denied name, a non-HTTP port and a wide rule through a throwaway actor, to close the gap above and t46's.
 4. Notes line (t46's, for the fold): the gateway log's denial form is the JSON `chain=denied` / upstream-less 403, not an `[egress] code=403` line.
 

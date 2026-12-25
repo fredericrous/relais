@@ -29,6 +29,8 @@ mod view;
 
 const DEFAULT_WIDTH: usize = 80;
 const DEFAULT_HEIGHT: usize = 24;
+// A piped `--once` frame with no height set still carries the legend.
+const _: () = assert!(DEFAULT_HEIGHT >= greenlift_programme::programme::graph::LEGEND_MIN_HEIGHT);
 
 pub(crate) struct GraphArgs {
     pub dir: PathBuf,

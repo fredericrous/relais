@@ -1,5 +1,5 @@
-//! `relais programme capacity`: the host's slot cap less the programme's
-//! tickets in flight and the slots other sessions hold, through the real
+//! `relais programme capacity`: the host's slot cap plus the headroom less
+//! the live claims of every programme, through the real
 //! binary on a fixture repository. Every run pins `RELAIS_STATE_DIR`,
 //! `RELAIS_CONFIG_DIR`, `GREENGATE_HOST_SLOTS` and `GREENHARNESS_SLOT_DIR`
 //! to scratch values; a held slot is a real lease the test process takes
@@ -135,10 +135,14 @@ impl World {
     }
 
     fn claim(&self, id: &str, session: &str) {
+        self.claim_in("p", id, session);
+    }
+
+    fn claim_in(&self, slug: &str, id: &str, session: &str) {
         let repo = self.root.join("alpha");
         let out = self.run(&[
             "claim",
-            "p",
+            slug,
             id,
             "--dir",
             repo.to_str().expect("utf8"),
@@ -186,22 +190,31 @@ fn no_holders_gives_the_whole_cap() {
     let world = World::new("empty");
     let out = world.capacity(&[]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
-    assert_eq!(text(&out.stdout), "3\n");
+    assert_eq!(text(&out.stdout), "5\n");
+    let said = text(&out.stderr);
     assert!(
-        text(&out.stderr).contains("relais: laptop: cap 3, 0 in flight, 0 held by others"),
-        "{}",
-        text(&out.stderr)
+        said.contains("relais: laptop: cap 3, 0 in flight, 0 held by others, 0 waiting\n"),
+        "{said}"
+    );
+    assert!(
+        said.contains("relais: host: 0 sessions of 5 (3 slots + 2): 5 free"),
+        "{said}"
     );
     let (answer, stderr) = world.capacity_json();
     assert_eq!(stderr, "", "--json keeps stderr empty with a pool");
-    assert_eq!(answer["free"], 3);
+    assert_eq!(answer["free"], 5);
+    assert_eq!(
+        answer["host"],
+        serde_json::json!({"cap": 5, "sessions": 0, "headroom": 2, "free": 5})
+    );
+    assert_eq!(answer["load_shut"], Value::Null);
     assert_eq!(answer["held_by_driver"], 0);
     assert_eq!(answer["fallback"], Value::Null);
     assert_eq!(pool(&answer)["kind"], "laptop");
     assert_eq!(pool(&answer)["cap"], 3);
     assert_eq!(pool(&answer)["held_by_others"], 0);
     assert_eq!(pool(&answer)["waiting"], 0);
-    assert_eq!(pool(&answer)["free"], 3);
+    assert_eq!(pool(&answer)["free"], 5);
     let source = pool(&answer)["source"].as_str().expect("source");
     assert!(source.starts_with("greenharness-slots "), "{source}");
 }
@@ -211,17 +224,17 @@ fn a_host_cap_other_than_3_gives_its_own_number() {
     let mut world = World::new("cap4");
     world.cap = "4".to_string();
     let out = world.capacity(&[]);
-    assert_eq!(text(&out.stdout), "4\n", "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "6\n", "{}", text(&out.stderr));
     let (answer, _) = world.capacity_json();
     assert_eq!(pool(&answer)["cap"], 4);
 }
 
 #[test]
-fn a_holder_of_another_session_takes_a_slot() {
+fn a_holder_of_another_session_is_reported_and_not_subtracted() {
     let world = World::new("other");
     let _lease = world.lease("sess-other");
     let (answer, _) = world.capacity_json();
-    assert_eq!(answer["free"], 2);
+    assert_eq!(answer["free"], 5);
     assert_eq!(pool(&answer)["held_by_driver"], 0);
     assert_eq!(pool(&answer)["held_by_others"], 1);
 }
@@ -232,13 +245,13 @@ fn a_holder_of_a_ticket_session_is_not_counted_twice() {
     world.claim("t2", "sess-ticket");
     let _lease = world.lease("sess-ticket");
     let (answer, _) = world.capacity_json();
-    assert_eq!(answer["free"], 2);
+    assert_eq!(answer["free"], 4);
     assert_eq!(pool(&answer)["held_by_driver"], 1);
     assert_eq!(pool(&answer)["held_by_others"], 0);
     // A second slot of the same session is beyond its one claim.
     let _second = world.lease("sess-ticket");
     let (answer, _) = world.capacity_json();
-    assert_eq!(answer["free"], 1);
+    assert_eq!(answer["free"], 4);
     assert_eq!(pool(&answer)["held_by_others"], 1);
 }
 
@@ -251,7 +264,8 @@ fn no_slot_manager_falls_back_to_one() {
     assert_eq!(text(&out.stdout), "1\n");
     let stderr = text(&out.stderr);
     assert!(
-        stderr.contains("relais: no host slots (GREENGATE_HOST_SLOTS=0 turns them off); cap 1: free = 1 - 0 in flight"),
+        stderr.contains("relais: no host slots (GREENGATE_HOST_SLOTS=0 turns them off)\n")
+            && stderr.contains("relais: host: 0 sessions of 1 (no slot manager): 1 free"),
         "{stderr}"
     );
     assert!(
@@ -295,7 +309,7 @@ fn shared_host_slots_is_honoured() {
     .expect("machine.toml");
     let _lease = world.lease_in(&shared, "sess-other");
     let (answer, _) = world.capacity_json();
-    assert_eq!(answer["free"], 2);
+    assert_eq!(pool(&answer)["held_by_others"], 1);
     assert_eq!(
         pool(&answer)["source"],
         format!("greenharness-slots {}", shared.display())
@@ -314,7 +328,7 @@ fn shared_host_slots_is_honoured() {
     // An invalid machine.toml reads as the defaults and says so, --json too.
     std::fs::write(world.root.join("config/machine.toml"), "not toml [").expect("machine.toml");
     let (answer, stderr) = world.capacity_json();
-    assert_eq!(answer["free"], 3, "the default directory holds no lease");
+    assert_eq!(answer["free"], 5, "the default directory holds no lease");
     assert!(
         stderr.contains("machine.toml") && stderr.contains("reading the default host slots"),
         "{stderr}"
@@ -336,7 +350,7 @@ fn shared_host_slots_is_honoured() {
     assert_eq!(out.status.code(), Some(0), "{stderr}");
     let answer: Value =
         serde_json::from_slice(&out.stdout).expect("stdout alone is the JSON object");
-    assert_eq!(answer["free"], 3, "the default directory holds no lease");
+    assert_eq!(answer["free"], 5, "the default directory holds no lease");
     assert!(
         stderr.contains("machine.toml") && stderr.contains("reading the default host slots"),
         "{stderr}"
@@ -344,7 +358,7 @@ fn shared_host_slots_is_honoured() {
 }
 
 #[test]
-fn a_claim_on_a_closed_or_unknown_id_is_not_counted() {
+fn a_claim_on_a_closed_or_unknown_id_takes_a_place_and_is_not_in_flight() {
     let world = World::new("closed");
     world.claim("t3", "sess-a");
     world.claim("t4", "sess-b");
@@ -354,19 +368,91 @@ fn a_claim_on_a_closed_or_unknown_id_is_not_counted() {
     git(&world.root.join("alpha"), &["add", "-A"]);
     git(&world.root.join("alpha"), &["commit", "-q", "-m", "close"]);
     let (answer, _) = world.capacity_json();
-    assert_eq!(answer["free"], 3, "{answer}");
+    assert_eq!(
+        answer["free"], 3,
+        "two live claims count, open or not: {answer}"
+    );
     assert_eq!(answer["held_by_driver"], 0);
 }
 
-fn claims_dir(state: &Path) -> PathBuf {
+#[test]
+fn every_programmes_claims_count_once_against_one_cap() {
+    let world = World::new("host");
+    let other = world.add_programme("q", "");
+    world.claim("t2", "sess-a");
+    world.claim_in("q", "t1", "sess-b");
+    for answer in [world.capacity_json().0, world.json_in(&other)] {
+        assert_eq!(answer["host"]["sessions"], 2, "{answer}");
+        assert_eq!(answer["free"], 3, "{answer}");
+        assert_eq!(answer["held_by_driver"], 1, "{answer}");
+    }
+    // A session with a tombstone is over, though its claim file is still there.
+    let ended = world.root.join("state/claims/ended");
+    std::fs::create_dir_all(&ended).expect("ended");
+    std::fs::write(ended.join("sess-b"), "1").expect("tombstone");
+    let (answer, _) = world.capacity_json();
+    assert_eq!(answer["host"]["sessions"], 1, "{answer}");
+    assert_eq!(answer["free"], 4, "{answer}");
+}
+
+#[test]
+fn another_programmes_unreadable_claims_are_an_error() {
+    let world = World::new("blind");
+    world.add_programme("q", "");
+    world.claim_in("q", "t1", "sess-b");
+    let claims = claims_dir(&world.root.join("state"), "q");
+    let repository = claims.parent().expect("repository").to_path_buf();
+    // 0o600 on the repository lists its programmes and examines none.
+    for (dir, mode) in [(&claims, 0o000), (&repository, 0o600)] {
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).expect("chmod");
+        let out = world.capacity(&["--json"]);
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).expect("chmod back");
+        assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+        assert!(out.stdout.is_empty());
+    }
+}
+
+#[test]
+fn the_headroom_is_the_environment_else_machine_toml_else_2() {
+    let world = World::new("headroom");
+    std::fs::write(
+        world.root.join("config/machine.toml"),
+        "schema_version = 1\n\n[drive]\nsession_headroom = 4\n",
+    )
+    .expect("machine.toml");
+    let (answer, _) = world.capacity_json();
+    assert_eq!(answer["host"]["headroom"], 4, "{answer}");
+    assert_eq!(answer["free"], 7, "{answer}");
+    let dir = world.programme_dir();
+    let ask = |headroom_text: &str| {
+        let out = world
+            .command(&["capacity", "--dir", dir.to_str().expect("utf8"), "--json"])
+            .env("RELAIS_DRIVE_SESSION_HEADROOM", headroom_text)
+            .output()
+            .expect("relais runs");
+        let answer: Value = serde_json::from_slice(&out.stdout).expect("JSON");
+        (answer, text(&out.stderr))
+    };
+    let (answer, stderr) = ask("0");
+    assert_eq!(answer["free"], 3, "{answer}");
+    assert_eq!(stderr, "");
+    let (answer, stderr) = ask("lots");
+    assert_eq!(answer["free"], 7, "{answer}");
+    assert!(
+        stderr.contains("RELAIS_DRIVE_SESSION_HEADROOM=\"lots\" ignored: not a whole number"),
+        "{stderr}"
+    );
+}
+
+fn claims_dir(state: &Path, slug: &str) -> PathBuf {
     let claims = state.join("claims");
     for entry in std::fs::read_dir(&claims).expect("claims") {
-        let candidate = entry.expect("entry").path().join("p");
+        let candidate = entry.expect("entry").path().join(slug);
         if candidate.is_dir() {
             return candidate;
         }
     }
-    panic!("no claims directory for p under {}", claims.display());
+    panic!("no claims directory for {slug} under {}", claims.display());
 }
 
 #[test]
@@ -400,6 +486,9 @@ fn errors_and_json_contract() {
             "fallback",
             "free",
             "held_by_driver",
+            "host",
+            "load_gate",
+            "load_shut",
             "pools",
             "priority",
             "yielded_to"
@@ -439,7 +528,7 @@ fn errors_and_json_contract() {
 
     // Unreadable claims: exit 1.
     world.claim("t2", "sess-ticket");
-    let claims = claims_dir(&world.root.join("state"));
+    let claims = claims_dir(&world.root.join("state"), "p");
     std::fs::set_permissions(&claims, std::fs::Permissions::from_mode(0o000)).expect("chmod");
     let out = world.capacity(&["--json"]);
     std::fs::set_permissions(&claims, std::fs::Permissions::from_mode(0o700)).expect("chmod back");
@@ -500,7 +589,7 @@ fn a_ticket_maps_ready_count_is_demand_for_a_standing_map() {
     let out = world.capacity(&["--ready", "3", "--json"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     let answer: Value = serde_json::from_slice(&out.stdout).expect("json");
-    assert_eq!(answer["free"], 4, "a ticket map takes the host first");
+    assert_eq!(answer["free"], 6, "a ticket map takes the host first");
     assert_eq!(answer["priority"], "ticket");
     assert_eq!(answer["demand"], 0);
     assert_eq!(answer["cushion"], 0);
@@ -517,10 +606,11 @@ fn a_ticket_maps_ready_count_is_demand_for_a_standing_map() {
     assert_eq!(answer["demand"], 3);
     assert_eq!(answer["cushion"], 1);
     assert_eq!(answer["yielded_to"], serde_json::json!(["p"]));
-    assert_eq!(answer["free"], 1);
+    assert_eq!(answer["free"], 3);
+    assert_eq!(answer["host"]["free"], 6);
     let out = world.capacity_in(&standing, &[]);
     assert!(
-        text(&out.stderr).contains("relais: 3 slots left for ticket demand (p)"),
+        text(&out.stderr).contains("relais: 3 places left for ticket demand (p)"),
         "{}",
         text(&out.stderr)
     );
@@ -534,12 +624,12 @@ fn a_bumped_ask_on_a_standing_map_gets_the_host_and_records_nothing() {
     // A ticket map's demand: the plain standing answer yields to it.
     let out = world.capacity(&["--ready", "3", "--json"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
-    assert_eq!(world.json_in(&standing)["free"], 1);
+    assert_eq!(world.json_in(&standing)["free"], 3);
     let before = world.want_files().len();
     let out = world.capacity_in(&standing, &["--bumped", "--ready", "2", "--json"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     let answer: Value = serde_json::from_slice(&out.stdout).expect("json");
-    assert_eq!(answer["free"], 4, "a bumped ticket yields to no demand");
+    assert_eq!(answer["free"], 6, "a bumped ticket yields to no demand");
     assert_eq!(answer["priority"], "ticket");
     assert_eq!(answer["demand"], 0);
     assert_eq!(world.want_files().len(), before, "no want record written");
@@ -550,7 +640,7 @@ fn a_standing_map_with_no_record_has_the_whole_host() {
     let world = World::new("nowant");
     let standing = world.add_programme("f", STANDING);
     let answer = world.json_in(&standing);
-    assert_eq!(answer["free"], 3);
+    assert_eq!(answer["free"], 5);
     assert_eq!(answer["demand"], 0);
     assert_eq!(answer["cushion"], 0);
     assert_eq!(answer["yielded_to"], serde_json::json!([]));
@@ -629,7 +719,7 @@ fn a_read_only_want_directory_still_answers() {
     std::fs::set_permissions(world.wants_dir(), std::fs::Permissions::from_mode(0o700))
         .expect("chmod back");
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
-    assert_eq!(text(&out.stdout), "3\n");
+    assert_eq!(text(&out.stdout), "5\n");
     assert!(
         text(&out.stderr).contains("relais: warning:"),
         "{}",

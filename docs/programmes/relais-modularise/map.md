@@ -1,6 +1,7 @@
 +++
 status = "approved"
 approved = "2026-11-26"
+lane = "factory"
 +++
 # relais becomes a workspace of smaller crates, then is renamed once
 
@@ -137,6 +138,10 @@ met: the build time after a one-line edit, and the size of the largest file.
 - Done: t33 (crate `greenlift-programme`), t36 (cli/programme split, PR #1253),
   t38 (clap mirror, PR #1128). t37's code landed in #1139 (four cycles broken;
   the check runs in the Makefile and CI).
+- Closed 2026-12-24: [pale-glen](pale-glen-greengate-and-greenbelay-read-both-names.md)
+  (PR #1351). Its leftover, greenbelay's owner records and `denyAgents` globs,
+  is filed as [giant-apron](giant-apron-greenbelay-owner-records-and-denyagents-globs-mo.md),
+  blocked by super-bolt.
 - Held, with reasons:
   - [t37](t37-programme-children-cycles.md) is closed (2026-12-23): its
     `child-cycles-programme` line is in `greengate.conf`, trusted by
@@ -166,6 +171,20 @@ met: the build time after a one-line edit, and the size of the largest file.
   [windy-kelp](windy-kelp-skills-release-and-grh-pin-bump.md) and
   [solid-amulet](solid-amulet-chezmoi-applies-the-sweep-tool.md), each ahead of
   [raw-fabric](raw-fabric-this-machine-switches-to-greenlift.md) (its `blocked_by`).
+- Folded from [solid-amulet](solid-amulet-chezmoi-applies-the-sweep-tool.md)
+  (PR #1349, merged 2026-12-24): the sweep tool and run-fork matcher are
+  installed, and a full `chezmoi apply` was not run. Two machine-config leftovers
+  are filed in follow-ups as [nutmeg-vessel](../follow-ups/nutmeg-vessel-reconcile-dotfiles-source-with-live-machine-conf.md)
+  (reconcile the dotfiles source with live config) and
+  [weary-stork](../follow-ups/weary-stork-bring-live-chezmoi-checkout-to-main.md)
+  (bring the live chezmoi checkout to `main`). Both run before raw-fabric.
+  Its `blocked_by` names only tickets on this map, so the order is held in
+  those two tickets and here, not in raw-fabric's `blocked_by`.
+- windy-kelp is closed (PR #1355): skills 0.39.0 is released with #168, and grh
+  0.16.21 pins it for both the skills tarball and `retro-weekly`. This machine's
+  grh is not upgraded yet, so [fluent-coyote](fluent-coyote-this-machine-s-grh-upgrades-to-0-16-21-and-reins.md)
+  (afk) upgrades it and runs `grh install greengate workflow`; raw-fabric waits
+  for it.
 - Lessons: a slot-quiet host is not a quiet host; read the load, not only the
   slots. relais read fmt/clippy verdicts as absent on split runs; read the
   run's logs before deciding.
@@ -190,3 +209,7 @@ met: the build time after a one-line edit, and the size of the largest file.
 - [Split the four waived functions t35 moved](../follow-ups/humble-pear-split-the-four-waived-functions-t35-moved.md): past the Destination, which names the largest file, not function length. The four functions carry `holds-until: 2027-03-31` waivers.
 - [Add reasons to the herdr let _ = discards](../follow-ups/iron-branch-add-reasons-to-the-herdr-let-discards.md): past the Destination; ten discards moved unchanged, and reasons on them change no file size or build time.
 - [Add a header to each split child file](../follow-ups/shy-desert-add-a-header-to-each-split-child-file.md): past the Destination; a low-severity documentation finding on the 22 child files.
+- [Reconcile the dotfiles source with live machine config](../follow-ups/nutmeg-vessel-reconcile-dotfiles-source-with-live-machine-conf.md): past the Destination; dotfiles and this machine's live settings, not the relais crates.
+- [Bring the live chezmoi checkout to main](../follow-ups/weary-stork-bring-live-chezmoi-checkout-to-main.md): past the Destination; the machine's chezmoi checkout, not the relais crates.
+- [Hint for skipped marked files in grh install](../follow-ups/obtuse-cub-grh-install-hint-for-skipped-marked-files.md): past the Destination; a grh summary line, not the workspace split. grh has no follow-ups map, so the ticket sits in this one.
+- retro-weekly install under a scratch `HOME` replaces the login session's launchd job: filed as `wet-gannet` in the skills repository's follow-ups map; past the Destination, which names no skills behaviour.

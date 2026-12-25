@@ -1,0 +1,41 @@
++++
+type = "task"
+mode = "afk"
+status = "open"
+lane = "factory"
+blocked_by = []
+repos = ["relais"]
++++
+# programme_watch tests collide under nextest
+
+## Question
+
+On 2026-12-23 a throwaway CI workflow timed `cargo test` against
+`cargo nextest run` on `ubuntu-latest`, one warm build, each runner twice,
+under `tini -s` (run 51360145937, branch `chore/faster-rust-loop-2`).
+Timings: `cargo test` 345 s and 339 s, nextest 313 s and 313 s, about 8 %
+faster.
+
+nextest's second run failed two tests that passed in its first run and in
+both `cargo test` runs, each in 0.028 s:
+
+- `relais::programme_watch all_lists_every_programme_with_its_slug_and_takes_no_slug`
+- `relais::programme_watch an_attached_root_session_is_left_alone_and_listed`
+
+nextest runs every test in its own process, in parallel across binaries, so
+a test that shares a fixed path, port, environment variable or state
+directory with another test can collide there and not under `cargo test`'s
+one-process-per-binary threads. Why do these two fail under nextest?
+
+## Look at
+
+- `crates/relais/tests/programme_watch.rs`: the two tests and their fixtures
+  (temporary directories, `HOME` or `XDG_*` overrides, sockets, lock files).
+- Run them under nextest in a loop: `cargo nextest run -p relais --test programme_watch --retries 0` about 20 times, and with the whole suite, to see whether they fail alone or only beside other binaries.
+
+## Answer looks like
+
+The shared resource named, and either a fix that makes both tests pass 20
+nextest runs in a row, or a reason they cannot run under nextest. Whether
+CI's test step should then move to nextest is a separate decision: the gain
+measured is about 30 s on a 5.5 min suite.

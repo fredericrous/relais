@@ -351,6 +351,19 @@ pub(super) fn resolve_dir(
     Ok(resolved.found)
 }
 
+/// Loads a listed programme, from the main checkout when the worktree that
+/// held it was removed since, and names on stderr what that reading set aside.
+pub(super) fn load_listed(
+    gate: &greenlift_programme::programme::gitgate::Gate,
+    found: &Found,
+) -> Result<load::Programme, load::ProgrammeError> {
+    let (programme, notes) = found.load_or_main(gate)?;
+    for note in &notes {
+        eprintln!("relais: {note}");
+    }
+    Ok(programme)
+}
+
 /// `(<ref>) ` before a message whose line numbers are the ref's, not the
 /// files on disk; nothing when the files were read.
 fn ref_tag(source: &Source) -> String {

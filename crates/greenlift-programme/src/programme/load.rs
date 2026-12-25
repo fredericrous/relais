@@ -319,6 +319,13 @@ impl Programme {
         Ok(self.checkouts.get_or_init(|| resolved))
     }
 
+    /// The problem of the map's own `lane`, which reads as unset.
+    pub fn map_lane_problem(&self) -> Option<&Problem> {
+        self.file_problems
+            .iter()
+            .find(|problem| problem.file == MAP_FILE && problem.message.starts_with("lane "))
+    }
+
     /// Every problem, the map's first, then by file and line. A `repos` name
     /// with no checkout of that name is looked up among the checkouts'
     /// origins, which is the one time this runs git.
@@ -938,6 +945,25 @@ mod tests {
                 "a repository git cannot read is read, not dropped"
             );
         });
+    }
+
+    #[test]
+    fn a_file_gone_while_git_stands_is_a_removal_and_a_file_not_read_is_not() {
+        let checkout = committed_repo("load-lost");
+        let read = |kind: std::io::ErrorKind| ProgrammeError::Read {
+            path: checkout.join("docs/programmes/p/t1.md"),
+            cause: kind.into(),
+        };
+        let gone = read(std::io::ErrorKind::NotFound);
+        let refused = read(std::io::ErrorKind::PermissionDenied);
+        let no_files = ProgrammeError::OutOfFiles {
+            repo: checkout.to_path_buf(),
+        };
+        assert!(lost_to_a_removal(&gone, &checkout));
+        assert!(!lost_to_a_removal(&refused, &checkout));
+        std::fs::remove_dir_all(checkout.join(".git")).expect("remove");
+        assert!(lost_to_a_removal(&refused, &checkout));
+        assert!(!lost_to_a_removal(&no_files, &checkout));
     }
 
     #[test]

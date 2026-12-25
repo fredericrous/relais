@@ -6,11 +6,13 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use greenlift_programme::programme::disk_floor;
-use greenlift_programme::programme::load;
+use greenlift_programme::programme::gitgate::Gate;
+use greenlift_programme::programme::load::{self, Found};
 use greenlift_programme::programme::model::Status;
 use greenlift_programme::programme::reap::{self, Reaped};
 use greenlift_programme::programme::Effects;
 
+use super::check::load_listed;
 use super::{
     default_root, print_stdout, programme_error, resolve_dir, CliError, CliOutcome, Fetch, Format,
 };
@@ -170,19 +172,83 @@ pub(super) fn reap_with(args: &ReapArgs<'_>) -> Result<CliOutcome, CliError> {
     Ok(outcome)
 }
 
+/// A map to reap: the one named on the command line, or one of a listing.
+enum MapRef {
+    Named { slug: String, dir: PathBuf },
+    Listed(Found),
+}
+
+impl MapRef {
+    fn slug(&self) -> &str {
+        match self {
+            Self::Named { slug, .. } => slug,
+            Self::Listed(found) => &found.slug,
+        }
+    }
+
+    /// The directory the launches probe is given: never a linked worktree the
+    /// listing chose, which may be gone by then.
+    fn dir(&self) -> PathBuf {
+        match self {
+            Self::Named { dir, .. } => dir.clone(),
+            Self::Listed(found) => found.main_dir(),
+        }
+    }
+
+    fn load(&self, gate: &Gate) -> Result<load::Programme, CliError> {
+        match self {
+            Self::Named { dir, .. } => resolve_dir(gate, dir, Fetch::LastFetch)?.load(gate),
+            Self::Listed(found) => load_listed(gate, found),
+        }
+        .map_err(programme_error)
+    }
+}
+
+/// Every map under `root`, and whether one that could not be read was left out;
+/// stderr says which.
+fn list_maps(gate: &Gate, root: &Path) -> Result<(Vec<MapRef>, bool), CliError> {
+    let mut maps = Vec::new();
+    let mut failed = false;
+    for repo in load::repositories_with_programmes(root).map_err(programme_error)? {
+        match load::programmes_of(gate, &repo) {
+            Ok(listed) => {
+                for note in &listed.notes {
+                    eprintln!("relais: {note}");
+                }
+                for skipped in &listed.out_of_files {
+                    eprintln!(
+                        "relais: {}: too many open files; skipped",
+                        skipped.display()
+                    );
+                }
+                failed |= !listed.unreadable.is_empty() || !listed.out_of_files.is_empty();
+                maps.extend(listed.found.into_iter().map(MapRef::Listed));
+            }
+            Err(error) => {
+                eprintln!("relais: {}: {error}", repo.display());
+                failed = true;
+            }
+        }
+    }
+    Ok((maps, failed))
+}
+
 /// The reap without printing: its outcome and what it did, for a caller that
 /// sends the report elsewhere (the tick's `reap.log`).
 pub(super) fn reap_collect(args: &ReapArgs<'_>) -> Result<(CliOutcome, Reaped), CliError> {
-    let gate = &greenlift_programme::programme::gitgate::Gate::for_open_files();
+    let gate = &Gate::for_open_files();
     let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
-    let mut maps: Vec<(String, PathBuf)> = Vec::new();
-    match args.slug {
+    let (maps, mut failed) = match args.slug {
         Some(slug) => {
             let dir = args.dir.map_or_else(
                 || PathBuf::from(format!("docs/programmes/{slug}")),
                 Path::to_path_buf,
             );
-            maps.push((slug.to_string(), dir));
+            let named = MapRef::Named {
+                slug: slug.to_string(),
+                dir,
+            };
+            (vec![named], false)
         }
         None => {
             let root = match args.root {
@@ -194,22 +260,13 @@ pub(super) fn reap_collect(args: &ReapArgs<'_>) -> Result<(CliOutcome, Reaped), 
                         |configured| Ok(PathBuf::from(configured)),
                     )?,
             };
-            for repo in load::repositories_with_programmes(&root).map_err(programme_error)? {
-                match load::programmes_of(gate, &repo) {
-                    Ok(listed) => {
-                        maps.extend(listed.found.iter().map(|one| (one.slug.clone(), one.dir())));
-                    }
-                    Err(error) => eprintln!("relais: {}: {error}", repo.display()),
-                }
-            }
+            list_maps(gate, &root)?
         }
-    }
+    };
     let mut all = Reaped::default();
-    let mut failed = false;
-    for (slug, dir) in maps {
-        let programme = match resolve_dir(gate, &dir, Fetch::LastFetch)
-            .and_then(|found| found.load(gate).map_err(programme_error))
-        {
+    for map in maps {
+        let (slug, dir) = (map.slug().to_string(), map.dir());
+        let programme = match map.load(gate) {
             Ok(programme) => programme,
             Err(error) => {
                 eprintln!("relais: reap {slug}: {error}");

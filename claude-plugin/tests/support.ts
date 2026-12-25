@@ -187,6 +187,7 @@ export function scriptedEngine(
 
   on('session.id', () => ({ value: script.sessionId ?? options.session ?? 'session-1' }))
   on('session.start', (_$: any, e: any) => ({ cwd: e.cwd }))
+  on('session.attach', (_$: any, e: any) => ({ clientId: e.clientId }))
   on('session.end', (_$: any, e: any) => {
     // The host kills the module's children when the session ends for good:
     // the quiet watcher then exits, which its (closed) module does not answer.

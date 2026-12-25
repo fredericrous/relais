@@ -3,9 +3,10 @@ use super::super::merge_driver::shell_quote;
 use super::super::model::MAP_FILE;
 use super::super::repos::{self, Absent, Repos};
 use super::{
-    checkout_state, choose, git_failed, git_stdout, linked_worktrees, local_slugs, main_checkout,
-    may_hold_programmes, origin_view, programme_path, programme_rel, read_error, run_git_ended,
-    telling_line, Choice, Found, OriginView, ProgrammeError, Source, GIT_TIMEOUT,
+    checkout_state, choose, git_failed, git_stdout, is_removed, linked_worktrees, local_slugs,
+    main_checkout, may_hold_programmes, origin_view, programme_path, programme_rel, read_error,
+    run_git_ended, telling_line, Choice, Found, OriginView, Programme, ProgrammeError, Source,
+    GIT_TIMEOUT,
 };
 use greenlift_core::procs::Ended;
 use std::collections::{BTreeMap, BTreeSet};
@@ -366,6 +367,7 @@ pub fn programmes_of(gate: &Gate, repo: &Path) -> Result<Listed, ProgrammeError>
         match state {
             Ok(state) => states.push(state),
             Err(error) if error.is_out_of_files() => out_of_files.push(path.clone()),
+            Err(_) if is_removed(path) => {} // it holds no work to miss
             Err(error) => notes.push(format!("{}: {error}; skipped", path.display())),
         }
     }
@@ -531,4 +533,44 @@ pub fn resolve(gate: &Gate, located: &Located) -> Result<Resolved, ProgrammeErro
         }
     };
     Ok(Resolved { found, notes })
+}
+
+impl Found {
+    /// [`Self::load`], or the programme as the main checkout resolves it when
+    /// the linked worktree that held this copy was removed since the listing,
+    /// with the lines that resolution has for stderr. A copy still on disk
+    /// that does not load is an error.
+    pub fn load_or_main(&self, gate: &Gate) -> Result<(Programme, Vec<String>), ProgrammeError> {
+        let error = match self.load(gate) {
+            Ok(programme) => return Ok((programme, Vec::new())),
+            Err(error) => error,
+        };
+        let linked = self.source == Source::WorkingTree && self.checkout != self.repo;
+        if !linked || !lost_to_a_removal(&error, &self.checkout) {
+            return Err(error);
+        }
+        let main = Located {
+            checkout: self.repo.clone(),
+            repo: self.repo.clone(),
+            slug: self.slug.clone(),
+            dir: self.main_dir(),
+        };
+        let mut resolved = resolve(gate, &main)?;
+        if !is_removed(&self.checkout) {
+            resolved.notes.push(format!(
+                "{}: {error}; reading what the main checkout resolves",
+                self.dir().display()
+            ));
+        }
+        Ok((resolved.found.load(gate)?, resolved.notes))
+    }
+}
+
+/// Whether `error`, met reading a linked worktree, is what its removal causes.
+/// A removal under way takes the files before `.git`, so a file gone between
+/// the listing and its read counts while `.git` still stands.
+pub(super) fn lost_to_a_removal(error: &ProgrammeError, checkout: &Path) -> bool {
+    let file_gone = matches!(error, ProgrammeError::Read { cause, .. }
+        if cause.kind() == std::io::ErrorKind::NotFound);
+    !error.is_out_of_files() && (file_gone || is_removed(checkout))
 }

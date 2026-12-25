@@ -79,6 +79,41 @@ impl Mode {
     }
 }
 
+/// The lane a map or a ticket asks for: factory work (on the tooling that
+/// runs the programmes) starts ahead of the rest, and `normal` lets a
+/// ticket leave its map's lane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lane {
+    Factory,
+    Normal,
+}
+
+impl Lane {
+    /// The words `lane` takes, as a refusal names them.
+    pub const NAMES: &'static str = "\"factory\" or \"normal\"";
+
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "factory" => Some(Self::Factory),
+            "normal" => Some(Self::Normal),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Factory => "factory",
+            Self::Normal => "normal",
+        }
+    }
+
+    /// The lane `ticket` of `map` is in: the ticket's own, else the map's,
+    /// else normal.
+    pub fn of(ticket: &Ticket, map: &MapDoc) -> Self {
+        ticket.lane.or(map.lane).unwrap_or(Self::Normal)
+    }
+}
+
 /// One decision ticket, as its file states it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ticket {
@@ -130,6 +165,8 @@ pub struct Ticket {
     /// `model_floor` and `budget_downshift` (t28): what a budget downshift
     /// may not move.
     pub overrides: crate::programme::budget::Overrides,
+    /// `lane`; `None` when unset, and the map's then holds ([`Lane::of`]).
+    pub lane: Option<Lane>,
 }
 
 /// Where a programme map stands, from its optional front matter. A map
@@ -264,6 +301,8 @@ pub struct MapDoc {
     /// `model_floor` and `budget_downshift` for every ticket of the map
     /// (t28); a ticket's own key beats it.
     pub overrides: crate::programme::budget::Overrides,
+    /// `lane` for every ticket of the map; a ticket's own key beats it.
+    pub lane: Option<Lane>,
 }
 
 impl MapDoc {

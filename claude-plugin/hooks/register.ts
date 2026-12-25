@@ -291,9 +291,26 @@ export function register(on: any) {
       description: 'Mark the current task as wrong: relais moves it to a stronger model from the next request.',
     })
     ensurePump(fx)
-    ensureWatcher(fx, store)
+    // Every reader of the quiet watcher's events draws (the pane, the status
+    // line, the toast), so a session that draws nowhere at start (`claude
+    // -p`, the SDK: `surface` null) starts none until a surface attaches. An
+    // engine that does not say (`surface` absent) starts it as before.
+    if (e?.surface !== null) ensureWatcher(fx, store)
     detach(sendHello(fx, store))
     every(fx, store, HELLO_EVERY_MS, () => detach(sendHello(fx, store)))
+    return next(e)
+  })
+
+  // A surface that joins a session drawing nowhere yet (a phone on a headless
+  // run) gets the quiet watcher then; `ensureWatcher` starts it only once.
+  on('session.attach', ($: any, e: any, next: any) => {
+    try {
+      ensureWatcher(effects($), store)
+    } catch (error) {
+      // The watcher is a view's feed: its start never refuses the attach,
+      // and why it did not start is kept where the watcher's own failures are.
+      store.quiet.lastError = error instanceof Error ? error.message : String(error)
+    }
     return next(e)
   })
 

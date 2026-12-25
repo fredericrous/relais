@@ -7,12 +7,37 @@ use std::path::PathBuf;
 use greenlift_policy::policy::MachineSettings;
 use greenlift_verify::verify::{host_plan, host_queue_for, HostQueue};
 
-/// machine.toml's two slot settings: `[resources] host_slots` and
-/// `shared_host_slots`.
+/// machine.toml's two slot settings, `[resources] host_slots` and
+/// `shared_host_slots`, and `[drive] session_headroom`.
 #[derive(Debug, Default)]
 pub(crate) struct SlotSettings {
     host_slots: Option<u32>,
     shared_host_slots: Option<String>,
+    session_headroom: Option<u32>,
+}
+
+/// Beats machine.toml's `[drive] session_headroom`.
+const HEADROOM_ENV: &str = "RELAIS_DRIVE_SESSION_HEADROOM";
+const DEFAULT_HEADROOM: u32 = 2;
+
+impl SlotSettings {
+    /// The ticket sessions allowed beyond the slot cap: `env` (the value of
+    /// [`HEADROOM_ENV`], an empty one counting as unset), else machine.toml,
+    /// else 2, with the warning for an `env` that is not a whole number.
+    pub(crate) fn session_headroom(&self, env: Option<&str>) -> (u32, Option<String>) {
+        let configured = self.session_headroom.unwrap_or(DEFAULT_HEADROOM);
+        let env = env.map(str::trim).filter(|text| !text.is_empty());
+        match env.map(|text| (text, text.parse::<u32>())) {
+            None => (configured, None),
+            Some((_, Ok(headroom))) => (headroom, None),
+            Some((text, Err(_))) => (
+                configured,
+                Some(format!(
+                    "relais: warning: {HEADROOM_ENV}={text:?} ignored: not a whole number; using {configured}"
+                )),
+            ),
+        }
+    }
 }
 
 /// The slot settings, or, when machine.toml exists but cannot be read or
@@ -49,6 +74,7 @@ pub(crate) fn slot_settings() -> (SlotSettings, Option<String>) {
             SlotSettings {
                 host_slots: settings.resources.host_slots,
                 shared_host_slots: settings.resources.shared_host_slots,
+                session_headroom: settings.drive.session_headroom,
             },
             None,
         ),
@@ -99,5 +125,44 @@ pub(crate) fn resolve_host_pool(
             sizing,
             machine,
         } => Ok((dir, sizing, machine)),
+    }
+}
+
+/// The slot cap under `settings`, or why there is no pool. It reads no slot,
+/// so a viewer can ask often without holding the admission lock.
+pub(crate) fn slot_cap(settings: &SlotSettings) -> Result<u32, NoSlots> {
+    resolve_host_pool(settings).map(|(_, sizing, machine)| sizing.cap_for(machine.cores))
+}
+
+/// The session headroom the environment or `settings` give, with its warning.
+pub(crate) fn session_headroom(settings: &SlotSettings) -> (u32, Option<String>) {
+    let env = std::env::var_os(HEADROOM_ENV);
+    settings.session_headroom(
+        env.as_deref()
+            .map(std::ffi::OsStr::to_string_lossy)
+            .as_deref(),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn headroom_is_the_environment_else_machine_toml_else_two() {
+        let unset = SlotSettings::default();
+        let set = SlotSettings {
+            session_headroom: Some(5),
+            ..SlotSettings::default()
+        };
+        assert_eq!(unset.session_headroom(None), (2, None));
+        assert_eq!(set.session_headroom(None), (5, None));
+        assert_eq!(set.session_headroom(Some("0")), (0, None));
+        let (headroom, warning) = set.session_headroom(Some("many"));
+        assert_eq!(headroom, 5);
+        let warning = warning.expect("a bad value warns");
+        assert!(warning.contains("RELAIS_DRIVE_SESSION_HEADROOM=\"many\""));
+        assert_eq!(unset.session_headroom(Some("-1")).0, 2);
+        assert_eq!(set.session_headroom(Some(" ")), (5, None));
     }
 }

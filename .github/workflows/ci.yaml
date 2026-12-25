@@ -143,6 +143,8 @@ jobs:
       # The CI platform scripts (classifier, plan, release guard), on
       # fixtures and a throwaway history.
       - run: python3 scripts/test_ci_platform.py
+      # The re-run of jobs that got no runner, on a fake `gh`.
+      - run: python3 scripts/test_ci_rerun_unstarted.py
 
   # `make test`: the library suite plus the release scenarios, which drive
   # the real binary against a fake `claude`, a temporary repository and a
@@ -156,6 +158,8 @@ jobs:
   # Which legs run is `plan`'s answer: macOS always; Ubuntu and Windows on
   # main, on the schedule, and on a pull request that touches platform code
   # or carries `full-ci`. A deferred leg is named in the run summary.
+  # macOS means the Intel runner; the weekly run adds an advisory arm64 leg
+  # (decisions ADR-0123, `ci.macos-runner`).
   plan:
     name: which platforms this run tests
     runs-on: ubuntu-latest
@@ -187,7 +191,9 @@ jobs:
     name: test (${{ matrix.os }})
     needs: plan
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    continue-on-error: ${{ matrix.advisory || false }}
+    # The Intel macOS leg took 29 minutes with a cold cache (2026-12-24).
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -214,7 +220,8 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: cargo-test-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          # `runner.arch`: both macOS architectures report the same `runner.os`.
+          key: cargo-test-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
       # The scenarios commit in a temporary repository; git wants an
       # identity. Hooks are disabled per fixture, not here.
       - run: |

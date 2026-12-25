@@ -61,6 +61,11 @@ invalid). A drive pass on a map holding more than `2 * n` ticket files starts
 nothing and appends `scope_tripwire` to `orchestrator/events.jsonl` (once per
 distinct ticket count), until the person raises `charter_tickets` or pauses the
 map.
+An optional `lane = "factory"` key, on a map or on a ticket, starts factory
+work (tooling defaults, offloading, faster test runs) ahead of other maps'
+tickets. A ticket's `lane` beats its map's, and `lane = "normal"` takes a
+ticket out of its map's lane. An older relais reads a map with the key as
+invalid.
 
 `## Goal anchor` is optional and makes the Destination checkable. Each item
 is `- <id>: <text>`, the id `G<n>` (a goal), `N<n>` (a non-goal) or `S<n>`
@@ -283,10 +288,13 @@ One pass, under the programme's drive lock (a busy lock skips the pass):
   that are on neither the base nor origin: a session that ended with no report
   cannot push for itself. A refused gate holds the ticket (`push_failed`, the
   gate's reason; the same head is retried after an hour) and the worktree stays;
-- it reads the frontier and `relais programme capacity`, claims each ready
-  ticket the capacity allows and starts it with `relais programme launch
-  --detach`. A pass that finds no free slot does nothing; the next tick tries
-  again. A ticket session is never a subagent: it outlives the pass and has
+- it reads the frontier and `relais programme capacity`, and `--all` puts
+  every map's ready tickets in one order: resumed from a branch, bumped,
+  factory lane, approved map, standing map. It claims the first ones the host
+  has places for (slot cap + 2, counted over every map; none while the load
+  is over its limit) and starts each with `relais programme launch --detach`. A pass
+  that finds no free slot does nothing but say why; the next tick tries again.
+  A ticket session is never a subagent: it outlives the pass and has
   its own working directory. The panel and the implementation review still
   run on every ticket; their recorded verdicts are the audit record;
 - a model runs only for an event, as one fresh `claude -p` with the ticket
@@ -297,8 +305,15 @@ One pass, under the programme's drive lock (a busy lock skips the pass):
   PR and, when every ticket is closed, `status = "done"`). Both are named by
   `RELAIS_DRIVE_SMALL_MODEL` and `RELAIS_DRIVE_LARGE_MODEL`. At most 3 judgement
   runs a pass and 60 a day per programme (`done` runs have their own 6 a pass
-  and 200 a day), and their cost counts toward the spend ceiling. A run that fails is retried up to 3 times, then reported;
-  each run works in its own worktree;
+  and 200 a day), and the host runs at most as many at once as ticket sessions
+  (slot cap + 2, a count of its own), none started while the load is over its
+  limit: one held back spends no attempt and the next pass tries it again.
+  Their cost counts toward the spend ceiling. A run that fails is retried up to 3 times, then reported;
+  each run works in its own worktree. After a long stop the queued events are
+  released a few at a time, not as one run per map: a pass starts runs only for
+  the free places, and the rest stay pending for the next passes. `ended` and
+  `held` events reserve their places first, map by map in the order the drive
+  visits them; `relais slots` shows the runs alive (`event runs: 4 of 5 running`);
 - a ticket whose newest launch ended held (or with no report) stays out of
   the frontier until it is released. On a map the tick drives, release it
   with `relais programme rearm <slug> --held --ticket <id>`: the launches

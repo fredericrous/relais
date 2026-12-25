@@ -1,0 +1,1153 @@
+//! The start walk (ADR-0021): the ready tickets of every kept map stand in
+//! one order, and each free place of the host goes to the first of them.
+//!
+//! A drive prepares every map, keeps those to finish (their lock and their
+//! [`Pass`] with them), walks the one list of the ready tickets that may start
+//! under `starts.lock`, then finishes every kept map, whatever ended the
+//! walk. The order and the room are
+//! [`greenlift_programme::programme::start_order`]'s.
+
+use super::super::capacity::warn_unreadable_want;
+use super::super::{now_unix, CliError};
+use super::eligible::Target;
+use super::start::Start;
+use super::{main_red, CapacityAnswer, Pass, Report, Waiting};
+use greenlift_core::procs::{interrupt, LockFile};
+use greenlift_programme::programme::capacity::{self, Host, LoadGate, Priority};
+use greenlift_programme::programme::claim::ClaimKey;
+use greenlift_programme::programme::model::MapStatus;
+use greenlift_programme::programme::orchestrator;
+use greenlift_programme::programme::start_order::{self, Candidate, ReadyFacts, Room};
+use greenlift_programme::programme::wants::Wants;
+use greenlift_programme::programme::worktree_budget::Budget;
+use serde_json::json;
+use std::path::{Path, PathBuf};
+
+/// A prepared map that is not finished yet.
+pub(super) struct Kept<'a> {
+    pub(super) pass: Pass<'a>,
+    pub(super) repo_dir: PathBuf,
+    /// The programme's drive lock, held until the map is finished.
+    pub(super) _lock: LockFile,
+}
+
+impl Kept<'_> {
+    /// Finishes the map whatever its starts did.
+    fn finish(mut self, start_failure: Option<CliError>) -> Option<CliError> {
+        let finished = self.pass.finish(&self.repo_dir).err();
+        self.pass.first_failure(start_failure, finished)
+    }
+}
+
+/// What preparing one map left.
+pub(super) enum Readied<'a> {
+    /// No pass ran: a stop, a busy lock or a refusal.
+    Skipped,
+    /// The map's pass is over.
+    Finished(ClaimKey),
+    /// Its ready tickets join the walk.
+    Kept(ClaimKey, Box<Kept<'a>>),
+    /// It starts no ticket, and finishes after the walk: every map has then
+    /// reserved its event runs' places before any run starts.
+    Unwalked(ClaimKey, Box<Kept<'a>>),
+}
+
+/// Whether a held map's ready tickets are in the walk.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InWalk {
+    Yes,
+    No,
+}
+
+/// What one drive did to its maps.
+#[derive(Default)]
+pub(super) struct DrivenMaps {
+    /// One entry per map reached, in the maps' order.
+    pub(super) failures: Vec<Option<CliError>>,
+    /// The walk's start lines, each with its map's index, in walk order.
+    pub(super) start_lines: Vec<(usize, String)>,
+}
+
+/// Whether a drive writes anything.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum DriveMode {
+    Live,
+    DryRun,
+}
+
+pub(super) type Prepare<'p, 'a> =
+    &'p mut dyn FnMut(&'a Target, &'a mut Report) -> Result<Readied<'a>, CliError>;
+
+/// Prepares every target in order, starts the kept ones' tickets in the one
+/// order, then finishes every map still held, in the maps' order. A map that
+/// fails never holds the rest (t51).
+pub(super) fn drive_maps<'a>(
+    targets: &'a [Target],
+    reports: &'a mut [Report],
+    state_dir: &Path,
+    mode: DriveMode,
+    prepare: Prepare<'_, 'a>,
+) -> DrivenMaps {
+    let mut driven = DrivenMaps::default();
+    let mut prepared = Vec::new();
+    let mut held: Vec<(usize, InWalk, Box<Kept<'a>>)> = Vec::new();
+    for (index, (target, report)) in targets.iter().zip(reports).enumerate() {
+        if interrupt::pending().is_some() {
+            break;
+        }
+        driven.failures.push(match prepare(target, report) {
+            Ok(Readied::Skipped) => None,
+            Ok(Readied::Finished(key)) => {
+                prepared.push(key);
+                None
+            }
+            Ok(Readied::Kept(key, map)) => {
+                prepared.push(key);
+                held.push((index, InWalk::Yes, map));
+                None
+            }
+            Ok(Readied::Unwalked(key, map)) => {
+                prepared.push(key);
+                held.push((index, InWalk::No, map));
+                None
+            }
+            Err(error) => Some(error),
+        });
+    }
+    let (maps, mut passes): (Vec<usize>, Vec<&mut Pass<'a>>) = held
+        .iter_mut()
+        .filter(|(_, in_walk, _)| *in_walk == InWalk::Yes)
+        .map(|(index, _, map)| (*index, &mut map.pass))
+        .unzip();
+    let walked = start_under_lock(&mut passes, &prepared, state_dir, mode);
+    driven.start_lines = walked
+        .lines
+        .into_iter()
+        .map(|(place, line)| (maps[place], line))
+        .collect();
+    let mut start_failures = walked.failures.into_iter();
+    for (index, in_walk, map) in held {
+        let start_failure = match in_walk {
+            InWalk::Yes => start_failures.next().flatten(),
+            InWalk::No => None,
+        };
+        driven.failures[index] = map.finish(start_failure);
+    }
+    driven
+}
+
+/// What the walk did, by the maps' places in its list.
+#[derive(Default)]
+pub(super) struct Walked {
+    pub(super) failures: Vec<Option<CliError>>,
+    pub(super) lines: Vec<(usize, String)>,
+}
+
+impl Walked {
+    fn nothing(maps: usize) -> Self {
+        Self {
+            failures: (0..maps).map(|_| None).collect(),
+            lines: Vec::new(),
+        }
+    }
+}
+
+/// Walks under `starts.lock`, which keeps a hand drive and the tick from
+/// reading the same free place. Never waits for it: a busy lock starts
+/// nothing. A dry run takes no lock.
+fn start_under_lock(
+    passes: &mut [&mut Pass<'_>],
+    prepared: &[ClaimKey],
+    state_dir: &Path,
+    mode: DriveMode,
+) -> Walked {
+    if passes.is_empty() {
+        return Walked::default();
+    }
+    if mode == DriveMode::DryRun {
+        return start_in_order(passes, prepared);
+    }
+    let path = orchestrator::dir(state_dir).join("starts.lock");
+    let locked = std::fs::create_dir_all(orchestrator::dir(state_dir))
+        .and_then(|()| LockFile::try_acquire_private(&path));
+    match locked {
+        Ok(Some(_lock)) => start_in_order(passes, prepared),
+        Ok(None) => {
+            eprintln!(
+                "relais: another drive is starting tickets; nothing started; run again when it ends"
+            );
+            for pass in passes.iter_mut() {
+                pass.wait_for("another drive is starting tickets");
+            }
+            Walked::nothing(passes.len())
+        }
+        Err(error) => {
+            for pass in passes.iter_mut() {
+                pass.warn(format!("could not lock {}: {error}", path.display()));
+                pass.wait_for("the starts lock could not be taken");
+            }
+            Walked::nothing(passes.len())
+        }
+    }
+}
+
+/// One map in the walk.
+struct MapLine {
+    answer: Option<CapacityAnswer>,
+    budget: Option<Budget>,
+    /// The ready tickets the worktree budget admits.
+    admissible: usize,
+    /// Why the map starts no more tickets this walk.
+    over: Option<&'static str>,
+    failure: Option<CliError>,
+}
+
+/// What ended the walk before its list did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Halt {
+    Stopped,
+    Interrupted,
+}
+
+impl Halt {
+    fn reason(self) -> &'static str {
+        match self {
+            Self::Stopped => "stopped: run 'relais orchestrator start' to lift",
+            Self::Interrupted => "interrupted",
+        }
+    }
+}
+
+/// The host as the maps' answers gave it, and the demand from outside.
+struct HostView {
+    host: Host,
+    load: LoadGate,
+    room: Room,
+    /// The slugs of the maps the outside demand comes from.
+    asking: Vec<String>,
+}
+
+/// Asks each map's capacity, then starts the ready tickets of them all in
+/// the one order while the host has room. `prepared` are the maps this
+/// drive read: their want records are not outside demand.
+pub(super) fn start_in_order(passes: &mut [&mut Pass<'_>], prepared: &[ClaimKey]) -> Walked {
+    let lines = ask_maps(passes);
+    let Some(mut view) = host_view(passes, &lines, prepared) else {
+        for (pass, line) in passes.iter_mut().zip(&lines) {
+            pass.wait_for(match line.failure {
+                Some(_) => "a start failed",
+                None => Halt::Interrupted.reason(),
+            });
+        }
+        return Walked {
+            failures: lines.into_iter().map(|line| line.failure).collect(),
+            lines: Vec::new(),
+        };
+    };
+    let mut walk = Walk {
+        lines,
+        room: view.room,
+        said: Vec::new(),
+    };
+    let halt = match view.load {
+        LoadGate::Shut(_) => None,
+        LoadGate::Open | LoadGate::Unknown => walk.start_tickets(passes),
+    };
+    view.room = walk.room;
+    let mut walked = Walked {
+        failures: Vec::new(),
+        lines: walk.said,
+    };
+    for (pass, line) in passes.iter_mut().zip(walk.lines) {
+        pass.close_line(&line, &view, halt);
+        walked.failures.push(line.failure);
+    }
+    walked
+}
+
+/// Each map's capacity answer, the approved maps first: their answers
+/// record their demand, which the standing maps' then read.
+fn ask_maps(passes: &mut [&mut Pass<'_>]) -> Vec<MapLine> {
+    let mut lines: Vec<MapLine> = passes.iter_mut().map(|pass| pass.open_line()).collect();
+    for asked in [Priority::Ticket, Priority::Standing] {
+        for (pass, line) in passes.iter_mut().zip(&mut lines) {
+            if pass.priority() != asked || (pass.interrupted)() {
+                continue;
+            }
+            match pass.ask_capacity(line.admissible) {
+                Ok(answer) => line.answer = Some(answer),
+                Err(error) => {
+                    line.failure = Some(error);
+                    line.over = Some("a start failed");
+                }
+            }
+        }
+    }
+    lines
+}
+
+/// The host as the last answer gave it; `None` when no map was answered.
+fn host_view(
+    passes: &mut [&mut Pass<'_>],
+    lines: &[MapLine],
+    prepared: &[ClaimKey],
+) -> Option<HostView> {
+    let answers = || lines.iter().filter_map(|line| line.answer.as_ref());
+    // The standing maps were asked last, but they may sit anywhere here:
+    // the smallest count is the safe reading of answers a moment apart.
+    let last = answers().min_by_key(|answer| answer.host.free)?;
+    let host = last.host;
+    let load = answers()
+        .map(CapacityAnswer::gate)
+        .find(|gate| gate.shut().is_some())
+        .unwrap_or_else(|| last.gate());
+    let first = passes.first_mut()?;
+    if !first.dry_run {
+        if let Err(error) = note_load(&first.state_dir, load) {
+            first.warn(format!("could not record the load gate: {error}"));
+        }
+    }
+    let outside = match Wants::in_state_dir(&first.state_dir).fresh_outside(prepared, now_unix()) {
+        Ok(fresh) => fresh,
+        Err(error) => {
+            first.warn(format!("{error}; leaving no places for ticket demand"));
+            Default::default()
+        }
+    };
+    for path in &outside.unreadable {
+        warn_unreadable_want(path);
+    }
+    Some(HostView {
+        host,
+        load,
+        room: Room {
+            free: host.free,
+            launched: 0,
+            outside_demand: outside.ready,
+            cushion: capacity::cushion(&outside.slugs, host.slot_cap()),
+        },
+        asking: outside.slugs,
+    })
+}
+
+/// Appends `load_shut` once per episode, and `load_open` when a later pass
+/// reads the gate open. A gate that could not be read changes nothing. The
+/// event goes before the marker, so a crash between them repeats one event
+/// and loses none.
+fn note_load(state_dir: &Path, load: LoadGate) -> std::io::Result<()> {
+    let marker = orchestrator::dir(state_dir).join("load_shut");
+    let at = orchestrator::now_rfc3339();
+    match load {
+        LoadGate::Shut(shut) => {
+            if marker.exists() {
+                return Ok(());
+            }
+            let event =
+                json!({"at": at, "kind": "load_shut", "load": shut.load, "limit": shut.limit});
+            orchestrator::append_json(state_dir, &event)?;
+            std::fs::write(&marker, format!("{at}\n"))
+        }
+        LoadGate::Open => {
+            if !marker.exists() {
+                return Ok(());
+            }
+            orchestrator::append_json(state_dir, &json!({"at": at, "kind": "load_open"}))?;
+            std::fs::remove_file(&marker)
+        }
+        LoadGate::Unknown => Ok(()),
+    }
+}
+
+/// The walk under way: each map's line, the room left, and what was said.
+struct Walk {
+    lines: Vec<MapLine>,
+    room: Room,
+    /// The start lines, each with its map's place.
+    said: Vec<(usize, String)>,
+}
+
+impl Walk {
+    /// Starts the list's tickets while there is room; what halted it.
+    fn start_tickets(&mut self, passes: &mut [&mut Pass<'_>]) -> Option<Halt> {
+        for one in candidates(passes, &self.lines) {
+            let (pass, line) = (&mut *passes[one.map], &mut self.lines[one.map]);
+            if self.room.left() == 0 {
+                break;
+            }
+            if (pass.interrupted)() {
+                return Some(Halt::Interrupted);
+            }
+            if orchestrator::stopped(&pass.state_dir).is_some() {
+                return Some(Halt::Stopped);
+            }
+            if line.over.is_some() || !self.room.admits(&one) {
+                continue;
+            }
+            if !pass.has_worktree_room(line.budget.as_ref()) {
+                line.over = Some("worktree budget full; see relais programme reap --all --dry-run");
+                continue;
+            }
+            let before = pass.report.lines.len();
+            match pass.start_candidate(&one, &self.room) {
+                Ok(Start::Launched) => self.room.launched += 1,
+                // It took no place: the next ticket gets its turn.
+                Ok(Start::Skipped) => {}
+                // What failed one launch fails its siblings': the other maps
+                // go on.
+                Ok(Start::Failed) => line.over = Some("a launch failed; see the lines above"),
+                Ok(Start::Unconfirmed) => {
+                    self.room.launched += 1;
+                    line.over = Some("a launch is unconfirmed; see the lines above");
+                }
+                Err(error) => {
+                    line.failure = Some(error);
+                    line.over = Some("a start failed");
+                }
+            }
+            let new = pass.report.walked(before);
+            self.said
+                .extend(new.into_iter().map(|text| (one.map, text)));
+        }
+        None
+    }
+}
+
+/// The ready tickets of every answered map, in the host's order.
+fn candidates(passes: &[&mut Pass<'_>], lines: &[MapLine]) -> Vec<Candidate> {
+    let mut found: Vec<Candidate> = passes
+        .iter()
+        .zip(lines)
+        .enumerate()
+        .filter(|(_, (_, line))| line.answer.is_some())
+        .flat_map(|(map, (pass, _))| pass.ready.iter().map(move |id| pass.candidate(map, id)))
+        .collect();
+    start_order::sort(&mut found);
+    found
+}
+
+fn places(count: u32) -> String {
+    format!("{count} {}", if count == 1 { "place" } else { "places" })
+}
+
+impl HostView {
+    /// Why a map's ready ticket was not started, when neither its own map
+    /// nor a halt says so.
+    fn reason(&self, priority: Priority) -> String {
+        if let Some(shut) = self.load.shut() {
+            return format!(
+                "load too high to start: load {:.0} >= {}",
+                shut.load, shut.limit
+            );
+        }
+        if self.room.left() == 0 {
+            return format!(
+                "host full ({} of {}); see relais programme holders",
+                self.host.sessions.saturating_add(self.room.launched),
+                self.host.cap
+            );
+        }
+        if priority == Priority::Standing && self.room.left() <= self.room.reserved() {
+            return format!(
+                "{} left for ticket demand ({})",
+                places(self.room.reserved()),
+                self.asking.join(", ")
+            );
+        }
+        "not started; see the skipped lines above".to_string()
+    }
+}
+
+impl Pass<'_> {
+    pub(super) fn priority(&self) -> Priority {
+        match self.status {
+            Some(MapStatus::Standing) => Priority::Standing,
+            Some(
+                MapStatus::Proposed | MapStatus::Approved | MapStatus::Abandoned | MapStatus::Done,
+            )
+            | None => Priority::Ticket,
+        }
+    }
+
+    fn open_line(&mut self) -> MapLine {
+        let budget = self.worktree_budget();
+        // A map the budget holds back publishes only the demand it can run,
+        // so standing maps do not yield places to it (ADR-0021).
+        let admissible = budget.as_ref().map_or(self.ready.len(), |budget| {
+            budget.allowed.min(self.ready.len())
+        });
+        MapLine {
+            answer: None,
+            budget,
+            admissible,
+            over: None,
+            failure: None,
+        }
+    }
+
+    fn candidate(&self, map: usize, id: &str) -> Candidate {
+        let repairs_red_main = self
+            .main_red
+            .as_ref()
+            .and_then(|guard| guard.tickets.get(id))
+            .is_some_and(|ticket| ticket.repairs_main)
+            && self.main_red_state(Some(id)) == main_red::RedState::Red;
+        let facts = ReadyFacts {
+            map: self.priority(),
+            resumed: self.ranks.resumed.contains(id),
+            bumped_at_ms: self.ranks.bumped.get(id).copied(),
+            factory: self.ranks.factory.contains(id) || repairs_red_main,
+            due: self.dues.of_ticket(id),
+        };
+        Candidate {
+            map,
+            id: id.to_string(),
+            priority: facts.map,
+            tier: facts.tier(),
+            due: facts.due,
+            ready_since: self.ranks.ready_since.get(id).copied().unwrap_or(self.now),
+        }
+    }
+
+    /// Says what the walk left of this map: the budget's episode, the
+    /// capacity line, the demand still waiting and why its tickets wait.
+    fn close_line(&mut self, line: &MapLine, view: &HostView, halt: Option<Halt>) {
+        if let Some(answer) = &line.answer {
+            self.note_budget(line.budget.as_ref(), view.host.free);
+            if !self.dry_run {
+                self.log_capacity(
+                    answer,
+                    view.load.shut(),
+                    line.budget.as_ref().map(|b| b.allowed),
+                );
+            }
+        }
+        if self.launched > 0 && self.priority() == Priority::Ticket {
+            // What is still unclaimed stops counting the launched as demand.
+            self.record_demand(line.admissible.saturating_sub(self.launched));
+        }
+        let reason = match (line.over, halt) {
+            (Some(own), _) => own.to_string(),
+            (None, Some(halt)) => halt.reason().to_string(),
+            (None, None) => view.reason(self.priority()),
+        };
+        self.wait_for(&reason);
+    }
+
+    /// The failure the map ends with; one after it is said, never dropped.
+    fn first_failure(
+        &mut self,
+        start: Option<CliError>,
+        finish: Option<CliError>,
+    ) -> Option<CliError> {
+        match (start, finish) {
+            (Some(start), Some(finish)) => {
+                self.warn(finish.to_string());
+                Some(start)
+            }
+            (start, finish) => start.or(finish),
+        }
+    }
+
+    /// Notes why the ready tickets not started wait, for the summary.
+    pub(super) fn wait_for(&mut self, reason: &str) {
+        // `report` alone counts a dry run's starts, `self` alone an
+        // unconfirmed one.
+        let started = self.report.launched.max(self.launched);
+        let left = self.ready.len().saturating_sub(started);
+        self.report.waiting = (left > 0).then(|| Waiting {
+            ready: left,
+            reason: reason.to_string(),
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::eligible::io_error;
+    use super::super::tests::capacity_answer;
+    use super::super::{Dues, PassBudget, PassDisk, Ran, Ranks, Relais};
+    use super::*;
+    use greenlift_core::test_support::{short_temp_dir, TempDir};
+    use greenlift_programme::programme::drive::Store;
+    use greenlift_programme::programme::gitgate::Gate;
+    use std::cell::{Cell, RefCell};
+    use std::collections::{BTreeMap, BTreeSet};
+
+    /// The host every map asks, and what its commands did.
+    struct FakeHost {
+        answer: RefCell<String>,
+        /// The ticket whose claim is refused.
+        refused: Option<&'static str>,
+        /// The command that reaches its wall, and its ticket.
+        hung: Option<(&'static str, &'static str)>,
+        /// Whether the claims moved to a session, so no pass releases them.
+        moved: bool,
+        /// The ticket whose launch fails.
+        broken: Option<&'static str>,
+        /// Run after each launch, to stop or interrupt the walk.
+        after_launch: Box<dyn Fn()>,
+        launched: RefCell<Vec<String>>,
+        released: RefCell<Vec<String>>,
+        demand: RefCell<Vec<Vec<String>>>,
+    }
+
+    impl FakeHost {
+        fn new(answer: String) -> Self {
+            Self {
+                answer: RefCell::new(answer),
+                refused: None,
+                hung: None,
+                moved: false,
+                broken: None,
+                after_launch: Box::new(|| {}),
+                launched: RefCell::new(Vec::new()),
+                released: RefCell::new(Vec::new()),
+                demand: RefCell::new(Vec::new()),
+            }
+        }
+    }
+
+    impl Relais for FakeHost {
+        fn run(&self, args: &[String]) -> std::io::Result<Ran> {
+            let mut code = 0;
+            let mut stdout = String::new();
+            match args[1].as_str() {
+                "capacity" => {
+                    self.demand.borrow_mut().push(args.to_vec());
+                    stdout = self.answer.borrow().clone();
+                }
+                "claim" => code = i32::from(self.refused == Some(args[3].as_str())),
+                "launch" => {
+                    self.launched.borrow_mut().push(args[3].clone());
+                    code = i32::from(self.broken == Some(args[3].as_str()));
+                    (self.after_launch)();
+                }
+                "release" if self.moved => code = 1,
+                "release" => self.released.borrow_mut().push(args[3].clone()),
+                _ => {}
+            }
+            Ok(Ran {
+                code,
+                stdout,
+                stderr: String::new(),
+            })
+        }
+
+        fn run_within(&self, args: &[String], _wall: std::time::Duration) -> std::io::Result<Ran> {
+            if self.hung == Some((args[1].as_str(), args[3].as_str())) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "timed out after 300 s",
+                ));
+            }
+            self.run(args)
+        }
+    }
+
+    /// A map of the walk: its status and its ready tickets.
+    struct Map {
+        slug: &'static str,
+        status: MapStatus,
+        ready: &'static [&'static str],
+        ranks: Ranks,
+        running: &'static [&'static str],
+    }
+
+    fn map(slug: &'static str, status: MapStatus, ready: &'static [&'static str]) -> Map {
+        Map {
+            slug,
+            status,
+            ready,
+            ranks: Ranks::default(),
+            running: &[],
+        }
+    }
+
+    fn ids(ids: &[&str]) -> BTreeSet<String> {
+        ids.iter().map(|id| id.to_string()).collect()
+    }
+
+    /// What one walk over `maps` left.
+    struct Seen {
+        reports: Vec<Report>,
+        walked: Walked,
+    }
+
+    impl Seen {
+        fn waiting(&self) -> Vec<String> {
+            self.reports.iter().map(Report::summary).collect()
+        }
+    }
+
+    struct Scene<'a> {
+        state: &'a Path,
+        host: &'a FakeHost,
+        interrupted: &'a dyn Fn() -> bool,
+        mode: DriveMode,
+    }
+
+    impl Scene<'_> {
+        fn walk(&self, maps: Vec<Map>) -> Seen {
+            let gate = Gate::new(1);
+            let mut reports: Vec<Report> = maps.iter().map(|_| Report::default()).collect();
+            let mut passes: Vec<Pass<'_>> = maps
+                .into_iter()
+                .zip(&mut reports)
+                .map(|(map, report)| self.pass(&gate, map, report))
+                .collect();
+            let mut borrowed: Vec<&mut Pass<'_>> = passes.iter_mut().collect();
+            let walked = start_under_lock(&mut borrowed, &[], self.state, self.mode);
+            drop(passes);
+            Seen { reports, walked }
+        }
+
+        fn pass<'p>(&'p self, gate: &'p Gate, map: Map, report: &'p mut Report) -> Pass<'p> {
+            Pass {
+                gate,
+                repo: "alpha".to_string(),
+                slug: map.slug,
+                dry_run: self.mode == DriveMode::DryRun,
+                relais: self.host,
+                interrupted: self.interrupted,
+                state_dir: self.state.to_path_buf(),
+                own_dir: self.state.join(map.slug),
+                store_path: self.state.join(map.slug).join("events.json"),
+                events: Store::default(),
+                pass_session: "pass".to_string(),
+                dir_arg: map.slug.to_string(),
+                now: 1000,
+                open: ids(map.ready),
+                titles: BTreeMap::new(),
+                dues: Dues::default(),
+                closed: BTreeSet::new(),
+                status: Some(map.status),
+                anchored: false,
+                running: ids(map.running),
+                evented: BTreeSet::new(),
+                listed: BTreeSet::new(),
+                parked: Vec::new(),
+                pending: Vec::new(),
+                places: super::super::tests::open_places(),
+                reserved: Default::default(),
+                ready: map.ready.iter().map(|id| id.to_string()).collect(),
+                ranks: map.ranks,
+                unlaunched: BTreeSet::new(),
+                over: Vec::new(),
+                done: BTreeSet::new(),
+                launched: 0,
+                disk_low: None,
+                disk: PassDisk::default(),
+                ended: Vec::new(),
+                budget: PassBudget::default(),
+                main_red: None,
+                report,
+            }
+        }
+    }
+
+    fn live<'a>(state: &'a Path, host: &'a FakeHost) -> Scene<'a> {
+        Scene {
+            state,
+            host,
+            interrupted: &|| false,
+            mode: DriveMode::Live,
+        }
+    }
+
+    fn state(tag: &str) -> TempDir {
+        short_temp_dir(&format!("queue-{tag}"))
+    }
+
+    fn events(state: &Path) -> Vec<serde_json::Value> {
+        std::fs::read_to_string(orchestrator::events_path(state))
+            .unwrap_or_default()
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("json"))
+            .collect()
+    }
+
+    /// A map of every tier but the approved one, and an approved map.
+    fn every_tier() -> Vec<Map> {
+        let ranks = Ranks {
+            resumed: ids(&["salvage"]),
+            bumped: [("bumped".to_string(), 7)].into(),
+            factory: ids(&["factory"]),
+            ready_since: BTreeMap::new(),
+        };
+        vec![
+            Map {
+                ranks,
+                running: &["r1", "r2"],
+                ..map(
+                    "upkeep",
+                    MapStatus::Standing,
+                    &["plain", "factory", "bumped", "salvage"],
+                )
+            },
+            map("tickets", MapStatus::Approved, &["approved"]),
+        ]
+    }
+
+    #[test]
+    fn the_free_places_go_to_the_tiers_in_order_across_the_maps() {
+        let state = state("tiers");
+        let host = FakeHost::new(capacity_answer(5));
+        let seen = live(&state, &host).walk(every_tier());
+        assert_eq!(
+            *host.launched.borrow(),
+            ["salvage", "bumped", "factory", "approved", "plain"]
+        );
+        let starts: Vec<(&str, &str, u32)> = seen.reports[0]
+            .starts
+            .iter()
+            .map(|one| (one.id.as_str(), one.tier, one.order))
+            .collect();
+        assert_eq!(
+            starts,
+            [
+                ("salvage", "salvage", 1),
+                ("bumped", "bumped", 2),
+                ("factory", "factory", 3),
+                ("plain", "standing", 5)
+            ]
+        );
+        assert!(seen.walked.lines.iter().any(|(map, _)| *map == 1));
+    }
+
+    #[test]
+    fn a_bumped_or_factory_ticket_starts_though_its_map_already_runs_two() {
+        for left in [1, 2, 3] {
+            let state = state("busy-map");
+            let host = FakeHost::new(capacity_answer(left));
+            live(&state, &host).walk(every_tier());
+            let expected = ["salvage", "bumped", "factory"];
+            assert_eq!(*host.launched.borrow(), expected[..left as usize]);
+        }
+    }
+
+    #[test]
+    fn a_factory_ticket_goes_ahead_of_its_maps_other_tickets() {
+        let state = state("sibling");
+        let host = FakeHost::new(capacity_answer(1));
+        let ranks = Ranks {
+            factory: ids(&["t2"]),
+            ..Ranks::default()
+        };
+        live(&state, &host).walk(vec![Map {
+            ranks,
+            ..map("p", MapStatus::Approved, &["t1", "t2"])
+        }]);
+        assert_eq!(*host.launched.borrow(), ["t2"]);
+    }
+
+    #[test]
+    fn the_walks_own_approved_tickets_are_not_taken_off_a_second_time() {
+        let state = state("mixed");
+        let host = FakeHost::new(capacity_answer(5));
+        let seen = live(&state, &host).walk(vec![
+            map(
+                "upkeep",
+                MapStatus::Standing,
+                &["s1", "s2", "s3", "s4", "s5"],
+            ),
+            map("tickets", MapStatus::Approved, &["a1", "a2"]),
+        ]);
+        assert_eq!(*host.launched.borrow(), ["a1", "a2", "s1", "s2", "s3"]);
+        assert_eq!(
+            seen.waiting(),
+            [
+                "pass: 3 launched, 0 events, 0 held; 2 ready, host full (5 of 5); see relais programme holders",
+                "pass: 2 launched, 0 events, 0 held"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_standing_map_leaves_the_places_a_map_outside_the_drive_asks_for() {
+        let state = state("outside");
+        let outside = ClaimKey {
+            repo_key: "k".to_string(),
+            slug: "by-hand".to_string(),
+        };
+        Wants::in_state_dir(&state)
+            .write(&outside, 2, now_unix())
+            .expect("want record");
+        let host = FakeHost::new(capacity_answer(3));
+        let seen =
+            live(&state, &host).walk(vec![map("upkeep", MapStatus::Standing, &["s1", "s2"])]);
+        assert_eq!(*host.launched.borrow(), ["s1"]);
+        assert_eq!(
+            seen.waiting(),
+            ["pass: 1 launched, 0 events, 0 held; 1 ready, 2 places left for ticket demand (by-hand)"]
+        );
+    }
+
+    #[test]
+    fn a_failed_launch_ends_its_own_maps_starts_and_no_others() {
+        let state = state("failed");
+        let host = FakeHost {
+            broken: Some("t1"),
+            ..FakeHost::new(capacity_answer(5))
+        };
+        let seen = live(&state, &host).walk(vec![
+            map("p", MapStatus::Approved, &["t1", "t3"]),
+            map("q", MapStatus::Approved, &["t2"]),
+        ]);
+        assert_eq!(*host.launched.borrow(), ["t1", "t2"]);
+        assert_eq!(
+            seen.waiting(),
+            [
+                "pass: 0 launched, 0 events, 0 held, 1 failed; 2 ready, a launch failed; see the lines above",
+                "pass: 1 launched, 0 events, 0 held"
+            ]
+        );
+    }
+
+    #[test]
+    fn an_unconfirmed_launch_keeps_its_claim_and_its_place() {
+        let state = state("hung");
+        let host = FakeHost {
+            hung: Some(("launch", "t1")),
+            moved: true,
+            ..FakeHost::new(capacity_answer(2))
+        };
+        let seen = live(&state, &host).walk(vec![
+            map("p", MapStatus::Approved, &["t1", "t3"]),
+            map("q", MapStatus::Approved, &["t2", "t4"]),
+        ]);
+        assert_eq!(*host.launched.borrow(), ["t2"], "t1 took the other place");
+        assert!(host.released.borrow().is_empty());
+        let said = seen.waiting();
+        assert!(
+            said[0].contains("; 1 ready, a launch is unconfirmed"),
+            "{said:?}"
+        );
+        assert!(said[1].contains("host full (2 of 2)"), "{said:?}");
+    }
+
+    #[test]
+    fn a_launch_cut_before_its_claim_moved_gives_the_claim_and_the_place_back() {
+        let state = state("cut");
+        let host = FakeHost {
+            hung: Some(("launch", "t1")),
+            ..FakeHost::new(capacity_answer(1))
+        };
+        live(&state, &host).walk(vec![
+            map("p", MapStatus::Approved, &["t1"]),
+            map("q", MapStatus::Approved, &["t2"]),
+        ]);
+        assert_eq!(*host.released.borrow(), ["t1"]);
+        assert_eq!(*host.launched.borrow(), ["t2"]);
+    }
+
+    #[test]
+    fn a_claim_that_reaches_its_wall_fails_its_map_and_is_released_after() {
+        let state = state("claim");
+        let host = FakeHost {
+            hung: Some(("claim", "t1")),
+            ..FakeHost::new(capacity_answer(1))
+        };
+        let scene = live(&state, &host);
+        let gate = Gate::new(1);
+        let mut report = Report::default();
+        let mut pass = scene.pass(&gate, map("p", MapStatus::Approved, &["t1"]), &mut report);
+        let walked = start_in_order(&mut [&mut pass], &[]);
+        let failure = walked.failures[0].as_ref().expect("fails").to_string();
+        assert!(failure.contains("the next one tries again"), "{failure}");
+        pass.release_unlaunched();
+        assert_eq!(*host.released.borrow(), ["t1"]);
+        assert!(host.launched.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_map_whose_start_and_finish_both_fail_says_both() {
+        let state = state("both");
+        let host = FakeHost::new(capacity_answer(1));
+        let scene = live(&state, &host);
+        let gate = Gate::new(1);
+        let mut report = Report::default();
+        let failure = scene
+            .pass(&gate, map("p", MapStatus::Standing, &[]), &mut report)
+            .first_failure(Some(io_error("the start")), Some(io_error("the finish")))
+            .expect("fails");
+        assert!(failure.to_string().contains("the start"), "{failure}");
+        assert_eq!(report.lines, ["programme drive: the finish"]);
+        assert_eq!(report.failures, 1);
+    }
+
+    #[test]
+    fn a_refused_claim_gives_its_place_to_the_next_ticket() {
+        let state = state("refused");
+        let host = FakeHost {
+            refused: Some("t1"),
+            ..FakeHost::new(capacity_answer(1))
+        };
+        let seen = live(&state, &host).walk(vec![
+            map("p", MapStatus::Approved, &["t1"]),
+            map("q", MapStatus::Approved, &["t2"]),
+        ]);
+        assert_eq!(*host.launched.borrow(), ["t2"]);
+        assert!(seen.walked.failures.iter().all(Option::is_none));
+    }
+
+    const SHUT: &str = r#"{"free":0,"demand":0,"cushion":0,"yielded_to":[],"host":{"cap":5,"sessions":2,"headroom":2,"free":0},"load_gate":"shut","load_shut":{"load":19.4,"limit":14}}"#;
+
+    #[test]
+    fn a_host_shut_by_load_starts_nothing_and_is_journalled_once_an_episode() {
+        let state = state("shut");
+        let host = FakeHost::new(SHUT.to_string());
+        let walk = || live(&state, &host).walk(vec![map("p", MapStatus::Approved, &["t1"])]);
+        let seen = walk();
+        walk();
+        assert!(host.launched.borrow().is_empty());
+        assert_eq!(
+            seen.waiting(),
+            ["idle: 1 ready, load too high to start: load 19 >= 14"]
+        );
+        let journal = events(&state);
+        assert_eq!(journal.len(), 1, "{journal:?}");
+        assert_eq!(journal[0]["kind"], "load_shut");
+        assert_eq!(journal[0]["load"], 19.4);
+        assert_eq!(journal[0]["limit"], 14);
+        let log = std::fs::read_to_string(state.join("p/pass.log")).expect("pass.log");
+        assert_eq!(log.matches(" shut=load:19>=14").count(), 2, "{log}");
+        // An unread gate ends no episode; an open one does, once.
+        for (gate, kinds) in [("unknown", 1), ("open", 2), ("open", 2)] {
+            *host.answer.borrow_mut() =
+                capacity_answer(0).replace("\"open\"", &format!("\"{gate}\""));
+            walk();
+            assert_eq!(events(&state).len(), kinds, "{gate}");
+        }
+        assert_eq!(events(&state)[1]["kind"], "load_open");
+    }
+
+    #[test]
+    fn a_dry_run_names_the_tier_and_writes_nothing() {
+        let state = state("dry");
+        let host = FakeHost::new(SHUT.to_string());
+        let dry = Scene {
+            mode: DriveMode::DryRun,
+            ..live(&state, &host)
+        };
+        dry.walk(every_tier());
+        assert!(events(&state).is_empty());
+        *host.answer.borrow_mut() = capacity_answer(2);
+        let seen = dry.walk(every_tier());
+        let said: Vec<&str> = seen
+            .walked
+            .lines
+            .iter()
+            .map(|(_, line)| line.as_str())
+            .collect();
+        assert_eq!(
+            said,
+            [
+                "would launch salvage (salvage)",
+                "would launch bumped (bumped)"
+            ]
+        );
+        assert!(host.launched.borrow().is_empty());
+        let asked = host.demand.borrow();
+        assert!(
+            !asked.iter().flatten().any(|arg| arg == "--ready"),
+            "{asked:?}"
+        );
+        assert_eq!(std::fs::read_dir(&*state).expect("state").count(), 0);
+    }
+
+    #[test]
+    fn a_busy_starts_lock_starts_nothing_and_asks_nothing() {
+        let state = state("lock");
+        let dir = orchestrator::dir(&state);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let _held = LockFile::try_acquire_private(&dir.join("starts.lock"))
+            .expect("lock")
+            .expect("free");
+        let host = FakeHost::new(capacity_answer(5));
+        let seen = live(&state, &host).walk(vec![map("p", MapStatus::Approved, &["t1"])]);
+        assert!(host.demand.borrow().is_empty());
+        assert_eq!(
+            seen.waiting(),
+            ["idle: 1 ready, another drive is starting tickets"]
+        );
+        assert!(seen.walked.failures.iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn the_stop_file_ends_the_walk_after_the_start_under_way() {
+        let state = state("stop");
+        let at = state.to_path_buf();
+        let host = FakeHost {
+            after_launch: Box::new(move || {
+                let dir = orchestrator::dir(&at);
+                // An unreadable stop file reads as a stop.
+                std::fs::write(dir.join("stop.json"), "{").expect("stop");
+            }),
+            ..FakeHost::new(capacity_answer(5))
+        };
+        let seen = live(&state, &host).walk(vec![
+            map("p", MapStatus::Approved, &["t1"]),
+            map("q", MapStatus::Approved, &["t2"]),
+        ]);
+        assert_eq!(*host.launched.borrow(), ["t1"]);
+        assert_eq!(
+            seen.waiting(),
+            [
+                "pass: 1 launched, 0 events, 0 held",
+                "idle: 1 ready, stopped: run 'relais orchestrator start' to lift"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_signal_ends_the_walk_and_every_map_says_what_it_left() {
+        let state = state("signal");
+        let raised = std::rc::Rc::new(Cell::new(false));
+        let raise = raised.clone();
+        let host = FakeHost {
+            after_launch: Box::new(move || raise.set(true)),
+            ..FakeHost::new(capacity_answer(5))
+        };
+        let interrupted = || raised.get();
+        let scene = Scene {
+            interrupted: &interrupted,
+            ..live(&state, &host)
+        };
+        let seen = scene.walk(vec![
+            map("p", MapStatus::Approved, &["t1", "t3"]),
+            map("q", MapStatus::Approved, &["t2"]),
+        ]);
+        assert_eq!(*host.launched.borrow(), ["t1"]);
+        assert_eq!(
+            seen.waiting(),
+            [
+                "pass: 1 launched, 0 events, 0 held; 1 ready, interrupted",
+                "idle: 1 ready, interrupted"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_ticket_keeps_the_time_it_became_ready_until_it_leaves() {
+        let state = state("since");
+        let host = FakeHost::new(capacity_answer(0));
+        let scene = live(&state, &host);
+        let gate = Gate::new(1);
+        let read = |now, ready: &'static [&'static str]| {
+            let mut report = Report::default();
+            let mut pass = scene.pass(&gate, map("p", MapStatus::Approved, ready), &mut report);
+            pass.now = now;
+            pass.note_ready_since();
+            pass.ranks.ready_since.clone()
+        };
+        read(10, &["t1"]);
+        assert_eq!(
+            read(20, &["t1", "t2"]),
+            [("t1".to_string(), 10), ("t2".to_string(), 20)].into()
+        );
+        read(30, &["t2"]);
+        assert_eq!(read(40, &["t1"]), [("t1".to_string(), 40)].into());
+        std::fs::write(state.join("p/ready-since.json"), "{").expect("corrupt");
+        assert_eq!(read(50, &["t1"]), [("t1".to_string(), 50)].into());
+    }
+}

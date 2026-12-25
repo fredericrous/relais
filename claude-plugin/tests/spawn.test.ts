@@ -227,3 +227,39 @@ test('a replay without a recipe is denied and starts nothing', async ($: any, on
   await startQueued(engine)
   expect(engine.calls.spawn.length).toBe(0)
 })
+
+// f297: every reader of the quiet watcher's events draws, so a session that
+// draws nowhere at start (`claude -p`) starts no watcher until a surface
+// attaches; an interactive one starts it at once, and only once.
+const watcherIn = async ($: any, on: any, start: Record<string, unknown>, attach?: Record<string, unknown>) => {
+  const engine = scriptedEngine(on)
+  await $.session.start({ cwd: '/repo', ...start })
+  await settle(engine)
+  if (attach) {
+    await $.session.attach(attach)
+    await settle(engine)
+  }
+  return engine.calls.quiet.length
+}
+
+test('a headless session starts no quiet watcher', async ($: any, on: any) => {
+  expect(await watcherIn($, on, { surface: null, isInteractive: false })).toBe(0)
+})
+
+test('a headless session starts the quiet watcher once a surface attaches', async ($: any, on: any) => {
+  const phone = { surface: 'mobile', clientId: 'mobile:default' }
+  expect(await watcherIn($, on, { surface: null, isInteractive: false }, phone)).toBe(1)
+})
+
+test('a terminal session starts the quiet watcher at start', async ($: any, on: any) => {
+  expect(await watcherIn($, on, { surface: 'terminal', isInteractive: true })).toBe(1)
+})
+
+test('an attach on top of a terminal starts no second quiet watcher', async ($: any, on: any) => {
+  const phone = { surface: 'mobile', clientId: 'mobile:default' }
+  expect(await watcherIn($, on, { surface: 'terminal', isInteractive: true }, phone)).toBe(1)
+})
+
+test('an engine that names no surface at start still starts the quiet watcher', async ($: any, on: any) => {
+  expect(await watcherIn($, on, {})).toBe(1)
+})

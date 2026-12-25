@@ -9,6 +9,7 @@ pub(crate) mod decision_proof;
 pub(crate) mod decision_record;
 use self::decision_record::error_object_under_json;
 pub(crate) mod doctor;
+pub(crate) mod event_runs;
 pub(crate) mod evidence;
 pub(crate) mod feedback;
 pub(crate) mod find_session;
@@ -1124,35 +1125,43 @@ pub(crate) enum ProgrammeCommand {
     },
     /// How many ready tickets the driver may start now, on stdout
     ///
-    /// The host's slot cap (greengate's sizing, read from the slot
-    /// directory relais's heavy commands queue on) less the programme's
-    /// tickets in flight (its live `work` claims on open tickets) and the
-    /// slots other sessions hold; a slot held by the session of a claim
-    /// counts only beyond that session's claims. With no host slots (off,
-    /// or the directory unusable) it is 1 less the tickets in flight, and
+    /// One count covers the host: at most the slot cap (greengate's sizing,
+    /// read from the slot directory relais's heavy commands queue on) plus a
+    /// headroom of ticket sessions, counted as the live `work` claims of
+    /// every programme, those of ended sessions left out. The headroom is 2,
+    /// unless machine.toml `[drive] session_headroom` or the environment's
+    /// RELAIS_DRIVE_SESSION_HEADROOM, which wins, sets it. A standing map also leaves room for the
+    /// ticket maps' demand; `--bumped` does not. No place is free while the
+    /// load is over its limit: the slots' own while one is held, a full
+    /// pool's while none is. Slots other
+    /// sessions hold are reported and not subtracted. With no host slots
+    /// (off, or the directory unusable) the cap is 1 with no headroom, and
     /// `fallback` says why. No claim, no fetch, no write to a programme
     /// (the slots crate may create its empty slot directory). The
     /// explanation goes to stderr, before stdout; with `--json`, stderr
-    /// carries only the fallback and a machine.toml that cannot be read.
-    /// Exit 0 with a number, 1 when the claims cannot be read, 2 when the
-    /// directory is not a programme's.
+    /// carries only the fallback and what a caller must not miss (an
+    /// unreadable machine.toml or pool, a bad headroom). Exit 0 with a
+    /// number, 1 when the claims cannot be read, 2 when the directory is not
+    /// a programme's.
     Capacity {
         /// The programme directory, docs/programmes/<slug> (default: the
         /// current directory)
         #[arg(long)]
         dir: Option<PathBuf>,
         /// Record this ticket map's unclaimed ready ticket count as demand,
-        /// so a standing map leaves slots for it; 0 clears it. The command's
+        /// so a standing map leaves places for it; 0 clears it. The command's
         /// only write. A standing or unapproved map records nothing and
         /// warns; the answer still prints, exit 0
         #[arg(long, value_name = "N")]
         ready: Option<u32>,
         /// Answer for a bumped ticket (f205): as a ticket map, so a standing
-        /// map yields no slot to demand for it, and record no demand
+        /// map yields no place to demand for it, and record no demand
         #[arg(long)]
         bumped: bool,
         /// Machine-readable output: {free, held_by_driver, fallback, pools,
-        /// priority, demand, cushion, yielded_to}
+        /// priority, demand, cushion, yielded_to, host: {cap, sessions,
+        /// headroom, free}, load_gate: open, shut or unknown, load_shut:
+        /// null or {load, limit}}
         #[arg(long)]
         json: bool,
     },
@@ -1162,10 +1171,22 @@ pub(crate) enum ProgrammeCommand {
     ///
     /// Holds the programme's drive lock for the pass (a busy lock skips it).
     /// Starts nothing while `relais orchestrator stop` is in force, the map
-    /// is not approved or standing, or its `pause` holds. A pass that finds
-    /// no free slot does nothing. `--all` runs every eligible map under the
-    /// root in the tick's order. Exit 0 for a pass or a refusal, 1 when a
-    /// pass failed, 2 on a usage error.
+    /// is not approved or standing, or its `pause` holds. Exit 0 for a pass
+    /// or a refusal, 1 when a pass failed, 2 on a usage error.
+    ///
+    /// The host runs at most its slot cap plus a headroom of ticket sessions,
+    /// counted over every map. The headroom is `RELAIS_DRIVE_SESSION_HEADROOM`,
+    /// else machine.toml `[drive] session_headroom`, else 2; with no slot
+    /// manager the cap is 1 session in all. Event model runs have the same
+    /// number of places, counted apart. Nothing starts while the load is over
+    /// its limit; what is held back is tried again by the next pass. `--all`
+    /// prepares every
+    /// eligible map under the root, then gives the free places to their ready
+    /// tickets in one order: resumed from a branch, bumped, factory lane
+    /// (`lane = "factory"`), approved map, standing map. While another drive
+    /// is starting tickets this one starts none and exits 0. A map left with
+    /// ready tickets says why they wait; `--json` has `starts` ({id, tier,
+    /// order}) and `waiting` per map.
     ///
     /// A repository a ticket names and that `reclaim` removed is cloned back
     /// before the ticket starts. When the disk is too full for the clone, the

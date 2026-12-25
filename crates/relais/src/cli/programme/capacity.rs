@@ -1,6 +1,7 @@
 //! `relais programme capacity`: how many ready tickets the driver may
-//! start now (drive-only t24). It reads the programme's live claims and
-//! the host slots relais's heavy commands queue on, and the judgement
+//! start now (drive-only t24). It reads the live claims of every
+//! programme, the host slots relais's heavy commands queue on and whether
+//! the load is over its limit, and the judgement
 //! lives in [`greenlift_programme::programme::capacity`]. It claims, writes to no
 //! programme and fetches nothing; the slots crate may create its own empty
 //! private slot directory, as every reader of it does. Its one write is
@@ -9,9 +10,16 @@
 
 use std::path::Path;
 
-use crate::cli::host_slots::{resolve_host_pool, slot_settings, NoSlots, SlotSettings};
-use greenlift_programme::programme::capacity::{self, Capacity, Demand, Priority, Slots};
+use crate::cli::event_runs::{read_event_runs, uncounted_warnings};
+use crate::cli::host_slots::{
+    resolve_host_pool, session_headroom, slot_settings, NoSlots, SlotSettings,
+};
+use crate::cli::slots::{load_gate, SlotsReadError};
+use greenlift_programme::programme::capacity::{
+    self, Capacity, Demand, HostReading, LoadGate, Priority, Slots,
+};
 use greenlift_programme::programme::claim::ClaimKey;
+use greenlift_programme::programme::drive::{EventHost, HostCount};
 use greenlift_programme::programme::model::{MapStatus, Status};
 use greenlift_programme::programme::wants::Wants;
 
@@ -42,6 +50,93 @@ fn read_slots(settings: &SlotSettings) -> Result<Slots, NoSlots> {
         .map_err(|error| NoSlots::Unusable(format!("reading {}: {error}", dir.display())))
 }
 
+/// The load gate of the host slots' pool ([`load_gate`]), unknown with no
+/// pool: the answer's fallback says why.
+fn judge_load(settings: &SlotSettings) -> Result<LoadGate, SlotsReadError> {
+    match resolve_host_pool(settings) {
+        Ok((dir, sizing, machine)) => load_gate(dir, sizing, machine),
+        Err(_) => Ok(LoadGate::Unknown),
+    }
+}
+
+fn unjudged(error: &SlotsReadError) -> String {
+    format!("relais: warning: {error}; not judging the load")
+}
+
+/// [`judge_load`], a pool that cannot be read being unknown, with a warning.
+fn read_load_gate(settings: &SlotSettings) -> LoadGate {
+    judge_load(settings).unwrap_or_else(|error| {
+        eprintln!("{}", unjudged(&error));
+        LoadGate::Unknown
+    })
+}
+
+/// The host as the tally of event-run places reads it.
+pub(super) struct HostNow {
+    state_dir: std::path::PathBuf,
+    /// An unreadable load is said once: the gate is read before every run.
+    load_warned: std::cell::Cell<bool>,
+}
+
+impl HostNow {
+    pub(super) fn in_state(state_dir: &Path) -> Self {
+        Self {
+            state_dir: state_dir.to_path_buf(),
+            load_warned: std::cell::Cell::new(false),
+        }
+    }
+}
+
+impl EventHost for HostNow {
+    fn count(&self) -> HostCount {
+        let now = read_event_runs(&self.state_dir, |settings| {
+            read_slots(settings).map(|slots| slots.cap)
+        });
+        for line in now.settings_warning.iter().chain(&now.headroom_warning) {
+            eprintln!("{line}");
+        }
+        let cap = now.cap.unwrap_or_else(|no_slots| {
+            eprintln!(
+                "relais: no host slots ({}); at most {} event run at once",
+                no_slots.why(),
+                capacity::FALLBACK_CAP
+            );
+            capacity::FALLBACK_CAP
+        });
+        for line in uncounted_warnings(&now.live) {
+            eprintln!("{line}");
+        }
+        HostCount {
+            cap,
+            live: now.live.count,
+        }
+    }
+
+    fn load_gate(&self) -> LoadGate {
+        judge_load(&slot_settings().0).unwrap_or_else(|error| {
+            if !self.load_warned.replace(true) {
+                eprintln!("{}", unjudged(&error));
+            }
+            LoadGate::Unknown
+        })
+    }
+}
+
+fn host_line(answer: &Capacity) -> String {
+    let host = &answer.host;
+    let noun = |n: u32, word: &str| format!("{n} {word}{}", if n == 1 { "" } else { "s" });
+    let made_of = match answer.pools.first() {
+        Some(pool) => format!("{} + {}", noun(pool.cap, "slot"), host.headroom),
+        None => "no slot manager".to_string(),
+    };
+    format!(
+        "relais: host: {} of {} ({made_of}): {} free",
+        noun(host.sessions, "session"),
+        host.cap,
+        host.free
+    )
+}
+
 /// At most this many slugs are named in the yielding line.
 const SLUGS_SHOWN: usize = 3;
 
@@ -54,51 +149,49 @@ fn yielding_lines(answer: &Capacity) -> Vec<String> {
         if more > 0 {
             slugs.push_str(&format!(", +{more} more"));
         }
-        let noun = if answer.demand == 1 { "slot" } else { "slots" };
+        let noun = if answer.demand == 1 {
+            "place"
+        } else {
+            "places"
+        };
         lines.push(format!(
             "relais: {} {noun} left for ticket demand ({slugs})",
             answer.demand
         ));
     }
     if answer.cushion > answer.demand {
-        lines.push("relais: 1 slot cushion for ready tickets".to_string());
+        lines.push("relais: 1 place kept for ready tickets".to_string());
     }
     lines
 }
 
 fn explain(answer: &Capacity, no_slots: Option<&NoSlots>) -> Vec<String> {
+    let mut lines: Vec<String> = answer
+        .pools
+        .iter()
+        .map(|pool| {
+            format!(
+                "relais: {}: cap {}, {} in flight, {} held by others, {} waiting",
+                pool.kind, pool.cap, pool.held_by_driver, pool.held_by_others, pool.waiting
+            )
+        })
+        .collect();
     if let Some(no_slots) = no_slots {
-        let mut lines = vec![format!(
-            "relais: no host slots ({}); cap {}: free = {} - {} in flight",
-            no_slots.why(),
-            capacity::FALLBACK_CAP,
-            capacity::FALLBACK_CAP,
-            answer.held_by_driver
-        )];
+        lines.push(format!("relais: no host slots ({})", no_slots.why()));
         if matches!(no_slots, NoSlots::SizingOff(_)) {
             lines.push(format!(
                 "relais: set {}=<n> to size the host",
                 greenharness_slots::host::SLOTS_ENV
             ));
         }
-        lines.extend(yielding_lines(answer));
-        return lines;
     }
-    let mut lines: Vec<String> = answer
-        .pools
-        .iter()
-        .map(|pool| {
-            format!(
-                "relais: {}: cap {}, {} in flight, {} held by others, {} waiting: {} free",
-                pool.kind,
-                pool.cap,
-                pool.held_by_driver,
-                pool.held_by_others,
-                pool.waiting,
-                pool.free
-            )
-        })
-        .collect();
+    lines.push(host_line(answer));
+    if let Some(shut) = answer.load_shut {
+        lines.push(format!(
+            "relais: load too high to start: load {:.0} >= {}",
+            shut.load, shut.limit
+        ));
+    }
     lines.extend(yielding_lines(answer));
     lines
 }
@@ -109,18 +202,14 @@ fn read_demand(key: &ClaimKey) -> Demand {
     let wants = match want_store() {
         Ok(wants) => wants,
         Err(error) => {
-            eprintln!("relais: warning: {error}; leaving no slots for ticket demand");
+            eprintln!("relais: warning: {error}; leaving no places for ticket demand");
             return Demand::default();
         }
     };
     match wants.fresh(key, now_unix()) {
         Ok(fresh) => {
             for path in &fresh.unreadable {
-                eprintln!(
-                    "relais: warning: {}: unreadable want record; delete it with: rm '{}'",
-                    path.display(),
-                    path.display()
-                );
+                warn_unreadable_want(path);
             }
             Demand {
                 ready: fresh.ready,
@@ -128,10 +217,19 @@ fn read_demand(key: &ClaimKey) -> Demand {
             }
         }
         Err(error) => {
-            eprintln!("relais: warning: {error}; leaving no slots for ticket demand");
+            eprintln!("relais: warning: {error}; leaving no places for ticket demand");
             Demand::default()
         }
     }
+}
+
+/// Names a want record that does not parse, and how to remove it.
+pub(super) fn warn_unreadable_want(path: &std::path::Path) {
+    eprintln!(
+        "relais: warning: {}: unreadable want record; delete it with: rm '{}'",
+        path.display(),
+        path.display()
+    );
 }
 
 fn want_store() -> Result<Wants, String> {
@@ -201,10 +299,19 @@ pub(crate) fn capacity_command(
         .filter(|ticket| ticket.status == Status::Open)
         .map(|ticket| ticket.id.clone())
         .collect();
-    let holds = claim_store()?.holds(&key, now_unix()).map_err(claim_io)?;
+    let store = claim_store()?;
+    let now = now_unix();
+    let holds = store.holds(&key, now).map_err(claim_io)?;
     let flight = capacity::in_flight(&holds, &open);
+    let sessions = store.live_work_claims(now).map_err(claim_io)?;
     let (settings, settings_warning) = slot_settings();
     let slots = read_slots(&settings);
+    let (headroom, headroom_warning) = session_headroom(&settings);
+    let host = HostReading {
+        sessions,
+        headroom,
+        load_gate: read_load_gate(&settings),
+    };
     // A bumped ticket (f205) goes ahead of every map, a standing one included:
     // the answer is a ticket map's, which yields to no demand and records none.
     let priority =
@@ -239,14 +346,15 @@ pub(crate) fn capacity_command(
     };
     let answer = capacity::judge(
         &flight,
+        host,
         slots.as_ref().map_err(NoSlots::why),
         priority,
         demand,
     );
     // stderr first, so on a terminal the number is the last line. With
     // `--json` stderr carries only what a caller must not miss: the
-    // fallback, and a machine.toml that could not be read.
-    if let Some(line) = settings_warning {
+    // fallback, a machine.toml that could not be read and a bad headroom.
+    for line in [settings_warning, headroom_warning].into_iter().flatten() {
         eprintln!("{line}");
     }
     if format == Format::Text || slots.is_err() {

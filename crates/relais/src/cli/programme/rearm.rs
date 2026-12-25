@@ -15,6 +15,7 @@ use serde_json::{json, Value};
 use super::claim_cli::{claim_io, claim_target, dir_argument, paused_line};
 use super::take::held_line;
 use super::{claim_store, now_unix, print_stdout, CliError, CliOutcome, Format};
+use crate::cli::event_runs::alive;
 use greenlift_core::procs::LockFile;
 
 /// What `rearm` was asked for.
@@ -307,7 +308,7 @@ impl Released {
 fn run_under_way(store: &Store, ticket: &str, runs_dir: &Path) -> bool {
     store.events.values().any(|entry| {
         entry.ticket.as_deref() == Some(ticket)
-            && (entry.state == drive::RunState::Pending || super::drive::alive(entry))
+            && (entry.state == drive::RunState::Pending || alive(entry))
             && super::drive::run_seen(entry, runs_dir) != drive::RunSeen::NeverRan
     })
 }

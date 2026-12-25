@@ -8,6 +8,26 @@ missing here.
 
 ## Unreleased
 
+## v0.121.0
+
+The quiet-run watcher costs far less when nothing happens. A headless `claude -p` session no longer starts one: it starts once a surface attaches, since only a screen reads it. A running watcher reads and parses an entry file only when the file changed, and polls once a second after 2 s without an event instead of every 250 ms. A new run still shows within 1 s, and a run whose process died without saying so still ends within 2 s.
+
+The tick no longer starts dozens of model runs at once. Runs that fold a closed ticket or judge a held one now share one limit for the whole host, the same number as ticket sessions (slot cap + 2), and none starts while the load is too high; a run held back is tried again by the next pass and spends no attempt. The load check also works when no host slot is held, where it used to read `open` at any load.
+
+`relais slots` shows the event model runs alive against their host cap (`event runs: 4 of 5 running`), as the drive counts them.
+
+## v0.120.0
+
+A drive pass no longer starts a ticket released with `relais programme rearm --held` before its `due` date when its `prog/` branch is parked: the release is kept, and the first pass on that date starts it. `drive --dry-run` says `waits until due <date>` for such a ticket.
+
+A `relais programme drive --all` pass, the tick's included, no longer fails a whole programme with `git failed in …: spawn: No such file or directory` when a ticket's worktree is removed while the maps are read: the pass always runs from the main checkout. `reap --all` survives the same removal, prints what its listing skipped and exits 1 when a map was left out for an unread repository or checkout. Also, a map that origin holds but the main checkout's disk lacks is now driven.
+
+A run is no longer refused `native_unpriced` on a model your `[pricing]` table does not name when relais knows its price: runs, `usage import`, `report`, the spend measure and `doctor` now all fall back to the built-in price list, and your own entry still wins for its model. The list adds `claude-sonnet-5-6` and `claude-opus-5-6`. `relais doctor` no longer warns that pricing is unconfigured, only about a model neither list prices.
+
+`relais programme drive --all` puts the ready tickets of every map in one order and gives each free place to the first: work resumed from a branch, bumped, factory lane, approved map, standing map. `lane = "factory"` in the front matter of a map or a ticket asks for the lane; a ticket's value beats its map's. A map left with ready tickets says why they wait, `--json` adds `starts` and `waiting` per map, and `events.jsonl` records `load_shut` and `load_open`. relais 0.119.0 and older read a map with a `lane` key as invalid.
+
+**Breaking:** `relais programme capacity` counts the whole host. `free` (and `--json` `free`) is now the number of ticket sessions that may still start: the slot cap plus a headroom of 2, less the live ticket sessions of every programme, and 0 while load shuts the host slots. Slots held by other sessions are reported and no longer subtracted. `--json` adds `host: {cap, sessions, headroom, free}`, `load_gate` and `load_shut`. Set the headroom with `RELAIS_DRIVE_SESSION_HEADROOM` or `[drive] session_headroom` in machine.toml.
+
 ## v0.119.0
 
 relais keeps only the repositories in use on disk. When free space is under the floor, the tick can now also remove the build output of an idle checkout, then the whole checkout, least recently used first, until the target is reached. `relais programme reclaim` does the same by hand, and removes a whole checkout only with `--yes`. A checkout goes only when it has been idle for 24 hours, origin has all its commits, and it holds no uncommitted, unpushed or stashed work, no ignored file that cannot be rebuilt (such as `.env`), no linked worktree, no local config or hook a clone would lack, and no programme with work left; anything that cannot be checked keeps it. `--dry-run` names each one with `would free` or `kept: <reason>`. A removed repository is cloned back before a ticket that needs it starts, when its origin moves, or when one of its tickets comes due; a clone that fails holds only the tickets that need it, and one that fails for an hour pages. `relais programme repos` lists the repositories with their origin and `relais programme repos clone <name>` brings one back by hand. `list` and `next` say on stderr which programmes are in a removed repository.

@@ -7,13 +7,15 @@
 //! frame and exits.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::IsTerminal;
+use std::io::{IsTerminal, Write};
 use std::path::Path;
 
 use greenharness_slots::{Holder, JobState, Machine, Sizing};
+use greenlift_programme::programme::capacity::{LoadGate, LoadShut};
 use greenlift_programme::programme::render::{Cell, GlyphSet};
 
-use super::host_slots::{resolve_host_pool, slot_settings, NoSlots};
+use super::event_runs::{read_event_runs, uncounted_warnings};
+use super::host_slots::{resolve_host_pool, session_headroom, slot_cap, slot_settings, NoSlots};
 use super::stdout::print_stdout;
 use super::tui::{dimension, glyph_set, interactive_terminal, measured_terminal_size};
 use super::{CliError, CliOutcome};
@@ -23,7 +25,7 @@ mod live;
 mod outside;
 mod view;
 
-use view::{Admission, HolderView, Place, PoolView, QueuedView, Unrecorded};
+use view::{Admission, EventRunsView, HolderView, Place, PoolView, QueuedView, Unrecorded};
 
 const DEFAULT_WIDTH: usize = 80;
 const DEFAULT_HEIGHT: usize = 24;
@@ -86,11 +88,13 @@ fn operational(
     }
 }
 
-/// The pools there are: the host's one, or why it cannot be read.
+/// The pools there are: the host's one, or why it cannot be read. A setting
+/// that is ignored is said here, once, before any full screen opens.
 fn pool_sources() -> Result<Vec<PoolSource>, NoSlots> {
-    let (settings, warning) = slot_settings();
-    if let Some(line) = warning {
-        eprintln!("{line}");
+    let (settings, settings_warning) = slot_settings();
+    let (_, headroom_warning) = session_headroom(&settings);
+    for line in settings_warning.iter().chain(&headroom_warning) {
+        warn(line);
     }
     let (dir, sizing, machine) = resolve_host_pool(&settings)?;
     Ok(vec![PoolSource {
@@ -325,6 +329,107 @@ fn read_pools(sources: &[PoolSource]) -> Result<Vec<PoolView>, SlotsReadError> {
     sources.iter().map(read_pool).collect()
 }
 
+/// Whether load is too high to launch beside the pool in `dir`: its
+/// admission as the viewer reads it, a ramp being open, and, with no slot
+/// held under automatic sizing, the limit of a full pool. A load that cannot
+/// be read is unknown.
+pub(crate) fn load_gate(
+    dir: std::path::PathBuf,
+    sizing: Sizing,
+    machine: Machine,
+) -> Result<LoadGate, SlotsReadError> {
+    load_gate_at(dir, sizing, machine, greenharness_slots::load1(), now_ms())
+}
+
+/// [`load_gate`] against a given load and clock.
+fn load_gate_at(
+    dir: std::path::PathBuf,
+    sizing: Sizing,
+    machine: Machine,
+    load1: Option<f64>,
+    now_ms: u128,
+) -> Result<LoadGate, SlotsReadError> {
+    if load1.is_none() {
+        return Ok(LoadGate::Unknown);
+    }
+    let source = PoolSource {
+        name: "host slots".to_string(),
+        dir,
+        sizing,
+        machine,
+    };
+    let pool = read_pool_at(&source, load1, now_ms)?;
+    // A slot waiter is always admitted to an empty pool, since one job must
+    // run; a launch is not.
+    let admission = match load1 {
+        Some(load) if pool.held() == 0 && matches!(sizing, Sizing::Auto) => {
+            let limit = full_pool_limit(sizing, machine.cores);
+            if load >= f64::from(limit) {
+                Admission::Shut { load, limit }
+            } else {
+                Admission::Open
+            }
+        }
+        _ => pool.admission,
+    };
+    Ok(match admission {
+        Admission::Shut { load, limit } => LoadGate::Shut(LoadShut { load, limit }),
+        Admission::Open | Admission::Ramp { .. } => LoadGate::Open,
+    })
+}
+
+/// The load limit of a pool full of weight-1 holders.
+fn full_pool_limit(sizing: Sizing, cores: u32) -> u32 {
+    let cap = sizing.cap_for(cores);
+    let jobs = cap.saturating_mul(greenharness_slots::parallelism(1, cores, cap));
+    greenharness_slots::load_limit(cores, jobs)
+}
+
+/// The event runs for their row, and what `--once` says on stderr.
+struct EventRunsRead {
+    /// `None` when the count is unknown: the row is left out, never zero.
+    row: Option<EventRunsView>,
+    warnings: Vec<String>,
+}
+
+fn event_runs() -> EventRunsRead {
+    match greenlift_core::paths::state_dir() {
+        Ok(state_dir) => event_runs_in(&state_dir),
+        Err(error) => EventRunsRead {
+            row: None,
+            warnings: vec![format!(
+                "relais: warning: {error}; event runs are not counted"
+            )],
+        },
+    }
+}
+
+fn event_runs_in(state_dir: &Path) -> EventRunsRead {
+    let now = read_event_runs(state_dir, slot_cap);
+    let mut warnings = uncounted_warnings(&now.live);
+    if let Err(no_slots) = &now.cap {
+        warnings.push(format!(
+            "relais: warning: no host slots ({}); event runs are not shown",
+            no_slots.why()
+        ));
+    }
+    let row = now
+        .cap
+        .ok()
+        .filter(|_| now.live.unlisted.is_none())
+        .map(|cap| EventRunsView {
+            live: now.live.count,
+            cap,
+            unreadable: now.live.unreadable.len(),
+        });
+    EventRunsRead { row, warnings }
+}
+
+/// Says `line` on stderr.
+fn warn(line: &str) {
+    let _ = writeln!(std::io::stderr(), "{line}"); // stderr closed: nobody to tell
+}
+
 fn now_ms() -> u128 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -390,8 +495,13 @@ pub(crate) fn slots_command(args: SlotsArgs) -> Result<CliOutcome, CliError> {
     let pools = read_pools(&sources).map_err(|cause| operational("slots", cause))?;
     let table = outside::scan();
     let home = env("HOME");
+    let runs = event_runs();
+    for line in &runs.warnings {
+        warn(line);
+    }
     let context = view::Context {
         outside: outside_count(table.as_deref(), &pools),
+        event_runs: runs.row,
         home: home.as_deref(),
         now_ms: now_ms(),
         updated: &stamp(),
@@ -597,6 +707,55 @@ mod tests {
                 limit: greenharness_slots::load_limit(18, 7)
             }
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_load_gate_shuts_at_the_limit_of_the_holders_jobs_with_a_slot_held() {
+        let scratch = greenlift_core::test_support::short_temp_dir("slots-gate");
+        let source = scratch_source(&scratch);
+        let limit = greenharness_slots::load_limit(18, 7);
+        let gate = |load1: Option<f64>| {
+            load_gate_at(
+                source.dir.clone(),
+                Sizing::Auto,
+                Machine { cores: 18 },
+                load1,
+                now_ms() + 120_000,
+            )
+            .expect("read")
+        };
+        let _lease = granted(scratch_waiter(&source.dir, 2, Some(7)));
+        read_after_the_ramp(&source, 1.0);
+        let load = f64::from(limit);
+        assert_eq!(gate(Some(load)), LoadGate::Shut(LoadShut { load, limit }));
+        assert_eq!(gate(Some(load - 0.1)), LoadGate::Open);
+        assert_eq!(gate(None), LoadGate::Unknown);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn with_no_slot_held_the_load_gate_shuts_at_the_limit_of_a_full_pool() {
+        let scratch = greenlift_core::test_support::short_temp_dir("slots-empty");
+        let gate = |sizing: Sizing, load1: Option<f64>| {
+            load_gate_at(
+                scratch.join("slots"),
+                sizing,
+                Machine { cores: 6 },
+                load1,
+                now_ms(),
+            )
+            .expect("read")
+        };
+        // 6 cores: 3 slots of 2 jobs, so the limit is 30.
+        let shut = LoadShut {
+            load: 30.0,
+            limit: 30,
+        };
+        assert_eq!(gate(Sizing::Auto, Some(30.0)), LoadGate::Shut(shut));
+        assert_eq!(gate(Sizing::Auto, Some(29.9)), LoadGate::Open);
+        assert_eq!(gate(Sizing::Auto, None), LoadGate::Unknown);
+        assert_eq!(gate(Sizing::Fixed(3), Some(490.0)), LoadGate::Open);
     }
 
     #[cfg(unix)]

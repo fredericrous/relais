@@ -4,7 +4,9 @@ use super::super::drift;
 use super::super::{now_unix, CliError};
 use super::eligible::io_error;
 use super::pass::{command, first_line};
-use super::{alive, event_run_busy, give_back_candidates, run_ended, Pass, Ran, PROBE_WALL};
+use super::{
+    alive, event_run_busy, give_back_candidates, run_ended, Pass, Ran, PROBE_WALL, START_WALL,
+};
 use greenlift_programme::programme::claim;
 use greenlift_programme::programme::drive::RunState;
 use greenlift_programme::programme::reap::{self, give_back, push};
@@ -14,8 +16,20 @@ use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+/// What is left to do for a map once everything before its starts is done.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Next {
+    /// Its ready tickets join the walk, then it finishes.
+    Start,
+    /// It starts nothing, and finishes.
+    Finish,
+    /// The disk is under its floor: its events stay for a later pass.
+    Leave,
+}
+
 impl Pass<'_> {
-    pub(super) fn steps(&mut self, repo_dir: &Path) -> Result<(), CliError> {
+    /// Every step before the starts, and what the map does next.
+    pub(super) fn prepare(&mut self, repo_dir: &Path) -> Result<Next, CliError> {
         self.promote_executed()?;
         self.read_drift()?;
         self.read_launches()?;
@@ -31,11 +45,12 @@ impl Pass<'_> {
             let line = low.line();
             eprintln!("relais: {}: {line}", self.slug);
             self.report.skipped = Some(line);
-            return Ok(());
+            return Ok(Next::Leave);
         }
         self.read_frontier()?;
         self.guard_main_red();
-        let waiting = self.events_waiting_for_a_run();
+        self.note_ready_since();
+        let waiting = self.reserve_event_runs();
         let drift_held = drift::holding(&self.events);
         if !drift_held.is_empty() {
             for line in drift::held_lines(self.slug, &drift_held) {
@@ -44,17 +59,30 @@ impl Pass<'_> {
                 }
                 self.report.say(line);
             }
+            self.wait_for("held by a drift verdict");
         } else if let Some(line) = &self.report.tripwire {
             eprintln!("relais: {}: {line}", self.slug);
+        } else if self.ready.is_empty() {
+            return Ok(Next::Finish);
         } else if waiting == 0 {
-            self.start_ready()?;
-        } else if !self.ready.is_empty() {
-            self.report.say(format!(
-                "held back launches: {waiting} ended/held ticket(s) wait for their event run"
-            ));
+            return Ok(Next::Start);
+        } else {
+            let line = format!("{waiting} ended/held ticket(s) wait for their event run");
+            self.report.say(format!("held back launches: {line}"));
+            self.wait_for(&line);
         }
+        Ok(Next::Finish)
+    }
+
+    /// Every step after the starts. The claims no session took over are
+    /// released first and whatever fails.
+    pub(super) fn finish(&mut self, repo_dir: &Path) -> Result<(), CliError> {
+        self.release_unlaunched();
         self.add_drained();
-        self.run_events(repo_dir)?;
+        let ran = self.run_events(repo_dir);
+        // What the map reserved and did not start is free for the next one.
+        self.reserved.clear();
+        ran?;
         self.settle()
     }
 
@@ -308,10 +336,6 @@ impl Pass<'_> {
         self.record_footprints(&reaped.measures);
     }
 
-    pub(super) fn run(&self, parts: &[&str], tail: &[&str]) -> Result<Ran, CliError> {
-        self.relais.run(&command(parts, tail)).map_err(io_error)
-    }
-
     /// Records measured worktree sizes as the repository's footprint (f200);
     /// a dry run records nothing.
     fn record_footprints(&mut self, measures: &[worktree_budget::NewMeasure]) {
@@ -505,7 +529,7 @@ impl Pass<'_> {
         tail: &[&str],
     ) -> Result<T, CliError> {
         let what = parts.last().copied().unwrap_or("command");
-        let ran = match self.relais.probe(&command(parts, tail), PROBE_WALL) {
+        let ran = match self.relais.run_within(&command(parts, tail), PROBE_WALL) {
             Ok(ran) => ran,
             Err(error) if error.kind() == std::io::ErrorKind::TimedOut => {
                 return Err(io_error(format!(
@@ -536,7 +560,17 @@ impl Pass<'_> {
     }
 
     pub(super) fn release(&mut self, id: &str, session_id: &str) {
-        let ran = self.relais.run(&command(
+        let ran = self.run_release(id, session_id);
+        if !matches!(&ran, Ok(ran) if ran.code == 0) {
+            self.warn(format!("could not release {id}: {}", first_line(&ran)));
+        }
+    }
+
+    /// `programme release` of a claim `session_id` holds; it exits non-zero
+    /// when another session does. Bounded: the walk calls it under
+    /// `starts.lock`.
+    pub(super) fn run_release(&self, id: &str, session_id: &str) -> std::io::Result<Ran> {
+        let args = command(
             &["programme", "release"],
             &[
                 self.slug,
@@ -546,9 +580,7 @@ impl Pass<'_> {
                 "--session",
                 session_id,
             ],
-        ));
-        if !matches!(&ran, Ok(ran) if ran.code == 0) {
-            self.warn(format!("could not release {id}: {}", first_line(&ran)));
-        }
+        );
+        self.relais.run_within(&args, START_WALL)
     }
 }
