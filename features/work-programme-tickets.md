@@ -171,6 +171,11 @@ code:
 **Trigger.** A session files a ticket in a programme map.
 **Outcome.** A word-pair id is reserved on the forge, the ticket file is written, and its id and path are printed.
 
+### cli:relais programme file-inbox
+
+**Trigger.** A session files the repository's inbox lines as tickets.
+**Outcome.** Each line becomes a committed ticket on one pushed branch with one pull request, a filed line leaves the inbox only after its commit exists, and a line that cannot be filed stays with its reason.
+
 ### cli:relais programme rename-ticket
 
 **Trigger.** A session renumbers a ticket whose id collides or was never allocated.
@@ -315,6 +320,7 @@ After, per Scenario (the source of `depends_on`):
 - `plugin:tool.call Bash|edit tools`: -
 - `plugin:ui.render Pane`: -
 - `cli:relais programme new-ticket`: -
+- `cli:relais programme file-inbox`: -
 - `cli:relais programme rename-ticket`: -
 - `cli:relais programme ids`: -
 - `bare-pair-resolved`: -

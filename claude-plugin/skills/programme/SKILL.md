@@ -80,7 +80,9 @@ It reserves a two-word id (`amber-otter`) as a forge ref, writes
 `docs/programmes/<slug>/<id>-<name-slug>.md` and prints `<id>` and the path.
 Never pick or increment an id yourself. Exit 23 means the forge cannot be
 reached and nothing was written: send the line back to the inbox and file it
-at the next boundary. Every ticket command accepts the bare two words
+at the next boundary;
+`relais programme file-inbox` files every queued line of a repository in one
+run. Every ticket command accepts the bare two words
 (`relais programme claim <slug> amber-otter`); `relais programme ids <slug>`
 lists the reserved ids and `relais programme rename-ticket <slug> <id>` gives
 a ticket a fresh one. Tickets numbered before the allocator keep their names.
