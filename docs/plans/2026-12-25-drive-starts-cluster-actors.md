@@ -204,7 +204,7 @@ rule is t55's (accepted by the person on 2026-12-17); the seats are t56's.
 | test: binary, a fake launcher reporting `HELD fork-pr`, a fake `greengate` | one `done` run with `DONE <PR>`; nothing shipped again | `a_fork_pr_is_shipped_once_and_folded_as_done` passes |
 | test: PR from another branch, or not a fork | not shipped, one `held` event | `a_pull_request_of_another_fork_or_branch_is_held_and_not_shipped` passes |
 | test: ship pending, then past 2 h | no event, then one `held` event | `a_pending_ship_is_waited_on_for_two_hours_then_held` passes |
-| test: a cluster claim; a local `RELAIS_LAUNCHER` claim | left out of the host count, `slots` and the worktree budget; still counted | the store, worktree budget and capacity tests pass |
+| test: a cluster claim; a local `RELAIS_LAUNCHER` claim | left out of the host count, `slots` and the worktree budget; still counted | the store, worktree budget and capacity tests and `once_leaves_out_a_session_launched_into_a_cluster_actor` pass |
 | test: one Mac place, one seat, two eligible tickets | both start | `one_mac_place_and_one_seat_start_both_tickets` passes |
 | test: one seat, a live cluster record, no actor listed | `cluster.free` is 0 | `a_live_cluster…` in `programme_capacity` passes |
 | test: a launcher that cannot be spawned | the map's other tickets still start | `a_launcher_that_cannot_be_spawned_lets_the_maps_other_tickets_start` passes |
@@ -232,6 +232,11 @@ drops the new memory in `events.json`, and a merged PR shipped twice exits 0.
   Each candidate was applied and finished by hand. The verify runs that followed
   (run-6637585c41b93-151d, run-663790c4377b6-6728) were cancelled: the first could
   not compile without a file the contract's scope had left out.
+- 2026-12-25: `ship` exit 3 (no such pull request) is refused at once, as
+  Behaviour 8 has it for a missing pull request.
+- 2026-12-25: added in review: `fork` is required beside `launcher`; a hand
+  `launch --cluster` asks for a free seat; a signal waits for a ship under way,
+  which is announced first, because a merge cut half way has no known outcome.
 - 2026-12-25: the pass checks the pull request's branch and fork, not only its
   number, because the report is written inside the actor and `ship` merges as the
   person. decided-by: agent (ADR-0080)
