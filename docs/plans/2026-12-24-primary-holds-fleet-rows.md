@@ -139,7 +139,7 @@ The file runs at each start and must be repeatable. Rollback is that image: it
 ignores the new tables, and rows of kind `event` stay unread.
 
 ## Phases
-- [ ] Phase 1 — the trait, both implementations, the checks and the doc:
+- [x] Phase 1 — the trait, both implementations, the checks and the doc:
   `crates/relais/src/shared_state/mod.rs`,
   `crates/relais/src/shared_state/types.rs`,
   `crates/relais/src/shared_state/fleet.rs`,
@@ -200,9 +200,12 @@ ignores the new tables, and rows of kind `event` stay unread.
   programme's list leaves out a slug that merely starts the same; a beat is
   stamped by the primary; a day's spend never falls and days are apart; a
   stale control revision conflicts. A mutation (drop the `tenure_epoch` check)
-  turns the resume check red. → pending
+  turns the resume check red. → 3 passed (the 19 checks run on `FakeState`; ten
+  `NodeDecides`); with the check dropped, `resume_after_a_re_claim` panics: "an epoch
+  from before the holder's tenure must be lease_lost".
 - Phase 1: every method on a degraded `FakeState` → `Unreachable`; a `holders`
-  test prints an `event` row, as text and under `--json`. → pending
+  test prints an `event` row, as text and under `--json`. → both pass; the full
+  push gate (rehearsal) passed on this tree.
 - Phase 3: `cargo test --workspace` in relais-fabric against a real Postgres →
   the suite above passes against the primary; the schema applied twice, and
   over a database holding 0001 to 0004 with rows, keeps them and any
@@ -217,13 +220,12 @@ ignores the new tables, and rows of kind `event` stay unread.
   door is homelab an-t151. → pending
 
 ## Implementation review
-Round 1 on phase 1, all four `approve-with-changes`; every finding is **open**, none fixed (the ticket is held on its relais run).
-- implementation-review (opus, 159k, 73 s): names `value`, `a`, `b` (blocking: `fleet.rs:202`, `fleet_rows.rs:94`, `:561`); no check resumes or writes an event; the release-then-re-claim case is missing from the docs; stale clause at `conformance.rs:12`.
-- backend (sonnet, 103k, 74 s): the event check again; no check writes under a lapsed lease; round trips leave `report`, `cluster_failed_on`, `Hand`, `Person` and the lift ceiling untested.
-- lang:rust (sonnet, 86k, 69 s): `FleetRow` pairs two `Option`s that move together, twice: group them before v0.120.0; `FleetStop.at` should be a parsed time.
-- architect (sonnet, 81k, 45 s): make `one_segment` public without its `cfg`; `FleetStop.at` again.
+Phase 1, round 1: four `approve-with-changes`, every finding fixed. Delta on the rebased tree:
+- implementation-review (opus, 172k, 41 s): approve-with-changes; all nine resolved; the plan's record is fixed here; two overlong lines, deliberate: wording, after the Delta.
+- backend (sonnet, 75k, 37 s): approve. lang:rust (sonnet, 71k, 26 s): approve.
+- architect (sonnet, 58k, 27 s): approve; the tick tickets read the types in `fleet.rs`, since Behaviour shows the old row.
 
 ## Outcome
-Open.
+Phase 1 done; next is phase 2, the release of v0.124.0.
 
 <!-- panel: repos=relais,relais-fabric,homelab adds=contract reviewers=backend,architect,lang:rust,platform,po,tui,unix body-sha=2c593d084126 -->
