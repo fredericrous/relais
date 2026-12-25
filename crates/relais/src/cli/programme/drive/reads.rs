@@ -56,9 +56,9 @@ fn wall_or_default_of(set: Option<String>) -> Duration {
 struct TimedOut {
     wall: Duration,
     step: &'static str,
-    /// The cut was in a later step: the pass ran to its end on that step's
-    /// fallback, and launched what it could.
-    settled: bool,
+    /// `Settled` when the cut was in a later step: the pass ran to its end
+    /// on that step's fallback, and launched what it could.
+    reached: Reached,
     slug: String,
     dir: String,
 }
@@ -68,14 +68,13 @@ impl std::fmt::Display for TimedOut {
         let Self {
             wall,
             step,
-            settled,
+            reached,
             slug,
             dir,
         } = self;
-        let ran = if *settled {
-            "; the pass's other steps ran, that one on its fallback"
-        } else {
-            ""
+        let ran = match reached {
+            Reached::Settled => "; the pass's other steps ran, that one on its fallback",
+            Reached::Early => "",
         };
         write!(
             f,
@@ -93,22 +92,31 @@ impl std::error::Error for TimedOut {}
 /// Fails the pass of map `slug` when its gate ever cut a read, naming the
 /// first step that saw it.
 pub(super) fn check(gate: &Gate, slug: &str, dir: &str) -> Result<(), CliError> {
-    checked(gate, slug, dir, false)
+    checked(gate, slug, dir, Reached::Early)
 }
 
 /// [`check`] at the end of a pass that ran its steps and settled.
 pub(super) fn check_settled(gate: &Gate, slug: &str, dir: &str) -> Result<(), CliError> {
-    checked(gate, slug, dir, true)
+    checked(gate, slug, dir, Reached::Settled)
 }
 
-fn checked(gate: &Gate, slug: &str, dir: &str, settled: bool) -> Result<(), CliError> {
+/// How far the pass went before its cut was judged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reached {
+    /// It stops at the read that was cut.
+    Early,
+    /// It ran its steps and settled.
+    Settled,
+}
+
+fn checked(gate: &Gate, slug: &str, dir: &str, reached: Reached) -> Result<(), CliError> {
     match gate.budget() {
         Some(wall) if gate.was_cut() => Err(CliError::Operational {
             operation: "programme drive",
             cause: Box::new(TimedOut {
                 wall,
                 step: gate.cut_at().unwrap_or("a later step"),
-                settled,
+                reached,
                 slug: slug.to_string(),
                 dir: dir.to_string(),
             }),
