@@ -82,9 +82,14 @@ a session still finish first.
   `crates/relais/src/cli/programme/drive/queue.rs`,
   `crates/relais/src/cli/programme/drive/tick.rs`,
   `crates/relais/src/cli/programme/reap.rs`,
+  `features/work-programme-tickets.md`,
   `crates/relais/tests/programme_drive.rs`,
   `changes/signalled-tick.md`,
   `docs/programmes/fleet-orchestrator/t70-signalled-tick-leaves-at-once.md`
+
+## Features
+
+- `work-programme-tickets`: a new Rule, what a signal does to a tick or a drive.
 
 ## Verification
 
@@ -96,15 +101,14 @@ after 60 s, and the test kills it: it has its own process group (t69).
 
 | Check | Expected | Observed |
 | --- | --- | --- |
-| `tick`, SIGTERM while `launches` hangs, before the fix | red: it waits for the probe | red: with the flag taken out, still running after 10 s |
+| `tick`, SIGTERM while `launches` hangs, before the fix | red: it waits for the probe | red: with the flag taken out, still running after 10 s, `frontier` and `capacity` too |
 | the same after the fix; then SIGINT with `frontier`, SIGTERM with `capacity` | exit 143, 130, 143, each under 10 s; nothing launched; no `drive failed`, no `failed:` in `pass.log`; a second map is never probed | 143, 130, 143 after 126, 91 and 150 ms; the rest as expected |
 | `drive`, SIGTERM while `claim` is held, then let go | still alive 2 s later; the claim ends, then is released; exit 143 | as expected; red when `claim` gets the flag |
 | unit: a raised flag ends `run_bounded`'s child; without a flag it runs on | `Interrupted` well before the wall; its own exit code | green |
 | unit: a fake records the method of each command | reads use `probe`; `claim`, `launch`, `release` use `run_within` | green |
 | unit: a cut `capacity` in the walk; `record_demand` cut, and once interrupted | reason `interrupted`; no warning; no probe | green |
 | `tick`, SIGTERM while the hourly reap's probe hangs | exit 143 under 10 s; no second map probed, no sweep | 143 after 122 ms; the rest as expected; red without the flag |
-| unit: the reap's probe cut by the signal | no worktree reported as kept for a failed probe | green |
-| `cargo test -p relais` for drive and reap | green | green |
+| unit: the reap's probe cut by the signal | no worktree reported as kept for a failed probe; `reap.log` says `interrupted, exit 143` | green, and seen end to end |
 
 ## Rollback
 

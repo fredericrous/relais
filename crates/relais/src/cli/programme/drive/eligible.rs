@@ -96,13 +96,21 @@ pub(super) fn io_error(cause: impl Into<Box<dyn std::error::Error + Send + Sync>
     }
 }
 
-/// Whether `error` is a read probe a signal ended ([`super::Relais::probe`]):
-/// no failure of its map.
+/// The cause of a read probe a signal ended ([`super::Relais::probe`]).
+#[derive(Debug)]
+pub(super) struct CutBySignal;
+
+impl std::fmt::Display for CutBySignal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("interrupted by a signal")
+    }
+}
+
+impl std::error::Error for CutBySignal {}
+
+/// Whether `error` is a read probe a signal ended: no failure of its map.
 pub(super) fn cut_by_signal(error: &CliError) -> bool {
-    matches!(error, CliError::Operational { cause, .. }
-        if cause
-            .downcast_ref::<std::io::Error>()
-            .is_some_and(|cause| cause.kind() == std::io::ErrorKind::Interrupted))
+    matches!(error, CliError::Operational { cause, .. } if cause.is::<CutBySignal>())
 }
 
 /// The `capacity` line of `pass.log`: what the pass was answered for its

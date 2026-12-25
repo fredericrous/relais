@@ -2,7 +2,7 @@
 
 use super::super::drift;
 use super::super::{now_unix, CliError};
-use super::eligible::io_error;
+use super::eligible::{io_error, CutBySignal};
 use super::pass::{command, first_line};
 use super::{alive, event_run_busy, give_back_candidates, run_ended, Pass, Ran, START_WALL};
 use greenlift_programme::programme::claim;
@@ -536,7 +536,9 @@ impl Pass<'_> {
                     command(parts, tail).join(" ")
                 )));
             }
-            // Kept as the cause: `cut_by_signal` reads its kind.
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
+                return Err(io_error(CutBySignal));
+            }
             Err(error) => return Err(io_error(error)),
         };
         if ran.code != 0 {

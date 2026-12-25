@@ -333,7 +333,10 @@ pub(super) fn reap_collect(args: &ReapArgs<'_>) -> Result<(CliOutcome, Reaped), 
         }
         all.entries.extend(one.entries);
     }
-    let outcome = if failed || all.troubled() {
+    // The tick's reap, stopped part way: the maps left were not looked at.
+    let outcome = if let Some(signal) = greenlift_core::procs::interrupt::pending() {
+        super::drive::signal_outcome(signal)
+    } else if failed || all.troubled() {
         CliOutcome::OperationalFailure
     } else {
         CliOutcome::Accepted
@@ -379,7 +382,15 @@ pub(super) fn log_reap(
             if all.entries.is_empty() && matches!(outcome, CliOutcome::Accepted) {
                 return;
             }
-            format!("== {stamp} reap --all (exit {exit})\n{}", render_text(all))
+            let cut = if matches!(outcome, CliOutcome::Sigint | CliOutcome::Sigterm) {
+                "interrupted, "
+            } else {
+                ""
+            };
+            format!(
+                "== {stamp} reap --all ({cut}exit {exit})\n{}",
+                render_text(all)
+            )
         }
         Err(error) => {
             eprintln!("relais: reap --all failed: {error}");
@@ -561,6 +572,18 @@ mod tests {
         log_reap(&dir, chrono::Utc::now(), &troubled_pass);
         let text = std::fs::read_to_string(log_path(&dir)).unwrap();
         assert!(text.contains("reap --all (exit 1)"), "{text}");
+    }
+
+    #[test]
+    fn a_reap_cut_by_a_signal_says_so_even_with_nothing_to_list() {
+        let dir = scratch("cut");
+        let cut = Ok((CliOutcome::Sigterm, Reaped::default()));
+        log_reap(&dir, chrono::Utc::now(), &cut);
+        let text = std::fs::read_to_string(log_path(&dir)).unwrap();
+        assert!(
+            text.contains("reap --all (interrupted, exit 143)"),
+            "{text}"
+        );
     }
 
     #[test]

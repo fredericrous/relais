@@ -2965,9 +2965,8 @@ struct Held {
 
 impl Drop for Held {
     fn drop(&mut self) {
-        // Both may be gone already: nothing is left to stop then.
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        let _ = self.child.kill(); // already exited: nothing to stop
+        let _ = self.child.wait(); // already reaped: nothing to wait for
         for pid in std::fs::read_to_string(self.out.join("hung"))
             .unwrap_or_default()
             .lines()
@@ -3190,7 +3189,9 @@ fn a_sigterm_during_the_hourly_reaps_probe_ends_the_tick_without_a_sweep() {
     held.signal(libc::SIGTERM);
     assert_eq!(held.exit_code(Duration::from_secs(10)), Some(143));
     let said = held.said();
-    assert!(!said.contains("relais: reap"), "{said}");
+    assert!(!said.contains("relais: reap p"), "{said}");
+    let log = std::fs::read_to_string(world.state.join("orchestrator/reap.log")).expect("reap.log");
+    assert!(log.contains("reap --all (interrupted, exit 143)"), "{log}");
     assert!(!said.contains("sweep"), "{said}");
     assert!(!marker.exists(), "{said}");
     let parents = world.parents();
