@@ -1,5 +1,6 @@
 //! The pass starts bumped and ready tickets within the budget.
 
+use super::super::launch::COULD_NOT_START;
 use super::super::repos::{Asker, Cloner};
 use super::super::CliError;
 use super::eligible::{capacity_line, io_error, pass_log};
@@ -21,8 +22,15 @@ use greenlift_programme::programme::worktree_budget;
 fn in_the_cluster(place: StartPlace) -> &'static str {
     match place {
         StartPlace::Cluster => " in the cluster",
-        StartPlace::Mac(_) => "",
+        StartPlace::Mac => "",
     }
+}
+
+/// Whether a capacity question lists the cluster's seats.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum AskSeats {
+    List,
+    Skip,
 }
 
 /// How far one ticket's start went.
@@ -134,15 +142,15 @@ impl Pass<'_> {
 
     /// The host as `programme capacity` reads it. An approved map's
     /// `admissible` ready tickets are recorded as demand by the ask. The
-    /// cluster's seats are listed only when `list_seats` says so.
+    /// cluster's seats are listed only when `seats` says so.
     pub(super) fn ask_capacity(
         &self,
         admissible: usize,
-        list_seats: bool,
+        seats: AskSeats,
     ) -> Result<CapacityAnswer, CliError> {
         let count = admissible.to_string();
         let mut tail = vec!["--dir", &self.dir_arg, "--json"];
-        if !list_seats {
+        if seats == AskSeats::Skip {
             tail.push("--no-cluster");
         }
         if !self.dry_run && self.priority() == Priority::Ticket {
@@ -445,7 +453,7 @@ impl Pass<'_> {
         let reason = ran
             .stderr
             .lines()
-            .find_map(|line| line.strip_prefix("relais: could not start "))
+            .find_map(|line| line.strip_prefix(COULD_NOT_START))
             .map_or_else(
                 || "the cluster launcher could not be spawned".to_string(),
                 |why| format!("could not start {why}"),

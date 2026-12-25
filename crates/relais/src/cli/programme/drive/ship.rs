@@ -2,6 +2,7 @@
 //! t58): at most one a pass is read from the forge and shipped, and each ends
 //! as the `done` or `held` event of its launch.
 
+use super::super::shell_quote;
 use super::eligible::pass_log;
 use super::Pass;
 use greenlift_programme::programme::drive::{
@@ -12,6 +13,8 @@ use greenlift_programme::programme::stranded::forge::Forge;
 use std::path::PathBuf;
 use std::time::Duration;
 
+/// `greengate ship --wait 0` ends by itself well before: a Forgejo merge takes
+/// up to 305 s and its read-back 30 more.
 const SHIP_WALL: Duration = Duration::from_secs(10 * 60);
 
 /// What one ask of a pull request gave.
@@ -19,36 +22,49 @@ enum Asked {
     Merged,
     Refused {
         why: String,
-        /// The person is told the ship command.
-        command: bool,
+        next: NextStep,
     },
+    /// Pending, blocked or unread: asked again.
     Wait {
         why: String,
-        /// The pull request was read and is the actor's own, so the person
-        /// may be told to ship it.
-        own: bool,
+        next: NextStep,
     },
 }
 
-impl Asked {
-    fn unread(why: String) -> Self {
-        Self::Wait { why, own: false }
-    }
+/// What a person is told to run for a pull request that did not merge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NextStep {
+    /// It was read and is the actor's own: `greengate ship`.
+    Ship,
+    /// It is not the actor's, or could not be read: nothing merges it.
+    Nothing,
+}
+
+/// One ask's answer, with the URL the forge gave the pull request; `None`
+/// before the forge was read.
+struct Answer {
+    asked: Asked,
+    url: Option<String>,
 }
 
 /// One row whose pull request is still to be shipped.
 struct Waits {
     row: LaunchRow,
     number: u64,
-    url: String,
 }
 
-/// What a held or ended cluster session's event adds to its detail.
-pub(super) fn cluster_note(slug: &str, id: &str) -> String {
-    format!(
-        "the session ran in a cluster actor; a ticket held for a tool the actor lacks gets \
-         `place = \"mac\"` in docs/programmes/{slug}/{id}.md"
-    )
+/// `event` with what its run must know of a session that ran in an actor.
+pub(super) fn from_an_actor(mut event: Event, slug: &str) -> Event {
+    if event.kind == EventKind::Done {
+        return event;
+    }
+    let ticket = event.ticket.as_deref().unwrap_or_default();
+    event.detail = format!(
+        "{}; the session ran in a cluster actor; a ticket held for a tool the actor lacks gets \
+         `place = \"mac\"` in docs/programmes/{slug}/{ticket}.md",
+        event.detail
+    );
+    event
 }
 
 fn clock(unix: i64) -> String {
@@ -59,11 +75,9 @@ fn clock(unix: i64) -> String {
 impl Pass<'_> {
     /// Makes the event of an ended or held launch, or says why none is left
     /// to run.
-    pub(super) fn offer(&mut self, ticket: &str, mut event: Event, in_cluster: bool) {
+    pub(super) fn offer(&mut self, ticket: &str, event: Event) {
         if event.kind == EventKind::Done {
             self.done.insert(event.key.clone());
-        } else if in_cluster {
-            event.detail = format!("{}; {}", event.detail, cluster_note(self.slug, ticket));
         }
         // An event whose run was started needs nothing more, and must not
         // keep the map from reading as drained.
@@ -83,168 +97,166 @@ impl Pass<'_> {
         for row in rows {
             self.evented.insert(row.ticket.clone());
             let memo = self.events.cluster.ships.get(&row.session);
-            match memo.and_then(|memo| memo.outcome.clone()) {
-                Some(outcome) => self.shipped_event(&row, outcome),
+            if let Some(outcome) = memo.and_then(|memo| memo.outcome.clone()) {
+                self.shipped_event(&row, outcome);
+                continue;
+            }
+            let text = row.report.as_ref().map_or("", |report| &report.text);
+            match drive::reported_pr(text) {
+                Some(number) => waiting.push(Waits { number, row }),
                 None => {
-                    let text = row.report.as_ref().map_or("", |report| &report.text);
-                    match drive::reported_pr(text) {
-                        Some(pr) => waiting.push(Waits {
-                            number: pr.number,
-                            url: pr.url.to_string(),
-                            row,
-                        }),
-                        None => {
-                            let why = format!("no pull request URL in its report: {text}");
-                            self.settle_ship(&row, ShipOutcome::Refused(why));
-                        }
-                    }
+                    let why = format!("no pull request URL in its report: {text}");
+                    self.settle_ship(&row, ShipOutcome::Refused(why));
                 }
             }
         }
+        // One waiting keeps the map from reading as drained, asked or not.
+        self.cluster.waiting = !waiting.is_empty();
         waiting.sort_by_key(|one| {
-            self.events
-                .cluster
-                .ships
-                .get(&one.row.session)
-                .map(|memo| memo.last_asked)
+            let memo = self.events.cluster.ships.get(&one.row.session);
+            memo.map(|memo| memo.last_asked)
         });
         let mut waiting = waiting.into_iter();
         if let Some(first) = waiting.next() {
-            self.ask_to_ship(first);
+            self.ask_to_ship(&first);
         }
         for other in waiting {
-            let asked = self.events.cluster.ships.get(&other.row.session);
-            let since = asked.map(|memo| memo.first_asked);
+            let memo = self.events.cluster.ships.get(&other.row.session);
+            let since = memo.map(|memo| memo.first_asked);
             self.say_waiting(
                 &other.row.ticket,
-                &other.url,
-                "another is asked first",
+                &format!("pull request {}", other.number),
+                "queued: one pull request is shipped per pass",
                 since,
             );
         }
     }
 
-    fn say_waiting(&mut self, id: &str, url: &str, why: &str, since: Option<i64>) {
-        self.cluster.waiting = true;
+    fn say_waiting(&mut self, id: &str, pr: &str, why: &str, since: Option<i64>) {
         let since = since.map_or_else(String::new, |at| format!(", asked since {} UTC", clock(at)));
         self.report
-            .say(format!("waiting {id}: {url} ({why}){since}"));
+            .say(format!("waiting {id}: {pr} ({why}){since}"));
     }
 
-    fn ask_to_ship(&mut self, one: Waits) {
+    fn ask_to_ship(&mut self, one: &Waits) {
         let id = one.row.ticket.clone();
         if self.dry_run {
-            self.report
-                .say(format!("would ship {id} {url}", url = one.url));
+            let line = format!("would ship {id} pull request {}", one.number);
+            self.report.say(line);
             return;
         }
         if (self.interrupted)() {
             return;
         }
-        let session = one.row.session.clone();
-        let first_asked = self
-            .events
-            .cluster
-            .ships
-            .get(&session)
-            .map_or(self.now, |memo| memo.first_asked);
-        self.events.cluster.ships.insert(
-            session,
-            ShipMemo {
-                first_asked,
-                last_asked: self.now,
-                outcome: None,
-            },
-        );
+        let first_asked = self.note_asked(&one.row.session);
+        let Answer { asked, url } = self.try_ship(&id, one.number);
+        let pr = url.unwrap_or_else(|| format!("pull request {}", one.number));
+        let (why, next) = match asked {
+            Asked::Merged => return self.settle_ship(&one.row, ShipOutcome::Merged(pr)),
+            Asked::Refused { why, next } => (why, next),
+            Asked::Wait { why, next } if drive::ship_overdue(first_asked, self.now) => {
+                (format!("not shipped after 2 h: {why}"), next)
+            }
+            Asked::Wait { why, .. } => return self.say_waiting(&id, &pr, &why, Some(first_asked)),
+        };
+        let next = match next {
+            NextStep::Ship => format!(
+                "; run: cd {} && greengate ship {}",
+                shell_quote(&self.disk.repo_dir.to_string_lossy()),
+                one.number
+            ),
+            NextStep::Nothing => String::new(),
+        };
+        self.settle_ship(&one.row, ShipOutcome::Refused(format!("{why}: {pr}{next}")));
+    }
+
+    /// Records this ask of `session`'s pull request; when it was first asked.
+    fn note_asked(&mut self, session: &str) -> i64 {
+        let now = self.now;
+        let ships = &mut self.events.cluster.ships;
+        let memo = ships.entry(session.to_string()).or_insert(ShipMemo {
+            first_asked: now,
+            last_asked: now,
+            outcome: None,
+        });
+        memo.last_asked = now;
+        let first_asked = memo.first_asked;
         self.write_store();
-        let mut url = one.url.clone();
-        let asked = match self.try_ship(&id, one.number, &mut url) {
-            Asked::Wait { why, own } if drive::ship_overdue(first_asked, self.now) => {
-                Asked::Refused {
-                    why: format!("not shipped after 2 h: {why}"),
-                    command: own,
-                }
-            }
-            asked => asked,
-        };
-        let outcome = match asked {
-            Asked::Wait { why, .. } => {
-                return self.say_waiting(&id, &url, &why, Some(first_asked));
-            }
-            Asked::Merged => ShipOutcome::Merged(url),
-            Asked::Refused { why, command } => {
-                let next = if command {
-                    format!(
-                        " (cd {} && greengate ship {})",
-                        self.disk.repo_dir.display(),
-                        one.number
-                    )
-                } else {
-                    String::new()
-                };
-                ShipOutcome::Refused(format!("{why}: {url}{next}"))
-            }
-        };
-        self.settle_ship(&one.row, outcome);
+        first_asked
     }
 
     /// Reads pull request `number` of the map's repository and ships it when
-    /// it is the actor's own; `url` becomes the forge's once read.
-    fn try_ship(&self, id: &str, number: u64, url: &mut String) -> Asked {
+    /// it is the actor's own.
+    fn try_ship(&self, id: &str, number: u64) -> Answer {
+        let unread = |why: String| Answer {
+            asked: Asked::Wait {
+                why,
+                next: NextStep::Nothing,
+            },
+            url: None,
+        };
         let repo_dir = &self.disk.repo_dir;
-        let entry = self.cluster.launchers.get(&self.repo);
-        let Some(fork) = entry.and_then(|entry| entry.fork.as_deref()) else {
-            return Asked::unread(format!(
-                "no fork under [drive.cluster.{}] in machine.toml",
+        let Some(entry) = self.cluster.launchers.get(&self.repo) else {
+            return unread(format!(
+                "no [drive.cluster.{}] in machine.toml to name the actor's fork",
                 self.repo
             ));
         };
-        let netrc = std::env::var_os("HOME")
-            .map_or_else(PathBuf::new, PathBuf::from)
-            .join(".netrc");
+        let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+            return unread("HOME is not set, so ~/.netrc cannot be read".to_string());
+        };
+        let netrc = home.join(".netrc");
         let read =
             Forge::open(&reap::Real, repo_dir, &netrc).and_then(|forge| forge.pull_request(number));
+        let refused = |why: String| Asked::Refused {
+            why,
+            next: NextStep::Nothing,
+        };
         let pr = match read {
             Ok(Some(pr)) => pr,
             Ok(None) => {
-                return Asked::Refused {
-                    why: format!("there is no pull request {number}"),
-                    command: false,
+                return Answer {
+                    asked: refused("the forge has no such pull request".to_string()),
+                    url: None,
                 }
             }
-            Err(error) => return Asked::unread(format!("unread: {error}")),
+            Err(error) => return unread(format!("unread: {error}")),
         };
-        url.clone_from(&pr.url);
         let branch = format!("prog/{}/{id}", self.slug);
-        if let Err(why) = drive::judge_fork_pr(&pr, fork, &branch) {
-            return Asked::Refused {
-                why,
-                command: false,
-            };
+        let asked = match drive::judge_fork_pr(&pr, &entry.fork, &branch) {
+            Ok(()) => self.run_ship(number, &pr.url),
+            Err(why) => refused(why.to_string()),
+        };
+        Answer {
+            asked,
+            url: Some(pr.url),
         }
+    }
+
+    /// `greengate ship` in the main checkout. A signal waits for it: a merge
+    /// cut half way has no known outcome.
+    fn run_ship(&self, number: u64, url: &str) -> Asked {
+        eprintln!(
+            "relais: {}: shipping {url}; a merge can take 6 min, and Ctrl-C waits for it",
+            self.slug
+        );
         let number = number.to_string();
         let args = ["ship", &number, "--wait", "0", "--json"];
-        let out = match reap::Real.run("greengate", &args, repo_dir, SHIP_WALL) {
+        let next = NextStep::Ship;
+        let out = match reap::Real.run("greengate", &args, &self.disk.repo_dir, SHIP_WALL) {
             Ok(out) => out,
             Err(why) => {
-                return Asked::Wait {
-                    why: format!("greengate ship: {why}"),
-                    own: true,
-                }
+                let why = format!("greengate ship: {why}");
+                return Asked::Wait { why, next };
             }
         };
-        let said = out
-            .stderr
-            .lines()
-            .rev()
-            .map(str::trim)
-            .find(|line| !line.is_empty())
-            .map_or_else(String::new, |line| format!(": {line}"));
-        let why = format!("greengate ship exit {}{said}", out.code);
+        let cause =
+            drive::ship_cause(&out.stderr).map_or_else(String::new, |why| format!(": {why}"));
+        let why = format!("greengate ship exit {}{cause}", out.code);
         match drive::ship_exit(out.code) {
             ShipExit::Merged => Asked::Merged,
-            ShipExit::Refused => Asked::Refused { why, command: true },
-            ShipExit::Wait => Asked::Wait { why, own: true },
+            ShipExit::Refused => Asked::Refused { why, next },
+            ShipExit::Wait => Asked::Wait { why, next },
         }
     }
 
@@ -252,25 +264,23 @@ impl Pass<'_> {
     /// between makes it next time.
     fn settle_ship(&mut self, row: &LaunchRow, outcome: ShipOutcome) {
         let now = self.now;
-        self.events
-            .cluster
-            .ships
-            .entry(row.session.clone())
-            .or_insert(ShipMemo {
-                first_asked: now,
-                last_asked: now,
-                outcome: None,
-            })
-            .outcome = Some(outcome.clone());
+        let ships = &mut self.events.cluster.ships;
+        let memo = ships.entry(row.session.clone()).or_insert(ShipMemo {
+            first_asked: now,
+            last_asked: now,
+            outcome: None,
+        });
+        memo.outcome = Some(outcome.clone());
         if !self.dry_run {
             self.write_store();
-            if let ShipOutcome::Merged(url) = &outcome {
-                let line = format!("shipped {} {url}", row.ticket);
-                if let Err(error) = pass_log(&self.own_dir, &line) {
-                    self.warn(format!("could not write pass.log: {error}"));
-                }
-                self.report.say(line);
+            let line = match &outcome {
+                ShipOutcome::Merged(url) => format!("shipped {} {url}", row.ticket),
+                ShipOutcome::Refused(why) => format!("not shipped {}: {why}", row.ticket),
+            };
+            if let Err(error) = pass_log(&self.own_dir, &line) {
+                self.warn(format!("could not write pass.log: {error}"));
             }
+            self.report.say(line);
         }
         self.shipped_event(row, outcome);
     }
@@ -286,7 +296,7 @@ impl Pass<'_> {
             ticket: Some(row.ticket.clone()),
             detail,
         };
-        self.offer(&row.ticket, event, true);
+        self.offer(&row.ticket, from_an_actor(event, self.slug));
     }
 
     pub(super) fn write_store(&mut self) {

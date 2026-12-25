@@ -183,6 +183,25 @@ fn live_cluster_launches(store: &claim::Store, state_dir: &Path, now: i64) -> Re
     Ok(live)
 }
 
+/// The cluster's seats now; `None` when `cluster_seats` is unset.
+pub(super) fn cluster_seats(
+    store: &claim::Store,
+    state_dir: &Path,
+    now: i64,
+) -> Option<capacity::ClusterSeats> {
+    seats_under(&slot_settings().0, store, state_dir, now)
+}
+
+fn seats_under(
+    settings: &SlotSettings,
+    store: &claim::Store,
+    state_dir: &Path,
+    now: i64,
+) -> Option<capacity::ClusterSeats> {
+    read_cluster(settings)
+        .map(|listed| with_launches(listed, live_cluster_launches(store, state_dir, now)))
+}
+
 /// The listed seats with the launches on record counted in. Records that
 /// cannot be read leave no seat free.
 fn with_launches(
@@ -520,8 +539,7 @@ pub(crate) fn capacity_command(
         demand,
     );
     answer.cluster = match cluster_pool {
-        ClusterPool::List => read_cluster(&settings)
-            .map(|listed| with_launches(listed, live_cluster_launches(&store, &state_dir, now))),
+        ClusterPool::List => seats_under(&settings, &store, &state_dir, now),
         ClusterPool::Skip => None,
     };
     let warnings = [settings_warning, headroom_warning, records_warning];

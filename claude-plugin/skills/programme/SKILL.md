@@ -325,6 +325,10 @@ One pass, under the programme's drive lock (a busy lock skips the pass):
   `shipped <id> <PR>` and folds it as `DONE <PR>`; one still pending is asked
   again for 2 hours, then held. When a session held for a tool the actor lacks,
   the event run writes `place = "mac"` in the ticket and relaunches it.
+  The person writes the settings, in machine.toml:
+  `[resources]` `cluster_seats = <n>`, and `[drive.cluster.<repo>]` with
+  `launcher = "/abs/path"`, `fork = "<owner>/<repo>"` (the fork the actor pushes
+  to) and, optional, `resume = "<command with {session}>"`.
   `relaunch` always starts on the Mac;
 - a model runs only for an event, as one fresh `claude -p` with the ticket
   file and the event as its whole context: a `DONE` goes to the small model

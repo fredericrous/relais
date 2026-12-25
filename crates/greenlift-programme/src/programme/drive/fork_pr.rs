@@ -15,15 +15,10 @@ pub const FORK_PR_HELD: &str = "HELD fork-pr";
 /// refused is held for the person.
 pub const SHIP_DEADLINE_SECS: i64 = 2 * 60 * 60;
 
-/// The pull request a report names.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ReportedPr<'a> {
-    pub number: u64,
-    pub url: &'a str,
-}
-
-/// The last URL of `report` that ends `/pulls/<n>` or `/pull/<n>`.
-pub fn reported_pr(report: &str) -> Option<ReportedPr<'_>> {
+/// The number of the pull request a report names: the last URL of `report`
+/// that ends `/pulls/<n>` or `/pull/<n>`. The URL itself is not kept: it is the
+/// actor's text, and the forge gives the real one.
+pub fn reported_pr(report: &str) -> Option<u64> {
     report.split_whitespace().rev().find_map(|word| {
         let start = word.find("https://").or_else(|| word.find("http://"))?;
         let url = word[start..].trim_end_matches(|c: char| !c.is_ascii_digit());
@@ -33,30 +28,66 @@ pub fn reported_pr(report: &str) -> Option<ReportedPr<'_>> {
         {
             return None;
         }
-        Some(ReportedPr {
-            number: number.parse().ok()?,
-            url,
-        })
+        number.parse().ok()
     })
 }
 
+/// Why a pull request is not the actor's own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotOwn {
+    HeadGone,
+    OtherRepository { head: String, fork: String },
+    OtherBranch { head: String, branch: String },
+}
+
+impl std::fmt::Display for NotOwn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::HeadGone => write!(f, "its head repository is gone"),
+            Self::OtherRepository { head, fork } => {
+                write!(f, "its head repository is {head}, not {fork}")
+            }
+            Self::OtherBranch { head, branch } => {
+                write!(f, "its head branch is {head}, not {branch}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for NotOwn {}
+
 /// Why `pr` must not ship, unless its head is `branch` of the repository
 /// `fork` (`owner/name`).
-pub fn judge_fork_pr(pr: &PullRequest, fork: &str, branch: &str) -> Result<(), String> {
-    match pr.head_repo.as_deref() {
-        None => return Err("its head repository is gone".to_string()),
-        Some(head) if !head.eq_ignore_ascii_case(fork) => {
-            return Err(format!("its head repository is {head}, not {fork}"));
-        }
-        Some(_) => {}
+pub fn judge_fork_pr(pr: &PullRequest, fork: &str, branch: &str) -> Result<(), NotOwn> {
+    let head = pr.head_repo.as_deref().ok_or(NotOwn::HeadGone)?;
+    if !head.eq_ignore_ascii_case(fork) {
+        return Err(NotOwn::OtherRepository {
+            head: head.to_string(),
+            fork: fork.to_string(),
+        });
     }
     if pr.head_branch != branch {
-        return Err(format!(
-            "its head branch is {}, not {branch}",
-            pr.head_branch
-        ));
+        return Err(NotOwn::OtherBranch {
+            head: pr.head_branch.clone(),
+            branch: branch.to_string(),
+        });
     }
     Ok(())
+}
+
+/// Why `greengate ship` did not merge, from its stderr: its `why:` line, else
+/// its last line.
+pub fn ship_cause(stderr: &str) -> Option<&str> {
+    let lines = || {
+        stderr
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+    };
+    lines()
+        .rev()
+        .find_map(|line| line.strip_prefix("greengate: ship: why: "))
+        .or_else(|| lines().next_back())
 }
 
 /// What `greengate ship`'s exit status says.
@@ -71,6 +102,7 @@ pub enum ShipExit {
 pub fn ship_exit(code: i32) -> ShipExit {
     match code {
         0 => ShipExit::Merged,
+        // 3: there is no such pull request.
         3 | 10 | 12 => ShipExit::Refused,
         _ => ShipExit::Wait,
     }
@@ -90,13 +122,7 @@ mod tests {
     fn the_last_pull_request_url_of_a_report_is_the_one() {
         let report = "HELD fork-pr see https://x.org/a/b/pulls/3, then \
                       (https://x.org/a/b/pull/12).";
-        assert_eq!(
-            reported_pr(report),
-            Some(ReportedPr {
-                number: 12,
-                url: "https://x.org/a/b/pull/12"
-            })
-        );
+        assert_eq!(reported_pr(report), Some(12));
         for none in [
             "HELD fork-pr: no link",
             "HELD fork-pr https://x.org/a/b/issues/4",
@@ -123,9 +149,24 @@ mod tests {
         };
         let judge = |pr: PullRequest| judge_fork_pr(&pr, "bot/homelab", "prog/p/t1");
         assert_eq!(judge(pr(Some("Bot/homelab"), "prog/p/t1")), Ok(()));
-        assert!(judge(pr(Some("eve/homelab"), "prog/p/t1")).is_err());
-        assert!(judge(pr(None, "prog/p/t1")).is_err());
-        assert!(judge(pr(Some("bot/homelab"), "main")).is_err());
+        assert!(matches!(
+            judge(pr(Some("eve/homelab"), "prog/p/t1")),
+            Err(NotOwn::OtherRepository { .. })
+        ));
+        assert_eq!(judge(pr(None, "prog/p/t1")), Err(NotOwn::HeadGone));
+        assert!(matches!(
+            judge(pr(Some("bot/homelab"), "main")),
+            Err(NotOwn::OtherBranch { .. })
+        ));
+    }
+
+    #[test]
+    fn ships_cause_is_its_why_line_not_the_command_after_it() {
+        let stderr = "greengate: ship: 3 checks: 0 pass\ngreengate: ship: why: a check is red\n\
+                      greengate: ship: next: fix it\nrerun: greengate ship 7\n";
+        assert_eq!(ship_cause(stderr), Some("a check is red"));
+        assert_eq!(ship_cause("one\ntwo\n\n"), Some("two"));
+        assert_eq!(ship_cause(" \n"), None);
     }
 
     #[test]

@@ -3,6 +3,7 @@
 use super::super::CliError;
 use super::eligible::{parse_due, pass_log};
 use super::main_red;
+use super::ship::from_an_actor;
 use super::{
     alive, ended_at, event_run_busy, finished_answer, hold_class_of, run_seen, EndedSession,
     FrontierRow, Pass,
@@ -161,7 +162,12 @@ impl Pass<'_> {
                 continue;
             }
             if let Some(event) = row.event(self.open.contains(&row.ticket)) {
-                self.offer(&row.ticket, event, row.in_cluster());
+                let event = if row.in_cluster() {
+                    from_an_actor(event, self.slug)
+                } else {
+                    event
+                };
+                self.offer(&row.ticket, event);
             }
         }
         self.ship_fork_prs(fork_prs);

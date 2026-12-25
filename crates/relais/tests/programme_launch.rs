@@ -1278,7 +1278,7 @@ fn cluster_entry(world: &World, launcher: &Path) {
     std::fs::write(
         config.join("machine.toml"),
         format!(
-            "schema_version = 1\n\n[drive.cluster.alpha]\nlauncher = \"{}\"\nresume = \"continue {{session}}\"\n",
+            "schema_version = 1\n\n[drive.cluster.alpha]\nlauncher = \"{}\"\nfork = \"bot/alpha\"\nresume = \"continue {{session}}\"\n",
             launcher.display()
         ),
     )
@@ -1324,6 +1324,56 @@ fn a_cluster_launch_with_no_entry_exits_2_and_leaves_the_claim() {
     assert!(!world.fake_ran());
     assert!(launch_records(&world).is_empty());
     assert!(world.holds(DRIVER).to_string().contains("t2"));
+}
+
+/// The seats of a hand `launch --cluster`: `seats` of them, no actor listed.
+fn seats(world: &World, seats: u32) -> PathBuf {
+    let config = world.root.join("config/machine.toml");
+    let entry = std::fs::read_to_string(&config).expect("machine.toml");
+    let resources = format!("schema_version = 1\n\n[resources]\ncluster_seats = {seats}\n");
+    std::fs::write(&config, entry.replace("schema_version = 1\n", &resources)).expect("seats");
+    let kate = world.root.join("kate");
+    std::fs::write(&kate, "#!/bin/sh\necho 'NAME STATE'\n").expect("kate");
+    std::fs::set_permissions(&kate, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    kate
+}
+
+#[test]
+fn a_hand_cluster_launch_takes_a_seat_and_no_host_place() {
+    for (tag, free, reason) in [
+        (
+            "hand-no-cap",
+            None,
+            "no [resources] cluster_seats in machine.toml",
+        ),
+        ("hand-seats-full", Some(0), "cluster full (0 of 0)"),
+        ("hand-seat", Some(1), ""),
+    ] {
+        let world = World::new(tag);
+        cluster_entry(&world, &world.fake);
+        world.result("DONE https://example.com/pull/9", false);
+        world.claim("t2", DRIVER);
+        // The host is full in every case: a seat is all that is asked.
+        let full = world.fill_the_host();
+        let mut command = world.launch_by_hand(&["--cluster", "--json"]);
+        command.envs(full);
+        if let Some(free) = free {
+            command.env("KATE", seats(&world, free));
+        }
+        let out = command.output().expect("relais runs");
+        let stderr = text(&out.stderr);
+        if reason.is_empty() {
+            assert_eq!(out.status.code(), Some(0), "{stderr}");
+            continue;
+        }
+        assert_eq!(out.status.code(), Some(3), "{stderr}");
+        assert!(stderr.contains(reason), "{stderr}");
+        assert!(stderr.contains(" --cluster --json"), "the retry: {stderr}");
+        let facts: Value = serde_json::from_slice(&out.stdout).expect("one JSON line");
+        assert_eq!(facts["stopped"], "cluster_full", "{facts}");
+        assert_eq!(world.holds(DRIVER)["programme"]["ticket"], "t2");
+        assert!(!world.fake_ran(), "nothing may start");
+    }
 }
 
 #[test]

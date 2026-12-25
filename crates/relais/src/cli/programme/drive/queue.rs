@@ -10,7 +10,7 @@
 use super::super::capacity::warn_unreadable_want;
 use super::super::{now_unix, CliError};
 use super::eligible::{cut_by_signal, Target};
-use super::start::Start;
+use super::start::{AskSeats, Start};
 use super::{main_red, CapacityAnswer, Pass, Report, Waiting};
 use greenlift_core::procs::{interrupt, LockFile};
 use greenlift_policy::policy::ClusterLauncher;
@@ -286,8 +286,12 @@ fn ask_maps(passes: &mut [&mut Pass<'_>]) -> Vec<MapLine> {
             if pass.priority() != asked || (pass.interrupted)() {
                 continue;
             }
-            let list_seats = !listed && pass.wants_a_seat();
-            match pass.ask_capacity(line.admissible, list_seats) {
+            let seats = if !listed && pass.wants_a_seat() {
+                AskSeats::List
+            } else {
+                AskSeats::Skip
+            };
+            match pass.ask_capacity(line.admissible, seats) {
                 Ok(answer) => {
                     if let Some(cluster) = &answer.cluster {
                         listed = true;
@@ -430,7 +434,7 @@ impl Walk {
             return;
         }
         let place = pass.place_of_start(&one.id, self.seats);
-        if let StartPlace::Mac(_) = place {
+        if place == StartPlace::Mac {
             if self.mac_full() || !self.room.admits(one) {
                 return;
             }
@@ -480,7 +484,7 @@ impl Walk {
                 self.seats = self.seats.saturating_sub(1);
                 self.cluster_starts += 1;
             }
-            StartPlace::Mac(_) => self.room.launched += 1,
+            StartPlace::Mac => self.room.launched += 1,
         }
     }
 }
@@ -570,10 +574,9 @@ impl Pass<'_> {
     }
 
     fn place_of_start(&self, id: &str, free_seats: u32) -> StartPlace {
-        self.placed(id)
-            .map_or(StartPlace::Mac(place::MacBecause::NotEligible), |ticket| {
-                ticket.place_of_start(self.failed_today(id), free_seats)
-            })
+        self.placed(id).map_or(StartPlace::Mac, |ticket| {
+            ticket.place_of_start(self.failed_today(id), free_seats)
+        })
     }
 
     /// Whether a ready ticket would take a cluster seat.
@@ -797,7 +800,7 @@ mod tests {
         let launcher = ClusterLauncher {
             launcher: PathBuf::from("/launch.sh"),
             resume: None,
-            fork: None,
+            fork: "bot/alpha".to_string(),
         };
         PassCluster {
             launchers: map

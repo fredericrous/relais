@@ -3340,6 +3340,7 @@ exit 1
 const GREENGATE: &str = r#"#!/bin/sh
 if [ "$1" = "ship" ]; then
   echo "$*" >> "$FAKE_DIR/ships"
+  printf 'greengate: ship: why: a check cannot be judged\ngreengate: ship: next: read it\n' >&2
   exit "$(cat "$FAKE_DIR/ship-exit" 2>/dev/null || echo 0)"
 fi
 exit 1
@@ -3553,7 +3554,8 @@ fn a_pull_request_of_another_fork_or_branch_is_held_and_not_shipped() {
         let world = World::clustered(tag);
         world.pr(owner, branch);
         world.start_in_cluster();
-        world.pass();
+        let said = world.pass();
+        assert!(said.contains("not shipped t1: its head "), "{said}");
         world.wait_for_runs(1);
         world.wait_for_run_exits(1);
         world.pass();
@@ -3572,7 +3574,10 @@ fn a_pending_ship_is_waited_on_for_two_hours_then_held() {
     world.start_in_cluster();
     for _ in 0..2 {
         let said = world.pass();
-        assert!(said.contains("waiting t1: https://"), "{said}");
+        assert!(
+            said.contains("waiting t1: https://github.com/acme/alpha/pull/7 (greengate ship exit 11: a check cannot be judged), asked since "),
+            "{said}"
+        );
     }
     assert!(world.runs().is_empty(), "{}", world.runs());
     let path = world.store_path();
@@ -3589,7 +3594,10 @@ fn a_pending_ship_is_waited_on_for_two_hours_then_held() {
     world.pass();
     assert_eq!(world.event_kinds(), ["held"]);
     let briefs = world.said("briefs");
-    assert!(briefs.contains("greengate ship 7)"), "{briefs}");
+    assert!(
+        briefs.contains(" && greengate ship 7; the session ran"),
+        "{briefs}"
+    );
 }
 
 #[test]

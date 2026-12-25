@@ -230,8 +230,7 @@ pub struct ClusterLauncher {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resume: Option<String>,
     /// `owner/name` of the fork an actor's pull request comes from.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fork: Option<String>,
+    pub fork: String,
 }
 
 impl ClusterLauncher {
@@ -247,13 +246,14 @@ impl ClusterLauncher {
                 format!("{} is not an absolute path", self.launcher.display()),
             ));
         }
-        if let Some(fork) = &self.fork {
-            let owner_and_name = fork.split_once('/').is_some_and(|(owner, name)| {
-                !owner.is_empty() && !name.is_empty() && !name.contains('/')
-            });
-            if !owner_and_name {
-                return Err(invalid("fork", format!("{fork:?} is not owner/name")));
-            }
+        let owner_and_name = self.fork.split_once('/').is_some_and(|(owner, name)| {
+            !owner.is_empty() && !name.is_empty() && !name.contains('/')
+        });
+        if !owner_and_name {
+            return Err(invalid(
+                "fork",
+                format!("{:?} is not owner/name", self.fork),
+            ));
         }
         Ok(())
     }
@@ -1199,9 +1199,10 @@ mod tests {
         .expect("parses");
         let entry = &set.drive.cluster["homelab"];
         assert_eq!(entry.launcher, std::path::Path::new("/abs/launch.sh"));
-        assert_eq!(entry.fork.as_deref(), Some("bot/homelab"));
+        assert_eq!(entry.fork, "bot/homelab");
         assert_eq!(entry.resume, None);
-        let relative = read("[drive.cluster.homelab]\nlauncher = \"launch.sh\"\n");
+        let relative =
+            read("[drive.cluster.homelab]\nlauncher = \"launch.sh\"\nfork = \"bot/homelab\"\n");
         assert!(
             matches!(
                 relative,
@@ -1213,7 +1214,11 @@ mod tests {
             "{relative:?}"
         );
         assert!(read("[drive.cluster.h]\nlauncher = \"/a\"\nfork = \"bot\"\n").is_err());
-        assert!(read("[drive.cluster.h]\nlauncher = \"/a\"\nextra = 1\n").is_err());
+        assert!(
+            read("[drive.cluster.h]\nlauncher = \"/a\"\n").is_err(),
+            "no fork"
+        );
+        assert!(read("[drive.cluster.h]\nlauncher = \"/a\"\nfork = \"b/h\"\nextra = 1\n").is_err());
     }
 
     #[test]

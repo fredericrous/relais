@@ -11,19 +11,9 @@ use crate::programme::model::Place;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StartPlace {
     Cluster,
-    Mac(MacBecause),
-}
-
-/// Why a start goes to the Mac.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MacBecause {
-    /// `place = "mac"`, no launcher for the repository, or the ticket names
-    /// another repository.
-    NotEligible,
-    /// A cluster start of this ticket failed today (UTC).
-    FailedToday,
-    /// No free seat, or the seats could not be read.
-    NoSeat,
+    /// Not eligible, a cluster start that failed today (UTC), or no free
+    /// seat.
+    Mac,
 }
 
 /// What a start's place is judged from.
@@ -53,14 +43,10 @@ impl<L> Candidate<'_, L> {
     /// The place of one start, with `free_seats` the seats still free to
     /// this walk.
     pub fn place_of_start(&self, failed_today: bool, free_seats: u32) -> StartPlace {
-        if !self.eligible() {
-            StartPlace::Mac(MacBecause::NotEligible)
-        } else if failed_today {
-            StartPlace::Mac(MacBecause::FailedToday)
-        } else if free_seats == 0 {
-            StartPlace::Mac(MacBecause::NoSeat)
-        } else {
+        if self.eligible() && !failed_today && free_seats > 0 {
             StartPlace::Cluster
+        } else {
+            StartPlace::Mac
         }
     }
 }
@@ -107,10 +93,7 @@ mod tests {
             candidate(&launchers, None, "homelab", Some(&two[..])),
         ] {
             assert!(!ticket.eligible());
-            assert_eq!(
-                ticket.place_of_start(false, 9),
-                StartPlace::Mac(MacBecause::NotEligible)
-            );
+            assert_eq!(ticket.place_of_start(false, 9), StartPlace::Mac);
         }
     }
 
@@ -118,13 +101,7 @@ mod tests {
     fn a_failed_start_today_or_no_seat_sends_an_eligible_ticket_to_the_mac() {
         let launchers = launchers();
         let ticket = candidate(&launchers, None, "homelab", None);
-        assert_eq!(
-            ticket.place_of_start(true, 9),
-            StartPlace::Mac(MacBecause::FailedToday)
-        );
-        assert_eq!(
-            ticket.place_of_start(false, 0),
-            StartPlace::Mac(MacBecause::NoSeat)
-        );
+        assert_eq!(ticket.place_of_start(true, 9), StartPlace::Mac);
+        assert_eq!(ticket.place_of_start(false, 0), StartPlace::Mac);
     }
 }
