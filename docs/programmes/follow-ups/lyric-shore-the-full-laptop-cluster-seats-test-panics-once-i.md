@@ -12,6 +12,12 @@ repos = ["relais"]
 
 `a_full_laptop_leaves_the_cluster_seats_free` (`crates/relais/tests/programme_capacity.rs:806`) panicked once in `lease_in` (`:171`, `a fixed sizing with a free slot admits`) on the t56 rebase and passed on the next run of the same tree. A fixed sizing with a free slot should always admit: either the test reads shared host state, or the admission is racy.
 
+It failed again on 2026-12-25 on `test (macos-15-intel)` for #1412, which does
+not touch the test or its helper: CI run 51840090743, job 160268923833. The
+queue it read was empty, `Queue { position: 0, waiting: 0, holders: [] }`. That
+is what a poll returns when it misses the admission lock (f156), so a lock miss
+is the first cause to check, before a full slot.
+
 ## Look at
 
 - `crates/relais/tests/programme_capacity.rs:157` (`lease_in`) and `:806`.
