@@ -8,6 +8,14 @@ missing here.
 
 ## Unreleased
 
+## v0.123.0
+
+`relais programme file-inbox` is a new verb: it files each line of `<git-common-dir>/greenharness/inbox.md` as a ticket, commits them in a `<repo>-wt-file-inbox` worktree, pushes one branch and opens one pull request, and removes a line only after its commit exists. Run it once in each repository that queued lines while the allocator was unreachable; `-n` shows what it would do. It exits 25 when the inbox is only partly filed and 23 when the forge cannot be reached.
+
+An inspect run that changed nothing no longer runs the repository's checks when no criterion reads one: it ends on its report without waiting for a host slot, and its receipt says the checks did not run. Name a `check` criterion, optional or not, to keep them. An inspect run that ends `budget_exhausted` now names the file that holds the worker's report.
+
+The host session cap now holds on every start path. `relais programme relaunch` and a hand `relais programme launch` ask for one of the host's places, as the drive does: with none free, or the load over its limit, they start nothing, exit 3 and say why (`host_full`, `load_high` or `starts_busy`). A ticket whose event run was refused a place goes back to the drive, which starts it when one is free. `relais slots` has a new row, `ticket sessions: 4 of 5 running`.
+
 ## v0.122.0
 
 A host slot row of a relais job now names the check: the command's `name`, its amont gate (`clippy`), or the program and its subcommand (`make toolchain`), with `setup: ` before a setup step and `holdout` for a holdout. It used to read `amont@fe8932cf`.
