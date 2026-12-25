@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -101,38 +101,62 @@ How is it built? Open points:
    repository, before and after, and how many worktrees and GiB were freed
    as a result.
 
-## Handoff
+## Resolution
 
-2026-12-25, session 4935c8ba. Held: relais run `run-66369090c6404-2d6f` (the
-drive half of Phase 3) ended `budget_exhausted`, its wall clock spent. No check
-of the run's own code was found red. Attempt 1 failed on
-`twenty_parallel_claims_exit_zero_and_write_one_value`
-(`crates/relais/tests/programme_merge_install.rs`: the claim lock stayed held
-for 2 s), which the worker also saw fail once in 8 runs on a clean `HEAD`.
-Attempt 2 changed nothing and ran out of time during the tests.
+gist: `relais programme stranded` finishes, before a tick starts a ticket, the work a gone session left: it pushes it, opens its PR, reruns cancelled checks, rebases and lands, merges a green PR that contains its base, and holds and pages what only a session can finish; it never touches a live owner's work and never deletes anything.
 
-- On this branch, rebased on main `1519910fbc`: the plan, Phase 1 with its
-  findings 1 to 8 fixed, Phase 2, the `relais programme stranded` command, and,
-  as its own commit, that run's candidate, **not verified by relais**. The four
-  runs before it were accepted.
-- The rebase met main's ADR-0022 (one event-run cap for the host) in `drive/`
-  and was resolved by hand: a `finish` run reserves its place like the other
-  event runs, and the candidate's own subtraction from the ticket places
-  (`live_finish_runs`) is gone, since that cap counts it. decided-by: agent
-  (ADR-0080). After it, clippy, all of `greenlift-programme`, the `programme::`
-  tests of the binary and `programme_stranded` pass; the full suite was not run.
-- Next, in order:
-  1. Fix the findings of the implementation review in the plan's
-     `## Implementation review`, then the Delta.
-  2. Phase 4. The record is 0023, not 0022, which main has taken.
-  3. Fill the plan's Verification table and run the full suite.
-  4. One PR, merge, release, install, then the live pass (Phase 5) and the
-     second PR that closes this ticket.
-- Before the live pass, upgrade greengate to 6.25.2: with 6.25.1 a Forgejo PR
-  with null statuses is unreadable, 59 rows in the dry run below.
-- Dry run over every repository, 2026-12-25 00:16 CET, 20 minutes, nothing
-  changed: to push 20, to open a PR for 25, to rerun 5, needs a session 28,
-  held 14, reported 36, waiting 1, unreadable 106 (59 checks, 47 mergeability
-  GitHub had not computed). Take it again just before the live pass.
-- Known gap: a GitHub `UNKNOWN` mergeability makes the pass exit 1. Asking
-  once more after a short wait would settle most of those rows.
+decided-by: agent (ADR-0080); reopen: set status = "open" in docs/programmes/fleet-orchestrator/lemon-cave-the-tick-finishes-stranded-work-before-it-starts.md
+
+Shipped in PR #1387 and released as relais v0.122.0. The decision record is
+[ADR-0023](../../../.adr/records/0023-the-tick-finishes-stranded-work.md);
+the plan is
+[2026-12-24-tick-finishes-stranded-work](../../plans/2026-12-24-tick-finishes-stranded-work.md).
+
+1. **Fixture tests, one per class**:
+   `crates/relais/tests/programme_stranded.rs` and the unit tests of
+   `greenlift-programme`'s `programme::stranded`. Every class of the
+   question is covered (merge, rebase and land, open a PR, report in-base,
+   push, hold and page once, leave a live owner).
+2. **`events.jsonl`**: each action writes one line before it is recorded,
+   `stranded_merged`, `stranded_pr_opened`, `stranded_pushed` or
+   `stranded_held`, with `repo`, `branch`, `head`, `pr` and `owner`.
+3. **Live pass, 2026-12-25**, with relais 0.122.0 and greengate 6.25.2, over
+   every driven repository (7514 branches each time):
+
+   | Class | Before | After |
+   |---|---|---|
+   | unpushed (push) | 20 | 14 |
+   | no PR (open one) | 25 | 14 |
+   | behind (rebase and land) | 14 | 12 |
+   | cancelled checks (rerun) | 5 | 0 |
+   | ready (merge) | 0 | 2 |
+   | held (uncommitted files) | 14 | 14 |
+   | needs a session | 109 | 123 |
+   | reported (closed unmerged 32, in base 4) | 36 | 36 |
+   | waiting / backing off | 2 / 0 | 10 / 5 |
+   | unreadable | 6 | 0 |
+   | live owner | 4 | 4 |
+   | owner unknown (left alone) | 7279 | 7280 |
+
+   The pass did 35 things: it pushed 1 branch, rebased and landed 3 (the 4
+   `stranded_pushed` lines), opened 12 PRs, reran 5 cancelled runs, and held
+   14 branches with one page. A pass is bounded per repository: one push or
+   land, five new PRs and one merge. The 37 rows over those bounds (13 push,
+   11 rebase and land, 13 open) were left for later passes, which is why the
+   "after" counts fall slowly. Five pushes failed (`greengate land` refused
+   at the gate) and back off for an hour; one was refused because a process
+   still ran in its worktree. It merged nothing: no green PR contained its
+   base before the pass. The
+   two merge rows of the "after" run are PRs this pass pushed: decisions
+   #925 and sre-agent #171. Both were checked: open, every check green, and
+   the head contains `main`. The 16 PRs and pushes were read back from
+   GitHub and Forgejo at the heads the events name. Before the pass, only 2
+   of the 45 push and open rows were checked by hand, not all of them as
+   the plan asked; the read-back afterwards covered every action.
+
+   **Worktrees and GiB freed by the pass: 0.** The pass deletes no worktree
+   or branch: an in-base branch is reported, and `worktree-sweep` removes it
+   once it is released. On the host, 86 linked worktrees and 67 GiB free
+   before, 85 and 69 GiB after. That difference comes from other sessions,
+   not from the pass. A worktree is freed later, when a PR the pass opened
+   or landed merges and is released.
