@@ -1,8 +1,8 @@
 use super::super::gitgate::Gate;
 use super::super::model::MAP_FILE;
 use super::{
-    answered, git_stdout, git_stdout_with_input, origin_for, programme_path, programme_rel, Found,
-    Origin, OriginView, ProgrammeError, Source,
+    answered, git_objects, git_stdout, git_stdout_with_input, origin_for, programme_path,
+    programme_rel, Found, ObjectId, Origin, OriginView, ProgrammeError, Source,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -75,20 +75,23 @@ pub(super) fn checkout_state(
         }
     }
     // exit 1: an unborn HEAD, which holds nothing committed
-    let born = answered(git_stdout(
+    let head = answered(git_stdout(
         gate,
         checkout,
         &["rev-parse", "-q", "--verify", "HEAD"],
-    ))?
-    .is_some();
-    let listed = if born {
-        git_stdout(
-            gate,
-            checkout,
-            &["ls-tree", "-z", "HEAD", "docs/programmes/"],
-        )?
-    } else {
-        String::new()
+    ))?;
+    let listed = match head {
+        Some(printed) => {
+            let head = ObjectId::printed_in(checkout, &printed)?;
+            git_objects(
+                gate,
+                checkout,
+                &[&head],
+                &["ls-tree", "-z", head.as_str(), "docs/programmes/"],
+                None,
+            )?
+        }
+        None => String::new(),
     };
     let head_trees = listed
         .split('\0')

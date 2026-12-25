@@ -1,4 +1,4 @@
-use super::super::gitgate::Gate;
+use super::super::gitgate::{Gate, ReadKey};
 use super::super::model::MAP_FILE;
 use super::{programme_path, read_error, ProgrammeError, GIT_TIMEOUT};
 use greenlift_core::procs::{Ended, ProcessEnd, RunError};
@@ -170,10 +170,143 @@ pub(super) fn git_stdout(
     args: &[&str],
 ) -> Result<String, ProgrammeError> {
     run_git(gate, repo, |wall| {
+        #[cfg(test)]
+        gate.note_spawn(args);
         let mut command = greenlift_core::git::git_command(repo);
         command.args(args);
         greenlift_core::procs::run_with_timeout(command, wall, None, None)
     })
+}
+
+/// The full id of a git object: 40 (SHA-1) or 64 (SHA-256) hex digits. A
+/// ref or an abbreviation is not one, so what is read by it cannot change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct ObjectId(String);
+
+impl ObjectId {
+    /// The id `printed` is, less surrounding white space.
+    pub(super) fn parse(printed: &str) -> Option<Self> {
+        let id = printed.trim();
+        (matches!(id.len(), 40 | 64) && id.bytes().all(|b| b.is_ascii_hexdigit()))
+            .then(|| Self(id.to_string()))
+    }
+
+    /// [`Self::parse`] of what git printed in `repo`; anything else is an
+    /// error of that read.
+    pub(super) fn printed_in(repo: &Path, printed: &str) -> Result<Self, ProgrammeError> {
+        Self::parse(printed).ok_or_else(|| ProgrammeError::Git {
+            repo: repo.to_path_buf(),
+            detail: format!("not a full object id: {:?}", printed.trim()),
+        })
+    }
+
+    pub(super) fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// What `git <args>` prints in `repo`, given `stdin`, for a read that names
+/// git objects by `ids` only: no ref, no HEAD, no working tree. Its answer
+/// cannot change, so `gate` remembers it (see [`is_whole_answer`]) and does
+/// not ask again. The one path to that memo.
+pub(super) fn git_objects(
+    gate: &Gate,
+    repo: &Path,
+    ids: &[&ObjectId],
+    args: &[&str],
+    stdin: Option<String>,
+) -> Result<String, ProgrammeError> {
+    debug_assert!(
+        ids.iter().all(|id| {
+            args.iter().any(|arg| arg.contains(id.as_str()))
+                || stdin.as_ref().is_some_and(|s| s.contains(id.as_str()))
+        }),
+        "an id the read does not name: {args:?}"
+    );
+    let key = ReadKey {
+        repo: repo.to_path_buf(),
+        args: args.iter().map(|arg| (*arg).to_string()).collect(),
+        stdin,
+    };
+    let output = match gate.remembered(&key) {
+        Some(output) => output,
+        None => {
+            let output = run_git_ended(gate, repo, |wall| {
+                #[cfg(test)]
+                gate.note_spawn(args);
+                let mut command = greenlift_core::git::git_command(repo);
+                command.args(args);
+                let input = key.stdin.as_ref().map(|s| s.as_bytes().to_vec());
+                greenlift_core::procs::run_with_timeout(command, wall, input, None)
+            })?;
+            if is_whole_answer(args, &output) {
+                gate.remember(key, output.clone());
+            }
+            output
+        }
+    };
+    if !output.ended.succeeded() {
+        return Err(git_failed(repo, &output));
+    }
+    Ok(output.stdout)
+}
+
+/// What `git <args>` prints in `repo`, given `input` on stdin.
+pub(super) fn git_stdout_with_input(
+    gate: &Gate,
+    repo: &Path,
+    args: &[&str],
+    input: String,
+) -> Result<String, ProgrammeError> {
+    let input = input.into_bytes();
+    run_git(gate, repo, |wall| {
+        #[cfg(test)]
+        gate.note_spawn(args);
+        let mut command = greenlift_core::git::git_command(repo);
+        command.args(args);
+        greenlift_core::procs::run_with_timeout(command, wall, Some(input.clone()), None)
+    })
+}
+
+/// The contents `git cat-file --batch` printed, one per object asked, in
+/// order: `None` for an object it reported missing. Each entry is a header
+/// `<sha> <type> <size>`, `<size>` bytes, and a newline.
+pub(super) fn batch_contents(printed: &str) -> Vec<Option<String>> {
+    let mut contents = Vec::new();
+    let mut rest = printed;
+    while let Some((header, after)) = rest.split_once('\n') {
+        let size = header
+            .rsplit(' ')
+            .next()
+            .and_then(|s| s.parse::<usize>().ok())
+            .filter(|_| !header.ends_with(" missing"));
+        match size.and_then(|size| after.get(..size).map(|body| (size, body))) {
+            Some((size, body)) => {
+                contents.push(Some(body.to_string()));
+                rest = after.get(size + 1..).unwrap_or_default();
+            }
+            None => {
+                contents.push(None);
+                rest = after;
+            }
+        }
+    }
+    contents
+}
+
+/// Whether `output` is all git will ever say: a whole output with exit 0, or
+/// the exit 1 of `merge-tree` (a conflict). A `cat-file --batch` that reports
+/// an object missing is not: the object may arrive.
+fn is_whole_answer(args: &[&str], output: &ProcessEnd) -> bool {
+    let answered = match output.ended {
+        Ended::Exited(0) => {
+            !args.starts_with(&["cat-file", "--batch"])
+                || batch_contents(&output.stdout).iter().all(Option::is_some)
+        }
+        Ended::Exited(1) => args.first() == Some(&"merge-tree"),
+        Ended::Exited(_) | Ended::TimedOut | Ended::Cancelled | Ended::Signalled => false,
+    };
+    answered && output.captured.is_complete()
 }
 
 /// Runs one git process under a permit of `gate` and reads its stdout: a process that could

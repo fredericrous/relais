@@ -1,7 +1,8 @@
 use super::super::gitgate::Gate;
 use super::super::model::MAP_FILE;
 use super::{
-    git_stdout, programme_path, programme_rel, read_error, run_git, Programme, ProgrammeError,
+    git_objects, git_stdout, programme_path, programme_rel, read_error, ObjectId, Programme,
+    ProgrammeError,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -78,19 +79,35 @@ impl Found {
     }
 }
 
+/// `origin`'s default branch: its ref, for messages, and the commit it was
+/// on when asked, for reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct DefaultBranch {
+    pub(super) name: String,
+    pub(super) id: ObjectId,
+}
+
 /// The remote-tracking ref of `origin`'s default branch: what
 /// `origin/HEAD` points at, else `origin/main` when it exists.
 /// Each candidate must resolve to a commit: an `origin/HEAD` left dangling by
 /// a renamed upstream branch is skipped, never read.
 /// Git out of file descriptors is an error, never read as "no such ref".
-pub(super) fn origin_default(gate: &Gate, repo: &Path) -> Result<Option<String>, ProgrammeError> {
-    let resolves = |rev: &str| {
-        answered(git_stdout(
+pub(super) fn origin_default(
+    gate: &Gate,
+    repo: &Path,
+) -> Result<Option<DefaultBranch>, ProgrammeError> {
+    let resolves = |name: String| -> Result<Option<DefaultBranch>, ProgrammeError> {
+        let printed = answered(git_stdout(
             gate,
             repo,
-            &["rev-parse", "--verify", "-q", &format!("{rev}^{{commit}}")],
-        )) // exit 1: the ref names no commit
-        .map(|printed| printed.is_some())
+            &["rev-parse", "--verify", "-q", &format!("{name}^{{commit}}")],
+        ))?; // exit 1: the ref names no commit
+        printed
+            .map(|printed| {
+                let id = ObjectId::printed_in(repo, &printed)?;
+                Ok(DefaultBranch { name, id })
+            })
+            .transpose()
     };
     // A missing origin/HEAD exits 1; fall back to origin/main.
     let head = answered(git_stdout(
@@ -101,12 +118,11 @@ pub(super) fn origin_default(gate: &Gate, repo: &Path) -> Result<Option<String>,
     .map(|s| s.trim().to_string())
     .filter(|s| !s.is_empty());
     if let Some(head) = head {
-        if resolves(&head)? {
-            return Ok(Some(head));
+        if let Some(branch) = resolves(head)? {
+            return Ok(Some(branch));
         }
     }
-    let main = "origin/main".to_string();
-    Ok(resolves(&main)?.then_some(main))
+    resolves("origin/main".to_string())
 }
 
 /// A git call whose failure is an answer (no such ref, an unborn HEAD):
@@ -136,7 +152,8 @@ pub(in crate::programme) fn read_at_origin(
     }
     let rev = origin_default(gate, repo)
         .map_err(|e| e.to_string())?
-        .ok_or_else(|| "it has no origin default ref".to_string())?;
+        .ok_or_else(|| "it has no origin default ref".to_string())?
+        .name;
     git_stdout(gate, repo, &["show", &format!("{rev}:{path}")])
         .map_err(|e| format!("{path} cannot be read on {rev}: {e}"))
 }
@@ -182,7 +199,7 @@ pub fn read_project_mode(gate: &Gate, repo: &Path, rev: &str) -> ProjectMode {
 /// repository with no such ref reads as unreadable, hence `maintenance`.
 pub fn origin_project_mode(gate: &Gate, repo: &Path) -> ProjectMode {
     match origin_default(gate, repo) {
-        Ok(Some(rev)) => read_project_mode(gate, repo, &rev),
+        Ok(Some(branch)) => read_project_mode(gate, repo, &branch.name),
         _ => project_mode(None),
     }
 }
@@ -191,20 +208,22 @@ pub fn origin_project_mode(gate: &Gate, repo: &Path) -> ProjectMode {
 pub(super) fn programmes_at(
     gate: &Gate,
     repo: &Path,
-    rev: &str,
+    rev: &ObjectId,
 ) -> Result<BTreeSet<String>, ProgrammeError> {
-    let names = git_stdout(
+    let names = git_objects(
         gate,
         repo,
+        &[rev],
         &[
             "ls-tree",
             "-r",
             "-z",
             "--name-only",
-            rev,
+            rev.as_str(),
             "--",
             "docs/programmes/",
         ],
+        None,
     )?;
     let suffix = format!("/{MAP_FILE}");
     Ok(names
@@ -218,7 +237,10 @@ pub(super) fn programmes_at(
 
 /// Origin's default ref and the programmes it holds.
 pub(super) struct OriginView {
+    /// The ref's name, for messages.
     pub(super) rev: String,
+    /// The commit every read of this view is of.
+    pub(super) id: ObjectId,
     pub(super) slugs: BTreeSet<String>,
     /// Every tree each `docs/programmes/<slug>` had in the history of `rev`,
     /// by slug (see [`trees_by_slug`]).
@@ -228,57 +250,17 @@ pub(super) struct OriginView {
 /// Origin's view of a repository: `None` when it has no default ref, an
 /// error when git cannot list the ref it has.
 pub(super) fn origin_view(gate: &Gate, repo: &Path) -> Result<Option<OriginView>, ProgrammeError> {
-    let Some(rev) = origin_default(gate, repo)? else {
+    let Some(DefaultBranch { name, id }) = origin_default(gate, repo)? else {
         return Ok(None);
     };
-    let slugs = programmes_at(gate, repo, &rev)?;
-    let history = trees_by_slug(gate, repo, &rev)?;
+    let slugs = programmes_at(gate, repo, &id)?;
+    let history = trees_by_slug(gate, repo, &id)?;
     Ok(Some(OriginView {
-        rev,
+        rev: name,
+        id,
         slugs,
         history,
     }))
-}
-
-/// What `git <args>` prints in `repo`, given `input` on stdin.
-pub(super) fn git_stdout_with_input(
-    gate: &Gate,
-    repo: &Path,
-    args: &[&str],
-    input: String,
-) -> Result<String, ProgrammeError> {
-    let input = input.into_bytes();
-    run_git(gate, repo, |wall| {
-        let mut command = greenlift_core::git::git_command(repo);
-        command.args(args);
-        greenlift_core::procs::run_with_timeout(command, wall, Some(input.clone()), None)
-    })
-}
-
-/// The contents `git cat-file --batch` printed, one per object asked, in
-/// order: `None` for an object it reported missing. Each entry is a header
-/// `<sha> <type> <size>`, `<size>` bytes, and a newline.
-pub(super) fn batch_contents(printed: &str) -> Vec<Option<String>> {
-    let mut contents = Vec::new();
-    let mut rest = printed;
-    while let Some((header, after)) = rest.split_once('\n') {
-        let size = header
-            .rsplit(' ')
-            .next()
-            .and_then(|s| s.parse::<usize>().ok())
-            .filter(|_| !header.ends_with(" missing"));
-        match size.and_then(|size| after.get(..size).map(|body| (size, body))) {
-            Some((size, body)) => {
-                contents.push(Some(body.to_string()));
-                rest = after.get(size + 1..).unwrap_or_default();
-            }
-            None => {
-                contents.push(None);
-                rest = after;
-            }
-        }
-    }
-    contents
 }
 
 /// Every tree each `docs/programmes/<slug>` had in the history of `rev`, by
@@ -293,11 +275,12 @@ pub(super) fn batch_contents(printed: &str) -> Vec<Option<String>> {
 pub(super) fn trees_by_slug(
     gate: &Gate,
     repo: &Path,
-    rev: &str,
+    rev: &ObjectId,
 ) -> Result<BTreeMap<String, BTreeSet<String>>, ProgrammeError> {
-    let printed = git_stdout(
+    let printed = git_objects(
         gate,
         repo,
+        &[rev],
         &[
             "log",
             "--full-history",
@@ -309,10 +292,11 @@ pub(super) fn trees_by_slug(
             "--no-renames",
             "-z",
             "--format=",
-            rev,
+            rev.as_str(),
             "--",
             "docs/programmes/",
         ],
+        None,
     )?;
     Ok(raw_trees(&printed))
 }
@@ -386,17 +370,19 @@ pub(super) fn origin_for<'a>(
     if !view.slugs.contains(slug) {
         return Ok(Origin::Lacks { rev: &view.rev });
     }
-    let printed = git_stdout(
+    let printed = git_objects(
         gate,
         repo,
+        &[&view.id],
         &[
             "log",
             "-1",
             "--format=%ct",
-            &view.rev,
+            view.id.as_str(),
             "--",
             &programme_rel(slug),
         ],
+        None,
     )?;
     let changed_at = printed
         .trim()

@@ -186,11 +186,34 @@ impl Programme {
         slug: &str,
         rev: &str,
     ) -> Result<Self, ProgrammeError> {
-        let prefix = format!("docs/programmes/{slug}/");
-        let names = git_stdout(
+        // Resolved once, so the listing and the files are of one commit.
+        let commit = git_stdout(
             gate,
             repo,
-            &["ls-tree", "-z", "--name-only", rev, "--", &prefix],
+            &["rev-parse", "--verify", &format!("{rev}^{{commit}}")],
+        )
+        .map_err(|error| match error {
+            ProgrammeError::Git { repo, detail } => ProgrammeError::Git {
+                repo,
+                detail: format!("{rev} names no commit: {detail}"),
+            },
+            other => other,
+        })?;
+        let commit = ObjectId::printed_in(repo, &commit)?;
+        let prefix = format!("docs/programmes/{slug}/");
+        let names = git_objects(
+            gate,
+            repo,
+            &[&commit],
+            &[
+                "ls-tree",
+                "-z",
+                "--name-only",
+                commit.as_str(),
+                "--",
+                &prefix,
+            ],
+            None,
         )?;
         let mut ids: Vec<String> = names
             .split('\0')
@@ -207,9 +230,15 @@ impl Programme {
         files.extend(ids.iter().map(|id| format!("{id}.md")));
         let input: String = files
             .iter()
-            .map(|file| format!("{rev}:{prefix}{file}\n"))
+            .map(|file| format!("{}:{prefix}{file}\n", commit.as_str()))
             .collect();
-        let printed = git_stdout_with_input(gate, repo, &["cat-file", "--batch"], input)?;
+        let printed = git_objects(
+            gate,
+            repo,
+            &[&commit],
+            &["cat-file", "--batch"],
+            Some(input),
+        )?;
         let texts = batch_contents(&printed);
         if texts.len() != files.len() {
             return Err(ProgrammeError::Git {
@@ -1083,6 +1112,158 @@ mod tests {
             "git {args:?}: {}",
             String::from_utf8_lossy(&out.stderr)
         );
+    }
+
+    /// What `git <args>` prints in `dir`, trimmed.
+    fn printed(dir: &Path, args: &[&str]) -> String {
+        let out = greenlift_core::git::git_command(dir)
+            .args(args)
+            .output()
+            .expect("git runs");
+        assert!(out.status.success(), "git {args:?}");
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    fn commit_file(repo: &Path, file: &str, text: &str, message: &str) {
+        let path = repo.join(file);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("dir");
+        std::fs::write(path, text).expect("file");
+        git(repo, &["add", "-A"]);
+        git(repo, &["commit", "-q", "-m", message]);
+    }
+
+    fn ticket_text(name: &str) -> String {
+        format!(
+            "+++\ntype = \"research\"\nmode = \"afk\"\nstatus = \"open\"\nblocked_by = []\n+++\n\
+             # {name}\n\n## Question\n\nWhich?\n"
+        )
+    }
+
+    const TICKET_FILE: &str = "docs/programmes/p/t1.md";
+
+    fn publish(repo: &Path) {
+        git(repo, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    }
+
+    /// A programme `p` that `origin/main` holds, with a branch that conflicts
+    /// with it (`t1`), one behind it (`t2`) and one a commit ahead (`t3`).
+    fn published_programme(name: &str) -> greenlift_core::test_support::TempDir {
+        let repo = committed_repo(name);
+        commit_file(&repo, "a.txt", "base", "base");
+        git(&repo, &["branch", "prog/p/t2"]);
+        git(&repo, &["checkout", "-q", "-b", "prog/p/t1"]);
+        commit_file(&repo, "a.txt", "theirs", "theirs");
+        git(&repo, &["checkout", "-q", "-b", "prog/p/t3", "prog/p/t2"]);
+        commit_file(&repo, "c.txt", "c", "c");
+        git(&repo, &["checkout", "-q", "-b", "trunk", "prog/p/t2"]);
+        commit_file(&repo, "a.txt", "ours", "ours");
+        commit_file(&repo, "docs/programmes/p/map.md", "# P\n", "map");
+        commit_file(&repo, TICKET_FILE, &ticket_text("First"), "ticket");
+        publish(&repo);
+        repo
+    }
+
+    /// The programme as a listing and a load read it, with its branches.
+    fn loaded(gate: &Gate, repo: &Path) -> (Programme, Vec<(String, bool)>) {
+        let listed = programmes_of(gate, repo).expect("listed");
+        assert!(listed.notes.is_empty(), "{:?}", listed.notes);
+        let found = listed.found.first().expect("the programme");
+        assert_eq!(found.source, Source::Ref("origin/main".to_string()));
+        let programme = found.load(gate).expect("loaded");
+        let mut heads: Vec<(String, bool)> = ref_heads(gate, repo, "p", None)
+            .expect("heads")
+            .into_iter()
+            .map(|head| (head.ticket, head.merged))
+            .collect();
+        heads.sort();
+        (programme, heads)
+    }
+
+    #[test]
+    fn a_second_load_of_an_unchanged_repository_reads_no_object_again() {
+        const READS_BY_ID: [&[&str]; 5] = [
+            &["log", "--full-history"],
+            &["ls-tree"],
+            &["cat-file", "--batch"],
+            &["merge-tree"],
+            &["rev-list"],
+        ];
+        let repo = published_programme("load-memo-unchanged");
+        let gate = Gate::new(4);
+        let (_, first) = loaded(&gate, &repo);
+        let counts = || READS_BY_ID.map(|read| gate.spawned(read));
+        let after_first = counts();
+        assert!(after_first.iter().all(|n| *n > 0), "{after_first:?}");
+        let (programme, second) = loaded(&gate, &repo);
+        assert_eq!(counts(), after_first);
+        assert_eq!(second, first);
+        assert_eq!(programme.tickets["t1"].name, "First");
+    }
+
+    #[test]
+    fn a_new_commit_on_the_default_branch_is_loaded_by_the_same_gate() {
+        let repo = published_programme("load-memo-moved");
+        let gate = Gate::new(4);
+        assert_eq!(loaded(&gate, &repo).0.tickets["t1"].name, "First");
+        commit_file(&repo, TICKET_FILE, &ticket_text("Second"), "rename");
+        publish(&repo);
+        assert_eq!(loaded(&gate, &repo).0.tickets["t1"].name, "Second");
+    }
+
+    #[test]
+    fn a_moved_branch_tip_changes_its_merged_answer() {
+        let repo = published_programme("load-memo-tip");
+        let gate = Gate::new(4);
+        let merged = || {
+            let only = BTreeSet::from(["t3".to_string()]);
+            ref_heads(&gate, &repo, "p", Some(&only)).expect("heads")[0].merged
+        };
+        assert!(!merged());
+        git(&repo, &["checkout", "-q", "prog/p/t3"]);
+        git(&repo, &["rm", "-q", "c.txt"]);
+        git(&repo, &["commit", "-q", "-m", "drop c"]);
+        git(&repo, &["checkout", "-q", "trunk"]);
+        assert!(merged(), "merging it now changes nothing");
+    }
+
+    #[test]
+    fn a_missing_object_is_asked_again_and_answers_once_it_exists() {
+        let repo = committed_repo("load-memo-missing");
+        let gate = Gate::new(4);
+        let absent = |file: &str| {
+            std::fs::write(repo.join(file), file).expect("file");
+            ObjectId::parse(&printed(&repo, &["hash-object", file])).expect("an id")
+        };
+        let write = |file: &str| printed(&repo, &["hash-object", "-w", file]);
+
+        let id = absent("plain");
+        let args = ["cat-file", "blob", id.as_str()];
+        let read = || git_objects(&gate, &repo, &[&id], &args, None);
+        assert!(read().is_err());
+        write("plain");
+        assert_eq!(read().expect("the object is there"), "plain");
+        assert_eq!(gate.spawned(&args), 2);
+
+        let id = absent("batched");
+        let read = || {
+            let input = format!("{}\n", id.as_str());
+            let args = ["cat-file", "--batch"];
+            git_objects(&gate, &repo, &[&id], &args, Some(input)).expect("exit 0")
+        };
+        assert_eq!(batch_contents(&read()), [None]);
+        write("batched");
+        assert_eq!(batch_contents(&read()), [Some("batched".to_string())]);
+        assert_eq!(gate.spawned(&["cat-file", "--batch"]), 2);
+    }
+
+    #[test]
+    fn only_a_full_hex_id_is_an_object_id() {
+        for id in ["a".repeat(40), "0F".repeat(32)] {
+            assert!(ObjectId::parse(&format!("{id}\n")).is_some(), "{id}");
+        }
+        for other in ["HEAD", "origin/main", "abc1234", &"g".repeat(40)] {
+            assert!(ObjectId::parse(other).is_none(), "{other}");
+        }
     }
 
     /// Commits `docs/plans/x.md` with `body` on a new branch `name`.

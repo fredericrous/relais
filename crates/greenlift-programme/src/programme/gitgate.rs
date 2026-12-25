@@ -15,9 +15,11 @@
 //! long its process may run, and a budget that ran out is remembered
 //! ([`Gate::was_cut`]) even where the caller's failure is read as an answer.
 
+use greenlift_core::procs::ProcessEnd;
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::path::PathBuf;
-use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 /// The descriptors one `run_with_timeout` spawn holds at its peak: the
@@ -41,6 +43,25 @@ pub struct Gate {
     budget: Option<Duration>,
     state: Mutex<State>,
     changed: Condvar,
+    /// Whole answers of reads that name git objects by id, which cannot
+    /// change, so nothing expires (`load::git_objects` is the one writer
+    /// and reader).
+    // holds-until: a gate outlives one command; then the memo, which grows
+    // with each distinct read, needs a bound.
+    /// Shared with every gate [`Gate::budgeted`] makes from this one, so a
+    /// pass reads from memory what the round's ordering already read.
+    memo: Arc<Mutex<HashMap<ReadKey, ProcessEnd>>>,
+    /// The arguments of each git process a load started, for tests to count.
+    #[cfg(test)]
+    spawns: Mutex<Vec<Vec<String>>>,
+}
+
+/// What an answer is remembered under.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(in crate::programme) struct ReadKey {
+    pub(in crate::programme) repo: PathBuf,
+    pub(in crate::programme) args: Vec<String>,
+    pub(in crate::programme) stdin: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -129,14 +150,19 @@ impl Gate {
             budget: None,
             state: Mutex::new(State::default()),
             changed: Condvar::new(),
+            memo: Arc::new(Mutex::new(HashMap::new())),
+            #[cfg(test)]
+            spawns: Mutex::new(Vec::new()),
         }
     }
 
     /// A new gate of the same limit whose processes share `wall` of busy
-    /// time. It shares no permit with this one.
+    /// time. It shares no permit with this one, only the memo of reads by
+    /// object id, whose answers cannot change.
     pub fn budgeted(&self, wall: Duration) -> Self {
         Self {
             budget: Some(wall),
+            memo: Arc::clone(&self.memo),
             ..Self::new(self.limit)
         }
     }
@@ -189,6 +215,32 @@ impl Gate {
             Cut::At(step) => Some(step),
             Cut::None | Cut::Unnamed => None,
         }
+    }
+
+    pub(in crate::programme) fn remembered(&self, key: &ReadKey) -> Option<ProcessEnd> {
+        let memo = self.memo.lock().unwrap_or_else(PoisonError::into_inner);
+        memo.get(key).cloned()
+    }
+
+    pub(in crate::programme) fn remember(&self, key: ReadKey, answer: ProcessEnd) {
+        let mut memo = self.memo.lock().unwrap_or_else(PoisonError::into_inner);
+        memo.insert(key, answer);
+    }
+
+    #[cfg(test)]
+    pub(in crate::programme) fn note_spawn(&self, args: &[&str]) {
+        let mut spawns = self.spawns.lock().unwrap_or_else(PoisonError::into_inner);
+        spawns.push(args.iter().map(|arg| (*arg).to_string()).collect());
+    }
+
+    /// How many processes were started whose arguments begin with `prefix`.
+    #[cfg(test)]
+    pub(in crate::programme) fn spawned(&self, prefix: &[&str]) -> usize {
+        let spawns = self.spawns.lock().unwrap_or_else(PoisonError::into_inner);
+        let begins = |args: &&Vec<String>| {
+            args.len() >= prefix.len() && args.iter().zip(prefix).all(|(a, p)| a == p)
+        };
+        spawns.iter().filter(begins).count()
     }
 
     /// How many processes the gate lets run at once.
