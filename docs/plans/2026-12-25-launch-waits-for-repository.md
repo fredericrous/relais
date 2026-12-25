@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/cool-heron-a-driver-clear-test-times-out-waiting-for-t2-to
 repos: [relais]
 adrs: []
@@ -11,7 +11,7 @@ plan-id: p-01MAPMX8CM558FZKSTR0FDDH0P
 ## Review panel
 
 👉 **Decide:** none — approved by the programme's approval (ticket session, ADR-0080).
-📍 relais · 1 phase · next: Phase 1. Panel: backend, lang:rust, tui, unix (sonnet); ⚠ codex: usage limit until 2026-12-26.
+📍 relais · 1 phase, done. Panel: backend, lang:rust, tui, unix (sonnet); ⚠ codex: usage limit until 2026-12-26.
 **Changed by review:** pause and closure re-read after the wait; clone time not counted; a `next:` line; signal tests.
 **Verdicts:** 2 approve, 2 approve-with-changes; 2 carried into implementation; words 795 → 1019 (×1.28, all fixes of findings); remove 0, merge 0.
 📄 Full reviews: [reviews](2026-12-25-launch-waits-for-repository.reviews.md)
@@ -124,6 +124,7 @@ exits 1 every time and `t2.started` never appears; with nothing forced, 31 of
 | longest launch over the 60 worlds, 8 at a time | well under 60 s | 7.1 s for a world's three claims and launches together |
 | SIGINT and SIGTERM during the wait | exit 130 and 143 at once, nothing claimed | 130 and 143, `nothing was claimed`, with the lock still held |
 | kill switch, pause or ticket close during the wait | each refuses, no session starts | exit 3, 8 and 2, no session, no launch record; a pause during the `starts.lock` wait: exit 8, the same |
+| a `relaunch` whose launch ends on a held claim lock | one `next:` line, naming `relaunch`; no session | as expected; red when `relaunch` passes no retry |
 
 ## Rollback
 
@@ -152,5 +153,12 @@ Revert the commit: a launch tries once again.
 
 Two hand launches on one repository no longer refuse each other, and a clear
 test whose launcher ends early says why at once.
+
+## Implementation review
+
+- implementation-review: approve-with-changes on the confirming Delta, one plan row added; two blocking and five other findings fixed before (98k + 66k + 50k tokens).
+- backend, lang:rust, unix: approve on the confirming Delta; re-read after a host-place wait and the `relaunch` retry fixed (104k, 78k, 77k in round 1).
+- tui: approve twice; help wording fixed (62k + 30k + 20k).
+- deliberate: the retry test's comment states the usual case; there the held lock keeps the claim from going back.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=2f2661da913a -->
