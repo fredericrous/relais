@@ -1,0 +1,19 @@
+greengate-provenance-v1
+commit 4cdc5aba40704da45530ce014b40964a9314c56d
+tree f3f3ac749a8aeb0fb03b5d9238794f15c60139a9
+canon f748a0435b8bb727336998dd7fde69de85a687f5
+patch e1cc319dc6f5b8cad6b6e52ca2fe1554f11eb01c
+plan docs/plans/2026-12-24-primary-holds-fleet-rows.md e9095a837ab8a290406ce49c4208421530474bbcaffb4c35179cc2520267ef07
+review reviewed 2b19a2a7651082ef9c4101d6646399dbc5aa49688390a43429bf5a2ec8c38a16
+code-review backend reviewed 2b19a2a7651082ef9c4101d6646399dbc5aa49688390a43429bf5a2ec8c38a16
+code-review lang:rust carried 2deaae329abebdb37c857e944228a7cc12790987c49441a4c4f46ce45dd18b1d
+code-review architect reviewed 2b19a2a7651082ef9c4101d6646399dbc5aa49688390a43429bf5a2ec8c38a16
+preview not-required
+producer greenbelay 6.38.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAVN6ghhvs4fZrzOBfttPQa7sjhzA1m1UaMTdzocc9Yn
+3iq6ju2rxVlxul8nAak2Pz/EIZ07PjQnDPnD2mGstQBA==
+-----END SSH SIGNATURE-----
