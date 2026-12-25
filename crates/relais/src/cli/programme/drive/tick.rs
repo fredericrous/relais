@@ -395,35 +395,7 @@ pub(crate) fn tick_command(args: &TickArgs<'_>) -> Result<CliOutcome, CliError> 
         heartbeat::Guard::new(&watch_dir)
     });
     let floor = greenlift_programme::programme::disk_floor::floor_or_default();
-    let effects = Effects::from_dry_run(args.dry_run);
-    let mut watched_paths = vec![state_dir.clone()];
-    watched_paths.extend(
-        args.root
-            .map(Path::to_path_buf)
-            .or_else(|| std::env::var_os("RELAIS_PROGRAMME_ROOT").map(PathBuf::from))
-            .or_else(|| std::env::var_os("HOME").map(PathBuf::from)),
-    );
-    // Under the floor, free regenerable space first: the page below opens
-    // only if free space is still short afterwards.
-    if !args.dry_run
-        && greenlift_programme::programme::disk_floor::check(
-            &greenlift_core::disk::StatvfsProbe,
-            &watched_paths,
-            floor,
-        )
-        .is_some()
-    {
-        super::super::reclaim::reclaim_for_tick(args.root, floor);
-    }
-    // The page is once per episode (the episode file); the line is the
-    // pass's own, so a dry run prints it from the drive below.
-    let low = greenlift_programme::programme::disk_floor::tick(
-        &state_dir,
-        &greenlift_core::disk::StatvfsProbe,
-        &watched_paths,
-        floor,
-        effects,
-    );
+    let low = guard_disk(args, &state_dir, floor);
     let watched = if args.dry_run {
         eprintln!("relais: --dry-run: the watch is skipped (it ends and resumes sessions)");
         Ok(CliOutcome::Accepted)
@@ -444,6 +416,10 @@ pub(crate) fn tick_command(args: &TickArgs<'_>) -> Result<CliOutcome, CliError> 
         }
         eprintln!("relais: interrupted after the watch; the drive did not run");
         return Ok(signal_outcome(signal));
+    }
+    // Before the drive, and detached: the board alone outlasts a tick.
+    if !args.dry_run {
+        start_stranded(&state_dir, args.root);
     }
     // The tick tolerates a bad floor variable (`floor_or_default` said so):
     // it must keep guarding the disk, so it does not go through the strict
@@ -483,6 +459,44 @@ pub(crate) fn tick_command(args: &TickArgs<'_>) -> Result<CliOutcome, CliError> 
     }
 }
 
+/// Guards the disk before the tick does anything: reclaims under the floor,
+/// then pages once per episode; the low filesystem, when one still is.
+fn guard_disk(
+    args: &TickArgs<'_>,
+    state_dir: &Path,
+    floor: u64,
+) -> Option<greenlift_programme::programme::disk_floor::Low> {
+    let effects = Effects::from_dry_run(args.dry_run);
+    let mut watched_paths = vec![state_dir.to_path_buf()];
+    watched_paths.extend(
+        args.root
+            .map(Path::to_path_buf)
+            .or_else(|| std::env::var_os("RELAIS_PROGRAMME_ROOT").map(PathBuf::from))
+            .or_else(|| std::env::var_os("HOME").map(PathBuf::from)),
+    );
+    // Under the floor, free regenerable space first: the page below opens
+    // only if free space is still short afterwards.
+    if !args.dry_run
+        && greenlift_programme::programme::disk_floor::check(
+            &greenlift_core::disk::StatvfsProbe,
+            &watched_paths,
+            floor,
+        )
+        .is_some()
+    {
+        super::super::reclaim::reclaim_for_tick(args.root, floor);
+    }
+    // The page is once per episode (the episode file); the line is the
+    // pass's own, so a dry run prints it from the drive below.
+    greenlift_programme::programme::disk_floor::tick(
+        state_dir,
+        &greenlift_core::disk::StatvfsProbe,
+        &watched_paths,
+        floor,
+        effects,
+    )
+}
+
 /// About once an hour (every 10 minutes while the disk is low): claim the
 /// due time, reap every map's closed tickets, then start the hand sweep
 /// detached for what that misses. A missing script is one stderr line,
@@ -513,6 +527,32 @@ fn sweep_hourly(state_dir: &Path, root: Option<&Path>, cadence: Cadence) {
             "relais: sweep started (pid {pid}); see sweep.log in the orchestrator directory"
         ),
         Started::Running => {}
+    }
+}
+
+/// Starts `programme stranded` detached when it is due; never a tick failure.
+fn start_stranded(state_dir: &Path, root: Option<&Path>) {
+    use greenlift_programme::programme::stranded::spawn::{self, Started};
+    let exe = match std::env::current_exe() {
+        Ok(exe) => exe,
+        Err(cause) => {
+            eprintln!("relais: stranded pass not started: {cause}");
+            return;
+        }
+    };
+    let request = spawn::Request {
+        state_dir,
+        exe: &exe,
+        root,
+        now: chrono::Utc::now(),
+    };
+    match spawn::start(&request) {
+        Started::Spawned(pid) => eprintln!(
+            "relais: stranded pass started (pid {pid}); see {}",
+            spawn::log_path(state_dir).display()
+        ),
+        Started::Skipped(why) => eprintln!("relais: stranded pass not started: {why}"),
+        Started::Stopped | Started::Running | Started::NotDue => {}
     }
 }
 

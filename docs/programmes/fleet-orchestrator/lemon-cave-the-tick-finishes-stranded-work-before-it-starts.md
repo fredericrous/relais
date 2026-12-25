@@ -100,3 +100,39 @@ How is it built? Open points:
 3. A live pass after the install: the count per class across every driven
    repository, before and after, and how many worktrees and GiB were freed
    as a result.
+
+## Handoff
+
+2026-12-25, session 4935c8ba. Held: relais run `run-66369090c6404-2d6f` (the
+drive half of Phase 3) ended `budget_exhausted`, its wall clock spent. No check
+of the run's own code was found red. Attempt 1 failed on
+`twenty_parallel_claims_exit_zero_and_write_one_value`
+(`crates/relais/tests/programme_merge_install.rs`: the claim lock stayed held
+for 2 s), which the worker also saw fail once in 8 runs on a clean `HEAD`.
+Attempt 2 changed nothing and ran out of time during the tests.
+
+- On this branch, rebased on main `1519910fbc`: the plan, Phase 1 with its
+  findings 1 to 8 fixed, Phase 2, the `relais programme stranded` command, and,
+  as its own commit, that run's candidate, **not verified by relais**. The four
+  runs before it were accepted.
+- The rebase met main's ADR-0022 (one event-run cap for the host) in `drive/`
+  and was resolved by hand: a `finish` run reserves its place like the other
+  event runs, and the candidate's own subtraction from the ticket places
+  (`live_finish_runs`) is gone, since that cap counts it. decided-by: agent
+  (ADR-0080). After it, clippy, all of `greenlift-programme`, the `programme::`
+  tests of the binary and `programme_stranded` pass; the full suite was not run.
+- Next, in order:
+  1. Fix the findings of the implementation review in the plan's
+     `## Implementation review`, then the Delta.
+  2. Phase 4. The record is 0023, not 0022, which main has taken.
+  3. Fill the plan's Verification table and run the full suite.
+  4. One PR, merge, release, install, then the live pass (Phase 5) and the
+     second PR that closes this ticket.
+- Before the live pass, upgrade greengate to 6.25.2: with 6.25.1 a Forgejo PR
+  with null statuses is unreadable, 59 rows in the dry run below.
+- Dry run over every repository, 2026-12-25 00:16 CET, 20 minutes, nothing
+  changed: to push 20, to open a PR for 25, to rerun 5, needs a session 28,
+  held 14, reported 36, waiting 1, unreadable 106 (59 checks, 47 mergeability
+  GitHub had not computed). Take it again just before the live pass.
+- Known gap: a GitHub `UNKNOWN` mergeability makes the pass exit 1. Asking
+  once more after a short wait would settle most of those rows.

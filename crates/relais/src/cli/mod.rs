@@ -75,17 +75,18 @@ use self::programme::{
     replay_command as programme_replay_command,
     repos_clone_command as programme_repos_clone_command, repos_command as programme_repos_command,
     session_command as programme_session_command, show_command as programme_show_command,
-    tick_command as programme_tick_command, unbump_command as programme_unbump_command,
-    wait_command as programme_wait_command, watch_command as programme_watch_command, AskedFor,
-    BumpArgs as ProgrammeBumpArgs, Caller as ProgrammeNotifyCaller,
-    DriveArgs as ProgrammeDriveArgs, Fetch, Format, GraphArgs as ProgrammeGraphArgs,
-    IdsArgs as ProgrammeIdsArgs, LaunchArgs as ProgrammeLaunchArgs,
-    LaunchesArgs as ProgrammeLaunchesArgs, Listing, MergeMapArgs,
-    NewTicketArgs as ProgrammeNewTicketArgs, NotifyArgs as ProgrammeNotifyArgs,
+    stranded_command as programme_stranded_command, tick_command as programme_tick_command,
+    unbump_command as programme_unbump_command, wait_command as programme_wait_command,
+    watch_command as programme_watch_command, AskedFor, BumpArgs as ProgrammeBumpArgs,
+    Caller as ProgrammeNotifyCaller, DriveArgs as ProgrammeDriveArgs, Fetch, Format,
+    GraphArgs as ProgrammeGraphArgs, IdsArgs as ProgrammeIdsArgs,
+    LaunchArgs as ProgrammeLaunchArgs, LaunchesArgs as ProgrammeLaunchesArgs, Listing,
+    MergeMapArgs, NewTicketArgs as ProgrammeNewTicketArgs, NotifyArgs as ProgrammeNotifyArgs,
     ReapArgs as ProgrammeReapArgs, RearmArgs as ProgrammeRearmArgs,
     ReclaimArgs as ProgrammeReclaimArgs, RelaunchArgs as ProgrammeRelaunchArgs,
     RenameTicketArgs as ProgrammeRenameTicketArgs, ReplayArgs as ProgrammeReplayArgs,
-    TickArgs as ProgrammeTickArgs, WatchArgs as ProgrammeWatchArgs,
+    StrandedArgs as ProgrammeStrandedArgs, TickArgs as ProgrammeTickArgs,
+    WatchArgs as ProgrammeWatchArgs,
 };
 use self::protocol::{announce_unstarted, open_protocol};
 use self::recipe::{
@@ -1360,6 +1361,40 @@ pub(crate) enum ProgrammeCommand {
         /// Machine-readable output
         #[arg(long)]
         json: bool,
+    },
+    /// Finish what gone sessions left, one step per branch
+    ///
+    /// Push it, open its pull request, rerun cancelled checks, rebase, merge a
+    /// reviewed green one, or hold it with a reason. Reads every repository with an approved
+    /// or standing, unpaused map, and only branches the board saw in the last
+    /// 14 days. A branch with a live or unknown owner is not touched. The tick
+    /// runs it; by hand it goes only with `--yes`, and never prompts: run
+    /// `--dry-run` first. The first Ctrl-C lets the step under way finish and
+    /// starts no other. Exit 0 when the pass ran, 1 when a probe or a step
+    /// failed or another pass runs, 2 on usage, 130 or 143 when interrupted.
+    Stranded {
+        /// Only this repository, by directory name (repeatable)
+        #[arg(long = "repo", value_name = "NAME")]
+        repos: Vec<String>,
+        /// The directory whose repositories hold the maps
+        #[arg(long)]
+        root: Option<PathBuf>,
+        /// List each branch's class; change no branch and take no lock (it
+        /// only fetches)
+        #[arg(long, conflicts_with = "yes")]
+        dry_run: bool,
+        /// Push, open pull requests and merge: a hand run needs it
+        #[arg(long)]
+        yes: bool,
+        /// Machine-readable output
+        #[arg(long)]
+        json: bool,
+        /// No progress lines on stderr
+        #[arg(long)]
+        quiet: bool,
+        /// Started by the tick: the stop file ends the pass
+        #[arg(long, hide = true)]
+        from_tick: bool,
     },
     /// List the repositories relais may need, those it removed to make room
     /// included, or clone one back
@@ -3071,6 +3106,23 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                     greenlift_programme::programme::reclaim::repository::Removals::NotConfirmed
                 },
                 format: Format::from_json_flag(json),
+            }),
+            ProgrammeCommand::Stranded {
+                repos,
+                root,
+                dry_run,
+                yes,
+                json,
+                quiet,
+                from_tick,
+            } => programme_stranded_command(&ProgrammeStrandedArgs {
+                repos: &repos,
+                root: root.as_deref(),
+                effects: greenlift_programme::programme::Effects::from_dry_run(dry_run),
+                format: Format::from_json_flag(json),
+                quiet,
+                yes,
+                from_tick,
             }),
             ProgrammeCommand::Repos { root, json, action } => match action {
                 None => programme_repos_command(root.as_deref(), Format::from_json_flag(json)),

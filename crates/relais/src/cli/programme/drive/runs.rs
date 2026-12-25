@@ -70,7 +70,8 @@ impl Pass<'_> {
             | EventKind::Drained
             | EventKind::Relay
             | EventKind::Waiting
-            | EventKind::MainRed => None,
+            | EventKind::MainRed
+            | EventKind::Finish => None,
         };
         self.events.events.insert(
             event.key.clone(),
@@ -135,7 +136,11 @@ impl Pass<'_> {
                 self.report.say(format!(
                     "event {} {} -> {model} {run_session}",
                     event.kind.word(),
-                    event.ticket.as_deref().unwrap_or(slug)
+                    event
+                        .ticket
+                        .as_deref()
+                        .or_else(|| drive::finish_branch(&event.key))
+                        .unwrap_or(slug)
                 ));
                 Ok(true)
             }

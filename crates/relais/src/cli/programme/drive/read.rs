@@ -126,8 +126,11 @@ impl Pass<'_> {
     /// work or a live claim (`running`), a launch whose event was made or is
     /// pending (`evented`), and a budget hold that starts again today. The
     /// head's key stays listed while the branch stands there, so its entry
-    /// outlives the week and the same head never makes a second event.
+    /// outlives the week and the same head never makes a second event. A
+    /// branch `stranded.json` judged follows its entry, and every other one
+    /// that needs a session makes a `finish` event.
     pub(super) fn read_stranded(&mut self) {
+        let standing = self.read_standing();
         let parked = std::mem::take(&mut self.parked);
         let before = self.pending.len();
         for head in &parked {
@@ -150,13 +153,7 @@ impl Pass<'_> {
                 }
                 continue;
             }
-            let launched = self
-                .over
-                .iter()
-                .filter(|(_, ticket, _)| *ticket == head.ticket)
-                .map(|(_, _, at)| *at)
-                .max();
-            let Some(event) = drive::stranded_event(head, launched, self.now) else {
+            let Some(event) = self.parked_event(head, &standing) else {
                 continue;
             };
             // Whatever the answer, the ticket is the event's, not the frontier's.
@@ -172,6 +169,7 @@ impl Pass<'_> {
             self.report
                 .say(format!("stranded: {made} ticket(s) -> events"));
         }
+        self.add_finish_events(&standing);
     }
 
     /// Drops a `rearm --rerun` mark that can never fire (f221): its key is

@@ -17,6 +17,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest as _, Sha256};
 
+use super::watch::roots::shell_quote;
+
 /// The webhook file's name, in relais's config directory.
 pub const WEBHOOK_FILE: &str = "discord-sessions-webhook";
 /// Discord refuses a `content` over 2,000 characters; this leaves room.
@@ -184,34 +186,7 @@ pub fn page_of(event: &Value, now: DateTime<Utc>) -> Option<Page> {
         "ticket_held" => held_page(event, &day)?,
         // A fold judged a ticket to contradict the map's goal anchor (f116).
         "drift_contradicts" => drift_page(event, &day)?,
-        "session_given_up" => {
-            let session = field("session")?;
-            let reason = field("reason").unwrap_or_else(|| "given up".into());
-            let mut text = format!("GIVEN UP {session} - {reason}");
-            let ticket = match (field("programme"), field("ticket")) {
-                (Some(programme), Some(ticket)) => {
-                    let title = field("title").unwrap_or_else(|| ticket.clone());
-                    Some(format!("{programme}/{ticket}: {title}"))
-                }
-                (Some(programme), None) => Some(programme),
-                (None, _) => event
-                    .get("programmes")
-                    .and_then(Value::as_array)
-                    .map(|all| {
-                        all.iter()
-                            .filter_map(Value::as_str)
-                            .map(clean)
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    })
-                    .filter(|joined| !joined.is_empty()),
-            };
-            if let Some(ticket) = ticket {
-                text.push_str(&format!("\n{ticket}"));
-            }
-            text.push_str(&format!("\nclaude --resume {session}"));
-            (format!("session_given_up {session} {day}"), text)
-        }
+        "session_given_up" => given_up_page(event, &day)?,
         // A waiting session's model run held (t32). One page per wait: its
         // key, not the day, is the subject, so two waits a day page twice
         // and a line appended again never does.
@@ -260,6 +235,18 @@ pub fn page_of(event: &Value, now: DateTime<Utc>) -> Option<Page> {
             );
             (format!("repo_clone_failed {repo} {day}"), text)
         }
+        // A stranded branch the pass holds: one page per head and reason.
+        "stranded_held" => stranded_held_page(event)?,
+        // Three passes in a row could not read one repository.
+        "stranded_unread" => {
+            let repo = field("repo")?;
+            let reason = field("reason").unwrap_or_else(|| "unknown".into());
+            let text = format!(
+                "STRANDED WORK UNREAD {repo} - {reason}\nrelais programme stranded --dry-run --repo {}",
+                shell_quote(&repo)
+            );
+            (format!("stranded_unread {repo} {day}"), text)
+        }
         // The disk fell under its floor (t42): one page per episode, which
         // the tick bounds with its episode file; `at` makes the identity.
         "disk_low" => {
@@ -273,6 +260,76 @@ pub fn page_of(event: &Value, now: DateTime<Utc>) -> Option<Page> {
         at: at_text.to_string(),
         text,
     })
+}
+
+/// The page of a `session_given_up` line.
+fn given_up_page(event: &Value, day: &str) -> Option<(String, String)> {
+    let field = |name: &str| event.get(name).and_then(Value::as_str).map(clean);
+    let session = field("session")?;
+    let reason = field("reason").unwrap_or_else(|| "given up".into());
+    let mut text = format!("GIVEN UP {session} - {reason}");
+    let ticket = match (field("programme"), field("ticket")) {
+        (Some(programme), Some(ticket)) => {
+            let title = field("title").unwrap_or_else(|| ticket.clone());
+            Some(format!("{programme}/{ticket}: {title}"))
+        }
+        (Some(programme), None) => Some(programme),
+        (None, _) => event
+            .get("programmes")
+            .and_then(Value::as_array)
+            .map(|all| {
+                all.iter()
+                    .filter_map(Value::as_str)
+                    .map(clean)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .filter(|joined| !joined.is_empty()),
+    };
+    if let Some(ticket) = ticket {
+        text.push_str(&format!("\n{ticket}"));
+    }
+    text.push_str(&format!("\nclaude --resume {session}"));
+    Some((format!("session_given_up {session} {day}"), text))
+}
+
+/// The page of a `stranded_held` line, and the one line to paste: the
+/// worktree of uncommitted files, else the pull request holding the line.
+fn stranded_held_page(event: &Value) -> Option<(String, String)> {
+    let field = |name: &str| event.get(name).and_then(Value::as_str).map(clean);
+    // A URL or a path is pasted: never cut.
+    let pasted = |name: &str| {
+        event
+            .get(name)
+            .and_then(Value::as_str)
+            .map(|text| text.chars().filter(|c| !c.is_control()).collect::<String>())
+    };
+    let (repo, branch) = (field("repo")?, field("branch")?);
+    let head = field("head")?;
+    let reason = field("reason")?;
+    let mut text = format!("HELD {repo} {branch} - {reason}");
+    // What releases it: the line the reason names.
+    let release = if reason.starts_with("merge-after") {
+        "name one merged PR in its merge-after: line to release it"
+    } else {
+        "remove the held: line (PR body or ticket Handoff) to release it"
+    };
+    if let Some(path) = pasted("path") {
+        text.push_str(&format!("\ngit -C {} status", shell_quote(&path)));
+    } else if let Some(url) = pasted("url") {
+        let look = if url.starts_with("https://github.com/") {
+            format!("gh pr view {}", shell_quote(&url))
+        } else {
+            url
+        };
+        text.push_str(&format!("\n{look}\n{release}"));
+    } else {
+        text.push_str(&format!("\n{release}"));
+    }
+    Some((
+        format!("stranded_held {repo} {branch} {head} {reason}"),
+        text,
+    ))
 }
 
 /// The page of a `disk_low` event (t42).
@@ -686,6 +743,57 @@ add a pause to docs/programmes/p/map.md, then remove it\nclaude --resume r1"
         assert_eq!(
             digest.held,
             ["p/t1: hitl ticket t82, only the person can run it"]
+        );
+    }
+
+    #[test]
+    fn a_stranded_hold_pages_the_line_to_paste_once_per_head_and_reason() {
+        let held = |extra: &str, value: &str| {
+            let mut event = json!({"at": "2026-12-08T17:00:00Z", "kind": "stranded_held",
+                "repo": "relais", "branch": "chore/x", "head": "abc", "reason": "held: ask"});
+            event[extra] = value.into();
+            page_of(&event, now()).expect("page")
+        };
+        let github = held("url", "https://github.com/a/b/pull/1");
+        assert_eq!(
+            github.text,
+            "HELD relais chore/x - held: ask\ngh pr view https://github.com/a/b/pull/1\n\
+             remove the held: line (PR body or ticket Handoff) to release it"
+        );
+        assert_eq!(
+            github.identity,
+            "stranded_held relais chore/x abc held: ask"
+        );
+        let forgejo = held("url", "https://git.example.org/a/b/pulls/1");
+        assert_eq!(
+            forgejo.text,
+            "HELD relais chore/x - held: ask\nhttps://git.example.org/a/b/pulls/1\n\
+             remove the held: line (PR body or ticket Handoff) to release it"
+        );
+        assert_eq!(
+            held("path", "/w/my tree").text,
+            "HELD relais chore/x - held: ask\ngit -C '/w/my tree' status"
+        );
+        let several = json!({"at": "2026-12-08T17:00:00Z", "kind": "stranded_held",
+            "repo": "relais", "branch": "chore/x", "head": "abc",
+            "reason": "merge-after names several PRs: a#1, b#2",
+            "url": "https://git.example.org/a/b/pulls/1"});
+        let page = page_of(&several, now()).expect("page");
+        assert!(page
+            .text
+            .ends_with("name one merged PR in its merge-after: line to release it"));
+    }
+
+    #[test]
+    fn an_unread_repository_pages_once_a_day() {
+        let event = json!({"at": "2026-12-08T17:00:00Z", "kind": "stranded_unread",
+            "repo": "relais", "reason": "board exit 1"});
+        let page = page_of(&event, now()).expect("page");
+        assert_eq!(page.identity, "stranded_unread relais 2026-12-08");
+        assert_eq!(
+            page.text,
+            "STRANDED WORK UNREAD relais - board exit 1\n\
+             relais programme stranded --dry-run --repo relais"
         );
     }
 

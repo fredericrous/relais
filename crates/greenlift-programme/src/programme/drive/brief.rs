@@ -1,5 +1,5 @@
 use super::super::leftovers::LEFTOVERS_RULE;
-use super::{answer_tail, Event, EventKind, ANSWER_CHARS, STRANDED_MERGED};
+use super::{answer_tail, Event, EventKind, ANSWER_CHARS, STRANDED_IDLE, STRANDED_MERGED};
 use std::path::Path;
 
 /// What a brief knows beyond its event: the ticket session's final answer,
@@ -243,6 +243,37 @@ pub struct RepairAnswer {
     pub reference: String,
 }
 
+/// How a parked ticket branch is described: idle by the 24 h rule, else the
+/// stranded pass's reason.
+fn parked_words(detail: &str) -> String {
+    if detail.starts_with(STRANDED_IDLE) {
+        format!("{detail} with no commit or launch")
+    } else {
+        format!("the stranded pass: {detail}")
+    }
+}
+
+/// The facts a `finish` event carries to its model run.
+pub fn finish_detail(
+    repo: &str,
+    branch: &str,
+    head: &str,
+    pr: Option<u64>,
+    reason: &str,
+) -> String {
+    let pr = pr.map_or_else(|| "none on record".to_string(), |pr| format!("#{pr}"));
+    format!("repository {repo}, branch {branch}, head {head}, PR {pr}; reason: {reason}")
+}
+
+fn finish_task(detail: &str) -> String {
+    format!(
+        "Stranded work nobody is on: {detail}. Finish this branch's work in your own worktree of that \
+branch, bring it onto the base, fix what is red, have the code reviewed (the worktree-task skill, F4b) before \
+you push, and merge its PR with the merge-when-green skill; or close the PR with a comment when newer work on \
+the base replaced it. Never delete the remote branch."
+    )
+}
+
 pub(super) fn main_red_task(detail: &str) -> String {
     format!(
         "Main CI is red: {detail}. File exactly one repair ticket, or find the one that exists. \
@@ -377,13 +408,13 @@ still has work, relaunch it: `relais programme relaunch {slug} {id} --session {s
 `held: <reason>` in its `## Handoff` through a PR you merge on green. {LAUNCH_FAILED_RULE}",
         ),
         (EventKind::Ended, _) if event.stranded() => format!(
-            "Ticket {id} is open and its branch prog/{slug}/{id} was parked ({detail} with no commit or \
-launch) with no live claim and no session on it. Read the branch and its PR, then decide: when it can \
+            "Ticket {id} is open and its branch prog/{slug}/{id} was parked ({parked}) with no live claim \
+and no session on it. Read the branch and its PR, then decide: when it can \
 continue, relaunch it: `relais programme relaunch {slug} {id} --session {session}` (its branch holds the work); when it is \
 finished, close its ticket; when it needs a secret, sudo or a physical step, or cannot succeed as \
 written, hold it: leave the ticket open and record `held: <reason>` in its `## Handoff` through a PR \
 you merge on green. The pass reads a ticket still held after your run and records it. {LAUNCH_FAILED_RULE}",
-            detail = event.detail,
+            parked = parked_words(&event.detail),
         ),
         (EventKind::Held | EventKind::Ended, _) => format!(
             "The session of ticket {id} {what}: {detail}. Read its branch prog/{slug}/{id} and its PR, then decide: \
@@ -414,6 +445,7 @@ closed or out of scope, set `status = \"done\"` in the same PR and keep its `app
         // a programme: no pass makes these events.
         (EventKind::Relay | EventKind::Waiting, _) => event.detail.clone(),
         (EventKind::MainRed, _) => main_red_task(&event.detail),
+        (EventKind::Finish, _) => finish_task(&event.detail),
     };
     let red = match event.kind {
         EventKind::Held | EventKind::Ended => red.map_or_else(String::new, MainRedNote::paragraph),
@@ -421,7 +453,8 @@ closed or out of scope, set `status = \"done\"` in the same PR and keep its `app
         | EventKind::Drained
         | EventKind::Relay
         | EventKind::Waiting
-        | EventKind::MainRed => String::new(),
+        | EventKind::MainRed
+        | EventKind::Finish => String::new(),
     };
     let answer = answer.map_or_else(String::new, |text| {
         let cut = if truncated {
@@ -447,24 +480,102 @@ answer in {source} before you sort anything; when you cannot read it, the input 
         EventKind::Done | EventKind::Held | EventKind::Ended | EventKind::Drained => {
             format!("\n\n{LEFTOVERS_RULE}")
         }
-        EventKind::Relay | EventKind::Waiting | EventKind::MainRed => String::new(),
+        EventKind::Relay | EventKind::Waiting | EventKind::MainRed | EventKind::Finish => {
+            String::new()
+        }
     };
     let ending = match event.kind {
         EventKind::Done | EventKind::Held | EventKind::Ended | EventKind::Drained => {
             format!("End your final answer with {LEFT_LINE}, then one line: ")
         }
-        EventKind::Relay | EventKind::Waiting | EventKind::MainRed => {
+        EventKind::Relay | EventKind::Waiting | EventKind::MainRed | EventKind::Finish => {
             "End your final answer with one line: ".to_string()
         }
     };
+    let (context, worktree) = match event.kind {
+        EventKind::Done
+        | EventKind::Held
+        | EventKind::Ended
+        | EventKind::Drained
+        | EventKind::Relay
+        | EventKind::Waiting
+        | EventKind::MainRed => (
+            format!(
+                "Your whole context is this event and the ticket file ({ticket_file}); read the map's \
+Destination and Notes in docs/programmes/{slug}/map.md only as far as you need."
+            ),
+            "from origin/main",
+        ),
+        EventKind::Finish => (
+            format!(
+                "Your whole context is this event and the map: read its Destination and Notes in \
+docs/programmes/{slug}/map.md only as far as you need; there is no ticket to read."
+            ),
+            "of the event's branch",
+        ),
+    };
     format!(
         "You are a model run of the relais tick for programme {slug} (repo {repo}), session {session}. \
-Your whole context is this event and the ticket file ({ticket_file}); read the map's Destination and Notes \
-in docs/programmes/{slug}/map.md only as far as you need. Do not enter plan mode, never pass --steal, \
+{context} Do not enter plan mode, never pass --steal, \
 touch no other programme, and file findings you make in the follow-ups map of the repository concerned. \
-Make every edit in a worktree of your own from origin/main (`git worktree add`), never in the checkout at {repo}, \
+Make every edit in a worktree of your own {worktree} (`git worktree add`), never in the checkout at {repo}, \
 and remove the worktree when you are done: other runs share that checkout.\n\n\
 Event: {kind}.\n{task}{red}{sorted}{answer}\n\n{ending}`DONE <PR or none>` or `HELD <reason>`.",
         kind = event.kind.word()
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::programme::drive::{finish_branch, finish_key};
+
+    fn said(event: &Event) -> String {
+        brief(
+            event,
+            Path::new("/r"),
+            "p",
+            "docs/programmes/p/map.md",
+            "s",
+            &Said::default(),
+        )
+    }
+
+    #[test]
+    fn a_finish_brief_names_the_branch_the_reason_and_both_endings() {
+        let event = Event {
+            key: finish_key("docs/a", "abc"),
+            kind: EventKind::Finish,
+            ticket: None,
+            detail: finish_detail("repo", "docs/a", "abc", Some(7), "red checks"),
+        };
+        assert_eq!(finish_branch(&event.key), Some("docs/a"));
+        assert_eq!(event.subject(), "docs/a");
+        let text = said(&event);
+        for part in [
+            "repository repo, branch docs/a, head abc, PR #7; reason: red checks",
+            "merge-when-green",
+            "close the PR with a comment",
+            "Never delete the remote branch",
+            "`DONE <PR or none>` or `HELD <reason>`",
+        ] {
+            assert!(text.contains(part), "{part}: {text}");
+        }
+        assert!(!text.contains("ticket file"), "{text}");
+        assert!(!text.contains("left:"), "{text}");
+    }
+
+    #[test]
+    fn a_parked_ticket_brief_says_the_reason_or_the_idle_time() {
+        let event = |detail: &str| Event {
+            key: "stranded:t1:abc".into(),
+            kind: EventKind::Ended,
+            ticket: Some("t1".into()),
+            detail: detail.into(),
+        };
+        let reason = said(&event("red checks"));
+        assert!(reason.contains("was parked (the stranded pass: red checks)"));
+        let idle = said(&event("idle 30h"));
+        assert!(idle.contains("was parked (idle 30h with no commit or launch)"));
+    }
 }

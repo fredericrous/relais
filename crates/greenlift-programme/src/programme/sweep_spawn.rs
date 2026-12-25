@@ -33,6 +33,22 @@ impl Cadence {
 
 const PS_WALL: Duration = Duration::from_secs(10);
 
+/// A tick-kept log is cut at this size: the whole file moves to `<name>.1`.
+pub const LOG_LIMIT: u64 = 256 * 1024;
+
+/// Moves `log` to `<log>.1` once it holds [`LOG_LIMIT`] bytes.
+pub fn rotate_log(log: &Path) -> std::io::Result<()> {
+    if !std::fs::metadata(log).is_ok_and(|meta| meta.len() >= LOG_LIMIT) {
+        return Ok(());
+    }
+    let mut older = log.as_os_str().to_owned();
+    older.push(".1");
+    match std::fs::rename(log, older) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
 pub fn stamp_path(state_dir: &Path) -> PathBuf {
     super::orchestrator::dir(state_dir).join("sweep.stamp")
 }
@@ -62,11 +78,11 @@ pub fn due(now: i64, stamp: Option<i64>, cadence: Cadence) -> bool {
 
 /// The stamp's unix time; absent or unreadable is `None`.
 pub fn read_stamp(state_dir: &Path) -> Option<i64> {
-    std::fs::read_to_string(stamp_path(state_dir))
-        .ok()?
-        .trim()
-        .parse()
-        .ok()
+    stamp_at(&stamp_path(state_dir))
+}
+
+fn stamp_at(stamp: &Path) -> Option<i64> {
+    std::fs::read_to_string(stamp).ok()?.trim().parse().ok()
 }
 
 /// When a sweep is due, records it (the stamp) and says so. The caller then
@@ -76,13 +92,25 @@ pub fn claim_due(state_dir: &Path, now: i64, cadence: Cadence) -> bool {
     if !due(now, read_stamp(state_dir), cadence) {
         return false;
     }
-    let written = super::orchestrator::ensure_dir(state_dir).and_then(|_| {
-        write_atomic_with_mode(&stamp_path(state_dir), &now.to_string(), Some(0o600))
-    });
-    if let Err(cause) = written {
-        eprintln!("relais: could not write sweep.stamp: {cause}");
-    }
+    write_stamp(state_dir, &stamp_path(state_dir), now);
     true
+}
+
+/// [`claim_due`] for a step of the tick with a stamp and a period of its own.
+pub(crate) fn claim_every(state_dir: &Path, stamp: &Path, now: i64, every_secs: i64) -> bool {
+    if stamp_at(stamp).is_some_and(|at| now - at < every_secs) {
+        return false;
+    }
+    write_stamp(state_dir, stamp, now);
+    true
+}
+
+fn write_stamp(state_dir: &Path, stamp: &Path, now: i64) {
+    let written = super::orchestrator::ensure_dir(state_dir)
+        .and_then(|_| write_atomic_with_mode(stamp, &now.to_string(), Some(0o600)));
+    if let Err(cause) = written {
+        eprintln!("relais: could not write {}: {cause}", stamp.display());
+    }
 }
 
 /// What `ps` says about when a process started; `None` when it is gone or
@@ -100,7 +128,12 @@ fn start_of(pid: u32) -> Option<String> {
 /// Whether the sweep this tick started is still running: its pid is alive
 /// with the start time recorded.
 pub fn alive(state_dir: &Path) -> bool {
-    let Ok(text) = std::fs::read_to_string(pid_path(state_dir)) else {
+    lives(&pid_path(state_dir))
+}
+
+/// Whether the process `pid_file` records is still running.
+pub(crate) fn lives(pid_file: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(pid_file) else {
         return false;
     };
     let Some((pid, start)) = text.trim().split_once(' ') else {
@@ -136,46 +169,64 @@ pub fn start(state_dir: &Path, script: &Path, python: &str) -> Started {
     if let Err(cause) = super::orchestrator::ensure_dir(state_dir) {
         return Started::Skipped(format!("orchestrator directory: {cause}"));
     }
-    let log = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(log_path(state_dir));
-    let (out, err) = match log.and_then(|file| file.try_clone().map(|clone| (file, clone))) {
-        Ok(pair) => pair,
-        Err(cause) => return Started::Skipped(format!("could not open sweep.log: {cause}")),
-    };
     let mut command = std::process::Command::new(python);
     command
         .arg(script)
         .arg("--apply")
-        .current_dir(std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from))
+        .current_dir(std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from));
+    match spawn_logged(command, &log_path(state_dir), &pid_path(state_dir)) {
+        Ok(pid) => Started::Spawned(pid),
+        Err(why) => Started::Skipped(why),
+    }
+}
+
+/// Records `pid` with its start time in `pid_file`, for [`lives`].
+pub(crate) fn record_pid(pid_file: &Path, pid: u32) {
+    let name = pid_file.display();
+    match start_of(pid) {
+        Some(start) => {
+            if let Err(cause) =
+                write_atomic_with_mode(pid_file, &format!("{pid} {start}"), Some(0o600))
+            {
+                eprintln!(
+                    "relais: could not write {name}: {cause}; pid {pid} will not count as running"
+                );
+            }
+        }
+        None => {
+            eprintln!("relais: could not read the start time of pid {pid}; {name} is not written")
+        }
+    }
+}
+
+/// Starts `command` detached, in its own session, with its output appended
+/// to `log` and its pid kept in `pid_file`.
+pub(crate) fn spawn_logged(
+    mut command: std::process::Command,
+    log: &Path,
+    pid_file: &Path,
+) -> Result<u32, String> {
+    let opened = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log)
+        .and_then(|file| file.try_clone().map(|clone| (file, clone)));
+    let (out, err) =
+        opened.map_err(|cause| format!("could not open {}: {cause}", log.display()))?;
+    command
         .stdin(std::process::Stdio::null())
         .stdout(out)
         .stderr(err);
-    let mut command = greenlift_core::procs::own_session(command);
-    match command.spawn() {
-        Ok(child) => {
-            let pid = child.id();
-            match start_of(pid) {
-                Some(start) => {
-                    if let Err(cause) = write_atomic_with_mode(
-                        &pid_path(state_dir),
-                        &format!("{pid} {start}"),
-                        Some(0o600),
-                    ) {
-                        eprintln!("relais: could not write sweep.pid: {cause}; a reap may run beside the sweep");
-                    }
-                }
-                None => eprintln!("relais: could not read the start time of sweep pid {pid}; a reap may run beside the sweep"),
-            }
-            // The tick does not wait; it exits soon, and the child is
-            // reparented when it ends (a longer-lived caller would leave a
-            // zombie until then).
-            drop(child);
-            Started::Spawned(pid)
-        }
-        Err(cause) => Started::Skipped(format!("could not start {python}: {cause}")),
-    }
+    let program = command.get_program().to_string_lossy().into_owned();
+    let child = greenlift_core::procs::own_session(command)
+        .spawn()
+        .map_err(|cause| format!("could not start {program}: {cause}"))?;
+    let pid = child.id();
+    record_pid(pid_file, pid);
+    // The tick does not wait; it exits soon, and the child is reparented
+    // when it ends (a longer-lived caller would leave a zombie until then).
+    drop(child);
+    Ok(pid)
 }
 
 #[cfg(test)]
