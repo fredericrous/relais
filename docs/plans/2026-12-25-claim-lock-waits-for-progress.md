@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/genial-kite-the-twenty-parallel-claims-test-is-flaky-under-l
 repos: [relais]
 adrs: []
@@ -11,7 +11,7 @@ plan-id: p-01MAPRW36NQ7SA16G7S4357CGX
 ## Review panel
 
 👉 **Decide:** none — approved by the programme's approval (ticket session, ADR-0080).
-📍 relais · 1 phase · next: Phase 1. Panel: backend, lang:rust, tui, unix (sonnet); ⚠ codex: usage limit, not run.
+📍 relais · 1 phase · shipped in this PR · next: none. Panel: backend, lang:rust, tui, unix (sonnet); ⚠ codex: usage limit, not run.
 **Changed by review:** both new stderr texts, the forced load defined, a real-directory test of the wait.
 **Verdicts:** 4 approve-with-changes; 5 carried into implementation; words 733 → 1000 (×1.36, fixes to unverifiable statements); remove 0, merge 0.
 📄 Full reviews: [reviews](2026-12-25-claim-lock-waits-for-progress.reviews.md)
@@ -90,7 +90,7 @@ Measured on 2026-12-25 with a prototype of this plan:
 
 ## Phases
 
-- [ ] Phase 1 — the write and the wait: `crates/greenlift-core/src/fsutil.rs`,
+- [x] Phase 1 — the write and the wait: `crates/greenlift-core/src/fsutil.rs`,
   `crates/greenlift-programme/src/programme/claim.rs`,
   `crates/greenlift-programme/src/programme/claim/rules.rs`,
   `crates/greenlift-programme/src/programme/claim/store.rs`,
@@ -102,14 +102,17 @@ Measured on 2026-12-25 with a prototype of this plan:
 | Check | Expected | Observed |
 | --- | --- | --- |
 | the test on main, 10 runs under the forced load (6 threads looping a 64 KiB write and `F_FULLFSYNC` on the test's volume, started before the run) | fails each time | 10 of 10 fail (`stayed held for 2 s`) |
-| the test, 50 runs in a row under the same load | 50 pass | |
-| the test on a quiet host | not slower than main's 4.2 to 4.6 s | |
-| median claim write under the lock on macOS (no unit test can see a sync come back) | well under the 57 to 80 ms measured with the syncs | |
-| 20 claim processes started, all sent `SIGSTOP` mid-queue and `SIGCONT` 2.5 s later, 30 rounds | 20 exits 0 in every round | |
-| `Patience`: claims unchanged; changing each second; changing once then not; one look 4 s late; hook wait with a change | gives up at 2 s; at 20 s; 2 s after the change; 1.9 s still left; at 30 ms | |
-| `Store::lock_within` on a real directory, stall 1 s: a holder writes claims for longer than the stall, then lets go | the waiter gets the lock; the test fails with `last_written` stubbed to `None` | |
-| a claim at `now`, then `refresh_session_once(session, now)` with that lock held | `done` 0, `skipped` 0 | |
-| `a_lock_that_stays_held_exits_1_naming_the_lock_and_the_retry` | passes unchanged | |
+| the test, 50 runs in a row under the same load | 50 pass | 50 of 50 on 579d92e0c7 and 50 of 50 on d1790b8f5d (median 20 s a run, longest single wait 13.6 s); the last commit changes how a wait is named, not this path |
+| the test on a quiet host | not slower than main's 4.2 to 4.6 s | 2.2 to 2.5 s |
+| median claim write under the lock on macOS (no unit test can see a sync come back) | well under the 57 to 80 ms measured with the syncs | 0.7 ms |
+| 20 claim processes started, all sent `SIGSTOP` mid-queue and `SIGCONT` 2.5 s later, 30 rounds | 20 exits 0 in every round | 30 of 30 rounds, on the final tree |
+| `Patience`: claims unchanged; changing each second; changing once then not; one look 4 s late; hook wait with a change | gives up at 2 s; at 20 s; 2 s after the change; 1.9 s still left; at 30 ms | as expected; an unreadable directory is no change either |
+| `Store::lock_within` on a real directory, stall 1 s: a holder writes claims for longer than the stall, then lets go | the waiter gets the lock; the test fails with `last_written` stubbed to `None` | passes with the 2 s stall; fails with the stub. 12 rounds under the forced load: 0 failures |
+| a claim at `now`, then `refresh_session_once(session, now)` with that lock held | `done` 0, `skipped` 0 | as expected |
+| `a_lock_that_stays_held_exits_1_naming_the_lock_and_the_retry` | passes unchanged | passes, one assertion added: no waiting line |
+| a claim command behind a holder that writes until told to stop | exit 0, the waiting line once | as expected |
+| a hook pass behind a holder that keeps writing | skipped at its grace | as expected; fails when wired to the 20 s limit |
+| a pending signal during a wait for a busy lock | the wait ends after the stall, named interrupted | as expected with the signal injected; no real Ctrl-C was sent |
 
 ## Decision log
 
@@ -117,5 +120,17 @@ Measured on 2026-12-25 with a prototype of this plan:
   fails after 2 watched seconds, and a queue is waited for only while claims get written.
 - 2026-12-25 — the change was prototyped and measured before this plan, as the
   first two causes alone did not make the test pass.
+- 2026-12-25 — added in review: a wait that outlasted 2 s ends once a deferred
+  Ctrl-C or SIGTERM is pending, with `(the wait was interrupted)`. Without it,
+  `drive` and `tick` would take up to 20 s to answer one.
+- 2026-12-25 — the 20 s stay under the 60 s others wait for `starts.lock`,
+  which a launch holds while it claims.
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes, 3 rounds, 219k tokens, 200 s; 8 fixed. deliberate, after the confirming Delta: the signal test asserts no duration; the drive's signal rule keeps "a claim under way finishes first", as one still waiting for the lock has not begun.
+- backend (sonnet): approve; 6 findings fixed; 159k, 142 s.
+- lang:rust (sonnet): approve; 5 findings fixed; 134k, 100 s.
+- unix (sonnet): approve; 1 finding fixed; 113k, 95 s.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=cc93abad9bf7 -->
