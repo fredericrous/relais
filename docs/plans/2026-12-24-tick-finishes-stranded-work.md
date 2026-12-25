@@ -2,7 +2,7 @@
 status: active
 branch: prog/fleet-orchestrator/lemon-cave-the-tick-finishes-stranded-work-before-it-starts
 repos: [relais]
-adrs: [ADR-0022]
+adrs: [ADR-0023]
 ticket: relais:fleet-orchestrator/lemon-cave-the-tick-finishes-stranded-work-before-it-starts
 plan-id: p-01MAKS7S20WQ5WEZPPX57TW9SR
 ---
@@ -11,7 +11,7 @@ plan-id: p-01MAKS7S20WQ5WEZPPX57TW9SR
 ## Review panel
 
 none — approve if a separate pass that merges only reviewed or docs-only work of gone sessions is the bet.
-📍 relais · 5 phases · 1 release · next: fix the Phase 1 findings, then Phase 2. Panel: architect, backend, rust, po, tui, unix (sonnet); ⚠ codex: usage limit until 2026-12-26.
+📍 relais · 5 phases · 1 release · next: settle the findings under "Phases 2 and 3", then Phase 4. Panel: architect, backend, rust, po, tui, unix (sonnet); ⚠ codex: usage limit until 2026-12-26.
 **Changed by review:** a push is no proof of review; failed heads back off; closed PRs are never reopened.
 **Verdicts:** 6 approve-with-changes, then backend approve-with-changes twice; 3 carried into implementation; words 1593 → 2390.
 📄 Full reviews: [reviews](2026-12-24-tick-finishes-stranded-work.reviews.md)
@@ -196,7 +196,7 @@ count.
   `crates/greenlift-programme/src/programme/drive/brief.rs`,
   `crates/greenlift-programme/src/programme/notify.rs`,
   `crates/relais/tests/programme_stranded.rs`
-- [ ] Phase 4 — words: `.adr/records/0022-the-tick-finishes-stranded-work.md`
+- [ ] Phase 4 — words: `.adr/records/0023-the-tick-finishes-stranded-work.md`
   (key `programme.stranded-work`), `.adr.yaml`, `.adr/records/HEADS.md`,
   `features/work-programme-tickets.md`,
   `claude-plugin/skills/programme/SKILL.md`, `changes/stranded-work.md`
@@ -245,9 +245,9 @@ Before (ticket, 2026-12-24, relais alone): 6 open PRs with a gone owner, about
 ## Implementation review
 
 Phase 1 only, tree `1cc375af8d90`, round 1: five seats, all
-`approve-with-changes`; no delta was run. No finding is fixed. deliberate:
-deferred, since nothing calls Phase 1 yet and Phase 2 needs a fresh round.
-All are to be fixed before Phase 2's first commit that calls this code:
+`approve-with-changes`; no delta was run. Findings 1 to 8 were fixed before
+Phase 2 (`fix(programme): stranded work reads what it missed`), and 9 is in the
+Decision log:
 
 1. **Owner states** (implementation-review high, backend blocking): the board
    also emits `cleared`, `stale` and `unknown`, and one of them fails the whole
@@ -272,6 +272,52 @@ All are to be fixed before Phase 2's first commit that calls this code:
 9. **This plan** (low): record three departures from the class table: a closed
    PR beside an open one still pushes, `MergedWithMore`, and the hold on an
    unreadable `merge-after:`.
+
+### Phases 2 and 3
+
+Tree `79d2c5585ff8`, round 1, 2026-12-25: implementation-review (opus),
+backend, lang:rust, unix and tui (sonnet), all `approve-with-changes`. Delta on
+the rebased tree `b9a5bc041148`: the same five verdicts, no new blocker. No code
+finding is fixed or reproduced yet. deliberate: deferred, since the ticket is
+held and this push opens no PR. Four seats agree; implementation-review does
+not waive 2 and 4 even for this push, made because a held ticket's launch rules
+ask for its branch on origin. All are to be settled before the PR. Phase 3 stays
+unticked and the Observed column empty until then:
+
+1. **A refused step is silent** (backend, rust, unix high): a failing process or
+   head probe and a land aimed at the wrong ref come back as `Refused`, so the
+   pass exits 0 with no failure line (`act.rs:137-182`,
+   `repository.rs:359-365`). Give them their own variant, reported, exit 1, and
+   match `Outcome` exhaustively.
+2. **A lost event is never said again** (implementation-review blocking,
+   backend): a hold, or the third unread, is recorded even when its append to
+   `events.jsonl` failed, so no page comes (`pass.rs:183-187`,
+   `repository.rs:160-171,323-327`). Record only after the append.
+3. **`finish` over the daily cap stops every launch** (implementation-review
+   high): `finish_waiting` counts at the cap, against "never stops them"
+   (`drive/events.rs`; `intake/tests.rs` expects 1 and should expect 0).
+4. **`driven_slugs` drops `read_dir` errors** (blocking): `follow-ups` then
+   takes every map's branches (`drive/intake.rs:156-163`).
+5. **`--dry-run` fetches with `--prune`** (unix, medium): skip it or say it.
+6. **Bare hand run writes everywhere with no `--yes`** (tui, medium;
+   `cli.args.confirm-danger`); unix accepts the plan's choice. To decide.
+7. **Signals** (unix, medium): say at the first Ctrl-C that the step is
+   finishing; list exits 130 and 143 in `--help`.
+8. **An old `Wait` or `Hold` entry** (backend, low) mutes the `ended` event when
+   the repository has not been read for days (`drive/intake.rs:76`).
+9. **Words** (tui): the page for a `merge-after` hold names a `held:` line that
+   does not exist; an unreadable repository suggests the command that just
+   failed; the listing says "no branch" after failed reads or a stop; the summary passes 80
+   columns; the lock refusal names a log a hand run does not write.
+10. **Types and names** (rust, low; implementation-review): `Rebased` as one
+    `Option<String>`, `Line.kind` as `Event`, two output parameters
+    (`body.rs:204`, `intake.rs:134`), placeholder names (`forge.rs:353,516`,
+    `probe.rs:379`, `notify.rs:745`), the discard reason to put on the
+    discard's line (`act.rs:332`), the `run_events` comment, and the open ticket's hold keyed
+    without its head, for the Decision log.
+
+To check by hand: whether `greengate land --force` pins its lease to the judged
+head; a SIGTERM during a real rebase; a rebase land whose read-back fails.
 
 ## Decision log
 
@@ -299,5 +345,9 @@ All are to be fixed before Phase 2's first commit that calls this code:
 - 2026-12-24 — the rebase branch is `relais-salvage/…`, not `salvage/…`: the
   clean-up of a killed pass deletes by that prefix, and must never meet a
   person's own branch. decided-by: agent (ADR-0080)
+- 2026-12-25 — a `finish` run takes an event-run place (ADR-0022 on main) and
+  none of the ticket places, which would count it twice; this replaces the
+  body's "takes one place of the host's free count". decided-by: agent
+  (ADR-0080)
 
 <!-- panel: repos=relais adds=contract reviewers=architect,backend,lang:rust,po,tui,unix body-sha=dea093a5cb5b -->
