@@ -223,9 +223,11 @@ kept reason.
 | Check | Expected | Actual |
 |---|---|---|
 | fmt, clippy `-D warnings` on `relais` | clean | clean |
-| unit tests `file_inbox` | pass | 22 passed |
-| `--test it programme_file_inbox` | pass | 8 passed |
-| `--test it programme_ids`, unmodified | pass | passed, in a run of 32 with the 8 above |
+| unit tests `file_inbox` | pass | passed |
+| `--test it programme_file_inbox` | pass | 9 passed |
+| the repository's pre-commit gates (`greengate`, run by the commit) | pass | passed: fmt, clippy, the cycle checks, the whole test suite |
+| SIGINT while `gh pr create` hangs | exit 130 at once; the rerun opens the pull request and reserves nothing | as expected (integration test, a real signal) |
+| `--test it programme_ids`, unmodified | pass | passed, in a run of 33 with the 9 above |
 | two lines, bare origin | two tickets on the pushed branch, one `gh pr create`, empty inbox; a second run reserves nothing | as expected (integration test) |
 | unreachable origin | exit 23, inbox unchanged | as expected (integration test) |
 | `gh` fails once | exit 1; the rerun opens the pull request with no new commit | as expected (integration test) |

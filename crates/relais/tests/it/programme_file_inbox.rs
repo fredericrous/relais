@@ -6,7 +6,8 @@ use crate::common;
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::Output;
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 use greenlift_core::git::git_command;
 use greenlift_core::procs::LockFile;
@@ -29,6 +30,7 @@ fi
 case "$2" in
   list) echo '[]' ;;
   create)
+    if [ -e "$root/gh-hangs" ]; then touch "$root/gh-started"; sleep 300; fi
     if [ -e "$root/gh-fails" ]; then echo 'gh: server error' >&2; exit 1; fi
     echo 'https://forge.example/pr/1' ;;
 esac
@@ -106,9 +108,14 @@ impl World {
     }
 
     fn file_inbox(&self, extra: &[&str]) -> Output {
+        self.command(extra).output().expect("relais runs")
+    }
+
+    fn command(&self, extra: &[&str]) -> Command {
         let path = std::env::var_os("PATH").unwrap_or_default();
         let shims = std::iter::once(self.root.join("bin")).chain(std::env::split_paths(&path));
-        common::relais(BIN)
+        let mut command = common::relais(BIN);
+        command
             .env("PATH", std::env::join_paths(shims).expect("PATH"))
             .env("RELAIS_STATE_DIR", self.root.join("state"))
             .env("RELAIS_SESSION_ID", "aaaaaaaa-test")
@@ -116,9 +123,8 @@ impl World {
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .args(["programme", "file-inbox", "--dir"])
             .arg(self.repo())
-            .args(extra)
-            .output()
-            .expect("relais runs")
+            .args(extra);
+        command
     }
 
     fn refs(&self, under: &str) -> Vec<String> {
@@ -297,4 +303,50 @@ fn a_reservation_marked_file_inbox_is_taken_over_by_the_rerun() {
         "{}",
         text(&out.stdout)
     );
+}
+
+#[test]
+fn a_sigint_stops_a_hung_gh_and_the_rerun_opens_the_pull_request() {
+    let world = World::new("sigint", TWO);
+    let hang = world.root.join("gh-hangs");
+    std::fs::write(&hang, "").expect("flag");
+    let child = world
+        .command(&[])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("relais starts");
+    let waited = Instant::now();
+    while !world.root.join("gh-started").exists() {
+        assert!(waited.elapsed() < Duration::from_secs(120), "gh never ran");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let signalled = Instant::now();
+    let sent = Command::new("kill")
+        .args(["-INT", &child.id().to_string()])
+        .status()
+        .expect("kill");
+    assert!(sent.success());
+    let out = child.wait_with_output().expect("relais ends");
+    assert_exit(&out, 130);
+    // Well under the 120 s `gh` deadline and the 300 s the child sleeps.
+    assert!(signalled.elapsed() < Duration::from_secs(60));
+    let said = text(&out.stderr);
+    assert!(
+        said.contains("the filed tickets are not published"),
+        "{said}"
+    );
+    assert!(said.contains("no line is left unfiled"), "{said}");
+    assert!(
+        said.contains("resume: relais programme file-inbox"),
+        "{said}"
+    );
+
+    std::fs::remove_file(&hang).expect("unhang");
+    let reserved = world.refs("refs/programmes/ids/");
+    let again = world.file_inbox(&[]);
+    assert_exit(&again, 0);
+    assert!(text(&again.stderr).contains("pr: https://forge.example/pr/1"));
+    assert_eq!(world.refs("refs/programmes/ids/"), reserved);
 }

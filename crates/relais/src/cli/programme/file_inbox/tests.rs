@@ -9,6 +9,14 @@ use greenlift_programme::programme::ids::Reserved;
 
 use super::*;
 
+/// How the fake's publish ends.
+#[derive(Debug, Clone, Copy, Default)]
+enum PublishEnd {
+    #[default]
+    Opened,
+    Refused,
+}
+
 #[derive(Default)]
 struct Fake {
     tickets: Vec<(String, String)>,
@@ -19,7 +27,7 @@ struct Fake {
     unreachable_from: Option<usize>,
     fail_commit: bool,
     panic_after_commit: bool,
-    fail_publish: bool,
+    publish_end: PublishEnd,
     /// Raised while publishing, as a signal would be.
     signal_on_publish: Option<Rc<Cell<bool>>>,
     /// Appended to this file while a ticket is committed.
@@ -109,14 +117,16 @@ impl InboxPort for Fake {
         if let Some(signal) = &self.signal_on_publish {
             signal.set(true);
         }
-        if self.fail_publish {
-            return Err(PortError("push refused".into()));
+        match self.publish_end {
+            PublishEnd::Refused => Err(PortError("push refused".into())),
+            PublishEnd::Opened => {
+                self.unpublished = 0;
+                Ok(Publication {
+                    published: Published::PullRequest("https://forge/pr/1".into()),
+                    worktree_left: None,
+                })
+            }
         }
-        self.unpublished = 0;
-        Ok(Publication {
-            published: Published::PullRequest("https://forge/pr/1".into()),
-            worktree_left: None,
-        })
     }
 }
 
@@ -376,11 +386,11 @@ fn lines_of_one_name_and_different_text_are_each_filed() {
     assert_eq!((fake.reserved, fake.tickets.len()), (2, 3));
 }
 
-fn run_signalled_during_publish(fail_publish: bool) -> (CliOutcome, Vec<String>) {
-    let world = World::new(&format!("publish-{fail_publish}"), TWO);
+fn run_signalled_during_publish(publish_end: PublishEnd) -> (CliOutcome, Vec<String>) {
+    let world = World::new(&format!("publish-{publish_end:?}"), TWO);
     let signal = Rc::new(Cell::new(false));
     let mut fake = Fake {
-        fail_publish,
+        publish_end,
         signal_on_publish: Some(Rc::clone(&signal)),
         ..Fake::default()
     };
@@ -393,14 +403,15 @@ fn run_signalled_during_publish(fail_publish: bool) -> (CliOutcome, Vec<String>)
 
 #[test]
 fn a_signal_during_a_publish_that_succeeds_interrupts_the_run() {
-    let (outcome, said) = run_signalled_during_publish(false);
+    let (outcome, said) = run_signalled_during_publish(PublishEnd::Opened);
     assert_eq!(outcome, CliOutcome::Sigint);
+    assert!(said.contains(&"relais: interrupted; no line is left unfiled".to_string()));
     assert!(said.contains(&"resume: relais programme file-inbox".to_string()));
 }
 
 #[test]
 fn a_signal_during_a_publish_that_fails_interrupts_the_run() {
-    let (outcome, said) = run_signalled_during_publish(true);
+    let (outcome, said) = run_signalled_during_publish(PublishEnd::Refused);
     assert_eq!(outcome, CliOutcome::Sigint);
     assert!(said.iter().any(|line| line.contains("push refused")));
     assert!(said.contains(&"file-inbox filed=2 already=0 kept=0".to_string()));
@@ -410,7 +421,7 @@ fn a_signal_during_a_publish_that_fails_interrupts_the_run() {
 fn a_failed_publish_still_prints_the_summary() {
     let world = World::new("unpublished", TWO);
     let mut fake = Fake {
-        fail_publish: true,
+        publish_end: PublishEnd::Refused,
         ..Fake::default()
     };
     let (outcome, talk) = world.run(&mut fake);
@@ -418,4 +429,52 @@ fn a_failed_publish_still_prints_the_summary() {
     assert!(talk
         .said
         .contains(&"file-inbox filed=2 already=0 kept=0".to_string()));
+}
+
+/// Stdout is closed, as when the reader of a pipe left.
+#[derive(Default)]
+struct ClosedStdout(Captured);
+
+impl Talk for ClosedStdout {
+    fn data(&mut self, _text: &str) -> Result<(), CliError> {
+        Err(port_failure(PortError("stdout is closed".into())))
+    }
+
+    fn say(&mut self, text: &str) {
+        self.0.say(text);
+    }
+}
+
+#[test]
+fn a_closed_stdout_does_not_hide_a_failed_publish() {
+    // No line to file: the commits of an earlier run wait to be published.
+    let world = World::new("closed-stdout", "");
+    let mut fake = Fake {
+        unpublished: 1,
+        publish_end: PublishEnd::Refused,
+        ..Fake::default()
+    };
+    let settings = Settings {
+        format: Format::Json,
+        ..world.settings()
+    };
+    let error = file(&mut fake, &settings, &mut ClosedStdout::default(), &|| None)
+        .expect_err("the publish failed");
+    assert!(error.to_string().contains("push refused"), "{error}");
+}
+
+#[test]
+fn the_body_of_a_filed_line_holds_it_as_its_question() {
+    let text = "Fix the queue. It stalls: \"why\"";
+    let line = parse_line(&format!("2026-12-24 aaaaaaaa {text}")).expect("a line");
+    let wanted = Wanted {
+        asked: asked(&line.text).expect("a name"),
+        line,
+        slug: "follow-ups".into(),
+        slug_from: SlugFrom::Flag,
+    };
+    assert_eq!(
+        question_of(&body_of(&wanted, "demo")).as_deref(),
+        Some(text)
+    );
 }

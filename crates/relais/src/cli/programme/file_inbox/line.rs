@@ -4,7 +4,7 @@
 use chrono::NaiveDate;
 
 use super::super::inbox::InboxLine;
-use super::super::ticket::name_slug;
+use super::super::ticket::{name_slug, QUESTION_HEADING};
 
 /// Days after which any session may file another session's line.
 const ORPHAN_DAYS: i64 = 2;
@@ -94,7 +94,7 @@ pub(super) const FOOTER: &str = "Filed from the inbox line of ";
 pub(super) fn question_of(body: &str) -> Option<String> {
     let mut lines = body
         .lines()
-        .skip_while(|line| line.trim_end() != "## Question")
+        .skip_while(|line| line.trim_end() != QUESTION_HEADING)
         .skip(1)
         .skip_while(|line| line.trim().is_empty());
     let first = lines.next()?;

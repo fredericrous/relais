@@ -53,13 +53,16 @@ pub(super) struct Ticket<'a> {
     pub(super) blocked_by: &'a [String],
 }
 
+/// The section a ticket states its question under.
+pub(super) const QUESTION_HEADING: &str = "## Question";
+
 /// The text of the new ticket file.
 pub(super) fn ticket_text(ticket: &Ticket<'_>, repo_name: &str) -> String {
     let due = ticket
         .due
         .map_or_else(String::new, |date| format!("due = \"{date}\"\n"));
     format!(
-        "+++\ntype = \"{}\"\nmode = \"{}\"\nstatus = \"open\"\nblocked_by = {}\nrepos = [\"{}\"]\n{due}+++\n# {}\n\n## Question\n\n",
+        "+++\ntype = \"{}\"\nmode = \"{}\"\nstatus = \"open\"\nblocked_by = {}\nrepos = [\"{}\"]\n{due}+++\n# {}\n\n{QUESTION_HEADING}\n\n",
         ticket.kind,
         ticket.mode,
         toml_list(ticket.blocked_by),

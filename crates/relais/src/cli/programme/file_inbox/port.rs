@@ -12,7 +12,7 @@ use std::time::Duration;
 use chrono::NaiveDate;
 
 use greenlift_core::git::git_command;
-use greenlift_core::procs::{self, interrupt, Captured, Ended};
+use greenlift_core::procs::{self, Captured, Ended};
 use greenlift_programme::programme::ids::{
     self, id_state, IdState, Landed, Request, Reservation, Reserved,
 };
@@ -109,6 +109,8 @@ pub(super) struct GitInboxPort {
     pub(super) date: String,
     /// What reservations are aged against.
     pub(super) today: NaiveDate,
+    /// Raised by a signal: stops a push or `gh`, never a commit.
+    pub(super) cancel: &'static AtomicBool,
     pub(super) allocate: Allocate,
 }
 
@@ -343,6 +345,46 @@ impl GitInboxPort {
         Ok(tickets)
     }
 
+    /// The first branch of the remote whose history touched the ticket.
+    /// `ids::branch_holding` answers "none" when git fails; here that would
+    /// file the ticket a second time, so a failure is an error.
+    fn branch_holding(&self, slug: &str, stem: &str) -> Result<Option<String>, PortError> {
+        let touched = git(
+            &self.repo,
+            &[
+                "log",
+                &format!("--remotes={}", self.remote),
+                "-1",
+                "--format=%H",
+                "--",
+                &ticket_path(slug, stem),
+            ],
+            LOCAL_DEADLINE,
+        )?;
+        let commit = touched.trim();
+        if commit.is_empty() {
+            return Ok(None);
+        }
+        let containing = git(
+            &self.repo,
+            &[
+                "branch",
+                "-r",
+                "--format=%(refname:short)",
+                "--contains",
+                commit,
+            ],
+            LOCAL_DEADLINE,
+        )?;
+        let prefix = format!("{}/", self.remote);
+        Ok(containing
+            .lines()
+            .filter_map(|name| name.trim().strip_prefix(prefix.as_str()))
+            .filter(|name| *name != "HEAD")
+            .min()
+            .map(str::to_string))
+    }
+
     /// The branch checked out in the inbox worktree, once it is known to be
     /// a worktree of this repository.
     fn worktree_branch(&self) -> Result<String, PortError> {
@@ -418,7 +460,7 @@ impl GitInboxPort {
     fn gh(&self, args: &[&str]) -> Result<Finished, PortError> {
         let mut command = Command::new("gh");
         command.current_dir(&self.worktree).args(args);
-        run(command, "gh", GH_DEADLINE, Some(interrupt::flag()))
+        run(command, "gh", GH_DEADLINE, Some(self.cancel))
     }
 
     /// The open pull request of `branch`, opened when there is none.
@@ -490,7 +532,7 @@ impl GitInboxPort {
         let mut push = git_command(&self.worktree);
         push.args(["push", "--quiet", "--set-upstream", &self.remote, branch])
             .env("GIT_SSH_COMMAND", ssh_command());
-        checked(push, "git push", PUSH_DEADLINE, Some(interrupt::flag()))?;
+        checked(push, "git push", PUSH_DEADLINE, Some(self.cancel))?;
         self.pull_request(branch)
     }
 }
@@ -535,7 +577,7 @@ impl InboxPort for GitInboxPort {
             if committed || !is_stem_of(&reservation.stem, name_slug) {
                 continue;
             }
-            let branch = ids::branch_holding(&self.repo, &self.remote, slug, &reservation.stem);
+            let branch = self.branch_holding(slug, &reservation.stem)?;
             match standing(reservation, branch, self.today) {
                 Standing::OnBranch { stem, branch } => {
                     let reference = format!("refs/remotes/{}/{branch}", self.remote);
@@ -630,6 +672,8 @@ mod tests {
 
     use super::*;
 
+    static NEVER: AtomicBool = AtomicBool::new(false);
+
     fn port_on(repo: &Path) -> GitInboxPort {
         GitInboxPort {
             repo: repo.to_path_buf(),
@@ -639,6 +683,7 @@ mod tests {
             session8: "aaaaaaaa".into(),
             date: "2026-12-24".into(),
             today: NaiveDate::from_ymd_opt(2026, 12, 24).expect("date"),
+            cancel: &NEVER,
             allocate: Box::new(|_| {
                 Err(ids::Failure::Local {
                     cause: "unused".into(),
@@ -655,6 +700,9 @@ mod tests {
         assert!(outside.map_state("follow-ups").is_err());
         assert!(outside.held("follow-ups", "fix-it").is_err());
         assert!(outside.branch_exists("main").is_err());
+        assert!(outside
+            .branch_holding("follow-ups", "amber-otter-fix-it")
+            .is_err());
 
         git(&scratch, &["init", "-q"], LOCAL_DEADLINE).expect("init");
         let empty = port_on(&scratch);

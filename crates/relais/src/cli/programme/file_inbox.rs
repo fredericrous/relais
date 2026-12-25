@@ -156,7 +156,7 @@ impl std::fmt::Display for Reason {
             Self::NoOpenMap {
                 slug,
                 from: SlugFrom::Line,
-            } => write!(f, "no open map {slug}"),
+            } => write!(f, "no open map {slug} (name an open one in the line)"),
         }
     }
 }
@@ -591,16 +591,24 @@ fn preview<P: InboxPort>(
 }
 
 fn interrupted(signal: Interrupt, settings: &Settings, talk: &mut impl Talk) -> CliOutcome {
-    let claimed = inbox::claimed_path(&settings.common_dir);
-    let unfiled = if claimed.exists() {
-        claimed
-    } else {
-        inbox::inbox_path(&settings.common_dir)
-    };
-    talk.say(&format!(
-        "relais: interrupted; unfiled lines are in {}",
-        unfiled.display()
-    ));
+    let unfiled = [
+        inbox::claimed_path(&settings.common_dir),
+        inbox::inbox_path(&settings.common_dir),
+    ]
+    .into_iter()
+    // A file that cannot be read may hold lines, so it is named too.
+    .find(|path| {
+        read_optional(path).map_or(true, |text| {
+            !lines_of(text.as_deref().unwrap_or_default()).is_empty()
+        })
+    });
+    talk.say(&match unfiled {
+        Some(path) => format!(
+            "relais: interrupted; unfiled lines are in {}",
+            path.display()
+        ),
+        None => "relais: interrupted; no line is left unfiled".to_string(),
+    });
     talk.say(&format!("resume: {}", settings.rerun));
     match signal {
         Interrupt::Int => CliOutcome::Sigint,
@@ -739,17 +747,15 @@ fn publish<P: InboxPort>(
     port: &mut P,
     settings: &Settings,
     talk: &mut impl Talk,
-) -> Result<Option<String>, CliError> {
-    let Some(branch) = port.pending_branch().map_err(port_failure)? else {
+) -> Result<Option<String>, PortError> {
+    let Some(branch) = port.pending_branch()? else {
         return Ok(None);
     };
     talk.say(&format!("publishing {branch}"));
     let Publication {
         published,
         worktree_left,
-    } = port
-        .publish()
-        .map_err(|error| port_failure(PortError(format!("{error}\nrerun:\n{}", settings.rerun))))?;
+    } = port.publish()?;
     if let Some(warning) = worktree_left {
         talk.say(&format!("relais: {warning}"));
     }
@@ -827,15 +833,20 @@ fn file<P: InboxPort>(
     }
     let published = publish(port, settings, talk);
     let url = published.as_ref().ok().and_then(|url| url.as_deref());
-    conclude(talk, settings.format, &tally, url)?;
+    // Judged last: a closed stdout must not hide a failed publish.
+    let concluded = conclude(talk, settings.format, &tally, url);
     // A signal during the push or `gh` is the outcome, however they ended.
     if let Some(signal) = cancel() {
         if let Err(error) = &published {
-            talk.say(&format!("relais: {error}"));
+            talk.say(&format!(
+                "relais: the filed tickets are not published: {error}"
+            ));
         }
         return Ok(interrupted(signal, settings, talk));
     }
-    published?;
+    published
+        .map_err(|error| port_failure(PortError(format!("{error}\nrerun:\n{}", settings.rerun))))?;
+    concluded?;
     if tally.forge_kept > 0 {
         talk.say(&format!("rerun: {}", settings.rerun));
     }
@@ -903,6 +914,7 @@ pub(crate) fn file_inbox_command(args: &FileInboxArgs<'_>) -> Result<CliOutcome,
         session8: session8.clone(),
         date: now.format("%Y-%m-%d").to_string(),
         today: now.date_naive(),
+        cancel: interrupt::flag(),
         allocate: Box::new(move |request| ids::reserve(request, &mut pairs, &mut nonces)),
     };
     let settings = Settings {
