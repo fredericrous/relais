@@ -1,0 +1,140 @@
+---
+status: active
+branch: prog/follow-ups/cool-heron-a-driver-clear-test-times-out-waiting-for-t2-to
+repos: [relais]
+adrs: []
+ticket: relais:follow-ups/cool-heron-a-driver-clear-test-times-out-waiting-for-t2-to
+plan-id: p-01MAPMX8CM558FZKSTR0FDDH0P
+---
+# A hand launch waits for its repository
+
+## Review panel
+
+👉 **Decide:** none — approved by the programme's approval (ticket session, ADR-0080).
+📍 relais · 1 phase · next: Phase 1. Panel: backend, lang:rust, tui, unix (sonnet); ⚠ codex: usage limit until 2026-12-26.
+**Changed by review:** pause and closure re-read after the wait; clone time not counted; a `next:` line; signal tests.
+**Verdicts:** 2 approve, 2 approve-with-changes; 2 carried into implementation; words 795 → 1019 (×1.28, all fixes of findings); remove 0, merge 0.
+📄 Full reviews: [reviews](2026-12-25-launch-waits-for-repository.reviews.md)
+
+## Picture
+
+```
+now     launch t1  [lock alpha .... claim moves] session t1 starts
+        launch t2  try lock alpha: held -> exit 1, "try again shortly"
+        the test   waits 60 s for t2.started, then "timed out"
+
+after   launch t1  [lock alpha .... claim moves] session t1 starts
+        launch t2  wait (up to 60 s) ...... [lock alpha ...] t2 starts
+        the test   a launcher that exits early fails it, with its stderr
+```
+
+Two hand launches on one repository at the same moment: why the second one
+starts nothing today, and what it does after.
+
+## Goal
+
+`a_driver_clears_with_three_running_and_the_next_one_adopts_them` stops timing
+out at `waiting for t2 to start`. The cause is in the product, not in the
+test: `relais programme launch` takes `orchestrator/repo-<key>.lock` with one
+try (`Cloner::bring_back`) and, when a concurrent launch on the same repository
+holds it, starts nothing and exits 1. The lock came with t71 (`157863c657`). The
+test starts three launches at once and reads no launcher's output, so a refused
+one looks like a slow one.
+
+Reproduced before this plan: with the lock held by another process, `launch t2`
+exits 1 every time and `t2.started` never appears; with nothing forced, 31 of
+180 launches were refused over 60 worlds, 8 at a time.
+
+## Non-goals
+
+- The drive: it still tries once and skips the ticket until its next pass.
+- `relais programme repos clone`: still one try.
+- The claim lock's 2 s bound (`LOCK_WAIT`). It timed out only with 24 worlds
+  at a time on this 12-core host. Verification counts it apart.
+- A longer timeout in the test.
+
+## Code review
+
+- relais: backend, lang:rust, unix, tui
+
+## Behaviour
+
+1. `launch` (`Asker::Person`), and so `relaunch`, waits for each repository lock
+   it needs, polling every 50 ms, for at most 60 s of waiting over all of them;
+   time spent cloning does not count. It says so once per repository it waits
+   on, on stderr, with the time left:
+   `relais: alpha is in use by a removal or another start; waiting up to 60 s`.
+2. When the wait ends with the lock still held, the launch ends as today: the
+   `t2 not launched: alpha is in use …; try again shortly` line, exit 1, nothing
+   claimed, and now a `next:` line with the launch as given
+   (`retry_as_given`). A launch keeps its repository locks while it waits for
+   `starts.lock`, so a second one can end this way behind a healthy one, and one
+   launch can wait up to 60 s for each of the two.
+3. `SIGINT` and `SIGTERM` end the wait at once, with the existing
+   `interrupted; nothing was claimed` line and exit status. The wait is a helper
+   in `repos.rs` that takes the time left and a notice callback. It only reads
+   `interrupt::pending()`; `hold_repositories` owns the deferral, around the
+   clone too.
+4. What was read before the wait is not trusted after it. The kill switch is
+   read again on every path, not only when a host place is asked for, and `now`
+   is read again before the driver's claim is checked. A launch that waited also
+   reads the programme again: a pause set meanwhile refuses as `refuse_paused`
+   does, and a ticket closed meanwhile is refused as not open.
+5. No deadlock. Every launch locks repositories in sorted order and takes
+   `starts.lock` after them; `relaunch` lets `starts.lock` go before it
+   launches; the drive holds `starts.lock` and only tries a repository. Every
+   wait has its bound.
+6. The test's start waits watch the launcher too: one that exits before its
+   session started fails the test at once, with its exit status and stderr. A
+   start wait that times out stops the launchers and prints their stderr too.
+
+## Phases
+
+- [ ] Phase 1 — the wait, its tests and the note:
+  `crates/relais/src/cli/programme/repos.rs`,
+  `crates/relais/src/cli/programme/launch.rs`,
+  `crates/relais/src/cli/mod.rs` (the `launch` and `relaunch` help: both
+  waits, 120 s in all before any clone or session),
+  `crates/relais/tests/programme_repos.rs`,
+  `crates/relais/tests/programme_clear.rs`,
+  `changes/launch-waits-for-repository.md`; then the ticket's Resolution.
+
+## Tests
+
+- `programme_repos.rs`: a hand launch started while the test holds the lock
+  prints the waiting line once; the test lets go after reading it; the launch
+  exits 0 and its session ran. Red before the fix, every time.
+- `repos.rs` unit: a lock held past a short wait answers `InUse` and says so
+  once; the drive's asker answers at once and says nothing.
+- `programme_repos.rs`, each launch started with the lock held and acted on
+  after its waiting line: `SIGINT`, then `SIGTERM`, exits 130 and 143 with no
+  session; a kill switch, a pause and a ticket close, each set before the lock
+  is let go, start no session.
+
+## Verification
+
+| Check | Expected | Observed |
+| --- | --- | --- |
+| before: `launch t2` with the lock held elsewhere, 3 times | exit 1, t2 never starts | exit 1, 3 of 3 |
+| before: 60 worlds, 8 at a time, 3 launches each | refusals | 31 of 180 |
+| the new integration test without the fix | red | |
+| the same 60 worlds, 8 at a time, after | none refused | |
+| 24 worlds at a time, after | no repository refusal; claim-lock timeouts counted | |
+| the clear test 200 times in a row beside a CPU load | 200 pass; time per run no worse than before (7.3 to 8.6 s) | |
+| longest launch over the 60 worlds, 8 at a time | well under 60 s | |
+| SIGINT and SIGTERM during the wait | exit 130 and 143 at once, nothing claimed | |
+| kill switch, pause or ticket close during the wait | each refuses, no session starts | |
+
+## Rollback
+
+Revert the commit: a launch tries once again.
+
+## Decision log
+
+- 2026-12-25: wait in `launch` over starting the test's launches one after the
+  other, because a driver that starts three tickets at once meets the same
+  refusal. decided-by: agent (ADR-0080).
+- 2026-12-25: wait over a shared lock for launches, because the holder may also
+  clone, which must stay exclusive.
+
+<!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=2f2661da913a -->
