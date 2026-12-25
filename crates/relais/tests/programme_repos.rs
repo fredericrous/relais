@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use greenlift_core::git::git_command;
+use greenlift_core::procs::LockFile;
 use greenlift_core::test_support::{short_temp_dir, TempDir};
 use greenlift_programme::programme::repos::{Entry, Removed, Repos};
 
@@ -940,6 +941,36 @@ fn a_kill_switch_set_during_a_relaunchs_wait_starts_nothing() {
     assert_eq!(code, 3, "{stdout}{stderr}");
     assert!(stdout.contains("launch_failed"), "{stdout}{stderr}");
     assert!(stderr.contains("orchestrator stopped"), "{stderr}");
+    assert_no_session(&world, &stderr);
+}
+
+/// The claim `relaunch` took goes back, so a `launch` retry would be refused.
+#[test]
+fn a_relaunch_whose_launch_fails_names_itself_as_the_retry() {
+    let (world, alpha) = hand_world("wait-retry");
+    let dir = alpha.join("docs/programmes/p");
+    let dir = dir.to_string_lossy();
+    let relaunch = ["relaunch", "p", "t1", "--dir", &dir, "--session", DRIVER];
+    let mut claims = None;
+    let (code, stdout, stderr) = during_the_wait(&world, &alpha, &relaunch, Lock::LetGo, |_| {
+        let programmes = std::fs::read_dir(world.base.join("state/claims"))
+            .expect("claims")
+            .map(|entry| entry.expect("entry").path().join("p/.lock"));
+        let lock = programmes
+            .into_iter()
+            .find(|lock| lock.exists())
+            .expect("a claim lock");
+        claims = LockFile::try_acquire_private(&lock).expect("lock");
+        assert!(claims.is_some(), "the claim lock is free");
+    });
+    drop(claims);
+    assert_ne!(code, 0, "{stdout}{stderr}");
+    let next: Vec<&str> = stderr
+        .lines()
+        .filter(|line| line.starts_with("next: "))
+        .collect();
+    let retry = format!("next: relais programme relaunch p t1 --dir {dir} --session {DRIVER}");
+    assert_eq!(next, [retry.as_str()], "{stderr}");
     assert_no_session(&world, &stderr);
 }
 

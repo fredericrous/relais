@@ -502,11 +502,7 @@ fn launch(args: &LaunchArgs<'_>, cap: HostCap) -> Result<CliOutcome, CliError> {
         slug,
         id,
         repo: state.repo.clone(),
-        retry: format!(
-            "relais programme launch {slug} {id}{} --driver {driver}{}",
-            dir_argument(dir),
-            place.cluster().map_or("", |_| " --cluster")
-        ),
+        retry: retry_as_given(args, id, &driver),
         reclaim: format!(
             "relais programme claim {slug} {id}{} --session {driver}",
             dir_argument(dir)

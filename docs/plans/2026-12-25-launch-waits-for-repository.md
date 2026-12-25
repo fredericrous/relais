@@ -94,7 +94,7 @@ exits 1 every time and `t2.started` never appears; with nothing forced, 31 of
   `crates/relais/src/cli/programme/repos.rs`,
   `crates/relais/src/cli/programme/launch.rs`,
   `crates/relais/src/cli/mod.rs` (the `launch` and `relaunch` help: both
-  waits, 120 s in all before any clone or session),
+  waits, at most 120 s of waiting, clone time not counted),
   `crates/relais/tests/programme_repos.rs`,
   `crates/relais/tests/programme_clear.rs`,
   `changes/launch-waits-for-repository.md`; then the ticket's Resolution.
@@ -120,10 +120,10 @@ exits 1 every time and `t2.started` never appears; with nothing forced, 31 of
 | the new integration test without the fix | red | red with the wait set to zero: all 6 `wait` tests; with the re-reads off, the pause, close and `relaunch` kill-switch tests |
 | the same 60 worlds, 8 at a time, after | none refused | 0 of 180 refused |
 | 24 worlds at a time, after | no repository refusal; claim-lock timeouts counted | no repository refusal; 16 of 180 ended on the claim lock's 2 s bound |
-| the clear test 200 times in a row beside a CPU load | 200 pass; time per run no worse than before (7.3 to 8.6 s) | 222 of 222 passed beside a CPU load, host load 18 to 50 at the end of each batch, at most 25.4 s; interleaved on a calmer host: 9.7 s before, 10.1 s after, means of 8 runs each |
+| the clear test 200 times in a row beside a CPU load | 200 pass; time per run no worse than before (7.3 to 8.6 s) | 222 of 222 passed beside a CPU load, host load 18 to 50 at the end of each batch, at most 25.4 s; interleaved on a calmer host: 9.7 s before, 10.1 s after, means of 8 runs each; then 36 of 36 on the test as reviewed, host load 52 |
 | longest launch over the 60 worlds, 8 at a time | well under 60 s | 7.1 s for a world's three claims and launches together |
 | SIGINT and SIGTERM during the wait | exit 130 and 143 at once, nothing claimed | 130 and 143, `nothing was claimed`, with the lock still held |
-| kill switch, pause or ticket close during the wait | each refuses, no session starts | exit 3, 8 and 2, no session, no launch record |
+| kill switch, pause or ticket close during the wait | each refuses, no session starts | exit 3, 8 and 2, no session, no launch record; a pause during the `starts.lock` wait: exit 8, the same |
 
 ## Rollback
 
