@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = ["lanky-bay-two-ticks-share-one-fleet"]
 repos = ["relais", "relais-fabric", "homelab"]
 +++
@@ -32,24 +32,38 @@ conformance run; then the rollout of `relais-primary`.
 cases run on `FakeState`), the same conformance run passes against the primary
 in relais-fabric, and the deployed primary is the version that serves the calls.
 
-## Handoff
+## Resolution
 
-2026-12-24 held: relais run `run-663576c9b051c-a91c` ended `budget_exhausted`.
+gist: the primary holds the fleet's shared rows; relais v0.124.0 defines them, and the deployed primary runs the build that serves them.
 
-- **Why.** Its wall clock ran out while a check was queued for a host slot
-  (position 16). Its candidate, tree `d32d33004681`, is commit `25c97c20b` on
-  this branch, byte for byte. relais did not accept it.
-- **What its checks said.** fmt, module-cycles and the child-cycles gates it
-  reached passed. clippy and the full `cargo-test` gate have no verdict:
-  `cargo-test` was cut off after 4091 passing tests and no failure.
-- **relais-fabric.** Phase 3's code is on the branch of the same name there.
-  Its last commit pins the client to a commit of this branch, not to a release.
-- **Not done.** No pull request, merge, release or rollout. The deployed
-  primary does not serve these calls.
-- **Next.** Settle the candidate with a relais `verify` run naming
-  `{"run": "run-663576c9b051c-a91c"}` when the host is quiet; it runs no
-  worker. Once accepted: rebase, land phase 1, then the plan's phases 2 to 5.
-  In phase 3, move the client's pins to the v0.120.0 tag and add `RELAIS_VERSION`,
-  `FABRIC_N` and `locks/v0.120.0.Cargo.lock`.
-- **Also open.** The mutation check (drop the `tenure_epoch` test from
-  `resume`; the resume check must go red) has not been run.
+decided-by: agent (ADR-0080); reopen: set `status = "open"` in this file.
+
+- **relais** (#1411, released in v0.124.0 by #1414). `SharedState` gains ten
+  required calls: the ticket's row, `resume`, an event with no ticket, the node
+  heartbeat, the day's spend, and the one switch and ceiling. `LocalState`
+  answers `NodeDecides`, so one node behaves as before. The types are in
+  `crates/relais/src/shared_state/fleet.rs`; the rules in `docs/shared-state.md`.
+- **The row hangs on the ticket's existing lease**, so two leases can never
+  disagree about who holds it. `resume` compares `tenure_epoch`, the epoch at
+  which the present holder's tenure began.
+- **State transitions stay out of the primary**: the tick that holds the lease
+  decides them, so changing a rule needs no rollout.
+- **relais-fabric** (#19, tag `v0.124.0+fabric.1`). Migration `0005_fleet.sql`,
+  the wire calls and the client. `scripts/conformance.sh`, which runs relais's
+  own suite against the primary on a real Postgres, passes.
+- **Rollout** (homelab #2535, 2026-12-25). Both containers run
+  `sha256:aa4c8a2b839b…`, built from that merge, Ready with 0 restarts after ten
+  minutes; the new tables exist and the leases held before it are kept. No authenticated
+  call was made: the operator door is homelab an-t151.
+
+Left to later tickets, both before any node switches to `external`:
+
+- **One key per ticket.** `claim::repo_key` hashes the local checkout path, so
+  two hosts give one ticket two keys and both could start it. homey-quill must
+  pass a key equal on every node (`docs/shared-state.md`, `repo_key`), with a
+  test where two checkout paths give one key.
+- **The homelab tick's identity.** The heartbeat, the day's spend and the
+  switch are operator-only calls. an-t152 grants only task principals, so no
+  ticket yet gives the homelab tick an identity they accept.
+
+Plan: `docs/plans/2026-12-24-primary-holds-fleet-rows.md`.
