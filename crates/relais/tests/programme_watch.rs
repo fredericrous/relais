@@ -39,25 +39,57 @@ fn git(dir: &Path, args: &[&str]) {
     assert!(out.status.success(), "git {args:?}");
 }
 
-/// Whether `pgrep` runs here and answers 1 for no match: without it every
-/// row is `unknown`, which these tests do not check. Asked once: two tests
-/// asking at the same moment would find each other's `pgrep`. On CI a
-/// missing `pgrep` fails the test instead of skipping it.
-fn pgrep_works() -> bool {
-    static WORKS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    let works = *WORKS.get_or_init(|| {
-        Command::new("pgrep")
-            .args(["-f", "--", "no-process-has-this-9f8e7d"])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|status| status.code() == Some(1))
-    });
-    assert!(
-        works || std::env::var_os("CI").is_none(),
-        "CI has no working pgrep: these tests would check nothing"
+/// A pattern only the `pgrep` that test process `pid` runs has in its
+/// arguments. nextest runs each test in its own process, so a pattern they
+/// shared would make two probes find each other. The closing word keeps pid
+/// 10 from matching pid 101. A `u64`, to hold a pid no host gives.
+fn probe_pattern(pid: u64) -> String {
+    format!("no-process-has-this-9f8e7d-{pid}-end")
+}
+
+/// What `pgrep -f` exits with for `pattern`: 0 a match, 1 none.
+fn pgrep_code(pattern: &str) -> Result<Option<i32>, String> {
+    Command::new("pgrep")
+        .args(["-f", "--", pattern])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|status| status.code())
+        .map_err(|error| error.to_string())
+}
+
+/// Fails the test when `pgrep` does not run here or does not answer 1 for no
+/// match: every row would be `unknown`, and the test would check nothing.
+/// Asked once: two threads asking at the same moment would find each
+/// other's `pgrep`.
+fn require_pgrep() {
+    static ANSWER: std::sync::OnceLock<Result<Option<i32>, String>> = std::sync::OnceLock::new();
+    let pattern = probe_pattern(std::process::id().into());
+    let answer = ANSWER.get_or_init(|| pgrep_code(&pattern));
+    assert_eq!(
+        *answer,
+        Ok(Some(1)),
+        "this test needs a working pgrep: `pgrep -f -- {pattern}` should exit 1, no match"
     );
-    works
+}
+
+#[test]
+fn a_probe_does_not_match_another_test_process() {
+    // First, so that no other thread's probe of this pattern still runs.
+    require_pgrep();
+    let own = u64::from(std::process::id());
+    let others = probe_pattern(own * 1_000_000);
+    let mut decoy = Command::new("sh")
+        .args(["-c", "read _", "sh", &others])
+        .stdin(Stdio::piped())
+        .spawn()
+        .expect("sh");
+    let found = pgrep_code(&others);
+    let matched = pgrep_code(&probe_pattern(own));
+    let _ = decoy.kill(); // the test's own shell
+    let _ = decoy.wait(); // reaping only
+    assert_eq!(found, Ok(Some(0)), "the decoy is alive and seen");
+    assert_eq!(matched, Ok(Some(1)), "another process's probe is not ours");
 }
 
 struct World {
@@ -261,10 +293,7 @@ fn row<'a>(rows: &'a [Value], session: &str) -> &'a Value {
 
 #[test]
 fn a_killed_pid_is_dead_and_end_dead_frees_its_claim() {
-    if !pgrep_works() {
-        eprintln!("skipped: no working pgrep");
-        return;
-    }
+    require_pgrep();
     let world = World::new("killed");
     world.claim_aged();
     world.register(World::gone_pid(), world.s());
@@ -294,10 +323,7 @@ fn a_killed_pid_is_dead_and_end_dead_frees_its_claim() {
 
 #[test]
 fn a_transcript_older_than_30_min_is_silent() {
-    if !pgrep_works() {
-        eprintln!("skipped: no working pgrep");
-        return;
-    }
+    require_pgrep();
     let mut world = World::new("silent");
     world.claim_aged();
     let pid = world.live_pid();
@@ -322,10 +348,7 @@ fn a_transcript_older_than_30_min_is_silent() {
 
 #[test]
 fn a_clean_tombstone_is_ended_and_never_freed() {
-    if !pgrep_works() {
-        eprintln!("skipped: no working pgrep");
-        return;
-    }
+    require_pgrep();
     let world = World::new("tombstone");
     world.claim_aged();
     let ended = world.state.join("claims").join("ended");
@@ -347,10 +370,7 @@ fn a_clean_tombstone_is_ended_and_never_freed() {
 
 #[test]
 fn a_hung_up_session_with_a_fresh_transcript_is_not_freed() {
-    if !pgrep_works() {
-        eprintln!("skipped: no working pgrep");
-        return;
-    }
+    require_pgrep();
     // SIGHUP: the registry file went, the process may linger, and an
     // interactive session has no uuid in its argv.
     let world = World::new("hungup");
@@ -373,10 +393,7 @@ fn a_hung_up_session_with_a_fresh_transcript_is_not_freed() {
 
 #[test]
 fn text_rows_and_an_empty_programme() {
-    if !pgrep_works() {
-        eprintln!("skipped: no working pgrep");
-        return;
-    }
+    require_pgrep();
     let world = World::new("text");
     let repo = world.repo();
     let (out, rows) = world.watch(&[]);
@@ -398,10 +415,7 @@ fn text_rows_and_an_empty_programme() {
 
 #[test]
 fn a_busy_lock_marks_the_dead_session_ended_and_says_so() {
-    if !pgrep_works() {
-        eprintln!("skipped: no working pgrep");
-        return;
-    }
+    require_pgrep();
     let world = World::new("busy");
     world.claim_aged();
     world.register(World::gone_pid(), world.s());
@@ -432,10 +446,7 @@ fn a_busy_lock_marks_the_dead_session_ended_and_says_so() {
 
 #[test]
 fn a_hung_pgrep_is_no_evidence() {
-    if !pgrep_works() {
-        eprintln!("skipped: no working pgrep");
-        return;
-    }
+    require_pgrep();
     let world = World::new("hung");
     world.claim_aged();
     let bin = world.root.join("bin");
@@ -587,10 +598,7 @@ impl World {
 
 #[test]
 fn a_dead_driver_is_resumed_once_then_waits_then_is_given_up_and_freed() {
-    if !pgrep_works() {
-        eprintln!("skipped: no working pgrep");
-        return;
-    }
+    require_pgrep();
     let world = World::new("resume");
     world.claim_aged();
     let cwd = world.root.join("alpha");
@@ -697,10 +705,7 @@ fn a_dead_driver_is_resumed_once_then_waits_then_is_given_up_and_freed() {
 
 #[test]
 fn a_resume_that_exits_non_zero_is_logged_failed_once_by_a_later_tick() {
-    if !pgrep_works() {
-        eprintln!("skipped: no working pgrep");
-        return;
-    }
+    require_pgrep();
     let world = World::new("resume-fails");
     world.claim_aged();
     let cwd = world.root.join("alpha");
@@ -770,10 +775,7 @@ fn a_resume_that_exits_non_zero_is_logged_failed_once_by_a_later_tick() {
 
 #[test]
 fn an_opted_out_driver_is_not_resumed_and_is_freed() {
-    if !pgrep_works() {
-        eprintln!("skipped: no working pgrep");
-        return;
-    }
+    require_pgrep();
     let world = World::new("optout");
     world.claim_aged();
     world.register_in(World::gone_pid(), world.s(), &world.root.join("alpha"));
@@ -798,10 +800,7 @@ fn an_opted_out_driver_is_not_resumed_and_is_freed() {
 
 #[test]
 fn a_driver_with_no_transcript_is_not_resumed_and_is_freed() {
-    if !pgrep_works() {
-        eprintln!("skipped: no working pgrep");
-        return;
-    }
+    require_pgrep();
     let world = World::new("notranscript");
     world.claim_aged();
     world.register_in(World::gone_pid(), world.s(), &world.root.join("alpha"));
@@ -826,10 +825,7 @@ fn a_driver_with_no_transcript_is_not_resumed_and_is_freed() {
 
 #[test]
 fn a_driver_given_up_on_is_freed_on_a_later_tick_too() {
-    if !pgrep_works() {
-        eprintln!("skipped: no working pgrep");
-        return;
-    }
+    require_pgrep();
     let world = World::new("gaveup");
     world.claim_aged();
     world.register_in(World::gone_pid(), world.s(), &world.root.join("alpha"));
@@ -860,10 +856,7 @@ fn a_driver_given_up_on_is_freed_on_a_later_tick_too() {
 
 #[test]
 fn a_driver_with_nowhere_to_run_fails_and_is_freed() {
-    if !pgrep_works() {
-        eprintln!("skipped: no working pgrep");
-        return;
-    }
+    require_pgrep();
     let world = World::new("nocwd");
     world.claim_aged();
     world.register(World::gone_pid(), world.s());
@@ -891,10 +884,7 @@ fn a_driver_with_nowhere_to_run_fails_and_is_freed() {
 /// The lock they would contend on is held by the test instead.
 #[test]
 fn a_held_resume_lock_waits_and_the_resume_outlives_the_watcher() {
-    if !pgrep_works() {
-        eprintln!("skipped: no working pgrep");
-        return;
-    }
+    require_pgrep();
     let world = World::new("lock");
     world.claim_aged();
     world.register_in(World::gone_pid(), world.s(), &world.root.join("alpha"));
@@ -937,10 +927,7 @@ fn a_held_resume_lock_waits_and_the_resume_outlives_the_watcher() {
 
 #[test]
 fn all_lists_every_programme_with_its_slug_and_takes_no_slug() {
-    if !pgrep_works() {
-        eprintln!("skipped: no working pgrep");
-        return;
-    }
+    require_pgrep();
     let mut world = World::new("all");
     world.claim_aged();
     let pid = world.live_pid();
@@ -970,10 +957,7 @@ fn all_lists_every_programme_with_its_slug_and_takes_no_slug() {
 
 #[test]
 fn a_dead_driver_of_a_paused_programme_is_not_resumed_until_the_pause_lifts() {
-    if !pgrep_works() {
-        eprintln!("skipped: no working pgrep");
-        return;
-    }
+    require_pgrep();
     let world = World::new("paused");
     world.claim_aged();
     world.register_in(World::gone_pid(), world.s(), &world.root.join("alpha"));
@@ -1012,10 +996,7 @@ fn a_dead_driver_of_a_paused_programme_is_not_resumed_until_the_pause_lifts() {
 
 #[test]
 fn a_stopped_orchestrator_frees_a_dead_driver_but_does_not_resume_it() {
-    if !pgrep_works() {
-        eprintln!("skipped: no working pgrep");
-        return;
-    }
+    require_pgrep();
     let world = World::new("stopped");
     world.claim_aged();
     world.register_in(World::gone_pid(), world.s(), &world.root.join("alpha"));
@@ -1042,10 +1023,7 @@ fn a_stopped_orchestrator_frees_a_dead_driver_but_does_not_resume_it() {
 
 #[test]
 fn a_recorded_actor_with_no_process_is_unknown_and_end_dead_frees_nothing() {
-    if !pgrep_works() {
-        eprintln!("skipped: no working pgrep");
-        return;
-    }
+    require_pgrep();
     let world = World::new("actor");
     world.claim_aged();
     world.register(World::gone_pid(), world.s());
@@ -1138,10 +1116,7 @@ impl World {
 
 #[test]
 fn a_dead_detached_root_session_is_resumed_once_then_waits_its_ladder() {
-    if !pgrep_works() {
-        eprintln!("skipped: no working pgrep");
-        return;
-    }
+    require_pgrep();
     let world = World::new("root-resume");
     let gone = World::gone_pid();
     world.register_in(gone, world.s(), &world.root.join("alpha"));
@@ -1181,10 +1156,7 @@ fn a_dead_detached_root_session_is_resumed_once_then_waits_its_ladder() {
 
 #[test]
 fn an_attached_root_session_is_left_alone_and_listed() {
-    if !pgrep_works() {
-        eprintln!("skipped: no working pgrep");
-        return;
-    }
+    require_pgrep();
     let world = World::new("root-attached");
     let gone = World::gone_pid();
     world.register_in(gone, world.s(), &world.root.join("alpha"));
@@ -1243,10 +1215,7 @@ fn a_stuck_relay_starts_one_fresh_session_and_a_drive_line_none() {
 
 #[test]
 fn a_stopped_orchestrator_starts_nothing_for_a_root_session() {
-    if !pgrep_works() {
-        eprintln!("skipped: no working pgrep");
-        return;
-    }
+    require_pgrep();
     let world = World::new("root-stopped");
     let gone = World::gone_pid();
     world.register_in(gone, world.s(), &world.root.join("alpha"));
@@ -1275,10 +1244,7 @@ fn a_stopped_orchestrator_starts_nothing_for_a_root_session() {
 
 #[test]
 fn a_root_session_resumed_on_every_step_is_given_up_once() {
-    if !pgrep_works() {
-        eprintln!("skipped: no working pgrep");
-        return;
-    }
+    require_pgrep();
     let world = World::new("root-gave-up");
     let gone = World::gone_pid();
     world.register_in(gone, world.s(), &world.root.join("alpha"));
@@ -1322,13 +1288,13 @@ fn a_root_session_resumed_on_every_step_is_given_up_once() {
 impl World {
     /// A `sleep` with no controlling terminal (a new session, by perl's
     /// `setsid`), as a headless `claude -p` runs; killed when the world
-    /// drops. `None` when perl is missing or the process never execs.
-    fn detached_pid(&mut self) -> Option<u32> {
+    /// drops. Panics when perl is missing or the process never execs.
+    fn detached_pid(&mut self) -> u32 {
         let child = Command::new("perl")
             .args(["-MPOSIX", "-e", "POSIX::setsid(); exec 'sleep', '300'"])
             .stdin(Stdio::null())
             .spawn()
-            .ok()?;
+            .expect("this test needs perl");
         let pid = child.id();
         self.children.push(child);
         // Polls until the exec, which comes after the setsid.
@@ -1337,23 +1303,20 @@ impl World {
             let comm = Command::new("ps")
                 .args(["-o", "comm=", "-p", &pid.to_string()])
                 .output()
-                .ok()?;
+                .expect("ps runs");
             if text(&comm.stdout).trim().ends_with("sleep") {
-                return Some(pid);
+                return pid;
             }
             std::thread::sleep(Duration::from_millis(50));
         }
-        None
+        panic!("perl never ran its `sleep`");
     }
 }
 
 #[test]
 fn a_waiting_headless_session_is_handed_to_one_model_run() {
     let mut world = World::new("root-wait");
-    let Some(pid) = world.detached_pid() else {
-        eprintln!("skipped: no detached process (perl)");
-        return;
-    };
+    let pid = world.detached_pid();
     let start = greenlift_core::procs::start_time(pid).expect("start time");
     world.register_in(pid, world.s(), &world.root.join("alpha"));
     let dir = world.state.join("sessions");
@@ -1443,10 +1406,7 @@ fn a_relay_whose_spawn_fails_is_retried_three_times_then_said_once() {
 #[test]
 fn past_downshift_all_the_root_runs_move_to_the_cheaper_model() {
     let mut world = World::new("root-budget");
-    let Some(pid) = world.detached_pid() else {
-        eprintln!("skipped: no detached process (perl)");
-        return;
-    };
+    let pid = world.detached_pid();
     let orchestrator = world.state.join("orchestrator");
     std::fs::create_dir_all(&orchestrator).expect("dir");
     let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
@@ -1531,8 +1491,8 @@ impl World {
     /// has ended. Its wait began 25 h ago (the line's `at`; the file is
     /// fresh, so the tick still sees it). Returns the run's id and the root
     /// store's runs directory.
-    fn ended_wait_run(&mut self) -> Option<(String, PathBuf)> {
-        let pid = self.detached_pid()?;
+    fn ended_wait_run(&mut self) -> (String, PathBuf) {
+        let pid = self.detached_pid();
         let start = greenlift_core::procs::start_time(pid).expect("start time");
         self.register_in(pid, self.s(), &self.root.join("alpha"));
         let dir = self.state.join("sessions");
@@ -1560,7 +1520,7 @@ impl World {
                     .is_ok_and(|status| status.success())
             });
             if ended && gone {
-                return Some((run, runs));
+                return (run, runs);
             }
             assert!(
                 std::time::Instant::now() < deadline,
@@ -1602,10 +1562,7 @@ fn result_of(run: &str, last: &str) -> String {
 #[test]
 fn a_wait_run_that_ends_held_appends_one_wait_held_line() {
     let mut world = World::new("root-wait-held");
-    let Some((run, runs)) = world.ended_wait_run() else {
-        eprintln!("skipped: no detached process (perl)");
-        return;
-    };
+    let (run, runs) = world.ended_wait_run();
     std::fs::write(
         runs.join(format!("{run}.json")),
         result_of(&run, "HELD needs a secret"),
@@ -1699,10 +1656,7 @@ fn a_wait_run_that_ends_held_appends_one_wait_held_line() {
 #[test]
 fn a_wait_run_with_no_report_stays_unjudged_and_one_done_is_judged_silently() {
     let mut world = World::new("root-wait-done");
-    let Some((run, runs)) = world.ended_wait_run() else {
-        eprintln!("skipped: no detached process (perl)");
-        return;
-    };
+    let (run, runs) = world.ended_wait_run();
     let result = runs.join(format!("{run}.json"));
     for unjudged in [
         result_of(&run, "no last line"),
