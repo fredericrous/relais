@@ -39,3 +39,5 @@ mod task_type_pin;
 mod task_types_cli;
 #[cfg(unix)]
 mod test_tmpdir;
+#[cfg(unix)]
+mod under_load;

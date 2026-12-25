@@ -101,3 +101,7 @@ and `make plugin` after a plugin change. CI runs the full `cargo test` on
 every pull request, and a pull request merges only once that is green. A
 relais run's own verification still runs
 `amont run --stamp pre-commit-cargo-test`.
+
+To run a test on a loaded CPU, use
+`scripts/under-load.sh <burners> <command>`: its load ends with the command.
+Do not start `yes &` by hand; it outlives the shell that started it.
