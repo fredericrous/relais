@@ -1,0 +1,19 @@
+greengate-provenance-v1
+commit 77a95ce2e1cdf0cab8e08e81a29c6c24e018d3a5
+tree 12a9b69c149b1a54dcbff03cfc98fb9a477125a1
+canon 22bfad3f3f77b7f56b186063abf6df84fd873460
+patch fd83183218ebc311ffd86fb94a112a8e0c27c029
+plan docs/plans/2026-12-25-claim-lock-waits-for-progress.md f99c160828e1c8e97b9411604f80f5f267376b8381c6f633a341261a79634961
+review reviewed dfd2bc4c98acc494304b8a45e079761eeeaf6f44288088ca4a68f40376a33ecd
+code-review backend reviewed dfd2bc4c98acc494304b8a45e079761eeeaf6f44288088ca4a68f40376a33ecd
+code-review lang:rust reviewed dfd2bc4c98acc494304b8a45e079761eeeaf6f44288088ca4a68f40376a33ecd
+code-review unix carried b98d22d50c88b241184ef5534c8b901d156a5a6c071880a7c1b448381cd7efb9
+preview not-required
+producer greenbelay 6.38.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAlSxYKaBiiPCjW+pjhk2wOr5VeAmPy6XvGxemNfuzM+
+2YUdZT5g8q3/DFcfqZcCHwyq7SVdsyvNrtoeBrbAlzAw==
+-----END SSH SIGNATURE-----
