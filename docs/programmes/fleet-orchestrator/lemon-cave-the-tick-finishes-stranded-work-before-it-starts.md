@@ -139,23 +139,49 @@ the plan is
    | live owner | 4 | 4 |
    | owner unknown (left alone) | 7279 | 7280 |
 
-   The pass did 35 things: it pushed 1 branch, rebased and landed 3 (the 4
-   `stranded_pushed` lines), opened 12 PRs, reran 5 cancelled runs, and held
-   14 branches (14 `stranded_held` lines), each to be paged once by branch,
-   head and reason (branch and reason only while its ticket is open); that the pages were delivered was not checked. A pass is bounded per repository: one push or
-   land, five new PRs and one merge. The 37 rows over those bounds (13 push,
-   11 rebase and land, 13 open) were left for later passes, which is why the
-   "after" counts fall slowly. Five pushes failed (`greengate land` refused
-   at the gate) and back off for an hour; one was refused because a process
-   still ran in its worktree. It merged nothing: no green PR contained its
-   base before the pass. The
-   two merge rows of the "after" run are PRs this pass pushed: decisions
+   The live pass (`relais programme stranded --yes --json`) exited 1, as a
+   pass with a failed step must. It did 35 things: it pushed 1 branch,
+   rebased and landed 3 (the 4 `stranded_pushed` lines), opened 12 PRs, reran
+   5 cancelled runs, and held 14 branches (14 `stranded_held` lines), each to
+   be paged once by branch, head and reason (branch and reason only while its
+   ticket is open). Whether the pages were delivered was not checked.
+
+   A pass is bounded per repository: one push or land, five new PRs and one
+   merge. The 37 rows over those bounds (13 push, 11 rebase and land, 13
+   open) were left for later passes, which is why the "after" counts fall
+   slowly.
+
+   Five pushes failed, each refused by `greengate land` at the gate, and each
+   used its repository's one push place: duro-app `feat/one-invitation`,
+   greenrack `prog/follow-ups/f456-fold`, greenspotter
+   `prog/follow-ups/fold-inland-lake`, homelab-preview-operator
+   `prog/follow-ups/t114-oidc-secret-name-single-source` and relais
+   `docs/file-admission-ticket`. They back off for an hour, and a second
+   failure on the same head goes to a session. The recorded error is only the
+   gate's banner, not which gate refused. One more push, greenrack
+   `prog/follow-ups/f32-pinned-island-in-system-follower-canvas`, was
+   refused because a process still ran in its worktree.
+
+   "Needs a session" rose by 14, and no row left that class. The new rows:
+   6 branches the pass left alone before (owner live or unknown) now have
+   red checks, 4 PRs this pass opened are conflicting, red or unreviewed,
+   and 4 of the 5 it reran are conflicting or unreviewed. The drive takes them within its caps.
+
+   **Merge: proven by fixtures only.** The pass merged nothing, because no
+   green PR contained its base before it ran, so no live merge was observed.
+   Both merge rows of the "after" run are PRs this pass pushed, decisions
    #925 and sre-agent #171. Both were checked: open, every check green, and
-   the head contains `main`. The 16 PRs and pushes were read back from
-   GitHub and Forgejo at the heads the events name. Before the pass, only 2
-   of the 45 push and open rows were checked by hand, not all of them as
-   the plan asked; the read-back afterwards covered every PR
-   and push.
+   the head contains `main`. A later pass merges them.
+
+   The 16 PRs and pushes were read back from GitHub and Forgejo at the heads
+   the events name. Before the pass, only 2 of the 45 push and open rows were
+   checked by hand, not all of them as the plan asked. The read-back
+   afterwards covered every PR and push.
+
+   **Known gap, still open.** A GitHub `UNKNOWN` mergeability is read as
+   unreadable, and the pass exits 1. It did not occur in these runs: the 6
+   unreadable rows before were one Forgejo timeout, and the "after" run
+   exited 0. Asking once more after a short wait is left for a follow-up.
 
    **Worktrees and GiB freed by the pass: 0.** The pass deletes no worktree
    or branch: an in-base branch is reported, and `worktree-sweep` removes it
