@@ -2214,11 +2214,11 @@ mod host_slots {
         std::fs::remove_dir_all(&slots_dir).ok(); // best-effort: a scratch dir
     }
 
-    /// ADR-0015: once the line is joined, a lock that fails three polls in a
-    /// row ends the wait with its own cause. It is never a spent budget, and
-    /// never runs the command unqueued.
+    /// t45: the line's directory vanishing once under a waiter (a cleaner, a
+    /// sweep) is not an end: the wait joins again, which makes the directory,
+    /// and is admitted.
     #[test]
-    fn an_unreadable_line_after_joining_ends_the_wait_with_its_own_cause() {
+    fn a_line_that_vanishes_once_is_joined_again_and_the_wait_goes_on() {
         let dir = temp_dir("slots-unreadable");
         let slots_dir = slot_dir("unreadable");
         let _held = other_holder(&slots_dir, "xcodebuild");
@@ -2241,6 +2241,51 @@ mod host_slots {
                 std::fs::remove_dir_all(&gone).ok(); // best-effort: breaks the queue
             }
         });
+        let lease = with_slots
+            .admit(&ask(&BTreeMap::new(), 1))
+            .expect("the wait joins the line again and is admitted");
+        drop(lease);
+        let written = std::fs::read_to_string(dir.join("events.jsonl")).expect("events");
+        assert!(written.contains("admission_queue_rejoined"), "{written}");
+        assert!(!written.contains("admission_queue_unreadable"), "{written}");
+    }
+
+    /// ADR-0015: a directory that vanishes and cannot be made again (its
+    /// parent is read-only) ends the wait (t45), with its own cause. It is
+    /// never a spent budget, and never runs the command unqueued.
+    #[test]
+    fn a_line_that_cannot_be_made_again_ends_the_wait_with_its_own_cause() {
+        let dir = temp_dir("slots-unmakeable");
+        let parent = slot_dir("unmakeable");
+        let slots_dir = parent.join("line");
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&slots_dir)
+            .expect("line dir");
+        let _held = other_holder(&slots_dir, "xcodebuild");
+        let gate = Recording::new(gate_with(1));
+        register(&gate.inner, "run-u");
+        let clock = ManualClock::new();
+        let mut with_slots = admission(&gate, "run-u", 1, 4);
+        with_slots.slots = Some(slots_dir.clone());
+        with_slots.sizing = Some(greenharness_slots::Sizing::Fixed(1));
+        with_slots.budgets = budgets_on(&clock, 600);
+        with_slots.poll = Duration::from_millis(5);
+        with_slots.events = Events::for_run_on(
+            "run-u",
+            &dir,
+            greenlift_core::protocol::Wire::to(std::io::sink()),
+        );
+        let (gone, locked) = (slots_dir.clone(), parent.clone());
+        with_slots.sleeper = Advancing::then(&clock, move |number| {
+            if number == 1 {
+                // The line breaks, and with its parent read-only it cannot
+                // be made again.
+                std::fs::remove_dir_all(&gone).ok(); // best-effort: a kept line fails the test below
+                std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o500))
+                    .expect("chmod");
+            }
+        });
         let stop = with_slots
             .admit(&ask(&BTreeMap::new(), 1))
             .err()
@@ -2253,7 +2298,13 @@ mod host_slots {
             "{stop:?}"
         );
         let written = std::fs::read_to_string(dir.join("events.jsonl")).expect("events");
+        assert!(
+            written.contains("admission_queue_rejoin_failed"),
+            "{written}"
+        );
         assert!(written.contains("admission_queue_unreadable"), "{written}");
+        std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o700)).ok(); // best-effort
+        std::fs::remove_dir_all(&parent).ok(); // best-effort: a scratch dir
     }
 
     /// A cancel during a host-slot wait ends it from relais's side of the

@@ -1660,6 +1660,10 @@ mod slots {
         SlotLineEnd,
     };
 
+    /// How many times a wait joins the host slot line again after its
+    /// directory vanished (t45) before it ends as unreadable.
+    const MAX_LINE_REJOINS: u32 = 5;
+
     /// Whether the slot directory can be used, before anything is queued
     /// for. `Ok(None)`: it cannot, which is said once and not fatal, the
     /// host queue being a courtesy to the machine. A weight above the cap
@@ -1744,13 +1748,16 @@ mod slots {
                 outcome,
             );
         };
-        let waiter = match greenharness_slots::Waiter::new_in_on(
-            dir,
-            sizing,
-            ask.weight,
-            holder,
-            admission.machine,
-        ) {
+        let new_waiter = || {
+            greenharness_slots::Waiter::new_in_on(
+                dir,
+                sizing,
+                ask.weight,
+                holder.clone(),
+                admission.machine,
+            )
+        };
+        let mut waiter = match new_waiter() {
             Ok(waiter) => waiter,
             Err(e) => {
                 admission.host_slots_off(&format!("a host slot could not be queued for: {e}"));
@@ -1770,50 +1777,91 @@ mod slots {
         let mut joined_at: Option<usize> = None;
         let mut last_real: Option<(usize, Option<String>)> = None;
         let mut beat_warned = false;
-        // The line's stall clock is the sleeper's: real time in a run, the
-        // test's own clock in a test (f11).
-        let ended = greenharness_slots::wait_in_line_clocked(
-            waiter,
-            bounds,
-            &LineClockOf(admission.sleeper.as_ref()),
-            |_| {},
-            |step| {
-                let (position, behind) = match (step, joined_at) {
-                    (Pause::Waiting(queued), _) => {
-                        let told = placed(queued, &mut last_real);
-                        joined_at = Some(told.0);
-                        told
+        let mut rejoins = 0;
+        let ended = loop {
+            // The line's stall clock is the sleeper's: real time in a run, the
+            // test's own clock in a test (f11).
+            let ended = greenharness_slots::wait_in_line_clocked(
+                waiter,
+                bounds,
+                &LineClockOf(admission.sleeper.as_ref()),
+                |_| {},
+                |step| {
+                    let (position, behind) = match (step, joined_at) {
+                        (Pause::Waiting(queued), _) => {
+                            let told = placed(queued, &mut last_real);
+                            joined_at = Some(told.0);
+                            told
+                        }
+                        (Pause::Retrying { .. }, Some(position)) => (position, None),
+                        // Not joined yet: the slots cannot be used, said once.
+                        (Pause::Retrying { error, .. }, None) => {
+                            admission.host_slots_off(&format!(
+                                "a host slot could not be locked: {error}"
+                            ));
+                            return ControlFlow::Break(Halt::Unusable);
+                        }
+                    };
+                    // The tokens are held while the slots are awaited: say so, so
+                    // the coordinator does not take the lease for abandoned. A beat
+                    // that fails is said once per wait, and the wait goes on.
+                    let beat = gate.heartbeat(lease);
+                    if !beat_warned {
+                        if let Some(detail) = beat_failure(beat, lease) {
+                            beat_warned = true;
+                            warn_beat_failed(admission, detail);
+                        }
                     }
-                    (Pause::Retrying { .. }, Some(position)) => (position, None),
-                    // Not joined yet: the slots cannot be used, said once.
-                    (Pause::Retrying { error, .. }, None) => {
-                        admission
-                            .host_slots_off(&format!("a host slot could not be locked: {error}"));
-                        return ControlFlow::Break(Halt::Unusable);
+                    let slot = Holding::Slot {
+                        class: "host_slot",
+                        position,
+                        behind,
+                        bound: Bound::Stall,
+                    };
+                    match queue.wait(slot, ask.cancel, admission.sleeper.as_ref()) {
+                        Ok(()) => ControlFlow::Continue(()),
+                        Err(stop) => ControlFlow::Break(Halt::Stop(stop)),
                     }
-                };
-                // The tokens are held while the slots are awaited: say so, so
-                // the coordinator does not take the lease for abandoned. A beat
-                // that fails is said once per wait, and the wait goes on.
-                let beat = gate.heartbeat(lease);
-                if !beat_warned {
-                    if let Some(detail) = beat_failure(beat, lease) {
-                        beat_warned = true;
-                        warn_beat_failed(admission, detail);
+                },
+            );
+            // t45: the line's directory vanished under a waiter (a cleaner, a
+            // sweep). Its tickets went with it, so the place is lost either
+            // way: join again, which makes the directory, instead of ending a
+            // run that did nothing wrong. Bounded, so a directory that keeps
+            // vanishing still ends the wait with its cause.
+            match ended {
+                Err(Ended::Line(LineEnd::PollFailed { ref error }))
+                    if error.kind() == std::io::ErrorKind::NotFound
+                        && rejoins < MAX_LINE_REJOINS =>
+                {
+                    match new_waiter() {
+                        Ok(again) => {
+                            rejoins += 1;
+                            admission.events.emit(Event::Decision {
+                                what: "admission_queue_rejoined".into(),
+                                reason: format!(
+                                    "the host slot line vanished ({error}); joined it again \
+                                     (rejoin {rejoins} of {MAX_LINE_REJOINS})"
+                                ),
+                            });
+                            last_real = None;
+                            waiter = again;
+                        }
+                        Err(again) => {
+                            admission.events.emit(Event::Decision {
+                                what: "admission_queue_rejoin_failed".into(),
+                                reason: format!(
+                                    "the host slot line vanished ({error}) and could not be \
+                                     joined again: {again}"
+                                ),
+                            });
+                            break ended;
+                        }
                     }
                 }
-                let slot = Holding::Slot {
-                    class: "host_slot",
-                    position,
-                    behind,
-                    bound: Bound::Stall,
-                };
-                match queue.wait(slot, ask.cancel, admission.sleeper.as_ref()) {
-                    Ok(()) => ControlFlow::Continue(()),
-                    Err(stop) => ControlFlow::Break(Halt::Stop(stop)),
-                }
-            },
-        );
+                other => break other,
+            }
+        };
         let waited_ms = started.elapsed().as_millis();
         let (what, end, journal) = match ended {
             Ok(held) => {
