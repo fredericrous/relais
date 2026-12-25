@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -19,29 +19,23 @@ Phase 1 tests of the ticket-id allocator plan that were not written: a ref-only 
 
 The three tests added and passing; the kept redraw behaviour pinned by a test.
 
-## Handoff
+## Resolution
 
-2026-12-24, held on two relais runs that did not end accepted.
+gist: the three missing allocator tests exist, one through the real greengate hook, and a unit test pins why "failed to update ref" and "cannot lock ref" redraw.
 
-- Plan: `docs/plans/2026-12-24-ticket-id-tests-still-missing.md` (panel passed; Codex
-  not run, usage limit). Phase 1 is committed on this branch and
-  reviewed; the plan's `## Observed so far` lists what was checked.
-- `run-663582ffdee51-126fe` ended `cancelled`: the worker's wall time ran out while its
-  own test gate waited on a loaded host. Its candidate is the committed change.
-- `run-66359250ba208-118b9` verified that candidate and ended `needs_decision`
-  (`verification_gap`: no recorded verdict for `pre-commit-cargo-fmt`). In its log the
-  four new tests pass and the greengate test did not skip. The suite's one failure is
-  `a_held_event_is_judged_again_once_by_the_pass_after_rearm_rerun`, the flake of ticket
-  `nomad-lava-the-rearm-rerun-drive-test-is-flaky-under-load`.
-- The plan commit's background rehearsal was stopped by hand to free a host slot.
-
-The decision on `run-66359250ba208-118b9` is settled: `salvaged`, decided-by: agent
-(ADR-0080). No person approved it; the `accepted_by_person` label is ticket
-`nifty-window-salvaged-runs-are-labelled-accepted-by-person`. Its one gap, formatting,
-passes on this branch. Neither run's state holds this ticket any more; the merge rests
-on the remaining checks, the recorded review and green CI.
-
-Next, in order: merge `origin/main` (the flake above is fixed there); `make lint-windows`; one `mutants.yaml` dispatch; the Resolution and the
-closing commit; then the pull request, reading test 1 in the macOS and Ubuntu logs.
-The `greenspotter-size-tree` warning at a push is `actor_denials.rs`, already on main
-(ticket `obtuse-gull-actor-denials-over-size-tree-limit`).
+- `crates/relais/tests/it/programme_ids.rs`: a ref-only push from a linked worktree
+  passes a pre-push hook that refuses a branch push; an expired reservation is refused
+  and redrawn; an id held by an unmerged branch is not handed out again; a ref lock held
+  on origin costs one redraw.
+- The two kept wordings are pinned by a unit test of `classify` in
+  `crates/greenlift-programme/src/programme/ids.rs`. A race loser can see them after its
+  lease check passed, a redraw cures it, and `MAX_TRIES` bounds a wrong guess. The
+  end-to-end test cannot pin them: git 2.56 answers a held lock with `reference already
+  exists` (decided-by: agent, ADR-0080).
+- The hook test needs greengate. Without it the test skips on a laptop and fails in CI,
+  where `scripts/ci-install-greengate.sh` installs a pinned, checksummed release off
+  `PATH`.
+- Plan: `docs/plans/2026-12-24-ticket-id-tests-still-missing.md`. Runs
+  `run-663582ffdee51-126fe` (cancelled) and `run-66359250ba208-118b9` (`salvaged`,
+  decided-by: agent, ADR-0080) did not end accepted; the change rests on its review, the
+  checks the plan lists and CI.
