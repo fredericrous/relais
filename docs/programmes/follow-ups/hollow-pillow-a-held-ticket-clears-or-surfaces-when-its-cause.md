@@ -34,12 +34,19 @@ Two gaps, one ticket:
    `waits_on` (a GitHub release): decide whether it is one more condition kind
    there (`ticket:<repo>:<slug>/<id>`) or a field of its own. A free-text
    `held:` stays for causes that cannot be named.
-2. **A hold that grows old reaches the person.** A `held:` line (free text, or
-   a named cause still open) older than a threshold, above all on a ticket
-   whose branch carries finished, unmerged work, is paged once (inbox line or
-   notification), not only printed truncated in `frontier`
-   ("t02 … held (handoff): …"). A hold that waits on the person (a trust, a
-   grilling) says so and is paged at once.
+2. **Every hold expires into a review.** Each hold, free-text `held:` or a
+   named `held_on`, carries a review-by date (for example
+   `held_until = "YYYY-MM-DD"`), with a default (about 7 days from the hold's
+   commit) when none is written, since a named cause can be abandoned and
+   never close. Past that date the hold does not silently release: the
+   ticket is paged once (inbox line or notification), and the drive shows it as
+   waiting on a decision (renew the date, lift the hold, or close), not only
+   printed truncated in `frontier` ("t02 … held (handoff): …"). The page says
+   whether the ticket's branch carries finished, unmerged work. A hold that
+   waits on the person (a trust, a grilling) says so and is paged at once.
+   Decide the default, where the date is written (frontmatter or the `held:`
+   line), and what `relais programme check` refuses (a date in the past on a
+   new hold, a missing date once the default is gone).
 
 Also answer: does the stranded-work pass read a ticket's branch in the
 repositories its `repos` names, or only in the map's own repository? t02's map
@@ -60,7 +67,9 @@ or record why not.
 
 A merged relais PR in which a ticket held on a named ticket of another
 repository becomes ready on the drive pass after that ticket closes, with no
-edit to the held ticket, and a `held:` older than the threshold produces one
-page naming the ticket and its reason; tests cover both. The stranded-work
+edit to the held ticket, and a hold past its review-by date (written or
+default) produces one page naming the ticket, its reason and its branch's
+unmerged work, and stands as needing a decision, not ready; tests cover
+both, including a `held_on` whose named ticket never closes. The stranded-work
 question is answered with a test (cross-repository branch found) or a recorded
 reason.
