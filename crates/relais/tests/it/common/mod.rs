@@ -2,6 +2,10 @@
 
 use std::process::Command;
 
+// Unix only: its one caller is, and the Windows clippy step refuses dead code.
+#[cfg(unix)]
+pub mod test_deps;
+
 /// A command for the `relais` binary at `bin`, with every `RELAIS_*`
 /// variable of the test's own environment removed.
 ///

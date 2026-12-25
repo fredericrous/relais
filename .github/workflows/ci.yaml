@@ -229,6 +229,16 @@ jobs:
       - run: |
           git config --global user.email "ci@relais.invalid"
           git config --global user.name "relais ci"
+      # The greengate that the ref-only push test runs through, at a pinned
+      # version. Off `PATH`, so the rest of the suite runs with no sibling
+      # tool present. Not on Windows, where that test is not built, nor when a
+      # signature skips the suite below.
+      - name: install greengate for the hook test
+        if: ${{ runner.os != 'Windows' && !(contains(fromJSON(steps.attest.outputs.gates || '[]'), 'pre-push-cargo-test') || contains(fromJSON(steps.attest.outputs.gates || '[]'), 'pre-push-cargo-test-linux')) }}
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci-install-greengate.sh
       - id: suite
         if: ${{ !(contains(fromJSON(steps.attest.outputs.gates || '[]'), 'pre-push-cargo-test') || contains(fromJSON(steps.attest.outputs.gates || '[]'), 'pre-push-cargo-test-linux')) }}
         # On Linux the suite runs as the removed `cargo-test-linux` gate

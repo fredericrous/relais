@@ -10,6 +10,7 @@ use std::process::Output;
 
 use greenlift_core::git::git_command;
 use greenlift_core::test_support::{short_temp_dir, TempDir};
+use greenlift_programme::programme::ids::{draw_pair, generator};
 
 const BIN: &str = env!("CARGO_BIN_EXE_relais");
 
@@ -1019,4 +1020,186 @@ fn the_ci_gate_exits_2_on_unallocated_ids_0_when_clean_and_23_without_the_refs()
         stderr.contains("unverified: id refs not fetched"),
         "{stderr}"
     );
+}
+
+/// The pair `new-ticket` tries first under `seed`.
+fn first_pair(seed: &str) -> String {
+    draw_pair(&mut generator(Some(seed)))
+}
+
+fn assert_redrawn(out: &Output, taken: &str) {
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_ne!(pair_of(out), taken);
+    assert!(
+        text(&out.stderr).contains("tries=2 outcome=ok"),
+        "{}",
+        text(&out.stderr)
+    );
+}
+
+#[test]
+fn a_ref_only_push_from_a_worktree_passes_the_hook_that_refuses_a_branch_push() {
+    let Some(greengate) = common::test_deps::greengate() else {
+        return;
+    };
+    let world = World::new("hook", MAP);
+    let repo = world.repo();
+    std::fs::write(
+        repo.join("greengate.conf"),
+        "pre-push  always-refuse  *  block  false\n",
+    )
+    .expect("greengate.conf");
+    world.commit_all("greengate.conf");
+    world.push_main();
+
+    // One environment for greengate, relais and the control push: the
+    // developer's trust store is never written, and the hook shim runs the
+    // chosen binary.
+    let home = world.root.join("home");
+    std::fs::create_dir_all(&home).expect("home");
+    let config = home.join(".config");
+    let gitconfig = world.root.join("gitconfig");
+    // The shim runs this in place of greengate: it logs each call, so the test
+    // sees that relais's own push went through the hook.
+    let hook_log = world.root.join("hook.log");
+    let logged_greengate = world.root.join("logged-greengate");
+    std::fs::write(
+        &logged_greengate,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nexec '{}' \"$@\"\n",
+            hook_log.display(),
+            greengate.display()
+        ),
+    )
+    .expect("logged greengate");
+    std::fs::set_permissions(&logged_greengate, std::fs::Permissions::from_mode(0o755))
+        .expect("executable");
+    let env = [
+        ("HOME", home.to_str().expect("utf8")),
+        ("XDG_CONFIG_HOME", config.to_str().expect("utf8")),
+        ("XDG_STATE_HOME", home.to_str().expect("utf8")),
+        ("XDG_DATA_HOME", home.to_str().expect("utf8")),
+        ("GIT_CONFIG_GLOBAL", gitconfig.to_str().expect("utf8")),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+        ("GIT_HOOKS_BIN", logged_greengate.to_str().expect("utf8")),
+    ];
+
+    for verb in ["init", "trust"] {
+        let mut command = std::process::Command::new(&greengate);
+        command.arg(verb).current_dir(&repo);
+        // As `git_command` does: inherited from a git hook, these name the
+        // developer's repository, and `init` would write its hooks there.
+        for (variable, value) in git_command(&repo).get_envs() {
+            if value.is_none() {
+                command.env_remove(variable);
+            }
+        }
+        let out = command
+            .envs(env)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .expect("greengate runs");
+        assert!(
+            out.status.success(),
+            "greengate {verb}: {}{}",
+            text(&out.stdout),
+            text(&out.stderr)
+        );
+    }
+
+    let worktree = world.root.join("linked");
+    let linked = worktree.to_str().expect("utf8");
+    git(
+        &repo,
+        &["worktree", "add", "-q", "-b", "feat/linked", linked],
+    );
+    std::fs::write(worktree.join("change.txt"), "change\n").expect("change");
+    git(&worktree, &["add", "."]);
+    git(&worktree, &["commit", "-q", "-m", "change"]);
+
+    let mut ticket_env = env.to_vec();
+    ticket_env.push(("RELAIS_ID_SEED", "81"));
+    let made = world.relais(
+        &["new-ticket", "demo", "--dir", linked, "--name", "Hooked"],
+        &ticket_env,
+    );
+    assert_eq!(made.status.code(), Some(0), "{}", text(&made.stderr));
+    assert_eq!(
+        world.reserved_refs(),
+        [format!("refs/programmes/ids/demo/{}", pair_of(&made))]
+    );
+    let hook_calls = std::fs::read_to_string(&hook_log).unwrap_or_default();
+    assert!(
+        hook_calls.contains("pre-push"),
+        "relais's push skipped the hook: {hook_calls:?}"
+    );
+
+    // The control, without which the test would pass with no hook installed.
+    // Not `git()`, which disables hooks.
+    let push = git_command(&worktree)
+        .args(["push", "origin", "HEAD:refs/heads/feat/linked"])
+        .envs(env)
+        .output()
+        .expect("git runs");
+    let said = format!("{}{}", text(&push.stdout), text(&push.stderr));
+    assert!(!push.status.success(), "{said}");
+    assert!(said.contains("always-refuse"), "{said}");
+}
+
+#[test]
+fn an_expired_reservation_is_not_reused() {
+    let world = World::new("expired", MAP);
+    let taken = first_pair("82");
+    world.reserve_by_hand(&taken, &format!("{taken}-old"), "2020-01-01");
+    let reference = format!("refs/programmes/ids/demo/{taken}");
+    let before = git(&world.origin, &["rev-parse", &reference]);
+    let listed = text(&ids_of(&world, &[]).stdout);
+    assert!(
+        listed
+            .lines()
+            .any(|line| line.starts_with(&taken) && line.ends_with("expired")),
+        "{listed}"
+    );
+    let out = world.new_ticket("82", &["--name", "Fresh"]);
+    assert_redrawn(&out, &taken);
+    assert_eq!(git(&world.origin, &["rev-parse", &reference]), before);
+}
+
+#[test]
+fn an_id_held_by_an_unmerged_branch_is_not_handed_out_again() {
+    let world = World::new("unmerged", MAP);
+    world.push_main();
+    let default = git(&world.repo(), &["branch", "--show-current"]);
+    git(&world.repo(), &["checkout", "-q", "-b", "feature"]);
+    let first = world.new_ticket("83", &["--name", "Unmerged"]);
+    assert_eq!(first.status.code(), Some(0), "{}", text(&first.stderr));
+    let file = format!("{}.md", stem_of(&first));
+    world.commit_all("branch ticket");
+    git(&world.repo(), &["push", "-q", "origin", "feature"]);
+    git(&world.repo(), &["checkout", "-q", default.trim()]);
+    assert!(!world.tickets().contains(&file), "{file}");
+    let second = world.new_ticket("83", &["--name", "Unmerged"]);
+    assert_redrawn(&second, &pair_of(&first));
+}
+
+/// A ref lock held on the forge, as a concurrent create holds it, costs a
+/// redraw. Which words git answers with depends on its version (2.56 says
+/// `reference already exists`); the unit tests of `ids::classify` pin each one
+/// and say why it counts as taken.
+#[test]
+fn a_lost_server_side_race_redraws() {
+    let world = World::new("locked", MAP);
+    let taken = first_pair("84");
+    let lock = world
+        .origin
+        .join(format!("refs/programmes/ids/demo/{taken}.lock"));
+    std::fs::create_dir_all(lock.parent().expect("refs dir")).expect("refs dir");
+    std::fs::write(&lock, "").expect("lock");
+    let out = world.new_ticket("84", &["--name", "Raced"]);
+    assert_redrawn(&out, &taken);
+    assert_eq!(
+        world.reserved_refs(),
+        [format!("refs/programmes/ids/demo/{}", pair_of(&out))]
+    );
+    assert!(lock.exists(), "the lock was held for the whole run");
 }

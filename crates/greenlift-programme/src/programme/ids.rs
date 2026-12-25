@@ -691,6 +691,25 @@ mod tests {
         }
     }
 
+    /// These two wordings do not say that the ref exists, and still count as
+    /// taken on purpose: a forge may answer the loser of two simultaneous
+    /// creates with either, once its lease check has passed. A redraw cures
+    /// that. When the cause is something else (a lock left by a crash), the
+    /// cost of the wrong guess is bounded by [`MAX_TRIES`].
+    #[test]
+    fn a_ref_the_forge_could_not_update_is_taken_since_a_race_loser_sees_it() {
+        for reason in [
+            "[remote rejected] (failed to update ref)",
+            "[remote rejected] (cannot lock ref 'x')",
+        ] {
+            assert_eq!(
+                classify(&line("!", reason), "", REF, Exit::Failed),
+                Push::Taken,
+                "{reason}"
+            );
+        }
+    }
+
     #[test]
     fn another_reject_is_refused_without_a_redraw() {
         let out = line("!", "[remote rejected] (pre-receive hook declined)");
