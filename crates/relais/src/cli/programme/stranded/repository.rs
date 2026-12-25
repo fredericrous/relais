@@ -147,15 +147,15 @@ fn store(
 /// names one, rather than this pass again.
 fn read_again(context: &Context, selected: &Selected, reason: &str) -> String {
     let dir = shell_quote(&selected.dir.display().to_string());
-    if reason.starts_with("greenbelay") || reason.contains("board") {
+    if reason.starts_with("git ") || reason.starts_with("git:") {
+        format!("git -C {dir} fetch origin")
+    } else if reason.starts_with("gh ") || reason.starts_with("gh:") {
+        format!("(cd {dir} && gh pr list --state all --limit 5)")
+    } else if reason.starts_with("greenbelay") || reason.starts_with("board json") {
         format!(
             "greenbelay board --repo {} --since 14d --json",
             shell_quote(&selected.name)
         )
-    } else if reason.starts_with("git") {
-        format!("git -C {dir} fetch origin")
-    } else if reason.starts_with("gh") {
-        format!("(cd {dir} && gh pr list --state all --limit 5)")
     } else {
         context.dry_run_again(&selected.name)
     }

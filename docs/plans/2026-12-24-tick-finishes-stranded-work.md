@@ -328,6 +328,15 @@ the rest is in the Decision log.
     discard's line (`act.rs:332`), the `run_events` comment, and the open ticket's hold keyed
     without its head, for the Decision log.
 
+### Delta round 3
+
+Tree `f85255c5c55a`: lang:rust, backend and unix `approve`;
+implementation-review and tui `approve-with-changes`, fixed on this tree: a
+note from the map listing (a worktree skipped, origin's view not read) also
+makes `driven_slugs` `None`, and that is said; `read_again` tests the `git` and
+`gh` prefixes before the board's; the stopped line reads `some repositories or
+steps were left`; the hold page names where the `held:` line is.
+
 ### Delta round 2
 
 Tree `658d04589594`, 2026-12-25: implementation-review (opus), backend,
@@ -345,7 +354,8 @@ prefix; the lock, `--yes` and first-signal lines; the `--help` summary line;
 `wrapped`; the rebase abort's comment on its line. Tests added: `page_lost`
 (`a_lost_page_is_paged_by_the_next_failed_pass`), `said_hold`, the stopped
 listing. Not tested: the failed-listing path of `driven_slugs`, the dry run's
-`--no-prune` and the first-signal line, each a one-line branch; a torn
+`--no-prune`, the first-signal line, the `gh` next command and the kept
+`--root`, each a one-line branch; a torn
 `events.jsonl` line on a full disk (backend, to check by hand).
 
 To check by hand: whether `greengate land --force` pins its lease to the judged

@@ -198,7 +198,7 @@ pub(super) fn text(rows: &[Row], effects: Effects, read: Read) -> String {
     match read {
         Read::Full => {}
         Read::Partly => out.push_str("Not every repository was read in full: stderr says which.\n"),
-        Read::Stopped => out.push_str("Stopped early: not every repository was read.\n"),
+        Read::Stopped => out.push_str("Stopped early: some repositories or steps were left.\n"),
     }
     out.push_str("Branches older than 14 days are not read.\n");
     out

@@ -312,7 +312,7 @@ fn stranded_held_page(event: &Value) -> Option<(String, String)> {
     let release = if reason.starts_with("merge-after") {
         "name one merged PR in its merge-after: line to release it"
     } else {
-        "remove the held: line to release it"
+        "remove the held: line (PR body or ticket Handoff) to release it"
     };
     if let Some(path) = pasted("path") {
         text.push_str(&format!("\ngit -C {} status", shell_quote(&path)));
@@ -758,7 +758,7 @@ add a pause to docs/programmes/p/map.md, then remove it\nclaude --resume r1"
         assert_eq!(
             github.text,
             "HELD relais chore/x - held: ask\ngh pr view https://github.com/a/b/pull/1\n\
-             remove the held: line to release it"
+             remove the held: line (PR body or ticket Handoff) to release it"
         );
         assert_eq!(
             github.identity,
@@ -768,7 +768,7 @@ add a pause to docs/programmes/p/map.md, then remove it\nclaude --resume r1"
         assert_eq!(
             forgejo.text,
             "HELD relais chore/x - held: ask\nhttps://git.example.org/a/b/pulls/1\n\
-             remove the held: line to release it"
+             remove the held: line (PR body or ticket Handoff) to release it"
         );
         assert_eq!(
             held("path", "/w/my tree").text,
