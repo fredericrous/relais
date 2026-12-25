@@ -2250,9 +2250,9 @@ mod host_slots {
         assert!(!written.contains("admission_queue_unreadable"), "{written}");
     }
 
-    /// ADR-0015: a directory that vanishes and cannot be made again (a plain
-    /// file took its place) ends the wait (t45), with its own cause. It is never a spent
-    /// budget, and never runs the command unqueued.
+    /// ADR-0015: a directory that vanishes and cannot be made again (its
+    /// parent is read-only) ends the wait (t45), with its own cause. It is
+    /// never a spent budget, and never runs the command unqueued.
     #[test]
     fn a_line_that_cannot_be_made_again_ends_the_wait_with_its_own_cause() {
         let dir = temp_dir("slots-unmakeable");
@@ -2279,9 +2279,11 @@ mod host_slots {
         let (gone, locked) = (slots_dir.clone(), parent.clone());
         with_slots.sleeper = Advancing::then(&clock, move |number| {
             if number == 1 {
-                std::fs::remove_dir_all(&gone).ok(); // best-effort: breaks the queue
-                                                     // best-effort: with its parent read-only the line cannot be made again
-                std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o500)).ok();
+                // The line breaks, and with its parent read-only it cannot
+                // be made again.
+                std::fs::remove_dir_all(&gone).ok(); // best-effort: a kept line fails the test below
+                std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o500))
+                    .expect("chmod");
             }
         });
         let stop = with_slots

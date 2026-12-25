@@ -1,5 +1,5 @@
 ---
-status: approved
+status: done
 branch: prog/host-slot-admission/t45-relais-slot-line-vanishes
 repos: [relais]
 ticket: greengate:host-slot-admission/t45-relais-slot-line-vanishes
@@ -37,4 +37,6 @@ fixed, because no remover in our code was found (see the ticket Resolution).
 new test's events hold `admission_queue_rejoined` and no
 `admission_queue_unreadable`; the second's hold `admission_queue_rejoin_failed`
 then `admission_queue_unreadable`, and the stop is `Unreadable { failures: 3 }`.
-The whole `heavy` module (76 tests) passed before the last test edit.
+After the rebase onto main (2026-12-25) and the review fixes, `cargo test -p
+greenlift-verify --lib verify::heavy`: 78 passed, 0 failed; ADR-0015 rule 6
+amended for the rejoin.
