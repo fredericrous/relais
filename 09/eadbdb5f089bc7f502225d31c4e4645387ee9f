@@ -1,0 +1,18 @@
+greengate-provenance-v1
+commit 09eadbdb5f089bc7f502225d31c4e4645387ee9f
+tree 081cd67514e6f8f277f5095f082afaebb1eb98f3
+canon 7b71f8a9b848f33279c2694476d9e51f3dbf7119
+patch 60a5f42b36b85f91eafe62ff1df9d27fba7e41cd
+plan docs/plans/2026-12-25-inspect-skips-unused-checks.md fb8772a826e73b0c4ebb66ee0a52487f2c3ca7e7662dedf71b2f7bec539cf9d2
+review reviewed c4da38a25eb188654e71e7c764e56f222736be21500ffc8c77eb6a9a4a47f902
+code-review backend reviewed c4da38a25eb188654e71e7c764e56f222736be21500ffc8c77eb6a9a4a47f902
+code-review lang:rust reviewed c4da38a25eb188654e71e7c764e56f222736be21500ffc8c77eb6a9a4a47f902
+preview not-required
+producer greenbelay 6.38.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAy/Sk2QYe8cjdHrr65jOCPNHB8CIej0hgr6d+P8vqzi
+JHsXdbxCktddNahSABT3WmYfqcgb4xo6iSSaCRzPNmBg==
+-----END SSH SIGNATURE-----
