@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/blue-quartz-host-slot-record-names-the-check
 repos: [relais]
 adrs: []
@@ -149,6 +149,11 @@ Observed on 2026-12-24:
   `sh -c` script was in no file of the slot directory.
 - Whole suite (`pre-commit-cargo-test`): **not passed**. It timed out at 1800 s
   in run-66356efa2c12b-6045, with every finished test green.
+- 2026-12-25, rebased on main at 8371f71ae: `cargo-fmt` and `clippy` stamped;
+  `pre-commit-cargo-test` ran 14 test binaries green (the library 1295 passed,
+  the CLI unit tests 459) before the session's 1 h limit cut it at load near
+  40, inside the `it` binary; `slots_once` and `wait_run` passed on their own.
+  CI's `make check` runs the whole suite before the merge.
 
 ## Implementation review
 
@@ -161,15 +166,12 @@ Observed on 2026-12-24:
 
 ## Handoff
 
-2026-12-24, held: run-66356efa2c12b-6045 ended `budget_exhausted`.
-
-- Done: Phases 1 and 2 are committed on this branch; no pull request is open.
-- The ticket file already reads `closed` with its Resolution: that takes
-  effect only at the merge.
-- Next: have relais accept the branch (or the suite
-  pass once on it); set this plan `done`;
-  land, open the pull request, merge on green.
+2026-12-25: relaunched after the hold; rebased, verified as above, landed.
 
 ## Outcome
+
+The slot record names the check: `clippy`, `setup: make toolchain`,
+`holdout`, where it read `amont@<hash>`. Landed with its pull request on
+2026-12-25.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=ae26ff3b6cec -->
