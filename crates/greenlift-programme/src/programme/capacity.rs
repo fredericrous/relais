@@ -71,8 +71,8 @@ pub struct Slots {
     pub source: String,
 }
 
-/// Which pool an answer is about. Only the laptop's exists; the cluster's
-/// waits on a pod launcher (t12).
+/// Which pool an answer is about. `free` is the laptop's; the cluster's seats
+/// are [`ClusterSeats`], a field apart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PoolKind {
@@ -218,6 +218,80 @@ pub struct Capacity {
     pub load_gate: LoadWord,
     /// The load and its limit while `load_gate` is shut.
     pub load_shut: Option<LoadShut>,
+    /// The cluster's actor seats (fleet-orchestrator t56), a pool apart:
+    /// `free` above never includes it, so a full cluster starts nothing
+    /// there and a full laptop starts nothing here. `None` when
+    /// `[resources] cluster_seats` is unset.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cluster: Option<ClusterSeats>,
+}
+
+/// The cluster pool: actors running in the Substrate atespace against a cap
+/// the person sets (`[resources] cluster_seats`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ClusterSeats {
+    pub cap: u32,
+    /// Actors counted as holding a seat.
+    pub running: u32,
+    /// `cap - running`, at least 0; 0 when the actors could not be listed.
+    pub free: u32,
+    /// What was read, for a person.
+    pub source: String,
+    /// Why the actors could not be listed; `free` is then 0, so nothing
+    /// starts in a cluster that cannot be seen.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unread: Option<String>,
+}
+
+impl ClusterSeats {
+    /// The pool for `cap` and the output of `kubectl-ate get actors -a <as>`.
+    pub fn from_listing(cap: u32, listing: &str, source: String) -> Self {
+        let Some(running) = count_actors(listing) else {
+            return Self::unread(cap, "no STATE column in the listing".into(), source);
+        };
+        Self {
+            cap,
+            running,
+            free: cap.saturating_sub(running),
+            source,
+            unread: None,
+        }
+    }
+
+    /// The pool when the actors could not be listed: no seat is free.
+    pub fn unread(cap: u32, why: String, source: String) -> Self {
+        Self {
+            cap,
+            running: 0,
+            free: 0,
+            source,
+            unread: Some(why),
+        }
+    }
+}
+
+/// Actors of a `get actors` table that hold a seat: every data row whose
+/// STATE is not Suspended, Terminated or Failed. The header and the
+/// `Warning:` lines are not rows.
+pub fn count_actors(listing: &str) -> Option<u32> {
+    let mut rows = listing
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with("Warning:"));
+    // No output at all is an empty atespace (kubectl's "No resources found" goes to stderr).
+    let Some(header) = rows.next() else {
+        return Some(0);
+    };
+    let state_at = header
+        .split_whitespace()
+        .position(|column| column == "STATE")?;
+    let running = rows
+        .filter(|row| {
+            let state = row.split_whitespace().nth(state_at).unwrap_or("");
+            !["suspended", "terminated", "failed"].contains(&state.to_lowercase().as_str())
+        })
+        .count();
+    Some(u32::try_from(running).unwrap_or(u32::MAX))
 }
 
 /// The slots held by others than the tickets in flight: a session of a
@@ -306,12 +380,33 @@ pub fn judge(
         },
         load_gate: host.load_gate.word(),
         load_shut,
+        cluster: None,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const LISTING: &str = "Warning: no --token-file given\nATESPACE   NAME   TEMPLATE   STATE   WORKER POD   WORKER IPS   VERSION   AGE\nprobe   tk-a   t   Running   gvisor-1   10.0.0.1   1   2m\nprobe   tk-b   t   Suspended      1   9m\nprobe   tk-c   t   Pending      1   1m\n";
+
+    #[test]
+    fn only_actors_not_suspended_hold_a_seat() {
+        assert_eq!(count_actors(LISTING), Some(2));
+        assert_eq!(count_actors(""), Some(0));
+        assert_eq!(count_actors("ATESPACE NAME TEMPLATE STATE\n"), Some(0));
+        let odd = ClusterSeats::from_listing(3, "NAME AGE\nx 1m\n", "t".into());
+        assert_eq!((odd.free, odd.unread.is_some()), (0, true));
+    }
+
+    #[test]
+    fn a_full_cluster_has_no_free_seat_and_never_goes_negative() {
+        let full = ClusterSeats::from_listing(2, LISTING, "t".into());
+        assert_eq!((full.running, full.free), (2, 0));
+        assert_eq!(ClusterSeats::from_listing(1, LISTING, "t".into()).free, 0);
+        assert_eq!(ClusterSeats::from_listing(5, LISTING, "t".into()).free, 3);
+        assert_eq!(ClusterSeats::unread(5, "x".into(), "t".into()).free, 0);
+    }
 
     fn hold(session: &str, kind: Kind) -> Hold {
         Hold {

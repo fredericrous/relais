@@ -71,6 +71,15 @@ pub struct ResourceSettings {
     /// admitted while the load is below that count).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub host_slots: Option<u32>,
+    /// How many actors may run at once in the cluster's Substrate atespace
+    /// (fleet-orchestrator t56). Unset: `relais programme capacity` reports
+    /// no cluster pool.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cluster_seats: Option<u32>,
+    /// The atespace whose actors are counted; default `probe`, as
+    /// homelab's ticket launcher.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cluster_atespace: Option<String>,
 }
 
 impl ResourceSettings {

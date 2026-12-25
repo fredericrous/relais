@@ -7,13 +7,15 @@ use std::path::PathBuf;
 use greenlift_policy::policy::MachineSettings;
 use greenlift_verify::verify::{host_plan, host_queue_for, HostQueue};
 
-/// machine.toml's two slot settings, `[resources] host_slots` and
+/// machine.toml's slot settings, `[resources] host_slots`, cluster seats and
 /// `shared_host_slots`, and `[drive] session_headroom`.
 #[derive(Debug, Default)]
 pub(crate) struct SlotSettings {
     host_slots: Option<u32>,
     shared_host_slots: Option<String>,
     session_headroom: Option<u32>,
+    pub(crate) cluster_seats: Option<u32>,
+    pub(crate) cluster_atespace: Option<String>,
 }
 
 /// Beats machine.toml's `[drive] session_headroom`.
@@ -50,14 +52,14 @@ pub(crate) fn slot_settings() -> (SlotSettings, Option<String>) {
             return (
                 SlotSettings::default(),
                 Some(format!(
-                    "relais: warning: machine.toml: {error}; reading the default host slots"
+                    "relais: warning: machine.toml: {error}; reading the default host slots and no cluster pool"
                 )),
             )
         }
     };
     let unread = |cause: String| {
         let line = format!(
-            "relais: warning: {}: {cause}; reading the default host slots",
+            "relais: warning: {}: {cause}; reading the default host slots and no cluster pool",
             path.display()
         );
         (SlotSettings::default(), Some(line))
@@ -75,6 +77,8 @@ pub(crate) fn slot_settings() -> (SlotSettings, Option<String>) {
                 host_slots: settings.resources.host_slots,
                 shared_host_slots: settings.resources.shared_host_slots,
                 session_headroom: settings.drive.session_headroom,
+                cluster_seats: settings.resources.cluster_seats,
+                cluster_atespace: settings.resources.cluster_atespace,
             },
             None,
         ),

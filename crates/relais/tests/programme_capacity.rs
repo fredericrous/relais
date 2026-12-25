@@ -744,3 +744,129 @@ fn a_corrupt_young_record_warns_even_with_json() {
     let answer: Value = serde_json::from_slice(&out.stdout).expect("json");
     assert_eq!(answer["demand"], 1);
 }
+
+/// A stub `kubectl-ate` that lists `rows` actors and a header.
+fn stub_kate(world: &World, rows: &[&str]) -> PathBuf {
+    let path = world.root.join("kate");
+    let mut body = String::from("#!/bin/sh\necho 'Warning: no --token-file given' >&2\n");
+    body.push_str(
+        "echo 'ATESPACE   NAME   TEMPLATE   STATE   WORKER POD   WORKER IPS   VERSION   AGE'\n",
+    );
+    for row in rows {
+        body.push_str(&format!("echo 'probe   {row}'\n"));
+    }
+    std::fs::write(&path, body).expect("stub");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    path
+}
+
+fn cluster_settings(world: &World, seats: u32) {
+    std::fs::write(
+        world.root.join("config/machine.toml"),
+        format!("schema_version = 1\n\n[resources]\ncluster_seats = {seats}\n"),
+    )
+    .expect("machine.toml");
+}
+
+#[test]
+fn no_cluster_cap_means_no_cluster_pool() {
+    let world = World::new("nocluster");
+    let (answer, _) = world.capacity_json();
+    assert!(answer.get("cluster").is_none(), "{answer}");
+}
+
+#[test]
+fn a_full_cluster_pool_leaves_the_laptop_slots_free() {
+    let world = World::new("clusterfull");
+    cluster_settings(&world, 2);
+    let kate = stub_kate(
+        &world,
+        &[
+            "tk-a   t   Running   gvisor-1   10.0.0.1   1   2m",
+            "tk-b   t   Running   gvisor-2   10.0.0.2   1   2m",
+            "tk-c   t   Suspended      1   9m",
+        ],
+    );
+    let dir = world.programme_dir();
+    let out = world
+        .command(&["capacity", "--json", "--dir", dir.to_str().expect("utf8")])
+        .env("KATE", &kate)
+        .output()
+        .expect("relais runs");
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let answer: Value = serde_json::from_slice(&out.stdout).expect("json");
+    assert_eq!(answer["cluster"]["cap"], 2);
+    assert_eq!(answer["cluster"]["running"], 2);
+    assert_eq!(answer["cluster"]["free"], 0);
+    // The laptop pool is its own: cap 3 plus the 2 session places, nothing held.
+    assert_eq!(answer["free"], 5);
+}
+
+#[test]
+fn a_full_laptop_leaves_the_cluster_seats_free() {
+    let world = World::new("laptopfull");
+    cluster_settings(&world, 2);
+    let kate = stub_kate(
+        &world,
+        &["tk-a   t   Running   gvisor-1   10.0.0.1   1   2m"],
+    );
+    let _held: Vec<Lease> = (0..3).map(|n| world.lease(&format!("other-{n}"))).collect();
+    let dir = world.programme_dir();
+    let out = world
+        .command(&["capacity", "--json", "--dir", dir.to_str().expect("utf8")])
+        .env("KATE", &kate)
+        .output()
+        .expect("relais runs");
+    let answer: Value = serde_json::from_slice(&out.stdout).expect("json");
+    // Three laptop slots are held by others; the cluster's seats are counted apart
+    // (the answer's `free` also counts the session places, so it is not asserted).
+    assert_eq!(answer["pools"][0]["held_by_others"], 3, "{answer}");
+    assert_eq!(answer["cluster"]["free"], 1, "{answer}");
+}
+
+#[test]
+fn a_cluster_that_cannot_be_listed_has_no_free_seat() {
+    let world = World::new("clusterdown");
+    cluster_settings(&world, 4);
+    let dir = world.programme_dir();
+    let out = world
+        .command(&["capacity", "--json", "--dir", dir.to_str().expect("utf8")])
+        .env("KATE", world.root.join("absent"))
+        .output()
+        .expect("relais runs");
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let answer: Value = serde_json::from_slice(&out.stdout).expect("json");
+    assert_eq!(answer["cluster"]["free"], 0);
+    assert!(answer["cluster"]["unread"].is_string(), "{answer}");
+    assert!(
+        text(&out.stderr).contains("actors unread"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert_eq!(answer["free"], 5);
+}
+
+#[test]
+fn a_failing_lister_names_its_last_stderr_line() {
+    let world = World::new("clusterboom");
+    cluster_settings(&world, 4);
+    let kate = world.root.join("boom");
+    std::fs::write(
+        &kate,
+        "#!/bin/sh\necho 'Warning: x' >&2\necho boom >&2\nexit 1\n",
+    )
+    .expect("stub");
+    std::fs::set_permissions(&kate, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let dir = world.programme_dir();
+    let out = world
+        .command(&["capacity", "--json", "--dir", dir.to_str().expect("utf8")])
+        .env("KATE", &kate)
+        .output()
+        .expect("relais runs");
+    let answer: Value = serde_json::from_slice(&out.stdout).expect("json");
+    let unread = answer["cluster"]["unread"].as_str().expect("unread");
+    assert!(
+        unread.ends_with("boom") && !unread.contains("Warning:"),
+        "{unread}"
+    );
+}
