@@ -141,8 +141,8 @@ the plan is
 
    The pass did 35 things: it pushed 1 branch, rebased and landed 3 (the 4
    `stranded_pushed` lines), opened 12 PRs, reran 5 cancelled runs, and held
-   14 branches (14 `stranded_held` lines), each paged once by branch, head
-   and reason; that the pages were delivered was not checked. A pass is bounded per repository: one push or
+   14 branches (14 `stranded_held` lines), each to be paged once by branch,
+   head and reason (branch and reason only while its ticket is open); that the pages were delivered was not checked. A pass is bounded per repository: one push or
    land, five new PRs and one merge. The 37 rows over those bounds (13 push,
    11 rebase and land, 13 open) were left for later passes, which is why the
    "after" counts fall slowly. Five pushes failed (`greengate land` refused
@@ -154,7 +154,8 @@ the plan is
    the head contains `main`. The 16 PRs and pushes were read back from
    GitHub and Forgejo at the heads the events name. Before the pass, only 2
    of the 45 push and open rows were checked by hand, not all of them as
-   the plan asked; the read-back afterwards covered every action.
+   the plan asked; the read-back afterwards covered every PR
+   and push.
 
    **Worktrees and GiB freed by the pass: 0.** The pass deletes no worktree
    or branch: an in-base branch is reported, and `worktree-sweep` removes it
