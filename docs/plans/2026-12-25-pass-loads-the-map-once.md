@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/t60-pass-loads-the-map-once
 repos: [relais]
 adrs: []
@@ -175,83 +175,71 @@ does not pay it. 120 s is a target to measure, not an estimate.
 
 ## Verification
 
-- Phase 1, tests on real repositories: a second load of an unchanged
-  repository runs no read by id, counted on the gate;
-  after a new commit on the default branch, the same gate loads the new ticket
-  text; after a branch's tip moves, its merged answer changes; a failed read of
-  a missing object is asked again once the object is there.
-- Phase 2, seam: the two reads are a trait of the pass; the real one calls the
-  shared functions, and the drive tests' fakes answer rows through it.
-- Phase 2, tests: a pass over a real repository starts no `launches` or
-  `frontier` child and reads the rows the commands print; a claim taken after
-  the load keeps its ticket out of the frontier; a frontier past its deadline
-  fails with the line above, also when the deadline passes partway through, at
-  a merged check; a map that panics fails and the next map runs.
-- The round: the same command, state copy and host as the baseline, before and
-  after back to back, load stated: wall time under 120 s, or the number
-  reached and why; exit status, stdout and stderr equal but for what changed on
-  the host; the git calls of one pass and of one round; a profile of the round
-  and the time from its start to the first pass line.
+- Phase 1, `greenlift-programme` tests on real repositories, passed: a second
+  load of an unchanged repository runs no read by id, counted on the gate;
+  after a new commit the same gate loads the new ticket text; a moved branch
+  tip changes its merged answer; a missing object is asked again and answers
+  once it exists; a spent budget starts no git and returns no standing.
+- Phase 2, `relais` tests, passed: a pass over a real repository starts no
+  `launches` or `frontier` child; a claim taken after the load keeps its ticket
+  out of the frontier; the typed launch rows equal the printed ones; a failed
+  launches read names the command once; a frontier past the pass budget fails
+  with t68's line and no rows; a map that panics fails and the next runs; a
+  SIGTERM or SIGINT while the pass's own `for-each-ref` hangs ends the tick at
+  once, and q is never prepared.
+- Full run of `greenlift_programme`, `relais`, `programme_drive`,
+  `programme_launch` and `programme_capacity`: 2796 of 2797 passed; the one
+  failure was a new assertion of the capacity case, fixed and rerun with the
+  four other signal tests (5 of 5).
+- The round: see Outcome.
 
 ## Implementation review
 
-Round 1, on tree 4123a6ff2056, the held branch: implementation-review (opus)
+Round 1, on tree 4123a6ff2056 (before the rebase): implementation-review (opus)
 and backend, lang:rust, tui and unix (sonnet) all said approve-with-changes.
-Every finding is open; none is fixed yet. The Delta is due after the rebase.
+Settled on the rebased branch:
 
-- [blocking] `launches.rs:235`: `_ => None` on `claim::Holder` hides
-  `Unreadable`; name the variant.
-- [blocking] `drive/prepare.rs:103`: the load under the lock drops every note,
-  so a failure of origin's view on that read alone is lost; drop only the
-  repeated set-aside note.
-- [high] Behaviour 2 says the ref is resolved once per load. The code resolves
-  it up to three times (`source.rs:52`, `load.rs:191`, `branches.rs:162`):
-  carry the `ObjectId` with the source, or amend the behaviour.
-- [high] The Verification section records no result per Phase 1 and 2 test.
-- [medium] A signal does not stop the in-process reads (the t70 rebase).
-- [medium] `in_process.rs:42,68`: a failed read loses the diagnostics gathered
-  before it, which the plan panel asked to keep.
-- [medium] `in_process.rs:51`: `LaunchRow` goes through JSON, and its default
-  fields would hide a renamed key; build it from the row.
-- [medium] A failed launches read says `programme launches:` twice; no test
-  asserts that line.
-- [low] A git already running may outlive the 300 s by its own 30 s; the
-  memo's rule matches argument strings; `once` in `queue.rs`; two types named
-  `Listing`; typed causes flattened to text; the release note should lead with
-  the gain; the held-ticket test should assert that t2 is not started.
+- [blocking] `launches.rs`: `claim::Holder::Unreadable` is named. Fixed.
+- [blocking] `drive/prepare.rs`: the load under the lock prints its notes but
+  for the set-aside one, which `Resolved::set_aside` now carries apart. Fixed.
+- [high] Behaviour 2 amended (Decision log): each read resolves the ref once.
+- [high] Verification below records each result.
+- [medium] A signal stops the in-process reads (Behaviour 9). Fixed.
+- [medium] A failed read says the diagnostics it gathered. Fixed.
+- [medium] `LaunchRow` is built from the listing; a test compares it with the
+  printed JSON. Fixed.
+- [medium] A failed launches read names `programme launches` once, tested. Fixed.
+- [low] The 300 s: one budget now (t68); `once` stays, it names why the closure
+  is `FnOnce`. Left: the memo's rule matches argument strings, two types named
+  `Listing`, typed causes flattened to text.
+
+Round 2 is recorded by the session's side transcripts on the pushed tree.
 
 ## Outcome
 
-Held on 2026-12-25: Phase 2 is written and committed, but no relais run
-accepted it. Still to do: the rebase over t70 (Decision log), a full suite
-that passes, the implementation review,
-the pull request, and the ticket's Resolution.
-
-Measured with release binaries on `drive --all --dry-run --no-fetch`, against a
-copy of the state directory without the orchestrator's stop file. "Before" is
-f998aab9bc and "after" is 064341ded7, run back to back.
+Done on 2026-12-25. Measured with release binaries on
+`drive --all --dry-run --no-fetch` from the relais checkout (34 maps), against
+one copy of the state directory, back to back: "before" is the v0.124.0
+release, "after" this branch.
 
 | | before | after |
 |---|---|---|
-| one round | 441 s (load 11.6 mean, 24.4 max) | 286 s (load 18.9 mean, 22.9 max) |
-| git calls of one round | 6321 (an earlier run that day) | 2704 |
-| git calls of one pass (this map) | 205 | 70 |
-| one pass (this map) | 33.5 s (load 41) | 14.4 s (load 40) |
-| start to the first pass line | 441 s | 286 s |
+| one round | 622 s (load 5.3 mean, 9.3 max) | 427 s (load 9.8 mean, 16.4 max) |
+| git calls of one round | 6149 | 2582 |
+| git calls of one pass (`fleet-orchestrator`) | 166 | 59 |
+| one pass (`fleet-orchestrator`) | 20.5 s | 11.2 s |
+| start to the first pass line | 622 s | 427 s |
 
-- The target of 120 s is not reached: 286 s, one run each, on a loaded host.
-- The first pass line comes at the round's end, before and after, because the
-  drive prints every line after its walk.
-- Both runs printed 159 lines. They differ in the load figures and in one
-  `kept` reason of `homelab/follow-ups`. Stderr lost one repeated set-aside
-  note, as Behaviour 8 asks.
-- Profile of a round after, with the calls recorded (324 s, load 26.2 mean):
-  about 277 s with a child running. `gh api` 66 s (76 calls), `git status` 56 s
-  (299), `rev-parse` 48 s (990), `log --full-history` 14 s (22), `lsof`
-  11 s (15), `ls-tree` 11 s (155), `symbolic-ref` 11 s (275). A dry run may not
-  write the CI cache, so a live round should spend less on `gh`; that was not
-  measured.
-- Next cuts toward 120 s: ask `git status` once per checkout in a round, and
-  read each repository's refs in one call.
+- The target of 120 s is not reached: 427 s, one run each.
+- Both rounds printed 181 lines and exited 0. They differ in worktrees, pids
+  and ready counts that changed on the host between the runs, and stderr lost
+  one repeated set-aside note, as Behaviour 8 asks.
+- Profile of the round after: git ran during 125 s of the 427 s; `rev-parse`
+  46 s (935 calls), `status` 36 s (277), `log` 19 s (188), `ls-tree` 12 s
+  (166), `symbolic-ref` 10 s (231), `for-each-ref` 9 s (170). The rest is
+  outside git and was not timed call by call.
+- Next cuts toward 120 s: time the round's time outside git per child, ask
+  `git status` once per checkout in a round, and read each repository's refs
+  in one call.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=1aae6670072a -->
