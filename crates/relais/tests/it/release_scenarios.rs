@@ -1627,44 +1627,53 @@ fn a_failed_protocol_run_ends_with_its_outcome_on_stdout() {
     assert!(lines.iter().any(|line| line["event"]["kind"] == "decision"));
 }
 
+/// An inspect contract the fake worker answers without writing a file.
+fn write_inspect_task(
+    world: &World,
+    acceptance: serde_json::Value,
+    limits: serde_json::Value,
+) -> PathBuf {
+    let task = world.root.join("inspect.json");
+    let contract = serde_json::json!({
+        "schema_version": 1,
+        "kind": "inspect",
+        "objective": "Say what the entry point is (report-please)",
+        "base_ref": "HEAD",
+        "acceptance": acceptance,
+        "verification_profile": "default",
+        "review": "off",
+        "limits": limits,
+    });
+    std::fs::write(&task, contract.to_string()).expect("task");
+    task
+}
+
 // An inspection out of budget after its worker answered names the report
-// on stderr and in the `done` line's detail.
+// on stderr, in the `done` line's detail and in `relais explain`.
 #[test]
 fn an_inspection_out_of_budget_names_its_report() {
     let world = World::new("inspect-report");
     let hash = world.write_policy_verifying(
         3,
-        120,
+        300,
         "[[verification.profiles.default.commands]]\n\
          name = \"gate\"\n\
-         argv = [\"sh\", \"-c\", \"sleep 60\"]\n\
-         timeout_seconds = 90\n",
+         argv = [\"sh\", \"-c\", \"sleep 120\"]\n\
+         timeout_seconds = 180\n",
     );
     world.write_machine(&hash, "");
-    let task = world.root.join("inspect.json");
-    std::fs::write(
-        &task,
-        serde_json::json!({
-            "schema_version": 1,
-            "kind": "inspect",
-            "objective": "Say what the entry point is (report-please)",
-            "base_ref": "HEAD",
-            "acceptance": [
-                {"statement": "the gate is green", "evidence": {"kind": "check", "name": "gate"}},
-            ],
-            "verification_profile": "default",
-            "review": "off",
-            "limits": {"total_seconds": 20},
-        })
-        .to_string(),
-    )
-    .expect("task");
+    let task = write_inspect_task(
+        &world,
+        serde_json::json!([
+            {"statement": "the gate is green", "evidence": {"kind": "check", "name": "gate"}},
+        ]),
+        serde_json::json!({"total_seconds": 40}),
+    );
     let run = world.relais(&["run", "--task", task.to_str().unwrap(), "--protocol"]);
     let stderr = text(&run.stderr);
     assert_eq!(run.status.code(), Some(5), "{stderr}");
-    let report = world
-        .run_dir(&world.only_run_id())
-        .join("attempt-1-result.txt");
+    let run_id = world.only_run_id();
+    let report = world.run_dir(&run_id).join("attempt-1-result.txt");
     let named = format!("the worker's report is kept at {}", report.display());
     assert!(stderr.contains(&named), "{stderr}");
     assert!(stderr.contains("the evidence is preserved"), "{stderr}");
@@ -1676,6 +1685,53 @@ fn an_inspection_out_of_budget_names_its_report() {
         done["detail"].as_str().is_some_and(|d| d.contains(&named)),
         "{done}"
     );
+    let explained = text(&world.relais(&["explain", &run_id]).stdout);
+    assert!(explained.contains(&named), "{explained}");
+}
+
+// An inspection that changed nothing and names no check is accepted on its
+// report: the profile's command never runs, and the run says so.
+#[test]
+fn an_unchanged_inspection_is_accepted_with_no_check_run() {
+    let world = World::new("inspect-unread");
+    let marker = world.root.join("check-ran");
+    let hash = world.write_policy_verifying(
+        3,
+        120,
+        &format!(
+            "[[verification.profiles.default.commands]]\n\
+             argv = [\"touch\", \"{}\"]\n\
+             timeout_seconds = 60\n",
+            marker.display()
+        ),
+    );
+    world.write_machine(&hash, "");
+    let task = write_inspect_task(
+        &world,
+        serde_json::json!(["the entry point is named"]),
+        serde_json::json!({}),
+    );
+    let run = world.relais(&["run", "--task", task.to_str().unwrap(), "--protocol"]);
+    assert_eq!(run.status.code(), Some(0), "{}", text(&run.stderr));
+    assert!(!marker.exists(), "no check ran");
+    let lines = protocol_lines(&text(&run.stdout));
+    assert!(
+        lines
+            .iter()
+            .any(|line| line["event"]["what"] == "checks_not_needed"),
+        "{lines:?}"
+    );
+    assert!(!lines
+        .iter()
+        .any(|line| line["event"]["kind"] == "check_started"));
+    let run_dir = world.run_dir(&world.only_run_id());
+    let receipt = std::fs::read_to_string(run_dir.join("receipt.json")).expect("receipt");
+    assert!(
+        receipt.contains("the profile's checks did not run"),
+        "{receipt}"
+    );
+    let report = std::fs::read_to_string(run_dir.join("attempt-1-result.txt")).expect("report");
+    assert!(report.contains("src/main.rs"), "{report}");
 }
 
 // SPEC §14: budget exhaustion preserves the patch and evidence and

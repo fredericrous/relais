@@ -111,9 +111,15 @@ observes.
 | runner test: a `check` criterion, also as optional | the checks run | one run of the check in both cases |
 | unit: each evidence kind, reads a run or not | `check`, named `test`, `amont_gate`, `holdout` do; the others do not | as expected |
 | runner test: inspect with a `check` criterion cut by the total | `budget_exhausted`; the terminal's and the ledger's detail name the path; the file holds the report | as expected |
-| binary test: the same with `--protocol` | exit 5; the `done` line's `detail` and stderr name the path | as expected |
+| binary test: the same with `--protocol` | exit 5; the `done` line's `detail` and stderr name the path | as expected, and `relais explain` too |
+| binary test: `relais run --protocol`, inspect with a bare criterion and a check that writes a marker | exit 0; no marker, no `check_started`; `checks_not_needed` in the events, the note on the receipt, the report kept | as expected |
 | existing test: a `change` that exhausts its budget | no report named | a new test instead, with a slow check: no report named |
 | the first runner test on the old code | red | red with the skip off; with the skip and the naming off, 4 of the new tests fail and the other 522 pass |
+
+## Features
+
+- `features/run-a-task-verified.md`: the first Rule excepts an inspection that
+  changed nothing and has no criterion that reads a run.
 
 ## Rollback
 
@@ -127,5 +133,10 @@ Revert the change; it writes no new state, and an older relais reads the receipt
   file passes alone (14 tests), and so do the test binaries after it.
 - An inspection's last line now says "the evidence is preserved", without a
   patch (carried from the panel).
+- A holdout never attaches to an inspection
+  (`a_holdout_attaches_by_type_scope_and_mandatory_naming`), so only a declared
+  one keeps the checks; reading the effective criteria is a safeguard.
+- The budget tests passed at 8 s and 20 s totals in a full suite run under the
+  host's load; the totals are now 16 s and 40 s.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=4f692a545ddc -->

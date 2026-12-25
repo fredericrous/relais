@@ -1326,8 +1326,8 @@ fn an_inspection_out_of_budget_names_the_report() {
     let fixture = Fixture::new();
     let slow = CommandSpec {
         name: Some("gate".into()),
-        argv: vec!["sh".into(), "-c".into(), "sleep 30".into()],
-        timeout_seconds: 60,
+        argv: vec!["sh".into(), "-c".into(), "sleep 90".into()],
+        timeout_seconds: 120,
         ..passing_check()
     };
     let repo = fixture.repo_policy(vec![slow], 3);
@@ -1335,7 +1335,7 @@ fn an_inspection_out_of_budget_names_the_report() {
         "the layout is listed",
         GateCriterion::Mandatory,
     ));
-    contract.limits.total_seconds = Some(8);
+    contract.limits.total_seconds = Some(16);
     let (backend, _) = inspecting_backend("DONE: the layout is src/", "unused");
     let outcome = fixture.execute(&contract, &repo, &backend);
     let Terminal::BudgetExhausted { detail, .. } = &outcome.terminal else {
@@ -1364,13 +1364,13 @@ fn an_inspection_out_of_budget_names_the_report() {
 fn a_change_out_of_budget_names_no_report() {
     let fixture = Fixture::new();
     let slow = CommandSpec {
-        argv: vec!["sh".into(), "-c".into(), "sleep 30".into()],
-        timeout_seconds: 60,
+        argv: vec!["sh".into(), "-c".into(), "sleep 90".into()],
+        timeout_seconds: 120,
         ..passing_check()
     };
     let repo = fixture.repo_policy(vec![slow], 3);
     let mut contract = fixture.contract(Review::Off);
-    contract.limits.total_seconds = Some(8);
+    contract.limits.total_seconds = Some(16);
     let outcome = fixture.execute(&contract, &repo, &conditional_worker(""));
     let Terminal::BudgetExhausted { detail, .. } = &outcome.terminal else {
         panic!("expected budget_exhausted, got {outcome:?}");

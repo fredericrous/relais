@@ -1196,7 +1196,8 @@ impl<'a> RunEngine<'a> {
             && identical
             && ctx.baseline.checks().is_none()
             && !verify::any_criterion_reads_a_run(&self.effective_acceptance()?);
-        let ran_commands = !matches!(reuse, CheckReuse::Base(_));
+        let ran_commands = !unread && !matches!(reuse, CheckReuse::Base(_));
+
         let verification = if unread {
             Ok(self.verify_nothing(authority)?)
         } else {
