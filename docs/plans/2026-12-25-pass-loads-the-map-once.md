@@ -173,6 +173,33 @@ does not pay it. 120 s is a target to measure, not an estimate.
   the host; the git calls of one pass and of one round; a profile of the round
   and the time from its start to the first pass line.
 
+## Implementation review
+
+Round 1, on tree 4123a6ff2056, the held branch: implementation-review (opus)
+and backend, lang:rust, tui and unix (sonnet) all said approve-with-changes.
+Every finding is open; none is fixed yet. The Delta is due after the rebase.
+
+- [blocking] `launches.rs:235`: `_ => None` on `claim::Holder` hides
+  `Unreadable`; name the variant.
+- [blocking] `drive/prepare.rs:103`: the load under the lock drops every note,
+  so a failure of origin's view on that read alone is lost; drop only the
+  repeated set-aside note.
+- [high] Behaviour 2 says the ref is resolved once per load. The code resolves
+  it up to three times (`source.rs:52`, `load.rs:191`, `branches.rs:162`):
+  carry the `ObjectId` with the source, or amend the behaviour.
+- [high] The Verification section records no result per Phase 1 and 2 test.
+- [medium] A signal does not stop the in-process reads (the t70 rebase).
+- [medium] `in_process.rs:42,68`: a failed read loses the diagnostics gathered
+  before it, which the plan panel asked to keep.
+- [medium] `in_process.rs:51`: `LaunchRow` goes through JSON, and its default
+  fields would hide a renamed key; build it from the row.
+- [medium] A failed launches read says `programme launches:` twice; no test
+  asserts that line.
+- [low] A git already running may outlive the 300 s by its own 30 s; the
+  memo's rule matches argument strings; `once` in `queue.rs`; two types named
+  `Listing`; typed causes flattened to text; the release note should lead with
+  the gain; the held-ticket test should assert that t2 is not started.
+
 ## Outcome
 
 Held on 2026-12-25: Phase 2 is written and committed, but no relais run
