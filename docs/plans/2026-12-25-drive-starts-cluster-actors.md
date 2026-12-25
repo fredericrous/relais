@@ -244,4 +244,12 @@ drops the new memory in `events.json`, and a merged PR shipped twice exits 0.
   on record on the Mac, as t55's answer 3 has it (accepted by the person); ADR-0025
   states it as the exception to `programme.stranded-work`.
 
+## Implementation review
+
+- implementation-review: approve on the confirming Delta; ten findings fixed; `ship` exit 3 deliberate, see the Decision log (184k + 88k + 63k tokens, 131 + 60 + 54 s).
+- backend: approve; a hand launch's unlocked seat count is deliberate, named with `holds-until` in the code (123k + 66k + 24k).
+- lang:rust: approve; eight findings fixed (105k + 48k + 19k).
+- unix: approve; a signal waits for a ship under way, deliberate and announced (103k + 57k + 31k).
+- tui: approve; seven findings fixed (78k + 62k + 29k). The full stop a brief puts after a command is deliberate: a model reads it.
+
 <!-- panel: repos=relais,homelab adds=contract reviewers=architect,backend,lang:rust,po,tui,unix body-sha=0f5b71dd960f -->

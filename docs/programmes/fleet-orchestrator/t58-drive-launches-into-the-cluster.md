@@ -43,18 +43,32 @@ asked for this).
 
 ## Handoff
 
-2026-12-25: not started. The start gate in the Question does not hold yet:
-homelab agents-many-nodes an-t284 reads `open` on homelab's origin/main. No
-code, plan or cluster launch was made. t55 and t56 are closed.
+2026-12-25: the code is built, reviewed and merged (plan
+`docs/plans/2026-12-25-drive-starts-cluster-actors.md`, Phases 1 to 6; homelab
+PR 2517 for the launcher's exit 75). The live proof, Phase 7, is what is left.
 
-- an-t284 can run now: its blocker an-t225 closed on 2026-12-23 and left
-  homelab PR 2430 open for its trust check. an-t225 records that neither
-  run of that PR (15468, 15469) needed an approval; an-t284 has still to
-  confirm it with `approve-run.sh --check-trust 2430`.
-- The live proof also needs a relais release that holds t56 (PR #1396). The
-  installed 0.122.0 prints no `cluster` object in `capacity --json`, and no
-  tag held that merge when read. It then needs `[resources] cluster_seats`
-  in machine.toml, whose value was not read here.
+It waits on the person: machine.toml needs the cluster settings, and a guard keeps
+agents from writing that file.
 
-Next: once an-t284 reads closed, write the plan from t55's rule ("The rule
-t58 builds") and t56's `cluster.free`, on this branch.
+1. Install a relais release that holds this change first: relais 0.123.0 and older
+   refuse a machine.toml with `[drive.cluster]`.
+2. The person adds to `~/.config/relais/machine.toml`:
+
+   ```toml
+   [resources]
+   cluster_seats = 1
+
+   [drive.cluster.homelab]
+   launcher = "/Users/fredericrous/Developer/Perso/homelab/scripts/substrate/ticket-launch/launch.sh"
+   fork = "relais-actor-bot/homelab"
+   resume = "tail -n 40 ~/.local/state/homelab-ticket-launch/{session}.log"
+   ```
+
+   `cluster_seats` goes in the `[resources]` table when there is one already.
+3. The person runs
+   `relais programme rearm fleet-orchestrator --held --ticket t58-drive-launches-into-the-cluster`.
+4. The next session checks `relais programme capacity --json` shows `cluster`,
+   lets the tick start one ready ticket of a homelab map (`repos` absent or only
+   homelab, no `place`), and records what "Answer looks like" asks. Nobody runs
+   `launch` or `ship` by hand. The Mac's load on 2026-12-25 at 19:55, before any
+   cluster start: 6.1, 9.2 and 14.4, with 5 of 5 ticket sessions.
