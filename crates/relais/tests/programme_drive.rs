@@ -3154,19 +3154,26 @@ fn a_signalled_tick_leaves(hung: Hung, signal: libc::c_int, code: i32) {
         "skipped: interrupted"
     };
     assert!(log.contains(expected), "{log}\n{said}");
-    // q is never prepared: no pass of q is logged, and no probe of q ran.
-    let q_logged = std::fs::read_dir(world.state.join("drive"))
-        .expect("drive")
-        .flatten()
-        .any(|entry| {
-            entry.file_name().to_string_lossy().ends_with("-q")
-                && entry.path().join("pass.log").exists()
-        });
-    assert!(!q_logged, "{log}");
+    // A cut while p is prepared leaves q unprepared: no pass of q is logged.
+    // A cut in the walk comes after both are prepared: q's probe never ran.
+    let probe = match hung {
+        Hung::Probe(probe) => probe,
+        Hung::OwnRead => {
+            let q_logged = std::fs::read_dir(world.state.join("drive"))
+                .expect("drive")
+                .flatten()
+                .any(|entry| {
+                    entry.file_name().to_string_lossy().ends_with("-q")
+                        && entry.path().join("pass.log").exists()
+                });
+            assert!(!q_logged, "{log}");
+            ""
+        }
+    };
     let parents = world.parents();
     let second = parents
         .lines()
-        .find(|line| line.contains("programme ") && line.contains("programmes/q"));
+        .find(|line| line.contains(&format!("programme {probe}")) && line.contains("programmes/q"));
     assert_eq!(second, None, "{parents}");
 }
 
