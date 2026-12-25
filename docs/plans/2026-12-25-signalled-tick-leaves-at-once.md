@@ -1,0 +1,117 @@
+---
+status: active
+branch: prog/fleet-orchestrator/t70-signalled-tick-leaves-at-once
+repos: [relais]
+adrs: []
+ticket: relais:fleet-orchestrator/t70-signalled-tick-leaves-at-once
+plan-id: p-01MAPC37J32HSYJVRZGZK24MHC
+---
+# A signalled tick leaves at once
+
+## Review panel
+
+👉 **Decide:** none — approved by the programme's approval (ticket session, ADR-0080).
+📍 relais · 1 phase · next: Phase 1. Panel: backend, lang:rust, tui, unix (sonnet); ⚠ codex: usage limit until 2026-12-26.
+**Changed by review:** the hourly reap's probe too; a cut probe is not a failure; a held claim tested end to end.
+**Verdicts:** 1 approve, 3 approve-with-changes; 4 carried into implementation; words 584 → 795 (×1.36, fixes only); remove 0, merge 0.
+📄 Full reviews: [reviews](2026-12-25-signalled-tick-leaves-at-once.reviews.md)
+
+## Picture
+
+```
+now     SIGTERM > tick records it > waits for its probe, up to 300 s > exit
+after   SIGTERM > tick records it > kills the probe's group          > exit
+
+claim, launch, release:  unchanged, a signal waits for them to end
+```
+
+What a signal does to a tick that waits for a child: before, and after.
+
+## Goal
+
+A Ctrl-C or SIGTERM sent to `relais programme tick` or `drive` while one of
+its read probes runs ends the probe at once, so the command exits within a few
+seconds instead of at the probe's 300 s wall. Steps that write a claim or start
+a session still finish first.
+
+## Non-goals
+
+- The git processes a killed probe leaves behind: ticket t69 owns them. This
+  change makes that kill happen on a signal too, not only at the wall.
+- One module for every bounded run: follow-ups f288.
+- The pass's in-process git reads: each has its own 30 s limit.
+
+## Code review
+
+- relais: backend, lang:rust, unix (tui left out: no layout change)
+
+## Behaviour
+
+1. The tick already records SIGINT and SIGTERM (`interrupt::defer`) and raises
+   `interrupt::flag()`. The read probes (`launches`, `frontier`, `capacity`)
+   now pass that flag to `run_with_timeout`, which looks at it every 20 ms at
+   most and kills the probe's process group. The hourly reap's own `launches`
+   probe (120 s wall) passes it too, and that reap then stops; the sweep after
+   it does not start.
+2. A probe that a signal ended is not a failure of its map: no `drive failed:`
+   or `next:` line, `skipped: interrupted` in `pass.log`, `skipped` in JSON. A
+   `capacity` probe cut in the start walk leaves the reason `interrupted`,
+   never `a start failed`, and its map still finishes. No other map is prepared
+   and nothing is started. A failure from before the signal is still reported.
+3. `claim`, `launch` and `release` take no flag, as today: cut short, they would
+   leave the claim in doubt. A signal waits for them, up to their wall (300 s);
+   a second signal of the same kind kills relais, as today.
+4. An interrupted pass does not record its remaining demand, and a demand probe
+   the signal cuts adds no warning. The earlier, larger want goes stale by
+   itself in 300 s.
+5. The command exits with the signal's code, as today: 130 or 143, after
+   `relais: interrupted; …` on stderr.
+
+## Phases
+
+- [ ] Phase 1 — the `Relais` trait gets `probe` (default: `run_within` with
+  `PROBE_WALL`, so the test fakes still see it; `SelfExec` passes the flag),
+  which `ask` and `record_demand` call; the reap's probe; the tests; the
+  release note; the ticket's Resolution:
+  `crates/relais/src/cli/programme/drive.rs`,
+  `crates/relais/src/cli/programme/drive/steps.rs`,
+  `crates/relais/src/cli/programme/drive/start.rs`,
+  `crates/relais/src/cli/programme/drive/prepare.rs`,
+  `crates/relais/src/cli/programme/drive/queue.rs`,
+  `crates/relais/src/cli/programme/drive/tick.rs`,
+  `crates/relais/src/cli/programme/reap.rs`,
+  `crates/relais/tests/programme_drive.rs`,
+  `changes/signalled-tick.md`,
+  `docs/programmes/fleet-orchestrator/t70-signalled-tick-leaves-at-once.md`
+
+## Verification
+
+The end-to-end tests run the real binary with scratch `HOME`, state and root,
+and both signals reset to their default (a background run inherits SIGINT
+ignored). A fake `git` on `PATH` reads its parent's arguments and hangs only
+under the relais command a test names. It writes its pid to a marker, gives up
+after 60 s, and the test kills it: it has its own process group (t69).
+
+| Check | Expected | Observed |
+| --- | --- | --- |
+| `tick`, SIGTERM while `launches` hangs, before the fix | red: it waits for the probe | |
+| the same after the fix; then SIGINT with `frontier`, SIGTERM with `capacity` | exit 143, 130, 143, each under 10 s; nothing launched; no `failed` in stdout, stderr or `pass.log`; a second map is never probed | |
+| `drive`, SIGTERM while `claim` is held, then let go | still alive 2 s later; the claim ends, then is released; exit 143 | |
+| unit: a raised flag ends `run_bounded`'s child; without a flag it runs on | `Interrupted` well before the wall; its own exit code | |
+| unit: a fake records the method of each command | reads use `probe`; `claim`, `launch`, `release` use `run_within` | |
+| unit: a cut `capacity` in the walk; `record_demand` cut, and once interrupted | reason `interrupted`; no warning; no probe | |
+| unit: the reap's probe cut by the signal | no worktree reported as kept for a failed probe | |
+| `cargo test -p relais` for drive and reap | green | |
+
+## Rollback
+
+Revert the commit: no state or file format changes.
+
+## Decision log
+
+- 2026-12-25: a separate `probe` method, not a flag argument on `run_within`:
+  the call site then says whether a signal may cut the command short.
+- 2026-12-25: a cut probe is `skipped: interrupted`, not `failed` (tui over
+  unix): the person's Ctrl-C is not a fault of the map.
+
+<!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=143b5724b875 -->
