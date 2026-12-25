@@ -17,9 +17,14 @@ say whether it passes.
 
 ## Look at
 
-- `greengate.conf`: the `greenspotter-cli-probe` gate, `warn` and `heavy`.
+- `greengate.conf`: the `greenspotter-cli-probe` gate, `warn` and `heavy`. On
+  `b172e1a26` it ran only when `greenspotter.toml` changed; on `main` it also
+  runs on `*.rs`, so the gate log of a later Rust push whose tree holds f273
+  may already answer this.
 - f157's and f160's Resolutions: the probe's cost and its 600 s build deadline.
-- `greenspotter.toml`: the probe's `build` command (`cargo build -q --bin relais`).
+- `greenspotter.toml`: on `b172e1a26` the probe built with `cargo build -q --bin
+  relais`; `main` now builds with `scripts/cli-probe-build.sh` and a 1800 s
+  `build_timeout_seconds`.
 
 ## Answer looks like
 
