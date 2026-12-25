@@ -388,6 +388,9 @@ fn host_refusal(
 
 /// The cluster's side of [`host_refusal`]: a launch by hand takes a free
 /// seat too.
+// holds-until: 2027-03-01 — two launches by hand at one moment, or one beside a
+// drive's walk, may take the same last seat: nothing is locked from the count to
+// the record. The homelab tick's seat lease (zigzag-horse) replaces this count.
 fn seat_refusal(
     args: &LaunchArgs<'_>,
     target: &Target<'_>,
@@ -399,7 +402,8 @@ fn seat_refusal(
             Some(why) => format!("cluster seats unread: {why}"),
             None => format!("cluster full ({} of {})", seats.running, seats.cap),
         },
-        None => "no [resources] cluster_seats in machine.toml".to_string(),
+        None => "no [resources] cluster_seats in machine.toml; add it, or launch without --cluster"
+            .to_string(),
     };
     let facts = serde_json::json!({
         "repo": target.repo, "slug": target.slug, "ticket": target.id,

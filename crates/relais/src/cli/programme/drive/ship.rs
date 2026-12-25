@@ -10,7 +10,6 @@ use greenlift_programme::programme::drive::{
 };
 use greenlift_programme::programme::reap::{self, Runner};
 use greenlift_programme::programme::stranded::forge::Forge;
-use std::path::PathBuf;
 use std::time::Duration;
 
 /// `greengate ship --wait 0` ends by itself well before: a Forgejo merge takes
@@ -59,9 +58,10 @@ pub(super) fn from_an_actor(mut event: Event, slug: &str) -> Event {
         return event;
     }
     let ticket = event.ticket.as_deref().unwrap_or_default();
+    // The detail stays last: it may end in a command to copy.
     event.detail = format!(
-        "{}; the session ran in a cluster actor; a ticket held for a tool the actor lacks gets \
-         `place = \"mac\"` in docs/programmes/{slug}/{ticket}.md",
+        "the session ran in a cluster actor (a ticket held for a tool the actor lacks gets \
+         `place = \"mac\"` in docs/programmes/{slug}/{ticket}.md); {}",
         event.detail
     );
     event
@@ -125,11 +125,16 @@ impl Pass<'_> {
             let since = memo.map(|memo| memo.first_asked);
             self.say_waiting(
                 &other.row.ticket,
-                &format!("pull request {}", other.number),
+                &self.pr_name(other.number),
                 "queued: one pull request is shipped per pass",
                 since,
             );
         }
+    }
+
+    /// A pull request the forge gave no URL of yet.
+    fn pr_name(&self, number: u64) -> String {
+        format!("{} pull request {number}", self.repo)
     }
 
     fn say_waiting(&mut self, id: &str, pr: &str, why: &str, since: Option<i64>) {
@@ -141,7 +146,7 @@ impl Pass<'_> {
     fn ask_to_ship(&mut self, one: &Waits) {
         let id = one.row.ticket.clone();
         if self.dry_run {
-            let line = format!("would ship {id} pull request {}", one.number);
+            let line = format!("would ship {id}: {}", self.pr_name(one.number));
             self.report.say(line);
             return;
         }
@@ -150,7 +155,7 @@ impl Pass<'_> {
         }
         let first_asked = self.note_asked(&one.row.session);
         let Answer { asked, url } = self.try_ship(&id, one.number);
-        let pr = url.unwrap_or_else(|| format!("pull request {}", one.number));
+        let pr = url.unwrap_or_else(|| self.pr_name(one.number));
         let (why, next) = match asked {
             Asked::Merged => return self.settle_ship(&one.row, ShipOutcome::Merged(pr)),
             Asked::Refused { why, next } => (why, next),
@@ -202,8 +207,9 @@ impl Pass<'_> {
                 self.repo
             ));
         };
-        let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
-            return unread("HOME is not set, so ~/.netrc cannot be read".to_string());
+        let home = match greenlift_core::paths::home_dir() {
+            Ok(home) => home,
+            Err(error) => return unread(format!("~/.netrc: {error}")),
         };
         let netrc = home.join(".netrc");
         let read =

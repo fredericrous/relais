@@ -990,8 +990,10 @@ pub(crate) enum ProgrammeCommand {
         actor: bool,
         /// Run the session in a cluster actor, with the launcher of
         /// machine.toml's `[drive.cluster.<repo>]`: recorded as `--actor`
-        /// is, and no host place is taken. Exit 2 with no entry, 75 when
-        /// the launcher cannot be spawned
+        /// is, and no host place is taken. Exit 2 with no entry, 3 outside
+        /// a drive pass when no cluster seat is free or `[resources]
+        /// cluster_seats` is unset (`cluster_full`), 75 when the launcher
+        /// cannot be spawned
         #[arg(long, conflicts_with = "actor")]
         cluster: bool,
         /// Start the session and return at once, printing `started <id>`:

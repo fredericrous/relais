@@ -3595,7 +3595,7 @@ fn a_pending_ship_is_waited_on_for_two_hours_then_held() {
     assert_eq!(world.event_kinds(), ["held"]);
     let briefs = world.said("briefs");
     assert!(
-        briefs.contains(" && greengate ship 7; the session ran"),
+        briefs.contains("); not shipped after 2 h: ") && briefs.contains(" && greengate ship 7."),
         "{briefs}"
     );
 }
