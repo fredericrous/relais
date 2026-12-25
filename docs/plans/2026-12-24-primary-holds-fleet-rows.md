@@ -179,6 +179,14 @@ ignores the new tables, and rows of kind `event` stay unread.
   a rule change needs no rollout.
 - 2026-12-24 — required methods, not refusing defaults: `holds()` had a default
   and the client still lacks it.
+- 2026-12-25 — the release is v0.124.0: v0.120.0 to v0.123.0 shipped while the
+  ticket was held. Read v0.124.0 wherever this plan says v0.120.0.
+- 2026-12-25 — `FleetRow` is `{ resource, epoch, hold: Option<RowHold>, written:
+  Option<WrittenRecord> }` (decided-by: agent, ADR-0080): the review found two
+  pairs of `Option`s that always move together. `FleetStop.at` is unix seconds, not
+  RFC 3339 text, so no reader parses it. `one_segment` is public for the client.
+- 2026-12-25 — the review's fixes were made by hand, not through relais: small
+  findings on a finished candidate, whose first run spent its wall clock queued.
 
 ## Verification
 - Phase 1: `cargo test -p relais --features conformance fleet_rows` → runs more

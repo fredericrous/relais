@@ -45,9 +45,9 @@ use std::sync::Arc;
 
 pub use error::SharedStateError;
 pub use fleet::{
-    ControlSettings, EventRequest, FleetControl, FleetLift, FleetNodes, FleetRecord, FleetRow,
-    FleetRows, FleetStop, Launched, NodeBeat, NodeSpend, RowState, SeenBeat, Shared, StopSource,
-    UtcDay, EVENT_TTL_SECS,
+    one_segment, ControlSettings, EventRequest, FleetControl, FleetLift, FleetNodes, FleetRecord,
+    FleetRow, FleetRows, FleetStop, Launched, NodeBeat, NodeSpend, RowHold, RowState, SeenBeat,
+    Shared, StopSource, UtcDay, WrittenRecord, EVENT_TTL_SECS,
 };
 pub use greenlift_policy::policy::SharedStateSelection as Selection;
 pub use local::LocalState;
@@ -283,8 +283,9 @@ pub trait SharedState: Send + Sync {
     /// is not released, and no other holder has had it since the lease's
     /// epoch (so the holder's own re-claims, which bump the epoch, do not
     /// lose it). A hold that lapsed with no taker is resumed, and a live one
-    /// is extended too. Taken over, taken over and released, or released by
-    /// its own holder is [`SharedStateError::LeaseLost`], and only this
+    /// is extended too. Released and claimed again by the same holder, with no
+    /// other in between, is still its hold. Taken over, taken over and
+    /// released, or released by its own holder and not claimed again is [`SharedStateError::LeaseLost`], and only this
     /// method's `LeaseLost` means the hold is lost. A seat or an intent is
     /// [`SharedStateError::Refused`].
     fn resume(&self, lease: &LeaseToken) -> Result<Shared<LeaseToken>, SharedStateError>;

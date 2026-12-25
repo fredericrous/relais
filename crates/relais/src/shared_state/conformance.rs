@@ -9,8 +9,8 @@
 //! public, so a failing one can be run alone. The properties in [`run_all`]
 //! are the ones both a single node and a primary must hold;
 //! [`run_all_with_clock`] adds what only a primary holds (a decision grant
-//! lapses, and the fleet rows of [`fleet_rows`]). Expiry of `work` holds and
-//! a degraded mode stay tested on the fake itself.
+//! lapses, and the fleet rows of [`fleet_rows`]). A degraded mode stays tested
+//! on the fake itself.
 
 pub mod fleet_rows;
 

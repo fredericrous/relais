@@ -25,7 +25,11 @@ const SLUG: &str = "programme";
 
 /// Every check here, each on a fresh implementation and fixture.
 pub(super) fn run<S: SharedState>(make: &impl Fn() -> S, advance: &impl Fn(&S, i64)) {
-    let checks: [(&str, Check); 8] = [
+    let checks: [(&str, Check); 9] = [
+        (
+            "a_record_reads_back_whole",
+            a_record_reads_back_whole_on_a_ticket_and_an_event,
+        ),
         (
             "a_fleet_write_is_fenced",
             a_fleet_write_is_fenced_and_a_refused_one_changes_nothing,
@@ -57,7 +61,15 @@ pub(super) fn run<S: SharedState>(make: &impl Fn() -> S, advance: &impl Fn(&S, i
         let state = make();
         check(&state, &Fixture::new(name));
     }
-    let clock_checks: [(&str, ClockCheck); 8] = [
+    let clock_checks: [(&str, ClockCheck); 10] = [
+        (
+            "a_lapsed_lease_writes_nothing",
+            a_lapsed_lease_writes_nothing_until_resumed,
+        ),
+        (
+            "an_event_is_resumed_like_a_ticket",
+            an_event_is_resumed_like_a_ticket,
+        ),
         ("resume_after_a_lapse", resume_after_a_lapse_with_no_taker),
         (
             "resume_after_a_re_claim",
@@ -91,7 +103,7 @@ fn who(fixture: &Fixture, name: &str) -> Principal {
 
 fn shared<T>(answer: Result<Shared<T>, SharedStateError>) -> T {
     match answer.expect("answered") {
-        Shared::Shared(value) => value,
+        Shared::Shared(kept) => kept,
         Shared::NodeDecides => panic!("a primary answers a fleet call itself"),
     }
 }
@@ -150,6 +162,14 @@ fn row_of(state: &dyn SharedState, fixture: &Fixture, resource: &ResourceId) -> 
         .unwrap_or_else(|| panic!("{resource} is listed"))
 }
 
+fn holder_of(row: &FleetRow) -> Option<&Principal> {
+    row.hold.as_ref().map(|hold| &hold.holder)
+}
+
+fn record_on(row: &FleetRow) -> Option<&FleetRecord> {
+    row.written.as_ref().map(|written| &written.record)
+}
+
 fn assert_lease_lost<T: std::fmt::Debug>(answer: Result<T, SharedStateError>, after: &str) {
     assert!(
         matches!(answer, Err(SharedStateError::LeaseLost { .. })),
@@ -171,31 +191,29 @@ pub fn a_fleet_write_is_fenced_and_a_refused_one_changes_nothing(
     state: &dyn SharedState,
     fixture: &Fixture,
 ) {
-    let me = who(fixture, "a");
+    let me = who(fixture, "me");
     let old = claim(state, fixture, "t1", &me);
     let current = claim(state, fixture, "t1", &me);
-    assert_eq!(row_of(state, fixture, &current.resource).record, None);
+    assert_eq!(row_of(state, fixture, &current.resource).written, None);
     let written = record(fixture, RowState::Running);
     shared(state.write_fleet_row(&current, &written));
     let before = row_of(state, fixture, &current.resource);
-    assert_eq!(before.record.as_ref(), Some(&written));
-    assert_eq!(before.holder.as_ref(), Some(&me));
+    assert_eq!(record_on(&before), Some(&written));
+    assert_eq!(holder_of(&before), Some(&me));
     assert_eq!(before.epoch, current.epoch);
 
     let other = record(fixture, RowState::Held);
     assert_lease_lost(state.write_fleet_row(&old, &other), "an older epoch");
     assert_eq!(row_of(state, fixture, &current.resource), before);
     let stranger = LeaseToken {
-        holder: who(fixture, "b"),
+        holder: who(fixture, "other"),
         ..current.clone()
     };
     assert_lease_lost(state.write_fleet_row(&stranger, &other), "another holder");
     state.release_ticket(&current).expect("release");
     assert_lease_lost(state.write_fleet_row(&current, &other), "a released lease");
-    assert_eq!(
-        row_of(state, fixture, &current.resource).record,
-        Some(written)
-    );
+    let after = row_of(state, fixture, &current.resource);
+    assert_eq!(record_on(&after), Some(&written));
 
     let seat = state
         .acquire_seat(&me, &format!("{}-d", fixture.name))
@@ -211,23 +229,91 @@ pub fn a_fleet_write_is_fenced_and_a_refused_one_changes_nothing(
 /// A released row has no holder and no expiry, and its record stays
 /// readable.
 pub fn a_released_row_keeps_its_record(state: &dyn SharedState, fixture: &Fixture) {
-    let me = who(fixture, "a");
+    let me = who(fixture, "me");
     let lease = claim(state, fixture, "t1", &me);
     let written = record(fixture, RowState::Reported);
     shared(state.write_fleet_row(&lease, &written));
     state.release_ticket(&lease).expect("release");
     let row = row_of(state, fixture, &lease.resource);
-    assert_eq!(row.holder, None);
-    assert_eq!(row.expires_at, None);
-    assert_eq!(row.record, Some(written));
-    assert!(row.state_since.is_some());
+    assert_eq!(row.hold, None);
+    assert_eq!(record_on(&row), Some(&written));
+}
+
+/// Every field of a record reads back as written, on a ticket's row and on an
+/// event's, and the next write replaces all of them.
+pub fn a_record_reads_back_whole_on_a_ticket_and_an_event(
+    state: &dyn SharedState,
+    fixture: &Fixture,
+) {
+    let me = who(fixture, "me");
+    let ticket = claim(state, fixture, "t1", &me);
+    let event = granted(state.claim_event(&event_request(fixture, "e1", &me)));
+    let full = FleetRecord {
+        node: format!("{}-node", fixture.name),
+        session: Some("session".into()),
+        launched: Launched::Hand,
+        state: RowState::Folding,
+        report: Some("DONE #1".into()),
+        attempts: 3,
+        cluster_failed_on: Some(UtcDay::parse("2027-01-15").expect("a day")),
+    };
+    let bare = FleetRecord {
+        session: None,
+        ..record(fixture, RowState::Folded)
+    };
+    for lease in [&ticket, &event] {
+        for written in [&full, &bare] {
+            shared(state.write_fleet_row(lease, written));
+            let row = row_of(state, fixture, &lease.resource);
+            assert_eq!(record_on(&row), Some(written), "{}", lease.resource);
+        }
+    }
+}
+
+/// A lease past its life writes nothing, though its holder is still named; once
+/// resumed it writes again.
+pub fn a_lapsed_lease_writes_nothing_until_resumed(
+    state: &dyn SharedState,
+    fixture: &Fixture,
+    advance: &dyn Fn(i64),
+) {
+    let me = who(fixture, "me");
+    let lease = claim(state, fixture, "t1", &me);
+    advance(LAPSE);
+    let written = record(fixture, RowState::Running);
+    assert_lease_lost(state.write_fleet_row(&lease, &written), "a lapsed lease");
+    assert_eq!(row_of(state, fixture, &lease.resource).written, None);
+    let resumed = shared(state.resume(&lease));
+    shared(state.write_fleet_row(&resumed, &written));
+    let row = row_of(state, fixture, &lease.resource);
+    assert_eq!(record_on(&row), Some(&written));
+}
+
+/// An event's hold is resumed after a lapse with no taker, and lost once
+/// another holder has taken it.
+pub fn an_event_is_resumed_like_a_ticket(
+    state: &dyn SharedState,
+    fixture: &Fixture,
+    advance: &dyn Fn(i64),
+) {
+    let me = who(fixture, "me");
+    let other = who(fixture, "other");
+    let lease = granted(state.claim_event(&event_request(fixture, "e1", &me)));
+    advance(LAPSE);
+    let resumed = shared(state.resume(&lease));
+    assert_eq!(resumed.resource, lease.resource);
+    assert_eq!(resumed.epoch, lease.epoch);
+    assert!(resumed.expires_at > lease.expires_at);
+    advance(LAPSE);
+    granted(state.claim_event(&event_request(fixture, "e1", &other)));
+    assert_lease_lost(state.resume(&resumed), "a taker of the event");
 }
 
 /// A release ends `resume`, and a seat or an intent is never resumed. The
 /// same holder claiming again after its release has its earlier lease back:
 /// no other holder had the row in between.
 pub fn resume_after_a_release_is_lease_lost(state: &dyn SharedState, fixture: &Fixture) {
-    let me = who(fixture, "a");
+    let me = who(fixture, "me");
     let lease = claim(state, fixture, "t1", &me);
     state.release_ticket(&lease).expect("release");
     assert_lease_lost(state.resume(&lease), "a release by the holder");
@@ -252,13 +338,13 @@ pub fn resume_after_a_lapse_with_no_taker(
     fixture: &Fixture,
     advance: &dyn Fn(i64),
 ) {
-    let me = who(fixture, "a");
+    let me = who(fixture, "me");
     let lease = claim(state, fixture, "t1", &me);
     advance(LAPSE);
     let now = rows(state, fixture).now;
     let row = row_of(state, fixture, &lease.resource);
-    assert_eq!(row.holder.as_ref(), Some(&me), "a lapse keeps the name");
-    assert!(row.expires_at.is_some_and(|at| at <= now));
+    assert_eq!(holder_of(&row), Some(&me), "a lapse keeps the name");
+    assert!(row.hold.is_some_and(|hold| hold.expires_at <= now));
     let resumed = shared(state.resume(&lease));
     assert_eq!(resumed.epoch, lease.epoch);
     assert!(resumed.expires_at > lease.expires_at);
@@ -279,8 +365,8 @@ pub fn resume_after_the_holders_own_re_claim(
     fixture: &Fixture,
     advance: &dyn Fn(i64),
 ) {
-    let other = who(fixture, "b");
-    let me = who(fixture, "a");
+    let other = who(fixture, "other");
+    let me = who(fixture, "me");
     let theirs = claim(state, fixture, "t1", &other);
     advance(LAPSE);
     let first = claim(state, fixture, "t1", &me);
@@ -311,8 +397,8 @@ pub fn resume_after_a_taker_is_lease_lost(
     fixture: &Fixture,
     advance: &dyn Fn(i64),
 ) {
-    let me = who(fixture, "a");
-    let other = who(fixture, "b");
+    let me = who(fixture, "me");
+    let other = who(fixture, "other");
     let mine = claim(state, fixture, "t1", &me);
     advance(LAPSE);
     claim(state, fixture, "t1", &other);
@@ -330,8 +416,8 @@ pub fn resume_after_a_taker_who_released_is_lease_lost(
     fixture: &Fixture,
     advance: &dyn Fn(i64),
 ) {
-    let me = who(fixture, "a");
-    let other = who(fixture, "b");
+    let me = who(fixture, "me");
+    let other = who(fixture, "other");
     let mine = claim(state, fixture, "t1", &me);
     advance(LAPSE);
     let theirs = claim(state, fixture, "t1", &other);
@@ -346,8 +432,8 @@ pub fn an_event_is_held_once_and_lapses(
     fixture: &Fixture,
     advance: &dyn Fn(i64),
 ) {
-    let me = who(fixture, "a");
-    let other = who(fixture, "b");
+    let me = who(fixture, "me");
+    let other = who(fixture, "other");
     let ask = |holder: &Principal| state.claim_event(&event_request(fixture, "e1", holder));
     let first = granted(ask(&me));
     match ask(&other).expect("answered") {
@@ -356,8 +442,8 @@ pub fn an_event_is_held_once_and_lapses(
     }
     let now = rows(state, fixture).now;
     let left = row_of(state, fixture, &first.resource)
-        .expires_at
-        .map(|at| at - now);
+        .hold
+        .map(|hold| hold.expires_at - now);
     assert!(
         left.is_some_and(|left| left > EVENT_TTL_SECS - 60 && left <= EVENT_TTL_SECS),
         "{left:?}"
@@ -376,8 +462,8 @@ pub fn renewing_and_releasing_tickets_leaves_an_event_alone(
     fixture: &Fixture,
     advance: &dyn Fn(i64),
 ) {
-    let me = who(fixture, "a");
-    let other = who(fixture, "b");
+    let me = who(fixture, "me");
+    let other = who(fixture, "other");
     let event =
         |key: &str, holder: &Principal| state.claim_event(&event_request(fixture, key, holder));
     let ticket = |holder: &Principal| {
@@ -408,9 +494,13 @@ pub fn state_since_moves_only_with_the_state(
     fixture: &Fixture,
     advance: &dyn Fn(i64),
 ) {
-    let me = who(fixture, "a");
+    let me = who(fixture, "me");
     let lease = claim(state, fixture, "t1", &me);
-    let since = || row_of(state, fixture, &lease.resource).state_since;
+    let since = || {
+        row_of(state, fixture, &lease.resource)
+            .written
+            .map(|written| written.state_since)
+    };
     assert_eq!(since(), None);
     shared(state.write_fleet_row(&lease, &record(fixture, RowState::Running)));
     let started = since().expect("written");
@@ -432,7 +522,7 @@ pub fn a_programmes_list_leaves_out_a_slug_that_starts_the_same(
     state: &dyn SharedState,
     fixture: &Fixture,
 ) {
-    let me = who(fixture, "a");
+    let me = who(fixture, "me");
     let mine = claim(state, fixture, "t1", &me);
     let event = granted(state.claim_event(&event_request(fixture, "e1", &me)));
     let longer = format!("{SLUG}-two");
@@ -451,7 +541,7 @@ pub fn a_programmes_list_leaves_out_a_slug_that_starts_the_same(
 
 /// The rows come in byte order: `B`, then `a-c`, then `ab`.
 pub fn fleet_rows_are_in_byte_order(state: &dyn SharedState, fixture: &Fixture) {
-    let me = who(fixture, "a");
+    let me = who(fixture, "me");
     for id in ["ab", "B", "a-c"] {
         claim(state, fixture, id, &me);
     }
@@ -469,7 +559,7 @@ pub fn fleet_rows_are_in_byte_order(state: &dyn SharedState, fixture: &Fixture) 
 /// A `/` in a slug, ticket id or event key is `Refused` by `fleet_rows`,
 /// `claim_event` and `write_fleet_row`.
 pub fn a_slash_in_a_name_is_refused(state: &dyn SharedState, fixture: &Fixture) {
-    let me = who(fixture, "a");
+    let me = who(fixture, "me");
     assert_refused(state.fleet_rows(&fixture.name, "a/b"), "a slug to list");
     let asked = event_request(fixture, "e1", &me);
     assert_refused(
@@ -558,15 +648,15 @@ pub fn a_beat_is_stamped_by_the_primary(
 pub fn a_days_spend_never_falls_and_days_are_apart(state: &dyn SharedState, fixture: &Fixture) {
     let day = UtcDay::parse("2027-01-15").expect("a day");
     let next = UtcDay::parse("2027-01-16").expect("a day");
-    let (a, b) = (format!("{}-a", fixture.name), format!("{}-b", fixture.name));
+    let (first, second) = (format!("{}-1", fixture.name), format!("{}-2", fixture.name));
     let keep = |node: &str, day: &UtcDay, micros: i64| {
         shared(state.record_day_spend(node, day, MicroUsd::from_micros(micros))).to_micros()
     };
-    assert_eq!(keep(&b, &day, 500), 500);
-    assert_eq!(keep(&b, &day, 300), 500);
-    assert_eq!(keep(&b, &day, 900), 900);
-    assert_eq!(keep(&a, &day, 40), 40);
-    assert_eq!(keep(&b, &next, 100), 100);
+    assert_eq!(keep(&second, &day, 500), 500);
+    assert_eq!(keep(&second, &day, 300), 500);
+    assert_eq!(keep(&second, &day, 900), 900);
+    assert_eq!(keep(&first, &day, 40), 40);
+    assert_eq!(keep(&second, &next, 100), 100);
     let of = |day: &UtcDay| -> Vec<(String, i64)> {
         shared(state.fleet_day_spend(day))
             .into_iter()
@@ -574,8 +664,8 @@ pub fn a_days_spend_never_falls_and_days_are_apart(state: &dyn SharedState, fixt
             .map(|spend| (spend.node, spend.spent.to_micros()))
             .collect()
     };
-    assert_eq!(of(&day), [(a, 40), (b.clone(), 900)]);
-    assert_eq!(of(&next), [(b, 100)]);
+    assert_eq!(of(&day), [(first, 40), (second.clone(), 900)]);
+    assert_eq!(of(&next), [(second, 100)]);
 }
 
 /// The control row starts empty at revision 0, and a swap judged on an old
@@ -587,7 +677,7 @@ pub fn a_stale_control_revision_conflicts(state: &dyn SharedState, _fixture: &Fi
         stop: Some(FleetStop {
             source: StopSource::Ceiling,
             reason: "over the ceiling".into(),
-            at: "2027-01-15T08:00:00Z".into(),
+            at: 1_799_999_999,
             day,
             spend: Some(MicroUsd::from_micros(2)),
             ceiling: Some(MicroUsd::from_micros(1)),
@@ -597,13 +687,20 @@ pub fn a_stale_control_revision_conflicts(state: &dyn SharedState, _fixture: &Fi
     };
     assert_eq!(shared(state.swap_fleet_control(0, &stopped)), 1);
     let lifted = ControlSettings {
-        stop: None,
+        stop: Some(FleetStop {
+            source: StopSource::Person,
+            reason: "by hand".into(),
+            at: 1_800_000_000,
+            day,
+            spend: None,
+            ceiling: None,
+        }),
+        ceiling: None,
         lift: Some(FleetLift {
             day,
             spend: MicroUsd::from_micros(2),
-            ceiling: None,
+            ceiling: Some(MicroUsd::from_micros(5)),
         }),
-        ..stopped.clone()
     };
     match state.swap_fleet_control(0, &lifted) {
         Err(SharedStateError::CasConflict { expected, found }) => {
@@ -621,6 +718,9 @@ pub fn a_stale_control_revision_conflicts(state: &dyn SharedState, _fixture: &Fi
     );
     assert_eq!(shared(state.swap_fleet_control(1, &lifted)), 2);
     assert_eq!(shared(state.fleet_control()).settings, lifted);
+    let cleared = ControlSettings::default();
+    assert_eq!(shared(state.swap_fleet_control(2, &cleared)), 3);
+    assert_eq!(shared(state.fleet_control()).settings, cleared);
 }
 
 #[cfg(test)]
@@ -652,7 +752,7 @@ mod tests {
         judge: impl Fn(&str, Result<Option<()>, SharedStateError>),
     ) {
         let fixture = Fixture::new("all-ten");
-        let me = who(&fixture, "a");
+        let me = who(&fixture, "me");
         let lease = LeaseToken {
             resource: ticket_request(&fixture, SLUG, "t1", &me).resource(),
             holder: me.clone(),

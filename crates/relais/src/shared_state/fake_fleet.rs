@@ -8,7 +8,8 @@ use std::collections::{BTreeMap, HashMap};
 use super::fake::{FakeState, TICKET_TTL_SECS};
 use super::fleet::{
     one_segment, ControlSettings, EventRequest, FleetControl, FleetNodes, FleetRecord, FleetRow,
-    FleetRows, NodeBeat, NodeSpend, SeenBeat, Shared, UtcDay, EVENT_TTL_SECS,
+    FleetRows, NodeBeat, NodeSpend, RowHold, SeenBeat, Shared, UtcDay, WrittenRecord,
+    EVENT_TTL_SECS,
 };
 use super::types::{LeaseToken, ResourceId, TicketAnswer};
 use super::SharedStateError;
@@ -17,8 +18,7 @@ use greenlift_core::money::MicroUsd;
 /// What the fake primary keeps beside its leases.
 #[derive(Debug, Default)]
 pub(super) struct FleetStore {
-    /// Each row's record and the second its state last changed.
-    records: HashMap<ResourceId, (FleetRecord, i64)>,
+    records: HashMap<ResourceId, WrittenRecord>,
     beats: BTreeMap<String, SeenBeat>,
     spend: BTreeMap<(UtcDay, String), MicroUsd>,
     control: FleetControl,
@@ -96,14 +96,17 @@ impl FakeState {
         // One lock across the fence and the write.
         let mut inner = self.lock();
         inner.fence(lease, now)?;
-        let since = match inner.fleet.records.get(&lease.resource) {
-            Some((old, since)) if old.state == record.state => *since,
+        let state_since = match inner.fleet.records.get(&lease.resource) {
+            Some(old) if old.record.state == record.state => old.state_since,
             _ => now,
         };
-        inner
-            .fleet
-            .records
-            .insert(lease.resource.clone(), (record.clone(), since));
+        inner.fleet.records.insert(
+            lease.resource.clone(),
+            WrittenRecord {
+                record: record.clone(),
+                state_since,
+            },
+        );
         Ok(Shared::Shared(()))
     }
 
@@ -132,16 +135,14 @@ impl FakeState {
                 } => repo == repo_key && programme == slug,
                 ResourceId::Seat { .. } | ResourceId::Intent(_) => false,
             })
-            .map(|(resource, row)| {
-                let written = inner.fleet.records.get(resource);
-                FleetRow {
-                    resource: resource.clone(),
-                    holder: row.holder.clone(),
-                    epoch: row.epoch,
-                    expires_at: row.holder.as_ref().map(|_| row.expires_at),
-                    record: written.map(|(record, _)| record.clone()),
-                    state_since: written.map(|(_, since)| *since),
-                }
+            .map(|(resource, row)| FleetRow {
+                resource: resource.clone(),
+                epoch: row.epoch,
+                hold: row.holder.clone().map(|holder| RowHold {
+                    holder,
+                    expires_at: row.expires_at,
+                }),
+                written: inner.fleet.records.get(resource).cloned(),
             })
             .collect();
         rows.sort_by_cached_key(|row| row.resource.to_string());

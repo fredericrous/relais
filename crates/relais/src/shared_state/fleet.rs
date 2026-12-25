@@ -102,16 +102,28 @@ pub struct FleetRecord {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FleetRow {
     pub resource: ResourceId,
-    /// `None` once released; a hold that merely lapsed stays named, since a
-    /// takeover needs to see it.
-    pub holder: Option<Principal>,
     pub epoch: u64,
-    /// Unix seconds by the primary's clock; `None` once released.
-    pub expires_at: Option<i64>,
+    /// `None` once released; a hold that merely lapsed stays, since a
+    /// takeover needs to see whose it was.
+    pub hold: Option<RowHold>,
     /// `None` for a row claimed and not yet written.
-    pub record: Option<FleetRecord>,
+    pub written: Option<WrittenRecord>,
+}
+
+/// Who has a row, live or lapsed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RowHold {
+    pub holder: Principal,
+    /// Unix seconds by the primary's clock.
+    pub expires_at: i64,
+}
+
+/// The record last written on a row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WrittenRecord {
+    pub record: FleetRecord,
     /// Unix seconds; moves only when the record's `state` changes.
-    pub state_since: Option<i64>,
+    pub state_since: i64,
 }
 
 /// A programme's rows with the primary's clock, so a tick judges ages
@@ -163,8 +175,8 @@ pub enum StopSource {
 pub struct FleetStop {
     pub source: StopSource,
     pub reason: String,
-    /// UTC, RFC 3339.
-    pub at: String,
+    /// Unix seconds by the writer's clock.
+    pub at: i64,
     pub day: UtcDay,
     pub spend: Option<MicroUsd>,
     pub ceiling: Option<MicroUsd>,
@@ -197,12 +209,12 @@ pub struct FleetControl {
 
 /// A slug, ticket id or event key is one path segment: a `/` in it would
 /// make two different rows read as one, so it is
-/// [`SharedStateError::Refused`].
-#[cfg(any(test, feature = "conformance"))]
-pub(super) fn one_segment(field: &str, value: &str) -> Result<(), SharedStateError> {
-    if value.contains('/') {
+/// [`SharedStateError::Refused`]. Public so that a closed client refuses it
+/// with the same words.
+pub fn one_segment(field: &str, segment: &str) -> Result<(), SharedStateError> {
+    if segment.contains('/') {
         return Err(SharedStateError::Refused {
-            reason: format!("the {field} {value:?} may not hold a `/`"),
+            reason: format!("the {field} {segment:?} may not hold a `/`"),
         });
     }
     Ok(())

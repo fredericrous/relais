@@ -1,1 +1,1 @@
-The shared state now names the rows a fleet of ticks shares (ten new `SharedState` methods, which a closed client must implement), and `relais programme holders` can list an `event` hold; no command uses them yet, and every node must run v0.120.0 before the first event is claimed.
+The shared state now names the rows a fleet of ticks shares (ten new `SharedState` methods, which a closed client must implement), and `relais programme holders` can list an `event` hold; no command uses them yet, and every node must run v0.124.0 before the first event is claimed.

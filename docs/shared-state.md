@@ -148,11 +148,10 @@ A `/` in a slug, ticket id or event key is `Refused` (by `fleet_rows`,
 `YYYY-MM-DD`.
 
 A row is attached to the ticket's lease, not to a second one: holder, epoch
-and expiry are the lease's. `holder` is `None` once released and stays named
-when the hold merely lapsed, so a takeover sees who had it. `record` is
-`None` for a row claimed and not yet written, and `state_since` moves only
-when the record's `state` changes. A tick reads `fleet_rows` first, claims
-only a row it means to start or fold, reads it again under its lease, and
+and expiry are the lease's. `hold` is `None` once released and stays when the
+hold merely lapsed, so a takeover sees who had it. `written` is `None` for a
+row claimed and not yet written, and its `state_since` moves only when the
+record's `state` changes. A tick reads `fleet_rows` first, claims only a row it means to start or fold, reads it again under its lease, and
 gives the lease back if it changed. It never claims just to read: that ends
 the previous holder's `resume`.
 
@@ -160,8 +159,10 @@ the previous holder's `resume`.
 the lease's holder, it is not released, and no other holder has had it since
 the lease's epoch; it answers the row's current epoch. A holder's own
 re-claim bumps the epoch without losing the hold, and a lapsed hold nobody
-took is resumed. Taken over, taken over and released, or released by its own
-holder is `LeaseLost`. A seat or intent is `Refused`. `write_fleet_row` may
+took is resumed. So is a row its holder released and then claimed again, with
+no other holder in between: the lease from before the release answers the new
+epoch. Taken over, taken over and released, or released by its own holder and
+not claimed again is `LeaseLost`. A seat or intent is `Refused`. `write_fleet_row` may
 answer `LeaseLost` only because of such a re-claim: resume and write again.
 Only `resume`'s `LeaseLost` means the hold is lost.
 
@@ -172,7 +173,7 @@ everywhere.
 
 **Upgrade every node first.** `relais programme holders` prints an event
 hold as kind `event`, which an older relais cannot decode: every node runs
-v0.120.0 before the first `claim_event`.
+v0.124.0 before the first `claim_event`.
 
 ## Settings writes
 
