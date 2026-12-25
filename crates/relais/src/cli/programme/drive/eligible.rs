@@ -96,6 +96,15 @@ pub(super) fn io_error(cause: impl Into<Box<dyn std::error::Error + Send + Sync>
     }
 }
 
+/// Whether `error` is a read probe a signal ended ([`super::Relais::probe`]):
+/// no failure of its map.
+pub(super) fn cut_by_signal(error: &CliError) -> bool {
+    matches!(error, CliError::Operational { cause, .. }
+        if cause
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|cause| cause.kind() == std::io::ErrorKind::Interrupted))
+}
+
 /// The `capacity` line of `pass.log`: what the pass was answered for its
 /// ready tickets and how many it launched.
 pub(super) fn capacity_line(

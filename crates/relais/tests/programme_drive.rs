@@ -2934,3 +2934,268 @@ fn a_wait_worded_otherwise_keeps_the_ordinary_backoff() {
     assert_eq!(store["events"][&key]["session"], REFUSED, "{store}");
     assert!(store["released"]["t2"].is_null(), "{store}");
 }
+
+// t70: a signal ends a read probe at once; a claim runs to its end.
+
+/// A `git` that hangs, 60 s at most, when its parent's arguments match the
+/// shell pattern `FAKE_HANG`, until the file `let-go`. It logs every parent's
+/// arguments, and writes its pid before it hangs.
+const HANGING_GIT: &str = r#"#!/bin/sh
+args=$(ps -ww -o args= -p "$PPID")
+printf '%s\n' "$args" >> "$FAKE_DIR/parents"
+case "$args" in
+  $FAKE_HANG)
+    echo $$ >> "$FAKE_DIR/hung"
+    tries=0
+    while [ ! -e "$FAKE_DIR/let-go" ] && [ -d "$FAKE_DIR" ] && [ "$tries" -lt 600 ]; do
+      tries=$((tries + 1))
+      sleep 0.1
+    done
+    ;;
+esac
+exec "$REAL_GIT" "$@"
+"#;
+
+/// A relais run that hangs under [`HANGING_GIT`]. Dropping it kills the
+/// hung `git`s, which outlive the probe that started them (t69).
+struct Held {
+    child: std::process::Child,
+    out: PathBuf,
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        // Both may be gone already: nothing is left to stop then.
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        for pid in std::fs::read_to_string(self.out.join("hung"))
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| line.parse::<i32>().ok())
+        {
+            // SAFETY: `kill` takes plain integers and touches no memory.
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+        }
+    }
+}
+
+impl Held {
+    fn signal(&self, signal: libc::c_int) {
+        let pid = i32::try_from(self.child.id()).expect("pid");
+        // SAFETY: `kill` takes plain integers and touches no memory.
+        assert_eq!(unsafe { libc::kill(pid, signal) }, 0, "the signal is sent");
+    }
+
+    /// The exit code, once it ends within `limit`.
+    fn exit_code(&mut self, limit: Duration) -> Option<i32> {
+        let deadline = Instant::now() + limit;
+        loop {
+            if let Some(status) = self.child.try_wait().expect("wait") {
+                return status.code();
+            }
+            assert!(
+                Instant::now() < deadline,
+                "still running after {limit:?}: {}",
+                self.said()
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Its stdout and stderr.
+    fn said(&self) -> String {
+        ["stdout", "stderr"]
+            .map(|name| std::fs::read_to_string(self.out.join(name)).unwrap_or_default())
+            .concat()
+    }
+}
+
+impl World {
+    /// Starts `programme <args>` with [`HANGING_GIT`] on `PATH` and both
+    /// signals at their default (a background run inherits SIGINT ignored),
+    /// and waits for a `git` to hang under `pattern`.
+    fn held(&self, args: &[&str], pattern: &str, sweep_script: &Path) -> Held {
+        use std::os::unix::process::CommandExt;
+        let real = std::env::split_paths(&std::env::var_os("PATH").expect("PATH"))
+            .map(|dir| dir.join("git"))
+            .find(|git| git.is_file())
+            .expect("git on PATH");
+        let fake = self.bin_dir.join("git");
+        std::fs::write(&fake, HANGING_GIT).expect("fake git");
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        let file = |name: &str| std::fs::File::create(self.out.join(name)).expect("output");
+        let mut command = self.command(args);
+        command
+            .env("HOME", &self.root)
+            .env("REAL_GIT", real)
+            .env("FAKE_HANG", pattern)
+            .env("RELAIS_SWEEP_SCRIPT", sweep_script)
+            .stdin(Stdio::null())
+            .stdout(file("stdout"))
+            .stderr(file("stderr"));
+        // SAFETY: `signal` is async-signal-safe, and nothing else runs
+        // between the fork and the exec.
+        unsafe {
+            command.pre_exec(|| {
+                libc::signal(libc::SIGINT, libc::SIG_DFL);
+                libc::signal(libc::SIGTERM, libc::SIG_DFL);
+                Ok(())
+            });
+        }
+        let mut held = Held {
+            child: command.spawn().expect("relais runs"),
+            out: self.out.clone(),
+        };
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while std::fs::metadata(self.out.join("hung")).map_or(true, |meta| meta.len() == 0) {
+            let ended = held.child.try_wait().expect("wait");
+            assert!(
+                ended.is_none() && Instant::now() < deadline,
+                "no git hung under {pattern} ({ended:?}): {}\n{}",
+                held.said(),
+                self.parents()
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        held
+    }
+
+    /// The arguments of every process that ran the fake `git`.
+    fn parents(&self) -> String {
+        std::fs::read_to_string(self.out.join("parents")).unwrap_or_default()
+    }
+
+    fn pass_logs(&self) -> String {
+        std::fs::read_dir(self.state.join("drive"))
+            .expect("drive")
+            .flatten()
+            .filter_map(|entry| std::fs::read_to_string(entry.path().join("pass.log")).ok())
+            .collect()
+    }
+
+    fn launch_files(&self) -> usize {
+        std::fs::read_dir(self.state.join("launches")).map_or(0, |entries| entries.count())
+    }
+}
+
+/// `programme tick` signalled while the first map's `probe` hangs.
+fn a_signalled_tick_leaves(probe: &str, signal: libc::c_int, code: i32) {
+    let world = World::new(&format!("sig-{probe}"));
+    world.set_maps(&[
+        ("p", APPROVED, &[("t5", "")]),
+        ("q", APPROVED, &[("t6", "")]),
+    ]);
+    let root = world.root.to_str().expect("utf8").to_string();
+    let mut held = world.held(
+        &["tick", "--root", &root],
+        &format!("*programme {probe} *"),
+        &world.root.join("no-sweep.py"),
+    );
+    let signalled = Instant::now();
+    held.signal(signal);
+    assert_eq!(held.exit_code(Duration::from_secs(10)), Some(code));
+    assert!(signalled.elapsed() < Duration::from_secs(10));
+    let said = held.said();
+    assert!(!said.contains("drive failed"), "{said}");
+    assert!(!said.contains("launched "), "{said}");
+    assert_eq!(world.launch_files(), 0, "{said}");
+    let log = world.pass_logs();
+    assert!(!log.contains("failed:"), "{log}");
+    // A map cut in the walk is logged as a pass, one cut while prepared not.
+    let expected = if probe == "capacity" {
+        " pass "
+    } else {
+        "skipped: interrupted"
+    };
+    assert!(log.contains(expected), "{log}\n{said}");
+    let parents = world.parents();
+    let second = parents.lines().find(|line| {
+        line.contains(&format!("programme {probe} ")) && line.contains("programmes/q")
+    });
+    assert_eq!(second, None, "{parents}");
+}
+
+#[test]
+fn a_sigterm_during_launches_ends_the_tick_at_once() {
+    a_signalled_tick_leaves("launches", libc::SIGTERM, 143);
+}
+
+#[test]
+fn a_sigint_during_frontier_ends_the_tick_at_once() {
+    a_signalled_tick_leaves("frontier", libc::SIGINT, 130);
+}
+
+#[test]
+fn a_sigterm_during_capacity_ends_the_tick_at_once() {
+    a_signalled_tick_leaves("capacity", libc::SIGTERM, 143);
+}
+
+#[test]
+fn a_sigterm_during_a_claim_waits_for_it_then_releases_it() {
+    let world = World::new("sig-claim");
+    let dir = world.map_dir();
+    let mut held = world.held(
+        &["drive", "p", "--dir", dir.to_str().expect("utf8")],
+        "*programme claim *",
+        &world.root.join("no-sweep.py"),
+    );
+    held.signal(libc::SIGTERM);
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(
+        held.child.try_wait().expect("wait"),
+        None,
+        "{}",
+        held.said()
+    );
+    std::fs::write(world.out.join("let-go"), "").expect("let the claim go");
+    assert_eq!(held.exit_code(Duration::from_secs(30)), Some(143));
+    let said = held.said();
+    assert!(said.contains("claimed t1"), "{said}");
+    assert!(!said.contains("could not release"), "{said}");
+    assert_eq!(world.launch_files(), 0, "{said}");
+    let parents = world.parents();
+    assert!(parents.contains("programme release p t1 "), "{parents}");
+    let claims: Vec<PathBuf> = std::fs::read_dir(world.state.join("claims"))
+        .expect("claims")
+        .flatten()
+        .map(|repo| repo.path().join("p/t1.toml"))
+        .filter(|claim| claim.exists())
+        .collect();
+    assert!(claims.is_empty(), "{claims:?}");
+}
+
+#[test]
+fn a_sigterm_during_the_hourly_reaps_probe_ends_the_tick_without_a_sweep() {
+    let world = World::new("sig-reap");
+    world.set_maps(&[("p", APPROVED, &[]), ("q", APPROVED, &[])]);
+    for slug in ["p", "q"] {
+        let dir = world.repo().join("docs/programmes").join(slug);
+        let text = ticket("closed", "", "Done") + "\n## Resolution\n\nDone.\n";
+        std::fs::write(dir.join("t9.md"), text).expect("ticket");
+    }
+    git(&world.repo(), &["add", "-A"]);
+    git(&world.repo(), &["commit", "-q", "-m", "closed"]);
+    git(&world.repo(), &["push", "-q", "origin", "main"]);
+    git(&world.repo(), &["fetch", "-q", "origin"]);
+    let marker = world.root.join("swept");
+    let sweep = world.root.join("sweep.py");
+    std::fs::write(&sweep, format!("open('{}', 'w')\n", marker.display())).expect("sweep");
+    let root = world.root.to_str().expect("utf8").to_string();
+    // The reap's probe alone ends at `--no-fetch`: a pass names its driver.
+    let mut held = world.held(
+        &["tick", "--root", &root],
+        "*programme launches *--json --no-fetch",
+        &sweep,
+    );
+    held.signal(libc::SIGTERM);
+    assert_eq!(held.exit_code(Duration::from_secs(10)), Some(143));
+    let said = held.said();
+    assert!(!said.contains("relais: reap"), "{said}");
+    assert!(!said.contains("sweep"), "{said}");
+    assert!(!marker.exists(), "{said}");
+    let parents = world.parents();
+    let second = parents
+        .lines()
+        .find(|line| line.contains("programme launches q ") && line.ends_with("--no-fetch"));
+    assert_eq!(second, None, "{parents}");
+}

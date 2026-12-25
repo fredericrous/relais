@@ -517,6 +517,10 @@ fn sweep_hourly(state_dir: &Path, root: Option<&Path>, cadence: Cadence) {
         });
         super::super::reap::log_reap(state_dir, chrono::Utc::now(), &reaped);
     }
+    // A signal during the reap: the sweep waits for the next due time.
+    if interrupt::pending().is_some() {
+        return;
+    }
     let Some(script) = sweep_spawn::script() else {
         eprintln!("relais: sweep not started: HOME is not set; set RELAIS_SWEEP_SCRIPT");
         return;

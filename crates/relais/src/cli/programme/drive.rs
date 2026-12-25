@@ -13,6 +13,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use greenlift_programme::programme::budget;
@@ -170,6 +171,15 @@ pub(crate) trait Relais {
     fn run_within(&self, args: &[String], _wall: Duration) -> std::io::Result<Ran> {
         self.run(args)
     }
+
+    /// One of the pass's read probes (`launches`, `frontier`, `capacity`),
+    /// which writes nothing a kill could leave half done: a signal may end it
+    /// (an `ErrorKind::Interrupted` error), besides [`PROBE_WALL`]. `claim`,
+    /// `launch` and `release` go through [`Relais::run_within`] and always run
+    /// to their end.
+    fn probe(&self, args: &[String]) -> std::io::Result<Ran> {
+        self.run_within(args, PROBE_WALL)
+    }
 }
 
 /// How long one read probe of a pass (`launches`, `frontier`, `capacity`)
@@ -183,18 +193,22 @@ const PROBE_WALL: Duration = Duration::from_secs(300);
 /// the host's `starts.lock` over both. A launch only starts its session.
 const START_WALL: Duration = Duration::from_secs(300);
 
-/// Runs `command` to its end or to `wall`, whichever comes first; the
-/// child's process group is killed at the wall (and after a normal exit,
+/// Runs `command` to its end, to `wall` or to a raised `cancel`, whichever
+/// comes first; the child's process group is killed at the wall or the
+/// cancel (and after a normal exit,
 /// harmless here: no probe leaves a child behind, and a launched session has
 /// its own session and group; a survivor holding a pipe adds at most the 5 s
 /// drain grace). A timeout is an
 /// `ErrorKind::TimedOut` error that carries the stderr the child wrote
-/// before the kill, on one line.
-fn run_bounded(command: Command, wall: Duration) -> std::io::Result<Ran> {
+/// before the kill, on one line. A cancel is an `ErrorKind::Interrupted`
+/// error.
+fn run_bounded(
+    command: Command,
+    wall: Duration,
+    cancel: Option<&AtomicBool>,
+) -> std::io::Result<Ran> {
     use greenlift_core::procs::{run_with_timeout, Ended};
-    // No `cancel`: a signalled pass waits out its probe, at most the wall,
-    // since a claim cut short would leave the ticket in doubt.
-    let end = run_with_timeout(command, wall, None, None).map_err(std::io::Error::other)?;
+    let end = run_with_timeout(command, wall, None, cancel).map_err(std::io::Error::other)?;
     let code = match end.ended {
         Ended::Exited(code) => code,
         Ended::Signalled => -1,
@@ -204,8 +218,7 @@ fn run_bounded(command: Command, wall: Duration) -> std::io::Result<Ran> {
                 timed_out_text(wall, &end.stderr),
             ));
         }
-        // No cancel flag is passed, so this end does not occur today.
-        Ended::Cancelled => return Err(std::io::Error::other("cancelled")),
+        Ended::Cancelled => return Err(std::io::ErrorKind::Interrupted.into()),
     };
     // A pipe cut short is said beside the stderr, so an unreadable answer
     // names its cause.
@@ -273,7 +286,16 @@ impl Relais for SelfExec {
     }
 
     fn run_within(&self, args: &[String], wall: Duration) -> std::io::Result<Ran> {
-        run_bounded(pass_command(&std::env::current_exe()?, args), wall)
+        // No cancel flag: a claim cut short would leave its ticket in doubt.
+        run_bounded(pass_command(&std::env::current_exe()?, args), wall, None)
+    }
+
+    fn probe(&self, args: &[String]) -> std::io::Result<Ran> {
+        run_bounded(
+            pass_command(&std::env::current_exe()?, args),
+            PROBE_WALL,
+            Some(interrupt::flag()),
+        )
     }
 }
 
@@ -2645,7 +2667,7 @@ mod tests {
     fn a_signal_during_a_launch_finishes_it_and_claims_no_other() {
         assert_eq!(
             calls_when_interrupted_after("launch"),
-            ["capacity", "claim", "launch", "capacity"]
+            ["capacity", "claim", "launch"]
         );
     }
 
@@ -3006,7 +3028,7 @@ mod tests {
     fn a_bounded_run_ends_a_hung_child_at_its_wall() {
         let mut command = Command::new("sleep");
         command.arg("600");
-        let Err(error) = run_bounded(command, Duration::from_secs(1)) else {
+        let Err(error) = run_bounded(command, Duration::from_secs(1), None) else {
             panic!("a hung child is ended at its wall");
         };
         assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
@@ -3028,7 +3050,7 @@ mod tests {
                 "printf %s \"$RELAIS_DRIVE_PASS\"; exit 3".to_string(),
             ],
         );
-        let ran = run_bounded(command, Duration::from_secs(60)).expect("runs");
+        let ran = run_bounded(command, Duration::from_secs(60), None).expect("runs");
         assert_eq!(ran.code, 3);
         assert_eq!(ran.stdout, "1");
     }
@@ -3227,6 +3249,124 @@ mod tests {
             "repo/a: drive failed: programme drive: programme frontier: timed out after 300 s\n\
              next: relais programme drive a"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_raised_flag_ends_a_bounded_run_long_before_its_wall() {
+        let mut command = Command::new("sleep");
+        command.arg("600");
+        let raised = AtomicBool::new(true);
+        let started = std::time::Instant::now();
+        let Err(error) = run_bounded(command, Duration::from_secs(600), Some(&raised)) else {
+            panic!("a raised flag ends the child");
+        };
+        assert_eq!(error.kind(), std::io::ErrorKind::Interrupted);
+        assert!(started.elapsed() < Duration::from_secs(60));
+    }
+
+    /// Records each command with the [`Relais`] method it came through;
+    /// every `launch` fails, so its claim is released.
+    struct Methods(RefCell<BTreeSet<(&'static str, String)>>);
+
+    impl Methods {
+        fn answer(&self, method: &'static str, args: &[String]) -> std::io::Result<Ran> {
+            let name = args[1].clone();
+            let stdout = match name.as_str() {
+                "capacity" => capacity_answer(5),
+                "launches" | "frontier" => "[]".to_string(),
+                _ => String::new(),
+            };
+            let code = i32::from(name == "launch");
+            self.0.borrow_mut().insert((method, name));
+            Ok(Ran {
+                code,
+                stdout,
+                stderr: String::new(),
+            })
+        }
+    }
+
+    impl Relais for Methods {
+        fn run(&self, args: &[String]) -> std::io::Result<Ran> {
+            self.answer("run", args)
+        }
+
+        fn run_within(&self, args: &[String], _wall: Duration) -> std::io::Result<Ran> {
+            self.answer("run_within", args)
+        }
+
+        fn probe(&self, args: &[String]) -> std::io::Result<Ran> {
+            self.answer("probe", args)
+        }
+    }
+
+    #[test]
+    fn reads_are_probes_and_claim_launch_and_release_run_to_their_end() {
+        let relais = Methods(RefCell::new(BTreeSet::new()));
+        let state = greenlift_core::test_support::short_temp_dir("t70-methods");
+        let mut report = Report::default();
+        on_pass(
+            &relais,
+            PassMode::Live,
+            (state.join("own"), state.to_path_buf()),
+            &mut report,
+            |pass: &mut Pass<'_>| {
+                pass.read_launches()?;
+                pass.read_frontier()?;
+                pass.ready = vec!["t1".to_string()];
+                start_ready(pass)?;
+                pass.record_demand(1);
+                Ok(())
+            },
+        )
+        .expect("the pass runs");
+        let expected = [
+            ("probe", "capacity"),
+            ("probe", "frontier"),
+            ("probe", "launches"),
+            ("run_within", "claim"),
+            ("run_within", "launch"),
+            ("run_within", "release"),
+        ]
+        .map(|(method, name)| (method, name.to_string()));
+        assert_eq!(relais.0.into_inner(), BTreeSet::from(expected));
+    }
+
+    /// A relais whose every probe a signal cuts; it counts them.
+    struct Cut(Cell<usize>);
+
+    impl Relais for Cut {
+        fn run(&self, _args: &[String]) -> std::io::Result<Ran> {
+            Err(std::io::Error::other("only probes are expected"))
+        }
+
+        fn probe(&self, _args: &[String]) -> std::io::Result<Ran> {
+            self.0.set(self.0.get() + 1);
+            Err(std::io::ErrorKind::Interrupted.into())
+        }
+    }
+
+    #[test]
+    fn a_demand_record_a_signal_cuts_or_precedes_says_nothing() {
+        let relais = Cut(Cell::new(0));
+        let mut report = Report::default();
+        on_pass(
+            &relais,
+            PassMode::Live,
+            (PathBuf::new(), PathBuf::new()),
+            &mut report,
+            |pass: &mut Pass<'_>| {
+                pass.record_demand(1);
+                pass.interrupted = &|| true;
+                pass.record_demand(1);
+                Ok(())
+            },
+        )
+        .expect("no failure of the pass");
+        assert_eq!(relais.0.get(), 1, "once interrupted, no probe");
+        assert_eq!(report.failures, 0);
+        assert!(report.lines.is_empty(), "{:?}", report.lines);
     }
 
     /// Like [`Recording`], with a frontier answer and the exit of `launch`.

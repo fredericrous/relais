@@ -3,10 +3,10 @@
 
 use super::super::{claim_target_read, now_unix, programme_error, resolve_dir};
 use super::super::{CliError, Fetch, Loaded};
-use super::eligible::{io_error, map_file, ticket_overrides, Dues, Target};
+use super::eligible::{cut_by_signal, io_error, map_file, ticket_overrides, Dues, Target};
 use super::main_red;
 use super::pass::{note_tripwire, read_drift_while_paused, read_parked, skip_reason, Tripwire};
-use super::queue::{Kept, Readied};
+use super::queue::{Halt, Kept, Readied};
 use super::steps::Next;
 use super::{
     dir_text, interrupt_pending, DriveArgs, MainCi, Pass, PassBudget, PassDisk, Ranks, Relais,
@@ -193,7 +193,14 @@ pub(super) fn prepare<'a>(
         report,
     };
     let key = state.key.clone();
-    let next = pass.prepare(&repo_dir)?;
+    let next = match pass.prepare(&repo_dir) {
+        Ok(next) => next,
+        Err(error) if cut_by_signal(&error) => {
+            pass.report.skipped = Some(Halt::Interrupted.reason().to_string());
+            return Ok(Readied::Finished(key));
+        }
+        Err(error) => return Err(error),
+    };
     let held = |pass, repo_dir| {
         Box::new(Kept {
             pass,
