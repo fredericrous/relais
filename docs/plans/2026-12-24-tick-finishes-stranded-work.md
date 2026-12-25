@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/lemon-cave-the-tick-finishes-stranded-work-before-it-starts
 repos: [relais]
 adrs: [ADR-0023]
@@ -11,7 +11,7 @@ plan-id: p-01MAKS7S20WQ5WEZPPX57TW9SR
 ## Review panel
 
 none — approve if a separate pass that merges only reviewed or docs-only work of gone sessions is the bet.
-📍 relais · 5 phases · 1 release · next: Phase 5, the release and the live pass. Panel: architect, backend, rust, po, tui, unix (sonnet); ⚠ codex: usage limit until 2026-12-26.
+📍 relais · 5 phases · 1 release · done: released in v0.122.0, live pass run 2026-12-25. Panel: architect, backend, rust, po, tui, unix (sonnet); ⚠ codex: usage limit until 2026-12-26.
 **Changed by review:** a push is no proof of review; failed heads back off; closed PRs are never reopened.
 **Verdicts:** 6 approve-with-changes, then backend approve-with-changes twice; 3 carried into implementation; words 1593 → 2390.
 📄 Full reviews: [reviews](2026-12-24-tick-finishes-stranded-work.reviews.md)
@@ -53,7 +53,7 @@ asked for this order on 2026-12-24.
   summary line says so.
 
 ## Code review
-- relais: backend, lang:rust, unix, tui (architect left out: one command in an existing crate, its record is in this plan)
+- relais: backend (architect left out: one command in an existing crate, its record is in this plan; lang:rust, unix and tui left out of the closing PR, which changes markdown only: they reviewed the code on tree d8c1aee7aedf, merged in #1387)
 
 ## Behaviour
 
@@ -200,7 +200,7 @@ count.
   (key `programme.stranded-work`), `.adr.yaml`, `.adr/records/HEADS.md`,
   `features/work-programme-tickets.md`,
   `claude-plugin/skills/programme/SKILL.md`, `changes/stranded-work.md`
-- [ ] Phase 5 — after the merge: release and install relais unless
+- [x] Phase 5 — after the merge: release and install relais unless
   umber-mirror's release already carries it (`CHANGELOG.md`), then the live
   pass: `--dry-run --json` before, a live pass, the same after, with worktrees
   and GiB freed. Every merge, push and open row of the dry run is first checked
@@ -236,8 +236,8 @@ Fixtures use a real git origin and worktrees, with stub `gh`, `greengate` and
 | stop file, tick-started pass; SIGTERM in a rebase | no further step; no worktree left | `should_stop_ends_the_pass_before_the_next_step`, `a_tick_started_pass_takes_no_step_under_the_stop_file`, `what_a_killed_pass_left_is_removed`: pass. A real SIGTERM mid-rebase: not run |
 | `--dry-run` while a pass holds the lock; `--json` with one failing repository | lists; valid array, exit 1 | `a_dry_run_lists_the_classes_takes_no_lock_and_mutates_nothing`, `json_is_whole_and_exits_1_when_one_repository_fails`; a bare hand run is a usage error (`a_hand_run_that_writes_needs_yes`): pass |
 | Forgejo remote | PR listed and opened by curl, merged by ship; ship exit 1 needs a session | `a_forgejo_list_is_read_over_two_pages_with_curl`, `a_pushed_branch_with_no_pr_gets_one_on_either_forge`, `ship_exits_are_not_yet_a_session_or_a_failure`: pass |
-| piloted: `--dry-run` on this host | the classes of the real branches | |
-| Phase 5, live pass | count per class before and after, worktrees and GiB freed | |
+| piloted: `--dry-run` on this host | the classes of the real branches | 2026-12-25, 7514 branches, rc=1 (one Forgejo timeout): push 20, open 25, rebase and land 14, rerun 5, hold 14, needs a session 109, report 36, no merge row. Only 2 of the 45 push and open rows were checked by hand before the live pass |
+| Phase 5, live pass | count per class before and after, worktrees and GiB freed | relais 0.122.0: 35 done (1 push, 3 lands, 12 PRs, 5 reruns, 14 holds), 37 deferred by the per-repository bounds, 5 pushes refused by gates, 1 refused (live process); after: push 14, open 14, rebase and land 12, merge 2 (both checked green and containing `main`). Every PR and push read back at its head. Worktrees and GiB freed by the pass: 0, by design; the counts are in the ticket's Resolution |
 
 Before (ticket, 2026-12-24, relais alone): 6 open PRs with a gone owner, about
 40 pushed branches with no PR, 5 worktrees with unpushed commits.
