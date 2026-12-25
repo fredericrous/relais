@@ -823,6 +823,7 @@ mod tests {
             repairs_main: false,
             overrides: Default::default(),
             lane: None,
+            place: None,
         }
     }
 

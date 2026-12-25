@@ -1357,6 +1357,7 @@ mod tests {
             resume: None,
             heartbeat: None,
             claimed_at: None,
+            cluster: false,
         };
         record::write(&record::launches_dir(&state), &running).expect("record");
         // 45 GB - 21.47 GB = 23.5 GB holds 3; one is in flight.

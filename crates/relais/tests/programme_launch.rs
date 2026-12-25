@@ -1270,3 +1270,152 @@ fn a_stop_set_during_the_wait_for_the_starts_lock_starts_nothing() {
     assert_eq!(world.launch_files(), 0);
     assert!(!world.fake_ran(), "nothing may start");
 }
+
+/// machine.toml with a `[drive.cluster.alpha]` entry running `launcher`.
+fn cluster_entry(world: &World, launcher: &Path) {
+    let config = world.root.join("config");
+    std::fs::create_dir_all(&config).expect("config");
+    std::fs::write(
+        config.join("machine.toml"),
+        format!(
+            "schema_version = 1\n\n[drive.cluster.alpha]\nlauncher = \"{}\"\nresume = \"continue {{session}}\"\n",
+            launcher.display()
+        ),
+    )
+    .expect("machine.toml");
+}
+
+fn launch_records(world: &World) -> Vec<Value> {
+    std::fs::read_dir(world.state.join("launches"))
+        .map(|entries| {
+            entries
+                .map(|entry| entry.expect("entry").path())
+                .filter(|path| path.to_string_lossy().ends_with(".launch.json"))
+                .map(|path| {
+                    serde_json::from_slice(&std::fs::read(path).expect("record")).expect("json")
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn launches_row(world: &World) -> (Value, String) {
+    let repo = world.repo();
+    let dir = repo.to_str().expect("utf8");
+    let json = world.run(&["launches", "p", "--dir", dir, "--json"]);
+    assert_eq!(json.status.code(), Some(0), "{}", text(&json.stderr));
+    let rows: Value = serde_json::from_slice(&json.stdout).expect("json");
+    let plain = world.run(&["launches", "p", "--dir", dir]);
+    (rows[0].clone(), text(&plain.stdout))
+}
+
+#[test]
+fn a_cluster_launch_with_no_entry_exits_2_and_leaves_the_claim() {
+    let world = World::new("noentry");
+    world.claim("t2", DRIVER);
+    let out = world.launch(&["--cluster"], &[]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+    let stderr = text(&out.stderr);
+    assert!(
+        stderr.contains("no [drive.cluster.alpha] launcher in ")
+            && stderr.contains("add it, or launch without --cluster"),
+        "{stderr}"
+    );
+    assert!(!world.fake_ran());
+    assert!(launch_records(&world).is_empty());
+    assert!(world.holds(DRIVER).to_string().contains("t2"));
+}
+
+#[test]
+fn a_cluster_launch_is_refused_with_actor() {
+    let world = World::new("clusteractor");
+    let out = world.launch(&["--cluster", "--actor"], &[]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+}
+
+#[test]
+fn a_cluster_launch_runs_the_entry_and_reads_no_launcher_variable() {
+    let world = World::new("clusterrun");
+    cluster_entry(&world, &world.fake);
+    world.claim("t2", DRIVER);
+    world.result("DONE https://example.com/pull/9", false);
+    let missing = world.root.join("no-such-claude");
+    let out = world.launch(
+        &["--cluster"],
+        &[
+            ("RELAIS_LAUNCHER", missing.to_str().expect("utf8")),
+            ("RELAIS_LAUNCHER_RESUME", "environment {session}"),
+        ],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let session = session_of(&world.argv());
+    let records = launch_records(&world);
+    assert_eq!(records[0]["actor"], true);
+    assert_eq!(records[0]["cluster"], true);
+    assert_eq!(records[0]["resume"], format!("continue {session}"));
+    let (row, plain) = launches_row(&world);
+    assert_eq!(row["actor"], true);
+    assert_eq!(row["cluster"], true);
+    assert_eq!(row["unstarted"], false);
+    assert!(plain.contains("\tcluster actor · "), "{plain}");
+}
+
+#[test]
+fn an_unspawnable_cluster_launcher_exits_75_and_releases_the_claim() {
+    let world = World::new("unspawnable");
+    cluster_entry(&world, &world.root.join("no-such-launcher"));
+    world.claim("t2", DRIVER);
+    let out = world.launch(&["--cluster"], &[]);
+    assert_eq!(out.status.code(), Some(75), "{}", text(&out.stderr));
+    assert!(launch_records(&world).is_empty());
+    assert!(!world.holds(DRIVER).to_string().contains("t2"));
+    // The claim is free: the driver takes it again.
+    world.claim("t2", DRIVER);
+}
+
+#[test]
+fn exit_75_reads_as_unstarted_only_on_a_cluster_record() {
+    for cluster in [true, false] {
+        let world = World::new(if cluster { "tempfail" } else { "plain75" });
+        let launcher = world.root.join("failing");
+        std::fs::write(
+            &launcher,
+            "#!/bin/sh\necho 'setup: no atespace' >&2\nexit 75\n",
+        )
+        .expect("launcher");
+        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        cluster_entry(&world, &launcher);
+        world.claim("t2", DRIVER);
+        let out = if cluster {
+            world.launch(&["--cluster", "--detach"], &[])
+        } else {
+            world.launch(
+                &["--detach"],
+                &[("RELAIS_LAUNCHER", launcher.to_str().expect("utf8"))],
+            )
+        };
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+        let session = launch_records(&world)[0]["session"]
+            .as_str()
+            .expect("session")
+            .to_string();
+        let exit = world.state.join(format!("launches/{session}.exit"));
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while std::fs::read_to_string(&exit).map_or(true, |status| status.trim().is_empty()) {
+            assert!(Instant::now() < deadline, "no exit status");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let (row, plain) = launches_row(&world);
+        assert_eq!(row["unstarted"], cluster, "{row}");
+        assert_eq!(
+            row["reason"] == "no actor started: setup: no atespace",
+            cluster,
+            "{row}"
+        );
+        assert_eq!(
+            plain.contains("cluster actor · no actor started"),
+            cluster,
+            "{plain}"
+        );
+    }
+}

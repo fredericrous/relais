@@ -1370,6 +1370,7 @@ mod tests {
                 resume: None,
                 heartbeat: None,
                 claimed_at: None,
+                cluster: false,
             },
         )
         .expect("record");
@@ -1617,6 +1618,7 @@ mod tests {
                 resume: None,
                 heartbeat: None,
                 claimed_at: None,
+                cluster: false,
             },
         )
         .expect("record");

@@ -7,6 +7,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use greenlift_policy::policy::{ClusterLauncher, MachineSettings};
 use greenlift_programme::programme::claim;
 use greenlift_programme::programme::launch::record::{
     self, Heartbeat, LaunchRecord, RECORD_VERSION,
@@ -42,11 +43,45 @@ pub(crate) struct LaunchArgs<'a> {
     pub(crate) model: Option<&'a str>,
     pub(crate) budget_cap: Option<&'a str>,
     pub(crate) permission_mode: &'a str,
-    pub(crate) actor: bool,
+    pub(crate) runs: Runs,
     /// Start the session and return: the caller does not wait, and the
     /// claim stays with the session until a later pass reads its end.
     pub(crate) detach: bool,
     pub(crate) format: Format,
+}
+
+/// Where `launch` was told the session runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Runs {
+    /// The launcher of the environment, on this host unless that says
+    /// otherwise.
+    Here,
+    /// `--actor`: the same launcher, in an actor.
+    Actor,
+    /// `--cluster`: the launcher of machine.toml, in an actor of the cluster.
+    Cluster,
+}
+
+/// `[drive.cluster.<repo>]` of machine.toml; a usage error with no entry, so
+/// nothing is claimed or started.
+fn cluster_entry(repo: &str) -> Result<ClusterLauncher, CliError> {
+    let path = greenlift_core::paths::machine_settings_path().map_err(CliError::Home)?;
+    let usage = |detail: String| CliError::Usage { detail };
+    let entry = match std::fs::read_to_string(&path) {
+        Ok(text) => MachineSettings::from_toml_str(&text)
+            .map_err(|error| usage(format!("{}: {error}", path.display())))?
+            .drive
+            .cluster
+            .remove(repo),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(usage(format!("{}: {error}", path.display()))),
+    };
+    entry.ok_or_else(|| {
+        usage(format!(
+            "no [drive.cluster.{repo}] launcher in {}; add it, or launch without --cluster",
+            path.display()
+        ))
+    })
 }
 
 fn holder_label(holder: &claim::Holder) -> String {
@@ -73,8 +108,10 @@ struct Target<'a> {
     retry: String,
     /// The command that claims the ticket for the driver again.
     reclaim: String,
-    /// The session runs in a cluster actor.
+    /// The session runs in an actor, not on this host.
     actor: bool,
+    /// The entry of a `--cluster` launch.
+    cluster: Option<ClusterLauncher>,
     /// The driver's claim's last refresh, read from the claim
     /// `drivers_claim` found (f109).
     claimed_at: Option<i64>,
@@ -156,9 +193,16 @@ impl Target<'_> {
             launcher_pid: Some(std::process::id()),
             launched_at: now,
             actor: self.actor,
-            resume: self.actor.then(|| actor_resume(session)).flatten(),
+            resume: match &self.cluster {
+                Some(entry) => entry
+                    .resume
+                    .as_deref()
+                    .map(|template| template.replace("{session}", session)),
+                None => self.actor.then(|| actor_resume(session)).flatten(),
+            },
             heartbeat: None,
             claimed_at: self.claimed_at,
+            cluster: self.cluster.is_some(),
         }
     }
 }
@@ -268,8 +312,10 @@ fn retry_as_given(args: &LaunchArgs<'_>, id: &str, driver: &str) -> String {
             shell_quote(args.permission_mode)
         ));
     }
-    if args.actor {
-        retry.push_str(" --actor");
+    match args.runs {
+        Runs::Here => {}
+        Runs::Actor => retry.push_str(" --actor"),
+        Runs::Cluster => retry.push_str(" --cluster"),
     }
     if args.detach {
         retry.push_str(" --detach");
@@ -350,6 +396,11 @@ fn launch(args: &LaunchArgs<'_>, cap: HostCap) -> Result<CliOutcome, CliError> {
             ),
         });
     }
+    // Read before anything moves the claim: no entry, no launch.
+    let cluster = match args.runs {
+        Runs::Cluster => Some(cluster_entry(&state.repo)?),
+        Runs::Here | Runs::Actor => None,
+    };
     // A pause stops new work (fleet-orchestrator t30): read before the kill
     // switch and before the claim moves, so nothing starts and no claim is
     // left to a session that never ran.
@@ -379,8 +430,9 @@ fn launch(args: &LaunchArgs<'_>, cap: HostCap) -> Result<CliOutcome, CliError> {
         id,
         repo: state.repo.clone(),
         retry: format!(
-            "relais programme launch {slug} {id}{} --driver {driver}",
-            dir_argument(dir)
+            "relais programme launch {slug} {id}{} --driver {driver}{}",
+            dir_argument(dir),
+            if cluster.is_some() { " --cluster" } else { "" }
         ),
         reclaim: format!(
             "relais programme claim {slug} {id}{} --session {driver}",
@@ -392,9 +444,12 @@ fn launch(args: &LaunchArgs<'_>, cap: HostCap) -> Result<CliOutcome, CliError> {
         shared: shared_state()?,
         // A launcher other than `claude` runs the session elsewhere (a
         // cluster actor): this host's registry and `pgrep` cannot see it.
-        actor: args.actor
-            || std::env::var_os(greenlift_programme::programme::launch::LAUNCHER_ENV)
+        actor: match args.runs {
+            Runs::Actor | Runs::Cluster => true,
+            Runs::Here => std::env::var_os(greenlift_programme::programme::launch::LAUNCHER_ENV)
                 .is_some_and(|value| !value.is_empty()),
+        },
+        cluster,
         claimed_at: None,
         root: programme.repo_dir.clone(),
     };
@@ -412,7 +467,8 @@ fn launch(args: &LaunchArgs<'_>, cap: HostCap) -> Result<CliOutcome, CliError> {
         Ok(since) => target.claimed_at = Some(since),
         Err(refused) => return Ok(refused),
     }
-    if cap == HostCap::Ask {
+    // A cluster actor takes none of this host's places.
+    if cap == HostCap::Ask && target.cluster.is_none() {
         if let Some(refused) = host_refusal(args, &target, &state_dir)? {
             return Ok(refused);
         }
@@ -474,7 +530,10 @@ fn launch(args: &LaunchArgs<'_>, cap: HostCap) -> Result<CliOutcome, CliError> {
         result_file: record::result_path(&launches, &session_id),
         grant: None,
     };
-    let launcher = ClaudeCode::from_environment();
+    let launcher = match &target.cluster {
+        Some(entry) => ClaudeCode::at(entry.launcher.clone()),
+        None => ClaudeCode::from_environment(),
+    };
     run(
         &target,
         &launcher,
@@ -710,7 +769,11 @@ fn run(
                 launcher.describe()
             );
             eprintln!("next: {}", target.reclaim);
-            return Ok(CliOutcome::OperationalFailure);
+            return Ok(if target.cluster.is_some() && !launcher.can_spawn() {
+                CliOutcome::LauncherUnstarted
+            } else {
+                CliOutcome::OperationalFailure
+            });
         }
     };
     let mut started = target.record(session_id, now);
@@ -1418,6 +1481,7 @@ mod tests {
             resume: None,
             heartbeat: None,
             claimed_at: None,
+            cluster: false,
         }
     }
 

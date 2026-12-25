@@ -51,6 +51,11 @@ impl ClaudeCode {
         Self { program }
     }
 
+    /// `program` instead of `claude`, whatever [`LAUNCHER_ENV`] says.
+    pub fn at(program: PathBuf) -> Self {
+        Self { program }
+    }
+
     /// The program and its arguments, run through [`DETACH`] on Unix.
     fn session_args(&self, launch: &Launch) -> Vec<std::ffi::OsString> {
         let mut args: Vec<std::ffi::OsString> = vec![self.program.clone().into_os_string()];
@@ -268,6 +273,13 @@ impl Launcher for ClaudeCode {
 
     fn describe(&self) -> String {
         self.program.display().to_string()
+    }
+
+    fn can_spawn(&self) -> bool {
+        #[cfg(unix)]
+        return executable(&self.program).is_ok();
+        #[cfg(not(unix))]
+        return self.program.is_file();
     }
 }
 

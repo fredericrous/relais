@@ -14,6 +14,7 @@ use super::launch::{launch_counted, release_claim};
 use super::{
     claim_command, claim_store, claim_target, dir_argument, launch_command, now_unix, print_stdout,
     shell_quote, tick_driven, writing_session, CliError, CliOutcome, Format, LaunchArgs, Loaded,
+    Runs,
 };
 
 /// What `relaunch` was asked for.
@@ -132,7 +133,7 @@ pub(crate) fn relaunch_command(args: &RelaunchArgs<'_>) -> Result<CliOutcome, Cl
         model: None,
         budget_cap: None,
         permission_mode: "bypassPermissions",
-        actor: false,
+        runs: Runs::Here,
         detach: true,
         format: Format::Text,
     });

@@ -202,11 +202,60 @@ pub struct DriveSettings {
     /// `None` is 2; `RELAIS_DRIVE_SESSION_HEADROOM` beats it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session_headroom: Option<u32>,
+    /// `[drive.cluster.<repo>]`, by repository checkout name: how an
+    /// eligible ticket of that repository starts in a cluster actor.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub cluster: BTreeMap<String, ClusterLauncher>,
 }
 
 impl DriveSettings {
     fn is_default(&self) -> bool {
         *self == Self::default()
+    }
+
+    fn validate(&self) -> Result<(), PolicyError> {
+        self.cluster
+            .iter()
+            .try_for_each(|(repo, entry)| entry.validate(repo))
+    }
+}
+
+/// One `[drive.cluster.<repo>]` entry.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClusterLauncher {
+    /// The program that runs a ticket session in an actor; absolute.
+    pub launcher: std::path::PathBuf,
+    /// The command that continues a session, `{session}` replaced.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume: Option<String>,
+    /// `owner/name` of the fork an actor's pull request comes from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fork: Option<String>,
+}
+
+impl ClusterLauncher {
+    fn validate(&self, repo: &str) -> Result<(), PolicyError> {
+        let invalid = |field: &'static str, detail: String| PolicyError::InvalidClusterLauncher {
+            repo: repo.to_string(),
+            field,
+            detail,
+        };
+        if !self.launcher.is_absolute() {
+            return Err(invalid(
+                "launcher",
+                format!("{} is not an absolute path", self.launcher.display()),
+            ));
+        }
+        if let Some(fork) = &self.fork {
+            let owner_and_name = fork.split_once('/').is_some_and(|(owner, name)| {
+                !owner.is_empty() && !name.is_empty() && !name.contains('/')
+            });
+            if !owner_and_name {
+                return Err(invalid("fork", format!("{fork:?} is not owner/name")));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -1093,6 +1142,7 @@ impl MachineSettings {
         }
         self.session_routing.validate()?;
         self.learning.validate()?;
+        self.drive.validate()?;
         for entry in &self.fingerprint.extra_paths {
             if !greenlift_core::homeprint::is_valid_extra_path(entry) {
                 return Err(PolicyError::InvalidFingerprintPath(
@@ -1140,6 +1190,32 @@ mod tests {
     }
 
     /// `[drive]` is optional; `main_red_guard` is read when present.
+    #[test]
+    fn a_cluster_launcher_is_read_and_must_be_absolute() {
+        let read = |table: &str| MachineSettings::from_toml_str(&machine_toml(table));
+        let set = read(
+            "[drive.cluster.homelab]\nlauncher = \"/abs/launch.sh\"\nfork = \"bot/homelab\"\n",
+        )
+        .expect("parses");
+        let entry = &set.drive.cluster["homelab"];
+        assert_eq!(entry.launcher, std::path::Path::new("/abs/launch.sh"));
+        assert_eq!(entry.fork.as_deref(), Some("bot/homelab"));
+        assert_eq!(entry.resume, None);
+        let relative = read("[drive.cluster.homelab]\nlauncher = \"launch.sh\"\n");
+        assert!(
+            matches!(
+                relative,
+                Err(PolicyError::InvalidClusterLauncher {
+                    field: "launcher",
+                    ..
+                })
+            ),
+            "{relative:?}"
+        );
+        assert!(read("[drive.cluster.h]\nlauncher = \"/a\"\nfork = \"bot\"\n").is_err());
+        assert!(read("[drive.cluster.h]\nlauncher = \"/a\"\nextra = 1\n").is_err());
+    }
+
     #[test]
     fn drive_main_red_guard_is_optional_and_read() {
         let machine = MachineSettings::from_toml_str(&machine_toml("")).expect("parses");

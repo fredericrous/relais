@@ -12,14 +12,15 @@ use std::path::Path;
 
 use crate::cli::event_runs::{read_event_runs, uncounted_warnings};
 use crate::cli::host_slots::{
-    resolve_host_pool, session_headroom, slot_settings, NoSlots, SlotSettings,
+    cluster_sessions, resolve_host_pool, session_headroom, slot_settings, NoSlots, SlotSettings,
 };
 use crate::cli::slots::{load_gate, SlotsReadError};
 use greenlift_programme::programme::capacity::{
     self, Capacity, Demand, HostReading, LoadGate, Priority, Slots,
 };
-use greenlift_programme::programme::claim::ClaimKey;
+use greenlift_programme::programme::claim::{self, ClaimKey};
 use greenlift_programme::programme::drive::{EventHost, HostCount};
+use greenlift_programme::programme::launch::record;
 use greenlift_programme::programme::model::{MapStatus, Status};
 use greenlift_programme::programme::wants::Wants;
 
@@ -155,6 +156,43 @@ fn read_cluster(settings: &SlotSettings) -> Option<capacity::ClusterSeats> {
         Ok(text) => capacity::ClusterSeats::from_listing(cap, &text, source),
         Err(why) => capacity::ClusterSeats::unread(cap, why, source),
     })
+}
+
+/// The cluster records that still hold a seat, over every programme.
+fn live_cluster_launches(store: &claim::Store, state_dir: &Path, now: i64) -> Result<u32, String> {
+    let launches = record::launches_dir(state_dir);
+    let unread = |error: std::io::Error| format!("reading the launch records: {error}");
+    let mut live = 0u32;
+    for one in record::read_cluster_records(&launches).map_err(unread)? {
+        let key = ClaimKey {
+            repo_key: one.repo_key.clone(),
+            slug: one.slug.clone(),
+        };
+        let holds = store.holds(&key, now).map_err(|error| error.to_string())?;
+        let claim_held = matches!(
+            holds.get(&one.ticket).map(|hold| &hold.holder),
+            Some(claim::Holder::Session { id, kind: claim::Kind::Work }) if *id == one.session
+        );
+        // The exit status first: it is written after the result.
+        let exit = record::read_exit(&record::exit_path(&launches, &one.session));
+        let result = record::read_result_file(&launches, &one.session).map_err(unread)?;
+        if record::is_live_cluster(&one, claim_held, result.as_deref(), exit) {
+            live = live.saturating_add(1);
+        }
+    }
+    Ok(live)
+}
+
+/// The listed seats with the launches on record counted in. Records that
+/// cannot be read leave no seat free.
+fn with_launches(
+    cluster: capacity::ClusterSeats,
+    live: Result<u32, String>,
+) -> capacity::ClusterSeats {
+    match live {
+        Ok(live) => cluster.with_live_launches(live),
+        Err(why) => capacity::ClusterSeats::unread(cluster.cap, why, cluster.source),
+    }
 }
 
 fn list_actors(program: &str, atespace: &str) -> Result<String, String> {
@@ -376,6 +414,14 @@ fn refuse_want(key: &ClaimKey, status: &str, ready: u32) {
     }
 }
 
+/// Whether the answer includes the cluster's seats.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ClusterPool {
+    List,
+    /// `--no-cluster`: nothing is listed and no cluster object is printed.
+    Skip,
+}
+
 /// Who the answer is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AskedFor {
@@ -390,6 +436,7 @@ pub(crate) fn capacity_command(
     dir: Option<&Path>,
     ready: Option<u32>,
     asked_for: AskedFor,
+    cluster_pool: ClusterPool,
     format: Format,
 ) -> Result<CliOutcome, CliError> {
     let gate = &greenlift_programme::programme::gitgate::Gate::for_open_files();
@@ -411,7 +458,9 @@ pub(crate) fn capacity_command(
     let now = now_unix();
     let holds = store.holds(&key, now).map_err(claim_io)?;
     let flight = capacity::in_flight(&holds, &open);
-    let sessions = store.live_work_claims(now).map_err(claim_io)?;
+    let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
+    let (in_cluster, records_warning) = cluster_sessions(&state_dir);
+    let sessions = store.live_work_claims(now, &in_cluster).map_err(claim_io)?;
     let (settings, settings_warning) = slot_settings();
     let slots = read_slots(&settings);
     let (headroom, headroom_warning) = session_headroom(&settings);
@@ -459,12 +508,19 @@ pub(crate) fn capacity_command(
         priority,
         demand,
     );
-    answer.cluster = read_cluster(&settings);
+    answer.cluster = match cluster_pool {
+        ClusterPool::List => read_cluster(&settings)
+            .map(|listed| with_launches(listed, live_cluster_launches(&store, &state_dir, now))),
+        ClusterPool::Skip => None,
+    };
     // stderr first, so on a terminal the number is the last line. With
     // `--json` stderr carries only what a caller must not miss: the
     // fallback, a machine.toml that could not be read, a bad headroom and a
     // cluster that could not be listed.
-    for line in [settings_warning, headroom_warning].into_iter().flatten() {
+    for line in [settings_warning, headroom_warning, records_warning]
+        .into_iter()
+        .flatten()
+    {
         eprintln!("{line}");
     }
     if format == Format::Text || slots.is_err() {

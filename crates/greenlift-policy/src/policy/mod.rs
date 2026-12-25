@@ -49,11 +49,12 @@ pub use holdouts::{
 mod machine;
 pub use machine::{
     default_disallowed_tools, default_model_ids, effective_disallowed_tools, ApprovedSubstitution,
-    AutoPromote, AutoPromoteOff, ConcurrencyLimits, CoordinatorUnreachableBehavior,
-    EffortModelEntry, EffortSettings, FingerprintSettings, HookAdmissionSettings, LearningSettings,
-    MachineSettings, Permissions, QueueBehaviour, ResourceSettings, RoutingEnvelope, RoutingOff,
-    RoutingSettings, SessionRoutingSettings, SharedStateSelection, SpendingCeilings, TickMode,
-    TrialEnvelope, TrustGrant, WorkspaceMode, WorkspaceSettings, DEFAULT_QUEUE_WAIT_SECS,
+    AutoPromote, AutoPromoteOff, ClusterLauncher, ConcurrencyLimits,
+    CoordinatorUnreachableBehavior, EffortModelEntry, EffortSettings, FingerprintSettings,
+    HookAdmissionSettings, LearningSettings, MachineSettings, Permissions, QueueBehaviour,
+    ResourceSettings, RoutingEnvelope, RoutingOff, RoutingSettings, SessionRoutingSettings,
+    SharedStateSelection, SpendingCeilings, TickMode, TrialEnvelope, TrustGrant, WorkspaceMode,
+    WorkspaceSettings, DEFAULT_QUEUE_WAIT_SECS,
 };
 
 mod authority;
@@ -126,6 +127,12 @@ pub enum PolicyError {
         field: &'static str,
         detail: String,
     },
+    /// A `[drive.cluster.<repo>]` value that cannot be used.
+    InvalidClusterLauncher {
+        repo: String,
+        field: &'static str,
+        detail: String,
+    },
     /// An `[execution]` value out of range.
     InvalidExecution {
         field: &'static str,
@@ -172,6 +179,11 @@ impl std::fmt::Display for PolicyError {
             Self::InvalidLearning { field, detail } => {
                 write!(f, "[learning] {field}: {detail}")
             }
+            Self::InvalidClusterLauncher {
+                repo,
+                field,
+                detail,
+            } => write!(f, "[drive.cluster.{repo}] {field}: {detail}"),
             Self::InvalidExecution { field, detail } => {
                 write!(f, "[execution] {field}: {detail}")
             }

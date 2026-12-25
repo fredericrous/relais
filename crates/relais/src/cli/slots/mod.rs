@@ -16,7 +16,9 @@ use greenlift_programme::programme::claim;
 use greenlift_programme::programme::render::{Cell, GlyphSet};
 
 use super::event_runs::{read_event_runs, uncounted_warnings};
-use super::host_slots::{resolve_host_pool, session_headroom, slot_cap, slot_settings, NoSlots};
+use super::host_slots::{
+    cluster_sessions, resolve_host_pool, session_headroom, slot_cap, slot_settings, NoSlots,
+};
 use super::stdout::print_stdout;
 use super::tui::{dimension, glyph_set, interactive_terminal, measured_terminal_size};
 use super::{CliError, CliOutcome};
@@ -444,7 +446,7 @@ fn ticket_sessions() -> TicketSessionsRead {
     };
     match greenlift_core::paths::state_dir() {
         Ok(state_dir) => match ticket_sessions_in(&state_dir) {
-            Ok(row) => TicketSessionsRead { row, warning: None },
+            Ok((row, warning)) => TicketSessionsRead { row, warning },
             Err(error) => uncounted(&error),
         },
         Err(error) => uncounted(&error),
@@ -454,13 +456,16 @@ fn ticket_sessions() -> TicketSessionsRead {
 /// The live `work` claims `programme capacity` counts, against its cap. It
 /// prints nothing: the live viewer calls it behind its full screen, and
 /// [`pool_sources`] has said any ignored setting.
-fn ticket_sessions_in(state_dir: &Path) -> Result<TicketSessionsView, claim::ClaimError> {
+fn ticket_sessions_in(
+    state_dir: &Path,
+) -> Result<(TicketSessionsView, Option<String>), claim::ClaimError> {
     let now = chrono::Utc::now().timestamp();
-    let live = claim::Store::in_state_dir(state_dir).live_work_claims(now)?;
+    let (in_cluster, warning) = cluster_sessions(state_dir);
+    let live = claim::Store::in_state_dir(state_dir).live_work_claims(now, &in_cluster)?;
     let (settings, _) = slot_settings();
     let (headroom, _) = session_headroom(&settings);
     let cap = capacity::host_cap(slot_cap(&settings).ok(), headroom);
-    Ok(TicketSessionsView::Counted { live, cap })
+    Ok((TicketSessionsView::Counted { live, cap }, warning))
 }
 
 /// Says `line` on stderr.

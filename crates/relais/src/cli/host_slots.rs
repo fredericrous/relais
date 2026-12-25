@@ -5,6 +5,7 @@
 use std::path::PathBuf;
 
 use greenlift_policy::policy::MachineSettings;
+use greenlift_programme::programme::launch::record;
 use greenlift_verify::verify::{host_plan, host_queue_for, HostQueue};
 
 /// machine.toml's slot settings, `[resources] host_slots`, cluster seats and
@@ -83,6 +84,24 @@ pub(crate) fn slot_settings() -> (SlotSettings, Option<String>) {
             None,
         ),
         Err(error) => unread(error.to_string()),
+    }
+}
+
+/// The sessions launched into cluster actors, which the host's counts leave
+/// out, and, when the launch records cannot be read, the warning beside an
+/// empty set: nothing is then left out.
+pub(crate) fn cluster_sessions(
+    state_dir: &std::path::Path,
+) -> (std::collections::BTreeSet<String>, Option<String>) {
+    let launches = record::launches_dir(state_dir);
+    match record::read_cluster_sessions(&launches) {
+        Ok(sessions) => (sessions, None),
+        Err(error) => (
+            Default::default(),
+            Some(format!(
+                "relais: warning: reading the launch records: {error}; counting sessions in cluster actors too"
+            )),
+        ),
     }
 }
 

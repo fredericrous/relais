@@ -16,6 +16,10 @@ use serde::{Deserialize, Serialize};
 
 use super::claim::{Hold, Holder, Kind};
 
+// Declared here and not in `mod.rs`: `programme::capacity::place`.
+#[path = "place.rs"]
+pub mod place;
+
 /// The host's session cap with no slot manager: a host with nothing
 /// measuring its load runs one ticket at a time (t12), never a constant 3.
 pub const FALLBACK_CAP: u32 = 1;
@@ -277,6 +281,21 @@ impl ClusterSeats {
         }
     }
 
+    /// The pool with `live` cluster launches on record: an actor is listed
+    /// only minutes after its launch, so `running` is the larger of the two.
+    pub fn with_live_launches(self, live: u32) -> Self {
+        let running = self.running.max(live);
+        let free = match self.unread {
+            Some(_) => 0,
+            None => self.cap.saturating_sub(running),
+        };
+        Self {
+            running,
+            free,
+            ..self
+        }
+    }
+
     /// The pool when the actors could not be listed: no seat is free.
     pub fn unread(cap: u32, why: String, source: String) -> Self {
         Self {
@@ -416,6 +435,17 @@ mod tests {
         assert_eq!(count_actors("ATESPACE NAME TEMPLATE STATE\n"), Some(0));
         let odd = ClusterSeats::from_listing(3, "NAME AGE\nx 1m\n", "t".into());
         assert_eq!((odd.free, odd.unread.is_some()), (0, true));
+    }
+
+    #[test]
+    fn a_live_launch_takes_a_seat_before_its_actor_is_listed() {
+        let empty = ClusterSeats::from_listing(1, "", "t".into());
+        let one = empty.with_live_launches(1);
+        assert_eq!((one.running, one.free), (1, 0));
+        let listed = ClusterSeats::from_listing(5, LISTING, "t".into()).with_live_launches(1);
+        assert_eq!((listed.running, listed.free), (2, 3));
+        let unread = ClusterSeats::unread(5, "x".into(), "t".into()).with_live_launches(1);
+        assert_eq!(unread.free, 0);
     }
 
     #[test]

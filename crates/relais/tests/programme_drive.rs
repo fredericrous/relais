@@ -2401,6 +2401,7 @@ fn seed_ended_sessions(world: &World, slugs: &[&str], count: usize) -> Vec<Strin
                     resume: None,
                     heartbeat: None,
                     claimed_at: None,
+                    cluster: false,
                 },
             )
             .expect("launch record");
@@ -2560,7 +2561,7 @@ fn started_sessions(world: &World) -> Vec<(String, String, String)> {
 fn live_claims(world: &World) -> u32 {
     let store = greenlift_programme::programme::claim::Store::in_state_dir(&world.state);
     store
-        .live_work_claims(chrono::Utc::now().timestamp())
+        .live_work_claims(chrono::Utc::now().timestamp(), &Default::default())
         .expect("claims")
 }
 
@@ -2862,6 +2863,7 @@ fn a_launch_after_the_refused_run_clears_its_release() {
             resume: None,
             heartbeat: None,
             claimed_at: None,
+            cluster: false,
         },
     )
     .expect("launch record");
