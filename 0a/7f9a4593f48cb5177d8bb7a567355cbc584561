@@ -1,0 +1,19 @@
+greengate-provenance-v1
+commit 0a7f9a4593f48cb5177d8bb7a567355cbc584561
+tree 5ac4762b3209a9e59398ef298a4577d72a8c163a
+canon 90ae9c05b8bd3f39fd4ea7025867c14f71d3b6d0
+patch 1e841eac9d79de4526198688508eb6d9a861da83
+plan docs/plans/2026-12-25-pgrep-probe-pattern-per-process.md f58e31d2d1f7482c92764067cfb7e1ddc2929c6bcd2914eba22f9493a93172f5
+review reviewed 24c8a7faac875c3019a60c3109d5d9ad3196e2fa9e7faad8de9f6a03a47cd9c5
+code-review backend reviewed 24c8a7faac875c3019a60c3109d5d9ad3196e2fa9e7faad8de9f6a03a47cd9c5
+code-review lang:rust reviewed 24c8a7faac875c3019a60c3109d5d9ad3196e2fa9e7faad8de9f6a03a47cd9c5
+code-review unix reviewed 24c8a7faac875c3019a60c3109d5d9ad3196e2fa9e7faad8de9f6a03a47cd9c5
+preview not-required
+producer greenbelay 6.38.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAJzLJoqsuIuodEKjRwf0dGrzCGCUwAjGDBueS7rerN3
+G8aLyHDljfDU4ACVvUAlNyn6hu6s6+w4eU7owgRx1LBw==
+-----END SSH SIGNATURE-----
