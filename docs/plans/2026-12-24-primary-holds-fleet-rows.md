@@ -212,8 +212,9 @@ ignores the new tables, and rows of kind `event` stay unread.
   `tenure_epoch` below its `epoch`; the previous image's claim statement for
   holder A, B, then A turns A's first token into `LeaseLost`; while another
   connection holds the lease's lock, `write_fleet_row` waits; a pod's token is
-  refused `beat_node`. CI's `conformance` job is green. → 102 passed, 0 failed, on a
-  real Postgres against the v0.124.0 tag; the workspace, 99 passed; without
+  refused `beat_node`. CI's `conformance` job is green. → `scripts/conformance.sh`
+  on a real Postgres against the v0.124.0 tag, 102 passed, 0 failed;
+  `cargo test --workspace` alone, 99 passed; without
   `FOR UPDATE` the lock-wait test fails; the job is green on relais-fabric #19.
 - Phase 4: the pod's `containerStatuses` → both `imageID`s are the digest of the
   relais-fabric merge, `ready` true, `restartCount` 0 after 10 minutes; `psql` on
@@ -230,6 +231,7 @@ Phase 1, round 1: four `approve-with-changes`, every finding fixed. Delta on the
 - backend (sonnet, 75k, 37 s): approve. lang:rust (sonnet, 71k, 26 s): approve.
 - architect (sonnet, 58k, 27 s): approve; the tick tickets read the types in `fleet.rs`, since Behaviour shows the old row.
 - Phases 3 and 4: relais-fabric's three reviewers and homelab's two passed; each pointer plan holds the lines.
+- Phase 5: implementation-review (opus, 69k), backend and architect (sonnet, 57k, 46k) approve-with-changes, lang:rust approve: both leftovers and the claims' wording fixed in the ticket.
 
 ## Outcome
 Done. relais v0.124.0 (#1411, #1414) defines the fleet rows, relais-fabric #19

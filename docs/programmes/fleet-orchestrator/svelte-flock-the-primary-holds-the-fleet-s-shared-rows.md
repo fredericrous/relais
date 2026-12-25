@@ -34,7 +34,7 @@ in relais-fabric, and the deployed primary is the version that serves the calls.
 
 ## Resolution
 
-gist: the primary holds the fleet's shared rows; relais v0.124.0 defines them, and the deployed primary serves them.
+gist: the primary holds the fleet's shared rows; relais v0.124.0 defines them, and the deployed primary runs the build that serves them.
 
 decided-by: agent (ADR-0080); reopen: set `status = "open"` in this file.
 
@@ -49,10 +49,21 @@ decided-by: agent (ADR-0080); reopen: set `status = "open"` in this file.
 - **State transitions stay out of the primary**: the tick that holds the lease
   decides them, so changing a rule needs no rollout.
 - **relais-fabric** (#19, tag `v0.124.0+fabric.1`). Migration `0005_fleet.sql`,
-  the wire calls and the client. relais's own conformance suite passes against
-  the primary on a real Postgres: 102 passed, 0 failed.
+  the wire calls and the client. `scripts/conformance.sh`, which runs relais's
+  own suite against the primary on a real Postgres, passes.
 - **Rollout** (homelab #2535, 2026-12-25). Both containers run
   `sha256:aa4c8a2b839b…`, built from that merge, Ready with 0 restarts after ten
-  minutes; the new tables exist and the leases held before it are kept.
+  minutes; the new tables exist and the leases held before it are kept. No authenticated
+  call was made: the operator door is homelab an-t151.
+
+Left to later tickets, both before any node switches to `external`:
+
+- **One key per ticket.** `claim::repo_key` hashes the local checkout path, so
+  two hosts give one ticket two keys and both could start it. homey-quill must
+  pass a key equal on every node (`docs/shared-state.md`, `repo_key`), with a
+  test where two checkout paths give one key.
+- **The homelab tick's identity.** The heartbeat, the day's spend and the
+  switch are operator-only calls. an-t152 grants only task principals, so no
+  ticket yet gives the homelab tick an identity they accept.
 
 Plan: `docs/plans/2026-12-24-primary-holds-fleet-rows.md`.
