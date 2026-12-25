@@ -1367,8 +1367,10 @@ pub(crate) enum ProgrammeCommand {
     /// one, or hold it with a reason. Reads every repository with an approved
     /// or standing, unpaused map, and only branches the board saw in the last
     /// 14 days. A branch with a live or unknown owner is not touched. The tick
-    /// runs it. Exit 0 when the pass ran, 1 when a probe or a step failed or
-    /// another pass runs, 2 on usage.
+    /// runs it; by hand it goes only with `--yes`, and never prompts: run
+    /// `--dry-run` first. The first Ctrl-C lets the step under way finish and
+    /// starts no other. Exit 0 when the pass ran, 1 when a probe or a step
+    /// failed or another pass runs, 2 on usage, 130 or 143 when interrupted.
     Stranded {
         /// Only this repository, by directory name (repeatable)
         #[arg(long = "repo", value_name = "NAME")]
@@ -1376,9 +1378,13 @@ pub(crate) enum ProgrammeCommand {
         /// The directory whose repositories hold the maps
         #[arg(long)]
         root: Option<PathBuf>,
-        /// List each branch's class; write nothing and take no lock
-        #[arg(long)]
+        /// List each branch's class; write nothing, take no lock and prune
+        /// no remote-tracking ref
+        #[arg(long, conflicts_with = "yes")]
         dry_run: bool,
+        /// Push, open pull requests and merge: a hand run needs it
+        #[arg(long)]
+        yes: bool,
         /// Machine-readable output
         #[arg(long)]
         json: bool,
@@ -3104,6 +3110,7 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 repos,
                 root,
                 dry_run,
+                yes,
                 json,
                 quiet,
                 from_tick,
@@ -3113,6 +3120,7 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 effects: greenlift_programme::programme::Effects::from_dry_run(dry_run),
                 format: Format::from_json_flag(json),
                 quiet,
+                yes,
                 from_tick,
             }),
             ProgrammeCommand::Repos { root, json, action } => match action {

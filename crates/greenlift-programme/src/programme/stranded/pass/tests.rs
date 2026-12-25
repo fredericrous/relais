@@ -307,7 +307,7 @@ impl Passed {
     }
 
     fn kinds(&self) -> Vec<&str> {
-        self.events.iter().map(|line| line.kind).collect()
+        self.events.iter().map(|line| line.kind.name()).collect()
     }
 }
 
@@ -320,6 +320,8 @@ struct Setup<'a> {
     options: Options,
     claim: &'a dyn Fn(&str) -> Option<bool>,
     should_stop: &'a dyn Fn() -> bool,
+    /// Every event line is lost on its way to the log.
+    lose_events: bool,
 }
 
 impl Default for Setup<'_> {
@@ -328,6 +330,7 @@ impl Default for Setup<'_> {
             options: LIVE,
             claim: &|_| Some(false),
             should_stop: &|| false,
+            lose_events: false,
         }
     }
 }
@@ -358,7 +361,13 @@ fn pass_with(
             persisted += 1;
             Ok(())
         },
-        emit: &mut |line| events.push(line.clone()),
+        emit: &mut |line| {
+            if setup.lose_events {
+                return Err("the log is full".into());
+            }
+            events.push(line.clone());
+            Ok(())
+        },
     };
     let report = run(&actor, branches, ledger, setup.options, hooks).expect("pass");
     assert_eq!(report.sweep_error, None);
@@ -388,7 +397,7 @@ fn a_green_reviewed_pr_holding_the_base_is_shipped() {
     assert_eq!(
         passed.events,
         [Line {
-            kind: "stranded_merged",
+            kind: Event::Merged,
             at: NOW,
             repo: "widget".into(),
             branch: "x".into(),
@@ -500,7 +509,7 @@ fn an_unpushed_branch_is_pushed_from_its_worktree_or_a_throwaway() {
 }
 
 #[test]
-fn a_land_that_would_push_elsewhere_is_refused() {
+fn a_land_that_would_push_elsewhere_is_unsafe() {
     let world = World::new();
     world.branch("x", "x.txt");
     let stub = Stub {
@@ -509,7 +518,7 @@ fn a_land_that_would_push_elsewhere_is_refused() {
     };
     let passed = pass(&world, &stub, &mut Repository::default(), &["x"]);
     let row = passed.row("x");
-    assert!(matches!(row.outcome, Outcome::Refused(_)), "{row:?}");
+    assert!(matches!(row.outcome, Outcome::Unsafe(_)), "{row:?}");
     assert_eq!(row.class, Class::Unpushed, "no failure recorded");
     assert_eq!(world.on_origin("x"), "");
     assert_eq!(
@@ -605,6 +614,24 @@ fn a_hold_is_said_once_over_two_passes() {
     assert_eq!(first.events[0].reason.as_deref(), Some("uncommitted files"));
     let second = pass(&world, &stub, &mut ledger, &["x"]);
     assert!(second.events.is_empty());
+}
+
+#[test]
+fn a_hold_whose_line_was_lost_is_said_on_the_next_pass() {
+    let world = World::new();
+    world.pushed("x", "x.txt");
+    std::fs::write(world.worktree("x").join("new.txt"), "n").expect("write");
+    let stub = stub();
+    let mut ledger = Repository::default();
+    let found = probed(&world, &stub, &ledger, &["x"]);
+    let lossy = Setup {
+        lose_events: true,
+        ..Setup::default()
+    };
+    let first = pass_with(&world, &stub, &mut ledger, found, &lossy);
+    assert!(first.events.is_empty());
+    let second = pass(&world, &stub, &mut ledger, &["x"]);
+    assert_eq!(second.kinds(), ["stranded_held"]);
 }
 
 #[test]

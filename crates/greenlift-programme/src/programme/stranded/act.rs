@@ -30,8 +30,11 @@ const SALVAGE: &str = "relais-salvage/";
 /// Why a step did not do its work.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Halt {
-    /// The branch is not free, or the step is not safe: nothing is recorded.
+    /// The branch is not free: nothing is recorded.
     Refused(String),
+    /// Whether the step is safe could not be told, or it would land elsewhere
+    /// than the branch: nothing is recorded, and the pass reports it.
+    Unsafe(String),
     /// Nothing to do yet: a later pass looks again.
     NotYet(String),
     /// Counted against the head.
@@ -44,6 +47,7 @@ impl fmt::Display for Halt {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Refused(why) => write!(f, "refused: {why}"),
+            Self::Unsafe(why) => write!(f, "not safe: {why}"),
             Self::NotYet(why) => write!(f, "not yet: {why}"),
             Self::Failed(why) => write!(f, "failed: {why}"),
             Self::NeedsSession(why) => write!(f, "needs a session: {why}"),
@@ -134,10 +138,12 @@ impl Actor<'_> {
         match (self.live_claim)(&branch.name) {
             Some(false) => {}
             Some(true) => return refused("its ticket has a live claim"),
-            None => return refused("its ticket's claim cannot be read"),
+            None => {
+                return Err(Halt::Unsafe("its ticket's claim cannot be read".into()));
+            }
         }
         if let Some(worktree) = &branch.worktree {
-            let table = busy_pids(self.runner, self.repo_dir).map_err(Halt::Refused)?;
+            let table = busy_pids(self.runner, self.repo_dir).map_err(Halt::Unsafe)?;
             if let Some(pid) = inside(&table, worktree) {
                 return Err(Halt::Refused(format!(
                     "process {pid} works inside its worktree"
@@ -145,7 +151,7 @@ impl Actor<'_> {
             }
         }
         // A head that cannot be read is not known to stand.
-        let unread = |halt: Halt| Halt::Refused(format!("its head cannot be read: {halt}"));
+        let unread = |halt: Halt| Halt::Unsafe(format!("its head cannot be read: {halt}"));
         let local = self.local_head(&branch.name).map_err(unread)?;
         let origin = self
             .origin_head(self.repo_dir, &branch.name)
@@ -179,7 +185,7 @@ impl Actor<'_> {
         };
         let wanted = format!("refs/heads/{branch}");
         if dst != wanted || branch == self.base().1 {
-            return Err(Halt::Refused(format!(
+            return Err(Halt::Unsafe(format!(
                 "greengate land would push to {}, not {wanted}",
                 plain(dst)
             )));

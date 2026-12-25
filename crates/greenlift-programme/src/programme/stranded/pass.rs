@@ -33,14 +33,16 @@ pub struct Hooks<'a> {
     pub before_step: &'a dyn Fn(&str, Step),
     /// Stores this repository's part of the ledger.
     pub persist: &'a mut dyn FnMut(&Repository) -> Result<(), LedgerError>,
-    /// Appends one event.
-    pub emit: &'a mut dyn FnMut(&Line),
+    /// Appends one event; an error when the line was not written, which the
+    /// caller reports.
+    pub emit: &'a mut dyn FnMut(&Line) -> Result<(), String>,
 }
 
 /// One event of the pass.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Line {
-    pub kind: &'static str,
+    #[serde(serialize_with = "event_name")]
+    pub kind: Event,
     /// Unix seconds.
     pub at: i64,
     pub repo: String,
@@ -53,6 +55,11 @@ pub struct Line {
     pub reason: Option<String>,
 }
 
+/// An event is written by its name.
+fn event_name<S: serde::Serializer>(event: &Event, out: S) -> Result<S::Ok, S::Error> {
+    out.serialize_str(event.name())
+}
+
 /// What the pass did about one branch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
@@ -62,7 +69,10 @@ pub enum Outcome {
     WouldDo,
     /// A bound of the pass, the disk floor or a stop left it for later.
     Deferred,
+    /// The branch was not free.
     Refused(String),
+    /// Whether the step was safe could not be told: reported.
+    Unsafe(String),
     Failed(String),
     NeedsSession(String),
 }
@@ -156,9 +166,15 @@ struct Pass<'a, 'h> {
 }
 
 impl Pass<'_, '_> {
-    fn emit(&mut self, event: Event, branch: &Branch, ran: Ran, reason: Option<String>) {
+    fn emit(
+        &mut self,
+        event: Event,
+        branch: &Branch,
+        ran: Ran,
+        reason: Option<String>,
+    ) -> Result<(), String> {
         (self.hooks.emit)(&Line {
-            kind: event.name(),
+            kind: event,
             at: self.actor.now,
             repo: self.actor.repo.to_string(),
             branch: branch.name.clone(),
@@ -166,7 +182,7 @@ impl Pass<'_, '_> {
             head: ran.head,
             owner: branch.owner_id.clone(),
             reason,
-        });
+        })
     }
 
     fn hold(&mut self, branch: &Branch) -> Result<Outcome, LedgerError> {
@@ -180,10 +196,21 @@ impl Pass<'_, '_> {
             Some(true) => "",
             Some(false) | None => &branch.head,
         };
-        if !self.ledger.first_hold(&branch.name, head, &reason) {
+        if self.ledger.said_hold(&branch.name, head, &reason) {
             return Ok(Outcome::Nothing);
         }
-        self.emit(Event::Held, branch, Ran::judged(branch), Some(reason));
+        // A hold whose line was lost is not recorded, so the next pass says
+        // and pages it; the caller reports the lost line.
+        let said = self.emit(
+            Event::Held,
+            branch,
+            Ran::judged(branch),
+            Some(reason.clone()),
+        );
+        if said.is_err() {
+            return Ok(Outcome::Nothing);
+        }
+        self.ledger.first_hold(&branch.name, head, &reason);
         (self.hooks.persist)(self.ledger)?;
         Ok(Outcome::Done)
     }
@@ -201,7 +228,10 @@ impl Pass<'_, '_> {
             self.run(branch, step)?
         };
         // A step refused or not yet due leaves its place to the next branch.
-        if !matches!(outcome, Outcome::Refused(_) | Outcome::Nothing) {
+        if !matches!(
+            outcome,
+            Outcome::Refused(_) | Outcome::Unsafe(_) | Outcome::Nothing
+        ) {
             if let Some(free) = self.places.of(step) {
                 *free -= 1;
             }
@@ -213,12 +243,14 @@ impl Pass<'_, '_> {
         let now = self.actor.now;
         let outcome = match run_step(self.actor, branch, step, self.ledger) {
             Ok(ran) => {
+                // The step is done either way: the caller reports a lost line.
                 if let Some(event) = step.event() {
-                    self.emit(event, branch, ran, None);
+                    let _ = self.emit(event, branch, ran, None);
                 }
                 Outcome::Done
             }
             Err(Halt::Refused(why)) => return Ok(Outcome::Refused(why)),
+            Err(Halt::Unsafe(why)) => return Ok(Outcome::Unsafe(why)),
             Err(Halt::NotYet(_)) => return Ok(Outcome::Nothing),
             Err(Halt::Failed(why)) => {
                 self.ledger.step_failed(&branch.head, step, &why, now);

@@ -56,12 +56,13 @@ impl Pass<'_> {
             let backing_off = env_cause
                 && previous
                     .is_some_and(|entry| self.now - entry.started_at < drive::NETWORK_BACKOFF_SECS);
-            if backing_off
-                || started >= event.kind.runs_per_pass()
-                || in_day + added >= event.kind.runs_per_day()
-            {
+            let over_day = in_day + added >= event.kind.runs_per_day();
+            if backing_off || started >= event.kind.runs_per_pass() || over_day {
+                // A `finish` over the daily cap waits for the next UTC day,
+                // and launches never wait for it: a backlog delays them by a
+                // pass, never stops them.
                 if finish {
-                    finish_waiting = true;
+                    finish_waiting |= !over_day;
                 } else {
                     waiting += 1;
                 }
@@ -153,8 +154,8 @@ impl Pass<'_> {
         true
     }
 
-    /// One model run per event, in the order ended, held, drained, relay and
-    /// waiting, then done. A kind's runs are at most its `runs_per_pass` and
+    /// One model run per event, in the order of each kind's `priority`
+    /// (`finish` among them, at most one live per map), then done. A kind's runs are at most its `runs_per_pass` and
     /// `runs_per_day`: `done` runs have their own allowance.
     pub(super) fn run_events(&mut self, repo_dir: &Path) -> Result<(), CliError> {
         let env = |name: &str| std::env::var(name).ok();

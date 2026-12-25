@@ -31,6 +31,8 @@ pub(crate) struct StrandedArgs<'a> {
     pub(crate) effects: Effects,
     pub(crate) format: Format,
     pub(crate) quiet: bool,
+    /// A hand run that writes was asked for.
+    pub(crate) yes: bool,
     /// Started by the tick: the stop file ends it.
     pub(crate) from_tick: bool,
 }
@@ -187,7 +189,8 @@ fn lock(context: &Context) -> Result<Option<LockFile>, CliError> {
                 pid => pid,
             };
             eprintln!(
-                "relais: stranded already running (pid {pid}); its log: {}",
+                "relais: stranded already running (pid {pid}); \
+                 when the tick started it, its log is {}",
                 spawn::log_path(&context.state_dir).display()
             );
             Ok(None)
@@ -195,10 +198,35 @@ fn lock(context: &Context) -> Result<Option<LockFile>, CliError> {
     }
 }
 
+/// Says, as soon as the first signal comes, that the step under way is let
+/// finish: a land or a rebase can take minutes. A signal handler cannot print,
+/// so a thread watches for it.
+fn say_at_first_signal() {
+    let watcher = std::thread::Builder::new().name("stranded-signal".into());
+    // Without the thread the pass still stops; only the line is lost.
+    let _ = watcher.spawn(|| {
+        while interrupt::pending().is_none() {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        eprintln!(
+            "relais: stranded: stopping once the step under way ends; \
+             a second one ends relais at once"
+        );
+    });
+}
+
 /// The `stranded` subcommand.
 pub(crate) fn stranded_command(args: &StrandedArgs<'_>) -> Result<CliOutcome, CliError> {
+    if args.effects == Effects::Write && !args.yes && !args.from_tick {
+        return Err(CliError::Usage {
+            detail: "this pass pushes, opens pull requests and merges; \
+                     run `relais programme stranded --dry-run` to list, then add --yes"
+                .into(),
+        });
+    }
     // A step under way ends or aborts, and no other starts.
     interrupt::defer().map_err(io_error)?;
+    say_at_first_signal();
     let context = Context {
         state_dir: greenlift_core::paths::state_dir().map_err(CliError::Home)?,
         home: PathBuf::from(
@@ -221,9 +249,11 @@ pub(crate) fn stranded_command(args: &StrandedArgs<'_>) -> Result<CliOutcome, Cl
     let mut ledger = Ledger::load(&context.ledger_path()).map_err(io_error)?;
     let mut rows = Vec::new();
     let mut failed = false;
+    let mut stopped = false;
     for repo in repos {
         if context.should_stop() {
             context.say("stopped; no further step starts");
+            stopped = true;
             break;
         }
         let (selected, unread) = select(gate, &repo);
@@ -235,12 +265,14 @@ pub(crate) fn stranded_command(args: &StrandedArgs<'_>) -> Result<CliOutcome, Cl
         rows.extend(done.rows);
         failed |= done.failed;
         if done.ledger_lost {
+            stopped = true;
             break;
         }
     }
+    let complete = !failed && !stopped && !context.should_stop();
     match args.format {
         Format::Json => print_stdout(&format!("{}\n", listing::json(&rows)))?,
-        Format::Text => print_stdout(&listing::text(&rows, args.effects))?,
+        Format::Text => print_stdout(&listing::text(&rows, args.effects, complete))?,
     }
     if let Some(signal) = interrupt::pending() {
         eprintln!("relais: interrupted; no further step was started");

@@ -274,7 +274,7 @@ fn a_live_pass_merges_and_journals_a_hold_once_over_two_passes() {
     let world = World::new();
     world.widget();
 
-    let out = world.stranded(&[]);
+    let out = world.stranded(&["--yes"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     assert!(text(&out.stderr).contains("widget: reading the board"));
     assert!(text(&out.stderr).contains("widget chore/green: merge"));
@@ -284,7 +284,7 @@ fn a_live_pass_merges_and_journals_a_hold_once_over_two_passes() {
     assert_eq!(merged[0]["branch"], "chore/green");
     assert!(merged[0]["at"].as_str().is_some_and(|at| at.contains('T')));
 
-    let out = world.stranded(&["--quiet"]);
+    let out = world.stranded(&["--quiet", "--yes"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     assert_eq!(text(&out.stderr), "");
     let held = world.events("stranded_held");
@@ -306,7 +306,7 @@ fn a_held_lock_exits_1_naming_the_pid() {
         .expect("free");
     held.write_pid().expect("pid");
 
-    let out = world.stranded(&[]);
+    let out = world.stranded(&["--yes"]);
     assert_eq!(out.status.code(), Some(1));
     let said = text(&out.stderr);
     let pid = format!("(pid {})", std::process::id());
@@ -333,11 +333,11 @@ fn json_is_whole_and_exits_1_when_one_repository_fails() {
     assert!(rows.iter().all(|row| row["repo"] == "widget"));
     let said = text(&out.stderr);
     assert!(said.contains("gadget: greenbelay board exit 1"), "{said}");
-    assert!(said.contains("next: relais programme stranded --dry-run --repo gadget"));
+    assert!(said.contains("next: greenbelay board --repo gadget --since 14d --json"));
 
     // The third failed pass in a row is one event, and only the third.
     for _ in 0..4 {
-        world.stranded(&["--quiet", "--repo", "gadget"]);
+        world.stranded(&["--quiet", "--yes", "--repo", "gadget"]);
     }
     let unread = world.events("stranded_unread");
     assert_eq!(unread.len(), 1, "{unread:?}");
@@ -348,9 +348,20 @@ fn json_is_whole_and_exits_1_when_one_repository_fails() {
 fn an_unknown_repository_is_a_usage_error() {
     let world = World::new();
     world.widget();
-    let out = world.stranded(&["--repo", "nothing"]);
+    let out = world.stranded(&["--yes", "--repo", "nothing"]);
     assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
     assert!(text(&out.stderr).contains("--repo nothing"));
+}
+
+#[test]
+fn a_hand_run_that_writes_needs_yes() {
+    let world = World::new();
+    world.widget();
+    let out = world.stranded(&[]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+    assert!(text(&out.stderr).contains("--yes"));
+    assert_eq!(world.read("calls.log"), "");
+    world.assert_nothing_mutated();
 }
 
 #[test]

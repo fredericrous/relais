@@ -308,6 +308,12 @@ fn stranded_held_page(event: &Value) -> Option<(String, String)> {
     let head = field("head")?;
     let reason = field("reason")?;
     let mut text = format!("HELD {repo} {branch} - {reason}");
+    // What releases it: the line the reason names.
+    let release = if reason.starts_with("merge-after") {
+        "name one merged PR in its merge-after: line to release it"
+    } else {
+        "remove the held: line to release it"
+    };
     if let Some(path) = pasted("path") {
         text.push_str(&format!("\ngit -C {} status", shell_quote(&path)));
     } else if let Some(url) = pasted("url") {
@@ -316,9 +322,9 @@ fn stranded_held_page(event: &Value) -> Option<(String, String)> {
         } else {
             url
         };
-        text.push_str(&format!("\n{look}; remove the held: line to release it"));
+        text.push_str(&format!("\n{look}; {release}"));
     } else {
-        text.push_str("\nremove the held: line to release it");
+        text.push_str(&format!("\n{release}"));
     }
     Some((
         format!("stranded_held {repo} {branch} {head} {reason}"),
@@ -768,6 +774,14 @@ add a pause to docs/programmes/p/map.md, then remove it\nclaude --resume r1"
             held("path", "/w/my tree").text,
             "HELD relais chore/x - held: ask\ngit -C '/w/my tree' status"
         );
+        let several = json!({"at": "2026-12-08T17:00:00Z", "kind": "stranded_held",
+            "repo": "relais", "branch": "chore/x", "head": "abc",
+            "reason": "merge-after names several PRs: a#1, b#2",
+            "url": "https://git.example.org/a/b/pulls/1"});
+        let page = page_of(&several, now()).expect("page");
+        assert!(page
+            .text
+            .ends_with("name one merged PR in its merge-after: line to release it"));
     }
 
     #[test]

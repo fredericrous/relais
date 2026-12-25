@@ -61,11 +61,12 @@ fn output(
 fn board(context: &Context, selected: &Selected) -> Result<Vec<BoardBranch>, String> {
     let name = &selected.name;
     context.say(&format!("{name}: fetching origin"));
-    output(
-        selected,
-        ("git", &["fetch", "origin", "--prune"]),
-        FETCH_WALL,
-    )?;
+    // A dry run changes no ref but what a fetch adds: it prunes none.
+    let fetch: &[&str] = match context.effects {
+        Effects::Write => &["fetch", "origin", "--prune"],
+        Effects::DryRun => &["fetch", "origin"],
+    };
+    output(selected, ("git", fetch), FETCH_WALL)?;
     context.say(&format!("{name}: reading the board"));
     let args = ["board", "--repo", name, "--since", "14d", "--json"];
     let printed = output(selected, ("greenbelay", &args), BOARD_WALL)?;
@@ -115,7 +116,7 @@ fn rfc3339(at: i64) -> String {
 fn event_of(line: &Line, branch: Option<&Branch>) -> serde_json::Value {
     let mut event = json!(line);
     event["at"] = rfc3339(line.at).into();
-    if let Some(branch) = branch.filter(|_| line.kind == Event::Held.name()) {
+    if let Some(branch) = branch.filter(|_| line.kind == Event::Held) {
         if branch.class == Class::Held(HoldReason::Uncommitted) {
             if let Some(path) = &branch.worktree {
                 event["path"] = path.display().to_string().into();
@@ -139,16 +140,36 @@ fn store(
     document.store(&context.ledger_path())
 }
 
+/// What to run to see the read that failed: the tool itself when the reason
+/// names one, rather than this pass again.
+fn read_again(selected: &Selected, reason: &str) -> String {
+    let dir = shell_quote(&selected.dir.display().to_string());
+    if reason.starts_with("greenbelay") {
+        format!(
+            "greenbelay board --repo {} --since 14d --json",
+            shell_quote(&selected.name)
+        )
+    } else if reason.starts_with("git") {
+        format!("git -C {dir} fetch origin")
+    } else {
+        format!(
+            "relais programme stranded --dry-run --repo {}",
+            shell_quote(&selected.name)
+        )
+    }
+}
+
 /// Counts a repository the pass could not read; the third in a row is an
 /// event.
 fn unread(
     context: &Context,
-    name: &str,
+    selected: &Selected,
     reason: &str,
     ledger: &Ledger,
     repository: &mut Repository,
 ) -> Done {
-    let next = format!("relais programme stranded --dry-run --repo {name}");
+    let name = selected.name.as_str();
+    let next = read_again(selected, reason);
     say_failure(name, None, reason, &next);
     let mut done = Done {
         failed: true,
@@ -162,6 +183,7 @@ fn unread(
             "repo": name, "reason": reason});
         if let Err(why) = append(context, &event) {
             say_failure(name, None, &why, &next);
+            repository.page_lost();
         }
     }
     if let Err(error) = store(context, ledger, name, repository) {
@@ -248,10 +270,10 @@ fn run(
     }
     let probed = match probed {
         Ok(probed) => probed,
-        Err(reason) => return unread(context, name, &reason, ledger, repository),
+        Err(reason) => return unread(context, selected, &reason, ledger, repository),
     };
     if let Some(error) = &probed.forge_error {
-        let mut done = unread(context, name, &error.to_string(), ledger, repository);
+        let mut done = unread(context, selected, &error.to_string(), ledger, repository);
         done.rows = probed
             .branches
             .iter()
@@ -270,6 +292,24 @@ fn run(
         probed.branches,
         &claim,
     )
+}
+
+/// A step that failed, else a fact no probe could read.
+fn failure_of(row: &pass::Row, branch: &Branch) -> Option<String> {
+    match (&row.outcome, &row.class) {
+        (Outcome::Failed(why) | Outcome::Unsafe(why), _) => Some(why.clone()),
+        // A rebase conflict or a refused merge, not a class that asks.
+        (Outcome::NeedsSession(why), _) if branch.class.step().acts() => Some(why.clone()),
+        (
+            Outcome::Nothing
+            | Outcome::Done
+            | Outcome::WouldDo
+            | Outcome::Deferred
+            | Outcome::Refused(_)
+            | Outcome::NeedsSession(_),
+            class,
+        ) => matches!(class, Class::Unknown(_)).then(|| row.class.reason()),
+    }
 }
 
 /// Runs the library's pass over the probed branches.
@@ -321,9 +361,9 @@ fn steps(
         before_step: &before_step,
         persist: &mut |repository| store(context, ledger, name, repository),
         emit: &mut |line| {
-            if let Err(why) = append(context, &event_of(line, probed.get(&line.branch))) {
-                lost_events.push((line.branch.clone(), why));
-            }
+            append(context, &event_of(line, probed.get(&line.branch))).inspect_err(|why| {
+                lost_events.push((line.branch.clone(), why.clone()));
+            })
         },
     };
     let report = pass::run(&actor, branches, repository, options, hooks);
@@ -355,15 +395,7 @@ fn steps(
         let Some(branch) = probed.get(&row.branch) else {
             continue;
         };
-        // A step that failed, else a fact no probe could read.
-        let failure = match (&row.outcome, &row.class) {
-            (Outcome::Failed(why), _) => Some(why.clone()),
-            // A rebase conflict or a refused merge, not a class that asks.
-            (Outcome::NeedsSession(why), _) if branch.class.step().acts() => Some(why.clone()),
-            (_, Class::Unknown(_)) => Some(row.class.reason()),
-            _ => None,
-        };
-        if let Some(why) = failure {
+        if let Some(why) = failure_of(&row, branch) {
             say_failure(name, Some(&row.branch), &why, &look_at(selected, branch));
             done.failed = true;
         }

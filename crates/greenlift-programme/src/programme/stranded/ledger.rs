@@ -202,6 +202,15 @@ impl Repository {
         }
     }
 
+    /// Whether this hold was said already.
+    pub fn said_hold(&self, branch: &str, head: &str, reason: &str) -> bool {
+        self.held.contains(&Hold {
+            branch: branch.to_string(),
+            head: head.to_string(),
+            reason: reason.to_string(),
+        })
+    }
+
     /// Records a hold; true the first time for this branch, head and reason,
     /// which is when it is said and paged.
     pub fn first_hold(&mut self, branch: &str, head: &str, reason: &str) -> bool {
@@ -240,6 +249,12 @@ impl Repository {
     pub fn pass_succeeded(&mut self, now: i64) {
         self.last_success = Some(now);
         self.consecutive_failures = 0;
+    }
+
+    /// Takes back the count of a failed pass whose page was lost, so the next
+    /// one pages.
+    pub fn page_lost(&mut self) {
+        self.consecutive_failures = self.consecutive_failures.saturating_sub(1);
     }
 
     /// Counts a failed pass; true on the one that pages, and on no other.

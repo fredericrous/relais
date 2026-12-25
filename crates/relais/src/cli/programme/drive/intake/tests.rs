@@ -65,6 +65,11 @@ impl World {
     /// Creates `branches` and records them in `stranded.json`, the first one
     /// seen longest; the head they all stand at.
     fn judged(&self, branches: &[(&str, Class)]) -> String {
+        self.judged_at(branches, NOW - 60)
+    }
+
+    /// As [`Self::judged`], by a pass that read the repository at `read_at`.
+    fn judged_at(&self, branches: &[(&str, Class)], read_at: i64) -> String {
         let head = git(&self.repo, &["rev-parse", "HEAD"]);
         let mut ledger = Ledger::default();
         for (upto, seen) in (1..=branches.len()).zip(1..) {
@@ -79,6 +84,7 @@ impl World {
                 .collect();
             ledger.repository("repo").replace_branches(judged, seen);
         }
+        ledger.repository("repo").pass_succeeded(read_at);
         for (branch, _) in branches {
             git(&self.repo, &["branch", "-f", branch, "HEAD"]);
         }
@@ -199,6 +205,18 @@ fn a_held_or_waiting_branch_makes_no_event_however_old() {
 }
 
 #[test]
+fn a_hold_judged_days_ago_no_longer_mutes_the_day_rule() {
+    let world = World::new("intake-stale");
+    let class = Class::Held(HoldReason::Uncommitted);
+    let head = world.judged_at(&[("prog/p/t1", class)], NOW - 3 * 86_400);
+    let found = world.pass("p", Store::default(), |pass| {
+        taken(pass, vec![head_of(&head, 5 * 86_400)])
+    });
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].1, EventKind::Ended);
+}
+
+#[test]
 fn a_moved_heads_entry_is_ignored_and_the_day_rule_applies() {
     let world = World::new("intake-moved");
     world.judged(&[("prog/p/t1", Class::Unreviewed)]);
@@ -284,7 +302,7 @@ fn one_finish_run_lives_per_map_and_holds_no_launch() {
 }
 
 #[test]
-fn a_finish_event_over_the_cap_holds_launches_once() {
+fn a_finish_event_over_the_daily_cap_holds_no_launch() {
     let world = World::new("intake-cap");
     world.judged(&[("docs/a", Class::Unreviewed), ("docs/b", Class::Unreviewed)]);
     let mut store = Store::default();
@@ -296,5 +314,5 @@ fn a_finish_event_over_the_cap_holds_launches_once() {
         taken(pass, Vec::new());
         pass.reserve_event_runs()
     });
-    assert_eq!(waiting, 1);
+    assert_eq!(waiting, 0);
 }

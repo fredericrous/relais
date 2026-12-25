@@ -91,6 +91,7 @@ fn outcome(outcome: &Outcome) -> (&'static str, Option<&str>) {
         Outcome::WouldDo => ("would-do", None),
         Outcome::Deferred => ("deferred", None),
         Outcome::Refused(why) => ("refused", Some(why)),
+        Outcome::Unsafe(why) => ("unsafe", Some(why)),
         Outcome::Failed(why) => ("failed", Some(why)),
         Outcome::NeedsSession(why) => ("needs-session", Some(why)),
     }
@@ -102,6 +103,7 @@ fn details(row: &Row, header: &str) -> Vec<String> {
     let mut lines = Vec::new();
     match &row.outcome {
         Outcome::Refused(why) => lines.push(format!("refused: {why}")),
+        Outcome::Unsafe(why) => lines.push(format!("not safe: {why}")),
         Outcome::Failed(why) => lines.push(format!("failed: {why}")),
         Outcome::NeedsSession(why) if *why != reason => lines.push(why.clone()),
         Outcome::Deferred => lines.push("left for a later pass".to_string()),
@@ -113,9 +115,37 @@ fn details(row: &Row, header: &str) -> Vec<String> {
     lines
 }
 
-/// The listing: one group per class, then a line counting them all. A live or
-/// unknown owner is only counted.
-pub(super) fn text(rows: &[Row], effects: Effects) -> String {
+/// Joins `items` with `; ` after `lead`, in lines of at most 80 columns, the
+/// later ones indented; the text ends with a period.
+fn wrapped(lead: &str, items: &[String]) -> String {
+    const WIDTH: usize = 80;
+    let mut out = String::new();
+    let mut line = lead.to_string();
+    for (at, item) in items.iter().enumerate() {
+        let piece = if at + 1 == items.len() {
+            format!("{item}.")
+        } else {
+            format!("{item};")
+        };
+        let gap = usize::from(!line.trim().is_empty());
+        if line.chars().count() + gap + piece.chars().count() > WIDTH && !line.trim().is_empty() {
+            out.push_str(line.trim_end());
+            out.push('\n');
+            line = "  ".to_string();
+        } else if gap == 1 && !line.ends_with(' ') {
+            line.push(' ');
+        }
+        line.push_str(&piece);
+    }
+    out.push_str(line.trim_end());
+    out.push('\n');
+    out
+}
+
+/// The listing: one group per class, then the lines counting them all. A live
+/// or unknown owner is only counted. `complete` is false when a repository was
+/// not read in full or the pass stopped early.
+pub(super) fn text(rows: &[Row], effects: Effects, complete: bool) -> String {
     let mut groups: BTreeMap<(u8, String), Vec<&Row>> = BTreeMap::new();
     for row in rows {
         let key = (rank(row.class.step()), words(&row.class));
@@ -148,14 +178,18 @@ pub(super) fn text(rows: &[Row], effects: Effects) -> String {
             }
         }
     }
-    let counted = if counts.is_empty() {
-        "no branch".to_string()
-    } else {
-        counts.join("; ")
-    };
-    out.push_str(&format!(
-        "stranded: {counted}. Branches older than 14 days are not read.\n"
-    ));
+    if counts.is_empty() {
+        counts.push(if complete {
+            "no branch".to_string()
+        } else {
+            "no branch listed".to_string()
+        });
+    }
+    out.push_str(&wrapped("stranded:", &counts));
+    if !complete {
+        out.push_str("Not every repository was read in full: stderr says which.\n");
+    }
+    out.push_str("Branches older than 14 days are not read.\n");
     out
 }
 
@@ -231,11 +265,25 @@ held (1) -> would hold
     held: ask first
 red checks (1) -> would ask for a session
   relais #2 red
-stranded: no PR 1; green, contains the base 2; live owner 1; owner unknown 1; held 1; red checks 1. Branches older than 14 days are not read.
+stranded: no PR 1; green, contains the base 2; live owner 1; owner unknown 1;
+  held 1; red checks 1.
+Branches older than 14 days are not read.
 ";
-        let listed = text(&rows(), Effects::DryRun);
+        let listed = text(&rows(), Effects::DryRun, true);
         assert_eq!(listed, expected);
-        assert!(text(&rows(), Effects::Write).contains("(2) -> merge\n"));
+        assert!(listed.lines().all(|line| line.chars().count() <= 80));
+        assert!(text(&rows(), Effects::Write, true).contains("(2) -> merge\n"));
+    }
+
+    #[test]
+    fn an_empty_listing_after_a_failed_read_does_not_say_no_branch() {
+        assert_eq!(
+            text(&[], Effects::DryRun, false),
+            "stranded: no branch listed.\n\
+             Not every repository was read in full: stderr says which.\n\
+             Branches older than 14 days are not read.\n"
+        );
+        assert!(text(&[], Effects::DryRun, true).starts_with("stranded: no branch.\n"));
     }
 
     #[test]

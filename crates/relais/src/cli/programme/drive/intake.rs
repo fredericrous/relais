@@ -17,6 +17,9 @@ use std::collections::BTreeSet;
 
 /// The map that takes the branches no other driven map of the repository does.
 const FOLLOW_UPS: &str = "follow-ups";
+/// A hold or a wait the stranded pass judged longer ago than this no longer
+/// mutes t46's 24 h rule: the repository may not have been read since.
+const JUDGED_FRESH_SECS: i64 = 24 * 60 * 60;
 
 /// The standing entries of one repository, under the name the ledger keys it
 /// by.
@@ -24,6 +27,8 @@ const FOLLOW_UPS: &str = "follow-ups";
 pub(super) struct Stranded {
     repo: String,
     entries: Vec<Standing>,
+    /// The stranded pass read the repository within [`JUDGED_FRESH_SECS`].
+    fresh: bool,
 }
 
 impl Pass<'_> {
@@ -62,20 +67,29 @@ impl Pass<'_> {
         };
         let tips = intake::branch_tips(&reap::Real, &checkout)?;
         let entries = intake::standing(repository, &tips);
-        Ok(Stranded { repo, entries })
+        let fresh = repository
+            .last_success
+            .is_some_and(|at| self.now.saturating_sub(at) < JUDGED_FRESH_SECS);
+        Ok(Stranded {
+            repo,
+            entries,
+            fresh,
+        })
     }
 
     /// The `ended` event a parked ticket head makes now: at once when its
-    /// entry needs a session, none while it is held or waits, else by the
-    /// 24 h rule.
+    /// entry needs a session, none while it is held or waits and the
+    /// repository was read within a day, else by the 24 h rule.
     pub(super) fn parked_event(&self, head: &RefHead, stranded: &Stranded) -> Option<Event> {
         let branch = format!("prog/{}/{}", self.slug, head.ticket);
         let entry = stranded.entries.iter().find(|one| one.branch == branch);
         match entry.map(|one| (one.step, one.reason.as_str())) {
             Some((Step::NeedSession, reason)) => Some(drive::parked_event(head, reason)),
-            Some((Step::Hold | Step::Wait, _)) => None,
+            Some((Step::Hold | Step::Wait, _)) if stranded.fresh => None,
             Some((
-                Step::Leave
+                Step::Hold
+                | Step::Wait
+                | Step::Leave
                 | Step::Report
                 | Step::Push
                 | Step::OpenPr
@@ -130,37 +144,54 @@ impl Pass<'_> {
     }
 
     /// Whether this map finishes `branch`. `driven` caches the slugs of the
-    /// repository's driven maps, read only by the `follow-ups` map.
-    fn finishes(&self, branch: &str, driven: &mut Option<BTreeSet<String>>) -> bool {
+    /// repository's driven maps, read only by the `follow-ups` map; `None`
+    /// inside when no map of the repository could be listed, and then no
+    /// other map's branch is taken.
+    fn finishes(&self, branch: &str, driven: &mut Option<Option<BTreeSet<String>>>) -> bool {
         match ticket_of(branch) {
             Some((slug, id)) if slug == self.slug => !self.open.contains(id),
             Some((slug, _)) => {
                 self.slug == FOLLOW_UPS
-                    && !driven
+                    && driven
                         .get_or_insert_with(|| self.driven_slugs())
-                        .contains(slug)
+                        .as_ref()
+                        .is_some_and(|slugs| !slugs.contains(slug))
             }
             None => self.slug == FOLLOW_UPS,
         }
     }
 
     /// The repository's approved or standing, unpaused maps. A map that cannot
-    /// be read counts as driven, so its branches wait for a pass that reads it.
-    fn driven_slugs(&self) -> BTreeSet<String> {
+    /// be read counts as driven, so its branches wait for a pass that reads it;
+    /// `None` when not even the directory of maps can be listed.
+    fn driven_slugs(&self) -> Option<BTreeSet<String>> {
         let repo_dir = &self.disk.repo_dir;
         let listed = match load::programmes_of(self.gate, repo_dir) {
             Ok(listed) => listed,
             Err(error) => {
                 eprintln!("relais: {}: {error}", self.slug);
                 // Nothing is known of any map: every one on disk counts.
-                return repo_dir
-                    .join("docs/programmes")
-                    .read_dir()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Result::ok)
-                    .map(|entry| entry.file_name().to_string_lossy().into_owned())
-                    .collect();
+                let maps = repo_dir.join("docs/programmes");
+                let entries = match maps.read_dir() {
+                    Ok(entries) => entries,
+                    Err(cause) => {
+                        eprintln!("relais: {}: {}: {cause}", self.slug, maps.display());
+                        return None;
+                    }
+                };
+                let mut slugs = BTreeSet::new();
+                for entry in entries {
+                    match entry {
+                        Ok(entry) => {
+                            slugs.insert(entry.file_name().to_string_lossy().into_owned());
+                        }
+                        Err(cause) => {
+                            eprintln!("relais: {}: {}: {cause}", self.slug, maps.display());
+                            return None;
+                        }
+                    }
+                }
+                return Some(slugs);
             }
         };
         let today = chrono::Local::now().date_naive();
@@ -178,9 +209,11 @@ impl Pass<'_> {
                 ) && programme.paused(self.gate, today).is_none()
             })
         });
-        unread
-            .chain(at_work.map(|found| found.slug.clone()))
-            .collect()
+        Some(
+            unread
+                .chain(at_work.map(|found| found.slug.clone()))
+                .collect(),
+        )
     }
 }
 
