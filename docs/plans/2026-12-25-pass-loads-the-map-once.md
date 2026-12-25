@@ -69,11 +69,12 @@ does not pay it. 120 s is a target to measure, not an estimate.
    arguments and stdin. Kept: a whole output with exit 0, and the exit 1 of
    `merge-tree` (a conflict). Not kept, so asked again: any other end, an output
    cut short, and a `cat-file --batch` answer that reports an object missing.
-2. The loads name objects by id: the default branch is resolved to its commit
-   once per load, then its history, its programmes, its ticket files, the last
-   change of a programme and the merged checks are read by that id. A load is
-   therefore of one commit, even when a fetch moves the ref meanwhile. The ref's
-   name travels beside the id: every printed line and error still names the ref.
+2. The loads name objects by id: each read that needs the default branch
+   (origin's view, the merged checks, the project mode) resolves it to its
+   commit once, a `rev-parse` that Behaviour 3 asks every time, then reads its
+   history, its programmes, its ticket files, the last change of a programme
+   and the merged checks by that id. The ref's name travels beside the id:
+   every printed line and error still names the ref.
 3. Refs, `symbolic-ref`, `status`, HEAD and `for-each-ref` are asked every
    time. A branch pushed, a fetch or a file edited between two reads is seen.
 4. A pass still loads its map again under its drive lock, now from memory but
@@ -89,12 +90,18 @@ does not pay it. 120 s is a target to measure, not an estimate.
    pass drops those of a read that succeeded, as it drops a child's stderr today.
 7. A pass's read that fails still fails that map only, with
    `programme launches: ...` or `programme frontier: ...` and the command to run
-   by hand, and the next map runs. `frontier` keeps its 300 s: past them the
-   gate starts no git for it and the read fails with `timed out after 300 s`.
-   That error is never read as git's "no": `answered` passes it on as it does
-   out of files, and rows of a read that ran past its deadline are discarded.
-   `launches` runs no git, and each `pgrep` has its own bound. A panic while a
-   map is prepared fails that map, as one in a child did.
+   by hand, and the next map runs; the diagnostics the read gathered before it
+   failed go to stderr. The frontier reads through the pass's budgeted gate
+   (t68's 300 s over all the pass's git): past it the gate starts no git and
+   the pass fails with t68's `timed out after 300 s (cut at the frontier)`.
+   That cut is never read as git's "no": `answered` passes it on as it does out
+   of files, and rows of a read that was cut are discarded. `launches` runs no
+   git, and each `pgrep` has its own bound. A panic while a map is prepared
+   fails that map, as one in a child did.
+9. A signal ends the pass's own git reads at once, as t70 ended a `launches` or
+   `frontier` child: every git a load starts takes the drive's interrupt flag
+   as its cancel, none starts once the flag is up, and the read's error is the
+   pass's `interrupted` skip, never a failure nor git's "no".
 8. A note on what was set aside (`local work older than origin/main`) is
    printed once per pass instead of up to twice.
 
@@ -108,7 +115,7 @@ does not pay it. 120 s is a target to measure, not an estimate.
   `crates/greenlift-programme/src/programme/load/branches.rs`,
   `crates/greenlift-programme/src/programme/load.rs`,
   `crates/greenlift-programme/src/programme/load/origins.rs`
-- [ ] Phase 2 — the pass reads its launches and frontier in process from the
+- [x] Phase 2 — the pass reads its launches and frontier in process from the
   programme it loaded:
   `crates/relais/src/cli/programme/launches.rs`,
   `crates/relais/src/cli/programme/render.rs`,
@@ -152,6 +159,19 @@ does not pay it. 120 s is a target to measure, not an estimate.
   reads must end on a signal too, as an error `cut_by_signal` knows, and
   t70's two tests must hang a git of the pass itself.
   `decided-by: agent (ADR-0080)`
+
+- 2026-12-25: rebased over t68 and t70. The frontier's own deadline
+  (`Gate::until`) is dropped: the pass's budgeted gate from t68 bounds it, so a
+  pass has one deadline. `Gate::budgeted` shares the memo of reads by id with
+  the drive's gate, so a pass reads from memory what the round's ordering read.
+  The git of a load takes the interrupt flag as its cancel (Behaviour 9), and
+  t70's two tests that hung a `launches` or `frontier` child now hang the
+  pass's own `for-each-ref` of `prog/p/`. `decided-by: agent (ADR-0080)`
+- 2026-12-25: Behaviour 2 is amended rather than carrying the id with the
+  source: the extra resolutions are `rev-parse` calls of a ref, which
+  Behaviour 3 asks fresh anyway, and threading one id through origin's view,
+  the merged checks and the project mode would change three public signatures
+  for a few milliseconds. `decided-by: agent (ADR-0080)`
 
 ## Verification
 

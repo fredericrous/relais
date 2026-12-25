@@ -154,8 +154,10 @@ fn caught<'a>(
     fn once<R, F: FnOnce() -> R>(call: F) -> F {
         call
     }
-    catch_unwind(AssertUnwindSafe(once(move || prepare(index, target, report))))
-        .unwrap_or_else(|panic| Err(panicked(panic.as_ref())))
+    catch_unwind(AssertUnwindSafe(once(move || {
+        prepare(index, target, report)
+    })))
+    .unwrap_or_else(|panic| Err(panicked(panic.as_ref())))
 }
 
 /// The failure of a map whose preparation panicked.

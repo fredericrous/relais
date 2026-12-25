@@ -23,19 +23,19 @@ pub(super) struct InProcess<'a> {
     pub(super) dir_arg: String,
 }
 
-// The diagnostics of a read that succeeds are dropped, as a child's stderr
-// was: the pass says what it does with each ticket itself.
+/// Says on stderr the diagnostics of a read that failed, as a child's stderr
+/// was kept then; those of a read that succeeds are dropped: the pass says
+/// what it does with each ticket itself.
+fn say_failed(diagnostics: &[String]) {
+    for line in diagnostics {
+        eprintln!("{line}");
+    }
+}
+
 impl MapReads for InProcess<'_> {
     fn launches(&self, caller: &str) -> Result<Vec<LaunchRow>, CliError> {
         let slug = &self.programme.slug;
-        let failed = |error: String| {
-            io_error(format!(
-                "programme launches: {error}; run it by hand: \
-                 relais programme launches {slug} --dir {} --json --no-fetch",
-                self.dir_arg
-            ))
-        };
-        let (_, read) = launches::read_listing(
+        let (diagnostics, read) = launches::read_listing(
             &self.launches,
             &self.key,
             slug,
@@ -43,23 +43,27 @@ impl MapReads for InProcess<'_> {
             now_unix(),
             Some(caller),
         );
-        read.map_err(|error| failed(error.to_string()))?
-            .json_rows()
-            .into_iter()
-            .map(|row| serde_json::from_value(row).map_err(|error| failed(error.to_string())))
-            .collect()
+        let listing = read.map_err(|error| {
+            say_failed(&diagnostics);
+            // The read's own errors already name `programme launches`.
+            let text = error.to_string();
+            let text = if text.starts_with("programme launches") {
+                text
+            } else {
+                format!("programme launches: {text}")
+            };
+            io_error(format!(
+                "{text}; run it by hand: \
+                 relais programme launches {slug} --dir {} --json --no-fetch",
+                self.dir_arg
+            ))
+        })?;
+        Ok(listing.launch_rows())
     }
 
     fn frontier(&self) -> Result<Vec<FrontierRow>, CliError> {
-        let failed = |error: String, how: &str| {
-            io_error(format!(
-                "programme frontier: {error}; {how} by hand: \
-                 relais programme frontier {} --json --no-fetch",
-                self.dir_arg
-            ))
-        };
         // The pass's gate holds the budget of all its reads (t68).
-        let (_, read) = render::read_frontier(
+        let (diagnostics, read) = render::read_frontier(
             self.gate,
             &self.programme,
             Some(&self.store),
@@ -72,8 +76,20 @@ impl MapReads for InProcess<'_> {
             return Err(io_error(CutBySignal));
         }
         // Rows read past the budget may miss what git was not asked.
-        reads::check_after(self.gate, "the frontier", &self.programme.slug, &self.dir_arg)?;
-        let read = read.map_err(|error| failed(error.to_string(), "run it"))?;
+        reads::check_after(
+            self.gate,
+            "the frontier",
+            &self.programme.slug,
+            &self.dir_arg,
+        )?;
+        let read = read.map_err(|error| {
+            say_failed(&diagnostics);
+            io_error(format!(
+                "programme frontier: {error}; run it by hand: \
+                 relais programme frontier {} --json --no-fetch",
+                self.dir_arg
+            ))
+        })?;
         Ok(read
             .shown
             .into_iter()

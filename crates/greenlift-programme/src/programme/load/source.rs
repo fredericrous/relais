@@ -133,7 +133,9 @@ pub(super) fn answered(
 ) -> Result<Option<String>, ProgrammeError> {
     match git_answer {
         Ok(printed) => Ok(Some(printed)),
-        Err(error) if error.is_out_of_files() || error.is_out_of_time() || error.is_interrupted() => {
+        Err(error)
+            if error.is_out_of_files() || error.is_out_of_time() || error.is_interrupted() =>
+        {
             Err(error)
         }
         Err(_) => Ok(None),

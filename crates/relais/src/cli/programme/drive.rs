@@ -3311,7 +3311,7 @@ mod tests {
     }
 
     #[test]
-    fn reads_are_probes_and_claim_launch_and_release_run_to_their_end() {
+    fn capacity_is_a_probe_and_claim_launch_and_release_run_to_their_end() {
         let relais = Methods(RefCell::new(BTreeSet::new()));
         let state = greenlift_core::test_support::short_temp_dir("t70-methods");
         let mut report = Report::default();
@@ -3330,10 +3330,12 @@ mod tests {
             },
         )
         .expect("the pass runs");
+        // The launches and the frontier are read in process (t60): the test
+        // seam answers them, and a signal ends their git, not a probe.
         let expected = [
             ("probe", "capacity"),
-            ("probe", "frontier"),
-            ("probe", "launches"),
+            ("run_within", "frontier"),
+            ("run_within", "launches"),
             ("run_within", "claim"),
             ("run_within", "launch"),
             ("run_within", "release"),
@@ -4005,6 +4007,48 @@ mod tests {
         assert_eq!(ids(), ["t1", "t2"]);
         claim_t1(&reads);
         assert_eq!(ids(), ["t2"]);
+    }
+
+    #[test]
+    fn the_typed_launch_rows_are_the_rows_the_command_prints() {
+        let root = greenlift_core::test_support::short_temp_dir("t60-rows");
+        let reads = in_process(&root, static_gate());
+        claim_t1(&reads);
+        let typed = reads.launches("caller").expect("rows");
+        let (_, listing) = super::super::launches::read_listing(
+            &reads.launches,
+            &reads.key,
+            "p",
+            &reads.store,
+            super::super::now_unix(),
+            Some("caller"),
+        );
+        let printed: Vec<greenlift_programme::programme::drive::LaunchRow> = listing
+            .expect("listing")
+            .json_rows()
+            .into_iter()
+            .map(|row| serde_json::from_value(row).expect("a row"))
+            .collect();
+        assert_eq!(typed.len(), 1);
+        assert_eq!(typed, printed);
+    }
+
+    #[test]
+    fn a_failed_launches_read_names_the_command_once_and_how_to_run_it() {
+        let root = greenlift_core::test_support::short_temp_dir("t60-launches-failed");
+        let mut reads = in_process(&root, static_gate());
+        // A file where the launch records' directory should be.
+        let file = root.join("not-a-dir");
+        std::fs::write(&file, "x").expect("file");
+        reads.launches = file;
+        let error = reads.launches("caller").expect_err("fails").to_string();
+        assert_eq!(error.matches("programme launches").count(), 2, "{error}");
+        assert!(
+            error.contains(
+                "; run it by hand: relais programme launches p --dir d --json --no-fetch"
+            ),
+            "{error}"
+        );
     }
 
     #[test]

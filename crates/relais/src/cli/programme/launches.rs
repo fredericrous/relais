@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use greenlift_core::procs::interrupt;
 use greenlift_programme::programme::claim;
+use greenlift_programme::programme::drive::{LaunchRow, RowReport, RowState};
 use greenlift_programme::programme::launch as session;
 use greenlift_programme::programme::launch::record::{self, Heartbeat, LaunchRecord, LaunchState};
 use greenlift_programme::programme::watch::{transcript_last_tool, Transcripts};
@@ -181,7 +182,55 @@ impl Listing {
     pub(super) fn json_rows(&self) -> Vec<Value> {
         self.rows().values().map(row_json).collect()
     }
+
+    /// The rows a drive pass reads, built from the listing, not its JSON.
+    pub(super) fn launch_rows(&self) -> Vec<LaunchRow> {
+        self.rows().values().map(launch_row).collect()
+    }
 }
+
+/// [`row_json`]'s row, as far as a drive pass reads it.
+fn launch_row(row: &Row<'_>) -> LaunchRow {
+    match row {
+        Row::Launch(seen) => {
+            let (state, report, reason) = match &seen.state {
+                LaunchState::Running => (RowState::Running, None, None),
+                LaunchState::Reported(report) => (
+                    match report.kind {
+                        session::ReportKind::Done => RowState::Done,
+                        session::ReportKind::Held => RowState::Held,
+                    },
+                    Some(RowReport {
+                        text: report.text.clone(),
+                    }),
+                    None,
+                ),
+                LaunchState::Ended(why) => (RowState::Ended, None, Some(why.clone())),
+            };
+            LaunchRow {
+                ticket: seen.record.ticket.clone(),
+                session: seen.record.session.clone(),
+                state,
+                report,
+                reason,
+                claim_held: seen.claim_held,
+                launched_at: Some(seen.record.launched_at),
+            }
+        }
+        Row::Unrecorded { ticket, session } => LaunchRow {
+            ticket: ticket.clone(),
+            session: session.clone(),
+            state: RowState::Unrecorded,
+            report: None,
+            reason: Some(UNRECORDED_REASON.to_string()),
+            claim_held: true,
+            launched_at: None,
+        },
+    }
+}
+
+/// Why an `unrecorded` row is listed.
+const UNRECORDED_REASON: &str = "a live claim with no launch record";
 
 /// Reads the launch records and claims of one programme. Prints nothing: the
 /// stderr lines of what was skipped come back beside the result, which may be
@@ -232,7 +281,8 @@ pub(super) fn read_listing(
                     id,
                     kind: claim::Kind::Work,
                 } => Some((ticket, id)),
-                _ => None,
+                // An unreadable claim names no session to list.
+                claim::Holder::Unreadable => None,
             })
             .collect();
         Ok(Listing {
@@ -276,7 +326,7 @@ fn row_json(row: &Row<'_>) -> Value {
             "driver": Value::Null,
             "state": "unrecorded",
             "report": Value::Null,
-            "reason": "a live claim with no launch record",
+            "reason": UNRECORDED_REASON,
             "pid": Value::Null,
             "launched_at": Value::Null,
             "claim_held": true,
