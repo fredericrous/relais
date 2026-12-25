@@ -44,7 +44,7 @@ that worktree has a debug build, is clean and holds the same tree, before and
 after the build. Otherwise it says why and builds cold, as before. It passes
 `--examples` so that cargo resolves the features `cargo test` does (0 crates
 compiled after either form of `cargo test`). `scripts/test_cli_probe_build.py`,
-12 cases, runs in CI's lint job.
+14 cases, runs in `make lint` and CI's lint job.
 
 **Hold time of the gate, `waits.jsonl`, relais worktrees:**
 

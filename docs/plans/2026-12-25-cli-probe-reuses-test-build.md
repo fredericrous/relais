@@ -48,6 +48,14 @@ reuses that build and holds a host slot for seconds instead of minutes.
   reused depends on what the session built.
 - No change to greenspotter, greengate, `greengate.conf` or the build limit.
 
+## Stock option
+
+- One cargo setting (a shared `target-dir`) or sccache would replace the script.
+  Not taken: the first gives every session one cargo lock and judges freshness
+  by mtimes across checkouts; the second is a tool to install on every machine, and
+  still links and compiles what it does not cache.
+- cargo has no option to reuse another checkout's build for an identical tree.
+
 ## Code review
 - relais: backend, unix, platform (lang:python left out: one stdlib test file beside its siblings; tui left out: two stderr lines, no interface)
 
@@ -90,7 +98,10 @@ test helpers, no command-line flag.
 - [x] Phase 1 — `scripts/cli-probe-build.sh`, its test
   `scripts/test_cli_probe_build.py` run by `.github/workflows/ci.yaml`, the
   `build` line of `greenspotter.toml`, and the Resolution in
-  `docs/programmes/follow-ups/pearly-dusk-cli-probe-reuse-debug-binary.md`
+  `docs/programmes/follow-ups/pearly-dusk-cli-probe-reuse-debug-binary.md`.
+  The test file (14 cases, also in `make lint`) goes red when any one guard is
+  removed: `unset`, `--untracked-files`, `--target-dir`, `--examples`, the
+  second check.
 
 ## Decision log
 
@@ -101,6 +112,9 @@ test helpers, no command-line flag.
 - 2026-12-25 — cargo runs in the source worktree, not here with its
   `--target-dir`, because the build bakes absolute paths of the checkout
   (`CARGO_MANIFEST_DIR`, the embedded plugin files) into what it caches.
+- 2026-12-25 — after the panel, from the implementation review: the
+  Stock option section, the binary copied before the second look, the tests in
+  `make lint`. The reviewed design is unchanged.
 
 ## Verification
 
@@ -109,11 +123,6 @@ test helpers, no command-line flag.
 - clean `target/`, `cargo test -p relais --no-run`, then the build → compiles
   nothing → 0 crates, 1 s.
 - cold `target/`, with `--examples` → as many crates as without → 86 and 86.
-- `scripts/test_cli_probe_build.py` → each reuse and refusal case, the exact
-  cargo argv, a hidden untracked file, a target-dir override → 12 pass.
-- the same tests with one guard removed at a time (`unset`,
-  `--untracked-files`, `--target-dir`, `--examples`, the second check) → red
-  each time → red, all five.
 - `greenspotter cli-probe` in a worktree with the tests built → five PASS, in
   seconds → five PASS, 1 s.
 - gate hold time in `waits.jsonl`, relais worktrees, before → median 248 s on a

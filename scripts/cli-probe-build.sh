@@ -7,7 +7,8 @@
 # worktree has a debug build, is clean and holds the same tree, the build runs
 # there, where cargo reuses it, and the binary is copied here. In every other
 # case (dirty, another tree, never built) it says why on stderr and builds
-# here, from cold. A build under way in that worktree is waited for.
+# here, from cold. A build under way in that worktree is waited for. Past its
+# time limit greenspotter kills this script alone: a cargo it started goes on.
 #
 # relais has no example: `--examples` makes cargo enable the dev-dependencies'
 # `testing` features, as `cargo test` does, so tests already built are reused.
@@ -17,13 +18,14 @@
 # Exit: 0 built; 2 an unexpected argument; otherwise the status of the command
 # that failed, normally cargo's (101).
 set -euo pipefail
-case ${1:-} in
-  -h | --help)
-    sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'
+case $#:${1:-} in
+  0:) ;;
+  1:-h | 1:--help)
+    sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'
     exit 0
     ;;
-  ?*)
-    echo "cli-probe-build: unexpected argument $1; see scripts/cli-probe-build.sh --help" >&2
+  *)
+    echo "cli-probe-build: unexpected arguments: $*; see scripts/cli-probe-build.sh --help" >&2
     exit 2
     ;;
 esac
@@ -33,8 +35,9 @@ esac
 unset $(git rev-parse --local-env-vars)
 
 # `--target-dir` overrides CARGO_TARGET_DIR and a configured target directory, so
-# the binary copied below is the one just built. A configured build target
-# (`build.target`) would still move it; none is set on our machines.
+# the binary copied below is the one just built.
+# holds-until: a machine sets `build.target` or CARGO_BUILD_TARGET — cargo then
+# writes to target/<triple>/debug, and the copy must read from there.
 build=(cargo build -q --bin relais --examples --target-dir target)
 from=${GREENGATE_WORKTREE:-}
 
@@ -65,8 +68,15 @@ if [ -n "$from" ] && ! [ "$from" -ef . ]; then
     echo "cli-probe-build: reusing the debug build of $from" >&2
     rc=0
     (cd "$from" && "${build[@]}") || rc=$?
+    # Copied before the second look, so a later build there is never taken.
+    if [ "$rc" = 0 ]; then
+      mkdir -p target/debug
+      cp "$from/target/debug/relais" target/debug/relais.new
+    fi
     # An edit or a commit made there meanwhile may be in the binary, or be why
     # the build failed: only an unmoved tree is an answer.
+    # holds-until: the gate blocks a push — an edit made and reverted during
+    # the build goes unseen, which only a warn gate can accept.
     judge
     if [ -z "$why" ]; then
       if [ "$rc" != 0 ]; then
@@ -74,8 +84,7 @@ if [ -n "$from" ] && ! [ "$from" -ef . ]; then
         echo "cli-probe-build: the build failed in $from; rerun there: ${build[*]}" >&2
         exit "$rc"
       fi
-      mkdir -p target/debug
-      cp "$from/target/debug/relais" target/debug/relais
+      mv -f target/debug/relais.new target/debug/relais
       exit 0
     fi
   fi

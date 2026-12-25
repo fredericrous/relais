@@ -23,9 +23,9 @@ ARGV = "build -q --bin relais --examples --target-dir target"
 
 class CliProbeBuild(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        root = os.path.realpath(tmp.name)
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        root = os.path.realpath(scratch.name)
         self.source = os.path.join(root, "source")
         self.snapshot = os.path.join(root, "snapshot")
         self.log = os.path.join(root, "cargo.log")
@@ -119,6 +119,16 @@ class CliProbeBuild(unittest.TestCase):
         self.assertEqual(self.build(FAKE_CARGO_DO=edit), (0, [self.source, self.snapshot]))
         self.assertEqual(self.binary(), self.snapshot)
 
+    def test_a_build_that_failed_on_an_edited_tree_is_not_an_answer(self):
+        edit = f'[ "$(pwd -P)" = "{self.source}" ] && echo two > a.rs && exit 101'
+        self.assertEqual(self.build(FAKE_CARGO_DO=edit), (0, [self.source, self.snapshot]))
+
+    def test_a_directory_git_cannot_read_builds_here(self):
+        bare = os.path.join(os.path.dirname(self.source), "bare")
+        os.makedirs(os.path.join(bare, "target", "debug"))
+        self.assertEqual(self.build(GREENGATE_WORKTREE=bare), (0, [self.snapshot]))
+        self.assertIn(f"git could not read {bare}; building here", self.stderr)
+
     def test_a_failed_build_of_the_same_tree_keeps_cargos_status_and_names_it(self):
         self.assertEqual(self.build(FAKE_CARGO_DO="exit 101"), (101, [self.source]))
         last = self.stderr.splitlines()[-1]
@@ -131,7 +141,9 @@ class CliProbeBuild(unittest.TestCase):
         self.assertEqual(self.build(GIT_DIR=hook), (0, [self.snapshot]))
 
     def test_an_argument_is_a_usage_error(self):
-        self.assertEqual(self.build("--bogus"), (2, []))
+        for arguments in (["--bogus"], [""], ["", "--bogus"], ["--help", "x"]):
+            with self.subTest(arguments):
+                self.assertEqual(self.build(*arguments), (2, []))
 
 
 if __name__ == "__main__":
