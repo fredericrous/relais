@@ -237,6 +237,8 @@ drops the new memory in `events.json`, and a merged PR shipped twice exits 0.
 - 2026-12-25: added in review: `fork` is required beside `launcher`; a hand
   `launch --cluster` asks for a free seat; a signal waits for a ship under way,
   which is announced first, because a merge cut half way has no known outcome.
+- 2026-12-25: the settings test is Unix only: `/abs` is not an absolute path on
+  Windows, where CI caught it; the launcher runs on Unix only.
 - 2026-12-25: the pass checks the pull request's branch and fork, not only its
   number, because the report is written inside the actor and `ship` merges as the
   person. decided-by: agent (ADR-0080)

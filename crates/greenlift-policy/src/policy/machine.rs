@@ -1190,6 +1190,8 @@ mod tests {
     }
 
     /// `[drive]` is optional; `main_red_guard` is read when present.
+    // The fixture's paths are absolute on Unix only.
+    #[cfg(unix)]
     #[test]
     fn a_cluster_launcher_is_read_and_must_be_absolute() {
         let read = |table: &str| MachineSettings::from_toml_str(&machine_toml(table));
