@@ -11,7 +11,7 @@ plan-id: p-01MAKS7S20WQ5WEZPPX57TW9SR
 ## Review panel
 
 none — approve if a separate pass that merges only reviewed or docs-only work of gone sessions is the bet.
-📍 relais · 5 phases · 1 release · next: settle the findings under "Phases 2 and 3", then Phase 4. Panel: architect, backend, rust, po, tui, unix (sonnet); ⚠ codex: usage limit until 2026-12-26.
+📍 relais · 5 phases · 1 release · next: Phase 5, the release and the live pass. Panel: architect, backend, rust, po, tui, unix (sonnet); ⚠ codex: usage limit until 2026-12-26.
 **Changed by review:** a push is no proof of review; failed heads back off; closed PRs are never reopened.
 **Verdicts:** 6 approve-with-changes, then backend approve-with-changes twice; 3 carried into implementation; words 1593 → 2390.
 📄 Full reviews: [reviews](2026-12-24-tick-finishes-stranded-work.reviews.md)
@@ -184,7 +184,7 @@ count.
   `crates/greenlift-programme/src/programme/stranded/probe.rs`,
   `crates/greenlift-programme/src/programme/stranded/forge.rs`,
   `crates/greenlift-programme/src/programme/stranded/act.rs`
-- [ ] Phase 3 — the command, its detached start, events, page, drive intake (the
+- [x] Phase 3 — the command, its detached start, events, page, drive intake (the
   `drive/` edits last, on umber-mirror's merged code: it reworks those files).
   `crates/relais/src/cli/programme/stranded.rs`, `crates/relais/src/cli/mod.rs`,
   `crates/relais/src/cli/programme.rs`,
@@ -196,7 +196,7 @@ count.
   `crates/greenlift-programme/src/programme/drive/brief.rs`,
   `crates/greenlift-programme/src/programme/notify.rs`,
   `crates/relais/tests/programme_stranded.rs`
-- [ ] Phase 4 — words: `.adr/records/0023-the-tick-finishes-stranded-work.md`
+- [x] Phase 4 — words: `.adr/records/0023-the-tick-finishes-stranded-work.md`
   (key `programme.stranded-work`), `.adr.yaml`, `.adr/records/HEADS.md`,
   `features/work-programme-tickets.md`,
   `claude-plugin/skills/programme/SKILL.md`, `changes/stranded-work.md`
@@ -215,27 +215,27 @@ Fixtures use a real git origin and worktrees, with stub `gh`, `greengate` and
 
 | Check | Expected | Observed |
 |---|---|---|
-| green PR, owner gone, head holds main | merged by ship, `stranded_merged` | |
-| green PR behind main | rebased, landed on its own branch, not merged this pass; merged next pass | |
-| rebase conflict; red check | no push; one event, before 24 h | |
-| pushed branch, no PR | PR opened, `stranded_pr_opened` | |
-| branch whose patch is in main | reported; still on origin | |
-| two-commit branch squash-merged or closed, deleted on origin; branch rebased on origin by another session | no push; no event for the merged or rebased one | |
-| PR closed unmerged, branch on origin | reported; none opened over two passes | |
-| unpushed commits, owner gone | on origin, `stranded_pushed`; code then needs a session | |
-| diverged branch; old worktree after the pass's own rebase | needs a session; no push | |
-| green code PR pushed by a session, no approving verdict | not merged, needs a session | |
-| first branch's push refused, second pushable, two passes | second pushed, first not retried | |
-| only cancelled checks, twice | one rerun, then needs a session | |
-| uncommitted files, owner gone | untouched, one `stranded_held` over two passes, one page | |
-| live owner; no owner and no session; unreadable board | no command but reads | |
-| `held:` in the PR body, idle over 24 h | not merged, paged once, no t46 event | |
-| ticket open at the branch head, PR green | not merged, `ended` event | |
-| two ticketless branches in one map | one `finish` event at a time; launches go on once it runs | |
-| upstream set to `origin/main` | land refused by the target check | |
-| stop file, tick-started pass; SIGTERM in a rebase | no further step; no worktree left | |
-| `--dry-run` while a pass holds the lock; `--json` with one failing repository | lists; valid array, exit 1 | |
-| Forgejo remote | PR listed and opened by curl, merged by ship; ship exit 1 needs a session | |
+| green PR, owner gone, head holds main | merged by ship, `stranded_merged` | `a_green_reviewed_pr_holding_the_base_is_shipped`, `a_live_pass_merges_and_journals_a_hold_once_over_two_passes`: pass |
+| green PR behind main | rebased, landed on its own branch, not merged this pass; merged next pass | `a_green_branch_behind_is_rebased_landed_and_not_merged`: pass |
+| rebase conflict; red check | no push; one event, before 24 h | `a_rebase_conflict_pushes_nothing_and_needs_a_session`, `row_red_or_conflicting_needs_a_session`, `a_branch_that_needs_a_session_ends_at_once_and_once_per_head`: pass |
+| pushed branch, no PR | PR opened, `stranded_pr_opened` | `a_pushed_branch_with_no_pr_gets_one_on_either_forge`: pass |
+| branch whose patch is in main | reported; still on origin | `row_a_patch_already_in_the_base_is_reported`: pass |
+| two-commit branch squash-merged or closed, deleted on origin; branch rebased on origin by another session | no push; no event for the merged or rebased one | `unpushed_squash_merged_diverged_and_dirty_branches_are_told_apart`, `a_merged_pr_never_pushes`: pass |
+| PR closed unmerged, branch on origin | reported; none opened over two passes | `row_a_closed_pr_with_none_open_is_reported_and_never_reopened`: pass |
+| unpushed commits, owner gone | on origin, `stranded_pushed`; code then needs a session | `an_unpushed_branch_is_pushed_from_its_worktree_or_a_throwaway`: pass |
+| diverged branch; old worktree after the pass's own rebase | needs a session; no push | `row_unpushed_commits_on_a_diverged_branch_need_a_session`, `a_replaced_head_has_nothing_unpushed`: pass |
+| green code PR pushed by a session, no approving verdict | not merged, needs a session | `unreviewed_code_never_reaches_merge`, `a_stored_verdict_or_an_unchanged_rebase_is_a_review`: pass |
+| first branch's push refused, second pushable, two passes | second pushed, first not retried | `a_refused_push_leaves_the_place_to_the_next_branch`: pass |
+| only cancelled checks, twice | one rerun, then needs a session | `cancelled_checks_are_rerun_once`, `row_cancelled_checks_are_rerun_once`: pass |
+| uncommitted files, owner gone | untouched, one `stranded_held` over two passes, one page | `a_hold_is_said_once_over_two_passes`, `a_hold_whose_line_was_lost_is_said_on_the_next_pass`, `a_stranded_hold_pages_the_line_to_paste_once_per_head_and_reason`: pass |
+| live owner; no owner and no session; unreadable board | no command but reads | `a_live_or_unknown_owner_runs_no_forge_command`, `an_unknown_or_live_owner_never_yields_a_write_step`, `json_is_whole_and_exits_1_when_one_repository_fails`: pass |
+| `held:` in the PR body, idle over 24 h | not merged, paged once, no t46 event | `row_held_lines_and_several_merge_after_names_hold`, `a_held_or_waiting_branch_makes_no_event_however_old`; a hold judged over a day ago no longer mutes it (`a_hold_judged_days_ago_no_longer_mutes_the_day_rule`): pass |
+| ticket open at the branch head, PR green | not merged, `ended` event | `row_an_open_ticket_needs_a_session`, `a_branch_that_needs_a_session_ends_at_once_and_once_per_head`: pass |
+| two ticketless branches in one map | one `finish` event at a time; launches go on once it runs | `one_finish_run_lives_per_map_and_holds_no_launch`, `a_finish_event_over_the_daily_cap_holds_no_launch`: pass |
+| upstream set to `origin/main` | land refused by the target check | `a_land_that_would_push_elsewhere_is_unsafe` (reported, exit 1): pass |
+| stop file, tick-started pass; SIGTERM in a rebase | no further step; no worktree left | `should_stop_ends_the_pass_before_the_next_step`, `a_tick_started_pass_takes_no_step_under_the_stop_file`, `what_a_killed_pass_left_is_removed`: pass. A real SIGTERM mid-rebase: not run |
+| `--dry-run` while a pass holds the lock; `--json` with one failing repository | lists; valid array, exit 1 | `a_dry_run_lists_the_classes_takes_no_lock_and_mutates_nothing`, `json_is_whole_and_exits_1_when_one_repository_fails`; a bare hand run is a usage error (`a_hand_run_that_writes_needs_yes`): pass |
+| Forgejo remote | PR listed and opened by curl, merged by ship; ship exit 1 needs a session | `a_forgejo_list_is_read_over_two_pages_with_curl`, `a_pushed_branch_with_no_pr_gets_one_on_either_forge`, `ship_exits_are_not_yet_a_session_or_a_failure`: pass |
 | piloted: `--dry-run` on this host | the classes of the real branches | |
 | Phase 5, live pass | count per class before and after, worktrees and GiB freed | |
 
@@ -283,6 +283,17 @@ held and this push opens no PR. Four seats agree; implementation-review does
 not waive 2 and 4 even for this push, made because a held ticket's launch rules
 ask for its branch on origin. All are to be settled before the PR. Phase 3 stays
 unticked and the Observed column empty until then:
+
+All ten were settled on 2026-12-25 in `fix(programme): stranded review
+findings`, each with a test where it changes behaviour: 1 `Halt::Unsafe` and
+`Outcome::Unsafe`, reported, exit 1, matched exhaustively; 2 a hold or a page is
+recorded only after its line is appended; 3 a `finish` over the daily cap holds
+no launch; 4 an unlistable maps directory takes no other map's branch; 5 a dry
+run fetches without `--prune`; 6 decided below; 7 a watcher thread says at the
+first signal that the step under way finishes, and `--help` lists 130 and 143;
+8 a hold or wait judged over a day ago no longer mutes t46's rule; 9 every word
+item; 10 `Line.kind` is an `Event` and the `run_events` comment names `finish`,
+the rest is in the Decision log.
 
 1. **A refused step is silent** (backend, rust, unix high): a failing process or
    head probe and a land aimed at the wrong ref come back as `Refused`, so the
@@ -345,6 +356,14 @@ head; a SIGTERM during a real rebase; a rebase land whose read-back fails.
 - 2026-12-24 — the rebase branch is `relais-salvage/…`, not `salvage/…`: the
   clean-up of a killed pass deletes by that prefix, and must never meet a
   person's own branch. decided-by: agent (ADR-0080)
+- 2026-12-25 — a hand run that writes needs `--yes` and never prompts, as
+  `reclaim` does; the tick's `--from-tick` needs none (`cli.args.confirm-danger`:
+  a bulk change of remote resources). decided-by: agent (ADR-0080)
+- 2026-12-25 — of finding 10, kept as they are: `Rebased`'s two fields (the old
+  head's review and its patch id are read apart), `close_marks`' counter (one
+  caller, a loop), the probe and forge local names, and the open ticket's hold
+  keyed without its head, so a resuming session's new heads are not paged
+  again. decided-by: agent (ADR-0080)
 - 2026-12-25 — a `finish` run takes an event-run place (ADR-0022 on main) and
   none of the ticket places, which would count it twice; this replaces the
   body's "takes one place of the host's free count". decided-by: agent

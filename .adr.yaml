@@ -49,6 +49,8 @@ keys:
     description: How many event model runs the drive keeps alive on a host over every programme, what counts as one, and what holds one back
   programme.launch-load-gate:
     description: At what load the drive starts no headless run, with and without a host slot held
+  programme.stranded-work:
+    description: What the tick does with the work a gone session left (a green PR, a pushed branch with no PR, unpushed commits, uncommitted files), and what it never does to it
   programme.start-order:
     description: Which ready ticket of the host's programmes starts next, and how a map or a ticket asks for the factory lane
   routing.learned-adjustment:

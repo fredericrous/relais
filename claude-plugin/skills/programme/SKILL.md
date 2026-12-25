@@ -288,6 +288,12 @@ One pass, under the programme's drive lock (a busy lock skips the pass):
   that are on neither the base nor origin: a session that ended with no report
   cannot push for itself. A refused gate holds the ticket (`push_failed`, the
   gate's reason; the same head is retried after an hour) and the worktree stays;
+- at most every 10 minutes it starts `relais programme stranded` detached,
+  which finishes what gone sessions left in every driven repository (push,
+  open the PR, rerun cancelled checks, rebase, merge a reviewed green PR) and
+  holds with one page what it must not touch (ADR-0023); red, conflicting or
+  unreviewed work becomes an `ended` or `finish` event, taken before a new
+  ticket starts;
 - it reads the frontier and `relais programme capacity`, and `--all` puts
   every map's ready tickets in one order: resumed from a branch, bumped,
   factory lane, approved map, standing map. It claims the first ones the host
