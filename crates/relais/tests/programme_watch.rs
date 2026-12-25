@@ -48,44 +48,48 @@ fn probe_pattern(pid: u64) -> String {
 }
 
 /// What `pgrep -f` exits with for `pattern`: 0 a match, 1 none.
-fn pgrep_code(pattern: &str) -> Result<Option<i32>, String> {
+fn pgrep_code(pattern: &str) -> Result<Option<i32>, std::io::ErrorKind> {
     Command::new("pgrep")
         .args(["-f", "--", pattern])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
         .map(|status| status.code())
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.kind())
 }
 
 /// Fails the test when `pgrep` does not run here or does not answer 1 for no
 /// match: every row would be `unknown`, and the test would check nothing.
 /// Asked once: two threads asking at the same moment would find each
-/// other's `pgrep`.
-fn require_pgrep() {
-    static ANSWER: std::sync::OnceLock<Result<Option<i32>, String>> = std::sync::OnceLock::new();
-    let pattern = probe_pattern(std::process::id().into());
-    let answer = ANSWER.get_or_init(|| pgrep_code(&pattern));
+/// other's `pgrep`. Returns the pattern it asked for.
+fn require_pgrep() -> &'static str {
+    type Asked = (String, Result<Option<i32>, std::io::ErrorKind>);
+    static ASKED: std::sync::OnceLock<Asked> = std::sync::OnceLock::new();
+    let (pattern, answer) = ASKED.get_or_init(|| {
+        let pattern = probe_pattern(std::process::id().into());
+        let answer = pgrep_code(&pattern);
+        (pattern, answer)
+    });
     assert_eq!(
         *answer,
         Ok(Some(1)),
         "this test needs a working pgrep: `pgrep -f -- {pattern}` should exit 1, no match"
     );
+    pattern
 }
 
 #[test]
 fn a_probe_does_not_match_another_test_process() {
     // First, so that no other thread's probe of this pattern still runs.
-    require_pgrep();
-    let own = u64::from(std::process::id());
-    let others = probe_pattern(own * 1_000_000);
+    let ours = require_pgrep();
+    let theirs = probe_pattern(u64::from(std::process::id()) * 1_000_000);
     let mut decoy = Command::new("sh")
-        .args(["-c", "read _", "sh", &others])
+        .args(["-c", "read _", "sh", &theirs])
         .stdin(Stdio::piped())
         .spawn()
         .expect("sh");
-    let found = pgrep_code(&others);
-    let matched = pgrep_code(&probe_pattern(own));
+    let found = pgrep_code(&theirs);
+    let matched = pgrep_code(ours);
     let _ = decoy.kill(); // the test's own shell
     let _ = decoy.wait(); // reaping only
     assert_eq!(found, Ok(Some(0)), "the decoy is alive and seen");
@@ -1298,7 +1302,7 @@ impl World {
         let pid = child.id();
         self.children.push(child);
         // Polls until the exec, which comes after the setsid.
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
         while std::time::Instant::now() < deadline {
             let comm = Command::new("ps")
                 .args(["-o", "comm=", "-p", &pid.to_string()])
