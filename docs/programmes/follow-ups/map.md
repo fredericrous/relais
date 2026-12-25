@@ -400,6 +400,16 @@ ticket here until it is resolved or moved into a programme of its own.
   relais 0.115.0 keg once no process uses it
   ([rainy-magpie](rainy-magpie-brew-cleanup-old-relais.md)).
 - [nomad-lava](nomad-lava-the-rearm-rerun-drive-test-is-flaky-under-load.md) (2026-12-24, closed, #1359): `a_held_event_is_judged_again_once_by_the_pass_after_rearm_rerun` was flaky because it asserted too much. The drive's `settle` pages a held ticket whose run is already over, and the fake rerun ended at once, so the page count depended on host load. The fake run now waits for a gate file that the test creates after the starting pass has paged nothing; the drive is unchanged. Decided by agent (ADR-0080). No leftovers were filed.
+- [f273](f273-host-slot-overrun-outside-total.md) (2026-12-20, closed, #1235): a
+  moving host-slot wait's overrun extends the total instead of consuming it; the
+  stall rule is unchanged. Filed from its answer: a re-run implementation review
+  on the merged tree
+  ([novel-jester](novel-jester-re-run-the-implementation-review-on-the-merged-t.md)),
+  the extended total in the `budget_exhausted (total)` detail
+  ([satin-fable](satin-fable-show-the-extended-total-in-the-budget-exhausted.md)),
+  the `greenspotter-cli-probe` gate on the change
+  ([creamy-cliff](creamy-cliff-run-the-greenspotter-cli-probe-gate-on-the-f273.md)).
+  The live checkout's move is f291, already open.
 
 ## Handoff
 
