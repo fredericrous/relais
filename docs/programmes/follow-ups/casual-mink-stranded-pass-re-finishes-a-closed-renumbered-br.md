@@ -10,8 +10,8 @@ repos = ["relais"]
 ## Question
 
 How should the stranded pass treat a branch whose PR was closed unmerged
-because its ticket was renumbered onto the base, so the tick stops sending
-a `finish` event for it?
+because its ticket was filed on the base under a new id? Today the tick
+sends a `finish` event for it, and it should not.
 
 On 2026-12-25 the follow-ups tick sent `finish` for
 `prog/follow-ups/f174-relais-patch-weakened-test` (head `7c8e931f82`,
@@ -20,24 +20,35 @@ closed on 2026-12-18 with the comment "superseded by #1192". #1192 is
 merged and files that ticket on main as `f230-relais-patch-weakened-test.md`.
 On main, `f174` is now a different ticket (`f174-hitl-grilling-decided-by-agent`).
 
-Why this happens, in `crates/greenlift-programme/src/programme/stranded`:
+Each such branch head then costs one `finish` run, and that run only finds
+the PR already closed. The same could happen to every branch that #1186
+and #1192 refiled.
+
+## Look at
+
+In `crates/greenlift-programme/src/programme/stranded`:
 
 - `probe.rs` `ticket()` reads `docs/programmes/<slug>/<id>.md` at the
-  branch head before it reads the base. At the head, the branch's own copy
-  of the file exists and says `status = "open"`. The base has no such file
-  because it was renamed to f230. So `ticket_open` is `Some(true)`, read
-  from a file that only the closed PR adds.
+  branch head first, and the base only when the head has no such file. At
+  the head, the branch's own copy of the file exists and says
+  `status = "open"`. The base has no file at that path, because the ticket
+  was filed there as f230. So `ticket_open` is `Some(true)`, read from a
+  file that only the closed PR adds.
 - In `stranded.rs` `table()`, the `TicketOpen` row comes before the
-  `closed` row. A closed-unmerged PR with no open PR beside it is
-  therefore classed `TicketOpen` (it acts, and sends `finish`), never
-  `ClosedUnmerged` (which only reports).
+  `closed` row. So a PR that was closed unmerged, with no open PR beside
+  it, is classed `TicketOpen` (it needs a session, which sends `finish`)
+  and never `ClosedUnmerged` (which only reports).
+- The row order comes from `docs/plans/2026-12-24-tick-finishes-stranded-work.md`.
+  A fix that reorders the rows amends that plan's table.
 
-Each tick then spends a model run that finds the PR already closed with
-a comment. The same could happen to every branch renumbered by #1186 and
-#1192.
+## Answer looks like
 
-Candidates: read "is the ticket open" from the base only, and treat a file
-that exists only on the head as not open; or check `closed` before
-`TicketOpen` when the ticket file is absent at the base. The acceptance:
-a probe test where the head adds an open ticket, the base lacks it, and
-the PR is closed unmerged, classifies as `ClosedUnmerged`.
+Keep reading the ticket at the head first: a branch that closes its own
+ticket has it closed at the head and still open on the base, so reading
+the base alone would break merges. Instead, when the PR is closed unmerged
+and the ticket file exists only at the head, do not count the ticket as
+open. That branch then reaches `ClosedUnmerged`.
+
+Acceptance: a probe test where the head adds an open ticket, the base
+lacks it, and the PR is closed unmerged, classifies as `ClosedUnmerged`.
+A branch whose open ticket is on the base still classes `TicketOpen`.
