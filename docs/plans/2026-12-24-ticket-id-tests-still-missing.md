@@ -104,8 +104,9 @@ missing and `PATH` is not searched.
   names the variable; with neither variable set to true → it skips and says so.
 - Test 1 with `GIT_HOOKS_BIN=/usr/bin/false` in the parent shell → passes.
 - `make lint-windows` → exits 0.
-- The CI logs of the macOS and Ubuntu legs, read before the merge, show test 1 as `ok`.
-  A leg skipped on a signature does not count.
+- `scripts/ci-install-greengate.sh` as the Intel macOS runner sees it (`uname` answering
+  `Darwin`, `x86_64`) → checksum OK, the binary runs. The macOS and Ubuntu logs are a
+  pull request check, read there before the merge.
 
 ## Decision log
 - 2026-12-24 — CI installs greengate rather than skipping, because ADR-0117 makes
@@ -117,6 +118,11 @@ missing and `PATH` is not searched.
 - 2026-12-24 — the CI install step runs only when the suite does, against the round-2
   note that wanted it unconditional: three code reviewers found that a failed download
   would fail a leg a signature had already proven.
+- 2026-12-25 — the installer gained the Intel macOS archive: CI's primary macOS leg is
+  `macos-15-intel` (ADR-0123), and the first version knew Apple Silicon only.
+- 2026-12-25 — stock option for the script: `gh release download` does the download; the
+  rest is the checksum and one variable. greengate's own install puts it on `PATH`, which
+  ADR-0073 rules out for this suite.
 
 ## Observed
 - The 28 `programme_ids` tests → passed, no `SKIPPED` line.
@@ -132,13 +138,15 @@ missing and `PATH` is not searched.
   `ids` unit tests → passed, no `SKIPPED` line; `make lint-windows` → exit 0.
 - `mutants.yaml` run 51707569478 → success: greengate 6.24.0 installed, checksum OK. The
   check found no deleted test, so it did not run the suite.
-- The macOS and Ubuntu logs are read on the pull request, before its merge.
+- The installer as Intel macOS → checksum OK, `greengate 6.24.0` ran.
+- Test 1 now logs the hook's calls. With `--no-verify` added to relais's push → it failed,
+  `relais's push skipped the hook`. Restored → passed.
 
 ## Implementation review
-- implementation-review (opus): approve-with-changes; inherited `GIT_DIR` and the install condition fixed (93k, 85 s).
-- backend (sonnet): approve-with-changes; the same two, fixed (74k, 82 s).
-- lang:rust (sonnet): approve-with-changes; inherited `GIT_DIR` fixed (59k, 32 s).
-- platform (sonnet): approve-with-changes; install condition fixed (53k, 27 s).
-- Delta: backend, lang:rust and platform approve; implementation-review approve-with-changes, both plan wordings fixed here (44k + 23k + 25k + 13k).
+- First tree (2026-12-24): four seats, round 1 and Delta; inherited `GIT_DIR` and the install condition fixed.
+- implementation-review (opus), after the merge of main: approve-with-changes; Intel macOS installer, plan record fixed (109k, 51 s).
+- backend (sonnet): approve-with-changes; Intel installer and the hook-bypass assertion fixed (67k, 40 s).
+- lang:rust (sonnet): approve-with-changes; variable list taken from `git_command` (58k, 33 s).
+- platform (sonnet): approve-with-changes; Intel installer fixed (56k, 33 s).
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,platform,tui,unix body-sha=e9313fafc534 -->

@@ -15,6 +15,10 @@ case "$(uname -s)-$(uname -m)" in
     target=aarch64-apple-darwin
     sha256=c1f3dbc601e888d9b33447fd44ca9fa6d0daa54c5a9abe970466550051ba52b8
     ;;
+  Darwin-x86_64)
+    target=x86_64-apple-darwin
+    sha256=644189cf2295182d51df20f9849e220ecab5d32261993da7e6be3e0f45acf73c
+    ;;
   Linux-x86_64)
     target=x86_64-unknown-linux-gnu
     sha256=6b3fa59733680e18c1eeb3f83def7a41847f2ff7cc65325d00d327ee59543996

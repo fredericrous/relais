@@ -1059,6 +1059,21 @@ fn a_ref_only_push_from_a_worktree_passes_the_hook_that_refuses_a_branch_push() 
     std::fs::create_dir_all(&home).expect("home");
     let config = home.join(".config");
     let gitconfig = world.root.join("gitconfig");
+    // The shim runs this in place of greengate: it logs each call, so the test
+    // sees that relais's own push went through the hook.
+    let hook_log = world.root.join("hook.log");
+    let logged_greengate = world.root.join("logged-greengate");
+    std::fs::write(
+        &logged_greengate,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nexec '{}' \"$@\"\n",
+            hook_log.display(),
+            greengate.display()
+        ),
+    )
+    .expect("logged greengate");
+    std::fs::set_permissions(&logged_greengate, std::fs::Permissions::from_mode(0o755))
+        .expect("executable");
     let env = [
         ("HOME", home.to_str().expect("utf8")),
         ("XDG_CONFIG_HOME", config.to_str().expect("utf8")),
@@ -1066,7 +1081,7 @@ fn a_ref_only_push_from_a_worktree_passes_the_hook_that_refuses_a_branch_push() 
         ("XDG_DATA_HOME", home.to_str().expect("utf8")),
         ("GIT_CONFIG_GLOBAL", gitconfig.to_str().expect("utf8")),
         ("GIT_CONFIG_NOSYSTEM", "1"),
-        ("GIT_HOOKS_BIN", greengate.to_str().expect("utf8")),
+        ("GIT_HOOKS_BIN", logged_greengate.to_str().expect("utf8")),
     ];
 
     for verb in ["init", "trust"] {
@@ -1074,15 +1089,10 @@ fn a_ref_only_push_from_a_worktree_passes_the_hook_that_refuses_a_branch_push() 
         command.arg(verb).current_dir(&repo);
         // As `git_command` does: inherited from a git hook, these name the
         // developer's repository, and `init` would write its hooks there.
-        for variable in [
-            "GIT_DIR",
-            "GIT_WORK_TREE",
-            "GIT_INDEX_FILE",
-            "GIT_COMMON_DIR",
-            "GIT_OBJECT_DIRECTORY",
-            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-        ] {
-            command.env_remove(variable);
+        for (variable, value) in git_command(&repo).get_envs() {
+            if value.is_none() {
+                command.env_remove(variable);
+            }
         }
         let out = command
             .envs(env)
@@ -1117,6 +1127,11 @@ fn a_ref_only_push_from_a_worktree_passes_the_hook_that_refuses_a_branch_push() 
     assert_eq!(
         world.reserved_refs(),
         [format!("refs/programmes/ids/demo/{}", pair_of(&made))]
+    );
+    let hook_calls = std::fs::read_to_string(&hook_log).unwrap_or_default();
+    assert!(
+        hook_calls.contains("pre-push"),
+        "relais's push skipped the hook: {hook_calls:?}"
     );
 
     // The control, without which the test would pass with no hook installed.
