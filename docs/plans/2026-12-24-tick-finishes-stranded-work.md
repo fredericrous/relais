@@ -53,7 +53,7 @@ asked for this order on 2026-12-24.
   summary line says so.
 
 ## Code review
-- relais: backend, lang:rust, unix, tui (architect left out: one command in an existing crate, its record is in this plan)
+- relais: backend (architect left out: one command in an existing crate, its record is in this plan; lang:rust, unix and tui left out of the closing PR, which changes markdown only: they reviewed the code on tree d8c1aee7aedf, merged in #1387)
 
 ## Behaviour
 
