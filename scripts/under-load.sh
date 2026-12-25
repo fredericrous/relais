@@ -41,8 +41,9 @@ burn() {
 left=$1
 while [ "$left" -gt 0 ]; do
     # In a subshell of its own: the command must not find a child it did not
-    # start.
-    (burn "$$" < /dev/null > /dev/null 2>&1 &) || {
+    # start. The redirect is an `exec`: on the call itself, dash would keep
+    # copies of the command's output open in the burner.
+    (exec < /dev/null > /dev/null 2>&1; burn "$$" &) || {
         echo 'under-load: cannot start a burner' >&2
         exit 1
     }
