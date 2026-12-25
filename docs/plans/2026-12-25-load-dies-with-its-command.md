@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/nutty-moth-orphaned-yes-processes-leaked-by-an-under-load-t
 repos: [relais]
 adrs: []
@@ -115,5 +115,16 @@ They reap the command, then poll for burners up to a 30 s deadline.
 | the same, killed with `kill -9` mid-run | 4 burners before the kill, none a few seconds after | 4 before, status 137, 0 after 2 s |
 | Ctrl-C in a terminal (a pty), 3 burners around `sleep 60` | the command ends by SIGINT, no burner left | 3 during, SIGINT, 0 after 1 s |
 | `ulimit -u 5`, then the script | the command does not run, no burner left | macOS `sh`: fork refused, status 128, 0 left |
+
+## Implementation review
+
+- implementation-review (opus): approve after 2 deltas; 7 findings fixed: bounded waits, `--help`, reasons on discards, plan wording (149k tokens).
+- code-review-backend (sonnet): approve after 1 delta; bounded waits, a burner that cannot start (80k tokens).
+- code-review-language, lang:rust (sonnet): approve after 1 delta; bounded waits (66k tokens).
+- code-review-unix (sonnet): approve after 1 delta; `--help`, exit statuses in the header (63k tokens).
+
+## Decision log
+
+- 2026-12-25: written by hand, not through a relais run: one small script and its test.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=94c0ee6c5c3d -->
