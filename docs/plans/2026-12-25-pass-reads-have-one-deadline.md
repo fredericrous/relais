@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/t68-pass-reads-have-a-deadline
 repos: [relais]
 adrs: []
@@ -82,8 +82,11 @@ Measured on 2026-12-25, load average 13 to 16, installed relais 0.122.0, a
 - A cut in a later step's reads (`standing`, `driven_slugs`,
   `preview_without_plan`, `origin_project_mode`) takes that step's fallback
   for a git failure: stranded keys kept, other maps' branches wait, the hold
-  judged as reported, the mode not rnd. The pass finishes and settles, then
-  fails with the same line (`cut at a later step`).
+  judged as reported, the mode not rnd. A cut stranded read makes no event at
+  all (a git failure there still applies the 24 h rule), and a cut pass is
+  never drained. The pass finishes and settles, then fails with the same line
+  naming the step, plus "the pass ran to its end, with fallbacks from that
+  step on".
 - One git call that reaches its own 30 s with budget left behaves as today.
 - `RELAIS_DRIVE_READS_WALL_SECS` sets another wall, 1 to 86400. A bad value
   is named on stderr once per drive and 300 s is used, as `floor_or_default`
@@ -178,8 +181,10 @@ One PR carries the three phases.
   recorded in the Resolution; the same pass with
   `RELAIS_DRIVE_READS_WALL_SECS=1` prints the failure line and exits 1.
 
-Results, 2026-12-25: the unit tests pass (`programme::drive`: 126;
-`gitgate`, fetch and cut tests: 19). The end-to-end test passed 20 of 20 runs
+Results, 2026-12-25: the unit tests pass (`programme::drive`: 129 on the
+final tree; `greenlift-programme`: 842; its fetch and gate tests: 18); the
+`programme_drive` integration tests pass (62, then 63 with the named-fetch
+test, which also passed 10 of 10 runs under `scripts/under-load.sh 4`). The end-to-end test passed 20 of 20 runs
 under `scripts/under-load.sh 4`, 18 to 23 s each; with the tick handing
 each pass the unbudgeted gate instead, it failed (exit 0, not 1) after 63 s. The dry-run pass of
 `fleet-orchestrator` took 23 s at load 10 to 19; with
@@ -191,13 +196,19 @@ each pass the unbudgeted gate instead, it failed (exit 0, not 1) after 63 s. The
 - Round 1, tree 7ea4e18c4d12: implementation-review (opus, 162k, 77 s),
   backend (103k, 88 s), lang:rust (89k, 48 s), unix (87k, 47 s), tui (89k,
   39 s) (sonnet): approve-with-changes each, no rework.
-- Every finding of round 1 is fixed on the rebased branch (see the reviews
-  file); the `--no-fetch` question is in the Decision log.
+- Rounds 2 to 4 (deltas, after the rebase): every finding fixed; `--no-fetch`
+  stays out of the hint (Decision log).
+- Profiles with their briefs, tree 644163cff7c9: unix approve; backend,
+  lang:rust, tui approve-with-changes, fixed but tui 1, 2, 4 (deliberate:
+  the drive's own `next:` line, wall and step words).
+- Delta, tree 4f8ec6c99470: lang:rust, backend approve; tui and
+  implementation-review approve-with-changes, all fixed (a cut pass is
+  never drained). Details in the reviews file.
 
 ## Outcome
 
 Held 2026-12-25 after round 1, then resumed the same day: rebased on
-`origin/main`, round 1's findings fixed, delta review, loaded runs and the
-measure below, the Resolution written in the ticket.
+`origin/main`, every review finding fixed or named deliberate, loaded runs and
+the measure above recorded, the Resolution written in the ticket.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=05e7e799d507 -->
