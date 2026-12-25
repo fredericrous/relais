@@ -128,7 +128,7 @@ Measured on 2026-12-25 with a prototype of this plan:
 
 ## Implementation review
 
-- implementation-review (opus): approve-with-changes, 3 rounds, 219k tokens, 200 s; 8 fixed. deliberate, after the confirming Delta: the signal test asserts no duration; the drive's signal rule keeps "a claim under way finishes first", as one still waiting for the lock has not begun.
+- implementation-review (opus): approve-with-changes, 219k tokens, 200 s over 3 rounds; 10 fixed. The last two lows and a rebase over a new ADR took one more delta.
 - backend (sonnet): approve; 6 findings fixed; 159k, 142 s.
 - lang:rust (sonnet): approve; 5 findings fixed; 134k, 100 s.
 - unix (sonnet): approve; 1 finding fixed; 113k, 95 s.
