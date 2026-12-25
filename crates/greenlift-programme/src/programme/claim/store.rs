@@ -362,8 +362,31 @@ impl Store {
     /// session with an `ended/` tombstone is left out; a claim file that
     /// does not parse counts while [`held`] says so. A directory that cannot
     /// be read is an error, never a count of 0.
-    pub fn live_work_claims(&self, now: i64) -> Result<u32, ClaimError> {
-        self.count_live(now, None)
+    /// A claim of a session in `leave_out` (those in a cluster actor) is
+    /// not one of this host's.
+    pub fn live_work_claims(
+        &self,
+        now: i64,
+        leave_out: &BTreeSet<String>,
+    ) -> Result<u32, ClaimError> {
+        self.count_live(now, None, leave_out)
+    }
+
+    /// The sessions of the claims that hold their ticket at `now`, over
+    /// every programme, read as [`Self::live_work_claims`] counts them.
+    pub fn live_work_sessions(&self, now: i64) -> Result<BTreeSet<String>, ClaimError> {
+        let ended: BTreeSet<String> = self.ended_sessions()?.into_iter().collect();
+        let mut sessions = BTreeSet::new();
+        for key in self.keys()? {
+            for record in read_all(&self.slug_dir(&key))?.values() {
+                if let ClaimRecord::Parsed(claim) = record {
+                    if held(record, now) && !ended.contains(&claim.session) {
+                        sessions.insert(claim.session.clone());
+                    }
+                }
+            }
+        }
+        Ok(sessions)
     }
 
     /// [`Self::live_work_claims`] without the claim on ticket `id` of
@@ -374,11 +397,17 @@ impl Store {
         key: &ClaimKey,
         id: &str,
         now: i64,
+        leave_out: &BTreeSet<String>,
     ) -> Result<u32, ClaimError> {
-        self.count_live(now, Some((key, id)))
+        self.count_live(now, Some((key, id)), leave_out)
     }
 
-    fn count_live(&self, now: i64, without: Option<(&ClaimKey, &str)>) -> Result<u32, ClaimError> {
+    fn count_live(
+        &self,
+        now: i64,
+        without: Option<(&ClaimKey, &str)>,
+        leave_out: &BTreeSet<String>,
+    ) -> Result<u32, ClaimError> {
         let ended: BTreeSet<String> = self.ended_sessions()?.into_iter().collect();
         let mut live = 0u32;
         for key in self.keys()? {
@@ -388,7 +417,8 @@ impl Store {
                 }
                 let over = matches!(
                     record,
-                    ClaimRecord::Parsed(claim) if ended.contains(&claim.session)
+                    ClaimRecord::Parsed(claim)
+                        if ended.contains(&claim.session) || leave_out.contains(&claim.session)
                 );
                 if held(record, now) && !over {
                     live = live.saturating_add(1);

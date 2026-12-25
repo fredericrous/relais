@@ -99,6 +99,7 @@ repos = ["relais", "amont"]   # the repositories it touches; default: the map's
 serves = ["G1"]          # the goals of ## Goal anchor it serves; required there
 invariant = "no step needs the person"   # optional: what every step keeps true
 repairs_main = true      # optional: fixes a red main; the main-red guard lets it run
+place = "mac"            # optional: never starts in a cluster actor (it needs relais runs, Go or uv gates, macOS)
 +++
 # Which object store holds the lake
 ## Question
@@ -305,13 +306,30 @@ One pass, under the programme's drive lock (a busy lock skips the pass):
   A ticket session is never a subagent: it outlives the pass and has
   its own working directory. The panel and the implementation review still
   run on every ticket; their recorded verdicts are the audit record;
-- every start path asks the host cap (ADR-0024): this walk, `relais programme
+- every start on the Mac asks the host cap (ADR-0024): this walk, `relais programme
   relaunch` and a hand `relais programme launch` count the same live claims and
   read the same load gate. With no place the two commands start nothing, exit 3
   and say `host_full`, `load_high` or `starts_busy`. An event run refused this
   way ends with `HELD wait: no host place`; the next pass releases its ticket,
   and the walk starts it when a place is free, with no further model run and no
   page. `relais slots` shows the count (`ticket sessions: 4 of 5 running`);
+- a ready ticket takes a cluster seat before a Mac place (ADR-0025) when the
+  machine settings hold a `[drive.cluster.<repo>]` launcher for the map's
+  repository and `[resources] cluster_seats`, the ticket names no other
+  repository and has no `place = "mac"`, and a seat is free. The pass says
+  `launched <id> … in the cluster`. A full or loaded Mac does not stop it. An
+  actor that never started (`cluster start failed <id>: …`) sends its ticket to
+  the Mac until the next UTC day. An actor cannot merge: on its
+  `HELD fork-pr …: <PR>` the pass runs `greengate ship` itself, when the pull
+  request is the actor's own fork's `prog/<slug>/<id>` branch, says
+  `shipped <id> <PR>` and folds it as `DONE <PR>`; one still pending is asked
+  again for 2 hours, then held. When a session held for a tool the actor lacks,
+  the event run writes `place = "mac"` in the ticket and relaunches it.
+  The person writes the settings, in machine.toml:
+  `[resources]` `cluster_seats = <n>`, and `[drive.cluster.<repo>]` with
+  `launcher = "/abs/path"`, `fork = "<owner>/<repo>"` (the fork the actor pushes
+  to) and, optional, `resume = "<command with {session}>"`.
+  `relaunch` always starts on the Mac;
 - a model runs only for an event, as one fresh `claude -p` with the ticket
   file and the event as its whole context: a `DONE` goes to the small model
   (fold the closure, sort every leftover: file, decide or hold), a `HELD`, a session that ended with

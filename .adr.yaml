@@ -49,6 +49,8 @@ keys:
     description: How many event model runs the drive keeps alive on a host over every programme, what counts as one, and what holds one back
   programme.start-asks-the-host:
     description: Which commands that start a ticket session take a place under the host session cap, and what each does when there is none
+  programme.ticket-place:
+    description: Which ready tickets the drive starts in a cluster actor, when it falls back to the host, and how an actor's pull request is merged
   programme.refused-relaunch-is-queued:
     description: What becomes of a ticket whose event run was refused a host place, and who starts it next
   programme.launch-load-gate:

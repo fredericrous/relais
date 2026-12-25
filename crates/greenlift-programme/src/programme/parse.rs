@@ -4,7 +4,7 @@
 
 use crate::programme::budget::Overrides;
 
-use super::model::{Lane, MapMetadata, Mode, Pause, Problem, Status, Ticket, TicketType};
+use super::model::{Lane, MapMetadata, Mode, Pause, Place, Problem, Status, Ticket, TicketType};
 use super::sections::prose_lines;
 
 mod map_front;
@@ -293,6 +293,7 @@ pub fn parse_ticket(id: &str, text: &str) -> (Option<Ticket>, Vec<Problem>) {
             "invariant",
             "repairs_main",
             "lane",
+            "place",
         ]
         .contains(&key.as_str())
         {
@@ -406,6 +407,21 @@ pub fn parse_ticket(id: &str, text: &str) -> (Option<Ticket>, Vec<Problem>) {
 
     let (overrides, override_problems) = parse_overrides(&table, &file, &key_line);
     problems.extend(override_problems);
+    let place = table.get("place").and_then(|raw| {
+        let parsed = raw.as_str().and_then(Place::parse);
+        if parsed.is_none() {
+            let found = match raw.as_str() {
+                Some(text) => format!("unknown place `{text}`"),
+                None => "`place` must be a string".to_string(),
+            };
+            problems.push(problem(
+                &file,
+                key_line("place"),
+                format!("{found}: use {}", Place::NAMES),
+            ));
+        }
+        parsed
+    });
     let lane = table.get("lane").and_then(|raw| {
         parse_lane(raw)
             .map_err(|why| problems.push(problem(&file, key_line("lane"), why)))
@@ -475,6 +491,7 @@ pub fn parse_ticket(id: &str, text: &str) -> (Option<Ticket>, Vec<Problem>) {
         repairs_main,
         overrides,
         lane,
+        place,
     };
     (Some(ticket), problems)
 }
@@ -485,6 +502,27 @@ mod tests {
     use super::*;
 
     const TICKET: &str = "+++\ntype = \"research\"\nmode = \"afk\"\nstatus = \"open\"\nblocked_by = [\"A\"]\n+++\n# Pick a store\n\n## Question\n\nWhich?\n";
+
+    #[test]
+    fn place_takes_only_mac() {
+        let with = |line: &str| {
+            parse_ticket(
+                "B",
+                &TICKET.replace("mode = \"afk\"\n", &format!("mode = \"afk\"\n{line}\n")),
+            )
+        };
+        let (ticket, problems) = with("place = \"mac\"");
+        assert_eq!(problems, []);
+        assert_eq!(ticket.expect("ticket").place, Some(Place::Mac));
+        for bad in ["place = \"x\"", "place = 1"] {
+            let (ticket, problems) = with(bad);
+            assert_eq!(ticket.expect("ticket").place, None);
+            assert!(
+                problems.len() == 1 && problems[0].message.ends_with("use \"mac\""),
+                "{bad}: {problems:?}"
+            );
+        }
+    }
 
     #[test]
     fn a_ticket_is_read_with_its_defaults() {

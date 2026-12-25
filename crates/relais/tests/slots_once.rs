@@ -388,6 +388,32 @@ fn once_counts_the_ticket_sessions_holders_lists_under_the_event_runs() {
 }
 
 #[test]
+fn once_leaves_out_a_session_launched_into_a_cluster_actor() {
+    use greenlift_programme::programme::launch::record;
+    let world = World::new();
+    seed_claims(&world, 2);
+    let launches = record::launches_dir(&world.root.join("state"));
+    std::fs::create_dir_all(&launches).expect("launches");
+    let launched = serde_json::json!({
+        "version": record::RECORD_VERSION, "repo": "r", "repo_key": "r", "slug": "p",
+        "ticket": "t1", "session": "session-1", "driver": "d", "launched_at": 1,
+        "actor": true, "cluster": true,
+    });
+    std::fs::write(
+        record::record_path(&launches, "session-1"),
+        launched.to_string(),
+    )
+    .expect("record");
+    let frame = text(&world.run().stdout);
+    assert_eq!(
+        ticket_session_row(&frame),
+        Some("ticket sessions: 1 of 3 running"),
+        "{frame}"
+    );
+    assert_eq!(ticket_holders(&world), 2, "its claim is still listed");
+}
+
+#[test]
 fn once_says_when_the_ticket_sessions_are_over_the_cap() {
     let world = World::new();
     seed_claims(&world, 4);

@@ -114,6 +114,25 @@ impl Lane {
     }
 }
 
+/// Where a ticket's `place` key says it must run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    /// Never in a cluster actor.
+    Mac,
+}
+
+impl Place {
+    /// The words `place` takes, as a refusal names them.
+    pub const NAMES: &'static str = "\"mac\"";
+
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "mac" => Some(Self::Mac),
+            _ => None,
+        }
+    }
+}
+
 /// One decision ticket, as its file states it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ticket {
@@ -167,6 +186,8 @@ pub struct Ticket {
     pub overrides: crate::programme::budget::Overrides,
     /// `lane`; `None` when unset, and the map's then holds ([`Lane::of`]).
     pub lane: Option<Lane>,
+    /// `place`; `None` when unset, and the drive then picks the place.
+    pub place: Option<Place>,
 }
 
 /// Where a programme map stands, from its optional front matter. A map

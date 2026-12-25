@@ -213,6 +213,10 @@ impl World {
         }
         // Never the person's herdr: a test launch opened viewer panes in it.
         command.env("RELAIS_HERDR", "off");
+        // Never the person's cluster: a world lists its own fake's actors.
+        command.env_remove("KATE");
+        // A world whose origin reads as GitHub never reaches it.
+        command.env("GIT_SSH_COMMAND", "false");
         let path = format!(
             "{}:{}",
             self.bin_dir.display(),
@@ -2401,6 +2405,7 @@ fn seed_ended_sessions(world: &World, slugs: &[&str], count: usize) -> Vec<Strin
                     resume: None,
                     heartbeat: None,
                     claimed_at: None,
+                    cluster: false,
                 },
             )
             .expect("launch record");
@@ -2560,7 +2565,7 @@ fn started_sessions(world: &World) -> Vec<(String, String, String)> {
 fn live_claims(world: &World) -> u32 {
     let store = greenlift_programme::programme::claim::Store::in_state_dir(&world.state);
     store
-        .live_work_claims(chrono::Utc::now().timestamp())
+        .live_work_claims(chrono::Utc::now().timestamp(), &Default::default())
         .expect("claims")
 }
 
@@ -2862,6 +2867,7 @@ fn a_launch_after_the_refused_run_clears_its_release() {
             resume: None,
             heartbeat: None,
             claimed_at: None,
+            cluster: false,
         },
     )
     .expect("launch record");
@@ -3307,4 +3313,315 @@ fn a_named_drive_whose_fetch_the_wall_cuts_fails_once() {
             .any(|line| line.contains("failed: ") && line.contains("(cut at the map)")),
         "{log}"
     );
+}
+
+/// The cluster launcher: it notes each start, then ends as `FAKE_LAUNCH` in
+/// its file says: `75` for an actor that never started, else a fork PR hold.
+const LAUNCHER: &str = r#"#!/bin/sh
+sid=""
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "--session-id" ]; then sid="$a"; fi
+  prev="$a"
+done
+echo "$sid" >> "$FAKE_DIR/cluster-starts"
+if [ -e "$FAKE_DIR/setup-fails" ]; then
+  echo "setup failed: no atespace" >&2
+  exit 75
+fi
+printf '{"type":"result","is_error":false,"session_id":"%s","result":"pushed\\nHELD fork-pr: https://github.com/acme/alpha/pull/7"}\n' "$sid"
+"#;
+
+const GH: &str = r#"#!/bin/sh
+if [ "$1 $2" = "pr view" ]; then cat "$FAKE_DIR/pr.json"; exit 0; fi
+exit 1
+"#;
+
+const GREENGATE: &str = r#"#!/bin/sh
+if [ "$1" = "ship" ]; then
+  echo "$*" >> "$FAKE_DIR/ships"
+  printf 'greengate: ship: why: a check cannot be judged\ngreengate: ship: next: read it\n' >&2
+  exit "$(cat "$FAKE_DIR/ship-exit" 2>/dev/null || echo 0)"
+fi
+exit 1
+"#;
+
+impl World {
+    fn script(&self, name: &str, body: &str) -> PathBuf {
+        let path = self.bin_dir.join(name);
+        std::fs::write(&path, body).expect("script");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        path
+    }
+
+    /// A world of one ticket, `t1`, eligible for one cluster seat, whose
+    /// origin reads as a GitHub repository served from the local bare one.
+    fn clustered(tag: &str) -> Self {
+        let world = Self::new(tag);
+        for id in ["t2", "t3", "t4"] {
+            std::fs::remove_file(world.map_dir().join(format!("{id}.md"))).expect("remove");
+        }
+        world.commit("one ticket");
+        git(
+            &world.repo(),
+            &[
+                "remote",
+                "set-url",
+                "origin",
+                "git@github.com:acme/alpha.git",
+            ],
+        );
+        let launcher = world.script("launch.sh", LAUNCHER);
+        world.script("gh", GH);
+        world.script("greengate", GREENGATE);
+        world.script("kubectl-ate", "#!/bin/sh\necho 'NAME STATE'\n");
+        // Each model run's brief, then the usual fake.
+        std::fs::rename(
+            world.bin_dir.join("claude"),
+            world.bin_dir.join("claude-fake"),
+        )
+        .expect("rename");
+        world.script(
+            "claude",
+            "#!/bin/sh\nprintf '%s\\n' \"$2\" >> \"$FAKE_DIR/briefs\"\n\
+             exec \"$(dirname \"$0\")/claude-fake\" \"$@\"\n",
+        );
+        std::fs::write(
+            world.root.join("config/machine.toml"),
+            format!(
+                "schema_version = 1\n\n[resources]\ncluster_seats = 1\n\n[drive]\nmain_red_guard = false\n\n\
+                 [drive.cluster.alpha]\nlauncher = \"{}\"\nfork = \"bot/alpha\"\n",
+                launcher.display()
+            ),
+        )
+        .expect("machine.toml");
+        world.pr("bot", "prog/p/t1");
+        world
+    }
+
+    fn commit(&self, message: &str) {
+        let repo = self.repo();
+        git(&repo, &["add", "-A"]);
+        git(&repo, &["commit", "-q", "-m", message]);
+        let origin = self.root.join("origin.git");
+        let origin = origin.to_str().expect("utf8");
+        git(&repo, &["push", "-q", origin, "main"]);
+        git(
+            &repo,
+            &["fetch", "-q", origin, "+main:refs/remotes/origin/main"],
+        );
+    }
+
+    /// What the forge says of pull request 7.
+    fn pr(&self, owner: &str, branch: &str) {
+        let pr = serde_json::json!({
+            "number": 7, "state": "OPEN", "headRefName": branch, "headRefOid": "0",
+            "isDraft": false, "mergeable": "MERGEABLE", "body": "",
+            "url": "https://github.com/acme/alpha/pull/7", "isCrossRepository": true,
+            "headRepository": {"name": "alpha"}, "headRepositoryOwner": {"login": owner},
+        });
+        std::fs::write(self.out.join("pr.json"), pr.to_string()).expect("pr");
+    }
+
+    fn said(&self, file: &str) -> String {
+        std::fs::read_to_string(self.out.join(file)).unwrap_or_default()
+    }
+
+    fn pass(&self) -> String {
+        let output = self.drive(&[]);
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        text(&output.stdout)
+    }
+
+    /// Starts `t1` in the cluster and waits for the actor's end.
+    fn start_in_cluster(&self) {
+        let output = self.drive(&[]);
+        let said = text(&output.stdout);
+        assert!(
+            said.contains(" in the cluster"),
+            "{said}{}",
+            text(&output.stderr)
+        );
+        self.wait_for_results(1);
+    }
+
+    fn event_kinds(&self) -> Vec<String> {
+        self.runs()
+            .lines()
+            .filter_map(|line| line.split('\t').nth(1))
+            .filter(|kind| *kind != "drained")
+            .map(str::to_string)
+            .collect()
+    }
+
+    fn store_path(&self) -> PathBuf {
+        std::fs::read_dir(self.state.join("drive"))
+            .expect("drive dir")
+            .flatten()
+            .map(|entry| entry.path().join("events.json"))
+            .find(|path| path.exists())
+            .expect("events.json")
+    }
+}
+
+#[test]
+fn an_actor_that_never_started_keeps_its_claim_until_the_mac_starts_the_ticket() {
+    let world = World::clustered("unstarted");
+    std::fs::write(world.out.join("setup-fails"), "").expect("flag");
+    world.start_in_cluster();
+    // A disk under its floor: the launches are read and nothing starts.
+    let mut command = world.command(&["drive", "p", "--dir"]);
+    command.arg(world.map_dir());
+    let output = command
+        .env("RELAIS_DISK_FLOOR_GIB", "1000000")
+        .output()
+        .expect("drive");
+    let said = text(&output.stdout);
+    assert!(
+        said.contains("cluster start failed t1: no actor started"),
+        "{said}"
+    );
+    assert!(said.contains(".err); Mac until tomorrow UTC"), "{said}");
+    let dir = world.map_dir();
+    let launches = world.run(&[
+        "launches",
+        "p",
+        "--dir",
+        dir.to_str().expect("utf8"),
+        "--json",
+    ]);
+    let rows: Value = serde_json::from_slice(&launches.stdout).expect("json");
+    assert_eq!(rows[0]["claim_held"], true, "{rows}");
+    assert!(world.event_kinds().is_empty(), "{}", world.runs());
+
+    // The Mac's start, with a launcher in the drive's own environment.
+    let sentinel = world.script(
+        "sentinel",
+        "#!/bin/sh\ncase \"$2\" in *'Do ticket '*) touch \"$FAKE_DIR/sentinel\";; esac\nexit 1\n",
+    );
+    let mut command = world.command(&["drive", "p", "--dir"]);
+    command.arg(world.map_dir());
+    let output = command
+        .env("RELAIS_LAUNCHER", &sentinel)
+        .output()
+        .expect("drive");
+    let said = text(&output.stdout);
+    assert!(said.contains("launched t1 "), "{said}");
+    assert!(!said.contains("in the cluster"), "{said}");
+    assert!(!said.contains("cluster start failed"), "said once: {said}");
+    world.wait_for_results(2);
+    assert!(
+        !world.out.join("sentinel").exists(),
+        "RELAIS_LAUNCHER leaked"
+    );
+    assert_eq!(world.said("cluster-starts").lines().count(), 1);
+    let events = std::fs::read_to_string(world.state.join("orchestrator/events.jsonl"))
+        .expect("events.jsonl");
+    assert_eq!(
+        events.matches("cluster_start_failed").count(),
+        1,
+        "{events}"
+    );
+}
+
+#[test]
+fn a_fork_pr_is_shipped_once_and_folded_as_done() {
+    let world = World::clustered("ship");
+    world.start_in_cluster();
+    let said = world.pass();
+    assert!(
+        said.contains("shipped t1 https://github.com/acme/alpha/pull/7"),
+        "{said}"
+    );
+    world.wait_for_runs(1);
+    world.wait_for_run_exits(1);
+    world.pass();
+    assert_eq!(world.event_kinds(), ["done"]);
+    assert_eq!(world.said("ships"), "ship 7 --wait 0 --json\n");
+    let briefs = world.said("briefs");
+    assert!(
+        briefs.contains("DONE https://github.com/acme/alpha/pull/7"),
+        "{briefs}"
+    );
+}
+
+#[test]
+fn a_pull_request_of_another_fork_or_branch_is_held_and_not_shipped() {
+    for (tag, owner, branch) in [
+        ("other-fork", "eve", "prog/p/t1"),
+        ("other-branch", "bot", "main"),
+    ] {
+        let world = World::clustered(tag);
+        world.pr(owner, branch);
+        world.start_in_cluster();
+        let said = world.pass();
+        assert!(said.contains("not shipped t1: its head "), "{said}");
+        world.wait_for_runs(1);
+        world.wait_for_run_exits(1);
+        world.pass();
+        assert_eq!(world.event_kinds(), ["held"], "{tag}");
+        assert_eq!(world.said("ships"), "", "{tag}");
+        let briefs = world.said("briefs");
+        assert!(briefs.contains("ran in a cluster actor"), "{briefs}");
+        assert!(!briefs.contains("greengate ship 7"), "{briefs}");
+    }
+}
+
+#[test]
+fn a_pending_ship_is_waited_on_for_two_hours_then_held() {
+    let world = World::clustered("pending");
+    std::fs::write(world.out.join("ship-exit"), "11").expect("exit");
+    world.start_in_cluster();
+    for _ in 0..2 {
+        let said = world.pass();
+        assert!(
+            said.contains("waiting t1: https://github.com/acme/alpha/pull/7 (greengate ship exit 11: a check cannot be judged), asked since "),
+            "{said}"
+        );
+    }
+    assert!(world.runs().is_empty(), "{}", world.runs());
+    let path = world.store_path();
+    let mut store = store_of(path.parent().expect("programme dir"));
+    let ships = store["cluster"]["ships"].as_object_mut().expect("ships");
+    for memo in ships.values_mut() {
+        let first = memo["first_asked"].as_i64().expect("first");
+        memo["first_asked"] = (first - 2 * 3600).into();
+    }
+    std::fs::write(&path, store.to_string()).expect("store");
+    world.pass();
+    world.wait_for_runs(1);
+    world.wait_for_run_exits(1);
+    world.pass();
+    assert_eq!(world.event_kinds(), ["held"]);
+    let briefs = world.said("briefs");
+    assert!(
+        briefs.contains("); not shipped after 2 h: ") && briefs.contains(" && greengate ship 7."),
+        "{briefs}"
+    );
+}
+
+#[test]
+fn a_remembered_merge_is_folded_though_its_ticket_closed() {
+    let world = World::clustered("remembered");
+    std::fs::write(world.out.join("ship-exit"), "11").expect("exit");
+    world.start_in_cluster();
+    world.pass();
+    // The merge was remembered and the pass died before the event.
+    let path = world.store_path();
+    let mut store = store_of(path.parent().expect("programme dir"));
+    let ships = store["cluster"]["ships"].as_object_mut().expect("ships");
+    for memo in ships.values_mut() {
+        memo["outcome"] = serde_json::json!({"merged": "https://github.com/acme/alpha/pull/7"});
+    }
+    std::fs::write(&path, store.to_string()).expect("store");
+    std::fs::write(
+        world.map_dir().join("t1.md"),
+        format!("{}\n## Resolution\n\nDone.\n", ticket("closed", "", "One")),
+    )
+    .expect("ticket");
+    world.commit("close t1");
+    world.pass();
+    world.wait_for_runs(1);
+    assert_eq!(world.event_kinds(), ["done"]);
+    assert_eq!(world.said("ships").lines().count(), 1);
 }

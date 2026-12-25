@@ -79,7 +79,7 @@ use self::programme::{
     stranded_command as programme_stranded_command, tick_command as programme_tick_command,
     unbump_command as programme_unbump_command, wait_command as programme_wait_command,
     watch_command as programme_watch_command, AskedFor, BumpArgs as ProgrammeBumpArgs,
-    Caller as ProgrammeNotifyCaller, Claimants as ProgrammeClaimants,
+    Caller as ProgrammeNotifyCaller, Claimants as ProgrammeClaimants, ClusterPool,
     DriveArgs as ProgrammeDriveArgs, Fetch, FileInboxArgs as ProgrammeFileInboxArgs, Format,
     GraphArgs as ProgrammeGraphArgs, IdsArgs as ProgrammeIdsArgs,
     LaunchArgs as ProgrammeLaunchArgs, LaunchesArgs as ProgrammeLaunchesArgs, Listing,
@@ -87,7 +87,7 @@ use self::programme::{
     ReapArgs as ProgrammeReapArgs, RearmArgs as ProgrammeRearmArgs,
     ReclaimArgs as ProgrammeReclaimArgs, RelaunchArgs as ProgrammeRelaunchArgs,
     RenameTicketArgs as ProgrammeRenameTicketArgs, ReplayArgs as ProgrammeReplayArgs,
-    RunMode as ProgrammeRunMode, StrandedArgs as ProgrammeStrandedArgs,
+    RunMode as ProgrammeRunMode, Runs as ProgrammeRuns, StrandedArgs as ProgrammeStrandedArgs,
     TickArgs as ProgrammeTickArgs, WatchArgs as ProgrammeWatchArgs,
 };
 use self::protocol::{announce_unstarted, open_protocol};
@@ -988,6 +988,14 @@ pub(crate) enum ProgrammeCommand {
         /// is found here, and `--end-dead` never frees its claim
         #[arg(long)]
         actor: bool,
+        /// Run the session in a cluster actor, with the launcher of
+        /// machine.toml's `[drive.cluster.<repo>]`: recorded as `--actor`
+        /// is, and no host place is taken. Exit 2 with no entry, 3 outside
+        /// a drive pass when no cluster seat is free or `[resources]
+        /// cluster_seats` is unset (`cluster_full`), 75 when the launcher
+        /// cannot be spawned
+        #[arg(long, conflicts_with = "actor")]
+        cluster: bool,
         /// Start the session and return at once, printing `started <id>`:
         /// nothing waits, and the claim stays with the session until
         /// `drive` (or `wait`) reads its end
@@ -1186,6 +1194,10 @@ pub(crate) enum ProgrammeCommand {
         /// map yields no place to demand for it, and record no demand
         #[arg(long)]
         bumped: bool,
+        /// Skip listing the cluster's actors: the answer has no `cluster`
+        /// pool
+        #[arg(long)]
+        no_cluster: bool,
         /// Machine-readable output: {free, held_by_driver, fallback, pools,
         /// priority, demand, cushion, yielded_to, host: {cap, sessions,
         /// headroom, free}, load_gate: open, shut or unknown, load_shut:
@@ -3009,6 +3021,7 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 budget_cap,
                 permission_mode,
                 actor,
+                cluster,
                 detach,
                 json,
             } => programme_launch_command(&ProgrammeLaunchArgs {
@@ -3019,7 +3032,11 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 model: model.as_deref(),
                 budget_cap: budget_cap.as_deref(),
                 permission_mode: &permission_mode,
-                actor,
+                runs: match (cluster, actor) {
+                    (true, _) => ProgrammeRuns::Cluster,
+                    (false, true) => ProgrammeRuns::Actor,
+                    (false, false) => ProgrammeRuns::Here,
+                },
                 detach,
                 format: Format::from_json_flag(json),
             }),
@@ -3086,6 +3103,7 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 dir,
                 ready,
                 bumped,
+                no_cluster,
                 json,
             } => programme_capacity_command(
                 dir.as_deref(),
@@ -3094,6 +3112,11 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                     AskedFor::BumpedTicket
                 } else {
                     AskedFor::Map
+                },
+                if no_cluster {
+                    ClusterPool::Skip
+                } else {
+                    ClusterPool::List
                 },
                 Format::from_json_flag(json),
             ),

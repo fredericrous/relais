@@ -57,7 +57,8 @@ stale.
 
 `ticket sessions: 4 of 5 running`, the row under it, counts the live ticket sessions of
 every programme against the host session cap. It is the count `relais programme capacity`
-uses and the number of `ticket` rows `relais programme holders` lists. Above the cap it
+uses and the number of `ticket` rows `relais programme holders` lists, less the sessions
+launched into a cluster actor, which use none of the host. Above the cap it
 reads `ticket sessions: 10 of 5, over the cap`. When the claims cannot be read it says
 `ticket sessions: not counted`, and `--once` gives the reason on stderr. Every command
 that starts a ticket session asks for a place under this cap: the drive,

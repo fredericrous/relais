@@ -227,6 +227,11 @@ pub trait Launcher {
     fn start(&self, launch: &Launch) -> io::Result<Box<dyn Running>>;
     /// What runs the session, for messages.
     fn describe(&self) -> String;
+    /// Whether the program that runs the session can be run at all: what
+    /// tells a launcher that cannot be spawned from any other failed start.
+    fn can_spawn(&self) -> bool {
+        true
+    }
 }
 
 /// Waits for `running` to end, looking every `poll` and calling `tick`
