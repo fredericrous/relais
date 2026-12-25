@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 branch: prog/follow-ups/beige-pear-file-inbox-lines-as-tickets
 repos: [relais]
 ticket: relais:follow-ups/beige-pear-file-inbox-lines-as-tickets
@@ -238,6 +238,9 @@ kept reason.
 - 2026-12-25: only a `file in <slug>` line takes its name from the quoted
   segment; any other line takes its first clause. The dry run over duro-app
   showed quoted prose becoming the name. decided-by: agent (ADR-0080).
+- 2026-12-25: `GitInboxPort::branch_holding` replaces `ids::branch_holding`
+  here, because the latter reads a git failure as "no branch", which would file
+  a ticket twice. `ids.rs` stays unchanged, as the Non-goals say.
 
 ## After release
 
@@ -255,6 +258,13 @@ This needs the release, so this ticket files it as a leftover.
 ## Code review
 
 - relais: backend, lang:rust, unix, tui, architect
+
+## Implementation review
+
+- implementation-review: approve-with-changes at round 1, the Delta and the confirming Delta; every finding fixed.
+- backend, lang:rust, unix, tui: approve on the confirming Delta; every finding fixed.
+- architect: approve-with-changes; deliberate: the checked `branch_holding` copy stays, since `ids.rs` is a Non-goal; unifying the two is a leftover.
+- Delta about 568k tokens, 27 to 88 s per seat; confirming Delta about 293k tokens, 14 to 52 s per seat.
 
 ## Full reviews (reference)
 
