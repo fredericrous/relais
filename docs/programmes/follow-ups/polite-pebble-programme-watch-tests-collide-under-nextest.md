@@ -42,7 +42,7 @@ measured is about 30 s on a 5.5 min suite.
 
 ## Resolution
 
-gist: the tests shared the host's process table: each one's `pgrep -f` probe used the same pattern and found another's; the pattern now holds the pid.
+gist: the tests shared the host's process table: each one's `pgrep -f` probe used the same pattern and found another's; the pattern and the session ids now hold the pid.
 
 - **The shared resource.** `pgrep_works()` asked once per process whether
   `pgrep -f -- no-process-has-this-9f8e7d` exits 1. Its `OnceLock` kept the
@@ -53,10 +53,14 @@ gist: the tests shared the host's process table: each one's `pgrep -f` probe use
   Mac with `CI=1`, 20 of 29 failed in one nextest run, all with the probe's
   message. The CI log kept no message for its two failures; that they are this
   one rests on their 0.028 s, too short for the fixture, and on the local runs.
-- **The fix.** The pattern is `no-process-has-this-9f8e7d-<pid>-end`, and the
-  failure message says what `pgrep` answered. The test
-  `a_probe_does_not_match_another_test_process` holds it. 20 nextest runs and
-  20 `cargo test` runs in a row pass.
+- **The same table, a second way.** The session ids that `programme watch`
+  looks for with `pgrep` were fixed too. Two runs of the file at once on one
+  host failed 6 times out of 6, each reading the other's sessions as live.
+- **The fix.** The probe's pattern is `no-process-has-this-9f8e7d-<pid>-end`,
+  held by `a_probe_does_not_match_another_test_process`, and every session id
+  holds the pid. 20 nextest runs in a row, 20 `cargo test` runs in a row, 10
+  pairs of nextest runs at once and the whole suite once under nextest (4926
+  tests) pass.
 - **No silent skip.** The file's tests now fail, with or without `CI`, when
   `pgrep` or perl does not work, instead of returning early and passing. That
   early return had hidden the collision outside CI.

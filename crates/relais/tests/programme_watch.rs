@@ -101,8 +101,7 @@ struct World {
     root: PathBuf,
     state: PathBuf,
     config: PathBuf,
-    /// This test's session id: tests run in parallel, and one test's
-    /// `relais … --session <id>` would be another's live process.
+    /// This test's session id, from [`session_id`].
     session: String,
     children: Vec<Child>,
 }
@@ -137,7 +136,7 @@ impl World {
             root,
             state,
             config,
-            session: format!("0e1d2c3b-4a59-4687-9a1b-{:012x}", tag_number(tag)),
+            session: session_id(tag),
             children: Vec::new(),
         };
         let other = world.live_pid();
@@ -483,11 +482,20 @@ fn a_hung_pgrep_is_no_evidence() {
     assert!(world.claim_file().is_some(), "no evidence frees nothing");
 }
 
-/// A number from a test's tag, for its session id.
-fn tag_number(tag: &str) -> u64 {
-    tag.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+/// A session id only this test has on the host. `pgrep` looks for it in
+/// every process's arguments, so an id shared with another test, or with the
+/// same test of a suite run beside this one, reads as a live session. The
+/// tag comes first: messages shorten an id to its first group.
+fn session_id(tag: &str) -> String {
+    let hash = tag.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
         (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
-    }) & 0xffff_ffff_ffff
+    }) & 0xffff_ffff_ffff;
+    let pid = std::process::id();
+    format!(
+        "{:08x}-{:04x}-4687-9a1b-{pid:012x}",
+        hash >> 16,
+        hash & 0xffff
+    )
 }
 
 // --- drive-only t22: `--all`, `--resume` and the action log ---
@@ -740,7 +748,7 @@ fn a_resume_that_exits_non_zero_is_logged_failed_once_by_a_later_tick() {
         std::thread::sleep(Duration::from_millis(100));
     };
     // A root session's resume that failed too.
-    let root = "1f2e3d4c-5b6a-4798-8a7b-6c5d4e3f2a1b";
+    let root = &session_id("resume-fails-root");
     let roots = world.watch_dir().join("roots").join("resumes");
     std::fs::create_dir_all(&roots).expect("roots");
     std::fs::write(roots.join(format!("{root}-1.exit")), "143\n").expect("root exit");
@@ -1179,8 +1187,8 @@ fn an_attached_root_session_is_left_alone_and_listed() {
 #[test]
 fn a_stuck_relay_starts_one_fresh_session_and_a_drive_line_none() {
     let world = World::new("root-relay");
-    let relay = "1a2b3c4d-5e6f-4a1b-8c2d-3e4f5a6b7c8d";
-    let drive = "2a2b3c4d-5e6f-4a1b-8c2d-3e4f5a6b7c8d";
+    let relay = &session_id("root-relay-line");
+    let drive = &session_id("root-relay-drive");
     world.stuck_relay(relay, "implement docs/plans/x.md in alpha");
     world.stuck_relay(drive, "resume alpha p drive: t2");
 
@@ -1225,7 +1233,8 @@ fn a_stopped_orchestrator_starts_nothing_for_a_root_session() {
     world.register_in(gone, world.s(), &world.root.join("alpha"));
     world.state_line(world.s(), "working", gone, "sdk-cli");
     world.transcript(60);
-    world.stuck_relay("1a2b3c4d-5e6f-4a1b-8c2d-3e4f5a6b7c8d", "implement x");
+    let relay = session_id("root-stopped-relay");
+    world.stuck_relay(&relay, "implement x");
     let orchestrator = world.state.join("orchestrator");
     std::fs::create_dir_all(&orchestrator).expect("dir");
     std::fs::write(orchestrator.join("stop.json"), "{not json").expect("stop");
@@ -1239,7 +1248,10 @@ fn a_stopped_orchestrator_starts_nothing_for_a_root_session() {
         )),
         "{stderr}"
     );
-    assert!(stderr.contains("would relay 1a2b3c4d"), "{stderr}");
+    assert!(
+        stderr.contains(&format!("would relay {}", &relay[..8])),
+        "{stderr}"
+    );
     assert!(world.fake_runs(0).is_empty());
     assert!(world.log().is_empty());
     let (out, _) = world.watch_all(&["--end-dead", "--resume"], None);
@@ -1369,7 +1381,7 @@ fn a_waiting_headless_session_is_handed_to_one_model_run() {
 #[test]
 fn a_relay_whose_spawn_fails_is_retried_three_times_then_said_once() {
     let world = World::new("root-spawn-fails");
-    let relay = "1a2b3c4d-5e6f-4a1b-8c2d-3e4f5a6b7c8d";
+    let relay = &session_id("root-spawn-fails-relay");
     world.stuck_relay(relay, "implement x");
     let tick = || {
         world
@@ -1429,7 +1441,7 @@ fn past_downshift_all_the_root_runs_move_to_the_cheaper_model() {
         format!("{line}\n"),
     )
     .expect("state");
-    world.stuck_relay("1a2b3c4d-5e6f-4a1b-8c2d-3e4f5a6b7c8d", "implement x");
+    world.stuck_relay(&session_id("root-budget-relay"), "implement x");
 
     let (out, _) = world.watch_all(&["--end-dead", "--resume"], None);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
