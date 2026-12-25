@@ -1169,6 +1169,23 @@ fn a_hand_launch_at_the_cap_is_refused_and_keeps_the_drivers_claim() {
 }
 
 #[test]
+fn a_json_hand_launch_at_the_cap_prints_the_refusal_facts() {
+    let world = World::new("hand-full-json");
+    world.claim("t2", DRIVER);
+    let full = world.fill_the_host();
+    let out = world
+        .launch_by_hand(&["--detach", "--json"])
+        .envs(full)
+        .output()
+        .expect("relais runs");
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
+    let facts: Value = serde_json::from_slice(&out.stdout).expect("one JSON line");
+    assert_eq!(facts["stopped"], "host_full", "{facts}");
+    assert_eq!(facts["sessions"], 1, "{facts}");
+    assert_eq!(facts["cap"], 1, "{facts}");
+}
+
+#[test]
 fn a_launch_inside_a_pass_takes_no_second_place() {
     let world = World::new("pass-full");
     world.claim("t2", DRIVER);

@@ -308,6 +308,10 @@ fn host_refusal(
                 dir_argument(args.dir),
                 target.driver
             );
+            if args.format == Format::Json {
+                let facts = refused.facts(&target.repo, target.slug, target.id);
+                super::print_stdout(&format!("{facts}\n"))?;
+            }
             Some(CliOutcome::Blocked)
         }
     })
@@ -418,6 +422,8 @@ fn launch(args: &LaunchArgs<'_>, cap: HostCap) -> Result<CliOutcome, CliError> {
             return Ok(refused);
         }
     }
+    // Read again: the record and the claim date the start, not the wait.
+    let now = now_unix();
     let session_id = session::new_session_id().map_err(|cause| CliError::Operational {
         operation: "programme launch: a session id",
         cause: Box::new(cause),

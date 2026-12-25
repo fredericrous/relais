@@ -557,6 +557,9 @@ fn relaunch_with_no_slot_manager_has_one_place() {
     world.claim("t3", "sess-other");
     let out = world.relaunch_on("t2", &[("GREENGATE_HOST_SLOTS", "0")]);
     assert_host_full(&world, &out, 1, 1);
+    // The cap of 1 is the fallback, not the host's size.
+    let stderr = text(&out.stderr);
+    assert!(stderr.contains("relais: no host slots ("), "{stderr}");
 }
 
 #[test]
@@ -692,8 +695,10 @@ fn an_interrupt_during_the_wait_for_the_starts_lock_exits_130() {
         .stderr(std::process::Stdio::piped())
         .spawn()
         .expect("relais runs");
-    let stderr = BufReader::new(child.stderr.take().expect("stderr"));
+    // Kept open to the end: a closed stderr would fail the child's next line.
+    let mut stderr = BufReader::new(child.stderr.take().expect("stderr"));
     let waiting = stderr
+        .by_ref()
         .lines()
         .map(|line| line.expect("stderr"))
         .find(|line| line.contains("waiting up to"));
@@ -713,7 +718,10 @@ fn an_interrupt_during_the_wait_for_the_starts_lock_exits_130() {
         .expect("stdout")
         .read_to_string(&mut stdout)
         .expect("stdout");
-    assert_eq!(child.wait().expect("ends").code(), Some(130));
+    let mut rest = String::new();
+    stderr.read_to_string(&mut rest).expect("stderr");
+    assert_eq!(child.wait().expect("ends").code(), Some(130), "{rest}");
+    assert_eq!(rest, "");
     assert_eq!(stdout, "");
     assert!(!world.claimed(DRIVER), "no claim may be left");
     assert!(!world.fake_ran(), "nothing may start");

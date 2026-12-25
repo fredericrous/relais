@@ -436,28 +436,27 @@ struct TicketSessionsRead {
 }
 
 fn ticket_sessions() -> TicketSessionsRead {
-    greenlift_core::paths::state_dir()
-        .map_err(|error| error.to_string())
-        .and_then(|state_dir| ticket_sessions_in(&state_dir))
-        .map_or_else(
-            |why| TicketSessionsRead {
-                row: TicketSessionsView::NotCounted,
-                warning: Some(format!(
-                    "relais: warning: {why}; ticket sessions are not counted"
-                )),
-            },
-            |row| TicketSessionsRead { row, warning: None },
-        )
+    let uncounted = |why: &dyn std::fmt::Display| TicketSessionsRead {
+        row: TicketSessionsView::NotCounted,
+        warning: Some(format!(
+            "relais: warning: {why}; ticket sessions are not counted"
+        )),
+    };
+    match greenlift_core::paths::state_dir() {
+        Ok(state_dir) => match ticket_sessions_in(&state_dir) {
+            Ok(row) => TicketSessionsRead { row, warning: None },
+            Err(error) => uncounted(&error),
+        },
+        Err(error) => uncounted(&error),
+    }
 }
 
 /// The live `work` claims `programme capacity` counts, against its cap. It
 /// prints nothing: the live viewer calls it behind its full screen, and
 /// [`pool_sources`] has said any ignored setting.
-fn ticket_sessions_in(state_dir: &Path) -> Result<TicketSessionsView, String> {
+fn ticket_sessions_in(state_dir: &Path) -> Result<TicketSessionsView, claim::ClaimError> {
     let now = chrono::Utc::now().timestamp();
-    let live = claim::Store::in_state_dir(state_dir)
-        .live_work_claims(now)
-        .map_err(|error| error.to_string())?;
+    let live = claim::Store::in_state_dir(state_dir).live_work_claims(now)?;
     let (settings, _) = slot_settings();
     let (headroom, _) = session_headroom(&settings);
     let cap = capacity::host_cap(slot_cap(&settings).ok(), headroom);

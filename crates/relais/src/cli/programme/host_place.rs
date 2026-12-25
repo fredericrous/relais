@@ -14,7 +14,7 @@ use greenlift_programme::programme::claim::{self, ClaimKey};
 use greenlift_programme::programme::orchestrator;
 use serde_json::{json, Value};
 
-use super::capacity::{read_load_gate, read_slots};
+use super::capacity::{no_slots_lines, read_load_gate, read_slots};
 use super::{claim_io, now_unix, CliError};
 use crate::cli::host_slots::{session_headroom, slot_settings, NoSlots};
 
@@ -165,7 +165,14 @@ pub(super) fn ask(
         headroom,
         load_gate: read_load_gate(&settings),
     };
-    Ok(match refusal(host, slots.as_ref().map_err(NoSlots::why)) {
+    let refused = refusal(host, slots.as_ref().map_err(NoSlots::why));
+    if let (Some(Refusal::HostFull { .. }), Err(no_slots)) = (refused, &slots) {
+        // The cap is the fallback, not the host's size: say so.
+        for line in no_slots_lines(no_slots) {
+            eprintln!("{line}");
+        }
+    }
+    Ok(match refused {
         Some(refused) => Asked::Refused(refused),
         None => Asked::Place(lock),
     })

@@ -63,10 +63,11 @@ impl Pass<'_> {
             if let Some(entry) = self.events.events.get_mut(&key) {
                 entry.place_released = true;
             }
-            self.events.release(&ticket, refused_at);
-            self.report.say(format!(
-                "released {ticket}: no host place; starts when one is free"
-            ));
+            if self.events.release(&ticket, refused_at) {
+                self.report.say(format!(
+                    "released {ticket}: no host place; starts when one is free"
+                ));
+            }
         }
         if self.dry_run {
             return;

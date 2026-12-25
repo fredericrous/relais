@@ -2564,6 +2564,37 @@ fn live_claims(world: &World) -> u32 {
         .expect("claims")
 }
 
+/// The `ticket sessions` row of `slots --once` on a host of 3 slots.
+fn slots_ticket_sessions(world: &World) -> String {
+    let out = world
+        .relais()
+        .args(["slots", "--once"])
+        .env("GREENGATE_HOST_SLOTS", "3")
+        .output()
+        .expect("relais runs");
+    let frame = text(&out.stdout);
+    frame
+        .lines()
+        .find(|line| line.starts_with("ticket sessions"))
+        .unwrap_or_else(|| panic!("{frame}\n{}", text(&out.stderr)))
+        .to_string()
+}
+
+/// The `ticket` rows `programme holders` lists.
+fn ticket_holders(world: &World) -> usize {
+    let out = world
+        .command(&["holders", "--json"])
+        .output()
+        .expect("relais runs");
+    let listed: Value = serde_json::from_slice(&out.stdout).expect("holders json");
+    listed["holds"]
+        .as_array()
+        .expect("holds")
+        .iter()
+        .filter(|hold| hold["kind"] == "ticket")
+        .count()
+}
+
 #[test]
 fn a_backlog_of_relaunches_stays_under_the_session_cap() {
     let world = World::new("relaunch-backlog");
@@ -2621,6 +2652,13 @@ fn a_backlog_of_relaunches_stays_under_the_session_cap() {
         assert!(live_claims(&world) <= 5, "{stdout}");
         world.wait_for_runs_gone();
         assert!(live_claims(&world) <= 5, "{stdout}");
+        if passes == 1 {
+            assert_eq!(
+                slots_ticket_sessions(&world),
+                "ticket sessions: 5 of 5 running"
+            );
+            assert_eq!(ticket_holders(&world), 5);
+        }
         // The second pass sees a full host; from then on the running
         // sessions finish and close their tickets after every pass.
         if passes < 2 {

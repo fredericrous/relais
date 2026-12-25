@@ -387,7 +387,7 @@ fn event_runs_row(runs: EventRunsView, surface: Surface, width: usize) -> Vec<Ce
     line(&text, style, width)
 }
 
-fn ticket_sessions_row(sessions: TicketSessionsView, width: usize) -> Vec<Cell> {
+fn ticket_sessions_row(sessions: TicketSessionsView, surface: Surface, width: usize) -> Vec<Cell> {
     let (text, style) = match sessions {
         TicketSessionsView::Counted { live, cap } => {
             let tail = if live > cap {
@@ -403,7 +403,11 @@ fn ticket_sessions_row(sessions: TicketSessionsView, width: usize) -> Vec<Cell> 
             (format!("ticket sessions: {live} of {cap}{tail}"), style)
         }
         TicketSessionsView::NotCounted => {
-            ("ticket sessions: not counted".to_string(), Style::Yellow)
+            let mut text = "ticket sessions: not counted".to_string();
+            if surface != Surface::Once && text.len() + UNREADABLE_HINT.len() <= width {
+                text.push_str(UNREADABLE_HINT);
+            }
+            (text, Style::Yellow)
         }
     };
     line(&text, style, width)
@@ -559,10 +563,11 @@ pub(crate) fn frame(
         .chain(
             context
                 .ticket_sessions
-                .map(|sessions| ticket_sessions_row(sessions, width)),
+                .map(|sessions| ticket_sessions_row(sessions, context.surface, width)),
         )
         .collect();
-    if !body.is_empty() {
+    let counts = body.len();
+    if counts > 0 {
         body.push(blank(width));
     }
     for (index, pool) in pools.iter().enumerate() {
@@ -572,6 +577,11 @@ pub(crate) fn frame(
         body.extend(pool_lines(pool, context, width));
     }
     let rows_for_body = height - 2;
+    // On a short screen the blank gives its row to the pool's reason and
+    // outside rows.
+    if counts > 0 && body.len() > rows_for_body {
+        body.remove(counts);
+    }
     if body.len() > rows_for_body {
         let shown = rows_for_body - 1;
         let more = body.len() - shown;
@@ -1169,6 +1179,38 @@ mod tests {
         let rows = with_event_runs(&[pool(3, vec![], queue)], (40, 8), event_runs(4, 5, 0));
         assert_eq!(rows.len(), 8);
         assert_eq!(text(&rows)[1], "event runs: 4 of 5 running");
+    }
+
+    #[test]
+    fn a_short_screen_keeps_both_counts_and_the_outside_row() {
+        let queue = (0..17).map(|n| waiting(n, "r", 1)).collect();
+        let mut context = context(GlyphSet::Ascii);
+        context.event_runs = event_runs(4, 5, 0);
+        context.ticket_sessions = Some(TicketSessionsView::Counted { live: 4, cap: 5 });
+        context.outside = Some(2);
+        let mut shut = pool(3, vec![], queue);
+        shut.admission = Admission::Shut {
+            load: 36.0,
+            limit: 14,
+        };
+        let rows = text(&frame(&[shut], &context, (40, 8)));
+        assert_eq!(rows[1], "event runs: 4 of 5 running");
+        assert_eq!(rows[2], "ticket sessions: 4 of 5 running");
+        assert_eq!(rows[4], "  3 free, shut: load 36 >= 14");
+        assert_eq!(rows[5], "  outside slots: 2 cargo commands");
+        assert!(rows[6].starts_with('+'), "{rows:?}");
+    }
+
+    #[test]
+    fn uncounted_ticket_sessions_point_the_live_viewer_to_once() {
+        let mut context = context(GlyphSet::Ascii);
+        context.surface = Surface::Live;
+        context.ticket_sessions = Some(TicketSessionsView::NotCounted);
+        let rows = text(&frame(&[pool(1, vec![], vec![])], &context, (80, 24)));
+        assert_eq!(
+            rows[1],
+            "ticket sessions: not counted (see relais slots --once)"
+        );
     }
 
     #[test]
