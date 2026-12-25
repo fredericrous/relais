@@ -131,8 +131,9 @@ Held, with reasons:
   c35e8e46 and closed on a relaunch; t50 had it on 1b908071 and closed too.)
 - [t57](t57-relais-runs-inside-an-actor.md): hitl. The actor image's relais
   grant (rebuild with `origin` set) needs the person's recorded yes.
-- [t58](t58-drive-launches-into-the-cluster.md) waits on t56 and homelab
-  an-t284; [t59](t59-actor-launcher-for-any-forgejo-repo.md) waits on t58.
+- [t58](t58-drive-launches-into-the-cluster.md): the code is released in
+  v0.125.0; the live proof waits on the person's `[drive.cluster.homelab]`
+  entry (steps in its Handoff); [t59](t59-actor-launcher-for-any-forgejo-repo.md) waits on t58.
 
 Steps only the person can run:
 - Confirm the installed orchestrator job runs `programme tick` (t27). Not
