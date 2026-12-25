@@ -164,8 +164,8 @@ impl Pass<'_> {
 
     /// The repository's approved or standing, unpaused maps. A map that cannot
     /// be read counts as driven, so its branches wait for a pass that reads it;
-    /// `None` when the maps cannot all be listed (a failed listing, a note of
-    /// something skipped, or a worktree's maps out of files), since a map missing from the set would
+    /// `None` when the maps cannot all be listed (a failed listing, or a
+    /// worktree or origin's view skipped), since a map missing from the set would
     /// hand its branches to `follow-ups`.
     fn driven_slugs(&self) -> Option<BTreeSet<String>> {
         let listed = match load::programmes_of(self.gate, &self.disk.repo_dir) {
@@ -175,12 +175,14 @@ impl Pass<'_> {
                 return None;
             }
         };
-        // A note is a worktree skipped or origin's view not read: a map may be
-        // missing from the set.
-        for note in &listed.notes {
-            eprintln!("relais: {}: {note}", self.slug);
-        }
-        if !listed.out_of_files.is_empty() || !listed.notes.is_empty() {
+        // Each unreadable map has one note or one out-of-files entry, and is
+        // counted as driven below. A note beyond those is a worktree skipped or
+        // origin's view not read: a map may be missing from the set.
+        let extra = listed.notes.len() + listed.out_of_files.len() > listed.unreadable.len();
+        if extra {
+            for note in &listed.notes {
+                eprintln!("relais: {}: {note}", self.slug);
+            }
             eprintln!(
                 "relais: {}: not every map was listed; other maps' stranded branches wait",
                 self.slug

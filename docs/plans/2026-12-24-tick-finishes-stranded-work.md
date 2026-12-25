@@ -328,6 +328,17 @@ the rest is in the Decision log.
     discard's line (`act.rs:332`), the `run_events` comment, and the open ticket's hold keyed
     without its head, for the Decision log.
 
+### Delta round 4
+
+Tree `f692225971c4`: lang:rust and tui `approve`; implementation-review,
+backend and unix `approve-with-changes`, fixed on this tree: an unreadable map
+again counts as driven and holds back only its own branches; `driven_slugs` is
+`None` only for a note or an out-of-files worktree beyond the unreadable maps (a
+skipped worktree, origin's view not read), and then says why; `read_again`
+suggests the fetch only for a failed `git fetch`. Not tested: `driven_slugs`
+with an unreadable map or a skipped worktree (a map with broken front matter
+still lists, as not driven).
+
 ### Delta round 3
 
 Tree `f85255c5c55a`: lang:rust, backend and unix `approve`;

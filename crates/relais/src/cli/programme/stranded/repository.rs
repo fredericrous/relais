@@ -147,7 +147,7 @@ fn store(
 /// names one, rather than this pass again.
 fn read_again(context: &Context, selected: &Selected, reason: &str) -> String {
     let dir = shell_quote(&selected.dir.display().to_string());
-    if reason.starts_with("git ") || reason.starts_with("git:") {
+    if reason.starts_with("git fetch") {
         format!("git -C {dir} fetch origin")
     } else if reason.starts_with("gh ") || reason.starts_with("gh:") {
         format!("(cd {dir} && gh pr list --state all --limit 5)")
