@@ -102,7 +102,10 @@ impl Book {
             ResourceId::Seat { dispatch, .. } if dispatch.starts_with("settle:") => {
                 self.release(shared, log, dispatch, &reservation.seat)
             }
-            ResourceId::Seat { .. } | ResourceId::Ticket { .. } | ResourceId::Intent(_) => true,
+            ResourceId::Seat { .. }
+            | ResourceId::Ticket { .. }
+            | ResourceId::Intent(_)
+            | ResourceId::Event { .. } => true,
         }
     }
 

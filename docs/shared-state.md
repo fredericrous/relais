@@ -4,7 +4,8 @@ relais keeps one ledger per node. A few things cannot be per node once
 several nodes run work: the machine's trust and spending settings, the
 daily spend cap, coordinator seats, the claims on programme tickets and
 successor intents, decision answers, the learned registry's active pointer,
-the schema version, and the append-only rows other nodes read. The
+the schema version, the append-only rows other nodes read, and the rows a
+fleet of ticks shares ([below](#fleet-rows)). The
 `relais::shared_state` module names those operations as one trait,
 `SharedState`. Everything else stays on the node.
 
@@ -116,6 +117,63 @@ rollback`, a note in the learning cycle): nothing run on this node moves
 past it until the artifact is stored here or another node moves the
 shared pointer. A failure to read the node's own artifact files is that
 error, not a refusal.
+
+## Fleet rows
+
+The ticks of several nodes (ADR-0122) share a record on each programme
+ticket and event, each node's beat, each node's spend per day, and one
+control row. No relais command calls these methods yet, so one node behaves
+as before. `LocalState` answers `Shared::NodeDecides` (`claim_event`:
+`TicketAnswer::NodeDecides`) to every one and keeps nothing. A primary
+stores and fences; which state may follow which is the tick's rule. An
+unreachable primary is `Unreachable` on every call, reads included: nothing
+is answered from a cache. All ten methods are required, so a client that
+lacks one does not compile.
+
+| Method | Answers | Rule |
+|---|---|---|
+| `resume(lease)` | the lease at the current epoch | below |
+| `claim_event(request)` | `TicketAnswer` | `claim_ticket`'s rule on `ResourceId::Event { repo_key, slug, key }`, for 30 minutes; `release_ticket` gives it back, `resume` extends it, `renew_tickets` and `release_tickets` leave it alone |
+| `write_fleet_row(lease, record)` | nothing | replaces the record; a lease that is not current is `LeaseLost` and changes nothing; a seat or intent lease is `Refused` |
+| `fleet_rows(repo_key, slug)` | the rows and the primary's `now` | the programme's tickets and events that have a lease or a record, in byte order of the resource (events before tickets) |
+| `beat_node(beat)` | nothing | replaces the node's beat, stamped by the primary's clock |
+| `fleet_nodes()` | every node's last beat and `now` | |
+| `record_day_spend(node, day, spent)` | what is kept | keeps the larger of the stored and the given |
+| `fleet_day_spend(day)` | one figure per node | sorted by node |
+| `fleet_control()` | revision and settings | revision 0 and all empty when never written |
+| `swap_fleet_control(expected, settings)` | the next revision | writes when the revision still is `expected`; else `CasConflict` naming both |
+
+A `/` in a slug, ticket id or event key is `Refused` (by `fleet_rows`,
+`claim_event` and `write_fleet_row`). A `UtcDay` is built only by parsing
+`YYYY-MM-DD`.
+
+A row is attached to the ticket's lease, not to a second one: holder, epoch
+and expiry are the lease's. `hold` is `None` once released and stays when the
+hold merely lapsed, so a takeover sees who had it. `written` is `None` for a
+row claimed and not yet written, and its `state_since` moves only when the
+record's `state` changes. A tick reads `fleet_rows` first, claims only a row it means to start or fold, reads it again under its lease, and
+gives the lease back if it changed. It never claims just to read: that ends
+the previous holder's `resume`.
+
+**`resume`** extends a hold by its full TTL when the row's current holder is
+the lease's holder, it is not released, and no other holder has had it since
+the lease's epoch; it answers the row's current epoch. A holder's own
+re-claim bumps the epoch without losing the hold, and a lapsed hold nobody
+took is resumed. So is a row its holder released and then claimed again, with
+no other holder in between: the lease from before the release answers the new
+epoch. Taken over, taken over and released, or released by its own holder and
+not claimed again is `LeaseLost`. A seat or intent is `Refused`. `write_fleet_row` may
+answer `LeaseLost` only because of such a re-claim: resume and write again.
+Only `resume`'s `LeaseLost` means the hold is lost.
+
+**`repo_key` must be equal on every node.** The shared rows take any string,
+and `claim::repo_key` hashes the checkout's local path, so two hosts would
+give one ticket two keys: the caller passes a key that is the same
+everywhere.
+
+**Upgrade every node first.** `relais programme holders` prints an event
+hold as kind `event`, which an older relais cannot decode: every node runs
+v0.124.0 before the first `claim_event`.
 
 ## Settings writes
 
@@ -381,7 +439,8 @@ stderr stay empty: a second exception to "stdout is never empty".
   end gives back its work holds, publish replays idempotently by node and
   sequence, and a fresh state is online and empty. A primary runs
   `run_all_with_clock(make, advance)` instead: it adds the checks only a
-  primary holds to (a decision grant lapses).
+  primary holds to (a decision grant lapses, and the [fleet rows](#fleet-rows),
+  in `conformance::fleet_rows`).
 - The programme claims have two session-wide operations beside the
   per-ticket ones, `renew_tickets` and `release_tickets` (every `work` hold
   of one holder, for a resumed session and a session end). The hook calls them with no

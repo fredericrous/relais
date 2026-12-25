@@ -83,7 +83,7 @@ code:
 
 ### cli:relais programme holders
 
-**Trigger.** A person or agent asks who holds what: which session or node holds each seat, ticket or intent, at which epoch, renewed when.
+**Trigger.** A person or agent asks who holds what: which session or node holds each seat, ticket, intent or event, at which epoch, renewed when.
 **Outcome.** The shared state's own list and this node's claim files are merged into one row per hold, with its source; when the shared state cannot give the whole list the view says it is local only and why, and still exits 0.
 
 ### cli:relais programme watch
