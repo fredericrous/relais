@@ -57,7 +57,7 @@ Plan: `docs/plans/2026-12-25-launch-waits-for-repository.md`.
 
 2026-12-25, judgement run of the tick: the hand-applied candidate is accepted
 (decided-by: agent, ADR-0080). It was reviewed twice, and all nine checks of
-#1412 passed on `6fc03d2a09`'s and `210afafcb7`'s patches, rebased unchanged.
+#1412 passed on three heads with these same patches, the last `210afafcb7`.
 What is left is the merge:
 
 - #1416 (t58, launches into a cluster actor) landed first and conflicts in
@@ -68,7 +68,7 @@ What is left is the merge:
   launch into a cluster actor. Then run the launch, relaunch, repos and clear
   tests, and the reviews on the delta, since the patch changes.
 - `a_full_laptop_leaves_the_cluster_seats_free` failed twice in CI on macOS
-  here (jobs 160268923833 and 160309232909). It is lyric-shore's flake, not
-  this branch's: rerun the job.
+  here (jobs 160268923833 and 160309232909). It is lyric-shore's flake, seen
+  on `main` too (job 160264381468), not this branch's: rerun the job.
 - The leftovers of the first session are filed; do not list them again.
 - Remove this section when the pull request merges.
