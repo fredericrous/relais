@@ -50,7 +50,7 @@ PR 2517 for the launcher's exit 75). The live proof, Phase 7, is what is left.
 It waits on the person: machine.toml needs the cluster settings, and a guard keeps
 agents from writing that file.
 
-1. Install a relais release that holds this change first: relais 0.123.0 and older
+1. Install a relais release that holds this change first: relais 0.124.0 and older
    refuse a machine.toml with `[drive.cluster]`.
 2. The person adds to `~/.config/relais/machine.toml`:
 
