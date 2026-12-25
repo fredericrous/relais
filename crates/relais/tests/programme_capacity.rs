@@ -798,8 +798,8 @@ fn a_full_cluster_pool_leaves_the_laptop_slots_free() {
     assert_eq!(answer["cluster"]["cap"], 2);
     assert_eq!(answer["cluster"]["running"], 2);
     assert_eq!(answer["cluster"]["free"], 0);
-    // The laptop pool is its own: cap 3, nothing held.
-    assert_eq!(answer["free"], 3);
+    // The laptop pool is its own: cap 3 plus the 2 session places, nothing held.
+    assert_eq!(answer["free"], 5);
 }
 
 #[test]
@@ -818,7 +818,8 @@ fn a_full_laptop_leaves_the_cluster_seats_free() {
         .output()
         .expect("relais runs");
     let answer: Value = serde_json::from_slice(&out.stdout).expect("json");
-    assert_eq!(answer["free"], 0, "{answer}");
+    // The laptop's slots are all held; the cluster's seats are counted apart.
+    assert_eq!(answer["pools"][0]["held_by_others"], 3, "{answer}");
     assert_eq!(answer["cluster"]["free"], 1, "{answer}");
 }
 
@@ -841,7 +842,7 @@ fn a_cluster_that_cannot_be_listed_has_no_free_seat() {
         "{}",
         text(&out.stderr)
     );
-    assert_eq!(answer["free"], 3);
+    assert_eq!(answer["free"], 5);
 }
 
 #[test]
