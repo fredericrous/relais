@@ -10,11 +10,12 @@ repos = ["relais"]
 ## Question
 
 Every path that starts a ticket session (the drive, `relais programme launch`
-and `relaunch`) and every event model run asks the host's caps and the
-1-minute load first (ADR-0021, ADR-0022, ADR-0024). None asks about memory. On 2026-12-23 about 15:20 this Mac (12 threads, 32 GB) had 15 of
-16 GB of swap in use and still reading back, with 15 ticket sessions up. The
-person then asked for an admission rule based on measured facts: queue, memory
-and swap, idle CPU, disk; never the load average.
+and `relaunch`) and the drive's event model runs ask the host's caps and the
+1-minute load first (ADR-0021, ADR-0022, ADR-0024). None asks about memory. On
+2026-12-23 about 15:20 this Mac (12 threads, 32 GB) had 15 of 16 GB of swap in
+use and still reading back, with 15 ticket sessions up. The person then asked
+for an admission rule based on measured facts: queue, memory and swap, idle
+CPU, disk; never the load average.
 
 The next day the person set the cap (slot cap + 2) and the stop while load
 shuts the slots, so most of that request is answered or replaced. What is
