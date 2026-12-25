@@ -934,8 +934,11 @@ mod tests {
         let scratch = short_temp_dir("claim-signal");
         let store = Store::in_state_dir(&scratch);
         let holder = BusyHolder::start(&store);
+        let started = Instant::now();
         let ended = store.lock_within(&key(), STALL, QUEUE_WAIT, 1_000, || true);
+        let took = started.elapsed();
         holder.stop();
+        assert!(took >= STALL, "{took:?}");
         assert_eq!(state_of(ended), LockState::Interrupted);
     }
 

@@ -289,7 +289,7 @@ code:
 - A forge that cannot be reached makes `new-ticket` exit 23 and write nothing; it never falls back to an unproven id.
 - A bare pair that names no ticket, or several, exits 24 and lists what it found.
 - A rename never re-points an existing ref and never changes a remote branch or pull request.
-- A SIGINT or SIGTERM to `programme tick` or `drive` ends the read probe under way (`launches`, `frontier`, `capacity`, and the hourly reap's `launches`) at once, and the command exits 130 or 143. A map cut while being prepared is `skipped: interrupted`, not failed, and a cut reap is `interrupted` in `reap.log`. A claim, launch or release under way finishes first, and nothing more is started.
+- A SIGINT or SIGTERM to `programme tick` or `drive` ends the read probe under way (`launches`, `frontier`, `capacity`, and the hourly reap's `launches`) at once, and the command exits 130 or 143. A map cut while being prepared is `skipped: interrupted`, not failed, and a cut reap is `interrupted` in `reap.log`. A claim, launch or release under way finishes first, and nothing more is started; one still waiting for a busy claim lock gives up once it has waited 2 s.
 
 ## Notes
 
