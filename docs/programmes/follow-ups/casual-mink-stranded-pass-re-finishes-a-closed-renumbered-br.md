@@ -28,8 +28,9 @@ and #1192 refiled.
 
 In `crates/greenlift-programme/src/programme/stranded`:
 
-- `probe.rs` `ticket()` reads `docs/programmes/<slug>/<id>.md` at the
-  branch head first, and the base only when the head has no such file. At
+- `probe.rs` `ticket()` takes the status of `docs/programmes/<slug>/<id>.md`
+  from the branch head's copy, and from the base's only when the head has
+  no such file (the base is always read too, for `held:` reasons). At
   the head, the branch's own copy of the file exists and says
   `status = "open"`. The base has no file at that path, because the ticket
   was filed there as f230. So `ticket_open` is `Some(true)`, read from a
