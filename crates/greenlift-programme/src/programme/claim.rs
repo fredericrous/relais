@@ -20,7 +20,8 @@ pub use rules::{
     Unreadable, FUTURE_SKEW_SECS, UNPARSEABLE_HOLD_SECS, WORK_HOLD_SECS,
 };
 pub use store::{
-    now_unix, Acquired, ClaimError, Event, Pass, Released, SlugLock, Store, Taken, LOCK_WAIT,
+    now_unix, Acquired, ClaimError, Event, LockState, Pass, Released, SlugLock, Store, Taken,
+    LOCK_WAIT,
 };
 
 use rules::{eligible, order_destinations, unheld_afk, Destination};
@@ -602,6 +603,19 @@ mod tests {
             fixture.store.held_ids(&key, after).unwrap(),
             ["t1".to_string()].into_iter().collect()
         );
+    }
+
+    #[test]
+    fn a_refresh_at_the_time_a_claim_was_written_does_not_ask_for_its_lock() {
+        let fixture = fixture("refresh-same");
+        let lock = fixture.store.lock(&key_of("p"), LOCK_WAIT, NOW).unwrap();
+        lock.claim_work("t1", "a", "/r", Contest::Refuse, NOW)
+            .unwrap();
+        // The lock is still held: a pass that asked for it would skip `p`.
+        let same = fixture.store.refresh_session_once("a", NOW).unwrap();
+        assert_eq!((same.done, same.skipped), (0, 0));
+        let later = fixture.store.refresh_session_once("a", NOW + 1).unwrap();
+        assert_eq!((later.done, later.skipped), (0, 1));
     }
 
     #[test]

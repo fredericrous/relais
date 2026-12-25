@@ -745,11 +745,15 @@ mod home_drift_warning_tests {
             (
                 NodeError::Claim(greenlift_programme::programme::claim::ClaimError::LockTimeout {
                     path: "/p/.lock".into(),
+                    waited: std::time::Duration::from_secs(2),
+                    state: greenlift_programme::programme::claim::LockState::Stuck,
                 }),
                 format!(
                     "claiming: {}",
                     greenlift_programme::programme::claim::ClaimError::LockTimeout {
-                        path: "/p/.lock".into()
+                        path: "/p/.lock".into(),
+                        waited: std::time::Duration::from_secs(2),
+                        state: greenlift_programme::programme::claim::LockState::Stuck,
                     }
                 ),
                 CliOutcome::OperationalFailure,

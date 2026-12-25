@@ -459,10 +459,61 @@ fn a_lock_that_stays_held_exits_1_naming_the_lock_and_the_retry() {
     // (the programme skill's Drive section); a rewording turns every lock
     // wait into a stop.
     assert!(stderr.contains("stayed held for"), "{stderr}");
+    assert!(!stderr.contains("waiting for the claim lock"), "{stderr}");
     assert!(
         stderr.contains("next: relais programme claim p t1"),
         "{stderr}"
     );
+}
+
+/// A claim that waits behind another writer whose claims do get written is
+/// served, however long past the stall, and says once what it waits for.
+#[test]
+fn a_claim_behind_a_busy_lock_is_served_and_says_once_that_it_waits() {
+    use std::io::{BufRead, BufReader};
+    const WAITING: &str = "waiting for the claim lock";
+    let world = World::new("busy-lock");
+    world.programme("alpha", "p", &[("t1", "afk", None), ("t2", "afk", None)]);
+    let store = Store::in_state_dir(&world.state);
+    let now = claim::now_unix();
+    let lock = store
+        .lock(&world.claim_key("alpha", "p"), claim::LOCK_WAIT, now)
+        .expect("lock");
+    let dir = world.root.join("alpha");
+    let mut claimant = world
+        .command(&["claim", "p", "t1", "--session", "waits", "--dir"])
+        .arg(&dir)
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawns");
+    let stderr = claimant.stderr.take().expect("piped");
+    let (said, lines) = std::sync::mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        for line in BufReader::new(stderr).lines() {
+            let _ = said.send(line.expect("utf8")); // the test may have failed
+        }
+    });
+    // The holder writes until the claimant says it waits, however long the
+    // claimant takes to start; a claimant that gives up ends the lines.
+    let mut heard = Vec::new();
+    while !heard.iter().any(|line: &String| line.contains(WAITING)) {
+        lock.claim_work("t2", "holder", "/r", claim::Contest::Refuse, now)
+            .expect("claim_work");
+        match lines.recv_timeout(std::time::Duration::from_millis(50)) {
+            Ok(line) => heard.push(line),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                panic!("the claimant ended without waiting: {heard:?}")
+            }
+        }
+    }
+    drop(lock);
+    let status = claimant.wait().expect("claimant");
+    reader.join().expect("reader");
+    heard.extend(lines.iter());
+    assert_eq!(status.code(), Some(0), "{heard:?}");
+    let waits = heard.iter().filter(|line| line.contains(WAITING)).count();
+    assert_eq!(waits, 1, "{heard:?}");
 }
 
 #[test]
