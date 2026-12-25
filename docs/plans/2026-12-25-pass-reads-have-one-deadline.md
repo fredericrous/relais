@@ -178,6 +178,13 @@ One PR carries the three phases.
   recorded in the Resolution; the same pass with
   `RELAIS_DRIVE_READS_WALL_SECS=1` prints the failure line and exits 1.
 
+Results, 2026-12-25: the unit tests pass (`programme::drive`: 126;
+`gitgate`, fetch and cut tests: 19). The end-to-end test passed 20 of 20 runs
+under `scripts/under-load.sh 4`, 18 to 23 s each. The dry-run pass of
+`fleet-orchestrator` took 23 s at load 10 to 19; with
+`RELAIS_DRIVE_READS_WALL_SECS=1` it ended in 1.2 s with the failure line
+(`cut at the map`) and exit 1.
+
 ## Implementation review
 
 - Round 1, tree 7ea4e18c4d12: implementation-review (opus, 162k, 77 s),
