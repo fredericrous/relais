@@ -1224,10 +1224,10 @@ fn a_waiting_hand_launch_leaves_the_starts_lock_free() {
     assert!(child.wait().expect("ends").success());
 }
 
-#[test]
-fn a_stop_set_during_the_wait_for_the_starts_lock_starts_nothing() {
-    let world = World::new("hand-stopped-waiting");
-    world.claim("t2", DRIVER);
+/// Runs a hand launch while the test holds `starts.lock`, calls `meanwhile`
+/// once it says it waits, then lets the lock go: what it printed on stderr,
+/// and its end.
+fn launch_through_the_starts_wait(world: &World, meanwhile: impl FnOnce()) -> (String, Output) {
     let dir = world.state.join("orchestrator");
     std::fs::create_dir_all(&dir).expect("orchestrator dir");
     let held = greenlift_core::procs::LockFile::try_acquire_private(&dir.join("starts.lock"))
@@ -1245,21 +1245,30 @@ fn a_stop_set_during_the_wait_for_the_starts_lock_starts_nothing() {
         let read = std::io::BufRead::read_line(&mut stderr, &mut said).expect("stderr");
         assert!(read > 0, "it never waited: {said}");
     }
-    greenlift_programme::programme::orchestrator::write_stop(
-        &world.state,
-        &greenlift_programme::programme::orchestrator::Stop {
-            source: greenlift_programme::programme::orchestrator::Source::Person,
-            reason: "maintenance".to_string(),
-            at: String::new(),
-            day: String::new(),
-            spend_micros: None,
-            ceiling_micros: None,
-        },
-    )
-    .expect("stop");
+    meanwhile();
     drop(held);
     std::io::Read::read_to_string(&mut stderr, &mut said).expect("stderr");
-    let out = child.wait_with_output().expect("ends");
+    (said, child.wait_with_output().expect("ends"))
+}
+
+#[test]
+fn a_stop_set_during_the_wait_for_the_starts_lock_starts_nothing() {
+    let world = World::new("hand-stopped-waiting");
+    world.claim("t2", DRIVER);
+    let (said, out) = launch_through_the_starts_wait(&world, || {
+        greenlift_programme::programme::orchestrator::write_stop(
+            &world.state,
+            &greenlift_programme::programme::orchestrator::Stop {
+                source: greenlift_programme::programme::orchestrator::Source::Person,
+                reason: "maintenance".to_string(),
+                at: String::new(),
+                day: String::new(),
+                spend_micros: None,
+                ceiling_micros: None,
+            },
+        )
+        .expect("stop");
+    });
     assert_eq!(out.status.code(), Some(3), "{said}");
     assert!(
         said.contains("orchestrator stopped (person): maintenance"),
@@ -1468,4 +1477,16 @@ fn exit_75_reads_as_unstarted_only_on_a_cluster_record() {
             "{plain}"
         );
     }
+}
+
+#[test]
+fn a_pause_set_during_the_wait_for_the_starts_lock_starts_nothing() {
+    let world = World::new("hand-paused-waiting");
+    world.claim("t2", DRIVER);
+    let (said, out) =
+        launch_through_the_starts_wait(&world, || world.front_matter(PAUSED_UNTIL_2999));
+    assert_eq!(out.status.code(), Some(8), "{said}");
+    assert!(said.contains("released the claim of sess-driver"), "{said}");
+    assert_eq!(world.launch_files(), 0);
+    assert!(!world.fake_ran(), "nothing may start");
 }

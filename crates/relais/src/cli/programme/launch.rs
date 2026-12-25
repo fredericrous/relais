@@ -53,6 +53,8 @@ pub(crate) struct LaunchArgs<'a> {
     /// claim stays with the session until a later pass reads its end.
     pub(crate) detach: bool,
     pub(crate) format: Format,
+    /// The command that asks again, when it is not this launch as given.
+    pub(crate) retry: Option<&'a str>,
 }
 
 /// Where `launch` was told the session runs.
@@ -334,9 +336,13 @@ pub(super) fn launch_counted(args: &LaunchArgs<'_>) -> Result<CliOutcome, CliErr
     launch(args, HostCap::Counted)
 }
 
-/// The launch command repeating the flags it was given.
+/// The caller's own retry, else the launch command repeating the flags it was
+/// given.
 fn retry_as_given(args: &LaunchArgs<'_>, id: &str, driver: &str) -> String {
     use super::shell_quote;
+    if let Some(retry) = args.retry {
+        return retry.to_string();
+    }
     let mut retry = format!(
         "relais programme launch {} {id}{} --driver {driver}",
         args.slug,
@@ -369,25 +375,26 @@ fn retry_as_given(args: &LaunchArgs<'_>, id: &str, driver: &str) -> String {
 }
 
 /// Asks for the host's place under the driver's confirmed claim, which is
-/// already counted by others, so the lock is let go at once. The refusal,
-/// once said, when there is none: the driver keeps its claim.
-fn host_refusal(
+/// already counted by others, so the lock is let go at once. Whether it
+/// waited for the place, or the refusal, once said, when there is none: the
+/// driver keeps its claim.
+fn take_host_place(
     args: &LaunchArgs<'_>,
     target: &Target<'_>,
     state_dir: &Path,
-) -> Result<Option<CliOutcome>, CliError> {
+) -> Result<Result<bool, CliOutcome>, CliError> {
     let asked = host_place::ask(state_dir, &target.store, &target.state.key, target.id)?;
     Ok(match asked {
-        host_place::Asked::Place(_lock) => None,
-        host_place::Asked::Interrupted(signal) => Some(super::drive::signal_outcome(signal)),
+        host_place::Asked::Place { waited, .. } => Ok(waited),
+        host_place::Asked::Interrupted(signal) => Err(super::drive::signal_outcome(signal)),
         host_place::Asked::Refused(refused) => {
             let facts = refused.facts(&target.repo, target.slug, target.id);
-            Some(say_no_place(args, target, &refused.reason(), &facts)?)
+            Err(say_no_place(args, target, &refused.reason(), &facts)?)
         }
     })
 }
 
-/// The cluster's side of [`host_refusal`]: a launch by hand takes a free
+/// The cluster's side of [`take_host_place`]: a launch by hand takes a free
 /// seat too.
 // holds-until: 2027-03-01 — two launches by hand at one moment, or one beside a
 // drive's walk, may take the same last seat: nothing is locked from the count to
@@ -515,10 +522,7 @@ fn launch(args: &LaunchArgs<'_>, cap: HostCap) -> Result<CliOutcome, CliError> {
     // Held until the claim moves, so no removal starts in between. A pass has
     // done this before it claimed.
     let repositories = if greenlift_programme::programme::drive::in_pass() {
-        Brought {
-            locks: Vec::new(),
-            waited: false,
-        }
+        Brought::default()
     } else {
         match hold_repositories(gate, &programme, args, &target, &state_dir)? {
             Ok(held) => held,
@@ -531,19 +535,22 @@ fn launch(args: &LaunchArgs<'_>, cap: HostCap) -> Result<CliOutcome, CliError> {
         Ok(since) => target.claimed_at = Some(since),
         Err(refused) => return Ok(refused),
     }
-    if cap == HostCap::Ask {
-        // A cluster actor takes a seat and none of this host's places.
-        let refused = match target.place.cluster() {
-            Some(_) => seat_refusal(args, &target, &state_dir)?,
-            None => host_refusal(args, &target, &state_dir)?,
-        };
-        if let Some(refused) = refused {
-            return Ok(refused);
-        }
-    }
+    let waited_for_place = match (cap, target.place.cluster()) {
+        (HostCap::Counted, _) => false,
+        // A cluster actor takes a seat, asked without a wait, and none of this
+        // host's places.
+        (HostCap::Ask, Some(_)) => match seat_refusal(args, &target, &state_dir)? {
+            Some(refused) => return Ok(refused),
+            None => false,
+        },
+        (HostCap::Ask, None) => match take_host_place(args, &target, &state_dir)? {
+            Ok(waited) => waited,
+            Err(refused) => return Ok(refused),
+        },
+    };
     // Nothing read before a wait is trusted after it: a pause, a closure or a
     // stop set meanwhile still starts nothing.
-    if repositories.waited {
+    if repositories.waited || waited_for_place {
         let again = claim_target(gate, slug, dir, &target.store, now_unix())?;
         if let Some(held) = again.paused {
             return Ok(refuse_paused(
@@ -1107,6 +1114,30 @@ mod tests {
         assert_eq!(code(Some(session::ReportKind::Done)), 0);
         assert_eq!(code(Some(session::ReportKind::Held)), 10);
         assert_eq!(code(None), 11);
+    }
+
+    #[test]
+    fn a_refused_launch_names_the_callers_retry_else_the_launch_as_given() {
+        let mut args = LaunchArgs {
+            slug: "p",
+            id: "t1",
+            dir: None,
+            driver: Some("d1"),
+            model: None,
+            budget_cap: None,
+            permission_mode: "bypassPermissions",
+            runs: Runs::Here,
+            detach: true,
+            format: Format::Text,
+            retry: None,
+        };
+        let given = "relais programme launch p t1 --driver d1 --detach";
+        assert_eq!(retry_as_given(&args, "t1", "d1"), given);
+        args.retry = Some("relais programme relaunch p t1");
+        assert_eq!(
+            retry_as_given(&args, "t1", "d1"),
+            "relais programme relaunch p t1"
+        );
     }
 
     #[test]

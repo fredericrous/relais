@@ -907,12 +907,12 @@ pub(crate) enum ProgrammeCommand {
     /// back and the JSON line says `launch_failed`; the exit code and the
     /// reason on stderr are the launch's own.
     ///
-    /// Its launch waits up to 60 s for a repository a removal or another
-    /// start holds, and it takes one of the host's places for the session it
-    /// starts, waiting up to 60 s while another drive is starting tickets:
-    /// 120 s in all before any clone or session. With no place it
-    /// claims and starts nothing, exits 3, says the reason and a `next:`
-    /// retry on stderr, and prints one JSON line whose `stopped` is
+    /// It takes one of the host's places for the session it starts, waiting
+    /// up to 60 s while another drive is starting tickets, and its launch
+    /// waits up to 60 s for a repository a removal or another start holds: at
+    /// most 120 s of waiting, the time spent cloning not counted. With no
+    /// place it claims and starts nothing, exits 3, says the reason and a
+    /// `next:` retry on stderr, and prints one JSON line whose `stopped` is
     /// `host_full` (the cap is taken), `load_high` (the load is over its
     /// limit) or `starts_busy` (the wait ran out).
     Relaunch {
@@ -953,14 +953,13 @@ pub(crate) enum ProgrammeCommand {
     /// Outside a drive pass it waits up to 60 s for a repository a removal or
     /// another start holds (exit 1 with a `next:` retry when still held), and
     /// takes one of the host's places, waiting up to 60 s while another drive
-    /// is starting tickets: 120 s in all before any clone or session. `SIGINT`
-    /// or `SIGTERM` ends either wait with nothing claimed. A pause, a closed
-    /// ticket or the kill switch set during a wait starts nothing. With no
-    /// place nothing is
-    /// launched, the driver keeps its claim, and it exits 3 naming why on
-    /// stderr with a `next:` retry: `host_full` (the cap is taken),
-    /// `load_high` (the load is over its limit) or `starts_busy` (the wait
-    /// ran out).
+    /// is starting tickets: at most 120 s of waiting, the time spent cloning
+    /// not counted. `SIGINT` or `SIGTERM` ends either wait with nothing
+    /// started. A pause, a closed ticket or the kill switch set during a wait
+    /// starts nothing. With no place nothing is launched, the driver keeps its
+    /// claim, and it exits 3 naming why on stderr with a `next:` retry:
+    /// `host_full` (the cap is taken), `load_high` (the load is over its
+    /// limit) or `starts_busy` (the wait ran out).
     ///
     /// On a map the tick drives (approved or standing, not paused), `launch`
     /// outside a drive pass is refused with exit 8, nothing started. The
@@ -3046,6 +3045,7 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 },
                 detach,
                 format: Format::from_json_flag(json),
+                retry: None,
             }),
             ProgrammeCommand::Launches {
                 slug,

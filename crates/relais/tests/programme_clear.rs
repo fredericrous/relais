@@ -217,11 +217,13 @@ impl World {
                     ));
                 }
             }
-            if !waiting {
-                break;
+            // The launcher records the session's pid just after the spawn: a
+            // test that kills it sooner leaves a session nothing can follow.
+            if !waiting && self.pids_recorded(launchers) {
+                return;
             }
             if failed.is_none() && Instant::now() >= deadline {
-                failed = Some("timed out waiting for the sessions to start".to_string());
+                failed = Some("timed out waiting for the sessions and their pids".to_string());
             }
             if let Some(why) = failed {
                 let said: Vec<String> = launchers
@@ -232,14 +234,13 @@ impl World {
             }
             std::thread::sleep(Duration::from_millis(50));
         }
-        // The launcher records the session's pid just after the spawn: a test
-        // that kills it sooner leaves a session nothing can follow.
-        self.wait_for("the pids in the launch records", deadline, || {
-            let rows = self.launches_json(DRIVER_A);
-            launchers
-                .iter()
-                .all(|(id, _)| row(&rows, id)["pid"].is_u64())
-        });
+    }
+
+    fn pids_recorded(&self, launchers: &[(&str, Child)]) -> bool {
+        let rows = self.launches_json(DRIVER_A);
+        launchers
+            .iter()
+            .all(|(id, _)| row(&rows, id)["pid"].is_u64())
     }
 
     fn wait_for(&self, what: &str, deadline: Instant, ready: impl Fn() -> bool) {

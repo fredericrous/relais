@@ -809,14 +809,20 @@ fn claimed(world: &World, dir: &str) {
     assert_eq!(code, 0, "{stderr}");
 }
 
+/// What the test does with the lock once the command waits for it.
+enum Lock {
+    LetGo,
+    Kept,
+}
+
 /// Runs `args` while the test holds `alpha`'s lock, calls `meanwhile` once
-/// the command says it waits, then lets the lock go unless `keep`. The exit
+/// the command says it waits, then does with the lock as told. The exit
 /// code, stdout and the whole of stderr.
 fn during_the_wait(
     world: &World,
     alpha: &Path,
     args: &[&str],
-    keep: bool,
+    lock: Lock,
     meanwhile: impl FnOnce(u32),
 ) -> (i32, String, String) {
     use std::io::{BufRead, BufReader, Read};
@@ -834,7 +840,13 @@ fn during_the_wait(
         assert!(read > 0, "ended without waiting: {heard}");
     }
     meanwhile(child.id());
-    let held = keep.then_some(held);
+    let held = match lock {
+        Lock::LetGo => {
+            drop(held);
+            None
+        }
+        Lock::Kept => Some(held),
+    };
     stderr.read_to_string(&mut heard).expect("stderr");
     let out = child.wait_with_output().expect("ends");
     drop(held);
@@ -857,7 +869,7 @@ fn a_hand_launch_waits_for_a_held_repository_and_then_starts() {
     let dir = dir.to_string_lossy();
     claimed(&world, &dir);
     let launch = ["launch", "p", "t1", "--dir", &dir, "--driver", DRIVER];
-    let (code, stdout, stderr) = during_the_wait(&world, &alpha, &launch, false, |_| {});
+    let (code, stdout, stderr) = during_the_wait(&world, &alpha, &launch, Lock::LetGo, |_| {});
     assert_eq!(code, 0, "{stdout}{stderr}");
     assert!(stdout.contains("DONE 1"), "{stdout}{stderr}");
 }
@@ -872,7 +884,7 @@ fn a_signal_ends_the_wait_for_a_repository_with_nothing_claimed() {
         let launch = ["launch", "p", "t1", "--dir", &dir, "--driver", DRIVER];
         // The lock is kept: only the signal can end the wait this soon.
         let began = std::time::Instant::now();
-        let (code, stdout, stderr) = during_the_wait(&world, &alpha, &launch, true, |pid| {
+        let (code, stdout, stderr) = during_the_wait(&world, &alpha, &launch, Lock::Kept, |pid| {
             let sent = Command::new("kill")
                 .args([&format!("-{signal}"), &pid.to_string()])
                 .status()
@@ -906,8 +918,9 @@ fn a_kill_switch_set_during_the_wait_starts_nothing() {
     let dir = dir.to_string_lossy();
     claimed(&world, &dir);
     let launch = ["launch", "p", "t1", "--dir", &dir, "--driver", DRIVER];
-    let (code, stdout, stderr) =
-        during_the_wait(&world, &alpha, &launch, false, |_| set_kill_switch(&world));
+    let (code, stdout, stderr) = during_the_wait(&world, &alpha, &launch, Lock::LetGo, |_| {
+        set_kill_switch(&world)
+    });
     assert_eq!(code, 3, "{stdout}{stderr}");
     assert!(stderr.contains("orchestrator stopped"), "{stderr}");
     assert_no_session(&world, &stderr);
@@ -921,7 +934,7 @@ fn a_kill_switch_set_during_a_relaunchs_wait_starts_nothing() {
     let dir = alpha.join("docs/programmes/p");
     let dir = dir.to_string_lossy();
     let relaunch = ["relaunch", "p", "t1", "--dir", &dir, "--session", DRIVER];
-    let (code, stdout, stderr) = during_the_wait(&world, &alpha, &relaunch, false, |_| {
+    let (code, stdout, stderr) = during_the_wait(&world, &alpha, &relaunch, Lock::LetGo, |_| {
         set_kill_switch(&world)
     });
     assert_eq!(code, 3, "{stdout}{stderr}");
@@ -941,7 +954,7 @@ fn a_pause_set_during_the_wait_starts_nothing() {
         "\n+++\n# Demo",
         "\npause = { reason = \"later\", until = \"2999-01-01\" }\n+++\n# Demo",
     );
-    let (code, stdout, stderr) = during_the_wait(&world, &alpha, &launch, false, |_| {
+    let (code, stdout, stderr) = during_the_wait(&world, &alpha, &launch, Lock::LetGo, |_| {
         commit_and_push(&alpha, &[("map", &paused)]);
     });
     assert_eq!(code, 8, "{stdout}{stderr}");
@@ -958,7 +971,7 @@ fn a_ticket_closed_during_the_wait_starts_nothing() {
     claimed(&world, &dir);
     let launch = ["launch", "p", "t1", "--dir", &dir, "--driver", DRIVER];
     let closed = ticket("").replace("\"open\"", "\"closed\"") + "\n## Resolution\n\nDone.\n";
-    let (code, stdout, stderr) = during_the_wait(&world, &alpha, &launch, false, |_| {
+    let (code, stdout, stderr) = during_the_wait(&world, &alpha, &launch, Lock::LetGo, |_| {
         commit_and_push(&alpha, &[("t1", &closed)]);
     });
     assert_eq!(code, 2, "{stdout}{stderr}");

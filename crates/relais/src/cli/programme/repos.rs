@@ -87,41 +87,54 @@ fn name_of(path: &Path) -> String {
 }
 
 /// The repositories held for a start.
+#[derive(Default)]
 pub(super) struct Brought {
     pub(super) locks: Vec<Held>,
     /// Another one held a lock: what was read before may be out of date.
     pub(super) waited: bool,
 }
 
+/// How a wait for one repository ended.
+struct Turn {
+    /// `None` when another one still holds the lock.
+    held: Option<Held>,
+    /// What is left of the time to wait.
+    left: Duration,
+}
+
 /// Locks the repository at `path`, polling for at most `left` while another
-/// holds it, and takes the time waited off `left`. `waiting` is called once,
-/// with the time left, when there is a wait. A pending `SIGINT` or `SIGTERM`
-/// ends it; the caller defers them. `None` when the lock is still held.
+/// holds it. `waiting` is called once, with the time left, when there is a
+/// wait. A pending `SIGINT` or `SIGTERM` ends it; the caller defers them.
 fn hold_waiting(
     repos: &Repos,
     path: &Path,
-    left: &mut Duration,
+    left: Duration,
     waiting: &mut dyn FnMut(Duration),
-) -> std::io::Result<Option<Held>> {
+) -> std::io::Result<Turn> {
     let began = Instant::now();
     let mut said = false;
     let held = loop {
         if let Some(held) = repos.hold(path)? {
             break Some(held);
         }
-        if interrupt::pending().is_some() || began.elapsed() >= *left {
+        if interrupt::pending().is_some() || began.elapsed() >= left {
             break None;
         }
         if !said {
             said = true;
-            waiting(*left);
+            waiting(left);
         }
         std::thread::sleep(POLL);
     };
-    if said {
-        *left = left.saturating_sub(began.elapsed());
-    }
-    Ok(held)
+    let spent = if said {
+        began.elapsed()
+    } else {
+        Duration::ZERO
+    };
+    Ok(Turn {
+        held,
+        left: left.saturating_sub(spent),
+    })
 }
 
 /// Who asks for a clone.
@@ -183,15 +196,16 @@ impl<'a> Cloner<'a> {
         for name in names {
             let path = self.root.join(&name);
             let unread = |error: std::io::Error| Unmet::Unread(path.clone(), error.to_string());
-            let held = hold_waiting(&self.repos, &path, &mut left, &mut |left| {
+            let turn = hold_waiting(&self.repos, &path, left, &mut |left| {
                 waited = true;
                 eprintln!(
                     "relais: {name} is in use by a removal or another start; waiting up to {} s",
                     left.as_millis().div_ceil(1000)
                 );
             })
-            .map_err(unread)?
-            .ok_or_else(|| Unmet::InUse(path.clone()))?;
+            .map_err(unread)?;
+            left = turn.left;
+            let held = turn.held.ok_or_else(|| Unmet::InUse(path.clone()))?;
             let absent = self
                 .repos
                 .absent(&self.root)
@@ -680,12 +694,12 @@ mod tests {
         let _held = repos.hold(&path).expect("lock").expect("free");
 
         let mut said = Vec::new();
-        let mut left = Duration::from_millis(250);
-        let held = hold_waiting(&repos, &path, &mut left, &mut |left| said.push(left))
-            .expect("the wait ends");
-        assert!(held.is_none());
-        assert_eq!(said, [Duration::from_millis(250)]);
-        assert_eq!(left, Duration::ZERO);
+        let wait = Duration::from_millis(250);
+        let turn =
+            hold_waiting(&repos, &path, wait, &mut |left| said.push(left)).expect("the wait ends");
+        assert!(turn.held.is_none());
+        assert_eq!(said, [wait]);
+        assert_eq!(turn.left, Duration::ZERO);
 
         let drive = Cloner::new(
             &root,
@@ -693,16 +707,15 @@ mod tests {
             (&greenlift_core::disk::StatvfsProbe, 0),
             Asker::Drive,
         );
-        let mut left = Duration::ZERO;
-        let mut said = 0;
-        let held =
-            hold_waiting(&drive.repos, &path, &mut left, &mut |_| said += 1).expect("answers");
-        assert!(held.is_none());
-        assert_eq!(said, 0);
+        let began = Instant::now();
         assert!(matches!(
             drive.bring_back(&["alpha".to_string()]),
             Err(Unmet::InUse(_))
         ));
+        assert!(
+            began.elapsed() < REPOSITORY_WAIT / 2,
+            "the drive waited for the lock"
+        );
     }
 
     #[test]

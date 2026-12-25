@@ -143,6 +143,10 @@ Revert the commit: a launch tries once again.
 - 2026-12-25: the start wait also waits for the session's pid in the launch
   record, because a launcher killed between the spawn and that write leaves a
   session with no pid, the next race in the same test.
+- 2026-12-25: the implementation review widened two behaviours, in
+  `host_place.rs` and `relaunch.rs`: the programme is read again after a wait
+  for a host place too, and a `relaunch` that ends on a held repository prints
+  its own retry, since the claim it took goes back.
 
 ## Outcome
 
