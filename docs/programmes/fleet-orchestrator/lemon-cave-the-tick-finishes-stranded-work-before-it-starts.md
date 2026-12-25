@@ -103,7 +103,7 @@ How is it built? Open points:
 
 ## Resolution
 
-gist: `relais programme stranded` finishes, before a tick starts a ticket, the work a gone session left: it pushes it, opens its PR, reruns cancelled checks, rebases and lands, merges a green PR that contains its base, and holds and pages what only a session can finish; it never touches a live owner's work and never deletes anything.
+gist: `relais programme stranded` finishes, before a tick starts a ticket, the work a gone session left: it pushes it, opens its PR, reruns cancelled checks, rebases and lands, merges a green PR that contains its base, hands what needs a session (red, conflicting, unreviewed) to one model run, and holds and pages uncommitted files and `held:` work; it never touches a live owner's work and never deletes anything.
 
 decided-by: agent (ADR-0080); reopen: set status = "open" in docs/programmes/fleet-orchestrator/lemon-cave-the-tick-finishes-stranded-work-before-it-starts.md
 
@@ -117,9 +117,10 @@ the plan is
    `greenlift-programme`'s `programme::stranded`. Every class of the
    question is covered (merge, rebase and land, open a PR, report in-base,
    push, hold and page once, leave a live owner).
-2. **`events.jsonl`**: each action writes one line before it is recorded,
-   `stranded_merged`, `stranded_pr_opened`, `stranded_pushed` or
-   `stranded_held`, with `repo`, `branch`, `head`, `pr` and `owner`.
+2. **`events.jsonl`**: each merge, PR, push and hold writes one line before
+   it is recorded, `stranded_merged`, `stranded_pr_opened`, `stranded_pushed`
+   or `stranded_held`, with `repo`, `branch`, `head`, `pr` and `owner`; a
+   rerun of cancelled checks writes none.
 3. **Live pass, 2026-12-25**, with relais 0.122.0 and greengate 6.25.2, over
    every driven repository (7514 branches each time):
 
@@ -130,7 +131,7 @@ the plan is
    | behind (rebase and land) | 14 | 12 |
    | cancelled checks (rerun) | 5 | 0 |
    | ready (merge) | 0 | 2 |
-   | held (uncommitted files) | 14 | 14 |
+   | held (12 `held:` lines, 2 uncommitted files) | 14 | 14 |
    | needs a session | 109 | 123 |
    | reported (closed unmerged 32, in base 4) | 36 | 36 |
    | waiting / backing off | 2 / 0 | 10 / 5 |
@@ -140,7 +141,8 @@ the plan is
 
    The pass did 35 things: it pushed 1 branch, rebased and landed 3 (the 4
    `stranded_pushed` lines), opened 12 PRs, reran 5 cancelled runs, and held
-   14 branches with one page. A pass is bounded per repository: one push or
+   14 branches (14 `stranded_held` lines), each paged once by branch, head
+   and reason; that the pages were delivered was not checked. A pass is bounded per repository: one push or
    land, five new PRs and one merge. The 37 rows over those bounds (13 push,
    11 rebase and land, 13 open) were left for later passes, which is why the
    "after" counts fall slowly. Five pushes failed (`greengate land` refused
