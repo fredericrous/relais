@@ -154,3 +154,17 @@ To decide: `--no-fetch` stays out of the hint, as the panel had it
     ticket asks for, as a probe's does; the prefixes are the drive's own.
   - tui 4: "wall" is the drive's word for these limits (`PROBE_WALL`,
     `START_WALL`), and the step names are the pass's own.
+
+## Delta (tree 4f8ec6c99470)
+
+- lang:rust, backend: approve. tui, implementation-review: approve-with-changes.
+- Fixed:
+  1. implementation (medium): `add_drained` makes no event on a cut gate, since
+     the cut `read_stranded` marks no parked ticket
+     (`an_approved_map_whose_reads_were_cut_is_not_drained`).
+  2. implementation (low): the plan's Behaviour and the feature rule state the
+     stranded step's no-event answer and the longer line.
+  3. implementation (low): the named-fetch test asserts no `run with
+     --no-fetch` again (that hint is printed off a terminal too).
+  4. tui (low): the suffix reads "the pass ran to its end, with fallbacks
+     from that step on".

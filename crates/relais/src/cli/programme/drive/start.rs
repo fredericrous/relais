@@ -408,6 +408,11 @@ impl Pass<'_> {
 
     /// Drained: nothing runs, nothing is ready, nothing is evented.
     pub(super) fn add_drained(&mut self) {
+        // After a cut, a parked or released ticket was never marked: the map
+        // only looks drained.
+        if self.gate.was_cut() {
+            return;
+        }
         let evented = self
             .events
             .events

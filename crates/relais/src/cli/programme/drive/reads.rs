@@ -73,7 +73,7 @@ impl std::fmt::Display for TimedOut {
             dir,
         } = self;
         let ran = match reached {
-            Reached::Settled => "; the pass's other steps ran, that one on its fallback",
+            Reached::Settled => "; the pass ran to its end, with fallbacks from that step on",
             Reached::Early => "",
         };
         write!(

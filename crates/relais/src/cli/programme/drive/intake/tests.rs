@@ -215,7 +215,7 @@ fn a_cut_later_step_keeps_the_stranded_keys_and_fails_after_settle() {
     assert!(
         failure.contains(
             "timed out after 0 s (cut at the stranded entries); \
-             the pass's other steps ran, that one on its fallback"
+             the pass ran to its end, with fallbacks from that step on"
         ),
         "{failure}"
     );
@@ -235,6 +235,19 @@ fn a_held_branch_makes_no_event_when_its_entries_were_cut() {
     });
     assert_eq!(found, [], "no event from entries that were never read");
     assert!(listed, "the head's key stays listed");
+}
+
+#[test]
+fn an_approved_map_whose_reads_were_cut_is_not_drained() {
+    let world = World::new("intake-cut-drained");
+    let pending = spent_pass(&world, "p", Store::default(), |pass| {
+        pass.status = Some(greenlift_programme::programme::model::MapStatus::Approved);
+        // The listing reads git, which the spent budget cuts.
+        assert_eq!(pass.driven_slugs(), None);
+        pass.add_drained();
+        pass.pending.len()
+    });
+    assert_eq!(pending, 0, "no drained event from a cut pass");
 }
 
 #[test]
