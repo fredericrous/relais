@@ -315,7 +315,7 @@ pub(super) fn fetch_all(gate: &greenlift_programme::programme::gitgate::Gate, re
         }
         // A fetch the budget cut fails the pass, whose failure says so once:
         // only the locks it left are named here.
-        if failure.is_cut(gate) {
+        if failure.is_cut() {
             cut += 1;
             if !failure.locks.is_empty() {
                 let named: Vec<String> = failure

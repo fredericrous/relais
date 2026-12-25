@@ -56,6 +56,9 @@ fn wall_or_default_of(set: Option<String>) -> Duration {
 struct TimedOut {
     wall: Duration,
     step: &'static str,
+    /// The cut was in a later step: the pass ran to its end on that step's
+    /// fallback, and launched what it could.
+    settled: bool,
     slug: String,
     dir: String,
 }
@@ -65,12 +68,18 @@ impl std::fmt::Display for TimedOut {
         let Self {
             wall,
             step,
+            settled,
             slug,
             dir,
         } = self;
+        let ran = if *settled {
+            "; the pass's other steps ran, that one on its fallback"
+        } else {
+            ""
+        };
         write!(
             f,
-            "programme git reads: timed out after {} s (cut at {step}); \
+            "programme git reads: timed out after {} s (cut at {step}){ran}; \
              set {WALL_ENV} to raise the wall; time it by hand: \
              time env {WALL_ENV}={BY_HAND_SECS} relais programme drive {slug} --dir {} --dry-run",
             wall.as_secs(),
@@ -84,12 +93,22 @@ impl std::error::Error for TimedOut {}
 /// Fails the pass of map `slug` when its gate ever cut a read, naming the
 /// first step that saw it.
 pub(super) fn check(gate: &Gate, slug: &str, dir: &str) -> Result<(), CliError> {
+    checked(gate, slug, dir, false)
+}
+
+/// [`check`] at the end of a pass that ran its steps and settled.
+pub(super) fn check_settled(gate: &Gate, slug: &str, dir: &str) -> Result<(), CliError> {
+    checked(gate, slug, dir, true)
+}
+
+fn checked(gate: &Gate, slug: &str, dir: &str, settled: bool) -> Result<(), CliError> {
     match gate.budget() {
         Some(wall) if gate.was_cut() => Err(CliError::Operational {
             operation: "programme drive",
             cause: Box::new(TimedOut {
                 wall,
                 step: gate.cut_at().unwrap_or("a later step"),
+                settled,
                 slug: slug.to_string(),
                 dir: dir.to_string(),
             }),

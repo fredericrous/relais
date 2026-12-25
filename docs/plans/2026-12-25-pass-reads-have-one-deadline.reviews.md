@@ -129,3 +129,28 @@ To decide: `--no-fetch` stays out of the hint, as the panel had it
      named map whose fetch the 3 s wall cuts and asserts one failure line,
      no `fetch failed` and no `--no-fetch`; it fails with the `fetch_all`
      skip disabled.
+
+## Code-review profiles with their briefs, round 1 (tree 644163cff7c9)
+
+- unix: approve. backend, lang:rust, tui: approve-with-changes.
+- Fixed:
+  1. lang:rust (medium, types.variants-as-unions): a fetch the budget cut
+     short is its own `FetchFailureKind::CutShort`, set where the wall is
+     known; `is_cut` takes no gate, so a sibling's cut no longer hides a
+     fetch that ran its full backstop.
+  2. lang:rust (low, errors.typed-values): `standing()` returns `Unread`
+     (`Cut` or `Failed`), and only a cut is kept quiet.
+  3. backend (medium): the named-fetch test reads `pass.log` and asserts the
+     `failed:` line with `cut at the map`.
+  4. backend (low): after a cut, `read_stranded` lists the parked heads' keys
+     and makes no event (`a_held_branch_makes_no_event_when_its_entries_were_cut`).
+  5. tui (medium, 3): a later step's cut says "the pass's other steps ran,
+     that one on its fallback".
+- Deliberate:
+  - tui 1: `next: relais programme drive <slug>` is the line every failed
+    pass prints, and the tick retries on its own; the failure line above it
+    names the variable and the command.
+  - tui 2: the failure stays one line in the `timed out after <n> s` form the
+    ticket asks for, as a probe's does; the prefixes are the drive's own.
+  - tui 4: "wall" is the drive's word for these limits (`PROBE_WALL`,
+    `START_WALL`), and the step names are the pass's own.

@@ -92,7 +92,7 @@ impl Pass<'_> {
         ran?;
         self.settle()?;
         // A later step's cut took that step's fallback; the pass still fails.
-        reads::check(self.gate, self.slug, &self.dir_arg)
+        reads::check_settled(self.gate, self.slug, &self.dir_arg)
     }
 
     /// Reads each ended fold run's drift line once (f116). A live pass runs

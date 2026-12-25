@@ -213,11 +213,28 @@ fn a_cut_later_step_keeps_the_stranded_keys_and_fails_after_settle() {
         (failure.to_string(), kept)
     });
     assert!(
-        failure.contains("timed out after 0 s (cut at the stranded entries)"),
+        failure.contains(
+            "timed out after 0 s (cut at the stranded entries); \
+             the pass's other steps ran, that one on its fallback"
+        ),
         "{failure}"
     );
     // `settle` ran: it dropped the old entry and kept the stranded key.
     assert_eq!(kept, [key]);
+}
+
+#[test]
+fn a_held_branch_makes_no_event_when_its_entries_were_cut() {
+    // Five days old, judged held: unread, the 24 h rule would end it.
+    let world = World::new("intake-cut-parked");
+    let head = world.judged(&[("prog/p/t1", Class::Held(HoldReason::Uncommitted))]);
+    let key = drive::stranded_key("t1", &head);
+    let (found, listed) = spent_pass(&world, "p", Store::default(), |pass| {
+        let found = taken(pass, vec![head_of(&head, 5 * 86_400)]);
+        (found, pass.listed.contains(&key))
+    });
+    assert_eq!(found, [], "no event from entries that were never read");
+    assert!(listed, "the head's key stays listed");
 }
 
 #[test]

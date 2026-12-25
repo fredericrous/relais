@@ -3293,5 +3293,17 @@ fn a_named_drive_whose_fetch_the_wall_cuts_fails_once() {
         .count();
     assert_eq!(failures, 1, "one failure line: {stderr}");
     assert!(!stderr.contains("fetch failed"), "{stderr}");
-    assert!(!stderr.contains("--no-fetch"), "{stderr}");
+    // The cut came before the map was read, and `pass.log` still records it.
+    let pass_log = std::fs::read_dir(world.state.join("drive"))
+        .expect("drive")
+        .flatten()
+        .map(|entry| entry.path().join("pass.log"))
+        .find(|path| path.exists())
+        .expect("pass.log");
+    let log = std::fs::read_to_string(pass_log).expect("read");
+    assert!(
+        log.lines()
+            .any(|line| line.contains("failed: ") && line.contains("(cut at the map)")),
+        "{log}"
+    );
 }

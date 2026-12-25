@@ -24,6 +24,9 @@ pub enum FetchFailureKind {
     Process(std::io::Error),
     /// The gate's budget was spent, so no fetch started.
     OutOfTime,
+    /// It was still running at a backstop the gate's budget had shortened
+    /// to this.
+    CutShort(Duration),
 }
 
 impl std::fmt::Display for FetchFailureKind {
@@ -34,6 +37,7 @@ impl std::fmt::Display for FetchFailureKind {
             Self::Git(line) => f.write_str(line),
             Self::Process(error) => write!(f, "git: {error}"),
             Self::OutOfTime => f.write_str("not started: out of time"),
+            Self::CutShort(after) => write!(f, "cut after {} s: out of time", after.as_secs()),
         }
     }
 }
@@ -62,13 +66,13 @@ impl std::fmt::Display for FetchFailure {
 }
 
 impl FetchFailure {
-    /// Whether the budget of `gate` cut this fetch: it started none, or the
-    /// fetch ran into a wall the budget had shortened.
-    pub fn is_cut(&self, gate: &Gate) -> bool {
+    /// Whether its gate's budget cut this fetch: it started none, or the
+    /// fetch ran into a backstop the budget had shortened.
+    pub fn is_cut(&self) -> bool {
         match self.kind {
-            FetchFailureKind::OutOfTime => true,
-            FetchFailureKind::TimedOut(_) => gate.was_cut(),
-            FetchFailureKind::Interrupted
+            FetchFailureKind::OutOfTime | FetchFailureKind::CutShort(_) => true,
+            FetchFailureKind::TimedOut(_)
+            | FetchFailureKind::Interrupted
             | FetchFailureKind::Git(_)
             | FetchFailureKind::Process(_) => false,
         }
@@ -88,7 +92,8 @@ impl std::error::Error for FetchFailure {
             FetchFailureKind::TimedOut(_)
             | FetchFailureKind::Interrupted
             | FetchFailureKind::Git(_)
-            | FetchFailureKind::OutOfTime => None,
+            | FetchFailureKind::OutOfTime
+            | FetchFailureKind::CutShort(_) => None,
         }
     }
 }
@@ -138,11 +143,13 @@ pub fn fetch_origin(gate: &Gate, repo: &Path, backstop: Duration) -> Result<(), 
     let locks_before = locks_of();
     let walled = || {
         let allowed = gate.wall(backstop).ok_or(FetchFailureKind::OutOfTime)?;
-        let fetched = fetch_process(repo, allowed.limit);
-        if allowed.shortened && matches!(fetched, Err(FetchFailureKind::TimedOut(_))) {
-            gate.cut();
+        match fetch_process(repo, allowed.limit) {
+            Err(FetchFailureKind::TimedOut(after)) if allowed.shortened => {
+                gate.cut();
+                Err(FetchFailureKind::CutShort(after))
+            }
+            fetched => fetched,
         }
-        fetched
     };
     gate.run(
         walled,

@@ -1389,11 +1389,11 @@ mod tests {
         let started = std::time::Instant::now();
         let failure = fetch_origin(&gate, &local, Duration::from_secs(30)).expect_err("it hangs");
         assert!(
-            matches!(failure.kind, FetchFailureKind::TimedOut(after) if after <= Duration::from_secs(5)),
+            matches!(failure.kind, FetchFailureKind::CutShort(after) if after <= Duration::from_secs(5)),
             "{failure}"
         );
         assert!(gate.was_cut());
-        assert!(failure.is_cut(&gate));
+        assert!(failure.is_cut());
         assert!(
             started.elapsed() < Duration::from_secs(20),
             "{:?}",

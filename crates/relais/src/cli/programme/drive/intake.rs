@@ -32,15 +32,22 @@ pub(super) struct Stranded {
     fresh: bool,
 }
 
+/// Why the stranded entries were not read.
+enum Unread {
+    /// The git gate's budget cut the read; the pass fails for it.
+    Cut,
+    Failed(String),
+}
+
 impl Pass<'_> {
     /// The entries of `stranded.json` that stand. When it, or the branches,
     /// cannot be read, nothing is taken and no stranded key is pruned.
     pub(super) fn read_standing(&mut self) -> Stranded {
         let standing = self.standing();
         self.gate.note_cut_at("the stranded entries");
-        standing.unwrap_or_else(|error| {
+        standing.unwrap_or_else(|unread| {
             // A cut fails the pass at its end, which says it once.
-            if !self.gate.was_cut() {
+            if let Unread::Failed(error) = unread {
                 let line = format!("stranded work not taken: {error}");
                 eprintln!("relais: {}: {line}", self.slug);
                 self.report.say(line);
@@ -56,14 +63,19 @@ impl Pass<'_> {
         })
     }
 
-    fn standing(&self) -> Result<Stranded, String> {
+    fn standing(&self) -> Result<Stranded, Unread> {
         let path = orchestrator::dir(&self.state_dir).join("stranded.json");
-        let ledger = Ledger::load(&path).map_err(|error| error.to_string())?;
+        let ledger = Ledger::load(&path).map_err(|error| Unread::Failed(error.to_string()))?;
         if ledger.repos.is_empty() {
             return Ok(Stranded::default());
         }
-        let checkout = load::main_checkout(self.gate, &self.disk.repo_dir)
-            .map_err(|error| error.to_string())?;
+        let checkout = load::main_checkout(self.gate, &self.disk.repo_dir).map_err(|error| {
+            if error.is_out_of_time() {
+                Unread::Cut
+            } else {
+                Unread::Failed(error.to_string())
+            }
+        })?;
         let Some(name) = checkout.file_name() else {
             return Ok(Stranded::default());
         };
@@ -71,7 +83,7 @@ impl Pass<'_> {
         let Some(repository) = ledger.repos.get(&repo) else {
             return Ok(Stranded::default());
         };
-        let tips = intake::branch_tips(&reap::Real, &checkout)?;
+        let tips = intake::branch_tips(&reap::Real, &checkout).map_err(Unread::Failed)?;
         let entries = intake::standing(repository, &tips);
         let fresh = repository
             .last_success
