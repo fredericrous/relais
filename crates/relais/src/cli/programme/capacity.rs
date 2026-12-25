@@ -169,15 +169,18 @@ fn list_actors(program: &str, atespace: &str) -> Result<String, String> {
         .map_err(|error| format!("{program}: {error}"))?;
     let mut out = child.stdout.take().ok_or("no stdout")?;
     let mut err = child.stderr.take().ok_or("no stderr")?;
-    let err_reader = std::thread::spawn(move || {
+    let (err_tx, err_rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
         let mut text = String::new();
         // Only decorates the `unread` line; the exit status alone still yields one.
-        let _ = err.read_to_string(&mut text);
-        text
+        let _ignored = err.read_to_string(&mut text); // read error: the text read so far is kept
+        let _gone = err_tx.send(text); // receiver gone: the listing already gave up
     });
-    let reader = std::thread::spawn(move || {
+    let (out_tx, out_rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
         let mut text = String::new();
-        out.read_to_string(&mut text).map(|_| text)
+        let read = out.read_to_string(&mut text).map(|_| text);
+        let _gone = out_tx.send(read); // receiver gone: the listing already gave up
     });
     let start = std::time::Instant::now();
     let status = loop {
@@ -185,8 +188,8 @@ fn list_actors(program: &str, atespace: &str) -> Result<String, String> {
             Some(status) => break status,
             None if start.elapsed() > LIST_TIMEOUT => {
                 // Best effort: the child may have exited between the poll and the kill.
-                let _ = child.kill();
-                let _ = child.wait();
+                let _killed = child.kill(); // already exited: nothing to kill
+                let _reaped = child.wait(); // the answer below is the same either way
                 return Err(format!(
                     "{program} did not answer in {}s",
                     LIST_TIMEOUT.as_secs()
@@ -195,14 +198,23 @@ fn list_actors(program: &str, atespace: &str) -> Result<String, String> {
             None => std::thread::sleep(std::time::Duration::from_millis(50)),
         }
     };
-    let text = reader
-        .join()
-        .map_err(|_| "reader panicked".to_string())?
+    // A descendant that keeps a pipe open must not outlive the bound either.
+    let left = LIST_TIMEOUT.saturating_sub(start.elapsed());
+    let text = out_rx
+        .recv_timeout(left.max(std::time::Duration::from_secs(1)))
+        .map_err(|_| {
+            format!(
+                "{program} left its output open past {}s",
+                LIST_TIMEOUT.as_secs()
+            )
+        })?
         .map_err(|error| error.to_string())?;
     if status.success() {
         Ok(text)
     } else {
-        let err_text = err_reader.join().unwrap_or_default();
+        let err_text = err_rx
+            .recv_timeout(std::time::Duration::from_secs(1))
+            .unwrap_or_default();
         let last = err_text
             .lines()
             .rev()
@@ -444,7 +456,8 @@ pub(crate) fn capacity_command(
     answer.cluster = read_cluster(&settings);
     // stderr first, so on a terminal the number is the last line. With
     // `--json` stderr carries only what a caller must not miss: the
-    // fallback, a machine.toml that could not be read and a bad headroom.
+    // fallback, a machine.toml that could not be read, a bad headroom and a
+    // cluster that could not be listed.
     for line in [settings_warning, headroom_warning].into_iter().flatten() {
         eprintln!("{line}");
     }

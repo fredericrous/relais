@@ -285,13 +285,13 @@ pub fn count_actors(listing: &str) -> Option<u32> {
     let state_at = header
         .split_whitespace()
         .position(|column| column == "STATE")?;
-    let n = rows
+    let running = rows
         .filter(|row| {
             let state = row.split_whitespace().nth(state_at).unwrap_or("");
             !["suspended", "terminated", "failed"].contains(&state.to_lowercase().as_str())
         })
         .count();
-    Some(u32::try_from(n).unwrap_or(u32::MAX))
+    Some(u32::try_from(running).unwrap_or(u32::MAX))
 }
 
 /// The slots held by others than the tickets in flight: a session of a

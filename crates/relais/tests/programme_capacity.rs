@@ -818,7 +818,8 @@ fn a_full_laptop_leaves_the_cluster_seats_free() {
         .output()
         .expect("relais runs");
     let answer: Value = serde_json::from_slice(&out.stdout).expect("json");
-    // The laptop's slots are all held; the cluster's seats are counted apart.
+    // Three laptop slots are held by others; the cluster's seats are counted apart
+    // (the answer's `free` also counts the session places, so it is not asserted).
     assert_eq!(answer["pools"][0]["held_by_others"], 3, "{answer}");
     assert_eq!(answer["cluster"]["free"], 1, "{answer}");
 }

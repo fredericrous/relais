@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use greenlift_policy::policy::MachineSettings;
 use greenlift_verify::verify::{host_plan, host_queue_for, HostQueue};
 
-/// machine.toml's two slot settings, `[resources] host_slots` and
+/// machine.toml's slot settings, `[resources] host_slots`, cluster seats and
 /// `shared_host_slots`, and `[drive] session_headroom`.
 #[derive(Debug, Default)]
 pub(crate) struct SlotSettings {
