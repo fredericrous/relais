@@ -116,3 +116,16 @@ To decide: `--no-fetch` stays out of the hint, as the panel had it
      unbudgeted gate) was done and is recorded in the plan.
   5. implementation: the Decision log says a map that leaves early after a
      cut is `failed` with no skip `reason`.
+
+## Implementation review, round 3 (delta, tree 8767176a4433)
+
+- implementation-review (opus): approve-with-changes; backend (sonnet):
+  approve-with-changes; tui (sonnet): approve. Round 2 resolved.
+- Fixed:
+  1. implementation (blocking, types.exhaustive-matching): `is_cut` names
+     every `FetchFailureKind` variant.
+  2. implementation: a dry run does not look for `pass.log` after a cut.
+  3. backend: `a_named_drive_whose_fetch_the_wall_cuts_fails_once` drives a
+     named map whose fetch the 3 s wall cuts and asserts one failure line,
+     no `fetch failed` and no `--no-fetch`; it fails with the `fetch_all`
+     skip disabled.

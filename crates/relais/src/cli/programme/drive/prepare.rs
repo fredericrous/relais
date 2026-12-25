@@ -99,8 +99,9 @@ pub(super) fn prepare<'a>(
     let store = super::super::claim_store()?;
     let now = now_unix();
     let claimed = claim_target_read(gate, slug, Some(dir), &store, now, args.fetch);
-    if gate.was_cut() {
-        // So that `pass.log` names the cut, though the read did not answer.
+    if gate.was_cut() && !args.dry_run {
+        // So that `pass.log` names the cut, though the read did not answer;
+        // a dry run writes no `pass.log`.
         let key = claimed.as_ref().ok().map(|l| l.state.key.repo_key.as_str());
         report.own_dir = own_dir_after_cut(&state_dir, slug, dir, key);
     }

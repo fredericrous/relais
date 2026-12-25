@@ -3265,3 +3265,33 @@ fn a_map_whose_git_reads_pass_their_wall_fails_and_the_next_map_runs() {
     assert!(!stderr.contains("skipped this pass"), "{stderr}");
     assert!(stdout.contains("alpha/q: launched t1"), "{stdout}");
 }
+
+#[test]
+fn a_named_drive_whose_fetch_the_wall_cuts_fails_once() {
+    let world = World::new("reads-wall-fetch");
+    // Origin answers after a minute; the wall, 3 s, is under the fetch's
+    // own backstop, so the budget is what cuts it.
+    git(
+        &world.repo(),
+        &[
+            "config",
+            "remote.origin.uploadpack",
+            "sleep 60; git-upload-pack",
+        ],
+    );
+    let dir = world.map_dir();
+    let out = world
+        .command(&["drive", "p", "--dir", dir.to_str().expect("utf8")])
+        .env("RELAIS_DRIVE_READS_WALL_SECS", "3")
+        .output()
+        .expect("relais runs");
+    let (stdout, stderr) = (text(&out.stdout), text(&out.stderr));
+    assert_eq!(out.status.code(), Some(1), "{stdout}\n{stderr}");
+    let failures = stderr
+        .lines()
+        .filter(|line| line.contains("timed out after 3 s (cut at the map)"))
+        .count();
+    assert_eq!(failures, 1, "one failure line: {stderr}");
+    assert!(!stderr.contains("fetch failed"), "{stderr}");
+    assert!(!stderr.contains("--no-fetch"), "{stderr}");
+}

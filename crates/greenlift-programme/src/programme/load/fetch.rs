@@ -68,7 +68,9 @@ impl FetchFailure {
         match self.kind {
             FetchFailureKind::OutOfTime => true,
             FetchFailureKind::TimedOut(_) => gate.was_cut(),
-            _ => false,
+            FetchFailureKind::Interrupted
+            | FetchFailureKind::Git(_)
+            | FetchFailureKind::Process(_) => false,
         }
     }
 
