@@ -2,6 +2,7 @@
 //! loaded under its drive lock, by the functions `programme launches` and
 //! `programme frontier` print from.
 
+use super::super::claim_cli::shell_quote;
 use super::super::{launches, now_unix, render, CliError, Listing};
 use super::eligible::{io_error, CutBySignal};
 use super::reads;
@@ -45,17 +46,18 @@ impl MapReads for InProcess<'_> {
         );
         let listing = read.map_err(|error| {
             say_failed(&diagnostics);
-            // The read's own errors already name `programme launches`.
-            let text = error.to_string();
-            let text = if text.starts_with("programme launches") {
-                text
+            // The read's own operations already name `programme launches`.
+            let named = matches!(&error, CliError::Operational { operation, .. }
+                if operation.starts_with("programme launches"));
+            let text = if named {
+                error.to_string()
             } else {
-                format!("programme launches: {text}")
+                format!("programme launches: {error}")
             };
             io_error(format!(
                 "{text}; run it by hand: \
                  relais programme launches {slug} --dir {} --json --no-fetch",
-                self.dir_arg
+                shell_quote(&self.dir_arg)
             ))
         })?;
         Ok(listing.launch_rows())
@@ -81,13 +83,14 @@ impl MapReads for InProcess<'_> {
             "the frontier",
             &self.programme.slug,
             &self.dir_arg,
-        )?;
+        )
+        .inspect_err(|_| say_failed(&diagnostics))?;
         let read = read.map_err(|error| {
             say_failed(&diagnostics);
             io_error(format!(
                 "programme frontier: {error}; run it by hand: \
                  relais programme frontier {} --json --no-fetch",
-                self.dir_arg
+                shell_quote(&self.dir_arg)
             ))
         })?;
         Ok(read

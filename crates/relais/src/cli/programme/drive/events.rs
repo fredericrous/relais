@@ -463,6 +463,8 @@ impl Pass<'_> {
                 self.gate.note_cut_at("a held branch's plan");
                 Preview::Cut
             }
+            // A signal stopped the read: the next tick judges the event.
+            Err(error) if error.is_interrupted() => Preview::Cut,
             Err(error) => {
                 let text = error.to_string();
                 let line = text.lines().next().unwrap_or_default();

@@ -3,9 +3,7 @@
 
 use super::super::{checkout_of, claim_target_read, now_unix, programme_error};
 use super::super::{CliError, Loaded};
-use super::eligible::{
-    cut_by_signal, io_error, map_file, ticket_overrides, CutBySignal, Dues, Target,
-};
+use super::eligible::{cut_by_signal, io_error, map_file, ticket_overrides, Dues, Target};
 use super::in_process::InProcess;
 use super::main_red;
 use super::pass::{note_tripwire, read_drift_while_paused, read_parked, skip_reason, Tripwire};
@@ -110,6 +108,7 @@ pub(super) fn prepare<'a>(
         report.own_dir = own_dir_after_cut(&state_dir, slug, dir, key);
     }
     reads::check_after(gate, "the map", slug, &dir_text(dir))?;
+    let interrupted = || Some(Halt::Interrupted.reason().to_string());
     let Loaded {
         state,
         dir: programme_dir,
@@ -117,7 +116,14 @@ pub(super) fn prepare<'a>(
         paused,
         source,
         ..
-    } = claimed?;
+    } = match claimed {
+        Ok(claimed) => claimed,
+        Err(error) if cut_by_signal(&error) => {
+            report.skipped = interrupted();
+            return Ok(Readied::Skipped);
+        }
+        Err(error) => return Err(error),
+    };
     let status = map.status();
     if let Some(reason) = skip_reason(&map, paused.as_ref(), &source, slug) {
         // A pause still reads fold answers: the fold's merge paused it (f116).
@@ -145,7 +151,7 @@ pub(super) fn prepare<'a>(
     let loaded = match loaded {
         Ok(loaded) => loaded,
         Err(error) if cut_by_signal(&error) => {
-            report.skipped = Some(Halt::Interrupted.reason().to_string());
+            report.skipped = interrupted();
             return Ok(Readied::Finished(state.key.clone()));
         }
         Err(error) => return Err(error),
@@ -189,6 +195,11 @@ pub(super) fn prepare<'a>(
     };
     let (parked, kept_stranded) = read_parked(gate, slug, &loaded, &events, &own_dir.join("runs"));
     reads::check_after(gate, "the branch heads", slug, &dir_text(&programme_dir))?;
+    if greenlift_core::procs::interrupt::pending().is_some() {
+        // The branch heads may be unread: nothing is concluded from them.
+        report.skipped = interrupted();
+        return Ok(Readied::Finished(state.key.clone()));
+    }
     let tickets = guard_tickets(gate, &loaded);
     reads::check_after(
         gate,
@@ -196,7 +207,14 @@ pub(super) fn prepare<'a>(
         slug,
         &dir_text(&programme_dir),
     )?;
-    let tickets = tickets.map_err(programme_error)?;
+    let tickets = match tickets.map_err(programme_error) {
+        Ok(tickets) => tickets,
+        Err(error) if cut_by_signal(&error) => {
+            report.skipped = interrupted();
+            return Ok(Readied::Finished(state.key.clone()));
+        }
+        Err(error) => return Err(error),
+    };
     let (main_red_guard, cluster) = machine_parts(&loaded, &tickets, &state.open, &state.repo);
     let guard = main_red::Guard {
         ci,
@@ -285,21 +303,12 @@ pub(super) fn prepare<'a>(
 /// status. Its notes go to stderr but for the set-aside one, which the read
 /// before the lock already printed.
 fn load_again(gate: &Gate, programme_dir: &Path) -> Result<Programme, CliError> {
-    let located = load::locate(gate, programme_dir).map_err(signalled_or)?;
-    let resolved = load::resolve(gate, &located).map_err(signalled_or)?;
+    let located = load::locate(gate, programme_dir).map_err(programme_error)?;
+    let resolved = load::resolve(gate, &located).map_err(programme_error)?;
     for note in &resolved.notes {
         eprintln!("relais: {note}");
     }
-    resolved.found.load(gate).map_err(signalled_or)
-}
-
-/// A load's error, read as the signal's cut when one stopped it.
-fn signalled_or(error: ProgrammeError) -> CliError {
-    if error.is_interrupted() {
-        io_error(CutBySignal)
-    } else {
-        programme_error(error)
-    }
+    resolved.found.load(gate).map_err(programme_error)
 }
 
 /// What the pass takes from machine.toml: the main-red guard's setting and

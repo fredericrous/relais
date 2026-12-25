@@ -386,7 +386,15 @@ pub(crate) fn wait_command(
     let gate = &greenlift_programme::programme::gitgate::Gate::for_open_files();
     let store = claim_store()?;
     let started_at = now_unix();
-    let Loaded { state, .. } = claim_target(gate, slug, dir, &store, started_at)?;
+    let Loaded { state, .. } = match claim_target(gate, slug, dir, &store, started_at) {
+        Ok(loaded) => loaded,
+        // A signal stops the load's git (t60): leave as the signal says.
+        Err(error) => match interrupt::pending() {
+            Some(interrupt::Interrupt::Int) => return Ok(CliOutcome::Sigint),
+            Some(interrupt::Interrupt::Term) => return Ok(CliOutcome::Sigterm),
+            None => return Err(error),
+        },
+    };
     let id = match crate::cli::programme::resolve_in_state(&state, slug, id) {
         Ok(stem) => stem,
         Err(outcome) => return Ok(outcome),

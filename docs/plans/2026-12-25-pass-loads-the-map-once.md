@@ -213,7 +213,25 @@ Settled on the rebased branch:
   is `FnOnce`. Left: the memo's rule matches argument strings, two types named
   `Listing`, typed causes flattened to text.
 
-Round 2 is recorded by the session's side transcripts on the pushed tree.
+Round 2, on tree c0920c4075ee (after the merge of origin/main):
+implementation-review (opus) and backend, lang:rust, tui and unix (sonnet) all
+said approve-with-changes. Settled:
+
+- [blocking, high] A signal during the pass's other in-process reads (the
+  first load, the guard's repositories, the branch heads, a held branch's
+  plan) failed the map or read as "no". `cut_by_signal` now also knows a
+  `ProgrammeError::Interrupted`; each of those reads gives the `interrupted`
+  skip, the plan read leaves its event to the next tick, and the branch and
+  standings warnings stay silent. Fixed, with a unit test.
+- [medium] The typed launch rows are compared with the printed ones for a
+  running launch and a cluster launch too. Fixed.
+- [medium] The two by-hand commands quote the directory. Fixed.
+- [low] A frontier cut by the budget says its diagnostics; the launches prefix
+  is chosen by the error's operation; `programme wait` signalled during its
+  load leaves with the signal's outcome; the `PROBE_WALL` comment. Fixed.
+- Left: no end-to-end test hangs a git of the first load (the fake git cannot
+  tell it from the round's ordering reads; the unit test covers the mapping);
+  a panic's line has `next:` but no `--dry-run` command.
 
 ## Outcome
 

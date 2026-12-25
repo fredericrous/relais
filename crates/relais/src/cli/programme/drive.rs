@@ -207,8 +207,8 @@ trait MapReads {
     fn frontier(&self) -> Result<Vec<FrontierRow>, CliError>;
 }
 
-/// How long one read of a pass may run: the `capacity` probe, and the
-/// frontier's read in process. agents-many-nodes' frontier takes 18 s at a load average of 840
+/// How long one read probe of a pass may run: the `capacity` probe (the
+/// frontier is read in process, under the pass's budget). agents-many-nodes' frontier takes 18 s at a load average of 840
 /// (2026-12-20); on 0.112.0 it ran over 75 minutes and held the tick (t51).
 /// Longer than reap's `LAUNCHES_WALL` (120 s): that probe is one of many
 /// across every map of a reap, this one gates a whole map's pass.
@@ -4086,6 +4086,36 @@ mod tests {
         let root = greenlift_core::test_support::short_temp_dir("t60-rows");
         let reads = in_process(&root, static_gate());
         claim_t1(&reads);
+        // A running launch of t2, and a cluster launch of t3 with no process.
+        for (ticket, session, pid, cluster) in [
+            (
+                "t2",
+                "0a000000-0000-4000-8000-0000000060a2",
+                Some(std::process::id()),
+                false,
+            ),
+            ("t3", "0a000000-0000-4000-8000-0000000060a3", None, true),
+        ] {
+            let launch = record::LaunchRecord {
+                version: record::RECORD_VERSION,
+                repo: "repo".into(),
+                repo_key: reads.key.repo_key.clone(),
+                slug: "p".into(),
+                ticket: ticket.into(),
+                session: session.into(),
+                driver: "d".into(),
+                pid,
+                started: None,
+                launcher_pid: None,
+                launched_at: chrono::Utc::now().timestamp() - 600,
+                actor: cluster,
+                resume: None,
+                heartbeat: None,
+                claimed_at: None,
+                cluster,
+            };
+            record::write(&reads.launches, &launch).expect("record");
+        }
         let typed = reads.launches("caller").expect("rows");
         let (_, listing) = super::super::launches::read_listing(
             &reads.launches,
@@ -4101,8 +4131,25 @@ mod tests {
             .into_iter()
             .map(|row| serde_json::from_value(row).expect("a row"))
             .collect();
-        assert_eq!(typed.len(), 1);
+        let tickets: Vec<&str> = typed.iter().map(|row| row.ticket.as_str()).collect();
+        assert_eq!(tickets, ["t1", "t2", "t3"]);
+        assert_eq!(typed[2].cluster, Some(true), "{typed:?}");
         assert_eq!(typed, printed);
+    }
+
+    #[test]
+    fn a_load_a_signal_stopped_is_the_signals_cut_not_a_failure() {
+        use greenlift_programme::programme::load::ProgrammeError;
+        let programme_error = super::super::programme_error;
+        let stopped = programme_error(ProgrammeError::Interrupted {
+            repo: PathBuf::from("/r"),
+        });
+        assert!(eligible::cut_by_signal(&stopped));
+        let failed = programme_error(ProgrammeError::Git {
+            repo: PathBuf::from("/r"),
+            detail: "x".to_string(),
+        });
+        assert!(!eligible::cut_by_signal(&failed));
     }
 
     #[test]
