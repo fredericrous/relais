@@ -14,8 +14,8 @@ pub(crate) struct SlotSettings {
     host_slots: Option<u32>,
     shared_host_slots: Option<String>,
     session_headroom: Option<u32>,
-    cluster_seats: Option<u32>,
-    cluster_atespace: Option<String>,
+    pub(crate) cluster_seats: Option<u32>,
+    pub(crate) cluster_atespace: Option<String>,
 }
 
 /// Beats machine.toml's `[drive] session_headroom`.
