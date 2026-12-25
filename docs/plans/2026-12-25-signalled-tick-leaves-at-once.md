@@ -129,4 +129,11 @@ A signalled tick or drive exits about 0.1 s after the signal while a probe
 runs. One existing test changed: an interrupted pass no longer records its
 demand after a launch.
 
+## Implementation review
+
+- implementation-review (opus): approve on the Delta; round 1's same-line reasons, red runs, suite-only row and feature Rule fixed (143k + 63k, 61 s + 49 s).
+- backend: approve on the Delta; a cut reap is now `interrupted` in `reap.log` (94k + 27k, 76 s + 18 s).
+- lang:rust: approve on the Delta; the type `CutBySignal` replaces a downcast on the I/O kind (72k + 21k, 59 s + 13 s).
+- unix: approve on the Delta; the same reap finding (85k + 25k, 72 s + 13 s).
+
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=143b5724b875 -->
