@@ -1,1 +1,0 @@
-`relais programme stranded` finishes the work gone sessions left: it pushes, opens PRs, reruns cancelled checks, rebases and merges reviewed green PRs, holds with one page what it must not touch, and hands the rest to one model run before a new ticket starts. The tick runs it every 10 minutes; `--dry-run --json` lists.

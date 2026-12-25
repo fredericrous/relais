@@ -8,6 +8,12 @@ missing here.
 
 ## Unreleased
 
+## v0.122.0
+
+A host slot row of a relais job now names the check: the command's `name`, its amont gate (`clippy`), or the program and its subcommand (`make toolchain`), with `setup: ` before a setup step and `holdout` for a holdout. It used to read `amont@fe8932cf`.
+
+`relais programme stranded` finishes the work gone sessions left: it pushes, opens PRs, reruns cancelled checks, rebases and merges reviewed green PRs, holds with one page what it must not touch, and hands the rest to one model run before a new ticket starts. The tick runs it every 10 minutes; `--dry-run --json` lists.
+
 ## v0.121.0
 
 The quiet-run watcher costs far less when nothing happens. A headless `claude -p` session no longer starts one: it starts once a surface attaches, since only a screen reads it. A running watcher reads and parses an entry file only when the file changed, and polls once a second after 2 s without an event instead of every 250 ms. A new run still shows within 1 s, and a run whose process died without saying so still ends within 2 s.
