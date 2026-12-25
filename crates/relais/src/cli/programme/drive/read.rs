@@ -174,6 +174,15 @@ impl Pass<'_> {
     pub(super) fn read_stranded(&mut self) {
         let standing = self.read_standing();
         let parked = std::mem::take(&mut self.parked);
+        if self.gate.was_cut() {
+            // The pass fails for the cut: its heads stay listed, so no key is
+            // pruned, and no event comes from entries that were never read.
+            for head in &parked {
+                self.listed
+                    .insert(drive::stranded_key(&head.ticket, &head.tip));
+            }
+            return;
+        }
         let before = self.pending.len();
         for head in &parked {
             let key = drive::stranded_key(&head.ticket, &head.tip);

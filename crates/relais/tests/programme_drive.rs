@@ -3200,3 +3200,111 @@ fn a_sigterm_during_the_hourly_reaps_probe_ends_the_tick_without_a_sweep() {
         .find(|line| line.contains("programme launches q ") && line.ends_with("--no-fetch"));
     assert_eq!(second, None, "{parents}");
 }
+
+/// A `git` on the world's `PATH` that hangs on map p's `for-each-ref` during
+/// p's own pass: not in a probe (`RELAIS_DRIVE_PASS` set), and not in the
+/// reads that order the round, which run before p's drive lock file exists.
+fn hang_the_branch_heads_of_p(world: &World) {
+    let path = std::env::var_os("PATH").expect("PATH");
+    let real = std::env::split_paths(&path)
+        .map(|dir| dir.join("git"))
+        .find(|git| git.is_file())
+        .expect("git on PATH");
+    let fake = world.bin_dir.join("git");
+    let script = format!(
+        "#!/bin/sh\n\
+         case \"$*\" in\n\
+         *for-each-ref*refs/heads/prog/p/*)\n\
+         \x20 if [ -z \"$RELAIS_DRIVE_PASS\" ]; then\n\
+         \x20   for lock in '{}'/drive/*-p.lock; do\n\
+         \x20     [ -e \"$lock\" ] && exec sleep 60\n\
+         \x20   done\n\
+         \x20 fi ;;\n\
+         esac\n\
+         exec '{}' \"$@\"\n",
+        world.state.display(),
+        real.display()
+    );
+    std::fs::write(&fake, script).expect("fake git");
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+}
+
+#[test]
+fn a_map_whose_git_reads_pass_their_wall_fails_and_the_next_map_runs() {
+    let world = World::new("reads-wall");
+    let q = world.repo().join("docs/programmes/q");
+    std::fs::create_dir_all(&q).expect("programme dir");
+    std::fs::write(q.join("map.md"), MAP).expect("map");
+    std::fs::write(q.join("t1.md"), ticket("open", "", "One of q")).expect("ticket");
+    git(&world.repo(), &["add", "."]);
+    git(&world.repo(), &["commit", "-q", "-m", "q"]);
+    git(&world.repo(), &["push", "-q", "origin", "main"]);
+    hang_the_branch_heads_of_p(&world);
+
+    let out = world
+        .command(&["drive", "--all", "--root"])
+        .arg(&world.root)
+        .env("RELAIS_DRIVE_READS_WALL_SECS", "10")
+        .output()
+        .expect("relais runs");
+    let (stdout, stderr) = (text(&out.stdout), text(&out.stderr));
+    assert_eq!(out.status.code(), Some(1), "{stdout}\n{stderr}");
+    assert!(
+        stderr.contains(
+            "alpha/p: drive failed: programme drive: programme git reads: \
+             timed out after 10 s (cut at the branch heads)"
+        ),
+        "{stderr}"
+    );
+    let failures = stderr
+        .lines()
+        .filter(|line| line.contains("timed out after"))
+        .count();
+    assert_eq!(failures, 1, "one failure line: {stderr}");
+    assert!(!stderr.contains("git cut"), "{stderr}");
+    assert!(!stderr.contains("skipped this pass"), "{stderr}");
+    assert!(stdout.contains("alpha/q: launched t1"), "{stdout}");
+}
+
+#[test]
+fn a_named_drive_whose_fetch_the_wall_cuts_fails_once() {
+    let world = World::new("reads-wall-fetch");
+    // Origin answers after a minute; the wall, 3 s, is under the fetch's
+    // own backstop, so the budget is what cuts it.
+    git(
+        &world.repo(),
+        &[
+            "config",
+            "remote.origin.uploadpack",
+            "sleep 60; git-upload-pack",
+        ],
+    );
+    let dir = world.map_dir();
+    let out = world
+        .command(&["drive", "p", "--dir", dir.to_str().expect("utf8")])
+        .env("RELAIS_DRIVE_READS_WALL_SECS", "3")
+        .output()
+        .expect("relais runs");
+    let (stdout, stderr) = (text(&out.stdout), text(&out.stderr));
+    assert_eq!(out.status.code(), Some(1), "{stdout}\n{stderr}");
+    let failures = stderr
+        .lines()
+        .filter(|line| line.contains("timed out after 3 s (cut at the map)"))
+        .count();
+    assert_eq!(failures, 1, "one failure line: {stderr}");
+    assert!(!stderr.contains("fetch failed"), "{stderr}");
+    assert!(!stderr.contains("run with --no-fetch"), "{stderr}");
+    // The cut came before the map was read, and `pass.log` still records it.
+    let pass_log = std::fs::read_dir(world.state.join("drive"))
+        .expect("drive")
+        .flatten()
+        .map(|entry| entry.path().join("pass.log"))
+        .find(|path| path.exists())
+        .expect("pass.log");
+    let log = std::fs::read_to_string(pass_log).expect("read");
+    assert!(
+        log.lines()
+            .any(|line| line.contains("failed: ") && line.contains("(cut at the map)")),
+        "{log}"
+    );
+}

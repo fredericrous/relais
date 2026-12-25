@@ -278,7 +278,10 @@ pub(super) fn read_parked(
             BTreeSet::new(),
         ),
         Err(error) => {
-            eprintln!("relais: {slug}: could not read the branches: {error}; stranded tickets skipped this pass");
+            // A cut fails the whole pass, which says it once.
+            if !gate.was_cut() {
+                eprintln!("relais: {slug}: could not read the branches: {error}; stranded tickets skipped this pass");
+            }
             let kept = events
                 .events
                 .keys()

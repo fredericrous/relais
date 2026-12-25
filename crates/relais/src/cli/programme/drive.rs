@@ -44,6 +44,7 @@ mod pass;
 mod prepare;
 mod queue;
 mod read;
+mod reads;
 mod runs;
 mod start;
 mod steps;
@@ -3213,7 +3214,7 @@ mod tests {
             &mut reports,
             &scratch,
             DriveMode::Live,
-            &mut |target, report| {
+            &mut |_, target, report| {
                 ran.push(target.slug.clone());
                 let own = scratch.join(&target.slug);
                 report.own_dir = Some(own.clone());

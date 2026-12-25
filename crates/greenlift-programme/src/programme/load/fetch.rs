@@ -22,6 +22,11 @@ pub enum FetchFailureKind {
     Git(String),
     /// git could not be started or waited for.
     Process(std::io::Error),
+    /// The gate's budget was spent, so no fetch started.
+    OutOfTime,
+    /// It was still running at a backstop the gate's budget had shortened
+    /// to this.
+    CutShort(Duration),
 }
 
 impl std::fmt::Display for FetchFailureKind {
@@ -31,6 +36,8 @@ impl std::fmt::Display for FetchFailureKind {
             Self::Interrupted => f.write_str("interrupted"),
             Self::Git(line) => f.write_str(line),
             Self::Process(error) => write!(f, "git: {error}"),
+            Self::OutOfTime => f.write_str("not started: out of time"),
+            Self::CutShort(after) => write!(f, "cut after {} s: out of time", after.as_secs()),
         }
     }
 }
@@ -59,6 +66,18 @@ impl std::fmt::Display for FetchFailure {
 }
 
 impl FetchFailure {
+    /// Whether its gate's budget cut this fetch: it started none, or the
+    /// fetch ran into a backstop the budget had shortened.
+    pub fn is_cut(&self) -> bool {
+        match self.kind {
+            FetchFailureKind::OutOfTime | FetchFailureKind::CutShort(_) => true,
+            FetchFailureKind::TimedOut(_)
+            | FetchFailureKind::Interrupted
+            | FetchFailureKind::Git(_)
+            | FetchFailureKind::Process(_) => false,
+        }
+    }
+
     /// Whether git could not start for lack of file descriptors, even on
     /// its retry alone.
     pub fn is_out_of_files(&self) -> bool {
@@ -72,7 +91,9 @@ impl std::error::Error for FetchFailure {
             FetchFailureKind::Process(error) => Some(error),
             FetchFailureKind::TimedOut(_)
             | FetchFailureKind::Interrupted
-            | FetchFailureKind::Git(_) => None,
+            | FetchFailureKind::Git(_)
+            | FetchFailureKind::OutOfTime
+            | FetchFailureKind::CutShort(_) => None,
         }
     }
 }
@@ -110,16 +131,32 @@ pub(in crate::programme) fn telling_line(stderr: &str) -> Option<String> {
 /// transport.
 ///
 /// The fetch runs under a permit of the git gate (`super::super::gitgate`), held
-/// for the fetch process alone: [`lock_files`] runs git under its own
+/// for the fetch process alone: [`common_dir`] runs git under its own
 /// permit, so it is never called while the fetch holds one.
+///
+/// On a gate with a budget the backstop is at most what is left of it.
+/// The git common directory is resolved before the fetch, so a fetch that
+/// spends the budget still names the locks it left.
 pub fn fetch_origin(gate: &Gate, repo: &Path, backstop: Duration) -> Result<(), FetchFailure> {
-    let locks_before = lock_files(gate, repo);
+    let common = common_dir(gate, repo);
+    let locks_of = || common.as_deref().map(locks_under).unwrap_or_default();
+    let locks_before = locks_of();
+    let walled = || {
+        let allowed = gate.wall(backstop).ok_or(FetchFailureKind::OutOfTime)?;
+        match fetch_process(repo, allowed.limit) {
+            Err(FetchFailureKind::TimedOut(after)) if allowed.shortened => {
+                gate.cut();
+                Err(FetchFailureKind::CutShort(after))
+            }
+            fetched => fetched,
+        }
+    };
     gate.run(
-        || fetch_process(repo, backstop),
+        walled,
         |kind| matches!(kind, FetchFailureKind::Process(e) if super::super::gitgate::is_out_of_files(e)),
     )
     .map_err(|kind| {
-        let mut locks = lock_files(gate, repo);
+        let mut locks = locks_of();
         locks.retain(|lock| !locks_before.contains(lock));
         FetchFailure { kind, locks }
     })
@@ -203,19 +240,22 @@ pub(super) fn fetch_process(repo: &Path, backstop: Duration) -> Result<(), Fetch
     ))
 }
 
-/// The `*.lock` files under the repository's common git directory: its
-/// top level and `refs/`, where a fetch takes its locks.
-pub(super) fn lock_files(gate: &Gate, repo: &Path) -> Vec<PathBuf> {
-    let Ok(printed) = git_stdout(
+/// The repository's common git directory, when git can name it.
+fn common_dir(gate: &Gate, repo: &Path) -> Option<PathBuf> {
+    git_stdout(
         gate,
         repo,
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-    ) else {
-        return Vec::new();
-    };
-    let common = PathBuf::from(printed.trim());
+    )
+    .ok()
+    .map(|printed| PathBuf::from(printed.trim()))
+}
+
+/// The `*.lock` files at the top of `common`, the repository's common git
+/// directory, and under its `refs/`, where a fetch takes its locks.
+pub(super) fn locks_under(common: &Path) -> Vec<PathBuf> {
     let mut locks = Vec::new();
-    let mut pending = vec![(common.clone(), false), (common.join("refs"), true)];
+    let mut pending = vec![(common.to_path_buf(), false), (common.join("refs"), true)];
     while let Some((dir, recurse)) = pending.pop() {
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;

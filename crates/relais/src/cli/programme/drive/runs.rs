@@ -3,6 +3,7 @@
 use super::super::CliError;
 use super::eligible::spawn_failure_cause;
 use super::eligible::{io_error, pass_log};
+use super::events::Preview;
 use super::main_red;
 use super::pass::{next_attempt, RetryCost};
 use super::{alive, event_grant, hold_class_of, next_waits, retained, Pass, WaitLift};
@@ -31,7 +32,15 @@ impl Pass<'_> {
         let answer = self.answer_of(event);
         let answer_file = record::result_path(&record::launches_dir(&self.state_dir), &event.key);
         let slug = self.slug;
-        let preview_key = self.preview_without_plan(event, repo_dir);
+        let preview_key = match self.preview_without_plan(event, repo_dir) {
+            Preview::Judged(key) => key,
+            // Neither run nor written: the next pass judges it.
+            Preview::Cut => {
+                self.reserved.remove(&event.key);
+                self.report.events = self.report.events.saturating_sub(1);
+                return Ok(false);
+            }
+        };
         let run_session = session::new_session_id().map_err(io_error)?;
         let runs_dir = self.own_dir.join("runs");
         std::fs::create_dir_all(&runs_dir).map_err(io_error)?;

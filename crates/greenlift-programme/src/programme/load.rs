@@ -51,12 +51,21 @@ pub enum ProgrammeError {
     OutOfFiles {
         repo: PathBuf,
     },
+    /// The git gate's budget refused the process or cut it short.
+    OutOfTime {
+        repo: PathBuf,
+    },
 }
 
 impl ProgrammeError {
     /// Whether git could not start for lack of file descriptors.
     pub fn is_out_of_files(&self) -> bool {
         matches!(self, Self::OutOfFiles { .. })
+    }
+
+    /// Whether the git gate's budget cut the read.
+    pub fn is_out_of_time(&self) -> bool {
+        matches!(self, Self::OutOfTime { .. })
     }
 }
 
@@ -74,6 +83,9 @@ impl std::fmt::Display for ProgrammeError {
             }
             Self::OutOfFiles { repo } => {
                 write!(f, "git failed in {}: too many open files", repo.display())
+            }
+            Self::OutOfTime { repo } => {
+                write!(f, "git cut in {}: out of time", repo.display())
             }
         }
     }
@@ -896,9 +908,42 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn a_hung_call_on_a_shortened_wall_cuts_the_gate_and_no_later_call_starts() {
+        let repo = Path::new("/work/repo");
+        let gate = Gate::new(2).budgeted(Duration::from_millis(200));
+        let calls = std::cell::Cell::new(0);
+        let hung = |wall| {
+            calls.set(calls.get() + 1);
+            let mut command = std::process::Command::new("sleep");
+            command.arg("30");
+            greenlift_core::procs::run_with_timeout(command, wall, None, None)
+        };
+        let error = run_git(&gate, repo, hung).expect_err("it hangs");
+        assert!(error.is_out_of_time(), "{error}");
+        assert!(gate.was_cut());
+        let error = run_git(&gate, repo, hung).expect_err("spent");
+        assert!(error.is_out_of_time(), "{error}");
+        assert_eq!(calls.get(), 1, "a spent gate starts no process");
+        assert!(answered(Err(error)).is_err(), "a cut is no answer");
+    }
+
+    #[test]
+    fn a_spent_gate_starts_no_fetch() {
+        let gate = Gate::new(1).budgeted(Duration::ZERO);
+        let failure = fetch_origin(&gate, Path::new("/work/repo"), Duration::from_secs(1))
+            .expect_err("spent");
+        assert!(
+            matches!(failure.kind, FetchFailureKind::OutOfTime),
+            "{failure}"
+        );
+        assert!(gate.was_cut());
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn a_git_that_cannot_start_for_lack_of_descriptors_is_out_of_files() {
         let repo = Path::new("/work/repo");
-        let emfile = || Err(RunError::Spawn(greenlift_core::procs::out_of_files_error()));
+        let emfile = |_| Err(RunError::Spawn(greenlift_core::procs::out_of_files_error()));
         let gate = Gate::new(1);
         let error = run_git(&gate, repo, emfile).expect_err("no process");
         assert!(error.is_out_of_files(), "{error}");
@@ -907,14 +952,14 @@ mod tests {
             "git failed in /work/repo: too many open files"
         );
         let tries = std::cell::Cell::new(0);
-        let counted = || {
+        let counted = |_| {
             tries.set(tries.get() + 1);
             Err(RunError::Spawn(greenlift_core::procs::out_of_files_error()))
         };
         assert!(run_git(&gate, repo, counted).is_err_and(|e| e.is_out_of_files()));
         assert_eq!(tries.get(), 2, "tried once more alone, then given up");
         let tries = std::cell::Cell::new(0);
-        let then_starts = || {
+        let then_starts = |_| {
             tries.set(tries.get() + 1);
             if tries.get() == 1 {
                 return Err(RunError::Spawn(greenlift_core::procs::out_of_files_error()));
@@ -925,7 +970,7 @@ mod tests {
         };
         let version = run_git(&gate, repo, then_starts).expect("the retry starts");
         assert!(version.starts_with("git version"), "{version}");
-        let other = || Err(RunError::Spawn(std::io::ErrorKind::NotFound.into()));
+        let other = |_| Err(RunError::Spawn(std::io::ErrorKind::NotFound.into()));
         let error = run_git(&gate, repo, other).expect_err("no process");
         assert!(matches!(error, ProgrammeError::Git { .. }), "{error}");
     }
@@ -987,8 +1032,8 @@ mod tests {
             &local,
             &["remote", "add", "origin", "/nonexistent/f74-upstream"],
         );
-        // One permit: the fetch takes it, and must give it back before
-        // `lock_files` asks for one.
+        // One permit: the git directory is read before the fetch takes it,
+        // so nothing waits on a permit the fetch holds.
         let gate = std::sync::Arc::new(Gate::new(1));
         let (sent, done) = std::sync::mpsc::channel();
         let path = local.to_path_buf();
@@ -1320,7 +1365,47 @@ mod tests {
             "{:?}",
             started.elapsed()
         );
-        assert_eq!(lock_files(&Gate::new(4), &local), Vec::<PathBuf>::new());
+        assert_eq!(locks_under(&local.join(".git")), Vec::<PathBuf>::new());
+    }
+
+    #[test]
+    fn a_fetch_the_budget_cuts_short_names_the_locks_it_left() {
+        let scratch = greenlift_core::test_support::short_temp_dir("fetch-budget-cut");
+        let upstream = scratch.join("upstream");
+        let local = scratch.join("local");
+        for repo in [&upstream, &local] {
+            std::fs::create_dir_all(repo).expect("dir");
+            git(repo, &["init", "-q"]);
+            git(repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
+        }
+        let url = upstream.to_str().expect("utf8");
+        git(&local, &["remote", "add", "origin", url]);
+        let held = local.join(".git").join("refs").join("held.lock");
+        let pack = format!("touch '{}'; sleep 60; git-upload-pack", held.display());
+        git(&local, &["config", "remote.origin.uploadpack", &pack]);
+        // The backstop is 30 s; the budget, 5 s, shortens it, and leaves the
+        // git directory's read and upload-pack's `touch` time on a loaded host.
+        let gate = Gate::new(4).budgeted(Duration::from_secs(5));
+        let started = std::time::Instant::now();
+        let failure = fetch_origin(&gate, &local, Duration::from_secs(30)).expect_err("it hangs");
+        assert!(
+            matches!(failure.kind, FetchFailureKind::CutShort(after) if after <= Duration::from_secs(5)),
+            "{failure}"
+        );
+        assert!(gate.was_cut());
+        assert!(failure.is_cut());
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "{:?}",
+            started.elapsed()
+        );
+        let held = std::fs::canonicalize(&held).expect("the lock was left");
+        let named: Vec<PathBuf> = failure
+            .locks
+            .iter()
+            .filter_map(|lock| std::fs::canonicalize(lock).ok())
+            .collect();
+        assert_eq!(named, vec![held], "{failure}");
     }
 
     #[test]

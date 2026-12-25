@@ -32,14 +32,26 @@ pub(super) struct Stranded {
     fresh: bool,
 }
 
+/// Why the stranded entries were not read.
+enum Unread {
+    /// The git gate's budget cut the read; the pass fails for it.
+    Cut,
+    Failed(String),
+}
+
 impl Pass<'_> {
     /// The entries of `stranded.json` that stand. When it, or the branches,
     /// cannot be read, nothing is taken and no stranded key is pruned.
     pub(super) fn read_standing(&mut self) -> Stranded {
-        self.standing().unwrap_or_else(|error| {
-            let line = format!("stranded work not taken: {error}");
-            eprintln!("relais: {}: {line}", self.slug);
-            self.report.say(line);
+        let standing = self.standing();
+        self.gate.note_cut_at("the stranded entries");
+        standing.unwrap_or_else(|unread| {
+            // A cut fails the pass at its end, which says it once.
+            if let Unread::Failed(error) = unread {
+                let line = format!("stranded work not taken: {error}");
+                eprintln!("relais: {}: {line}", self.slug);
+                self.report.say(line);
+            }
             let kept = self
                 .events
                 .events
@@ -51,14 +63,19 @@ impl Pass<'_> {
         })
     }
 
-    fn standing(&self) -> Result<Stranded, String> {
+    fn standing(&self) -> Result<Stranded, Unread> {
         let path = orchestrator::dir(&self.state_dir).join("stranded.json");
-        let ledger = Ledger::load(&path).map_err(|error| error.to_string())?;
+        let ledger = Ledger::load(&path).map_err(|error| Unread::Failed(error.to_string()))?;
         if ledger.repos.is_empty() {
             return Ok(Stranded::default());
         }
-        let checkout = load::main_checkout(self.gate, &self.disk.repo_dir)
-            .map_err(|error| error.to_string())?;
+        let checkout = load::main_checkout(self.gate, &self.disk.repo_dir).map_err(|error| {
+            if error.is_out_of_time() {
+                Unread::Cut
+            } else {
+                Unread::Failed(error.to_string())
+            }
+        })?;
         let Some(name) = checkout.file_name() else {
             return Ok(Stranded::default());
         };
@@ -66,7 +83,7 @@ impl Pass<'_> {
         let Some(repository) = ledger.repos.get(&repo) else {
             return Ok(Stranded::default());
         };
-        let tips = intake::branch_tips(&reap::Real, &checkout)?;
+        let tips = intake::branch_tips(&reap::Real, &checkout).map_err(Unread::Failed)?;
         let entries = intake::standing(repository, &tips);
         let fresh = repository
             .last_success
@@ -171,7 +188,10 @@ impl Pass<'_> {
         let listed = match load::programmes_of(self.gate, &self.disk.repo_dir) {
             Ok(listed) => listed,
             Err(error) => {
-                eprintln!("relais: {}: {error}", self.slug);
+                self.gate.note_cut_at("the driven maps");
+                if !error.is_out_of_time() {
+                    eprintln!("relais: {}: {error}", self.slug);
+                }
                 return None;
             }
         };
@@ -180,21 +200,25 @@ impl Pass<'_> {
         // origin's view not read: a map may be missing from the set.
         let extra = listed.notes.len() + listed.out_of_files.len() > listed.unreadable.len();
         if extra {
-            for note in &listed.notes {
-                eprintln!("relais: {}: {note}", self.slug);
+            self.gate.note_cut_at("the driven maps");
+            if !self.gate.was_cut() {
+                for note in &listed.notes {
+                    eprintln!("relais: {}: {note}", self.slug);
+                }
+                eprintln!(
+                    "relais: {}: not every map was listed; other maps' stranded branches wait",
+                    self.slug
+                );
             }
-            eprintln!(
-                "relais: {}: not every map was listed; other maps' stranded branches wait",
-                self.slug
-            );
             return None;
         }
         let today = chrono::Local::now().date_naive();
-        let unread = listed
+        let unread: Vec<String> = listed
             .unreadable
             .iter()
             .filter_map(|dir| dir.file_name())
-            .map(|name| name.to_string_lossy().into_owned());
+            .map(|name| name.to_string_lossy().into_owned())
+            .collect();
         let at_work = listed.found.iter().filter(|found| {
             load_listed(self.gate, found).map_or(true, |programme| {
                 matches!(
@@ -203,11 +227,14 @@ impl Pass<'_> {
                 ) && programme.paused(self.gate, today).is_none()
             })
         });
-        Some(
-            unread
-                .chain(at_work.map(|found| found.slug.clone()))
-                .collect(),
-        )
+        let driven = unread
+            .into_iter()
+            .chain(at_work.map(|found| found.slug.clone()))
+            .collect();
+        // A pause that could not be read looks like a held map, whose
+        // branches would be handed over.
+        self.gate.note_cut_at("the driven maps");
+        (!self.gate.was_cut()).then_some(driven)
     }
 }
 

@@ -1,12 +1,13 @@
 //! One map of a drive, up to its starts: the gate, its lock, then the
 //! steps before them.
 
-use super::super::{claim_target_read, now_unix, programme_error, resolve_dir};
+use super::super::{checkout_of, claim_target_read, now_unix, programme_error, resolve_dir};
 use super::super::{CliError, Fetch, Loaded};
 use super::eligible::{cut_by_signal, io_error, map_file, ticket_overrides, Dues, Target};
 use super::main_red;
 use super::pass::{note_tripwire, read_drift_while_paused, read_parked, skip_reason, Tripwire};
 use super::queue::{Halt, Kept, Readied};
+use super::reads;
 use super::steps::Next;
 use super::{
     dir_text, interrupt_pending, DriveArgs, MainCi, Pass, PassBudget, PassDisk, Ranks, Relais,
@@ -17,7 +18,7 @@ use greenlift_programme::programme::budget;
 use greenlift_programme::programme::drive::{self, EventPlaces, Store};
 use greenlift_programme::programme::gitgate::Gate;
 use greenlift_programme::programme::launch as session;
-use greenlift_programme::programme::load::{Programme, ProgrammeError};
+use greenlift_programme::programme::load::{self, Programme, ProgrammeError};
 use greenlift_programme::programme::model::{Lane, Status};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -36,6 +37,36 @@ pub(super) struct Tools<'a> {
 
 fn process_env(name: &str) -> Option<String> {
     std::env::var(name).ok()
+}
+
+/// Where the map in `dir` keeps its `pass.log` when the budget cut its first
+/// read: from `repo_key`, the claim key's, when the read answered; else from
+/// one git call in the map's checkout (`dir` may be absent on disk), outside
+/// the spent budget and bounded by its own limit.
+fn own_dir_after_cut(
+    state_dir: &std::path::Path,
+    slug: &str,
+    dir: &std::path::Path,
+    repo_key: Option<&str>,
+) -> Option<std::path::PathBuf> {
+    let repo_key = match repo_key {
+        Some(key) => key.to_string(),
+        None => {
+            let common = checkout_of(dir)
+                .map_err(|error| error.to_string())
+                .and_then(|checkout| {
+                    load::git_common_dir(&Gate::new(1), &checkout).map_err(|e| e.to_string())
+                });
+            match common {
+                Ok(common) => greenlift_programme::programme::claim::repo_key(&common),
+                Err(error) => {
+                    eprintln!("relais: {slug}: pass.log not written: {error}");
+                    return None;
+                }
+            }
+        }
+    };
+    Some(drive::programme_dir(state_dir, &repo_key, slug))
 }
 
 /// One programme up to its starts: the gate, its lock, then the steps. A
@@ -67,6 +98,14 @@ pub(super) fn prepare<'a>(
     }
     let store = super::super::claim_store()?;
     let now = now_unix();
+    let claimed = claim_target_read(gate, slug, Some(dir), &store, now, args.fetch);
+    if gate.was_cut() && !args.dry_run {
+        // So that `pass.log` names the cut, though the read did not answer;
+        // a dry run writes no `pass.log`.
+        let key = claimed.as_ref().ok().map(|l| l.state.key.repo_key.as_str());
+        report.own_dir = own_dir_after_cut(&state_dir, slug, dir, key);
+    }
+    reads::check_after(gate, "the map", slug, &dir_text(dir))?;
     let Loaded {
         state,
         dir: programme_dir,
@@ -74,7 +113,7 @@ pub(super) fn prepare<'a>(
         paused,
         source,
         ..
-    } = claim_target_read(gate, slug, Some(dir), &store, now, args.fetch)?;
+    } = claimed?;
     let status = map.status();
     if let Some(reason) = skip_reason(&map, paused.as_ref(), &source, slug) {
         // A pause still reads fold answers: the fold's merge paused it (f116).
@@ -96,9 +135,10 @@ pub(super) fn prepare<'a>(
     report.own_dir = Some(own_dir.clone());
     let store_path = own_dir.join("events.json");
     let events = Store::read(&store_path).map_err(io_error)?;
-    let loaded = resolve_dir(gate, &programme_dir, Fetch::LastFetch)?
-        .load(gate)
-        .map_err(programme_error)?;
+    let loaded = resolve_dir(gate, &programme_dir, Fetch::LastFetch)
+        .and_then(|found| found.load(gate).map_err(programme_error));
+    reads::check_after(gate, "the map's load", slug, &dir_text(&programme_dir))?;
+    let loaded = loaded?;
     let repo_dir = loaded.repo_dir.clone();
     if let Some(problem) = loaded.map_lane_problem() {
         let file = programme_dir.join(&problem.file);
@@ -137,6 +177,14 @@ pub(super) fn prepare<'a>(
         floor,
     };
     let (parked, kept_stranded) = read_parked(gate, slug, &loaded, &events, &own_dir.join("runs"));
+    reads::check_after(gate, "the branch heads", slug, &dir_text(&programme_dir))?;
+    let tickets = guard_tickets(gate, &loaded);
+    reads::check_after(
+        gate,
+        "the guard's repositories",
+        slug,
+        &dir_text(&programme_dir),
+    )?;
     let guard = main_red::Guard {
         ci,
         env: &process_env,
@@ -146,7 +194,7 @@ pub(super) fn prepare<'a>(
             .ok()
             .and_then(|machine| machine.drive.main_red_guard),
         root: loaded.root.clone(),
-        tickets: guard_tickets(gate, &loaded).map_err(programme_error)?,
+        tickets: tickets.map_err(programme_error)?,
         reads: std::cell::RefCell::new(BTreeMap::new()),
     };
     let mut pass = Pass {
@@ -290,5 +338,31 @@ mod tests {
             &["remote", "add", "origin", "h:p/old-name"],
         );
         assert_eq!(repos(), ["old-name"], "two claimants: the name stays");
+    }
+
+    #[test]
+    fn a_cut_first_read_still_finds_the_pass_log() {
+        let root = greenlift_core::test_support::short_temp_dir("cut-own-dir");
+        let repo = root.join("repo");
+        std::fs::create_dir(&repo).expect("dir");
+        let out = greenlift_core::git::git_command(&repo)
+            .args(["init", "-q"])
+            .output()
+            .expect("git runs");
+        assert!(out.status.success());
+        let state = root.join("state");
+        // A map only origin holds: its directory is not on disk.
+        let dir = repo.join("docs/programmes/p");
+        let common = load::git_common_dir(&Gate::new(1), &repo).expect("common dir");
+        let key = greenlift_programme::programme::claim::repo_key(&common);
+        let expected = drive::programme_dir(&state, &key, "p");
+        assert_eq!(own_dir_after_cut(&state, "p", &dir, None), Some(expected));
+        assert_eq!(
+            own_dir_after_cut(&state, "p", &dir, Some("k")),
+            Some(drive::programme_dir(&state, "k", "p")),
+            "the claim key when the read answered"
+        );
+        let outside = root.join("nowhere/docs/programmes/p");
+        assert_eq!(own_dir_after_cut(&state, "p", &outside, None), None);
     }
 }

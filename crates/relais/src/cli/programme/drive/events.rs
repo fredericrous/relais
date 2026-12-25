@@ -13,6 +13,14 @@ use greenlift_programme::programme::load;
 use serde_json::json;
 use std::path::Path;
 
+/// What the branch of a held event answered.
+pub(super) enum Preview {
+    /// The key to relaunch, when there is one.
+    Judged(Option<String>),
+    /// The read was cut, so nothing may be concluded from it.
+    Cut,
+}
+
 impl Pass<'_> {
     /// Reserves a host place for each pending `ended`, `held` and `finish`
     /// event the pass will run, and counts those it will leave without a model
@@ -440,25 +448,28 @@ impl Pass<'_> {
     /// The ticket key a held event's run is told to relaunch, when its reason
     /// names a preview and its branch carries no plan naming the ticket. A
     /// branch that cannot be read is warned about once and judged as reported.
-    pub(super) fn preview_without_plan(
-        &mut self,
-        event: &Event,
-        repo_dir: &Path,
-    ) -> Option<String> {
-        let id = event.ticket.as_deref()?;
+    pub(super) fn preview_without_plan(&mut self, event: &Event, repo_dir: &Path) -> Preview {
+        let Some(id) = event.ticket.as_deref() else {
+            return Preview::Judged(None);
+        };
         let key =
             greenlift_programme::programme::plan_holder::ticket_key(&self.repo, self.slug, id);
         let (gate, slug) = (self.gate, self.slug);
         let read = || load::branch_plan(gate, repo_dir, slug, id, &key);
         match drive::preview_without_plan(event, &key, read, &self.events.events) {
-            Ok(chosen) => chosen,
+            Ok(chosen) => Preview::Judged(chosen),
+            // The pass fails for it, so a warning would say it twice.
+            Err(error) if error.is_out_of_time() => {
+                self.gate.note_cut_at("a held branch's plan");
+                Preview::Cut
+            }
             Err(error) => {
                 let text = error.to_string();
                 let line = text.lines().next().unwrap_or_default();
                 self.warn(format!(
                     "could not read the plans of prog/{slug}/{id}: {line}; the hold is judged as reported"
                 ));
-                None
+                Preview::Judged(None)
             }
         }
     }
