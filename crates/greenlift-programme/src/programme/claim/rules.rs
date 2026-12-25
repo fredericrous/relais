@@ -90,6 +90,14 @@ impl ClaimRecord {
         }
     }
 
+    /// When the claim was last refreshed; `None` for a file that does not parse.
+    pub(super) fn refreshed_at(&self) -> Option<i64> {
+        match self {
+            Self::Parsed(claim) => Some(claim.refreshed_at),
+            Self::Unparsed { .. } => None,
+        }
+    }
+
     pub(super) fn hold(&self) -> Hold {
         Hold {
             holder: self.holder(),

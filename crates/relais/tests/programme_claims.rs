@@ -459,8 +459,47 @@ fn a_lock_that_stays_held_exits_1_naming_the_lock_and_the_retry() {
     // (the programme skill's Drive section); a rewording turns every lock
     // wait into a stop.
     assert!(stderr.contains("stayed held for"), "{stderr}");
+    assert!(!stderr.contains("waiting for the claim lock"), "{stderr}");
     assert!(
         stderr.contains("next: relais programme claim p t1"),
+        "{stderr}"
+    );
+}
+
+/// A claim that waits behind another writer whose claims do get written is
+/// served, however long past the stall, and says once what it waits for.
+#[test]
+fn a_claim_behind_a_busy_lock_is_served_and_says_once_that_it_waits() {
+    let world = World::new("busy-lock");
+    world.programme("alpha", "p", &[("t1", "afk", None), ("t2", "afk", None)]);
+    let key = world.claim_key("alpha", "p");
+    let store = Store::in_state_dir(&world.state);
+    let now = claim::now_unix();
+    let done = std::sync::atomic::AtomicBool::new(false);
+    let out = std::thread::scope(|scope| {
+        let lock = store.lock(&key, claim::LOCK_WAIT, now).expect("lock");
+        let waiter = scope.spawn(|| {
+            let out = world.claim("alpha", "p", "t1", "waits");
+            done.store(true, std::sync::atomic::Ordering::SeqCst);
+            out
+        });
+        // Held until the claimant, which first starts up, has waited more
+        // than LOCK_WAIT.
+        let started = std::time::Instant::now();
+        while started.elapsed() < claim::LOCK_WAIT * 2 {
+            lock.claim_work("t2", "holder", "/r", claim::Contest::Refuse, now)
+                .expect("claim_work");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(!done.load(std::sync::atomic::Ordering::SeqCst), "it waits");
+        drop(lock);
+        waiter.join().expect("claimant")
+    });
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert_eq!(
+        stderr.matches("waiting for the claim lock").count(),
+        1,
         "{stderr}"
     );
 }

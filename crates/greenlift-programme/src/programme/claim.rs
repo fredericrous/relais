@@ -605,6 +605,19 @@ mod tests {
     }
 
     #[test]
+    fn a_refresh_at_the_time_a_claim_was_written_does_not_ask_for_its_lock() {
+        let fixture = fixture("refresh-same");
+        let lock = fixture.store.lock(&key_of("p"), LOCK_WAIT, NOW).unwrap();
+        lock.claim_work("t1", "a", "/r", Contest::Refuse, NOW)
+            .unwrap();
+        // The lock is still held: a pass that asked for it would skip `p`.
+        let same = fixture.store.refresh_session_once("a", NOW).unwrap();
+        assert_eq!((same.done, same.skipped), (0, 0));
+        let later = fixture.store.refresh_session_once("a", NOW + 1).unwrap();
+        assert_eq!((later.done, later.skipped), (0, 1));
+    }
+
+    #[test]
     fn a_claim_stamped_more_than_a_minute_ahead_of_the_clock_does_not_hold() {
         assert!(held(
             &claim(Kind::Work, -FUTURE_SKEW_SECS, -FUTURE_SKEW_SECS),

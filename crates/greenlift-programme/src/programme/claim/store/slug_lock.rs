@@ -1,6 +1,6 @@
 use super::super::rules::{held, is_work_of, Claim, ClaimKey, ClaimRecord, Contest, Holder, Kind};
 use super::{io_error, read_all, ClaimError, Event, Store, CLAIM_FILE_MODE};
-use greenlift_core::fsutil::write_atomic_with_mode;
+use greenlift_core::fsutil::write_atomic_unsynced;
 use greenlift_core::procs::LockFile;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -82,7 +82,9 @@ impl SlugLock<'_> {
             path: path.clone(),
             source,
         })?;
-        write_atomic_with_mode(&path, &text, Some(CLAIM_FILE_MODE))
+        // Not synced: every other claimant of the programme waits for this
+        // lock, and a claim need not outlive the host's sessions.
+        write_atomic_unsynced(&path, &text, CLAIM_FILE_MODE)
             .map_err(io_error("writing the claim", &path))
     }
 

@@ -33,6 +33,32 @@ pub fn write_atomic_with_mode(
     contents: &str,
     mode: Option<u32>,
 ) -> std::io::Result<()> {
+    replace_file(path, contents, mode, Durability::Synced)
+}
+
+/// [`write_atomic_with_mode`] without the fsyncs: a reader, and a writer
+/// killed at any point, still see the old contents or the new, but a power
+/// cut can bring the file back empty, old or missing. For state that means
+/// nothing after a reboot, written under a lock others wait for: on macOS
+/// `sync_all` is `F_FULLFSYNC`, tens of milliseconds a call and more when
+/// other processes sync too.
+pub fn write_atomic_unsynced(path: &Path, contents: &str, mode: u32) -> std::io::Result<()> {
+    replace_file(path, contents, Some(mode), Durability::Unsynced)
+}
+
+/// Whether [`replace_file`] waits for the disk.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Durability {
+    Synced,
+    Unsynced,
+}
+
+fn replace_file(
+    path: &Path,
+    contents: &str,
+    mode: Option<u32>,
+    durability: Durability,
+) -> std::io::Result<()> {
     // A sibling, hidden, and unique per process and per call: two relais
     // processes installing at once must not share a staging file.
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -60,7 +86,9 @@ pub fn write_atomic_with_mode(
         // Durability, not just visibility: without this the rename can be
         // ordered before the data on a crash, and the file comes back
         // empty rather than old.
-        file.sync_all()?;
+        if durability == Durability::Synced {
+            file.sync_all()?;
+        }
         Ok(())
     })();
     if let Err(e) = staged {
@@ -80,7 +108,7 @@ pub fn write_atomic_with_mode(
     // durable, not only the new bytes. Unix only — Windows cannot open
     // a directory as a file, and NTFS journals the rename itself.
     #[cfg(unix)]
-    if mode.is_some() {
+    if mode.is_some() && durability == Durability::Synced {
         std::fs::File::open(parent)?.sync_all()?;
     }
     Ok(())
