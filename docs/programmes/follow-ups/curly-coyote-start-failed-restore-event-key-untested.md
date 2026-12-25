@@ -18,4 +18,4 @@ Filed from [f113](f113-start-failed-disk-low-suffix-untested.md)'s Resolution. `
 
 ## Answer looks like
 
-A test that breaks the spawn on a world's first drive and asserts that `events.json` holds no entry for the failed events' keys, and that a later drive with a working spawn starts them. Or a Resolution that names an existing test that already asserts this.
+A test that runs one working drive, waits for its results, then breaks the spawn on the next drive (the events' first run). It asserts `failed event` in that drive's output and no entry for those events' keys in `events.json`, and that a later drive with a working spawn starts them. (Breaking the very first drive fails the ticket launch, `failed t1`, and never reaches `start_failed`.) Or a Resolution that names an existing test that already asserts this.
