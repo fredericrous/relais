@@ -20,7 +20,7 @@ use std::time::{Duration, Instant, SystemTime};
 use super::rules::{
     held, is_work_of, Claim, ClaimKey, ClaimRecord, Hold, Kind, SessionClaim, SessionClaims,
 };
-use greenlift_core::procs::LockFile;
+use greenlift_core::procs::{interrupt, LockFile};
 
 mod slug_lock;
 
@@ -65,16 +65,23 @@ pub fn now_unix() -> i64 {
         .unwrap_or(0) // only a clock before 1970 lands here; every claim then reads as just made
 }
 
+/// What a writer that gave up on a programme's lock saw of its holders.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LockState {
+    /// No claim was written or deleted for the whole stall.
+    Stuck,
+    /// Other writers were being served to the end of the wait.
+    Busy,
+}
+
 /// What went wrong with the claim store.
 #[derive(Debug)]
 pub enum ClaimError {
-    /// The programme's `.lock` was not free once in `waited`. `moving` when
-    /// other writers were being served to the end of it: the lock is busy,
-    /// not stuck.
+    /// The programme's `.lock` was not free once in `waited`.
     LockTimeout {
         path: PathBuf,
         waited: Duration,
-        moving: bool,
+        state: LockState,
     },
     Io {
         operation: &'static str,
@@ -94,16 +101,15 @@ impl std::fmt::Display for ClaimError {
             Self::LockTimeout {
                 path,
                 waited,
-                moving,
+                state,
             } => write!(
                 f,
                 "the claim lock {} stayed held for {} s{}",
                 path.display(),
                 waited.as_secs(),
-                if *moving {
-                    " (other claims were still being written; retry)"
-                } else {
-                    ""
+                match state {
+                    LockState::Stuck => "",
+                    LockState::Busy => " (other claims were still being written; retry)",
                 }
             ),
             Self::Io {
@@ -260,25 +266,30 @@ impl Patience {
         }
     }
 
-    /// Whether the lock is busy rather than stuck: another writer was served
-    /// less than a stall ago.
-    fn moving(&self) -> bool {
-        self.served && self.stalled < self.stall
+    /// Busy when another writer was served less than a stall ago.
+    fn state(&self) -> LockState {
+        if self.served && self.stalled < self.stall {
+            LockState::Busy
+        } else {
+            LockState::Stuck
+        }
     }
 
     /// The time left to wait at `now`, or `None` to give up. A `written`
     /// that differs from the last one is another writer served: the lock
-    /// moves on, and the stall starts again. A look adds [`LOOK_CREDIT`] to
+    /// moves on, and the stall starts again. One that cannot be read is no
+    /// change. A look adds [`LOOK_CREDIT`] to
     /// the stall at most: when the host stops every process for a while, the
     /// holder had no more time to finish than this writer had to look.
     fn left(&mut self, now: Instant, written: Option<SystemTime>) -> Option<Duration> {
-        self.stalled = if written == self.written {
+        self.stalled = if written.is_none() || written == self.written {
             self.stalled + (now - self.looked).min(LOOK_CREDIT)
         } else {
-            self.served = true;
+            // The first time read after none could be is not a change either.
+            self.served |= self.written.is_some();
             Duration::ZERO
         };
-        self.written = written;
+        self.written = written.or(self.written);
         self.looked = now;
         let left = self
             .stall
@@ -289,8 +300,7 @@ impl Patience {
 }
 
 /// When a claim of the programme was last written or deleted: both change
-/// the directory's entries. `None` when it cannot be read, which counts as
-/// no change.
+/// the directory's entries. `None` when it cannot be read.
 fn last_written(slug_dir: &Path) -> Option<SystemTime> {
     std::fs::metadata(slug_dir)
         .and_then(|metadata| metadata.modified())
@@ -422,7 +432,8 @@ impl Store {
     /// Takes the programme's lock and applies the tombstones of ended sessions
     /// as of `now`. It retries until the claims have not changed for `stall`,
     /// or for [`QUEUE_WAIT`] in all when other writers keep being served; a
-    /// wait that outlasts `stall` that way is announced once on stderr. A
+    /// wait that outlasts `stall` that way is announced once on stderr, and
+    /// ends there once a deferred Ctrl-C or SIGTERM is pending. A
     /// tombstone that cannot be applied is reported on stderr and does not
     /// keep the lock from the caller.
     pub fn lock(
@@ -466,14 +477,21 @@ impl Store {
                 }
                 return Ok(locked);
             }
-            let Some(left) = patience.left(Instant::now(), last_written(&dir)) else {
+            let written = last_written(&dir);
+            let now_at = Instant::now();
+            let waited = now_at - started;
+            let outlasted = waited >= stall;
+            let left = patience
+                .left(now_at, written)
+                .filter(|_| !(outlasted && interrupt::pending().is_some()));
+            let Some(left) = left else {
                 return Err(ClaimError::LockTimeout {
                     path,
-                    waited: started.elapsed(),
-                    moving: patience.moving(),
+                    waited,
+                    state: patience.state(),
                 });
             };
-            if !announced && patience.moving() && started.elapsed() >= stall {
+            if !announced && outlasted && patience.state() == LockState::Busy {
                 announced = true;
                 // Not `eprintln!`: it panics when stderr is closed.
                 let _ = writeln!(
@@ -763,6 +781,8 @@ mod tests {
     use super::*;
     use crate::programme::claim::Contest;
     use greenlift_core::test_support::short_temp_dir;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
 
     const STALL: Duration = Duration::from_secs(2);
     const TOTAL: Duration = Duration::from_secs(20);
@@ -823,59 +843,112 @@ mod tests {
         }
     }
 
-    /// A programme's lock held by a thread that writes a claim every 50 ms
-    /// until `until` is up, then lets go.
-    fn busy_holder(store: &Store, until: Duration) -> std::thread::JoinHandle<()> {
-        let (held, is_held) = std::sync::mpsc::channel();
-        let store = store.clone();
-        let holder = std::thread::spawn(move || {
-            let lock = store.lock(&key(), LOCK_WAIT, 1_000).expect("lock");
-            held.send(()).expect("the test waits");
-            let started = Instant::now();
-            while started.elapsed() < until {
-                lock.claim_work("t1", "holder", "/r", Contest::Refuse, 1_000)
-                    .expect("claim");
-                std::thread::sleep(Duration::from_millis(50));
-            }
-        });
-        is_held.recv().expect("the holder starts");
-        holder
+    /// A programme's lock, held by a thread that writes a claim every 50 ms
+    /// until it is let go.
+    struct BusyHolder {
+        let_go: Arc<AtomicBool>,
+        thread: std::thread::JoinHandle<()>,
+    }
+
+    impl BusyHolder {
+        /// Returns once the first claim is written.
+        fn start(store: &Store) -> Self {
+            let (wrote, is_written) = std::sync::mpsc::channel();
+            let let_go = Arc::new(AtomicBool::new(false));
+            let (store, asked) = (store.clone(), Arc::clone(&let_go));
+            let thread = std::thread::spawn(move || {
+                let lock = store.lock(&key(), LOCK_WAIT, 1_000).expect("lock");
+                while !asked.load(Ordering::SeqCst) {
+                    lock.claim_work("t1", "holder", "/r", Contest::Refuse, 1_000)
+                        .expect("claim");
+                    let _ = wrote.send(()); // only the first is waited for
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+            });
+            is_written.recv().expect("the holder writes");
+            Self { let_go, thread }
+        }
+
+        fn stop(self) {
+            self.let_go.store(true, Ordering::SeqCst);
+            self.thread.join().expect("holder");
+        }
+    }
+
+    fn state_of(result: Result<SlugLock<'_>, ClaimError>) -> LockState {
+        match result {
+            Err(ClaimError::LockTimeout { state, .. }) => state,
+            other => panic!("not a lock timeout: {other:?}"),
+        }
     }
 
     #[test]
     fn a_lock_whose_holder_writes_claims_is_waited_for_past_the_stall() {
         let scratch = short_temp_dir("claim-busy");
         let store = Store::in_state_dir(&scratch);
-        let holder = busy_holder(&store, Duration::from_millis(1_500));
-        let started = Instant::now();
-        let taken = store.lock_within(&key(), Duration::from_secs(1), QUEUE_WAIT, 1_000);
-        assert!(taken.is_ok(), "{:?}", taken.err());
-        assert!(started.elapsed() > Duration::from_secs(1));
-        holder.join().expect("holder");
+        let holder = BusyHolder::start(&store);
+        let stall = Duration::from_secs(1);
+        std::thread::scope(|scope| {
+            let waiter = scope.spawn(|| {
+                let started = Instant::now();
+                let taken = store.lock_within(&key(), stall, QUEUE_WAIT, 1_000);
+                (taken.map(drop), started.elapsed())
+            });
+            std::thread::sleep(stall * 3 / 2);
+            assert!(!waiter.is_finished(), "it still waits past the stall");
+            holder.stop();
+            let (taken, waited) = waiter.join().expect("waiter");
+            assert!(taken.is_ok(), "{:?}", taken.err());
+            assert!(waited > stall);
+        });
     }
 
     #[test]
     fn a_wait_in_all_that_ends_says_whether_claims_were_being_written() {
         let scratch = short_temp_dir("claim-total");
         let store = Store::in_state_dir(&scratch);
-        let total = Duration::from_millis(900);
-        let holder = busy_holder(&store, Duration::from_millis(1_500));
-        let busy = store
-            .lock_within(&key(), QUEUE_WAIT, total, 1_000)
-            .expect_err("held")
-            .to_string();
-        holder.join().expect("holder");
-        assert!(
-            busy.ends_with("stayed held for 0 s (other claims were still being written; retry)"),
-            "{busy}"
-        );
+        let total = Duration::from_millis(500);
+        let holder = BusyHolder::start(&store);
+        let busy = state_of(store.lock_within(&key(), QUEUE_WAIT, total, 1_000));
+        holder.stop();
+        assert_eq!(busy, LockState::Busy);
 
         let _silent = store.lock(&key(), LOCK_WAIT, 1_000).expect("lock");
-        let stuck = store
-            .lock_within(&key(), QUEUE_WAIT, total, 1_000)
-            .expect_err("held")
-            .to_string();
-        assert!(stuck.ends_with("stayed held for 0 s"), "{stuck}");
+        let stuck = state_of(store.lock_within(&key(), QUEUE_WAIT, total, 1_000));
+        assert_eq!(stuck, LockState::Stuck);
+    }
+
+    #[test]
+    fn a_timeout_names_the_seconds_waited_and_a_busy_queue() {
+        let timeout = |secs, state| {
+            ClaimError::LockTimeout {
+                path: "/p/.lock".into(),
+                waited: Duration::from_secs(secs),
+                state,
+            }
+            .to_string()
+        };
+        assert_eq!(
+            timeout(2, LockState::Stuck),
+            "the claim lock /p/.lock stayed held for 2 s"
+        );
+        assert_eq!(
+            timeout(20, LockState::Busy),
+            "the claim lock /p/.lock stayed held for 20 s (other claims were still being written; retry)"
+        );
+    }
+
+    #[test]
+    fn an_unreadable_directory_does_not_restart_the_stall() {
+        let start = Instant::now();
+        let mut patience = Patience::new(STALL, TOTAL, start, at(0));
+        let half = start + Duration::from_secs(1);
+        assert_eq!(gives_up(&mut patience, start, None), start + STALL);
+        let mut patience = Patience::new(STALL, TOTAL, start, at(0));
+        assert!(patience.left(half, None).is_some());
+        let left = patience.left(half, at(0));
+        assert_eq!(left, Some(STALL - LOOK_CREDIT), "the same time read again");
+        assert_eq!(patience.state(), LockState::Stuck);
     }
 
     #[test]
@@ -883,5 +956,20 @@ mod tests {
         let start = Instant::now();
         let mut patience = Patience::new(ONCE_GRACE, ONCE_GRACE, start, at(0));
         assert_eq!(patience.left(start + ONCE_GRACE, at(1)), None);
+    }
+
+    #[test]
+    fn a_hook_pass_skips_a_programme_whose_holder_keeps_writing() {
+        let scratch = short_temp_dir("claim-hook");
+        let store = Store::in_state_dir(&scratch);
+        let holder = BusyHolder::start(&store);
+        // Were the pass to wait for a moving queue, the holder, which stops
+        // only after it, would keep it for QUEUE_WAIT.
+        let started = Instant::now();
+        let pass = store.refresh_session_once("holder", 1_001).expect("pass");
+        let took = started.elapsed();
+        holder.stop();
+        assert_eq!((pass.done, pass.skipped), (0, 1));
+        assert!(took < QUEUE_WAIT / 2, "{took:?}");
     }
 }

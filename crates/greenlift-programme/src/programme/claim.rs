@@ -20,7 +20,8 @@ pub use rules::{
     Unreadable, FUTURE_SKEW_SECS, UNPARSEABLE_HOLD_SECS, WORK_HOLD_SECS,
 };
 pub use store::{
-    now_unix, Acquired, ClaimError, Event, Pass, Released, SlugLock, Store, Taken, LOCK_WAIT,
+    now_unix, Acquired, ClaimError, Event, LockState, Pass, Released, SlugLock, Store, Taken,
+    LOCK_WAIT,
 };
 
 use rules::{eligible, order_destinations, unheld_afk, Destination};

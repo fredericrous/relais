@@ -43,7 +43,7 @@ gist: a real hold, not the test's fake: two full disk syncs per claim under the 
 
 **Red every time.** With 6 threads that each loop a 64 KiB write and
 `F_FULLFSYNC` on the same volume, the test on main fails 10 of 10. Without the
-syncs alone it still fails 15 of 50: one hold then takes up to 0.6 s, as every
+syncs alone it still fails 15 of 50: one hold then takes up to 1 s, as every
 rename waits for the other syncs.
 
 **Fix.** `write_atomic_unsynced` for claims; no second lock for a claim that

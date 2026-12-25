@@ -201,6 +201,7 @@ code:
 - The holders view writes nothing and lists only live holds: a released or expired hold, and a claim of a session with an `ended/` tombstone, is absent.
 - Only open tickets whose blockers are closed, and that no branch or claim holds, are on the frontier.
 - A ticket a session claims is not offered to another session while the claim holds; a claim lapses unless refreshed.
+- A claim or a release waits for the programme's claim lock while other claims are being written, for up to 20 s, and says so once on stderr after 2 s; when no claim gets written for 2 s it exits 1 with `stayed held for` and the command to retry. The hooks wait 30 ms at most.
 - A written repository name (a ticket's `repos`, a pause's `until`) means the checkout directory of that name, else the only checkout whose `origin` has it (a renamed checkout); `frontier` prints that directory, and a pause whose name means no checkout stays held.
 - Origins are read through git. A checkout whose origin cannot be read is named by `check` when some name stays unresolved, and a pause stays held rather than trust a match by origin beside it. A git that could not be run or did not finish fails the command that needs the name (`check`, `frontier`, the claim, the drive pass); the written name is then never used as a directory.
 - Releasing a claim deletes it, and only the session that holds it can release it.
