@@ -77,7 +77,9 @@ this host: 4 of 4 survive a normal exit. A trap on saved pids also leaves 4 of
   the command's alone.
 - No command, or a burner count that is not a positive integer: usage on
   stderr, exit 2, nothing started. A command that does not exist: the shell's
-  127, and the burners end.
+  own status (127, or 126 from macOS's `sh`), and the burners end.
+- `-h` or `--help`: usage on stdout, exit 0.
+- A burner that cannot start: a non-zero status, and the command does not run.
 - `AGENTS.md` (Tests) names the script as the way to load the CPU, in place of
   a hand-typed `yes &`.
 
@@ -92,7 +94,7 @@ this host: 4 of 4 survive a normal exit. A trap on saved pids also leaves 4 of
 
 ## Phases
 
-- [ ] Phase 1: the script, its tests and the pointer to it:
+- [x] Phase 1: the script, its tests and the pointer to it:
   `scripts/under-load.sh`, `crates/relais/tests/it/under_load.rs`,
   `crates/relais/tests/it/main.rs` (`#[cfg(unix)] mod under_load;`), `AGENTS.md`,
   and the ticket's Resolution, closed:
@@ -107,9 +109,11 @@ They reap the command, then poll for burners up to a 30 s deadline.
 
 | Input | Expected | Actual |
 |---|---|---|
-| `cargo test -p relais --test it under_load` | the asked number of burners while the command runs, none with the command as parent; none after exit 0, exit 101 and SIGKILL; status kept; a missing command gives 127 and no burner; bad usage (no command, `0`, `x`) exits 2; the output pipe closes while burners could still run | |
-| the same tests with the burner's pid check always true | red within the deadline, and no burner left | |
-| f197's check, from zsh: `scripts/under-load.sh 4 cargo test -p greenlift-programme owner_record` | 4 burners during the run, each busy in `ps -o %cpu`; tests pass; none after | |
-| the same, killed with `kill -9` mid-run | 4 burners before the kill, none a few seconds after | |
+| `cargo test -p relais --test it under_load` | the asked number of burners while the command runs, none with the command as parent; none after exit 0, exit 101 and SIGKILL; status kept; a missing command gives 126 or 127 and no burner; bad usage (no command, `0`, `x`) exits 2; `--help` exits 0; the output pipe closes while the burners run | 6 of 6 pass; 20 of 20 runs beside 12 burners, slowest 2.68 s, host load up to 179. A missing command: 126 with macOS `sh`, 127 with dash |
+| the same tests with the burner's pid check always true | red within the deadline, and no burner left | 3 tests red in 30.6 s, 0 left. Also red with 0 left: a burner run in the foreground (4 tests), a burner holding the output (1 test) |
+| f197's check, from zsh: `scripts/under-load.sh 4 cargo test -p greenlift-programme owner_record` | 4 burners during the run, each busy in `ps -o %cpu`; tests pass; none after | 4 burners, 33 to 35 % CPU each on a host at load 30, parent launchd; 4 tests pass; 0 after; no `yes` |
+| the same, killed with `kill -9` mid-run | 4 burners before the kill, none a few seconds after | 4 before, status 137, 0 after 2 s |
+| Ctrl-C in a terminal (a pty), 3 burners around `sleep 60` | the command ends by SIGINT, no burner left | 3 during, SIGINT, 0 after 1 s |
+| `ulimit -u 5`, then the script | the command does not run, no burner left | macOS `sh`: fork refused, status 128, 0 left |
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=94c0ee6c5c3d -->
