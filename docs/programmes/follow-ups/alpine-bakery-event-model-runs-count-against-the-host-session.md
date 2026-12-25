@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 lane = "factory"
 blocked_by = []
 repos = ["relais"]
@@ -33,3 +33,14 @@ Event model runs are counted against a cap, the host's or their own, and the cho
 - A drive over a backlog of events starts no more model runs at once than the cap, with a test.
 - `relais slots` shows the event runs it counts.
 - The release of a backlog is described in the drive docs.
+
+## Resolution
+
+gist: event model runs have their own host cap (built by mighty-flurry, ADR-0022); `relais slots` now shows them as `event runs: 4 of 5 running`, and a test proves a 25-event backlog drains under that cap.
+
+decided-by: agent (ADR-0080); reopen: set status = "open" in docs/programmes/follow-ups/alpine-bakery-event-model-runs-count-against-the-host-session.md
+
+1. **Their own cap, not session places.** Event runs have a count of their own, the same size as the session cap (slot cap plus headroom). A run that finishes a ticket must not wait for another ticket's session to end. The cap and its load gate are [ADR-0022](../../../.adr/records/0022-one-event-run-cap-for-the-host.md), landed by the ticket [mighty-flurry](mighty-flurry-cap-concurrent-headless-runs-by-load-and-find-wh.md); this one adds no second cap.
+2. **A few at a time, not one run per map.** Queued events stay pending, and each pass starts runs only for the free places. Attempts, retries and `HELD` answers are kept per event; one batched run would lose which ticket failed.
+
+Landed here: the row in `relais slots`, read by the function the drive's cap uses (`crates/relais/src/cli/event_runs.rs`), the backlog test (`a_backlog_left_by_a_stop_drains_under_the_event_run_cap`), and the drive docs. Plan: [slots-show-event-runs](../../plans/2026-12-24-slots-show-event-runs.md).

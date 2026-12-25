@@ -11,8 +11,8 @@ use greenlift_core::procs::terminal;
 use greenlift_programme::programme::render::GlyphSet;
 
 use super::outside::{self, Process};
-use super::view::{self, Context, PoolView, Surface};
-use super::{now_ms, outside_count, read_pools, stamp, PoolSource, SlotsReadError};
+use super::view::{self, Context, EventRunsView, PoolView, Surface};
+use super::{event_runs, now_ms, outside_count, read_pools, stamp, PoolSource, SlotsReadError};
 use crate::cli::tui::shell::{self, Exit, KeyRead, Screen, Typed};
 use crate::cli::tui::{Key, Palette};
 use crate::cli::{CliError, CliOutcome};
@@ -31,41 +31,42 @@ struct Good {
 /// Where one read of the pools comes from.
 type Source<'a> = &'a dyn Fn() -> Result<Vec<PoolView>, SlotsReadError>;
 
-/// How the process table is read; run off the drawing thread.
-type Scan = Arc<dyn Fn() -> Option<Vec<Process>> + Send + Sync>;
+/// How one background reading is taken; run off the drawing thread. `None`
+/// when it cannot be told.
+type Reader<T> = Arc<dyn Fn() -> Option<T> + Send + Sync>;
 
-/// The last process table, refreshed in the background so a slow scan never
-/// delays a key.
-struct Outside {
-    scan: Scan,
-    /// `None` before the first scan ends and after a failed one.
-    table: Option<Vec<Process>>,
-    pending: Option<Receiver<Option<Vec<Process>>>>,
+/// The last reading, refreshed on its own thread so a slow read never delays a
+/// key or a frame.
+struct Background<T> {
+    read: Reader<T>,
+    /// `None` before the first read ends and after a failed one.
+    reading: Option<T>,
+    pending: Option<Receiver<Option<T>>>,
     started: Option<Instant>,
 }
 
-impl Outside {
-    fn new(scan: Scan) -> Self {
+impl<T: Send + 'static> Background<T> {
+    fn new(read: Reader<T>) -> Self {
         Self {
-            scan,
-            table: None,
+            read,
+            reading: None,
             pending: None,
             started: None,
         }
     }
 
-    /// Take a finished scan, and start the next one when it is due. Never
+    /// Take a finished read, and start the next one when it is due. Never
     /// waits.
     fn refresh(&mut self, now: Instant) {
         if let Some(pending) = &self.pending {
             match pending.try_recv() {
-                Ok(table) => {
-                    self.table = table;
+                Ok(reading) => {
+                    self.reading = reading;
                     self.pending = None;
                 }
                 Err(TryRecvError::Empty) => return,
                 Err(TryRecvError::Disconnected) => {
-                    self.table = None;
+                    self.reading = None;
                     self.pending = None;
                 }
             }
@@ -75,9 +76,9 @@ impl Outside {
             .is_none_or(|at| now.saturating_duration_since(at) >= SCAN_EVERY);
         if due {
             let (sender, receiver) = mpsc::channel();
-            let scan = Arc::clone(&self.scan);
+            let read = Arc::clone(&self.read);
             std::thread::spawn(move || {
-                let _ = sender.send(scan()); // the viewer quit: nobody left to tell
+                let _ = sender.send(read()); // the viewer quit: nobody left to tell
             });
             self.pending = Some(receiver);
             self.started = Some(now);
@@ -87,7 +88,8 @@ impl Outside {
 
 struct Viewer<'a> {
     source: Source<'a>,
-    outside: Outside,
+    outside: Background<Vec<Process>>,
+    event_runs: Background<EventRunsView>,
     home: Option<String>,
     glyphs: GlyphSet,
     palette: Palette,
@@ -175,11 +177,12 @@ impl Viewer<'_> {
         // A stale read's holders say nothing about a fresh process table.
         let table = self
             .outside
-            .table
+            .reading
             .as_deref()
             .filter(|_| self.failure.is_none());
         let context = Context {
             outside: outside_count(table, &good.pools),
+            event_runs: self.event_runs.reading.filter(|_| self.failure.is_none()),
             home: self.home.as_deref(),
             now_ms: now_ms(),
             updated: &good.updated,
@@ -189,6 +192,11 @@ impl Viewer<'_> {
             notice: self.notice.map(|_| NO_SUCH_KEY),
         };
         view::frame(&good.pools, &context, size)
+    }
+
+    fn refresh_background(&mut self, now: Instant) {
+        self.outside.refresh(now);
+        self.event_runs.refresh(now);
     }
 
     fn run_until_exit(&mut self) -> Exit {
@@ -211,7 +219,7 @@ impl Viewer<'_> {
             {
                 self.read();
             }
-            self.outside.refresh(Instant::now());
+            self.refresh_background(Instant::now());
             if let Err(exit) = self.screen.resize(self.flag_size) {
                 return exit;
             }
@@ -244,7 +252,8 @@ pub(super) fn run(
         let source = || read_pools(sources);
         let mut viewer = Viewer {
             source: &source,
-            outside: Outside::new(Arc::new(outside::scan)),
+            outside: Background::new(Arc::new(outside::scan)),
+            event_runs: Background::new(Arc::new(|| event_runs().row)),
             home: env("HOME"),
             glyphs,
             palette,
@@ -304,7 +313,8 @@ mod tests {
     fn viewer(source: Source<'_>) -> Viewer<'_> {
         Viewer {
             source,
-            outside: Outside::new(Arc::new(|| None)),
+            outside: Background::new(Arc::new(|| None)),
+            event_runs: Background::new(Arc::new(|| None)),
             home: None,
             glyphs: GlyphSet::Ascii,
             palette: Palette::Mono,
@@ -404,7 +414,7 @@ mod tests {
             }
         };
         let mut viewer = viewer(&source);
-        viewer.outside.table = Some(outside::parse("9 1 cargo\n"));
+        viewer.outside.reading = Some(outside::parse("9 1 cargo\n"));
         let shown = |viewer: &Viewer<'_>| {
             viewer.rows((80, 24)).iter().any(|row| {
                 let text: String = row.iter().map(|cell| cell.ch).collect();
@@ -418,9 +428,9 @@ mod tests {
     }
 
     /// Refresh at `now` until the scan in flight has ended.
-    fn settle(outside: &mut Outside, now: Instant) {
-        while outside.pending.is_some() {
-            outside.refresh(now);
+    fn settle<T: Send + 'static>(background: &mut Background<T>, now: Instant) {
+        while background.pending.is_some() {
+            background.refresh(now);
             std::thread::yield_now();
         }
     }
@@ -430,19 +440,19 @@ mod tests {
         let scans = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let counted = Arc::clone(&scans);
         let mut viewer = viewer(&no_pools);
-        viewer.outside = Outside::new(Arc::new(move || {
+        viewer.outside = Background::new(Arc::new(move || {
             (counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0).then(Vec::new)
         }));
         let start = Instant::now();
         viewer.outside.refresh(start);
         settle(&mut viewer.outside, start);
-        assert!(viewer.outside.table.is_some());
+        assert!(viewer.outside.reading.is_some());
         viewer.outside.refresh(start + Duration::from_secs(4));
         assert!(viewer.outside.pending.is_none());
         let later = start + SCAN_EVERY;
         viewer.outside.refresh(later);
         settle(&mut viewer.outside, later);
-        assert!(viewer.outside.table.is_none());
+        assert!(viewer.outside.reading.is_none());
         assert_eq!(scans.load(std::sync::atomic::Ordering::SeqCst), 2);
     }
 
@@ -451,7 +461,7 @@ mod tests {
         let (release, blocked) = mpsc::channel::<()>();
         let blocked = std::sync::Mutex::new(blocked);
         let mut viewer = viewer(&no_pools);
-        viewer.outside = Outside::new(Arc::new(move || {
+        viewer.outside = Background::new(Arc::new(move || {
             let _ = blocked.lock().map(|end| end.recv()); // the error is the release: the test dropped its end
             None
         }));
@@ -463,6 +473,58 @@ mod tests {
             viewer.typed(&typed(vec![Key::Quit], b"q")),
             Some(Exit::Done)
         ));
+        drop(release);
+    }
+
+    #[test]
+    fn a_hanging_scan_leaves_the_event_runs_refreshing_and_a_stale_read_hides_them() {
+        let (release, blocked) = mpsc::channel::<()>();
+        let blocked = std::sync::Mutex::new(blocked);
+        let reads = std::cell::Cell::new(0);
+        let source = || {
+            reads.set(reads.get() + 1);
+            match reads.get() {
+                1 => Ok(vec![pool("host slots")]),
+                _ => Err(SlotsReadError::Status {
+                    dir: "/slots".into(),
+                    source: std::io::Error::other("gone"),
+                }),
+            }
+        };
+        let mut viewer = viewer(&source);
+        viewer.outside = Background::new(Arc::new(move || {
+            let _ = blocked.lock().map(|end| end.recv()); // the error is the release: the test dropped its end
+            None
+        }));
+        let counts = Arc::new(std::sync::atomic::AtomicU32::new(1));
+        viewer.event_runs = Background::new(Arc::new(move || {
+            Some(EventRunsView {
+                live: counts.fetch_add(1, std::sync::atomic::Ordering::SeqCst),
+                cap: 5,
+                unreadable: 0,
+            })
+        }));
+        let row = |viewer: &Viewer<'_>| {
+            viewer
+                .rows((80, 24))
+                .iter()
+                .map(|row| row.iter().map(|cell| cell.ch).collect::<String>())
+                .find(|text| text.starts_with("event runs"))
+                .map(|text| text.trim_end().to_string())
+        };
+        viewer.read();
+        let start = Instant::now();
+        viewer.refresh_background(start);
+        assert_eq!(row(&viewer), None, "the first read has not been taken");
+        settle(&mut viewer.event_runs, start);
+        assert_eq!(row(&viewer).as_deref(), Some("event runs: 1 of 5 running"));
+        let later = start + SCAN_EVERY;
+        viewer.refresh_background(later);
+        settle(&mut viewer.event_runs, later);
+        assert_eq!(row(&viewer).as_deref(), Some("event runs: 2 of 5 running"));
+        assert!(viewer.outside.pending.is_some(), "the scan still hangs");
+        viewer.read();
+        assert_eq!(row(&viewer), None, "a stale slot read hides the row");
         drop(release);
     }
 

@@ -2340,3 +2340,177 @@ fn a_done_run_does_not_take_the_place_a_later_maps_ended_event_reserved() {
     assert!(runs.ends_with("\tended\n"), "{runs}: {stdout}");
     assert_eq!(world.event_entries(), 1, "{stdout}");
 }
+
+/// Seeds `count` ticket sessions of each map that ended with no report, as
+/// launch records, and answers their session ids.
+fn seed_ended_sessions(world: &World, slugs: &[&str], count: usize) -> Vec<String> {
+    use greenlift_programme::programme::claim::repo_key;
+    use greenlift_programme::programme::launch::record;
+    let common = std::fs::canonicalize(world.repo().join(".git")).expect("git dir");
+    let launched_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_secs();
+    let launched_at = i64::try_from(launched_at).expect("time") - 60;
+    let launches = record::launches_dir(&world.state);
+    let mut sessions = Vec::new();
+    for (map, slug) in slugs.iter().enumerate() {
+        for ticket in 1..=count {
+            let session = format!("00000000-0000-4000-8000-0000000{map:02}{ticket:03}");
+            record::write(
+                &launches,
+                &record::LaunchRecord {
+                    version: record::RECORD_VERSION,
+                    repo: "alpha".into(),
+                    repo_key: repo_key(&common),
+                    slug: (*slug).into(),
+                    ticket: format!("t{ticket}"),
+                    session: session.clone(),
+                    driver: "seed".into(),
+                    // A pid with a start token that is not its own reads
+                    // as gone, with no process scan.
+                    pid: Some(std::process::id()),
+                    started: Some("gone".into()),
+                    launcher_pid: None,
+                    launched_at,
+                    actor: false,
+                    resume: None,
+                    heartbeat: None,
+                    claimed_at: None,
+                },
+            )
+            .expect("launch record");
+            sessions.push(session);
+        }
+    }
+    sessions
+}
+
+impl World {
+    /// The events of ended sessions that have a run; a map with no such event
+    /// left also gets a `drained` run, which shares the cap.
+    fn ended_events_run(&self) -> Vec<String> {
+        self.event_runs_recorded()
+            .into_iter()
+            .filter(|(_, run)| run["kind"] == "ended")
+            .map(|(event, _)| event)
+            .collect()
+    }
+
+    /// Every event run recorded in every programme's store.
+    fn event_runs_recorded(&self) -> Vec<(String, Value)> {
+        std::fs::read_dir(self.state.join("drive"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|dir| std::fs::read_to_string(dir.path().join("events.json")).ok())
+            .flat_map(|text| {
+                let store: Value = serde_json::from_str(&text).expect("json");
+                store["events"].as_object().cloned().unwrap_or_default()
+            })
+            .collect()
+    }
+
+    /// Waits until every recorded event run wrote its exit status and its
+    /// process is gone, so the next pass counts none of them as live.
+    fn wait_for_runs_gone(&self) {
+        let recorded = self.event_runs_recorded();
+        self.wait_for_run_exits(recorded.len());
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while recorded.iter().any(|(_, run)| {
+            run["pid"].as_u64().is_some_and(|pid| {
+                greenlift_core::procs::same_process(
+                    u32::try_from(pid).expect("pid"),
+                    run["process_start"].as_str(),
+                )
+            })
+        }) {
+            assert!(Instant::now() < deadline, "the model runs did not exit");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    /// A `drive --all` pass on 3 host slots, so a cap of 5 event runs, whose
+    /// runs wait for the file `gate`.
+    fn gated_pass(&self, gate: &Path) -> String {
+        let out = self
+            .command(&[
+                "drive",
+                "--all",
+                "--root",
+                self.root.to_str().expect("utf8"),
+            ])
+            .env("GREENGATE_HOST_SLOTS", "3")
+            .env("FAKE_GATE", gate)
+            .output()
+            .expect("relais runs");
+        let stdout = text(&out.stdout);
+        assert!(out.status.success(), "{stdout}\n{}", text(&out.stderr));
+        stdout
+    }
+}
+
+#[test]
+fn a_backlog_left_by_a_stop_drains_under_the_event_run_cap() {
+    let world = World::new("backlog");
+    let slugs = ["p1", "p2", "p3", "p4", "p5"];
+    let tickets: &[(&str, &str)] = &[("t1", ""), ("t2", ""), ("t3", ""), ("t4", ""), ("t5", "")];
+    let maps: Vec<MapFixture<'_>> = slugs.map(|slug| (slug, APPROVED, tickets)).to_vec();
+    world.set_maps(&maps);
+    let sessions = seed_ended_sessions(&world, &slugs, tickets.len());
+    let gate = world.root.join("gate");
+
+    let orchestrator = |args: &[&str]| {
+        let out = world
+            .relais()
+            .arg("orchestrator")
+            .args(args)
+            // `start` measures the spend: never of the person's transcripts.
+            .env("HOME", &world.root)
+            .output()
+            .expect("relais runs");
+        assert!(out.status.success(), "{}", text(&out.stderr));
+    };
+    orchestrator(&["stop", "--reason", "test"]);
+    let stopped = world.gated_pass(&gate);
+    assert!(world.event_runs_recorded().is_empty(), "{stopped}");
+
+    orchestrator(&["start"]);
+    let first = world.gated_pass(&gate);
+    assert_eq!(world.event_runs_recorded().len(), 5, "{first}");
+    world.wait_for_runs(5);
+    let viewer = world
+        .relais()
+        .args(["slots", "--once"])
+        .env("GREENGATE_HOST_SLOTS", "3")
+        .output()
+        .expect("relais runs");
+    let frame = text(&viewer.stdout);
+    assert!(frame.contains("event runs: 5 of 5 running"), "{frame}");
+    let second = world.gated_pass(&gate);
+    assert_eq!(world.event_runs_recorded().len(), 5, "{second}");
+
+    std::fs::write(&gate, "").expect("let the runs go");
+    let mut passes = 0;
+    while world.ended_events_run().len() < sessions.len() {
+        passes += 1;
+        assert!(passes <= 10, "events still waiting after 10 passes");
+        world.wait_for_runs_gone();
+        let ended = world.ended_events_run().len();
+        let all = world.event_runs_recorded().len();
+        let stdout = world.gated_pass(&gate);
+        assert!(world.ended_events_run().len() > ended, "{stdout}");
+        let started = world.event_runs_recorded().len() - all;
+        assert!(started <= 5, "{started} started: {stdout}");
+    }
+    world.wait_for_runs_gone();
+
+    for (event, run) in world.event_runs_recorded() {
+        assert_eq!(run["attempts"], 1, "{event}: {run}");
+    }
+    let mut handled = world.ended_events_run();
+    handled.sort();
+    assert_eq!(handled, sessions, "one run for each event");
+    world.wait_for_runs(world.event_runs_recorded().len());
+    assert_eq!(world.ticket_runs(), 25, "{}", world.runs());
+}

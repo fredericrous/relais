@@ -103,6 +103,15 @@ impl Unrecorded {
     }
 }
 
+/// The event model runs alive on the host against the drive's cap for them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct EventRunsView {
+    pub live: u32,
+    pub cap: u32,
+    /// Programme stores that could not be read, so their runs are not counted.
+    pub unreadable: usize,
+}
+
 /// Where the frame is shown: the live viewer lists its keys, a plain frame
 /// only what the marks mean.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -125,6 +134,8 @@ pub(crate) struct Context<'a> {
     pub notice: Option<&'a str>,
     /// Cargo commands running outside the slots; `None` when it cannot be told.
     pub outside: Option<usize>,
+    /// `None` when the event runs cannot be told.
+    pub event_runs: Option<EventRunsView>,
     /// The home directory, shown as `~`.
     pub home: Option<&'a str>,
 }
@@ -335,6 +346,33 @@ fn outside_line(outside: usize) -> String {
     format!("  outside slots: {outside} cargo {noun}")
 }
 
+/// Where the live viewer sends a person for the unreadable stores' paths.
+const UNREADABLE_HINT: &str = " (see relais slots --once)";
+
+fn event_runs_row(runs: EventRunsView, surface: Surface, width: usize) -> Vec<Cell> {
+    let EventRunsView {
+        live,
+        cap,
+        unreadable,
+    } = runs;
+    // "running" gives way to the unreadable count, so 40 columns hold the row.
+    let mut text = if unreadable == 0 {
+        format!("event runs: {live} of {cap} running")
+    } else {
+        let maps = if unreadable == 1 { "map" } else { "maps" };
+        format!("event runs: {live} of {cap} ({unreadable} {maps} unreadable)")
+    };
+    if unreadable > 0 && surface != Surface::Once && text.len() + UNREADABLE_HINT.len() <= width {
+        text.push_str(UNREADABLE_HINT);
+    }
+    let style = if live >= cap {
+        Style::Yellow
+    } else {
+        Style::Plain
+    };
+    line(&text, style, width)
+}
+
 fn holder_row(holder: &HolderView, context: &Context<'_>, width: usize) -> String {
     let since = holder.granted_ms.unwrap_or(holder.started_ms);
     let waited = holder
@@ -461,8 +499,8 @@ fn footer(context: &Context<'_>, width: usize) -> Vec<Cell> {
     line(text, Style::Dim, width)
 }
 
-/// The whole screen at `size`: header, the pools, a footer. Lines past the
-/// rows there are become `+N more`.
+/// The whole screen at `size`: header, the event runs, the pools, a footer.
+/// Lines past the rows there are become `+N more`.
 pub(crate) fn frame(
     pools: &[PoolView],
     context: &Context<'_>,
@@ -476,7 +514,13 @@ pub(crate) fn frame(
             height,
         );
     }
-    let mut body: Vec<Vec<Cell>> = Vec::new();
+    // First, so a long queue never pushes it off the screen.
+    let mut body: Vec<Vec<Cell>> = context
+        .event_runs
+        .map(|runs| [event_runs_row(runs, context.surface, width), blank(width)])
+        .into_iter()
+        .flatten()
+        .collect();
     for (index, pool) in pools.iter().enumerate() {
         if index > 0 {
             body.push(blank(width));
@@ -556,6 +600,7 @@ mod tests {
             surface: Surface::Once,
             notice: None,
             outside: None,
+            event_runs: None,
             home: None,
         }
     }
@@ -1007,6 +1052,78 @@ mod tests {
             let footer = lines.last().expect("footer");
             assert!(footer.contains("q quit"), "width {width}: {footer:?}");
         }
+    }
+
+    fn with_event_runs(
+        pools: &[PoolView],
+        size: (usize, usize),
+        runs: Option<EventRunsView>,
+    ) -> Vec<Vec<Cell>> {
+        let mut context = context(GlyphSet::Ascii);
+        context.event_runs = runs;
+        frame(pools, &context, size)
+    }
+
+    fn event_runs(live: u32, cap: u32, unreadable: usize) -> Option<EventRunsView> {
+        Some(EventRunsView {
+            live,
+            cap,
+            unreadable,
+        })
+    }
+
+    #[test]
+    fn the_event_run_row_comes_first_and_is_yellow_only_at_or_over_the_cap() {
+        let pools = [pool(1, vec![], vec![])];
+        for (live, style) in [
+            (0, Style::Plain),
+            (4, Style::Plain),
+            (5, Style::Yellow),
+            (6, Style::Yellow),
+        ] {
+            let rows = with_event_runs(&pools, (80, 24), event_runs(live, 5, 0));
+            assert_eq!(text(&rows)[1], format!("event runs: {live} of 5 running"));
+            assert_eq!(rows[1][0].style, style, "{live} of 5");
+            assert_eq!(text(&rows)[2], "");
+            assert_eq!(text(&rows)[3], "host slots  0 of 1 running");
+        }
+    }
+
+    #[test]
+    fn an_unreadable_store_drops_the_word_running_and_fits_forty_columns() {
+        let pools = [pool(1, vec![], vec![])];
+        let rows = with_event_runs(&pools, (40, 24), event_runs(4, 5, 1));
+        assert_eq!(text(&rows)[1], "event runs: 4 of 5 (1 map unreadable)");
+        let rows = with_event_runs(&pools, (40, 24), event_runs(4, 5, 2));
+        assert_eq!(text(&rows)[1], "event runs: 4 of 5 (2 maps unreadable)");
+    }
+
+    #[test]
+    fn the_live_viewer_says_where_an_unreadable_store_is_named_when_it_fits() {
+        let mut context = context(GlyphSet::Ascii);
+        context.event_runs = event_runs(4, 5, 1);
+        context.surface = Surface::Live;
+        let row =
+            |width| text(&frame(&[pool(1, vec![], vec![])], &context, (width, 24)))[1].clone();
+        assert_eq!(row(40), "event runs: 4 of 5 (1 map unreadable)");
+        assert_eq!(
+            row(80),
+            "event runs: 4 of 5 (1 map unreadable) (see relais slots --once)"
+        );
+    }
+
+    #[test]
+    fn unknown_event_runs_leave_no_row() {
+        let rows = with_event_runs(&[pool(1, vec![], vec![])], (80, 24), None);
+        assert!(!text(&rows).iter().any(|l| l.contains("event runs")));
+    }
+
+    #[test]
+    fn seventeen_waiters_on_eight_rows_keep_the_event_run_row() {
+        let queue = (0..17).map(|n| waiting(n, "r", 1)).collect();
+        let rows = with_event_runs(&[pool(3, vec![], queue)], (40, 8), event_runs(4, 5, 0));
+        assert_eq!(rows.len(), 8);
+        assert_eq!(text(&rows)[1], "event runs: 4 of 5 running");
     }
 
     #[test]

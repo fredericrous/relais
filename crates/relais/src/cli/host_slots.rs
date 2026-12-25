@@ -17,7 +17,7 @@ pub(crate) struct SlotSettings {
 }
 
 /// Beats machine.toml's `[drive] session_headroom`.
-pub(crate) const HEADROOM_ENV: &str = "RELAIS_DRIVE_SESSION_HEADROOM";
+const HEADROOM_ENV: &str = "RELAIS_DRIVE_SESSION_HEADROOM";
 const DEFAULT_HEADROOM: u32 = 2;
 
 impl SlotSettings {
@@ -126,6 +126,22 @@ pub(crate) fn resolve_host_pool(
             machine,
         } => Ok((dir, sizing, machine)),
     }
+}
+
+/// The slot cap under `settings`, or why there is no pool. It reads no slot,
+/// so a viewer can ask often without holding the admission lock.
+pub(crate) fn slot_cap(settings: &SlotSettings) -> Result<u32, NoSlots> {
+    resolve_host_pool(settings).map(|(_, sizing, machine)| sizing.cap_for(machine.cores))
+}
+
+/// The session headroom the environment or `settings` give, with its warning.
+pub(crate) fn session_headroom(settings: &SlotSettings) -> (u32, Option<String>) {
+    let env = std::env::var_os(HEADROOM_ENV);
+    settings.session_headroom(
+        env.as_deref()
+            .map(std::ffi::OsStr::to_string_lossy)
+            .as_deref(),
+    )
 }
 
 #[cfg(test)]

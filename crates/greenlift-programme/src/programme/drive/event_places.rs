@@ -126,10 +126,13 @@ impl EventPlaces {
     }
 }
 
-/// The event runs alive on the host, and the stores that could not be read.
+/// The event runs alive on the host, and what could not be read.
 #[derive(Debug)]
 pub struct LiveRuns {
     pub count: u32,
+    /// The directory of stores, when it could not be listed whole: `count`
+    /// then misses an unknown number of programmes.
+    pub unlisted: Option<(PathBuf, io::Error)>,
     pub unreadable: Vec<(PathBuf, io::Error)>,
 }
 
@@ -139,6 +142,7 @@ pub struct LiveRuns {
 pub fn live_event_runs(state_dir: &Path, now: i64, alive: &dyn Fn(&Entry) -> bool) -> LiveRuns {
     let mut live = LiveRuns {
         count: 0,
+        unlisted: None,
         unreadable: Vec::new(),
     };
     let stores = dir(state_dir);
@@ -146,7 +150,7 @@ pub fn live_event_runs(state_dir: &Path, now: i64, alive: &dyn Fn(&Entry) -> boo
         Ok(entries) => entries,
         Err(error) => {
             if error.kind() != io::ErrorKind::NotFound {
-                live.unreadable.push((stores, error));
+                live.unlisted = Some((stores, error));
             }
             return live;
         }
@@ -155,7 +159,7 @@ pub fn live_event_runs(state_dir: &Path, now: i64, alive: &dyn Fn(&Entry) -> boo
         let path = match entry {
             Ok(entry) => entry.path().join("events.json"),
             Err(error) => {
-                live.unreadable.push((stores.clone(), error));
+                live.unlisted.get_or_insert((stores.clone(), error));
                 continue;
             }
         };
@@ -278,5 +282,17 @@ mod tests {
         assert_eq!(live.count, 1);
         let unreadable: Vec<&PathBuf> = live.unreadable.iter().map(|(path, _)| path).collect();
         assert_eq!(unreadable, [&dir(&state).join("map-b").join("events.json")]);
+        assert!(live.unlisted.is_none());
+    }
+
+    #[test]
+    fn a_state_with_no_stores_counts_zero_and_an_unlistable_one_says_so() {
+        let state = greenlift_core::test_support::short_temp_dir("unlisted-runs");
+        let live = live_event_runs(&state, 0, &|_| true);
+        assert_eq!((live.count, live.unlisted.is_none()), (0, true));
+        std::fs::write(dir(&state), "not a directory").expect("a file");
+        let live = live_event_runs(&state, 0, &|_| true);
+        assert_eq!(live.unlisted.map(|(path, _)| path), Some(dir(&state)));
+        assert!(live.unreadable.is_empty());
     }
 }

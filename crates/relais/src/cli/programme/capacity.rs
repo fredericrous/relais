@@ -10,15 +10,16 @@
 
 use std::path::Path;
 
+use crate::cli::event_runs::{read_event_runs, uncounted_warnings};
 use crate::cli::host_slots::{
-    resolve_host_pool, slot_settings, NoSlots, SlotSettings, HEADROOM_ENV,
+    resolve_host_pool, session_headroom, slot_settings, NoSlots, SlotSettings,
 };
 use crate::cli::slots::{load_gate, SlotsReadError};
 use greenlift_programme::programme::capacity::{
     self, Capacity, Demand, HostReading, LoadGate, Priority, Slots,
 };
 use greenlift_programme::programme::claim::ClaimKey;
-use greenlift_programme::programme::drive::{live_event_runs, EventHost, HostCount};
+use greenlift_programme::programme::drive::{EventHost, HostCount};
 use greenlift_programme::programme::model::{MapStatus, Status};
 use greenlift_programme::programme::wants::Wants;
 
@@ -88,32 +89,26 @@ impl HostNow {
 
 impl EventHost for HostNow {
     fn count(&self) -> HostCount {
-        let (settings, settings_warning) = slot_settings();
-        let (headroom, headroom_warning) = session_headroom(&settings);
-        for line in [settings_warning, headroom_warning].into_iter().flatten() {
+        let now = read_event_runs(&self.state_dir, |settings| {
+            read_slots(settings).map(|slots| slots.cap)
+        });
+        for line in now.settings_warning.iter().chain(&now.headroom_warning) {
             eprintln!("{line}");
         }
-        let cap = match read_slots(&settings) {
-            Ok(slots) => slots.cap.saturating_add(headroom),
-            Err(no_slots) => {
-                eprintln!(
-                    "relais: no host slots ({}); at most {} event run at once",
-                    no_slots.why(),
-                    capacity::FALLBACK_CAP
-                );
-                capacity::FALLBACK_CAP
-            }
-        };
-        let live = live_event_runs(&self.state_dir, now_unix(), &super::drive::alive);
-        for (path, error) in &live.unreadable {
+        let cap = now.cap.unwrap_or_else(|no_slots| {
             eprintln!(
-                "relais: warning: {}: {error}; its event runs are not counted",
-                path.display()
+                "relais: no host slots ({}); at most {} event run at once",
+                no_slots.why(),
+                capacity::FALLBACK_CAP
             );
+            capacity::FALLBACK_CAP
+        });
+        for line in uncounted_warnings(&now.live) {
+            eprintln!("{line}");
         }
         HostCount {
             cap,
-            live: live.count,
+            live: now.live.count,
         }
     }
 
@@ -125,16 +120,6 @@ impl EventHost for HostNow {
             LoadGate::Unknown
         })
     }
-}
-
-/// The session headroom the environment or `settings` give, with its warning.
-fn session_headroom(settings: &SlotSettings) -> (u32, Option<String>) {
-    let env = std::env::var_os(HEADROOM_ENV);
-    settings.session_headroom(
-        env.as_deref()
-            .map(std::ffi::OsStr::to_string_lossy)
-            .as_deref(),
-    )
 }
 
 fn host_line(answer: &Capacity) -> String {

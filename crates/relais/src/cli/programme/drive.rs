@@ -30,6 +30,7 @@ use serde::Deserialize;
 
 mod main_red;
 use super::{Fetch, Format};
+use crate::cli::event_runs::alive;
 use eligible::{pass_log, Dues};
 use greenlift_core::procs::interrupt;
 pub(crate) use main_red::{GhMainCi, MainCi};
@@ -372,13 +373,6 @@ impl Report {
 
 fn dir_text(dir: &Path) -> String {
     dir.to_string_lossy().into_owned()
-}
-
-/// Whether an event run's process still lives.
-pub(super) fn alive(entry: &Entry) -> bool {
-    entry
-        .pid
-        .is_some_and(|pid| greenlift_core::procs::same_process(pid, entry.process_start.as_deref()))
 }
 
 /// Whether an event run may still be working: its process lives, or it has no

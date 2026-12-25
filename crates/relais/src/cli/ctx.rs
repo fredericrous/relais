@@ -852,6 +852,7 @@ mod home_drift_warning_tests {
             ("decision_proof.rs", include_str!("decision_proof.rs")),
             ("decision_record.rs", include_str!("decision_record.rs")),
             ("doctor.rs", include_str!("doctor.rs")),
+            ("event_runs.rs", include_str!("event_runs.rs")),
             ("evidence.rs", include_str!("evidence.rs")),
             ("feedback.rs", include_str!("feedback.rs")),
             ("find_session.rs", include_str!("find_session.rs")),
