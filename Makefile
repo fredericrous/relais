@@ -76,6 +76,7 @@ lint: lint-tools
 	@# report cycle broken in the ports build PR 0b stays broken.
 	python3 scripts/check-child-cycles.py crates/greenlift-report/src/report
 	python3 scripts/check-child-cycles.py crates/greenlift-programme/src/programme
+	python3 scripts/test_cli_probe_build.py
 
 test:
 	$(CARGO) test
