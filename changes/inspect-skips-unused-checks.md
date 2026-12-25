@@ -1,0 +1,1 @@
+An inspect run that changed nothing no longer runs the repository's checks when no criterion reads one: it ends on its report without waiting for a host slot, and its receipt says the checks did not run. Name a `check` criterion, optional or not, to keep them. An inspect run that ends `budget_exhausted` now names the file that holds the worker's report.

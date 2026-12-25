@@ -681,6 +681,9 @@ impl<'a> RunEngine<'a> {
                 &result_path,
                 text,
             )?;
+            if !text.trim().is_empty() {
+                self.last_report = Some(result_path);
+            }
         }
 
         // A worker blockage proposal is recorded as evidence and the
@@ -1187,7 +1190,26 @@ impl<'a> RunEngine<'a> {
                 Carry::Nothing => CheckReuse::None,
             }
         };
-        let ran_commands = !matches!(reuse, CheckReuse::Base(_));
+        // An inspection of the base's own tree, with no outcomes to reuse
+        // and no criterion that reads one, has nothing a run could change.
+        let unread = inspecting
+            && identical
+            && ctx.baseline.checks().is_none()
+            && !verify::any_criterion_reads_a_run(&self.effective_acceptance()?);
+        let ran_commands = !unread && !matches!(reuse, CheckReuse::Base(_));
+
+        let verification = if unread {
+            Ok(self.verify_nothing(authority)?)
+        } else {
+            self.verify_candidate(
+                &candidate.sha,
+                authority,
+                &ctx.baseline.logs_dir,
+                AttemptLabel::Attempt(candidate.index),
+                reuse,
+                &ctx.preflight.holdouts,
+            )
+        };
         let verify::Verified {
             checks,
             mut gaps,
@@ -1197,14 +1219,7 @@ impl<'a> RunEngine<'a> {
             gate_coverage,
             holdouts,
             setup_cut_by_budget,
-        } = match self.verify_candidate(
-            &candidate.sha,
-            authority,
-            &ctx.baseline.logs_dir,
-            AttemptLabel::Attempt(candidate.index),
-            reuse,
-            &ctx.preflight.holdouts,
-        ) {
+        } = match verification {
             Ok(result) => result,
             Err(VerifyFailure::Lease(stop)) => {
                 let state = if matches!(stop, verify::LeaseStop::Cancelled) {
@@ -1506,7 +1521,10 @@ impl<'a> RunEngine<'a> {
             checks,
             gaps,
             gaps_not_judged,
-            notes: Vec::new(),
+            notes: unread
+                .then(|| super::verification::CHECKS_NOT_NEEDED.to_string())
+                .into_iter()
+                .collect(),
             amont_bypasses,
             amont_downgrades,
             verification_inputs_changed,

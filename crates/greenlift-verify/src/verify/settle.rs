@@ -75,6 +75,23 @@ pub fn acceptance_gaps(
     gaps
 }
 
+/// Whether any criterion, optional ones included, is settled by something
+/// a run or an attestation produces: a check's outcome, a named test's
+/// report, amont's gate answer or a holdout. A bare string, an unnamed
+/// test, an LLM review and a human sign-off read none of them.
+pub fn any_criterion_reads_a_run(entries: &[AcceptanceEntry]) -> bool {
+    entries.iter().any(|entry| match entry.evidence() {
+        Some(
+            Evidence::Check { .. }
+            | Evidence::Test { name: Some(_), .. }
+            | Evidence::AmontGate { .. }
+            | Evidence::Holdout { .. },
+        ) => true,
+        Some(Evidence::Test { name: None, .. } | Evidence::LlmReview | Evidence::HumanSignOff)
+        | None => false,
+    })
+}
+
 /// A named check with no outcome, or one no profile defines.
 fn check_gap(
     name: &str,
@@ -835,6 +852,36 @@ mod tests {
             mandatory: false,
             evidence,
         })
+    }
+
+    /// Each evidence kind, alone and as an optional criterion: whether
+    /// settling it needs anything run or attested.
+    #[test]
+    fn only_checks_named_tests_gates_and_holdouts_read_a_run() {
+        use greenlift_core::acceptance::{Evidence, TestAuthorship};
+        let test = |name: Option<&str>| Evidence::Test {
+            authorship: TestAuthorship::PreExisting,
+            name: name.map(str::to_string),
+        };
+        let cases = [
+            (Evidence::Check { name: "a".into() }, true),
+            (test(Some("a::b")), true),
+            (Evidence::AmontGate { gate: "a".into() }, true),
+            (Evidence::Holdout { name: "a".into() }, true),
+            (test(None), false),
+            (Evidence::LlmReview, false),
+            (Evidence::HumanSignOff, false),
+        ];
+        for (evidence, reads) in cases {
+            for entry in [
+                declared("a criterion", evidence.clone()),
+                declared_optional("a criterion", evidence.clone()),
+            ] {
+                assert_eq!(any_criterion_reads_a_run(&[entry]), reads, "{evidence:?}");
+            }
+        }
+        let bare = AcceptanceEntry::Bare("a criterion".into());
+        assert!(!any_criterion_reads_a_run(&[bare]));
     }
 
     /// A named check the profile defines is a gap only while no outcome

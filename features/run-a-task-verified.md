@@ -183,7 +183,7 @@ code:
 
 ## Rules
 
-- A run is reported accepted only after the repository's own checks have passed in its workspace.
+- A run is reported accepted only after the repository's own checks have passed in its workspace. An inspection that changed nothing is accepted on its report: when no criterion reads a check, a named test, an amont gate or a holdout, no check runs, and the receipt says so.
 - A run changes files only inside the task's write scope.
 - A run that stops for a decision, a review or an interruption is kept and shown, never dropped.
 - A stopped run is answered once; a second answer to the same question is refused.

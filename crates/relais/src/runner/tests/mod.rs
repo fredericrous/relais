@@ -3223,12 +3223,12 @@ fn an_inspection_on_a_red_base_is_accepted_without_a_repair() {
     let fixture = Fixture::new();
     // main_gone_check fails at the base and at the (identical)
     // candidate: the inspection is judged by its report.
-    let repo = fixture.repo_policy(vec![main_gone_check()], 3);
+    let repo = fixture.repo_policy(vec![named_main_gone_check()], 3);
     let (backend, launches) = inspecting_backend(
         "DONE: src/main.rs exists, so the check fails",
         "[1] met: src/main.rs is there",
     );
-    let outcome = fixture.execute(&required(inspect_contract()), &repo, &backend);
+    let outcome = fixture.execute(&required(inspect_contract_reading_gate()), &repo, &backend);
     let RunOutcome {
         terminal: Terminal::Accepted(receipt),
         ..
@@ -3318,14 +3318,14 @@ fn inspecting_backend(
 #[test]
 fn an_inspection_with_a_profile_gap_is_accepted_and_lists_it() {
     let fixture = Fixture::new();
-    let mut repo = fixture.repo_policy(vec![passing_check()], 3);
+    let mut repo = fixture.repo_policy(vec![gate_named(passing_check())], 3);
     repo.verification
         .profiles
         .get_mut("profile")
         .expect("profile")
         .amont_checks = vec!["inventory-check".into()];
     let (backend, _) = inspecting_backend("DONE: the report", "[1] met: read it");
-    let outcome = fixture.execute(&inspect_contract(), &repo, &backend);
+    let outcome = fixture.execute(&inspect_contract_reading_gate(), &repo, &backend);
     let RunOutcome {
         terminal: Terminal::Accepted(receipt),
         ..
@@ -3349,7 +3349,7 @@ fn an_inspection_with_a_profile_gap_is_accepted_and_lists_it() {
 #[test]
 fn a_sign_off_only_inspection_stores_its_profile_gaps_in_the_pending_receipt() {
     let fixture = Fixture::new();
-    let mut repo = fixture.repo_policy(vec![passing_check()], 3);
+    let mut repo = fixture.repo_policy(vec![gate_named(passing_check())], 3);
     repo.verification
         .profiles
         .get_mut("profile")
@@ -3360,7 +3360,8 @@ fn a_sign_off_only_inspection_stores_its_profile_gaps_in_the_pending_receipt() {
         "id": "read",
         "mandatory": true,
         "evidence": {"kind": "human_sign_off"},
-    }]));
+    }, {"statement": "the gate is green", "mandatory": false,
+        "evidence": {"kind": "check", "name": "gate"}}]));
     let backend = reporting_backend("DONE: the report");
     let outcome = fixture.execute(&contract, &repo, &backend);
     let RunOutcome {
@@ -3416,12 +3417,12 @@ fn ended_reason(fixture: &Fixture, run_id: &RunId) -> String {
 #[test]
 fn an_unmet_report_is_repaired_once_at_the_same_tier_then_fails_without_escalating() {
     let fixture = Fixture::new();
-    let repo = fixture.repo_policy(vec![main_gone_check()], 4);
+    let repo = fixture.repo_policy(vec![named_main_gone_check()], 4);
     let (backend, launches) = inspecting_backend(
         "DONE: the layout is src/ and tests/",
         "[1] not_met: no tests/ directory exists",
     );
-    let outcome = fixture.execute(&required(inspect_contract()), &repo, &backend);
+    let outcome = fixture.execute(&required(inspect_contract_reading_gate()), &repo, &backend);
     let RunOutcome {
         run_id,
         terminal: Terminal::Failed { detail },
@@ -3652,7 +3653,7 @@ fn a_red_check_criterion_fails_the_inspection_without_a_repair_even_beside_an_un
 #[test]
 fn an_inspection_waiting_on_a_sign_off_keeps_the_verdict_and_lists_only_that_gap() {
     let fixture = Fixture::new();
-    let mut repo = fixture.repo_policy(vec![main_gone_check()], 3);
+    let mut repo = fixture.repo_policy(vec![named_main_gone_check()], 3);
     repo.verification
         .profiles
         .get_mut("profile")
@@ -3662,6 +3663,8 @@ fn an_inspection_waiting_on_a_sign_off_keeps_the_verdict_and_lists_only_that_gap
         "the layout is listed",
         {"statement": "a person read the report", "id": "read",
          "evidence": {"kind": "human_sign_off"}},
+        {"statement": "the gate is green", "mandatory": false,
+         "evidence": {"kind": "check", "name": "gate"}},
     ])));
     let (backend, launches) = inspecting_backend("DONE: the layout", "[1] met: listed src/");
     let outcome = fixture.execute(&contract, &repo, &backend);
@@ -3823,7 +3826,7 @@ fn an_inspection_that_meets_a_new_failure_is_not_accepted_and_fails_on_its_repea
     let flag = fixture.dir.join("red-flag");
     let shell = if cfg!(windows) { "sh" } else { "bash" };
     let check = CommandSpec {
-        name: None,
+        name: Some("gate".into()),
         junit: None,
         weight: None,
         retry: None,
@@ -3844,7 +3847,8 @@ fn an_inspection_that_meets_a_new_failure_is_not_accepted_and_fails_on_its_repea
         .cache_baseline = true;
     let machine = fixture.machine_for(&repo);
     let (backend, _) = inspecting_backend("DONE: the report", "[1] met: read it");
-    let first = fixture.execute_with_machine(&inspect_contract(), &repo, &machine, &backend);
+    let first =
+        fixture.execute_with_machine(&inspect_contract_reading_gate(), &repo, &machine, &backend);
     assert!(
         matches!(first.terminal, Terminal::Accepted(_)),
         "a green base: {first:?}"
@@ -3882,7 +3886,8 @@ fn an_inspection_that_meets_a_new_failure_is_not_accepted_and_fails_on_its_repea
             ..Default::default()
         }
     });
-    let second = fixture.execute_with_machine(&inspect_contract(), &repo, &machine, &counting);
+    let second =
+        fixture.execute_with_machine(&inspect_contract_reading_gate(), &repo, &machine, &counting);
     let RunOutcome {
         terminal: Terminal::Failed { .. },
         ..
@@ -4330,7 +4335,7 @@ fn an_empty_candidate_on_a_change_is_a_failure_the_worker_may_repair_once() {
 #[test]
 fn an_inspect_answer_is_kept_and_its_identical_tree_runs_no_base() {
     let fixture = Fixture::new();
-    let repo = fixture.repo_policy(vec![passing_check()], 3);
+    let repo = fixture.repo_policy(vec![gate_named(passing_check())], 3);
     let (backend, _) = inspecting_backend(
         "REPORT: the check is inert because its trust entry is stale",
         "[1] met: read the trust entry",
@@ -4341,7 +4346,7 @@ fn an_inspect_answer_is_kept_and_its_identical_tree_runs_no_base() {
             "kind": "inspect",
             "objective": "Say why the check is inert",
             "base_ref": "HEAD",
-            "acceptance": ["evidence of why the check is inert"],
+            "acceptance": reading_gate("evidence of why the check is inert", GateCriterion::Optional),
             "verification_profile": "profile",
         })
         .to_string(),
@@ -4399,7 +4404,7 @@ fn an_inspect_report_is_not_repaired_for_a_timed_out_check_on_an_identical_tree(
         timeout_seconds: 1,
         ..passing_check()
     };
-    let repo = fixture.repo_policy(vec![slow], 3);
+    let repo = fixture.repo_policy(vec![gate_named(slow)], 3);
     let (backend, launches) = inspecting_backend(
         "REPORT: the check is inert because its trust entry is stale",
         "[1] met: read the trust entry",
@@ -4410,7 +4415,7 @@ fn an_inspect_report_is_not_repaired_for_a_timed_out_check_on_an_identical_tree(
             "kind": "inspect",
             "objective": "Say why the check is inert",
             "base_ref": "HEAD",
-            "acceptance": ["evidence of why the check is inert"],
+            "acceptance": reading_gate("evidence of why the check is inert", GateCriterion::Optional),
             "verification_profile": "profile",
         })
         .to_string(),
@@ -4460,7 +4465,7 @@ fn a_cache_hit_keeps_the_bases_outcomes_for_an_identical_candidate() {
     let shell = if cfg!(windows) { "sh" } else { "bash" };
     let mut repo = fixture.repo_policy(
         vec![CommandSpec {
-            name: None,
+            name: Some("gate".into()),
             junit: None,
             weight: None,
             retry: None,
@@ -4493,7 +4498,7 @@ fn a_cache_hit_keeps_the_bases_outcomes_for_an_identical_candidate() {
     let RunOutcome {
         run_id: first_id,
         terminal: Terminal::Accepted(first),
-    } = fixture.execute(&contract, &repo, &backend)
+    } = fixture.execute(&inspect_contract_reading_gate(), &repo, &backend)
     else {
         panic!("first run");
     };
@@ -4538,6 +4543,7 @@ fn a_cache_hit_keeps_the_bases_outcomes_for_an_identical_candidate() {
             .any(|row| row.kind == EvidenceKind::CheckLog),
         "the second run records the base's logs as its own evidence: {evidence:?}"
     );
+    assert!(!decisions_of(&fixture, &second_id).contains(&"checks_not_needed".to_string()));
     assert_ne!(first_id, second_id);
     std::fs::remove_dir_all(&fixture.dir).ok(); // best-effort temp cleanup
 }
@@ -4564,8 +4570,11 @@ fn the_runner_writes_timing_rows_for_runs_and_for_reused_outcomes() {
         ],
         ..sh(script)
     };
-    let mut repo =
-        fixture.repo_policy_with_setup(vec![versioned("true")], vec![versioned("exit 0")], 3);
+    let mut repo = fixture.repo_policy_with_setup(
+        vec![versioned("true")],
+        vec![gate_named(versioned("exit 0"))],
+        3,
+    );
     repo.verification
         .profiles
         .get_mut("profile")
@@ -4578,7 +4587,7 @@ fn the_runner_writes_timing_rows_for_runs_and_for_reused_outcomes() {
             "kind": "inspect",
             "objective": "Say whether anything needs changing",
             "base_ref": "HEAD",
-            "acceptance": ["evidence that nothing needs changing"],
+            "acceptance": reading_gate("evidence that nothing needs changing", GateCriterion::Optional),
             "verification_profile": "profile",
         })
         .to_string(),
@@ -6244,11 +6253,11 @@ fn a_second_red_attempt_reuses_the_base_checked_on_demand() {
 fn an_identical_tree_inspection_on_a_red_base_is_accepted_without_a_base_run() {
     let fixture = Fixture::new();
     let counter = fixture.dir.join("base-runs");
-    let red = red_everywhere_counting_base_runs(&counter);
+    let red = gate_named(red_everywhere_counting_base_runs(&counter));
     let label = greenlift_verify::verify::check_label(&red);
     let repo = fixture.repo_policy(vec![red], 3);
     let (backend, launches) = inspecting_backend("DONE: the check is red at the base", "unused");
-    let outcome = fixture.execute(&inspect_contract(), &repo, &backend);
+    let outcome = fixture.execute(&inspect_contract_reading_gate(), &repo, &backend);
     let RunOutcome {
         run_id,
         terminal: Terminal::Accepted(receipt),
@@ -11348,4 +11357,164 @@ fn tool_checked_ids(guidance: &Guidance) -> Vec<&str> {
         .filter(|rule| rule.checker() == crate::context::guidance::Checker::Tool)
         .map(|rule| rule.id.as_str())
         .collect()
+}
+
+/// Whether the criterion that reads the check `gate` can refuse the run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GateCriterion {
+    Mandatory,
+    Optional,
+}
+
+/// An acceptance list: a bare criterion, then one that reads the check
+/// named `gate`.
+fn reading_gate(statement: &str, gate: GateCriterion) -> serde_json::Value {
+    serde_json::json!([
+        statement,
+        {"statement": "the gate is green", "id": "gate-green", "mandatory": gate == GateCriterion::Mandatory,
+         "evidence": {"kind": "check", "name": "gate"}},
+    ])
+}
+
+/// An inspection whose second, optional criterion reads the check `gate`:
+/// the profile's commands run, and a red one does not refuse it.
+fn inspect_contract_reading_gate() -> TaskContract {
+    inspect_contract_accepting(reading_gate(
+        "evidence of why the check is inert",
+        GateCriterion::Optional,
+    ))
+}
+
+fn gate_named(spec: CommandSpec) -> CommandSpec {
+    CommandSpec {
+        name: Some("gate".into()),
+        ..spec
+    }
+}
+
+/// A `gate` check that leaves a line in `marker` each time it runs.
+fn marking_gate(marker: &Path) -> CommandSpec {
+    gate_named(sh(&format!("echo ran >> '{}'", marker.display())))
+}
+
+#[test]
+fn an_unchanged_inspection_no_criterion_reads_runs_neither_setup_nor_check() {
+    let fixture = Fixture::new();
+    let check_marker = fixture.dir.join("check-ran");
+    let setup_marker = fixture.dir.join("setup-ran-in");
+    let setup = sh(&format!("pwd -P >> '{}'", setup_marker.display()));
+    let repo = fixture.repo_policy_with_setup(vec![setup], vec![marking_gate(&check_marker)], 3);
+    let (backend, _) = inspecting_backend("DONE: the report", "unused");
+    let outcome = fixture.execute(&inspect_contract(), &repo, &backend);
+    let RunOutcome {
+        run_id,
+        terminal: Terminal::Accepted(receipt),
+    } = outcome
+    else {
+        panic!("expected acceptance, got {outcome:?}");
+    };
+    assert!(!check_marker.exists(), "no check ran");
+    let setups = std::fs::read_to_string(&setup_marker).unwrap_or_default();
+    assert!(!setups.contains("verify-"), "{setups}");
+    assert!(!fixture.verify_dir(&run_id).join("verify-1").exists());
+    assert!(receipt.verification.checks.is_empty());
+    assert!(
+        receipt
+            .verification
+            .notes
+            .iter()
+            .any(|note| note == super::verification::CHECKS_NOT_NEEDED),
+        "{:?}",
+        receipt.verification.notes
+    );
+    assert!(decisions_of(&fixture, &run_id).contains(&"checks_not_needed".to_string()));
+    std::fs::remove_dir_all(&fixture.dir).ok(); // best-effort temp cleanup
+}
+
+#[test]
+fn a_check_criterion_runs_the_checks_mandatory_or_not() {
+    for gate in [GateCriterion::Mandatory, GateCriterion::Optional] {
+        let fixture = Fixture::new();
+        let marker = fixture.dir.join("check-ran");
+        let repo = fixture.repo_policy(vec![marking_gate(&marker)], 3);
+        let (backend, _) = inspecting_backend("DONE: the report", "unused");
+        let contract = inspect_contract_accepting(reading_gate("the layout is listed", gate));
+        let outcome = fixture.execute(&contract, &repo, &backend);
+        let RunOutcome {
+            run_id,
+            terminal: Terminal::Accepted(receipt),
+        } = outcome
+        else {
+            panic!("expected acceptance, got {outcome:?}");
+        };
+        assert_eq!(lines_in(&marker), 1, "{gate:?}");
+        assert_eq!(receipt.verification.checks.len(), 1);
+        assert!(!decisions_of(&fixture, &run_id).contains(&"checks_not_needed".to_string()));
+        std::fs::remove_dir_all(&fixture.dir).ok(); // best-effort temp cleanup
+    }
+}
+
+/// The skip still computes the acceptance gaps, and asks amont nothing:
+/// a profile naming `amont_checks` adds no gap, judged or not.
+#[test]
+fn a_skipped_verification_stops_on_the_sign_off_alone() {
+    let fixture = Fixture::new();
+    let marker = fixture.dir.join("check-ran");
+    let mut repo = fixture.repo_policy(vec![marking_gate(&marker)], 3);
+    repo.verification
+        .profiles
+        .get_mut("profile")
+        .expect("profile")
+        .amont_checks = vec!["inventory-check".into()];
+    let contract = inspect_contract_accepting(serde_json::json!([{
+        "statement": "a person read the report",
+        "id": "read",
+        "evidence": {"kind": "human_sign_off"},
+    }]));
+    let (backend, _) = inspecting_backend("DONE: the report", "unused");
+    let outcome = fixture.execute(&contract, &repo, &backend);
+    let RunOutcome {
+        run_id,
+        terminal: Terminal::NeedsDecision { reason, detail },
+    } = outcome
+    else {
+        panic!("a missing sign-off is needs_decision, got {outcome:?}");
+    };
+    assert_eq!(reason, Reason::VerificationGap);
+    assert!(detail.contains("human sign-off"), "{detail}");
+    assert!(!detail.contains("inventory-check"), "{detail}");
+    assert!(!marker.exists(), "no check ran");
+    let (stored, _) = fixture
+        .ledger
+        .receipt(&run_id)
+        .expect("receipt")
+        .expect("the pending receipt");
+    assert!(
+        !stored.to_string().contains("inventory-check"),
+        "amont was asked nothing: {stored}"
+    );
+    std::fs::remove_dir_all(&fixture.dir).ok(); // best-effort temp cleanup
+}
+
+#[test]
+fn a_skipped_verification_adds_no_amont_gap() {
+    let fixture = Fixture::new();
+    let mut repo = fixture.repo_policy(vec![passing_check()], 3);
+    repo.verification
+        .profiles
+        .get_mut("profile")
+        .expect("profile")
+        .amont_checks = vec!["inventory-check".into()];
+    let (backend, _) = inspecting_backend("DONE: the report", "unused");
+    let outcome = fixture.execute(&inspect_contract(), &repo, &backend);
+    let RunOutcome {
+        terminal: Terminal::Accepted(receipt),
+        ..
+    } = outcome
+    else {
+        panic!("expected acceptance, got {outcome:?}");
+    };
+    assert!(receipt.verification.gaps.is_empty());
+    assert!(receipt.verification.gaps_not_judged.is_empty());
+    std::fs::remove_dir_all(&fixture.dir).ok(); // best-effort temp cleanup
 }

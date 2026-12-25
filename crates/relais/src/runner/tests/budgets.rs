@@ -1318,3 +1318,62 @@ fn a_floor_above_the_budget_cap_blocks_the_run_before_any_model() {
     assert_eq!(*code, BlockCode::ModelUnavailable, "{detail}");
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
 }
+
+/// An inspection whose check criterion is cut by the total: the report was
+/// written, so the ending says where it is, in the terminal and the ledger.
+#[test]
+fn an_inspection_out_of_budget_names_the_report() {
+    let fixture = Fixture::new();
+    let slow = CommandSpec {
+        name: Some("gate".into()),
+        argv: vec!["sh".into(), "-c".into(), "sleep 90".into()],
+        timeout_seconds: 120,
+        ..passing_check()
+    };
+    let repo = fixture.repo_policy(vec![slow], 3);
+    let mut contract = inspect_contract_accepting(reading_gate(
+        "the layout is listed",
+        GateCriterion::Mandatory,
+    ));
+    contract.limits.total_seconds = Some(16);
+    let (backend, _) = inspecting_backend("DONE: the layout is src/", "unused");
+    let outcome = fixture.execute(&contract, &repo, &backend);
+    let Terminal::BudgetExhausted { detail, .. } = &outcome.terminal else {
+        panic!("expected budget_exhausted, got {outcome:?}");
+    };
+    let report = fixture
+        .artifacts
+        .join(outcome.run_id.as_str())
+        .join("attempt-1-result.txt");
+    let named = format!("; the worker's report is kept at {}", report.display());
+    assert!(detail.contains(&named), "{detail}");
+    let transitions = fixture
+        .ledger
+        .transitions(&outcome.run_id)
+        .expect("history");
+    let recorded = ending(&transitions).detail.as_ref().expect("detail")["detail"].to_string();
+    assert!(
+        recorded.contains("the worker's report is kept at"),
+        "{recorded}"
+    );
+    let kept = std::fs::read_to_string(report).expect("the report is kept");
+    assert!(kept.contains("the layout is src/"), "{kept}");
+}
+
+#[test]
+fn a_change_out_of_budget_names_no_report() {
+    let fixture = Fixture::new();
+    let slow = CommandSpec {
+        argv: vec!["sh".into(), "-c".into(), "sleep 90".into()],
+        timeout_seconds: 120,
+        ..passing_check()
+    };
+    let repo = fixture.repo_policy(vec![slow], 3);
+    let mut contract = fixture.contract(Review::Off);
+    contract.limits.total_seconds = Some(16);
+    let outcome = fixture.execute(&contract, &repo, &conditional_worker(""));
+    let Terminal::BudgetExhausted { detail, .. } = &outcome.terminal else {
+        panic!("expected budget_exhausted, got {outcome:?}");
+    };
+    assert!(!detail.contains("report is kept"), "{detail}");
+}
