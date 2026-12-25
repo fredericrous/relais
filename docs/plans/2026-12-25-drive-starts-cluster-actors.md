@@ -138,7 +138,7 @@ rule is t55's (accepted by the person on 2026-12-17); the seats are t56's.
 
 ## Phases
 
-- [ ] Phase 1 — settings, the ticket key, the rule and the counts, all pure or read-only:
+- [x] Phase 1 — settings, the ticket key, the rule and the counts, all pure or read-only:
   `crates/greenlift-policy/src/policy/machine.rs`,
   `crates/greenlift-policy/src/policy/mod.rs`,
   `crates/greenlift-programme/src/programme/place.rs`,
@@ -150,13 +150,13 @@ rule is t55's (accepted by the person on 2026-12-17); the seats are t56's.
   `crates/relais/src/cli/programme/capacity.rs`,
   `crates/relais/src/cli/programme/host_place.rs`,
   `crates/relais/src/cli/slots/mod.rs`
-- [ ] Phase 2 — `launch --cluster`, the unstarted actor and the `launches` rows:
+- [x] Phase 2 — `launch --cluster`, the unstarted actor and the `launches` rows:
   `crates/relais/src/cli/mod.rs`,
   `crates/relais/src/cli/programme/launch.rs`,
   `crates/relais/src/cli/programme/launches.rs`,
   `crates/greenlift-programme/src/programme/launch/claude_code.rs`,
   `crates/greenlift-programme/src/programme/launch/record.rs`
-- [ ] Phase 3 — the walk picks the place, and falls back:
+- [x] Phase 3 — the walk picks the place, and falls back:
   `crates/relais/src/cli/programme/drive/queue.rs`,
   `crates/relais/src/cli/programme/drive/start.rs`,
   `crates/relais/src/cli/programme/drive/read.rs`,
@@ -164,7 +164,7 @@ rule is t55's (accepted by the person on 2026-12-17); the seats are t56's.
   `crates/relais/src/cli/programme/drive.rs`,
   `crates/greenlift-programme/src/programme/drive.rs`,
   `crates/greenlift-programme/src/programme/drive/store.rs`
-- [ ] Phase 4 — the fork PR is shipped and folded:
+- [x] Phase 4 — the fork PR is shipped and folded:
   `crates/relais/src/cli/programme/drive/ship.rs`,
   `crates/relais/src/cli/programme/drive/read.rs`,
   `crates/relais/src/cli/programme/drive/runs.rs`,
@@ -174,10 +174,10 @@ rule is t55's (accepted by the person on 2026-12-17); the seats are t56's.
   `crates/greenlift-programme/src/programme/drive/fork_pr.rs`,
   `crates/greenlift-programme/src/programme/stranded/forge.rs`,
   `crates/relais/tests/programme_drive.rs`
-- [ ] Phase 5 — homelab, its own PR, merged first:
+- [x] Phase 5 — homelab, its own PR, merged first:
   `scripts/substrate/ticket-launch/launch.sh`,
   `scripts/substrate/ticket-launch/test-launch.sh`
-- [ ] Phase 6 — the record and the docs:
+- [x] Phase 6 — the record and the docs:
   `.adr/records/0025-a-ready-ticket-takes-a-cluster-seat-first.md`,
   `.adr/records/HEADS.md`, `docs/cli.md`,
   `claude-plugin/skills/programme/SKILL.md`, `changes/drive-starts-cluster-actors.md`
@@ -196,22 +196,22 @@ rule is t55's (accepted by the person on 2026-12-17); the seats are t56's.
 
 | check | expected | observed |
 |---|---|---|
-| test: the rule over every branch of t55 | the four answers | |
-| test: walk, Mac full or shut by load, one seat, two eligible tickets | one starts in the cluster, one waits with the Mac's reason | |
-| test: walk, seats full or unread | eligible tickets start on the Mac | |
-| test: no eligible ready ticket | capacity asked with `--no-cluster` | |
-| test: binary, a launcher that exits 75 | next pass: no event, the claim kept until the Mac launch, no cluster launch that day | |
-| test: binary, a fake launcher reporting `HELD fork-pr`, a fake `greengate` | one `done` run with `DONE <PR>`; nothing shipped again | |
-| test: PR from another branch, or not a fork | not shipped, one `held` event | |
-| test: ship pending, then past 2 h | no event, then one `held` event | |
-| test: a cluster claim; a local `RELAIS_LAUNCHER` claim | left out of the host count, `slots` and the worktree budget; still counted | |
-| test: one Mac place, one seat, two eligible tickets | both start | |
-| test: one seat, a live cluster record, no actor listed | `cluster.free` is 0 | |
-| test: a launcher that cannot be spawned | the map's other tickets still start | |
-| test: `launch --cluster` with no entry; a relative `launcher`; `place = "x"` | exit 2 and the claim unmoved; file refused; `check` problem | |
-| test: merged, ticket closed, `done` not yet written | the next pass writes one `done` event | |
-| `test-launch.sh` in homelab | 75 when setup fails before the actor runs; 1 after, and for an existing actor or a refused claim; 2 and signals unchanged | |
-| pilot: built binary, scratch state, a stub launcher | `drive --dry-run` and a pass name the cluster | |
+| test: the rule over every branch of t55 | the four answers | `programme/place.rs`: 3 tests pass |
+| test: walk, Mac full or shut by load, one seat, two eligible tickets | one starts in the cluster, one waits with the Mac's reason | `a_full_or_load_shut_mac_still_starts_one_ticket_in_the_free_seat` passes |
+| test: walk, seats full or unread | eligible tickets start on the Mac | `no_seat_or_unread_seats_send_eligible_tickets_to_the_mac` passes |
+| test: no eligible ready ticket | capacity asked with `--no-cluster` | `the_seats_are_listed_only_for_an_eligible_ticket_and_once` passes |
+| test: binary, a launcher that exits 75 | next pass: no event, the claim kept until the Mac launch, no cluster launch that day | `an_actor_that_never_started_keeps_its_claim_until_the_mac_starts_the_ticket` passes |
+| test: binary, a fake launcher reporting `HELD fork-pr`, a fake `greengate` | one `done` run with `DONE <PR>`; nothing shipped again | `a_fork_pr_is_shipped_once_and_folded_as_done` passes |
+| test: PR from another branch, or not a fork | not shipped, one `held` event | `a_pull_request_of_another_fork_or_branch_is_held_and_not_shipped` passes |
+| test: ship pending, then past 2 h | no event, then one `held` event | `a_pending_ship_is_waited_on_for_two_hours_then_held` passes |
+| test: a cluster claim; a local `RELAIS_LAUNCHER` claim | left out of the host count, `slots` and the worktree budget; still counted | the store, worktree budget and capacity tests pass |
+| test: one Mac place, one seat, two eligible tickets | both start | `one_mac_place_and_one_seat_start_both_tickets` passes |
+| test: one seat, a live cluster record, no actor listed | `cluster.free` is 0 | `a_live_cluster…` in `programme_capacity` passes |
+| test: a launcher that cannot be spawned | the map's other tickets still start | `a_launcher_that_cannot_be_spawned_lets_the_maps_other_tickets_start` passes |
+| test: `launch --cluster` with no entry; a relative `launcher`; `place = "x"` | exit 2 and the claim unmoved; file refused; `check` problem | tests in `programme_launch`, `machine.rs` and `parse.rs` pass; by hand, `place = "moon"` gives exit 2 and names "mac" |
+| test: merged, ticket closed, `done` not yet written | the next pass writes one `done` event | `a_remembered_merge_is_folded_though_its_ticket_closed` passes |
+| `test-launch.sh` in homelab | 75 when setup fails before the actor runs; 1 after, and for an existing actor or a refused claim; 2 and signals unchanged | PASS, homelab PR 2517, merged |
+| pilot: built binary, scratch state, a stub launcher | `drive --dry-run` and a pass name the cluster | on a scratch map named homelab with the real `kubectl-ate` listing: 1 seat free, `would launch t1 (approved) in the cluster`, the `place = "mac"` ticket and the third on the Mac; the live pass is the tests' |
 | live (Phase 7) | the ticket's list | |
 
 ## Rollback
@@ -226,6 +226,12 @@ drops the new memory in `events.json`, and a merged PR shipped twice exits 0.
 - 2026-12-25: the claim of an unstarted actor is released and taken again in the
   same step, under the drive lock, rather than moved, because `claim` has no
   hand-over outside `launch`. decided-by: agent (ADR-0080)
+- 2026-12-25: Phases 1 to 4 ran through relais (run-663749e73f0e0-9663 and
+  run-6637832b07434-177bf). Both workers reached their one-hour wall, the first
+  while queued for a host slot, and ended `cancelled` with their candidate kept.
+  Each candidate was applied and finished by hand. The verify runs that followed
+  (run-6637585c41b93-151d, run-663790c4377b6-6728) were cancelled: the first could
+  not compile without a file the contract's scope had left out.
 - 2026-12-25: the pass checks the pull request's branch and fork, not only its
   number, because the report is written inside the actor and `ship` merges as the
   person. decided-by: agent (ADR-0080)
