@@ -410,6 +410,7 @@ ticket here until it is resolved or moved into a programme of its own.
   the `greenspotter-cli-probe` gate on the change
   ([creamy-cliff](creamy-cliff-run-the-greenspotter-cli-probe-gate-on-the-f273.md)).
   The live checkout's move is f291, already open.
+- [cool-heron](cool-heron-a-driver-clear-test-times-out-waiting-for-t2-to.md) (2026-12-25, closed, #1412): `t2` was not slow, it was refused: a hand `launch` took the repository's lock with one try. It now waits up to 60 s, and the clear test fails at once when a launcher ends early. Its relais run ended `budget_exhausted` on the known smart-belfry flake; the candidate, applied by hand, then reviewed and green in CI, is accepted. Decided by agent (ADR-0080). Filed from its answer: [cheery-hinge](cheery-hinge-the-await-exit-bound-test-is-flaky-on-a-slow-run.md) and [sharp-tavern](sharp-tavern-measure-launches-against-the-claim-lock-at-24-wo.md); the macOS failure is added to [smart-belfry](smart-belfry-the-queue-work-budget-test-is-flaky-on-windows.md).
 
 ## Handoff
 
