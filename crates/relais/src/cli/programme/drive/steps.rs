@@ -2,11 +2,9 @@
 
 use super::super::drift;
 use super::super::{now_unix, CliError};
-use super::eligible::io_error;
+use super::eligible::{io_error, CutBySignal};
 use super::pass::{command, first_line};
-use super::{
-    alive, event_run_busy, give_back_candidates, run_ended, Pass, Ran, PROBE_WALL, START_WALL,
-};
+use super::{alive, event_run_busy, give_back_candidates, run_ended, Pass, Ran, START_WALL};
 use greenlift_programme::programme::claim;
 use greenlift_programme::programme::drive::RunState;
 use greenlift_programme::programme::reap::{self, give_back, push};
@@ -530,13 +528,16 @@ impl Pass<'_> {
         tail: &[&str],
     ) -> Result<T, CliError> {
         let what = parts.last().copied().unwrap_or("command");
-        let ran = match self.relais.run_within(&command(parts, tail), PROBE_WALL) {
+        let ran = match self.relais.probe(&command(parts, tail)) {
             Ok(ran) => ran,
             Err(error) if error.kind() == std::io::ErrorKind::TimedOut => {
                 return Err(io_error(format!(
                     "programme {what}: {error}; time it by hand: relais {}",
                     command(parts, tail).join(" ")
                 )));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
+                return Err(io_error(CutBySignal));
             }
             Err(error) => return Err(io_error(error)),
         };

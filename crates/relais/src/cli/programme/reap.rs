@@ -115,6 +115,15 @@ fn skipped_map(
     (kept, lines)
 }
 
+/// What the launches probe said when it did not fail.
+#[derive(Debug)]
+enum Launches {
+    /// The tickets with a session at work.
+    AtWork(BTreeSet<String>),
+    /// A signal ended the probe: the reap stops here, and no map failed.
+    Cut,
+}
+
 /// The tickets with a session at work, from how `programme launches --json`
 /// ended. Pure, so each ending is testable without a process.
 fn read_launches(
@@ -122,7 +131,10 @@ fn read_launches(
     ended: greenlift_core::procs::Ended,
     stdout: &str,
     stderr: &str,
-) -> Result<BTreeSet<String>, ProbeFailure> {
+) -> Result<Launches, ProbeFailure> {
+    if ended == greenlift_core::procs::Ended::Cancelled {
+        return Ok(Launches::Cut);
+    }
     if ended == greenlift_core::procs::Ended::TimedOut {
         return Err(ProbeFailure::TimedOut(stderr.trim().to_string()));
     }
@@ -135,16 +147,17 @@ fn read_launches(
     }
     let rows: Vec<greenlift_programme::programme::drive::LaunchRow> =
         serde_json::from_str(stdout).map_err(|e| ProbeFailure::Failed(io_error(e)))?;
-    Ok(rows
-        .into_iter()
-        .filter(|row| !row.over())
-        .map(|row| row.ticket)
-        .collect())
+    Ok(Launches::AtWork(
+        rows.into_iter()
+            .filter(|row| !row.over())
+            .map(|row| row.ticket)
+            .collect(),
+    ))
 }
 
 /// Tickets with a session at work, from `programme launches --json`, run as
 /// this binary does for the drive's pass.
-fn running(slug: &str, dir: &Path) -> Result<BTreeSet<String>, ProbeFailure> {
+fn running(slug: &str, dir: &Path) -> Result<Launches, ProbeFailure> {
     let exe = std::env::current_exe().map_err(|e| ProbeFailure::Failed(io_error(e)))?;
     let mut command = std::process::Command::new(exe);
     command
@@ -152,7 +165,8 @@ fn running(slug: &str, dir: &Path) -> Result<BTreeSet<String>, ProbeFailure> {
         .arg(dir)
         .args(["--json", "--no-fetch"])
         .stdin(std::process::Stdio::null());
-    let ended = greenlift_core::procs::run_with_timeout(command, LAUNCHES_WALL, None, None)
+    let signal = greenlift_core::procs::interrupt::flag();
+    let ended = greenlift_core::procs::run_with_timeout(command, LAUNCHES_WALL, None, Some(signal))
         .map_err(|cause| ProbeFailure::Failed(io_error(format!("{cause:?}"))))?;
     read_launches(slug, ended.ended, &ended.stdout, &ended.stderr)
 }
@@ -288,7 +302,8 @@ pub(super) fn reap_collect(args: &ReapArgs<'_>) -> Result<(CliOutcome, Reaped), 
             continue;
         }
         let at_work = match running(&slug, &dir) {
-            Ok(rows) => rows,
+            Ok(Launches::AtWork(rows)) => rows,
+            Ok(Launches::Cut) => break,
             Err(probe) => {
                 let (kept, lines) =
                     skipped_map(&reap::Real, &programme.repo_dir, &slug, &closed, &probe);
@@ -318,7 +333,10 @@ pub(super) fn reap_collect(args: &ReapArgs<'_>) -> Result<(CliOutcome, Reaped), 
         }
         all.entries.extend(one.entries);
     }
-    let outcome = if failed || all.troubled() {
+    // The tick's reap, stopped part way: the maps left were not looked at.
+    let outcome = if let Some(signal) = greenlift_core::procs::interrupt::pending() {
+        super::drive::signal_outcome(signal)
+    } else if failed || all.troubled() {
         CliOutcome::OperationalFailure
     } else {
         CliOutcome::Accepted
@@ -364,7 +382,15 @@ pub(super) fn log_reap(
             if all.entries.is_empty() && matches!(outcome, CliOutcome::Accepted) {
                 return;
             }
-            format!("== {stamp} reap --all (exit {exit})\n{}", render_text(all))
+            let cut = if matches!(outcome, CliOutcome::Sigint | CliOutcome::Sigterm) {
+                "interrupted, "
+            } else {
+                ""
+            };
+            format!(
+                "== {stamp} reap --all ({cut}exit {exit})\n{}",
+                render_text(all)
+            )
         }
         Err(error) => {
             eprintln!("relais: reap --all failed: {error}");
@@ -549,6 +575,18 @@ mod tests {
     }
 
     #[test]
+    fn a_reap_cut_by_a_signal_says_so_even_with_nothing_to_list() {
+        let dir = scratch("cut");
+        let cut = Ok((CliOutcome::Sigterm, Reaped::default()));
+        log_reap(&dir, chrono::Utc::now(), &cut);
+        let text = std::fs::read_to_string(log_path(&dir)).unwrap();
+        assert!(
+            text.contains("reap --all (interrupted, exit 143)"),
+            "{text}"
+        );
+    }
+
+    #[test]
     fn an_unwritable_state_dir_is_an_error_not_a_panic() {
         let dir = scratch("unwritable");
         std::fs::write(
@@ -574,7 +612,7 @@ mod tests {
         assert!(text.ends_with("new\n"), "the record was appended anyway");
     }
 
-    use super::{read_launches, skipped_map, ProbeFailure};
+    use super::{read_launches, skipped_map, Launches, ProbeFailure};
 
     /// Answers every `git` call with one fixed result: an exit code and its
     /// stdout, or a spawn failure.
@@ -661,6 +699,13 @@ mod tests {
     }
 
     #[test]
+    fn a_probe_cut_by_a_signal_is_no_probe_failure() {
+        // Only a probe failure keeps worktrees with a gate (`skipped_map`).
+        let read = read_launches("p", Ended::Cancelled, "", "");
+        assert!(matches!(read, Ok(Launches::Cut)));
+    }
+
+    #[test]
     fn a_timeout_is_the_timed_out_gate_with_its_stderr_tail() {
         let failure = read_launches("p", Ended::TimedOut, "", " slow \n").unwrap_err();
         assert_eq!(failure.gate(), "launches timed out");
@@ -689,7 +734,7 @@ mod tests {
 
     #[test]
     fn an_empty_answer_is_no_ticket_at_work() {
-        let Ok(at_work) = read_launches("p", Ended::Exited(0), "[]", "") else {
+        let Ok(Launches::AtWork(at_work)) = read_launches("p", Ended::Exited(0), "[]", "") else {
             panic!("an empty answer must read as no ticket at work");
         };
         assert!(at_work.is_empty());

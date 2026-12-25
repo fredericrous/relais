@@ -4,7 +4,7 @@ use super::super::repos::{Asker, Cloner};
 use super::super::CliError;
 use super::eligible::{capacity_line, io_error, pass_log};
 use super::pass::{command, first_line};
-use super::{alive, CapacityAnswer, Pass, Ran, Started, PROBE_WALL, START_WALL};
+use super::{alive, CapacityAnswer, Pass, Ran, Started, START_WALL};
 use greenlift_core::disk::DiskProbe;
 use greenlift_programme::programme::budget;
 use greenlift_programme::programme::bumps::{Bumps, TicketRef};
@@ -131,18 +131,23 @@ impl Pass<'_> {
                 .is_none_or(|budget| budget.allowed > 0)
     }
 
-    /// Records the map's remaining unclaimed ready count as demand.
+    /// Records the map's remaining unclaimed ready count as demand. An
+    /// interrupted pass records nothing: the earlier, larger want goes stale
+    /// by itself.
     pub(super) fn record_demand(&mut self, left: usize) {
+        if (self.interrupted)() {
+            return;
+        }
         let left = left.to_string();
         // A probe too: its want record is written to a temporary file and
-        // renamed, so a kill at the wall leaves no half record.
-        let ran = self.relais.run_within(
-            &command(
-                &["programme", "capacity"],
-                &["--dir", &self.dir_arg, "--ready", &left, "--json"],
-            ),
-            PROBE_WALL,
-        );
+        // renamed, so a kill leaves no half record.
+        let ran = self.relais.probe(&command(
+            &["programme", "capacity"],
+            &["--dir", &self.dir_arg, "--ready", &left, "--json"],
+        ));
+        if matches!(&ran, Err(error) if error.kind() == std::io::ErrorKind::Interrupted) {
+            return;
+        }
         if !matches!(&ran, Ok(ran) if ran.code == 0) {
             self.warn(format!("demand not recorded: {}", first_line(&ran)));
         }

@@ -9,7 +9,7 @@
 
 use super::super::capacity::warn_unreadable_want;
 use super::super::{now_unix, CliError};
-use super::eligible::Target;
+use super::eligible::{cut_by_signal, Target};
 use super::start::Start;
 use super::{main_red, CapacityAnswer, Pass, Report, Waiting};
 use greenlift_core::procs::{interrupt, LockFile};
@@ -204,13 +204,13 @@ struct MapLine {
 
 /// What ended the walk before its list did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Halt {
+pub(super) enum Halt {
     Stopped,
     Interrupted,
 }
 
 impl Halt {
-    fn reason(self) -> &'static str {
+    pub(super) fn reason(self) -> &'static str {
         match self {
             Self::Stopped => "stopped: run 'relais orchestrator start' to lift",
             Self::Interrupted => "interrupted",
@@ -276,6 +276,9 @@ fn ask_maps(passes: &mut [&mut Pass<'_>]) -> Vec<MapLine> {
             }
             match pass.ask_capacity(line.admissible) {
                 Ok(answer) => line.answer = Some(answer),
+                Err(error) if cut_by_signal(&error) => {
+                    line.over = Some(Halt::Interrupted.reason());
+                }
                 Err(error) => {
                     line.failure = Some(error);
                     line.over = Some("a start failed");
@@ -585,6 +588,8 @@ mod tests {
         launched: RefCell<Vec<String>>,
         released: RefCell<Vec<String>>,
         demand: RefCell<Vec<Vec<String>>>,
+        /// The map whose capacity probe a signal cuts.
+        cut: Option<&'static str>,
     }
 
     impl FakeHost {
@@ -599,6 +604,7 @@ mod tests {
                 launched: RefCell::new(Vec::new()),
                 released: RefCell::new(Vec::new()),
                 demand: RefCell::new(Vec::new()),
+                cut: None,
             }
         }
     }
@@ -630,6 +636,9 @@ mod tests {
         }
 
         fn run_within(&self, args: &[String], _wall: std::time::Duration) -> std::io::Result<Ran> {
+            if args[1] == "capacity" && self.cut == Some(args[3].as_str()) {
+                return Err(std::io::ErrorKind::Interrupted.into());
+            }
             if self.hung == Some((args[1].as_str(), args[3].as_str())) {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::TimedOut,
@@ -1121,6 +1130,26 @@ mod tests {
                 "idle: 1 ready, interrupted"
             ]
         );
+    }
+
+    #[test]
+    fn a_capacity_probe_a_signal_cuts_leaves_interrupted_and_no_failure() {
+        let state = state("cut");
+        let host = FakeHost {
+            cut: Some("p"),
+            ..FakeHost::new(capacity_answer(5))
+        };
+        let seen = live(&state, &host).walk(vec![map("p", MapStatus::Approved, &["t1"])]);
+        assert_eq!(seen.waiting(), ["idle: 1 ready, interrupted"]);
+        assert!(seen.walked.failures.iter().all(Option::is_none));
+        assert_eq!(seen.reports[0].failures, 0);
+        // Beside a map that was answered, the cut map keeps its own reason.
+        let seen = live(&state, &host).walk(vec![
+            map("p", MapStatus::Approved, &["t1"]),
+            map("q", MapStatus::Approved, &["t2"]),
+        ]);
+        assert_eq!(seen.waiting()[0], "idle: 1 ready, interrupted");
+        assert!(seen.walked.failures.iter().all(Option::is_none));
     }
 
     #[test]
