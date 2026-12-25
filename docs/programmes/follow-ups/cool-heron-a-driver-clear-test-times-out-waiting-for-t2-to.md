@@ -52,3 +52,23 @@ A second bound remains: the claim lock's 2 s (`LOCK_WAIT`). With 24 worlds at a
 time, 16 of 180 launches ended on it, with its own message and retry command.
 
 Plan: `docs/plans/2026-12-25-launch-waits-for-repository.md`.
+
+## Handoff
+
+2026-12-25, judgement run of the tick: the hand-applied candidate is accepted
+(decided-by: agent, ADR-0080). It was reviewed twice, and all nine checks of
+#1412 passed on `6fc03d2a09`'s and `210afafcb7`'s patches, rebased unchanged.
+What is left is the merge:
+
+- #1416 (t58, launches into a cluster actor) landed first and conflicts in
+  `crates/relais/src/cli/programme/launch.rs`,
+  `crates/relais/tests/programme_launch.rs` and
+  `features/work-programme-tickets.md`. Rebase onto `origin/main`, keep both
+  behaviours, and check what the repository wait and the re-reads mean for a
+  launch into a cluster actor. Then run the launch, relaunch, repos and clear
+  tests, and the reviews on the delta, since the patch changes.
+- `a_full_laptop_leaves_the_cluster_seats_free` failed twice in CI on macOS
+  here (jobs 160268923833 and 160309232909). It is lyric-shore's flake, not
+  this branch's: rerun the job.
+- The leftovers of the first session are filed; do not list them again.
+- Remove this section when the pull request merges.
