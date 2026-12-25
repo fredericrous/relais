@@ -114,6 +114,7 @@ They reap the command, then poll for burners up to a 30 s deadline.
 | f197's check, from zsh: `scripts/under-load.sh 4 cargo test -p greenlift-programme owner_record` | 4 burners during the run, each busy in `ps -o %cpu`; tests pass; none after | 4 burners, 33 to 35 % CPU each on a host at load 30, parent launchd; 4 tests pass; 0 after; no `yes` |
 | the same, killed with `kill -9` mid-run | 4 burners before the kill, none a few seconds after | 4 before, status 137, 0 after 2 s |
 | Ctrl-C in a terminal (a pty), 3 burners around `sleep 60` | the command ends by SIGINT, no burner left | 3 during, SIGINT, 0 after 1 s |
+| the same tests with `/bin/dash` as the script's shell | pass | the first version failed here and on ubuntu CI: dash kept a copy of the output pipe in the burner. With the redirect as an `exec`, 6 of 6 pass |
 | `ulimit -u 5`, then the script | the command does not run, no burner left | macOS `sh`: fork refused, status 128, 0 left |
 
 ## Implementation review
@@ -125,6 +126,7 @@ They reap the command, then poll for burners up to a 30 s deadline.
 
 ## Decision log
 
+- 2026-12-25: ubuntu CI was red on the output-pipe test. The redirect moved from the call to an `exec` in the subshell.
 - 2026-12-25: written by hand, not through a relais run: one small script and its test.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=94c0ee6c5c3d -->
