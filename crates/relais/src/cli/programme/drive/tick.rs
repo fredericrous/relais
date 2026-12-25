@@ -10,6 +10,7 @@ use super::eligible::{
 };
 use super::prepare::{prepare, Tools};
 use super::queue::{drive_maps, DriveMode, DrivenMaps};
+use super::reads;
 use super::{interrupt_pending, DriveArgs, GhMainCi, MainCi, Relais, Report, SelfExec};
 use greenlift_core::procs::interrupt::{self, Interrupt};
 use greenlift_programme::programme::drive::{self, EventKind, EventPlaces};
@@ -227,13 +228,21 @@ pub(crate) fn drive_with(
     } else {
         DriveMode::Live
     };
+    // Each map's pass reads git through its own gate, on its own budget.
+    let wall = reads::wall_or_default();
+    let gates: Vec<_> = targets.iter().map(|_| gate.budgeted(wall)).collect();
+    let mut next_gates = gates.iter();
     let mut reports: Vec<Report> = targets.iter().map(|_| Report::default()).collect();
     let driven = drive_maps(
         &targets,
         &mut reports,
         &state_dir,
         mode,
-        &mut |target, report| prepare(&tools, target, report),
+        &mut |target, report| {
+            // Asked once per target, so there is a gate for each.
+            let gate = next_gates.next().unwrap_or(gate);
+            prepare(&Tools { gate, ..tools }, target, report)
+        },
     );
     said.say_maps(&targets, &reports, &driven, args);
     finish(args, said.objects, &said.out, &said.failed)

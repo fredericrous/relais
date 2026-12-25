@@ -1,9 +1,11 @@
 use super::super::tests::{capacity_answer, release_test_pass};
 use super::super::{Pass, Ran, Relais, Report};
 use greenlift_core::test_support::{short_temp_dir, TempDir};
-use greenlift_programme::programme::drive::{self, Entry, EventKind, RunState, Store};
+use greenlift_programme::programme::drive::{
+    self, Decision, Entry, Event, EventKind, RunState, Store,
+};
 use greenlift_programme::programme::gitgate::Gate;
-use greenlift_programme::programme::launch::record;
+use greenlift_programme::programme::launch::{record, Launch, Launcher, Running};
 use greenlift_programme::programme::load::RefHead;
 use greenlift_programme::programme::orchestrator;
 use greenlift_programme::programme::stranded::ledger::{Judged, Ledger};
@@ -166,6 +168,104 @@ fn store_of(key: &str, entry: Entry) -> Store {
     let mut store = Store::default();
     store.events.insert(key.into(), entry);
     store
+}
+
+/// `step` on a pass whose gate's budget is spent, over `store`.
+fn spent_pass<T>(
+    world: &World,
+    slug: &str,
+    store: Store,
+    step: impl FnOnce(&mut Pass<'_>) -> T,
+) -> T {
+    let relais = Host;
+    let interrupted = || false;
+    let mut report = Report::default();
+    let gate = Gate::new(1).budgeted(std::time::Duration::ZERO);
+    let mut pass = release_test_pass(
+        &gate,
+        &relais,
+        &interrupted,
+        &mut report,
+        &world.state,
+        store,
+    );
+    pass.slug = slug;
+    pass.now = NOW;
+    pass.disk.repo_dir = world.repo.clone();
+    // Not approved, so `finish` makes no closing run, which would start a
+    // real `claude`.
+    pass.status = None;
+    step(&mut pass)
+}
+
+#[test]
+fn a_cut_later_step_keeps_the_stranded_keys_and_fails_after_settle() {
+    let world = World::new("intake-cut");
+    let head = world.judged(&[("prog/p/t1", Class::Unreviewed)]);
+    let key = drive::stranded_key("t1", &head);
+    let old = || Entry::pending("old".into(), EventKind::Ended, Some("t1".into()), 0);
+    let mut store = store_of(&key, old());
+    store.events.insert("finished-long-ago".into(), old());
+    let (failure, kept) = spent_pass(&world, "p", store, |pass| {
+        pass.read_stranded();
+        let failure = pass.finish(&world.repo).expect_err("the pass fails");
+        let kept: Vec<String> = pass.events.events.keys().cloned().collect();
+        (failure.to_string(), kept)
+    });
+    assert!(
+        failure.contains("timed out after 0 s (cut at the stranded entries)"),
+        "{failure}"
+    );
+    // `settle` ran: it dropped the old entry and kept the stranded key.
+    assert_eq!(kept, [key]);
+}
+
+#[test]
+fn a_cut_gate_leaves_the_driven_maps_unknown() {
+    let world = World::new("intake-cut-driven");
+    let driven = spent_pass(&world, "follow-ups", Store::default(), |pass| {
+        pass.driven_slugs()
+    });
+    assert_eq!(driven, None);
+}
+
+#[test]
+fn a_map_that_leaves_early_after_a_cut_fails() {
+    let world = World::new("intake-cut-leave");
+    let failure = spent_pass(&world, "p", Store::default(), |pass| {
+        assert_eq!(pass.driven_slugs(), None);
+        pass.leave("disk low".into()).map_err(|e| e.to_string())
+    });
+    let failure = failure.expect_err("the pass fails");
+    assert!(failure.contains("(cut at the driven maps)"), "{failure}");
+}
+
+#[test]
+fn a_held_event_whose_preview_read_is_cut_is_neither_run_nor_written() {
+    let world = World::new("intake-cut-preview");
+    let event = Event {
+        key: "held-t1".into(),
+        kind: EventKind::Held,
+        ticket: Some("t1".into()),
+        detail: "push-preview".into(),
+    };
+    let (ran, written) = spent_pass(&world, "p", Store::default(), |pass| {
+        let ran = pass.start_run(&NoLaunch, &event, Decision::Run, "model", &world.repo);
+        (ran.expect("no failure yet"), pass.events.events.len())
+    });
+    assert_eq!((ran, written), (false, 0));
+}
+
+struct NoLaunch;
+
+impl Launcher for NoLaunch {
+    fn start(&self, launch: &Launch) -> std::io::Result<Box<dyn Running>> {
+        panic!("no run starts on a cut read: {}", launch.name);
+    }
+
+    fn describe(&self) -> String {
+        "none".into()
+    }
 }
 
 #[test]

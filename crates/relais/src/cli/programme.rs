@@ -190,7 +190,9 @@ fn programme_error(error: ProgrammeError) -> CliError {
         ProgrammeError::Layout { .. } => CliError::Usage {
             detail: error.to_string(),
         },
-        ProgrammeError::Git { .. } | ProgrammeError::OutOfFiles { .. } => CliError::Operational {
+        ProgrammeError::Git { .. }
+        | ProgrammeError::OutOfFiles { .. }
+        | ProgrammeError::OutOfTime { .. } => CliError::Operational {
             operation: "programme",
             cause: Box::new(error),
         },

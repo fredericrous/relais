@@ -4,6 +4,7 @@ use super::super::drift;
 use super::super::{now_unix, CliError};
 use super::eligible::{io_error, CutBySignal};
 use super::pass::{command, first_line};
+use super::reads;
 use super::{alive, event_run_busy, give_back_candidates, run_ended, Pass, Ran, START_WALL};
 use greenlift_programme::programme::claim;
 use greenlift_programme::programme::drive::RunState;
@@ -41,10 +42,7 @@ impl Pass<'_> {
         if let Some(low) = self.disk_low.clone() {
             // Under the floor the pass starts nothing and runs no event
             // model run; its events stay for when space is back.
-            let line = low.line();
-            eprintln!("relais: {}: {line}", self.slug);
-            self.report.skipped = Some(line);
-            return Ok(Next::Leave);
+            return self.leave(low.line());
         }
         self.read_frontier()?;
         self.guard_main_red();
@@ -73,6 +71,15 @@ impl Pass<'_> {
         Ok(Next::Finish)
     }
 
+    /// Ends the map's pass with nothing left to finish, so a cut is judged
+    /// here.
+    pub(super) fn leave(&mut self, line: String) -> Result<Next, CliError> {
+        eprintln!("relais: {}: {line}", self.slug);
+        self.report.skipped = Some(line);
+        reads::check(self.gate, self.slug, &self.dir_arg)?;
+        Ok(Next::Leave)
+    }
+
     /// Every step after the starts. The claims no session took over are
     /// released first and whatever fails.
     pub(super) fn finish(&mut self, repo_dir: &Path) -> Result<(), CliError> {
@@ -82,7 +89,9 @@ impl Pass<'_> {
         // What the map reserved and did not start is free for the next one.
         self.reserved.clear();
         ran?;
-        self.settle()
+        self.settle()?;
+        // A later step's cut took that step's fallback; the pass still fails.
+        reads::check(self.gate, self.slug, &self.dir_arg)
     }
 
     /// Reads each ended fold run's drift line once (f116). A live pass runs

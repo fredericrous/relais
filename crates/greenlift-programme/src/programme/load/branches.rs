@@ -1,7 +1,5 @@
 use super::super::gitgate::Gate;
-use super::{
-    answered, git_failed, git_stdout, origin_default, run_git_ended, ProgrammeError, GIT_TIMEOUT,
-};
+use super::{answered, git_failed, git_stdout, origin_default, run_git_ended, ProgrammeError};
 use greenlift_core::procs::Ended;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -45,7 +43,7 @@ pub fn branch_plan(
         return Ok(BranchPlan::NoBranch);
     }
     for name in refs {
-        let output = run_git_ended(gate, repo, || {
+        let output = run_git_ended(gate, repo, |wall| {
             let mut command = greenlift_core::git::git_command(repo);
             command.args([
                 "grep",
@@ -60,7 +58,7 @@ pub fn branch_plan(
                 "--",
                 "docs/plans",
             ]);
-            greenlift_core::procs::run_with_timeout(command, GIT_TIMEOUT, None, None)
+            greenlift_core::procs::run_with_timeout(command, wall, None, None)
         })?;
         match output.ended {
             Ended::Exited(0) => {}

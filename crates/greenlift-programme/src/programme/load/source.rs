@@ -2,7 +2,6 @@ use super::super::gitgate::Gate;
 use super::super::model::MAP_FILE;
 use super::{
     git_stdout, programme_path, programme_rel, read_error, run_git, Programme, ProgrammeError,
-    GIT_TIMEOUT,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -111,13 +110,14 @@ pub(super) fn origin_default(gate: &Gate, repo: &Path) -> Result<Option<String>,
 }
 
 /// A git call whose failure is an answer (no such ref, an unborn HEAD):
-/// `None` on failure, except git out of file descriptors, which is an error.
+/// `None` on failure, except git out of file descriptors or cut by the
+/// gate's budget, which are errors.
 pub(super) fn answered(
     git_answer: Result<String, ProgrammeError>,
 ) -> Result<Option<String>, ProgrammeError> {
     match git_answer {
         Ok(printed) => Ok(Some(printed)),
-        Err(error) if error.is_out_of_files() => Err(error),
+        Err(error) if error.is_out_of_files() || error.is_out_of_time() => Err(error),
         Err(_) => Ok(None),
     }
 }
@@ -173,13 +173,8 @@ pub fn project_mode(conf: Option<&str>) -> ProjectMode {
 
 /// The mode `greengate.conf` declares at `rev` in `repo`; a file git cannot
 /// show reads as unreadable, hence `maintenance`.
-pub fn read_project_mode(repo: &Path, rev: &str) -> ProjectMode {
-    let mut command = greenlift_core::git::git_command(repo);
-    command.args(["show", &format!("{rev}:greengate.conf")]);
-    let conf = greenlift_core::procs::run_with_timeout(command, GIT_TIMEOUT, None, None)
-        .ok()
-        .filter(|ended| ended.ended.succeeded())
-        .map(|ended| ended.stdout);
+pub fn read_project_mode(gate: &Gate, repo: &Path, rev: &str) -> ProjectMode {
+    let conf = git_stdout(gate, repo, &["show", &format!("{rev}:greengate.conf")]).ok();
     project_mode(conf.as_deref())
 }
 
@@ -187,7 +182,7 @@ pub fn read_project_mode(repo: &Path, rev: &str) -> ProjectMode {
 /// repository with no such ref reads as unreadable, hence `maintenance`.
 pub fn origin_project_mode(gate: &Gate, repo: &Path) -> ProjectMode {
     match origin_default(gate, repo) {
-        Ok(Some(rev)) => read_project_mode(repo, &rev),
+        Ok(Some(rev)) => read_project_mode(gate, repo, &rev),
         _ => project_mode(None),
     }
 }
@@ -253,10 +248,10 @@ pub(super) fn git_stdout_with_input(
     input: String,
 ) -> Result<String, ProgrammeError> {
     let input = input.into_bytes();
-    run_git(gate, repo, || {
+    run_git(gate, repo, |wall| {
         let mut command = greenlift_core::git::git_command(repo);
         command.args(args);
-        greenlift_core::procs::run_with_timeout(command, GIT_TIMEOUT, Some(input.clone()), None)
+        greenlift_core::procs::run_with_timeout(command, wall, Some(input.clone()), None)
     })
 }
 

@@ -22,6 +22,8 @@ pub enum FetchFailureKind {
     Git(String),
     /// git could not be started or waited for.
     Process(std::io::Error),
+    /// The gate's budget was spent, so no fetch started.
+    OutOfTime,
 }
 
 impl std::fmt::Display for FetchFailureKind {
@@ -31,6 +33,7 @@ impl std::fmt::Display for FetchFailureKind {
             Self::Interrupted => f.write_str("interrupted"),
             Self::Git(line) => f.write_str(line),
             Self::Process(error) => write!(f, "git: {error}"),
+            Self::OutOfTime => f.write_str("not started: out of time"),
         }
     }
 }
@@ -72,7 +75,8 @@ impl std::error::Error for FetchFailure {
             FetchFailureKind::Process(error) => Some(error),
             FetchFailureKind::TimedOut(_)
             | FetchFailureKind::Interrupted
-            | FetchFailureKind::Git(_) => None,
+            | FetchFailureKind::Git(_)
+            | FetchFailureKind::OutOfTime => None,
         }
     }
 }
@@ -112,10 +116,20 @@ pub(in crate::programme) fn telling_line(stderr: &str) -> Option<String> {
 /// The fetch runs under a permit of the git gate (`super::super::gitgate`), held
 /// for the fetch process alone: [`lock_files`] runs git under its own
 /// permit, so it is never called while the fetch holds one.
+///
+/// On a gate with a budget the backstop is at most what is left of it.
 pub fn fetch_origin(gate: &Gate, repo: &Path, backstop: Duration) -> Result<(), FetchFailure> {
     let locks_before = lock_files(gate, repo);
+    let walled = || {
+        let allowed = gate.wall(backstop).ok_or(FetchFailureKind::OutOfTime)?;
+        let fetched = fetch_process(repo, allowed.limit);
+        if allowed.shortened && matches!(fetched, Err(FetchFailureKind::TimedOut(_))) {
+            gate.cut();
+        }
+        fetched
+    };
     gate.run(
-        || fetch_process(repo, backstop),
+        walled,
         |kind| matches!(kind, FetchFailureKind::Process(e) if super::super::gitgate::is_out_of_files(e)),
     )
     .map_err(|kind| {

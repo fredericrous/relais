@@ -301,7 +301,9 @@ impl Pass<'_> {
             return None;
         }
         let rnd = verdicts.iter().all(|(repo, _)| {
-            origin_project_mode(self.gate, &guard.root.join(repo)) == ProjectMode::Rnd
+            let mode = origin_project_mode(self.gate, &guard.root.join(repo));
+            self.gate.note_cut_at("a repository's mode");
+            mode == ProjectMode::Rnd
         });
         Some(MainRedNote { reds, rnd })
     }

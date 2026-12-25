@@ -9,10 +9,16 @@
 //! the nested scopes cannot deadlock on it. That holds only while no
 //! closure passed to [`Gate::run`] calls `run` or `permit` again: a nested
 //! call would wait on its own permit.
+//!
+//! A gate may also hold a budget ([`Gate::budgeted`]): the total time during
+//! which at least one of its processes runs. A caller asks [`Gate::wall`] how
+//! long its process may run, and a budget that ran out is remembered
+//! ([`Gate::was_cut`]) even where the caller's failure is read as an answer.
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 /// The descriptors one `run_with_timeout` spawn holds at its peak: the
 /// stdin, stdout and stderr pipes (two ends each while the child starts)
@@ -31,6 +37,8 @@ const PER_CORE: usize = 4;
 #[derive(Debug)]
 pub struct Gate {
     limit: usize,
+    /// The busy time all its processes share; `None` for no budget.
+    budget: Option<Duration>,
     state: Mutex<State>,
     changed: Condvar,
 }
@@ -42,6 +50,53 @@ struct State {
     /// Callers waiting for the gate to drain before their one retry; new
     /// callers wait behind them, so the drain ends.
     draining: usize,
+    busy: Busy,
+    /// The budget refused or shortened a call to its end.
+    cut: bool,
+    /// The step a caller saw the cut at first.
+    cut_at: Option<&'static str>,
+}
+
+/// The time a gate has been busy, on the instants its caller read.
+#[derive(Debug, Default, Clone, Copy)]
+struct Busy {
+    spent: Duration,
+    /// When the gate last went from idle to busy, while it still is.
+    since: Option<Instant>,
+}
+
+impl Busy {
+    fn start(&mut self, now: Instant) {
+        self.since.get_or_insert(now);
+    }
+
+    fn stop(&mut self, now: Instant) {
+        self.spent = self.used(now);
+        self.since = None;
+    }
+
+    fn used(&self, now: Instant) -> Duration {
+        let running = self.since.map(|since| now.saturating_duration_since(since));
+        self.spent.saturating_add(running.unwrap_or_default())
+    }
+}
+
+/// How long one process of a gate may run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Allowance {
+    pub limit: Duration,
+    /// The budget left is less than the call's own limit, so running into
+    /// `limit` is a cut.
+    pub shortened: bool,
+}
+
+/// What a call with its `own` limit may take when `left` of the budget
+/// remains; `None` when nothing does.
+fn allowance(own: Duration, left: Duration) -> Option<Allowance> {
+    (!left.is_zero()).then(|| Allowance {
+        limit: own.min(left),
+        shortened: left < own,
+    })
 }
 
 impl Gate {
@@ -49,9 +104,64 @@ impl Gate {
     pub fn new(limit: usize) -> Self {
         Self {
             limit: limit.max(1),
+            budget: None,
             state: Mutex::new(State::default()),
             changed: Condvar::new(),
         }
+    }
+
+    /// A new gate of the same limit whose processes share `wall` of busy
+    /// time. It shares no permit with this one.
+    pub fn budgeted(&self, wall: Duration) -> Self {
+        Self {
+            budget: Some(wall),
+            ..Self::new(self.limit)
+        }
+    }
+
+    /// The budget, when the gate holds one.
+    pub fn budget(&self) -> Option<Duration> {
+        self.budget
+    }
+
+    /// How long a process with its `own` limit may run now, asked under its
+    /// permit; `None`, which is a cut, when the budget is spent.
+    pub fn wall(&self, own: Duration) -> Option<Allowance> {
+        let Some(budget) = self.budget else {
+            return Some(Allowance {
+                limit: own,
+                shortened: false,
+            });
+        };
+        let mut state = self.lock();
+        let left = budget.saturating_sub(state.busy.used(Instant::now()));
+        let allowed = allowance(own, left);
+        state.cut |= allowed.is_none();
+        allowed
+    }
+
+    /// Records that a process ran into a wall the budget had shortened.
+    pub fn cut(&self) {
+        self.lock().cut = true;
+    }
+
+    /// Whether the budget ever cut a call.
+    pub fn was_cut(&self) -> bool {
+        self.lock().cut
+    }
+
+    /// Names `step` as where the cut happened, if there was one and no step
+    /// is named yet. Called after each step that reads through the gate.
+    pub fn note_cut_at(&self, step: &'static str) {
+        let mut state = self.lock();
+        if state.cut {
+            state.cut_at.get_or_insert(step);
+        }
+    }
+
+    /// The first step [`Gate::note_cut_at`] saw the cut at.
+    pub fn cut_at(&self) -> Option<&'static str> {
+        self.lock().cut_at
     }
 
     /// How many processes the gate lets run at once.
@@ -66,8 +176,13 @@ impl Gate {
         while state.running >= self.limit || state.draining > 0 {
             state = self.wait(state);
         }
-        state.running += 1;
+        self.enter(&mut state);
         Permit { gate: self }
+    }
+
+    fn enter(&self, state: &mut State) {
+        state.running += 1;
+        state.busy.start(Instant::now());
     }
 
     /// A permit taken once no other is held. The caller must hold none:
@@ -84,7 +199,7 @@ impl Gate {
             state = self.wait(state);
         }
         state.draining -= 1;
-        state.running += 1;
+        self.enter(&mut state);
         Permit { gate: self }
     }
 
@@ -131,6 +246,9 @@ impl Drop for Permit<'_> {
     fn drop(&mut self) {
         let mut state = self.gate.lock();
         state.running -= 1;
+        if state.running == 0 {
+            state.busy.stop(Instant::now());
+        }
         drop(state);
         self.gate.changed.notify_all();
     }
@@ -348,6 +466,53 @@ mod tests {
             }
         });
         assert_eq!(inside.peak.load(Ordering::SeqCst), 1);
+    }
+
+    const SECOND: Duration = Duration::from_secs(1);
+
+    #[test]
+    fn many_short_calls_spend_one_budget_and_idle_time_is_not_counted() {
+        let start = Instant::now();
+        let mut busy = Busy::default();
+        for call in 0..10 {
+            // One second busy, then nine idle.
+            busy.start(start + 10 * call * SECOND);
+            busy.stop(start + (10 * call + 1) * SECOND);
+        }
+        assert_eq!(busy.used(start + 1_000 * SECOND), 10 * SECOND);
+    }
+
+    #[test]
+    fn overlapping_calls_count_once() {
+        let start = Instant::now();
+        let mut busy = Busy::default();
+        busy.start(start);
+        busy.start(start + 2 * SECOND);
+        assert_eq!(busy.used(start + 3 * SECOND), 3 * SECOND);
+        busy.stop(start + 4 * SECOND);
+        assert_eq!(busy.used(start + 9 * SECOND), 4 * SECOND);
+    }
+
+    #[test]
+    fn a_call_gets_the_smaller_of_its_limit_and_what_is_left() {
+        let own = 30 * SECOND;
+        let given = |limit, shortened| Some(Allowance { limit, shortened });
+        assert_eq!(allowance(own, 300 * SECOND), given(own, false));
+        assert_eq!(allowance(own, own), given(own, false));
+        assert_eq!(allowance(own, SECOND), given(SECOND, true));
+        assert_eq!(allowance(own, Duration::ZERO), None);
+    }
+
+    #[test]
+    fn a_spent_gate_refuses_and_remembers_where_it_was_seen_first() {
+        let gate = Gate::new(2).budgeted(Duration::ZERO);
+        gate.note_cut_at("before any call");
+        assert!(!gate.was_cut());
+        assert_eq!(gate.wall(SECOND), None);
+        assert!(gate.was_cut());
+        gate.note_cut_at("the first");
+        gate.note_cut_at("the second");
+        assert_eq!(gate.cut_at(), Some("the first"));
     }
 
     #[test]

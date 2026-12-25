@@ -7,6 +7,7 @@ use super::eligible::{cut_by_signal, io_error, map_file, ticket_overrides, Dues,
 use super::main_red;
 use super::pass::{note_tripwire, read_drift_while_paused, read_parked, skip_reason, Tripwire};
 use super::queue::{Halt, Kept, Readied};
+use super::reads;
 use super::steps::Next;
 use super::{
     dir_text, interrupt_pending, DriveArgs, MainCi, Pass, PassBudget, PassDisk, Ranks, Relais,
@@ -67,6 +68,8 @@ pub(super) fn prepare<'a>(
     }
     let store = super::super::claim_store()?;
     let now = now_unix();
+    let claimed = claim_target_read(gate, slug, Some(dir), &store, now, args.fetch);
+    reads::check_after(gate, "the map", slug, &dir_text(dir))?;
     let Loaded {
         state,
         dir: programme_dir,
@@ -74,7 +77,7 @@ pub(super) fn prepare<'a>(
         paused,
         source,
         ..
-    } = claim_target_read(gate, slug, Some(dir), &store, now, args.fetch)?;
+    } = claimed?;
     let status = map.status();
     if let Some(reason) = skip_reason(&map, paused.as_ref(), &source, slug) {
         // A pause still reads fold answers: the fold's merge paused it (f116).
@@ -96,9 +99,10 @@ pub(super) fn prepare<'a>(
     report.own_dir = Some(own_dir.clone());
     let store_path = own_dir.join("events.json");
     let events = Store::read(&store_path).map_err(io_error)?;
-    let loaded = resolve_dir(gate, &programme_dir, Fetch::LastFetch)?
-        .load(gate)
-        .map_err(programme_error)?;
+    let loaded = resolve_dir(gate, &programme_dir, Fetch::LastFetch)
+        .and_then(|found| found.load(gate).map_err(programme_error));
+    reads::check_after(gate, "the map's load", slug, &dir_text(&programme_dir))?;
+    let loaded = loaded?;
     let repo_dir = loaded.repo_dir.clone();
     if let Some(problem) = loaded.map_lane_problem() {
         let file = programme_dir.join(&problem.file);
@@ -137,6 +141,14 @@ pub(super) fn prepare<'a>(
         floor,
     };
     let (parked, kept_stranded) = read_parked(gate, slug, &loaded, &events, &own_dir.join("runs"));
+    reads::check_after(gate, "the branch heads", slug, &dir_text(&programme_dir))?;
+    let tickets = guard_tickets(gate, &loaded);
+    reads::check_after(
+        gate,
+        "the guard's repositories",
+        slug,
+        &dir_text(&programme_dir),
+    )?;
     let guard = main_red::Guard {
         ci,
         env: &process_env,
@@ -146,7 +158,7 @@ pub(super) fn prepare<'a>(
             .ok()
             .and_then(|machine| machine.drive.main_red_guard),
         root: loaded.root.clone(),
-        tickets: guard_tickets(gate, &loaded).map_err(programme_error)?,
+        tickets: tickets.map_err(programme_error)?,
         reads: std::cell::RefCell::new(BTreeMap::new()),
     };
     let mut pass = Pass {

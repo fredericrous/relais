@@ -1,9 +1,10 @@
 use super::super::gitgate::Gate;
 use super::super::model::MAP_FILE;
 use super::{programme_path, read_error, ProgrammeError, GIT_TIMEOUT};
-use greenlift_core::procs::{ProcessEnd, RunError};
+use greenlift_core::procs::{Ended, ProcessEnd, RunError};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// The ticket ids (stems of the `.md` files other than `map.md`) directly
 /// in `<checkout>/docs/programmes/<slug>` on disk: the branch's own
@@ -168,21 +169,22 @@ pub(super) fn git_stdout(
     repo: &Path,
     args: &[&str],
 ) -> Result<String, ProgrammeError> {
-    run_git(gate, repo, || {
+    run_git(gate, repo, |wall| {
         let mut command = greenlift_core::git::git_command(repo);
         command.args(args);
-        greenlift_core::procs::run_with_timeout(command, GIT_TIMEOUT, None, None)
+        greenlift_core::procs::run_with_timeout(command, wall, None, None)
     })
 }
 
 /// Runs one git process under a permit of `gate` and reads its stdout: a process that could
 /// not start for lack of file descriptors is tried once more alone, and
 /// then is [`ProgrammeError::OutOfFiles`]. `run` may run twice, so it must
-/// only start a git command that reads.
+/// only start a git command that reads, and end it within the wall it is
+/// given.
 pub(super) fn run_git(
     gate: &Gate,
     repo: &Path,
-    run: impl FnMut() -> Result<ProcessEnd, RunError>,
+    run: impl FnMut(Duration) -> Result<ProcessEnd, RunError>,
 ) -> Result<String, ProgrammeError> {
     let output = run_git_ended(gate, repo, run)?;
     if !output.ended.succeeded() {
@@ -193,10 +195,12 @@ pub(super) fn run_git(
 
 /// [`run_git`] without the judgement of the exit status: the caller reads
 /// the [`ProcessEnd`], for a git command whose non-zero exit is an answer.
+/// The wall is [`GIT_TIMEOUT`], or less on a gate with little budget left;
+/// a cut is [`ProgrammeError::OutOfTime`].
 pub(super) fn run_git_ended(
     gate: &Gate,
     repo: &Path,
-    run: impl FnMut() -> Result<ProcessEnd, RunError>,
+    mut run: impl FnMut(Duration) -> Result<ProcessEnd, RunError>,
 ) -> Result<ProcessEnd, ProgrammeError> {
     #[cfg(test)]
     if super::tests::OUT_OF_FILES.with(std::cell::Cell::get) {
@@ -204,8 +208,29 @@ pub(super) fn run_git_ended(
             repo: repo.to_path_buf(),
         });
     }
-    gate.run(run, run_out_of_files)
-        .map_err(|error| run_failed(repo, &error))
+    let walled = || {
+        let allowed = gate.wall(GIT_TIMEOUT).ok_or(Unanswered::Cut)?;
+        let output = run(allowed.limit).map_err(Unanswered::Failed)?;
+        if allowed.shortened && matches!(output.ended, Ended::TimedOut) {
+            gate.cut();
+            return Err(Unanswered::Cut);
+        }
+        Ok(output)
+    };
+    let out_of_files =
+        |why: &Unanswered| matches!(why, Unanswered::Failed(error) if run_out_of_files(error));
+    gate.run(walled, out_of_files).map_err(|why| match why {
+        Unanswered::Cut => ProgrammeError::OutOfTime {
+            repo: repo.to_path_buf(),
+        },
+        Unanswered::Failed(error) => run_failed(repo, &error),
+    })
+}
+
+/// Why a gated git run has no [`ProcessEnd`].
+enum Unanswered {
+    Cut,
+    Failed(RunError),
 }
 
 /// The error of a git process that did not end with exit 0.

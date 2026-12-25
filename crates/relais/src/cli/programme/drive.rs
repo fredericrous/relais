@@ -44,6 +44,7 @@ mod pass;
 mod prepare;
 mod queue;
 mod read;
+mod reads;
 mod runs;
 mod start;
 mod steps;

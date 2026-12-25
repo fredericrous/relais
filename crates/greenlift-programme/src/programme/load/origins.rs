@@ -6,7 +6,6 @@ use super::{
     checkout_state, choose, git_failed, git_stdout, is_removed, linked_worktrees, local_slugs,
     main_checkout, may_hold_programmes, origin_view, programme_path, programme_rel, read_error,
     run_git_ended, telling_line, Choice, Found, OriginView, Programme, ProgrammeError, Source,
-    GIT_TIMEOUT,
 };
 use greenlift_core::procs::Ended;
 use std::collections::{BTreeMap, BTreeSet};
@@ -75,12 +74,12 @@ pub(super) fn read_origins(gate: &Gate, root: &Path) -> Result<Origins, Programm
     // loaded host, only when a name has no directory) until one is timed on an
     // idle host.
     for checkout in checkouts {
-        let output = run_git_ended(gate, &checkout, || {
+        let output = run_git_ended(gate, &checkout, |wall| {
             let mut command = greenlift_core::git::git_command(&checkout);
             // The git dir is named so that a damaged `.git` never answers
             // with the origin of a repository around it.
             command.args(["--git-dir=.git", "remote", "get-url", "origin"]);
-            greenlift_core::procs::run_with_timeout(command, GIT_TIMEOUT, None, None)
+            greenlift_core::procs::run_with_timeout(command, wall, None, None)
         })?;
         match output.ended {
             Ended::Exited(0) => {
