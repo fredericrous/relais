@@ -1,0 +1,1 @@
+A host slot row of a relais job now names the check: the command's `name`, its amont gate (`clippy`), or the program and its subcommand (`make toolchain`), with `setup: ` before a setup step and `holdout` for a holdout. It used to read `amont@fe8932cf`.

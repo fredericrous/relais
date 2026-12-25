@@ -134,7 +134,7 @@ pub fn profile_gates(profile: &VerificationProfile) -> Vec<String> {
 
 /// The gates one command stamps: its operands when it is an
 /// `amont run --stamp` line, else none.
-fn stamped_by(argv: &[String]) -> &[String] {
+pub(super) fn stamped_by(argv: &[String]) -> &[String] {
     let is_stamp = argv.len() > STAMP_PREFIX.len()
         && argv
             .iter()

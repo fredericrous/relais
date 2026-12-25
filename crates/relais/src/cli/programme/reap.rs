@@ -10,6 +10,7 @@ use greenlift_programme::programme::gitgate::Gate;
 use greenlift_programme::programme::load::{self, Found};
 use greenlift_programme::programme::model::Status;
 use greenlift_programme::programme::reap::{self, Reaped};
+use greenlift_programme::programme::sweep_spawn::rotate_log;
 use greenlift_programme::programme::Effects;
 
 use super::check::load_listed;
@@ -204,6 +205,20 @@ impl MapRef {
     }
 }
 
+/// The directory whose repositories hold the maps: `--root`, else
+/// `RELAIS_PROGRAMME_ROOT`, else the parent of this repository.
+pub(super) fn repositories_root(gate: &Gate, root: Option<&Path>) -> Result<PathBuf, CliError> {
+    match root {
+        Some(root) => Ok(root.to_path_buf()),
+        None => std::env::var_os("RELAIS_PROGRAMME_ROOT")
+            .filter(|configured| !configured.is_empty())
+            .map_or_else(
+                || default_root(gate),
+                |configured| Ok(PathBuf::from(configured)),
+            ),
+    }
+}
+
 /// Every map under `root`, and whether one that could not be read was left out;
 /// stderr says which.
 fn list_maps(gate: &Gate, root: &Path) -> Result<(Vec<MapRef>, bool), CliError> {
@@ -250,18 +265,7 @@ pub(super) fn reap_collect(args: &ReapArgs<'_>) -> Result<(CliOutcome, Reaped), 
             };
             (vec![named], false)
         }
-        None => {
-            let root = match args.root {
-                Some(root) => root.to_path_buf(),
-                None => std::env::var_os("RELAIS_PROGRAMME_ROOT")
-                    .filter(|configured| !configured.is_empty())
-                    .map_or_else(
-                        || default_root(gate),
-                        |configured| Ok(PathBuf::from(configured)),
-                    )?,
-            };
-            list_maps(gate, &root)?
-        }
+        None => list_maps(gate, &repositories_root(gate, args.root)?)?,
     };
     let mut all = Reaped::default();
     for map in maps {
@@ -321,9 +325,6 @@ pub(super) fn reap_collect(args: &ReapArgs<'_>) -> Result<(CliOutcome, Reaped), 
     };
     Ok((outcome, all))
 }
-
-/// The log is cut at this size: the whole file moves to `reap.log.1`.
-const LOG_LIMIT: u64 = 256 * 1024;
 
 /// The text report of a reap: one block per worktree, then the summary.
 fn render_text(all: &Reaped) -> String {
@@ -387,14 +388,7 @@ fn append_record(state_dir: &Path, record: &str) -> std::io::Result<()> {
     let log = log_path(state_dir);
     // holds-until: the tick is the only writer (once an hour) - take a lock
     // around the rotation and the append when a second writer is added.
-    let rotated = if std::fs::metadata(&log).is_ok_and(|meta| meta.len() >= LOG_LIMIT) {
-        match std::fs::rename(&log, log.with_file_name("reap.log.1")) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
-            _ => Ok(()),
-        }
-    } else {
-        Ok(())
-    };
+    let rotated = rotate_log(&log);
     std::fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -461,6 +455,7 @@ mod tests {
 
     use greenlift_core::procs::Ended;
     use greenlift_programme::programme::reap::{Entry, Out, Runner, Verdict};
+    use greenlift_programme::programme::sweep_spawn::LOG_LIMIT;
 
     fn scratch(name: &str) -> PathBuf {
         let path =

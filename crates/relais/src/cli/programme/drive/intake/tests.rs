@@ -1,0 +1,318 @@
+use super::super::tests::{capacity_answer, release_test_pass};
+use super::super::{Pass, Ran, Relais, Report};
+use greenlift_core::test_support::{short_temp_dir, TempDir};
+use greenlift_programme::programme::drive::{self, Entry, EventKind, RunState, Store};
+use greenlift_programme::programme::gitgate::Gate;
+use greenlift_programme::programme::launch::record;
+use greenlift_programme::programme::load::RefHead;
+use greenlift_programme::programme::orchestrator;
+use greenlift_programme::programme::stranded::ledger::{Judged, Ledger};
+use greenlift_programme::programme::stranded::{Class, HoldReason, WaitFor};
+use std::path::{Path, PathBuf};
+
+const NOW: i64 = 10 * 86_400;
+
+/// A repository named `repo` with maps `p` and `follow-ups`, and a state
+/// directory beside it.
+struct World {
+    _temp: TempDir,
+    repo: PathBuf,
+    state: PathBuf,
+}
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = greenlift_core::git::git_command(dir)
+        // The fixture's own repository: no signing, none of the host's hooks.
+        .args(["-c", "user.email=t@t", "-c", "user.name=t"])
+        .args([
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+        ])
+        .args(args)
+        .output()
+        .expect("git runs");
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "git {args:?}: {said}");
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+impl World {
+    fn new(name: &str) -> Self {
+        let temp = short_temp_dir(name);
+        let (repo, state) = (temp.join("repo"), temp.join("state"));
+        for slug in ["p", "follow-ups"] {
+            let dir = repo.join("docs/programmes").join(slug);
+            std::fs::create_dir_all(&dir).expect("map dir");
+            std::fs::write(
+                dir.join("map.md"),
+                "+++\nstatus = \"approved\"\napproved = \"2026-12-01\"\n+++\n## Destination\n\nx\n",
+            )
+            .expect("map");
+        }
+        std::fs::create_dir_all(orchestrator::dir(&state)).expect("state");
+        git(&repo, &["init", "-q", "-b", "main"]);
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-qm", "init"]);
+        Self {
+            _temp: temp,
+            repo,
+            state,
+        }
+    }
+
+    /// Creates `branches` and records them in `stranded.json`, the first one
+    /// seen longest; the head they all stand at.
+    fn judged(&self, branches: &[(&str, Class)]) -> String {
+        self.judged_at(branches, NOW - 60)
+    }
+
+    /// As [`Self::judged`], by a pass that read the repository at `read_at`.
+    fn judged_at(&self, branches: &[(&str, Class)], read_at: i64) -> String {
+        let head = git(&self.repo, &["rev-parse", "HEAD"]);
+        let mut ledger = Ledger::default();
+        for (upto, seen) in (1..=branches.len()).zip(1..) {
+            let judged = branches[..upto]
+                .iter()
+                .map(|(branch, class)| Judged {
+                    branch: (*branch).to_string(),
+                    class: class.clone(),
+                    head: head.clone(),
+                    pr: Some(7),
+                })
+                .collect();
+            ledger.repository("repo").replace_branches(judged, seen);
+        }
+        ledger.repository("repo").pass_succeeded(read_at);
+        for (branch, _) in branches {
+            git(&self.repo, &["branch", "-f", branch, "HEAD"]);
+        }
+        ledger.store(&self.ledger()).expect("ledger");
+        head
+    }
+
+    fn ledger(&self) -> PathBuf {
+        orchestrator::dir(&self.state).join("stranded.json")
+    }
+
+    /// `step` on a pass of map `slug` over `store`, with t1 open.
+    fn pass<T>(&self, slug: &str, store: Store, step: impl FnOnce(&mut Pass<'_>) -> T) -> T {
+        let relais = Host;
+        let interrupted = || false;
+        let mut report = Report::default();
+        let gate = Gate::new(1);
+        let mut pass = release_test_pass(
+            &gate,
+            &relais,
+            &interrupted,
+            &mut report,
+            &self.state,
+            store,
+        );
+        pass.slug = slug;
+        pass.now = NOW;
+        pass.disk.repo_dir = self.repo.clone();
+        step(&mut pass)
+    }
+}
+
+/// A host with one free place.
+struct Host;
+
+impl Relais for Host {
+    fn run(&self, args: &[String]) -> std::io::Result<Ran> {
+        Ok(Ran {
+            code: 0,
+            stdout: if args[1] == "capacity" {
+                capacity_answer(1)
+            } else {
+                String::new()
+            },
+            stderr: String::new(),
+        })
+    }
+}
+
+fn head_of(tip: &str, age: i64) -> RefHead {
+    RefHead {
+        ticket: "t1".into(),
+        tip: tip.into(),
+        committed_unix: NOW - age,
+        merged: false,
+    }
+}
+
+/// The key, kind and detail of each pending event once the branches are read.
+fn taken(pass: &mut Pass<'_>, parked: Vec<RefHead>) -> Vec<(String, EventKind, String)> {
+    pass.parked = parked;
+    pass.read_stranded();
+    pass.pending
+        .iter()
+        .map(|event| (event.key.clone(), event.kind, event.detail.clone()))
+        .collect()
+}
+
+/// A `finish` run that is this very process, so it is live.
+fn live_finish() -> Entry {
+    let mut entry = Entry::pending("live".into(), EventKind::Finish, None, NOW);
+    entry.state = RunState::Started;
+    entry.pid = Some(std::process::id());
+    entry.process_start = greenlift_core::procs::start_time(std::process::id());
+    entry
+}
+
+fn store_of(key: &str, entry: Entry) -> Store {
+    let mut store = Store::default();
+    store.events.insert(key.into(), entry);
+    store
+}
+
+#[test]
+fn a_branch_that_needs_a_session_ends_at_once_and_once_per_head() {
+    let world = World::new("intake-need");
+    let head = world.judged(&[("prog/p/t1", Class::Unreviewed)]);
+    let key = drive::stranded_key("t1", &head);
+    let found = world.pass("p", Store::default(), |pass| {
+        taken(pass, vec![head_of(&head, 60)])
+    });
+    let reason = "code with no review on record".to_string();
+    assert_eq!(found, [(key.clone(), EventKind::Ended, reason)]);
+    let judged = Entry {
+        kind: EventKind::Ended,
+        ticket: Some("t1".into()),
+        ..live_finish()
+    };
+    let again = world.pass("p", store_of(&key, judged), |pass| {
+        taken(pass, vec![head_of(&head, 60)])
+    });
+    assert_eq!(again, []);
+}
+
+#[test]
+fn a_held_or_waiting_branch_makes_no_event_however_old() {
+    for class in [
+        Class::Held(HoldReason::Uncommitted),
+        Class::Waiting(WaitFor::Checks),
+    ] {
+        let world = World::new("intake-held");
+        let head = world.judged(&[("prog/p/t1", class)]);
+        let found = world.pass("p", Store::default(), |pass| {
+            taken(pass, vec![head_of(&head, 5 * 86_400)])
+        });
+        assert_eq!(found, []);
+    }
+}
+
+#[test]
+fn a_hold_judged_days_ago_no_longer_mutes_the_day_rule() {
+    let world = World::new("intake-stale");
+    let class = Class::Held(HoldReason::Uncommitted);
+    let head = world.judged_at(&[("prog/p/t1", class)], NOW - 3 * 86_400);
+    let found = world.pass("p", Store::default(), |pass| {
+        taken(pass, vec![head_of(&head, 5 * 86_400)])
+    });
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].1, EventKind::Ended);
+}
+
+#[test]
+fn a_moved_heads_entry_is_ignored_and_the_day_rule_applies() {
+    let world = World::new("intake-moved");
+    world.judged(&[("prog/p/t1", Class::Unreviewed)]);
+    git(&world.repo, &["commit", "-qm", "more", "--allow-empty"]);
+    git(&world.repo, &["branch", "-f", "prog/p/t1", "HEAD"]);
+    let tip = git(&world.repo, &["rev-parse", "HEAD"]);
+    let young = world.pass("p", Store::default(), |pass| {
+        taken(pass, vec![head_of(&tip, 60)])
+    });
+    assert_eq!(young, []);
+    let old = world.pass("p", Store::default(), |pass| {
+        taken(pass, vec![head_of(&tip, 2 * 86_400)])
+    });
+    assert_eq!(old[0].2, "idle 48h");
+}
+
+#[test]
+fn an_unreadable_ledger_keeps_the_stranded_keys() {
+    let world = World::new("intake-unread");
+    std::fs::write(world.ledger(), "not json").expect("write");
+    let key = drive::finish_key("docs/a", "abc");
+    let listed = world.pass("p", store_of(&key, live_finish()), |pass| {
+        assert_eq!(taken(pass, Vec::new()), []);
+        assert_eq!(pass.report.failures, 0);
+        pass.listed.clone()
+    });
+    assert!(listed.contains(&key));
+}
+
+#[test]
+fn each_branch_goes_to_one_map_of_the_repository() {
+    let world = World::new("intake-maps");
+    world.judged(&[
+        ("prog/p/fold-x", Class::Unreviewed),
+        ("docs/a", Class::RedChecks),
+        ("prog/gone/t9", Class::Conflicting),
+        ("prog/p/t1", Class::Unreviewed),
+    ]);
+    let branches = |slug: &str| -> Vec<String> {
+        world.pass(slug, Store::default(), |pass| {
+            taken(pass, Vec::new())
+                .iter()
+                .filter_map(|(key, _, _)| drive::finish_branch(key).map(str::to_string))
+                .collect()
+        })
+    };
+    assert_eq!(branches("p"), ["prog/p/fold-x"]);
+    assert_eq!(branches("follow-ups"), ["docs/a", "prog/gone/t9"]);
+}
+
+#[test]
+fn one_finish_run_lives_per_map_and_holds_no_launch() {
+    let world = World::new("intake-one");
+    world.judged(&[("docs/b", Class::Unreviewed), ("docs/a", Class::Unreviewed)]);
+    let run = |store: Store| {
+        world.pass("follow-ups", store, |pass| {
+            pass.dry_run = true;
+            taken(pass, Vec::new());
+            let waiting = pass.reserve_event_runs();
+            pass.run_events(&world.repo).expect("events");
+            let would: Vec<String> = pass
+                .report
+                .lines
+                .iter()
+                .filter_map(|line| line.strip_prefix("would run finish "))
+                .filter_map(|line| line.split(' ').next())
+                .map(str::to_string)
+                .collect();
+            (waiting, would)
+        })
+    };
+    // The longest seen first, and only it.
+    assert_eq!(run(Store::default()), (0, vec!["docs/b".to_string()]));
+    assert_eq!(run(store_of("other", live_finish())), (0, Vec::new()));
+    let ended = Entry {
+        pid: None,
+        ..live_finish()
+    };
+    let runs = world.state.join("own").join("runs");
+    std::fs::create_dir_all(&runs).expect("runs");
+    std::fs::write(record::exit_path(&runs, "live"), "0\n").expect("exit");
+    assert_eq!(run(store_of("other", ended)).1, ["docs/b"]);
+}
+
+#[test]
+fn a_finish_event_over_the_daily_cap_holds_no_launch() {
+    let world = World::new("intake-cap");
+    world.judged(&[("docs/a", Class::Unreviewed), ("docs/b", Class::Unreviewed)]);
+    let mut store = Store::default();
+    for n in 0..drive::RUNS_PER_DAY {
+        let entry = Entry::pending(format!("s{n}"), EventKind::Ended, None, NOW);
+        store.events.insert(format!("k{n}"), entry);
+    }
+    let waiting = world.pass("follow-ups", store, |pass| {
+        taken(pass, Vec::new());
+        pass.reserve_event_runs()
+    });
+    assert_eq!(waiting, 0);
+}
