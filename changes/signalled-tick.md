@@ -1,1 +1,0 @@
-A Ctrl-C or SIGTERM sent to `relais programme tick` or `drive` now ends the read probe it is waiting on at once, so the command exits within a few seconds instead of after up to 300 s; the map that was cut is reported as `skipped: interrupted`, not as failed. A claim, a launch and a release still run to their end before the command exits.

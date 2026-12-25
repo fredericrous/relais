@@ -8,6 +8,14 @@ missing here.
 
 ## Unreleased
 
+## v0.124.0
+
+A Ctrl-C or SIGTERM sent to `relais programme tick` or `drive` now ends the read probe it is waiting on at once, so the command exits within a few seconds instead of after up to 300 s; the map that was cut is reported as `skipped: interrupted`, not as failed. A claim, a launch and a release still run to their end before the command exits.
+
+A `relais programme claim`, `release` or launch no longer fails with `the claim lock … stayed held for 2 s` when many sessions claim in one programme at once on a busy host. The 2 s now count only while no claim of the programme gets written, with a limit of 20 s in all; a wait past 2 s says so once on stderr. A claim is also written without waiting for the disk, about 60 ms sooner on macOS.
+
+The shared state now names the rows a fleet of ticks shares (ten new `SharedState` methods, which a closed client must implement), and `relais programme holders` can list an `event` hold; no command uses them yet, and every node must run v0.124.0 before the first event is claimed.
+
 ## v0.123.0
 
 `relais programme file-inbox` is a new verb: it files each line of `<git-common-dir>/greenharness/inbox.md` as a ticket, commits them in a `<repo>-wt-file-inbox` worktree, pushes one branch and opens one pull request, and removes a line only after its commit exists. Run it once in each repository that queued lines while the allocator was unreachable; `-n` shows what it would do. It exits 25 when the inbox is only partly filed and 23 when the forge cannot be reached.
