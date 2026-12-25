@@ -1189,7 +1189,6 @@ mod tests {
         }
     }
 
-    /// `[drive]` is optional; `main_red_guard` is read when present.
     // The fixture's paths are absolute on Unix only.
     #[cfg(unix)]
     #[test]
@@ -1223,6 +1222,7 @@ mod tests {
         assert!(read("[drive.cluster.h]\nlauncher = \"/a\"\nfork = \"b/h\"\nextra = 1\n").is_err());
     }
 
+    /// `[drive]` is optional; `main_red_guard` is read when present.
     #[test]
     fn drive_main_red_guard_is_optional_and_read() {
         let machine = MachineSettings::from_toml_str(&machine_toml("")).expect("parses");

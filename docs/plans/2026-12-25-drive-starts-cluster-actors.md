@@ -212,6 +212,7 @@ rule is t55's (accepted by the person on 2026-12-17); the seats are t56's.
 | test: merged, ticket closed, `done` not yet written | the next pass writes one `done` event | `a_remembered_merge_is_folded_though_its_ticket_closed` passes |
 | `test-launch.sh` in homelab | 75 when setup fails before the actor runs; 1 after, and for an existing actor or a refused claim; 2 and signals unchanged | PASS, homelab PR 2517, merged |
 | pilot: built binary, scratch state, a stub launcher | `drive --dry-run` and a pass name the cluster | on a scratch map named homelab with the real `kubectl-ate` listing: 1 seat free, `would launch t1 (approved) in the cluster`, the `place = "mac"` ticket and the third on the Mac; the live pass is the tests' |
+| the suites of the changed crates, on the tree rebased over t68's read deadline | green | clippy clean; 2996 of 2996 pass, `programme_drive` included |
 | live (Phase 7) | the ticket's list | |
 
 ## Rollback
@@ -253,5 +254,6 @@ drops the new memory in `events.json`, and a merged PR shipped twice exits 0.
 - lang:rust: approve; eight findings fixed (105k + 48k + 19k).
 - unix: approve; a signal waits for a ship under way, deliberate and announced (103k + 57k + 31k).
 - tui: approve; seven findings fixed (78k + 62k + 29k). The full stop a brief puts after a command is deliberate: a model reads it.
+- After the rebase over t68: the five seats approve again, one comment moved (114k + 28k + 35k + 47k + 53k).
 
 <!-- panel: repos=relais,homelab adds=contract reviewers=architect,backend,lang:rust,po,tui,unix body-sha=0f5b71dd960f -->
