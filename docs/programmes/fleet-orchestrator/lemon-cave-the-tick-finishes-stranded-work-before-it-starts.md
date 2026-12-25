@@ -103,34 +103,36 @@ How is it built? Open points:
 
 ## Handoff
 
-2026-12-24, session 3ad044e7. Held: relais starts no run on this machine.
-Both starts of the Phase 1 fix run (contract `eff256dc4344be0e`) ended
-`blocked` with no run id. Cause, read from `relais doctor` and the preflight
-code, not from the refusal text, which a `claude -p` session does not see:
-since 12:02Z `opus`, the escalation tier, resolves to `claude-opus-5-6`,
-which has no price entry in this machine's config, so every run is refused
-`native_unpriced`. Agents may not edit that file.
+2026-12-25, session 4935c8ba. Held: relais run `run-66369090c6404-2d6f` (the
+drive half of Phase 3) ended `budget_exhausted`, its wall clock spent. No check
+of the run's own code was found red. Attempt 1 failed on
+`twenty_parallel_claims_exit_zero_and_write_one_value`
+(`crates/relais/tests/programme_merge_install.rs`: the claim lock stayed held
+for 2 s), which the worker also saw fail once in 8 runs on a clean `HEAD`.
+Attempt 2 changed nothing and ran out of time during the tests.
 
-- Unblocks it, either one:
-  [the price entries](../follow-ups/f296-price-claude-5-6-models.md), a step
-  of the person, or
-  [the built-in price fallback](../follow-ups/f295-native-runs-use-built-in-prices.md),
-  afk, once released and installed. Check: `relais doctor` prints no
-  `! pricing` line for `claude-opus-5-6`.
-- The earlier blocker, the rearm rerun drive test, is fixed on `main` (#1359)
-  and this branch is rebased on it.
-- The spec is the plan
-  [tick-finishes-stranded-work](../../plans/2026-12-24-tick-finishes-stranded-work.md);
-  its panel is done. Phase 1 is on this branch and nothing calls it. Its review
-  left nine findings, listed in the plan, none fixed yet.
-- Next: start the saved contract again
-  (`.relais/tasks/eff256dc4344be0e.json` in the worktree, not tracked; it
-  covers findings 1 to 8), record finding 9 in the plan, then Phase 2
-  (`probe.rs`, `forge.rs`, `act.rs`).
-- Facts for that work: the board's `owner.state` is `live`, `gone`, `cleared`,
-  `stale` or `unknown`; an unreadable record is
-  `{"state": "unknown", "record": "unreadable"}`. A stored review is
-  `implementation-review/by-tree/<repo>/<tree id>.json` with a `verdict` key.
-- Phase 3's `drive/` edits go after umber-mirror merges: it reworks those files.
-- A Forgejo head with null statuses made `greengate ci wait` exit 1; greengate
-  6.25.2 fixes it and 6.25.1 is installed, so upgrade before the live pass.
+- On this branch, rebased on main `1519910fbc`: the plan, Phase 1 with its
+  findings 1 to 8 fixed, Phase 2, the `relais programme stranded` command, and,
+  as its own commit, that run's candidate, **not verified by relais**. The four
+  runs before it were accepted.
+- The rebase met main's ADR-0022 (one event-run cap for the host) in `drive/`
+  and was resolved by hand: a `finish` run reserves its place like the other
+  event runs, and the candidate's own subtraction from the ticket places
+  (`live_finish_runs`) is gone, since that cap counts it. decided-by: agent
+  (ADR-0080). After it, clippy, all of `greenlift-programme`, the `programme::`
+  tests of the binary and `programme_stranded` pass; the full suite was not run.
+- Next, in order:
+  1. Fix the findings of the implementation review in the plan's
+     `## Implementation review`, then the Delta.
+  2. Phase 4. The record is 0023, not 0022, which main has taken.
+  3. Fill the plan's Verification table and run the full suite.
+  4. One PR, merge, release, install, then the live pass (Phase 5) and the
+     second PR that closes this ticket.
+- Before the live pass, upgrade greengate to 6.25.2: with 6.25.1 a Forgejo PR
+  with null statuses is unreadable, 59 rows in the dry run below.
+- Dry run over every repository, 2026-12-25 00:16 CET, 20 minutes, nothing
+  changed: to push 20, to open a PR for 25, to rerun 5, needs a session 28,
+  held 14, reported 36, waiting 1, unreadable 106 (59 checks, 47 mergeability
+  GitHub had not computed). Take it again just before the live pass.
+- Known gap: a GitHub `UNKNOWN` mergeability makes the pass exit 1. Asking
+  once more after a short wait would settle most of those rows.
