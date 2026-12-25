@@ -16,6 +16,9 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod session_kill;
+
 mod session;
 pub use session::{
     is_uuid, pgrep_argv, probe_argv, read_registry, registry_dir, Argv, HostEntry, Registry,
@@ -717,11 +720,20 @@ pub enum GroupKill {
     /// Survivors were signalled — a backgrounded grandchild, an MCP
     /// server, a `npm run dev &`.
     Killed,
-    /// The kill itself failed. Any survivor is still running.
+    /// The kill itself failed, or a session kill could not confirm that
+    /// nothing is left. Any survivor is still running.
     Refused { detail: String },
 }
 
 impl GroupKill {
+    /// Why something may still be running, when the kill says so.
+    pub fn refusal(&self) -> Option<&str> {
+        match self {
+            Self::NothingLeft | Self::Killed => None,
+            Self::Refused { detail } => Some(detail),
+        }
+    }
+
     /// One line for a receipt or a log.
     pub fn describe(&self) -> String {
         match self {
@@ -972,6 +984,52 @@ pub fn run_with_timeout(
     stdin_bytes: Option<Vec<u8>>,
     cancel: Option<&AtomicBool>,
 ) -> Result<ProcessEnd, RunError> {
+    own_process_group(&mut command);
+    run_prepared(command, wall_timeout, stdin_bytes, cancel, |_| None)
+}
+
+/// [`run_with_timeout`] for a command whose own children start process groups
+/// of their own: it runs in a session of its own ([`own_session`]), and at
+/// the wall or on a cancel every process of that session is killed, not its
+/// group alone. A
+/// child that started a session of its own survives. What the kill left
+/// running is `GroupKill::Refused` on the end's `group`. On Windows the tree
+/// kill already reaches across groups; elsewhere than Linux and macOS there
+/// is no process list, and the group alone is killed.
+///
+/// The command must not also ask for a process group: a group leader cannot
+/// `setsid`.
+pub fn run_session_with_timeout(
+    command: Command,
+    wall_timeout: Duration,
+    cancel: Option<&AtomicBool>,
+) -> Result<ProcessEnd, RunError> {
+    run_prepared(
+        own_session(command),
+        wall_timeout,
+        None,
+        cancel,
+        kill_session,
+    )
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use session_kill::kill_session;
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn kill_session(_leader: u32) -> Option<String> {
+    None
+}
+
+/// The body of both runs: `command` already has its group or session.
+/// `when_stopped` runs on a timeout or a cancel, as in [`wait_then_kill`].
+fn run_prepared(
+    mut command: Command,
+    wall_timeout: Duration,
+    stdin_bytes: Option<Vec<u8>>,
+    cancel: Option<&AtomicBool>,
+    when_stopped: fn(u32) -> Option<String>,
+) -> Result<ProcessEnd, RunError> {
     command.stdin(
         stdin_bytes
             .as_ref()
@@ -979,7 +1037,6 @@ pub fn run_with_timeout(
     );
     command.stdout(Stdio::piped());
     command.stderr(Stdio::piped());
-    own_process_group(&mut command);
     let mut child = command.spawn().map_err(RunError::Spawn)?;
 
     let prompt = stdin_bytes.map(|bytes| {
@@ -997,7 +1054,8 @@ pub fn run_with_timeout(
     let stdout = drain(child.stdout.take().expect("stdout piped"), "stdout");
     let stderr = drain(child.stderr.take().expect("stderr piped"), "stderr");
 
-    let supervised = wait_for_exit(&mut child, wall_timeout, cancel).map_err(RunError::Wait)?;
+    let supervised =
+        wait_then_kill(&mut child, wall_timeout, cancel, when_stopped).map_err(RunError::Wait)?;
     // The group is already dead (`wait_for_exit` kills it before reaping),
     // so a pipe still open is held by a survivor: give it the grace, then
     // take what was read.
@@ -1134,6 +1192,18 @@ pub fn wait_for_exit(
     wall_timeout: Duration,
     cancel: Option<&AtomicBool>,
 ) -> std::io::Result<Supervised> {
+    wait_then_kill(child, wall_timeout, cancel, |_| None)
+}
+
+/// The body of [`wait_for_exit`]. On a timeout or a cancel `when_stopped` is
+/// given the child's pid after the group kill and before the child is reaped; what it answers
+/// is why something may still be running.
+fn wait_then_kill(
+    child: &mut std::process::Child,
+    wall_timeout: Duration,
+    cancel: Option<&AtomicBool>,
+    when_stopped: fn(u32) -> Option<String>,
+) -> std::io::Result<Supervised> {
     enum Stopped {
         OnItsOwn,
         Cancelled,
@@ -1160,7 +1230,12 @@ pub fn wait_for_exit(
         std::thread::sleep(tick);
         tick = (tick * 2).min(Duration::from_millis(20));
     };
-    let group = kill_group(child.id());
+    let mut group = kill_group(child.id());
+    if matches!(stopped, Stopped::TimedOut | Stopped::Cancelled) {
+        if let Some(detail) = when_stopped(child.id()) {
+            group = GroupKill::Refused { detail };
+        }
+    }
     let status = match reaped {
         Some(status) => status,
         None => child.wait()?,

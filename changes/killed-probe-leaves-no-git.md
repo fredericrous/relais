@@ -1,0 +1,1 @@
+A probe that a drive pass or a reap ends at its wall, or on a signal, no longer leaves a `git` process running: relais now runs it in a session of its own and kills every process of that session, while a ticket session that was launched keeps running. If something is still left after 2 s, the timeout error names its pids.

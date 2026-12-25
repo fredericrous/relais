@@ -69,15 +69,19 @@ fn io_error(cause: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> CliEr
 
 /// Why the launches probe gave no answer. Its kept entries carry the gate.
 enum ProbeFailure {
-    /// The probe ran out of wall time; its stderr tail is kept for the line.
-    TimedOut(String),
+    /// The probe ran out of wall time; its stderr is kept for the line, and
+    /// what the kill left running, if anything.
+    TimedOut {
+        left: Option<String>,
+        stderr: String,
+    },
     Failed(CliError),
 }
 
 impl ProbeFailure {
     fn gate(&self) -> &'static str {
         match self {
-            Self::TimedOut(_) => "launches timed out",
+            Self::TimedOut { .. } => "launches timed out",
             Self::Failed(_) => "launches probe failed",
         }
     }
@@ -85,8 +89,18 @@ impl ProbeFailure {
     /// The stderr line the reap prints for this map.
     fn line(&self, slug: &str) -> String {
         match self {
-            Self::TimedOut(stderr) if stderr.is_empty() => format!("launches {slug} timed out"),
-            Self::TimedOut(stderr) => format!("launches {slug} timed out: {stderr}"),
+            Self::TimedOut { left, stderr } => {
+                // Before the stderr, which is printed whole.
+                let left = left
+                    .as_ref()
+                    .map_or_else(String::new, |detail| format!(" ({detail})"));
+                let said = if stderr.is_empty() {
+                    String::new()
+                } else {
+                    format!(": {stderr}")
+                };
+                format!("launches {slug} timed out{left}{said}")
+            }
             Self::Failed(error) => error.to_string(),
         }
     }
@@ -131,12 +145,16 @@ fn read_launches(
     ended: greenlift_core::procs::Ended,
     stdout: &str,
     stderr: &str,
+    group: &greenlift_core::procs::GroupKill,
 ) -> Result<Launches, ProbeFailure> {
     if ended == greenlift_core::procs::Ended::Cancelled {
         return Ok(Launches::Cut);
     }
     if ended == greenlift_core::procs::Ended::TimedOut {
-        return Err(ProbeFailure::TimedOut(stderr.trim().to_string()));
+        return Err(ProbeFailure::TimedOut {
+            left: group.refusal().map(str::to_owned),
+            stderr: stderr.trim().to_string(),
+        });
     }
     if !ended.succeeded() {
         return Err(ProbeFailure::Failed(io_error(format!(
@@ -166,9 +184,16 @@ fn running(slug: &str, dir: &Path) -> Result<Launches, ProbeFailure> {
         .args(["--json", "--no-fetch"])
         .stdin(std::process::Stdio::null());
     let signal = greenlift_core::procs::interrupt::flag();
-    let ended = greenlift_core::procs::run_with_timeout(command, LAUNCHES_WALL, None, Some(signal))
-        .map_err(|cause| ProbeFailure::Failed(io_error(format!("{cause:?}"))))?;
-    read_launches(slug, ended.ended, &ended.stdout, &ended.stderr)
+    let ended =
+        greenlift_core::procs::run_session_with_timeout(command, LAUNCHES_WALL, Some(signal))
+            .map_err(|cause| ProbeFailure::Failed(io_error(format!("{cause:?}"))))?;
+    read_launches(
+        slug,
+        ended.ended,
+        &ended.stdout,
+        &ended.stderr,
+        &ended.group,
+    )
 }
 
 /// The `reap` subcommand: a bad `RELAIS_DISK_FLOOR_GIB` is a usage error.
@@ -479,7 +504,7 @@ mod tests {
     use std::path::Path;
     use std::time::Duration;
 
-    use greenlift_core::procs::Ended;
+    use greenlift_core::procs::{Ended, GroupKill};
     use greenlift_programme::programme::reap::{Entry, Out, Runner, Verdict};
     use greenlift_programme::programme::sweep_spawn::LOG_LIMIT;
 
@@ -653,7 +678,10 @@ mod tests {
             Path::new("/tmp/main"),
             "p",
             &closed(&["t1"]),
-            &ProbeFailure::TimedOut(String::new()),
+            &ProbeFailure::TimedOut {
+                left: None,
+                stderr: String::new(),
+            },
         );
         assert_eq!(
             kept,
@@ -674,7 +702,10 @@ mod tests {
             Path::new("/tmp/main"),
             "p",
             &closed(&["t1"]),
-            &ProbeFailure::TimedOut(String::new()),
+            &ProbeFailure::TimedOut {
+                left: None,
+                stderr: String::new(),
+            },
         );
         assert!(kept.is_empty());
         assert_eq!(lines.len(), 2, "{lines:?}");
@@ -701,26 +732,48 @@ mod tests {
     #[test]
     fn a_probe_cut_by_a_signal_is_no_probe_failure() {
         // Only a probe failure keeps worktrees with a gate (`skipped_map`).
-        let read = read_launches("p", Ended::Cancelled, "", "");
+        let read = read_launches("p", Ended::Cancelled, "", "", &GroupKill::Killed);
         assert!(matches!(read, Ok(Launches::Cut)));
     }
 
     #[test]
     fn a_timeout_is_the_timed_out_gate_with_its_stderr_tail() {
-        let failure = read_launches("p", Ended::TimedOut, "", " slow \n").unwrap_err();
+        let failure =
+            read_launches("p", Ended::TimedOut, "", " slow \n", &GroupKill::Killed).unwrap_err();
         assert_eq!(failure.gate(), "launches timed out");
         assert_eq!(failure.line("p"), "launches p timed out: slow");
     }
 
     #[test]
     fn a_timeout_without_stderr_has_no_trailing_colon() {
-        let failure = read_launches("p", Ended::TimedOut, "", "").unwrap_err();
+        let failure = read_launches("p", Ended::TimedOut, "", "", &GroupKill::Killed).unwrap_err();
         assert_eq!(failure.line("p"), "launches p timed out");
     }
 
     #[test]
+    fn a_timeout_says_what_the_kill_left_running_before_the_stderr() {
+        let left = GroupKill::Refused {
+            detail: "still running after the kill: pid 7".to_string(),
+        };
+        let line = |stderr| {
+            read_launches("p", Ended::TimedOut, "", stderr, &left)
+                .unwrap_err()
+                .line("p")
+        };
+        assert_eq!(
+            line("slow\n"),
+            "launches p timed out (still running after the kill: pid 7): slow"
+        );
+        assert_eq!(
+            line(""),
+            "launches p timed out (still running after the kill: pid 7)"
+        );
+    }
+
+    #[test]
     fn a_non_zero_exit_is_the_probe_failed_gate_not_a_timeout() {
-        let failure = read_launches("p", Ended::Exited(1), "", "boom").unwrap_err();
+        let failure =
+            read_launches("p", Ended::Exited(1), "", "boom", &GroupKill::Killed).unwrap_err();
         assert!(matches!(failure, ProbeFailure::Failed(_)));
         assert_eq!(failure.gate(), "launches probe failed");
         assert!(failure.line("p").contains("boom"));
@@ -728,13 +781,16 @@ mod tests {
 
     #[test]
     fn an_unparsable_answer_is_the_probe_failed_gate() {
-        let failure = read_launches("p", Ended::Exited(0), "not json", "").unwrap_err();
+        let failure =
+            read_launches("p", Ended::Exited(0), "not json", "", &GroupKill::Killed).unwrap_err();
         assert_eq!(failure.gate(), "launches probe failed");
     }
 
     #[test]
     fn an_empty_answer_is_no_ticket_at_work() {
-        let Ok(Launches::AtWork(at_work)) = read_launches("p", Ended::Exited(0), "[]", "") else {
+        let Ok(Launches::AtWork(at_work)) =
+            read_launches("p", Ended::Exited(0), "[]", "", &GroupKill::Killed)
+        else {
             panic!("an empty answer must read as no ticket at work");
         };
         assert!(at_work.is_empty());
