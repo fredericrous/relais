@@ -50,8 +50,9 @@ behaviour in a fourth that says why.
    Without the control the test would pass with no hook installed.
    `init`, `trust`, `new-ticket` and the control push share one environment:
    `HOME`, `XDG_CONFIG_HOME` and `GIT_CONFIG_GLOBAL` under the scratch directory,
-   so the developer's trust store is never written, and `GIT_HOOKS_BIN` set to the
-   chosen greengate, which the hook shim reads first. The control push does not use
+   so the developer's trust store is never written, and `GIT_HOOKS_BIN`, which
+   the hook shim reads first, set to a wrapper that logs each call and runs the chosen
+   greengate. The control push does not use
    the `git()` helper, which disables hooks.
 2. **An expired reservation is not reused.** The pair the seed draws first is
    already held by a reservation dated 2020-01-01, which `ids` prints as
@@ -143,10 +144,10 @@ missing and `PATH` is not searched.
   `relais's push skipped the hook`. Restored → passed.
 
 ## Implementation review
-- First tree (2026-12-24): four seats, round 1 and Delta; inherited `GIT_DIR` and the install condition fixed.
 - implementation-review (opus), after the merge of main: approve-with-changes; Intel macOS installer, plan record fixed (109k, 51 s).
 - backend (sonnet): approve-with-changes; Intel installer and the hook-bypass assertion fixed (67k, 40 s).
 - lang:rust (sonnet): approve-with-changes; variable list taken from `git_command` (58k, 33 s).
 - platform (sonnet): approve-with-changes; Intel installer fixed (56k, 33 s).
+- Delta (2026-12-25): all four approve; one plan wording fixed here (40k + 25k + 25k + 22k).
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,platform,tui,unix body-sha=e9313fafc534 -->
