@@ -6,11 +6,20 @@
 # nothing, and the `yes` stay for hours.
 #
 # usage: under-load.sh <burners> <command> [args...]
+# exit: the command's own status; 126 or 127 when it cannot run, 2 on bad
+# usage, 1 when a burner cannot start.
 
+usage='usage: under-load.sh <burners> <command> [args...]'
 usage() {
-    echo 'usage: under-load.sh <burners> <command> [args...]' >&2
+    echo "$usage" >&2
     exit 2
 }
+case ${1-} in
+    -h | --help)
+        echo "$usage"
+        exit 0
+        ;;
+esac
 [ $# -ge 2 ] || usage
 case $1 in 0* | *[!0-9]* | '') usage ;; esac
 
@@ -32,7 +41,10 @@ left=$1
 while [ "$left" -gt 0 ]; do
     # In a subshell of its own: the command must not find a child it did not
     # start.
-    (burn "$$" < /dev/null > /dev/null 2>&1 &)
+    (burn "$$" < /dev/null > /dev/null 2>&1 &) || {
+        echo 'under-load: cannot start a burner' >&2
+        exit 1
+    }
     left=$((left - 1))
 done
 echo "under-load: $1 burners run until the command ends" >&2

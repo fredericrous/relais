@@ -49,6 +49,6 @@ included, and no trap is involved. `AGENTS.md` names it for a test under load.
 
 **Shown under load.** f197's check under 4 burners: 4 busy during the run, 0
 after it, 0 after `kill -9`, and no `yes`. The script's own tests passed 20 of
-20 runs beside 12 burners (host load up to 83).
+20 runs beside 12 burners (host load up to 179).
 
 Plan: [docs/plans/2026-12-25-load-dies-with-its-command.md](../../plans/2026-12-25-load-dies-with-its-command.md).

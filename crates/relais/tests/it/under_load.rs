@@ -18,6 +18,16 @@ fn script() -> PathBuf {
     found.expect("scripts/under-load.sh")
 }
 
+/// The result of `work`, or a panic at the deadline: a test that hangs never
+/// reaches the drop that kills its load.
+fn by_deadline<T: Send + 'static>(what: &str, work: impl FnOnce() -> T + Send + 'static) -> T {
+    let (send, done) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = send.send(work()); // the test stopped waiting at its deadline
+    });
+    done.recv_timeout(DEADLINE).expect(what)
+}
+
 /// The script in a process group of its own. The group is killed on drop, so
 /// a failed test leaves no burner.
 struct Loaded {
@@ -46,7 +56,7 @@ impl Loaded {
     /// the command itself no longer has the script's name.
     fn burners(&self) -> Vec<String> {
         let out = Command::new("pgrep")
-            .args(["-f", &format!("under-load.sh 2 .*{}", self.marker)])
+            .args(["-f", &format!("under-load.sh 2 .*{}$", self.marker)])
             .output()
             .expect("pgrep");
         // 1 is "none"; above it pgrep could not look.
@@ -73,26 +83,36 @@ impl Loaded {
     /// Waits for the command's first line. Until the `exec`, the script and its
     /// subshells look like burners.
     fn wait_for_command(&mut self) {
-        let mut line = [0; 3];
-        let stdout = self.child.stdout.as_mut().expect("stdout");
-        stdout.read_exact(&mut line).expect("the command runs");
-        assert_eq!(&line, b"up\n");
+        let mut stdout = self.child.stdout.take().expect("stdout");
+        let (line, stdout) = by_deadline("the command starts", move || {
+            let mut line = [0; 3];
+            let read = stdout.read_exact(&mut line).map(|()| line);
+            (read, stdout)
+        });
+        assert_eq!(&line.expect("the command runs"), b"up\n");
+        self.child.stdout = Some(stdout);
     }
 
     fn finish(&mut self) -> ExitStatus {
         drop(self.child.stdin.take());
-        self.child.wait().expect("wait")
+        let start = Instant::now();
+        loop {
+            if let Some(status) = self.child.try_wait().expect("wait") {
+                return status;
+            }
+            assert!(start.elapsed() < DEADLINE, "the command does not end");
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 }
 
 impl Drop for Loaded {
     fn drop(&mut self) {
         let group = format!("-{}", self.child.id());
-        let _ = Command::new("kill")
-            .args(["-KILL", "--", &group])
-            .stderr(Stdio::null())
-            .status();
-        let _ = self.child.wait();
+        let mut kill = Command::new("kill");
+        kill.args(["-KILL", "--", &group]).stderr(Stdio::null());
+        let _ = kill.status(); // not found: the group has ended already
+        let _ = self.child.wait(); // reaped already, or killed just above
     }
 }
 
@@ -114,7 +134,7 @@ fn the_load_ends_when_the_command_is_killed() {
     run.wait_for_command();
     run.wait_for_burners(2);
     run.child.kill().expect("kill");
-    assert_eq!(run.child.wait().expect("wait").signal(), Some(9));
+    assert_eq!(run.finish().signal(), Some(9));
     run.wait_for_burners(0);
 }
 
@@ -135,18 +155,13 @@ fn a_burner_is_neither_a_child_of_the_command_nor_a_holder_of_its_output() {
 
     let mut stdout = run.child.stdout.take().expect("stdout");
     let mut stderr = run.child.stderr.take().expect("stderr");
-    let (send, closed) = mpsc::channel();
-    std::thread::spawn(move || {
+    let read = by_deadline("the output closes while the burners run", move || {
         let (mut out, mut err) = (String::new(), String::new());
-        let read = stdout
-            .read_to_string(&mut out)
-            .and_then(|_| stderr.read_to_string(&mut err));
-        let _ = send.send(read.map(|_| (out, err)));
+        stdout.read_to_string(&mut out)?;
+        stderr.read_to_string(&mut err)?;
+        Ok::<_, std::io::Error>((out, err))
     });
-    let (out, err) = closed
-        .recv_timeout(DEADLINE)
-        .expect("the output closes while the burners run")
-        .expect("read");
+    let (out, err) = read.expect("read");
     assert_eq!(out, "");
     assert_eq!(err, "under-load: 2 burners run until the command ends\n");
     assert_eq!(run.burners().len(), 2);
@@ -174,5 +189,14 @@ fn bad_usage_is_refused() {
         assert_eq!(out.status.code(), Some(2), "{args:?}");
         let said = String::from_utf8_lossy(&out.stderr);
         assert!(said.starts_with("usage: under-load.sh"), "{said}");
+    }
+}
+
+#[test]
+fn help_is_not_an_error() {
+    for flag in ["-h", "--help"] {
+        let out = Command::new(script()).arg(flag).output().expect("run");
+        assert!(out.status.success(), "{flag}: {out:?}");
+        assert!(out.stdout.starts_with(b"usage: under-load.sh"), "{out:?}");
     }
 }
