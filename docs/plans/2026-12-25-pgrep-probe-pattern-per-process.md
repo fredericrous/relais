@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/polite-pebble-programme-watch-tests-collide-under-nextest
 repos: [relais]
 adrs: []
@@ -11,7 +11,7 @@ plan-id: p-01MANFKYP6Q829MS89FZRZ37RF
 ## Review panel
 
 👉 **Decide:** none — approved by the programme's approval (ticket session, ADR-0080).
-📍 relais · 1 phase · next: Phase 1. Panel: backend, lang:rust, tui, unix (sonnet); ⚠ codex: usage limit until 2026-12-26.
+📍 relais · 1 phase, done. Panel: backend, lang:rust, tui, unix (sonnet); ⚠ codex: usage limit until 2026-12-26.
 **Changed by review:** the new test probes first, so threads cannot race it; an impossible decoy pid; a clearer CI failure message.
 **Verdicts:** 2 approve, 2 approve-with-changes; 2 carried into implementation; words 528 → 616 (×1.17); remove 0, merge 0.
 📄 Full reviews: [reviews](2026-12-25-pgrep-probe-pattern-per-process.reviews.md)
@@ -115,5 +115,12 @@ Revert the commit; only a test file changes.
 The tests of the file pass under nextest, alone, beside a second run of
 themselves and in the whole suite. Two resources were shared through the host's
 process table, not one: the probe's pattern and the session ids.
+
+## Implementation review
+
+- implementation-review: approve on the Delta; round 1's empty Observed cells and stale Behaviour fixed (70k + 38k tokens, 42 s + 61 s).
+- backend: approve on the Delta; the test now queries the asked pattern, perl gets 30 s (66k + 20k, 52 s + 14 s).
+- lang:rust: approve twice; the spawn error stays typed (48k + 16k, 22 s + 9 s).
+- unix: approve twice, no finding (48k + 16k, 19 s + 6 s).
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=59d1371a5b73 -->
