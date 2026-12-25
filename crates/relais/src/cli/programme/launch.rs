@@ -807,6 +807,32 @@ fn hand_over(target: &Target<'_>, session_id: &str, now: i64) -> Result<HandOver
     })
 }
 
+/// Says that the session could not be spawned and its claim was released.
+fn say_not_started(
+    target: &Target<'_>,
+    launcher: &dyn Launcher,
+    error: &std::io::Error,
+) -> CliOutcome {
+    eprintln!(
+        "{COULD_NOT_START}{}: {error}; the claim was released",
+        launcher.describe()
+    );
+    if target.place.cluster().is_none() {
+        eprintln!("next: {}", target.reclaim);
+        return CliOutcome::OperationalFailure;
+    }
+    eprintln!(
+        "check `launcher` under [drive.cluster.{}] in machine.toml",
+        target.repo
+    );
+    eprintln!("next: {} && {}", target.reclaim, target.retry);
+    if launcher.can_spawn() {
+        CliOutcome::OperationalFailure
+    } else {
+        CliOutcome::LauncherUnstarted
+    }
+}
+
 /// Starts the session, waits for it, and says how it ended.
 fn run(
     target: &Target<'_>,
@@ -828,24 +854,7 @@ fn run(
         Err(error) => {
             target.release(session_id, now);
             forget_record(launches, session_id);
-            eprintln!(
-                "{COULD_NOT_START}{}: {error}; the claim was released",
-                launcher.describe()
-            );
-            if target.place.cluster().is_none() {
-                eprintln!("next: {}", target.reclaim);
-                return Ok(CliOutcome::OperationalFailure);
-            }
-            eprintln!(
-                "check `launcher` under [drive.cluster.{}] in machine.toml",
-                target.repo
-            );
-            eprintln!("next: {} && {}", target.reclaim, target.retry);
-            return Ok(if launcher.can_spawn() {
-                CliOutcome::OperationalFailure
-            } else {
-                CliOutcome::LauncherUnstarted
-            });
+            return Ok(say_not_started(target, launcher, &error));
         }
     };
     let mut started = target.record(session_id, now);
