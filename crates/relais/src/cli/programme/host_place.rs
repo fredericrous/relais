@@ -40,7 +40,8 @@ impl Refusal {
         }
     }
 
-    /// The stop as the fields of `relaunch`'s JSON line.
+    /// The stop as the fields of the JSON line `relaunch` and `launch --json`
+    /// print.
     pub(super) fn facts(self, repo: &str, slug: &str, id: &str) -> Value {
         let reason = self.reason();
         match self {
