@@ -54,6 +54,31 @@ fn stop(facts: &serde_json::Value) -> Result<CliOutcome, CliError> {
     Ok(CliOutcome::Blocked)
 }
 
+/// The `claimed` stop's facts when a session other than `session` holds the
+/// ticket.
+fn held_by_another(
+    hold: Option<&claim::Hold>,
+    session: &str,
+    repo: &str,
+    slug: &str,
+    id: &str,
+    now: i64,
+) -> Option<serde_json::Value> {
+    let hold = hold?;
+    let (holder, kind) = match &hold.holder {
+        claim::Holder::Session { id: holder, .. } if holder == session => return None,
+        claim::Holder::Session { id, kind } => (json!(id), json!(kind.as_str())),
+        claim::Holder::Unreadable => (json!(null), json!("unreadable")),
+    };
+    Some(json!({
+        "repo": repo, "slug": slug, "ticket": id,
+        "stopped": "claimed",
+        "holder": holder, "kind": kind,
+        "since": hold.since,
+        "age_secs": now.saturating_sub(hold.since),
+    }))
+}
+
 pub(crate) fn relaunch_command(args: &RelaunchArgs<'_>) -> Result<CliOutcome, CliError> {
     let gate = &greenlift_programme::programme::gitgate::Gate::for_open_files();
     let session = writing_session(args.session)?;
@@ -77,24 +102,8 @@ pub(crate) fn relaunch_command(args: &RelaunchArgs<'_>) -> Result<CliOutcome, Cl
     let holds = store.holds(&state.key, now).map_err(super::claim_io)?;
     // Past the refusal below, a hold on the ticket is this session's own.
     let held_before = holds.contains_key(id);
-    if let Some(hold) = holds.get(id) {
-        let own = matches!(
-            &hold.holder,
-            claim::Holder::Session { id: holder, .. } if *holder == session
-        );
-        if !own {
-            let (holder, kind) = match &hold.holder {
-                claim::Holder::Session { id, kind } => (json!(id), json!(kind.as_str())),
-                claim::Holder::Unreadable => (json!(null), json!("unreadable")),
-            };
-            return stop(&json!({
-                "repo": state.repo, "slug": slug, "ticket": id,
-                "stopped": "claimed",
-                "holder": holder, "kind": kind,
-                "since": hold.since,
-                "age_secs": now.saturating_sub(hold.since),
-            }));
-        }
+    if let Some(facts) = held_by_another(holds.get(id), &session, &state.repo, slug, id, now) {
+        return stop(&facts);
     }
     let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
     // Held until the claim below is written, so the claims never pass the cap.

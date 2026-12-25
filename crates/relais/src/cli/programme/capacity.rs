@@ -21,7 +21,7 @@ use greenlift_programme::programme::capacity::{
 use greenlift_programme::programme::claim::{self, ClaimKey};
 use greenlift_programme::programme::drive::{EventHost, HostCount};
 use greenlift_programme::programme::launch::record;
-use greenlift_programme::programme::model::{MapStatus, Status};
+use greenlift_programme::programme::model::{MapDoc, MapStatus, Status};
 use greenlift_programme::programme::wants::Wants;
 
 use super::{
@@ -432,6 +432,48 @@ pub(crate) enum AskedFor {
     BumpedTicket,
 }
 
+/// The priority the answer is for, and the demand a standing map yields to.
+/// A ticket map's `ready` count is recorded as its demand here.
+fn priority_and_demand(
+    map: &MapDoc,
+    key: &ClaimKey,
+    ready: Option<u32>,
+    asked_for: AskedFor,
+) -> (Priority, Demand) {
+    // A bumped ticket (f205) goes ahead of every map, a standing one included:
+    // the answer is a ticket map's, which yields to no demand and records none.
+    let priority = if map.status() == Some(MapStatus::Standing) && asked_for == AskedFor::Map {
+        Priority::Standing
+    } else {
+        Priority::Ticket
+    };
+    let demand = match priority {
+        Priority::Standing => {
+            if let Some(ready) = ready {
+                eprintln!(
+                    "relais: warning: --ready {ready}: map `{}` is standing and records no demand; omit --ready",
+                    key.slug
+                );
+            }
+            read_demand(key)
+        }
+        Priority::Ticket => {
+            match ready {
+                Some(_) if asked_for == AskedFor::BumpedTicket => {}
+                Some(ready) if map.runnable() => record_want(key, ready),
+                Some(ready) => refuse_want(
+                    key,
+                    map.status().map_or("invalid", MapStatus::as_str),
+                    ready,
+                ),
+                None => {}
+            }
+            Demand::default()
+        }
+    };
+    (priority, demand)
+}
+
 pub(crate) fn capacity_command(
     dir: Option<&Path>,
     ready: Option<u32>,
@@ -469,38 +511,7 @@ pub(crate) fn capacity_command(
         headroom,
         load_gate: read_load_gate(&settings),
     };
-    // A bumped ticket (f205) goes ahead of every map, a standing one included:
-    // the answer is a ticket map's, which yields to no demand and records none.
-    let priority =
-        if programme.map.status() == Some(MapStatus::Standing) && asked_for == AskedFor::Map {
-            Priority::Standing
-        } else {
-            Priority::Ticket
-        };
-    let demand = match priority {
-        Priority::Standing => {
-            if let Some(ready) = ready {
-                eprintln!(
-                    "relais: warning: --ready {ready}: map `{}` is standing and records no demand; omit --ready",
-                    key.slug
-                );
-            }
-            read_demand(&key)
-        }
-        Priority::Ticket => {
-            match ready {
-                Some(_) if asked_for == AskedFor::BumpedTicket => {}
-                Some(ready) if programme.map.runnable() => record_want(&key, ready),
-                Some(ready) => refuse_want(
-                    &key,
-                    programme.map.status().map_or("invalid", MapStatus::as_str),
-                    ready,
-                ),
-                None => {}
-            }
-            Demand::default()
-        }
-    };
+    let (priority, demand) = priority_and_demand(&programme.map, &key, ready, asked_for);
     let mut answer = capacity::judge(
         &flight,
         host,
@@ -513,18 +524,26 @@ pub(crate) fn capacity_command(
             .map(|listed| with_launches(listed, live_cluster_launches(&store, &state_dir, now))),
         ClusterPool::Skip => None,
     };
+    let warnings = [settings_warning, headroom_warning, records_warning];
+    print_answer(&answer, slots.as_ref().err(), warnings, format)
+}
+
+/// The answer on stdout, what a person must know of it on stderr.
+fn print_answer(
+    answer: &Capacity,
+    no_slots: Option<&NoSlots>,
+    warnings: [Option<String>; 3],
+    format: Format,
+) -> Result<CliOutcome, CliError> {
     // stderr first, so on a terminal the number is the last line. With
     // `--json` stderr carries only what a caller must not miss: the
     // fallback, a machine.toml that could not be read, a bad headroom and a
     // cluster that could not be listed.
-    for line in [settings_warning, headroom_warning, records_warning]
-        .into_iter()
-        .flatten()
-    {
+    for line in warnings.into_iter().flatten() {
         eprintln!("{line}");
     }
-    if format == Format::Text || slots.is_err() {
-        for line in explain(&answer, slots.as_ref().err()) {
+    if format == Format::Text || no_slots.is_some() {
+        for line in explain(answer, no_slots) {
             eprintln!("{line}");
         }
     }
@@ -535,7 +554,7 @@ pub(crate) fn capacity_command(
     }
     let out = match format {
         Format::Text => format!("{}\n", answer.free),
-        Format::Json => format!("{}\n", serde_json::to_string(&answer).map_err(json_error)?),
+        Format::Json => format!("{}\n", serde_json::to_string(answer).map_err(json_error)?),
     };
     print_stdout(&out)?;
     Ok(CliOutcome::Accepted)

@@ -1,7 +1,7 @@
 //! The pass reads the launches and the frontier, and journals bumps.
 
 use super::super::CliError;
-use super::eligible::parse_due;
+use super::eligible::{parse_due, pass_log};
 use super::main_red;
 use super::{
     alive, ended_at, event_run_busy, finished_answer, hold_class_of, run_seen, EndedSession,
@@ -11,8 +11,15 @@ use greenlift_programme::programme::bumps::{Bumps, TicketRef};
 use greenlift_programme::programme::drive::{
     self, Decision, Entry, EventKind, LaunchRow, RunSeen, RunState,
 };
+use greenlift_programme::programme::launch::record;
 use std::collections::BTreeMap;
 use std::path::Path;
+
+/// The UTC `YYYY-MM-DD` of a Unix time.
+fn utc_day(unix: i64) -> String {
+    chrono::DateTime::from_timestamp(unix, 0)
+        .map_or_else(String::new, |at| at.format("%Y-%m-%d").to_string())
+}
 
 /// The recorded times, empty when there is no file yet.
 fn read_ready_since(path: &Path) -> std::io::Result<BTreeMap<String, i64>> {
@@ -92,6 +99,7 @@ impl Pass<'_> {
             ],
         )?;
         let mut cleared = false;
+        let mut fork_prs = Vec::new();
         for row in &rows {
             self.listed.insert(row.session.clone());
             // A launch at or after a release is the ticket's next start: the
@@ -113,7 +121,10 @@ impl Pass<'_> {
                 self.running.insert(row.ticket.clone());
                 continue;
             }
-            if row.claim_held && !self.dry_run {
+            // No actor ran: the claim stays until the pass claims the ticket
+            // itself (t58).
+            let unstarted = row.never_started() && self.open.contains(&row.ticket) && !covered;
+            if row.claim_held && !self.dry_run && !unstarted {
                 self.release(&row.ticket, &row.session);
             }
             // Released: this launch no longer pins its ticket
@@ -138,29 +149,76 @@ impl Pass<'_> {
             if covered {
                 continue;
             }
+            if unstarted {
+                self.note_unstarted(row);
+                continue;
+            }
             if self.held_on_budget(row) {
                 continue;
             }
+            if row.held_fork_pr() {
+                fork_prs.push(row.clone());
+                continue;
+            }
             if let Some(event) = row.event(self.open.contains(&row.ticket)) {
-                if event.kind == EventKind::Done {
-                    self.done.insert(row.session.clone());
-                }
-                // An event whose run was started needs nothing more, and
-                // must not keep the map from reading as drained.
-                if self.decide(&event.key) == Decision::Skip {
-                    self.say_given_up(&event.key);
-                } else {
-                    self.evented.insert(row.ticket.clone());
-                    self.pending.push(event);
-                }
+                self.offer(&row.ticket, event, row.in_cluster());
             }
         }
+        self.ship_fork_prs(fork_prs);
         if cleared && !self.dry_run {
             if let Err(error) = self.events.write(&self.store_path) {
                 self.warn(format!("could not write events.json: {error}"));
             }
         }
         Ok(())
+    }
+
+    /// A cluster launch that started no actor: no event, and the ticket
+    /// joins `ready` as a budget relaunch does, for the Mac until the next
+    /// UTC day.
+    fn note_unstarted(&mut self, row: &LaunchRow) {
+        if row.claim_held {
+            self.cluster
+                .kept
+                .insert(row.ticket.clone(), row.session.clone());
+        }
+        let day = utc_day(row.launched_at.unwrap_or(self.now));
+        let said = self.events.cluster.failed.get(&row.ticket);
+        if said.is_none_or(|said| *said < day) {
+            let log = record::err_path(&record::launches_dir(&self.state_dir), &row.session);
+            let reason = row.reason.as_deref().unwrap_or("no actor started");
+            self.note_cluster_failed(&row.ticket, day, reason, &log);
+        }
+        self.budget.relaunch.push(row.ticket.clone());
+    }
+
+    /// Remembers the failed cluster start of `id` on `day` and says it.
+    pub(super) fn note_cluster_failed(&mut self, id: &str, day: String, reason: &str, log: &Path) {
+        self.events.cluster.failed.insert(id.to_string(), day);
+        let line = format!(
+            "cluster start failed {id}: {reason} (log: {}); Mac until tomorrow UTC",
+            log.display()
+        );
+        self.report.say(line.clone());
+        if self.dry_run {
+            return;
+        }
+        self.write_store();
+        if let Err(error) = pass_log(&self.own_dir, &line) {
+            self.warn(format!("could not write pass.log: {error}"));
+        }
+        let event = serde_json::json!({
+            "at": greenlift_programme::programme::orchestrator::now_rfc3339(),
+            "kind": "cluster_start_failed",
+            "programme": self.slug,
+            "ticket": id,
+            "reason": reason,
+        });
+        if let Err(error) =
+            greenlift_programme::programme::orchestrator::append_json(&self.state_dir, &event)
+        {
+            self.warn(format!("could not record cluster_start_failed: {error}"));
+        }
     }
 
     /// An open ticket parked in flight with nobody on it becomes one `ended`

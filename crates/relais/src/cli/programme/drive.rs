@@ -16,6 +16,7 @@ use std::process::Command;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
+use greenlift_policy::policy::ClusterLauncher;
 use greenlift_programme::programme::budget;
 use greenlift_programme::programme::capacity::{Host, LoadGate, LoadShut, LoadWord};
 use greenlift_programme::programme::drive::{
@@ -46,6 +47,7 @@ mod queue;
 mod read;
 mod reads;
 mod runs;
+mod ship;
 mod start;
 mod steps;
 mod tick;
@@ -127,6 +129,17 @@ struct CapacityAnswer {
     host: Host,
     load_gate: LoadWord,
     load_shut: Option<LoadShut>,
+    /// Absent when the seats are off or were not asked for.
+    #[serde(default)]
+    cluster: Option<ClusterAnswer>,
+}
+
+/// The cluster's seats in a capacity answer.
+#[derive(Deserialize)]
+struct ClusterAnswer {
+    free: u32,
+    #[serde(default)]
+    unread: Option<String>,
 }
 
 impl CapacityAnswer {
@@ -265,6 +278,13 @@ fn pass_command(exe: &std::path::Path, args: &[String]) -> Command {
     // Its own group: a Ctrl-C stops the pass between steps, never a
     // claim or a launch half way through.
     greenlift_core::procs::own_process_group(&mut command);
+    // A Mac start of the pass runs `claude` here; a cluster start reads its
+    // launcher from machine.toml (t58).
+    if matches!(args, [group, verb, ..] if group == "programme" && verb == "launch") {
+        command
+            .env_remove(session::LAUNCHER_ENV)
+            .env_remove(session::LAUNCHER_RESUME_ENV);
+    }
     command
 }
 
@@ -576,6 +596,8 @@ struct Pass<'a> {
     budget: PassBudget,
     /// The main-red guard's wiring; `None` leaves the step out.
     main_red: Option<main_red::Guard<'a>>,
+    /// What the pass knows of cluster starts (t58).
+    cluster: PassCluster,
     report: &'a mut Report,
 }
 
@@ -629,6 +651,30 @@ struct PassDisk {
     /// `None` when it could not be read (the budget is then off).
     free: Option<u64>,
     floor: u64,
+}
+
+/// What one pass knows of the cluster (t58).
+#[derive(Debug, Clone, Default)]
+struct PassCluster {
+    /// The launcher entries of machine.toml by checkout name; none when the
+    /// settings cannot be read.
+    launchers: BTreeMap<String, ClusterLauncher>,
+    /// Each open ticket's `place` and, when it names any, repositories.
+    tickets: BTreeMap<String, TicketPlace>,
+    /// The sessions whose claim is kept until the pass claims their ticket:
+    /// no actor started for them.
+    kept: BTreeMap<String, String>,
+    /// The starts of this pass that took a cluster seat: they use none of
+    /// the Mac's room.
+    launched: usize,
+    /// A pull request still waits to ship: the map is not drained.
+    waiting: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+struct TicketPlace {
+    place: Option<greenlift_programme::programme::model::Place>,
+    repos: Option<Vec<String>>,
 }
 
 /// What the budget brownout (t28) tells a pass.
@@ -707,6 +753,18 @@ mod tests {
             .find(|(name, _)| *name == greenlift_programme::programme::drive::PASS_ENV)
             .and_then(|(_, value)| value);
         assert_eq!(proof, Some(std::ffi::OsStr::new("1")));
+    }
+
+    #[test]
+    fn a_launch_of_the_pass_drops_the_launcher_variables() {
+        let args = ["programme", "launch", "p", "t1"].map(String::from);
+        let command = pass_command(std::path::Path::new("relais"), &args);
+        for name in [session::LAUNCHER_ENV, session::LAUNCHER_RESUME_ENV] {
+            let removed = command
+                .get_envs()
+                .any(|(key, value)| key == name && value.is_none());
+            assert!(removed, "{name}");
+        }
     }
 
     use super::*;
@@ -1069,6 +1127,7 @@ mod tests {
             ended: Vec::new(),
             budget: PassBudget::default(),
             main_red: None,
+            cluster: Default::default(),
             report: &mut report,
         };
         start_ready(&mut pass).expect("the pass runs");
@@ -1158,6 +1217,7 @@ mod tests {
             ended: Vec::new(),
             budget: PassBudget::default(),
             main_red: None,
+            cluster: Default::default(),
             report,
         };
         step(&mut pass)
@@ -1252,6 +1312,7 @@ mod tests {
             ended: Vec::new(),
             budget: PassBudget::default(),
             main_red: None,
+            cluster: Default::default(),
             report: &mut report,
         };
         start_ready(&mut pass).expect("the pass runs");
@@ -1482,6 +1543,7 @@ mod tests {
             }],
             budget: PassBudget::default(),
             main_red: None,
+            cluster: Default::default(),
             report: &mut report,
         };
         pass.measure_and_give_back(&repo);
@@ -1635,6 +1697,7 @@ mod tests {
             }],
             budget: PassBudget::default(),
             main_red: None,
+            cluster: Default::default(),
             report: &mut report,
         };
         let wall = std::time::Duration::from_secs(60);
@@ -1795,6 +1858,7 @@ mod tests {
             ],
             budget: PassBudget::default(),
             main_red: None,
+            cluster: Default::default(),
             report: &mut report,
         };
         let wall = std::time::Duration::from_secs(60);
@@ -1974,6 +2038,7 @@ mod tests {
                 relaunch: Vec::new(),
             },
             main_red: None,
+            cluster: Default::default(),
             report: &mut report,
         };
         pass.read_launches().expect("launches");
@@ -2069,6 +2134,7 @@ mod tests {
                 ..PassBudget::default()
             },
             main_red: None,
+            cluster: Default::default(),
             report: &mut report,
         };
         pass.read_stranded();
@@ -2227,6 +2293,7 @@ mod tests {
             ended: Vec::new(),
             budget: PassBudget::default(),
             main_red: None,
+            cluster: Default::default(),
             report: &mut report,
         };
         run_steps(&mut pass, &state).expect("the pass runs");
@@ -2337,6 +2404,7 @@ mod tests {
             ended: Vec::new(),
             budget: PassBudget::default(),
             main_red: None,
+            cluster: Default::default(),
             report: &mut report,
         };
         run_steps(&mut pass, state).expect("the pass runs");
@@ -2542,6 +2610,7 @@ mod tests {
                 relaunch: Vec::new(),
             },
             main_red: None,
+            cluster: Default::default(),
             report: &mut report,
         };
         let fake = Briefed(RefCell::new(Vec::new()));
@@ -2783,6 +2852,7 @@ mod tests {
             ended: Vec::new(),
             budget: PassBudget::default(),
             main_red: None,
+            cluster: Default::default(),
             report: &mut report,
         };
         std::fs::create_dir_all(&pass.own_dir).expect("own dir");
@@ -3119,7 +3189,7 @@ mod tests {
         assert!(
             error.contains(
                 "programme capacity: timed out after 300 s (still reading); \
-                 time it by hand: relais programme capacity --dir d --json --ready 2"
+                 time it by hand: relais programme capacity --dir d --json --no-cluster --ready 2"
             ),
             "{error}"
         );
@@ -3628,6 +3698,7 @@ mod tests {
             ended: Vec::new(),
             budget: PassBudget::default(),
             main_red: None,
+            cluster: Default::default(),
             report,
         }
     }

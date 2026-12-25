@@ -21,6 +21,49 @@ pub struct Store {
     /// An older relais that rewrites the store drops it.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub released: BTreeMap<String, i64>,
+    /// What the cluster starts (t58) remember between passes. An older
+    /// relais that rewrites the store drops it.
+    #[serde(default, skip_serializing_if = "ClusterMemo::is_empty")]
+    pub cluster: ClusterMemo,
+}
+
+/// The cluster starts' memory in a programme's store. An entry leaves with
+/// its closed ticket or its unlisted session.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClusterMemo {
+    /// The UTC day a cluster start of each ticket last failed.
+    #[serde(default)]
+    pub failed: BTreeMap<String, String>,
+    /// The pull requests asked to ship, by the session that reported them.
+    #[serde(default)]
+    pub ships: BTreeMap<String, ShipMemo>,
+}
+
+impl ClusterMemo {
+    pub fn is_empty(&self) -> bool {
+        self.failed.is_empty() && self.ships.is_empty()
+    }
+}
+
+/// One session's pull request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShipMemo {
+    /// Unix seconds.
+    pub first_asked: i64,
+    pub last_asked: i64,
+    /// `None` while it waits.
+    #[serde(default)]
+    pub outcome: Option<ShipOutcome>,
+}
+
+/// How asking a pull request to ship ended.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShipOutcome {
+    /// Merged: the pull request's URL.
+    Merged(String),
+    /// Refused: the held event's detail.
+    Refused(String),
 }
 
 /// The budget's memory in a programme's store.

@@ -16,10 +16,6 @@ use serde::{Deserialize, Serialize};
 
 use super::claim::{Hold, Holder, Kind};
 
-// Declared here and not in `mod.rs`: `programme::capacity::place`.
-#[path = "place.rs"]
-pub mod place;
-
 /// The host's session cap with no slot manager: a host with nothing
 /// measuring its load runs one ticket at a time (t12), never a constant 3.
 pub const FALLBACK_CAP: u32 = 1;
