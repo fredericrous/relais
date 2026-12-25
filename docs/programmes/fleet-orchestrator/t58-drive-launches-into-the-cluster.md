@@ -40,3 +40,21 @@ The merged change; one tick pass line showing a cluster launch; the actor's
 session id, its PR and the fold's commit; `relais programme launches` listing
 it as an actor; and the Mac's load during the run (the reason the person
 asked for this).
+
+## Handoff
+
+2026-12-25: not started. The start gate in the Question does not hold yet:
+homelab agents-many-nodes an-t284 reads `open` on homelab's origin/main. No
+code, plan or cluster launch was made. t55 and t56 are closed.
+
+- an-t284 can run now: its blocker an-t225 closed on 2026-12-23 and left
+  homelab PR 2430 open for its trust check. an-t225 records that neither
+  run of that PR (15468, 15469) needed an approval; an-t284 has still to
+  confirm it with `approve-run.sh --check-trust 2430`.
+- The live proof also needs a relais release that holds t56 (PR #1396). The
+  installed 0.122.0 prints no `cluster` object in `capacity --json`, and no
+  tag held that merge when read. It then needs `[resources] cluster_seats`
+  in machine.toml, whose value was not read here.
+
+Next: once an-t284 reads closed, write the plan from t55's rule ("The rule
+t58 builds") and t56's `cluster.free`, on this branch.
