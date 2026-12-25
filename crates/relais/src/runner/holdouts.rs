@@ -595,6 +595,7 @@ impl Job<'_> {
                 events: &silent,
                 cancel,
                 admission,
+                role: verify::CheckRole::Holdout,
             })
         })
         .map_err(VerifyFailure::from)?;

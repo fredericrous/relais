@@ -62,7 +62,20 @@ pub fn run_observed(
         events,
         cancel,
         admission: &HeavyAdmission::unmanaged(),
+        role: CheckRole::Check,
     })
+}
+
+/// What a command is to the run that starts it, which decides the name its
+/// host slot record carries (`slot_name`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckRole {
+    /// A command of the verification profile.
+    Check,
+    /// A setup step, run before the checks.
+    Setup,
+    /// A holdout's command, whose arguments stay off every shared channel.
+    Holdout,
 }
 
 /// The inputs of one observed run of one command, grouped for
@@ -77,6 +90,7 @@ pub struct ObservedRun<'a> {
     pub events: &'a Events,
     pub cancel: Option<&'a AtomicBool>,
     pub admission: &'a HeavyAdmission<'a>,
+    pub role: CheckRole,
 }
 
 /// [`run_observed`] under a run's budgets and heavy lease (ADR-0010,
@@ -191,6 +205,7 @@ fn run_attempt(run: ObservedRun<'_>) -> Result<CheckOutcome, VerifyError> {
         events,
         cancel,
         admission,
+        role: _,
     } = run;
     let own_timeout = command_timeout(spec)?;
     std::fs::create_dir_all(logs_dir)?;
@@ -282,9 +297,11 @@ fn run_attempt(run: ObservedRun<'_>) -> Result<CheckOutcome, VerifyError> {
 /// Wait for the check's lease. A cancelled queue wait runs nothing; every
 /// other refusal is the caller's to end the run on.
 fn admit_check<'a>(run: ObservedRun<'a>) -> Result<Option<Admitted<'a>>, VerifyError> {
+    let slot_name = slot_name(run.role, run.spec);
     match run.admission.admit(&Ask {
         phase: run.log_stem,
         label: run.label,
+        slot_name: &slot_name,
         weight: run.spec.heavy_weight(),
         env: &run.spec.env,
         cancel: run.cancel,
@@ -655,6 +672,77 @@ pub fn check_label(spec: &CommandSpec) -> String {
     )
 }
 
+/// The most `char`s a slot name has, so a row of `relais slots` mostly fits
+/// 80 columns.
+const SLOT_NAME_CHARS: usize = 40;
+
+/// The `command` of the host slot record a command holds or waits for: what
+/// a person reads to tell the checks apart, where [`check_label`] is what
+/// relais pairs them by. The slot directory is read by any process of the
+/// user, a worker included, so no argument is written beyond an amont gate
+/// id or one plain subcommand, and nothing at all of a holdout (SPEC §10).
+fn slot_name(role: CheckRole, spec: &CommandSpec) -> String {
+    let prefix = match role {
+        CheckRole::Holdout => return "holdout".to_string(),
+        CheckRole::Check => "",
+        CheckRole::Setup => "setup: ",
+    };
+    let command = spec
+        .name
+        .as_deref()
+        .map(one_line)
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| one_line(&command_words(&spec.argv)));
+    let command = if command.is_empty() { "?" } else { &command };
+    let name = format!("{prefix}{command}");
+    if name.chars().count() <= SLOT_NAME_CHARS {
+        return name;
+    }
+    let kept: String = name.chars().take(SLOT_NAME_CHARS - 3).collect();
+    format!("{kept}...")
+}
+
+/// What an unnamed command is called: the gates of an `amont run --stamp`
+/// line, else the program's file name and, when the argument after it is a
+/// plain word, that word.
+fn command_words(argv: &[String]) -> String {
+    let gates = stamps::stamped_by(argv);
+    if !gates.is_empty() {
+        return gates.join(" ");
+    }
+    let Some((program, arguments)) = argv.split_first() else {
+        return String::new();
+    };
+    let program = Path::new(program)
+        .file_name()
+        .map_or_else(|| program.into(), |name| name.to_string_lossy());
+    match arguments.first().filter(|word| is_plain_word(word)) {
+        Some(word) => format!("{program} {word}"),
+        None => program.into_owned(),
+    }
+}
+
+/// A word that reads as a subcommand or a target rather than an option, a
+/// path, a script or an assignment.
+fn is_plain_word(word: &str) -> bool {
+    !word.is_empty()
+        && !word.starts_with('-')
+        && word
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, ':' | '_' | '-'))
+}
+
+/// `text` on one line: each run of whitespace, control and invisible format
+/// characters is one space, and none is left at either end.
+fn one_line(text: &str) -> String {
+    text.split(|c: char| {
+        c.is_whitespace() || c.is_control() || greenharness_slots::is_invisible_format(c)
+    })
+    .filter(|word| !word.is_empty())
+    .collect::<Vec<_>>()
+    .join(" ")
+}
+
 /// Run a full profile against a directory. The SAME labels identify the
 /// same commands at the base and at every candidate, which is what makes
 /// baseline-vs-candidate comparison meaningful (SPEC §10).
@@ -739,6 +827,7 @@ pub fn run_indexed_within<'p>(
             events,
             cancel,
             admission,
+            role: CheckRole::Check,
         })?);
     }
     Ok(outcomes)
@@ -868,6 +957,7 @@ pub fn run_setup_gated_within(run: SetupRun<'_>) -> Result<Vec<CheckOutcome>, Ve
                 events,
                 cancel,
                 admission,
+                role: CheckRole::Setup,
             },
             TimeoutRerun::Never,
         )?;
@@ -1097,6 +1187,7 @@ mod tests {
             events: &Events::silent(),
             cancel: None,
             admission: &admission,
+            role: CheckRole::Check,
         })
         .expect("runs");
         assert!(outcome.failed());
@@ -1185,6 +1276,7 @@ mod tests {
             events: &events,
             cancel: None,
             admission: &HeavyAdmission::unmanaged(),
+            role: CheckRole::Check,
         })
         .expect("runs")
     }
@@ -1333,6 +1425,7 @@ mod tests {
                 events: &Events::silent(),
                 cancel: None,
                 admission: &HeavyAdmission::unmanaged(),
+                role: CheckRole::Check,
             },
             TimeoutRerun::Never,
         )
@@ -1364,6 +1457,7 @@ mod tests {
                 budgets,
                 ..HeavyAdmission::unmanaged()
             },
+            role: CheckRole::Check,
         })
         .expect("runs");
         assert_eq!(outcome.ended, Ended::TimedOut);
@@ -1399,6 +1493,7 @@ mod tests {
                 budgets: budgets.clone(),
                 ..HeavyAdmission::unmanaged()
             },
+            role: CheckRole::Check,
         })
         .expect("run");
         assert_eq!(clipped.ended, Ended::TimedOut);
@@ -1433,6 +1528,7 @@ mod tests {
                 budgets: budgets.clone(),
                 ..HeavyAdmission::unmanaged()
             },
+            role: CheckRole::Check,
         })
         .expect("run");
         assert_eq!(clipped.ended, Ended::TimedOut);
@@ -1965,5 +2061,70 @@ mod tests {
         let undeclared = command(&["sh", "-c", "true"], 10);
         let outcome = run_command(&dir, &undeclared, &logs, "l", "s5").expect("runs");
         assert_eq!(outcome.junit, None);
+    }
+
+    fn named(role: CheckRole, argv: &[&str], name: Option<&str>) -> String {
+        let spec = CommandSpec {
+            name: name.map(Into::into),
+            ..command(argv, 10)
+        };
+        slot_name(role, &spec)
+    }
+
+    fn check_named(argv: &[&str]) -> String {
+        named(CheckRole::Check, argv, None)
+    }
+
+    #[test]
+    fn a_slot_name_is_the_declared_name_else_the_stamped_gates() {
+        let argv = ["amont", "run", "--stamp", "clippy"];
+        assert_eq!(named(CheckRole::Check, &argv, Some("lints")), "lints");
+        assert_eq!(named(CheckRole::Check, &argv, Some("  ")), "clippy");
+        assert_eq!(
+            check_named(&["amont", "run", "--stamp", "pre-commit-cargo-test", "fmt"]),
+            "pre-commit-cargo-test fmt"
+        );
+    }
+
+    #[test]
+    fn a_slot_name_holds_the_program_and_at_most_one_plain_word() {
+        assert_eq!(check_named(&["/usr/bin/pnpm", "test"]), "pnpm test");
+        assert_eq!(check_named(&["make", "toolchain"]), "make toolchain");
+        assert_eq!(check_named(&["sleep", "30"]), "sleep 30");
+        assert_eq!(check_named(&["tool", "login", "hunter2"]), "tool login");
+        assert_eq!(check_named(&["sh", "-c", "echo hunter2\nexit 0"]), "sh");
+        assert_eq!(check_named(&["deploy", "--token=hunter2"]), "deploy");
+        assert_eq!(check_named(&[]), "?");
+    }
+
+    #[test]
+    fn a_slot_name_is_one_short_line_of_visible_characters() {
+        let long = "é".repeat(41);
+        assert_eq!(
+            named(CheckRole::Check, &["sh"], Some(&long)),
+            format!("{}...", "é".repeat(37))
+        );
+        let exact = "é".repeat(40);
+        assert_eq!(named(CheckRole::Check, &["sh"], Some(&exact)), exact);
+        assert_eq!(
+            named(CheckRole::Check, &["sh"], Some("a\u{1b}\u{200f} \tb\n")),
+            "a b"
+        );
+        assert_eq!(
+            named(CheckRole::Setup, &["sh"], Some(&long)),
+            format!("setup: {}...", "é".repeat(30))
+        );
+    }
+
+    #[test]
+    fn a_setup_step_is_marked_and_a_holdout_says_nothing_of_itself() {
+        assert_eq!(
+            named(CheckRole::Setup, &["make", "toolchain"], None),
+            "setup: make toolchain"
+        );
+        assert_eq!(
+            named(CheckRole::Holdout, &["tool", "hunter2"], Some("hunter2")),
+            "holdout"
+        );
     }
 }

@@ -10,7 +10,11 @@ Shows the host slot holders (repository, command, age) and the queue behind
 them (`#n`, repository, command, time waited), one block per pool, as a bar
 of boxes: `[#]` busy, `[ ]` free. It never waits for the admission lock
 (it takes it briefly when free), takes no slot and writes nothing to the slot
-directory.
+directory. For a relais job the command column holds a name for the check, not
+its command line: `holdout` for a holdout, else the command's `name` in the
+profile, else the gates of an `amont run --stamp` command, else the program's
+file name and at most one plain word after it, with `setup: ` before a setup
+step and at most 40 characters in all.
 
 The block's title says how many slots are running (`1 of 3 running`); a lease
 of weight 2 counts two. When the admission lock was busy the title says
