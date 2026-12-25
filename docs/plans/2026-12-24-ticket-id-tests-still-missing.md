@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/blue-thorn-ticket-id-tests-still-missing
 repos: [relais]
 adrs: []
@@ -10,7 +10,7 @@ plan-id: p-01MAJYQ6HV5QXMYYR6040WPW1T
 
 ## Review panel
 👉 **Decide:** none — approved by the programme's approval (ticket session).
-📍 relais · 1 phase · next: Phase 1. Panel: backend, lang:rust, platform, tui, unix (sonnet). ⚠ codex: usage limit until 2026-12-26, not run.
+📍 relais · 1 phase · done. Panel: backend, lang:rust, platform, tui, unix (sonnet). ⚠ codex: usage limit until 2026-12-26, not run.
 **Changed by review:** the hook test's environment is fixed; the mutants job installs greengate too; the skip is visible.
 **Verdicts:** 3 approve, 2 approve-with-changes; 3 carried into implementation; words 623 → 796 (×1.28); remove 0, merge 0.
 📄 Full reviews: [reviews](2026-12-24-ticket-id-tests-still-missing.reviews.md)
@@ -86,7 +86,7 @@ A set `RELAIS_TEST_GREENGATE` is final: when it names no executable, greengate i
 missing and `PATH` is not searched.
 
 ## Phases
-- [ ] Phase 1 — the four tests and the helper:
+- [x] Phase 1 — the four tests and the helper:
   `crates/relais/tests/it/programme_ids.rs`,
   `crates/greenlift-programme/src/programme/ids.rs` (its unit tests only),
   `crates/relais/tests/it/common/test_deps.rs`,
@@ -118,7 +118,7 @@ missing and `PATH` is not searched.
   note that wanted it unconditional: three code reviewers found that a failed download
   would fail a leg a signature had already proven.
 
-## Observed so far
+## Observed
 - The 28 `programme_ids` tests → passed, no `SKIPPED` line.
 - `TAKEN` without the two wordings → the new unit test and the older wording test
   failed; test 4 passed (see the Decision log). Restored → 12 of 12 passed.
@@ -128,7 +128,11 @@ missing and `PATH` is not searched.
 - `GIT_HOOKS_BIN=/usr/bin/false`, and `GIT_DIR` set to another repository → test 1
   passed, and that repository gained no hook.
 - clippy on both crates, all targets → exit 0.
-- Not run: `make lint-windows`, the `mutants.yaml` dispatch, the CI logs.
+- After merging main at v0.121.0 (2026-12-25): the 28 `programme_ids` tests and the 12
+  `ids` unit tests → passed, no `SKIPPED` line; `make lint-windows` → exit 0.
+- `mutants.yaml` run 51707569478 → success: greengate 6.24.0 installed, checksum OK. The
+  check found no deleted test, so it did not run the suite.
+- The macOS and Ubuntu logs are read on the pull request, before its merge.
 
 ## Implementation review
 - implementation-review (opus): approve-with-changes; inherited `GIT_DIR` and the install condition fixed (93k, 85 s).
