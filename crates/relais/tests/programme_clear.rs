@@ -86,6 +86,9 @@ impl World {
         let root = scratch.to_path_buf();
         let state = root.join("state");
         std::fs::create_dir_all(&state).expect("state");
+        std::fs::create_dir_all(root.join("slots")).expect("slots");
+        std::fs::set_permissions(root.join("slots"), std::fs::Permissions::from_mode(0o700))
+            .expect("slot dir mode");
         let repo = root.join("alpha");
         let dir = repo.join("docs/programmes/p");
         std::fs::create_dir_all(&dir).expect("programme dir");
@@ -130,6 +133,9 @@ impl World {
         // Never the person's herdr: a test launch opened viewer panes in it.
         command.env("RELAIS_HERDR", "off");
         command
+            .env("RELAIS_CONFIG_DIR", self.root.join("config"))
+            .env("GREENGATE_HOST_SLOTS", "4")
+            .env("GREENHARNESS_SLOT_DIR", self.root.join("slots"))
             .env("RELAIS_STATE_DIR", &self.state)
             .env("RELAIS_LAUNCHER", &self.fake)
             .env("FAKE_DIR", &self.out)

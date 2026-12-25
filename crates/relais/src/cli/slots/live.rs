@@ -11,8 +11,11 @@ use greenlift_core::procs::terminal;
 use greenlift_programme::programme::render::GlyphSet;
 
 use super::outside::{self, Process};
-use super::view::{self, Context, EventRunsView, PoolView, Surface};
-use super::{event_runs, now_ms, outside_count, read_pools, stamp, PoolSource, SlotsReadError};
+use super::view::{self, Context, EventRunsView, PoolView, Surface, TicketSessionsView};
+use super::{
+    event_runs, now_ms, outside_count, read_pools, stamp, ticket_sessions, PoolSource,
+    SlotsReadError,
+};
 use crate::cli::tui::shell::{self, Exit, KeyRead, Screen, Typed};
 use crate::cli::tui::{Key, Palette};
 use crate::cli::{CliError, CliOutcome};
@@ -90,6 +93,7 @@ struct Viewer<'a> {
     source: Source<'a>,
     outside: Background<Vec<Process>>,
     event_runs: Background<EventRunsView>,
+    ticket_sessions: Background<TicketSessionsView>,
     home: Option<String>,
     glyphs: GlyphSet,
     palette: Palette,
@@ -183,6 +187,10 @@ impl Viewer<'_> {
         let context = Context {
             outside: outside_count(table, &good.pools),
             event_runs: self.event_runs.reading.filter(|_| self.failure.is_none()),
+            ticket_sessions: self
+                .ticket_sessions
+                .reading
+                .filter(|_| self.failure.is_none()),
             home: self.home.as_deref(),
             now_ms: now_ms(),
             updated: &good.updated,
@@ -197,6 +205,7 @@ impl Viewer<'_> {
     fn refresh_background(&mut self, now: Instant) {
         self.outside.refresh(now);
         self.event_runs.refresh(now);
+        self.ticket_sessions.refresh(now);
     }
 
     fn run_until_exit(&mut self) -> Exit {
@@ -254,6 +263,7 @@ pub(super) fn run(
             source: &source,
             outside: Background::new(Arc::new(outside::scan)),
             event_runs: Background::new(Arc::new(|| event_runs().row)),
+            ticket_sessions: Background::new(Arc::new(|| Some(ticket_sessions().row))),
             home: env("HOME"),
             glyphs,
             palette,
@@ -315,6 +325,7 @@ mod tests {
             source,
             outside: Background::new(Arc::new(|| None)),
             event_runs: Background::new(Arc::new(|| None)),
+            ticket_sessions: Background::new(Arc::new(|| None)),
             home: None,
             glyphs: GlyphSet::Ascii,
             palette: Palette::Mono,

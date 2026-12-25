@@ -10,6 +10,7 @@ use std::process::{Command, Output};
 use std::time::{Duration, Instant};
 
 use greenlift_core::git::git_command;
+use greenlift_core::procs::LockFile;
 use greenlift_core::test_support::{short_temp_dir, TempDir};
 use serde_json::Value;
 
@@ -91,6 +92,9 @@ impl World {
         let root = scratch.to_path_buf();
         let state = root.join("state");
         std::fs::create_dir_all(&state).expect("state");
+        std::fs::create_dir_all(root.join("slots")).expect("slots");
+        std::fs::set_permissions(root.join("slots"), std::fs::Permissions::from_mode(0o700))
+            .expect("slot dir mode");
         let repo = root.join("alpha");
         let dir = repo.join("docs/programmes/p");
         std::fs::create_dir_all(&dir).expect("programme dir");
@@ -145,7 +149,11 @@ impl World {
         // These commands stand in for a drive pass's own; the refusal of a
         // hand session on a tick-driven map removes it (f162).
         command.env("RELAIS_DRIVE_PASS", "1");
+        // Never the real host: fixed slots run no load test.
         command
+            .env("RELAIS_CONFIG_DIR", self.root.join("config"))
+            .env("GREENGATE_HOST_SLOTS", "4")
+            .env("GREENHARNESS_SLOT_DIR", self.root.join("slots"))
             .env("RELAIS_STATE_DIR", &self.state)
             .env("RELAIS_LAUNCHER", &self.fake)
             .env("RELAIS_BIN", BIN)
@@ -464,4 +472,257 @@ fn a_failed_launch_keeps_the_claim_the_session_already_held() {
     let out = world.relaunch("t2", DRIVER);
     assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
     assert_eq!(world.holds(DRIVER)["programme"]["ticket"], "t2");
+}
+
+/// A host of one place: one slot and no headroom.
+const ONE_PLACE: [(&str, &str); 2] = [
+    ("GREENGATE_HOST_SLOTS", "1"),
+    ("RELAIS_DRIVE_SESSION_HEADROOM", "0"),
+];
+
+impl World {
+    /// Another open ticket of the map, committed.
+    fn add_ticket(&self, id: &str) {
+        let repo = self.repo();
+        let path = repo.join(format!("docs/programmes/p/{id}.md"));
+        std::fs::write(path, ticket("open", "", id)).expect("ticket");
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-q", "-m", id]);
+    }
+
+    fn relaunch_command(&self, id: &str, session: &str, env: &[(&str, &str)]) -> Command {
+        let repo = self.repo();
+        let mut command = self.command(&[
+            "relaunch",
+            "p",
+            id,
+            "--dir",
+            repo.to_str().expect("utf8"),
+            "--session",
+            session,
+        ]);
+        command.envs(env.iter().copied());
+        command
+    }
+
+    fn relaunch_on(&self, id: &str, env: &[(&str, &str)]) -> Output {
+        self.relaunch_command(id, DRIVER, env)
+            .output()
+            .expect("relais runs")
+    }
+
+    fn starts_lock(&self) -> PathBuf {
+        self.state.join("orchestrator/starts.lock")
+    }
+
+    fn claimed(&self, session: &str) -> bool {
+        self.holds(session)["programme"]["ticket"].is_string()
+    }
+}
+
+/// A full host: exit 3, one JSON line with the counts, nothing claimed or
+/// started.
+fn assert_host_full(world: &World, out: &Output, sessions: u32, cap: u32) {
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
+    let stdout = text(&out.stdout);
+    assert_eq!(stdout.lines().count(), 1, "{stdout}");
+    let facts: Value = serde_json::from_str(&stdout).expect("one JSON line");
+    assert_eq!(facts["stopped"], "host_full", "{facts}");
+    assert_eq!(facts["sessions"], sessions, "{facts}");
+    assert_eq!(facts["cap"], cap, "{facts}");
+    let reason = format!("host full ({sessions} of {cap}); see relais programme holders");
+    assert_eq!(facts["reason"], reason.as_str(), "{facts}");
+    assert!(
+        text(&out.stderr).contains("next: relais programme relaunch p t2 --dir "),
+        "{}",
+        text(&out.stderr)
+    );
+    assert!(!world.claimed(DRIVER), "no claim may be left");
+    assert!(!world.fake_ran(), "nothing may start");
+}
+
+#[test]
+fn relaunch_at_the_cap_is_refused_and_claims_nothing() {
+    let world = World::new("relaunch-full");
+    world.add_ticket("t3");
+    world.claim("t3", "sess-other");
+    let out = world.relaunch_on("t2", &ONE_PLACE);
+    assert_host_full(&world, &out, 1, 1);
+}
+
+#[test]
+fn relaunch_with_no_slot_manager_has_one_place() {
+    let world = World::new("relaunch-no-slots");
+    world.add_ticket("t3");
+    world.claim("t3", "sess-other");
+    let out = world.relaunch_on("t2", &[("GREENGATE_HOST_SLOTS", "0")]);
+    assert_host_full(&world, &out, 1, 1);
+    // The cap of 1 is the fallback, not the host's size.
+    let stderr = text(&out.stderr);
+    assert!(stderr.contains("relais: no host slots ("), "{stderr}");
+}
+
+#[test]
+fn relaunch_does_not_count_the_tickets_own_claim() {
+    let world = World::new("relaunch-own-place");
+    world.add_ticket("t3");
+    world.claim("t2", DRIVER);
+    world.claim("t3", "sess-other");
+    world.result("DONE https://example.com/pull/7", false);
+    let out = world.relaunch_on(
+        "t2",
+        &[
+            ("GREENGATE_HOST_SLOTS", "2"),
+            ("RELAIS_DRIVE_SESSION_HEADROOM", "0"),
+        ],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    world.wait_fake();
+}
+
+#[test]
+fn relaunch_at_the_cap_says_the_kill_switch_before_the_host() {
+    let world = World::new("relaunch-full-stopped");
+    world.add_ticket("t3");
+    world.claim("t3", "sess-other");
+    world.stop_orchestrator();
+    let out = world.relaunch_on("t2", &ONE_PLACE);
+    assert!(
+        text(&out.stderr).contains("orchestrator stopped"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert_launch_failed(&world, &out, 3);
+}
+
+#[test]
+fn relaunch_with_unreadable_claims_is_an_error_that_starts_nothing() {
+    let world = World::new("relaunch-blind");
+    let blind = world.state.join("claims/elsewhere/q");
+    std::fs::create_dir_all(&blind).expect("claims");
+    std::fs::set_permissions(&blind, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+    let out = world.relaunch_on("t2", &[]);
+    std::fs::set_permissions(&blind, std::fs::Permissions::from_mode(0o700)).expect("chmod");
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert!(out.stdout.is_empty(), "{}", text(&out.stdout));
+    assert!(!world.claimed(DRIVER), "no claim may be left");
+    assert!(!world.fake_ran(), "nothing may start");
+}
+
+#[test]
+fn two_relaunches_with_one_place_left_start_one() {
+    let world = World::new("relaunch-race");
+    world.add_ticket("t3");
+    world.result("DONE https://example.com/pull/7", false);
+    let spawn = |id: &str, session: &str| {
+        world
+            .relaunch_command(id, session, &ONE_PLACE)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("relais runs")
+    };
+    let first = spawn("t2", "sess-a");
+    let second = spawn("t3", "sess-b");
+    let mut codes: Vec<Option<i32>> = [first, second]
+        .into_iter()
+        .map(|child| child.wait_with_output().expect("ends").status.code())
+        .collect();
+    codes.sort_unstable();
+    assert_eq!(codes, [Some(0), Some(3)]);
+    let store = greenlift_programme::programme::claim::Store::in_state_dir(&world.state);
+    let now = chrono::Utc::now().timestamp();
+    assert_eq!(store.live_work_claims(now).expect("claims"), 1);
+}
+
+/// The programme's claim lock file.
+fn find_lock(dir: &Path) -> Option<PathBuf> {
+    for entry in std::fs::read_dir(dir).ok()? {
+        let path = entry.ok()?.path();
+        if path.is_dir() {
+            if let Some(found) = find_lock(&path) {
+                return Some(found);
+            }
+        } else if path.file_name().is_some_and(|n| n == ".lock") {
+            return Some(path);
+        }
+    }
+    None
+}
+
+#[test]
+fn relaunch_holds_the_starts_lock_until_its_claim_is_written() {
+    let world = World::new("relaunch-lock-span");
+    world.claim("t2", DRIVER);
+    world.result("DONE https://example.com/pull/7", false);
+    let lock = find_lock(&world.state.join("claims")).expect("a programme lock file");
+    let held = LockFile::try_acquire(&lock)
+        .expect("lock opens")
+        .expect("lock is free");
+    let mut child = world
+        .relaunch_command("t2", DRIVER, &[])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("relais runs");
+    let starts = world.starts_lock();
+    std::fs::create_dir_all(starts.parent().expect("parent")).expect("dir");
+    let free = || LockFile::try_acquire(&starts).expect("opens").is_some();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while free() {
+        assert!(Instant::now() < deadline, "starts.lock never taken");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!free(), "let go before the claim was written");
+    drop(held);
+    assert!(child.wait().expect("ends").success());
+    world.wait_fake();
+}
+
+#[test]
+fn an_interrupt_during_the_wait_for_the_starts_lock_exits_130() {
+    use std::io::{BufRead, BufReader, Read};
+    let world = World::new("relaunch-interrupt");
+    let starts = world.starts_lock();
+    std::fs::create_dir_all(starts.parent().expect("parent")).expect("dir");
+    let _held = LockFile::try_acquire(&starts)
+        .expect("opens")
+        .expect("free");
+    let mut child = world
+        .relaunch_command("t2", DRIVER, &[])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("relais runs");
+    // Kept open to the end: a closed stderr would fail the child's next line.
+    let mut stderr = BufReader::new(child.stderr.take().expect("stderr"));
+    let waiting = stderr
+        .by_ref()
+        .lines()
+        .map(|line| line.expect("stderr"))
+        .find(|line| line.contains("waiting up to"));
+    assert_eq!(
+        waiting.as_deref(),
+        Some("relais: another drive is starting tickets; waiting up to 60 s")
+    );
+    let kill = Command::new("kill")
+        .args(["-INT", &child.id().to_string()])
+        .status()
+        .expect("kill");
+    assert!(kill.success());
+    let mut stdout = String::new();
+    child
+        .stdout
+        .take()
+        .expect("stdout")
+        .read_to_string(&mut stdout)
+        .expect("stdout");
+    let mut rest = String::new();
+    stderr.read_to_string(&mut rest).expect("stderr");
+    assert_eq!(child.wait().expect("ends").code(), Some(130), "{rest}");
+    assert_eq!(rest, "");
+    assert_eq!(stdout, "");
+    assert!(!world.claimed(DRIVER), "no claim may be left");
+    assert!(!world.fake_ran(), "nothing may start");
 }

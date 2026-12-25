@@ -25,6 +25,7 @@ code:
 - While a slot is free, the page says why it is shut (load or ramp) when it is; the reason survives a screen too short for the queue.
 - The page counts the cargo commands running outside the slots, and leaves the count out, never zero, when it cannot tell.
 - The page's first row counts the live event model runs against their host cap, as the drive counts them; a record that cannot be read is said beside the count, and the row is left out, never zero, when the count is unknown.
+- Under it a row counts the live ticket sessions against the host session cap, the count `programme capacity` uses and `programme holders` lists; it says when the count is over the cap, and says it is not counted, never zero, when the claims cannot be read.
 - A slow or hung process listing neither hides nor freezes the event-run row.
 - A holder's age counts from its grant; time spent queued is said apart.
 - A frame is never told by colour alone, and `NO_COLOR` removes colour, bold and dim.

@@ -35,7 +35,7 @@ fn count(slot_count: usize) -> u32 {
 }
 
 /// The laptop's slots under `settings`, or why none can be read.
-fn read_slots(settings: &SlotSettings) -> Result<Slots, NoSlots> {
+pub(super) fn read_slots(settings: &SlotSettings) -> Result<Slots, NoSlots> {
     let (dir, sizing, machine) = resolve_host_pool(settings)?;
     // A busy admission lock is not an error: the crate then reads every
     // slot's record without probing, so `held_by_others` can only be high.
@@ -64,7 +64,7 @@ fn unjudged(error: &SlotsReadError) -> String {
 }
 
 /// [`judge_load`], a pool that cannot be read being unknown, with a warning.
-fn read_load_gate(settings: &SlotSettings) -> LoadGate {
+pub(super) fn read_load_gate(settings: &SlotSettings) -> LoadGate {
     judge_load(settings).unwrap_or_else(|error| {
         eprintln!("{}", unjudged(&error));
         LoadGate::Unknown
@@ -254,6 +254,18 @@ fn yielding_lines(answer: &Capacity) -> Vec<String> {
     lines
 }
 
+/// Why the slot pool gives no cap, and how to size the host when that is off.
+pub(super) fn no_slots_lines(no_slots: &NoSlots) -> Vec<String> {
+    let mut lines = vec![format!("relais: no host slots ({})", no_slots.why())];
+    if matches!(no_slots, NoSlots::SizingOff(_)) {
+        lines.push(format!(
+            "relais: set {}=<n> to size the host",
+            greenharness_slots::host::SLOTS_ENV
+        ));
+    }
+    lines
+}
+
 fn explain(answer: &Capacity, no_slots: Option<&NoSlots>) -> Vec<String> {
     let mut lines: Vec<String> = answer
         .pools
@@ -266,13 +278,7 @@ fn explain(answer: &Capacity, no_slots: Option<&NoSlots>) -> Vec<String> {
         })
         .collect();
     if let Some(no_slots) = no_slots {
-        lines.push(format!("relais: no host slots ({})", no_slots.why()));
-        if matches!(no_slots, NoSlots::SizingOff(_)) {
-            lines.push(format!(
-                "relais: set {}=<n> to size the host",
-                greenharness_slots::host::SLOTS_ENV
-            ));
-        }
+        lines.extend(no_slots_lines(no_slots));
     }
     lines.push(host_line(answer));
     if let Some(shut) = answer.load_shut {

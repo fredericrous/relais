@@ -32,6 +32,7 @@ impl Pass<'_> {
     pub(super) fn prepare(&mut self, repo_dir: &Path) -> Result<Next, CliError> {
         self.promote_executed()?;
         self.read_drift()?;
+        self.release_refused_places();
         self.read_launches()?;
         self.push_ended_branches();
         self.read_stranded();

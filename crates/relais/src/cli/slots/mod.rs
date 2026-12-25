@@ -11,7 +11,8 @@ use std::io::{IsTerminal, Write};
 use std::path::Path;
 
 use greenharness_slots::{Holder, JobState, Machine, Sizing};
-use greenlift_programme::programme::capacity::{LoadGate, LoadShut};
+use greenlift_programme::programme::capacity::{self, LoadGate, LoadShut};
+use greenlift_programme::programme::claim;
 use greenlift_programme::programme::render::{Cell, GlyphSet};
 
 use super::event_runs::{read_event_runs, uncounted_warnings};
@@ -25,7 +26,10 @@ mod live;
 mod outside;
 mod view;
 
-use view::{Admission, EventRunsView, HolderView, Place, PoolView, QueuedView, Unrecorded};
+use view::{
+    Admission, EventRunsView, HolderView, Place, PoolView, QueuedView, TicketSessionsView,
+    Unrecorded,
+};
 
 const DEFAULT_WIDTH: usize = 80;
 const DEFAULT_HEIGHT: usize = 24;
@@ -425,6 +429,40 @@ fn event_runs_in(state_dir: &Path) -> EventRunsRead {
     EventRunsRead { row, warnings }
 }
 
+/// The ticket sessions for their row, and what `--once` says on stderr.
+struct TicketSessionsRead {
+    row: TicketSessionsView,
+    warning: Option<String>,
+}
+
+fn ticket_sessions() -> TicketSessionsRead {
+    let uncounted = |why: &dyn std::fmt::Display| TicketSessionsRead {
+        row: TicketSessionsView::NotCounted,
+        warning: Some(format!(
+            "relais: warning: {why}; ticket sessions are not counted"
+        )),
+    };
+    match greenlift_core::paths::state_dir() {
+        Ok(state_dir) => match ticket_sessions_in(&state_dir) {
+            Ok(row) => TicketSessionsRead { row, warning: None },
+            Err(error) => uncounted(&error),
+        },
+        Err(error) => uncounted(&error),
+    }
+}
+
+/// The live `work` claims `programme capacity` counts, against its cap. It
+/// prints nothing: the live viewer calls it behind its full screen, and
+/// [`pool_sources`] has said any ignored setting.
+fn ticket_sessions_in(state_dir: &Path) -> Result<TicketSessionsView, claim::ClaimError> {
+    let now = chrono::Utc::now().timestamp();
+    let live = claim::Store::in_state_dir(state_dir).live_work_claims(now)?;
+    let (settings, _) = slot_settings();
+    let (headroom, _) = session_headroom(&settings);
+    let cap = capacity::host_cap(slot_cap(&settings).ok(), headroom);
+    Ok(TicketSessionsView::Counted { live, cap })
+}
+
 /// Says `line` on stderr.
 fn warn(line: &str) {
     let _ = writeln!(std::io::stderr(), "{line}"); // stderr closed: nobody to tell
@@ -496,12 +534,14 @@ pub(crate) fn slots_command(args: SlotsArgs) -> Result<CliOutcome, CliError> {
     let table = outside::scan();
     let home = env("HOME");
     let runs = event_runs();
-    for line in &runs.warnings {
+    let sessions = ticket_sessions();
+    for line in runs.warnings.iter().chain(&sessions.warning) {
         warn(line);
     }
     let context = view::Context {
         outside: outside_count(table.as_deref(), &pools),
         event_runs: runs.row,
+        ticket_sessions: Some(sessions.row),
         home: home.as_deref(),
         now_ms: now_ms(),
         updated: &stamp(),

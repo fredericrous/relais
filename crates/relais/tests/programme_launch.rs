@@ -91,6 +91,9 @@ impl World {
         let root = scratch.to_path_buf();
         let state = root.join("state");
         std::fs::create_dir_all(&state).expect("state");
+        std::fs::create_dir_all(root.join("slots")).expect("slots");
+        std::fs::set_permissions(root.join("slots"), std::fs::Permissions::from_mode(0o700))
+            .expect("slot dir mode");
         let repo = root.join("alpha");
         let dir = repo.join("docs/programmes/p");
         std::fs::create_dir_all(&dir).expect("programme dir");
@@ -154,7 +157,11 @@ impl World {
         // These commands stand in for a drive pass's own; the refusal of a
         // hand session on a tick-driven map removes it (f162).
         command.env("RELAIS_DRIVE_PASS", "1");
+        // Never the real host: fixed slots run no load test.
         command
+            .env("RELAIS_CONFIG_DIR", self.root.join("config"))
+            .env("GREENGATE_HOST_SLOTS", "4")
+            .env("GREENHARNESS_SLOT_DIR", self.root.join("slots"))
             .env("RELAIS_STATE_DIR", &self.state)
             .env("RELAIS_LAUNCHER", &self.fake)
             .env("RELAIS_BIN", BIN)
@@ -1103,4 +1110,163 @@ fn the_release_holds_no_programme_lock() {
     // Refused under the lock (the ticket session holds t2): exit 3, fast.
     assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
     child.wait().expect("launch ends");
+}
+
+/// A host of one place, taken by another programme's ticket.
+impl World {
+    fn fill_the_host(&self) -> [(&'static str, &'static str); 2] {
+        let dir = self.state.join("claims/elsewhere/q");
+        std::fs::create_dir_all(&dir).expect("claims");
+        std::fs::write(dir.join("t9.toml"), "not a claim").expect("claim");
+        [
+            ("GREENGATE_HOST_SLOTS", "1"),
+            ("RELAIS_DRIVE_SESSION_HEADROOM", "0"),
+        ]
+    }
+
+    /// `launch` as a person runs it: outside a drive pass.
+    fn launch_by_hand(&self, extra: &[&str]) -> Command {
+        let mut args = self.launch_args();
+        args.extend(extra.iter().map(|s| (*s).to_string()));
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let mut command = self.command(&args);
+        command.env_remove("RELAIS_DRIVE_PASS");
+        command
+    }
+}
+
+#[test]
+fn a_hand_launch_at_the_cap_is_refused_and_keeps_the_drivers_claim() {
+    let world = World::new("hand-full");
+    world.claim("t2", DRIVER);
+    let full = world.fill_the_host();
+    let out = world
+        .launch_by_hand(&["--model", "opus", "--detach"])
+        .envs(full)
+        .output()
+        .expect("relais runs");
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(3), "{stderr}");
+    assert!(out.stdout.is_empty(), "{}", text(&out.stdout));
+    assert!(
+        stderr.contains("host full (1 of 1); see relais programme holders"),
+        "{stderr}"
+    );
+    let retry = stderr
+        .lines()
+        .find(|line| line.starts_with("next: relais programme launch p t2 --dir "))
+        .unwrap_or_else(|| panic!("no retry: {stderr}"));
+    assert!(
+        retry.ends_with(&format!("--driver {DRIVER} --model opus --detach")),
+        "{retry}"
+    );
+    assert!(
+        stderr.contains("relais programme release p t2 --dir "),
+        "{stderr}"
+    );
+    assert_eq!(world.holds(DRIVER)["programme"]["ticket"], "t2");
+    assert!(!world.fake_ran(), "nothing may start");
+}
+
+#[test]
+fn a_json_hand_launch_at_the_cap_prints_the_refusal_facts() {
+    let world = World::new("hand-full-json");
+    world.claim("t2", DRIVER);
+    let full = world.fill_the_host();
+    let out = world
+        .launch_by_hand(&["--detach", "--json"])
+        .envs(full)
+        .output()
+        .expect("relais runs");
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
+    let facts: Value = serde_json::from_slice(&out.stdout).expect("one JSON line");
+    assert_eq!(facts["stopped"], "host_full", "{facts}");
+    assert_eq!(facts["sessions"], 1, "{facts}");
+    assert_eq!(facts["cap"], 1, "{facts}");
+}
+
+#[test]
+fn a_launch_inside_a_pass_takes_no_second_place() {
+    let world = World::new("pass-full");
+    world.claim("t2", DRIVER);
+    world.result("DONE https://example.com/pull/7", false);
+    let full = world.fill_the_host();
+    let out = world.launch(&[], &full);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(world.fake_ran());
+}
+
+#[test]
+fn a_waiting_hand_launch_leaves_the_starts_lock_free() {
+    let world = World::new("hand-lock");
+    world.claim("t2", DRIVER);
+    world.result("DONE https://example.com/pull/7", false);
+    let mut child = world
+        .launch_by_hand(&[])
+        .env("FAKE_SLEEP", "3")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("launch");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !world.out.join("session.json").exists() {
+        assert!(Instant::now() < deadline, "the fake never started");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let starts = world.state.join("orchestrator/starts.lock");
+    let lock = greenlift_core::procs::LockFile::try_acquire(&starts).expect("opens");
+    assert!(!world.out.join("done").exists(), "the session still runs");
+    assert!(
+        lock.is_some(),
+        "the launch held starts.lock over its session"
+    );
+    drop(lock);
+    assert!(child.wait().expect("ends").success());
+}
+
+#[test]
+fn a_stop_set_during_the_wait_for_the_starts_lock_starts_nothing() {
+    let world = World::new("hand-stopped-waiting");
+    world.claim("t2", DRIVER);
+    let dir = world.state.join("orchestrator");
+    std::fs::create_dir_all(&dir).expect("orchestrator dir");
+    let held = greenlift_core::procs::LockFile::try_acquire_private(&dir.join("starts.lock"))
+        .expect("lock io")
+        .expect("free");
+    let mut child = world
+        .launch_by_hand(&["--detach"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("launch");
+    let mut stderr = std::io::BufReader::new(child.stderr.take().expect("stderr"));
+    let mut said = String::new();
+    while !said.contains("waiting up to") {
+        let read = std::io::BufRead::read_line(&mut stderr, &mut said).expect("stderr");
+        assert!(read > 0, "it never waited: {said}");
+    }
+    greenlift_programme::programme::orchestrator::write_stop(
+        &world.state,
+        &greenlift_programme::programme::orchestrator::Stop {
+            source: greenlift_programme::programme::orchestrator::Source::Person,
+            reason: "maintenance".to_string(),
+            at: String::new(),
+            day: String::new(),
+            spend_micros: None,
+            ceiling_micros: None,
+        },
+    )
+    .expect("stop");
+    drop(held);
+    std::io::Read::read_to_string(&mut stderr, &mut said).expect("stderr");
+    let out = child.wait_with_output().expect("ends");
+    assert_eq!(out.status.code(), Some(3), "{said}");
+    assert!(
+        said.contains("orchestrator stopped (person): maintenance"),
+        "{said}"
+    );
+    assert!(out.stdout.is_empty(), "{}", text(&out.stdout));
+    assert_eq!(world.holds(DRIVER)["programme"]["ticket"], "t2");
+    assert_eq!(world.launch_files(), 0);
+    assert!(!world.fake_ran(), "nothing may start");
 }

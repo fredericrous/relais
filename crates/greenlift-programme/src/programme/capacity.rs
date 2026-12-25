@@ -126,6 +126,25 @@ pub struct LoadShut {
     pub limit: u32,
 }
 
+/// The host's cap on ticket sessions: the slot cap plus the headroom, or
+/// [`FALLBACK_CAP`] and no headroom with no slot manager.
+pub fn host_cap(slot_cap: Option<u32>, headroom: u32) -> u32 {
+    slot_cap.map_or(FALLBACK_CAP, |cap| cap.saturating_add(headroom))
+}
+
+/// Why the load gate starts nothing.
+pub fn load_shut_reason(shut: LoadShut) -> String {
+    format!(
+        "load too high to start: load {:.0} >= {}",
+        shut.load, shut.limit
+    )
+}
+
+/// Why a host at its cap starts nothing.
+pub fn host_full_reason(sessions: u32, cap: u32) -> String {
+    format!("host full ({sessions} of {cap}); see relais programme holders")
+}
+
 /// What the load test of the host slots answered.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum LoadGate {
@@ -341,7 +360,7 @@ pub fn judge(
         }
     };
     let headroom = slots.map_or(0, |_| host.headroom);
-    let cap = slot_cap.saturating_add(headroom);
+    let cap = host_cap(slots.ok().map(|slots| slots.cap), host.headroom);
     let load_shut = host.load_gate.shut();
     let host_free = match load_shut {
         Some(_) => 0,

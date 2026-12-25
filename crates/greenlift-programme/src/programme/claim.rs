@@ -796,6 +796,21 @@ mod tests {
         assert_eq!(fixture.store.live_work_claims(NOW).unwrap(), 1);
     }
 
+    #[test]
+    fn the_count_without_a_ticket_still_counts_its_id_under_another_programme() {
+        let fixture = fixture("host-without");
+        write_work(&fixture.store, "p", "t1", "s1", NOW);
+        write_work(&fixture.store, "q", "t1", "s2", NOW);
+        let without = |id| {
+            fixture
+                .store
+                .live_work_claims_without(&key_of("p"), id, NOW)
+                .unwrap()
+        };
+        assert_eq!(without("t1"), 1);
+        assert_eq!(without("t2"), 2);
+    }
+
     #[cfg(unix)]
     #[test]
     fn the_host_count_of_a_programme_it_cannot_examine_is_an_error() {

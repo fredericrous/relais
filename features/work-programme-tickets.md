@@ -233,6 +233,8 @@ code:
 - A drive pass starts nothing while the orchestrator is stopped, the map is not approved or standing, or its pause holds; a pass already running on the programme is not doubled.
 - A drive pass, and a reap over every programme, go on when a ticket worktree they read is removed under them: they use what the main checkout resolves. A copy still on disk that cannot be read is said and fails that programme.
 - `drive --all` starts at most the slot cap plus a headroom (2 unless `RELAIS_DRIVE_SESSION_HEADROOM` or machine.toml `[drive] session_headroom` says otherwise) ticket sessions on the host, counted over every programme.
+- `relaunch`, and `launch` run by hand, take one of those same places before they start a session, waiting up to 60 s for another drive's walk; with none they start nothing, exit 3 and say `host_full`, `load_high` or `starts_busy` (ADR-0024).
+- An event run refused a host place ends `HELD wait: no host place`; the next pass releases its ticket once, and the drive starts it when a place is free, with no further model run, no backoff and no page.
 - A drive starts nothing while the load is over its limit: the one that shuts the host slots while a slot is held, and a full pool's while none is. `events.jsonl` gets one `load_shut` with the load and its limit per episode, and one `load_open` when it ends.
 - A drive gives each free place to the first ready ticket of one order across the maps: resumed from its branch, bumped, factory lane or repair of a red main, approved map, standing map; within a tier dated ones first, then the one ready longest.
 - A `lane` of `"factory"` or `"normal"` is read from a ticket, else from its map; the check refuses any other value, and a bad one on a map leaves its approval standing.

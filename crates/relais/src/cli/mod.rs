@@ -906,6 +906,13 @@ pub(crate) enum ProgrammeCommand {
     /// When the claim succeeded and the launch did not, the claim is given
     /// back and the JSON line says `launch_failed`; the exit code and the
     /// reason on stderr are the launch's own.
+    ///
+    /// It takes one of the host's places for the session it starts, waiting
+    /// up to 60 s while another drive is starting tickets. With no place it
+    /// claims and starts nothing, exits 3, says the reason and a `next:`
+    /// retry on stderr, and prints one JSON line whose `stopped` is
+    /// `host_full` (the cap is taken), `load_high` (the load is over its
+    /// limit) or `starts_busy` (the wait ran out).
     Relaunch {
         /// The programme's slug (or a path ending docs/programmes/<slug>)
         #[arg(value_parser = programme_slug)]
@@ -940,6 +947,13 @@ pub(crate) enum ProgrammeCommand {
     /// a usage error, 3 when the claim is not the driver's, 4 when the
     /// session ended without a report, 8 when the map is tick-driven and this
     /// is not a drive pass (see below).
+    ///
+    /// Outside a drive pass it takes one of the host's places, waiting up to
+    /// 60 s while another drive is starting tickets. With no place nothing is
+    /// launched, the driver keeps its claim, and it exits 3 naming why on
+    /// stderr with a `next:` retry: `host_full` (the cap is taken),
+    /// `load_high` (the load is over its limit) or `starts_busy` (the wait
+    /// ran out).
     ///
     /// On a map the tick drives (approved or standing, not paused), `launch`
     /// outside a drive pass is refused with exit 8, nothing started. The
