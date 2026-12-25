@@ -100,7 +100,7 @@ does not pay it. 120 s is a target to measure, not an estimate.
 
 ## Phases
 
-- [ ] Phase 1 — the gate remembers reads of git objects by id, and the loads
+- [x] Phase 1 — the gate remembers reads of git objects by id, and the loads
   name objects by id: `crates/greenlift-programme/src/programme/gitgate.rs`,
   `crates/greenlift-programme/src/programme/load/git.rs`,
   `crates/greenlift-programme/src/programme/load/source.rs`,
@@ -130,6 +130,28 @@ does not pay it. 120 s is a target to measure, not an estimate.
 - 2026-12-25 — measured on a copy of the state directory with the stop file
   left out of the copy: the person's `orchestrator stop` is in force, the
   live state is not touched, and a dry run starts nothing.
+- 2026-12-25: this branch does not wait for t68
+  (`pass-reads-have-a-deadline`), which ended held and unmerged. Phase 2 has
+  its own deadline for the frontier read (`Gate::until`). Whichever lands
+  second shares the memo with `Gate::budgeted` and settles the two deadlines
+  into one. `decided-by: agent (ADR-0080)`
+- 2026-12-25: Phase 2 ran as relais run-66374ae76c498-1401, `cancelled` at its
+  one hour wall time, much of it spent waiting for build slots. Its successor
+  run-6637587802b3c-e249 verified the same candidate and ended `failed`: the
+  suite ran into its 30 minute wall, and on the rerun
+  `closing_the_terminal_ends_the_viewer_within_a_second`
+  (`crates/relais/tests/programme_graph_tty.rs`) missed its one second bound.
+  The diff does not touch the viewer, and all 6 tests of that file passed when
+  run alone on commit 064341ded7. Test binaries that follow it in the
+  suite did not run. The candidate is committed as it stood.
+- 2026-12-25: the branch is not rebased. t70 (`signalled-tick-leaves-at-once`)
+  merged meanwhile: a signal ends a tick's `launches` or `frontier` child at
+  once, and its tests wait for those children by name. Phase 2 removes the
+  children, so the rebase conflicts in `drive/prepare.rs`, `drive/queue.rs`
+  and `tests/programme_drive.rs`, and needs a decision in code: the in-process
+  reads must end on a signal too, as an error `cut_by_signal` knows, and
+  t70's two tests must hang a git of the pass itself.
+  `decided-by: agent (ADR-0080)`
 
 ## Verification
 
@@ -153,6 +175,36 @@ does not pay it. 120 s is a target to measure, not an estimate.
 
 ## Outcome
 
-Pending.
+Held on 2026-12-25: Phase 2 is written and committed, but no relais run
+accepted it. Still to do: the rebase over t70 (Decision log), a full suite
+that passes, the implementation review,
+the pull request, and the ticket's Resolution.
+
+Measured with release binaries on `drive --all --dry-run --no-fetch`, against a
+copy of the state directory without the orchestrator's stop file. "Before" is
+f998aab9bc and "after" is 064341ded7, run back to back.
+
+| | before | after |
+|---|---|---|
+| one round | 441 s (load 11.6 mean, 24.4 max) | 286 s (load 18.9 mean, 22.9 max) |
+| git calls of one round | 6321 (an earlier run that day) | 2704 |
+| git calls of one pass (this map) | 205 | 70 |
+| one pass (this map) | 33.5 s (load 41) | 14.4 s (load 40) |
+| start to the first pass line | 441 s | 286 s |
+
+- The target of 120 s is not reached: 286 s, one run each, on a loaded host.
+- The first pass line comes at the round's end, before and after, because the
+  drive prints every line after its walk.
+- Both runs printed 159 lines. They differ in the load figures and in one
+  `kept` reason of `homelab/follow-ups`. Stderr lost one repeated set-aside
+  note, as Behaviour 8 asks.
+- Profile of a round after, with the calls recorded (324 s, load 26.2 mean):
+  about 277 s with a child running. `gh api` 66 s (76 calls), `git status` 56 s
+  (299), `rev-parse` 48 s (990), `log --full-history` 14 s (22), `lsof`
+  11 s (15), `ls-tree` 11 s (155), `symbolic-ref` 11 s (275). A dry run may not
+  write the CI cache, so a live round should spend less on `gh`; that was not
+  measured.
+- Next cuts toward 120 s: ask `git status` once per checkout in a round, and
+  read each repository's refs in one call.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=1aae6670072a -->
