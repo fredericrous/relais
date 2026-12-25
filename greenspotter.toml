@@ -1,11 +1,9 @@
 # The command lines `greenspotter cli-probe` checks at pre-push
 # (cli.help.help-and-version, and the exit-2 clause of cli.basics.exit-status).
 [[cli.programs]]
-# relais has no example: `--examples` makes cargo enable the dev-dependencies'
-# `testing` features, as `cargo test` does, so a worktree whose tests are built
-# recompiles nothing (0 crates in 1 s, 17 crates in 203 s without it). A worktree
-# with no test build still builds from cold.
-build = ["cargo", "build", "-q", "--bin", "relais", "--examples"]
+# The script reuses the debug build of the worktree the push comes from, and
+# builds here when it cannot; its header says when.
+build = ["scripts/cli-probe-build.sh"]
 run = ["target/debug/relais"]
 # The build is silent after its `building` line. A cold build measured 212 s
 # and 209 s (1-min load 15 to 28, cargo jobs 4, 2026-12-23). The limit is
