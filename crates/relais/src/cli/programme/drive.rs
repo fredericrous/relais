@@ -232,7 +232,13 @@ fn run_bounded(
                 timed_out_text(wall, &end.stderr, &end.group),
             ));
         }
-        Ended::Cancelled => return Err(std::io::ErrorKind::Interrupted.into()),
+        Ended::Cancelled => {
+            // The interrupted pass prints no error, so this is said here.
+            if let Some(detail) = end.group.refusal() {
+                eprintln!("relais: a probe was interrupted; {detail}");
+            }
+            return Err(std::io::ErrorKind::Interrupted.into());
+        }
     };
     // A pipe cut short is said beside the stderr, so an unreadable answer
     // names its cause.
@@ -3182,6 +3188,10 @@ mod tests {
             panic!("the probe is ended at its wall");
         };
         assert_eq!(error.kind(), std::io::ErrorKind::TimedOut, "{error}");
+        assert!(
+            dir.join("pid.up").exists(),
+            "the process was not up before the wall"
+        );
         let pid = std::fs::read_to_string(&pid_file).expect("the probe wrote a pid");
         (error.to_string(), pid.trim().parse().expect("a pid"))
     }
@@ -3194,6 +3204,11 @@ mod tests {
     #[cfg(unix)]
     const GIT_IN_ITS_OWN_GROUP: &str =
         "perl -e 'setpgrp(0,0); exec @ARGV' git -c 'alias.nap=!sleep 600' nap";
+
+    /// Waits until the group whose pid `$1` holds is up, then says so.
+    #[cfg(unix)]
+    const GIT_IS_UP: &str =
+        r#"until kill -0 -- "-$(cat "$1")" 2>/dev/null; do sleep 0.1; done; echo up > "$1.up""#;
 
     /// Whether the group `pid` led and `pid` itself are gone, giving whoever
     /// adopted them time to reap; kills what is not, so a failure leaks none.
@@ -3214,7 +3229,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_bounded_run_ends_the_git_a_probe_put_in_its_own_group() {
-        let script = format!("{GIT_IN_ITS_OWN_GROUP} & echo $! > \"$1\"; wait");
+        let script = format!("{GIT_IN_ITS_OWN_GROUP} & echo $! > \"$1\"; {GIT_IS_UP}; wait");
         let (_, git) = probe_to_its_wall("t69-git", &script);
         assert!(group_is_gone(git), "git {git} outlived its probe");
     }
@@ -3265,8 +3280,9 @@ mod tests {
     #[test]
     fn a_bounded_run_ends_an_orphaned_git_and_names_no_leftover() {
         // The inner shell is the git's parent, and ends at once.
-        let script = r#"sh -c 'perl -e "setpgrp(0,0); exec @ARGV" git -c "alias.nap=!sleep 600" nap & echo $! > "$1"' sh "$1"; exec sleep 600"#;
-        let (error, git) = probe_to_its_wall("t69-orphan", script);
+        let script = r#"sh -c 'perl -e "setpgrp(0,0); exec @ARGV" git -c "alias.nap=!sleep 600" nap & echo $! > "$1"' sh "$1""#;
+        let script = format!("{script}; {GIT_IS_UP}; exec sleep 600");
+        let (error, git) = probe_to_its_wall("t69-orphan", &script);
         assert!(group_is_gone(git), "git {git} outlived its probe");
         assert_eq!(error, "timed out after 5 s");
     }
@@ -3277,8 +3293,9 @@ mod tests {
         use greenlift_core::procs::{alive, kill};
         // As a launch does; its pipes are closed so none is held.
         let script = "perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' sleep 600 \
-                      >/dev/null 2>&1 & echo $! > \"$1\"; wait";
-        let (_, child) = probe_to_its_wall("t69-session", script);
+                      >/dev/null 2>&1 & echo $! > \"$1\"";
+        let script = format!("{script}; {GIT_IS_UP}; wait");
+        let (_, child) = probe_to_its_wall("t69-session", &script);
         let survived = alive(child);
         let _ = kill(child); // ends the fixture
         assert!(survived, "the session of its own was killed");

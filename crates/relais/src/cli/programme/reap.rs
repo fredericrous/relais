@@ -148,6 +148,10 @@ fn read_launches(
     group: &greenlift_core::procs::GroupKill,
 ) -> Result<Launches, ProbeFailure> {
     if ended == greenlift_core::procs::Ended::Cancelled {
+        // A cut reap prints no error for this map, so this is said here.
+        if let Some(detail) = group.refusal() {
+            eprintln!("relais: launches {slug} interrupted; {detail}");
+        }
         return Ok(Launches::Cut);
     }
     if ended == greenlift_core::procs::Ended::TimedOut {

@@ -31,9 +31,7 @@ pub(super) fn kill_session(leader: u32) -> Option<String> {
             return Some(leftover_detail(&left));
         }
         for &pid in &left {
-            // A refusal or a process already gone: the next scan is what
-            // says whether it is left.
-            let _ = super::kill(pid);
+            let _ = super::kill(pid); // the next scan says whether it is left
         }
         std::thread::sleep(RESCAN_PAUSE);
     }
@@ -73,22 +71,33 @@ fn all_pids() -> std::io::Result<Vec<u32>> {
     // Room for the processes that start between the count and the listing.
     const SPARE: usize = 64;
     // SAFETY: a null buffer asks for the count alone.
-    let count = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
-    let count = usize::try_from(count).map_err(|_| std::io::Error::last_os_error())?;
-    let mut pids: Vec<libc::pid_t> = vec![0; count + SPARE];
-    let bytes = libc::c_int::try_from(std::mem::size_of_val(pids.as_slice()))
-        .map_err(std::io::Error::other)?;
-    // SAFETY: `pids` is `bytes` writable bytes, and the kernel writes no more.
-    let listed = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), bytes) };
-    let listed = usize::try_from(listed)
+    let mut room = pid_count(unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) })? + SPARE;
+    loop {
+        let mut pids: Vec<libc::pid_t> = vec![0; room];
+        let bytes = libc::c_int::try_from(std::mem::size_of_val(pids.as_slice()))
+            .map_err(std::io::Error::other)?;
+        // SAFETY: `pids` is `bytes` writable bytes, and the kernel writes no more.
+        let listed = pid_count(unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), bytes) })?;
+        if listed < room {
+            pids.truncate(listed);
+            return Ok(pids
+                .into_iter()
+                .filter_map(|pid| u32::try_from(pid).ok())
+                .collect());
+        }
+        // A full buffer may be a list cut short.
+        room *= 2;
+    }
+}
+
+/// What `proc_listallpids` answered: it reports a failure as 0 or less, and
+/// this process is always there to be counted.
+#[cfg(target_os = "macos")]
+fn pid_count(answer: libc::c_int) -> std::io::Result<usize> {
+    usize::try_from(answer)
         .ok()
-        .filter(|&listed| listed > 0)
-        .ok_or_else(std::io::Error::last_os_error)?;
-    pids.truncate(listed);
-    Ok(pids
-        .into_iter()
-        .filter_map(|pid| u32::try_from(pid).ok())
-        .collect())
+        .filter(|&count| count > 0)
+        .ok_or_else(std::io::Error::last_os_error)
 }
 
 #[cfg(target_os = "linux")]

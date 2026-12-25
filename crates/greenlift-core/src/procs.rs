@@ -960,7 +960,8 @@ pub struct ProcessEnd {
     pub stderr: String,
     /// What killing the process group after the child ended found: a
     /// backgrounded grandchild is a fact about this launch, and the
-    /// result of stopping it is recorded rather than discarded.
+    /// result of stopping it is recorded rather than discarded. For
+    /// [`run_session_with_timeout`] it covers the whole session.
     pub group: GroupKill,
     /// Whether the pipes reached end of file within the drain grace.
     pub captured: Captured,
@@ -1056,7 +1057,7 @@ fn run_prepared(
 
     let supervised =
         wait_then_kill(&mut child, wall_timeout, cancel, when_stopped).map_err(RunError::Wait)?;
-    // The group is already dead (`wait_for_exit` kills it before reaping),
+    // The group is already dead (`wait_then_kill` kills it before reaping),
     // so a pipe still open is held by a survivor: give it the grace, then
     // take what was read.
     let stdout = stdout.collect()?;
@@ -1232,7 +1233,11 @@ fn wait_then_kill(
     };
     let mut group = kill_group(child.id());
     if matches!(stopped, Stopped::TimedOut | Stopped::Cancelled) {
-        if let Some(detail) = when_stopped(child.id()) {
+        if let Some(left) = when_stopped(child.id()) {
+            let detail = match group.refusal() {
+                Some(refused) => format!("{refused}; {left}"),
+                None => left,
+            };
             group = GroupKill::Refused { detail };
         }
     }
@@ -1728,7 +1733,7 @@ mod imp {
         match error.raw_os_error() {
             Some(libc::ESRCH) => GroupKill::NothingLeft,
             _ => GroupKill::Refused {
-                detail: error.to_string(),
+                detail: format!("process group {pgid} could not be killed: {error}"),
             },
         }
     }
