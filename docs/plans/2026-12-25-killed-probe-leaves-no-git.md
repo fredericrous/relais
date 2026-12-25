@@ -105,7 +105,7 @@ misses a git whose parent died, and needs a freeze to be free of races).
 | check | expected | observed |
 |---|---|---|
 | `cargo test -p relais a_bounded_run` (Unix test, new): a probe starts a real `git` in a group of its own that sleeps 600 s; `run_bounded` reaches its wall | `TimedOut`, and no process with the git's pid nor in its group is alive | pass, macOS: `a_bounded_run_ends_the_git_a_probe_put_in_its_own_group` |
-| the same test on the code before the change | fails, both that test and the orphan one: "git 20420 outlived its probe" |
+| the same test on the code before the change | fails: the git is alive | fails, both that test and the orphan one: "git 20420 outlived its probe" |
 | new test: a probe starts a child in a session of its own (as a launch does); the wall is reached | the child is alive (the test then kills it) | pass, macOS |
 | new test: the git's own parent exits before the wall | the orphaned git is not alive, and the error names no leftover: the probe's zombie is not counted | pass, macOS: the error is `timed out after 5 s` alone |
 | new test: a timeout whose group kill was refused | the one-line error ends with the detail, whatever the length of the stderr | pass; reap's detail comes before its stderr |
@@ -126,5 +126,12 @@ shows), as `/bin/sh` with `perl` (already used by `programme_watch.rs`) for
   the wall, beyond what Behaviour says; leftovers of a cancel go to stderr.
 - 2026-12-25: reap prints the detail right after `timed out`, before its
   stderr, not after it: reap prints that stderr whole.
+
+## Implementation review
+
+- implementation-review (opus, 3 rounds): code approved; its last two findings were this section and a table cell, fixed here.
+- backend (sonnet): approve; `deliberate:` no test of reap's own spawn, one call to the function drive's tests cover.
+- lang:rust, unix (sonnet): approve; leftovers of a cancel are said, one prefix.
+- Carried: no feature file states this rule; Linux, Windows and a full suite have not run.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=c5e543384b47 -->
