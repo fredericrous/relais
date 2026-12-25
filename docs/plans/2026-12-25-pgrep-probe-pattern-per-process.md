@@ -97,5 +97,11 @@ Revert the commit; only a test file changes.
 - 2026-12-25: a pattern per process over a nextest test group or a lock file,
   because it removes the sharing and needs no runner configuration.
 - 2026-12-25: written by hand, not by a relais run: a fix of a few lines.
+- 2026-12-25: scope grew. The commit gate `ban-terms` refuses a test that
+  prints "skipped" and returns, and judges the whole staged file, which held 26
+  of them. They now fail when `pgrep` or perl does not work, with or without
+  `CI`: `require_pgrep()` replaces `pgrep_works()`, and `detached_pid()` panics.
+  Rewording the message would have passed the gate and kept the silent pass that
+  hid this collision outside CI.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=59d1371a5b73 -->
