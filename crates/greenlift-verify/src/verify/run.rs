@@ -67,7 +67,7 @@ pub fn run_observed(
 }
 
 /// What a command is to the run that starts it, which decides the name its
-/// host slot record carries ([`slot_name`]).
+/// host slot record carries (`slot_name`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CheckRole {
     /// A command of the verification profile.
