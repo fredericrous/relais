@@ -1,5 +1,6 @@
 //! The pass starts bumped and ready tickets within the budget.
 
+use super::super::launch::COULD_NOT_START;
 use super::super::repos::{Asker, Cloner};
 use super::super::CliError;
 use super::eligible::{capacity_line, io_error, pass_log};
@@ -12,9 +13,25 @@ use greenlift_programme::programme::capacity::{LoadShut, Priority};
 use greenlift_programme::programme::drive::{self, Event, EventKind};
 use greenlift_programme::programme::launch::record;
 use greenlift_programme::programme::model::MapStatus;
+use greenlift_programme::programme::place::StartPlace;
 use greenlift_programme::programme::repos::Held;
 use greenlift_programme::programme::start_order::{Candidate, Room};
 use greenlift_programme::programme::worktree_budget;
+
+/// How a start's line ends.
+fn in_the_cluster(place: StartPlace) -> &'static str {
+    match place {
+        StartPlace::Cluster => " in the cluster",
+        StartPlace::Mac => "",
+    }
+}
+
+/// Whether a capacity question lists the cluster's seats.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum AskSeats {
+    List,
+    Skip,
+}
 
 /// How far one ticket's start went.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,6 +42,9 @@ pub(super) enum Start {
     Skipped,
     /// It was claimed and its launch failed; the claim is released.
     Failed,
+    /// The cluster launcher could not be spawned: no actor runs, the claim is
+    /// released and the map's other starts go on.
+    Unstarted,
     /// Its launch reached the wall after the claim moved to its session: that
     /// may run, so the claim is kept.
     Unconfirmed,
@@ -36,6 +56,8 @@ impl Pass<'_> {
         &mut self,
         one: &Candidate,
         room: &Room,
+        place: StartPlace,
+        order: u32,
     ) -> Result<Start, CliError> {
         let id = &one.id;
         let started = if self.dry_run {
@@ -44,35 +66,46 @@ impl Pass<'_> {
             }
             self.say_would_clone(id);
             let tier = one.tier.word();
-            self.report.say(format!("would launch {id} ({tier})"));
+            self.report.say(format!(
+                "would launch {id} ({tier}){}",
+                in_the_cluster(place)
+            ));
             self.report.launched += 1;
             Start::Launched
         } else {
-            self.start_live(one, room)?
+            self.start_live(one, room, place)?
         };
+        if started == Start::Launched && place == StartPlace::Cluster {
+            self.cluster.launched += 1;
+        }
         if started == Start::Launched {
             self.report.starts.push(Started {
                 id: id.clone(),
                 tier: one.tier.word(),
-                order: room.launched.saturating_add(1),
+                order,
             });
         }
         Ok(started)
     }
 
-    fn start_live(&mut self, one: &Candidate, room: &Room) -> Result<Start, CliError> {
+    fn start_live(
+        &mut self,
+        one: &Candidate,
+        room: &Room,
+        place: StartPlace,
+    ) -> Result<Start, CliError> {
         let key = self.queue_key(&one.id);
         let bumped = self.ranks.bumped.contains_key(&one.id);
         if bumped {
             self.report.say(format!("starting bumped {key}"));
         }
-        let started = self.start_one(&one.id)?;
+        let started = self.start_one(&one.id, place)?;
         let unstarted = match started {
             Start::Launched => {
                 self.settle_bump(&one.id, room.left());
                 return Ok(started);
             }
-            Start::Skipped | Start::Failed => "claim or launch did not start it",
+            Start::Skipped | Start::Failed | Start::Unstarted => "claim or launch did not start it",
             Start::Unconfirmed => "its launch is unconfirmed",
         };
         if bumped {
@@ -108,10 +141,18 @@ impl Pass<'_> {
     }
 
     /// The host as `programme capacity` reads it. An approved map's
-    /// `admissible` ready tickets are recorded as demand by the ask.
-    pub(super) fn ask_capacity(&self, admissible: usize) -> Result<CapacityAnswer, CliError> {
+    /// `admissible` ready tickets are recorded as demand by the ask. The
+    /// cluster's seats are listed only when `seats` says so.
+    pub(super) fn ask_capacity(
+        &self,
+        admissible: usize,
+        seats: AskSeats,
+    ) -> Result<CapacityAnswer, CliError> {
         let count = admissible.to_string();
         let mut tail = vec!["--dir", &self.dir_arg, "--json"];
+        if seats == AskSeats::Skip {
+            tail.push("--no-cluster");
+        }
         if !self.dry_run && self.priority() == Priority::Ticket {
             tail.extend(["--ready", &count]);
         }
@@ -125,10 +166,15 @@ impl Pass<'_> {
         let Some(at_first) = at_first else {
             return true;
         };
-        self.report.launched < at_first.allowed
+        self.mac_launched() < at_first.allowed
             && self
                 .worktree_budget()
                 .is_none_or(|budget| budget.allowed > 0)
+    }
+
+    /// The pass's starts that took a place of the Mac.
+    pub(super) fn mac_launched(&self) -> usize {
+        self.report.launched.saturating_sub(self.cluster.launched)
     }
 
     /// Records the map's remaining unclaimed ready count as demand. An
@@ -143,7 +189,14 @@ impl Pass<'_> {
         // renamed, so a kill leaves no half record.
         let ran = self.relais.probe(&command(
             &["programme", "capacity"],
-            &["--dir", &self.dir_arg, "--ready", &left, "--json"],
+            &[
+                "--dir",
+                &self.dir_arg,
+                "--ready",
+                &left,
+                "--json",
+                "--no-cluster",
+            ],
         ));
         if matches!(&ran, Err(error) if error.kind() == std::io::ErrorKind::Interrupted) {
             return;
@@ -208,7 +261,7 @@ impl Pass<'_> {
         let takes = ready.min(usize::try_from(host).unwrap_or(usize::MAX));
         let capped = budget.filter(|budget| budget.allowed < takes);
         if let Some(budget) = capped {
-            let line = budget.line(self.report.launched, ready);
+            let line = budget.line(self.mac_launched(), ready);
             if !self.dry_run {
                 eprintln!("relais: {}: {line}", self.slug);
                 if let Err(error) = pass_log(&self.own_dir, &line) {
@@ -303,12 +356,16 @@ impl Pass<'_> {
         })
     }
 
-    fn start_one(&mut self, id: &str) -> Result<Start, CliError> {
+    fn start_one(&mut self, id: &str, place: StartPlace) -> Result<Start, CliError> {
         // Held until the claim is written: from then on the claim keeps them.
         let Some(repositories) = self.with_repositories(id) else {
             return Ok(Start::Skipped);
         };
         super::super::claim_cli::heal_merge_driver(std::path::Path::new(&self.dir_arg));
+        // The claim an actor that never started left behind.
+        if let Some(session) = self.cluster.kept.remove(id) {
+            self.release(id, &session);
+        }
         let claimed = self.claim(id);
         drop(repositories);
         let claimed = claimed?;
@@ -341,36 +398,69 @@ impl Pass<'_> {
         if let Some(cap) = choice.cap {
             tail.extend(["--budget-cap", cap]);
         }
+        if place == StartPlace::Cluster {
+            tail.push("--cluster");
+        }
         let started = self
             .relais
             .run_within(&command(&["programme", "launch"], &tail), START_WALL);
-        match &started {
-            Ok(ran) if ran.code == 0 => {
-                self.unlaunched.remove(id);
-                self.launched += 1;
-                self.report.launched += 1;
-                let line = format!(
-                    "launched {id} {}",
-                    ran.stdout.trim().trim_start_matches("started ")
-                );
-                // The digest counts the day's `launched` lines of pass.log.
-                if let Err(error) = pass_log(&self.own_dir, &line) {
-                    self.warn(format!("could not write pass.log: {error}"));
-                }
-                self.report.say(line);
-                self.consume_release(id);
-                Ok(Start::Launched)
+        Ok(match &started {
+            Ok(ran) if ran.code == 0 => self.note_launched(id, ran, place),
+            Ok(ran) if ran.code == record::UNSTARTED_EXIT && place == StartPlace::Cluster => {
+                self.note_unspawned(id, ran)
             }
             Err(error) if error.kind() == std::io::ErrorKind::TimedOut => {
-                Ok(self.settle_timed_out(id, error))
+                self.settle_timed_out(id, error)
             }
             _ => {
                 // A claim whose launch failed to start is released at once.
                 self.warn(format!("failed {id}: {}", first_line(&started)));
                 self.release_unlaunched();
-                Ok(Start::Failed)
+                Start::Failed
             }
+        })
+    }
+
+    /// The launch started: said, counted and its release consumed.
+    fn note_launched(&mut self, id: &str, ran: &Ran, place: StartPlace) -> Start {
+        self.unlaunched.remove(id);
+        self.launched += 1;
+        self.report.launched += 1;
+        let line = format!(
+            "launched {id} {}{}",
+            ran.stdout.trim().trim_start_matches("started "),
+            in_the_cluster(place)
+        );
+        // The digest counts the day's `launched` lines of pass.log.
+        if let Err(error) = pass_log(&self.own_dir, &line) {
+            self.warn(format!("could not write pass.log: {error}"));
         }
+        self.report.say(line);
+        self.consume_release(id);
+        Start::Launched
+    }
+
+    /// `launch --cluster` could not spawn the launcher: the claim is given
+    /// back and the ticket goes to the Mac until the next UTC day.
+    fn note_unspawned(&mut self, id: &str, ran: &Ran) -> Start {
+        self.release_unlaunched();
+        // The launch names its session and why it could not start on stderr.
+        let session = ran
+            .stderr
+            .split_once(" as session ")
+            .and_then(|(_, rest)| rest.split(';').next())
+            .unwrap_or("unknown");
+        let reason = ran
+            .stderr
+            .lines()
+            .find_map(|line| line.strip_prefix(COULD_NOT_START))
+            .map_or_else(
+                || "the cluster launcher could not be spawned".to_string(),
+                |why| format!("could not start {why}"),
+            );
+        let log = record::err_path(&record::launches_dir(&self.state_dir), session);
+        self.note_cluster_failed(id, self.budget.day.clone(), &reason, &log);
+        Start::Unstarted
     }
 
     /// A launch that reached its wall. The launch moves the claim to its
@@ -422,6 +512,7 @@ impl Pass<'_> {
             && self.ready.is_empty()
             && self.pending.is_empty()
             && !evented
+            && !self.cluster.waiting
             && self.launched == 0
             && self.report.main_red.held_back.is_empty()
             && matches!(self.status, Some(MapStatus::Approved));

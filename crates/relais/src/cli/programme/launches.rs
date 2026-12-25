@@ -39,6 +39,8 @@ struct Seen {
     record: LaunchRecord,
     state: LaunchState,
     claim_held: bool,
+    /// A cluster launch that started no actor.
+    unstarted: bool,
     /// For a running launch: its last tool call, read live from the
     /// transcript, else the one its record carries.
     heartbeat: Option<Heartbeat>,
@@ -64,6 +66,7 @@ fn holds_work(holds: &BTreeMap<String, claim::Hold>, id: &str, session: &str) ->
 struct Observed {
     state: LaunchState,
     claim_held: bool,
+    unstarted: bool,
     result: Option<Vec<u8>>,
 }
 
@@ -79,12 +82,40 @@ fn observe(
 ) -> std::io::Result<Observed> {
     let claim_held = holds_work(holds, &record.ticket, &record.session);
     let live = record::liveness(record, now, claim_held, store.ended_at(&record.session));
+    // The exit status first: it is written after the result.
+    let exit = record::read_exit(&record::exit_path(launches, &record.session));
     let result = record::read_result_file(launches, &record.session)?;
+    let unstarted = record::unstarted(record, result.as_deref(), exit);
+    let state = if unstarted {
+        LaunchState::Ended(format!(
+            "no actor started: {}",
+            last_stderr_line(launches, &record.session)?
+        ))
+    } else {
+        record::judge(record, live, result.as_deref())
+    };
     Ok(Observed {
-        state: record::judge(record, live, result.as_deref()),
+        state,
         claim_held,
+        unstarted,
         result,
     })
+}
+
+/// The last line with text of the session's stderr.
+fn last_stderr_line(launches: &Path, session: &str) -> std::io::Result<String> {
+    let bytes = match std::fs::read(record::err_path(launches, session)) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(error) => return Err(error),
+    };
+    Ok(String::from_utf8_lossy(&bytes)
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("nothing on stderr")
+        .to_string())
 }
 
 /// Gives each running launch its heartbeat: read live from its transcript
@@ -215,6 +246,8 @@ fn launch_row(row: &Row<'_>) -> LaunchRow {
                 reason,
                 claim_held: seen.claim_held,
                 launched_at: Some(seen.record.launched_at),
+                cluster: Some(seen.record.cluster),
+                unstarted: Some(seen.unstarted),
             }
         }
         Row::Unrecorded { ticket, session } => LaunchRow {
@@ -225,6 +258,8 @@ fn launch_row(row: &Row<'_>) -> LaunchRow {
             reason: Some(UNRECORDED_REASON.to_string()),
             claim_held: true,
             launched_at: None,
+            cluster: None,
+            unstarted: None,
         },
     }
 }
@@ -269,6 +304,7 @@ pub(super) fn read_listing(
                     record,
                     state: observed.state,
                     claim_held: observed.claim_held,
+                    unstarted: observed.unstarted,
                     heartbeat: None,
                     end,
                 })
@@ -315,6 +351,9 @@ fn row_json(row: &Row<'_>) -> Value {
                 "pid": seen.record.pid,
                 "launched_at": seen.record.launched_at,
                 "claim_held": seen.claim_held,
+                "actor": seen.record.actor,
+                "cluster": seen.record.cluster,
+                "unstarted": seen.unstarted,
                 "heartbeat": seen.heartbeat,
                 "end": seen.end.as_ref().map(|(end, _)| end),
                 "resume": seen.end.as_ref().map(|(_, resume)| resume),
@@ -330,6 +369,9 @@ fn row_json(row: &Row<'_>) -> Value {
             "pid": Value::Null,
             "launched_at": Value::Null,
             "claim_held": true,
+            "actor": Value::Null,
+            "cluster": Value::Null,
+            "unstarted": Value::Null,
             "heartbeat": Value::Null,
             "end": Value::Null,
             "resume": Value::Null,
@@ -366,6 +408,11 @@ fn row_text(row: &Row<'_>, now: i64) -> String {
                         format!("{detail} · {end} · {resume}")
                     }
                 }
+            };
+            let detail = if seen.record.cluster {
+                format!("cluster actor · {detail}")
+            } else {
+                detail
             };
             (
                 seen.record.ticket.as_str(),

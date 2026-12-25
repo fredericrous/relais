@@ -18,11 +18,13 @@ use super::load::{BranchPlan, RefHead};
 
 mod brief;
 mod event_places;
+mod fork_pr;
 mod rerun;
 mod store;
 
 pub use brief::*;
 pub use event_places::*;
+pub use fork_pr::*;
 pub use rerun::*;
 pub use store::*;
 
@@ -171,9 +173,36 @@ pub struct LaunchRow {
     pub claim_held: bool,
     #[serde(default)]
     pub launched_at: Option<i64>,
+    /// `null` for a live claim no record explains.
+    #[serde(default)]
+    pub cluster: Option<bool>,
+    /// A cluster launch that started no actor; `null` as `cluster` is.
+    #[serde(default)]
+    pub unstarted: Option<bool>,
 }
 
 impl LaunchRow {
+    /// Whether the session ran in a cluster actor.
+    pub fn in_cluster(&self) -> bool {
+        self.cluster == Some(true)
+    }
+
+    /// Whether no actor ever started for this cluster launch.
+    pub fn never_started(&self) -> bool {
+        self.unstarted == Some(true)
+    }
+
+    /// Whether this is a cluster actor's hold that hands its pull request to
+    /// the drive.
+    pub fn held_fork_pr(&self) -> bool {
+        self.state == RowState::Held
+            && self.in_cluster()
+            && self
+                .report
+                .as_ref()
+                .is_some_and(|report| report.text.starts_with(FORK_PR_HELD))
+    }
+
     /// Whether the launch is no longer a session at work.
     pub fn over(&self) -> bool {
         !matches!(self.state, RowState::Running | RowState::Unrecorded)
@@ -861,6 +890,8 @@ mod tests {
             reason: Some("no report".into()),
             claim_held: false,
             launched_at: None,
+            cluster: None,
+            unstarted: None,
         }
     }
 

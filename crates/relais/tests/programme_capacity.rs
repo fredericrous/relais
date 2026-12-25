@@ -13,6 +13,8 @@ use std::process::{Command, Output, Stdio};
 use greenharness_slots::{Holder, Lease, Machine, Poll, Sizing, Waiter};
 use greenlift_core::git::git_command;
 use greenlift_core::test_support::{short_temp_dir, TempDir};
+use greenlift_programme::programme::claim::repo_key;
+use greenlift_programme::programme::launch::record;
 use serde_json::Value;
 
 const BIN: &str = env!("CARGO_BIN_EXE_relais");
@@ -869,4 +871,90 @@ fn a_failing_lister_names_its_last_stderr_line() {
         unread.ends_with("boom") && !unread.contains("Warning:"),
         "{unread}"
     );
+}
+
+/// A launch record of ticket `t2` of the fixture's programme, held by
+/// `session`'s claim, with no report and no exit status.
+fn cluster_record(world: &World, session: &str, cluster: bool) {
+    let common = std::fs::canonicalize(world.root.join("alpha/.git")).expect("git dir");
+    let launches = record::launches_dir(&world.root.join("state"));
+    record::write(
+        &launches,
+        &record::LaunchRecord {
+            version: record::RECORD_VERSION,
+            repo: "alpha".into(),
+            repo_key: repo_key(&common),
+            slug: "p".into(),
+            ticket: "t2".into(),
+            session: session.into(),
+            driver: "d".into(),
+            pid: None,
+            started: None,
+            launcher_pid: None,
+            launched_at: 1,
+            actor: true,
+            resume: None,
+            heartbeat: None,
+            claimed_at: None,
+            cluster,
+        },
+    )
+    .expect("record");
+}
+
+const ACTOR: &str = "0a1b2c3d-0000-4000-8000-00000000cafe";
+
+#[test]
+fn a_cluster_claim_is_left_out_of_the_host_count_and_a_local_actor_is_not() {
+    let world = World::new("clustercount");
+    world.claim("t2", ACTOR);
+    cluster_record(&world, ACTOR, false);
+    assert_eq!(world.capacity_json().0["host"]["sessions"], 1);
+    cluster_record(&world, ACTOR, true);
+    assert_eq!(world.capacity_json().0["host"]["sessions"], 0);
+}
+
+#[test]
+fn a_live_cluster_record_takes_a_seat_with_no_actor_listed() {
+    let world = World::new("clusterseat");
+    cluster_settings(&world, 1);
+    let kate = stub_kate(&world, &[]);
+    world.claim("t2", ACTOR);
+    cluster_record(&world, ACTOR, true);
+    let dir = world.programme_dir();
+    let out = world
+        .command(&["capacity", "--json", "--dir", dir.to_str().expect("utf8")])
+        .env("KATE", &kate)
+        .output()
+        .expect("relais runs");
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let answer: Value = serde_json::from_slice(&out.stdout).expect("json");
+    assert_eq!(answer["cluster"]["running"], 1, "{answer}");
+    assert_eq!(answer["cluster"]["free"], 0, "{answer}");
+}
+
+#[test]
+fn no_cluster_runs_no_lister_and_prints_no_cluster_object() {
+    let world = World::new("skipcluster");
+    cluster_settings(&world, 2);
+    let ran = world.root.join("lister-ran");
+    let kate = world.root.join("kate");
+    std::fs::write(&kate, format!("#!/bin/sh\ntouch '{}'\n", ran.display())).expect("stub");
+    std::fs::set_permissions(&kate, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let dir = world.programme_dir();
+    let out = world
+        .command(&[
+            "capacity",
+            "--no-cluster",
+            "--json",
+            "--dir",
+            dir.to_str().expect("utf8"),
+        ])
+        .env("KATE", &kate)
+        .output()
+        .expect("relais runs");
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let answer: Value = serde_json::from_slice(&out.stdout).expect("json");
+    assert!(answer.get("cluster").is_none(), "{answer}");
+    assert!(!ran.exists());
 }

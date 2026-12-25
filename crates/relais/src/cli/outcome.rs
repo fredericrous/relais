@@ -34,7 +34,7 @@
 //! | 20 | `TrainingLeaseHeld` | `learn cycle`: another cycle holds the Training lease; the message names its pid and start time |
 //! | 21 | `StorageFull` | relais's own storage is full and the run could not be recorded; `relais resume <run>` reconciles |
 //! | 22 | `Parked` | `programme next`: no ticket is eligible (in the `--from` programme, when given; exit 2 is kept only when `--from` names a map with invalid front matter; another invalid map is reported on stderr and marks the ready-elsewhere list partial); stdout says `parked: next due <date>` or `parked: nothing due` (`parked: paused` when `--from` names a paused programme), then any `ready elsewhere: <repo>:<slug> (<n> ready)` lines |
-//! | 3, 10, 11, 75 | `WaitUnknown`, `WaitBad`, `WaitBlocked`, `WaitPending` | a wait verb's own codes (ADR-0114): `relais wait run` ends 3 for a run not on record, 10 for failed, budget_exhausted or cancelled, 11 for needs_review, needs_decision, blocked, interrupted or five failed reads after one worked, 75 at the cap with the run still going; `programme wait` ends 3 for a ticket with no launch record, 10 for a HELD report, 11 for a session that ended with no report or whose launch stayed unreadable after one read, 75 when the cap ended the wait with the session still running (the last stderr line is then `rerun: <command>`) |
+//! | 3, 10, 11, 75 | `WaitUnknown`, `WaitBad`, `WaitBlocked`, `WaitPending`, `LauncherUnstarted` | `programme launch --cluster` ends 75 when the cluster launcher cannot be spawned (no actor started, the claim released); otherwise a wait verb's own codes (ADR-0114): `relais wait run` ends 3 for a run not on record, 10 for failed, budget_exhausted or cancelled, 11 for needs_review, needs_decision, blocked, interrupted or five failed reads after one worked, 75 at the cap with the run still going; `programme wait` ends 3 for a ticket with no launch record, 10 for a HELD report, 11 for a session that ended with no report or whose launch stayed unreadable after one read, 75 when the cap ended the wait with the session still running (the last stderr line is then `rerun: <command>`) |
 //! | 23 | `ForgeUnreachable` | `programme new-ticket`: the forge holding the id reservations cannot be reached; no id was reserved and nothing was written, and stderr gives a command that queues the ticket in the inbox. `programme file-inbox`: nothing was filed and every kept line was for an unreachable forge |
 //! | 24 | `NoSuchTicket` | a programme verb was given a ticket id (a full stem or a bare word pair) that names no ticket, or more than one, in the map; stderr says how to list them |
 //! | 25 | `PartlyFiled` | `programme file-inbox`: part of the inbox was filed, or a line was kept for a reason other than an unreachable forge; stderr names each kept line with its reason |
@@ -128,6 +128,9 @@ pub(crate) enum CliOutcome {
     WaitBlocked,
     /// A wait verb: still pending at the cap (ADR-0114 exit 75).
     WaitPending,
+    /// `programme launch --cluster`: the cluster launcher could not be
+    /// spawned, so no actor started and the claim was released.
+    LauncherUnstarted,
     /// `programme new-ticket`: the forge cannot be reached, so no id was
     /// reserved and nothing was written.
     ForgeUnreachable,
@@ -183,6 +186,7 @@ pub(crate) const fn exit_code(outcome: &CliOutcome) -> i32 {
         CliOutcome::WaitBad => 10,
         CliOutcome::WaitBlocked => 11,
         CliOutcome::WaitPending => 75,
+        CliOutcome::LauncherUnstarted => 75,
         CliOutcome::ForgeUnreachable => 23,
         CliOutcome::NoSuchTicket => 24,
         CliOutcome::PartlyFiled => 25,

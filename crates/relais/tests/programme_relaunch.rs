@@ -632,7 +632,12 @@ fn two_relaunches_with_one_place_left_start_one() {
     assert_eq!(codes, [Some(0), Some(3)]);
     let store = greenlift_programme::programme::claim::Store::in_state_dir(&world.state);
     let now = chrono::Utc::now().timestamp();
-    assert_eq!(store.live_work_claims(now).expect("claims"), 1);
+    assert_eq!(
+        store
+            .live_work_claims(now, &Default::default())
+            .expect("claims"),
+        1
+    );
 }
 
 /// The programme's claim lock file.

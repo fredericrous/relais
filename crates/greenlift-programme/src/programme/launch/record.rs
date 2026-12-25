@@ -66,6 +66,38 @@ pub struct LaunchRecord {
     /// record written before the field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claimed_at: Option<i64>,
+    /// The session was started by `launch --cluster`, in an actor of the
+    /// cluster; `actor` alone is also a local `RELAIS_LAUNCHER`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cluster: bool,
+}
+
+/// The exit status a cluster launcher ends with when its setup failed before
+/// any actor ran (`EX_TEMPFAIL`).
+pub const UNSTARTED_EXIT: i32 = 75;
+
+/// Whether a cluster record still holds a seat: its claim is held, and it
+/// has neither a report nor an exit status.
+pub fn is_live_cluster(
+    record: &LaunchRecord,
+    claim_held: bool,
+    result: Option<&[u8]>,
+    exit: Option<i32>,
+) -> bool {
+    let reported = result.is_some_and(|bytes| read_result(bytes, &record.session).report.is_some());
+    record.cluster && claim_held && !reported && exit.is_none()
+}
+
+/// Whether a cluster launch never started an actor: no result object, and
+/// exit status [`UNSTARTED_EXIT`]. On any other record that status is an
+/// ordinary end.
+pub fn unstarted(record: &LaunchRecord, result: Option<&[u8]>, exit: Option<i32>) -> bool {
+    let has_result = result
+        .map(String::from_utf8_lossy)
+        .as_deref()
+        .and_then(result_object)
+        .is_some();
+    record.cluster && !has_result && exit == Some(UNSTARTED_EXIT)
 }
 
 /// What a running session last did: its last tool call's label and the
@@ -424,10 +456,36 @@ fn read_matching(
 pub fn read_actors(
     launches: &Path,
 ) -> io::Result<std::collections::BTreeMap<String, Option<String>>> {
-    let mut actors = std::collections::BTreeMap::new();
+    Ok(read_all_records(launches)?
+        .into_iter()
+        .filter(|record| record.actor)
+        .map(|record| (record.session, record.resume))
+        .collect())
+}
+
+/// The records under `launches` that `launch --cluster` wrote, read as
+/// [`read_actors`] reads them.
+pub fn read_cluster_records(launches: &Path) -> io::Result<Vec<LaunchRecord>> {
+    Ok(read_all_records(launches)?
+        .into_iter()
+        .filter(|record| record.cluster)
+        .collect())
+}
+
+/// The sessions of [`read_cluster_records`]: those the host's counts leave
+/// out.
+pub fn read_cluster_sessions(launches: &Path) -> io::Result<std::collections::BTreeSet<String>> {
+    Ok(read_cluster_records(launches)?
+        .into_iter()
+        .map(|record| record.session)
+        .collect())
+}
+
+fn read_all_records(launches: &Path) -> io::Result<Vec<LaunchRecord>> {
+    let mut records = Vec::new();
     let entries = match std::fs::read_dir(launches) {
         Ok(entries) => entries,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(actors),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(records),
         Err(e) => return Err(e),
     };
     for entry in entries {
@@ -442,11 +500,9 @@ pub fn read_actors(
         let text = std::fs::read_to_string(&path)?;
         let record: LaunchRecord = serde_json::from_str(&text)
             .map_err(|e| io::Error::other(format!("{}: {e}", path.display())))?;
-        if record.actor {
-            actors.insert(record.session, record.resume);
-        }
+        records.push(record);
     }
-    Ok(actors)
+    Ok(records)
 }
 
 /// The session's result file: `None` when there is none yet; any other
@@ -633,7 +689,36 @@ mod tests {
             resume: None,
             heartbeat: None,
             claimed_at: None,
+            cluster: false,
         }
+    }
+
+    #[test]
+    fn only_a_cluster_record_reads_75_as_unstarted() {
+        let mut cluster = record(None);
+        cluster.cluster = true;
+        assert!(unstarted(&cluster, None, Some(75)));
+        assert!(unstarted(&cluster, Some(b""), Some(75)));
+        assert!(!unstarted(&cluster, Some(&result("HELD x")), Some(75)));
+        assert!(!unstarted(&cluster, None, Some(1)));
+        assert!(!unstarted(&cluster, None, None));
+        assert!(!unstarted(&record(None), None, Some(75)));
+    }
+
+    #[test]
+    fn a_cluster_record_is_live_while_claimed_with_no_report_and_no_exit() {
+        let mut cluster = record(None);
+        cluster.cluster = true;
+        assert!(is_live_cluster(&cluster, true, None, None));
+        assert!(!is_live_cluster(&cluster, false, None, None));
+        assert!(!is_live_cluster(
+            &cluster,
+            true,
+            Some(&result("DONE pr")),
+            None
+        ));
+        assert!(!is_live_cluster(&cluster, true, None, Some(0)));
+        assert!(!is_live_cluster(&record(None), true, None, None));
     }
 
     #[test]

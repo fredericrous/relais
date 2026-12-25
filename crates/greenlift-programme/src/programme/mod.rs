@@ -32,6 +32,7 @@ pub mod owner_record;
 pub mod par;
 pub mod parse;
 pub mod pause;
+pub mod place;
 pub mod plan_holder;
 pub mod reap;
 pub mod reclaim;

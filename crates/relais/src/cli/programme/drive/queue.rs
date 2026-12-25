@@ -10,13 +10,15 @@
 use super::super::capacity::warn_unreadable_want;
 use super::super::{now_unix, CliError};
 use super::eligible::{cut_by_signal, io_error, Target};
-use super::start::Start;
+use super::start::{AskSeats, Start};
 use super::{main_red, CapacityAnswer, Pass, Report, Waiting};
 use greenlift_core::procs::{interrupt, LockFile};
+use greenlift_policy::policy::ClusterLauncher;
 use greenlift_programme::programme::capacity::{self, Host, LoadGate, Priority};
 use greenlift_programme::programme::claim::ClaimKey;
 use greenlift_programme::programme::model::MapStatus;
 use greenlift_programme::programme::orchestrator;
+use greenlift_programme::programme::place::{self, StartPlace};
 use greenlift_programme::programme::start_order::{self, Candidate, ReadyFacts, Room};
 use greenlift_programme::programme::wants::Wants;
 use greenlift_programme::programme::worktree_budget::Budget;
@@ -233,6 +235,9 @@ struct MapLine {
     admissible: usize,
     /// Why the map starts no more tickets this walk.
     over: Option<&'static str>,
+    /// Why the map starts no more on the Mac; the cluster still takes its
+    /// tickets.
+    mac_over: Option<&'static str>,
     failure: Option<CliError>,
 }
 
@@ -278,15 +283,19 @@ pub(super) fn start_in_order(passes: &mut [&mut Pass<'_>], prepared: &[ClaimKey]
             lines: Vec::new(),
         };
     };
+    let seats = lines
+        .iter()
+        .find_map(|line| line.answer.as_ref()?.cluster.as_ref())
+        .map_or(0, |cluster| cluster.free);
     let mut walk = Walk {
         lines,
         room: view.room,
+        seats,
+        cluster_starts: 0,
+        shut: view.load.shut().is_some(),
         said: Vec::new(),
     };
-    let halt = match view.load {
-        LoadGate::Shut(_) => None,
-        LoadGate::Open | LoadGate::Unknown => walk.start_tickets(passes),
-    };
+    let halt = walk.start_tickets(passes);
     view.room = walk.room;
     let mut walked = Walked {
         failures: Vec::new(),
@@ -303,13 +312,31 @@ pub(super) fn start_in_order(passes: &mut [&mut Pass<'_>], prepared: &[ClaimKey]
 /// record their demand, which the standing maps' then read.
 fn ask_maps(passes: &mut [&mut Pass<'_>]) -> Vec<MapLine> {
     let mut lines: Vec<MapLine> = passes.iter_mut().map(|pass| pass.open_line()).collect();
+    // The seats are listed once a drive: `kubectl-ate` is not free.
+    let mut listed = false;
     for asked in [Priority::Ticket, Priority::Standing] {
         for (pass, line) in passes.iter_mut().zip(&mut lines) {
             if pass.priority() != asked || (pass.interrupted)() {
                 continue;
             }
-            match pass.ask_capacity(line.admissible) {
-                Ok(answer) => line.answer = Some(answer),
+            let seats = if !listed && pass.wants_a_seat() {
+                AskSeats::List
+            } else {
+                AskSeats::Skip
+            };
+            match pass.ask_capacity(line.admissible, seats) {
+                Ok(answer) => {
+                    if let Some(cluster) = &answer.cluster {
+                        listed = true;
+                        if let Some(why) = &cluster.unread {
+                            eprintln!(
+                                "relais: cluster seats unread: {why}; eligible tickets go to the \
+                                 Mac"
+                            );
+                        }
+                    }
+                    line.answer = Some(answer);
+                }
                 Err(error) if cut_by_signal(&error) => {
                     line.over = Some(Halt::Interrupted.reason());
                 }
@@ -398,54 +425,100 @@ fn note_load(state_dir: &Path, load: LoadGate) -> std::io::Result<()> {
 /// The walk under way: each map's line, the room left, and what was said.
 struct Walk {
     lines: Vec<MapLine>,
+    /// The Mac's room.
     room: Room,
+    /// The cluster's free seats.
+    seats: u32,
+    cluster_starts: u32,
+    /// The load gate is shut: nothing starts on the Mac.
+    shut: bool,
     /// The start lines, each with its map's place.
     said: Vec<(usize, String)>,
 }
 
 impl Walk {
-    /// Starts the list's tickets while there is room; what halted it.
+    fn mac_full(&self) -> bool {
+        self.shut || self.room.left() == 0
+    }
+
+    /// Starts the list's tickets while there is a seat or room; what halted
+    /// it.
     fn start_tickets(&mut self, passes: &mut [&mut Pass<'_>]) -> Option<Halt> {
         for one in candidates(passes, &self.lines) {
-            let (pass, line) = (&mut *passes[one.map], &mut self.lines[one.map]);
-            if self.room.left() == 0 {
+            if self.seats == 0 && self.mac_full() {
                 break;
             }
+            let pass = &mut *passes[one.map];
             if (pass.interrupted)() {
                 return Some(Halt::Interrupted);
             }
             if orchestrator::stopped(&pass.state_dir).is_some() {
                 return Some(Halt::Stopped);
             }
-            if line.over.is_some() || !self.room.admits(&one) {
-                continue;
-            }
-            if !pass.has_worktree_room(line.budget.as_ref()) {
-                line.over = Some("worktree budget full; see relais programme reap --all --dry-run");
-                continue;
-            }
-            let before = pass.report.lines.len();
-            match pass.start_candidate(&one, &self.room) {
-                Ok(Start::Launched) => self.room.launched += 1,
-                // It took no place: the next ticket gets its turn.
-                Ok(Start::Skipped) => {}
-                // What failed one launch fails its siblings': the other maps
-                // go on.
-                Ok(Start::Failed) => line.over = Some("a launch failed; see the lines above"),
-                Ok(Start::Unconfirmed) => {
-                    self.room.launched += 1;
-                    line.over = Some("a launch is unconfirmed; see the lines above");
-                }
-                Err(error) => {
-                    line.failure = Some(error);
-                    line.over = Some("a start failed");
-                }
-            }
-            let new = pass.report.walked(before);
-            self.said
-                .extend(new.into_iter().map(|text| (one.map, text)));
+            self.start(pass, &one);
         }
         None
+    }
+
+    /// Starts `one` where it goes, unless its map is over or the Mac has no
+    /// room for a ticket that must go there.
+    fn start(&mut self, pass: &mut Pass<'_>, one: &Candidate) {
+        if self.lines[one.map].over.is_some() {
+            return;
+        }
+        let place = pass.place_of_start(&one.id, self.seats);
+        if place == StartPlace::Mac {
+            if self.mac_full() || !self.room.admits(one) {
+                return;
+            }
+            let line = &mut self.lines[one.map];
+            if line.mac_over.is_some() {
+                return;
+            }
+            if !pass.has_worktree_room(line.budget.as_ref()) {
+                line.mac_over =
+                    Some("worktree budget full; see relais programme reap --all --dry-run");
+                return;
+            }
+        }
+        let before = pass.report.lines.len();
+        let order = self
+            .room
+            .launched
+            .saturating_add(self.cluster_starts)
+            .saturating_add(1);
+        match pass.start_candidate(one, &self.room, place, order) {
+            Ok(Start::Launched) => self.take(place),
+            // It took no place: the next ticket gets its turn.
+            Ok(Start::Skipped | Start::Unstarted) => {}
+            // What failed one launch fails its siblings': the other maps
+            // go on.
+            Ok(Start::Failed) => {
+                self.lines[one.map].over = Some("a launch failed; see the lines above");
+            }
+            Ok(Start::Unconfirmed) => {
+                self.take(place);
+                self.lines[one.map].over = Some("a launch is unconfirmed; see the lines above");
+            }
+            Err(error) => {
+                let line = &mut self.lines[one.map];
+                line.failure = Some(error);
+                line.over = Some("a start failed");
+            }
+        }
+        let new = pass.report.walked(before);
+        self.said
+            .extend(new.into_iter().map(|text| (one.map, text)));
+    }
+
+    fn take(&mut self, place: StartPlace) {
+        match place {
+            StartPlace::Cluster => {
+                self.seats = self.seats.saturating_sub(1);
+                self.cluster_starts += 1;
+            }
+            StartPlace::Mac => self.room.launched += 1,
+        }
     }
 }
 
@@ -513,8 +586,37 @@ impl Pass<'_> {
             budget,
             admissible,
             over: None,
+            mac_over: None,
             failure: None,
         }
+    }
+
+    fn failed_today(&self, id: &str) -> bool {
+        self.events.cluster.failed.get(id) == Some(&self.budget.day)
+    }
+
+    /// The ticket as the place rule reads it.
+    fn placed<'b>(&'b self, id: &str) -> Option<place::Candidate<'b, ClusterLauncher>> {
+        let ticket = self.cluster.tickets.get(id)?;
+        Some(place::Candidate {
+            place: ticket.place,
+            map_repo: &self.repo,
+            repos: ticket.repos.as_deref(),
+            launchers: &self.cluster.launchers,
+        })
+    }
+
+    fn place_of_start(&self, id: &str, free_seats: u32) -> StartPlace {
+        self.placed(id).map_or(StartPlace::Mac, |ticket| {
+            ticket.place_of_start(self.failed_today(id), free_seats)
+        })
+    }
+
+    /// Whether a ready ticket would take a cluster seat.
+    fn wants_a_seat(&self) -> bool {
+        self.ready.iter().any(|id| {
+            !self.failed_today(id) && self.placed(id).is_some_and(|ticket| ticket.eligible())
+        })
     }
 
     fn candidate(&self, map: usize, id: &str) -> Candidate {
@@ -556,9 +658,12 @@ impl Pass<'_> {
         }
         if self.launched > 0 && self.priority() == Priority::Ticket {
             // What is still unclaimed stops counting the launched as demand.
-            self.record_demand(line.admissible.saturating_sub(self.launched));
+            let started_here = self.launched.saturating_sub(self.cluster.launched);
+            let on_the_mac = line.admissible.saturating_sub(started_here);
+            let unstarted = self.ready.len().saturating_sub(self.launched);
+            self.record_demand(on_the_mac.min(unstarted));
         }
-        let reason = match (line.over, halt) {
+        let reason = match (line.over.or(line.mac_over), halt) {
             (Some(own), _) => own.to_string(),
             (None, Some(halt)) => halt.reason().to_string(),
             (None, None) => view.reason(self.priority()),
@@ -598,7 +703,7 @@ impl Pass<'_> {
 mod tests {
     use super::super::eligible::io_error;
     use super::super::tests::capacity_answer;
-    use super::super::{Dues, PassBudget, PassDisk, Ran, Ranks, Relais};
+    use super::super::{Dues, PassBudget, PassCluster, PassDisk, Ran, Ranks, Relais};
     use super::*;
     use greenlift_core::test_support::{short_temp_dir, TempDir};
     use greenlift_programme::programme::drive::Store;
@@ -624,6 +729,10 @@ mod tests {
         demand: RefCell<Vec<Vec<String>>>,
         /// The map whose capacity probe a signal cuts.
         cut: Option<&'static str>,
+        /// The launches that passed `--cluster`.
+        in_cluster: RefCell<Vec<String>>,
+        /// The ticket whose cluster launcher cannot be spawned.
+        unspawnable: Option<&'static str>,
     }
 
     impl FakeHost {
@@ -639,6 +748,8 @@ mod tests {
                 released: RefCell::new(Vec::new()),
                 demand: RefCell::new(Vec::new()),
                 cut: None,
+                in_cluster: RefCell::new(Vec::new()),
+                unspawnable: None,
             }
         }
     }
@@ -656,6 +767,12 @@ mod tests {
                 "launch" => {
                     self.launched.borrow_mut().push(args[3].clone());
                     code = i32::from(self.broken == Some(args[3].as_str()));
+                    if args.iter().any(|arg| arg == "--cluster") {
+                        self.in_cluster.borrow_mut().push(args[3].clone());
+                        if self.unspawnable == Some(args[3].as_str()) {
+                            code = 75;
+                        }
+                    }
                     (self.after_launch)();
                 }
                 "release" if self.moved => code = 1,
@@ -690,6 +807,8 @@ mod tests {
         ready: &'static [&'static str],
         ranks: Ranks,
         running: &'static [&'static str],
+        /// Its ready tickets are eligible for the cluster.
+        eligible: bool,
     }
 
     fn map(slug: &'static str, status: MapStatus, ready: &'static [&'static str]) -> Map {
@@ -699,6 +818,35 @@ mod tests {
             ready,
             ranks: Ranks::default(),
             running: &[],
+            eligible: false,
+        }
+    }
+
+    fn eligible(slug: &'static str, ready: &'static [&'static str]) -> Map {
+        Map {
+            eligible: true,
+            ..map(slug, MapStatus::Approved, ready)
+        }
+    }
+
+    fn cluster_of(map: &Map) -> PassCluster {
+        let launcher = ClusterLauncher {
+            launcher: PathBuf::from("/launch.sh"),
+            resume: None,
+            fork: "bot/alpha".to_string(),
+        };
+        PassCluster {
+            launchers: map
+                .eligible
+                .then(|| ("alpha".to_string(), launcher))
+                .into_iter()
+                .collect(),
+            tickets: map
+                .ready
+                .iter()
+                .map(|id| (id.to_string(), Default::default()))
+                .collect(),
+            ..PassCluster::default()
         }
     }
 
@@ -741,6 +889,7 @@ mod tests {
         }
 
         fn pass<'p>(&'p self, gate: &'p Gate, map: Map, report: &'p mut Report) -> Pass<'p> {
+            let cluster = cluster_of(&map);
             Pass {
                 gate,
                 repo: "alpha".to_string(),
@@ -782,6 +931,7 @@ mod tests {
                 ended: Vec::new(),
                 budget: PassBudget::default(),
                 main_red: None,
+                cluster,
                 report,
             }
         }
@@ -1211,5 +1361,96 @@ mod tests {
         assert_eq!(read(40, &["t1"]), [("t1".to_string(), 40)].into());
         std::fs::write(state.join("p/ready-since.json"), "{").expect("corrupt");
         assert_eq!(read(50, &["t1"]), [("t1".to_string(), 50)].into());
+    }
+
+    /// A capacity answer with `free` Mac places and the cluster's `seats`.
+    fn seats(free: u32, seats: u32) -> String {
+        with_cluster(&capacity_answer(free), &format!("{{\"free\":{seats}}}"))
+    }
+
+    fn with_cluster(answer: &str, cluster: &str) -> String {
+        format!("{{\"cluster\":{cluster},{}", &answer[1..])
+    }
+
+    #[test]
+    fn a_full_or_load_shut_mac_still_starts_one_ticket_in_the_free_seat() {
+        let shut = with_cluster(SHUT, r#"{"free":1}"#);
+        for (tag, answer, reason) in [
+            ("full", seats(0, 1), "host full"),
+            ("seat-shut", shut, "load too high to start"),
+        ] {
+            let state = state(tag);
+            let host = FakeHost::new(answer);
+            let seen = live(&state, &host).walk(vec![eligible("p", &["t1", "t2"])]);
+            assert_eq!(*host.in_cluster.borrow(), ["t1"], "{tag}");
+            assert_eq!(*host.launched.borrow(), ["t1"], "{tag}");
+            let said = seen.waiting().remove(0);
+            assert!(
+                said.contains("1 ready, ") && said.contains(reason),
+                "{said}"
+            );
+            assert!(seen.walked.lines[1].1.ends_with(" in the cluster"));
+        }
+    }
+
+    #[test]
+    fn one_mac_place_and_one_seat_start_both_tickets() {
+        let state = state("both-places");
+        let host = FakeHost::new(seats(1, 1));
+        let seen = live(&state, &host).walk(vec![eligible("p", &["t1", "t2"])]);
+        assert_eq!(*host.launched.borrow(), ["t1", "t2"]);
+        assert_eq!(*host.in_cluster.borrow(), ["t1"]);
+        assert_eq!(seen.waiting(), ["pass: 2 launched, 0 events, 0 held"]);
+    }
+
+    #[test]
+    fn no_seat_or_unread_seats_send_eligible_tickets_to_the_mac() {
+        for (tag, cluster) in [
+            ("no-seat", r#"{"free":0}"#),
+            ("unread", r#"{"free":0,"unread":"timed out"}"#),
+        ] {
+            let state = state(tag);
+            let host = FakeHost::new(with_cluster(&capacity_answer(2), cluster));
+            live(&state, &host).walk(vec![eligible("p", &["t1", "t2"])]);
+            assert_eq!(*host.launched.borrow(), ["t1", "t2"], "{tag}");
+            assert!(host.in_cluster.borrow().is_empty(), "{tag}");
+        }
+    }
+
+    #[test]
+    fn the_seats_are_listed_only_for_an_eligible_ticket_and_once() {
+        let skipped = |host: &FakeHost| {
+            host.demand
+                .borrow()
+                .iter()
+                .filter(|args| args.contains(&"--ready".to_string()))
+                .map(|args| args.contains(&"--no-cluster".to_string()))
+                .collect::<Vec<_>>()
+        };
+        let none = state("no-eligible");
+        let host = FakeHost::new(capacity_answer(0));
+        live(&none, &host).walk(vec![map("p", MapStatus::Approved, &["t1"])]);
+        assert_eq!(skipped(&host), [true]);
+        let two = state("listed-once");
+        let host = FakeHost::new(seats(0, 0));
+        live(&two, &host).walk(vec![eligible("p", &["t1"]), eligible("q", &["t2"])]);
+        assert_eq!(skipped(&host), [false, true]);
+    }
+
+    #[test]
+    fn a_launcher_that_cannot_be_spawned_lets_the_maps_other_tickets_start() {
+        let state = state("unspawnable");
+        let host = FakeHost {
+            unspawnable: Some("t1"),
+            ..FakeHost::new(seats(2, 1))
+        };
+        let seen = live(&state, &host).walk(vec![eligible("p", &["t1", "t2"])]);
+        assert_eq!(*host.released.borrow(), ["t1"]);
+        assert_eq!(*host.in_cluster.borrow(), ["t1", "t2"]);
+        assert!(seen.reports[0]
+            .lines
+            .iter()
+            .any(|line| line.starts_with("cluster start failed t1: ")));
+        assert_eq!(events(&state)[0]["kind"], "cluster_start_failed");
     }
 }

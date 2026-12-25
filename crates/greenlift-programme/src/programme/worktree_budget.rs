@@ -292,11 +292,12 @@ pub fn allowed(free: u64, floor: u64, footprint: u64, in_flight: usize) -> Optio
 }
 
 /// The running launches of every map of the repository `repo_key`: the
-/// newest record per (programme, ticket) that reads `Running`.
+/// newest record per (programme, ticket) that reads `Running`. A cluster
+/// launch takes no worktree here and is left out.
 pub fn in_flight(launches: &Path, repo_key: &str, now: i64) -> io::Result<usize> {
     let found = record::read_repository(launches, repo_key)?;
     let mut newest: BTreeMap<(String, String), record::LaunchRecord> = BTreeMap::new();
-    for one in found.records {
+    for one in found.records.into_iter().filter(|one| !one.cluster) {
         let key = (one.slug.clone(), one.ticket.clone());
         match newest.get(&key) {
             Some(kept) if kept.launched_at >= one.launched_at => {}
@@ -587,6 +588,7 @@ mod tests {
             resume: None,
             heartbeat: None,
             claimed_at: None,
+            cluster: false,
         }
     }
 
@@ -648,5 +650,14 @@ mod tests {
         assert_eq!(in_flight(launches, "k", now).expect("read"), 2);
         assert_eq!(in_flight(launches, "other", now).expect("read"), 1);
         assert_eq!(in_flight(&(*dir).join("none"), "k", now).expect("read"), 0);
+        // A launch into a cluster actor takes no worktree here; `actor`
+        // alone, a local `RELAIS_LAUNCHER`, still does.
+        let mut actor = records[1].clone();
+        actor.actor = true;
+        record::write(launches, &actor).expect("write");
+        assert_eq!(in_flight(launches, "k", now).expect("read"), 2);
+        actor.cluster = true;
+        record::write(launches, &actor).expect("write");
+        assert_eq!(in_flight(launches, "k", now).expect("read"), 1);
     }
 }

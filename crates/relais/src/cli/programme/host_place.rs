@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 
 use super::capacity::{no_slots_lines, read_load_gate, read_slots};
 use super::{claim_io, now_unix, CliError};
-use crate::cli::host_slots::{session_headroom, slot_settings, NoSlots};
+use crate::cli::host_slots::{cluster_sessions, session_headroom, slot_settings, NoSlots};
 
 /// How long a start waits for `starts.lock`.
 const STARTS_WAIT: Duration = Duration::from_secs(60);
@@ -152,13 +152,17 @@ pub(super) fn ask(
         Locked::Busy => return Ok(Asked::Refused(Refusal::StartsBusy)),
         Locked::Interrupted(signal) => return Ok(Asked::Interrupted(signal)),
     };
+    let (in_cluster, records_warning) = cluster_sessions(state_dir);
     let sessions = store
-        .live_work_claims_without(key, id, now_unix())
+        .live_work_claims_without(key, id, now_unix(), &in_cluster)
         .map_err(claim_io)?;
     let (settings, settings_warning) = slot_settings();
     let slots = read_slots(&settings);
     let (headroom, headroom_warning) = session_headroom(&settings);
-    for line in [settings_warning, headroom_warning].into_iter().flatten() {
+    for line in [settings_warning, headroom_warning, records_warning]
+        .into_iter()
+        .flatten()
+    {
         eprintln!("{line}");
     }
     let host = HostReading {

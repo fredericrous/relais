@@ -20,6 +20,10 @@ const PAGE_SIZE: usize = 50;
 /// A list still full after this many pages is cut.
 const MAX_PAGES: usize = 200;
 
+/// The fields `gh` is asked of a pull request.
+const GH_PR_FIELDS: &str = "number,state,headRefName,headRefOid,isDraft,mergeable,url,body,\
+                            isCrossRepository,headRepository,headRepositoryOwner";
+
 const LIST_WALL: Duration = Duration::from_secs(120);
 const FORGE_WALL: Duration = Duration::from_secs(60);
 const CHECKS_WALL: Duration = Duration::from_secs(120);
@@ -166,6 +170,8 @@ pub struct PullRequest {
     pub body: String,
     /// Its head is in another repository (a fork).
     pub cross_repository: bool,
+    /// `owner/name` of the head's repository; `None` when it is gone.
+    pub head_repo: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -190,6 +196,20 @@ struct GhPr {
     url: String,
     body: String,
     is_cross_repository: bool,
+    #[serde(default)]
+    head_repository: Option<GhRepository>,
+    #[serde(default)]
+    head_repository_owner: Option<GhOwner>,
+}
+
+#[derive(Deserialize)]
+struct GhRepository {
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct GhOwner {
+    login: String,
 }
 
 impl From<GhPr> for PullRequest {
@@ -212,6 +232,11 @@ impl From<GhPr> for PullRequest {
             url: pr.url,
             body: pr.body,
             cross_repository: pr.is_cross_repository,
+            head_repo: pr
+                .head_repository_owner
+                .zip(pr.head_repository)
+                .filter(|(owner, repo)| !owner.login.is_empty() && !repo.name.is_empty())
+                .map(|(owner, repo)| format!("{}/{}", owner.login, repo.name)),
         }
     }
 }
@@ -223,6 +248,13 @@ struct FjHead {
     label: String,
     sha: String,
     repo_id: i64,
+    #[serde(default)]
+    repo: Option<FjRepo>,
+}
+
+#[derive(Deserialize)]
+struct FjRepo {
+    full_name: String,
 }
 
 #[derive(Deserialize)]
@@ -273,6 +305,7 @@ impl From<FjPr> for PullRequest {
             url: pr.html_url,
             body: pr.body.unwrap_or_default(),
             cross_repository: pr.head.repo_id != pr.base.repo_id,
+            head_repo: pr.head.repo.map(|repo| repo.full_name),
         }
     }
 }
@@ -466,7 +499,7 @@ impl<'a> Forge<'a> {
             "--limit",
             &limit,
             "--json",
-            "number,state,headRefName,headRefOid,isDraft,mergeable,url,body,isCrossRepository",
+            GH_PR_FIELDS,
         ];
         let listed: Vec<GhPr> = self.json(operation, ("gh", &args), LIST_WALL)?;
         if listed.len() >= GH_LIMIT {
@@ -495,6 +528,44 @@ impl<'a> Forge<'a> {
             operation,
             limit: MAX_PAGES * PAGE_SIZE,
         })
+    }
+
+    /// Pull request `number`; `None` when the forge has none of that
+    /// number.
+    pub fn pull_request(&self, number: u64) -> Result<Option<PullRequest>, ForgeError> {
+        let slug = self.slug();
+        let read = match self.remote.kind {
+            ForgeKind::Github => {
+                let number = number.to_string();
+                let args = [
+                    "pr",
+                    "view",
+                    &number,
+                    "--repo",
+                    &slug,
+                    "--json",
+                    GH_PR_FIELDS,
+                ];
+                self.json::<GhPr>("gh pr view", ("gh", &args), FORGE_WALL)
+                    .map(PullRequest::from)
+            }
+            ForgeKind::Forgejo => {
+                let path = format!("{slug}/pulls/{number}");
+                self.curl::<FjPr>("forgejo pull", &path)
+                    .map(PullRequest::from)
+            }
+        };
+        match read {
+            Ok(pr) => Ok(Some(pr)),
+            // `curl --fail` and `gh` say a missing one only in words.
+            Err(ForgeError::Run { detail, .. })
+                if detail.contains("returned error: 404")
+                    || detail.contains("Could not resolve to a PullRequest") =>
+            {
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
     }
 
     /// Opens a pull request of `head` into `base`; its number and URL.

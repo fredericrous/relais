@@ -13,8 +13,8 @@ use super::queue::{Halt, Kept, Readied};
 use super::reads;
 use super::steps::Next;
 use super::{
-    dir_text, interrupt_pending, DriveArgs, MainCi, Pass, PassBudget, PassDisk, Ranks, Relais,
-    Report,
+    dir_text, interrupt_pending, DriveArgs, MainCi, Pass, PassBudget, PassCluster, PassDisk, Ranks,
+    Relais, Report, TicketPlace,
 };
 use greenlift_core::procs::LockFile;
 use greenlift_programme::programme::budget;
@@ -196,16 +196,14 @@ pub(super) fn prepare<'a>(
         slug,
         &dir_text(&programme_dir),
     )?;
+    let tickets = tickets.map_err(programme_error)?;
+    let (main_red_guard, cluster) = machine_parts(&loaded, &tickets, &state.open, &state.repo);
     let guard = main_red::Guard {
         ci,
         env: &process_env,
-        // An unreadable machine.toml leaves the guard to its default; every
-        // command that needs the file reports it.
-        machine: super::super::super::ctx::load_machine()
-            .ok()
-            .and_then(|machine| machine.drive.main_red_guard),
+        machine: main_red_guard,
         root: loaded.root.clone(),
-        tickets: tickets.map_err(programme_error)?,
+        tickets,
         reads: std::cell::RefCell::new(BTreeMap::new()),
     };
     let mut pass = Pass {
@@ -249,6 +247,7 @@ pub(super) fn prepare<'a>(
         ended: Vec::new(),
         budget: pass_budget,
         main_red: Some(guard),
+        cluster,
         report,
         reads: Box::new(InProcess {
             gate,
@@ -301,6 +300,55 @@ fn signalled_or(error: ProgrammeError) -> CliError {
     } else {
         programme_error(error)
     }
+}
+
+/// What the pass takes from machine.toml: the main-red guard's setting and
+/// what it knows of cluster starts. An unreadable file leaves the guard to
+/// its default and no ticket eligible for the cluster; every command that
+/// needs the file reports it.
+fn machine_parts(
+    loaded: &Programme,
+    guarded: &BTreeMap<String, main_red::GuardTicket>,
+    open: &BTreeMap<String, String>,
+    repo: &str,
+) -> (Option<bool>, PassCluster) {
+    let (main_red_guard, launchers) = match super::super::super::ctx::load_machine() {
+        Ok(machine) => (machine.drive.main_red_guard, machine.drive.cluster),
+        Err(_) => (None, BTreeMap::new()),
+    };
+    let cluster = PassCluster {
+        launchers,
+        tickets: ticket_places(loaded, guarded, open, repo),
+        ..PassCluster::default()
+    };
+    (main_red_guard, cluster)
+}
+
+/// Each open ticket's `place` and, when it names any, repositories, with the
+/// map's own checkout under the name the launcher table uses.
+fn ticket_places(
+    loaded: &Programme,
+    guarded: &BTreeMap<String, main_red::GuardTicket>,
+    open: &BTreeMap<String, String>,
+    repo: &str,
+) -> BTreeMap<String, TicketPlace> {
+    let own = loaded.default_repo();
+    loaded
+        .tickets
+        .iter()
+        .filter(|(id, _)| open.contains_key(*id))
+        .map(|(id, ticket)| {
+            let repos = ticket.repos.as_ref().and(guarded.get(id)).map(|guarded| {
+                guarded
+                    .repos
+                    .iter()
+                    .map(|name| if *name == own { repo } else { name }.to_string())
+                    .collect()
+            });
+            let place = ticket.place;
+            (id.clone(), TicketPlace { place, repos })
+        })
+        .collect()
 }
 
 /// The open tickets in the factory lane, by their own `lane` or the map's.

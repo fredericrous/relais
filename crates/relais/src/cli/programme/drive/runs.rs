@@ -278,7 +278,7 @@ impl Pass<'_> {
             eprintln!("relais: {}: {line}", self.slug);
             self.report.say(line);
         }
-        let changed = self.drop_closed_releases() || changed;
+        let changed = self.drop_closed_releases() | self.drop_cluster_memo() || changed;
         let before = self.events.events.len();
         let listed = &self.listed;
         self.events
@@ -300,6 +300,18 @@ impl Pass<'_> {
             .released
             .retain(|ticket, _| !closed.contains(ticket));
         self.events.released.len() != before
+    }
+
+    /// Drops what the cluster starts remember of closed tickets and of
+    /// sessions no longer listed; true when something was dropped.
+    fn drop_cluster_memo(&mut self) -> bool {
+        let memo = &mut self.events.cluster;
+        let before = (memo.failed.len(), memo.ships.len());
+        let closed = &self.closed;
+        memo.failed.retain(|ticket, _| !closed.contains(ticket));
+        let listed = &self.listed;
+        memo.ships.retain(|session, _| listed.contains(session));
+        before != (memo.failed.len(), memo.ships.len())
     }
 
     /// A launch that reported `HELD budget` while its ticket is open: the
@@ -404,7 +416,9 @@ impl Pass<'_> {
     fn forget_closed(&mut self) {
         let launches = record::launches_dir(&self.state_dir);
         for (session_id, ticket, launched_at) in std::mem::take(&mut self.over) {
-            let unfolded = self.done.contains(&session_id)
+            // A pull request still to ship keeps its record too (t58).
+            let unfolded = (self.done.contains(&session_id)
+                || self.events.cluster.ships.contains_key(&session_id))
                 && self
                     .events
                     .events

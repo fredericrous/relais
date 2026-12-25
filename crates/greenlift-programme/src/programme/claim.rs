@@ -803,11 +803,39 @@ mod tests {
         let fixture = fixture("host-count");
         write_work(&fixture.store, "p", "t1", "s1", NOW);
         write_work(&fixture.store, "q", "t1", "s2", NOW);
-        assert_eq!(fixture.store.live_work_claims(NOW).unwrap(), 2);
+        assert_eq!(
+            fixture
+                .store
+                .live_work_claims(NOW, &BTreeSet::new())
+                .unwrap(),
+            2
+        );
+        // A session in a cluster actor is not one of this host's.
+        let cluster = BTreeSet::from(["s2".to_string()]);
+        assert_eq!(fixture.store.live_work_claims(NOW, &cluster).unwrap(), 1);
+        assert_eq!(
+            fixture
+                .store
+                .live_work_claims_without(&key_of("p"), "t1", NOW, &cluster)
+                .unwrap(),
+            0
+        );
         let expired = NOW + WORK_HOLD_SECS + 1;
-        assert_eq!(fixture.store.live_work_claims(expired).unwrap(), 0);
+        assert_eq!(
+            fixture
+                .store
+                .live_work_claims(expired, &BTreeSet::new())
+                .unwrap(),
+            0
+        );
         fixture.store.mark_ended("s2", NOW).unwrap();
-        assert_eq!(fixture.store.live_work_claims(NOW).unwrap(), 1);
+        assert_eq!(
+            fixture
+                .store
+                .live_work_claims(NOW, &BTreeSet::new())
+                .unwrap(),
+            1
+        );
     }
 
     #[test]
@@ -818,7 +846,7 @@ mod tests {
         let without = |id| {
             fixture
                 .store
-                .live_work_claims_without(&key_of("p"), id, NOW)
+                .live_work_claims_without(&key_of("p"), id, NOW, &BTreeSet::new())
                 .unwrap()
         };
         assert_eq!(without("t1"), 1);
@@ -837,7 +865,7 @@ mod tests {
             std::fs::set_permissions(repository, std::fs::Permissions::from_mode(mode)).unwrap();
         };
         chmod(0o600);
-        let counted = fixture.store.live_work_claims(NOW);
+        let counted = fixture.store.live_work_claims(NOW, &BTreeSet::new());
         chmod(0o700);
         assert!(counted.is_err(), "{counted:?}");
     }

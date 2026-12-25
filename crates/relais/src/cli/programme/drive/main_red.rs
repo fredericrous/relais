@@ -587,6 +587,7 @@ mod tests {
                 ended: Vec::new(),
                 budget: PassBudget::default(),
                 main_red: Some(guard),
+                cluster: Default::default(),
                 report: &mut report,
             };
             pass.guard_main_red();
@@ -1083,6 +1084,7 @@ mod tests {
                 ended: Vec::new(),
                 budget: PassBudget::default(),
                 main_red: Some(guard),
+                cluster: Default::default(),
                 report: &mut report,
             };
             let decision = pass.decide("k");
