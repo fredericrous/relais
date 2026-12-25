@@ -285,7 +285,8 @@ ask for its branch on origin. All are to be settled before the PR. Phase 3 stays
 unticked and the Observed column empty until then:
 
 All ten were settled on 2026-12-25 in `fix(programme): stranded review
-findings`, each with a test where it changes behaviour: 1 `Halt::Unsafe` and
+findings` and round 2 below, with a test where it changes behaviour, except
+those round 2 names as not tested: 1 `Halt::Unsafe` and
 `Outcome::Unsafe`, reported, exit 1, matched exhaustively; 2 a hold or a page is
 recorded only after its line is appended; 3 a `finish` over the daily cap holds
 no launch; 4 an unlistable maps directory takes no other map's branch; 5 a dry
@@ -326,6 +327,26 @@ the rest is in the Decision log.
     `probe.rs:379`, `notify.rs:745`), the discard reason to put on the
     discard's line (`act.rs:332`), the `run_events` comment, and the open ticket's hold keyed
     without its head, for the Decision log.
+
+### Delta round 2
+
+Tree `658d04589594`, 2026-12-25: implementation-review (opus), backend,
+lang:rust, unix and tui (sonnet), all `approve-with-changes`, no rework. Fixed in
+`fix(programme): stranded review, round 2`: the listing tells a repository
+not read (`Not every repository was read in full`) from a pass that stopped
+early (`Stopped early`), and a failed step or lost line from neither;
+`driven_slugs` is `None`, so `follow-ups` takes no other map's branch, when the
+listing fails or a worktree's maps are out of files; a dry run fetches with
+`--no-prune`, and `--help` says it only fetches; every `next:` command quotes the
+name and keeps `--root`, and a `gh` or board failure names that tool; the page
+puts the release sentence on its own line; no `not safe: … failed:` double
+prefix; the lock, `--yes` and first-signal lines; the `--help` summary line;
+`OnceCell` for the driven cache, an exhaustive match for the places, a simpler
+`wrapped`; the rebase abort's comment on its line. Tests added: `page_lost`
+(`a_lost_page_is_paged_by_the_next_failed_pass`), `said_hold`, the stopped
+listing. Not tested: the failed-listing path of `driven_slugs`, the dry run's
+`--no-prune` and the first-signal line, each a one-line branch; a torn
+`events.jsonl` line on a full disk (backend, to check by hand).
 
 To check by hand: whether `greengate land --force` pins its lease to the judged
 head; a SIGTERM during a real rebase; a rebase land whose read-back fails.

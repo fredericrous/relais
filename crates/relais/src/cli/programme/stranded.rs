@@ -18,6 +18,7 @@ use greenlift_programme::programme::model::MapStatus;
 use greenlift_programme::programme::orchestrator;
 use greenlift_programme::programme::stranded::ledger::Ledger;
 use greenlift_programme::programme::stranded::spawn;
+use greenlift_programme::programme::watch::roots::shell_quote;
 use greenlift_programme::programme::Effects;
 
 use super::check::load_listed;
@@ -39,6 +40,8 @@ pub(crate) struct StrandedArgs<'a> {
 
 /// What every repository's pass reads.
 struct Context {
+    /// The `--root` given, said again in each command to run next.
+    root: Option<PathBuf>,
     state_dir: PathBuf,
     home: PathBuf,
     floor: u64,
@@ -58,6 +61,17 @@ impl Context {
         if !self.quiet {
             eprintln!("relais: stranded: {line}");
         }
+    }
+
+    /// The dry run of one repository, under the same root.
+    fn dry_run_again(&self, name: &str) -> String {
+        let root = self.root.as_ref().map_or_else(String::new, |root| {
+            format!(" --root {}", shell_quote(&root.display().to_string()))
+        });
+        format!(
+            "relais programme stranded --dry-run{root} --repo {}",
+            shell_quote(name)
+        )
     }
 
     fn ledger_path(&self) -> PathBuf {
@@ -124,9 +138,9 @@ struct Selected {
 
 /// `repo` when it holds an approved or standing map whose pause does not
 /// hold; `true` when a map of it could not be read.
-fn select(gate: &Gate, repo: &Path) -> (Option<Selected>, bool) {
+fn select(context: &Context, gate: &Gate, repo: &Path) -> (Option<Selected>, bool) {
     let name = name_of(repo);
-    let next = format!("relais programme stranded --dry-run --repo {name}");
+    let next = context.dry_run_again(&name);
     let listed = match load::programmes_of(gate, repo) {
         Ok(listed) => listed,
         Err(error) => {
@@ -189,8 +203,8 @@ fn lock(context: &Context) -> Result<Option<LockFile>, CliError> {
                 pid => pid,
             };
             eprintln!(
-                "relais: stranded already running (pid {pid}); \
-                 when the tick started it, its log is {}",
+                "relais: stranded: another pass is running (pid {pid}); wait for it, \
+                 or list with --dry-run\nwhen the tick started it, its log is {}",
                 spawn::log_path(&context.state_dir).display()
             );
             Ok(None)
@@ -208,10 +222,7 @@ fn say_at_first_signal() {
         while interrupt::pending().is_none() {
             std::thread::sleep(std::time::Duration::from_millis(200));
         }
-        eprintln!(
-            "relais: stranded: stopping once the step under way ends; \
-             a second one ends relais at once"
-        );
+        eprintln!("relais: stranded: stopping after this step; the same signal again quits now");
     });
 }
 
@@ -220,7 +231,7 @@ pub(crate) fn stranded_command(args: &StrandedArgs<'_>) -> Result<CliOutcome, Cl
     if args.effects == Effects::Write && !args.yes && !args.from_tick {
         return Err(CliError::Usage {
             detail: "this pass pushes, opens pull requests and merges; \
-                     run `relais programme stranded --dry-run` to list, then add --yes"
+                     run it again with --dry-run to list, then with --yes"
                 .into(),
         });
     }
@@ -228,6 +239,7 @@ pub(crate) fn stranded_command(args: &StrandedArgs<'_>) -> Result<CliOutcome, Cl
     interrupt::defer().map_err(io_error)?;
     say_at_first_signal();
     let context = Context {
+        root: args.root.map(Path::to_path_buf),
         state_dir: greenlift_core::paths::state_dir().map_err(CliError::Home)?,
         home: PathBuf::from(
             std::env::var_os("HOME").ok_or_else(|| io_error("HOME is not set; set HOME"))?,
@@ -250,29 +262,38 @@ pub(crate) fn stranded_command(args: &StrandedArgs<'_>) -> Result<CliOutcome, Cl
     let mut rows = Vec::new();
     let mut failed = false;
     let mut stopped = false;
+    let mut partly = false;
     for repo in repos {
         if context.should_stop() {
             context.say("stopped; no further step starts");
             stopped = true;
             break;
         }
-        let (selected, unread) = select(gate, &repo);
+        let (selected, unread) = select(&context, gate, &repo);
         failed |= unread;
+        partly |= unread;
         let Some(selected) = selected else {
             continue;
         };
         let done = repository::pass(&context, &selected, &mut ledger);
         rows.extend(done.rows);
         failed |= done.failed;
+        partly |= done.unread;
         if done.ledger_lost {
             stopped = true;
             break;
         }
     }
-    let complete = !failed && !stopped && !context.should_stop();
+    let read = if stopped || context.should_stop() {
+        listing::Read::Stopped
+    } else if partly {
+        listing::Read::Partly
+    } else {
+        listing::Read::Full
+    };
     match args.format {
         Format::Json => print_stdout(&format!("{}\n", listing::json(&rows)))?,
-        Format::Text => print_stdout(&listing::text(&rows, args.effects, complete))?,
+        Format::Text => print_stdout(&listing::text(&rows, args.effects, read))?,
     }
     if let Some(signal) = interrupt::pending() {
         eprintln!("relais: interrupted; no further step was started");

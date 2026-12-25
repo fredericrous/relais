@@ -13,6 +13,7 @@ use greenlift_programme::programme::stranded::intake::{self, Standing};
 use greenlift_programme::programme::stranded::ledger::Ledger;
 use greenlift_programme::programme::stranded::probe::ticket_of;
 use greenlift_programme::programme::stranded::Step;
+use std::cell::OnceCell;
 use std::collections::BTreeSet;
 
 /// The map that takes the branches no other driven map of the repository does.
@@ -118,9 +119,9 @@ impl Pass<'_> {
             self.listed
                 .insert(drive::finish_key(&one.branch, &one.head));
         }
-        let mut driven = None;
+        let driven = OnceCell::new();
         for one in &stranded.entries {
-            if one.step != Step::NeedSession || !self.finishes(&one.branch, &mut driven) {
+            if one.step != Step::NeedSession || !self.finishes(&one.branch, &driven) {
                 continue;
             }
             let event = Event {
@@ -143,17 +144,17 @@ impl Pass<'_> {
         }
     }
 
-    /// Whether this map finishes `branch`. `driven` caches the slugs of the
-    /// repository's driven maps, read only by the `follow-ups` map; `None`
-    /// inside when no map of the repository could be listed, and then no
-    /// other map's branch is taken.
-    fn finishes(&self, branch: &str, driven: &mut Option<Option<BTreeSet<String>>>) -> bool {
+    /// Whether this map finishes `branch`. `driven` holds the slugs of the
+    /// repository's driven maps, read once and only by the `follow-ups` map;
+    /// `None` inside when they are not all known, and then no other map's
+    /// branch is taken.
+    fn finishes(&self, branch: &str, driven: &OnceCell<Option<BTreeSet<String>>>) -> bool {
         match ticket_of(branch) {
             Some((slug, id)) if slug == self.slug => !self.open.contains(id),
             Some((slug, _)) => {
                 self.slug == FOLLOW_UPS
                     && driven
-                        .get_or_insert_with(|| self.driven_slugs())
+                        .get_or_init(|| self.driven_slugs())
                         .as_ref()
                         .is_some_and(|slugs| !slugs.contains(slug))
             }
@@ -163,42 +164,24 @@ impl Pass<'_> {
 
     /// The repository's approved or standing, unpaused maps. A map that cannot
     /// be read counts as driven, so its branches wait for a pass that reads it;
-    /// `None` when not even the directory of maps can be listed.
+    /// `None` when the maps cannot all be listed (a failed listing, or a
+    /// worktree's maps out of files), since a map missing from the set would
+    /// hand its branches to `follow-ups`.
     fn driven_slugs(&self) -> Option<BTreeSet<String>> {
-        let repo_dir = &self.disk.repo_dir;
-        let listed = match load::programmes_of(self.gate, repo_dir) {
+        let listed = match load::programmes_of(self.gate, &self.disk.repo_dir) {
             Ok(listed) => listed,
             Err(error) => {
                 eprintln!("relais: {}: {error}", self.slug);
-                // Nothing is known of any map: every one on disk counts.
-                let maps = repo_dir.join("docs/programmes");
-                let entries = match maps.read_dir() {
-                    Ok(entries) => entries,
-                    Err(cause) => {
-                        eprintln!("relais: {}: {}: {cause}", self.slug, maps.display());
-                        return None;
-                    }
-                };
-                let mut slugs = BTreeSet::new();
-                for entry in entries {
-                    match entry {
-                        Ok(entry) => {
-                            slugs.insert(entry.file_name().to_string_lossy().into_owned());
-                        }
-                        Err(cause) => {
-                            eprintln!("relais: {}: {}: {cause}", self.slug, maps.display());
-                            return None;
-                        }
-                    }
-                }
-                return Some(slugs);
+                return None;
             }
         };
+        if !listed.out_of_files.is_empty() {
+            return None;
+        }
         let today = chrono::Local::now().date_naive();
         let unread = listed
             .unreadable
             .iter()
-            .chain(&listed.out_of_files)
             .filter_map(|dir| dir.file_name())
             .map(|name| name.to_string_lossy().into_owned());
         let at_work = listed.found.iter().filter(|found| {

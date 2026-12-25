@@ -322,7 +322,7 @@ fn stranded_held_page(event: &Value) -> Option<(String, String)> {
         } else {
             url
         };
-        text.push_str(&format!("\n{look}; {release}"));
+        text.push_str(&format!("\n{look}\n{release}"));
     } else {
         text.push_str(&format!("\n{release}"));
     }
@@ -757,7 +757,7 @@ add a pause to docs/programmes/p/map.md, then remove it\nclaude --resume r1"
         let github = held("url", "https://github.com/a/b/pull/1");
         assert_eq!(
             github.text,
-            "HELD relais chore/x - held: ask\ngh pr view https://github.com/a/b/pull/1; \
+            "HELD relais chore/x - held: ask\ngh pr view https://github.com/a/b/pull/1\n\
              remove the held: line to release it"
         );
         assert_eq!(
@@ -767,7 +767,7 @@ add a pause to docs/programmes/p/map.md, then remove it\nclaude --resume r1"
         let forgejo = held("url", "https://git.example.org/a/b/pulls/1");
         assert_eq!(
             forgejo.text,
-            "HELD relais chore/x - held: ask\nhttps://git.example.org/a/b/pulls/1; \
+            "HELD relais chore/x - held: ask\nhttps://git.example.org/a/b/pulls/1\n\
              remove the held: line to release it"
         );
         assert_eq!(

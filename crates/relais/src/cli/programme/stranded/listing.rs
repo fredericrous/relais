@@ -121,31 +121,41 @@ fn wrapped(lead: &str, items: &[String]) -> String {
     const WIDTH: usize = 80;
     let mut out = String::new();
     let mut line = lead.to_string();
+    // The line holds only its indent.
+    let mut fresh = false;
     for (at, item) in items.iter().enumerate() {
-        let piece = if at + 1 == items.len() {
-            format!("{item}.")
-        } else {
-            format!("{item};")
-        };
-        let gap = usize::from(!line.trim().is_empty());
-        if line.chars().count() + gap + piece.chars().count() > WIDTH && !line.trim().is_empty() {
-            out.push_str(line.trim_end());
+        let end = if at + 1 == items.len() { '.' } else { ';' };
+        let piece = format!("{item}{end}");
+        if !fresh && line.chars().count() + 1 + piece.chars().count() > WIDTH {
+            out.push_str(&line);
             out.push('\n');
             line = "  ".to_string();
-        } else if gap == 1 && !line.ends_with(' ') {
+            fresh = true;
+        }
+        if !fresh {
             line.push(' ');
         }
         line.push_str(&piece);
+        fresh = false;
     }
-    out.push_str(line.trim_end());
+    out.push_str(&line);
     out.push('\n');
     out
 }
 
+/// How much of the repositories the pass read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Read {
+    Full,
+    /// A repository, or a map of one, could not be read.
+    Partly,
+    /// A signal, the stop file or a lost ledger ended the pass early.
+    Stopped,
+}
+
 /// The listing: one group per class, then the lines counting them all. A live
-/// or unknown owner is only counted. `complete` is false when a repository was
-/// not read in full or the pass stopped early.
-pub(super) fn text(rows: &[Row], effects: Effects, complete: bool) -> String {
+/// or unknown owner is only counted.
+pub(super) fn text(rows: &[Row], effects: Effects, read: Read) -> String {
     let mut groups: BTreeMap<(u8, String), Vec<&Row>> = BTreeMap::new();
     for row in rows {
         let key = (rank(row.class.step()), words(&row.class));
@@ -179,15 +189,16 @@ pub(super) fn text(rows: &[Row], effects: Effects, complete: bool) -> String {
         }
     }
     if counts.is_empty() {
-        counts.push(if complete {
-            "no branch".to_string()
-        } else {
-            "no branch listed".to_string()
+        counts.push(match read {
+            Read::Full => "no branch".to_string(),
+            Read::Partly | Read::Stopped => "no branch listed".to_string(),
         });
     }
     out.push_str(&wrapped("stranded:", &counts));
-    if !complete {
-        out.push_str("Not every repository was read in full: stderr says which.\n");
+    match read {
+        Read::Full => {}
+        Read::Partly => out.push_str("Not every repository was read in full: stderr says which.\n"),
+        Read::Stopped => out.push_str("Stopped early: not every repository was read.\n"),
     }
     out.push_str("Branches older than 14 days are not read.\n");
     out
@@ -269,21 +280,22 @@ stranded: no PR 1; green, contains the base 2; live owner 1; owner unknown 1;
   held 1; red checks 1.
 Branches older than 14 days are not read.
 ";
-        let listed = text(&rows(), Effects::DryRun, true);
+        let listed = text(&rows(), Effects::DryRun, Read::Full);
         assert_eq!(listed, expected);
         assert!(listed.lines().all(|line| line.chars().count() <= 80));
-        assert!(text(&rows(), Effects::Write, true).contains("(2) -> merge\n"));
+        assert!(text(&rows(), Effects::Write, Read::Full).contains("(2) -> merge\n"));
     }
 
     #[test]
     fn an_empty_listing_after_a_failed_read_does_not_say_no_branch() {
         assert_eq!(
-            text(&[], Effects::DryRun, false),
+            text(&[], Effects::DryRun, Read::Partly),
             "stranded: no branch listed.\n\
              Not every repository was read in full: stderr says which.\n\
              Branches older than 14 days are not read.\n"
         );
-        assert!(text(&[], Effects::DryRun, true).starts_with("stranded: no branch.\n"));
+        assert!(text(&[], Effects::DryRun, Read::Full).starts_with("stranded: no branch.\n"));
+        assert!(text(&[], Effects::DryRun, Read::Stopped).contains("\nStopped early: "));
     }
 
     #[test]

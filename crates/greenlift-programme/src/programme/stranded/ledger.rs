@@ -448,6 +448,8 @@ mod tests {
         assert!(repo.first_hold("x", "1", "held: ask"));
         assert!(repo.first_hold("x", "2", "dirty"));
         assert!(repo.first_hold("y", "1", "dirty"));
+        assert!(repo.said_hold("y", "1", "dirty"));
+        assert!(!repo.said_hold("y", "2", "dirty"));
     }
 
     #[test]
@@ -481,5 +483,15 @@ mod tests {
             (Some(42), 0)
         );
         assert!(!repo.pass_failed());
+    }
+
+    #[test]
+    fn a_lost_page_is_paged_by_the_next_failed_pass() {
+        let mut repo = Repository::default();
+        assert!(!repo.pass_failed());
+        assert!(!repo.pass_failed());
+        assert!(repo.pass_failed());
+        repo.page_lost();
+        assert!(repo.pass_failed());
     }
 }

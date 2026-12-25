@@ -32,6 +32,8 @@ const BOARD_WALL: Duration = Duration::from_secs(10 * 60);
 pub(super) struct Done {
     pub(super) rows: Vec<Row>,
     pub(super) failed: bool,
+    /// The repository could not be read.
+    pub(super) unread: bool,
     /// The ledger could not be stored: no further step starts.
     pub(super) ledger_lost: bool,
 }
@@ -61,10 +63,11 @@ fn output(
 fn board(context: &Context, selected: &Selected) -> Result<Vec<BoardBranch>, String> {
     let name = &selected.name;
     context.say(&format!("{name}: fetching origin"));
-    // A dry run changes no ref but what a fetch adds: it prunes none.
+    // A dry run changes no ref but what a fetch adds: it prunes none, whatever
+    // `fetch.prune` says.
     let fetch: &[&str] = match context.effects {
         Effects::Write => &["fetch", "origin", "--prune"],
-        Effects::DryRun => &["fetch", "origin"],
+        Effects::DryRun => &["fetch", "origin", "--no-prune"],
     };
     output(selected, ("git", fetch), FETCH_WALL)?;
     context.say(&format!("{name}: reading the board"));
@@ -142,20 +145,19 @@ fn store(
 
 /// What to run to see the read that failed: the tool itself when the reason
 /// names one, rather than this pass again.
-fn read_again(selected: &Selected, reason: &str) -> String {
+fn read_again(context: &Context, selected: &Selected, reason: &str) -> String {
     let dir = shell_quote(&selected.dir.display().to_string());
-    if reason.starts_with("greenbelay") {
+    if reason.starts_with("greenbelay") || reason.contains("board") {
         format!(
             "greenbelay board --repo {} --since 14d --json",
             shell_quote(&selected.name)
         )
     } else if reason.starts_with("git") {
         format!("git -C {dir} fetch origin")
+    } else if reason.starts_with("gh") {
+        format!("(cd {dir} && gh pr list --state all --limit 5)")
     } else {
-        format!(
-            "relais programme stranded --dry-run --repo {}",
-            shell_quote(&selected.name)
-        )
+        context.dry_run_again(&selected.name)
     }
 }
 
@@ -169,10 +171,11 @@ fn unread(
     repository: &mut Repository,
 ) -> Done {
     let name = selected.name.as_str();
-    let next = read_again(selected, reason);
+    let next = read_again(context, selected, reason);
     say_failure(name, None, reason, &next);
     let mut done = Done {
         failed: true,
+        unread: true,
         ..Done::default()
     };
     if context.effects == Effects::DryRun {
@@ -369,14 +372,14 @@ fn steps(
     let report = pass::run(&actor, branches, repository, options, hooks);
     let mut done = Done::default();
     for (branch, why) in lost_events {
-        let next = format!("relais programme stranded --dry-run --repo {name}");
+        let next = context.dry_run_again(name);
         say_failure(name, Some(&branch), &why, &next);
         done.failed = true;
     }
     let report = match report {
         Ok(report) => report,
         Err(error) => {
-            let next = format!("relais programme stranded --dry-run --repo {name}");
+            let next = context.dry_run_again(name);
             say_failure(name, None, &error.to_string(), &next);
             done.failed = true;
             done.ledger_lost = true;

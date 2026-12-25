@@ -55,6 +55,19 @@ impl fmt::Display for Halt {
     }
 }
 
+impl Halt {
+    /// What happened, without the variant's word.
+    pub fn reason(&self) -> &str {
+        match self {
+            Self::Refused(why)
+            | Self::Unsafe(why)
+            | Self::NotYet(why)
+            | Self::Failed(why)
+            | Self::NeedsSession(why) => why,
+        }
+    }
+}
+
 impl std::error::Error for Halt {}
 
 impl From<ForgeError> for Halt {
@@ -151,7 +164,8 @@ impl Actor<'_> {
             }
         }
         // A head that cannot be read is not known to stand.
-        let unread = |halt: Halt| Halt::Unsafe(format!("its head cannot be read: {halt}"));
+        let unread =
+            |halt: Halt| Halt::Unsafe(format!("its head cannot be read: {}", halt.reason()));
         let local = self.local_head(&branch.name).map_err(unread)?;
         let origin = self
             .origin_head(self.repo_dir, &branch.name)
@@ -334,8 +348,7 @@ fn rebase_in(
     if out.code != 0 {
         let unmerged = ["diff", "--name-only", "--diff-filter=U"];
         let conflicts = actor.git(path, &unmerged, PROBE_WALL)?;
-        // The worktree is removed next whatever this says.
-        let _ = actor.git(path, &["rebase", "--abort"], REBASE_WALL);
+        let _ = actor.git(path, &["rebase", "--abort"], REBASE_WALL); // the worktree goes next
         let why = exit_line("git rebase", &out);
         return Err(if conflicts.is_empty() {
             Halt::Failed(why)

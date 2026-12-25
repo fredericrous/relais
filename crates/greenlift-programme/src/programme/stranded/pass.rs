@@ -228,10 +228,15 @@ impl Pass<'_, '_> {
             self.run(branch, step)?
         };
         // A step refused or not yet due leaves its place to the next branch.
-        if !matches!(
-            outcome,
-            Outcome::Refused(_) | Outcome::Unsafe(_) | Outcome::Nothing
-        ) {
+        let takes_place = match outcome {
+            Outcome::Refused(_) | Outcome::Unsafe(_) | Outcome::Nothing => false,
+            Outcome::Done
+            | Outcome::WouldDo
+            | Outcome::Deferred
+            | Outcome::Failed(_)
+            | Outcome::NeedsSession(_) => true,
+        };
+        if takes_place {
             if let Some(free) = self.places.of(step) {
                 *free -= 1;
             }

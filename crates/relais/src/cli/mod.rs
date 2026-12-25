@@ -1362,9 +1362,10 @@ pub(crate) enum ProgrammeCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Finish what gone sessions left, one step per branch: push it, open its
-    /// pull request, rerun cancelled checks, rebase, merge a reviewed green
-    /// one, or hold it with a reason. Reads every repository with an approved
+    /// Finish what gone sessions left, one step per branch
+    ///
+    /// Push it, open its pull request, rerun cancelled checks, rebase, merge a
+    /// reviewed green one, or hold it with a reason. Reads every repository with an approved
     /// or standing, unpaused map, and only branches the board saw in the last
     /// 14 days. A branch with a live or unknown owner is not touched. The tick
     /// runs it; by hand it goes only with `--yes`, and never prompts: run
@@ -1378,8 +1379,8 @@ pub(crate) enum ProgrammeCommand {
         /// The directory whose repositories hold the maps
         #[arg(long)]
         root: Option<PathBuf>,
-        /// List each branch's class; write nothing, take no lock and prune
-        /// no remote-tracking ref
+        /// List each branch's class; change no branch and take no lock (it
+        /// only fetches)
         #[arg(long, conflicts_with = "yes")]
         dry_run: bool,
         /// Push, open pull requests and merge: a hand run needs it
