@@ -2937,14 +2937,27 @@ fn a_wait_worded_otherwise_keeps_the_ordinary_backoff() {
 
 // t70: a signal ends a read probe at once; a claim runs to its end.
 
-/// A `git` that hangs, 60 s at most, when its parent's arguments match the
-/// shell pattern `FAKE_HANG`, until the file `let-go`. It logs every parent's
-/// arguments, and writes its pid before it hangs.
+/// A `git` that hangs, 60 s at most, until the file `let-go`: when its
+/// parent's arguments match the shell pattern `FAKE_HANG`, or when its own
+/// match `FAKE_HANG_SELF` while a file matches the glob `FAKE_HANG_LOCKS`.
+/// It logs every parent's arguments, and writes its pid before it hangs.
 const HANGING_GIT: &str = r#"#!/bin/sh
 args=$(ps -ww -o args= -p "$PPID")
 printf '%s\n' "$args" >> "$FAKE_DIR/parents"
+hang=
 case "$args" in
-  $FAKE_HANG)
+  $FAKE_HANG) hang=1 ;;
+esac
+if [ -n "$FAKE_HANG_SELF" ]; then
+  case "$*" in
+    $FAKE_HANG_SELF)
+      for lock in $FAKE_HANG_LOCKS; do
+        [ -e "$lock" ] && hang=1
+      done ;;
+  esac
+fi
+case "$hang" in
+  1)
     echo $$ >> "$FAKE_DIR/hung"
     tries=0
     while [ ! -e "$FAKE_DIR/let-go" ] && [ -d "$FAKE_DIR" ] && [ "$tries" -lt 600 ]; do
@@ -3014,6 +3027,18 @@ impl World {
     /// signals at their default (a background run inherits SIGINT ignored),
     /// and waits for a `git` to hang under `pattern`.
     fn held(&self, args: &[&str], pattern: &str, sweep_script: &Path) -> Held {
+        self.held_on(args, pattern, None, sweep_script)
+    }
+
+    /// [`World::held`], or with `own` (`FAKE_HANG_SELF`, `FAKE_HANG_LOCKS`)
+    /// a `git` that hangs on its own arguments while a lock file exists.
+    fn held_on(
+        &self,
+        args: &[&str],
+        pattern: &str,
+        own: Option<(&str, &str)>,
+        sweep_script: &Path,
+    ) -> Held {
         use std::os::unix::process::CommandExt;
         let real = std::env::split_paths(&std::env::var_os("PATH").expect("PATH"))
             .map(|dir| dir.join("git"))
@@ -3028,6 +3053,8 @@ impl World {
             .env("HOME", &self.root)
             .env("REAL_GIT", real)
             .env("FAKE_HANG", pattern)
+            .env("FAKE_HANG_SELF", own.map_or("", |(own, _)| own))
+            .env("FAKE_HANG_LOCKS", own.map_or("", |(_, locks)| locks))
             .env("RELAIS_SWEEP_SCRIPT", sweep_script)
             .stdin(Stdio::null())
             .stdout(file("stdout"))
@@ -3077,19 +3104,39 @@ impl World {
     }
 }
 
-/// `programme tick` signalled while the first map's `probe` hangs.
-fn a_signalled_tick_leaves(probe: &str, signal: libc::c_int, code: i32) {
-    let world = World::new(&format!("sig-{probe}"));
+/// What a signalled tick waits on: one of the pass's probes, or a git read
+/// the pass makes in its own process (t60).
+#[derive(Clone, Copy, PartialEq)]
+enum Hung {
+    Probe(&'static str),
+    OwnRead,
+}
+
+/// `programme tick` signalled while the first map's `hung` read hangs.
+fn a_signalled_tick_leaves(hung: Hung, signal: libc::c_int, code: i32) {
+    let name = match hung {
+        Hung::Probe(probe) => probe,
+        Hung::OwnRead => "own-read",
+    };
+    let world = World::new(&format!("sig-{name}"));
     world.set_maps(&[
         ("p", APPROVED, &[("t5", "")]),
         ("q", APPROVED, &[("t6", "")]),
     ]);
     let root = world.root.to_str().expect("utf8").to_string();
-    let mut held = world.held(
-        &["tick", "--root", &root],
-        &format!("*programme {probe} *"),
-        &world.root.join("no-sweep.py"),
-    );
+    let no_sweep = world.root.join("no-sweep.py");
+    let tick = ["tick", "--root", root.as_str()];
+    // p's branch heads, read by p's pass: its drive lock exists only then.
+    let locks = format!("{}/drive/*-p.lock", world.state.display());
+    let mut held = match hung {
+        Hung::Probe(probe) => world.held(&tick, &format!("*programme {probe} *"), &no_sweep),
+        Hung::OwnRead => world.held_on(
+            &tick,
+            "",
+            Some(("*for-each-ref*refs/heads/prog/p/*", &locks)),
+            &no_sweep,
+        ),
+    };
     let signalled = Instant::now();
     held.signal(signal);
     assert_eq!(held.exit_code(Duration::from_secs(10)), Some(code));
@@ -3101,32 +3148,41 @@ fn a_signalled_tick_leaves(probe: &str, signal: libc::c_int, code: i32) {
     let log = world.pass_logs();
     assert!(!log.contains("failed:"), "{log}");
     // A map cut in the walk is logged as a pass, one cut while prepared not.
-    let expected = if probe == "capacity" {
+    let expected = if hung == Hung::Probe("capacity") {
         " pass "
     } else {
         "skipped: interrupted"
     };
     assert!(log.contains(expected), "{log}\n{said}");
+    // q is never prepared: no pass of q is logged, and no probe of q ran.
+    let q_logged = std::fs::read_dir(world.state.join("drive"))
+        .expect("drive")
+        .flatten()
+        .any(|entry| {
+            entry.file_name().to_string_lossy().ends_with("-q")
+                && entry.path().join("pass.log").exists()
+        });
+    assert!(!q_logged, "{log}");
     let parents = world.parents();
-    let second = parents.lines().find(|line| {
-        line.contains(&format!("programme {probe} ")) && line.contains("programmes/q")
-    });
+    let second = parents
+        .lines()
+        .find(|line| line.contains("programme ") && line.contains("programmes/q"));
     assert_eq!(second, None, "{parents}");
 }
 
 #[test]
-fn a_sigterm_during_launches_ends_the_tick_at_once() {
-    a_signalled_tick_leaves("launches", libc::SIGTERM, 143);
+fn a_sigterm_during_the_pass_s_own_git_read_ends_the_tick_at_once() {
+    a_signalled_tick_leaves(Hung::OwnRead, libc::SIGTERM, 143);
 }
 
 #[test]
-fn a_sigint_during_frontier_ends_the_tick_at_once() {
-    a_signalled_tick_leaves("frontier", libc::SIGINT, 130);
+fn a_sigint_during_the_pass_s_own_git_read_ends_the_tick_at_once() {
+    a_signalled_tick_leaves(Hung::OwnRead, libc::SIGINT, 130);
 }
 
 #[test]
 fn a_sigterm_during_capacity_ends_the_tick_at_once() {
-    a_signalled_tick_leaves("capacity", libc::SIGTERM, 143);
+    a_signalled_tick_leaves(Hung::Probe("capacity"), libc::SIGTERM, 143);
 }
 
 #[test]
@@ -3306,5 +3362,73 @@ fn a_named_drive_whose_fetch_the_wall_cuts_fails_once() {
         log.lines()
             .any(|line| line.contains("failed: ") && line.contains("(cut at the map)")),
         "{log}"
+    );
+}
+
+/// A pass says what it does with a held ticket itself; the frontier's own
+/// stderr line is `programme frontier`'s alone. Its ready rows are the ones
+/// the pass would start.
+#[test]
+fn a_pass_drops_the_frontiers_diagnostics_and_starts_the_rows_it_prints() {
+    let world = World::new("held-quiet");
+    let dir = world.map_dir();
+    let held = format!(
+        "{}\n## Handoff\n\nheld: a secret\n",
+        ticket("open", "", "Two")
+    );
+    std::fs::write(dir.join("t2.md"), held).expect("ticket");
+    git(&world.repo(), &["commit", "-q", "-am", "hold t2"]);
+    git(&world.repo(), &["push", "-q", "origin", "main"]);
+    let dir = dir.to_str().expect("utf8");
+    let frontier = world.run(&["frontier", dir, "--no-fetch", "--json"]);
+    let said = String::from_utf8_lossy(&frontier.stderr).into_owned();
+    assert!(said.contains("t2"), "frontier names the hold: {said}");
+    let rows: Value = serde_json::from_slice(&frontier.stdout).expect("rows");
+    let ids: Vec<&str> = rows
+        .as_array()
+        .expect("an array")
+        .iter()
+        .filter_map(|row| row["id"].as_str())
+        .collect();
+    assert_eq!(ids, ["t1", "t3"]);
+
+    let out = world.drive(&["--dry-run", "--no-fetch"]);
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(out.status.success(), "{stderr}");
+    assert!(!stderr.contains(said.trim()), "{stderr}");
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+    for id in ids {
+        assert!(stdout.contains(id), "{id}: {stdout}");
+    }
+}
+
+/// The pass resolves its map twice, before and under its lock.
+#[test]
+fn a_note_on_local_work_set_aside_is_said_once_a_pass() {
+    let world = World::new("set-aside");
+    let repo = world.repo();
+    std::fs::write(
+        world.map_dir().join("t5.md"),
+        ticket("open", "", "Five, on origin only"),
+    )
+    .expect("ticket");
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "t5"]);
+    git(&repo, &["push", "-q", "origin", "main"]);
+    git(&repo, &["reset", "-q", "--hard", "HEAD~1"]);
+    let edited = world.map_dir().join("t1.md");
+    std::fs::write(&edited, ticket("open", "", "One, edited")).expect("edit");
+    let long_ago = std::time::UNIX_EPOCH + Duration::from_secs(946_684_800);
+    std::fs::File::options()
+        .write(true)
+        .open(&edited)
+        .and_then(|file| file.set_modified(long_ago))
+        .expect("mtime");
+    let out = world.drive(&["--dry-run", "--no-fetch"]);
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert_eq!(
+        stderr.matches("local work older than").count(),
+        1,
+        "{stderr}"
     );
 }

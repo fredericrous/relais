@@ -363,7 +363,7 @@ pub(super) fn resolve_dir(
         Fetch::LastFetch => {}
     }
     let resolved = load::resolve(gate, &located).map_err(programme_error)?;
-    for note in &resolved.notes {
+    for note in resolved.notes.iter().chain(&resolved.set_aside) {
         eprintln!("relais: {note}");
     }
     Ok(resolved.found)

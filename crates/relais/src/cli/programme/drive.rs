@@ -30,7 +30,7 @@ use greenlift_programme::programme::reap::give_back;
 use serde::Deserialize;
 
 mod main_red;
-use super::{Fetch, Format};
+use super::{CliError, Fetch, Format};
 use crate::cli::event_runs::alive;
 use eligible::{pass_log, Dues};
 use greenlift_core::procs::interrupt;
@@ -39,6 +39,7 @@ pub(crate) use tick::{drive_command, driving, signal_outcome, tick_command, Tick
 
 mod eligible;
 mod events;
+mod in_process;
 mod intake;
 mod pass;
 mod prepare;
@@ -165,7 +166,7 @@ impl std::fmt::Display for Waiting {
 pub(crate) trait Relais {
     fn run(&self, args: &[String]) -> std::io::Result<Ran>;
 
-    /// One of the pass's read probes (t51), or a claim or launch of the start
+    /// The pass's `capacity` probe (t51), or a claim or launch of the start
     /// walk, ended at `wall`: one that hangs fails its map's pass instead of
     /// holding the whole tick, or `starts.lock`. One that reaches its wall is
     /// an `ErrorKind::TimedOut` error; a fake answers as `run` does.
@@ -183,8 +184,18 @@ pub(crate) trait Relais {
     }
 }
 
-/// How long one read probe of a pass (`launches`, `frontier`, `capacity`)
-/// may run. agents-many-nodes' frontier takes 18 s at a load average of 840
+/// The two reads of a map's state a pass makes: the real one reads them in
+/// this process from the programme the pass loaded; a test stands a fake in.
+/// Each call reads claims, launch records and branch refs as they are then.
+trait MapReads {
+    /// The launches of the map, `caller`'s own unrecorded claims left out.
+    fn launches(&self, caller: &str) -> Result<Vec<drive::LaunchRow>, CliError>;
+    /// The tickets ready to start.
+    fn frontier(&self) -> Result<Vec<FrontierRow>, CliError>;
+}
+
+/// How long one read of a pass may run: the `capacity` probe, and the
+/// frontier's read in process. agents-many-nodes' frontier takes 18 s at a load average of 840
 /// (2026-12-20); on 0.112.0 it ran over 75 minutes and held the tick (t51).
 /// Longer than reap's `LAUNCHES_WALL` (120 s): that probe is one of many
 /// across every map of a reap, this one gates a whole map's pass.
@@ -526,6 +537,7 @@ struct Pass<'a> {
     slug: &'a str,
     dry_run: bool,
     relais: &'a dyn Relais,
+    reads: Box<dyn MapReads + 'a>,
     /// Whether a signal asked the pass to start nothing new.
     interrupted: &'a dyn Fn() -> bool,
     state_dir: PathBuf,
@@ -714,9 +726,12 @@ mod tests {
     use greenlift_programme::programme::drive::{EventHost, HostCount};
 
     use super::super::now_unix;
+    use super::in_process::InProcess;
     use greenlift_programme::programme::budget;
     use greenlift_programme::programme::bumps::{Bumps, TicketRef};
-    use greenlift_programme::programme::claim::ClaimKey;
+    use greenlift_programme::programme::claim::{self, ClaimKey, Contest};
+    use greenlift_programme::programme::gitgate::Gate;
+    use greenlift_programme::programme::load::Programme;
     use greenlift_programme::programme::wants::Wants;
 
     use greenlift_programme::programme::drive::{
@@ -1037,6 +1052,7 @@ mod tests {
             slug: "p",
             dry_run: false,
             relais: &relais,
+            reads: Box::new(read::tests::Answered(&relais)),
             interrupted: &interrupted,
             state_dir: PathBuf::new(),
             own_dir: PathBuf::new(),
@@ -1073,6 +1089,7 @@ mod tests {
         };
         start_ready(&mut pass).expect("the pass runs");
         pass.release_unlaunched();
+        drop(pass);
         relais.calls.into_inner()
     }
 
@@ -1126,6 +1143,7 @@ mod tests {
             slug: "p",
             dry_run: mode == PassMode::DryRun,
             relais,
+            reads: Box::new(read::tests::Answered(relais)),
             interrupted: &interrupted,
             state_dir,
             own_dir,
@@ -1215,6 +1233,7 @@ mod tests {
             slug: "p",
             dry_run: false,
             relais: &relais,
+            reads: Box::new(read::tests::Answered(&relais)),
             interrupted: &interrupted,
             state_dir: state.to_path_buf(),
             own_dir: state.join("own"),
@@ -1255,6 +1274,7 @@ mod tests {
             report: &mut report,
         };
         start_ready(&mut pass).expect("the pass runs");
+        drop(pass);
         let calls = relais.0.into_inner();
         (calls, report.lines.clone())
     }
@@ -1440,6 +1460,7 @@ mod tests {
             slug: "p",
             dry_run: false,
             relais: &relais,
+            reads: Box::new(read::tests::Answered(&relais)),
             interrupted: &interrupted,
             state_dir: state.clone(),
             own_dir: state.join("own"),
@@ -1593,6 +1614,7 @@ mod tests {
             slug: "p",
             dry_run: true,
             relais: &relais,
+            reads: Box::new(read::tests::Answered(&relais)),
             interrupted: &interrupted,
             state_dir: state.clone(),
             own_dir: state.join("own"),
@@ -1746,6 +1768,7 @@ mod tests {
             slug: "p",
             dry_run: true,
             relais: &relais,
+            reads: Box::new(read::tests::Answered(&relais)),
             interrupted: &interrupted,
             state_dir: state.clone(),
             own_dir: state.join("own"),
@@ -1935,6 +1958,7 @@ mod tests {
             slug: "p",
             dry_run: false,
             relais: &relais,
+            reads: Box::new(read::tests::Answered(&relais)),
             interrupted: &interrupted,
             state_dir: state.clone(),
             own_dir: state.join("own"),
@@ -1980,6 +2004,7 @@ mod tests {
         start_ready(&mut pass).expect("the pass runs");
         let pending = pass.pending.len();
         let store = pass.events.clone();
+        drop(pass);
         let events = std::fs::read_to_string(
             greenlift_programme::programme::orchestrator::events_path(&state),
         )
@@ -2031,6 +2056,7 @@ mod tests {
             slug: "p",
             dry_run: false,
             relais: &relais,
+            reads: Box::new(read::tests::Answered(&relais)),
             interrupted: &interrupted,
             state_dir: state.clone(),
             own_dir: state.join("own"),
@@ -2194,6 +2220,7 @@ mod tests {
             slug: "p",
             dry_run: false,
             relais: &relais,
+            reads: Box::new(read::tests::Answered(&relais)),
             interrupted: &interrupted,
             state_dir: state.clone(),
             own_dir: state.join("own"),
@@ -2230,6 +2257,7 @@ mod tests {
         };
         run_steps(&mut pass, &state).expect("the pass runs");
         let skipped = pass.report.skipped.clone();
+        drop(pass);
         let names = relais
             .calls
             .into_inner()
@@ -2304,6 +2332,7 @@ mod tests {
             slug: "p",
             dry_run,
             relais: &relais,
+            reads: Box::new(read::tests::Answered(&relais)),
             interrupted: &interrupted,
             state_dir: state.to_path_buf(),
             own_dir: state.join("own"),
@@ -2341,6 +2370,7 @@ mod tests {
         run_steps(&mut pass, state).expect("the pass runs");
         let said = pass.report.lines.clone();
         let store = pass.events.clone();
+        drop(pass);
         (relais.0.into_inner(), said, store)
     }
 
@@ -2503,6 +2533,7 @@ mod tests {
             slug: "p",
             dry_run: false,
             relais: &relais,
+            reads: Box::new(read::tests::Answered(&relais)),
             interrupted: &interrupted,
             state_dir: state.clone(),
             own_dir: state.join("own"),
@@ -2750,6 +2781,7 @@ mod tests {
             slug: "p",
             dry_run: false,
             relais,
+            reads: Box::new(read::tests::Answered(relais)),
             interrupted: &interrupted,
             state_dir: state.to_path_buf(),
             own_dir: state.join("own"),
@@ -3126,30 +3158,6 @@ mod tests {
     }
 
     #[test]
-    fn a_timed_out_frontier_fails_the_pass_with_the_command_to_time() {
-        let relais = TimesOut {
-            what: "frontier",
-            calls: RefCell::new(Vec::new()),
-        };
-        let state = greenlift_core::test_support::short_temp_dir("t51-frontier");
-        let mut report = Report::default();
-        let error = on_pass(
-            &relais,
-            PassMode::Live,
-            (state.join("own"), state.to_path_buf()),
-            &mut report,
-            |pass: &mut Pass<'_>| pass.read_frontier(),
-        )
-        .expect_err("the pass fails")
-        .to_string();
-        assert_eq!(
-            error,
-            "programme drive: programme frontier: timed out after 300 s (still reading); \
-             time it by hand: relais programme frontier d --json --no-fetch"
-        );
-    }
-
-    #[test]
     fn a_timed_out_demand_record_only_warns() {
         let relais = TimesOut {
             what: "capacity",
@@ -3500,6 +3508,7 @@ mod tests {
         gate_state.set(LoadGate::Open);
         assert_eq!(places.free(), 1, "the place was given back");
         assert!(pass.events.events.is_empty(), "the event stays pending");
+        drop(pass);
         assert_eq!(
             report.summary(),
             "idle: held back 1 event run: load 381 >= 14; the next pass retries"
@@ -3595,6 +3604,7 @@ mod tests {
             slug: "p",
             dry_run: false,
             relais,
+            reads: Box::new(read::tests::Answered(relais)),
             interrupted,
             state_dir: state.to_path_buf(),
             own_dir: state.join("own"),
@@ -3671,6 +3681,7 @@ mod tests {
         let pending = pass.pending.iter().map(|event| event.kind).collect();
         let lines = pass.report.lines.clone();
         let store = pass.events.clone();
+        drop(pass);
         Released {
             calls: relais.calls.into_inner(),
             on_disk: Store::read(&state.join("events.json")).expect("store"),
@@ -3908,5 +3919,145 @@ mod tests {
         let back = Store::read(&state.join("events.json")).expect("read back");
         assert!(!back.released.contains_key("t1"), "closed: dropped");
         assert!(back.released.contains_key("t2"), "open: kept");
+    }
+
+    /// A repository with a committed map `p` of two open tickets, and the
+    /// real reads of it through `gate`, with no environment read.
+    fn in_process(root: &Path, gate: &'static Gate) -> InProcess<'static> {
+        let repo = root.join("repo");
+        let dir = repo.join("docs/programmes/p");
+        std::fs::create_dir_all(&dir).expect("programme");
+        std::fs::write(dir.join("map.md"), "## Destination\n\nx\n").expect("map");
+        for id in ["t1", "t2"] {
+            let ticket = "+++\ntype = \"task\"\nmode = \"afk\"\nstatus = \"open\"\n+++\n# T\n";
+            std::fs::write(dir.join(format!("{id}.md")), ticket).expect("ticket");
+        }
+        git_in(&repo, &["init", "-q", "-b", "main"]);
+        git_in(&repo, &["add", "-A"]);
+        git_in(&repo, &["commit", "-q", "-m", "map"]);
+        let programme = Programme::load(gate, &dir).expect("loads");
+        let key = programme.claim_key(gate).expect("key");
+        InProcess {
+            gate,
+            programme,
+            key,
+            launches: record::launches_dir(&root.join("state")),
+            store: claim::Store::in_state_dir(&root.join("state")),
+            dir_arg: "d".to_string(),
+        }
+    }
+
+    fn claim_t1(reads: &InProcess<'_>) {
+        let now = super::super::now_unix();
+        let lock = reads
+            .store
+            .lock(&reads.key, Duration::from_secs(5), now)
+            .expect("lock");
+        lock.claim_work("t1", "someone-else", "/r", Contest::Refuse, now)
+            .expect("claimed");
+    }
+
+    fn static_gate() -> &'static Gate {
+        Box::leak(Box::new(Gate::new(2)))
+    }
+
+    #[test]
+    fn a_pass_reads_a_repository_without_a_launches_or_frontier_child() {
+        let root = greenlift_core::test_support::short_temp_dir("t60-reads");
+        let reads = in_process(&root, static_gate());
+        claim_t1(&reads);
+        let relais = Recording {
+            launches: "[]".to_string(),
+            calls: RefCell::new(Vec::new()),
+        };
+        let mut report = Report::default();
+        let mut seen = None;
+        on_pass(
+            &relais,
+            PassMode::DryRun,
+            (root.join("own"), root.to_path_buf()),
+            &mut report,
+            |pass: &mut Pass<'_>| {
+                pass.reads = Box::new(reads);
+                pass.ready.clear();
+                pass.read_launches()?;
+                pass.read_frontier()?;
+                seen = Some((pass.running.clone(), pass.ready.clone()));
+                Ok(())
+            },
+        )
+        .expect("reads");
+        // t1 is claimed with no record: an `unrecorded` launch, not ready.
+        let (running, ready) = seen.expect("read");
+        assert_eq!(running, BTreeSet::from(["t1".to_string()]));
+        assert_eq!(ready, ["t2"]);
+        assert!(relais.calls.borrow().is_empty(), "{:?}", relais.calls);
+    }
+
+    #[test]
+    fn a_claim_taken_after_the_load_keeps_its_ticket_out_of_the_frontier() {
+        let root = greenlift_core::test_support::short_temp_dir("t60-claim");
+        let reads = in_process(&root, static_gate());
+        let ids = || -> Vec<String> {
+            let rows = reads.frontier().expect("frontier");
+            rows.into_iter().map(|row| row.id).collect()
+        };
+        assert_eq!(ids(), ["t1", "t2"]);
+        claim_t1(&reads);
+        assert_eq!(ids(), ["t2"]);
+    }
+
+    #[test]
+    fn a_frontier_past_the_pass_budget_fails_with_the_command_and_no_rows() {
+        let root = greenlift_core::test_support::short_temp_dir("t60-deadline");
+        let mut reads = in_process(&root, static_gate());
+        // The load above read through a gate with no budget; the pass's is spent.
+        reads.gate = Box::leak(Box::new(reads.gate.budgeted(Duration::ZERO)));
+        let error = match reads.frontier() {
+            Ok(rows) => panic!("{} rows", rows.len()),
+            Err(error) => error.to_string(),
+        };
+        assert!(
+            error.contains("timed out after 0 s (cut at the frontier)"),
+            "{error}"
+        );
+        assert!(
+            error.contains("relais programme drive p --dir d --dry-run"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_map_whose_prepare_panics_fails_and_the_next_map_still_runs() {
+        let scratch = greenlift_core::test_support::short_temp_dir("t60-panic");
+        let targets: Vec<Target> = ["a", "b"]
+            .iter()
+            .map(|slug| Target {
+                label: format!("repo/{slug}"),
+                slug: slug.to_string(),
+                dir: PathBuf::from(slug),
+            })
+            .collect();
+        let mut ran = Vec::new();
+        let mut reports = [Report::default(), Report::default()];
+        let maps = drive_maps(
+            &targets,
+            &mut reports,
+            &scratch,
+            DriveMode::Live,
+            &mut |_, target, _| {
+                ran.push(target.slug.clone());
+                assert!(target.slug != "a", "map {} broke", target.slug);
+                Ok(Readied::Skipped)
+            },
+        );
+        assert_eq!(ran, ["a", "b"]);
+        let error = maps.failures[0].as_ref().expect("a failed");
+        assert_eq!(
+            failure_text("repo/a: ", error, "a"),
+            "repo/a: drive failed: programme drive: the pass panicked: map a broke\n\
+             next: relais programme drive a"
+        );
+        assert!(maps.failures[1].is_none());
     }
 }

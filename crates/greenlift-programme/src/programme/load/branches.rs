@@ -61,7 +61,7 @@ pub fn branch_plan(
                 "--",
                 "docs/plans",
             ]);
-            greenlift_core::procs::run_with_timeout(command, wall, None, None)
+            greenlift_core::procs::run_with_timeout(command, wall, None, super::cancel())
         })?;
         match output.ended {
             Ended::Exited(0) => {}

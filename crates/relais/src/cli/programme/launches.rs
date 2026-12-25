@@ -142,6 +142,108 @@ fn files_age(launches: &Path, session: &str, now: i64) -> Option<i64> {
     Some(now - newest)
 }
 
+/// One programme's launches as read now, without their heartbeats.
+pub(super) struct Listing {
+    seen: Vec<Seen>,
+    /// Each ticket a live `work` claim holds, with the session holding it.
+    working: Vec<(String, String)>,
+    /// The session that asks, whose own unrecorded claims are not listed.
+    caller: Option<String>,
+}
+
+impl Listing {
+    /// The newest launch of each ticket, and each live claim no record
+    /// explains.
+    fn rows(&self) -> BTreeMap<String, Row<'_>> {
+        // `read_programme` sorts by launch time, so the newest wins.
+        let mut rows: BTreeMap<String, Row<'_>> = BTreeMap::new();
+        for one in &self.seen {
+            rows.insert(one.record.ticket.clone(), Row::Launch(one));
+        }
+        for (ticket, holder) in &self.working {
+            let recorded = self.seen.iter().any(|one| &one.record.session == holder);
+            let callers_own = self.caller.as_deref() == Some(holder.as_str());
+            let running = matches!(rows.get(ticket), Some(Row::Launch(one)) if one.state == LaunchState::Running);
+            if !recorded && !callers_own && !running {
+                rows.insert(
+                    ticket.clone(),
+                    Row::Unrecorded {
+                        ticket: ticket.clone(),
+                        session: holder.clone(),
+                    },
+                );
+            }
+        }
+        rows
+    }
+
+    /// The rows as `launches --json` prints them.
+    pub(super) fn json_rows(&self) -> Vec<Value> {
+        self.rows().values().map(row_json).collect()
+    }
+}
+
+/// Reads the launch records and claims of one programme. Prints nothing: the
+/// stderr lines of what was skipped come back beside the result, which may be
+/// a failure.
+pub(super) fn read_listing(
+    launches: &Path,
+    key: &claim::ClaimKey,
+    slug: &str,
+    store: &claim::Store,
+    now: i64,
+    caller: Option<&str>,
+) -> (Vec<String>, Result<Listing, CliError>) {
+    let read_error = |cause: std::io::Error| CliError::Operational {
+        operation: "programme launches: reading the launch records",
+        cause: Box::new(cause),
+    };
+    let found = match record::read_programme(launches, &key.repo_key, slug) {
+        Ok(found) => found,
+        Err(cause) => return (Vec::new(), Err(read_error(cause))),
+    };
+    let skipped = found
+        .skipped
+        .iter()
+        .map(|skipped| format!("relais: warning: skipped launch record {skipped}"))
+        .collect();
+    let listing = || {
+        let holds = store.holds(key, now).map_err(claim_io)?;
+        let seen = found
+            .records
+            .into_iter()
+            .map(|record| {
+                let observed =
+                    observe(&record, launches, store, &holds, now).map_err(read_error)?;
+                let end = record::read_end(launches, &record.session);
+                Ok(Seen {
+                    record,
+                    state: observed.state,
+                    claim_held: observed.claim_held,
+                    heartbeat: None,
+                    end,
+                })
+            })
+            .collect::<Result<Vec<Seen>, CliError>>()?;
+        let working = holds
+            .into_iter()
+            .filter_map(|(ticket, hold)| match hold.holder {
+                claim::Holder::Session {
+                    id,
+                    kind: claim::Kind::Work,
+                } => Some((ticket, id)),
+                _ => None,
+            })
+            .collect();
+        Ok(Listing {
+            seen,
+            working,
+            caller: caller.map(str::to_string),
+        })
+    };
+    (skipped, listing())
+}
+
 fn row_json(row: &Row<'_>) -> Value {
     match row {
         Row::Launch(seen) => {
@@ -253,72 +355,29 @@ pub(crate) fn launches_command(args: &LaunchesArgs<'_>) -> Result<CliOutcome, Cl
     };
     let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
     let launches = record::launches_dir(&state_dir);
-    let read_error = |cause: std::io::Error| CliError::Operational {
-        operation: "programme launches: reading the launch records",
-        cause: Box::new(cause),
-    };
-    let found =
-        record::read_programme(&launches, &state.key.repo_key, &state.slug).map_err(read_error)?;
-    for skipped in &found.skipped {
-        eprintln!("relais: warning: skipped launch record {skipped}");
+    let (skipped, read) = read_listing(
+        &launches,
+        &state.key,
+        &state.slug,
+        &store,
+        now,
+        caller.as_deref(),
+    );
+    for line in &skipped {
+        eprintln!("{line}");
     }
-    let holds = store.holds(&state.key, now).map_err(claim_io)?;
-    let seen: Vec<Seen> = found
-        .records
-        .into_iter()
-        .map(|record| {
-            let observed = observe(&record, &launches, &store, &holds, now).map_err(read_error)?;
-            let record_session = record.session.clone();
-            Ok(Seen {
-                record,
-                state: observed.state,
-                claim_held: observed.claim_held,
-                heartbeat: None,
-                end: record::read_end(&launches, &record_session),
-            })
-        })
-        .collect::<Result<Vec<Seen>, CliError>>()?;
-    let mut seen = seen;
-    with_heartbeats(&mut seen);
-    // The newest launch of each ticket; `read_programme` sorts by launch time.
-    let mut rows: BTreeMap<String, Row<'_>> = BTreeMap::new();
-    for one in &seen {
-        rows.insert(one.record.ticket.clone(), Row::Launch(one));
-    }
-    for (ticket, hold) in &holds {
-        let claim::Holder::Session {
-            id: holder,
-            kind: claim::Kind::Work,
-        } = &hold.holder
-        else {
-            continue;
-        };
-        let recorded = seen.iter().any(|one| &one.record.session == holder);
-        let callers_own = caller.as_deref() == Some(holder.as_str());
-        let running =
-            matches!(rows.get(ticket), Some(Row::Launch(one)) if one.state == LaunchState::Running);
-        if !recorded && !callers_own && !running {
-            rows.insert(
-                ticket.clone(),
-                Row::Unrecorded {
-                    ticket: ticket.clone(),
-                    session: holder.clone(),
-                },
-            );
-        }
-    }
+    let mut listing = read?;
+    with_heartbeats(&mut listing.seen);
+    let rows = listing.rows();
     let out = match args.format {
-        Format::Json => {
-            let list: Vec<Value> = rows.values().map(row_json).collect();
-            format!("{}\n", Value::Array(list))
-        }
+        Format::Json => format!("{}\n", Value::Array(listing.json_rows())),
         Format::Text => rows.values().map(|row| row_text(row, now)).collect(),
     };
     if rows.is_empty() && matches!(args.format, Format::Text) {
         eprintln!("no launches for {}", state.slug);
     }
     print_stdout(&out)?;
-    if args.prune && prune(&seen, &launches, &state.open, now) > 0 {
+    if args.prune && prune(&listing.seen, &launches, &state.open, now) > 0 {
         return Ok(CliOutcome::OperationalFailure);
     }
     Ok(CliOutcome::Accepted)

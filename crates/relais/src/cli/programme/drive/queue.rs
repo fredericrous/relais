@@ -9,7 +9,7 @@
 
 use super::super::capacity::warn_unreadable_want;
 use super::super::{now_unix, CliError};
-use super::eligible::{cut_by_signal, Target};
+use super::eligible::{cut_by_signal, io_error, Target};
 use super::start::Start;
 use super::{main_red, CapacityAnswer, Pass, Report, Waiting};
 use greenlift_core::procs::{interrupt, LockFile};
@@ -21,6 +21,8 @@ use greenlift_programme::programme::start_order::{self, Candidate, ReadyFacts, R
 use greenlift_programme::programme::wants::Wants;
 use greenlift_programme::programme::worktree_budget::Budget;
 use serde_json::json;
+use std::any::Any;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 
 /// A prepared map that is not finished yet.
@@ -96,24 +98,26 @@ pub(super) fn drive_maps<'a>(
         if interrupt::pending().is_some() {
             break;
         }
-        driven.failures.push(match prepare(index, target, report) {
-            Ok(Readied::Skipped) => None,
-            Ok(Readied::Finished(key)) => {
-                prepared.push(key);
-                None
-            }
-            Ok(Readied::Kept(key, map)) => {
-                prepared.push(key);
-                held.push((index, InWalk::Yes, map));
-                None
-            }
-            Ok(Readied::Unwalked(key, map)) => {
-                prepared.push(key);
-                held.push((index, InWalk::No, map));
-                None
-            }
-            Err(error) => Some(error),
-        });
+        driven
+            .failures
+            .push(match caught(&mut *prepare, index, target, report) {
+                Ok(Readied::Skipped) => None,
+                Ok(Readied::Finished(key)) => {
+                    prepared.push(key);
+                    None
+                }
+                Ok(Readied::Kept(key, map)) => {
+                    prepared.push(key);
+                    held.push((index, InWalk::Yes, map));
+                    None
+                }
+                Ok(Readied::Unwalked(key, map)) => {
+                    prepared.push(key);
+                    held.push((index, InWalk::No, map));
+                    None
+                }
+                Err(error) => Some(error),
+            });
     }
     let (maps, mut passes): (Vec<usize>, Vec<&mut Pass<'a>>) = held
         .iter_mut()
@@ -135,6 +139,33 @@ pub(super) fn drive_maps<'a>(
         driven.failures[index] = map.finish(start_failure);
     }
     driven
+}
+
+/// Prepares one map. A panic fails that map, as one in a child process did:
+/// what it held is dropped on the way out, and the next map runs.
+fn caught<'a>(
+    prepare: Prepare<'_, 'a>,
+    index: usize,
+    target: &'a Target,
+    report: &'a mut Report,
+) -> Result<Readied<'a>, CliError> {
+    // Named so the closure is inferred `FnOnce`, which moves `report` into
+    // the call for `'a`.
+    fn once<R, F: FnOnce() -> R>(call: F) -> F {
+        call
+    }
+    catch_unwind(AssertUnwindSafe(once(move || prepare(index, target, report))))
+        .unwrap_or_else(|panic| Err(panicked(panic.as_ref())))
+}
+
+/// The failure of a map whose preparation panicked.
+fn panicked(panic: &(dyn Any + Send)) -> CliError {
+    let message = panic
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| panic.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("no message");
+    io_error(format!("the pass panicked: {message}"))
 }
 
 /// What the walk did, by the maps' places in its list.
@@ -714,6 +745,9 @@ mod tests {
                 slug: map.slug,
                 dry_run: self.mode == DriveMode::DryRun,
                 relais: self.host,
+                reads: Box::new(crate::cli::programme::drive::read::tests::Answered(
+                    self.host,
+                )),
                 interrupted: self.interrupted,
                 state_dir: self.state.to_path_buf(),
                 own_dir: self.state.join(map.slug),

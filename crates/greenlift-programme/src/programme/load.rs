@@ -55,6 +55,10 @@ pub enum ProgrammeError {
     OutOfTime {
         repo: PathBuf,
     },
+    /// A signal the command defers came, so the read stopped.
+    Interrupted {
+        repo: PathBuf,
+    },
 }
 
 impl ProgrammeError {
@@ -66,6 +70,11 @@ impl ProgrammeError {
     /// Whether the git gate's budget cut the read.
     pub fn is_out_of_time(&self) -> bool {
         matches!(self, Self::OutOfTime { .. })
+    }
+
+    /// Whether a signal stopped the read.
+    pub fn is_interrupted(&self) -> bool {
+        matches!(self, Self::Interrupted { .. })
     }
 }
 
@@ -86,6 +95,9 @@ impl std::fmt::Display for ProgrammeError {
             }
             Self::OutOfTime { repo } => {
                 write!(f, "git cut in {}: out of time", repo.display())
+            }
+            Self::Interrupted { repo } => {
+                write!(f, "git stopped in {}: interrupted", repo.display())
             }
         }
     }
@@ -1224,6 +1236,19 @@ mod tests {
         git(&repo, &["commit", "-q", "-m", "drop c"]);
         git(&repo, &["checkout", "-q", "trunk"]);
         assert!(merged(), "merging it now changes nothing");
+    }
+
+    #[test]
+    fn a_spent_budget_starts_no_git_and_returns_no_standing() {
+        let repo = published_programme("load-budget-spent");
+        let (programme, _) = loaded(&Gate::new(4), &repo);
+        let spent = Gate::new(4).budgeted(Duration::ZERO);
+        let read = programme.standings(&spent, None, 0);
+        assert!(
+            matches!(&read, Err(error) if error.is_out_of_time()),
+            "{read:?}"
+        );
+        assert_eq!(spent.spawned(&[]), 0);
     }
 
     #[test]

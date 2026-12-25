@@ -193,7 +193,8 @@ fn programme_error(error: ProgrammeError) -> CliError {
         },
         ProgrammeError::Git { .. }
         | ProgrammeError::OutOfFiles { .. }
-        | ProgrammeError::OutOfTime { .. } => CliError::Operational {
+        | ProgrammeError::OutOfTime { .. }
+        | ProgrammeError::Interrupted { .. } => CliError::Operational {
             operation: "programme",
             cause: Box::new(error),
         },

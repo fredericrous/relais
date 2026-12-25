@@ -1,0 +1,1 @@
+A drive pass now reads its launches and its frontier in its own process from the programme it loaded, where it ran `relais programme launches` and `frontier` and loaded the map again in each. A panic while one map is prepared fails that map alone, and a note on local work set aside is printed once per pass.

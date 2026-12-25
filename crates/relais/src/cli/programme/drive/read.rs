@@ -79,18 +79,7 @@ impl Pass<'_> {
 
     /// What the launches are now: release what ended, make its events.
     pub(super) fn read_launches(&mut self) -> Result<(), CliError> {
-        let rows: Vec<LaunchRow> = self.ask(
-            &["programme", "launches"],
-            &[
-                self.slug,
-                "--dir",
-                &self.dir_arg,
-                "--json",
-                "--no-fetch",
-                "--driver",
-                &self.pass_session,
-            ],
-        )?;
+        let rows: Vec<LaunchRow> = self.reads.launches(&self.pass_session)?;
         let mut cleared = false;
         for row in &rows {
             self.listed.insert(row.session.clone());
@@ -304,10 +293,7 @@ impl Pass<'_> {
     /// starts what it just saw end. A held ticket starts again when someone
     /// launches it by hand (a newer launch), or once its record is pruned.
     pub(super) fn read_frontier(&mut self) -> Result<(), CliError> {
-        let rows: Vec<FrontierRow> = self.ask(
-            &["programme", "frontier"],
-            &[&self.dir_arg, "--json", "--no-fetch"],
-        )?;
+        let rows: Vec<FrontierRow> = self.reads.frontier()?;
         // A run still at work (a relaunch it makes, say) also holds its ticket.
         let runs_dir = self.own_dir.join("runs");
         let under_way: Vec<String> = self
@@ -484,6 +470,38 @@ impl Pass<'_> {
             greenlift_programme::programme::orchestrator::append_json(&self.state_dir, &line)
         {
             self.warn(format!("could not record {kind}: {error}"));
+        }
+    }
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use super::super::eligible::io_error;
+    use super::super::{CliError, FrontierRow, MapReads, Relais, PROBE_WALL};
+    use greenlift_programme::programme::drive::LaunchRow;
+
+    /// The reads of a test: a fake [`Relais`] answers each as the command
+    /// would print it.
+    pub(in super::super) struct Answered<'a>(pub(in super::super) &'a dyn Relais);
+
+    impl Answered<'_> {
+        fn ask<T: serde::de::DeserializeOwned>(&self, what: &str) -> Result<T, CliError> {
+            let args = ["programme".to_string(), what.to_string()];
+            let ran = self
+                .0
+                .run_within(&args, PROBE_WALL)
+                .map_err(|error| io_error(format!("programme {what}: {error}")))?;
+            serde_json::from_str(ran.stdout.trim()).map_err(io_error)
+        }
+    }
+
+    impl MapReads for Answered<'_> {
+        fn launches(&self, _caller: &str) -> Result<Vec<LaunchRow>, CliError> {
+            self.ask("launches")
+        }
+
+        fn frontier(&self) -> Result<Vec<FrontierRow>, CliError> {
+            self.ask("frontier")
         }
     }
 }

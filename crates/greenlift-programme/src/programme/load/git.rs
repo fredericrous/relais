@@ -174,7 +174,7 @@ pub(super) fn git_stdout(
         gate.note_spawn(args);
         let mut command = greenlift_core::git::git_command(repo);
         command.args(args);
-        greenlift_core::procs::run_with_timeout(command, wall, None, None)
+        greenlift_core::procs::run_with_timeout(command, wall, None, cancel())
     })
 }
 
@@ -237,7 +237,7 @@ pub(super) fn git_objects(
                 let mut command = greenlift_core::git::git_command(repo);
                 command.args(args);
                 let input = key.stdin.as_ref().map(|s| s.as_bytes().to_vec());
-                greenlift_core::procs::run_with_timeout(command, wall, input, None)
+                greenlift_core::procs::run_with_timeout(command, wall, input, cancel())
             })?;
             if is_whole_answer(args, &output) {
                 gate.remember(key, output.clone());
@@ -264,7 +264,7 @@ pub(super) fn git_stdout_with_input(
         gate.note_spawn(args);
         let mut command = greenlift_core::git::git_command(repo);
         command.args(args);
-        greenlift_core::procs::run_with_timeout(command, wall, Some(input.clone()), None)
+        greenlift_core::procs::run_with_timeout(command, wall, Some(input.clone()), cancel())
     })
 }
 
@@ -342,8 +342,14 @@ pub(super) fn run_git_ended(
         });
     }
     let walled = || {
+        if interrupted() {
+            return Err(Unanswered::Interrupted);
+        }
         let allowed = gate.wall(GIT_TIMEOUT).ok_or(Unanswered::Cut)?;
         let output = run(allowed.limit).map_err(Unanswered::Failed)?;
+        if matches!(output.ended, Ended::Cancelled) && interrupted() {
+            return Err(Unanswered::Interrupted);
+        }
         if allowed.shortened && matches!(output.ended, Ended::TimedOut) {
             gate.cut();
             return Err(Unanswered::Cut);
@@ -356,6 +362,9 @@ pub(super) fn run_git_ended(
         Unanswered::Cut => ProgrammeError::OutOfTime {
             repo: repo.to_path_buf(),
         },
+        Unanswered::Interrupted => ProgrammeError::Interrupted {
+            repo: repo.to_path_buf(),
+        },
         Unanswered::Failed(error) => run_failed(repo, &error),
     })
 }
@@ -363,7 +372,20 @@ pub(super) fn run_git_ended(
 /// Why a gated git run has no [`ProcessEnd`].
 enum Unanswered {
     Cut,
+    /// A signal the command defers came: no git starts, a running one ends.
+    Interrupted,
     Failed(RunError),
+}
+
+/// What ends a git of a load at once: the flag a command that defers
+/// `SIGINT` and `SIGTERM` raises when one comes (a drive's), never raised
+/// in a command that does not defer them.
+pub(super) fn cancel() -> Option<&'static std::sync::atomic::AtomicBool> {
+    Some(greenlift_core::procs::interrupt::flag())
+}
+
+fn interrupted() -> bool {
+    greenlift_core::procs::interrupt::flag().load(std::sync::atomic::Ordering::SeqCst)
 }
 
 /// The error of a git process that did not end with exit 0.
