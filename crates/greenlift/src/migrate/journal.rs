@@ -28,6 +28,23 @@ pub(crate) struct Entry {
     /// revert moves back those and no ref greenlift wrote since.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) refs: Vec<String>,
+    /// The `denyAgents` values a `deny-agents:<file>` step replaces,
+    /// written before the file is, so a revert puts back exactly those.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) values: Vec<Glob>,
+}
+
+/// One `denyAgents` value the migration replaces.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Glob {
+    /// The key as git lists it.
+    pub(crate) key: String,
+    /// The value that named relais's agents.
+    pub(crate) old: String,
+    /// Whether its new spelling was in the file already, so the old one was
+    /// only removed.
+    #[serde(default)]
+    pub(crate) new_present: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,8 +54,8 @@ pub(crate) struct Journal {
 
 impl Journal {
     /// The journal at `path`; an absent file is an empty journal. A step
-    /// name this binary does not know makes the whole journal unreadable,
-    /// so no later step acts on a guess.
+    /// name or a glob value this binary does not know makes the whole
+    /// journal unreadable, so no later step acts on a guess.
     pub(crate) fn load(path: &Path) -> io::Result<Self> {
         let invalid = |why: String| {
             io::Error::new(
@@ -51,14 +68,22 @@ impl Journal {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
             Err(error) => return Err(error),
         };
-        match journal
+        if let Some(entry) = journal
             .entries
             .iter()
             .find(|entry| super::Step::parse(&entry.step).is_none())
         {
-            Some(entry) => Err(invalid(format!("unknown step `{}`", entry.step))),
-            None => Ok(journal),
+            return Err(invalid(format!("unknown step `{}`", entry.step)));
         }
+        if let Some(glob) = journal
+            .entries
+            .iter()
+            .flat_map(|entry| &entry.values)
+            .find(|glob| super::globs::renamed(&glob.old).is_none())
+        {
+            return Err(invalid(format!("unknown glob value `{}`", glob.old)));
+        }
+        Ok(journal)
     }
 
     /// Write the whole journal: a temporary file beside it, then a rename,
@@ -88,7 +113,15 @@ impl Journal {
                 step: step.to_string(),
                 state,
                 refs: refs.unwrap_or_default(),
+                values: Vec::new(),
             }),
+        }
+    }
+
+    /// Replace the values recorded for `step`, which [`Self::set`] made.
+    pub(crate) fn record(&mut self, step: &str, values: Vec<Glob>) {
+        if let Some(entry) = self.entries.iter_mut().find(|entry| entry.step == step) {
+            entry.values = values;
         }
     }
 
