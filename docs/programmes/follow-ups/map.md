@@ -410,6 +410,7 @@ ticket here until it is resolved or moved into a programme of its own.
   the `greenspotter-cli-probe` gate on the change
   ([creamy-cliff](creamy-cliff-run-the-greenspotter-cli-probe-gate-on-the-f273.md)).
   The live checkout's move is f291, already open.
+- [blue-quartz](blue-quartz-host-slot-record-names-the-check.md) (2026-12-26, closed, #1389): a relais job's host slot row names its check (`clippy`, `setup: make toolchain`, `holdout`) where it read `amont@<hash>`; the hash stays in relais's own labels, and nothing that reads the slot directory needs it. An unnamed command's first plain argument reaching the slot directory is the trade-off the plan's Decision log accepted; a profile avoids it by declaring a `name`. Decided by agent (ADR-0080). No leftovers were filed.
 
 ## Handoff
 
