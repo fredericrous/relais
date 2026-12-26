@@ -21,6 +21,16 @@ parent. The branch head was committed one second after the merge, so it is
 not an ancestor of main. `git cherry origin/main 82ad18f29` prints `-`: the
 patch is on main. The ticket it filed (homelab t117) was later closed there.
 
+The same gap reaches a branch with no PR of its own. On 2026-12-26 the
+fleet-orchestrator tick sent `finish` for the local branch
+`prog/fleet-orchestrator/fold-lithe-statue` (head `bc607f536`). Its two
+commits had been pushed as `docs/fold-lithe-statue-closure` (#1345, closed)
+and landed rebased by #1352. `git cherry origin/main bc607f536` prints `-`
+for both, and origin has no branch of the ticket's name. With no PR on
+record under that name, the branch classed `NoPr`: the pass tried to open a
+PR, GitHub refused it (`No commits between main and …`, `Head ref must be a
+branch`), and the failure became a session.
+
 ## Look at
 
 In `crates/greenlift-programme/src/programme/stranded`:
@@ -31,7 +41,8 @@ In `crates/greenlift-programme/src/programme/stranded`:
 - `probe.rs` `missing_from()` already runs `git cherry`, but only
   `unpushed()` uses it.
 - `stranded.rs` `table()`: with no open PR and a merged one, the branch falls
-  to `MergedWithMore`, which needs a session.
+  to `MergedWithMore`, which needs a session; with no PR at all it falls to
+  `NoPr`, whose step opens one.
 - Forgejo's API gives the branch's current head as a merged PR's `head.sha`
   (`82ad18f29` here, while `refs/pull/2159/head` is `1b8501469`), so that
   field does not tell what was merged.
@@ -40,12 +51,14 @@ In `crates/greenlift-programme/src/programme/stranded`:
 
 ## Answer looks like
 
-A branch with a merged PR, no open one, and no commit missing from the base
-by patch is classed `InBase`, which is only reported. A squash merge of
+A branch with no open PR and no commit missing from the base by patch is
+classed `InBase`, which is only reported, whether a PR of its name was
+merged or none exists. A squash merge of
 several commits, followed by edits to the same lines, is not caught by
 `git cherry`; say whether that case is left to a session.
 
 Acceptance: a probe test where the PR merged a rebased copy of the head's
 commit and the base then changed the same lines classifies as `InBase`. The
 same branch with one more commit that is not on the base still classes
-`MergedWithMore`.
+`MergedWithMore`. A second test: the same landed copy on a branch with no PR
+on record and no branch on origin classes `InBase`, not `NoPr`.
