@@ -192,4 +192,9 @@ Each on a scratch copy, never the live home, with `XDG_CONFIG_HOME`,
 - 2026-12-26 — decided-by: agent (ADR-0080): the greenbelay repository is not
   touched, though the ticket lists it: nothing in it needs to change.
 
+## Implementation review
+
+Round 1 on tree f93e03344917: five approve-with-changes, nothing fixed yet; the
+findings are listed in the [reviews](2026-12-26-migrate-moves-greenbelay-owner-records.reviews.md).
+
 <!-- panel: repos=relais,dotfiles reviewers=architect,backend,lang:rust,po,tui,unix,codex body-sha=aa5ac63cfb5d -->

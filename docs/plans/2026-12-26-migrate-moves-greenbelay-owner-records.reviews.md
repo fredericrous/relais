@@ -22,3 +22,11 @@
 - A revert reads the file first: `--replace-all` appends when nothing matches.
 - The both-directories refusal covers `config-dir` and `state-dir` too, since the shared move now checks its result.
 - The picture says six existing steps; there are five kinds.
+
+## Implementation review, round 1 (tree f93e03344917): open findings
+
+- implementation-review (opus, 163k, 131 s): blocking: Verification has no Actuals and the hook check is not proved; `plan_dir` (`mod.rs:582`) and `replace` (`globs.rs:256`) answer through output parameters; `_ => None` on `Step` in `intend` (`mod.rs:862`). Low: a done step whose old directory is back while the new one is missing prints "nothing to move".
+- backend (sonnet, 105k, 116 s): on a machine that never had relais, a leftover glob or `ticket/relais` is checked as relais's and the fix names `relais orchestrator stop` (`mod.rs:553`); a revert with the git config missing drops the journal entry; two failure paths untested (a failing git write, a revert on an unreadable config).
+- lang:rust (sonnet, 63k, 73 s): the same `_ => None`; `Journal::load` should reject a recorded value that `renamed` does not know; a non-UTF-8 path in a step name parses back as another one.
+- unix (sonnet, 81k, 58 s): the same done-step gap: refuse it with doctor's command.
+- tui (sonnet, 64k, 42 s): the refusal for an existing `ticket/greenlift` blames greenlift and offers removal, though greenbelay wrote it; doctor's "unfinished" line comes before the real fix; step lines too long, "moved" for a rewrite; the unreadable-config message.
