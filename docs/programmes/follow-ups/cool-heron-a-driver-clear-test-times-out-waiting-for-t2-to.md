@@ -45,6 +45,7 @@ Evidence:
 The fix, in `cli/programme/repos.rs` and `launch.rs`: a hand launch waits for the
 lock, says so once, ends on a signal, and reads the pause, the ticket and the
 kill switch again after the wait. The drive still tries once and skips.
+A launch into a cluster actor waits for the repository in the same way.
 `wait_for_starts` in the test fails at once, with the exit status and stderr,
 when a launcher ends before its session starts, and waits for the recorded pid.
 
@@ -52,23 +53,3 @@ A second bound remains: the claim lock's 2 s (`LOCK_WAIT`). With 24 worlds at a
 time, 16 of 180 launches ended on it, with its own message and retry command.
 
 Plan: `docs/plans/2026-12-25-launch-waits-for-repository.md`.
-
-## Handoff
-
-2026-12-25, judgement run of the tick: the hand-applied candidate is accepted
-(decided-by: agent, ADR-0080). It was reviewed twice, and all nine checks of
-#1412 passed on three heads with these same patches, the last `210afafcb7`.
-What is left is the merge:
-
-- #1416 (t58, launches into a cluster actor) landed first and conflicts in
-  `crates/relais/src/cli/programme/launch.rs`,
-  `crates/relais/tests/programme_launch.rs` and
-  `features/work-programme-tickets.md`. Rebase onto `origin/main`, keep both
-  behaviours, and check what the repository wait and the re-reads mean for a
-  launch into a cluster actor. Then run the launch, relaunch, repos and clear
-  tests, and the reviews on the delta, since the patch changes.
-- `a_full_laptop_leaves_the_cluster_seats_free` failed twice in CI on macOS
-  here (jobs 160268923833 and 160309232909). It is lyric-shore's flake, seen
-  on `main` too (job 160264381468), not this branch's: rerun the job.
-- The leftovers of the first session are filed; do not list them again.
-- Remove this section when the pull request merges.

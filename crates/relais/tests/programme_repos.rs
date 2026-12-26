@@ -805,6 +805,13 @@ fn hand_world(tag: &str) -> (World, PathBuf) {
     (world, alpha)
 }
 
+fn paused_map() -> String {
+    APPROVED.replace(
+        "\n+++\n# Demo",
+        "\npause = { reason = \"later\", until = \"2999-01-01\" }\n+++\n# Demo",
+    )
+}
+
 fn claimed(world: &World, dir: &str) {
     let (code, _, stderr) = world.run(&["claim", "p", "t1", "--dir", dir, "--session", DRIVER]);
     assert_eq!(code, 0, "{stderr}");
@@ -818,7 +825,8 @@ enum Lock {
 
 /// Runs `args` while the test holds `alpha`'s lock, calls `meanwhile` once
 /// the command says it waits, then does with the lock as told. The exit
-/// code, stdout and the whole of stderr.
+/// code, stdout and the whole of stderr. Both signals are at their default
+/// there: a background run inherits SIGINT ignored.
 fn during_the_wait(
     world: &World,
     alpha: &Path,
@@ -827,13 +835,22 @@ fn during_the_wait(
     meanwhile: impl FnOnce(u32),
 ) -> (i32, String, String) {
     use std::io::{BufRead, BufReader, Read};
+    use std::os::unix::process::CommandExt;
     let held = world.repos().hold(alpha).expect("lock").expect("free");
-    let mut child = world
-        .command(args)
+    let mut command = world.command(args);
+    command
         .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .expect("relais runs");
+        .stderr(std::process::Stdio::piped());
+    // SAFETY: `signal` is async-signal-safe, and nothing else runs between the
+    // fork and the exec.
+    unsafe {
+        command.pre_exec(|| {
+            libc::signal(libc::SIGINT, libc::SIG_DFL);
+            libc::signal(libc::SIGTERM, libc::SIG_DFL);
+            Ok(())
+        });
+    }
+    let mut child = command.spawn().expect("relais runs");
     let mut stderr = BufReader::new(child.stderr.take().expect("stderr"));
     let mut heard = String::new();
     while !heard.contains(WAITING) {
@@ -873,6 +890,52 @@ fn a_hand_launch_waits_for_a_held_repository_and_then_starts() {
     let (code, stdout, stderr) = during_the_wait(&world, &alpha, &launch, Lock::LetGo, |_| {});
     assert_eq!(code, 0, "{stdout}{stderr}");
     assert!(stdout.contains("DONE 1"), "{stdout}{stderr}");
+}
+
+/// A cluster launch reads the same checkout: it waits, then starts its actor,
+/// or nothing when the map was paused meanwhile.
+#[test]
+fn a_cluster_launch_waits_for_a_held_repository_too() {
+    for paused in [false, true] {
+        let (world, alpha) = hand_world(&format!("wait-cluster-{paused}"));
+        let launcher = world.base.join("bin/claude");
+        std::fs::write(
+            world.base.join("config/machine.toml"),
+            format!(
+                "schema_version = 1\n\n[resources]\ncluster_seats = 1\n\n[drive.cluster.alpha]\nlauncher = \"{}\"\nfork = \"bot/alpha\"\n",
+                launcher.display()
+            ),
+        )
+        .expect("machine.toml");
+        let actors = world.base.join("bin/kubectl-ate");
+        std::fs::write(&actors, "#!/bin/sh\necho 'NAME STATE'\n").expect("actors");
+        std::fs::set_permissions(&actors, std::fs::Permissions::from_mode(0o755)).expect("mode");
+        let dir = alpha.join("docs/programmes/p");
+        let dir = dir.to_string_lossy();
+        claimed(&world, &dir);
+        let launch = [
+            "launch",
+            "p",
+            "t1",
+            "--dir",
+            &dir,
+            "--driver",
+            DRIVER,
+            "--cluster",
+        ];
+        let (code, stdout, stderr) = during_the_wait(&world, &alpha, &launch, Lock::LetGo, |_| {
+            if paused {
+                commit_and_push(&alpha, &[("map", &paused_map())]);
+            }
+        });
+        if paused {
+            assert_eq!(code, 8, "{stdout}{stderr}");
+            assert_no_session(&world, &stderr);
+        } else {
+            assert_eq!(code, 0, "{stdout}{stderr}");
+            assert!(stdout.contains("DONE 1"), "{stdout}{stderr}");
+        }
+    }
 }
 
 #[test]
@@ -981,12 +1044,8 @@ fn a_pause_set_during_the_wait_starts_nothing() {
     let dir = dir.to_string_lossy();
     claimed(&world, &dir);
     let launch = ["launch", "p", "t1", "--dir", &dir, "--driver", DRIVER];
-    let paused = APPROVED.replace(
-        "\n+++\n# Demo",
-        "\npause = { reason = \"later\", until = \"2999-01-01\" }\n+++\n# Demo",
-    );
     let (code, stdout, stderr) = during_the_wait(&world, &alpha, &launch, Lock::LetGo, |_| {
-        commit_and_push(&alpha, &[("map", &paused)]);
+        commit_and_push(&alpha, &[("map", &paused_map())]);
     });
     assert_eq!(code, 8, "{stdout}{stderr}");
     assert!(stderr.contains("p is paused: "), "{stderr}");

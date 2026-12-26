@@ -148,6 +148,13 @@ Revert the commit: a launch tries once again.
   `host_place.rs` and `relaunch.rs`: the programme is read again after a wait
   for a host place too, and a `relaunch` that ends on a held repository prints
   its own retry, since the claim it took goes back.
+- 2026-12-26: rebased over the launch into a cluster actor (#1416). A cluster
+  launch reads the same checkout, so it waits for the repository and is read
+  again after the wait; it asks for a seat with no wait and never for a host
+  place. One test covers it. decided-by: agent (ADR-0080).
+- 2026-12-26: the wait tests start the command with SIGINT and SIGTERM at their
+  default, because a run in the background inherits SIGINT ignored, and there
+  the signal test failed every time.
 
 ## Outcome
 
