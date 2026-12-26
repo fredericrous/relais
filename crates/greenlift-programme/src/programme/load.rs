@@ -51,6 +51,8 @@ pub enum ProgrammeError {
     /// or ENFILE), even alone after the git gate drained.
     OutOfFiles {
         repo: PathBuf,
+        /// As for [`Self::OutOfTime`].
+        command: Option<String>,
     },
     /// The git gate's budget refused the process or cut it short.
     OutOfTime {
@@ -95,8 +97,21 @@ impl std::fmt::Display for ProgrammeError {
             Self::Git { repo, detail } => {
                 write!(f, "git failed in {}: {detail}", repo.display())
             }
-            Self::OutOfFiles { repo } => {
+            Self::OutOfFiles {
+                repo,
+                command: None,
+            } => {
                 write!(f, "git failed in {}: too many open files", repo.display())
+            }
+            Self::OutOfFiles {
+                repo,
+                command: Some(command),
+            } => {
+                write!(
+                    f,
+                    "git failed in {}: {command}: too many open files",
+                    repo.display()
+                )
             }
             Self::OutOfTime {
                 repo,
@@ -1199,6 +1214,7 @@ mod tests {
         let refused = read(std::io::ErrorKind::PermissionDenied);
         let no_files = ProgrammeError::OutOfFiles {
             repo: checkout.to_path_buf(),
+            command: None,
         };
         assert!(lost_to_a_removal(&gone, &checkout));
         assert!(!lost_to_a_removal(&refused, &checkout));

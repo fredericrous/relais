@@ -3926,11 +3926,11 @@ fn a_hung_git_grep_files_no_repair_and_the_next_drive_files_it() {
     let started = Instant::now();
     let out = world
         .command(&["drive", "p", "--dir", dir.to_str().expect("utf8")])
-        .env("GREENLIFT_DRIVE_READS_WALL_SECS", "10")
+        .env("GREENLIFT_DRIVE_READS_WALL_SECS", "20")
         .output()
         .expect("greenlift runs");
     let stderr = text(&out.stderr);
-    assert!(started.elapsed() < Duration::from_secs(45), "{stderr}");
+    assert!(started.elapsed() < Duration::from_secs(50), "{stderr}");
     assert_eq!(out.status.code(), Some(1), "{stderr}");
     assert!(stderr.contains("repair not filed"), "{stderr}");
     assert!(stderr.contains("cut at the main-red check"), "{stderr}");

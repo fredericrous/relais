@@ -411,7 +411,8 @@ impl Pass<'_> {
                 Err(error) => {
                     if !(self.interrupted)() {
                         self.announce(&format!(
-                            "{repo}: repair marker kept ({error}); the next pass looks again"
+                            "{repo}: could not clear the old repair record ({error}); \
+                             the next pass tries again"
                         ));
                     }
                 }
@@ -439,7 +440,7 @@ impl Pass<'_> {
                 "{repo}: repair not filed ({error}); the next pass looks again"
             ));
         }
-        format!("not filed ({error})")
+        "not filed (git gave no answer)".to_string()
     }
 
     /// How many repair runs for this red ended without a `DONE`.

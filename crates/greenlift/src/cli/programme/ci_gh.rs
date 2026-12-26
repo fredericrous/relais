@@ -276,7 +276,7 @@ impl std::fmt::Display for RepoRefError {
 /// branch from `refs/remotes/origin/HEAD`, else `main`.
 pub(crate) fn repo_ref_for(gate: &Gate, repo_dir: &Path) -> Result<RepoRef, RepoRefError> {
     // `get-url` exits 2 when there is no such remote.
-    let url = git_answer(gate, repo_dir, &["remote", "get-url", "origin"], Some(2))
+    let url = git_answer(gate, repo_dir, &["remote", "get-url", "origin"], 2)
         .map_err(RepoRefError::Git)?
         .ok_or_else(|| RepoRefError::NotGitHub(format!("{} has no origin", repo_dir.display())))?;
     let url = url.trim();
@@ -284,7 +284,7 @@ pub(crate) fn repo_ref_for(gate: &Gate, repo_dir: &Path) -> Result<RepoRef, Repo
         parse_github_remote(url).ok_or_else(|| RepoRefError::NotGitHub(url.to_string()))?;
     // `symbolic-ref -q` exits 1 when `origin/HEAD` is not set.
     let head = ["symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"];
-    let default_branch = git_answer(gate, repo_dir, &head, Some(1))
+    let default_branch = git_answer(gate, repo_dir, &head, 1)
         .map_err(RepoRefError::Git)?
         .and_then(|head| head.trim().strip_prefix("origin/").map(str::to_string))
         .filter(|branch| !branch.is_empty())
@@ -486,6 +486,19 @@ mod tests {
         );
         let error = repo_ref_for(&Gate::new(1), &dir).unwrap_err().to_string();
         assert!(error.starts_with("not a GitHub remote"), "{error}");
+    }
+
+    #[test]
+    fn an_unreadable_origin_head_is_not_read_as_main() {
+        let dir = scratch("bad-head");
+        git(&dir, &["init", "-q"]);
+        git(&dir, &["remote", "add", "origin", "git@github.com:o/r.git"]);
+        let refs = dir.join(".git/refs/remotes/origin");
+        std::fs::create_dir_all(&refs).unwrap();
+        std::fs::write(refs.join("HEAD"), "not a ref\n").unwrap();
+        let error = repo_ref_for(&Gate::new(1), &dir).unwrap_err();
+        assert!(matches!(error, RepoRefError::Git(_)), "{error}");
+        assert!(error.to_string().contains("git symbolic-ref"), "{error}");
     }
 
     #[test]

@@ -15,7 +15,7 @@ use greenlift_programme::programme::drive::{
 };
 use greenlift_programme::programme::gitgate::Gate;
 use greenlift_programme::programme::launch::{self as session, record};
-use greenlift_programme::programme::load::{git_answer, ProgrammeError};
+use greenlift_programme::programme::load::{git_answer, git_output, ProgrammeError};
 use greenlift_programme::programme::main_ci::{read_verdict, repo_key, CacheWrites, Verdict};
 
 use super::super::ci_gh::{repo_ref_for, GhCiSource, RepoRefError};
@@ -49,22 +49,7 @@ pub(crate) trait MainCi {
     ) -> Result<Option<String>, ProgrammeError>;
 
     /// The file-name stem of the repository's shared `.filed` marker.
-    fn repo_key(&self, _: &Gate, repo_dir: &Path) -> Result<String, ProgrammeError> {
-        let name = repo_dir
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        Ok(name
-            .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || matches!(c, '-' | '.') {
-                    c
-                } else {
-                    '_'
-                }
-            })
-            .collect())
-    }
+    fn repo_key(&self, gate: &Gate, repo_dir: &Path) -> Result<String, ProgrammeError>;
 }
 
 /// The real reader: `gh`, cached under `<state>/orchestrator/main-ci`.
@@ -102,7 +87,7 @@ fn open_follow_up(
     let origin = format!("origin/{branch}");
     // With no such ref there is no ticket; `grep` would call that an error.
     let verify = ["rev-parse", "--verify", "-q", origin.as_str()];
-    if git_answer(gate, dir, &verify, Some(1))?.is_none() {
+    if git_answer(gate, dir, &verify, 1)?.is_none() {
         return Ok(None);
     }
     let grep = [
@@ -115,7 +100,7 @@ fn open_follow_up(
         "--",
         "docs/programmes/follow-ups",
     ];
-    let Some(listed) = git_answer(gate, dir, &grep, Some(1))? else {
+    let Some(listed) = git_answer(gate, dir, &grep, 1)? else {
         return Ok(None);
     };
     for line in listed.lines() {
@@ -131,9 +116,7 @@ fn open_follow_up(
         }
         // A listed path is there, so `show` has no "no".
         let object = format!("{origin}:{path}");
-        let Some(text) = git_answer(gate, dir, &["show", &object], None)? else {
-            continue;
-        };
+        let text = git_output(gate, dir, &["show", &object])?;
         let open = text.lines().any(|line| line.trim() == "status = \"open\"");
         if open && names_the_red(&text, since9, jobs) {
             return Ok(Some(id));
@@ -1249,8 +1232,8 @@ mod tests {
         let why = "git failed in alpha: git grep -l x: timed out";
         let line = format!("alpha: repair not filed ({why}); the next pass looks again");
         assert!(harness.pass_log().contains(&line), "{}", harness.pass_log());
-        let word = format!("repair not filed ({why})");
-        assert!(first.summary.contains(&word), "{}", first.summary);
+        let word = "repair not filed (git gave no answer)\n";
+        assert!(first.summary.contains(word), "{}", first.summary);
         harness.ci.repair_error.set(None);
         *harness.ci.repair.borrow_mut() = Some("f12".to_string());
         harness.pass(&["t1"], false, 1);

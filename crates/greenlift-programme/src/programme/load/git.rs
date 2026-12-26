@@ -185,8 +185,25 @@ pub fn git_answer(
     gate: &Gate,
     repo: &Path,
     args: &[&str],
-    no: Option<i32>,
+    no: i32,
 ) -> Result<Option<String>, ProgrammeError> {
+    let end = git_ended_with(gate, repo, args, &[0, no])?;
+    Ok(end.ended.succeeded().then_some(end.stdout))
+}
+
+/// [`git_answer`] for a command that has no "no": what it printed on exit 0,
+/// and an error that names the command for everything else.
+pub fn git_output(gate: &Gate, repo: &Path, args: &[&str]) -> Result<String, ProgrammeError> {
+    Ok(git_ended_with(gate, repo, args, &[0])?.stdout)
+}
+
+/// Runs `git <args>` to one of the statuses `answers`.
+fn git_ended_with(
+    gate: &Gate,
+    repo: &Path,
+    args: &[&str],
+    answers: &[i32],
+) -> Result<ProcessEnd, ProgrammeError> {
     let command = one_line(&format!("git {}", args.join(" ")));
     let end = run_git_ended(gate, repo, |wall| {
         #[cfg(test)]
@@ -196,30 +213,29 @@ pub fn git_answer(
         greenlift_core::procs::run_with_timeout(git, wall, None, cancel())
     })
     .map_err(|error| naming(error, &command))?;
-    answer_of(repo, &command, no, end)
+    answered_with(repo, &command, answers, end)
 }
 
-/// [`git_answer`]'s reading of how `command` ended.
-fn answer_of(
+/// `end` when `command` exited with one of `answers` and its whole output was
+/// read; else why it gave no answer.
+fn answered_with(
     repo: &Path,
     command: &str,
-    no: Option<i32>,
+    answers: &[i32],
     end: ProcessEnd,
-) -> Result<Option<String>, ProgrammeError> {
-    let answers = |code: i32| code == 0 || Some(code) == no;
-    let why = match (end.ended, end.captured) {
-        (Ended::Exited(code), Captured::Complete) if answers(code) => {
-            return Ok((code == 0).then_some(end.stdout));
+) -> Result<ProcessEnd, ProgrammeError> {
+    let answered = matches!(end.ended, Ended::Exited(code) if answers.contains(&code));
+    let why = match &end.captured {
+        Captured::Complete if answered => return Ok(end),
+        Captured::Partial { detail } if answered => {
+            format!("output cut short: {}", one_line(detail))
         }
-        (Ended::Exited(code), Captured::Partial { detail }) if answers(code) => {
-            format!("output cut short: {}", one_line(&detail))
-        }
-        (ended, _) => {
+        Captured::Complete | Captured::Partial { .. } => {
             let said = one_line(&end.stderr);
             if said.is_empty() {
-                ended.describe()
+                end.ended.describe()
             } else {
-                format!("{}: {said}", ended.describe())
+                format!("{}: {said}", end.ended.describe())
             }
         }
     };
@@ -229,7 +245,7 @@ fn answer_of(
     })
 }
 
-/// `error` with `command` in its message; a cut and a signal keep their kind.
+/// `error` with `command` in its message; it keeps its kind.
 fn naming(error: ProgrammeError, command: &str) -> ProgrammeError {
     let named = Some(command.to_string());
     match error {
@@ -245,9 +261,9 @@ fn naming(error: ProgrammeError, command: &str) -> ProgrammeError {
             repo,
             detail: format!("{command}: {}", one_line(&detail)),
         },
-        ProgrammeError::OutOfFiles { repo } => ProgrammeError::Git {
+        ProgrammeError::OutOfFiles { repo, .. } => ProgrammeError::OutOfFiles {
             repo,
-            detail: format!("{command}: too many open files"),
+            command: named,
         },
         other @ (ProgrammeError::Read { .. } | ProgrammeError::Layout { .. }) => other,
     }
@@ -423,6 +439,7 @@ pub(super) fn run_git_ended(
     if super::tests::OUT_OF_FILES.with(std::cell::Cell::get) {
         return Err(ProgrammeError::OutOfFiles {
             repo: repo.to_path_buf(),
+            command: None,
         });
     }
     let walled = || {
@@ -496,7 +513,10 @@ pub(super) fn run_out_of_files(error: &RunError) -> bool {
 pub(super) fn run_failed(repo: &Path, error: &RunError) -> ProgrammeError {
     let repo = repo.to_path_buf();
     if run_out_of_files(error) {
-        ProgrammeError::OutOfFiles { repo }
+        ProgrammeError::OutOfFiles {
+            repo,
+            command: None,
+        }
     } else {
         ProgrammeError::Git {
             repo,
@@ -543,7 +563,8 @@ mod tests {
     }
 
     fn read(end: ProcessEnd) -> Result<Option<String>, ProgrammeError> {
-        answer_of(Path::new("/r"), "git grep -l x", Some(1), end)
+        let end = answered_with(Path::new("/r"), "git grep -l x", &[0, 1], end)?;
+        Ok(end.ended.succeeded().then_some(end.stdout))
     }
 
     #[test]
@@ -586,10 +607,24 @@ mod tests {
     }
 
     #[test]
+    fn running_out_of_files_keeps_its_kind_and_names_the_command() {
+        let error = ProgrammeError::OutOfFiles {
+            repo: PathBuf::from("/r"),
+            command: None,
+        };
+        let named = naming(error, "git show x");
+        assert!(named.is_out_of_files(), "{named}");
+        assert_eq!(
+            named.to_string(),
+            "git failed in /r: git show x: too many open files"
+        );
+    }
+
+    #[test]
     fn a_cut_keeps_its_kind_and_names_the_command() {
         let gate = Gate::new(1).budgeted(Duration::ZERO);
         let args = ["remote", "get-url", "origin"];
-        let error = git_answer(&gate, Path::new("/r"), &args, None).unwrap_err();
+        let error = git_answer(&gate, Path::new("/r"), &args, 2).unwrap_err();
         assert!(error.is_out_of_time(), "{error}");
         assert_eq!(
             error.to_string(),
