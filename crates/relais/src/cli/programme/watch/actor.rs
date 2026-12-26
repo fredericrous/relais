@@ -71,10 +71,13 @@ fn paused_among(
                 paused.insert((key.repo_key.clone(), key.slug.clone()));
             }
             Err(why) => {
-                eprintln!(
-                    "relais: {}: cannot tell whether it is paused ({why}); held",
-                    key.slug
-                );
+                // A read a signal stopped says nothing: the watch acts on none.
+                if greenlift_core::procs::interrupt::pending().is_none() {
+                    eprintln!(
+                        "relais: {}: cannot tell whether it is paused ({why}); held",
+                        key.slug
+                    );
+                }
                 paused.insert((key.repo_key.clone(), key.slug.clone()));
             }
         }

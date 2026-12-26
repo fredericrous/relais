@@ -264,6 +264,17 @@ own reads (a feature delta), and the release note reads plainly. Left, low:
 `origin_project_mode` reads a stopped read as `maintenance`, the conservative
 side.
 
+Their delta, on tree d22b05e5511: lang:rust, tui and unix approve; backend and
+implementation-review approve-with-changes. Settled: the watch resumes no root
+session once a signal is pending, as the Rule now says, and a pause read a
+signal stopped prints nothing. Left: no subprocess test signals a tick while
+the watch's pause read hangs (a `programme_drive` case could; left for a
+follow-up), and `origin_project_mode` still resolves the ref by name.
+Tests after the watch fix: the `relais` `cli::programme` tests,
+`programme_drive`, `programme_watch` and `programme_launch`, 442 of 442 passed;
+after the roots guard, `cli::programme`, `programme_drive` and
+`programme_watch`, 404 of 404 passed.
+
 ## Outcome
 
 Done on 2026-12-25. Measured with release binaries on
