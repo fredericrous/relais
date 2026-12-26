@@ -5,17 +5,18 @@ status = "open"
 blocked_by = []
 repos = ["relais"]
 +++
-# Real Ctrl-C to programme drive on a busy claim lock exits 130
+# How long a real Ctrl-C takes to stop programme drive on a busy claim lock
 
 ## Question
 
-Send a real Ctrl-C (SIGINT from a terminal) to `relais programme drive` while it waits on a busy claim lock, and check that it exits 130 after about 2 s. Filed from the fold of genial-kite (#1407), which did not test it with a real signal.
+Send a real Ctrl-C (SIGINT from a terminal) to `relais programme drive` while its claim waits on a busy claim lock, and measure how long it takes to exit 130. `drive` does not take the lock itself: it runs `programme claim` as a child with no cancel flag, so the child keeps waiting and `drive` exits only once the child ends. Is that wait acceptable in both cases: a stuck lock, and a lock whose claims keep changing? Filed from the fold of genial-kite (#1407), which did not test it with a real signal.
 
 ## Look at
 
-- `crates/greenlift-programme/src/programme/claim/` (`Store::lock` wait)
-- f133, which left the same gap for fetch.
+- `crates/relais/src/cli/programme/drive.rs` (`run_within`: the claim runs with no cancel flag)
+- `crates/greenlift-programme/src/programme/claim/store.rs` (`Store::lock`, `lock_within`)
+- `crates/relais/tests/programme_drive.rs` (`a_sigint_during_frontier_ends_the_tick_at_once`), a pattern for sending the signal.
 
 ## Answer looks like
 
-- A run that sends SIGINT to the waiting drive and shows exit 130 within about 3 s, as a test or a recorded run.
+- The time to exit 130 in each case, from a test or a recorded run, and either a change that shortens it or a note that it is acceptable.

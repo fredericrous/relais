@@ -512,7 +512,7 @@ continued on the existing `prog/` branches.
 
 2026-12-26: folded fleet-orchestrator t68 (PR #1415). Filed wry-root (a dry-run drive's lossless reap says "removed" for "would remove", `afk`); noted the 102-line count on f279 (reused) and PR #1415's failure on hushy-mural (reused). Nothing in Not yet specified or Out of scope changed.
 
-2026-12-26: folded genial-kite (PR #1407). Filed lean-apron (a real Ctrl-C to `programme drive` on a busy claim lock exits 130, `afk`) and deft-dove (orphaned `sh` left by the clear-adopt test, `afk`). Nothing in Not yet specified or Out of scope changed.
+2026-12-26: folded genial-kite (PR #1407). Filed lean-apron (how long a real Ctrl-C takes to stop `programme drive` on a busy claim lock, `afk`) and deft-dove (orphaned `sh` left by the clear-adopt test, `afk`). Nothing in Not yet specified or Out of scope changed.
 
 ## Not yet specified
 
