@@ -87,6 +87,18 @@ pub(super) struct Inner {
     /// When set, the session-wide renew and release sleep this long first,
     /// as a primary that does not answer would (a test knob).
     slow: Option<std::time::Duration>,
+    /// Run once, before the next control swap (a test knob).
+    swap_hook: Option<SwapHook>,
+    /// The next control swap lands and its answer is lost (a test knob).
+    swap_answer_lost: bool,
+}
+
+struct SwapHook(Box<dyn FnOnce() + Send>);
+
+impl std::fmt::Debug for SwapHook {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SwapHook")
+    }
 }
 
 /// The in-memory primary and its client in one.
@@ -157,11 +169,23 @@ impl FakeState {
         self.lock().settles_conflict = expected.map(str::to_string);
     }
 
-    /// Make the session-wide renew and release, and `holds()`, take `delay`
-    /// (`None`: answer at once), so a test sees what a caller with a
-    /// deadline does.
+    /// Make the session-wide renew and release, `holds()`, and the fleet's
+    /// control and day-spend calls take `delay` (`None`: answer at once), so
+    /// a test sees what a caller with a deadline does.
     pub fn set_slow(&self, delay: Option<std::time::Duration>) {
         self.lock().slow = delay;
+    }
+
+    /// Run `hook` once, before the next control swap is judged, so a test
+    /// lands something between a caller's read and its swap.
+    pub fn before_next_swap(&self, hook: impl FnOnce() + Send + 'static) {
+        self.lock().swap_hook = Some(SwapHook(Box::new(hook)));
+    }
+
+    /// The next control swap that lands answers
+    /// [`SharedStateError::Unreachable`], as a lost answer would.
+    pub fn lose_next_swap_answer(&self) {
+        self.lock().swap_answer_lost = true;
     }
 
     fn wait_if_slow(&self) {
@@ -734,14 +758,17 @@ impl SharedState for FakeState {
         day: &UtcDay,
         spent: MicroUsd,
     ) -> Result<Shared<MicroUsd>, SharedStateError> {
+        self.wait_if_slow();
         self.keep_day_spend(node, day, spent)
     }
 
     fn fleet_day_spend(&self, day: &UtcDay) -> Result<Shared<Vec<NodeSpend>>, SharedStateError> {
+        self.wait_if_slow();
         self.day_spend(day)
     }
 
     fn fleet_control(&self) -> Result<Shared<FleetControl>, SharedStateError> {
+        self.wait_if_slow();
         self.control()
     }
 
@@ -750,7 +777,19 @@ impl SharedState for FakeState {
         expected: u64,
         settings: &ControlSettings,
     ) -> Result<Shared<u64>, SharedStateError> {
-        self.swap_control(expected, settings)
+        self.wait_if_slow();
+        // Taken out first, so the hook's own swaps do not run it again.
+        let hook = self.lock().swap_hook.take();
+        if let Some(SwapHook(hook)) = hook {
+            hook();
+        }
+        let swapped = self.swap_control(expected, settings)?;
+        if std::mem::take(&mut self.lock().swap_answer_lost) {
+            return Err(SharedStateError::Unreachable {
+                detail: "the swap's answer was lost".into(),
+            });
+        }
+        Ok(swapped)
     }
 }
 

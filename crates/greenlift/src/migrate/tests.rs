@@ -68,6 +68,7 @@ fn world() -> World {
             day: "2026-12-26".into(),
             spend_micros: None,
             ceiling_micros: None,
+            shared: false,
         },
     )
     .expect("stop");

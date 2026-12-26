@@ -71,6 +71,7 @@ fn stop(state_dir: &Path, reason: Option<&str>) -> Result<CliOutcome, CliError> 
         day: orch::today(),
         spend_micros: None,
         ceiling_micros: None,
+        shared: false,
     };
     operational(
         orch::write_stop(state_dir, &stop),

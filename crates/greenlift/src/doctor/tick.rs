@@ -96,6 +96,7 @@ mod tests {
             day: "2026-12-17".into(),
             spend_micros: None,
             ceiling_micros: None,
+            shared: false,
         }
     }
 
