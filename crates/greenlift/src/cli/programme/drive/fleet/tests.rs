@@ -8,27 +8,32 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use greenlift::shared_state::fake::FakeState;
-use greenlift::shared_state::tick::{HostKind, TicketRef};
+use greenlift::shared_state::tick::{HostKind, RowChange, TicketRef};
 use greenlift::shared_state::{
     FleetRecord, FleetRow, Launched, Principal, RowState, Shared, SharedState, TicketAnswer,
     TicketRequest,
 };
 use greenlift_core::test_support::{short_temp_dir, TempDir};
+use greenlift_policy::policy::ClusterLauncher;
 use greenlift_programme::programme::claim::{ClaimKey, Contest, ProgrammeState, Store};
 use greenlift_programme::programme::drive::{self, EventKind};
 use greenlift_programme::programme::gitgate::Gate;
+use greenlift_programme::programme::launch::record;
 use greenlift_programme::programme::load::RefHead;
 use greenlift_programme::programme::main_ci::{CacheWrites, Verdict};
 use greenlift_programme::programme::model::MapStatus;
 use greenlift_programme::programme::orchestrator;
 use serde_json::json;
 
+use super::super::super::hold::{hand_over_core, release_claim, take_ticket, ClaimSite, Moved};
+use super::super::super::launch::unspawned_change;
 use super::super::super::{now_unix, CliOutcome, Fetch, Format};
 use super::super::read::tests::Answered;
 use super::super::tests::open_places;
 use super::super::tick::drive_with;
 use super::super::{
-    main_red, DriveArgs, Dues, Greenlift, Pass, PassBudget, PassDisk, Ran, Ranks, Report,
+    main_red, queue, DriveArgs, Dues, Greenlift, Pass, PassBudget, PassCluster, PassDisk, Ran,
+    Ranks, Report, TicketPlace,
 };
 use super::{Fleet, RunBy, Setup};
 
@@ -484,4 +489,316 @@ fn a_cluster_beat_offers_the_free_seats_less_its_own_starts() {
     assert_eq!(beat(&fleet).repos, ["alpha"]);
     fleet.note_under_floor();
     assert_eq!(beat(&fleet).free_seats, 0);
+}
+
+/// One node that ticks: its own claim files and sessions, the primary of the
+/// others. Its `claim`, `launch` and `release` run the real cores.
+struct Node {
+    scene: Scene,
+    name: &'static str,
+    kind: HostKind,
+    shared: Arc<dyn SharedState>,
+    /// Each launched session's ticket, id and whether it ended.
+    sessions: RefCell<Vec<(String, String, bool)>>,
+    /// Every cluster launch finds no launcher to spawn.
+    unspawnable: bool,
+    tickets: &'static [&'static str],
+}
+
+impl Node {
+    fn new(
+        fake: &FakeState,
+        name: &'static str,
+        kind: HostKind,
+        tickets: &'static [&'static str],
+    ) -> Self {
+        let mut scene = Scene::new(&format!("node-{name}"));
+        scene.fake = fake.clone();
+        scene.programme.open = tickets
+            .iter()
+            .map(|id| (id.to_string(), id.to_string()))
+            .collect();
+        Self {
+            shared: Arc::new(fake.clone()),
+            scene,
+            name,
+            kind,
+            sessions: RefCell::new(Vec::new()),
+            unspawnable: false,
+            tickets,
+        }
+    }
+
+    fn fleet(&self) -> Fleet {
+        let mut fleet = self.scene.fleet(self.name, RunBy::Tick);
+        fleet.setup.host = self.kind;
+        if self.kind == HostKind::Cluster {
+            fleet.setup.repos = vec!["alpha".into()];
+            fleet.setup.seats = Box::new(|| 1);
+        }
+        fleet
+    }
+
+    fn site(&self) -> ClaimSite<'_> {
+        ClaimSite {
+            shared: &self.shared,
+            store: &self.scene.store,
+            state: &self.scene.programme,
+            node: self.name,
+        }
+    }
+
+    /// One pass of this node's map and its walk: what the fleet said.
+    fn tick(&self) -> Vec<String> {
+        let fleet = self.fleet();
+        assert!(fleet.alive());
+        self.scene.pass(&fleet, self, self.tickets, |pass| {
+            pass.cluster = cluster_of(self.tickets);
+            pass.disk.repo_dir = self.scene.dir.to_path_buf();
+            pass.prepare(&self.scene.dir).expect("prepares");
+            let walked = queue::start_in_order(&mut [pass], &[]);
+            assert!(walked.failures.into_iter().all(|failure| failure.is_none()));
+        });
+        said(&fleet)
+    }
+
+    fn launched(&self) -> Vec<String> {
+        let sessions = self.sessions.borrow();
+        sessions.iter().map(|(id, ..)| id.clone()).collect()
+    }
+
+    /// Every session ends, unfolded: its claim and hold are given back.
+    fn end_sessions(&self) {
+        for (id, session, ended) in self.sessions.borrow_mut().iter_mut() {
+            release_claim(&self.site(), id, session, RowChange::Keep, now_unix());
+            *ended = true;
+        }
+    }
+
+    fn claim(&self, id: &str, session: &str) -> i32 {
+        let taken = take_ticket(&self.site(), id, session, Contest::Refuse, now_unix())
+            .expect("answered")
+            .expect("claim store");
+        i32::from(matches!(
+            taken.taken,
+            greenlift_programme::programme::claim::Taken::Refused { .. }
+        ))
+    }
+
+    fn launch(&self, id: &str, driver: &str, in_cluster: bool) -> Ran {
+        let session = format!("{}-{id}", self.name);
+        let moved = hand_over_core(
+            &self.site(),
+            id,
+            driver,
+            &session,
+            Launched::Tick,
+            now_unix(),
+        )
+        .expect("answered");
+        let ran = |code, stdout: String, stderr: String| Ran {
+            code,
+            stdout,
+            stderr,
+        };
+        if !matches!(moved, Moved::Session) {
+            return ran(10, String::new(), "held".into());
+        }
+        if in_cluster && self.unspawnable {
+            let change = unspawned_change(true, false);
+            release_claim(&self.site(), id, &session, change, now_unix());
+            let why = format!("no launcher as session {session};");
+            return ran(record::UNSTARTED_EXIT, String::new(), why);
+        }
+        let started = format!("started {session}");
+        self.sessions
+            .borrow_mut()
+            .push((id.to_string(), session, false));
+        ran(0, started, String::new())
+    }
+
+    fn launch_rows(&self) -> String {
+        let rows: Vec<_> = self
+            .sessions
+            .borrow()
+            .iter()
+            .map(|(ticket, session, ended)| {
+                let state = if *ended { "ended" } else { "running" };
+                json!({"ticket": ticket, "session": session, "state": state})
+            })
+            .collect();
+        json!(rows).to_string()
+    }
+}
+
+impl Greenlift for Node {
+    fn run(&self, args: &[String]) -> std::io::Result<Ran> {
+        let after = |flag: &str| {
+            let at = args.iter().position(|arg| arg == flag).expect("the flag");
+            args[at + 1].as_str()
+        };
+        let answer = |stdout: String| Ran {
+            code: 0,
+            stdout,
+            stderr: String::new(),
+        };
+        Ok(match args[1].as_str() {
+            "launches" => answer(self.launch_rows()),
+            "frontier" => {
+                let rows: Vec<_> = self.tickets.iter().map(|id| json!({"id": id})).collect();
+                answer(json!(rows).to_string())
+            }
+            "capacity" => answer(
+                json!({
+                    "free": 4, "demand": 0, "cushion": 0, "yielded_to": [],
+                    "host": {"cap": 4, "sessions": 0, "headroom": 4, "free": 4},
+                    "load_gate": "open", "load_shut": null, "cluster": {"free": 1},
+                })
+                .to_string(),
+            ),
+            "claim" => Ran {
+                code: self.claim(&args[3], after("--session")),
+                ..answer(String::new())
+            },
+            "launch" => self.launch(
+                &args[3],
+                after("--driver"),
+                args.iter().any(|arg| arg == "--cluster"),
+            ),
+            "release" => {
+                let session = after("--session");
+                release_claim(&self.site(), &args[3], session, RowChange::Keep, now_unix());
+                answer(String::new())
+            }
+            _ => answer(String::new()),
+        })
+    }
+}
+
+fn cluster_of(tickets: &[&str]) -> PassCluster {
+    let launcher = ClusterLauncher {
+        launcher: PathBuf::from("/launch.sh"),
+        resume: None,
+        fork: "bot/alpha".to_string(),
+    };
+    PassCluster {
+        launchers: BTreeMap::from([("alpha".to_string(), launcher)]),
+        tickets: tickets
+            .iter()
+            .map(|id| (id.to_string(), TicketPlace::default()))
+            .collect(),
+        ..PassCluster::default()
+    }
+}
+
+#[test]
+fn the_mac_leaves_a_ticket_to_a_fresh_peer_and_each_is_launched_once() {
+    let fake = FakeState::new();
+    let both = &["t1", "t2"];
+    let mac = Node::new(&fake, "mac", HostKind::Mac, both);
+    let homelab = Node::new(&fake, "homelab", HostKind::Cluster, both);
+    assert!(homelab.fleet().alive(), "the peer's beat offers one seat");
+
+    let said_by_mac = mac.tick();
+    assert_eq!(said_by_mac, ["greenlift: p left t1 to homelab"]);
+    assert_eq!(mac.launched(), ["t2"]);
+    homelab.tick();
+    assert_eq!(homelab.launched(), ["t1"]);
+
+    mac.end_sessions();
+    homelab.end_sessions();
+    mac.tick();
+    homelab.tick();
+    assert_eq!(mac.launched(), ["t2"]);
+    assert_eq!(homelab.launched(), ["t1"]);
+}
+
+#[test]
+fn a_failed_cluster_start_is_skipped_there_and_taken_by_the_mac_at_once() {
+    let fake = FakeState::new();
+    let one = &["t1"];
+    let mac = Node::new(&fake, "mac", HostKind::Mac, one);
+    let mut homelab = Node::new(&fake, "homelab", HostKind::Cluster, one);
+    homelab.unspawnable = true;
+
+    homelab.tick();
+    let row = homelab.scene.row("t1").expect("a row");
+    assert_eq!(row.hold, None);
+    let record = row.written.expect("written").record;
+    assert_eq!(record.session, None);
+    assert!(record.cluster_failed_on.is_some());
+
+    homelab.unspawnable = false;
+    homelab.tick();
+    assert!(homelab.launched().is_empty(), "not again today");
+    assert_eq!(
+        mac.tick(),
+        Vec::<String>::new(),
+        "the Mac does not leave it"
+    );
+    mac.tick();
+    assert_eq!(mac.launched(), ["t1"]);
+}
+
+#[test]
+fn a_pass_writes_the_failed_day_its_launch_could_not() {
+    let fake = FakeState::new();
+    let homelab = Node::new(&fake, "homelab", HostKind::Cluster, &["t1"]);
+    homelab.scene.launched("t1", "homelab", "lost");
+    let fleet = homelab.fleet();
+    let day = orchestrator::today();
+    homelab.scene.pass(&fleet, &homelab, &["t1"], |pass| {
+        pass.budget.day = day.clone();
+        pass.events.cluster.failed.insert("t1".into(), day.clone());
+        pass.join_elsewhere();
+        pass.write_unwritten_days();
+        assert!(!pass.running.contains("t1"), "no longer held");
+    });
+    let row = homelab.scene.row("t1").expect("a row");
+    assert_eq!(row.hold, None);
+    let record = row.written.expect("written").record;
+    assert_eq!(record.session, None);
+    assert!(record.cluster_failed_on.is_some());
+}
+
+#[test]
+fn a_launch_that_started_no_actor_leaves_the_day_on_the_row() {
+    let fake = FakeState::new();
+    let homelab = Node::new(&fake, "homelab", HostKind::Cluster, &["t1"]);
+    homelab.scene.launched("t1", "homelab", "s1");
+    let launches = json!([{
+        "ticket": "t1", "session": "s1", "state": "ended", "cluster": true,
+        "unstarted": true, "claim_held": true, "launched_at": now_unix(),
+    }]);
+    let greenlift = Calls {
+        launches: launches.to_string(),
+        ..Calls::default()
+    };
+    let fleet = homelab.fleet();
+    homelab.scene.pass(&fleet, &greenlift, &["t1"], |pass| {
+        pass.read_launches().expect("reads");
+    });
+    let row = homelab.scene.row("t1").expect("a row");
+    assert_eq!(row.hold, None);
+    let record = row.written.expect("written").record;
+    assert_eq!(record.session, None);
+    assert!(record.cluster_failed_on.is_some());
+}
+
+#[test]
+fn a_dry_run_says_the_ticket_it_leaves_and_claims_nothing() {
+    let fake = FakeState::new();
+    let mac = Node::new(&fake, "mac", HostKind::Mac, &["t1"]);
+    let homelab = Node::new(&fake, "homelab", HostKind::Cluster, &["t1"]);
+    assert!(homelab.fleet().alive());
+    let mut fleet = mac.fleet();
+    fleet.setup.dry_run = true;
+    mac.scene.pass(&fleet, &mac, &["t1"], |pass| {
+        pass.cluster = cluster_of(&["t1"]);
+        pass.read_frontier().expect("reads");
+        queue::start_in_order(&mut [pass], &[]);
+        assert!(pass.report.starts.is_empty());
+    });
+    assert_eq!(said(&fleet), ["greenlift: p left t1 to homelab"]);
+    assert_eq!(mac.scene.row("t1"), None);
 }

@@ -185,8 +185,9 @@ impl Pass<'_> {
         if said.is_none_or(|said| *said < day) {
             let log = record::err_path(&record::launches_dir(&self.state_dir), &row.session);
             let reason = row.reason.as_deref().unwrap_or("no actor started");
-            self.note_cluster_failed(&row.ticket, day, reason, &log);
+            self.note_cluster_failed(&row.ticket, day.clone(), reason, &log);
         }
+        self.write_failed_day(&row.ticket, &row.session, &day);
         self.budget.relaunch.push(row.ticket.clone());
     }
 

@@ -4,21 +4,29 @@
 //! prints or changes.
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use greenlift::shared_state::node::{no_shared_key, within, NodeError};
-use greenlift::shared_state::tick::{self, Bar, HostKind, Renewal, TicketRef};
+use greenlift::shared_state::tick::{
+    self, Bar, HostKind, PeerSeats, Placement, Release, Renewal, RowChange, StartQuestion,
+    TicketRef,
+};
 use greenlift::shared_state::{
     FleetRow, Launched, NodeBeat, ResourceId, Selection, Shared, SharedState, SharedStateError,
+    UtcDay,
 };
+use greenlift_programme::programme::bumps::waits::Reason;
 use greenlift_programme::programme::claim;
+use greenlift_programme::programme::model::Place;
 use greenlift_programme::programme::orchestrator;
+use greenlift_programme::programme::place::{self, StartPlace};
 use serde_json::json;
 
 use super::super::{now_unix, CliError};
+use super::cause::Cause;
 use super::Pass;
 
 /// How long one shared call of a drive may take: a renewal reads, resumes and
@@ -33,6 +41,13 @@ const OUTAGE_MARKER: &str = "primary_unread";
 pub(crate) enum RunBy {
     Tick,
     Hand,
+}
+
+/// What a ready ticket's turn in the walk comes to.
+pub(super) enum Turn {
+    Start(StartPlace),
+    /// Not on this host, and why.
+    Waits(Cause),
 }
 
 /// What a [`Fleet`] is built from.
@@ -134,6 +149,22 @@ impl Fleet {
 
     fn is_shared(&self) -> bool {
         self.setup.shared.selection() == Selection::External
+    }
+
+    /// Which host this is under a shared primary; `None` under a local state.
+    pub(super) fn shared_host(&self) -> Option<HostKind> {
+        self.is_shared().then_some(self.setup.host)
+    }
+
+    /// The seats of the fresh peers, for one walk; `None` when the primary is
+    /// unread. Under a local state nothing is read.
+    pub(super) fn peer_seats(&self) -> Option<PeerSeats> {
+        let nodes = if self.is_shared() {
+            self.call(|state| state.fleet_nodes())?
+        } else {
+            Shared::NodeDecides
+        };
+        Some(PeerSeats::fresh(&nodes, &self.setup.node))
     }
 
     pub(super) fn is_down(&self) -> bool {
@@ -290,7 +321,7 @@ impl Fleet {
         let down = self.down.borrow().clone();
         if let Some(error) = down {
             let first = !marker.exists();
-            if self.setup.by == RunBy::Hand || first {
+            if self.setup.by == RunBy::Hand || self.setup.dry_run || first {
                 self.say(format!(
                     "greenlift: shared primary unread: {error}; nothing is started, resumed or folded"
                 ));
@@ -334,6 +365,20 @@ pub(super) struct PassRows {
 }
 
 impl PassRows {
+    /// The row as it reads once a failed cluster start is written on it.
+    fn note_failed_day(&mut self, id: &str, day: UtcDay) {
+        let row = self.read.iter_mut().find(
+            |row| matches!(&row.resource, ResourceId::Ticket { id: ticket, .. } if ticket == id),
+        );
+        if let Some(row) = row {
+            row.hold = None;
+            if let Some(written) = row.written.as_mut() {
+                written.record.session = None;
+                written.record.cluster_failed_on = Some(day);
+            }
+        }
+    }
+
     fn row(&self, id: &str) -> Option<&FleetRow> {
         self.read.iter().find(
             |row| matches!(&row.resource, ResourceId::Ticket { id: ticket, .. } if ticket == id),
@@ -369,6 +414,136 @@ impl Pass<'_> {
                     .say("next: greenlift programme holders".to_string());
             }
             None => {}
+        }
+    }
+
+    /// Whether the ticket's row says its cluster start failed today.
+    pub(super) fn row_failed_today(&self, id: &str) -> bool {
+        let today = UtcDay::parse(&orchestrator::today()).ok();
+        today.is_some()
+            && self
+                .fleet_rows
+                .row(id)
+                .and_then(|row| row.written.as_ref())
+                .is_some_and(|written| written.record.cluster_failed_on == today)
+    }
+
+    /// Rule 6 (ADR-0122): whose ticket this is, and where it starts here. A
+    /// ticket left to a peer takes one of its seats and is said.
+    pub(super) fn turn_of(&mut self, id: &str, free_seats: u32, peers: &mut PeerSeats) -> Turn {
+        if self.fleet.shared_host().is_none() {
+            return Turn::Start(self.place_of_start(id, free_seats));
+        }
+        match self.placement_of(id, free_seats, peers) {
+            Some(Placement::Here) => Turn::Start(self.place_of_start(id, free_seats)),
+            Some(Placement::LeftTo(node)) => {
+                let slug = self.slug;
+                self.fleet
+                    .say(format!("greenlift: {slug} left {id} to {node}"));
+                Turn::Waits(Cause::new(Reason::Other, &format!("left {id} to {node}")))
+            }
+            Some(Placement::OnNode(node)) => {
+                self.say_barred(id);
+                Turn::Waits(Cause::new(Reason::Other, &format!("{id} is on {node}")))
+            }
+            Some(Placement::NotHere) | None => Turn::Waits(Cause::new(
+                Reason::Other,
+                "not startable on this host: held, or no cluster start for it here",
+            )),
+        }
+    }
+
+    /// [`tick::placement`] of one ready ticket; `None` when today cannot be
+    /// read, under which nothing starts.
+    fn placement_of(&self, id: &str, free_seats: u32, peers: &mut PeerSeats) -> Option<Placement> {
+        let today = UtcDay::parse(&orchestrator::today()).ok()?;
+        // A ticket the map's load did not describe runs on the Mac alone.
+        let none = BTreeMap::new();
+        let ticket = self.placed(id).unwrap_or(place::Candidate {
+            place: Some(Place::Mac),
+            map_repo: &self.repo,
+            repos: None,
+            launchers: &none,
+        });
+        let question = StartQuestion {
+            ticket,
+            row: self.fleet_rows.row(id),
+            node: &self.fleet.setup.node,
+            now: self.fleet_rows.now,
+            today,
+            failed_here: self.failed_today(id),
+            free_seats,
+        };
+        Some(tick::placement(self.fleet.setup.host, &question, peers))
+    }
+
+    /// Rule 10: a failed cluster start this node remembers and its row lacks
+    /// is written when no claim file and no running launch here names the
+    /// row's session: the launch that gave the claim back could not write it.
+    /// Read after the launches.
+    pub(super) fn write_unwritten_days(&mut self) {
+        let unwritten: Vec<(String, String)> = self
+            .events
+            .cluster
+            .failed
+            .iter()
+            .filter(|(_, day)| **day == self.budget.day)
+            .filter_map(|(id, _)| {
+                let record = &self.fleet_rows.row(id)?.written.as_ref()?.record;
+                let session = record.session.clone()?;
+                let running = self.listed.contains(&session)
+                    && !self.over.iter().any(|(over, ..)| *over == session);
+                (!running && !self.fleet_rows.claimed.contains(&session))
+                    .then(|| (id.clone(), session))
+            })
+            .collect();
+        let day = self.budget.day.clone();
+        for (id, session) in unwritten {
+            self.write_failed_day(&id, &session, &day);
+        }
+    }
+
+    /// Rule 10: puts `day` on the row that still names this node's `session`,
+    /// clears the session and gives the lease back, so the Mac takes the
+    /// ticket at once.
+    pub(super) fn write_failed_day(&mut self, id: &str, session: &str, day: &str) {
+        if self.dry_run {
+            return;
+        }
+        let (Some(repo_key), Ok(day)) = (self.fleet_rows.repo_key.clone(), UtcDay::parse(day))
+        else {
+            return;
+        };
+        let node = self.fleet.setup.node.clone();
+        let unwritten = self
+            .fleet_rows
+            .row(id)
+            .and_then(|row| row.written.as_ref())
+            .map(|written| &written.record)
+            .is_some_and(|record| {
+                record.node == node
+                    && record.session.as_deref() == Some(session)
+                    && record.cluster_failed_on != Some(day)
+            });
+        if !unwritten {
+            return;
+        }
+        let ticket = TicketRef {
+            repo_key,
+            slug: self.slug.to_string(),
+            id: id.to_string(),
+        };
+        let held = session.to_string();
+        let change = RowChange::ClusterFailed(day);
+        let released = self
+            .fleet
+            .call(move |state| tick::release(state, &ticket, &node, &held, change));
+        if released == Some(Release::Released) {
+            self.fleet_rows.note_failed_day(id, day);
+            // The hold that made it look like another node's work is gone.
+            if self.fleet_rows.elsewhere.remove(id) {
+                self.running.remove(id);
+            }
         }
     }
 

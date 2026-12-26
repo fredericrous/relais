@@ -36,6 +36,7 @@ impl Pass<'_> {
         self.release_refused_places();
         self.join_elsewhere();
         self.read_launches()?;
+        self.write_unwritten_days();
         self.push_ended_branches();
         self.read_stranded();
         self.drop_idle_reruns();

@@ -132,7 +132,7 @@ Two ticks that share a primary start each ready ticket once. A node on
   `crates/greenlift/src/cli/programme/relaunch.rs`,
   `crates/greenlift/src/cli/programme/launches/wait.rs`,
   `crates/greenlift/src/cli/programme/session.rs`
-- [ ] Phase 4 — the drive: `crates/greenlift/src/cli/programme/drive.rs`,
+- [x] Phase 4 — the drive: `crates/greenlift/src/cli/programme/drive.rs`,
   `crates/greenlift/src/cli/programme/drive/fleet.rs`,
   `crates/greenlift/src/cli/programme/drive/tick.rs`,
   `crates/greenlift/src/cli/programme/drive/prepare.rs`,
@@ -140,7 +140,7 @@ Two ticks that share a primary start each ready ticket once. A node on
   `crates/greenlift/src/cli/programme/drive/read.rs`,
   `crates/greenlift/src/cli/programme/drive/queue.rs`,
   `crates/greenlift/src/cli/programme/drive/start.rs`
-- [ ] Phase 5 — docs: `docs/shared-state.md`, `docs/cli.md`,
+- [x] Phase 5 — docs: `docs/shared-state.md`, `docs/cli.md`,
   `changes/tick-claims-on-the-primary.md`
 
 ## Verification

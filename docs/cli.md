@@ -87,3 +87,21 @@ A tab or pane of that space that the tick did not make is never touched.
 
 Exit codes: 0 done, 1 the slots could not be read, 2 usage, 128+n when a
 signal ended it (130 for Ctrl-C).
+
+## greenlift programme drive and tick under a shared primary
+
+With `shared_state = "local"`, the default, nothing here applies. With a shared
+primary, `drive` and `tick` start each ready ticket on one node only; the rules
+are in [shared-state.md](shared-state.md#tickets-under-a-shared-primary).
+
+The lines they add, on stderr:
+
+| Line | Meaning |
+|---|---|
+| `<slug> left <id> to <node>` | a peer has a cluster seat for the ticket |
+| `<slug> <id> is on <node>` | another node's session worked it; `next: on <node>, greenlift programme drive <slug>` |
+| `<slug> <id> is held by <session>` | the primary holds it; `next: greenlift programme holders` |
+| `lease lost <slug> <id>: held by <session>; two sessions may be on it` | a running session's row has another holder |
+| `shared primary unread: <error>; nothing is started, resumed or folded` | the primary did not answer; `drive` exits 3 |
+
+`--dry-run` reads the primary and prints the same lines, and writes nothing.

@@ -11,8 +11,10 @@ use super::super::capacity::warn_unreadable_want;
 use super::super::{now_unix, CliError};
 use super::cause::{Cause, Halt, NOT_STARTED};
 use super::eligible::{cut_by_signal, io_error, Target};
+use super::fleet::Turn;
 use super::start::{AskSeats, Start};
 use super::{main_red, CapacityAnswer, Pass, Report, Waiting};
+use greenlift::shared_state::tick::{HostKind, PeerSeats};
 use greenlift_core::procs::{interrupt, LockFile};
 use greenlift_policy::policy::ClusterLauncher;
 use greenlift_programme::programme::bumps::waits::Reason;
@@ -190,6 +192,14 @@ impl Walked {
     }
 }
 
+/// Nothing starts on an unread primary.
+fn primary_unread(passes: &mut [&mut Pass<'_>]) -> Walked {
+    for pass in passes.iter_mut() {
+        pass.wait_for(Cause::new(Reason::Other, "shared primary unread"));
+    }
+    Walked::nothing(passes.len())
+}
+
 /// Walks under `starts.lock`, which keeps a hand drive and the tick from
 /// reading the same free place. Never waits for it: a busy lock starts
 /// nothing. A dry run takes no lock.
@@ -204,10 +214,7 @@ fn start_under_lock(
     }
     // The walk beats too: a round over every map outlasts a beat.
     if !passes.first().is_some_and(|pass| pass.fleet.alive()) {
-        for pass in passes.iter_mut() {
-            pass.wait_for(Cause::new(Reason::Other, "shared primary unread"));
-        }
-        return Walked::nothing(passes.len());
+        return primary_unread(passes);
     }
     if mode == DriveMode::DryRun {
         return start_in_order(passes, prepared);
@@ -253,6 +260,9 @@ struct MapLine {
     /// Why the map starts no more on the Mac; the cluster still takes its
     /// tickets.
     mac_over: Option<Cause>,
+    /// The ready tickets the shared primary's rules kept from this host, and
+    /// the latest of their reasons.
+    kept_back: Option<(usize, Cause)>,
     failure: Option<CliError>,
 }
 
@@ -269,6 +279,13 @@ struct HostView {
 /// the one order while the host has room. `prepared` are the maps this
 /// drive read: their want records are not outside demand.
 pub(super) fn start_in_order(passes: &mut [&mut Pass<'_>], prepared: &[ClaimKey]) -> Walked {
+    let Some(fleet) = passes.first().map(|pass| pass.fleet) else {
+        return Walked::default();
+    };
+    // Read once a walk: every map's tickets consume the same peer seats.
+    let Some(peers) = fleet.peer_seats() else {
+        return primary_unread(passes);
+    };
     let lines = ask_maps(passes);
     let Some(mut view) = host_view(passes, &lines, prepared) else {
         for (pass, line) in passes.iter_mut().zip(&lines) {
@@ -293,6 +310,8 @@ pub(super) fn start_in_order(passes: &mut [&mut Pass<'_>], prepared: &[ClaimKey]
         cluster_starts: 0,
         shut: view.load.shut().is_some(),
         said: Vec::new(),
+        shared: fleet.shared_host().is_some(),
+        peers,
     };
     let halt = walk.start_tickets(passes);
     view.room = walk.room;
@@ -436,6 +455,10 @@ struct Walk {
     shut: bool,
     /// The start lines, each with its map's place.
     said: Vec<(usize, String)>,
+    /// The command runs under a shared primary.
+    shared: bool,
+    /// The fresh peers' seats, consumed as tickets are left to them.
+    peers: PeerSeats,
 }
 
 impl Walk {
@@ -447,7 +470,9 @@ impl Walk {
     /// it.
     fn start_tickets(&mut self, passes: &mut [&mut Pass<'_>]) -> Option<Halt> {
         for one in candidates(passes, &self.lines) {
-            if self.seats == 0 && self.mac_full() {
+            // Under a shared primary every ticket is judged: a full host still
+            // leaves tickets to its peers.
+            if !self.shared && self.seats == 0 && self.mac_full() {
                 break;
             }
             let pass = &mut *passes[one.map];
@@ -465,10 +490,18 @@ impl Walk {
     /// Starts `one` where it goes, unless its map is over or the Mac has no
     /// room for a ticket that must go there.
     fn start(&mut self, pass: &mut Pass<'_>, one: &Candidate) {
+        let place = match pass.turn_of(&one.id, self.seats, &mut self.peers) {
+            Turn::Start(place) => place,
+            Turn::Waits(cause) => {
+                let kept = &mut self.lines[one.map].kept_back;
+                let count = kept.as_ref().map_or(0, |(count, _)| *count);
+                *kept = Some((count.saturating_add(1), cause));
+                return;
+            }
+        };
         if self.lines[one.map].over.is_some() {
             return;
         }
-        let place = pass.place_of_start(&one.id, self.seats);
         if place == StartPlace::Mac {
             if self.mac_full() || !self.room.admits(one) {
                 return;
@@ -602,16 +635,19 @@ impl Pass<'_> {
             admissible,
             over: None,
             mac_over: None,
+            kept_back: None,
             failure: None,
         }
     }
 
-    fn failed_today(&self, id: &str) -> bool {
-        self.events.cluster.failed.get(id) == Some(&self.budget.day)
+    /// A cluster start of the ticket failed today, as this node or its row
+    /// on the shared primary remembers it.
+    pub(super) fn failed_today(&self, id: &str) -> bool {
+        self.events.cluster.failed.get(id) == Some(&self.budget.day) || self.row_failed_today(id)
     }
 
     /// The ticket as the place rule reads it.
-    fn placed<'b>(&'b self, id: &str) -> Option<place::Candidate<'b, ClusterLauncher>> {
+    pub(super) fn placed<'b>(&'b self, id: &str) -> Option<place::Candidate<'b, ClusterLauncher>> {
         let ticket = self.cluster.tickets.get(id)?;
         Some(place::Candidate {
             place: ticket.place,
@@ -621,14 +657,24 @@ impl Pass<'_> {
         })
     }
 
+    /// Where a start of the ticket would go. Under a shared primary each host
+    /// starts on its own seats only (ADR-0122).
     pub(super) fn place_of_start(&self, id: &str, free_seats: u32) -> StartPlace {
-        self.placed(id).map_or(StartPlace::Mac, |ticket| {
-            ticket.place_of_start(self.failed_today(id), free_seats)
-        })
+        match self.fleet.shared_host() {
+            Some(HostKind::Mac) => StartPlace::Mac,
+            Some(HostKind::Cluster) => StartPlace::Cluster,
+            None => self.placed(id).map_or(StartPlace::Mac, |ticket| {
+                ticket.place_of_start(self.failed_today(id), free_seats)
+            }),
+        }
     }
 
     /// Whether a ready ticket would take a cluster seat.
     fn wants_a_seat(&self) -> bool {
+        // A Mac under a shared primary takes no cluster seat.
+        if self.fleet.shared_host() == Some(HostKind::Mac) {
+            return false;
+        }
         self.ready.iter().any(|id| {
             !self.failed_today(id) && self.placed(id).is_some_and(|ticket| ticket.eligible())
         })
@@ -681,9 +727,20 @@ impl Pass<'_> {
         let cause = match (line.over.as_ref().or(line.mac_over.as_ref()), halt) {
             (Some(own), _) => own.clone(),
             (None, Some(halt)) => halt.cause(),
-            (None, None) => view.reason(self.priority()),
+            (None, None) => self.kept_cause(line, view),
         };
         self.wait_for(cause);
+    }
+
+    /// Why the map's tickets wait when neither it nor a halt says so: what
+    /// kept them from this host, when that covers every one of them.
+    fn kept_cause(&self, line: &MapLine, view: &HostView) -> Cause {
+        let started = self.report.launched.max(self.launched);
+        let unstarted = self.ready.len().saturating_sub(started);
+        match &line.kept_back {
+            Some((count, cause)) if *count >= unstarted => cause.clone(),
+            Some(_) | None => view.reason(self.priority()),
+        }
     }
 
     /// The failure the map ends with; one after it is said, never dropped.
