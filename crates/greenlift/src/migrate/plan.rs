@@ -283,7 +283,15 @@ pub(super) fn plan(
         for marker in inplace_markers(&common) {
             refusals.push(refusal(
                 format!("an in-place run's marker is left at {}", marker.display()),
-                format!("settle that run with `relais resume` in {}", repo.display()),
+                format!(
+                    "settle that run with `{}` in {}",
+                    if steps::is_real_dir(&layout.old_state) {
+                        tool_command("relais", &layout.old_state, "resume")
+                    } else {
+                        "greenlift resume".to_string()
+                    },
+                    repo.display()
+                ),
             ));
         }
         let (old, new) = match (

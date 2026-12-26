@@ -57,7 +57,10 @@ fn a_hook_before_migrate_leaves_the_machine_migratable() {
     let (code, text) = run(&home, &["migrate"], None);
     assert_eq!(code, 3, "{text}");
     assert!(
-        text.contains("GREENLIFT_STATE_DIR=") && text.contains("greenlift orchestrator stop"),
+        text.contains(&format!(
+            "GREENLIFT_STATE_DIR=\"{}\" greenlift orchestrator stop",
+            old_state.display()
+        )),
         "{text}"
     );
     let (code, text) = run(&home, &["orchestrator", "stop"], Some(&old_state));

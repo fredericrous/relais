@@ -50,11 +50,11 @@ Files: none. `gh api --method POST repos/fredericrous/relais/transfer
 `gh api repos/greenharness/greenlift` with a bounded retry before any next
 step). Check `gh secret list -R greenharness/greenlift` shows
 `TAP_DEPLOY_KEY` and `ATTEST_SIGNING_KEY`. Nothing is created at the old
-name. Local `origin` is repointed. Actions does not redirect `uses:`, so
-right after the transfer one PR per consumer repoints
-`fredericrous/relais/.github/...` (`rerun-unstarted.yaml`,
-`actions/main-tests`) to `greenharness/greenlift`: the list comes from a
-code search of every local checkout and of GitHub, not from memory.
+name. Local `origin` is repointed. The panel expected Actions not to
+redirect `uses:`; the evidence says it does: after the transfer a rerun of
+greenbelay's CI resolved `fredericrous/relais/.github/actions/main-tests@<sha>`
+through the redirect. The consumers' repoint is therefore not done here; it is
+left to the fleet sweep (yellow-sail) and reported as a leftover.
 
 ## Phase 2: In the tree
 
@@ -85,7 +85,7 @@ Files: `.github/workflows/release.yaml`, `.github/workflows/ci.yaml`,
 - On unmigrated relais state, `relais hook` and `greenlift hook` create nothing
   under `~/.local/state/greenlift`; a test proves it, with a guard if it fails.
 - `publish-tap` and `verify-brew` are turned back on. Publish first reads
-  the tap's current version (`greenlift.rb`, else `relais.rb`) and leaves the
+  the tap's current version (`greenlift.rb`; absent on the first publish, and `relais.rb`, at 0.89.0, is older anyway) and leaves the
   tap alone if it is higher (`release_order.py`, from greengate, with a test
   under `scripts/`); else it copies the formula, bumps it, writes
   `Formula/greenlift.rb`, stages `git add -A -- Formula` and decides with
@@ -115,7 +115,7 @@ pin moves.
 | Check | Expected |
 |---|---|
 | secrets after transfer | both present |
-| consumer CI after repoint | `main-tests` and the rerun watcher resolve |
+| consumer CI after the transfer | `main-tests` resolves through the redirect (checked on greenbelay) |
 | tap commit | adds `greenlift.rb`; `relais.rb` and renames untouched |
 | `verify-brew` | `success`; `greenlift --version` equals `relais --version` |
 | this machine | `brew update`; `relais --version` still 0.125.0 |
@@ -125,8 +125,7 @@ pin moves.
 
 Tap: `git revert` the publish commit. A broken release is fixed forward
 (v0.126.3); a tag is never moved. Transfer: transfer back, the old name stays
-free because nothing is created there; revert the consumer repoint PRs
-with it.
+free because nothing is created there.
 
 ## Risks
 
@@ -143,6 +142,5 @@ with it.
 - relais: backend, platform
 - homebrew-tap: platform
 - relais-fabric: none — read only
-- consumer repositories repointed in Phase 1: platform
 
 <!-- panel: repos=relais,homebrew-tap,relais-fabric adds=ops,contract -->
