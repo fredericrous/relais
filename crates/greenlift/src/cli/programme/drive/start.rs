@@ -517,6 +517,7 @@ impl Pass<'_> {
             && !self.cluster.waiting
             && self.launched == 0
             && self.report.main_red.held_back.is_empty()
+            && !self.all_open_await()
             && matches!(self.status, Some(MapStatus::Approved));
         if !drained {
             return;

@@ -10,6 +10,7 @@ use std::path::Path;
 use greenlift_programme::programme::analysis::{ReviewBy, Standing};
 use greenlift_programme::programme::claim;
 use greenlift_programme::programme::load::{self, ProgrammeError};
+use greenlift_programme::programme::waits::Waits;
 
 use super::outcome::{CliError, CliOutcome};
 
@@ -69,6 +70,7 @@ mod next;
 mod render;
 mod session;
 mod take;
+mod waits;
 mod watch;
 pub(crate) use check::{check_command, default_root};
 use check::{fetch_all, resolve_dir};
@@ -84,6 +86,7 @@ pub(crate) use render::{frontier_command, show_command};
 pub(crate) use session::{release_command, session_command};
 pub(crate) use take::claim_command;
 use take::take_ticket;
+pub(crate) use waits::{waits_refresh_command, RefreshTarget};
 pub(crate) use watch::{watch_command, WatchArgs};
 
 /// How a command prints what it was asked for.
@@ -260,23 +263,32 @@ fn view_store() -> Option<claim::Store> {
     claim_store().ok() // no home directory: no claim can have been written, so a listing marks nothing held
 }
 
-/// The stderr line for a ticket its `## Handoff` holds: the reason's first
-/// line, without control characters, at most 50 characters.
-fn handoff_held_line(id: &str, reason: &str) -> String {
+/// The cached answers to `waits_on` that the standings read.
+fn view_waits() -> Waits {
+    greenlift::hook::resume::cached_waits()
+}
+
+/// The first line of `text`, without control characters, at most 50
+/// characters.
+fn short_line(text: &str) -> String {
     const LIMIT: usize = 50;
-    let first: String = reason
+    let first: String = text
         .lines()
         .next()
         .unwrap_or("")
         .chars()
         .filter(|c| !c.is_control())
         .collect();
-    let cut = if first.chars().count() > LIMIT {
+    if first.chars().count() > LIMIT {
         format!("{}...", first.chars().take(LIMIT).collect::<String>())
     } else {
         first
-    };
-    format!("{id} held (handoff): {cut}")
+    }
+}
+
+/// The stderr line for a ticket its `## Handoff` holds.
+fn handoff_held_line(id: &str, reason: &str) -> String {
+    format!("{id} held (handoff): {}", short_line(reason))
 }
 
 /// `text` on one line, without control characters.
@@ -297,6 +309,7 @@ fn hold_lines(id: &str, standing: &Standing, file: &Path) -> Vec<String> {
         Standing::Review(hold) => (hold, true),
         Standing::Frontier
         | Standing::Blocked(_)
+        | Standing::Waiting(_)
         | Standing::InFlight { .. }
         | Standing::Closed
         | Standing::OutOfScope => return Vec::new(),

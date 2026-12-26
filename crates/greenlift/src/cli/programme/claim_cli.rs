@@ -331,7 +331,7 @@ pub(super) fn programme_state(
     let programme = found.load(gate).map_err(programme_error)?;
     let paused = programme.paused(gate, chrono::Local::now().date_naive());
     let standings = programme
-        .standings(gate, Some(store), now)
+        .standings(gate, Some(store), &super::view_waits(), now)
         .map_err(programme_error)?;
     let key = programme.claim_key(gate).map_err(programme_error)?;
     let mut ready: Vec<&Ticket> =

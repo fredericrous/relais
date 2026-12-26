@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 branch: prog/follow-ups/docile-stork-blocked-by-waits-on-an-outside-release
 repos: [relais]
 adrs: []
@@ -19,9 +19,10 @@ plan-id: p-01MAR79N9TC6Y2S8HM7GWNW5Y5
 
 ```
 ticket                     state dir                 readers, no network
-waits_on = ["github-  -->  programme/waits.json <--  standings():
- release:o/r>=v1.2.3"]     cond -> state, latest,     Blocked > Waiting
-                           reason, checked_unix       > Held > Frontier
+waits_on = ["github-  -->  programme/waits/   <--  standings():
+ release:o/r>=v1.2.3"]     one file per cond:         Blocked > Waiting
+                           state, latest, reason,     > Held > Frontier
+                           checked_unix
                                ^                     frontier, show,
                                |                     pane, drive
    gh api .../releases --------+-- drive pass (stale entries only)
@@ -153,6 +154,13 @@ the cache, and every standing reads only the cache.
      `frontier::format_age`.
    - The drive pass adds those lines to its report's `lines`, so text mode
      prints them on stdout and `--format json` stays valid JSON.
+   - `waits refresh --json` prints one array of `{condition, state, latest,
+     reason, checked_unix}`, `[]` when no open ticket waits.
+   - `launch`, and so `relaunch`, read the same cache before the claim
+     moves: an unmet wait starts nothing, says each condition, gives the
+     claim back, exits 8 and names `waits refresh <dir>` (or `check <dir>`
+     for an invalid entry). A ticket only waiting tickets block is said as
+     `<id> is blocked behind <blocker>, which waits on an outside release`.
    - The pass summary, idle or not, ends with `; N waiting on an outside
      release` when N > 0, from a field distinct from `Report.waiting` (ready
      tickets not started), which is not reused.
@@ -169,33 +177,34 @@ the cache, and every standing reads only the cache.
 
 ## Verification
 
-- Unit tests in `waits.rs`:
-  - parsing, both valid and malformed;
-  - version ordering, including `v4.39.29 > v4.39.28` and `4.39` equal to
-    `4.39.0`;
-  - judging a release list: a draft, a prerelease and an unparsable tag are
-    each ignored;
-  - the cache TTL: a met entry is not refetched, a stale unmet one is, and
-    an unknown one is refetched after 10 minutes.
-- `analysis.rs` tests:
-  - released: the condition is met and the ticket is `Frontier`;
-  - unreleased: it is `Waiting` with `Unmet`;
-  - forge unreachable: it is `Waiting` with `Unknown`;
-  - no entry: it is `Waiting` with `NotChecked`;
-  - blocked and waiting at once: `Blocked` wins.
-- A refresh test with a fake source:
-  - an unreachable forge writes `unknown` and never `met`;
-  - a released version writes `met`, and the ticket then reads ready.
-- A `check` test: a malformed condition is refused, with its line.
-- A `gh` shim-script test (as `GhCiSource.program` allows): the argv, a non-zero exit and a timeout each give the expected answer.
-- A drive-pass test: a stale entry is refreshed before the frontier probe, and the `waiting:` line is printed.
-- Live, on a scratch map with the built binary: a ticket waiting on
-  `authelia/authelia>=v4.39.28` and one on `>=v999.0.0`. Before refresh,
-  `frontier` lists neither and prints `not checked yet`; after
-  `waits refresh`, it lists the first and prints the second with its latest
-  release. A `drive` dry run prints the same `waiting:` line.
-- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
-  `cargo test` (the repository's default verification profile).
+Observed on 2026-12-26 (input → expected → actual):
+
+- `cargo test -p greenlift-programme` (waits parsing, version order, drafts
+  and prereleases ignored, TTLs, met never replaced, unreachable forge cached
+  unknown, interrupted refresh caches nothing, a non-UTF-8 cache file written
+  over; analysis released / unreleased / unreachable / not checked / blocked
+  wins, `blocked_behind`) → pass → pass.
+- `cargo test -p greenlift --test programme_waits` (9 tests: refresh exit 0
+  on answers and 1 on an unknown, `--json`, `frontier` lines, the `check`
+  hint for an invalid entry, a drive pass refreshing before the frontier and
+  saying `<id> waits on <condition>: latest v1.0, checked 0m ago`, a ticket
+  blocked behind a wait starting no drained run, relaunch refused with exit
+  8 then started once the release is out, SIGTERM during a refresh exits
+  143 within 5 s caching nothing) → pass → pass.
+- `cargo test -p greenlift --bin greenlift programme`, `--lib hook::`,
+  `--test programme_drive`, `programme_relaunch`, `programme_launch`,
+  `programme_session`, and `make plugin` → pass → pass.
+- `cargo clippy -p greenlift-programme -p greenlift --all-targets -- -D
+  warnings` and `cargo fmt --check` → clean → clean.
+- Live, scratch map, built binary, real GitHub: tickets on
+  `authelia/authelia>=v4.39.28` and `>=v999.0.0`. Before refresh, both
+  `not checked yet`; `waits refresh` (4.7 s) → `met v4.39.28`, `unmet
+  v4.39.28`, exit 0; then `frontier` lists the first and says the second
+  `latest v4.39.28, checked 0m ago`. With a failing `gh` shim → both
+  `unknown (error connecting to api.github.com)`, exit 1, both stay waiting.
+  A malformed entry → `check` exits 2 naming its line; its ticket stays
+  waiting.
+- The full workspace `cargo test` was not run locally; CI runs it.
 
 ## Non-goals
 
@@ -240,5 +249,11 @@ Codex (high effort): approve-with-changes. Applied: #1 per-condition lock,
 #2 pagination, #4 retry and resume paths filtered. Carried: #3 a map whose
 open tickets all wait must not start a drained event run. Backend re-ran on
 the final body: approve-with-changes, nothing new.
+
+## Implementation review
+
+- Round 1 (tree 70f4…): implementation-review, backend, lang:rust, unix, tui, architect all approve-with-changes; every finding fixed but the text prefix (kept, decided-by: agent).
+- Delta (tree 9deb…): architect approve, the others approve-with-changes; relaunch hint, help exit 8, auth hint, `Option` latest, stderr for cache failures fixed.
+- Carried: no drive test with an unwritable cache dir; on a full host a waiting ticket's relaunch says no place first.
 
 <!-- panel: repos=relais adds=cli reviewers=architect,backend,lang:rust,po,tui,unix,codex body-sha=f62c9e71c82c -->

@@ -19,6 +19,7 @@ use crate::programme::model::{MapStatus, Status, Ticket, Until};
 use crate::programme::par::par_map;
 use crate::programme::pause;
 use crate::programme::reap::{canonical, Runner};
+use crate::programme::waits as release_waits;
 
 /// The programmes one checkout holds, for the entry of its removal.
 #[derive(Debug, Default)]
@@ -326,7 +327,12 @@ impl Maps {
         let said = |error: load::ProgrammeError| error.to_string();
         let store = claim::Store::in_state_dir(on.state_dir);
         let standings = map
-            .standings(on.git_gate, Some(&store), on.now)
+            .standings(
+                on.git_gate,
+                Some(&store),
+                &release_waits::load(&release_waits::cache_dir(on.state_dir)),
+                on.now,
+            )
             .map_err(said)?;
         let key = claim::repo_key(&canonical(&path.join(".git")));
         let mut holds = Vec::new();
@@ -392,7 +398,9 @@ fn waits(
         Standing::Frontier => {
             (driven && ticket.due.is_none_or(|due| due <= today)).then_some("ready")
         }
-        Standing::Blocked(_) | Standing::Closed | Standing::OutOfScope => None,
+        Standing::Blocked(_) | Standing::Waiting(_) | Standing::Closed | Standing::OutOfScope => {
+            None
+        }
     }
 }
 

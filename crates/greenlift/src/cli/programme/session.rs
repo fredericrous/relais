@@ -14,6 +14,7 @@ use super::claim_cli::{
     claim_io, claim_outcome, claim_store, claim_target, dir_argument, dir_name, shell_quote,
     writing_session, Loaded,
 };
+use super::waits::WaitRow;
 use super::{now_unix, print_stdout, programme_error, Fetch, Format};
 
 /// Why the null answer of `programme session` has no programme.
@@ -42,6 +43,7 @@ enum StatusView {
     Closed,
     Frontier,
     Blocked,
+    Waiting,
     InFlight,
     Held,
     OutOfScope,
@@ -52,6 +54,7 @@ impl From<&Standing> for StatusView {
         match standing {
             Standing::Frontier => Self::Frontier,
             Standing::Blocked(_) => Self::Blocked,
+            Standing::Waiting(_) => Self::Waiting,
             Standing::InFlight { .. } => Self::InFlight,
             Standing::Held(_) | Standing::Review(_) => Self::Held,
             Standing::Closed => Self::Closed,
@@ -89,12 +92,20 @@ enum HolderView {
     Own,
 }
 
+fn is_zero(count: &usize) -> bool {
+    *count == 0
+}
+
 #[derive(Serialize)]
 struct CountsView {
     open: usize,
     frontier: usize,
     blocked: usize,
     in_flight: usize,
+    #[serde(skip_serializing_if = "is_zero")]
+    held: usize,
+    #[serde(skip_serializing_if = "is_zero")]
+    waiting: usize,
     closed: usize,
     out_of_scope: usize,
 }
@@ -106,6 +117,8 @@ impl From<Counts> for CountsView {
             frontier: counts.frontier,
             blocked: counts.blocked,
             in_flight: counts.in_flight,
+            held: counts.held,
+            waiting: counts.waiting,
             closed: counts.closed,
             out_of_scope: counts.out_of_scope,
         }
@@ -122,6 +135,9 @@ struct TicketView {
     dependents: Vec<String>,
     due: Option<String>,
     held: bool,
+    /// The unmet `waits_on` conditions of a waiting ticket.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    waits_on: Vec<WaitRow>,
 }
 
 /// A held claim whose map was read.
@@ -213,6 +229,19 @@ fn session_map_dir(
     Ok(main_checkout(gate, recorded)?.join(relative))
 }
 
+fn waiting_rows(standing: &Standing) -> Vec<WaitRow> {
+    match standing {
+        Standing::Waiting(conditions) => conditions.iter().map(WaitRow::from).collect(),
+        Standing::Frontier
+        | Standing::Blocked(_)
+        | Standing::InFlight { .. }
+        | Standing::Held(_)
+        | Standing::Review(_)
+        | Standing::Closed
+        | Standing::OutOfScope => Vec::new(),
+    }
+}
+
 fn session_map_view(
     gate: &greenlift_programme::programme::gitgate::Gate,
     held: &claim::SessionClaim,
@@ -223,7 +252,7 @@ fn session_map_view(
 ) -> Result<MapView, MapFailure> {
     let found = resolve_dir(gate, programme_dir, fetch)?;
     let programme = found.load(gate)?;
-    let standings = programme.standings(gate, Some(store), now)?;
+    let standings = programme.standings(gate, Some(store), &super::view_waits(), now)?;
     if !programme.tickets.contains_key(&held.id) {
         return Err(MapFailure::NotInMap {
             id: held.id.clone(),
@@ -248,6 +277,7 @@ fn session_map_view(
                 dependents: related.dependents,
                 due: ticket.due.map(|date| date.to_string()),
                 held: matches!(standing, Standing::InFlight { .. }),
+                waits_on: waiting_rows(standing),
             }
         })
         .collect();

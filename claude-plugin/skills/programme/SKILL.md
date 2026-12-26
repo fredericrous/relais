@@ -95,6 +95,7 @@ type = "research"        # research | prototype | grilling | task
 mode = "afk"             # afk (agent alone) | hitl (needs the person outside a drive)
 status = "open"          # open | closed | out-of-scope
 blocked_by = ["t01-auth-model"]
+waits_on = ["github-release:authelia/authelia>=v4.39.29"]  # optional: outside releases, any ticket type
 repos = ["greenlift", "amont"]   # the repositories it touches; default: the map's
 serves = ["G1"]          # the goals of ## Goal anchor it serves; required there
 invariant = "no step needs the person"   # optional: what every step keeps true
@@ -123,6 +124,18 @@ its origin, with no edit to it. Every hold is reviewed: by `held_until`, else
 stands as needing a decision (renew `held_until`, lift the hold, or close it)
 and is paged once with its reason and its branch's unmerged work. A reason
 that starts `person:` waits on the person and is paged at once.
+
+`blocked_by` names tickets of this map; `waits_on` names outside releases.
+The one kind is `github-release:<owner>/<repo>>=<version>`, met once a
+release that is neither a draft nor a prerelease is at least the version (1
+to 3 numbers, after an optional `v`). `greenlift programme check` refuses a
+malformed entry, and the ticket stays waiting. `frontier`, `show` and `drive`
+read only a cache under the greenlift state directory: a condition with no
+answer, or an unknown one (`gh` failed), keeps the ticket waiting, and a met
+answer is kept for good. A drive pass reads the stale answers through `gh`
+(unmet after 1 hour, unknown after 10 minutes, met never again;
+`--dry-run` reads none); `greenlift programme waits refresh <dir>` (or `--all`) reads every unmet
+one now (`--json` for a program).
 
 A `task` ticket may also hold a follow-up measure that a plan schedules for
 later: it carries a due date, and `greenlift programme frontier` lists dated

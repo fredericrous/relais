@@ -84,14 +84,17 @@ impl GhCiSource {
     }
 }
 
+/// What a `gh` failure that means a login is missing ends with.
+pub(super) const AUTH_HINT: &str = " (run gh auth login)";
+
 /// `gh` failures that mean a login is missing get the command that fixes it.
-fn add_auth_hint(mut message: String) -> String {
+pub(super) fn add_auth_hint(mut message: String) -> String {
     let lower = message.to_ascii_lowercase();
     if ["auth login", "authentication", "not logged", "401"]
         .iter()
         .any(|needle| lower.contains(needle))
     {
-        message.push_str(" (run gh auth login)");
+        message.push_str(AUTH_HINT);
     }
     message
 }

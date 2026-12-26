@@ -411,7 +411,7 @@ export function extraOf(state: PaneState | undefined, columns: number): PaneExtr
   const view = state?.programme?.view
   let programme: ProgrammeLayers | undefined
   if (view) {
-    const layers = programmeLayers(view, columns)
+    const layers = programmeLayers(view, columns, state?.now)
     programme = note ? { ...layers, full: [...layers.full, note] } : layers
   } else if (note) {
     programme = { full: [note], reduced: [note], current: [note] }

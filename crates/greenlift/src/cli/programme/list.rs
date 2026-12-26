@@ -17,7 +17,7 @@ use std::path::PathBuf;
 
 use super::check::{default_root, fetch_all, OutOfFiles};
 use super::ci_gh::repo_ref_for;
-use super::{now_unix, print_stdout, programme_error, view_store, Fetch, Format};
+use super::{now_unix, print_stdout, programme_error, view_store, view_waits, Fetch, Format};
 
 /// What the cache says about one programme's repository.
 #[derive(Debug, PartialEq, Eq)]
@@ -171,13 +171,14 @@ pub(crate) fn list_command(
     }
     super::repos::say_absent(&root);
     let store = view_store();
+    let waits = view_waits();
     let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
     let now = now_unix();
     let today = chrono::Local::now().date_naive();
     let loaded_all = par_map(&found_all, |found| {
         found.load(gate).and_then(|programme| {
             programme
-                .standings(gate, store.as_ref(), now)
+                .standings(gate, store.as_ref(), &waits, now)
                 .map(|s| (programme, s))
         })
     });

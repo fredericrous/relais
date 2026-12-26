@@ -13,6 +13,7 @@ use super::model::{
     AnchorItem, AnchorKind, MapDoc, MapMetadata, MapStatus, Mode, Problem, Status, Ticket,
     HOLD_REVIEW_DAYS, MAP_FILE,
 };
+use super::waits::{Answer, ReleaseCondition, Wait, Waits};
 use super::words::word_pair;
 
 /// Where a ticket stands against the others and the branches.
@@ -22,6 +23,8 @@ pub enum Standing {
     Frontier,
     /// Open, and these tickets (not closed, or not there) block it.
     Blocked(Vec<String>),
+    /// Open and unblocked, but these outside conditions are not met.
+    Waiting(Vec<WaitView>),
     /// Open, and a branch or a live claim holds it.
     InFlight {
         holder: Holder,
@@ -185,6 +188,62 @@ impl Holds {
     }
 }
 
+/// One condition a waiting ticket is not yet past.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WaitView {
+    pub condition: String,
+    pub state: WaitState,
+    /// When the cached answer was read; `None` when there is none.
+    pub checked_unix: Option<i64>,
+}
+
+/// Why a condition does not count as met.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WaitState {
+    Unmet {
+        latest: Option<String>,
+    },
+    Unknown {
+        reason: String,
+    },
+    NotChecked,
+    /// The entry is not a condition: the ticket needs fixing.
+    Invalid,
+}
+
+/// The conditions of `ticket` that `waits` does not show as met.
+pub fn unmet_waits(ticket: &Ticket, waits: &Waits) -> Vec<WaitView> {
+    ticket
+        .waits_on
+        .iter()
+        .filter_map(|wait| {
+            let (state, checked_unix) = match wait {
+                Wait::Invalid { .. } => (WaitState::Invalid, None),
+                Wait::GithubRelease(condition) => match waits.get(condition.text()) {
+                    None => (WaitState::NotChecked, None),
+                    Some(entry) => {
+                        let state = match &entry.answer {
+                            Answer::Met { .. } => return None,
+                            Answer::Unmet { latest } => WaitState::Unmet {
+                                latest: latest.clone(),
+                            },
+                            Answer::Unknown { reason } => WaitState::Unknown {
+                                reason: reason.clone(),
+                            },
+                        };
+                        (state, Some(entry.checked_unix))
+                    }
+                },
+            };
+            Some(WaitView {
+                condition: wait.text().to_string(),
+                state,
+                checked_unix,
+            })
+        })
+        .collect()
+}
+
 /// What holds an in-flight ticket.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Holder {
@@ -203,6 +262,7 @@ pub struct Counts {
     pub open: usize,
     pub frontier: usize,
     pub blocked: usize,
+    pub waiting: usize,
     pub in_flight: usize,
     pub held: usize,
     pub closed: usize,
@@ -222,17 +282,19 @@ pub fn age_secs(now_unix: i64, last_commit_unix: i64) -> u64 {
 /// Every ticket's standing. `working` maps the ids that a
 /// `prog/<slug>/<id>` branch works to the latest committer date (Unix
 /// seconds) among that branch's local and `origin` refs; `claims` maps the
-/// ids that a live claim holds. Both arrive as values, read by the caller.
-/// A branch wins over a claim, and either wins over blockers, because it is
-/// the stronger fact about the ticket; a hold due for review wins over a
-/// branch with no live claim, so a held branch's rot surfaces. `holds`
-/// carries what each hold rests on.
+/// ids that a live claim holds; `waits` holds the cached answers to
+/// `waits_on`. All arrive as values, read by the caller. A branch wins over a
+/// claim, and either wins over blockers, because it is the stronger fact
+/// about the ticket; a hold due for review wins over a branch with no live
+/// claim, so a held branch's rot surfaces. Blockers win over unmet waits, and
+/// those over a hold. `holds` carries what each hold rests on.
 pub fn standings(
     tickets: &BTreeMap<String, Ticket>,
     slug: &str,
     working: &BTreeMap<String, i64>,
     claims: &BTreeMap<String, Hold>,
     holds: &Holds,
+    waits: &Waits,
 ) -> BTreeMap<String, Standing> {
     tickets
         .values()
@@ -262,16 +324,84 @@ pub fn standings(
                             .filter(|id| tickets.get(*id).map(|t| t.status) != Some(Status::Closed))
                             .cloned()
                             .collect();
-                        match (blockers.is_empty(), held) {
-                            (false, _) => Standing::Blocked(blockers),
-                            (true, Some((by, true))) => Standing::Review(by),
-                            (true, Some((by, false))) => Standing::Held(by),
-                            (true, None) => Standing::Frontier,
+                        let waiting = unmet_waits(ticket, waits);
+                        match (blockers.is_empty(), waiting.is_empty(), held) {
+                            (false, _, _) => Standing::Blocked(blockers),
+                            (true, false, _) => Standing::Waiting(waiting),
+                            (true, true, Some((by, true))) => Standing::Review(by),
+                            (true, true, Some((by, false))) => Standing::Held(by),
+                            (true, true, None) => Standing::Frontier,
                         }
                     }
                 },
             };
             (ticket.id.clone(), standing)
+        })
+        .collect()
+}
+
+/// The open tickets that only `waiting` tickets block, directly or through
+/// others, each with one waiting ticket it sits behind: a release, not a
+/// person, moves them. A ticket in `waiting` is not listed.
+pub fn blocked_behind(
+    tickets: &BTreeMap<String, Ticket>,
+    waiting: &BTreeSet<String>,
+) -> BTreeMap<String, String> {
+    let mut behind: BTreeMap<String, String> = BTreeMap::new();
+    // The waiting ticket a held one goes back to.
+    let root = |id: &str, behind: &BTreeMap<String, String>| {
+        behind.get(id).cloned().unwrap_or_else(|| id.to_string())
+    };
+    loop {
+        let joined: Vec<(String, String)> = tickets
+            .values()
+            .filter(|ticket| ticket.status == Status::Open)
+            .filter(|ticket| !waiting.contains(&ticket.id) && !behind.contains_key(&ticket.id))
+            .filter_map(|ticket| {
+                let open: Vec<&String> = ticket
+                    .blocked_by
+                    .iter()
+                    .filter(|id| tickets.get(*id).is_some_and(|t| t.status == Status::Open))
+                    .collect();
+                let held = |id: &&String| waiting.contains(*id) || behind.contains_key(*id);
+                let first = open.first()?;
+                open.iter()
+                    .all(held)
+                    .then(|| (ticket.id.clone(), root(first, &behind)))
+            })
+            .collect();
+        if joined.is_empty() {
+            return behind;
+        }
+        behind.extend(joined);
+    }
+}
+
+/// The valid conditions of the open tickets: what a refresh reads.
+pub fn open_conditions(
+    tickets: &BTreeMap<String, Ticket>,
+) -> impl Iterator<Item = &ReleaseCondition> {
+    tickets
+        .values()
+        .filter(|ticket| ticket.status == Status::Open)
+        .flat_map(|ticket| &ticket.waits_on)
+        .filter_map(|wait| match wait {
+            Wait::GithubRelease(condition) => Some(condition),
+            Wait::Invalid { .. } => None,
+        })
+}
+
+/// The malformed `waits_on` entries of the open tickets, each with its
+/// ticket: no refresh can meet them, only an edit.
+pub fn open_invalid_waits(tickets: &BTreeMap<String, Ticket>) -> Vec<(&str, &str)> {
+    tickets
+        .values()
+        .filter(|ticket| ticket.status == Status::Open)
+        .flat_map(|ticket| {
+            ticket.waits_on.iter().filter_map(|wait| match wait {
+                Wait::Invalid { raw } => Some((ticket.id.as_str(), raw.as_str())),
+                Wait::GithubRelease(_) => None,
+            })
         })
         .collect()
 }
@@ -282,13 +412,15 @@ pub fn counts(standings: &BTreeMap<String, Standing>) -> Counts {
         match standing {
             Standing::Frontier => counts.frontier += 1,
             Standing::Blocked(_) => counts.blocked += 1,
+            Standing::Waiting(_) => counts.waiting += 1,
             Standing::InFlight { .. } => counts.in_flight += 1,
             Standing::Held(_) | Standing::Review(_) => counts.held += 1,
             Standing::Closed => counts.closed += 1,
             Standing::OutOfScope => counts.out_of_scope += 1,
         }
     }
-    counts.open = counts.frontier + counts.blocked + counts.in_flight + counts.held;
+    counts.open =
+        counts.frontier + counts.blocked + counts.waiting + counts.in_flight + counts.held;
     counts
 }
 
@@ -315,6 +447,7 @@ pub fn relations(
                 Some(Standing::Blocked(blockers)) => blockers.clone(),
                 Some(
                     Standing::Frontier
+                    | Standing::Waiting(_)
                     | Standing::InFlight { .. }
                     | Standing::Held(_)
                     | Standing::Review(_)
@@ -957,6 +1090,32 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_ticket_only_waiting_tickets_block_sits_behind_them() {
+        let tickets: BTreeMap<String, Ticket> = [
+            ticket("w", Status::Open, &[]),
+            ticket("a", Status::Open, &["w"]),
+            ticket("b", Status::Open, &["a", "done"]),
+            ticket("c", Status::Open, &["w", "free"]),
+            ticket("free", Status::Open, &[]),
+            ticket("done", Status::Closed, &[]),
+            ticket("gone", Status::Closed, &["w"]),
+        ]
+        .into_iter()
+        .map(|t| (t.id.clone(), t))
+        .collect();
+        let waiting = BTreeSet::from(["w".to_string()]);
+        let behind = blocked_behind(&tickets, &waiting);
+        let expected: BTreeMap<String, String> = [("a", "w"), ("b", "w")]
+            .into_iter()
+            .map(|(id, root)| (id.to_string(), root.to_string()))
+            .collect();
+        assert_eq!(
+            behind, expected,
+            "c also waits on `free`, a person's ticket"
+        );
+    }
+
     fn ticket(id: &str, status: Status, blocked_by: &[&str]) -> Ticket {
         Ticket {
             id: id.to_string(),
@@ -975,6 +1134,8 @@ mod tests {
             handoff_held: None,
             held_on: Vec::new(),
             held_until: None,
+            waits_on: Vec::new(),
+            waits_on_line: 2,
             gist: None,
             status_line: 4,
             blocked_by_line: 5,
@@ -1019,6 +1180,7 @@ mod tests {
             &BTreeMap::new(),
             &claims,
             &Holds::none(day(1)),
+            &Waits::default(),
         );
         assert_eq!(
             all["H"],
@@ -1068,9 +1230,16 @@ mod tests {
             facts: facts.map(|f| (id.clone(), f)).into_iter().collect(),
         };
         let tickets = set(vec![ticket]);
-        standings(&tickets, "p", &BTreeMap::new(), &BTreeMap::new(), &holds)
-            .remove(&id)
-            .unwrap()
+        standings(
+            &tickets,
+            "p",
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &holds,
+            &Waits::default(),
+        )
+        .remove(&id)
+        .unwrap()
     }
 
     #[test]
@@ -1159,7 +1328,14 @@ mod tests {
             today: day(20),
             facts: BTreeMap::from([("H".to_string(), facts(&[], Ok(day(1))))]),
         };
-        let all = standings(&tickets, "p", &working, &BTreeMap::new(), &holds);
+        let all = standings(
+            &tickets,
+            "p",
+            &working,
+            &BTreeMap::new(),
+            &holds,
+            &Waits::default(),
+        );
         assert!(matches!(all["H"], Standing::Review(_)), "{:?}", all["H"]);
         let claims = BTreeMap::from([(
             "H".to_string(),
@@ -1171,14 +1347,21 @@ mod tests {
                 since: 1,
             },
         )]);
-        let all = standings(&tickets, "p", &working, &claims, &holds);
+        let all = standings(&tickets, "p", &working, &claims, &holds, &Waits::default());
         assert!(matches!(all["H"], Standing::InFlight { .. }));
         // Not yet due: the branch holds it, as before.
         let early = Holds {
             today: day(2),
             ..holds
         };
-        let all = standings(&tickets, "p", &working, &BTreeMap::new(), &early);
+        let all = standings(
+            &tickets,
+            "p",
+            &working,
+            &BTreeMap::new(),
+            &early,
+            &Waits::default(),
+        );
         assert!(matches!(all["H"], Standing::InFlight { .. }));
     }
 
@@ -1235,7 +1418,14 @@ mod tests {
                 },
             ),
         ]);
-        let all = standings(&tickets, "demo", &working, &claims, &Holds::none(day(1)));
+        let all = standings(
+            &tickets,
+            "demo",
+            &working,
+            &claims,
+            &Holds::none(day(1)),
+            &Waits::default(),
+        );
         assert_eq!(
             all["B"],
             Standing::InFlight {
@@ -1420,6 +1610,87 @@ mod tests {
             .into_iter()
             .map(|p| (p.file, p.line, p.message))
             .collect()
+    }
+
+    #[test]
+    fn a_waiting_ticket_names_each_unmet_condition_and_blockers_win() {
+        const RAW: &str = "github-release:o/r>=v2";
+        let waiting = |blocked_by: &[&str], raw: &str| {
+            let mut one = ticket("A", Status::Open, blocked_by);
+            one.waits_on = vec![Wait::parse(raw).0];
+            one.handoff_held = Some("later".to_string());
+            one
+        };
+        let stands = |one: Ticket, answer: Option<Answer>| {
+            let waits = Waits::from_iter(answer.map(|answer| crate::programme::waits::Entry {
+                condition: RAW.to_string(),
+                answer,
+                checked_unix: 7,
+            }));
+            let tickets = BTreeMap::from([
+                ("A".to_string(), one),
+                ("B".to_string(), ticket("B", Status::Open, &[])),
+            ]);
+            let none = BTreeMap::new();
+            let all = standings(
+                &tickets,
+                "p",
+                &none,
+                &BTreeMap::new(),
+                &Holds::none(day(1)),
+                &waits,
+            );
+            (all["A"].clone(), counts(&all))
+        };
+        let view = |condition: &str, state, checked_unix| {
+            Standing::Waiting(vec![WaitView {
+                condition: condition.to_string(),
+                state,
+                checked_unix,
+            }])
+        };
+
+        let met = Answer::Met {
+            latest: "v2".into(),
+        };
+        let mut released = waiting(&[], RAW);
+        released.handoff_held = None;
+        assert_eq!(stands(released, Some(met.clone())).0, Standing::Frontier);
+        assert!(matches!(
+            stands(waiting(&[], RAW), Some(met)).0,
+            Standing::Held(TicketHold { reason: Some(reason), .. }) if reason == "later"
+        ));
+
+        let latest = Some("v1".to_string());
+        let (unreleased, counted) = stands(
+            waiting(&[], RAW),
+            Some(Answer::Unmet {
+                latest: latest.clone(),
+            }),
+        );
+        assert_eq!(unreleased, view(RAW, WaitState::Unmet { latest }, Some(7)));
+        assert_eq!((counted.waiting, counted.open), (1, 2));
+
+        let reason = "offline".to_string();
+        let unknown = Answer::Unknown {
+            reason: reason.clone(),
+        };
+        assert_eq!(
+            stands(waiting(&[], RAW), Some(unknown)).0,
+            view(RAW, WaitState::Unknown { reason }, Some(7))
+        );
+        assert_eq!(
+            stands(waiting(&[], RAW), None).0,
+            view(RAW, WaitState::NotChecked, None)
+        );
+        assert_eq!(
+            stands(waiting(&[], "nonsense"), None).0,
+            view("nonsense", WaitState::Invalid, None)
+        );
+        assert_eq!(
+            stands(waiting(&["B"], RAW), None).0,
+            Standing::Blocked(vec!["B".to_string()])
+        );
     }
 
     fn serving(status: Status, serves: Option<&[&str]>) -> Ticket {

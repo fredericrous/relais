@@ -66,6 +66,7 @@ pub fn due(gate: &Gate, programme: &Programme, standings: &BTreeMap<String, Stan
             Some(
                 Standing::Frontier
                 | Standing::Blocked(_)
+                | Standing::Waiting(_)
                 | Standing::InFlight { .. }
                 | Standing::Held(_)
                 | Standing::Closed

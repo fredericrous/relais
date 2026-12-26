@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 due = "2026-12-25"
@@ -70,3 +70,35 @@ read with no network call in the standing computation itself. `check`
 refuses a malformed condition. Tests cover released, unreleased, and
 unreachable-forge answers. A follow-up (or the same PR, if it is in
 reach) adds `waits_on` to homelab fair-donkey.
+
+## Resolution
+
+gist: a ticket declares `waits_on = ["github-release:<owner>/<repo>>=<version>"]`, stands `Waiting` until a cached forge read finds the release, and needs no person to become ready.
+
+decided-by: agent (ADR-0080); reopen: set status = "open" in docs/programmes/follow-ups/docile-stork-blocked-by-waits-on-an-outside-release.md
+
+- Shape: `waits_on` is a separate list beside `blocked_by`, which still names tickets only.
+  It is allowed on any ticket type.
+  A malformed entry is a `check` problem on its line, and the ticket also stays waiting (`Invalid`), so it never reads ready.
+- Kinds: only `github-release` for now. A merged PR or a closed issue waits until a ticket needs one.
+- Network: one cache file per condition under `<state>/programme/waits/`, named by SHA-256, written under a per-condition lock.
+  A `met` answer is never replaced.
+  Two things refresh it: `greenlift programme waits refresh [<dir> | --all]`, and the drive pass before `eligible()`, for stale entries only.
+  The TTL is 1 h, or 10 min for an unknown answer. A dry run neither calls `gh` nor writes the cache.
+  Standings only read the cache, which is passed to `Programme::standings` explicitly.
+- Failed read: the condition reads `unknown (<reason>)` and the ticket keeps waiting. `waits refresh` then exits 1.
+- Versions: a leading `v` is stripped, and 1 to 3 numeric parts are compared padded with zeros.
+  Drafts, prereleases and tags that do not parse are ignored.
+  Releases are paged until one matches or the list runs out. An incomplete read is `unknown`, never `unmet`.
+- Rendering: `frontier` prints `<id> waits on <condition>: …` on stderr, followed by the refresh hint.
+  `show` (text and JSON) and the pane list `waiting`. The plugin's decoder learned `waiting` and `held`.
+  A drive pass prints the lines and `; N waiting on an outside release`.
+  It holds back budget retries and released branches whose wait is unmet, and starts no drained run while every open ticket waits.
+  A ticket only waiting tickets block is said to sit behind one.
+  `relaunch` and a hand `launch` refuse a ticket whose wait is unmet: exit 8, claim given back, `next:` names the refresh.
+  `waits refresh --json` prints the answers as one array.
+- Live check (2026-12-26, built binary, real GitHub):
+  - `authelia/authelia>=v4.39.28` read `met`, and its ticket became ready.
+  - `>=v999.0.0` read `unmet, latest v4.39.28`, with every page read in 4.7 s.
+  - A failing `gh` gave `unknown (error connecting to api.github.com)`, and both tickets stayed waiting.
+- Plan: docs/plans/2026-12-26-waits-on-outside-release.md.

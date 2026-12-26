@@ -923,6 +923,7 @@ mod tests {
                 ready: map.ready.iter().map(|id| id.to_string()).collect(),
                 ranks: map.ranks,
                 unlaunched: BTreeSet::new(),
+                awaiting: std::collections::BTreeMap::new(),
                 over: Vec::new(),
                 done: BTreeSet::new(),
                 launched: 0,

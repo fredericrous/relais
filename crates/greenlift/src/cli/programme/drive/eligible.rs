@@ -2,6 +2,7 @@
 
 use super::super::check::load_listed;
 use super::super::{default_root, now_unix, programme_error, CliError};
+use super::releases;
 use super::CapacityAnswer;
 use greenlift_programme::programme::budget;
 use greenlift_programme::programme::bumps::Bumps;
@@ -10,6 +11,7 @@ use greenlift_programme::programme::drive;
 use greenlift_programme::programme::load;
 use greenlift_programme::programme::model::{MapStatus, Status, Ticket, Until};
 use greenlift_programme::programme::pause;
+use greenlift_programme::programme::waits::{self, ReleaseSource, Waits};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -167,12 +169,12 @@ pub(super) struct Target {
 fn map_order(
     gate: &greenlift_programme::programme::gitgate::Gate,
     programme: &greenlift_programme::programme::load::Programme,
-    store: &claim::Store,
+    (store, waits): (&claim::Store, &Waits),
     (repo_name, slug): (&str, &str),
     queue: &[greenlift_programme::programme::bumps::Entry],
     (now, today): (i64, chrono::NaiveDate),
 ) -> (bool, Option<u64>) {
-    match programme.standings(gate, Some(store), now) {
+    match programme.standings(gate, Some(store), waits, now) {
         Ok(standings) => {
             let ready = |id: &str| {
                 standings
@@ -237,15 +239,26 @@ fn awaited_by(
         .collect()
 }
 
+/// Whether an open ticket of `programme` waits on an outside release.
+fn has_waits(programme: &load::Programme) -> bool {
+    programme
+        .tickets
+        .values()
+        .any(|ticket| ticket.status == Status::Open && !ticket.waits_on.is_empty())
+}
+
 /// The eligible maps under `root`, in t04's order after f205's: a map with a
 /// ready bumped ticket first (the oldest bump first), then an overdue ready ticket
 /// first, approved before standing, then the programme idle longest. A
 /// repository or map that cannot be read is named in the returned
-/// problems, never dropped without a word.
+/// problems, never dropped without a word. With `releases`, the stale
+/// answers of each map's `waits_on` are read first, so that it is ordered
+/// by what is ready now.
 pub(super) fn eligible(
     gate: &greenlift_programme::programme::gitgate::Gate,
     root: &Path,
     state_dir: &Path,
+    releases: Option<&dyn ReleaseSource>,
 ) -> Result<Eligible, CliError> {
     let mut found = Vec::new();
     let mut problems = Vec::new();
@@ -272,6 +285,7 @@ pub(super) fn eligible(
         }
     }
     let store = claim::Store::in_state_dir(state_dir);
+    let mut waits = waits::load(&waits::cache_dir(state_dir));
     let now = now_unix();
     let today = chrono::Local::now().date_naive();
     // The bump queue is read once per tick; one that cannot be read orders nothing.
@@ -299,6 +313,12 @@ pub(super) fn eligible(
             continue;
         }
         awaited.extend(awaited_by(gate, root, &programme));
+        if let (Some(source), true) = (releases, has_waits(&programme)) {
+            for failure in releases::refresh_stale([&programme], state_dir, source, now) {
+                eprintln!("{failure}");
+            }
+            waits = waits::load(&waits::cache_dir(state_dir));
+        }
         let repo_name = one.repo.file_name().map_or_else(
             || one.repo.display().to_string(),
             |name| name.to_string_lossy().into_owned(),
@@ -306,7 +326,7 @@ pub(super) fn eligible(
         let (overdue, bumped_at) = map_order(
             gate,
             &programme,
-            &store,
+            (&store, &waits),
             (&repo_name, &one.slug),
             &queue,
             (now, today),
@@ -377,7 +397,7 @@ pub(super) struct Eligible {
 }
 
 /// The root `drive --all` reads: `GREENLIFT_PROGRAMME_ROOT`, else the default.
-pub(super) fn programme_root(
+pub(in crate::cli::programme) fn programme_root(
     gate: &greenlift_programme::programme::gitgate::Gate,
 ) -> Result<PathBuf, CliError> {
     match std::env::var_os("GREENLIFT_PROGRAMME_ROOT").filter(|root| !root.is_empty()) {

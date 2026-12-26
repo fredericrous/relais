@@ -6,7 +6,7 @@ import type { Row } from './pane.ts'
 import { cellsOf, widthOf } from './transcript.ts'
 import { cutLineTo } from './timeline.ts'
 
-export type TicketStatus = 'closed' | 'frontier' | 'blocked' | 'in_flight' | 'out_of_scope'
+export type TicketStatus = 'closed' | 'frontier' | 'blocked' | 'waiting' | 'in_flight' | 'held' | 'out_of_scope'
 
 export type ProgrammeTicket = {
   id: string
@@ -17,6 +17,16 @@ export type ProgrammeTicket = {
   dependents: string[]
   due: string | null
   held: boolean
+  // The unmet `waits_on` conditions of a waiting ticket.
+  waits_on?: ProgrammeWait[]
+}
+
+export type ProgrammeWait = {
+  condition: string
+  state: 'unmet' | 'unknown' | 'not_checked' | 'invalid'
+  latest: string | null
+  reason: string | null
+  checked_unix: number | null
 }
 
 export type ProgrammeCounts = {
@@ -24,6 +34,9 @@ export type ProgrammeCounts = {
   frontier: number
   blocked: number
   in_flight: number
+  // An older relais answers neither.
+  held?: number
+  waiting?: number
   open: number
   out_of_scope: number
 }
@@ -85,6 +98,29 @@ function named(lead: string, name: string, tail: string, width: number): string 
 // What to run to see the reason the map could not be read.
 export const FAILED_HINT = ' · greenlift programme session'
 
+// When the answer was read, or that it never was.
+function checkedText(wait: ProgrammeWait, nowMs: number): string {
+  if (wait.state === 'invalid') return 'fix with greenlift programme check'
+  if (wait.checked_unix === null) return 'not checked yet'
+  const checked = `checked ${clockText(wait.checked_unix * 1000, nowMs)}`
+  return wait.state === 'unknown' ? `unknown, ${checked}` : checked
+}
+
+// The first condition, and how many more: a row holds one.
+function waitText(ticket: ProgrammeTicket, nowMs: number): string {
+  const [first, ...rest] = ticket.waits_on ?? []
+  if (!first) return ''
+  const more = rest.length > 0 ? ` +${rest.length}` : ''
+  return ` (waits on ${first.condition.replace('github-release:', '')}, ${checkedText(first, nowMs)}${more})`
+}
+
+// The claimed ticket's own conditions, one row each, under its row.
+const waitRows = (ticket: ProgrammeTicket | undefined, width: number, nowMs: number): Row[] =>
+  (ticket?.waits_on ?? []).map(wait => ({
+    text: cutToCells(`  waits on ${wait.condition.replace('github-release:', '')} · ${checkedText(wait, nowMs)}`, width),
+    dim: true,
+  }))
+
 const dueText = (due: string | null) => (due ? ` (due ${due.slice(5)})` : '')
 
 function readyRows(view: ProgrammeMap, width: number): Row[] {
@@ -112,7 +148,7 @@ function readyRows(view: ProgrammeMap, width: number): Row[] {
   return rows.map(text => ({ text: cutToCells(text, width), dim: true }))
 }
 
-function dependentRow(ticket: ProgrammeTicket, connector: string, width: number): Row {
+function dependentRow(ticket: ProgrammeTicket, connector: string, width: number, nowMs: number): Row {
   const lead = `${connector} `
   switch (ticket.status) {
     case 'frontier':
@@ -121,6 +157,10 @@ function dependentRow(ticket: ProgrammeTicket, connector: string, width: number)
       const needs = ticket.open_blockers.length > 0 ? ` (needs ${ticket.open_blockers.join(', ')})` : ''
       return { text: named(`${lead}· ${ticket.id} `, ticket.name, needs, width), dim: true }
     }
+    case 'waiting':
+      return { text: cutToCells(named(`${lead}◷ ${ticket.id} `, ticket.name, waitText(ticket, nowMs), width), width), dim: true }
+    case 'held':
+      return { text: named(`${lead}· ${ticket.id} `, ticket.name, ' (held)', width), dim: true }
     case 'in_flight':
       return { text: named(`${lead}▶ ${ticket.id} `, ticket.name, ' (in flight)', width), bold: true }
     case 'closed':
@@ -135,6 +175,8 @@ const OPEN_PARTS = (counts: ProgrammeCounts) => [
   `${counts.frontier} ready`,
   `${counts.blocked} blocked`,
   `${counts.in_flight} in flight`,
+  ...(counts.held ? [`${counts.held} held`] : []),
+  ...(counts.waiting ? [`${counts.waiting} waiting`] : []),
 ]
 const OUT_OF_SCOPE_PARTS = (counts: ProgrammeCounts) => (counts.out_of_scope > 0 ? [`${counts.out_of_scope} out of scope`] : [])
 
@@ -148,7 +190,7 @@ function allCountsText(counts: ProgrammeCounts): string {
   return [...OPEN_PARTS(counts), `${counts.closed} closed`, ...OUT_OF_SCOPE_PARTS(counts)].join(' · ')
 }
 
-export function programmeLayers(view: ProgrammeView, width: number): ProgrammeLayers {
+export function programmeLayers(view: ProgrammeView, width: number, nowMs = Date.now()): ProgrammeLayers {
   const columns = Math.max(8, width)
   if (isFailed(view)) {
     const row: Row = { text: named(`programme ${view.slug} · `, view.error, FAILED_HINT, columns), dim: true }
@@ -177,7 +219,7 @@ export function programmeLayers(view: ProgrammeView, width: number): ProgrammeLa
     rows.push({ text: named(`✓ ${blocker.id} `, blocker.name, '', columns), dim: true })
     rows.push({ text: '│', dim: true })
   }
-  rows.push(currentRow)
+  rows.push(currentRow, ...waitRows(current, columns, nowMs))
   const dependents = (current?.dependents ?? [])
     .map(id => byId.get(id))
     .filter((t): t is ProgrammeTicket => t !== undefined)
@@ -185,7 +227,7 @@ export function programmeLayers(view: ProgrammeView, width: number): ProgrammeLa
   const more = dependents.length - shown.length
   shown.forEach((ticket, i) => {
     const isLast = i === shown.length - 1 && more === 0
-    rows.push(dependentRow(ticket, isLast ? '└─' : '├─', columns))
+    rows.push(dependentRow(ticket, isLast ? '└─' : '├─', columns, nowMs))
   })
   if (more > 0) rows.push({ text: `└─ +${more} more`, dim: true })
   rows.push(...readyRows(view, columns))
@@ -193,7 +235,7 @@ export function programmeLayers(view: ProgrammeView, width: number): ProgrammeLa
   return { full: rows, reduced, current: [currentRow] }
 }
 
-export const programmeRows = (view: ProgrammeView, width: number): Row[] => programmeLayers(view, width).full
+export const programmeRows = (view: ProgrammeView, width: number, nowMs = Date.now()): Row[] => programmeLayers(view, width, nowMs).full
 
 // One launched ticket, as `greenlift programme launches --json` lists it
 // (follow-ups f69), one case per state; `heartbeat.at` is unix seconds.

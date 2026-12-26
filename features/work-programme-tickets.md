@@ -30,7 +30,12 @@ code:
 ### cli:greenlift programme frontier
 
 **Trigger.** A person lists the open tickets whose blockers are closed.
-**Outcome.** The open tickets whose blockers are closed are listed.
+**Outcome.** The open tickets whose blockers are closed, and whose `waits_on` releases the cache holds as met, are listed; each ticket still waiting on a release is named on stderr with its condition and when it was last checked.
+
+### cli:greenlift programme waits refresh
+
+**Trigger.** A person, or a drive pass, reads the forge for the `waits_on` conditions of the open tickets.
+**Outcome.** Each condition's answer (met, unmet with the latest release, or unknown with its reason) is cached for the standings to read; a ticket becomes ready once its release exists, and an unreachable forge leaves it waiting.
 
 ### cli:greenlift programme show
 
@@ -249,6 +254,7 @@ code:
 - Two drives never start tickets at once: the second starts nothing and says so.
 - The claim, the launch and the release of a start each end at 5 minutes. A launch cut there keeps its claim and its place when the claim had moved to its session; else the claim is released.
 - A map left with ready tickets says why they wait.
+- A ticket with an unmet `waits_on`, from the cache alone, is started by no route: not from the frontier, a retry, a `rearm --held` release or a parked branch, and a `relaunch` or hand `launch` starts nothing, says each condition and gives its claim back; a ticket only waiting tickets block is said to sit behind one, and a map whose open tickets all wait starts no drained run.
 - A drive pass gives each new session report one model run, a small model for a closure and a larger one for a hold, an end with no report or a drained map; judgement runs (every kind but a closure) at most 3 a pass and 60 a programme in 24 hours, closure runs at most 6 a pass and 200 in 24 hours, each counted over its own kind, and an event whose run fails is started at most 3 times in all.
 - Event model runs also have one host-wide limit, the ticket sessions' number (slot cap plus headroom) counted apart from them, and none starts while the load is over its limit; one held back stays pending with no attempt spent, the pass says how many and why, and an ended or held event is given its place before any closure.
 - A drive pass runs a programme's events in the order ended, held, drained, relay and waiting, then closure; while an ended or held event is left without a run (over its cap, with no place on the host, or in network or disk backoff), the pass launches no new ticket of that programme and says so once when a ticket was ready.

@@ -412,6 +412,7 @@ impl Pass<'_> {
             }
             self.ready.push(row.id);
         }
+        self.hold_back_awaiting();
         if self.dry_run {
             let stuck: Vec<String> = self
                 .events
@@ -419,6 +420,7 @@ impl Pass<'_> {
                 .keys()
                 .filter(|ticket| {
                     !self.ready.contains(*ticket)
+                        && !self.awaiting.contains_key(*ticket)
                         && !self.running.contains(*ticket)
                         && !self.evented.contains(*ticket)
                 })

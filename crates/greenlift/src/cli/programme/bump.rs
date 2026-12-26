@@ -13,7 +13,9 @@ use greenlift_programme::programme::model::MapStatus;
 use greenlift_programme::programme::orchestrator;
 use serde_json::{json, Value};
 
-use super::{default_root, now_unix, print_stdout, view_store, CliError, CliOutcome, Format};
+use super::{
+    default_root, now_unix, print_stdout, view_store, view_waits, CliError, CliOutcome, Format,
+};
 
 /// The longest `--why`, which bounds one `events.jsonl` line.
 const WHY_MAX: usize = 1024;
@@ -137,6 +139,8 @@ fn load_map(
 enum BumpState {
     Ready,
     Blocked(Vec<String>),
+    /// The `waits_on` conditions not yet met.
+    Waiting(Vec<String>),
     /// In flight, or held by its handoff.
     Held,
     Closed,
@@ -152,6 +156,7 @@ impl BumpState {
         match self {
             Self::Ready => "ready",
             Self::Blocked(_) => "blocked",
+            Self::Waiting(_) => "waiting",
             Self::Held => "held",
             Self::Closed => "closed",
             Self::Gone => "gone",
@@ -182,6 +187,9 @@ fn state_of(programme: &Programme, id: &str, standing: Option<&Standing>) -> Bum
     match standing {
         Standing::Frontier => BumpState::Ready,
         Standing::Blocked(blockers) => BumpState::Blocked(blockers.clone()),
+        Standing::Waiting(waits) => {
+            BumpState::Waiting(waits.iter().map(|wait| wait.condition.clone()).collect())
+        }
         Standing::InFlight { .. } | Standing::Held(_) | Standing::Review(_) => BumpState::Held,
         Standing::Closed | Standing::OutOfScope => BumpState::Closed,
     }
@@ -229,7 +237,7 @@ pub(crate) fn bump_command(args: &BumpArgs<'_>) -> Result<CliOutcome, CliError> 
     }
     let gate_now = now_unix();
     let standings = programme
-        .standings(gate, view_store().as_ref(), gate_now)
+        .standings(gate, view_store().as_ref(), &view_waits(), gate_now)
         .map_err(|error| refusal("programme bump", error.to_string()))?;
     match state_of(&programme, &ticket.id, standings.get(&ticket.id)) {
         BumpState::Closed => {
@@ -241,6 +249,10 @@ pub(crate) fn bump_command(args: &BumpArgs<'_>) -> Result<CliOutcome, CliError> 
         BumpState::Blocked(blockers) => eprintln!(
             "greenlift: warning: {ticket} is blocked by {}; it starts once ready",
             blockers.join(", ")
+        ),
+        BumpState::Waiting(conditions) => eprintln!(
+            "greenlift: warning: {ticket} waits on {}; it starts once met",
+            conditions.join(", ")
         ),
         BumpState::Held => eprintln!(
             "greenlift: warning: {ticket} is in flight or held; the drive starts it only once a hand launch frees it"
@@ -382,7 +394,8 @@ pub(crate) fn bumps_command(root: Option<&Path>, format: Format) -> Result<CliOu
                 match programme {
                     None => BumpState::NotEligible.word(),
                     Some(programme) => {
-                        let standings = programme.standings(gate, view_store().as_ref(), now);
+                        let standings =
+                            programme.standings(gate, view_store().as_ref(), &view_waits(), now);
                         state_of(
                             programme,
                             &key.id,

@@ -19,7 +19,8 @@ use crate::cli::tui::Palette;
 use crate::cli::tui::{dimension, glyph_set, interactive_terminal, measured_terminal_size};
 
 use super::{
-    now_unix, print_stdout, programme_error, resolve_dir, view_store, CliError, CliOutcome, Fetch,
+    now_unix, print_stdout, programme_error, resolve_dir, view_store, view_waits, CliError,
+    CliOutcome, Fetch,
 };
 
 #[cfg(unix)]
@@ -77,7 +78,7 @@ fn node_state(standing: &Standing, session: Option<Session>, now: i64) -> NodeSt
             },
             None => match open {
                 Standing::Frontier => NodeState::Ready,
-                Standing::Blocked(_) => NodeState::Blocked,
+                Standing::Blocked(_) | Standing::Waiting(_) => NodeState::Blocked,
                 Standing::InFlight { .. } | Standing::Held(_) | Standing::Review(_) => {
                     NodeState::Held
                 }
@@ -103,7 +104,7 @@ fn load_graph(dir: &Path, fetch: Fetch) -> Result<Loaded, CliError> {
         .map_err(|e| load_failure(dir, &programme_error(e)))?;
     let now = now_unix();
     let standings = programme
-        .standings(gate, view_store().as_ref(), now)
+        .standings(gate, view_store().as_ref(), &view_waits(), now)
         .map_err(|e| load_failure(dir, &programme_error(e)))?;
     let state = greenlift_core::paths::state_dir().ok(); // no home directory: no launch or claim can have been recorded
     let sessions = state
