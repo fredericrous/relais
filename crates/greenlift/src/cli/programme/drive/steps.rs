@@ -2,10 +2,12 @@
 
 use super::super::drift;
 use super::super::{now_unix, CliError};
+use super::cause::Cause;
 use super::eligible::{io_error, CutBySignal};
 use super::pass::{command, first_line};
 use super::reads;
 use super::{alive, event_run_busy, give_back_candidates, run_ended, Pass, Ran, START_WALL};
+use greenlift_programme::programme::bumps::waits::Reason;
 use greenlift_programme::programme::claim;
 use greenlift_programme::programme::drive::RunState;
 use greenlift_programme::programme::reap::{self, give_back, push};
@@ -42,6 +44,7 @@ impl Pass<'_> {
         if let Some(low) = self.disk_low.clone() {
             // Under the floor the pass starts nothing and runs no event
             // model run; its events stay for when space is back.
+            self.judge_bumps_under_the_floor();
             return self.leave(low.line());
         }
         self.read_frontier()?;
@@ -56,9 +59,10 @@ impl Pass<'_> {
                 }
                 self.report.say(line);
             }
-            self.wait_for("held by a drift verdict");
+            self.wait_for(Cause::new(Reason::Drift, "held by a drift verdict"));
         } else if let Some(line) = &self.report.tripwire {
             eprintln!("greenlift: {}: {line}", self.slug);
+            self.note_scope_tripped();
         } else if self.ready.is_empty() {
             return Ok(Next::Finish);
         } else if waiting == 0 {
@@ -66,7 +70,7 @@ impl Pass<'_> {
         } else {
             let line = format!("{waiting} ended/held ticket(s) wait for their event run");
             self.report.say(format!("held back launches: {line}"));
-            self.wait_for(&line);
+            self.wait_for(Cause::new(Reason::EventRuns, &line));
         }
         Ok(Next::Finish)
     }
@@ -86,6 +90,7 @@ impl Pass<'_> {
     pub(super) fn finish(&mut self, repo_dir: &Path) -> Result<(), CliError> {
         self.release_unlaunched();
         self.add_drained();
+        self.judge_bumps();
         let ran = self.run_events(repo_dir);
         // What the map reserved and did not start is free for the next one.
         self.reserved.clear();

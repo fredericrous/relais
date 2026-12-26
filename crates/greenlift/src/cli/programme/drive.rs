@@ -39,6 +39,8 @@ use greenlift_core::procs::{interrupt, GroupKill};
 pub(crate) use main_red::{GhMainCi, MainCi};
 pub(crate) use tick::{drive_command, driving, signal_outcome, tick_command, TickArgs};
 
+mod bump_waits;
+mod cause;
 mod eligible;
 mod events;
 mod in_process;
@@ -373,6 +375,8 @@ struct Report {
     on_release: BTreeSet<String>,
     /// The line that says which event runs got no host place, and why.
     held_back_runs: Option<String>,
+    /// What the pass saw that says why its bumped tickets wait.
+    observed: bump_waits::Seen,
 }
 
 impl Report {

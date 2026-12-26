@@ -3,11 +3,12 @@
 
 use super::super::{checkout_of, claim_target_read, now_unix, programme_error};
 use super::super::{CliError, Loaded};
+use super::cause::Halt;
 use super::eligible::{cut_by_signal, io_error, map_file, ticket_overrides, Dues, Target};
 use super::in_process::InProcess;
 use super::main_red;
 use super::pass::{note_tripwire, read_drift_while_paused, read_parked, skip_reason, Tripwire};
-use super::queue::{Halt, Kept, Readied};
+use super::queue::{Kept, Readied};
 use super::reads;
 use super::releases::{self, Awaiting};
 use super::steps::Next;

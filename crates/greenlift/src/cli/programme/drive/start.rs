@@ -50,6 +50,20 @@ pub(super) enum Start {
     Unconfirmed,
 }
 
+impl Start {
+    /// What to say of a start that launched nothing for sure; `None` for a
+    /// launched one.
+    pub(super) fn unstarted(self) -> Option<&'static str> {
+        match self {
+            Self::Launched => None,
+            Self::Skipped | Self::Failed | Self::Unstarted => {
+                Some("claim or launch did not start it")
+            }
+            Self::Unconfirmed => Some("its launch is unconfirmed"),
+        }
+    }
+}
+
 impl Pass<'_> {
     /// Starts one ticket of the walk, or says it would in a dry run.
     pub(super) fn start_candidate(
@@ -99,14 +113,17 @@ impl Pass<'_> {
         if bumped {
             self.report.say(format!("starting bumped {key}"));
         }
-        let started = self.start_one(&one.id, place)?;
-        let unstarted = match started {
-            Start::Launched => {
-                self.settle_bump(&one.id, room.left());
-                return Ok(started);
+        let started = self.start_one(&one.id, place).inspect_err(|_| {
+            if bumped {
+                self.keep_start(&one.id, Start::Failed, place);
             }
-            Start::Skipped | Start::Failed | Start::Unstarted => "claim or launch did not start it",
-            Start::Unconfirmed => "its launch is unconfirmed",
+        })?;
+        if bumped {
+            self.keep_start(&one.id, started, place);
+        }
+        let Some(unstarted) = started.unstarted() else {
+            self.settle_bump(&one.id, room.left());
+            return Ok(started);
         };
         if bumped {
             self.journal_bump("ticket_bump_failed", &key, &[("reason", unstarted.into())]);
