@@ -1,19 +1,21 @@
 //! Map order and the eligible tickets of a pass.
 
-use super::super::check::load_listed;
 use super::super::{default_root, now_unix, programme_error, CliError};
+use super::reads::{CutRead, OrderingWall};
 use super::releases;
 use super::CapacityAnswer;
 use greenlift_programme::programme::budget;
 use greenlift_programme::programme::bumps::Bumps;
 use greenlift_programme::programme::claim;
 use greenlift_programme::programme::drive;
+use greenlift_programme::programme::gitgate::Gate;
 use greenlift_programme::programme::load;
 use greenlift_programme::programme::model::{MapStatus, Status, Ticket, Until};
 use greenlift_programme::programme::pause;
 use greenlift_programme::programme::waits::{self, ReleaseSource, Waits};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 pub(super) fn map_file(slug: &str) -> String {
     format!("docs/programmes/{slug}/map.md")
@@ -205,8 +207,9 @@ fn map_order(
             (overdue, bumped_at)
         }
         Err(error) => {
-            // A signal stopped the read: the round is leaving, so say nothing.
-            if !error.is_interrupted() {
+            // A signal stopped the read, or its budget did, which the caller
+            // says: neither is the map's standings being unreadable.
+            if !error.is_interrupted() && !gate.was_cut() {
                 eprintln!("greenlift: {slug}: standings unread, ordered as not overdue: {error}");
             }
             (false, None)
@@ -253,41 +256,16 @@ fn has_waits(programme: &load::Programme) -> bool {
 /// repository or map that cannot be read is named in the returned
 /// problems, never dropped without a word. With `releases`, the stale
 /// answers of each map's `waits_on` are read first, so that it is ordered
-/// by what is ready now.
+/// by what is ready now. Each repository's git reads run on their own
+/// budget, out of the round's `wall`: what a budget cut is said in `cut`.
 pub(super) fn eligible(
     gate: &greenlift_programme::programme::gitgate::Gate,
     root: &Path,
     state_dir: &Path,
     releases: Option<&dyn ReleaseSource>,
+    wall: OrderingWall<'_>,
 ) -> Result<Eligible, CliError> {
-    let mut found = Vec::new();
-    let mut problems = Vec::new();
-    let mut skipped = Vec::new();
-    for repo in load::repositories_with_programmes(root).map_err(programme_error)? {
-        match load::programmes_of(gate, &repo) {
-            Ok(listed) => {
-                if !listed.unreadable.is_empty() {
-                    problems.extend(
-                        listed
-                            .notes
-                            .iter()
-                            .map(|note| format!("{}: {note}", repo.display())),
-                    );
-                }
-                // Skipped for lack of file descriptors: no note says so;
-                // the caller prints one summary for them all.
-                skipped.extend(listed.out_of_files);
-                found.extend(listed.found);
-            }
-            // A signal stopped the listing: the round is leaving (t60).
-            Err(error) if error.is_interrupted() => break,
-            Err(error) => problems.push(format!("{}: {error}", repo.display())),
-        }
-    }
-    let store = claim::Store::in_state_dir(state_dir);
-    let mut waits = waits::load(&waits::cache_dir(state_dir));
-    let now = now_unix();
-    let today = chrono::Local::now().date_naive();
+    let repos = load::repositories_with_programmes(root).map_err(programme_error)?;
     // The bump queue is read once per tick; one that cannot be read orders nothing.
     let queue = Bumps::in_state_dir(state_dir)
         .list()
@@ -295,43 +273,184 @@ pub(super) fn eligible(
             eprintln!("greenlift: bump queue unread, no map ordered first: {error}");
             Vec::new()
         });
-    let mut awaited = Vec::new();
-    let mut rows: Vec<EligibleRow> = Vec::new();
-    for one in found {
-        let programme = match load_listed(gate, &one) {
-            Ok(programme) => programme,
-            Err(error) if error.is_interrupted() => break,
+    let mut ordering = Ordering {
+        root,
+        state_dir,
+        releases,
+        store: claim::Store::in_state_dir(state_dir),
+        waits: waits::load(&waits::cache_dir(state_dir)),
+        queue,
+        now: now_unix(),
+        today: chrono::Local::now().date_naive(),
+        refreshing: Duration::ZERO,
+        found: Eligible::default(),
+        rows: Vec::new(),
+    };
+    let started = Instant::now();
+    for (index, repo) in repos.iter().enumerate() {
+        let spent = started.elapsed().saturating_sub(ordering.refreshing);
+        let Some(share) = wall.share(spent) else {
+            ordering
+                .found
+                .cut
+                .push(wall.never_read(repos.len() - index));
+            break;
+        };
+        match ordering.read_repository(&gate.budgeted(share), repo) {
+            RepoRead::Done => {}
+            RepoRead::Cut { what } => {
+                let rest = format!("the rest of {}", repository_name(repo));
+                ordering.found.cut.push(wall.cut_read(what, &rest, share));
+            }
+            RepoRead::Interrupted => break,
+        }
+    }
+    let Ordering {
+        mut found,
+        mut rows,
+        ..
+    } = ordering;
+    order_rows(&mut rows);
+    found.targets = rows.into_iter().map(|row| row.4).collect();
+    Ok(found)
+}
+
+fn repository_name(repo: &Path) -> String {
+    repo.file_name().map_or_else(
+        || repo.display().to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    )
+}
+
+/// How the reads of one repository ended.
+enum RepoRead {
+    Done,
+    /// Its budget cut a read of `what`: the rest of it is not read.
+    Cut {
+        what: String,
+    },
+    /// A signal stopped a read: the round is leaving (t60).
+    Interrupted,
+}
+
+/// What the ordering of one round reads each repository with, and what it
+/// has found so far.
+struct Ordering<'a> {
+    root: &'a Path,
+    state_dir: &'a Path,
+    releases: Option<&'a dyn ReleaseSource>,
+    store: claim::Store,
+    waits: Waits,
+    queue: Vec<greenlift_programme::programme::bumps::Entry>,
+    now: i64,
+    today: chrono::NaiveDate,
+    /// The time spent refreshing releases, which the round's wall leaves out.
+    refreshing: Duration,
+    found: Eligible,
+    rows: Vec<EligibleRow>,
+}
+
+impl Ordering<'_> {
+    /// Lists `repo` and reads its maps through `gate`. A cut is judged after
+    /// each step by [`Gate::was_cut`], since the reads swallow errors, and
+    /// before what the step read is used or said.
+    fn read_repository(&mut self, gate: &Gate, repo: &Path) -> RepoRead {
+        let listed = load::programmes_of(gate, repo);
+        if matches!(&listed, Err(error) if error.is_interrupted()) {
+            return RepoRead::Interrupted;
+        }
+        if gate.was_cut() {
+            return RepoRead::Cut {
+                what: repository_name(repo),
+            };
+        }
+        let listed = match listed {
+            Ok(listed) => listed,
             Err(error) => {
-                problems.push(format!("{}: {error}", one.dir().display()));
-                continue;
+                self.found
+                    .problems
+                    .push(format!("{}: {error}", repo.display()));
+                return RepoRead::Done;
+            }
+        };
+        if !listed.unreadable.is_empty() {
+            self.found.problems.extend(
+                listed
+                    .notes
+                    .iter()
+                    .map(|note| format!("{}: {note}", repo.display())),
+            );
+        }
+        // Skipped for lack of file descriptors: no note says so; the caller
+        // prints one summary for them all.
+        self.found.skipped.extend(listed.out_of_files);
+        for one in listed.found {
+            match self.read_map(gate, &one) {
+                RepoRead::Done => {}
+                ended => return ended,
+            }
+        }
+        RepoRead::Done
+    }
+
+    /// Reads one map and, when it is driven, gives it its row.
+    fn read_map(&mut self, gate: &Gate, one: &load::Found) -> RepoRead {
+        let repo_name = repository_name(&one.repo);
+        let cut = || RepoRead::Cut {
+            what: format!("{repo_name}/{}", one.slug),
+        };
+        let loaded = one.load_or_main(gate);
+        if matches!(&loaded, Err(error) if error.is_interrupted()) {
+            return RepoRead::Interrupted;
+        }
+        if gate.was_cut() {
+            return cut();
+        }
+        let programme = match loaded {
+            Ok((programme, notes)) => {
+                for note in &notes {
+                    eprintln!("greenlift: {note}");
+                }
+                programme
+            }
+            Err(error) => {
+                self.found
+                    .problems
+                    .push(format!("{}: {error}", one.dir().display()));
+                return RepoRead::Done;
             }
         };
         let Some(status) = programme.map.status() else {
-            continue;
+            return RepoRead::Done;
         };
         if !matches!(status, MapStatus::Approved | MapStatus::Standing) {
-            continue;
+            return RepoRead::Done;
         }
-        awaited.extend(awaited_by(gate, root, &programme));
-        if let (Some(source), true) = (releases, has_waits(&programme)) {
-            for failure in releases::refresh_stale([&programme], state_dir, source, now) {
+        let awaited = awaited_by(gate, self.root, &programme);
+        if gate.was_cut() {
+            return cut();
+        }
+        if let (Some(source), true) = (self.releases, has_waits(&programme)) {
+            let asked = Instant::now();
+            for failure in releases::refresh_stale([&programme], self.state_dir, source, self.now) {
                 eprintln!("{failure}");
             }
-            waits = waits::load(&waits::cache_dir(state_dir));
+            self.waits = waits::load(&waits::cache_dir(self.state_dir));
+            self.refreshing += asked.elapsed();
         }
-        let repo_name = one.repo.file_name().map_or_else(
-            || one.repo.display().to_string(),
-            |name| name.to_string_lossy().into_owned(),
-        );
         let (overdue, bumped_at) = map_order(
             gate,
             &programme,
-            (&store, &waits),
+            (&self.store, &self.waits),
             (&repo_name, &one.slug),
-            &queue,
-            (now, today),
+            &self.queue,
+            (self.now, self.today),
         );
-        let log = drive::programme_dir(state_dir, &claim::repo_key(&one.repo), &one.slug)
+        if gate.was_cut() {
+            return cut();
+        }
+        self.found.awaited.extend(awaited);
+        let log = drive::programme_dir(self.state_dir, &claim::repo_key(&one.repo), &one.slug)
             .join("pass.log");
         let idle = std::fs::metadata(log)
             .and_then(|meta| meta.modified())
@@ -339,7 +458,7 @@ pub(super) fn eligible(
             .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
             .and_then(|since| i64::try_from(since.as_secs()).ok())
             .unwrap_or(0);
-        rows.push((
+        self.rows.push((
             bumped_at.map_or((true, 0), |at| (false, at)),
             !overdue,
             !matches!(status, MapStatus::Approved),
@@ -350,16 +469,8 @@ pub(super) fn eligible(
                 dir: one.main_dir(),
             },
         ));
+        RepoRead::Done
     }
-    order_rows(&mut rows);
-    Ok(Eligible {
-        targets: rows.into_iter().map(|row| row.4).collect(),
-        problems,
-        skipped,
-        awaited,
-        unlisted: Vec::new(),
-        notes: Vec::new(),
-    })
 }
 
 /// Orders the eligible maps: a ready bumped ticket first (the oldest bump
@@ -387,6 +498,8 @@ pub(super) type EligibleRow = ((bool, u64), bool, bool, i64, Target);
 pub(super) struct Eligible {
     pub(super) targets: Vec<Target>,
     pub(super) problems: Vec<String>,
+    /// What the wall on the ordering's git reads left unread.
+    pub(super) cut: Vec<CutRead>,
     pub(super) skipped: Vec<PathBuf>,
     /// Repositories whose ticket a pause of a driven map waits on.
     pub(super) awaited: Vec<String>,

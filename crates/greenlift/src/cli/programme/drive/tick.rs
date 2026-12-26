@@ -15,7 +15,7 @@ use super::eligible::{
 use super::fleet::{Fleet, RunBy};
 use super::prepare::{prepare, Tools};
 use super::queue::{drive_maps, DriveMode, DrivenMaps};
-use super::reads;
+use super::reads::{self, CutRead, OrderingWall};
 use super::{interrupt_pending, DriveArgs, GhMainCi, Greenlift, MainCi, Report, SelfExec};
 use greenlift_core::procs::interrupt::{self, Interrupt};
 use greenlift_programme::programme::drive::{self, EventKind, EventPlaces};
@@ -26,6 +26,7 @@ use greenlift_programme::programme::waits::ReleaseSource;
 use greenlift_programme::programme::Effects;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// Whether the tick has a map to drive: any eligible map under the root
 /// `drive --all` reads. A state directory, root or map that cannot be read is
@@ -41,17 +42,34 @@ pub(crate) fn driving() -> greenlift::doctor::Driving {
         Ok(root) => root,
         Err(error) => return Driving::Unknown(error.to_string()),
     };
-    match eligible(&gate, &root, &state_dir, None) {
+    let wall = OrderingWall {
+        wall: reads::wall_or_default(),
+        named_root: None,
+    };
+    match eligible(&gate, &root, &state_dir, None, wall) {
         // A removed repository's maps are watched, so they are driven too.
-        Ok(found) if found.targets.is_empty() => {
-            match super::super::repos::drives_absent(&state_dir, &root) {
-                Ok(true) => Driving::Yes,
-                Ok(false) => Driving::No,
-                Err(error) => Driving::Unknown(error.to_string()),
-            }
-        }
+        Ok(found) if found.targets.is_empty() => driving_with_no_map(
+            super::super::repos::drives_absent(&state_dir, &root)
+                .map_err(|error| error.to_string()),
+            found.cut.first().map(|cut| &cut.line),
+        ),
         Ok(_) => Driving::Yes,
         Err(error) => Driving::Unknown(error.to_string()),
+    }
+}
+
+/// The answer of [`driving`] when no map was read: a removed repository's
+/// maps still make it `Yes`, and a cut leaves it `Unknown`, never `No`.
+fn driving_with_no_map(
+    absent: Result<bool, String>,
+    cut: Option<&String>,
+) -> greenlift::doctor::Driving {
+    use greenlift::doctor::Driving;
+    match (absent, cut) {
+        (Ok(true), _) => Driving::Yes,
+        (Ok(false), None) => Driving::No,
+        (Ok(false), Some(line)) => Driving::Unknown(line.clone()),
+        (Err(error), _) => Driving::Unknown(error),
     }
 }
 
@@ -85,6 +103,7 @@ pub(super) fn targets(
     gate: &greenlift_programme::programme::gitgate::Gate,
     args: &DriveArgs<'_>,
     disk: (&dyn greenlift_core::disk::DiskProbe, u64),
+    wall: Duration,
 ) -> Result<Eligible, CliError> {
     let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
     Ok(match args.slug {
@@ -132,7 +151,11 @@ pub(super) fn targets(
             }
             let releases = GhReleaseSource::quiet(interrupt_pending);
             let releases = (!args.dry_run).then_some(&releases as &dyn ReleaseSource);
-            let mut found = eligible(gate, &root, &state_dir, releases)?;
+            let wall = OrderingWall {
+                wall,
+                named_root: args.root,
+            };
+            let mut found = eligible(gate, &root, &state_dir, releases, wall)?;
             // A pause lifts when its ticket closes, which only a clone reads.
             for name in cloner.removed_among(&found.awaited) {
                 if args.dry_run {
@@ -214,7 +237,9 @@ pub(super) fn drive_under(
         // Before the first removal or clone: neither is cut between two moves.
         interrupt::defer().map_err(io_error)?;
     }
-    let eligible = targets(gate, args, disk)?;
+    // One wall for the round's ordering and for each map's pass.
+    let wall = reads::wall_or_default();
+    let eligible = targets(gate, args, disk, wall)?;
     interrupt::defer().map_err(io_error)?;
     let (targets, mut said) = opened(eligible, args.format);
     let state_dir = fleet.state_dir().to_path_buf();
@@ -241,7 +266,6 @@ pub(super) fn drive_under(
         DriveMode::Live
     };
     // Each map's pass reads git through its own gate, on its own budget.
-    let wall = reads::wall_or_default();
     let gates: Vec<_> = targets.iter().map(|_| gate.budgeted(wall)).collect();
     let mut reports: Vec<Report> = targets.iter().map(|_| Report::default()).collect();
     let driven = drive_maps(
@@ -270,12 +294,17 @@ fn opened(eligible: Eligible, format: Format) -> (Vec<Target>, Driven) {
     let Eligible {
         targets,
         problems,
+        cut,
         skipped,
         unlisted,
         notes,
         awaited: _,
     } = eligible;
     let mut failed: Vec<String> = unlisted;
+    for CutRead { what, line } in cut {
+        eprintln!("greenlift: cannot drive {line}");
+        failed.push(what);
+    }
     for problem in problems {
         eprintln!("greenlift: cannot drive {problem}");
         failed.push(problem);
@@ -689,5 +718,25 @@ pub(crate) fn signal_outcome(signal: Interrupt) -> CliOutcome {
     match signal {
         Interrupt::Int => CliOutcome::Sigint,
         Interrupt::Term => CliOutcome::Sigterm,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use greenlift::doctor::Driving;
+
+    #[test]
+    fn a_cut_that_left_no_map_is_unknown_and_not_no() {
+        let cut = "alpha: timed out".to_string();
+        assert!(matches!(
+            driving_with_no_map(Ok(false), Some(&cut)),
+            Driving::Unknown(line) if line == cut
+        ));
+        assert!(matches!(
+            driving_with_no_map(Ok(true), Some(&cut)),
+            Driving::Yes
+        ));
+        assert!(matches!(driving_with_no_map(Ok(false), None), Driving::No));
     }
 }
