@@ -73,6 +73,23 @@ actor.
 
 ## Handoff
 
+2026-12-26: lemon-cave closed (PR #1387, released as v0.122.0; closing PR
+#1399): `relais programme stranded` finishes a gone session's work before
+the tick starts a ticket; live pass on 2026-12-25 over 7514 branches.
+Filed from its answer: [ripe-orbit](ripe-orbit-the-stranded-pass-asks-again-on-an-unknown-merge.md)
+(ask again on a GitHub `UNKNOWN` mergeability),
+[mystic-snail](mystic-snail-a-refused-stranded-push-names-its-gate-and-cause.md)
+(a refused push names its gate and cause),
+[jade-ermine](jade-ermine-the-stranded-pass-keeps-its-error-causes.md)
+(review findings: dropped error causes),
+[giant-chapel](giant-chapel-the-stranded-listing-wraps-at-80-columns.md)
+(wrap the listing at 80 columns),
+[sable-copper](sable-copper-prove-the-stranded-pass-s-untried-paths-live.md)
+(the first live merge, hold pages, the five refused pushes, and the paths
+not checked by hand); in relais follow-ups
+[novel-drawer](../follow-ups/novel-drawer-programme-watch-tests-fail-locally-pass-on-ci.md)
+(`programme_watch` tests fail locally, pass on CI). All afk.
+
 2026-12-24: bare-farm closed (PR #1360, merged as e54600c3): a drive pass
 gives its programme the main checkout, so a worktree removed mid-pass no
 longer fails the pass. Filed from its answer: [noble-dingo](noble-dingo-reap-all-exit-code-has-no-test-for-a-failed-list.md)
