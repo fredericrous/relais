@@ -252,9 +252,11 @@ fn checkouts(
             continue;
         }
         match steps::common_dir(&path) {
+            // The common directory holds the refs every worktree of the
+            // checkout shares, and outlives a task worktree's removal.
             Ok(common) => {
-                if seen.insert(common) {
-                    out.push(path);
+                if seen.insert(common.clone()) {
+                    out.push(common);
                 }
             }
             Err(error) => refusals.push(refusal(
@@ -414,6 +416,7 @@ fn plan(
     layout: &Layout,
     journal: &Journal,
     repos: &[PathBuf],
+    retry: &str,
     sink: &mut dyn Sink,
 ) -> (Vec<Step>, Vec<Refusal>) {
     let mut refusals = Vec::new();
@@ -512,7 +515,13 @@ fn plan(
     // relais may be at work only where there is something left to move:
     // on a migrated machine, greenlift's own live state is not relais's.
     if !planned.is_empty() {
-        let mut live = at_work(relais_state(layout), &RELAIS, "greenlift migrate");
+        // Once the state directory moved, what runs on it is greenlift.
+        let owner = if done(journal, &Step::StateDir) {
+            &GREENLIFT
+        } else {
+            &RELAIS
+        };
+        let mut live = at_work(relais_state(layout), owner, retry);
         live.append(&mut refusals);
         refusals = live;
     }
@@ -600,7 +609,16 @@ fn migrate(
             return Ended::StepFailed;
         }
     }
-    let (planned, refusals) = plan(layout, &journal, repos, sink);
+    let retry = std::iter::once("greenlift migrate".to_string())
+        .chain(
+            repos
+                .iter()
+                .map(|repo| format!("--repo {}", shell_word(&repo.display().to_string()))),
+        )
+        .chain((mode == Mode::DryRun).then(|| "--dry-run".to_string()))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let (planned, refusals) = plan(layout, &journal, repos, &retry, sink);
     if mode == Mode::DryRun {
         for step in &planned {
             sink.out(&format!(
@@ -659,27 +677,41 @@ fn migrate(
     Ended::Done
 }
 
-/// Drop the journal's refs steps whose checkout no longer exists: their
-/// refs went with it, so nothing is left to finish or to put back.
+/// Whether a journalled checkout is known to be gone: `Ok(false)` from the
+/// filesystem, never an error (a path that cannot be read, a volume not
+/// mounted), which may come back with its refs.
+fn known_gone(repo: &Path) -> std::io::Result<bool> {
+    repo.try_exists().map(|exists| !exists)
+}
+
+/// Drop the journal's unfinished refs steps whose checkout is known to be
+/// gone: nothing is left there to finish. A finished one is kept, with the
+/// names a revert would need if the checkout comes back.
 fn forget_vanished(
     layout: &Layout,
     journal: &mut Journal,
     sink: &mut dyn Sink,
 ) -> std::io::Result<()> {
-    let gone: Vec<String> = journal
-        .entries
-        .iter()
-        .filter(
-            |entry| matches!(Step::parse(&entry.step), Some(Step::Refs(repo)) if !repo.exists()),
-        )
-        .map(|entry| entry.step.clone())
-        .collect();
+    let mut gone = Vec::new();
+    for entry in &journal.entries {
+        if entry.state == EntryState::Done {
+            continue;
+        }
+        if let Some(Step::Refs(repo)) = Step::parse(&entry.step) {
+            let missing = known_gone(&repo).map_err(|error| {
+                std::io::Error::new(error.kind(), format!("{}: {error}", repo.display()))
+            })?;
+            if missing {
+                gone.push(entry.step.clone());
+            }
+        }
+    }
     if gone.is_empty() {
         return Ok(());
     }
     for name in &gone {
         sink.err(&format!(
-            "greenlift migrate: forgot {name}: the checkout no longer exists, and its refs with it"
+            "greenlift migrate: forgot {name}: the checkout was not found, and the step had not finished"
         ));
         journal.remove(name);
     }
@@ -786,8 +818,10 @@ fn revert(
         sink.out("nothing to revert");
         return Ended::Done;
     }
+    let dry = (mode == Mode::DryRun).then(|| "--dry-run".to_string());
     let retry = std::iter::once("greenlift migrate --revert".to_string())
         .chain(names.iter().map(|name| shell_word(name)))
+        .chain(dry)
         .collect::<Vec<_>>()
         .join(" ");
     let refusals = at_work(&layout.new_state, &GREENLIFT, &retry);
@@ -800,21 +834,21 @@ fn revert(
     for step in &chosen {
         let name = step.name();
         if let Step::Refs(repo) = step {
-            if !repo.exists() {
-                sink.err(&format!(
-                    "greenlift migrate: skipped {name}: the checkout no longer exists, and its refs with it"
-                ));
-                if mode == Mode::Apply {
-                    journal.remove(&name);
-                    if let Err(error) = journal.save(&layout.journal) {
-                        sink.err(&format!(
-                            "greenlift migrate: {}: {error}",
-                            layout.journal.display()
-                        ));
-                        return Ended::StepFailed;
-                    }
+            match known_gone(repo) {
+                Ok(false) => {}
+                Ok(true) => {
+                    sink.err(&format!(
+                        "greenlift migrate: skipped {name}: the checkout was not found; the step stays in the journal for when it is back"
+                    ));
+                    continue;
                 }
-                continue;
+                Err(error) => {
+                    sink.err(&format!(
+                        "greenlift migrate: --revert {name}: {}: {error}",
+                        repo.display()
+                    ));
+                    return Ended::StepFailed;
+                }
             }
         }
         if mode == Mode::DryRun {
@@ -875,10 +909,14 @@ fn revert(
 pub fn not_ready(layout: &Layout) -> Option<String> {
     match Journal::load(&layout.journal) {
         Err(error) => {
+            let hint = if error.to_string().contains("unknown step") {
+                "a newer greenlift may know its steps"
+            } else {
+                "repair or restore it"
+            };
             return Some(format!(
-                "the migration journal {} cannot be read ({error}): a newer greenlift may know its steps; move it aside only once you know which ran",
-                layout.journal.display()
-            ))
+                "the migration journal cannot be read ({error}): {hint}; move it aside only once you know which steps ran"
+            ));
         }
         Ok(journal) => {
             if let Some(entry) = journal.unfinished() {

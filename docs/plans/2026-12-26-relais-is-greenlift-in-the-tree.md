@@ -296,5 +296,13 @@ the merge at once; a failed release is fixed forward.
   (which covers the viewers only); the code is one commit for the rename and
   one per review round, not one per phase: the rewrite and the reads it
   needs do not compile apart. decided-by: agent (ADR-0080).
+- 2026-12-26 — the confirming Delta found a defect beyond style (a refs
+  step keyed by a task worktree's path lost its recorded names once that
+  worktree was removed, and `exists()` read an unreadable path as gone).
+  With no person in a drive, Fix over Hold: refs steps are keyed by the git
+  common directory, only `try_exists() == Ok(false)` counts as gone, only an
+  unfinished step is forgotten, and a revert keeps a step it cannot reach;
+  implementation-review and architect, who raised it, review that tree.
+  decided-by: agent (ADR-0080).
 
 <!-- panel: repos=relais adds=contract reviewers=architect,backend,lang:rust,lang:typescript,platform,po,tui,unix body-sha=7a01df1171a8 -->

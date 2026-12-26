@@ -150,8 +150,10 @@ impl World {
         git(&self.repo, &["for-each-ref", "--format=%(refname)", prefix])
     }
 
+    /// The refs step's name: it is keyed by the checkout's git common
+    /// directory, which every worktree of it shares.
     fn refs_step(&self) -> String {
-        Step::Refs(self.repo.clone()).name()
+        Step::Refs(steps::common_dir(&self.repo).expect("common dir")).name()
     }
 }
 
@@ -464,7 +466,7 @@ fn a_ledger_checkout_that_is_gone_is_skipped_and_one_checkout_is_counted_once() 
         &mut lines,
     );
     assert!(refusals.is_empty(), "{refusals:?}");
-    assert_eq!(found, std::slice::from_ref(&w.repo));
+    assert_eq!(found, [steps::common_dir(&w.repo).expect("common dir")]);
     assert!(
         lines
             .err
@@ -584,4 +586,41 @@ fn a_step_name_is_quoted_only_when_the_shell_needs_it() {
     assert_eq!(shell_word("refs:/tmp/repo"), "refs:/tmp/repo");
     assert_eq!(shell_word("refs:/tmp/my repo"), "'refs:/tmp/my repo'");
     assert_eq!(shell_word("refs:/tmp/it's"), "'refs:/tmp/it'\\''s'");
+}
+
+/// A linked worktree the ledger named is removed after the migration: its
+/// refs live in the checkout's common directory, so the revert still finds
+/// and moves them back.
+#[test]
+fn refs_moved_through_a_removed_worktree_still_revert() {
+    let w = world();
+    let linked = w.home.join("linked");
+    git(
+        &w.repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            &linked.to_string_lossy(),
+        ],
+    );
+    let (ended, lines) = w.run(Request {
+        mode: Mode::Apply,
+        action: Action::Migrate {
+            repos: vec![linked.clone()],
+        },
+    });
+    assert_eq!(ended, Ended::Done, "{:?}", lines.err);
+    assert_eq!(w.refs("refs/relais/"), "");
+    git(
+        &w.repo,
+        &["worktree", "remove", "--force", &linked.to_string_lossy()],
+    );
+    let (reverted, lines) = w.revert(&[], Mode::Apply);
+    assert_eq!(reverted, Ended::Done, "{:?}", lines.err);
+    assert_eq!(
+        w.refs("refs/relais/"),
+        "refs/relais/candidates/run-1/final\nrefs/relais/starts/run-1"
+    );
 }
