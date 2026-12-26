@@ -286,8 +286,8 @@ pub(super) fn run(
         Exit::Done => Ok(CliOutcome::Accepted),
         Exit::NothingLoaded => {
             if let (Some(cause), false) = (failure, shell::terminal_gone()) {
-                let _ = writeln!(std::io::stderr(), "greenlift: slots: {cause}");
-                // stderr closed: nobody to tell
+                let said = format!("greenlift: slots: {cause}");
+                let _ = writeln!(std::io::stderr(), "{said}"); // stderr closed: nobody to tell
             }
             Ok(CliOutcome::OperationalFailure)
         }
