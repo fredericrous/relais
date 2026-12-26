@@ -162,8 +162,9 @@ Revert the commit: a launch tries once again.
   the signal test failed every time.
 - 2026-12-26: the review of the rebased tree added three behaviours. An approval
   during a wait hands the map to the tick, so the launch is refused as it is
-  before the wait and gives the driver's claim back. A launch that ends on a held repository or a signal also says
-  how to give the ticket back, since the driver still holds it. The interrupt
+  before the wait and gives the driver's claim back. A launch that ends on a
+  held repository or a signal also says how to give the ticket back, since the
+  driver still holds it. The interrupt
   line says `no session was started`, not `nothing was claimed`, which read as if
   the ticket were free. decided-by: agent (ADR-0080).
 
@@ -174,9 +175,10 @@ test whose launcher ends early says why at once.
 
 ## Implementation review
 
-- implementation-review: approve-with-changes on the confirming Delta, one plan row added; two blocking and five other findings fixed before (98k + 66k + 50k tokens).
-- backend, lang:rust, unix: approve on the confirming Delta; re-read after a host-place wait and the `relaunch` retry fixed (104k, 78k, 77k in round 1).
-- tui: approve twice; help wording fixed (62k + 30k + 20k).
-- deliberate: the retry test's comment states the usual case; there the held lock keeps the claim from going back.
+- Before the rebase, 2026-12-25: five seats, two blocking and five other findings fixed, approve.
+- Rebased tree, 2026-12-26, implementation-review: approve on the confirming Delta; the stale signal row and the silent host-place wait fixed (125k + 66k + 77k tokens).
+- backend, lang:rust, unix: approve on the confirming Delta; approval read again, claim released, exhaustive `may_free_soon` (94k, 90k, 80k in round 1).
+- tui: approve-with-changes, two low. deliberate: `relaunch`'s own host-place wait predates this plan, filed; the release line stays before the refusal, as style.
+- deliberate: `retry` stays an `Option`; its doc comment says what absence means.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=2f2661da913a -->
