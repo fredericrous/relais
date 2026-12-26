@@ -138,6 +138,12 @@ shows), as `/bin/sh` with `perl` (already used by `programme_watch.rs`) for
   SIGKILL 500 ms later, within the same 2 s. A git killed outright leaves its
   lock files, which block later git commands. Behaviour says only "kills".
 - 2026-12-26: the feature `work-programme-tickets` states the rule.
+- 2026-12-26: the ubuntu CI job of the first push failed the three wall tests,
+  "the process was not up before the wall": dash refuses `kill -0 -- -<pgid>`,
+  so the fixture never saw the group. It polls with `kill -s 0` now. With the
+  fixtures run by `/bin/dash` on macOS the three fail before and pass after.
+  On that same job the `session_kill` tests and the signal test passed, and
+  the windows job passed.
 
 ## Implementation review
 
@@ -147,5 +153,6 @@ shows), as `/bin/sh` with `perl` (already used by `programme_watch.rs`) for
 - backend (sonnet): approve; SIGTERM before SIGKILL, a test of the refusal's wiring, a loaded measure of the test wall. 131k, 190 s.
 - lang:rust (sonnet): approve; `describe` wording, the grace's doc. 136k, 84 s.
 - unix (sonnet): approve; SIGTERM first, who is asked said exactly. 154k, 161 s.
+- Round on the dash fixture fix: opus approve-with-changes (this log, recorded); backend, lang:rust, unix approve. 145k, 72 s.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=c5e543384b47 -->
