@@ -388,15 +388,18 @@ fn a_failed_launch_breaks_the_streak() {
     assert!(scene.kinds("ticket_bump_stuck").is_empty());
 }
 
-/// `b` may run in the cluster.
-fn cluster_eligible(pass: &mut Pass<'_>) {
+/// A cluster that `b` may run in.
+fn cluster_for_b() -> PassCluster {
     let launcher = ClusterLauncher {
         launcher: PathBuf::from("/launch.sh"),
         resume: None,
         fork: "bot/relais".to_string(),
     };
-    pass.cluster.launchers.insert("relais".into(), launcher);
-    pass.cluster.tickets.insert("b".into(), Default::default());
+    PassCluster {
+        launchers: [("relais".to_string(), launcher)].into(),
+        tickets: [("b".to_string(), Default::default())].into(),
+        ..PassCluster::default()
+    }
 }
 
 #[test]
@@ -406,7 +409,7 @@ fn a_failed_cluster_start_leaves_the_budget_streak_as_it_was() {
     let since = scene.wait("b").expect("wait").refused_since_ms;
     assert!(since.is_some());
     scene.judge(&bumped(NONE), |pass| {
-        cluster_eligible(pass);
+        pass.cluster = cluster_for_b();
         let day = pass.budget.day.clone();
         pass.events.cluster.failed.insert("b".into(), day);
         pass.note_walk_end(0, None);
@@ -421,14 +424,14 @@ fn a_failed_cluster_start_leaves_the_budget_streak_as_it_was() {
 fn a_pass_that_counted_no_seats_does_not_blame_the_budget_of_a_cluster_ticket() {
     let scene = Scene::new("seats");
     scene.judge(&bumped(NONE), |pass| {
-        cluster_eligible(pass);
+        pass.cluster = cluster_for_b();
         pass.wait_for(Cause::new(Reason::StartsBusy, "busy"));
     });
     let wait = scene.wait("b").expect("wait");
     assert_eq!(wait.reason, Some(Reason::StartsBusy));
     assert_eq!(wait.refused_since_ms, None);
     scene.judge(&bumped(NONE), |pass| {
-        cluster_eligible(pass);
+        pass.cluster = cluster_for_b();
         pass.note_walk_end(0, None);
     });
     assert_eq!(scene.reason("b"), Some(Reason::WorktreeBudget));
