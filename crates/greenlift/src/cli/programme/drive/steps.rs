@@ -34,7 +34,9 @@ impl Pass<'_> {
         self.promote_executed()?;
         self.read_drift()?;
         self.release_refused_places();
+        self.join_elsewhere();
         self.read_launches()?;
+        self.write_unwritten_days();
         self.push_ended_branches();
         self.read_stranded();
         self.drop_idle_reruns();
@@ -48,6 +50,7 @@ impl Pass<'_> {
             return self.leave(low.line());
         }
         self.read_frontier()?;
+        self.drop_barred();
         self.guard_main_red();
         self.note_ready_since();
         let waiting = self.reserve_event_runs();
@@ -91,7 +94,12 @@ impl Pass<'_> {
         self.release_unlaunched();
         self.add_drained();
         self.judge_bumps();
-        let ran = self.run_events(repo_dir);
+        // An unread primary folds nothing: the events are made again later.
+        let ran = if self.fleet.alive() {
+            self.run_events(repo_dir)
+        } else {
+            Ok(())
+        };
         // What the map reserved and did not start is free for the next one.
         self.reserved.clear();
         ran?;

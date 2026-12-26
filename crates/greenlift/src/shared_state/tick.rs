@@ -1,0 +1,587 @@
+//! The rules two ticks that share a primary follow so that each ready ticket
+//! starts once (ADR-0122): what may start, whose ticket it is, the hand-over
+//! of a lease to the launched session, its renewal and its release.
+//!
+//! Every function reads the row first. Under [`super::LocalState`] the answer
+//! is [`Shared::NodeDecides`] and nothing is changed. No lease crosses
+//! processes: each token is built from the row, and only when the row's
+//! holder is the session asked about.
+//!
+//! The functions take `&dyn SharedState` and owned or borrowed plain values,
+//! so a caller bounds any of them with [`super::node::within`].
+
+use std::collections::BTreeMap;
+
+use greenlift_programme::programme::claim::Contest;
+use greenlift_programme::programme::place;
+
+use super::node::give_back;
+use super::{
+    FleetNodes, FleetRecord, FleetRow, Launched, LeaseToken, NodeBeat, Principal, ResourceId,
+    RowState, Shared, SharedState, SharedStateError, TicketAnswer, TicketRequest, UtcDay,
+};
+
+/// How old a peer's beat may be, by the primary's clock, for a ticket to be
+/// left to it.
+pub const BEAT_FRESH_SECS: i64 = 180;
+
+/// One ticket as the shared primary keys it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TicketRef {
+    /// [`greenlift_programme::programme::claim::shared_repo_key`].
+    pub repo_key: String,
+    pub slug: String,
+    pub id: String,
+}
+
+impl TicketRef {
+    pub fn resource(&self) -> ResourceId {
+        ResourceId::Ticket {
+            repo_key: self.repo_key.clone(),
+            slug: self.slug.clone(),
+            id: self.id.clone(),
+        }
+    }
+
+    fn request(&self, session: &str) -> TicketRequest {
+        TicketRequest {
+            repo_key: self.repo_key.clone(),
+            slug: self.slug.clone(),
+            id: self.id.clone(),
+            holder: Principal::operator(session),
+            contest: Contest::Refuse,
+        }
+    }
+}
+
+/// A session and the node that launched it, as a row names them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NodeSession {
+    pub node: String,
+    pub session: String,
+}
+
+/// The ticket's row; `None` when it has neither a lease nor a record.
+pub fn read_row(
+    state: &dyn SharedState,
+    ticket: &TicketRef,
+) -> Result<Shared<Option<FleetRow>>, SharedStateError> {
+    Ok(match state.fleet_rows(&ticket.repo_key, &ticket.slug)? {
+        Shared::NodeDecides => Shared::NodeDecides,
+        Shared::Shared(rows) => {
+            let resource = ticket.resource();
+            Shared::Shared(rows.rows.into_iter().find(|row| row.resource == resource))
+        }
+    })
+}
+
+/// The session on `row` that a node other than `node` launched.
+pub fn launched_elsewhere(row: &FleetRow, node: &str) -> Option<NodeSession> {
+    let record = &row.written.as_ref()?.record;
+    if record.node == node {
+        return None;
+    }
+    Some(NodeSession {
+        node: record.node.clone(),
+        session: record.session.clone()?,
+    })
+}
+
+/// Why a ready ticket may not start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Bar {
+    /// Another node launched the session on the row, held or not: that
+    /// session's report is on that node alone.
+    OnNode(NodeSession),
+    /// The row has a live hold.
+    Held(Principal),
+}
+
+/// The start filter: what on the row keeps `node` from starting the ticket
+/// at `now` (the primary's clock).
+pub fn start_bar(row: Option<&FleetRow>, node: &str, now: i64) -> Option<Bar> {
+    let row = row?;
+    if let Some(launch) = launched_elsewhere(row, node) {
+        return Some(Bar::OnNode(launch));
+    }
+    row.hold
+        .as_ref()
+        .filter(|hold| hold.expires_at > now)
+        .map(|hold| Bar::Held(hold.holder.clone()))
+}
+
+/// Which of the two hosts that tick this is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostKind {
+    Mac,
+    Cluster,
+}
+
+impl HostKind {
+    /// macOS is the Mac host; any other is the cluster host.
+    pub fn here() -> Self {
+        if cfg!(target_os = "macos") {
+            HostKind::Mac
+        } else {
+            HostKind::Cluster
+        }
+    }
+}
+
+/// The free seats of the peers whose beat is fresh, consumed one by one as a
+/// walk leaves tickets to them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PeerSeats {
+    peers: Shared<Vec<NodeBeat>>,
+}
+
+impl PeerSeats {
+    /// The peers of `node` whose beat is at most [`BEAT_FRESH_SECS`] old.
+    pub fn fresh(nodes: &Shared<FleetNodes>, node: &str) -> Self {
+        let peers = match nodes {
+            Shared::NodeDecides => Shared::NodeDecides,
+            Shared::Shared(fleet) => Shared::Shared(
+                fleet
+                    .nodes
+                    .iter()
+                    .filter(|seen| {
+                        seen.beat.node != node
+                            && fleet.now.saturating_sub(seen.at) <= BEAT_FRESH_SECS
+                    })
+                    .map(|seen| seen.beat.clone())
+                    .collect(),
+            ),
+        };
+        Self { peers }
+    }
+}
+
+/// What the place of one ready ticket is judged from.
+#[derive(Debug, Clone, Copy)]
+pub struct StartQuestion<'a, L> {
+    /// The ticket, with this host's own launcher table.
+    pub ticket: place::Candidate<'a, L>,
+    pub row: Option<&'a FleetRow>,
+    /// This node's name, as the rows name it.
+    pub node: &'a str,
+    /// Unix seconds by the primary's clock.
+    pub now: i64,
+    pub today: UtcDay,
+    /// This node knows of a cluster start of the ticket that failed today
+    /// and that the row may not carry.
+    pub failed_here: bool,
+    /// The cluster seats still free to this walk, on this host.
+    pub free_seats: u32,
+}
+
+/// Where one ready ticket goes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Placement {
+    Here,
+    /// A peer has a seat for it.
+    LeftTo(String),
+    /// Another node's session is on the row.
+    OnNode(String),
+    /// Not on this host, and why.
+    NotHere(Unstartable),
+}
+
+/// Why this host does not start a ticket no other node is named for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unstartable {
+    /// The row has a live hold.
+    Held,
+    /// The cluster host cannot run it.
+    MacOnly,
+    /// Its cluster start failed today.
+    FailedToday,
+    /// The cluster host has no seat free.
+    NoSeat,
+}
+
+/// Whose ticket this is. Under [`Shared::NodeDecides`] every ticket is this
+/// node's.
+pub fn placement<L>(
+    host: HostKind,
+    question: &StartQuestion<'_, L>,
+    peers: &mut PeerSeats,
+) -> Placement {
+    let Shared::Shared(peers) = &mut peers.peers else {
+        return Placement::Here;
+    };
+    let record = question
+        .row
+        .and_then(|row| row.written.as_ref())
+        .map(|written| &written.record);
+    match start_bar(question.row, question.node, question.now) {
+        Some(Bar::OnNode(launch)) => return Placement::OnNode(launch.node),
+        Some(Bar::Held(_)) => return Placement::NotHere(Unstartable::Held),
+        None => {}
+    }
+    let failed = question.failed_here
+        || record.is_some_and(|record| record.cluster_failed_on == Some(question.today));
+    match host {
+        HostKind::Cluster => {
+            if !question.ticket.eligible() {
+                Placement::NotHere(Unstartable::MacOnly)
+            } else if failed {
+                Placement::NotHere(Unstartable::FailedToday)
+            } else if question.free_seats == 0 {
+                Placement::NotHere(Unstartable::NoSeat)
+            } else {
+                Placement::Here
+            }
+        }
+        HostKind::Mac => {
+            let ran_here = record
+                .is_some_and(|record| record.session.is_some() && record.node == question.node);
+            if ran_here || failed {
+                return Placement::Here;
+            }
+            let ticket = &question.ticket;
+            let taker = peers.iter_mut().find(|peer| {
+                let serves: BTreeMap<String, ()> =
+                    peer.repos.iter().map(|repo| (repo.clone(), ())).collect();
+                peer.free_seats > 0
+                    && place::Candidate {
+                        place: ticket.place,
+                        map_repo: ticket.map_repo,
+                        repos: ticket.repos,
+                        launchers: &serves,
+                    }
+                    .eligible()
+            });
+            match taker {
+                Some(peer) => {
+                    peer.free_seats -= 1;
+                    Placement::LeftTo(peer.node.clone())
+                }
+                None => Placement::Here,
+            }
+        }
+    }
+}
+
+/// The live lease of `session` on `row`, built from the row and resumed, so
+/// a hold that merely lapsed is live again. `None` when another holder, or
+/// nobody, has the row.
+fn lease_of(
+    state: &dyn SharedState,
+    row: &FleetRow,
+    session: &str,
+) -> Result<Option<LeaseToken>, SharedStateError> {
+    let holder = Principal::operator(session);
+    let Some(hold) = row.hold.as_ref().filter(|hold| hold.holder == holder) else {
+        return Ok(None);
+    };
+    let token = LeaseToken {
+        resource: row.resource.clone(),
+        holder,
+        epoch: row.epoch,
+        expires_at: Some(hold.expires_at),
+    };
+    match state.resume(&token) {
+        Ok(Shared::Shared(live)) => Ok(Some(live)),
+        Ok(Shared::NodeDecides) | Err(SharedStateError::LeaseLost { .. }) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// The record of a session `node` runs on a ticket whose row read `row`:
+/// its attempts and failed day are kept.
+fn running_record(
+    row: Option<&FleetRow>,
+    node: &str,
+    session: &str,
+    launched: Launched,
+) -> FleetRecord {
+    let kept = row
+        .and_then(|row| row.written.as_ref())
+        .map(|written| &written.record);
+    FleetRecord {
+        node: node.to_string(),
+        session: Some(session.to_string()),
+        launched,
+        state: RowState::Running,
+        report: None,
+        attempts: kept.map_or(0, |record| record.attempts),
+        cluster_failed_on: kept.and_then(|record| record.cluster_failed_on),
+    }
+}
+
+fn give_back_lease(state: &dyn SharedState, lease: &LeaseToken) {
+    give_back(&lease.resource.to_string(), state.release_ticket(lease));
+}
+
+/// The hand-over of a ticket from the driver that claimed it to the session
+/// about to be launched.
+#[derive(Debug, Clone, Copy)]
+pub struct HandOver<'a> {
+    pub ticket: &'a TicketRef,
+    pub node: &'a str,
+    /// The session that holds the claim now.
+    pub driver: &'a str,
+    /// The session about to be launched.
+    pub session: &'a str,
+    pub launched: Launched,
+}
+
+/// What a hand-over came to. Only [`Handed::Written`] and
+/// [`Handed::NodeDecides`] allow a launch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Handed {
+    NodeDecides,
+    /// The session holds the lease and the row names it.
+    Written(LeaseToken),
+    /// Another holder claimed it in between.
+    Held {
+        holder: Principal,
+        age_secs: u64,
+    },
+    /// Another node ran it in between.
+    RanElsewhere(NodeSession),
+}
+
+/// Release the driver's lease, claim for the session, check the row and
+/// write it: the primary never moves a live hold. A failed check or write
+/// gives the session's lease back, so that nothing is spawned.
+pub fn hand_over(state: &dyn SharedState, over: &HandOver<'_>) -> Result<Handed, SharedStateError> {
+    let Shared::Shared(row) = read_row(state, over.ticket)? else {
+        return Ok(Handed::NodeDecides);
+    };
+    if let Some(row) = &row {
+        if let Some(lease) = lease_of(state, row, over.driver)? {
+            state.release_ticket(&lease)?;
+        }
+    }
+    let lease = match state.claim_ticket(&over.ticket.request(over.session))? {
+        TicketAnswer::NodeDecides => return Ok(Handed::NodeDecides),
+        TicketAnswer::Held { holder, age_secs } => return Ok(Handed::Held { holder, age_secs }),
+        TicketAnswer::Granted(lease) => lease,
+    };
+    let written = check_and_write(state, over, &lease);
+    if !matches!(written, Ok(None)) {
+        give_back_lease(state, &lease);
+    }
+    Ok(match written? {
+        Some(launch) => Handed::RanElsewhere(launch),
+        None => Handed::Written(lease),
+    })
+}
+
+/// `Some` when the row names another node's session; else the row is
+/// written for the hand-over's session.
+fn check_and_write(
+    state: &dyn SharedState,
+    over: &HandOver<'_>,
+    lease: &LeaseToken,
+) -> Result<Option<NodeSession>, SharedStateError> {
+    let row = match read_row(state, over.ticket)? {
+        Shared::NodeDecides => None,
+        Shared::Shared(row) => row,
+    };
+    let elsewhere = row
+        .as_ref()
+        .and_then(|row| launched_elsewhere(row, over.node))
+        .filter(|launch| launch.session != over.session);
+    if elsewhere.is_some() {
+        return Ok(elsewhere);
+    }
+    let record = running_record(row.as_ref(), over.node, over.session, over.launched);
+    state.write_fleet_row(lease, &record)?;
+    Ok(None)
+}
+
+/// What a release writes on the row before the lease goes back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowChange {
+    Keep,
+    /// The session never ran: the row stops naming it.
+    ClearSession,
+    /// The session's cluster start failed on this day: the row stops naming
+    /// it and carries the day.
+    ClusterFailed(UtcDay),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Release {
+    NodeDecides,
+    /// The row's holder is not the session: nothing was changed.
+    NotHeld,
+    Released,
+}
+
+/// Give back the lease `session` holds on the ticket, after `change`. A
+/// change that cannot be written keeps the hold, which ends by itself, so
+/// that a later pass still finds the session on the row and writes it.
+pub fn release(
+    state: &dyn SharedState,
+    ticket: &TicketRef,
+    node: &str,
+    session: &str,
+    change: RowChange,
+) -> Result<Release, SharedStateError> {
+    let Shared::Shared(row) = read_row(state, ticket)? else {
+        return Ok(Release::NodeDecides);
+    };
+    let Some(row) = row else {
+        return Ok(Release::NotHeld);
+    };
+    let (row, lease) = match lease_of(state, &row, session)? {
+        Some(lease) => (row, lease),
+        None => match lease_to_change(state, ticket, &row, node, session, change)? {
+            Some(claimed) => claimed,
+            None => return Ok(Release::NotHeld),
+        },
+    };
+    if let Some(record) = changed_record(&row, node, session, change) {
+        state.write_fleet_row(&lease, &record)?;
+    }
+    state.release_ticket(&lease)?;
+    Ok(Release::Released)
+}
+
+/// A row nobody holds that still names `node`'s `session` is claimed for it,
+/// so that a change to what it says can be written: a claim whose claim file
+/// could not be written gives its lease back and leaves the row behind.
+fn lease_to_change(
+    state: &dyn SharedState,
+    ticket: &TicketRef,
+    row: &FleetRow,
+    node: &str,
+    session: &str,
+    change: RowChange,
+) -> Result<Option<(FleetRow, LeaseToken)>, SharedStateError> {
+    let names = |row: &FleetRow| {
+        row.hold.is_none()
+            && row.written.as_ref().is_some_and(|written| {
+                written.record.node == node && written.record.session.as_deref() == Some(session)
+            })
+    };
+    if change == RowChange::Keep || !names(row) {
+        return Ok(None);
+    }
+    let TicketAnswer::Granted(lease) = state.claim_ticket(&ticket.request(session))? else {
+        return Ok(None);
+    };
+    Ok(match read_row(state, ticket)? {
+        Shared::Shared(Some(row)) => Some((row, lease)),
+        Shared::Shared(None) | Shared::NodeDecides => {
+            give_back_lease(state, &lease);
+            None
+        }
+    })
+}
+
+/// The record `change` leaves, `None` when it writes nothing.
+fn changed_record(
+    row: &FleetRow,
+    node: &str,
+    session: &str,
+    change: RowChange,
+) -> Option<FleetRecord> {
+    let written = row.written.as_ref().map(|written| written.record.clone());
+    let failed_on = match change {
+        RowChange::Keep => return None,
+        RowChange::ClearSession => {
+            written.as_ref()?;
+            None
+        }
+        RowChange::ClusterFailed(day) => Some(day),
+    };
+    let mut record = written.unwrap_or_else(|| FleetRecord {
+        node: node.to_string(),
+        session: None,
+        launched: Launched::Tick,
+        state: RowState::Running,
+        report: None,
+        attempts: 0,
+        cluster_failed_on: None,
+    });
+    if record.session.as_deref() == Some(session) {
+        record.session = None;
+    }
+    record.cluster_failed_on = failed_on.or(record.cluster_failed_on);
+    Some(record)
+}
+
+/// What the renewal of one running session came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Renewal {
+    NodeDecides,
+    Renewed,
+    /// Nobody held the row; the session holds it now.
+    Claimed,
+    /// Two sessions may be on the ticket.
+    Lost {
+        holder: Principal,
+    },
+}
+
+/// Keep the lease of a session found running: resume it, or claim a row
+/// nobody holds, and write the record when the row lacks it. A write that
+/// fails keeps the hold, and the next renewal writes it.
+pub fn renew(
+    state: &dyn SharedState,
+    ticket: &TicketRef,
+    node: &str,
+    session: &str,
+    launched: Launched,
+) -> Result<Renewal, SharedStateError> {
+    let Shared::Shared(row) = read_row(state, ticket)? else {
+        return Ok(Renewal::NodeDecides);
+    };
+    if let Some(row) = &row {
+        if let Some(lease) = lease_of(state, row, session)? {
+            if let Some(theirs) =
+                launched_elsewhere(row, node).filter(|launch| launch.session != session)
+            {
+                return Ok(Renewal::Lost {
+                    holder: Principal::operator(theirs.session),
+                });
+            }
+            write_missing(state, &lease, Some(row), node, session, launched)?;
+            return Ok(Renewal::Renewed);
+        }
+    }
+    let lease = match state.claim_ticket(&ticket.request(session))? {
+        TicketAnswer::NodeDecides => return Ok(Renewal::NodeDecides),
+        TicketAnswer::Held { holder, .. } => return Ok(Renewal::Lost { holder }),
+        TicketAnswer::Granted(lease) => lease,
+    };
+    let row = match read_row(state, ticket)? {
+        Shared::NodeDecides => None,
+        Shared::Shared(row) => row,
+    };
+    if let Some(theirs) = row
+        .as_ref()
+        .and_then(|row| launched_elsewhere(row, node))
+        .filter(|launch| launch.session != session)
+    {
+        give_back_lease(state, &lease);
+        return Ok(Renewal::Lost {
+            holder: Principal::operator(theirs.session),
+        });
+    }
+    write_missing(state, &lease, row.as_ref(), node, session, launched)?;
+    Ok(Renewal::Claimed)
+}
+
+fn write_missing(
+    state: &dyn SharedState,
+    lease: &LeaseToken,
+    row: Option<&FleetRow>,
+    node: &str,
+    session: &str,
+    launched: Launched,
+) -> Result<(), SharedStateError> {
+    let named = row
+        .and_then(|row| row.written.as_ref())
+        .is_some_and(|written| {
+            written.record.node == node && written.record.session.as_deref() == Some(session)
+        });
+    if !named {
+        state.write_fleet_row(lease, &running_record(row, node, session, launched))?;
+    }
+    Ok(())
+}

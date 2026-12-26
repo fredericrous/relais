@@ -1,20 +1,45 @@
 //! `greenlift programme claim` and taking one ticket from a map.
 
 use crate::cli::outcome::{CliError, CliOutcome};
-use greenlift::shared_state::node::NodeError;
+use greenlift::shared_state::tick::NodeSession;
+use greenlift::shared_state::{Selection, SharedState};
 use greenlift_programme::programme::frontier::format_age;
 use greenlift_programme::programme::{claim, plan_holder};
 use std::path::Path;
+use std::sync::Arc;
 
 use super::claim_cli::{
     claim_io, claim_outcome, claim_refusal_line, claim_store, claim_target, dir_argument,
     heal_merge_driver, paused_line, refresh_session_best_effort, refuse_tick_driven, shell_quote,
     tick_driven, writing_session, Loaded,
 };
+use super::hold::{node_name, take_ticket, ClaimSite};
 use super::now_unix;
 
-// holds-until: 2027-03-01 — this function is split into its read and its report once the fleet-orchestrator tickets settle
+/// The shared state of one command, however often it is asked for.
+pub(super) type States<'a> = dyn Fn() -> Result<Arc<dyn SharedState>, CliError> + 'a;
+
 pub(crate) fn claim_command(
+    slug: &str,
+    id: &str,
+    dir: Option<&Path>,
+    session: Option<&str>,
+    contest: claim::Contest,
+) -> Result<CliOutcome, CliError> {
+    claim_on(
+        &crate::cli::ctx::shared_state,
+        slug,
+        id,
+        dir,
+        session,
+        contest,
+    )
+}
+
+/// [`claim_command`] for a caller that has its command's shared state.
+// holds-until: 2027-03-01 — this function is split into its read and its report once the fleet-orchestrator tickets settle
+pub(super) fn claim_on(
+    states: &States<'_>,
     slug: &str,
     id: &str,
     dir: Option<&Path>,
@@ -132,82 +157,79 @@ pub(crate) fn claim_command(
             }
         }
     }
-    let shared = crate::cli::ctx::shared_state()?;
-    match take_ticket(&*shared, &store, &state, id, &session, contest, now)? {
-        Err(error) => claim_outcome(error, &retry),
-        Ok(claim::Taken::Claimed { how, from }) => {
+    let shared = states()?;
+    let node = node_name(&*shared)?;
+    let site = ClaimSite {
+        shared: &shared,
+        store: &store,
+        state: &state,
+        node: &node,
+    };
+    let grant = match take_ticket(&site, id, &session, contest, now)? {
+        Ok(grant) => grant,
+        Err(error) => return claim_outcome(error, &retry),
+    };
+    match grant.taken {
+        claim::Taken::Claimed { how, from } => {
             eprintln!("greenlift: {}", claimed_line(&state, slug, id, how, from));
             refresh_session_best_effort(&shared, &store, &session, now);
             record_owner_best_effort(&state.repo, slug, id, &session);
             Ok(CliOutcome::Accepted)
         }
-        Ok(claim::Taken::Refused { holder, age_secs }) => {
-            eprintln!(
-                "greenlift: {}",
-                held_line(&state, slug, id, &holder, age_secs)
-            );
-            eprintln!("next: greenlift programme next --from {repo}:{slug}");
-            eprintln!("to take it over (only when the person says so):");
-            eprintln!(
-                "greenlift programme claim {slug} {id}{} --steal",
-                dir_argument(dir)
-            );
+        claim::Taken::Refused { holder, age_secs } => {
+            for line in refusal_lines(
+                shared.selection(),
+                &state,
+                id,
+                dir,
+                &holder,
+                age_secs,
+                grant.launched_by.as_ref(),
+            ) {
+                eprintln!("{line}");
+            }
             Ok(CliOutcome::Blocked)
         }
     }
 }
 
-/// Claims `id` of `state` for `session` as `work`, through the shared state
-/// and then the claim file: the core `claim` runs. It prints
-/// nothing but the one line a shared hold that could not be given back
-/// earns. The inner error is a claim-store failure (a lock that stayed
-/// held, or I/O), which each caller reports its own way.
-pub(super) fn take_ticket(
-    shared: &dyn greenlift::shared_state::SharedState,
-    store: &claim::Store,
+/// The lines of a refused claim. A shared primary ignores `--steal`, so only
+/// a local state offers it; a ticket another node ran is started there.
+pub(super) fn refusal_lines(
+    selection: Selection,
     state: &claim::ProgrammeState,
     id: &str,
-    session: &str,
-    contest: claim::Contest,
-    now: i64,
-) -> Result<Result<claim::Taken, claim::ClaimError>, CliError> {
-    store.forget_ended(session).map_err(claim_io)?;
-    let holder = greenlift::shared_state::Principal::operator(session.to_string());
-    let taken = greenlift::shared_state::node::claim_ticket(
-        shared,
-        store,
-        &greenlift::shared_state::TicketClaim {
-            key: &state.key,
-            closed: &state.closed,
-            id,
-            holder: &holder,
-            repo_display: &state.repo_path,
-            contest,
-            now,
-        },
-    )
-    .map(|grant| grant.taken);
-    match taken {
-        Ok(taken) => Ok(Ok(taken)),
-        Err(NodeError::Claim(error)) => Ok(Err(error)),
-        // The claim file failed after a shared grant and the grant could
-        // not be given back: the claim's own outcome still prints, with its
-        // retry command, and the release failure is one more line.
-        Err(NodeError::Compensation { local, release }) => match *local {
-            NodeError::Claim(error) => {
-                eprintln!("greenlift: the shared hold could not be given back: {release}");
-                Ok(Err(error))
-            }
-            local => {
-                let joined = NodeError::Compensation {
-                    local: Box::new(local),
-                    release,
-                };
-                Err(crate::cli::ctx::node_error("claiming the ticket", joined))
-            }
-        },
-        Err(other) => Err(crate::cli::ctx::node_error("claiming the ticket", other)),
+    dir: Option<&Path>,
+    holder: &claim::Holder,
+    age_secs: u64,
+    launched_by: Option<&NodeSession>,
+) -> Vec<String> {
+    let (repo, slug) = (&state.repo, &state.slug);
+    if let Some(launch) = launched_by {
+        return vec![
+            format!(
+                "greenlift: {repo} {slug} {id} is on {}, in session {}",
+                launch.node,
+                holder.short()
+            ),
+            format!("next: on {}, greenlift programme drive {slug}", launch.node),
+        ];
     }
+    let mut lines = vec![
+        format!(
+            "greenlift: {}",
+            held_line(state, slug, id, holder, age_secs)
+        ),
+        format!("next: greenlift programme next --from {repo}:{slug}"),
+    ];
+    if selection == Selection::Local {
+        lines.push("to take it over (only when the person says so):".to_string());
+        lines.push(format!(
+            "greenlift programme claim {slug} {id}{} --steal",
+            dir_argument(dir)
+        ));
+    }
+    lines
 }
 
 // holds-until: greenbelay has a ticket-only `owner claim` — greenbelay runs in

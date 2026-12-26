@@ -115,6 +115,14 @@ pub(crate) fn shared_state() -> Result<Arc<dyn SharedState>, CliError> {
         .map_err(|e| shared_state_error("shared state", e))
 }
 
+/// Which shared state `machine.toml` selects, without building it. No home is
+/// `Local`, as in [`shared_state`].
+pub(crate) fn selected_state() -> greenlift::shared_state::Selection {
+    greenlift_core::paths::machine_settings_path()
+        .map(|path| greenlift::shared_state::selection_at(&path))
+        .unwrap_or_default()
+}
+
 /// The fleet's switch over a state the caller already built, under this
 /// host's name.
 pub(crate) fn fleet_switch(state: Arc<dyn SharedState>) -> FleetSwitch {

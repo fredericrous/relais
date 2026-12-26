@@ -9,7 +9,8 @@ use greenlift::shared_state::switch::Mirror;
 use std::path::Path;
 use std::sync::Arc;
 
-use greenlift::shared_state::SharedState;
+use greenlift::shared_state::tick::RowChange;
+use greenlift::shared_state::{Launched, SharedState, UtcDay};
 use greenlift_policy::policy::ClusterLauncher;
 use greenlift_programme::programme::claim;
 use greenlift_programme::programme::launch::record::{
@@ -22,12 +23,16 @@ use greenlift_programme::programme::launch::{
 use super::super::ctx::out_line;
 use super::super::ctx::shared_state;
 
+use super::hold::{
+    hand_over_core, holder_label, node_name, release_claim, release_state, short, ClaimSite, Moved,
+    NotMoved,
+};
 use super::host_place;
 use super::repos::Brought;
+use super::take::{refusal_lines, States};
 use super::{
     claim_io, claim_outcome, claim_store, claim_target, dir_argument, now_unix, paused_line,
-    programme_error, resolve_dir, take_ticket, writing_session, CliError, CliOutcome, Fetch,
-    Format, Loaded,
+    programme_error, resolve_dir, writing_session, CliError, CliOutcome, Fetch, Format, Loaded,
 };
 
 mod transcript;
@@ -139,17 +144,6 @@ impl SessionPlace {
     }
 }
 
-fn holder_label(holder: &claim::Holder) -> String {
-    match holder {
-        claim::Holder::Session { kind, .. } => format!("{} ({})", holder.short(), kind.as_str()),
-        claim::Holder::Unreadable => holder.short(),
-    }
-}
-
-fn short(session: &str) -> String {
-    session.chars().take(8).collect()
-}
-
 /// The ticket being launched, with what every step needs.
 struct Target<'a> {
     slug: &'a str,
@@ -159,6 +153,8 @@ struct Target<'a> {
     store: claim::Store,
     state: claim::ProgrammeState,
     shared: Arc<dyn SharedState>,
+    /// This node's name, as the shared rows name it.
+    node: String,
     /// The command that retries this launch.
     retry: String,
     /// The command that claims the ticket for the driver again.
@@ -172,6 +168,15 @@ struct Target<'a> {
 }
 
 impl Target<'_> {
+    fn site(&self) -> ClaimSite<'_> {
+        ClaimSite {
+            shared: &self.shared,
+            store: &self.store,
+            state: &self.state,
+            node: &self.node,
+        }
+    }
+
     fn not_claimed(&self) -> CliOutcome {
         eprintln!(
             "greenlift: {} {} {} is not claimed; the driver {} must claim it first",
@@ -195,28 +200,11 @@ impl Target<'_> {
         CliOutcome::Blocked
     }
 
-    /// Claims the ticket for `session` through the `--steal` path.
-    fn take(
-        &self,
-        session: &str,
-        now: i64,
-    ) -> Result<Result<claim::Taken, claim::ClaimError>, CliError> {
-        take_ticket(
-            &*self.shared,
-            &self.store,
-            &self.state,
-            self.id,
-            session,
-            claim::Contest::Steal,
-            now,
-        )
-    }
-
     /// Deletes `session`'s claim on the ticket, best effort: whether one
     /// was released. A failure is one stderr line; the claim then ends at
     /// its hold.
-    fn release(&self, session: &str, now: i64) -> bool {
-        release_claim(&self.store, &self.state.key, self.id, session, now)
+    fn release(&self, session: &str, change: RowChange, now: i64) -> bool {
+        release_claim(&self.site(), self.id, session, change, now)
     }
 
     /// Who the end of `session`'s launch is about.
@@ -261,29 +249,6 @@ fn actor_resume(session: &str) -> Option<String> {
         .map(|template| template.replace("{session}", session))
 }
 
-/// Deletes `session`'s claim on ticket `id`, best effort: whether one was
-/// released. A failure is one stderr line; the claim then ends at its hold.
-/// A claim already gone (SessionEnd deleted it) is not a failure.
-pub(super) fn release_claim(
-    store: &claim::Store,
-    key: &claim::ClaimKey,
-    id: &str,
-    session: &str,
-    now: i64,
-) -> bool {
-    let released = store
-        .lock(key, claim::LOCK_WAIT, now)
-        .and_then(|lock| lock.release(id, session, now));
-    match released {
-        Ok(claim::Released::Released) => true,
-        Ok(claim::Released::Absent | claim::Released::NotHolder { .. }) => false,
-        Err(error) => {
-            eprintln!("greenlift: warning: could not release the claim of {session}: {error}");
-            false
-        }
-    }
-}
-
 /// Writes the launch record; a failure is one warning, and the launch goes
 /// on with its claim holding the ticket.
 fn write_record(launches: &Path, record: &LaunchRecord) {
@@ -324,18 +289,29 @@ enum HostCap {
 }
 
 pub(crate) fn launch_command(args: &LaunchArgs<'_>) -> Result<CliOutcome, CliError> {
+    launch_on(&shared_state, args)
+}
+
+/// [`launch_command`] for a caller that has its command's shared state.
+pub(super) fn launch_on(
+    states: &States<'_>,
+    args: &LaunchArgs<'_>,
+) -> Result<CliOutcome, CliError> {
     // A drive walk holds `starts.lock` and has counted the place.
     let cap = if greenlift_programme::programme::drive::in_pass() {
         HostCap::Counted
     } else {
         HostCap::Ask
     };
-    launch(args, cap)
+    launch(states, args, cap)
 }
 
 /// [`launch_command`] for a caller that took the place itself.
-pub(super) fn launch_counted(args: &LaunchArgs<'_>) -> Result<CliOutcome, CliError> {
-    launch(args, HostCap::Counted)
+pub(super) fn launch_counted(
+    states: &States<'_>,
+    args: &LaunchArgs<'_>,
+) -> Result<CliOutcome, CliError> {
+    launch(states, args, HostCap::Counted)
 }
 
 /// The caller's own retry, else the launch command repeating the flags it was
@@ -495,7 +471,11 @@ fn say_no_place(
 }
 
 // holds-until: 2027-03-01 — `launch` is split into its claim check, its record and its start once the fleet-orchestrator tickets settle
-fn launch(args: &LaunchArgs<'_>, cap: HostCap) -> Result<CliOutcome, CliError> {
+fn launch(
+    states: &States<'_>,
+    args: &LaunchArgs<'_>,
+    cap: HostCap,
+) -> Result<CliOutcome, CliError> {
     let gate = &greenlift_programme::programme::gitgate::Gate::for_open_files();
     let driver = writing_session(args.driver).map_err(|error| match error {
         CliError::Usage { .. } => CliError::Usage {
@@ -526,7 +506,14 @@ fn launch(args: &LaunchArgs<'_>, cap: HostCap) -> Result<CliOutcome, CliError> {
     // switch and before the claim moves, so nothing starts and no claim is
     // left to a session that never ran.
     if let Some(held) = paused {
-        return Ok(refuse_paused(&store, &state, slug, id, &driver, &held, now));
+        let (shared, node) = release_state(states());
+        let site = ClaimSite {
+            shared: &shared,
+            store: &store,
+            state: &state,
+            node: &node,
+        };
+        return Ok(refuse_paused(&site, id, &driver, &held, now));
     }
     if super::tick_driven(&map) && !greenlift_programme::programme::drive::permitted(slug, id) {
         return Ok(super::refuse_tick_driven(slug, &state, id, dir));
@@ -556,16 +543,25 @@ fn launch(args: &LaunchArgs<'_>, cap: HostCap) -> Result<CliOutcome, CliError> {
                 programme_dir: &programme_dir,
                 unmet: &unmet,
             };
-            return Ok(held.refuse(&store, &state, now));
+            let (shared, node) = release_state(states());
+            let site = ClaimSite {
+                shared: &shared,
+                store: &store,
+                state: &state,
+                node: &node,
+            };
+            return Ok(held.refuse(&site, now));
         }
     }
     // The kill switch (t23): refused before the claim moves, so the driver
     // still holds the ticket and reports the refusal, and nothing starts.
-    let shared = shared_state();
+    let shared = states();
     let switch = StartSwitch::new(shared.as_ref(), &state_dir, Mirror::Write);
     if let Some(refused) = stopped_refusal(&switch) {
         return Ok(refused);
     }
+    let shared = shared?;
+    let node = node_name(&*shared)?;
     let mut target = Target {
         slug,
         id,
@@ -578,7 +574,8 @@ fn launch(args: &LaunchArgs<'_>, cap: HostCap) -> Result<CliOutcome, CliError> {
         driver,
         store,
         state,
-        shared: shared?,
+        shared,
+        node,
         place,
         claimed_at: None,
         root: programme.repo_dir.clone(),
@@ -618,9 +615,7 @@ fn launch(args: &LaunchArgs<'_>, cap: HostCap) -> Result<CliOutcome, CliError> {
         let again = claim_target(gate, slug, dir, &target.store, now_unix())?;
         if let Some(held) = again.paused {
             return Ok(refuse_paused(
-                &target.store,
-                &target.state,
-                slug,
+                &target.site(),
                 id,
                 &target.driver,
                 &held,
@@ -631,13 +626,7 @@ fn launch(args: &LaunchArgs<'_>, cap: HostCap) -> Result<CliOutcome, CliError> {
             && !greenlift_programme::programme::drive::permitted(slug, id)
         {
             // Kept, the driver's claim would hold the ticket from the tick.
-            if release_claim(
-                &target.store,
-                &target.state.key,
-                id,
-                &target.driver,
-                now_unix(),
-            ) {
+            if target.release(&target.driver, RowChange::Keep, now_unix()) {
                 eprintln!("greenlift: released the claim of {}", target.driver);
             }
             return Ok(super::refuse_tick_driven(slug, &again.state, id, dir));
@@ -777,17 +766,16 @@ fn hold_repositories(
 /// (a caller that reads one line reads the reason), then the driver's own
 /// claim on the ticket released, then what happened. A claim another
 /// session holds, a running ticket session's, is left alone.
-fn refuse_paused(
-    store: &claim::Store,
-    state: &claim::ProgrammeState,
-    slug: &str,
+pub(super) fn refuse_paused(
+    site: &ClaimSite<'_>,
     id: &str,
     driver: &str,
     held: &greenlift_programme::programme::pause::Held,
     now: i64,
 ) -> CliOutcome {
+    let (state, slug) = (site.state, &site.state.slug);
     eprintln!("{}", paused_line(slug, held));
-    let released = if release_claim(store, &state.key, id, driver, now) {
+    let released = if release_claim(site, id, driver, RowChange::Keep, now) {
         format!("; released the claim of {driver}")
     } else {
         String::new()
@@ -811,21 +799,21 @@ struct Waiting<'a> {
 impl Waiting<'_> {
     /// Says each condition, gives the claim back and names the next step:
     /// fix an invalid entry, or read the forge again and retry.
-    fn refuse(&self, store: &claim::Store, state: &claim::ProgrammeState, now: i64) -> CliOutcome {
+    fn refuse(&self, site: &ClaimSite<'_>, now: i64) -> CliOutcome {
         let Self {
             slug, id, driver, ..
         } = *self;
         for wait in self.unmet {
             eprintln!("{}", super::waits::waiting_line(id, wait, now));
         }
-        let released = if release_claim(store, &state.key, id, driver, now) {
+        let released = if release_claim(site, id, driver, RowChange::Keep, now) {
             format!("; released the claim of {driver}")
         } else {
             String::new()
         };
         eprintln!(
             "greenlift: {} {slug} {id}: nothing started{released}",
-            state.repo
+            site.state.repo
         );
         let dir = super::shell_quote(&self.programme_dir.to_string_lossy());
         let invalid = self.unmet.iter().any(|wait| {
@@ -930,46 +918,46 @@ enum HandOver {
 
 /// Hands the driver's claim to the fresh session id `session_id`.
 fn hand_over(target: &Target<'_>, session_id: &str, now: i64) -> Result<HandOver, CliError> {
-    let from = match target.take(session_id, now)? {
-        Err(error) => return claim_outcome(error, &target.retry).map(HandOver::Refused),
-        Ok(claim::Taken::Claimed { from, .. }) => from,
-        Ok(claim::Taken::Refused { holder, .. }) => {
-            return Ok(HandOver::Refused(target.held_by(&holder_label(&holder))))
-        }
+    let launched = if greenlift_programme::programme::drive::permitted(target.slug, target.id) {
+        Launched::Tick
+    } else {
+        Launched::Hand
     };
-    Ok(match previous_holder(from.as_ref(), &target.driver) {
-        Previous::FromDriver => HandOver::Session,
-        Previous::TakeBack(previous) => {
-            // Another session claimed between the check and the handover:
-            // the ticket goes back to it, and nothing is launched.
-            let given_back = match target.take(&previous, now) {
-                Ok(Ok(_)) => Ok(()),
-                Ok(Err(error)) => Err(error.to_string()),
-                Err(error) => Err(error.to_string()),
+    let moved = hand_over_core(
+        &target.site(),
+        target.id,
+        &target.driver,
+        session_id,
+        launched,
+        now,
+    )?;
+    let why = match moved {
+        Moved::Session => return Ok(HandOver::Session),
+        Moved::NotMoved(why) => why,
+    };
+    Ok(HandOver::Refused(match why {
+        NotMoved::ClaimStore(error) => claim_outcome(error, &target.retry)?,
+        NotMoved::HeldBy(holder) => target.held_by(&holder),
+        NotMoved::Vanished => target.not_claimed(),
+        NotMoved::RanElsewhere(launch) => {
+            let holder = claim::Holder::Session {
+                id: launch.session.clone(),
+                kind: claim::Kind::Work,
             };
-            if let Err(why) = given_back {
-                // Never leave the ticket with a session id nothing runs as.
-                let released = target.release(session_id, now);
-                eprintln!(
-                    "greenlift: could not give {} {} {} back to {}: {why}; {}",
-                    target.repo,
-                    target.slug,
-                    target.id,
-                    short(&previous),
-                    if released {
-                        "the claim was released"
-                    } else {
-                        "the claim ends at its hold"
-                    }
-                );
+            for line in refusal_lines(
+                target.shared.selection(),
+                &target.state,
+                target.id,
+                None,
+                &holder,
+                0,
+                Some(&launch),
+            ) {
+                eprintln!("{line}");
             }
-            HandOver::Refused(target.held_by(&short(&previous)))
+            CliOutcome::Blocked
         }
-        Previous::Vanished => {
-            target.release(session_id, now);
-            HandOver::Refused(target.not_claimed())
-        }
-    })
+    }))
 }
 
 /// Says that the session could not be spawned and its claim was released.
@@ -998,6 +986,17 @@ fn say_not_started(
     }
 }
 
+/// What the row says after a session that was never spawned: a cluster
+/// launcher that cannot spawn is a failed cluster start of today.
+pub(super) fn unspawned_change(cluster: bool, can_spawn: bool) -> RowChange {
+    if !cluster || can_spawn {
+        return RowChange::ClearSession;
+    }
+    // `today` writes the form `parse` reads.
+    UtcDay::parse(&greenlift_programme::programme::orchestrator::today())
+        .map_or(RowChange::ClearSession, RowChange::ClusterFailed)
+}
+
 /// Starts the session, waits for it, and says how it ended.
 fn run(
     target: &Target<'_>,
@@ -1017,7 +1016,8 @@ fn run(
     let mut running = match launcher.start(launch) {
         Ok(running) => running,
         Err(error) => {
-            target.release(session_id, now);
+            let change = unspawned_change(target.place.cluster().is_some(), launcher.can_spawn());
+            target.release(session_id, change, now);
             forget_record(launches, session_id);
             return Ok(say_not_started(target, launcher, &error));
         }
@@ -1082,7 +1082,7 @@ fn run(
         },
     };
     let ending = settle(ending, ended.exit);
-    if target.release(session_id, now_unix()) {
+    if target.release(session_id, RowChange::Keep, now_unix()) {
         eprintln!("greenlift: released leftover claim {session_id}");
     }
     print_end(&target.ending(session_id), format, ended.exit, ending, None)
@@ -1189,25 +1189,6 @@ pub(super) fn still_running_line(
 /// row keeps its recorded heartbeat, or none.
 pub(super) fn warn_no_live_heartbeat(error: &dyn std::fmt::Display) {
     eprintln!("greenlift: warning: cannot read live heartbeats ({error}); check CLAUDE_CONFIG_DIR");
-}
-
-/// What the handover's previous holder says.
-#[derive(Debug, PartialEq, Eq)]
-enum Previous {
-    /// The driver's claim moved: launch.
-    FromDriver,
-    /// Another session's claim was taken: give it back to that session.
-    TakeBack(String),
-    /// No claim was there any more.
-    Vanished,
-}
-
-fn previous_holder(from: Option<&claim::Holder>, driver: &str) -> Previous {
-    match from {
-        Some(claim::Holder::Session { id, .. }) if id == driver => Previous::FromDriver,
-        Some(claim::Holder::Session { id, .. }) => Previous::TakeBack(id.clone()),
-        Some(claim::Holder::Unreadable) | None => Previous::Vanished,
-    }
 }
 
 #[cfg(test)]
@@ -1755,30 +1736,6 @@ mod tests {
         git(&["add", "-A"]);
         git(&["commit", "-q", "-m", "plan"]);
         assert!(!missing(&temp), "the plan names the ticket");
-    }
-
-    fn session(id: &str) -> claim::Holder {
-        claim::Holder::Session {
-            id: id.to_string(),
-            kind: claim::Kind::Work,
-        }
-    }
-
-    #[test]
-    fn a_handover_launches_only_from_the_driver() {
-        assert_eq!(
-            previous_holder(Some(&session("d")), "d"),
-            Previous::FromDriver
-        );
-        assert_eq!(
-            previous_holder(Some(&session("x")), "d"),
-            Previous::TakeBack("x".to_string())
-        );
-        assert_eq!(previous_holder(None, "d"), Previous::Vanished);
-        assert_eq!(
-            previous_holder(Some(&claim::Holder::Unreadable), "d"),
-            Previous::Vanished
-        );
     }
 
     fn beat_record(session: &str) -> LaunchRecord {

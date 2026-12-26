@@ -364,6 +364,9 @@ pub fn a_ticket_has_one_holder(state: &dyn SharedState, fixture: &Fixture) {
         now: i64,
     ) -> TicketClaim<'a> {
         TicketClaim {
+            // The key the suite's direct ticket requests use.
+            shared_key: Some(&key.repo_key),
+            node: "conformance",
             key,
             closed,
             id: "t1",

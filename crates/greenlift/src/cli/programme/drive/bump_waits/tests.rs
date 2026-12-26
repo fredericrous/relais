@@ -225,6 +225,8 @@ impl Scene {
             budget: PassBudget::default(),
             main_red: None,
             cluster: PassCluster::default(),
+            fleet: super::super::tests::local_fleet(),
+            fleet_rows: Default::default(),
             report,
         }
     }

@@ -27,6 +27,9 @@ back to an older greenlift.
 |---|---|
 | machine settings | every command that reads them through the CLI's `load_machine` (`greenlift run`, `trust`, `plan`, `replay`, `learn`, ...), the recipe tuning bounds, the `[pricing]` table, the hook's admission settings, `greenlift native router-state` and `router-observe` |
 | programme ticket claim | `greenlift programme claim` |
+| ticket hand-over to the launched session | `greenlift programme launch`, `greenlift programme relaunch` |
+| ticket release | `greenlift programme release`, and every other path that deletes a claim file (a failed launch, a pause, a signal) |
+| node beats, ticket rows and lease renewal | `greenlift programme drive`, `greenlift programme tick` (below) |
 | a session's work holds renewed or given back | `greenlift programme claim` (renew), the hook on a resumed `SessionStart` (renew) and on `SessionEnd` (give back) |
 | successor intent claim and release | `greenlift run --intent` |
 | decision answer, with or without a successor intent | `greenlift decide` (every answer that closes a decision: approve, reject, revise, `salvaged` and the others) |
@@ -122,8 +125,10 @@ error, not a refusal.
 
 The ticks of several nodes (ADR-0122) share a record on each programme
 ticket and event, each node's beat, each node's spend per day, and one
-control row. The spend and control rows are in use ([below](#one-switch-and-one-ceiling));
-no greenlift command calls the others yet. `LocalState` answers `Shared::NodeDecides` (`claim_event`:
+control row. The claim, launch, release, drive and tick commands use the ticket
+rows and the node beats ([below](#tickets-under-a-shared-primary)), and the spend
+and control rows are in use too ([below](#one-switch-and-one-ceiling)); no
+greenlift command calls the event methods yet. `LocalState` answers `Shared::NodeDecides` (`claim_event`:
 `TicketAnswer::NodeDecides`) to every one and keeps nothing. A primary
 stores and fences; which state may follow which is the tick's rule. An
 unreachable primary is `Unreachable` on every call, reads included: nothing
@@ -174,6 +179,71 @@ everywhere.
 **Upgrade every node first.** `greenlift programme holders` prints an event
 hold as kind `event`, which an older greenlift cannot decode: every node runs
 v0.124.0 before the first `claim_event`.
+
+## Tickets under a shared primary
+
+This is what two ticks that share a primary do so that each ready ticket starts
+once (ADR-0122). It all depends on the shared state answering `Shared::Shared`:
+under `shared_state = "local"` none of these steps runs and no output changes.
+Diagnostics go to stderr, so `--format json` stays one document.
+
+- **One key.** A ticket is keyed on the primary by `<owner>:<name>` of the map
+  repository's `origin`, in lower case, whatever the URL's form, user, port or
+  host. Claim files, launch records and drive directories keep the local path
+  key. A repository whose `origin` does not parse is refused, with
+  `next: git -C <path> remote set-url origin <url>`. `programme holders` names
+  claim files by the shared key, so they merge with the primary's rows.
+- **Beat.** Each map's pass, the start walk and the finish write this node's
+  beat. A cluster host offers its free cluster seats (read once a drive, less
+  the drive's own starts) and the repositories of `[drive.cluster]`; a Mac
+  offers 0 and none. A stopped drive does not beat, and one under the disk floor
+  offers 0.
+- **Unread primary.** Each call of the drive has a deadline. An error or a
+  missed deadline, of the kill switch too, makes `drive` and `tick` start,
+  resume and fold nothing, and exit 3 unless something else already failed;
+  the tick also skips the watch's resume and the stranded pass. The tick says it
+  once per outage and appends `primary_unread` to `events.jsonl`, then
+  `primary_read` when the primary answers again. A hand drive and a dry run say
+  it every time. Running sessions go on.
+- **Renewal.** A pass resumes the lease of each session it finds running. A row
+  nobody holds, or whose hold lapsed, is claimed for the session and written. A
+  row another holder has a live hold on is said, `lease lost <slug> <id>: held by <session>; two sessions may be on
+  it` (the tick once per ticket and holder); nothing is killed. A paused map
+  renews nothing. A later pass gives back the hold of an ended session, with or
+  without its claim file.
+- **What may start.** A ticket whose row has a live hold, or names a session
+  another node launched (held or not), does not start here. The second is said
+  `<slug> <id> is on <node>`, or `is running on <node>` while the hold is live:
+  that session's report is on that node alone.
+- **Whose ticket.** A drive starts on its own host's seats only. macOS is the
+  Mac host; any other system is the cluster host.
+  - The cluster host starts a ticket in the cluster or not at all: the ticket is
+    eligible there, has had no failed cluster start today and a seat is free.
+  - The Mac host starts on the Mac. It leaves a ticket to a peer
+    (`left <id> to <node>`) when the peer's beat is at most 180 s old by the
+    primary's clock, the ticket is eligible there (`place` is not `mac`, one
+    repository, which the peer serves), no cluster start of it failed today and
+    its row names no session of this node. All maps' tickets consume each peer's
+    free seats once, in the walk's order.
+- **Claim.** `programme claim` takes the lease, reads the row under it, and
+  gives it back when the row names a session another node launched. A refusal by
+  the primary names the holder or node and does not offer `--steal`.
+- **Hand-over.** `programme launch` releases the driver's lease, claims for the
+  session, checks the row again and writes node, session, how it was launched
+  and `running`. A peer that claims or ran the ticket in between wins, and
+  nothing is started. A primary that does not answer within 5 s starts nothing,
+  and the session's hold is given back.
+- **Release.** Every path that deletes a claim file gives the lease back. When
+  the primary cannot take it, one warning says the hold ends by itself; when the
+  row was to stop naming the session, it also says the ticket stays with this
+  node until this node starts it again.
+- **Failed cluster start.** The day is written on the row and its session
+  cleared before the lease is released, when the launcher cannot be spawned and
+  when no actor started; a later pass writes it if that write failed. The
+  cluster host skips the ticket until the next UTC day, and the Mac may take it
+  at once.
+- **Dry run.** `--dry-run` reads the primary and says what is skipped and why.
+  It writes no beat, lease, row, marker or event.
 
 ## One switch and one ceiling
 

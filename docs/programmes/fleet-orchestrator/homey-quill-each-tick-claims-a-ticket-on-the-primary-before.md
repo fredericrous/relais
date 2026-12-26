@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = ["svelte-flock-the-primary-holds-the-fleet-s-shared-rows"]
 repos = ["relais", "homelab"]
 +++
@@ -46,3 +46,22 @@ person's trust grants and agents are refused it: if no `relais` verb writes
 start each ready ticket once, the Mac tick defers only as written above, a
 tick whose state is unreachable starts nothing, and two checkout paths of one
 repository claim one ticket under one key.
+
+## Resolution
+
+gist: two ticks on one primary claim a ticket before starting it, so each ready ticket starts once
+
+Built as planned in
+[the plan](../../plans/2026-12-26-tick-claims-on-the-primary.md). Under
+`shared_state = "external"` each pass beats, renews its running sessions and
+claims on the primary under a key made of `origin`'s `<owner>:<name>`; each
+host starts on its own seats, the Mac leaving a ticket to a peer only as the
+Question states; a primary that cannot be read starts, resumes and folds
+nothing. `docs/shared-state.md` ("Tickets under a shared primary") is the
+reference. `cargo test -p greenlift --test fleet_claim` passes (the crate was
+`relais` when this ticket was written). Under a local state a
+`drive --dry-run` of one map prints what 0.125.0 prints, bar the program's
+name. No node was switched to `external`.
+
+decided-by: agent (ADR-0080), the plan's Decision log; reopen: set
+status = "open" in docs/programmes/fleet-orchestrator/homey-quill-each-tick-claims-a-ticket-on-the-primary-before.md.

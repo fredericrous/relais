@@ -107,6 +107,9 @@ impl Pass<'_> {
             // Only a held or ended launch is released: a `Done` row's fold runs.
             let covered = matches!(row.state, drive::RowState::Held | drive::RowState::Ended)
                 && self.events.covers(&row.ticket, row.launched_at);
+            if row.state == drive::RowState::Running {
+                self.renew_lease(&row.ticket, &row.session);
+            }
             if !row.over() {
                 self.running.insert(row.ticket.clone());
                 continue;
@@ -114,8 +117,12 @@ impl Pass<'_> {
             // No actor ran: the claim stays until the pass claims the ticket
             // itself (t58).
             let unstarted = row.never_started() && self.open.contains(&row.ticket) && !covered;
-            if row.claim_held && !self.dry_run && !unstarted {
+            let held_on_primary = self.holds_row(&row.ticket, &row.session);
+            if (row.claim_held || held_on_primary) && !self.dry_run && !unstarted {
                 self.release(&row.ticket, &row.session);
+                if held_on_primary {
+                    self.note_released(&row.ticket);
+                }
             }
             // Released: this launch no longer pins its ticket
             // to its event, so the frontier offers it again.
@@ -182,8 +189,9 @@ impl Pass<'_> {
         if said.is_none_or(|said| *said < day) {
             let log = record::err_path(&record::launches_dir(&self.state_dir), &row.session);
             let reason = row.reason.as_deref().unwrap_or("no actor started");
-            self.note_cluster_failed(&row.ticket, day, reason, &log);
+            self.note_cluster_failed(&row.ticket, day.clone(), reason, &log);
         }
+        self.write_failed_day(&row.ticket, &row.session, &day);
         self.budget.relaunch.push(row.ticket.clone());
     }
 
@@ -388,6 +396,9 @@ impl Pass<'_> {
         }
         for id in std::mem::take(&mut self.budget.relaunch) {
             let startable = !self.evented.contains(&id) && !self.running.contains(&id);
+            if self.is_elsewhere(&id) && self.dues.later(&id).is_none() {
+                self.say_barred(&id);
+            }
             if startable && self.dues.later(&id).is_none() {
                 self.ranks.resumed.insert(id.clone());
                 self.ready.push(id);
@@ -403,6 +414,9 @@ impl Pass<'_> {
                 }
                 None => false,
             };
+            if !due_later && !self.evented.contains(&row.id) && self.is_elsewhere(&row.id) {
+                self.say_barred(&row.id);
+            }
             if due_later
                 || self.evented.contains(&row.id)
                 || self.running.contains(&row.id)

@@ -21,11 +21,12 @@
 
 use std::path::PathBuf;
 
+use super::tick::{self, NodeSession, TicketRef};
 use super::types::{
     DecisionGrant, Hold, IntentAnswer, LeaseToken, Pointer, Principal, ResourceId, Swap,
     TicketAnswer, TicketRequest,
 };
-use super::{SharedState, SharedStateError};
+use super::{Selection, SharedState, SharedStateError};
 use greenlift_core::ids::RunId;
 use greenlift_core::money::MicroUsd;
 use greenlift_core::procs::LockFile;
@@ -35,9 +36,13 @@ use greenlift_ledger::{
 use greenlift_programme::programme::claim::{
     held, ClaimError, ClaimKey, ClaimRecord, Contest, Holder, Kind, Pass, Store, Taken, LOCK_WAIT,
 };
+use greenlift_programme::programme::gitgate::Gate;
+use greenlift_programme::programme::load::has_origin;
+use greenlift_programme::programme::merge_driver::shell_quote;
 use greenlift_routing::learn::cycle::{PointerRefusal, PointerWrites};
 use greenlift_routing::learn::registry::{ArtifactError, EvaluatedArtifact, Registry};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -134,6 +139,12 @@ impl From<greenlift_routing::learn::registry::ArtifactError> for NodeError {
 #[derive(Debug, Clone)]
 pub struct TicketClaim<'a> {
     pub key: &'a ClaimKey,
+    /// The repository's key on a shared primary
+    /// ([`greenlift_programme::programme::claim::shared_repo_key`]), which a
+    /// shared state is asked under instead of `key.repo_key`.
+    pub shared_key: Option<&'a str>,
+    /// This node's name, as the rows name it.
+    pub node: &'a str,
     /// The programme's closed tickets: their stale claims are swept first.
     pub closed: &'a BTreeSet<String>,
     pub id: &'a str,
@@ -153,6 +164,9 @@ pub struct TicketGrant {
     pub taken: Taken,
     /// `Some` when [`Taken::Claimed`]; `None` when refused.
     pub lease: Option<LeaseToken>,
+    /// The refusal is that another node launched the session on the row: the
+    /// lease was given back, and no `--steal` moves it.
+    pub launched_by: Option<NodeSession>,
 }
 
 /// How long a registry swap waits for another swap's lock.
@@ -171,7 +185,7 @@ fn compensated<E: Into<NodeError>>(local: NodeError, release: Result<(), E>) -> 
 
 /// A release after a local refusal: the refusal stays the answer, so a
 /// failed release is said on stderr, never dropped.
-fn give_back<E: std::fmt::Display>(what: &str, release: Result<(), E>) {
+pub(super) fn give_back<E: std::fmt::Display>(what: &str, release: Result<(), E>) {
     if let Err(e) = release {
         eprintln!("greenlift: the shared hold on {what} could not be given back: {e}");
     }
@@ -243,15 +257,60 @@ fn claim_in_store(store: &Store, claim: &TicketClaim<'_>) -> Result<Taken, NodeE
     )?)
 }
 
+/// The repository key `claim` is asked under: the node's own for a local
+/// state, else the shared one. A shared state with no shared key is refused,
+/// naming the command that gives the repository one.
+fn request_key(state: &dyn SharedState, claim: &TicketClaim<'_>) -> Result<String, NodeError> {
+    match (state.selection(), claim.shared_key) {
+        (Selection::Local, _) => Ok(claim.key.repo_key.clone()),
+        (Selection::External, Some(shared)) => Ok(shared.to_string()),
+        (Selection::External, None) => Err(no_shared_key(claim.repo_display).into()),
+    }
+}
+
+/// The refusal of a shared primary that cannot key `repo`'s tickets.
+pub fn no_shared_key(repo: &str) -> SharedStateError {
+    let verb = if has_origin(&Gate::new(1), Path::new(repo)) {
+        "set-url"
+    } else {
+        "add"
+    };
+    SharedStateError::Refused {
+        reason: format!(
+            "{repo}: no `origin` that names an owner and a repository, so the shared primary \
+             cannot key its tickets\nnext: git -C {} remote {verb} origin <url>",
+            shell_quote(repo)
+        ),
+    }
+}
+
+/// Rule 7: the row, read under the fresh grant, names a session another node
+/// launched. The claiming session's own row is no refusal.
+fn ran_elsewhere(
+    state: &dyn SharedState,
+    ticket: &TicketRef,
+    claim: &TicketClaim<'_>,
+) -> Result<Option<NodeSession>, SharedStateError> {
+    Ok(match tick::read_row(state, ticket)? {
+        super::Shared::NodeDecides => None,
+        super::Shared::Shared(row) => row
+            .as_ref()
+            .and_then(|row| tick::launched_elsewhere(row, claim.node))
+            .filter(|launch| launch.session != claim.holder.id),
+    })
+}
+
 /// Take a programme ticket as `work` (the rules of
-/// [`greenlift_programme::programme::claim::SlugLock::claim_work`]).
+/// [`greenlift_programme::programme::claim::SlugLock::claim_work`]). A
+/// shared grant is given back when the row names a session another node
+/// launched ([`TicketGrant::launched_by`]).
 pub fn claim_ticket(
     state: &dyn SharedState,
     store: &Store,
     claim: &TicketClaim<'_>,
 ) -> Result<TicketGrant, NodeError> {
     let request = TicketRequest {
-        repo_key: claim.key.repo_key.clone(),
+        repo_key: request_key(state, claim)?,
         slug: claim.key.slug.clone(),
         id: claim.id.to_string(),
         holder: claim.holder.clone(),
@@ -266,7 +325,11 @@ pub fn claim_ticket(
                 Taken::Claimed { .. } => Some(state.grant_ticket(&request)?),
                 Taken::Refused { .. } => None,
             };
-            Ok(TicketGrant { taken, lease })
+            Ok(TicketGrant {
+                taken,
+                lease,
+                launched_by: None,
+            })
         }
         TicketAnswer::Held { holder, age_secs } => Ok(TicketGrant {
             taken: Taken::Refused {
@@ -277,23 +340,53 @@ pub fn claim_ticket(
                 age_secs,
             },
             lease: None,
+            launched_by: None,
         }),
-        TicketAnswer::Granted(lease) => match claim_in_store(store, claim) {
-            Ok(taken @ Taken::Claimed { .. }) => Ok(TicketGrant {
-                taken,
-                lease: Some(lease),
-            }),
-            Ok(refused) => {
-                // The refusal is the answer; a hold that cannot be given
-                // back ends by its TTL.
-                give_back(&lease.resource.to_string(), state.release_ticket(&lease));
-                Ok(TicketGrant {
-                    taken: refused,
-                    lease: None,
-                })
+        TicketAnswer::Granted(lease) => {
+            let ticket = TicketRef {
+                repo_key: request.repo_key,
+                slug: request.slug,
+                id: request.id,
+            };
+            match ran_elsewhere(state, &ticket, claim) {
+                Ok(None) => {}
+                Ok(Some(launch)) => {
+                    give_back(&lease.resource.to_string(), state.release_ticket(&lease));
+                    return Ok(TicketGrant {
+                        taken: Taken::Refused {
+                            holder: Holder::Session {
+                                id: launch.session.clone(),
+                                kind: Kind::Work,
+                            },
+                            age_secs: 0,
+                        },
+                        lease: None,
+                        launched_by: Some(launch),
+                    });
+                }
+                Err(unread) => {
+                    return Err(compensated(unread.into(), state.release_ticket(&lease)))
+                }
             }
-            Err(local) => Err(compensated(local, state.release_ticket(&lease))),
-        },
+            match claim_in_store(store, claim) {
+                Ok(taken @ Taken::Claimed { .. }) => Ok(TicketGrant {
+                    taken,
+                    lease: Some(lease),
+                    launched_by: None,
+                }),
+                Ok(refused) => {
+                    // The refusal is the answer; a hold that cannot be given
+                    // back ends by its TTL.
+                    give_back(&lease.resource.to_string(), state.release_ticket(&lease));
+                    Ok(TicketGrant {
+                        taken: refused,
+                        lease: None,
+                        launched_by: None,
+                    })
+                }
+                Err(local) => Err(compensated(local, state.release_ticket(&lease))),
+            }
+        }
     }
 }
 
@@ -859,6 +952,9 @@ pub fn holds_within(
 pub struct LocalHolds {
     pub holds: Vec<Hold>,
     pub unreadable: Vec<String>,
+    /// The map repository each held ticket's `repo_key` was claimed from, as
+    /// its claim file records it, so a view can find its shared key.
+    pub repos: BTreeMap<String, String>,
 }
 
 /// The tickets this node's programme claim files hold at `now` (unix
@@ -874,6 +970,7 @@ pub fn local_holds(store: &Store, now: i64) -> Result<LocalHolds, ClaimError> {
         .map_or_else(|| "local".to_string(), |principal| principal.id);
     let mut holds = Vec::new();
     let mut unreadable = Vec::new();
+    let mut repos = BTreeMap::new();
     let ended: BTreeSet<String> = store.ended_sessions()?.into_iter().collect();
     for key in store.programmes()? {
         let records = match store.records(&key) {
@@ -891,6 +988,9 @@ pub fn local_holds(store: &Store, now: i64) -> Result<LocalHolds, ClaimError> {
             match record {
                 ClaimRecord::Parsed(claim) if live && ended.contains(&claim.session) => {}
                 ClaimRecord::Parsed(claim) if live => {
+                    if !claim.repo.is_empty() {
+                        repos.insert(key.repo_key.clone(), claim.repo);
+                    }
                     holds.push(
                         Hold::new(
                             ResourceId::Ticket {
@@ -912,7 +1012,11 @@ pub fn local_holds(store: &Store, now: i64) -> Result<LocalHolds, ClaimError> {
             }
         }
     }
-    Ok(LocalHolds { holds, unreadable })
+    Ok(LocalHolds {
+        holds,
+        unreadable,
+        repos,
+    })
 }
 
 #[cfg(test)]

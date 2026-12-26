@@ -1,0 +1,703 @@
+//! One command's hold on the shared primary (ADR-0122): the node's beat, the
+//! rows of a map, the renewal of its running sessions and what a primary that
+//! does not answer stops. Under a local shared state nothing here runs,
+//! prints or changes.
+
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use greenlift::shared_state::node::{no_shared_key, within, NodeError};
+use greenlift::shared_state::tick::{
+    self, Bar, HostKind, PeerSeats, Placement, Release, Renewal, RowChange, StartQuestion,
+    TicketRef, Unstartable,
+};
+use greenlift::shared_state::{
+    FleetRow, Launched, NodeBeat, Principal, ResourceId, Selection, Shared, SharedState,
+    SharedStateError, UtcDay,
+};
+use greenlift_programme::programme::bumps::waits::Reason;
+use greenlift_programme::programme::claim;
+use greenlift_programme::programme::model::Place;
+use greenlift_programme::programme::orchestrator;
+use greenlift_programme::programme::place::{self, StartPlace};
+use serde_json::json;
+
+use super::super::hold::short;
+use super::super::{now_unix, CliError};
+use super::cause::Cause;
+use super::Pass;
+
+/// How long one shared call of a drive may take: a renewal reads, resumes and
+/// writes, so longer than one hook call.
+pub(super) const SHARED_CALL_DEADLINE: Duration = Duration::from_secs(5);
+
+/// The marker of an outage already recorded, beside `load_shut`.
+const OUTAGE_MARKER: &str = "primary_unread";
+
+/// Who runs the command: the tick says a thing once, a person every time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RunBy {
+    Tick,
+    Hand,
+}
+
+/// What a ready ticket's turn in the walk comes to.
+pub(super) enum Turn {
+    Start(StartPlace),
+    /// Not on this host, and why.
+    Waits(Cause),
+}
+
+/// What a [`Fleet`] is built from.
+pub(super) struct Setup {
+    pub(super) shared: Arc<dyn SharedState>,
+    /// This node's name, as the rows name it.
+    pub(super) node: String,
+    pub(super) host: HostKind,
+    /// The repository names of `[drive.cluster]`.
+    pub(super) repos: Vec<String>,
+    /// Reads the cluster seats free; asked at most once, on a cluster host.
+    pub(super) seats: Box<dyn Fn() -> u32>,
+    pub(super) by: RunBy,
+    pub(super) dry_run: bool,
+    pub(super) state_dir: PathBuf,
+}
+
+/// The shared primary as one `drive` or `tick` sees it.
+pub(crate) struct Fleet {
+    setup: Setup,
+    deadline: Duration,
+    seats_read: Cell<Option<u32>>,
+    cluster_starts: Cell<u32>,
+    under_floor: Cell<bool>,
+    /// Why the primary counts as unread, for the rest of the command.
+    down: RefCell<Option<String>>,
+    answered: Cell<bool>,
+    #[cfg(test)]
+    said: RefCell<Vec<String>>,
+    /// Holding it keeps every shared call from answering.
+    #[cfg(test)]
+    stall: Arc<std::sync::Mutex<()>>,
+}
+
+impl Fleet {
+    pub(super) fn new(setup: Setup) -> Self {
+        Self {
+            setup,
+            deadline: SHARED_CALL_DEADLINE,
+            seats_read: Cell::new(None),
+            cluster_starts: Cell::new(0),
+            under_floor: Cell::new(false),
+            down: RefCell::new(None),
+            answered: Cell::new(false),
+            #[cfg(test)]
+            said: RefCell::new(Vec::new()),
+            #[cfg(test)]
+            stall: Arc::default(),
+        }
+    }
+
+    /// The machine's own shared state. `under_floor` is asked only for a
+    /// shared one.
+    pub(crate) fn open(
+        by: RunBy,
+        dry_run: bool,
+        state_dir: &Path,
+        under_floor: impl FnOnce() -> bool,
+    ) -> Result<Self, CliError> {
+        let shared = crate::cli::ctx::shared_state()?;
+        let mut setup = Setup {
+            shared,
+            node: "local".to_string(),
+            host: HostKind::here(),
+            repos: Vec::new(),
+            seats: Box::new(|| 0),
+            by,
+            dry_run,
+            state_dir: state_dir.to_path_buf(),
+        };
+        if setup.shared.selection() == Selection::Local {
+            return Ok(Self::new(setup));
+        }
+        setup.node = super::super::hold::node_name(&*setup.shared)?;
+        if setup.host == HostKind::Cluster {
+            // An unreadable machine.toml serves no repository.
+            setup.repos = match crate::cli::ctx::machine_of(&*setup.shared) {
+                Ok(machine) => machine.drive.cluster.into_keys().collect(),
+                Err(error) => {
+                    eprintln!("greenlift: {error}; this node offers no repository to its peers");
+                    Vec::new()
+                }
+            };
+            let state_dir = setup.state_dir.clone();
+            // Asked at most once, so the cause is said once.
+            setup.seats = Box::new(move || match super::super::claim_store() {
+                Ok(store) => super::super::capacity::cluster_seats(&store, &state_dir, now_unix())
+                    .map_or(0, |seats| seats.free),
+                Err(error) => {
+                    eprintln!("greenlift: {error}; this node offers no cluster seat");
+                    0
+                }
+            });
+        }
+        let fleet = Self::new(setup);
+        fleet.under_floor.set(under_floor());
+        Ok(fleet)
+    }
+
+    pub(super) fn state_dir(&self) -> &Path {
+        &self.setup.state_dir
+    }
+
+    fn is_shared(&self) -> bool {
+        self.setup.shared.selection() == Selection::External
+    }
+
+    /// Which host this is under a shared primary; `None` under a local state.
+    pub(super) fn shared_host(&self) -> Option<HostKind> {
+        self.is_shared().then_some(self.setup.host)
+    }
+
+    /// The seats of the fresh peers, for one walk; `None` when the primary is
+    /// unread. Under a local state nothing is read.
+    pub(super) fn peer_seats(&self) -> Option<PeerSeats> {
+        let nodes = if self.is_shared() {
+            self.call(|state| state.fleet_nodes())?
+        } else {
+            Shared::NodeDecides
+        };
+        Some(PeerSeats::fresh(&nodes, &self.setup.node))
+    }
+
+    pub(super) fn is_down(&self) -> bool {
+        self.down.borrow().is_some()
+    }
+
+    /// The kill switch could not read the primary: it counts as unread, with
+    /// the stop's reason, without a beat under a stop not yet mirrored.
+    pub(super) fn mark_unread(&self, reason: &str) {
+        if self.is_shared() && !self.is_down() {
+            *self.down.borrow_mut() = Some(reason.to_string());
+        }
+    }
+
+    /// The reason a pass that reads nothing gives.
+    pub(super) fn unread_reason(&self) -> String {
+        format!(
+            "shared primary unread: {}",
+            self.down.borrow().as_deref().unwrap_or("no answer")
+        )
+    }
+
+    /// A map of this drive is under the disk floor: no seat is offered.
+    pub(super) fn note_under_floor(&self) {
+        self.under_floor.set(true);
+    }
+
+    /// The drive started a ticket in the cluster: one seat less to offer.
+    pub(super) fn note_cluster_start(&self) {
+        self.cluster_starts.set(self.cluster_starts.get() + 1);
+    }
+
+    fn say(&self, line: String) {
+        eprintln!("{line}");
+        #[cfg(test)]
+        self.said.borrow_mut().push(line);
+    }
+
+    /// One shared call under the deadline; `None` once the primary is unread.
+    fn call<T: Send + 'static>(
+        &self,
+        call: impl FnOnce(&dyn SharedState) -> Result<T, SharedStateError> + Send + 'static,
+    ) -> Option<T> {
+        if self.is_down() {
+            return None;
+        }
+        #[cfg(test)]
+        let call = {
+            let stall = Arc::clone(&self.stall);
+            move |state: &dyn SharedState| {
+                drop(stall.lock());
+                call(state)
+            }
+        };
+        let why = match within(&self.setup.shared, self.deadline, call) {
+            Ok(Ok(answer)) => {
+                self.answered.set(true);
+                return Some(answer);
+            }
+            Ok(Err(error)) => error.to_string(),
+            Err(unanswered) => unanswered.to_string(),
+        };
+        *self.down.borrow_mut() = Some(why);
+        None
+    }
+
+    fn beat(&self) -> NodeBeat {
+        let free_seats = match self.setup.host {
+            HostKind::Mac => 0,
+            HostKind::Cluster if self.under_floor.get() => 0,
+            HostKind::Cluster => {
+                let read = self.seats_read.get().unwrap_or_else(|| {
+                    let read = (self.setup.seats)();
+                    self.seats_read.set(Some(read));
+                    read
+                });
+                read.saturating_sub(self.cluster_starts.get())
+            }
+        };
+        let repos = match self.setup.host {
+            HostKind::Mac => Vec::new(),
+            HostKind::Cluster => self.setup.repos.clone(),
+        };
+        NodeBeat {
+            node: self.setup.node.clone(),
+            free_seats,
+            repos,
+        }
+    }
+
+    /// Writes this node's beat; a dry run and a stopped drive only read the
+    /// others'. False when the primary is unread.
+    pub(super) fn alive(&self) -> bool {
+        if !self.is_shared() {
+            return true;
+        }
+        if self.is_down() {
+            return false;
+        }
+        if self.setup.dry_run || orchestrator::stopped(&self.setup.state_dir).is_some() {
+            self.call(|state| state.fleet_nodes().map(drop)).is_some()
+        } else {
+            let beat = self.beat();
+            self.call(move |state| state.beat_node(&beat).map(drop))
+                .is_some()
+        }
+    }
+
+    /// The rows of one map, read once, with the sessions this node's claim
+    /// files name; `None` when the primary is unread. Under a local state
+    /// nothing is read.
+    pub(super) fn map_rows(
+        &self,
+        programme: &claim::ProgrammeState,
+        store: &claim::Store,
+        now: i64,
+    ) -> Result<Option<PassRows>, CliError> {
+        if !self.is_shared() {
+            return Ok(Some(PassRows::default()));
+        }
+        let Some(repo_key) = programme.shared_repo_key.clone() else {
+            return Err(crate::cli::ctx::node_error(
+                "reading the ticket rows",
+                NodeError::Shared(no_shared_key(&programme.repo_path)),
+            ));
+        };
+        let claimed = store
+            .holds(&programme.key, now)
+            .map_err(super::eligible::io_error)?
+            .into_values()
+            .filter_map(|hold| match hold.holder {
+                claim::Holder::Session { id, .. } => Some(id),
+                claim::Holder::Unreadable => None,
+            })
+            .collect();
+        let (key, slug) = (repo_key.clone(), programme.slug.clone());
+        Ok(self
+            .call(move |state| state.fleet_rows(&key, &slug))
+            .map(|answer| {
+                let (read, now) = match answer {
+                    Shared::NodeDecides => (Vec::new(), now),
+                    Shared::Shared(rows) => (rows.rows, rows.now),
+                };
+                PassRows {
+                    repo_key: Some(repo_key),
+                    read,
+                    now,
+                    claimed,
+                    elsewhere: BTreeSet::new(),
+                }
+            }))
+    }
+
+    /// At the end of the command: says an outage (the tick once per outage, a
+    /// person every time) and records it once, then records its end.
+    pub(super) fn note_outage(&self) {
+        if !self.is_shared() {
+            return;
+        }
+        let dir = orchestrator::dir(&self.setup.state_dir);
+        let marker = dir.join(OUTAGE_MARKER);
+        let down = self.down.borrow().clone();
+        if let Some(error) = down {
+            let first = !marker.exists();
+            if self.setup.by == RunBy::Hand || self.setup.dry_run || first {
+                self.say(format!(
+                    "greenlift: shared primary unread: {error}; nothing is started, resumed or folded"
+                ));
+                self.say("next: check the primary, then greenlift programme holders".to_string());
+            }
+            if first && !self.setup.dry_run {
+                let at = orchestrator::now_rfc3339();
+                let event = json!({"at": at, "kind": "primary_unread", "error": error});
+                // The event before the marker: a crash repeats one and loses none.
+                let noted = orchestrator::append_json(&self.setup.state_dir, &event)
+                    .and_then(|()| std::fs::write(&marker, format!("{at}\n")));
+                if let Err(error) = noted {
+                    self.say(format!(
+                        "greenlift: could not record primary_unread: {error}"
+                    ));
+                }
+            }
+        } else if self.answered.get() && !self.setup.dry_run && marker.exists() {
+            let event = json!({"at": orchestrator::now_rfc3339(), "kind": "primary_read"});
+            let noted = orchestrator::append_json(&self.setup.state_dir, &event)
+                .and_then(|()| std::fs::remove_file(&marker));
+            if let Err(error) = noted {
+                self.say(format!("greenlift: could not record primary_read: {error}"));
+            }
+        }
+    }
+}
+
+/// What a pass holds of its map's rows; empty under a local shared state.
+#[derive(Default)]
+pub(super) struct PassRows {
+    /// The map repository's shared key; `None` under a local state.
+    repo_key: Option<String>,
+    read: Vec<FleetRow>,
+    /// The primary's clock at the read.
+    now: i64,
+    /// The sessions a claim file of this node names.
+    claimed: BTreeSet<String>,
+    /// The open tickets whose work is another node's.
+    elsewhere: BTreeSet<String>,
+}
+
+impl PassRows {
+    /// The row as it reads once a failed cluster start is written on it.
+    fn note_failed_day(&mut self, id: &str, day: UtcDay) {
+        if let Some(row) = self.row_mut(id) {
+            row.hold = None;
+            if let Some(written) = row.written.as_mut() {
+                written.record.session = None;
+                written.record.cluster_failed_on = Some(day);
+            }
+        }
+    }
+
+    fn row_mut(&mut self, id: &str) -> Option<&mut FleetRow> {
+        self.read.iter_mut().find(
+            |row| matches!(&row.resource, ResourceId::Ticket { id: ticket, .. } if ticket == id),
+        )
+    }
+
+    fn row(&self, id: &str) -> Option<&FleetRow> {
+        self.read.iter().find(
+            |row| matches!(&row.resource, ResourceId::Ticket { id: ticket, .. } if ticket == id),
+        )
+    }
+}
+
+fn unstartable_words(why: Unstartable) -> &'static str {
+    match why {
+        Unstartable::Held => "held on the primary",
+        Unstartable::MacOnly => "runs on the Mac only",
+        Unstartable::FailedToday => "cluster start failed today and the Mac takes it",
+        Unstartable::NoSeat => "no free cluster seat",
+    }
+}
+
+impl Pass<'_> {
+    /// What on the ticket's row keeps this node from starting it.
+    fn bar_of(&self, id: &str) -> Option<Bar> {
+        tick::start_bar(
+            self.fleet_rows.row(id),
+            &self.fleet.setup.node,
+            self.fleet_rows.now,
+        )
+    }
+
+    /// Says why a ticket that would have been ready is not.
+    pub(super) fn say_barred(&self, id: &str) {
+        let slug = self.slug;
+        match self.bar_of(id) {
+            Some(Bar::OnNode(launch)) if self.has_live_hold(id) => {
+                let node = launch.node;
+                self.fleet
+                    .say(format!("greenlift: {slug} {id} is running on {node}"));
+            }
+            Some(Bar::OnNode(launch)) => {
+                let node = launch.node;
+                self.fleet
+                    .say(format!("greenlift: {slug} {id} is on {node}"));
+                self.fleet
+                    .say(format!("next: on {node}, greenlift programme drive {slug}"));
+            }
+            Some(Bar::Held(holder)) => {
+                let holder = short(&holder.id);
+                self.fleet
+                    .say(format!("greenlift: {slug} {id} is held by {holder}"));
+                self.fleet
+                    .say("next: greenlift programme holders".to_string());
+            }
+            None => {}
+        }
+    }
+
+    fn has_live_hold(&self, id: &str) -> bool {
+        self.fleet_rows
+            .row(id)
+            .and_then(|row| row.hold.as_ref())
+            .is_some_and(|hold| hold.expires_at > self.fleet_rows.now)
+    }
+
+    /// Whether the row's hold is `session`'s: a renewal that ran after the
+    /// session ended took it again, and no claim file may be left to name it.
+    pub(super) fn holds_row(&self, id: &str, session: &str) -> bool {
+        self.fleet_rows
+            .row(id)
+            .and_then(|row| row.hold.as_ref())
+            .is_some_and(|hold| hold.holder == Principal::operator(session))
+    }
+
+    /// The pass gave back an ended session's hold: the ticket is no longer
+    /// kept as work under way for it.
+    pub(super) fn note_released(&mut self, id: &str) {
+        if let Some(row) = self.fleet_rows.row_mut(id) {
+            row.hold = None;
+        }
+        if self.bar_of(id).is_none() && self.fleet_rows.elsewhere.remove(id) {
+            self.running.remove(id);
+        }
+    }
+
+    /// Whether the ticket's row says its cluster start failed today.
+    pub(super) fn row_failed_today(&self, id: &str) -> bool {
+        let today = UtcDay::parse(&orchestrator::today()).ok();
+        today.is_some()
+            && self
+                .fleet_rows
+                .row(id)
+                .and_then(|row| row.written.as_ref())
+                .is_some_and(|written| written.record.cluster_failed_on == today)
+    }
+
+    /// Rule 6 (ADR-0122): whose ticket this is, and where it starts here. A
+    /// ticket left to a peer takes one of its seats and is said.
+    pub(super) fn turn_of(&mut self, id: &str, free_seats: u32, peers: &mut PeerSeats) -> Turn {
+        if self.fleet.shared_host().is_none() {
+            return Turn::Start(self.place_of_start(id, free_seats));
+        }
+        match self.placement_of(id, free_seats, peers) {
+            Some(Placement::Here) => Turn::Start(self.place_of_start(id, free_seats)),
+            Some(Placement::LeftTo(node)) => {
+                let slug = self.slug;
+                self.fleet
+                    .say(format!("greenlift: {slug} left {id} to {node}"));
+                Turn::Waits(Cause::new(Reason::Other, &format!("left {id} to {node}")))
+            }
+            Some(Placement::OnNode(node)) => {
+                self.say_barred(id);
+                Turn::Waits(Cause::new(Reason::Other, &format!("{id} is on {node}")))
+            }
+            Some(Placement::NotHere(why)) => {
+                Turn::Waits(Cause::new(Reason::Other, unstartable_words(why)))
+            }
+            None => Turn::Waits(Cause::new(Reason::Other, "today's date unreadable")),
+        }
+    }
+
+    /// [`tick::placement`] of one ready ticket; `None` when today cannot be
+    /// read, under which nothing starts.
+    fn placement_of(&self, id: &str, free_seats: u32, peers: &mut PeerSeats) -> Option<Placement> {
+        let today = UtcDay::parse(&orchestrator::today()).ok()?;
+        // A ticket the map's load did not describe runs on the Mac alone.
+        let none = BTreeMap::new();
+        let ticket = self.placed(id).unwrap_or(place::Candidate {
+            place: Some(Place::Mac),
+            map_repo: &self.repo,
+            repos: None,
+            launchers: &none,
+        });
+        let question = StartQuestion {
+            ticket,
+            row: self.fleet_rows.row(id),
+            node: &self.fleet.setup.node,
+            now: self.fleet_rows.now,
+            today,
+            failed_here: self.failed_today(id),
+            free_seats,
+        };
+        Some(tick::placement(self.fleet.setup.host, &question, peers))
+    }
+
+    /// Rule 10: a failed cluster start this node remembers and its row lacks
+    /// is written when no claim file and no running launch here names the
+    /// row's session: the launch that gave the claim back could not write it.
+    /// Read after the launches.
+    pub(super) fn write_unwritten_days(&mut self) {
+        let unwritten: Vec<(String, String)> = self
+            .events
+            .cluster
+            .failed
+            .iter()
+            .filter(|(_, day)| **day == self.budget.day)
+            .filter_map(|(id, _)| {
+                let record = &self.fleet_rows.row(id)?.written.as_ref()?.record;
+                let session = record.session.clone()?;
+                let running = self.listed.contains(&session)
+                    && !self.over.iter().any(|(over, ..)| *over == session);
+                (!running && !self.fleet_rows.claimed.contains(&session))
+                    .then(|| (id.clone(), session))
+            })
+            .collect();
+        let day = self.budget.day.clone();
+        for (id, session) in unwritten {
+            self.write_failed_day(&id, &session, &day);
+        }
+    }
+
+    /// Rule 10: puts `day` on the row that still names this node's `session`,
+    /// clears the session and gives the lease back, so the Mac takes the
+    /// ticket at once.
+    pub(super) fn write_failed_day(&mut self, id: &str, session: &str, day: &str) {
+        if self.dry_run {
+            return;
+        }
+        let (Some(repo_key), Ok(day)) = (self.fleet_rows.repo_key.clone(), UtcDay::parse(day))
+        else {
+            return;
+        };
+        let node = self.fleet.setup.node.clone();
+        let unwritten = self
+            .fleet_rows
+            .row(id)
+            .and_then(|row| row.written.as_ref())
+            .map(|written| &written.record)
+            .is_some_and(|record| {
+                record.node == node
+                    && record.session.as_deref() == Some(session)
+                    && record.cluster_failed_on != Some(day)
+            });
+        if !unwritten {
+            return;
+        }
+        let ticket = TicketRef {
+            repo_key,
+            slug: self.slug.to_string(),
+            id: id.to_string(),
+        };
+        let held = session.to_string();
+        let change = RowChange::ClusterFailed(day);
+        let released = self
+            .fleet
+            .call(move |state| tick::release(state, &ticket, &node, &held, change));
+        if released == Some(Release::Released) {
+            self.fleet_rows.note_failed_day(id, day);
+            // The hold that made it look like another node's work is gone.
+            if self.fleet_rows.elsewhere.remove(id) {
+                self.running.remove(id);
+            }
+        }
+    }
+
+    /// Whether the ticket joined `running` as another node's work.
+    pub(super) fn is_elsewhere(&self, id: &str) -> bool {
+        self.fleet_rows.elsewhere.contains(id)
+    }
+
+    /// Every open ticket another node launched, or holds with a session no
+    /// claim file here names, counts as running: no event, start, give-back
+    /// or `drained` is made of another node's work.
+    pub(super) fn join_elsewhere(&mut self) {
+        let others: BTreeSet<String> = self
+            .open
+            .iter()
+            .filter(|id| match self.bar_of(id) {
+                Some(Bar::Held(holder)) => !self.fleet_rows.claimed.contains(&holder.id),
+                Some(Bar::OnNode(_)) => true,
+                None => false,
+            })
+            .cloned()
+            .collect();
+        self.running.extend(others.iter().cloned());
+        self.fleet_rows.elsewhere = others;
+    }
+
+    /// Drops the ready tickets their row still bars. A hold this pass gave
+    /// back, or keeps for a start that found no actor, is this node's own.
+    pub(super) fn drop_barred(&mut self) {
+        let barred: Vec<String> = self
+            .ready
+            .iter()
+            .filter(|id| match self.bar_of(id) {
+                Some(Bar::Held(holder)) => {
+                    !self.over.iter().any(|(session, ..)| *session == holder.id)
+                        && !self.cluster.kept.values().any(|kept| *kept == holder.id)
+                }
+                Some(Bar::OnNode(_)) => true,
+                None => false,
+            })
+            .cloned()
+            .collect();
+        for id in barred {
+            self.say_barred(&id);
+            self.ready.retain(|ready| *ready != id);
+            self.running.insert(id);
+        }
+    }
+
+    /// Keeps the lease of a session found running, and says when another
+    /// holder has its row. Nothing is killed.
+    pub(super) fn renew_lease(&mut self, id: &str, session: &str) {
+        if self.dry_run {
+            return;
+        }
+        let Some(repo_key) = self.fleet_rows.repo_key.clone() else {
+            return;
+        };
+        let ticket = TicketRef {
+            repo_key,
+            slug: self.slug.to_string(),
+            id: id.to_string(),
+        };
+        let (node, held) = (self.fleet.setup.node.clone(), session.to_string());
+        let renewal = self
+            .fleet
+            .call(move |state| tick::renew(state, &ticket, &node, &held, Launched::Tick));
+        let marker = self.own_dir.join(format!("lease-lost-{id}"));
+        match renewal {
+            Some(Renewal::Lost { holder }) => {
+                let said = std::fs::read_to_string(&marker).is_ok_and(|seen| seen == holder.id);
+                if self.fleet.setup.by == RunBy::Tick && said {
+                    return;
+                }
+                let slug = self.slug;
+                self.fleet.say(format!(
+                    "greenlift: lease lost {slug} {id}: held by {}; two sessions may be on it",
+                    short(&holder.id)
+                ));
+                self.fleet
+                    .say("next: greenlift programme holders".to_string());
+                let kept = std::fs::create_dir_all(&self.own_dir)
+                    .and_then(|()| std::fs::write(&marker, &holder.id));
+                if let Err(error) = kept {
+                    self.warn(format!("could not write {}: {error}", marker.display()));
+                }
+            }
+            Some(Renewal::Renewed | Renewal::Claimed) => match std::fs::remove_file(&marker) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => self.warn(format!("could not drop {}: {error}", marker.display())),
+            },
+            Some(Renewal::NodeDecides) | None => {}
+        }
+    }
+}
+
+#[cfg(test)]
+pub(super) mod tests;

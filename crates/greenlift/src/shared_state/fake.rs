@@ -54,6 +54,15 @@ pub(super) struct Row {
     claimed_at: i64,
 }
 
+/// What a test runs between two calls of one caller.
+struct Interposed(Box<dyn FnOnce(&FakeState) + Send>);
+
+impl std::fmt::Debug for Interposed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Interposed")
+    }
+}
+
 #[derive(Debug, Default)]
 pub(super) struct Inner {
     pub(super) rows: HashMap<ResourceId, Row>,
@@ -79,6 +88,8 @@ pub(super) struct Inner {
     answered: HashMap<String, i64>,
     /// When set, every release is refused with this reason (a test knob).
     releases_fail: Option<String>,
+    /// Run once, after the next ticket release (a test knob).
+    after_release: Option<Interposed>,
     /// When set, every settle is refused with this reason (a test knob).
     settles_refused: Option<String>,
     /// When set, every settle fails with a compare-and-set conflict: an
@@ -170,6 +181,12 @@ impl FakeState {
     /// nor a refusal.
     pub fn set_settles_conflict(&self, expected: Option<&str>) {
         self.lock().settles_conflict = expected.map(str::to_string);
+    }
+
+    /// Run `between` once, right after the next ticket release succeeds, so
+    /// a test puts another node's work between two calls of one caller.
+    pub fn after_next_release(&self, between: impl FnOnce(&FakeState) + Send + 'static) {
+        self.lock().after_release = Some(Interposed(Box::new(between)));
     }
 
     /// Make the session-wide renew and release, `holds()`, and the fleet's
@@ -580,6 +597,11 @@ impl SharedState for FakeState {
         if let Some(row) = self.lock().rows.get_mut(&lease.resource) {
             row.holder = None;
             row.expires_at = 0;
+        }
+        // Taken out first: the hook calls back into the fake.
+        let between = self.lock().after_release.take();
+        if let Some(Interposed(between)) = between {
+            between(self);
         }
         Ok(())
     }
@@ -1272,6 +1294,8 @@ mod tests {
             &state,
             &store,
             &super::super::TicketClaim {
+                shared_key: Some(&key.repo_key),
+                node: "node-a",
                 key: &key,
                 closed: &closed,
                 id: "t1",
@@ -1543,6 +1567,8 @@ mod tests {
             &*state,
             &store,
             &super::super::TicketClaim {
+                shared_key: Some(&key.repo_key),
+                node: "node-a",
                 key: &key,
                 closed: &closed,
                 id: "t1",

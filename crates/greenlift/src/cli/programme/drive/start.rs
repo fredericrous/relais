@@ -91,6 +91,7 @@ impl Pass<'_> {
         };
         if started == Start::Launched && place == StartPlace::Cluster {
             self.cluster.launched += 1;
+            self.fleet.note_cluster_start();
         }
         if started == Start::Launched {
             self.report.starts.push(Started {
