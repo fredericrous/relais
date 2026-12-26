@@ -390,9 +390,8 @@ pub fn programmes_of(gate: &Gate, repo: &Path) -> Result<Listed, ProgrammeError>
     let stopped =
         |choice: &Result<_, ProgrammeError>| matches!(choice, Err(e) if e.is_interrupted());
     if let Some(at) = chosen.iter().position(stopped) {
-        if let Err(error) = chosen.swap_remove(at) {
-            return Err(error);
-        }
+        // `stopped` matched an error, so this returns it.
+        chosen.swap_remove(at)?;
     }
     let settled = settle(repo, slugs.iter(), chosen);
     notes.extend(settled.notes);
