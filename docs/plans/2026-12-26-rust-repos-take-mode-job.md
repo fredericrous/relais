@@ -25,4 +25,4 @@ Part of [The Rust repositories take the mode job](https://github.com/fredericrou
 - #1444 merged as `1d7f0fc4` on `greensummit/push-gate` `success`, with every job but `mode` skipped on the pull request; its `mode` log shows the ticket-id check ran.
 - Main's run 51901462763 (`1d7f0fc4`) posted `greensummit/main-tests` `failure`, naming `test-ubuntu-latest:programme_drive::a_released_parked_ticket_starts_on_its_due_date_not_before`: the one test that failed there, flaky before this change too (run 51893427593; ticket `hushy-mural`). `sign` signed macOS and Windows and left the red Ubuntu leg unsigned.
 - Run 51901638272 (`f501ed93`) failed on the same test alone, named with the same id and `red main since 1d7f0fc`: the baseline carries from one run to the next.
-- Run 51902735199 (`8d419d2f`) passed on the three platforms, posted `main green`, and `sign` signed all three, which is what a release waits for.
+- Run 51902735199 (`8d419d2f`) passed every job (`mode`, `lint`, `plan`, `programmes`, `msrv`, `plugin`, the three test legs), posted `main green`, and `sign` signed all three, which is what a release waits for.
