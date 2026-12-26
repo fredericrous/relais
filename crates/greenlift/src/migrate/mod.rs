@@ -953,5 +953,7 @@ pub fn not_ready(layout: &Layout) -> Option<String> {
     })
 }
 
-#[cfg(test)]
+// The tests build symlinks and a shell-script `launchctl`, which Windows
+// runners cannot: unix only, as the steps they drive are.
+#[cfg(all(test, unix))]
 mod tests;
