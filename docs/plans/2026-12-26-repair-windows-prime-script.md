@@ -75,7 +75,8 @@ No change to production code, to `prime_script`, or to `migrate/tests.rs`.
 Carried: the `next:` line's POSIX single quotes do not paste into `cmd.exe`.
 
 ## Code review
-- relais: backend, lang:rust (unix left out: no shell behaviour change)
+- relais: none — one test file; backend and lang:rust profiles ran by hand on the
+  tree (approve) and implementation-review covers the push
 
 ## Full reviews (reference)
 
