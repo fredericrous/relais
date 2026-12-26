@@ -1,0 +1,18 @@
+greengate-provenance-v1
+commit 9da7b104b7e26a03b273f46489411b2dde3bdcc7
+tree 224f572c8e647c9a8d06af5eb1e97274414873cb
+canon 9714374a515875d1b6819069622b76a4175b22ef
+patch 9e30db425204f7692fce020ae2d734487b9e2ef0
+plan docs/plans/2026-12-26-round-order-reads-have-a-deadline.md 64bb5cd83f87da88c889953627d812ac569206bb25d86df5c00f5e511ae28c66
+review reviewed 5d1fbcd76a8907e29164f3ded0b4ff6c2377f4fb81162cb4be5e7b6fedc3b058
+code-review backend reviewed 5d1fbcd76a8907e29164f3ded0b4ff6c2377f4fb81162cb4be5e7b6fedc3b058
+code-review lang:rust reviewed 5d1fbcd76a8907e29164f3ded0b4ff6c2377f4fb81162cb4be5e7b6fedc3b058
+preview not-required
+producer greenbelay 6.38.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAYApw2aOO+MTS+NqSlNdiQ3KmRv5RW/ak8x/s01QMAg
+W0X3hZqDpLVc0ths7t2eXF9SO6vDq64NE6Y44Gxy8pDQ==
+-----END SSH SIGNATURE-----
