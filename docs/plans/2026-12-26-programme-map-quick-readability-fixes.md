@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: feat/map-readability
 repos: [relais]
 adrs: []
@@ -156,12 +156,12 @@ minimap row.
 
 ## Phases
 
-- [ ] Phase 1 — layout: width, spacing, hiding:
+- [x] Phase 1 — layout: width, spacing, hiding:
   `crates/greenlift-programme/src/programme/graph.rs`,
   `crates/greenlift-programme/src/programme/graph/paint.rs`
   (unit tests updated and added there; golden frames under
   `crates/greenlift/tests/` regenerated and read, `crates/greenlift/tests/programme_graph.rs`)
-- [ ] Phase 2 — cursor, panel, colours, keys:
+- [x] Phase 2 — cursor, panel, colours, keys:
   `crates/greenlift-programme/src/programme/graph/paint.rs` (selection, panel rows),
   `crates/greenlift-programme/src/programme/render.rs` (`Style::Green`/`Reverse`),
   `crates/greenlift/src/cli/tui/rows.rs` (`Key::Up`/`Down`, `j`/`k`, CSI `A`/`B`,
@@ -181,6 +181,49 @@ minimap row.
   column per depth.
 - 2026-12-26 — reverses the 2026-12-19 graph-readability non-goal "no wider node",
   because the fixed 24 cells is the main reason names can't be read.
+- 2026-12-26 — with no worked ticket and no ready one in the chains, the cursor
+  opens on the first open node rather than the top-left one, because the live
+  check opened the panel on a closed ticket (t175).
+- 2026-12-26 — carried, not done: tickets that close during a viewer run are not
+  kept drawn (one hop of closed context stays anyway), and the centring offset is
+  not held across reloads (it moves only when the drawn row count changes). Both
+  wait for a complaint from use.
+- 2026-12-26 — the selection keeps its state's colour under reverse video
+  (`Style::Selected(Tint)`, `7;36`, `7;33`, `1;7;32`) instead of a plain
+  `Style::Reverse`, from codex's carried finding.
+- 2026-12-26 — isolated tickets get no blank row between them (only between
+  components), because a blank row per lone ticket doubled the unlinked group's height.
+- 2026-12-26 — the header says `✓N closed (M hidden)`, from ux-research's carried
+  finding; a short header drops `(M hidden)` first (the footer's `c` says it).
+- 2026-12-26 — every key but quit counts toward the 5-minute quiet, `c` included,
+  so the pane never closes under someone toggling closed work (backend, tui review).
+
+## Outcome
+
+Measured on homelab `agents-many-nodes`, a live 200x40 pane, branch binary
+against the installed release:
+
+| check | expected | actual |
+|---|---|---|
+| characters of each name shown | more than main | ~35 vs ~14 on main (6 open nodes drawn on both) |
+| share of open names ending in `…` | lower than main | 6/6 on both: these names are all longer than 36 cells, so the plan's measure does not separate the two; characters shown is the gain |
+| far closed work | hidden | header `✓294 closed (287 hidden)`, no fold row, no minimap |
+| spacing | chains spread, aligned | blank row between components, each child on its blocker's row, graph centred over all columns |
+| `→ →` from t175 | t131, then t126 | t131, then t126; panel `blocked by: ✓t130 ✓t131 ✓t139   blocks: —` |
+| `↓` from t126 | next node in the column | t290 |
+| `End` | last column top | t89 (unlinked group), `free · f to follow` in the header |
+| `c` | shows all closed | 294 closed drawn, footer `c hide closed`; `c` again hides |
+| `?` | key list | lists ↑↓←→ hjkl, Home End, f, c, ?, q, Ctrl-C |
+| selection SGR | reverse video | `\x1b[7m` on t175 (closed tint) |
+| working green | green | not seen live: no ticket was worked during the check; covered by unit tests (`Style::Green`, `1;32`) |
+| `--once --no-fetch --width 200 --height 40` | rows spread, ≤200 wide | exit 0, 40 lines, widest 200 characters |
+| same with `--ascii` | pure ASCII | exit 0, 40 lines, 0 non-ASCII bytes, widest 200 |
+
+Tests (run by hand; the `rnd` commit gate skips them):
+after the review fixes, `cargo test -p greenlift-programme --lib` 907 passed,
+1 ignored; `cargo test -p greenlift --lib --bins --test programme_graph` lib 1354
+passed (2 ignored), bins 621 passed, golden frames 8 passed; `cargo clippy
+-p greenlift-programme -p greenlift --all-targets -- -D warnings` clean.
 
 ## Verification
 
@@ -202,5 +245,12 @@ minimap row.
   Colour and Mono; `parse_keys` for `j`, `k`, CSI and SS3 `A`/`B`; the window
   following a selection past its edge; a hidden blocker drawing no edge.
 - Run `cargo test -p greenlift-programme --lib`, `cargo test -p greenlift --lib --bins` and `cargo test -p greenlift --test programme_graph` explicitly and record the results: the commit gate skips tests in this repository's `rnd` mode.
+
+## Implementation review
+
+- implementation-review (opus): approve (after 4 approve-with-changes rounds); fixed exhaustive matches, flag argument, `g` names, `c` as a key, dead `worked_changed`, follow anchor, paused label (person chose Fix), header order, dead out-of-scope line; 161k+95k+65k+189k+84k+59k.
+- backend (sonnet): approve; earlier rounds fixed the `c` idle close, `should_close` and tty wiring tests, `f` then arrow; 94k+42k+87k.
+- lang:rust (sonnet): approve; fixed `Cursor` enum, catch-alls, `focus` over drawn tickets, one `Action` match, private width policy, printed frames never scroll; 100k+41k+103k+30k.
+- tui (sonnet): approve; fixed `c` idle close, short header order with `f follow`, help line at 40, singular empty line; deliberate: the name is cut before counts at 40 columns, because the state and a way to follow matter more there and the pane is that programme's own tab; 96k+39k+29k+80k+25k+22k.
 
 <!-- panel: repos=relais adds=screen reviewers=backend,lang:rust,tui,unix,game-ux,ux-research,codex body-sha=c18ab8d214e5 -->
