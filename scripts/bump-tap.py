@@ -55,13 +55,13 @@ def main() -> None:
         )
         sha, name = sums[target]
         return (
-            f'url "https://github.com/fredericrous/relais/releases/'
+            f'url "https://github.com/greenharness/greenlift/releases/'
             f'download/v{version}/{name}"'
             f'{m.group("mid")}sha256 "{sha}"'
         )
 
     pair = re.compile(
-        r'url "https://github\.com/fredericrous/relais/releases/'
+        r'url "https://github\.com/greenharness/greenlift/releases/'
         r'download/v[0-9.]+/greenlift-[0-9.]+-(?P<target>[a-z0-9_-]+)\.tar\.gz"'
         r'(?P<mid>\s+)sha256 "[0-9a-f]{64}"'
     )

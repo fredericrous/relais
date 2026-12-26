@@ -153,7 +153,7 @@ jobs:
       # names one stem, so two pull requests that each pass cannot merge into a
       # duplicate. It runs here because greensummit/push-gate is the one thing a
       # merging agent reads. Nothing is built (ADR-0111): a released,
-      # checksum-pinned relais (greenlift's earlier name) checks the maps; main's `programmes` job checks
+      # checksum-pinned greenlift checks the maps; main's `programmes` job checks
       # them again with the checkout's own.
       - id: programmes
         if: steps.mode.outputs.full == 'false'
@@ -161,19 +161,18 @@ jobs:
         timeout-minutes: 3
         env:
           GH_TOKEN: ${{ github.token }}
-          # A published release, named as it shipped: relais until 0.126.0.
-          RELAIS: "0.125.0"
-          RELAIS_SHA256: ba7682bd55ca4b85f5cacbafe653ede929ec0810c4ba472d45ebd2d8d679b7fa
+          GREENLIFT: "0.126.1"
+          GREENLIFT_SHA256: 26bea1bde08684a6b27f0ce5477d35451363690582e60779f2f73e5a7f34c2f8
         run: |
-          name="relais-$RELAIS-x86_64-unknown-linux-gnu"
-          gh release download "v$RELAIS" --repo fredericrous/relais \
+          name="greenlift-$GREENLIFT-x86_64-unknown-linux-gnu"
+          gh release download "v$GREENLIFT" --repo greenharness/greenlift \
             --pattern "$name.tar.gz" --dir "$RUNNER_TEMP"
-          echo "$RELAIS_SHA256  $RUNNER_TEMP/$name.tar.gz" | sha256sum -c -
+          echo "$GREENLIFT_SHA256  $RUNNER_TEMP/$name.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/$name.tar.gz" -C "$RUNNER_TEMP"
           # The mode step fetched main at depth 1, which cuts its history here.
           git fetch -q --no-tags --unshallow origin '+refs/heads/main:refs/remotes/origin/main' \
             '+refs/programmes/ids/*:refs/programmes/ids/*'
-          scripts/check-programmes.sh "$RUNNER_TEMP/$name/relais"
+          scripts/check-programmes.sh "$RUNNER_TEMP/$name/greenlift"
       - id: pushgate
         if: steps.mode.outputs.full == 'false'
         uses: greenharness/greensummit@9a54c1db68fc641e123f91fbb98a715bba5474ab # v2.0.0
@@ -320,6 +319,8 @@ jobs:
       - run: python3 scripts/test_ci_main_tests.py
       # What the cli-probe gate builds and reuses, with a fake `cargo`.
       - run: python3 scripts/test_cli_probe_build.py
+      # The tap guard that never lowers the formula (release.yaml publish-tap).
+      - run: python3 scripts/test_release_order.py
 
   # `make test`: the library suite plus the release scenarios, which drive
   # the real binary against a fake `claude`, a temporary repository and a

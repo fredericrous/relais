@@ -69,6 +69,26 @@ pub(super) const GREENLIFT: Owner = Owner {
     socket: "greenlift.sock",
 };
 
+/// The command that stops the orchestrator of `state`. relais's own state is
+/// stopped by `greenlift` with the old directory named, because under brew the
+/// `relais` copy is the greenlift binary and reads the new directory.
+fn stop_command(tool: &str, state: &Path) -> String {
+    tool_command(tool, state, "orchestrator stop")
+}
+
+/// `{tool} {subcommand}`, aimed at `state` when the tool is relais (see
+/// `stop_command`).
+fn tool_command(tool: &str, state: &Path, subcommand: &str) -> String {
+    if tool == "relais" {
+        format!(
+            "GREENLIFT_STATE_DIR=\"{}\" greenlift {subcommand}",
+            state.display()
+        )
+    } else {
+        format!("{tool} {subcommand}")
+    }
+}
+
 /// What may still be at work in a state directory: its orchestrator not
 /// stopped, a run that is not over, a live claim, a socket that answers.
 /// A launch holds its ticket's claim while it lives, and a host slot is
@@ -86,7 +106,10 @@ pub(super) fn at_work(state: &Path, owner: &Owner, retry: &str) -> Vec<Refusal> 
                 "the {tool} orchestrator is not stopped ({})",
                 state.display()
             ),
-            format!("run `{tool} orchestrator stop`, and wait for its sessions to end"),
+            format!(
+                "run `{}`, and wait for its sessions to end",
+                stop_command(tool, state)
+            ),
         ));
     }
     let ledger = state.join(greenlift_core::paths::LEDGER_FILE);
@@ -107,7 +130,8 @@ pub(super) fn at_work(state: &Path, owner: &Owner, retry: &str) -> Vec<Refusal> 
                         if runs.len() > 5 { ", …" } else { "" }
                     ),
                     format!(
-                        "let each end, or settle it with `{tool} resume <run>`, then run `{retry}`"
+                        "let each end, or settle it with `{}`, then run `{retry}`",
+                        tool_command(tool, state, "resume <run>")
                     ),
                 ));
             }
@@ -143,7 +167,16 @@ pub(super) fn at_work(state: &Path, owner: &Owner, retry: &str) -> Vec<Refusal> 
     if steps::socket_answers(&socket) {
         refusals.push(refusal(
             format!("a process answers on {}", socket.display()),
-            format!("stop it with `{tool} coordinator stop`, then run `{retry}`"),
+            if *tool == "relais" {
+                // The `relais` copy is the greenlift binary, which looks for
+                // greenlift's socket, not this one.
+                format!(
+                    "end the process holding it (`lsof {}`), then run `{retry}`",
+                    socket.display()
+                )
+            } else {
+                format!("stop it with `{tool} coordinator stop`, then run `{retry}`")
+            },
         ));
     }
     refusals
@@ -250,7 +283,14 @@ pub(super) fn plan(
         for marker in inplace_markers(&common) {
             refusals.push(refusal(
                 format!("an in-place run's marker is left at {}", marker.display()),
-                format!("settle that run with `relais resume` in {}", repo.display()),
+                // Only the relais binary reads `relais-inplace/`; under brew the
+                // `relais` copy is greenlift, which does not, so the marker is
+                // cleared by hand once the tree is settled.
+                format!(
+                    "inspect the tree in {}, restore or keep its changes, delete {}, then run `{retry}`",
+                    repo.display(),
+                    marker.display()
+                ),
             ));
         }
         let (old, new) = match (

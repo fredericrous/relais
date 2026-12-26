@@ -8,10 +8,10 @@ members = ["crates/greenlift", "crates/greenlift-admission", "crates/greenlift-l
 # rust-toolchain.toml. The two numbers move independently and mean different
 # things.
 [workspace.package]
-version = "0.126.1"
+version = "0.126.2"
 rust-version = "1.89"
 license = "MIT"
-repository = "https://github.com/fredericrous/relais"
+repository = "https://github.com/greenharness/greenlift"
 authors = ["Frederic Rousseau"]
 edition = "2021"
 

@@ -43,7 +43,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          repository: fredericrous/relais
+          repository: greenharness/greenlift
           ref: main
           sparse-checkout: scripts
       - run: sh scripts/ci-rerun-unstarted.sh "$RUN_ID"

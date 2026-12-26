@@ -323,7 +323,8 @@ fn a_running_orchestrator_is_refused_and_nothing_moves() {
         lines
             .err
             .iter()
-            .any(|line| line.contains("`relais orchestrator stop`")),
+            .any(|line| line.contains("greenlift orchestrator stop")
+                && line.contains("GREENLIFT_STATE_DIR=")),
         "{:?}",
         lines.err
     );
@@ -378,6 +379,16 @@ fn an_inplace_marker_is_refused() {
             .err
             .iter()
             .any(|line| line.contains("in-place run's marker")),
+        "{:?}",
+        lines.err
+    );
+    // The remedy works with any binary: a hand step, not a `resume` that the
+    // greenlift binary would not apply to `relais-inplace/`.
+    assert!(
+        lines
+            .err
+            .iter()
+            .any(|line| line.contains("delete") && line.contains("run-9.json")),
         "{:?}",
         lines.err
     );
@@ -528,7 +539,8 @@ fn a_resumed_migrate_checks_the_moved_state_for_live_work() {
         lines
             .err
             .iter()
-            .any(|line| line.contains("`relais orchestrator stop`")),
+            .any(|line| line.contains("greenlift orchestrator stop")
+                && line.contains("GREENLIFT_STATE_DIR=")),
         "{:?}",
         lines.err
     );
