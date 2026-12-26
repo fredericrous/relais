@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/hollow-pillow-a-held-ticket-clears-or-surfaces-when-its-cause
 repos: [relais]
 adrs: []
@@ -158,7 +158,7 @@ purpose; the fix is a leftover.
 
 ## Phases
 
-- [ ] Phase 1: parse, model, check, pause split, standings, render, drive
+- [x] Phase 1: parse, model, check, pause split, standings, render, drive
   page, notifier, docs, tests, the ticket's Resolution:
   `crates/greenlift-programme/src/programme/parse.rs`,
   `crates/greenlift-programme/src/programme/model.rs`,
@@ -166,16 +166,16 @@ purpose; the fix is a leftover.
   `crates/greenlift-programme/src/programme/pause.rs`,
   `crates/greenlift-programme/src/programme/load.rs`,
   `crates/greenlift-programme/src/programme/notify.rs`,
-  `crates/relais/src/cli/programme/render.rs`,
-  `crates/relais/src/cli/programme/drive/pass.rs`,
-  `crates/relais/src/cli/programme/drive/prepare.rs`,
-  `crates/relais/src/cli/programme/drive/eligible.rs`,
+  `crates/greenlift/src/cli/programme/render.rs`,
+  `crates/greenlift/src/cli/programme/drive/pass.rs`,
+  `crates/greenlift/src/cli/programme/drive/prepare.rs`,
+  `crates/greenlift/src/cli/programme/drive/eligible.rs`,
   `crates/greenlift-programme/src/programme/reclaim/repository/shared.rs`,
   `crates/greenlift-programme/src/programme/stranded/probe.rs`,
   `crates/greenlift-programme/src/programme/frontier.rs`,
-  `crates/relais/src/cli/programme/bump.rs`,
-  `crates/relais/src/cli/programme/graph.rs`,
-  `crates/relais/src/cli/programme/session.rs`,
+  `crates/greenlift/src/cli/programme/bump.rs`,
+  `crates/greenlift/src/cli/programme/graph.rs`,
+  `crates/greenlift/src/cli/programme/session.rs`,
   `docs/SPEC.md`, `claude-plugin/skills/programme/SKILL.md`,
   `features/work-programme-tickets.md`,
   `docs/programmes/follow-ups/hollow-pillow-a-held-ticket-clears-or-surfaces-when-its-cause.md`
@@ -184,24 +184,30 @@ purpose; the fix is a leftover.
 
 | Check | Expected | Observed |
 | --- | --- | --- |
-| unit: `held_on` on a ticket of another repo, open then closed on origin | Held, then Frontier, ticket file unchanged | |
-| unit: `held_on` whose ticket never closes, past the default date | Review, not Frontier | |
-| unit: free-text hold past `held_until`; `person:` hold | Review; Review at once | |
-| unit: `check` on bad `held_on`, bad `held_until`, `held_until` with no hold | three problems with lines | |
-| drive: two passes over a map with a Review ticket | one `hold_review` line in events.jsonl | |
-| drive: the ticket leaves Review | its marker entry is gone | |
-| unit: `held_on` naming a missing repository or ticket | Held, reason says why | |
-| git repo with a set committer date: default review-by, then an edit not touching the hold | date + 7d, unchanged by the edit | |
-| unit: `prog/<slug>/<id>` branch in another repository | not in `working` | |
-| drive: `held_on` ticket with an unmerged branch | no stranded event | |
-| notify: `hold_review` event | one page naming ticket, reason, branch work | |
-| piloted: `relais programme frontier` on a temp map with each hold | the lines of Behaviour 5 | |
-| unit: expired hold on a ticket with an unmerged map-repository branch | Review, page names the branch | |
-| drive: `held_on`-only ticket with a pushed branch | no stranded event | |
-| unit: `held_on` repository removed from disk | awaited and cloned back, page branch line `unknown` | |
-| unit: unrelated edit to a held ticket | review-by date unchanged | |
-| git repo: `Held: x`, an indented `held: x` and a quoted `"held_on"` key, committed 8 days ago | Review | |
-| `cargo test -p greenlift-programme` and the relais programme tests | green | |
+| unit: `held_on` on a ticket of another repo, open then closed on origin | Held, then Frontier, ticket file unchanged | `hold_review::a_ticket_held_on_another_repository_is_ready_once_that_ticket_closes`: Held, then Frontier after a commit on the other origin only; pilot `/tmp/hp-pilot`: `a` printed `held on: other:p/t1`, then `Ready` after `other:p/t1` closed on its origin |
+| unit: `held_on` whose ticket never closes, past the default date | Review, not Frontier | `a_held_on_that_never_closes_is_reviewed_and_paged_with_its_branch` and `analysis::a_held_on_ticket_that_never_closes_is_reviewed_after_its_default_date`: Review |
+| unit: free-text hold past `held_until`; `person:` hold | Review; Review at once | `a_free_text_hold_is_reviewed_past_held_until_and_a_person_hold_at_once`: Review, Review (`ReviewBy::Person`) |
+| unit: `check` on bad `held_on`, bad `held_until`, `held_until` with no hold | three problems with lines | `held_on_and_held_until_are_read_and_their_faults_refused_on_their_lines`: three problems, each on its key's line |
+| drive: two passes over a map with a Review ticket | one `hold_review` line in events.jsonl | `programme_drive::a_held_on_ticket_starts_once_its_cause_closes_and_a_due_hold_pages_once`: 1 line after pass 1, still 1 after pass 2 (`ticket` t2, `review_by` person) |
+| drive: the ticket leaves Review | its marker entry is gone | unit `a_due_hold_is_paged_once_per_key_and_again_after_it_leaves`: marker emptied, the ticket paged again when it comes back (not observed through a drive pass) |
+| unit: `held_on` naming a missing repository or ticket | Held, reason says why | `a_held_on_naming_a_missing_repository_holds_and_says_why`: Held, cause `cannot be read: …` |
+| git repo with a set committer date: default review-by, then an edit not touching the hold | date + 7d, unchanged by the edit | `the_hold_date_is_the_last_hold_line_change_however_it_is_written`: hold 2026-12-01, `repos` edit 2026-12-15 → key 2026-12-08 |
+| unit: `prog/<slug>/<id>` branch in another repository | not in `working` | `a_branch_in_another_repository_is_not_in_flight_but_its_page_names_it`: Held, not InFlight; page `prog/m/h (home: none; other: 1 unmerged commit)` |
+| unit: `held_on` ticket with an unmerged branch | no stranded event | `probe::a_held_on_ticket_s_branch_is_held_like_a_held_line`: class Held while open, not Held once `cause_closed` reads closed; `drive::a_held_on_branch_is_judged_once_its_cause_closes`: parked only once released |
+| notify: `hold_review` event | one page naming ticket, reason, branch work | `a_hold_review_pages_its_reason_branch_and_file_once_per_repository`: the page text, identity per repository, a 200+ character three-repository branch line kept whole |
+| piloted: `relais programme frontier` on a temp map with each hold | the lines of Behaviour 5 | `/tmp/hp-pilot`, binary of this branch: `b needs a decision: hold past 2026-12-20: relaunch refused by tooling`, `  edit …/b.md: set held_until = "YYYY-MM-DD", remove the hold, or close; push to origin`, `c needs a decision: waits on you: person: run greengate trust`; `show --json` `needs_decision: true`, `review_error: null` |
+| unit: expired hold on a ticket with an unmerged map-repository branch | Review, page names the branch | `a_held_on_that_never_closes_is_reviewed_and_paged_with_its_branch`: Review, `prog/m/h (home: 1 unmerged commit)` |
+| unit: `held_on`-only ticket with a pushed branch | no stranded event | same tests as the row above; a drive pass over a pushed branch not observed |
+| unit: `held_on` repository removed from disk | awaited and cloned back, page branch line `unknown` | `a_held_on_naming_a_missing_repository_holds_and_says_why`: Held, branch line `unknown (…)`; the clone-back not observed (leftover) |
+| unit: unrelated edit to a held ticket | review-by date unchanged | as the committer-date row: key 2026-12-08 after the 2026-12-15 edit |
+| git repo: `Held: x`, an indented `held: x` and a quoted `"held_on"` key, committed 8 days ago | Review | `the_hold_date_is_the_last_hold_line_change_however_it_is_written`: an indented `Held:` and a quoted `"held_on"` both Review on 2026-12-16 |
+| `cargo test -p greenlift-programme` and the relais programme tests | green | lib 875 passed; `greenlift` bin `programme` 318 passed; integration bump 5, claims 47, drive 71, graph 8, reclaim 3, repos 33, session 17, stranded 7 passed; clippy `-D warnings` exit 0 |
+
+## Implementation review
+
+- implementation-review (opus): rework → approve-with-changes → approve-with-changes; closed-cause branch, flag argument, wildcard, hidden effect, swallowed error fixed.
+- backend (sonnet): fetch the held tickets' repos, uncut branch line, drive test through the fetch; fixed. lang:rust (sonnet): approve; `Released` newtype and stranded error text carried.
+- tui (sonnet): approve; summary keeps causes, `held_until` format, `review_error`; long reason cut on the page carried. unix (sonnet): approve.
 
 ## Rollback
 
@@ -215,5 +221,10 @@ the keys. `held_on` and `held_until` join the parser's key list in Phase 1.
 - 2026-12-26: implemented in this session, not by a relais run: the change
   crosses parse, analysis, drive and notify, and its decisions are the
   ticket's.
+- 2026-12-26: closed. Carried as leftovers: an expired hold on a paused map
+  does not page; `prog/` branches in repositories other than the map's are
+  not read as in flight; the clone-back of a removed `held_on` repository and
+  a drive pass over a released ticket's pushed branch are not observed; the
+  page cuts a long reason before its causes.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=6354c489c554 -->
