@@ -103,10 +103,15 @@ pub(super) fn prepare<'a>(
     let (slug, dir) = (target.slug.as_str(), target.dir.as_path());
     let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
     if let Some(stop) = switch.stopped() {
+        let by = StoppedBy::of(&stop);
+        let why = match by {
+            StoppedBy::Unread => format!("{}; ", stop.reason),
+            StoppedBy::Node | StoppedBy::Fleet => String::new(),
+        };
         report.skipped = Some(format!(
-            "stopped ({}): {}",
+            "stopped ({}): {why}{}",
             stop.source.word(),
-            StoppedBy::of(&stop).words()
+            by.words()
         ));
         return Ok(Readied::Skipped);
     }

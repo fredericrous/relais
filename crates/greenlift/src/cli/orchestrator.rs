@@ -6,14 +6,14 @@
 //! transcript work, which the library does not.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use clap::Subcommand;
 use greenlift::shared_state::switch::{
-    DaySpend, FleetSwitch, Mark, NewCeiling, StartRequest, Started, SwitchError, Trip,
+    DaySpend, FleetSwitch, LocalFile, Mark, Mirror, NewCeiling, StartRequest, Started, SwitchError,
+    Trip,
 };
-use greenlift::shared_state::{Selection, Shared, SharedState};
+use greenlift::shared_state::Shared;
 use greenlift_core::money::{CostCompleteness, MicroUsd};
 use greenlift_core::paths;
 use greenlift_programme::programme::budget;
@@ -32,7 +32,8 @@ use greenlift_core::orchestration::PriceTable;
 #[derive(Subcommand)]
 pub(crate) enum OrchestratorCommand {
     /// Stop every tick-driven session start and resume. Running sessions
-    /// and their claims are left alone; alerts still flow.
+    /// and their claims are left alone; alerts still flow. Where nodes share
+    /// a primary it stops them all; exit 3 when the primary did not take it.
     Stop {
         /// Why, printed and kept in the stop file (default: stopped by the
         /// person).
@@ -42,6 +43,8 @@ pub(crate) enum OrchestratorCommand {
     /// Lift the stop. With `--ceiling-micros`, also raise today's spend
     /// ceiling to that many micro-USD. On notional (subscription) spend it
     /// replaces today's share of the week only; the 5-hour window still holds.
+    /// Where nodes share a primary it lifts the stop on them all; exit 3 when
+    /// the primary did not take it or a newer stop stays.
     Start {
         #[arg(long = "ceiling-micros")]
         ceiling_micros: Option<i64>,
@@ -54,9 +57,9 @@ pub(crate) enum OrchestratorCommand {
 
 pub(crate) fn orchestrator_command(cmd: &OrchestratorCommand) -> Result<CliOutcome, CliError> {
     let state_dir = paths::state_dir().map_err(CliError::Home)?;
-    let fleet = super::ctx::shared_state().map(Fleet::of);
+    let switch = || super::ctx::shared_state().map(fleet_switch);
     match cmd {
-        OrchestratorCommand::Stop { reason } => stop(&state_dir, reason.as_deref(), fleet),
+        OrchestratorCommand::Stop { reason } => stop(&state_dir, reason.as_deref(), switch),
         OrchestratorCommand::Start {
             ceiling_micros,
             every_day,
@@ -71,22 +74,7 @@ pub(crate) fn orchestrator_command(cmd: &OrchestratorCommand) -> Result<CliOutco
                     measure_now(state_dir, load_price_table, now)
                 }
             };
-            start(&state_dir, ceiling, &deployment, &read, fleet?)
-        }
-    }
-}
-
-/// The switch a command acts on, and whether nodes share it.
-struct Fleet {
-    switch: FleetSwitch,
-    selection: Selection,
-}
-
-impl Fleet {
-    fn of(state: Arc<dyn SharedState>) -> Self {
-        Self {
-            selection: state.selection(),
-            switch: fleet_switch(state),
+            start(&state_dir, ceiling, &deployment, &read, &switch()?)
         }
     }
 }
@@ -156,17 +144,17 @@ fn say_stopped(here: &StoppedHere, scope: &str) {
     }
 }
 
-/// The local file is written first, whatever the shared state says; then the
-/// stop goes to the primary.
+/// The local file is written first, before the shared state is even built;
+/// then the stop goes to the primary.
 fn stop(
     state_dir: &Path,
     reason: Option<&str>,
-    fleet: Result<Fleet, CliError>,
+    switch: impl FnOnce() -> Result<FleetSwitch, CliError>,
 ) -> Result<CliOutcome, CliError> {
     let reason = orch::sanitize_reason(reason.unwrap_or("stopped by the person"));
     let here = stop_here(state_dir, &reason)?;
-    let fleet = match fleet {
-        Ok(fleet) => fleet,
+    let switch = match switch() {
+        Ok(switch) => switch,
         Err(error) => {
             return Ok(run_again(
                 &format!("stopped on this node only: {error}"),
@@ -174,7 +162,7 @@ fn stop(
             ))
         }
     };
-    if fleet.selection == Selection::Local {
+    if !switch.is_shared() {
         say_stopped(&here, "");
         return Ok(CliOutcome::Accepted);
     }
@@ -188,7 +176,7 @@ fn stop(
         other => other,
     };
     let (StoppedHere::Wrote(wanted) | StoppedHere::Already(wanted)) = &here;
-    let said = match fleet.switch.share_stop(state_dir, wanted) {
+    let said = match switch.share_stop(state_dir, wanted) {
         Ok(Mark::NodeDecides) => {
             say_stopped(&here, "");
             return Ok(CliOutcome::Accepted);
@@ -225,12 +213,12 @@ fn start_line(ceiling: NewCeiling) -> String {
 }
 
 /// A local file `start` could not write, as it has always been reported.
-fn start_write_error(what: &'static str, cause: std::io::Error) -> CliError {
+fn start_write_error(file: LocalFile, cause: std::io::Error) -> CliError {
     CliError::Operational {
-        operation: match what {
-            "the stop file" => "orchestrator start: the stop file",
-            "the lift record" => "orchestrator start: the lift record",
-            _ => "orchestrator start: the lock",
+        operation: match file {
+            LocalFile::Stop => "orchestrator start: the stop file",
+            LocalFile::Lift => "orchestrator start: the lift record",
+            LocalFile::Lock => "orchestrator start: the lock",
         },
         cause: Box::new(cause),
     }
@@ -244,9 +232,9 @@ fn start(
     ceiling: NewCeiling,
     deployment: &budget::Deployment,
     read: SpendRead<'_>,
-    fleet: Fleet,
+    switch: &FleetSwitch,
 ) -> Result<CliOutcome, CliError> {
-    let shared = fleet.selection == Selection::External;
+    let shared = switch.is_shared();
     if !shared && matches!(ceiling, NewCeiling::EveryDay(_)) {
         return Err(CliError::Usage {
             detail: format!(
@@ -280,10 +268,7 @@ fn start(
     // Spend unread: 0, so a new ceiling is applied and a measured spend over
     // it trips at the next tick.
     let own_micros = own.as_ref().map_or(0, |spend| spend.spend_micros);
-    let nodes = match fleet
-        .switch
-        .day_spend(&today, MicroUsd::from_micros(own_micros))
-    {
+    let nodes = match switch.day_spend(&today, MicroUsd::from_micros(own_micros)) {
         Ok(Shared::NodeDecides) => None,
         Ok(Shared::Shared(nodes)) => Some(nodes),
         Err(error) => {
@@ -308,9 +293,15 @@ fn start(
         spend_micros: measured,
         ceiling,
     };
-    let started = match fleet.switch.lift(state_dir, request) {
+    let started = match switch.lift(state_dir, request) {
         Ok(started) => started,
-        Err(SwitchError::Local { what, cause }) => return Err(start_write_error(what, cause)),
+        Err(error @ SwitchError::Local { .. }) if shared => {
+            return Ok(run_again(
+                &format!("the primary took the start, but {error}"),
+                &start_line(ceiling),
+            ))
+        }
+        Err(SwitchError::Local { file, cause }) => return Err(start_write_error(file, cause)),
         Err(error @ SwitchError::NotTaken(_)) => {
             return Ok(run_again(
                 &format!("nothing changed: {error}"),
@@ -322,7 +313,7 @@ fn start(
         }
     };
     // Read before the lock: no call to the primary is made under it.
-    let standing = match fleet.switch.ceiling(None) {
+    let standing = match switch.ceiling(None) {
         Ok(Shared::NodeDecides) => Some(None),
         Ok(Shared::Shared(standing)) => Some(standing),
         Err(error) => {
@@ -351,16 +342,11 @@ fn start(
                 "ceiling for every day, all nodes: USD {:.2}",
                 orch::usd(limit)
             );
+            if deployment.windows.is_some() {
+                out_line!("  this node's spend is a subscription's: it keeps its week's pace");
+            }
             reset_or_say(state_dir, deployment, &today, spend.as_ref(), ceiling, now)?;
         }
-    }
-    if let Some(stop) = &still_stopped {
-        out_line!(
-            "still stopped ({}): {}; {}",
-            stop.source.word(),
-            stop.reason,
-            stop.hint()
-        );
     }
     print_budget(
         state_dir,
@@ -375,6 +361,16 @@ fn start(
     }
     if lifted.is_some() {
         say_last_spend(state_dir);
+    }
+    // A stop made meanwhile: a script must not read this start as done.
+    if let Some(stop) = &still_stopped {
+        eprintln!(
+            "still stopped ({}): {}; {}",
+            stop.source.word(),
+            stop.reason,
+            stop.hint()
+        );
+        return Ok(CliOutcome::Blocked);
     }
     Ok(CliOutcome::Accepted)
 }
@@ -1065,21 +1061,26 @@ fn launched_sessions(state_dir: &Path) -> (Vec<(String, bool)>, bool) {
 /// day's budget step (one `events.jsonl` line per step entered), and on a
 /// deployment whose spend is real trips the switch past 100%. It reports on
 /// stderr and never stops the tick: an unreadable ledger or primary is one
-/// line and no step.
-pub(crate) fn tick_budget(state_dir: &Path, switch: &FleetSwitch, prices: PriceLoader) {
+/// line and no step. The answer is a stop for this pass alone, when the trip
+/// did not reach the primary.
+pub(crate) fn tick_budget(
+    state_dir: &Path,
+    switch: &FleetSwitch,
+    prices: PriceLoader,
+) -> Option<Stop> {
     let deployment = budget::deployment(&|name| std::env::var(name).ok());
     let now = chrono::Utc::now();
     let spend = match measure(state_dir, prices, now) {
         Ok(spend) => spend,
         Err(error) => {
             eprintln!("greenlift: daily spend unread, no budget step this tick: {error}");
-            return;
+            return None;
         }
     };
     if let Err(error) = orch::write_spend(state_dir, &spend) {
         eprintln!("greenlift: could not write the daily spend: {error}");
     }
-    tick_fleet(state_dir, switch, deployment, spend, now);
+    tick_fleet(state_dir, switch, deployment, spend, now)
 }
 
 /// The budget work on the figures of the whole fleet, read before the
@@ -1090,11 +1091,24 @@ fn tick_fleet(
     deployment: budget::Deployment,
     spend: Spend,
     now: chrono::DateTime<chrono::Utc>,
-) {
+) -> Option<Stop> {
+    // The step reads the day's lift from this node's mirror: settled first,
+    // so a limit a peer raised is the one judged.
+    if switch.is_shared() {
+        let gate = switch.stopped(state_dir, Mirror::Write);
+        if let Some(unread) = gate.filter(|stop| stop.source == Source::Unread) {
+            eprintln!(
+                "greenlift: fleet spend unread, no budget step this tick: {}",
+                unread.reason
+            );
+            return None;
+        }
+    }
     match fleet_figures(switch, deployment, spend) {
         Ok((deployment, spend)) => tick_measured(state_dir, switch, &deployment, &spend, now),
         Err(error) => {
             eprintln!("greenlift: fleet spend unread, no budget step this tick: {error}");
+            None
         }
     }
 }
@@ -1128,7 +1142,7 @@ fn fleet_figures(
         .filter(|stated| *stated != standing)
     {
         warnings.push(format!(
-            "greenlift: warning: this node's daily budget USD {:.2} is not the USD {:.2} every node holds to; change it with: greenlift orchestrator start --ceiling-micros <n> --every-day",
+            "greenlift: warning: this node's daily budget USD {:.2} is not the USD {:.2} every node holds to; change it with: greenlift orchestrator start --ceiling-micros <micro-USD> --every-day (it also lifts a stop)",
             orch::usd(stated),
             orch::usd(standing)
         ));
@@ -1150,13 +1164,13 @@ fn tick_measured(
     deployment: &budget::Deployment,
     spend: &Spend,
     now: chrono::DateTime<chrono::Utc>,
-) {
+) -> Option<Stop> {
     {
         let _lock = match orch::lock(state_dir) {
             Ok(lock) => lock,
             Err(error) => {
                 eprintln!("greenlift: the orchestrator lock: {error}; budget step skipped");
-                return;
+                return None;
             }
         };
         let lift = orch::read_lift(state_dir, &spend.day);
@@ -1174,33 +1188,50 @@ fn tick_measured(
             ) {
                 eprintln!("greenlift: could not write budget.json: {error}");
             }
-            return;
+            return None;
         }
         let limit = ceiling.unwrap_or(deployment.budget_micros);
         step_budget(state_dir, deployment, spend, limit);
     }
-    if deployment.billing == budget::Billing::Real {
-        trip(state_dir, switch, spend, deployment.budget_micros);
+    match deployment.billing {
+        budget::Billing::Real => trip(state_dir, switch, spend, deployment.budget_micros),
+        budget::Billing::Notional => None,
     }
 }
 
 /// t23's trip, on a deployment whose spend is real: checked every tick,
 /// apart from the step, so more spend after a lift trips again and a stop
-/// whose write failed is written at the next tick.
-fn trip(state_dir: &Path, switch: &FleetSwitch, spend: &Spend, limit: i64) {
+/// whose write failed is written at the next tick. A trip the primary did not
+/// confirm answers a stop, which holds this pass and is written nowhere.
+fn trip(state_dir: &Path, switch: &FleetSwitch, spend: &Spend, limit: i64) -> Option<Stop> {
     match switch.trip(state_dir, spend.spend_micros, limit, &spend.day) {
-        Ok(Trip::Under | Trip::AlreadyStopped(_)) => {}
+        Ok(Trip::Under | Trip::AlreadyStopped(_)) => None,
         Ok(Trip::Tripped(stop)) => {
             eprintln!("orchestrator stopped (ceiling): {}", stop.reason);
             eprintln!("{}", stop.hint());
+            None
+        }
+        Err(error @ SwitchError::Local { .. }) if switch.is_shared() => {
+            eprintln!("greenlift: the ceiling stop is on the primary, but {error}");
+            None
         }
         Err(SwitchError::Local {
-            what: "the stop file",
+            file: LocalFile::Stop,
             cause,
-        }) => eprintln!(
-            "greenlift: spend is over the ceiling but the stop was NOT written ({cause}); run: greenlift orchestrator stop"
-        ),
-        Err(error) => eprintln!("greenlift: the ceiling's stop did not finish: {error}"),
+        }) => {
+            eprintln!(
+                "greenlift: spend is over the ceiling but the stop was NOT written ({cause}); run: greenlift orchestrator stop"
+            );
+            None
+        }
+        Err(error @ SwitchError::Local { .. }) => {
+            eprintln!("greenlift: the ceiling was not checked: {error}");
+            None
+        }
+        Err(error) => {
+            eprintln!("greenlift: the ceiling is not confirmed on the primary: {error}");
+            Some(Stop::unread(&error.to_string()))
+        }
     }
 }
 
@@ -1424,8 +1455,8 @@ fn daily_warnings(
 mod tests {
     use super::*;
     use greenlift::shared_state::fake::FakeState;
-    use greenlift::shared_state::switch::Mirror;
     use greenlift_programme::programme::orchestrator::Lift;
+    use std::sync::Arc;
 
     fn deployment(billing: budget::Billing) -> budget::Deployment {
         budget::Deployment {
@@ -1984,11 +2015,8 @@ mod tests {
         );
     }
 
-    fn fleet_of(primary: &FakeState, name: &str) -> Fleet {
-        Fleet {
-            switch: FleetSwitch::new(Arc::new(primary.clone()), Some(name.to_string())),
-            selection: Selection::External,
-        }
+    fn fleet_of(primary: &FakeState, name: &str) -> FleetSwitch {
+        FleetSwitch::new(Arc::new(primary.clone()), Some(name.to_string()))
     }
 
     fn down() -> FakeState {
@@ -1999,27 +2027,30 @@ mod tests {
 
     fn start_with(
         state: &Path,
-        fleet: Fleet,
+        switch: FleetSwitch,
         ceiling: NewCeiling,
         deployment: &budget::Deployment,
         micros: i64,
     ) -> Result<CliOutcome, CliError> {
         let read = |_: &Path, _| Ok(spend_of(micros));
-        start(state, ceiling, deployment, &read, fleet)
+        start(state, ceiling, deployment, &read, &switch)
     }
 
     #[test]
     fn a_stop_with_the_primary_down_keeps_the_local_stop_and_is_blocked() {
         let state = greenlift_core::test_support::short_temp_dir("fleet-stop-down");
-        let outcome = stop(&state, None, Ok(fleet_of(&down(), "mac"))).expect("stop");
+        let outcome = stop(&state, None, || Ok(fleet_of(&down(), "mac"))).expect("stop");
         assert_eq!(outcome, CliOutcome::Blocked);
         let file = orch::stopped(&state).expect("the local stop");
         assert!(!file.shared, "the primary did not take it");
         // A state that cannot be built stops this node all the same.
         let state = greenlift_core::test_support::short_temp_dir("fleet-stop-unbuilt");
-        let unbuilt = Err(CliError::Usage {
-            detail: "no client".into(),
-        });
+        let unbuilt = || {
+            assert!(orch::stopped(&state).is_some(), "written before the build");
+            Err(CliError::Usage {
+                detail: "no client".into(),
+            })
+        };
         let outcome = stop(&state, None, unbuilt).expect("stop");
         assert_eq!(outcome, CliOutcome::Blocked);
         assert!(orch::stopped(&state).is_some());
@@ -2030,22 +2061,20 @@ mod tests {
         let state = greenlift_core::test_support::short_temp_dir("fleet-stop-again");
         let primary = FakeState::new();
         primary.set_degraded(Some("gone"));
-        stop(&state, None, Ok(fleet_of(&primary, "mac"))).expect("stop");
+        stop(&state, None, || Ok(fleet_of(&primary, "mac"))).expect("stop");
         primary.set_degraded(None);
-        let outcome = stop(&state, None, Ok(fleet_of(&primary, "mac"))).expect("stop");
+        let outcome = stop(&state, None, || Ok(fleet_of(&primary, "mac"))).expect("stop");
         assert_eq!(outcome, CliOutcome::Accepted);
         assert!(orch::stopped(&state).expect("stopped").shared);
         let peer = greenlift_core::test_support::short_temp_dir("fleet-stop-peer");
-        let gate = fleet_of(&primary, "homelab")
-            .switch
-            .stopped(&peer, Mirror::ReadOnly);
+        let gate = fleet_of(&primary, "homelab").stopped(&peer, Mirror::ReadOnly);
         assert_eq!(gate.expect("the peer is stopped").source, Source::Person);
     }
 
     #[test]
     fn a_start_with_the_primary_down_changes_nothing_and_is_blocked() {
         let state = greenlift_core::test_support::short_temp_dir("fleet-start-down");
-        stop(&state, None, Ok(fleet_of(&down(), "mac"))).expect("stop");
+        stop(&state, None, || Ok(fleet_of(&down(), "mac"))).expect("stop");
         let before = orch::stopped(&state);
         let outcome = start_with(
             &state,
@@ -2075,7 +2104,7 @@ mod tests {
         )
         .expect("start");
         assert_eq!(outcome, CliOutcome::Accepted);
-        let peer = fleet_of(&primary, "homelab").switch;
+        let peer = fleet_of(&primary, "homelab");
         tick_fleet(
             &homelab,
             &peer,
@@ -2096,7 +2125,7 @@ mod tests {
             ..deployment(budget::Billing::Real)
         };
         let figures = |name: &str, micros| {
-            let switch = fleet_of(&primary, name).switch;
+            let switch = fleet_of(&primary, name);
             fleet_figures(&switch, stating(micros), spend_of(0))
                 .expect("read")
                 .0
@@ -2112,12 +2141,73 @@ mod tests {
     }
 
     #[test]
+    fn a_limit_a_peer_raised_is_the_one_the_step_judges() {
+        let primary = FakeState::new();
+        let mac = greenlift_core::test_support::short_temp_dir("fleet-raise-mac");
+        let homelab = greenlift_core::test_support::short_temp_dir("fleet-raise-homelab");
+        let billed = deployment(budget::Billing::Real);
+        let raised = NewCeiling::Today(1_000_000_000);
+        start_with(&mac, fleet_of(&primary, "mac"), raised, &billed, 0).expect("start");
+        // 90 of this node's own 100, of the raised 1000.
+        let held = tick_fleet(
+            &homelab,
+            &fleet_of(&primary, "homelab"),
+            billed,
+            spend_of(90_000_000),
+            chrono::Utc::now(),
+        );
+        assert_eq!(held, None);
+        assert_eq!(
+            budget::current_step(&homelab, &orch::today(), chrono::Utc::now()),
+            budget::Step::Normal
+        );
+    }
+
+    #[test]
+    fn a_trip_the_primary_did_not_confirm_holds_this_pass_and_writes_no_stop() {
+        let state = greenlift_core::test_support::short_temp_dir("fleet-unconfirmed");
+        let primary = FakeState::new();
+        let gone = primary.clone();
+        primary.before_next_swap(move || gone.set_degraded(Some("gone")));
+        let held = tick_fleet(
+            &state,
+            &fleet_of(&primary, "mac"),
+            deployment(budget::Billing::Real),
+            spend_of(101_000_000),
+            chrono::Utc::now(),
+        );
+        assert_eq!(held.expect("held").source, Source::Unread);
+        assert!(orch::stopped(&state).is_none());
+    }
+
+    #[test]
+    fn a_start_that_leaves_a_newer_stop_is_blocked() {
+        let state = greenlift_core::test_support::short_temp_dir("fleet-start-newer");
+        let primary = FakeState::new();
+        let peer = fleet_of(&primary, "homelab");
+        let peer_dir = greenlift_core::test_support::short_temp_dir("fleet-start-newer-peer");
+        primary.before_next_swap(move || {
+            peer.share_stop(&peer_dir, &person_stop("newer"))
+                .expect("shared");
+        });
+        let outcome = start_with(
+            &state,
+            fleet_of(&primary, "mac"),
+            NewCeiling::Today(1),
+            &deployment(budget::Billing::Real),
+            0,
+        )
+        .expect("start");
+        assert_eq!(outcome, CliOutcome::Blocked);
+        assert_eq!(orch::stopped(&state).expect("stopped").reason, "newer");
+    }
+
+    #[test]
     fn every_day_on_a_local_state_is_a_usage_error_naming_the_variable() {
         let state = greenlift_core::test_support::short_temp_dir("fleet-every-local");
-        let fleet = Fleet::of(Arc::new(greenlift::shared_state::LocalState::new()));
         let error = start_with(
             &state,
-            fleet,
+            local_switch(),
             NewCeiling::EveryDay(1),
             &deployment(budget::Billing::Real),
             0,
@@ -2131,7 +2221,7 @@ mod tests {
     fn a_subscription_node_keeps_the_weeks_pace_under_a_standing_ceiling() {
         let primary = FakeState::new();
         let state = greenlift_core::test_support::short_temp_dir("fleet-pace");
-        let switch = fleet_of(&primary, "mac").switch;
+        let switch = fleet_of(&primary, "mac");
         switch.ceiling(Some(1_000_000)).expect("a standing ceiling");
         // 150 of a 1000 share: far under, whatever the standing figure says.
         tick_fleet(

@@ -195,7 +195,8 @@ and the one daily ceiling. Under `local` it calls nothing.
   it read.
 - **Spend.** Each acting watch records its node's day spend, sessions in actors included, and
   the sum over the nodes is what the budget steps and the trip judge. A node asleep keeps its
-  last figure. When the primary does not answer there is no step and no trip.
+  last figure. When the primary does not answer there is no step and no trip; a trip whose
+  swap is not confirmed holds that pass's resumes and is judged again at the next tick.
 - **The figure in force** is today's lift's ceiling, else the row's standing ceiling, else the
   node's own budget. `start --ceiling-micros <n> --every-day` sets the standing one. The first
   billed tick whose environment states a budget fills an empty one; no tick changes it after, and

@@ -133,7 +133,7 @@ below runs and no output changes.
 
 ## Phases
 
-- [ ] Phase 1 — the switch and ceiling as a library, with the test the ticket names:
+- [x] Phase 1 — the switch and ceiling as a library, with the test the ticket names:
   `crates/greenlift/src/shared_state/switch.rs` (refresh, gate, stop, start and trip as
   library functions over the state, the node's name and the state directory),
   `crates/greenlift/src/shared_state/fake.rs`,
@@ -143,14 +143,14 @@ below runs and no output changes.
   `crates/greenlift-programme/src/programme/orchestrator.rs`,
   `crates/greenlift/tests/fleet_ceiling.rs`, `crates/greenlift/Cargo.toml` (the test
   builds `FakeState` through a dev-dependency on the crate's own `conformance`)
-- [ ] Phase 2 — stop, start and the tick's budget: `crates/greenlift/src/cli/orchestrator.rs`,
+- [x] Phase 2 — stop, start and the tick's budget: `crates/greenlift/src/cli/orchestrator.rs`,
   `crates/greenlift/src/cli/ctx.rs`, `crates/greenlift/src/cli/programme/watch.rs`
-- [ ] Phase 3 — the start gates: `crates/greenlift/src/cli/programme/drive/tick.rs`,
+- [x] Phase 3 — the start gates: `crates/greenlift/src/cli/programme/drive/tick.rs`,
   `crates/greenlift/src/cli/programme/drive/prepare.rs`,
   `crates/greenlift/src/cli/programme/drive/queue.rs`,
   `crates/greenlift/src/cli/programme/launch.rs`,
   `crates/greenlift/src/cli/programme/relaunch.rs`
-- [ ] Phase 4 — docs: `docs/shared-state.md`, `docs/SPEC.md`,
+- [x] Phase 4 — docs: `docs/shared-state.md`, `docs/SPEC.md`,
   `features/work-programme-tickets.md`, `changes/one-switch-and-ceiling.md`
 
 ## Verification
@@ -161,24 +161,33 @@ below runs and no output changes.
   and a start on one lifts both; a node stopped alone stays stopped; a lower second
   figure does not lower the sum; a silent node's figure counts; a primary that is down, or
   slower than the deadline, stops the gate and leaves no file →
+  23 passed (2026-12-26), one test per case named here.
 - Phase 1: a `start` lands between a trip's read and its swap → no stop is written →
+  no stop written (`a_start_between_a_trips_read_and_its_swap_writes_no_stop`).
 - Phase 1: a trip's swap lands but its answer is lost, or lands later → at least one event →
+  one event each (`a_trip_whose_answer_is_lost_…`, `a_trip_whose_swap_lands_later_…`).
 - Phase 1: a `start` whose swap landed, and a newer `stop` on that node before it settles the file → the stop
   stays; two billed nodes with budgets of 25 and 100 and no standing ceiling → one
   figure, and the node whose budget differs says so; a node with no stated budget writes none →
+  the stop stays (`a_newer_local_stop_made_while_start_swaps_stays`); one figure, the other budget said, none written by a node with no stated one (`two_budgets_and_no_standing_ceiling_give_one_figure`, `a_node_whose_stated_budget_is_not_the_standing_one_says_so`).
 - Phase 1: a `stop` while a refresh waits on a primary that hangs → `stop.json` is written at once and
   the late answer does not remove it →
+  written at once and kept (`a_stop_while_a_refresh_waits_is_written_at_once_and_stays`).
 - Phase 1: a stop whose mark was lost (killed after the swap), then a peer's `start` → lifted on both →
+  lifted on both (`a_stop_whose_mark_was_lost_is_lifted_on_both_by_a_peers_start`).
 - Phase 2: `stop` and `start` against a `FakeState` that is down → `stop` leaves a local stop and
   exits 3, `start` changes nothing and exits 3; `external` with no
   client → `stop.json` exists →
+  as expected; the file is there before the client is built (`cli::orchestrator` tests, passed).
 - Phase 2: `--every-day` on one node → the other trips at that figure; on local state → exit 2; on a subscription
   node the step still follows the week's pace →
+  the peer trips at it; exit 2, seen on the built binary too; the subscription node stays on its pace.
 - Phase 3: a drive over a `FakeState` holding a stop written by another node → every map skipped,
   nothing started; a dry run writes no `stop.json` →
+  both maps skipped, no program run, no file in the dry run (`a_drive_under_a_peers_stop_skips_every_map_and_a_dry_run_writes_no_stop`).
 - Phase 3: the built binary with a scratch home on local state: `stop`, `programme drive --all
   --dry-run`, `start` → the same lines and exit statuses as 0.125.0 →
-
+  diffed against the installed 0.125.0 on a scratch map: same lines and statuses, but for the name `greenlift` for `relais`, the times and the host load.
 ## Rollback
 
 Revert the pull request. An older binary ignores the `shared` field and reads
@@ -198,5 +207,8 @@ the file as its own stop. No node is on `external`.
   pass lasts seconds (codex asked for one per resume). decided-by: agent (ADR-0080)
 - 2026-12-26 — subscription spend still stops nothing (t28) but counts in the sum, as the
   ticket says. decided-by: agent (ADR-0080)
+- 2026-12-26 — after review: a trip the primary did not confirm holds that watch pass's resumes; a
+  `start` that leaves a newer stop exits 3; the mirror is settled before the budget step.
+  decided-by: agent (ADR-0080)
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=046f606189e0 -->

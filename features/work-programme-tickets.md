@@ -7,6 +7,8 @@ code:
   - crates/greenlift/src/cli/outcome.rs
   - crates/greenlift/src/cli/orchestrator.rs
   - crates/greenlift/src/cli/orchestrator/
+  - crates/greenlift/src/cli/ctx.rs
+  - crates/greenlift/src/shared_state/switch.rs
   - crates/greenlift/src/hook/resume.rs
   - claude-plugin/hooks/programme.ts
   - claude-plugin/hooks/map.ts

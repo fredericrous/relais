@@ -1237,6 +1237,22 @@ mod tests {
         assert_eq!(code(None), 11);
     }
 
+    #[test]
+    fn a_stop_a_peer_shared_refuses_a_launch_and_is_mirrored() {
+        use greenlift::shared_state::{fake::FakeState, switch::FleetSwitch};
+        use greenlift_programme::programme::orchestrator as orch;
+        let primary = FakeState::new();
+        let of = |name: &str| FleetSwitch::new(Arc::new(primary.clone()), Some(name.into()));
+        let state = greenlift_core::test_support::short_temp_dir("launch-peer-stop");
+        let gate = StartSwitch::over(of("mac"), &state, Mirror::Write);
+        assert_eq!(stopped_refusal(&gate), None);
+        let peer = greenlift_core::test_support::short_temp_dir("launch-peer-stop-peer");
+        let spent = orch::ceiling_stop(2, 1, orch::now_rfc3339(), orch::today());
+        of("homelab").share_stop(&peer, &spent).expect("shared");
+        assert_eq!(stopped_refusal(&gate), Some(CliOutcome::Blocked));
+        assert!(orch::stopped(&state).expect("mirrored").shared);
+    }
+
     fn by_hand() -> LaunchArgs<'static> {
         LaunchArgs {
             slug: "p",

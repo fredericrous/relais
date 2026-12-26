@@ -179,21 +179,10 @@ impl StartSwitch {
         let stop = match &self.switch {
             Ok(switch) => switch.stopped(&self.state_dir, self.mirror),
             // Without its state the gate cannot ask: it starts nothing.
-            Err(error) => orch::stopped(&self.state_dir).or_else(|| {
-                Some(Stop {
-                    source: Source::Unread,
-                    reason: orch::sanitize_reason(error),
-                    at: String::new(),
-                    day: orch::today(),
-                    spend_micros: None,
-                    ceiling_micros: None,
-                    shared: false,
-                })
-            }),
+            Err(error) => orch::stopped(&self.state_dir).or_else(|| Some(Stop::unread(error))),
         };
         if let Some(unread) = stop.as_ref().filter(|stop| stop.source == Source::Unread) {
-            // Already set only by an earlier call, which returned above.
-            let _ = self.unread.set(unread.clone());
+            let _ = self.unread.set(unread.clone()); // set only by an earlier call, which returned above
         }
         stop
     }

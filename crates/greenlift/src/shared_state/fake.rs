@@ -88,16 +88,19 @@ pub(super) struct Inner {
     /// as a primary that does not answer would (a test knob).
     slow: Option<std::time::Duration>,
     /// Run once, before the next control swap (a test knob).
-    swap_hook: Option<SwapHook>,
+    swap_hook: Option<Hook>,
+    /// Run once, after the next control read is answered and before its
+    /// caller hears it (a test knob).
+    read_hook: Option<Hook>,
     /// The next control swap lands and its answer is lost (a test knob).
     swap_answer_lost: bool,
 }
 
-struct SwapHook(Box<dyn FnOnce() + Send>);
+struct Hook(Box<dyn FnOnce() + Send>);
 
-impl std::fmt::Debug for SwapHook {
+impl std::fmt::Debug for Hook {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("SwapHook")
+        f.write_str("Hook")
     }
 }
 
@@ -179,7 +182,13 @@ impl FakeState {
     /// Run `hook` once, before the next control swap is judged, so a test
     /// lands something between a caller's read and its swap.
     pub fn before_next_swap(&self, hook: impl FnOnce() + Send + 'static) {
-        self.lock().swap_hook = Some(SwapHook(Box::new(hook)));
+        self.lock().swap_hook = Some(Hook(Box::new(hook)));
+    }
+
+    /// Run `hook` once, after the next control read has its answer and before
+    /// the caller hears it, so a test lands something behind a read.
+    pub fn after_next_control_read(&self, hook: impl FnOnce() + Send + 'static) {
+        self.lock().read_hook = Some(Hook(Box::new(hook)));
     }
 
     /// The next control swap that lands answers
@@ -769,7 +778,13 @@ impl SharedState for FakeState {
 
     fn fleet_control(&self) -> Result<Shared<FleetControl>, SharedStateError> {
         self.wait_if_slow();
-        self.control()
+        let read = self.control();
+        // Taken out first, so the hook's own reads do not run it again.
+        let hook = self.lock().read_hook.take();
+        if let Some(Hook(hook)) = hook {
+            hook();
+        }
+        read
     }
 
     fn swap_fleet_control(
@@ -780,7 +795,7 @@ impl SharedState for FakeState {
         self.wait_if_slow();
         // Taken out first, so the hook's own swaps do not run it again.
         let hook = self.lock().swap_hook.take();
-        if let Some(SwapHook(hook)) = hook {
+        if let Some(Hook(hook)) = hook {
             hook();
         }
         let swapped = self.swap_control(expected, settings)?;

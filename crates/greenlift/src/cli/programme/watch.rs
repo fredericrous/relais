@@ -344,7 +344,7 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
     // The kill switch (t23): the day's spend is measured and the ceiling
     // tripped before any resume, so a trip this tick holds this tick's resumes.
     let shared = crate::cli::ctx::shared_state();
-    match &shared {
+    let unconfirmed = match &shared {
         Ok(state) => crate::cli::orchestrator::tick_budget(
             &state_dir,
             &crate::cli::ctx::fleet_switch(std::sync::Arc::clone(state)),
@@ -352,9 +352,12 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
         ),
         Err(error) => {
             eprintln!("greenlift: daily spend unread, no budget step this tick: {error}");
+            None
         }
-    }
-    let stop = StartSwitch::new(shared.as_ref(), &state_dir, Mirror::Write).stopped();
+    };
+    let stop = StartSwitch::new(shared.as_ref(), &state_dir, Mirror::Write)
+        .stopped()
+        .or(unconfirmed);
     if args.resume {
         skip_summary(&state_dir, &dead_sessions(&listed), stop.as_ref());
     }

@@ -73,6 +73,20 @@ pub struct Stop {
 }
 
 impl Stop {
+    /// The stop a gate answers when it could not ask the shared switch: it
+    /// starts nothing, and no file is written for it.
+    pub fn unread(why: &str) -> Self {
+        Self {
+            source: Source::Unread,
+            reason: sanitize_reason(why),
+            at: String::new(),
+            day: today(),
+            spend_micros: None,
+            ceiling_micros: None,
+            shared: false,
+        }
+    }
+
     /// The line that says how this stop ends.
     pub fn hint(&self) -> &'static str {
         match self.source {

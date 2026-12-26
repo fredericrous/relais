@@ -123,6 +123,14 @@ impl std::fmt::Display for Cause {
     }
 }
 
+/// What of this node's orchestrator directory an operation needed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LocalFile {
+    Stop,
+    Lift,
+    Lock,
+}
+
 /// Why a switch operation did not do what it was asked.
 #[derive(Debug)]
 pub enum SwitchError {
@@ -132,11 +140,9 @@ pub enum SwitchError {
     OutcomeUnknown(Cause),
     /// The control row changed under every attempt.
     KeptChanging,
-    /// A file of this node's orchestrator directory could not be written.
-    Local {
-        what: &'static str,
-        cause: io::Error,
-    },
+    /// A file of this node's orchestrator directory could not be written, or
+    /// its lock taken. On a shared primary the row already holds the change.
+    Local { file: LocalFile, cause: io::Error },
 }
 
 impl std::fmt::Display for SwitchError {
@@ -150,7 +156,11 @@ impl std::fmt::Display for SwitchError {
                 f,
                 "the fleet control row kept changing over {SWAP_ATTEMPTS} attempts"
             ),
-            SwitchError::Local { what, cause } => write!(f, "cannot write {what}: {cause}"),
+            SwitchError::Local { file, cause } => match file {
+                LocalFile::Stop => write!(f, "cannot write the stop file: {cause}"),
+                LocalFile::Lift => write!(f, "cannot write the lift record: {cause}"),
+                LocalFile::Lock => write!(f, "cannot take the orchestrator lock: {cause}"),
+            },
         }
     }
 }
@@ -168,13 +178,9 @@ impl std::error::Error for SwitchError {
     }
 }
 
-fn local(what: &'static str) -> impl FnOnce(io::Error) -> SwitchError {
-    move |cause| SwitchError::Local { what, cause }
+fn local(file: LocalFile) -> impl FnOnce(io::Error) -> SwitchError {
+    move |cause| SwitchError::Local { file, cause }
 }
-
-const STOP_FILE: &str = "the stop file";
-const LIFT_FILE: &str = "the lift record";
-const LOCK: &str = "under the orchestrator lock";
 
 /// A file as it was at one moment.
 #[derive(Debug, PartialEq, Eq)]
@@ -194,9 +200,11 @@ fn unix_seconds(at: &str) -> Option<i64> {
         .map(|at| at.timestamp())
 }
 
-/// Two records are one stop when who and when (to the second) agree.
+/// Two records are one stop when who and when (to the second) agree. A time
+/// that cannot be read agrees with none.
 fn same_stop(a: &Stop, b: &Stop) -> bool {
-    a.source == b.source && unix_seconds(&a.at) == unix_seconds(&b.at)
+    let at = unix_seconds(&a.at);
+    a.source == b.source && at.is_some() && at == unix_seconds(&b.at)
 }
 
 fn utc_day(day: &str) -> Result<UtcDay, Cause> {
@@ -282,6 +290,16 @@ fn settle(row: Option<&Stop>, file: Option<&Stop>) -> Settle {
     }
 }
 
+/// What a `start` made of the row.
+struct RowLift {
+    /// The stop it lifts, the row's before this node's own.
+    lifted: Option<Stop>,
+    /// The row's stop newer than the one first read, which stays.
+    newer: Option<Stop>,
+    /// The lift written; `None` when the row was left as it is.
+    lift: Option<Lift>,
+}
+
 /// The switch of the fleet this node is part of.
 pub struct FleetSwitch {
     state: Arc<dyn SharedState>,
@@ -306,7 +324,8 @@ impl FleetSwitch {
         Self { deadline, ..self }
     }
 
-    fn is_shared(&self) -> bool {
+    /// Whether nodes share this switch through a primary.
+    pub fn is_shared(&self) -> bool {
         self.state.selection() == Selection::External
     }
 
@@ -340,20 +359,25 @@ impl FleetSwitch {
         // Set once a swap may have landed unheard.
         let mut doubt: Option<Cause> = None;
         for _ in 0..SWAP_ATTEMPTS {
-            let (wanted, value) = judge(&row.settings).map_err(SwitchError::NotTaken)?;
+            let (wanted, outcome) = judge(&row.settings).map_err(SwitchError::NotTaken)?;
             let Some(wanted) = wanted else {
-                return Ok(Shared::Shared(value));
+                return Ok(Shared::Shared(outcome));
             };
             let (expected, settings) = (row.revision, wanted.clone());
             match self.call(move |state| state.swap_fleet_control(expected, &settings)) {
-                Ok(Shared::Shared(_)) => return Ok(Shared::Shared(value)),
+                Ok(Shared::Shared(_)) => return Ok(Shared::Shared(outcome)),
                 Ok(Shared::NodeDecides) => return Ok(Shared::NodeDecides),
                 Err(Cause::Shared(SharedStateError::CasConflict { .. })) => {}
                 Err(
                     cause @ (Cause::Unanswered(_)
                     | Cause::Shared(SharedStateError::Unreachable { .. })),
                 ) => doubt = Some(cause),
-                Err(cause) => return Err(SwitchError::NotTaken(cause)),
+                Err(cause) => {
+                    return Err(match doubt {
+                        Some(unheard) => SwitchError::OutcomeUnknown(unheard),
+                        None => SwitchError::NotTaken(cause),
+                    })
+                }
             }
             row = match self.read_row() {
                 Ok(Shared::Shared(row)) => row,
@@ -366,7 +390,7 @@ impl FleetSwitch {
                 }
             };
             if doubt.is_some() && row.settings == wanted {
-                return Ok(Shared::Shared(value));
+                return Ok(Shared::Shared(outcome));
             }
         }
         Err(match doubt {
@@ -388,7 +412,7 @@ impl FleetSwitch {
         let settings = match self.read_row() {
             Ok(Shared::Shared(row)) => row.settings,
             Ok(Shared::NodeDecides) => return orch::stopped(state_dir),
-            Err(cause) => return Some(unread(&cause)),
+            Err(cause) => return Some(Stop::unread(&cause.to_string())),
         };
         let row = settings.stop.as_ref().map(stop_from_row);
         let lock = match mirror {
@@ -448,14 +472,14 @@ impl FleetSwitch {
         if swapped == Shared::NodeDecides {
             return Ok(Mark::NodeDecides);
         }
-        let _lock = orch::lock(state_dir).map_err(local(LOCK))?;
+        let _lock = orch::lock(state_dir).map_err(local(LocalFile::Lock))?;
         match orch::stopped(state_dir) {
             Some(file) if file.source != Source::Unreadable && same_stop(&file, stop) => {
                 let marked = Stop {
                     shared: true,
                     ..file
                 };
-                orch::write_stop(state_dir, &marked).map_err(local(STOP_FILE))?;
+                orch::write_stop(state_dir, &marked).map_err(local(LocalFile::Stop))?;
                 Ok(Mark::Marked)
             }
             _ => Ok(Mark::Kept),
@@ -486,7 +510,12 @@ impl FleetSwitch {
             });
             let lifted = read_stop.clone().or_else(|| file.clone());
             if lifted.is_none() && request.ceiling == NewCeiling::Keep {
-                return Ok((None, (None, newer.map(stop_from_row), None)));
+                let untouched = RowLift {
+                    lifted: None,
+                    newer: newer.map(stop_from_row),
+                    lift: None,
+                };
+                return Ok((None, untouched));
             }
             let allowed = [read_stop.as_ref(), file.as_ref()]
                 .into_iter()
@@ -504,17 +533,25 @@ impl FleetSwitch {
                 spend: MicroUsd::from_micros(allowed),
                 ceiling: today,
             };
-            let value = (lifted, newer.map(stop_from_row), Some(lift_from_row(&lift)));
+            let row_lift = RowLift {
+                lifted,
+                newer: newer.map(stop_from_row),
+                lift: Some(lift_from_row(&lift)),
+            };
             let next = ControlSettings {
                 stop: newer.cloned(),
                 ceiling: standing,
                 lift: Some(lift),
             };
-            Ok((Some(next), value))
+            Ok((Some(next), row_lift))
         })?;
-        let (lifted, newer, lift) = match changed {
+        let RowLift {
+            lifted,
+            newer,
+            lift,
+        } = match changed {
             Shared::NodeDecides => return lift_alone(state_dir, request),
-            Shared::Shared(value) => value,
+            Shared::Shared(row_lift) => row_lift,
         };
         let Some(lift) = lift else {
             return Ok(Started {
@@ -522,16 +559,20 @@ impl FleetSwitch {
                 still_stopped: newer,
             });
         };
-        let _lock = orch::lock(state_dir).map_err(local(LOCK))?;
+        let _lock = orch::lock(state_dir).map_err(local(LocalFile::Lock))?;
         if snapshot(orch::lift_path(state_dir)) == lift_before {
-            orch::write_lift(state_dir, &lift).map_err(local(LIFT_FILE))?;
+            orch::write_lift(state_dir, &lift).map_err(local(LocalFile::Lift))?;
         }
-        let still_stopped = if snapshot(orch::stop_path(state_dir)) == stop_before {
+        // A gate of this node may have mirrored the lifted stop meanwhile.
+        let mirrored = orch::stopped(state_dir)
+            .zip(lifted.as_ref())
+            .is_some_and(|(now, lifted)| now.shared && same_stop(&now, lifted));
+        let still_stopped = if mirrored || snapshot(orch::stop_path(state_dir)) == stop_before {
             match &newer {
                 Some(stop) => orch::write_stop(state_dir, stop),
                 None => orch::remove_stop(state_dir),
             }
-            .map_err(local(STOP_FILE))?;
+            .map_err(local(LocalFile::Stop))?;
             newer
         } else {
             orch::stopped(state_dir).or(newer)
@@ -648,26 +689,13 @@ impl FleetSwitch {
             Shared::Shared(trip) => trip,
         };
         if let Trip::Tripped(stop) = &trip {
-            let _lock = orch::lock(state_dir).map_err(local(LOCK))?;
+            let _lock = orch::lock(state_dir).map_err(local(LocalFile::Lock))?;
             let alone = orch::stopped(state_dir).is_some_and(|file| !file.shared);
             if !alone && snapshot(orch::stop_path(state_dir)) == stop_before {
-                orch::write_stop(state_dir, stop).map_err(local(STOP_FILE))?;
+                orch::write_stop(state_dir, stop).map_err(local(LocalFile::Stop))?;
             }
         }
         Ok(trip)
-    }
-}
-
-/// The stop a gate answers when the primary does not.
-fn unread(cause: &Cause) -> Stop {
-    Stop {
-        source: Source::Unread,
-        reason: orch::sanitize_reason(&cause.to_string()),
-        at: String::new(),
-        day: orch::today(),
-        spend_micros: None,
-        ceiling_micros: None,
-        shared: false,
     }
 }
 
@@ -699,7 +727,7 @@ fn lift_alone(state_dir: &Path, request: StartRequest<'_>) -> Result<Started, Sw
             return Err(SwitchError::NotTaken(Cause::NoSharedPrimary));
         }
     };
-    let _lock = orch::lock(state_dir).map_err(local(LOCK))?;
+    let _lock = orch::lock(state_dir).map_err(local(LocalFile::Lock))?;
     let stop = orch::stopped(state_dir);
     if stop.is_some() || ceiling.is_some() {
         let tripped_at = stop.as_ref().and_then(|stop| stop.spend_micros);
@@ -708,10 +736,10 @@ fn lift_alone(state_dir: &Path, request: StartRequest<'_>) -> Result<Started, Sw
             spend_micros: request.spend_micros.max(tripped_at.unwrap_or(0)),
             ceiling_micros: ceiling,
         };
-        orch::write_lift(state_dir, &lift).map_err(local(LIFT_FILE))?;
+        orch::write_lift(state_dir, &lift).map_err(local(LocalFile::Lift))?;
     }
     if stop.is_some() {
-        orch::remove_stop(state_dir).map_err(local(STOP_FILE))?;
+        orch::remove_stop(state_dir).map_err(local(LocalFile::Stop))?;
     }
     Ok(Started {
         lifted: stop,
@@ -721,7 +749,7 @@ fn lift_alone(state_dir: &Path, request: StartRequest<'_>) -> Result<Started, Sw
 
 /// A trip with no primary: the local files alone.
 fn trip_alone(state_dir: &Path, sum: i64, limit: i64, day: &str) -> Result<Trip, SwitchError> {
-    let _lock = orch::lock(state_dir).map_err(local(LOCK))?;
+    let _lock = orch::lock(state_dir).map_err(local(LocalFile::Lock))?;
     if let Some(stop) = orch::stopped(state_dir) {
         return Ok(Trip::AlreadyStopped(stop));
     }
@@ -732,6 +760,6 @@ fn trip_alone(state_dir: &Path, sum: i64, limit: i64, day: &str) -> Result<Trip,
     let in_force = lift.and_then(|l| l.ceiling_micros).unwrap_or(limit);
     let stop = orch::ceiling_stop(sum, in_force, orch::now_rfc3339(), day.to_string());
     append_trip(state_dir, &stop);
-    orch::write_stop(state_dir, &stop).map_err(local(STOP_FILE))?;
+    orch::write_stop(state_dir, &stop).map_err(local(LocalFile::Stop))?;
     Ok(Trip::Tripped(stop))
 }

@@ -303,12 +303,17 @@ fn a_trip_whose_answer_is_lost_still_has_its_event() {
 #[test]
 fn a_trip_whose_swap_lands_later_has_its_event() {
     let primary = FakeState::new();
-    let mac = Node::new(&primary, "mac").with_deadline(Duration::from_millis(200));
-    let slow = primary.clone();
-    // The swap, and the re-read after it, both pass the deadline.
+    let mac = Node::new(&primary, "mac").with_deadline(Duration::from_secs(1));
+    // The swap, and the re-read after it, both outlast the deadline: each
+    // waits until the test drops its sender.
+    let (swap_may_land, swap_waits) = std::sync::mpsc::channel::<()>();
+    let (read_may_answer, read_waits) = std::sync::mpsc::channel::<()>();
+    let again = primary.clone();
     primary.before_next_swap(move || {
-        slow.set_slow(Some(Duration::from_secs(1)));
-        std::thread::sleep(Duration::from_millis(500));
+        again.after_next_control_read(move || {
+            let _ = read_waits.recv(); // the dropped sender's error is the signal
+        });
+        let _ = swap_waits.recv(); // the dropped sender's error is the signal
     });
     assert!(matches!(
         mac.trip(30 * USD, 25 * USD),
@@ -316,7 +321,7 @@ fn a_trip_whose_swap_lands_later_has_its_event() {
     ));
     assert_eq!(mac.events(), 1);
     assert_eq!(mac.file(), None);
-    primary.set_slow(None);
+    drop((swap_may_land, read_may_answer));
     let homelab = Node::new(&primary, "homelab");
     let landed_by = Instant::now() + Duration::from_secs(10);
     while homelab.gate().is_none() {
@@ -351,6 +356,21 @@ fn a_newer_local_stop_made_while_start_swaps_stays() {
     let started = mac.start(0, NewCeiling::Keep).expect("start");
     assert_eq!(started.still_stopped.expect("kept").reason, "newer");
     assert_eq!(mac.file().expect("file").reason, "newer");
+}
+
+#[test]
+fn a_gate_that_mirrors_the_stop_while_start_lifts_it_leaves_no_stop() {
+    let (primary, mac, homelab) = fleet();
+    mac.stop("x");
+    let dir = homelab.dir.to_path_buf();
+    let gate = FleetSwitch::new(Arc::new(primary.clone()), Some("homelab".into()));
+    primary.before_next_swap(move || {
+        gate.stopped(&dir, Mirror::Write);
+    });
+    let started = homelab.start(0, NewCeiling::Keep).expect("start");
+    assert_eq!(started.lifted.expect("lifted").reason, "x");
+    assert_eq!(started.still_stopped, None);
+    assert_eq!(homelab.file(), None);
 }
 
 #[test]
@@ -446,19 +466,15 @@ fn a_local_lift_the_row_does_not_have_is_removed() {
 #[test]
 fn a_stop_while_a_refresh_waits_is_written_at_once_and_stays() {
     let (primary, mac, _) = fleet();
-    mac.stop("old");
-    primary.set_slow(Some(Duration::from_secs(1)));
-    std::thread::scope(|scope| {
-        let refresh = scope.spawn(|| mac.gate());
-        std::thread::sleep(Duration::from_millis(200));
-        let asked = Instant::now();
-        mac.stop_locally("new");
-        assert!(asked.elapsed() < Duration::from_millis(700), "lock held");
-        assert_eq!(
-            refresh.join().expect("join").expect("stopped").reason,
-            "new"
-        );
+    let old = write_earlier_stop(&mac.dir, "old");
+    mac.switch.share_stop(&mac.dir, &old).expect("shared");
+    let dir = mac.dir.to_path_buf();
+    // Runs while the refresh waits for its read, and takes the lock: held
+    // there, it would fail.
+    primary.after_next_control_read(move || {
+        write_person_stop(&dir, "new");
     });
+    assert_eq!(mac.gate().expect("stopped").reason, "new");
     assert_eq!(mac.file().expect("file").reason, "new");
 }
 

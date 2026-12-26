@@ -3689,9 +3689,15 @@ mod tests {
         primary.set_degraded(None);
         let (reports, _) = drive_two_maps_under(&switch, &scratch);
         for report in &reports {
-            assert_eq!(
-                report.skipped.as_deref(),
-                Some("stopped (shared switch unread): starts again when the primary answers")
+            let said = report.skipped.as_deref().expect("skipped");
+            assert!(
+                said.starts_with("stopped (shared switch unread): "),
+                "{said}"
+            );
+            assert!(said.contains("gone"), "the error is said: {said}");
+            assert!(
+                said.ends_with("starts again when the primary answers"),
+                "{said}"
             );
         }
         assert!(!orchestrator::stop_path(&scratch).exists());
