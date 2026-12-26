@@ -112,7 +112,7 @@ misses a git whose parent died, and needs a freeze to be free of races).
 | `cargo test -p greenlift-core procs` | passes | 30 pass, macOS |
 | new test: the git's probe is ended on a signal, not at its wall | the git is not alive | pass, macOS: `a_raised_flag_ends_the_git_a_probe_put_in_its_own_group` |
 | new tests: a process that cleans up on SIGTERM; one that ignores it | the first removes its lock file; the second is killed | pass, macOS |
-| `cargo test --workspace` on macOS, load up to 290 | passes | stopped at `programme_drive`: 67 pass, 1 fails (`a_backlog_of_relaunches_stays_under_the_session_cap`, "the model runs did not end", a wait limit); alone it passes, 2 of 2 completed runs. Every suite before it passes |
+| `cargo test --workspace` on macOS, load up to 290 | passes | stopped at `programme_drive`: 67 pass, 1 fails (`a_backlog_of_relaunches_stays_under_the_session_cap`, "the model runs did not end", a wait limit); alone it passes, 3 of 3. Every suite before it passes |
 | start of the test probes under that load (their wall is 5 s) | at most half the wall | slowest of 18: 238 ms |
 | `cargo clippy` through the commit gate | passes | pass, macOS |
 
