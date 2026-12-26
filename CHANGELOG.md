@@ -8,6 +8,10 @@ missing here.
 
 ## Unreleased
 
+## v0.126.1
+
+The first published greenlift release: v0.126.0 was tagged and never published, because the Windows build of the test suite did not compile (the `migrate` tests use Unix-only helpers; they now run on Unix only). Everything listed under v0.126.0 ships here.
+
 ## v0.126.0
 
 A probe that a drive pass or a reap ends at its wall, or on a signal, no longer leaves a `git` process running: relais now runs it in a session of its own and ends every process of that session (each `git` is asked first, so that it removes its lock files, and killed 500 ms later), while a ticket session that was launched keeps running. If something is still left after 2 s, the timeout error names its pids.
