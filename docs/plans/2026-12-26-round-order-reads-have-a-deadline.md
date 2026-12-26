@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/starry-garden-drive-round-reads-have-a-deadline
 repos: [relais]
 adrs: []
@@ -102,3 +102,19 @@ past it the round runs the maps it read and says what it cut.
 - relais: backend, lang:rust
 
 <!-- panel: repos=relais reviewers=architect,backend,lang:rust,po,tui,unix body-sha=f6724344bb13 -->
+
+## Verification results
+
+- Fake git hanging one map's standings read: one `timed out after` line naming `alpha/q`, `alpha/p` launched, exit 1. Passed.
+- First repository's listing hung: `beta/q` launched. Passed.
+- `driving()` answers `Unknown` on a cut with no map: unit test of its arm. Passed.
+- Wall spent: the never-read repository is counted. Passed.
+- `cargo test -p greenlift --test programme_drive` and `--lib --bins`: passed before the review fixes; after them, `clippy -p greenlift --all-targets` and the three new ordering tests passed (the first two 5 of 5 runs at load 30).
+- Host, debug build of the rebased branch, `timeout 560 greenlift programme drive --all --dry-run` from the live checkout: 214 lines, first at 56 s, maps listed through the last one, no `timed out after` line.
+
+## Implementation review
+
+- Round 1: implementation-review (opus), backend, lang:rust (sonnet) approve-with-changes; holds-until, `0 s`, rename, match arm, spent-wall test fixed; 106k/90k/64k tokens, 78/125/51 s.
+- Delta: backend, lang:rust approve; implementation-review approve-with-changes, dry run now recorded above; 59k/29k/27k tokens, 43/21/11 s.
+- deliberate: refresh-time exclusion and the load/holds cut checks untested (same `cut()` pattern); the line names the budget that cut.
+
