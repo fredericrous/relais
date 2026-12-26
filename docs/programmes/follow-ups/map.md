@@ -411,6 +411,7 @@ ticket here until it is resolved or moved into a programme of its own.
   ([creamy-cliff](creamy-cliff-run-the-greenspotter-cli-probe-gate-on-the-f273.md)).
   The live checkout's move is f291, already open.
 - [blue-quartz](blue-quartz-host-slot-record-names-the-check.md) (2026-12-26, closed, #1389): a relais job's host slot row names its check (`clippy`, `setup: make toolchain`, `holdout`) where it read `amont@<hash>`; the hash stays in relais's own labels, and nothing that reads the slot directory needs it. An unnamed command's first plain argument reaching the slot directory is the trade-off the plan's Decision log accepted; a profile avoids it by declaring a `name`. Decided by agent (ADR-0080). No leftovers were filed.
+- [polite-pebble](polite-pebble-programme-watch-tests-collide-under-nextest.md) (2026-12-26, closed, #1390): the two `programme_watch` tests failed under nextest because each `pgrep -f` probe matched another test process's arguments. The probe's pattern now carries the pid, and every session id holds it; the file's tests fail rather than skip when `pgrep` does not work. CI's test step stays on `cargo test`: nextest's measured gain is about 30 s of 5.5 min, and a move would be its own change. Decided by agent (ADR-0080). The `actor_denials.rs` size item is obtuse-gull (open), reused rather than filed.
 
 ## Handoff
 
@@ -513,6 +514,8 @@ continued on the existing `prog/` branches.
 2026-12-26: folded fleet-orchestrator t68 (PR #1415). Filed wry-root (a dry-run drive's lossless reap says "removed" for "would remove", `afk`); noted the 102-line count on f279 (reused) and PR #1415's failure on hushy-mural (reused). Nothing in Not yet specified or Out of scope changed.
 
 2026-12-26: folded genial-kite (PR #1407). Filed lean-apron (how long a real Ctrl-C takes to stop `programme drive` on a busy claim lock, `afk`) and deft-dove (orphaned `sh` left by the clear-adopt test, `afk`). Nothing in Not yet specified or Out of scope changed.
+
+2026-12-26: folded polite-pebble (PR #1390). Decided the CI-runner question (stay on `cargo test`, decided-by agent, ADR-0080). The `actor_denials.rs` size item is obtuse-gull (open), reused rather than refiled. Nothing in Not yet specified or Out of scope changed.
 
 ## Not yet specified
 
