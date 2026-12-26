@@ -4,8 +4,16 @@ branch: prog/relais-modularise/urban-timber-repository-and-formula-move-to-green
 repos: [relais, homebrew-tap, relais-fabric]
 adrs: [ADR-0076, ADR-0073, ADR-0080]
 ticket: relais:relais-modularise/urban-timber-repository-and-formula-move-to-greenlift
+plan-id: p-01MASQK2DJ5A38H7FZFHNAT34G
 ---
 # The repository and formula move to greenlift
+
+## Review panel
+
+👉 **Decide:** none — approved by the programme's approval (ticket session, ADR-0080).
+📍 relais, homebrew-tap, relais-fabric · 3 phases · next: Phase 1. Panel: architect, backend, lang:rust, platform, po, tui, unix (sonnet).
+**Changed by review:** no rename entry or `relais.rb` removal until raw-fabric; consumer `uses:` repoints; staged-index tap push and never-lower guard.
+**Verdicts:** round 1 6 approve-with-changes, tui rework; round 2 all approve-with-changes; words 377 → 801.
 
 ## Goal
 
@@ -16,44 +24,125 @@ name; no pointer release (ADR-0076).
 ## Picture
 
 ```
-fredericrous/relais ──transfer──> greenharness/greenlift   (GitHub redirects the old URL)
-release.yaml publish-tap ──> tap Formula/greenlift.rb (+ formula_renames relais -> greenlift,
-                              Formula/relais.rb removed, same commit)
-formula installs greenlift and a COPY named relais (never a symlink)
-verify-brew: brew install fredericrous/tap/greenlift
-PR CI `programmes` step: pinned greenlift 0.126.x release, from greenharness/greenlift
-relais-fabric: RELAIS_VERSION pin still builds through the redirect (checked, not edited)
+ +----------------------+  transfer   +------------------------+
+ | fredericrous/relais  |------------>| greenharness/greenlift |
+ +----------------------+  (redirect) +-----------+------------+
+                                                  | release
+                                                  v
+ +--------------------------+  publish-tap  +-------------------+
+ | tap Formula/greenlift.rb |<--------------| archives, v0.126.2|
+ | no rename entry yet       |              +-------------------+
+ +------------+-------------+
+              | brew install: greenlift + a copy named relais
+              v
+        verify-brew (macOS)
 ```
 
-## Phases
+The repository moves first, the release is built under the new name, and its
+publish job writes the formula that `verify-brew` then installs.
 
-1. **Transfer.** `gh api repos/fredericrous/relais/transfer` to `greenharness`,
-   new name `greenlift`; secrets `TAP_DEPLOY_KEY` and `ATTEST_SIGNING_KEY`
-   travel with the repository (checked after). No repository is created at the
-   old name. Local `origin` is repointed.
-2. **In the tree (this PR).** `fredericrous/relais` becomes
-   `greenharness/greenlift` in `Cargo.toml`, README, installers, `bump-tap.py`,
-   workflows. `packaging/homebrew/greenlift.rb` is the formula's source (greengate's
-   pattern): `bin.install "greenlift"` plus a copied `relais`; its caveats name
-   `greenlift migrate`. `publish-tap` and `verify-brew` are turned back on:
-   publish copies the formula, bumps it, records `relais -> greenlift` in
-   `formula_renames.json`, removes `Formula/relais.rb`, one tap commit, never
-   lowering the tap. The PR CI `programmes` step is repinned from relais 0.125.0
-   to greenlift 0.126.1 (sha from the published `SHA256SUMS`).
-3. **Release** v0.126.2 (changelog section; the release workflow publishes the
-   archives, then the tap). Read `conclusion` of the run, not `--exit-status`.
-4. **Check.** `brew install fredericrous/tap/greenlift` on this machine's
-   brew in a scratch prefix is not possible; `verify-brew` is the check (macOS
-   runner). `relais-fabric`: clone, `scripts/conformance.sh`-level build of its
-   pinned tag through the redirect; a leftover is filed for genial-violin.
+
+
+## Phase 1: Transfer
+
+Files: none. `gh api --method POST repos/fredericrous/relais/transfer
+-f new_owner=greenharness -f new_name=greenlift` (asynchronous, 202: poll
+`gh api repos/greenharness/greenlift` with a bounded retry before any next
+step). Check `gh secret list -R greenharness/greenlift` shows
+`TAP_DEPLOY_KEY` and `ATTEST_SIGNING_KEY`. Nothing is created at the old
+name. Local `origin` is repointed. Actions does not redirect `uses:`, so
+right after the transfer one PR per consumer repoints
+`fredericrous/relais/.github/...` (`rerun-unstarted.yaml`,
+`actions/main-tests`) to `greenharness/greenlift`: the list comes from a
+code search of every local checkout and of GitHub, not from memory.
+
+## Phase 2: In the tree
+
+Files: `.github/workflows/release.yaml`, `.github/workflows/ci.yaml`,
+`.github/workflows/rerun-unstarted.yaml`, `scripts/bump-tap.py`,
+`scripts/release_order.py`, `scripts/test_release_order.py` (own step in `ci.yaml`), `packaging/homebrew/greenlift.rb`,
+`crates/greenlift/src/migrate/plan.rs` and its tests,
+`install/install.sh`, `install/install.ps1`, `Cargo.toml`, `Cargo.lock`,
+`claude-plugin/.claude-plugin/plugin.json`, `README.md`, `CHANGELOG.md`,
+`docs/programmes/relais-modularise/raw-fabric-this-machine-switches-to-greenlift.md`.
+
+- `fredericrous/relais` becomes `greenharness/greenlift` in `Cargo.toml`,
+  README, installers, `bump-tap.py` and the workflows. The tap stays
+  `fredericrous/homebrew-tap`.
+- The formula's source is `packaging/homebrew/greenlift.rb` (greengate's
+  pattern): `bin.install "greenlift"` plus a copied `relais`, and
+  `conflicts_with "relais", because: "both install a relais binary"` so it cannot be installed over the old
+  keg. The README gives an existing relais user the pre-install steps
+  (`relais orchestrator stop`, then `brew uninstall relais`) and the caveats
+  point to it. Caveats (lines under 80 columns): "Only if relais ran here,
+  before any other greenlift command:", then on its own copy-pasteable line
+  `GREENLIFT_STATE_DIR="$HOME/.local/state/relais" greenlift orchestrator stop`,
+  then `greenlift migrate --dry-run`, `greenlift migrate`, `greenlift install`,
+  restart sessions. `migrate`'s refusal in `migrate/plan.rs` prints the same
+  stop command, and a test runs it on seeded relais state through to a
+  successful `migrate`. Its `test` block runs `--version` on
+  both names and requires equal output.
+- On unmigrated relais state, `relais hook` and `greenlift hook` create nothing
+  under `~/.local/state/greenlift`; a test proves it, with a guard if it fails.
+- `publish-tap` and `verify-brew` are turned back on. Publish first reads
+  the tap's current version (`greenlift.rb`, else `relais.rb`) and leaves the
+  tap alone if it is higher (`release_order.py`, from greengate, with a test
+  under `scripts/`); else it copies the formula, bumps it, writes
+  `Formula/greenlift.rb`, stages `git add -A -- Formula` and decides with
+  `git diff --cached --quiet`. It writes **no** `formula_renames.json` entry
+  and leaves `Formula/relais.rb` alone: raw-fabric adds `relais -> greenlift`
+  and removes `relais.rb` after `migrate`, so no `brew update` moves a machine
+  early. `verify-brew` runs only when publish wrote the tap (its `current`
+  output), installs `greenlift` and checks both binaries report
+  the version.
+- The PR CI `programmes` step is repinned from relais 0.125.0 to greenlift
+  0.126.1 (sha from the published `SHA256SUMS`).
+- Release bump v0.126.2 in the same PR (`CHANGELOG.md`, `Cargo.toml`,
+  `Cargo.lock`, `plugin.json`). Release after merge; read the run's
+  `conclusion`.
+
+## Phase 3: Check
+
+Files: none (read only in `relais-fabric`). `relais-fabric` builds its
+pinned tag (v0.124.0) with an empty `CARGO_HOME`, so the fetch goes through
+the redirect. Its daily `bump.yaml` will fail on v0.126.x before opening a PR, since
+`private-relais.sh` cannot build it (it hardcodes `crates/relais`): a known break
+left to genial-violin, and the old URL stays in its `[patch]` key until the
+pin moves.
+
+## Verification
+
+| Check | Expected |
+|---|---|
+| secrets after transfer | both present |
+| consumer CI after repoint | `main-tests` and the rerun watcher resolve |
+| tap commit | adds `greenlift.rb`; `relais.rb` and renames untouched |
+| `verify-brew` | `success`; `greenlift --version` equals `relais --version` |
+| this machine | `brew update`; `relais --version` still 0.125.0 |
+| fabric | pinned tag builds |
+
+## Rollback
+
+Tap: `git revert` the publish commit. A broken release is fixed forward
+(v0.126.3); a tag is never moved. Transfer: transfer back, the old name stays
+free because nothing is created there; revert the consumer repoint PRs
+with it.
 
 ## Risks
 
-- The tap job writes the tap with a deploy key; a failed first publish leaves
-  the old `relais.rb` in place (rename is in the same commit), so no half state.
-- The old URL redirects only while nothing is created at the old name: none is.
-- `brew` on this machine keeps relais 0.125.0 until raw-fabric.
+- The tap write uses a deploy key; a failed first publish leaves no half
+  state (one commit).
+- Leftover for raw-fabric, written into its ticket in this PR (which gains
+  `homebrew-tap` in `repos`): stop the orchestrator, uninstall relais before
+  installing greenlift (`conflicts_with`), and after `migrate` add the rename
+  entry, remove `Formula/relais.rb` and check `brew update && brew upgrade`
+  from the old formula on seeded state.
 
 ## Code review
 
-backend, platform
+- relais: backend, platform
+- homebrew-tap: platform
+- relais-fabric: none — read only
+- consumer repositories repointed in Phase 1: platform
+
+<!-- panel: repos=relais,homebrew-tap,relais-fabric adds=ops,contract -->

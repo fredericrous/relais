@@ -69,6 +69,20 @@ pub(super) const GREENLIFT: Owner = Owner {
     socket: "greenlift.sock",
 };
 
+/// The command that stops the orchestrator of `state`. relais's own state is
+/// stopped by `greenlift` with the old directory named, because under brew the
+/// `relais` copy is the greenlift binary and reads the new directory.
+fn stop_command(tool: &str, state: &Path) -> String {
+    if tool == "relais" {
+        format!(
+            "GREENLIFT_STATE_DIR=\"{}\" greenlift orchestrator stop",
+            state.display()
+        )
+    } else {
+        format!("{tool} orchestrator stop")
+    }
+}
+
 /// What may still be at work in a state directory: its orchestrator not
 /// stopped, a run that is not over, a live claim, a socket that answers.
 /// A launch holds its ticket's claim while it lives, and a host slot is
@@ -86,7 +100,10 @@ pub(super) fn at_work(state: &Path, owner: &Owner, retry: &str) -> Vec<Refusal> 
                 "the {tool} orchestrator is not stopped ({})",
                 state.display()
             ),
-            format!("run `{tool} orchestrator stop`, and wait for its sessions to end"),
+            format!(
+                "run `{}`, and wait for its sessions to end",
+                stop_command(tool, state)
+            ),
         ));
     }
     let ledger = state.join(greenlift_core::paths::LEDGER_FILE);

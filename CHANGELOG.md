@@ -8,6 +8,10 @@ missing here.
 
 ## Unreleased
 
+## v0.126.2
+
+The repository is now `greenharness/greenlift` (GitHub redirects the old URL), the installers and the release pipeline use it, and the Homebrew formula is `greenlift`: `brew install fredericrous/tap/greenlift` installs `greenlift` and a copy named `relais`. The formula conflicts with the old `relais` formula: stop relais (`relais orchestrator stop`), `brew uninstall relais`, `brew install fredericrous/tap/greenlift`, then `greenlift migrate --dry-run`, `greenlift migrate` and `greenlift install`. If relais still holds the state, `GREENLIFT_STATE_DIR="$HOME/.local/state/relais" greenlift orchestrator stop` stops it, and `greenlift migrate` now prints that command. A hook run before `greenlift migrate` no longer creates `~/.local/state/greenlift`, which made `migrate` refuse.
+
 ## v0.126.1
 
 The first published greenlift release: v0.126.0 was tagged and never published, because the Windows build of the test suite did not compile (the `migrate` tests use Unix-only helpers; they now run on Unix only). Everything listed under v0.126.0 ships here.

@@ -3,7 +3,7 @@ type = "task"
 mode = "hitl"
 status = "open"
 blocked_by = ["urban-timber-repository-and-formula-move-to-greenlift", "hasty-alder-grh-releases-the-catalog-marker", "windy-kelp-skills-release-and-grh-pin-bump", "solid-amulet-chezmoi-applies-the-sweep-tool"]
-repos = ["chezmoi"]
+repos = ["chezmoi", "homebrew-tap"]
 +++
 # This machine switches to greenlift
 
@@ -33,3 +33,7 @@ Then restart every Claude Code session. These commands are the charted form: the
 ## Runbook from super-bolt
 
 Before the commands above: copy the state and config directories (`~/.local/state/relais`, `~/.config/relais`). Run `greenlift migrate --dry-run`, then `greenlift migrate`, before any other greenlift command. Move this repository's `relais.toml` `[[risk]]` paths to `crates/greenlift/src/{adapter,coordinator}/**` together with the trust re-grant, since until then those directories get no required review.
+
+## Runbook from urban-timber
+
+The tap formula `greenlift` (from `packaging/homebrew/greenlift.rb`) is published by the release and conflicts with `relais`, so `brew uninstall relais` comes before `brew install`, and `relais orchestrator stop` before both. It installs `greenlift` and a copy named `relais`. The tap writes no `formula_renames.json` entry and keeps `Formula/relais.rb`, so no machine switches early. After `greenlift migrate`, in `fredericrous/homebrew-tap`: add `"relais": "greenlift"` to `formula_renames.json`, remove `Formula/relais.rb`, and check that `brew update && brew upgrade` takes an installed relais to greenlift on seeded state. Until then `brew install fredericrous/tap/greenlift` on another machine with relais installed refuses, naming the conflict.

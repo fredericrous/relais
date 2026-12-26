@@ -395,7 +395,7 @@ jobs:
             echo "|---|---|---|"
             echo "| GitHub release | yes | nothing |"
             echo "| crates.io, npm | not built | \`greenlift\` is a working name; package availability is unchecked (SPEC.md) |"
-            echo "| homebrew tap | no | off until the formula moves to greenlift (relais-modularise urban-timber): \`Formula/relais.rb\` must not point at a greenlift archive |"
+            echo "| homebrew tap | yes | TAP_DEPLOY_KEY; writes \`Formula/greenlift.rb\` and leaves \`Formula/relais.rb\` alone |"
           } >> "$GITHUB_STEP_SUMMARY"
 
   # The release's last manual step, retired. The tap formula was bumped by
@@ -412,24 +412,20 @@ jobs:
   publish-tap:
     name: publish to the homebrew tap
     needs: [guard, publish]
+    outputs:
+      wrote: ${{ steps.push.outputs.wrote }}
     # Keyed on the ref being a TAG, so a workflow_dispatch against an
     # existing tag can resume this too. The
     # push step's nothing-to-commit path makes that resume a no-op when the
     # tap already carries the version.
     #
     #
-    # bump-tap.py REWRITES `Formula/relais.rb` (seeded in the tap); it does
-    # not create one, and it asserts four url/sha pairs are present rather
-    # than hoping a sed matched. Every tag publishes, as amont's release
-    # does: the variable gate this job waited behind kept the tap at 0.1.1
-    # through v0.9.0 although the deploy key was in place.
-    #
-    # Off while the rename window is open (relais-modularise t34): the
-    # archives are `greenlift-*` now, and rewriting `Formula/relais.rb` to
-    # them would switch every `brew upgrade` machine to greenlift before its
-    # state is migrated. urban-timber moves the formula and turns this job,
-    # and `verify-brew` with it, back on.
-    if: false
+    # packaging/homebrew/greenlift.rb is the formula's source (greengate's
+    # pattern); bump-tap.py rewrites its version and four url/sha pairs and
+    # asserts they are present rather than hoping a sed matched. The tap's
+    # Formula/relais.rb and formula_renames.json are not touched here:
+    # the machine cut (relais-modularise raw-fabric) adds the rename after
+    # `greenlift migrate`, so no `brew update` moves a machine early.
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -460,27 +456,48 @@ jobs:
           GIT_SSH_COMMAND="ssh -i ~/.ssh/tap_key -o IdentitiesOnly=yes" \
             git clone --depth 1 git@github.com:fredericrous/homebrew-tap.git tap
 
-      - name: Rewrite the formula
+      # Never lower the tap: a resumed OLD release would copy its formula
+      # over a newer one. The tap's own formula is the authority, read before
+      # anything overwrites it.
+      - name: Is the tap already newer
+        id: order
         run: |
           set -euo pipefail
-          python3 scripts/bump-tap.py "$VERSION" SHA256SUMS tap/Formula/relais.rb
-          ruby -c tap/Formula/relais.rb
+          answer=$(python3 -I scripts/release_order.py tap "$VERSION" tap/Formula/greenlift.rb)
+          if [ "$answer" = keep ]; then
+            echo "current=false" >> "$GITHUB_OUTPUT"
+            echo "### Homebrew tap left at a newer version" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Rewrite the formula
+        if: steps.order.outputs.current == 'true'
+        run: |
+          set -euo pipefail
+          cp packaging/homebrew/greenlift.rb tap/Formula/greenlift.rb
+          python3 -I scripts/bump-tap.py "$VERSION" SHA256SUMS tap/Formula/greenlift.rb
+          ruby -c tap/Formula/greenlift.rb
 
       - name: Push
+        id: push
+        if: steps.order.outputs.current == 'true'
         run: |
           set -euo pipefail
           cd tap
-          if git diff --quiet; then
+          git add -A -- Formula
+          if git diff --cached --quiet; then
             echo "the tap already carries $VERSION — nothing to publish"
+            echo "wrote=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Formula/relais.rb
           git commit -m "chore: greenlift $VERSION"
           git push origin HEAD
+          echo "wrote=true" >> "$GITHUB_OUTPUT"
           echo "### Published to the homebrew tap" >> "$GITHUB_STEP_SUMMARY"
-          echo "\`brew upgrade fredericrous/tap/relais\` — v$VERSION" >> "$GITHUB_STEP_SUMMARY"
+          echo "\`brew install fredericrous/tap/greenlift\` — v$VERSION" >> "$GITHUB_STEP_SUMMARY"
 
   # The only thing anywhere that runs the formula.
   #
@@ -507,7 +524,7 @@ jobs:
   verify-brew:
     name: brew can install what was published
     needs: [guard, publish-tap]
-    if: github.ref_type == 'tag'
+    if: github.ref_type == 'tag' && needs.publish-tap.outputs.wrote == 'true'
     # macOS because that is where nearly every brew user of this tool is, and
     # because the bottle-less formula builds from the darwin release asset —
     # the same bytes an actual user downloads.
@@ -525,21 +542,26 @@ jobs:
         run: |
           set -euo pipefail
           brew tap fredericrous/tap
-          brew install fredericrous/tap/relais
+          brew install fredericrous/tap/greenlift
 
       - name: The installed binaries are the version just published
         run: |
           set -euo pipefail
           greenlift --version | tee /tmp/v
           grep -qx "greenlift $VERSION" /tmp/v
+          # The relais copy is the same build, a copy and not a link.
+          relais --version | tee /tmp/v2
+          grep -q "$VERSION" /tmp/v2
+          test -f "$(brew --prefix greenlift)/bin/relais"
+          test ! -L "$(brew --prefix greenlift)/bin/relais"
 
       # The formula's own test block, which is the only place the INSTALLED
       # artifact is exercised — and which referenced the departed binary too,
       # so it would have failed for the same reason had anyone run it.
       - name: brew test
-        run: brew test fredericrous/tap/relais
+        run: brew test fredericrous/tap/greenlift
 
       - name: Say so
         run: |
           echo "### brew install verified" >> "$GITHUB_STEP_SUMMARY"
-          echo "\`brew install fredericrous/tap/relais\` produces v$VERSION" >> "$GITHUB_STEP_SUMMARY"
+          echo "\`brew install fredericrous/tap/greenlift\` produces v$VERSION" >> "$GITHUB_STEP_SUMMARY"

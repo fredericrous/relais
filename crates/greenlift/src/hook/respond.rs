@@ -694,6 +694,11 @@ fn append_journal_capped(
     max_bytes: u64,
 ) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
+        // The journal is best effort: it never creates the greenlift
+        // directory on a machine whose relais state is not migrated yet.
+        if greenlift_core::paths::unmigrated_beside(parent) {
+            return Ok(());
+        }
         std::fs::create_dir_all(parent)?;
     }
     let mut file = open_owner_only(path)?;
@@ -2205,6 +2210,22 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[test]
+    fn append_journal_leaves_an_unmigrated_machine_alone() {
+        let home = greenlift_core::test_support::temp_dir("hook-journal-unmigrated");
+        std::fs::create_dir_all(home.join("state/relais")).expect("old state");
+        let path = home.join("state/greenlift/hook_journal.jsonl");
+        append_journal(&path, &serde_json::json!({"k": 1})).expect("skipped, not failed");
+        assert!(
+            !home.join("state/greenlift").exists(),
+            "migrate refuses a greenlift directory that ran first"
+        );
+        // Once migrated (the directory exists), it writes.
+        std::fs::create_dir_all(home.join("state/greenlift")).expect("new state");
+        append_journal(&path, &serde_json::json!({"k": 2})).expect("written");
+        assert!(path.is_file());
+    }
+
     #[test]
     fn append_journal_creates_an_owner_only_file() {
         use std::os::unix::fs::PermissionsExt;

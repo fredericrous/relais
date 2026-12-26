@@ -323,7 +323,8 @@ fn a_running_orchestrator_is_refused_and_nothing_moves() {
         lines
             .err
             .iter()
-            .any(|line| line.contains("`relais orchestrator stop`")),
+            .any(|line| line.contains("greenlift orchestrator stop")
+                && line.contains("GREENLIFT_STATE_DIR=")),
         "{:?}",
         lines.err
     );
@@ -528,7 +529,8 @@ fn a_resumed_migrate_checks_the_moved_state_for_live_work() {
         lines
             .err
             .iter()
-            .any(|line| line.contains("`relais orchestrator stop`")),
+            .any(|line| line.contains("greenlift orchestrator stop")
+                && line.contains("GREENLIFT_STATE_DIR=")),
         "{:?}",
         lines.err
     );

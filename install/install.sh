@@ -1,7 +1,7 @@
 #!/bin/sh
 # Install the greenlift binary. Nothing else.
 #
-#   curl -fsSL https://raw.githubusercontent.com/fredericrous/relais/main/install/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/greenharness/greenlift/main/install/install.sh | sh
 #
 # It downloads a checksum-verified binary, puts it on your PATH, and tells you
 # what to run next. Nothing else: it writes no policy, grants no trust and
@@ -13,7 +13,7 @@
 # does, including a minimal CI image with no bash.
 set -eu
 
-REPO="fredericrous/relais"
+REPO="greenharness/greenlift"
 # `$HOME/.local/bin` by default: the conventional per-user location, already on
 # PATH in most shells, and writable without sudo.
 BIN_DIR="${GREENLIFT_BIN_DIR:-$HOME/.local/bin}"
@@ -54,7 +54,7 @@ target() {
             if ldd --version 2>&1 | grep -qi musl; then libc=musl; else libc=gnu; fi
             case "$arch" in
                 x86_64|amd64)  echo "x86_64-unknown-linux-$libc" ;;
-                aarch64|arm64) [ "$libc" = "musl" ] && die "no aarch64 musl build yet — build from source with cargo install --git https://github.com/fredericrous/relais"
+                aarch64|arm64) [ "$libc" = "musl" ] && die "no aarch64 musl build yet — build from source with cargo install --git https://github.com/greenharness/greenlift"
                                echo "aarch64-unknown-linux-gnu" ;;
                 *) die "unsupported architecture: $arch" ;;
             esac
