@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/t69-killed-probe-leaves-no-git
 repos: [relais]
 adrs: []
@@ -141,9 +141,11 @@ shows), as `/bin/sh` with `perl` (already used by `programme_watch.rs`) for
 
 ## Implementation review
 
-- implementation-review (opus, 3 rounds): code approved; its last two findings were this section and a table cell, fixed here.
-- backend (sonnet): approve; `deliberate:` no test of reap's own spawn, one call to the function drive's tests cover.
-- lang:rust, unix (sonnet): approve; leftovers of a cancel are said, one prefix.
-- Carried: no feature file states this rule; Linux, Windows and a full suite have not run.
+2026-12-26, on the rebased tree; round 1, a delta and a confirming delta.
+
+- implementation-review (opus): approve-with-changes; every finding fixed, the last one being this section. 252k tokens, 166 s.
+- backend (sonnet): approve; SIGTERM before SIGKILL, a test of the refusal's wiring, a loaded measure of the test wall. 131k, 190 s.
+- lang:rust (sonnet): approve; `describe` wording, the grace's doc. 136k, 84 s.
+- unix (sonnet): approve; SIGTERM first, who is asked said exactly. 154k, 161 s.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=c5e543384b47 -->
