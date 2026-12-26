@@ -285,7 +285,12 @@ mod tests {
         let gate = Gate::new(4);
         let programme = Programme::load(&gate, &root.join("home/docs/programmes/m")).unwrap();
         programme
-            .standings(&gate, None, noon(date))
+            .standings(
+                &gate,
+                None,
+                &crate::programme::waits::Waits::default(),
+                noon(date),
+            )
             .unwrap()
             .remove("h")
             .unwrap()
