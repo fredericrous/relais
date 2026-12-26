@@ -9,12 +9,15 @@ use greenlift_programme::programme::drive::{
     main_red_detail, main_red_key, main_red_prefix, short_sha, Event, EventKind, MainRedNote,
     RedMain,
 };
-use greenlift_programme::programme::load::{origin_project_mode, ProjectMode};
+use greenlift_programme::programme::load::{origin_project_mode, ProgrammeError, ProjectMode};
 use greenlift_programme::programme::main_ci::{guard_setting, CacheWrites, GuardSource, Verdict};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
+
+/// How a budget cut in the guard is named.
+const CHECK_STEP: &str = "the main-red check";
 
 impl Pass<'_> {
     /// The marker as it parses; an empty or unparsable one reads as absent,
@@ -174,7 +177,12 @@ impl Pass<'_> {
         let mut red: BTreeSet<String> = BTreeSet::new();
         for repo in &repos {
             let dir = guard.root.join(repo);
-            let verdict = guard.ci.verdict(&dir, self.cache_writes());
+            let verdict = guard.ci.verdict(self.gate, &dir, self.cache_writes());
+            // A signal also ends `gh`, so what was read says nothing: write
+            // nothing for it.
+            if (self.interrupted)() {
+                break;
+            }
             guard
                 .reads
                 .borrow_mut()
@@ -200,6 +208,7 @@ impl Pass<'_> {
                 }
             }
         }
+        self.gate.note_cut_at(CHECK_STEP);
         if red.is_empty() {
             return;
         }
@@ -231,7 +240,8 @@ impl Pass<'_> {
         }
         let verdict = guard
             .ci
-            .verdict(&guard.root.join(repo), self.cache_writes());
+            .verdict(self.gate, &guard.root.join(repo), self.cache_writes());
+        self.gate.note_cut_at(CHECK_STEP);
         guard
             .reads
             .borrow_mut()
@@ -388,16 +398,23 @@ impl Pass<'_> {
             }
         }
         if !self.dry_run {
-            let filed = self
-                .guard_dir()
-                .join(format!("{}.filed", guard.ci.repo_key(dir)));
-            match std::fs::remove_file(&filed) {
-                Err(error) if error.kind() != std::io::ErrorKind::NotFound => eprintln!(
-                    "greenlift: {}: could not remove {}: {error}",
-                    self.slug,
-                    filed.display()
-                ),
-                _ => {}
+            match self.filed_path(guard, dir) {
+                Ok(filed) => match std::fs::remove_file(&filed) {
+                    Err(error) if error.kind() != std::io::ErrorKind::NotFound => eprintln!(
+                        "greenlift: {}: could not remove {}: {error}",
+                        self.slug,
+                        filed.display()
+                    ),
+                    _ => {}
+                },
+                // The marker stays; a later green pass removes it.
+                Err(error) => {
+                    if !(self.interrupted)() {
+                        self.announce(&format!(
+                            "{repo}: repair marker kept ({error}); the next pass looks again"
+                        ));
+                    }
+                }
             }
         }
         self.set_marker("main_ci_unread", repo, None);
@@ -406,6 +423,23 @@ impl Pass<'_> {
             .as_ref()
             .map(|text| format!("{repo}: main suspect: {text}"));
         self.say_once("main_suspect", repo, suspect.as_deref(), line.as_deref());
+    }
+
+    /// The repository's shared `.filed` marker.
+    fn filed_path(&self, guard: &Guard<'_>, dir: &Path) -> Result<PathBuf, ProgrammeError> {
+        let key = guard.ci.repo_key(self.gate, dir)?;
+        Ok(self.guard_dir().join(format!("{key}.filed")))
+    }
+
+    /// git did not say whether a repair exists, so none is filed and the
+    /// next pass asks again. Returns the summary's repair word.
+    fn repair_unanswered(&self, repo: &str, error: &ProgrammeError) -> String {
+        if !(self.interrupted)() {
+            self.announce(&format!(
+                "{repo}: repair not filed ({error}); the next pass looks again"
+            ));
+        }
+        format!("not filed ({error})")
     }
 
     /// How many repair runs for this red ended without a `DONE`.
@@ -519,13 +553,21 @@ impl Pass<'_> {
         since9: &str,
         jobs: &[String],
     ) -> String {
-        let path = self
-            .guard_dir()
-            .join(format!("{}.filed", guard.ci.repo_key(dir)));
+        let path = match self.filed_path(guard, dir) {
+            Ok(path) => path,
+            Err(error) => return self.repair_unanswered(repo, &error),
+        };
         if let Some(found) = self.current_marker(&path, since9) {
             return found.said();
         }
-        let existing = guard.ci.existing_repair(dir, since9, jobs);
+        let existing = match guard.ci.existing_repair(self.gate, dir, since9, jobs) {
+            Ok(existing) => existing,
+            Err(error) => return self.repair_unanswered(repo, &error),
+        };
+        // A signal ends `gh pr list` too, which reads as "no open PR".
+        if (self.interrupted)() {
+            return "not filed (interrupted)".to_string();
+        }
         if self.dry_run {
             return existing.unwrap_or_else(|| {
                 self.report

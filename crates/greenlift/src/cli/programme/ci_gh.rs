@@ -8,6 +8,8 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use greenlift_programme::programme::gitgate::Gate;
+use greenlift_programme::programme::load::{git_answer, ProgrammeError};
 use greenlift_programme::programme::main_ci::{
     parse_github_remote, parse_jobs, parse_runs, CiSource, Job, OpenPr, RepoRef, WorkflowRun,
 };
@@ -252,34 +254,41 @@ impl GhCiSource {
     }
 }
 
-fn git_line(repo_dir: &Path, args: &[&str]) -> Option<String> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(repo_dir)
-        .args(args)
-        .stdin(Stdio::null())
-        .output()
-        .ok()?;
-    output
-        .status
-        .success()
-        .then(|| String::from_utf8_lossy(&output.stdout).trim().to_string())
+/// Why [`repo_ref_for`] names no repository.
+#[derive(Debug)]
+pub(crate) enum RepoRefError {
+    /// `origin` is absent or is not on GitHub.
+    NotGitHub(String),
+    /// git did not answer, so what `origin` is stays unknown.
+    Git(ProgrammeError),
+}
+
+impl std::fmt::Display for RepoRefError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotGitHub(what) => write!(f, "not a GitHub remote: {what}"),
+            Self::Git(error) => write!(f, "{error}"),
+        }
+    }
 }
 
 /// The GitHub repository `repo_dir`'s `origin` points at, with its default
 /// branch from `refs/remotes/origin/HEAD`, else `main`.
-pub(crate) fn repo_ref_for(repo_dir: &Path) -> Result<RepoRef, String> {
-    let url = git_line(repo_dir, &["remote", "get-url", "origin"])
-        .ok_or_else(|| format!("not a GitHub remote: {} has no origin", repo_dir.display()))?;
+pub(crate) fn repo_ref_for(gate: &Gate, repo_dir: &Path) -> Result<RepoRef, RepoRefError> {
+    // `get-url` exits 2 when there is no such remote.
+    let url = git_answer(gate, repo_dir, &["remote", "get-url", "origin"], Some(2))
+        .map_err(RepoRefError::Git)?
+        .ok_or_else(|| RepoRefError::NotGitHub(format!("{} has no origin", repo_dir.display())))?;
+    let url = url.trim();
     let (owner, name) =
-        parse_github_remote(&url).ok_or_else(|| format!("not a GitHub remote: {url}"))?;
-    let default_branch = git_line(
-        repo_dir,
-        &["symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"],
-    )
-    .and_then(|head| head.strip_prefix("origin/").map(str::to_string))
-    .filter(|branch| !branch.is_empty())
-    .unwrap_or_else(|| "main".to_string());
+        parse_github_remote(url).ok_or_else(|| RepoRefError::NotGitHub(url.to_string()))?;
+    // `symbolic-ref -q` exits 1 when `origin/HEAD` is not set.
+    let head = ["symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"];
+    let default_branch = git_answer(gate, repo_dir, &head, Some(1))
+        .map_err(RepoRefError::Git)?
+        .and_then(|head| head.trim().strip_prefix("origin/").map(str::to_string))
+        .filter(|branch| !branch.is_empty())
+        .unwrap_or_else(|| "main".to_string());
     Ok(RepoRef {
         owner,
         name,
@@ -298,7 +307,7 @@ mod tests {
 
     use greenlift_programme::programme::main_ci::{CiSource, OpenPr, RepoRef};
 
-    use super::{drain, repo_ref_for, run_timed, GhCiSource, DEFAULT_TIMEOUT};
+    use super::{drain, repo_ref_for, run_timed, Gate, GhCiSource, RepoRefError, DEFAULT_TIMEOUT};
 
     const RUNS: &str =
         include_str!("../../../../greenlift-programme/tests/fixtures/main_ci/runs.json");
@@ -452,7 +461,8 @@ mod tests {
         let dir = scratch("repo");
         git(&dir, &["init", "-q"]);
         git(&dir, &["remote", "add", "origin", "git@github.com:o/r.git"]);
-        let found = repo_ref_for(&dir).unwrap();
+        let gate = Gate::new(1);
+        let found = repo_ref_for(&gate, &dir).unwrap();
         assert_eq!((found.owner.as_str(), found.name.as_str()), ("o", "r"));
         assert_eq!(found.default_branch, "main");
         git(
@@ -463,7 +473,7 @@ mod tests {
                 "refs/remotes/origin/trunk",
             ],
         );
-        assert_eq!(repo_ref_for(&dir).unwrap().default_branch, "trunk");
+        assert_eq!(repo_ref_for(&gate, &dir).unwrap().default_branch, "trunk");
     }
 
     #[test]
@@ -474,7 +484,16 @@ mod tests {
             &dir,
             &["remote", "add", "origin", "https://gitlab.com/o/r.git"],
         );
-        let error = repo_ref_for(&dir).unwrap_err();
+        let error = repo_ref_for(&Gate::new(1), &dir).unwrap_err().to_string();
         assert!(error.starts_with("not a GitHub remote"), "{error}");
+    }
+
+    #[test]
+    fn no_origin_is_not_a_github_remote() {
+        let dir = scratch("no-origin");
+        git(&dir, &["init", "-q"]);
+        let error = repo_ref_for(&Gate::new(1), &dir).unwrap_err();
+        assert!(matches!(error, RepoRefError::NotGitHub(_)), "{error}");
+        assert!(error.to_string().contains("has no origin"), "{error}");
     }
 }

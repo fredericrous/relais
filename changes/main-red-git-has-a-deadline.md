@@ -1,0 +1,1 @@
+The git calls of the main-red check are now time-limited: 30 s each, within the pass's wall for its reads. A git that gives no answer is no longer read as "no repair ticket": the pass says `repair not filed (...)`, keeps the tickets held back and looks again on the next pass.

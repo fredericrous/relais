@@ -4429,6 +4429,7 @@ mod tests {
         let programme_error = super::super::programme_error;
         let stopped = programme_error(ProgrammeError::Interrupted {
             repo: PathBuf::from("/r"),
+            command: None,
         });
         assert!(eligible::cut_by_signal(&stopped));
         let failed = programme_error(ProgrammeError::Git {

@@ -1,7 +1,7 @@
 use super::super::gitgate::{Gate, ReadKey};
 use super::super::model::MAP_FILE;
 use super::{programme_path, read_error, ProgrammeError, GIT_TIMEOUT};
-use greenlift_core::procs::{Ended, ProcessEnd, RunError};
+use greenlift_core::procs::{Captured, Ended, ProcessEnd, RunError};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -176,6 +176,90 @@ pub(super) fn git_stdout(
         command.args(args);
         greenlift_core::procs::run_with_timeout(command, wall, None, cancel())
     })
+}
+
+/// What `git <args>` answers in `repo`, for a command whose caller must
+/// tell "no" from no answer: what it printed on exit 0, `None` on the status
+/// `no`, and an error that names the command for everything else.
+pub fn git_answer(
+    gate: &Gate,
+    repo: &Path,
+    args: &[&str],
+    no: Option<i32>,
+) -> Result<Option<String>, ProgrammeError> {
+    let command = one_line(&format!("git {}", args.join(" ")));
+    let end = run_git_ended(gate, repo, |wall| {
+        #[cfg(test)]
+        gate.note_spawn(args);
+        let mut git = greenlift_core::git::git_command(repo);
+        git.args(args);
+        greenlift_core::procs::run_with_timeout(git, wall, None, cancel())
+    })
+    .map_err(|error| naming(error, &command))?;
+    answer_of(repo, &command, no, end)
+}
+
+/// [`git_answer`]'s reading of how `command` ended.
+fn answer_of(
+    repo: &Path,
+    command: &str,
+    no: Option<i32>,
+    end: ProcessEnd,
+) -> Result<Option<String>, ProgrammeError> {
+    let answers = |code: i32| code == 0 || Some(code) == no;
+    let why = match (end.ended, end.captured) {
+        (Ended::Exited(code), Captured::Complete) if answers(code) => {
+            return Ok((code == 0).then_some(end.stdout));
+        }
+        (Ended::Exited(code), Captured::Partial { detail }) if answers(code) => {
+            format!("output cut short: {}", one_line(&detail))
+        }
+        (ended, _) => {
+            let said = one_line(&end.stderr);
+            if said.is_empty() {
+                ended.describe()
+            } else {
+                format!("{}: {said}", ended.describe())
+            }
+        }
+    };
+    Err(ProgrammeError::Git {
+        repo: repo.to_path_buf(),
+        detail: format!("{command}: {why}"),
+    })
+}
+
+/// `error` with `command` in its message; a cut and a signal keep their kind.
+fn naming(error: ProgrammeError, command: &str) -> ProgrammeError {
+    let named = Some(command.to_string());
+    match error {
+        ProgrammeError::OutOfTime { repo, .. } => ProgrammeError::OutOfTime {
+            repo,
+            command: named,
+        },
+        ProgrammeError::Interrupted { repo, .. } => ProgrammeError::Interrupted {
+            repo,
+            command: named,
+        },
+        ProgrammeError::Git { repo, detail } => ProgrammeError::Git {
+            repo,
+            detail: format!("{command}: {}", one_line(&detail)),
+        },
+        ProgrammeError::OutOfFiles { repo } => ProgrammeError::Git {
+            repo,
+            detail: format!("{command}: too many open files"),
+        },
+        other @ (ProgrammeError::Read { .. } | ProgrammeError::Layout { .. }) => other,
+    }
+}
+
+fn one_line(text: &str) -> String {
+    let lines: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    lines.join(" ")
 }
 
 /// The full id of a git object: 40 (SHA-1) or 64 (SHA-256) hex digits. A
@@ -361,9 +445,11 @@ pub(super) fn run_git_ended(
     gate.run(walled, out_of_files).map_err(|why| match why {
         Unanswered::Cut => ProgrammeError::OutOfTime {
             repo: repo.to_path_buf(),
+            command: None,
         },
         Unanswered::Interrupted => ProgrammeError::Interrupted {
             repo: repo.to_path_buf(),
+            command: None,
         },
         Unanswered::Failed(error) => run_failed(repo, &error),
     })
@@ -438,5 +524,76 @@ pub fn main_checkout(gate: &Gate, dir: &Path) -> Result<PathBuf, ProgrammeError>
     match common.parent() {
         Some(parent) if is_dot_git => Ok(parent.to_path_buf()),
         _ => Ok(common),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use greenlift_core::procs::GroupKill;
+
+    fn ended(ended: Ended, stderr: &str) -> ProcessEnd {
+        ProcessEnd {
+            ended,
+            stdout: "out\n".to_string(),
+            stderr: stderr.to_string(),
+            group: GroupKill::NothingLeft,
+            captured: Captured::Complete,
+        }
+    }
+
+    fn read(end: ProcessEnd) -> Result<Option<String>, ProgrammeError> {
+        answer_of(Path::new("/r"), "git grep -l x", Some(1), end)
+    }
+
+    #[test]
+    fn exit_0_and_the_named_status_are_the_only_answers() {
+        assert_eq!(
+            read(ended(Ended::Exited(0), "")).unwrap().as_deref(),
+            Some("out\n")
+        );
+        assert_eq!(read(ended(Ended::Exited(1), "")).unwrap(), None);
+        for (end, why) in [
+            (Ended::Exited(128), "exit 128"),
+            (Ended::TimedOut, "timed out"),
+            (Ended::Signalled, "no exit status"),
+            (Ended::Cancelled, "cancelled"),
+        ] {
+            let error = read(ended(end, "")).unwrap_err().to_string();
+            assert_eq!(error, format!("git failed in /r: git grep -l x: {why}"));
+        }
+    }
+
+    #[test]
+    fn an_output_cut_short_is_no_answer() {
+        for code in [0, 1] {
+            let mut end = ended(Ended::Exited(code), "");
+            end.captured = Captured::Partial {
+                detail: "a pipe stayed open".to_string(),
+            };
+            let error = read(end).unwrap_err().to_string();
+            assert!(error.contains("output cut short"), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_several_line_stderr_is_one_line_naming_the_command() {
+        let end = ended(Ended::Exited(128), "fatal: a\n  hint: b\n\n");
+        assert_eq!(
+            read(end).unwrap_err().to_string(),
+            "git failed in /r: git grep -l x: exit 128: fatal: a hint: b"
+        );
+    }
+
+    #[test]
+    fn a_cut_keeps_its_kind_and_names_the_command() {
+        let gate = Gate::new(1).budgeted(Duration::ZERO);
+        let args = ["remote", "get-url", "origin"];
+        let error = git_answer(&gate, Path::new("/r"), &args, None).unwrap_err();
+        assert!(error.is_out_of_time(), "{error}");
+        assert_eq!(
+            error.to_string(),
+            "git failed in /r: git remote get-url origin: out of time"
+        );
     }
 }

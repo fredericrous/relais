@@ -55,10 +55,14 @@ pub enum ProgrammeError {
     /// The git gate's budget refused the process or cut it short.
     OutOfTime {
         repo: PathBuf,
+        /// The git command, when the caller's message names it.
+        command: Option<String>,
     },
     /// A signal the command defers came, so the read stopped.
     Interrupted {
         repo: PathBuf,
+        /// As for [`Self::OutOfTime`].
+        command: Option<String>,
     },
 }
 
@@ -94,11 +98,37 @@ impl std::fmt::Display for ProgrammeError {
             Self::OutOfFiles { repo } => {
                 write!(f, "git failed in {}: too many open files", repo.display())
             }
-            Self::OutOfTime { repo } => {
+            Self::OutOfTime {
+                repo,
+                command: None,
+            } => {
                 write!(f, "git cut in {}: out of time", repo.display())
             }
-            Self::Interrupted { repo } => {
+            Self::OutOfTime {
+                repo,
+                command: Some(command),
+            } => {
+                write!(
+                    f,
+                    "git failed in {}: {command}: out of time",
+                    repo.display()
+                )
+            }
+            Self::Interrupted {
+                repo,
+                command: None,
+            } => {
                 write!(f, "git stopped in {}: interrupted", repo.display())
+            }
+            Self::Interrupted {
+                repo,
+                command: Some(command),
+            } => {
+                write!(
+                    f,
+                    "git failed in {}: {command}: interrupted",
+                    repo.display()
+                )
             }
         }
     }
