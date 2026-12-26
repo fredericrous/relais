@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/noble-dingo-reap-all-exit-code-has-no-test-for-a-failed-list
 repos: [relais]
 adrs: []
@@ -69,13 +69,16 @@ Unchanged. Two tests are added:
 
 ## Phases
 
-- [ ] Phase 1 — the parameter and the unit test:
+- [x] Phase 1 — the parameter and the unit test:
   `crates/greenlift/src/cli/programme/reap.rs`; the wrapper test:
   `crates/greenlift/tests/programme_repos.rs`; the ticket's Resolution:
   `docs/programmes/fleet-orchestrator/noble-dingo-reap-all-exit-code-has-no-test-for-a-failed-list.md`
 
 ## Decision log
 
+- 2026-12-26 — test 1 lists a healthy `beta` after `alpha` (codex's finding),
+  because one repository alone cannot show a later success clearing the
+  failure.
 - 2026-12-26 — the listing is a parameter instead of a test-only failpoint
   in `greenlift-programme`, because its `OUT_OF_FILES` switch is
   `cfg(test)` of that crate and per thread, and `programmes_of` reads linked
@@ -83,16 +86,29 @@ Unchanged. Two tests are added:
 
 ## Verification
 
-- `cargo test -p greenlift --bin greenlift reap` and
-  `cargo test -p greenlift --test programme_repos reap` → pass, and each
-  output names its new test (both names contain `reap`) → pending
+- `cargo test -p greenlift --bin greenlift reap` → passes and names
+  `a_reap_that_skips_a_checkout_for_too_many_open_files_fails` → 19 passed,
+  that test among them.
+- `cargo test -p greenlift --test programme_repos reap` → passes and names
+  `a_reap_whose_listing_of_one_repository_fails_exits_1` → 4 passed, that
+  test among them. It runs the real binary: exit 1.
 - Mutation A: drop `failed = true` in `list_maps`' `Err` arm → test 1 fails
-  with exit 0 → pending
+  → failed with exit 0 in place of 1; test 2 passed.
 - Mutation B: drop `|| !listed.out_of_files.is_empty()` → test 2 fails →
-  pending
+  failed with `Accepted` in place of `OperationalFailure`; test 1 passed.
+- Mutation C: `failed =` for `failed |=` → test 1 fails, because `beta`
+  clears `alpha`'s failure → failed with exit 0 in place of 1; test 2 passed.
+- Each mutation was applied alone, and the file was restored byte for byte.
+
+## Implementation review
+
+- implementation-review: approve, no finding; asked for mutation C in the Verification, added. 93k tokens, 26 s.
+- backend: approve, no finding. 71k tokens, 44 s.
+- lang:rust: approve, no finding. 48k tokens, 22 s.
 
 ## Outcome
 
-Pending.
+Both tests are in, and `reap --all` behaves as before. The change was made by
+hand, not through a relais run: two tests and one parameter.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix,codex body-sha=be7c40ead2f9 -->
