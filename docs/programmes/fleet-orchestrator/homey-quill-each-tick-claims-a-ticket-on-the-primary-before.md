@@ -20,9 +20,18 @@ cluster launch records the day on the row and releases it (t55's D3, now
 across two ticks). A primary that cannot be read: the pass starts, resumes and
 folds nothing and says so once per outage.
 
-Both nodes then need the private build with `shared_state = "external"`, the
-homelab tick its grant (homelab an-t152) and the Mac the operator door (homelab
-an-t151): do not switch a node before both are closed. `machine.toml` holds the
+The ticket key a tick claims under is equal on every node: `claim::repo_key`
+hashes the local checkout path today, so two hosts would give one ticket two
+keys and both could start it. Derive it from what every node shares (the
+repository's identity and the ticket id), with a test where two checkout paths
+give one key.
+
+Both nodes then need relais v0.124.0 or later (the fleet rows; every node, before
+the first `claim_event`), the private build with `shared_state = "external"`,
+the homelab tick an operator identity for its heartbeat, day-spend and switch
+calls ([tough-jar](tough-jar-the-homelab-tick-has-an-operator-identity-on-the.md);
+homelab an-t152 grants task principals only) and the Mac the operator door
+(homelab an-t151): do not switch a node before all are closed. `machine.toml` holds the
 person's trust grants and agents are refused it: if no `relais` verb writes
 `shared_state`, the switch on the Mac is a `hitl` ticket with the exact lines.
 
@@ -34,5 +43,6 @@ person's trust grants and agents are refused it: if no `relais` verb writes
 ## Answer looks like
 
 `cargo test -p relais --test fleet_claim` passes: two ticks on one `FakeState`
-start each ready ticket once, the Mac tick defers only as written above, and a
-tick whose state is unreachable starts nothing.
+start each ready ticket once, the Mac tick defers only as written above, a
+tick whose state is unreachable starts nothing, and two checkout paths of one
+repository claim one ticket under one key.
