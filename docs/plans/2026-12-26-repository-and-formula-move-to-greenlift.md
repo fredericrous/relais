@@ -12,7 +12,7 @@ plan-id: p-01MASQK2DJ5A38H7FZFHNAT34G
 
 👉 **Decide:** none — approved by the programme's approval (ticket session, ADR-0080).
 📍 relais, homebrew-tap, relais-fabric · 3 phases · next: Phase 1. Panel: architect, backend, lang:rust, platform, po, tui, unix (sonnet).
-**Changed by review:** no rename entry or `relais.rb` removal until raw-fabric; consumer `uses:` repoints; staged-index tap push and never-lower guard.
+**Changed by review:** no rename entry or `relais.rb` removal until raw-fabric; staged-index tap push and never-lower guard.
 **Verdicts:** round 1 6 approve-with-changes, tui rework; round 2 all approve-with-changes; words 377 → 801.
 
 ## Goal
