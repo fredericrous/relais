@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use greenlift_core::procs::terminal;
-use greenlift_programme::programme::graph::{self, Window};
+use greenlift_programme::programme::graph::{self, Nav, Window};
 use greenlift_programme::programme::render::GlyphSet;
 
 use super::view::{self, Step, View};
@@ -74,6 +74,10 @@ impl Problem {
     }
 }
 
+/// What a composed screen holds: its rows, and the window and cursor map
+/// of the graph it drew, if it drew one.
+type Composed = (Vec<Vec<graph::Cell>>, Option<Window>, Option<Nav>);
+
 /// What the screen shows, as rows of cells, and the window it drew; a notice
 /// the last key left takes the last row, whichever screen is drawn.
 fn compose(
@@ -82,15 +86,15 @@ fn compose(
     view: &View,
     size: (usize, usize),
     glyphs: GlyphSet,
-) -> (Vec<Vec<graph::Cell>>, Option<Window>) {
-    let (mut rows, window) = compose_screen(loaded, problem, view, size, glyphs);
+) -> Composed {
+    let (mut rows, window, nav) = compose_screen(loaded, problem, view, size, glyphs);
     if let Some(notice) = view.notice() {
         // A one-row screen keeps a load failure's header over the notice.
         if size.1 >= 2 || problem.is_none() {
             view::put_notice(&mut rows, notice, size.0, size.1);
         }
     }
-    (rows, window)
+    (rows, window, nav)
 }
 
 fn compose_screen(
@@ -99,14 +103,14 @@ fn compose_screen(
     view: &View,
     size: (usize, usize),
     glyphs: GlyphSet,
-) -> (Vec<Vec<graph::Cell>>, Option<Window>) {
+) -> Composed {
     let (width, height) = size;
     let Some(loaded) = loaded else {
         let cause = match problem {
             Some(Problem::Load(cause)) => cause.as_str(),
             Some(Problem::Close(_)) | None => "nothing loaded",
         };
-        return (view::failure_screen(cause, width, height), None);
+        return (view::failure_screen(cause, width, height), None, None);
     };
     match graph::frame_scrolled(
         &loaded.input,
@@ -117,17 +121,19 @@ fn compose_screen(
             scroll: view.free_left(),
             surface: graph::Surface::Live,
             fold: view.fold(),
+            selected: view.selected(),
         },
     ) {
         Err(layout) => (
             view::failure_screen(&layout.to_string(), width, height),
             None,
+            None,
         ),
-        Ok((frame, window)) => {
+        Ok(drawn) => {
             let mut rows = if view.help() {
                 view::overlay(width, height, glyphs)
             } else {
-                frame.rows
+                drawn.frame.rows
             };
             if let (Some(problem), false) = (problem, view.help()) {
                 if let Some(first) = rows.first_mut() {
@@ -135,7 +141,7 @@ fn compose_screen(
                 }
             }
             rows.truncate(height);
-            (rows, window)
+            (rows, drawn.window, drawn.nav)
         }
     }
 }
@@ -153,6 +159,8 @@ struct Viewer<'a> {
     worked: std::collections::BTreeSet<String>,
     watched: Option<Stamps>,
     window: Option<Window>,
+    /// The cursor map of the last graph drawn.
+    nav: Option<Nav>,
     screen: Screen,
     last_stat: Instant,
     last_load: Instant,
@@ -197,6 +205,7 @@ impl<'a> Viewer<'a> {
             close_failure: None,
             pending: None,
             window: None,
+            nav: None,
             screen: Screen::default(),
             last_stat: now,
             last_load: now,
@@ -217,6 +226,7 @@ impl<'a> Viewer<'a> {
                         key,
                         self.started.elapsed(),
                         self.window,
+                        self.nav.as_ref(),
                         !self.worked.is_empty(),
                     ) {
                         Step::Quit => return Some(Exit::Done),
@@ -329,7 +339,9 @@ impl<'a> Viewer<'a> {
         let Some(pane) = &self.settings.close_pane else {
             return;
         };
-        if self.closing || !self.idle.due(self.started.elapsed()) {
+        // Someone moving the cursor is reading the map: it stays open.
+        let now = self.started.elapsed();
+        if self.closing || !self.idle.due(now) || !self.view.quiet(now) {
             return;
         }
         self.closing = true;
@@ -350,14 +362,18 @@ impl<'a> Viewer<'a> {
             return None;
         }
         self.dirty = false;
-        let (rows, drew) = compose(
+        let (rows, drew, nav) = compose(
             self.loaded.as_ref(),
             self.problem.as_ref().or(self.close_failure.as_ref()),
             &self.view,
             self.screen.size(),
             self.settings.glyphs,
         );
+        if let Some(window) = drew {
+            self.view.drawn(window);
+        }
         self.window = drew.or(self.window);
+        self.nav = nav.or(self.nav.take());
         self.screen.paint(&rows, self.settings.palette).err()
     }
 }
@@ -419,8 +435,8 @@ mod tests {
     #[test]
     fn a_notice_shows_on_the_failure_screen_too() {
         let mut view = View::default();
-        view.press(Key::Follow, Duration::from_secs(1), None, false);
-        let (rows, _) = compose(None, None, &view, (40, 6), GlyphSet::Unicode);
+        view.press(Key::Follow, Duration::from_secs(1), None, None, false);
+        let (rows, _, _) = compose(None, None, &view, (40, 6), GlyphSet::Unicode);
         assert_eq!(rows.len(), 6);
         let last: String = rows[5].iter().map(|cell| cell.ch).collect();
         assert_eq!(last, "no worked ticket to follow");

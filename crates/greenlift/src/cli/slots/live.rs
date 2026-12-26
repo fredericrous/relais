@@ -157,7 +157,14 @@ impl Viewer<'_> {
                     known = true;
                     self.help = true;
                 }
-                Key::Left | Key::Right | Key::Home | Key::End | Key::Follow | Key::Fold => {}
+                Key::Up
+                | Key::Down
+                | Key::Left
+                | Key::Right
+                | Key::Home
+                | Key::End
+                | Key::Follow
+                | Key::Fold => {}
             }
         }
         if !known && !typed.bytes.is_empty() {

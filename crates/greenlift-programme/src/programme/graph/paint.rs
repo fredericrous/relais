@@ -1,11 +1,13 @@
+use std::collections::BTreeSet;
+
 use super::super::frontier::format_age;
 use super::super::render::{blank, cells, cut};
-use super::super::render::{Cell, Frame, GlyphSet, Style};
+use super::super::render::{Cell, Frame, GlyphSet, Style, Tint};
 use super::{
-    has_split, layout_folded, reach_of, short_id, Fold, Folding, GraphInput, GraphTicket, Lane,
-    Layout, LayoutError, NodeState, Placed, Reach, Slot, FOOTER_MIN_HEIGHT, GUTTER_WIDTH,
-    KEYS_HINT, LEGEND_MIN_HEIGHT, MARKS_SHOWN, MINIMAP_MIN_HEIGHT, MIN_HEIGHT, MIN_WIDTH,
-    NODE_CONTENT, NODE_WIDTH,
+    has_split, layout_folded, reach_of, short_id, Folding, GraphInput, GraphTicket, Lane, Layout,
+    LayoutError, NodeState, Placed, Reach, FOOTER_MIN_HEIGHT, GUTTER_WIDTH, KEYS_HINT,
+    LEGEND_MIN_HEIGHT, MARKS_SHOWN, MAX_NODE_WIDTH, MIN_HEIGHT, MIN_LIVE_COLUMNS, MIN_WIDTH,
+    NODE_WIDTH, PANEL_MIN_HEIGHT, PANEL_ROWS, PREFERRED_NODE_WIDTH,
 };
 
 pub(super) const UP: u8 = 1;
@@ -51,14 +53,6 @@ impl GlyphSet {
         match self {
             Self::Unicode => "›",
             Self::Ascii => ">>",
-        }
-    }
-
-    /// The first and last short id of a fold row, joined.
-    pub(super) fn range(self) -> &'static str {
-        match self {
-            Self::Unicode => "‥",
-            Self::Ascii => "..",
         }
     }
 
@@ -117,22 +111,81 @@ impl GlyphSet {
         }
     }
 
-    /// The footer's keys. A printed frame cannot fold, so it names no `c`.
-    pub(super) fn scroll_keys(self, surface: Surface, folding: Folding) -> &'static str {
-        match (self, surface, folding) {
-            (Self::Unicode, Surface::Printed, _) => "←→ scroll  f follow  q quit",
-            (Self::Unicode, Surface::Live, Folding::Off) => "←→ scroll  c fold  f follow  q quit",
-            (Self::Unicode, Surface::Live, Folding::On) => "←→ scroll  c unfold  f follow  q quit",
-            (Self::Ascii, Surface::Printed, _) => "<> scroll  f follow  q quit",
-            (Self::Ascii, Surface::Live, Folding::Off) => "<> scroll  c fold  f follow  q quit",
-            (Self::Ascii, Surface::Live, Folding::On) => "<> scroll  c unfold  f follow  q quit",
+    /// The footer's keys, cut in whole hints: `Home End`, then `f follow`,
+    /// then the `c` hint, then the moves go first; `? keys  q quit` stay.
+    /// A printed frame names no cursor and no `c`.
+    pub(super) fn footer(self, surface: Surface, folding: Folding, width: usize) -> String {
+        let items: Vec<&str> = match (self, surface) {
+            (Self::Unicode, Surface::Printed) => vec!["←→ scroll", "f follow", "q quit"],
+            (Self::Ascii, Surface::Printed) => vec!["<> scroll", "f follow", "q quit"],
+            (glyphs, Surface::Live) => vec![
+                match glyphs {
+                    Self::Unicode => "↑↓←→ move",
+                    Self::Ascii => "arrows/hjkl move",
+                },
+                "Home End",
+                match folding {
+                    Folding::On => "c show closed",
+                    Folding::Off => "c hide closed",
+                },
+                "f follow",
+                "? keys",
+                "q quit",
+            ],
+        };
+        // The order hints leave in, by index; the last ones are never dropped.
+        let drop_order: &[usize] = match surface {
+            Surface::Printed => &[0, 1],
+            Surface::Live => &[1, 3, 2, 0],
+        };
+        let mut kept = vec![true; items.len()];
+        let mut dropped = drop_order.iter();
+        loop {
+            let line = items
+                .iter()
+                .zip(&kept)
+                .filter(|(_, k)| **k)
+                .map(|(item, _)| *item)
+                .collect::<Vec<_>>()
+                .join("  ");
+            if line.chars().count() <= width {
+                return line;
+            }
+            match dropped.next() {
+                Some(&at) => kept[at] = false,
+                None => return cut_hard(&line, width),
+            }
+        }
+    }
+
+    /// A rule's line glyph.
+    fn rule(self) -> char {
+        match self {
+            Self::Unicode => '─',
+            Self::Ascii => '-',
+        }
+    }
+
+    /// What separates the parts of one line: ` · `.
+    fn dot(self) -> &'static str {
+        match self {
+            Self::Unicode => " · ",
+            Self::Ascii => " - ",
+        }
+    }
+
+    /// What stands for an empty list.
+    fn none(self) -> &'static str {
+        match self {
+            Self::Unicode => "—",
+            Self::Ascii => "-",
         }
     }
 }
 
 pub(super) fn style_of(state: NodeState) -> Style {
     match state {
-        NodeState::Worked { .. } => Style::Bold,
+        NodeState::Worked { .. } => Style::Green,
         NodeState::Ready => Style::Cyan,
         NodeState::Held => Style::Yellow,
         NodeState::Blocked => Style::Plain,
@@ -140,23 +193,38 @@ pub(super) fn style_of(state: NodeState) -> Style {
     }
 }
 
-/// A far ticket (closed or out of scope) is drawn fainter than a near one.
-pub(super) fn node_style(state: NodeState, reach: Reach) -> Style {
-    match reach {
-        Reach::Far => Style::Faint,
-        Reach::Near => style_of(state),
+/// The colour a selected node keeps.
+pub(super) fn tint_of(state: NodeState) -> Tint {
+    match state {
+        NodeState::Worked { .. } => Tint::Green,
+        NodeState::Ready => Tint::Cyan,
+        NodeState::Held => Tint::Yellow,
+        NodeState::Blocked | NodeState::Closed | NodeState::OutOfScope => Tint::Plain,
     }
 }
 
-/// One node: glyph, short id, the ids of undrawn blockers, the name, and
-/// for a worked ticket its age at the right edge. The name is cut first.
+/// A far ticket (closed or out of scope) is drawn fainter than a near one;
+/// the selected one in reverse video over its state's colour.
+pub(super) fn node_style(state: NodeState, reach: Reach, selected: bool) -> Style {
+    match (selected, reach) {
+        (true, _) => Style::Selected(tint_of(state)),
+        (false, Reach::Far) => Style::Faint,
+        (false, Reach::Near) => style_of(state),
+    }
+}
+
+/// One node `width` cells wide: glyph, short id, the ids of undrawn
+/// blockers, the name, and for a worked ticket its age at the right edge.
+/// The name is cut first; the last cell is always blank.
 pub(super) fn node_cells(
     ticket: &GraphTicket,
     state: NodeState,
     marks: &[String],
     glyphs: GlyphSet,
     style: Style,
+    width: usize,
 ) -> Vec<Cell> {
+    let content = width.saturating_sub(1);
     let mut head = format!("{} {} ", glyphs.status(state), short_id(&ticket.id));
     if !marks.is_empty() {
         head.push(glyphs.left());
@@ -176,41 +244,25 @@ pub(super) fn node_cells(
         | NodeState::OutOfScope => None,
     };
     let reserved = age.as_ref().map_or(0, |a| a.chars().count() + 1);
-    let room = NODE_CONTENT
+    let room = content
         .saturating_sub(head.chars().count())
         .saturating_sub(reserved);
     let mut text = format!("{head}{}", cut(&ticket.name, room, glyphs));
     if let Some(age) = age {
         let used = text.chars().count();
-        let gap = NODE_CONTENT.saturating_sub(used + age.chars().count());
+        let gap = content.saturating_sub(used + age.chars().count());
         text.push_str(&" ".repeat(gap.max(1)));
         text.push_str(&age);
     }
-    pad_node(cells(&cut_hard(&text, NODE_CONTENT), style))
-}
-
-pub(super) fn pad_node(mut node: Vec<Cell>) -> Vec<Cell> {
+    let mut node = cells(&cut_hard(&text, content), style);
     node.resize(
-        NODE_WIDTH,
+        width,
         Cell {
             ch: ' ',
             style: Style::Plain,
         },
     );
     node
-}
-
-/// A fold row: closed glyph, count, first and last short id.
-pub(super) fn fold_cells(fold: &Fold, glyphs: GlyphSet) -> Vec<Cell> {
-    let text = format!(
-        "{}{} {}{}{}",
-        glyphs.status(NodeState::Closed),
-        fold.members.len(),
-        fold.first,
-        glyphs.range(),
-        fold.last
-    );
-    pad_node(cells(&cut_hard(&text, NODE_CONTENT), Style::Faint))
 }
 
 pub(super) fn cut_hard(text: &str, max: usize) -> String {
@@ -239,17 +291,19 @@ pub(super) fn merged(row: [u8; GUTTER_WIDTH], run: [u8; GUTTER_WIDTH]) -> [u8; G
 /// The edge bits of one gutter, a row per body line.
 pub(super) fn gutter_masks(
     lanes: &[Lane],
-    placed: &[Placed],
+    placed: &[Option<Placed>],
     rows: usize,
 ) -> Vec<[u8; GUTTER_WIDTH]> {
     let mut grid = vec![[0u8; GUTTER_WIDTH]; rows];
+    // A lane only ever joins drawn tickets; a row is read as 0 otherwise.
+    let row_of = |i: usize| placed[i].map_or(0, |spot| spot.row);
     for (lane_at, lane) in lanes.iter().enumerate() {
         let x = 1 + lane_at;
-        let target_row = placed[lane.target].row;
+        let target_row = row_of(lane.target);
         let mut low = target_row;
         let mut high = target_row;
         for &source in &lane.sources {
-            let row = placed[source].row;
+            let row = row_of(source);
             grid[row] = merged(grid[row], hline(0, x));
             grid[row][x] |= LEFT;
             low = low.min(row);
@@ -268,8 +322,28 @@ pub(super) fn gutter_masks(
     grid
 }
 
-pub(super) fn visible_columns(width: usize) -> usize {
-    ((width + GUTTER_WIDTH) / (NODE_WIDTH + GUTTER_WIDTH)).max(1)
+/// How many columns a pane `width` wide shows when each is `node` cells.
+pub(super) fn fit(width: usize, node: usize) -> usize {
+    ((width + GUTTER_WIDTH) / (node + GUTTER_WIDTH)).max(1)
+}
+
+/// The columns a pane shows of a layout `columns` wide, and the width of
+/// each node. A printed frame cannot scroll, so it keeps as many columns as
+/// fit at [`NODE_WIDTH`]; the live view takes those that fit at
+/// [`PREFERRED_NODE_WIDTH`], but no fewer than [`MIN_LIVE_COLUMNS`] of the
+/// narrow ones. Either way the pane is then shared out, up to
+/// [`MAX_NODE_WIDTH`] a node.
+pub fn columns_and_width(width: usize, columns: usize, surface: Surface) -> (usize, usize) {
+    let narrow = fit(width, NODE_WIDTH);
+    let wanted = match surface {
+        Surface::Printed => narrow,
+        Surface::Live => fit(width, PREFERRED_NODE_WIDTH).max(narrow.min(MIN_LIVE_COLUMNS)),
+    };
+    let visible = wanted.min(columns.max(1));
+    let node = ((width + GUTTER_WIDTH) / visible)
+        .saturating_sub(GUTTER_WIDTH)
+        .clamp(NODE_WIDTH, MAX_NODE_WIDTH);
+    (visible, node)
 }
 
 pub(super) fn too_small(width: usize, height: usize) -> Frame {
@@ -294,12 +368,15 @@ pub(super) enum Follow {
     Free,
 }
 
+/// The header: the slug, then each state's count in its colour, then the
+/// keys hint. `hidden` is how many closed tickets the live view leaves out.
 pub(super) fn header(
     input: &GraphInput,
     width: usize,
     glyphs: GlyphSet,
     follow: Follow,
     surface: Surface,
+    hidden: usize,
 ) -> Vec<Cell> {
     let mut working = 0;
     let mut ready = 0;
@@ -314,38 +391,64 @@ pub(super) fn header(
             NodeState::Blocked | NodeState::OutOfScope => {}
         }
     }
-    let mut text = input.slug.clone();
+    let mut slug = input.slug.clone();
     if input.paused {
-        text.push_str(" paused");
+        slug.push_str(" paused");
     }
     if working == 0 && surface == Surface::Live {
-        text.push_str(" idle");
+        slug.push_str(" idle");
     }
-    text.push_str(&format!(
-        " {}{working} working {}{ready} ready",
-        glyphs.status(NodeState::Worked { age_secs: 0 }),
-        glyphs.status(NodeState::Ready),
-    ));
+    let mut parts: Vec<(String, Style)> = vec![
+        (slug, Style::Bold),
+        (
+            format!(
+                " {}{working} working",
+                glyphs.status(NodeState::Worked { age_secs: 0 })
+            ),
+            Style::Green,
+        ),
+        (
+            format!(" {}{ready} ready", glyphs.status(NodeState::Ready)),
+            Style::Cyan,
+        ),
+    ];
     if held > 0 {
-        text.push_str(&format!(" {}{held} held", glyphs.status(NodeState::Held)));
+        parts.push((
+            format!(" {}{held} held", glyphs.status(NodeState::Held)),
+            Style::Yellow,
+        ));
     }
-    text.push_str(&format!(
-        " {}{closed} closed",
-        glyphs.status(NodeState::Closed)
-    ));
+    let mut closed_text = format!(" {}{closed} closed", glyphs.status(NodeState::Closed));
+    if hidden > 0 {
+        closed_text.push_str(&format!(" ({hidden} hidden)"));
+    }
+    parts.push((closed_text, Style::Dim));
     if follow == Follow::Free {
-        text.push_str(match glyphs {
-            GlyphSet::Unicode => " free · f to follow",
-            GlyphSet::Ascii => " free - f to follow",
-        });
+        parts.push((
+            match glyphs {
+                GlyphSet::Unicode => " free · f to follow",
+                GlyphSet::Ascii => " free - f to follow",
+            }
+            .to_string(),
+            Style::Bold,
+        ));
     }
+    let styles: Vec<Style> = parts
+        .iter()
+        .flat_map(|(text, style)| std::iter::repeat_n(*style, text.chars().count()))
+        .collect();
+    let text: String = parts.iter().map(|(text, _)| text.as_str()).collect();
     let room = width.saturating_sub(KEYS_HINT.len());
-    let mut row = cells(&cut(&text, room, glyphs), Style::Bold);
+    let mut row: Vec<Cell> = cut(&text, room, glyphs)
+        .chars()
+        .zip(styles)
+        .map(|(ch, style)| Cell { ch, style })
+        .collect();
     row.extend(cells(KEYS_HINT, Style::Dim));
     row
 }
 
-/// The states the edge summary and the minimap name, most urgent first.
+/// The states the edge summary names, most urgent first.
 pub(super) const SUMMARY_STATES: [NodeState; 5] = [
     NodeState::Worked { age_secs: 0 },
     NodeState::Ready,
@@ -366,30 +469,18 @@ pub(super) fn summary_slot(state: NodeState) -> Option<usize> {
     }
 }
 
-/// How urgent a state is: the lower, the more urgent.
-pub(super) fn urgency(state: NodeState) -> usize {
-    match state {
-        NodeState::Worked { .. } => 0,
-        NodeState::Held => 1,
-        NodeState::Ready => 2,
-        NodeState::Blocked => 3,
-        NodeState::Closed => 4,
-        NodeState::OutOfScope => 5,
-    }
-}
-
-/// The tickets in `range` of columns, counted by [`SUMMARY_STATES`].
+/// The drawn tickets in `range` of columns, counted by [`SUMMARY_STATES`].
 pub(super) fn state_counts(
     input: &GraphInput,
     laid: &Layout,
     range: std::ops::Range<usize>,
 ) -> [usize; SUMMARY_STATES.len()] {
     let mut counts = [0; SUMMARY_STATES.len()];
-    for (i, ticket) in input.tickets.iter().enumerate() {
-        if !range.contains(&laid.placed[i].column) {
+    for (i, spot) in laid.drawn() {
+        if !range.contains(&spot.column) {
             continue;
         }
-        if let Some(slot) = summary_slot(input.state_of(ticket)) {
+        if let Some(slot) = summary_slot(input.state_of(&input.tickets[i])) {
             counts[slot] += 1;
         }
     }
@@ -460,49 +551,232 @@ pub(super) fn edge_summary(
     cells(&cut_hard(&line, width), Style::Dim)
 }
 
-/// One cell per visual column (or per bucket of them when they do not fit),
-/// each showing the most urgent state in it, with `[` `]` around the window.
-pub(super) fn minimap(
-    input: &GraphInput,
-    laid: &Layout,
-    width: usize,
-    window: std::ops::Range<usize>,
-    glyphs: GlyphSet,
-) -> Vec<Cell> {
-    let room = width.saturating_sub(2).max(1);
-    let per_cell = laid.columns.div_ceil(room).max(1);
-    let mut urgent: Vec<Option<NodeState>> = vec![None; laid.columns.div_ceil(per_cell)];
-    for (i, ticket) in input.tickets.iter().enumerate() {
-        let state = input.state_of(ticket);
-        let slot = &mut urgent[laid.placed[i].column / per_cell];
-        if slot.is_none_or(|seen| urgency(state) < urgency(seen)) {
-            *slot = Some(state);
+/// What a state is called in the detail panel.
+fn state_words(state: NodeState) -> String {
+    match state {
+        NodeState::Worked { age_secs } => format!("working {}", format_age(age_secs)),
+        NodeState::Ready => "ready".to_string(),
+        NodeState::Held => "held".to_string(),
+        NodeState::Blocked => "blocked".to_string(),
+        NodeState::Closed => "closed".to_string(),
+        NodeState::OutOfScope => "out of scope".to_string(),
+    }
+}
+
+/// `text` in lines of at most `width` characters, broken between words; a
+/// word longer than a line is broken inside.
+pub(super) fn wrap(text: &str, width: usize) -> Vec<String> {
+    let width = width.max(1);
+    let mut lines: Vec<String> = Vec::new();
+    let mut line = String::new();
+    let mut used = 0;
+    for word in text.split_whitespace() {
+        let mut chars: Vec<char> = word.chars().collect();
+        while !chars.is_empty() {
+            let need = chars.len() + usize::from(used > 0);
+            if used + need <= width {
+                if used > 0 {
+                    line.push(' ');
+                }
+                line.extend(chars.drain(..));
+                used += need;
+            } else if used > 0 {
+                lines.push(std::mem::take(&mut line));
+                used = 0;
+            } else {
+                let rest = chars.split_off(width);
+                lines.push(chars.iter().collect());
+                chars = rest;
+            }
         }
     }
-    let first = window.start / per_cell;
-    let last = (window.end.max(1) - 1) / per_cell;
-    let bracket = |ch| Cell {
-        ch,
-        style: Style::Plain,
+    if used > 0 {
+        lines.push(line);
+    }
+    lines
+}
+
+/// The links line of the panel: the ticket's in-programme blockers (a
+/// closed one marked with the closed glyph) and the tickets it blocks, each
+/// list cut to the same count with `+N` so the line fits `width`.
+fn links_line(input: &GraphInput, at: usize, width: usize, glyphs: GlyphSet) -> String {
+    let index = |id: &str| input.tickets.iter().position(|t| t.id == id);
+    let ticket = &input.tickets[at];
+    let blockers: Vec<String> = ticket
+        .blocked_by
+        .iter()
+        .filter_map(|id| index(id))
+        .map(|i| {
+            let other = &input.tickets[i];
+            let id = short_id(&other.id);
+            match input.state_of(other) {
+                NodeState::Closed => format!("{}{id}", glyphs.status(NodeState::Closed)),
+                _ => id.to_string(),
+            }
+        })
+        .collect();
+    let blocks: Vec<String> = input
+        .tickets
+        .iter()
+        .filter(|other| other.blocked_by.contains(&ticket.id))
+        .map(|other| short_id(&other.id).to_string())
+        .collect();
+    let list = |ids: &[String], shown: usize| {
+        if ids.is_empty() {
+            return glyphs.none().to_string();
+        }
+        let mut text = ids[..shown.min(ids.len())].join(" ");
+        if ids.len() > shown {
+            if shown > 0 {
+                text.push(' ');
+            }
+            text.push_str(&format!("+{}", ids.len() - shown));
+        }
+        text
     };
-    let mut row = Vec::new();
-    for (at, state) in urgent.iter().enumerate() {
-        if at == first {
-            row.push(bracket('['));
-        }
-        row.push(match state {
-            Some(state) => Cell {
-                ch: glyphs.status(*state),
-                style: style_of(*state),
-            },
-            None => bracket(' '),
-        });
-        if at == last {
-            row.push(bracket(']'));
+    let longest = blockers.len().max(blocks.len());
+    let mut line = String::new();
+    for shown in (0..=longest).rev() {
+        line = format!(
+            "  blocked by: {}   blocks: {}",
+            list(&blockers, shown),
+            list(&blocks, shown)
+        );
+        if line.chars().count() <= width {
+            break;
         }
     }
-    row.truncate(width);
-    row
+    cut_hard(&line, width)
+}
+
+/// The detail panel for the selected ticket: always [`PANEL_ROWS`] rows.
+pub(super) fn panel(
+    input: &GraphInput,
+    at: Option<usize>,
+    width: usize,
+    glyphs: GlyphSet,
+) -> Vec<Vec<Cell>> {
+    let rule = glyphs.rule();
+    let Some(at) = at else {
+        let mut rows = vec![cells(&rule.to_string().repeat(width), Style::Dim)];
+        rows.resize(PANEL_ROWS, Vec::new());
+        return rows;
+    };
+    let ticket = &input.tickets[at];
+    let state = input.state_of(ticket);
+    let title = format!("{rule} {} ", short_id(&ticket.id));
+    let fill = width.saturating_sub(title.chars().count());
+    let mut rows = vec![cells(
+        &cut_hard(&format!("{title}{}", rule.to_string().repeat(fill)), width),
+        Style::Dim,
+    )];
+    rows.push(cells(
+        &cut(
+            &format!(
+                "{} {}{}{}",
+                glyphs.status(state),
+                state_words(state),
+                glyphs.dot(),
+                ticket.id
+            ),
+            width,
+            glyphs,
+        ),
+        style_of(state),
+    ));
+    let name_width = width.saturating_sub(2);
+    let mut name = wrap(&ticket.name, name_width);
+    if name.len() > 2 {
+        // A name past two lines keeps the start of its second and says so.
+        let rest = name[1..].join(" ");
+        name.truncate(1);
+        name.push(cut(&rest, name_width, glyphs));
+    }
+    name.resize(2, String::new());
+    for line in name {
+        rows.push(cells(&format!("  {line}"), Style::Plain));
+    }
+    rows.push(cells(&links_line(input, at, width, glyphs), Style::Plain));
+    rows
+}
+
+/// A drawn node's place, for the cursor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NavNode {
+    pub id: String,
+    pub column: usize,
+    pub row: usize,
+}
+
+/// Where the cursor goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Move {
+    Up,
+    Down,
+    Left,
+    Right,
+    First,
+    Last,
+}
+
+/// Every drawn node's place in the layout (the whole layout, not only the
+/// window), the ticket a frame drew selected and the one it follows. The
+/// cursor moves over this map, so several keys read before the next frame
+/// each take a step.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Nav {
+    pub nodes: Vec<NavNode>,
+    pub selected: Option<String>,
+    pub anchor: Option<String>,
+}
+
+impl Nav {
+    /// The ticket one `to` move from `from` (the drawn selection when
+    /// `from` is not drawn); `None` when nothing lies that way.
+    pub fn step(&self, from: Option<&str>, to: Move) -> Option<String> {
+        let at = from
+            .and_then(|id| self.nodes.iter().find(|n| n.id == id))
+            .or_else(|| {
+                let id = self.selected.as_deref()?;
+                self.nodes.iter().find(|n| n.id == id)
+            })?;
+        let column_top = |column: usize| {
+            self.nodes
+                .iter()
+                .filter(|n| n.column == column)
+                .min_by_key(|n| n.row)
+        };
+        let nearest_in = |column: usize| {
+            self.nodes
+                .iter()
+                .filter(|n| n.column == column)
+                .min_by_key(|n| (n.row.abs_diff(at.row), n.row))
+        };
+        let columns: BTreeSet<usize> = self.nodes.iter().map(|n| n.column).collect();
+        let found = match to {
+            Move::Up => self
+                .nodes
+                .iter()
+                .filter(|n| n.column == at.column && n.row < at.row)
+                .max_by_key(|n| n.row),
+            Move::Down => self
+                .nodes
+                .iter()
+                .filter(|n| n.column == at.column && n.row > at.row)
+                .min_by_key(|n| n.row),
+            Move::Left => columns
+                .range(..at.column)
+                .next_back()
+                .and_then(|&c| nearest_in(c)),
+            Move::Right => columns
+                .range(at.column + 1..)
+                .next()
+                .and_then(|&c| nearest_in(c)),
+            Move::First => columns.first().and_then(|&c| column_top(c)),
+            Move::Last => columns.last().and_then(|&c| column_top(c)),
+        };
+        found.filter(|n| n.id != at.id).map(|n| n.id.clone())
+    }
 }
 
 /// Where a frame's window sits: its left column, the columns of the whole
@@ -522,17 +796,30 @@ impl Window {
 }
 
 /// How a frame is drawn beyond its pane: where the window sits, where the
-/// frame is shown, and whether far closed tickets fold.
+/// frame is shown, whether far closed tickets are hidden and which ticket
+/// the cursor is on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Draw {
+pub struct Draw<'a> {
     /// The left column of a free window; `None` follows the worked tickets.
     pub scroll: Option<usize>,
     pub surface: Surface,
     pub fold: Folding,
+    /// The ticket the cursor chose; `None`, or one not drawn, falls back to
+    /// the followed ticket, else the first drawn one.
+    pub selected: Option<&'a str>,
+}
+
+/// A frame and what the viewer needs from it: the window it drew and, on a
+/// live surface, the map the cursor moves over. A too-small pane has neither.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Drawn {
+    pub frame: Frame,
+    pub window: Option<Window>,
+    pub nav: Option<Nav>,
 }
 
 /// The frame for a pane of `width` x `height`, following the worked tickets
-/// and never folding.
+/// and never hiding.
 pub fn frame(
     input: &GraphInput,
     width: usize,
@@ -543,72 +830,102 @@ pub fn frame(
         scroll: None,
         surface: Surface::Printed,
         fold: Folding::Off,
+        selected: None,
     };
-    frame_scrolled(input, width, height, glyphs, draw).map(|(frame, _)| frame)
+    frame_scrolled(input, width, height, glyphs, draw).map(|drawn| drawn.frame)
 }
 
-// holds-until: 2027-03-31 — moved unchanged by t35; splitting the function is its own change
+// holds-until: 2027-03-31 — moved unchanged by t35, grown by the map readability plan (panel, cursor); splitting the function is its own change
 /// The frame with its window at `draw.scroll` (a free view, the header says
-/// so), or following the worked tickets when it is `None`. A printed frame
-/// never folds. The window it drew is returned beside it; a too-small pane
-/// has none.
+/// so), or following the worked tickets when it is `None`; the window moves
+/// so the selected ticket is in it. A printed frame never hides, is never
+/// centred, and has no cursor and no panel.
 pub fn frame_scrolled(
     input: &GraphInput,
     width: usize,
     height: usize,
     glyphs: GlyphSet,
-    draw: Draw,
-) -> Result<(Frame, Option<Window>), LayoutError> {
+    draw: Draw<'_>,
+) -> Result<Drawn, LayoutError> {
     if width < MIN_WIDTH || height < MIN_HEIGHT {
-        return Ok((too_small(width, height), None));
+        return Ok(Drawn {
+            frame: too_small(width, height),
+            window: None,
+            nav: None,
+        });
     }
-    let folding = match draw.surface {
-        Surface::Live => draw.fold,
-        Surface::Printed => Folding::Off,
-    };
+    let live = draw.surface == Surface::Live;
+    let folding = if live { draw.fold } else { Folding::Off };
     let reach = reach_of(input);
     let footer = height >= FOOTER_MIN_HEIGHT;
-    let visible = visible_columns(width);
-    // The legend row is known from the input alone, so it comes off the body
-    // before the layout and the minimap check.
-    let legend = height >= LEGEND_MIN_HEIGHT && has_split(input);
-    let rows_without_minimap = height - 2 - usize::from(footer) - usize::from(legend);
-    let (laid, with_minimap) = if height - usize::from(legend) >= MINIMAP_MIN_HEIGHT {
-        let laid = layout_folded(input, rows_without_minimap - 1, folding, &reach)?;
-        if laid.columns > visible {
-            (laid, true)
-        } else {
-            (
-                layout_folded(input, rows_without_minimap, folding, &reach)?,
-                false,
-            )
-        }
-    } else {
-        (
-            layout_folded(input, rows_without_minimap, folding, &reach)?,
-            false,
-        )
-    };
-    let body_rows = rows_without_minimap - usize::from(with_minimap);
+    // The legend and panel rows are known from the input alone, so they come
+    // off the body before the layout.
+    let legend = height >= LEGEND_MIN_HEIGHT && has_split(input, folding, &reach);
+    let with_panel = live && height >= PANEL_MIN_HEIGHT;
+    let body_rows = height
+        - 2
+        - usize::from(footer)
+        - usize::from(legend)
+        - if with_panel { PANEL_ROWS } else { 0 };
+    let mut laid = layout_folded(input, body_rows, folding, &reach)?;
+    if live {
+        // Centred over every column, so scrolling never moves it.
+        let spare = body_rows.saturating_sub(laid.rows_used());
+        laid.shift_down(spare / 2);
+    }
+    let (visible, node_width) = columns_and_width(width, laid.columns, draw.surface);
     let focus = laid.focus(input, visible);
-    let first = draw
+    let position = |i: usize| laid.placed[i].map(|spot| (spot.column, spot.row));
+    let selected: Option<usize> = if live {
+        draw.selected
+            .and_then(|id| {
+                input
+                    .tickets
+                    .iter()
+                    .position(|t| t.id == id)
+                    .filter(|&i| laid.placed[i].is_some())
+            })
+            .or(focus.anchor)
+            .or_else(|| {
+                // Open work first, so the panel opens on something to do.
+                let closed = |i: usize| {
+                    matches!(
+                        input.state_of(&input.tickets[i]),
+                        NodeState::Closed | NodeState::OutOfScope
+                    )
+                };
+                laid.drawn()
+                    .min_by_key(|&(i, s)| (closed(i), s.column, s.row))
+                    .map(|(i, _)| i)
+            })
+    } else {
+        None
+    };
+    let last_left = laid.columns.saturating_sub(visible);
+    let mut first = draw
         .scroll
-        .map(|left| left.min(laid.columns.saturating_sub(visible)))
+        .map(|left| left.min(last_left))
         .unwrap_or(focus.left);
-    let end = (first + visible).min(laid.columns);
-
-    let mut grid: Vec<Vec<Option<Slot>>> = vec![vec![None; body_rows]; laid.columns];
-    for (i, spot) in laid.placed.iter().enumerate() {
-        if laid.folded_into[i].is_none() {
-            grid[spot.column][spot.row] = Some(Slot::Ticket(i));
+    if let Some((column, _)) = selected.and_then(position) {
+        if column < first {
+            first = column;
+        } else if column >= first + visible {
+            first = column + 1 - visible;
         }
     }
-    for (k, fold) in laid.folds.iter().enumerate() {
-        grid[fold.placed.column][fold.placed.row] = Some(Slot::Fold(k));
+    let first = first.min(last_left);
+    let end = (first + visible).min(laid.columns);
+
+    let mut grid: Vec<Vec<Option<usize>>> = vec![vec![None; body_rows]; laid.columns];
+    for (i, spot) in laid.drawn() {
+        if spot.row < body_rows {
+            grid[spot.column][spot.row] = Some(i);
+        }
     }
     let masks: Vec<Vec<[u8; GUTTER_WIDTH]>> = (first..end.saturating_sub(1))
         .map(|c| gutter_masks(&laid.lanes[c], &laid.placed, body_rows))
         .collect();
+    let hidden = laid.placed.iter().filter(|spot| spot.is_none()).count();
 
     let mut rows = vec![header(
         input,
@@ -620,12 +937,13 @@ pub fn frame_scrolled(
             Follow::Following
         },
         draw.surface,
+        hidden,
     )];
     for row in 0..body_rows {
         let mut line = Vec::new();
         for column in first..end {
             match grid[column][row] {
-                Some(Slot::Ticket(i)) => {
+                Some(i) => {
                     let ticket = &input.tickets[i];
                     let state = input.state_of(ticket);
                     line.extend(node_cells(
@@ -633,11 +951,11 @@ pub fn frame_scrolled(
                         state,
                         &laid.marks[i],
                         glyphs,
-                        node_style(state, reach[i]),
+                        node_style(state, reach[i], selected == Some(i)),
+                        node_width,
                     ));
                 }
-                Some(Slot::Fold(k)) => line.extend(fold_cells(&laid.folds[k], glyphs)),
-                None => line.extend(blank(NODE_WIDTH)),
+                None => line.extend(blank(node_width)),
             }
             if column + 1 < end {
                 for bits in masks[column - first][row] {
@@ -650,6 +968,14 @@ pub fn frame_scrolled(
         }
         line.truncate(width);
         rows.push(line);
+    }
+    if laid.columns == 0 && hidden > 0 && body_rows > 0 {
+        let text = format!(
+            "all {} tickets closed {} c shows them",
+            input.tickets.len(),
+            glyphs.none()
+        );
+        rows[1] = cells(&cut(&text, width, glyphs), Style::Dim);
     }
 
     rows.push(edge_summary(
@@ -664,22 +990,41 @@ pub fn frame_scrolled(
         },
         glyphs,
     ));
-    if with_minimap {
-        rows.push(minimap(input, &laid, width, first..end, glyphs));
+    if with_panel {
+        rows.extend(panel(input, selected, width, glyphs));
     }
     if legend {
         rows.push(cells(&glyphs.legend(width), Style::Dim));
     }
     if footer {
         rows.push(cells(
-            &cut_hard(glyphs.scroll_keys(draw.surface, folding), width),
+            &glyphs.footer(draw.surface, folding, width),
             Style::Dim,
         ));
     }
-    let window = Window {
-        left: first,
-        columns: laid.columns,
-        visible,
-    };
-    Ok((Frame { rows }, Some(window)))
+    let nav = live.then(|| {
+        let mut nodes: Vec<NavNode> = laid
+            .drawn()
+            .map(|(i, spot)| NavNode {
+                id: input.tickets[i].id.clone(),
+                column: spot.column,
+                row: spot.row,
+            })
+            .collect();
+        nodes.sort_by_key(|n| (n.column, n.row));
+        Nav {
+            nodes,
+            selected: selected.map(|i| input.tickets[i].id.clone()),
+            anchor: focus.anchor.map(|i| input.tickets[i].id.clone()),
+        }
+    });
+    Ok(Drawn {
+        frame: Frame { rows },
+        window: Some(Window {
+            left: first,
+            columns: laid.columns,
+            visible,
+        }),
+        nav,
+    })
 }

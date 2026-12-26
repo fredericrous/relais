@@ -7,11 +7,25 @@
 pub enum Style {
     Plain,
     Bold,
+    /// Green and bold: a ticket a live session works.
+    Green,
     Cyan,
     Yellow,
     Dim,
     /// Dimmer than [`Style::Dim`]: closed work far from any open ticket.
     Faint,
+    /// Reverse video over a tint: the selected node, which keeps its
+    /// state's colour.
+    Selected(Tint),
+}
+
+/// The colour a selected node keeps under reverse video.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tint {
+    Plain,
+    Green,
+    Cyan,
+    Yellow,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
