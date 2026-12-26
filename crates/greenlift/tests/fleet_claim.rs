@@ -22,7 +22,6 @@ use greenlift_core::test_support::{temp_dir, TempDir};
 use greenlift_programme::programme::claim::{ClaimKey, Contest, Store, Taken};
 use greenlift_programme::programme::gitgate::Gate;
 use greenlift_programme::programme::load::shared_repo_key_at;
-use greenlift_programme::programme::merge_driver::shell_quote;
 use greenlift_programme::programme::model::Place;
 use greenlift_programme::programme::place::Candidate;
 
@@ -318,7 +317,11 @@ fn two_checkouts_of_one_repository_claim_one_ticket_under_one_key() {
 fn a_shared_state_with_no_shared_key_is_refused_with_the_next_command() {
     let state = FakeState::new();
     let mac = Node::mac("nokey");
-    let checkout = checkout_of(&mac);
+    // A space forces the quoting on every platform, as a Windows path's
+    // backslashes do.
+    let checkout = mac.dir.join("check out");
+    std::fs::create_dir_all(&checkout).expect("checkout");
+    git(&checkout, &["init", "--quiet"]);
     let display = checkout.display().to_string();
     let refusal = |verb: &str| {
         let answer = claim_ticket(
@@ -339,8 +342,7 @@ fn a_shared_state_with_no_shared_key_is_refused_with_the_next_command() {
         let said = answer.expect_err("refused").to_string();
         assert!(
             said.contains(&format!(
-                "next: git -C {} remote {verb} origin <url>",
-                shell_quote(&display)
+                "next: git -C '{display}' remote {verb} origin <url>"
             )),
             "{said}"
         );

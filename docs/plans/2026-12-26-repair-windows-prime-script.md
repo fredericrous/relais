@@ -48,9 +48,10 @@ so the two agree.
 
 ## Phase 1: share the quoting with the test
 
-Edit `crates/greenlift/tests/fleet_claim.rs`: expect
-`shell_quote(&display)` (imported from
-`greenlift_programme::programme::merge_driver`) in the `next:` assertion.
+Edit `crates/greenlift/tests/fleet_claim.rs`: the checkout directory is
+named `check out`, so the path is quoted on every platform, and the test
+expects the single-quoted form (implementation review: the first draft, which
+reused `shell_quote`, was the same string as before on a plain unix path).
 
 ## Verification
 
@@ -63,6 +64,10 @@ mode). The `lint` conclusion is read from the same run. If that run shows anothe
 ticket stays open and its test name goes in the report. Ubuntu failures seen
 in the same runs (`session_kill`, `programme_drive` due-date) are separate
 flakes, listed as leftovers.
+
+Observed: with `TMPDIR="/tmp/q t"` the old assertion failed and the first
+draft passed; the final test passes on a plain temp path too, and
+`cargo fmt --check` is clean.
 
 ## Non-goals
 
