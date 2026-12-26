@@ -1,29 +1,79 @@
 ---
-title: Repair red main, Windows build of migrate tests
+title: Repair red main, Windows fleet_claim expectation
 status: approved
 ticket: relais:follow-ups/dandy-coyote-repair-red-main-lint-and-test-windows-latest-sin
+plan-id: p-01MAT0SZ40SX4THVW3990790K2
 ---
 
 # Repair red main: lint and test (windows-latest)
 
+## Review panel
+
+none — approve if the Windows `next:` path quoting is the whole Windows failure.
+
+📍 relais · 1 phase · next: push, then read the main run. Panel: backend, rust, architect, po, tui, unix (sonnet).
+
+**Changed by review:** cause rewritten (first cause was already fixed by 55318beb55); TMPDIR-with-space check added.
+
+**Verdicts:** round 2: 3 approve, 3 approve-with-changes applied; 1 carried.
+
+## Picture
+
+```
+production: next: git -C <shell_quote(path)> ...
+test:       expects <raw path>
+Windows path has backslashes, so it is quoted: mismatch
+fix: the test expects shell_quote(path) too
+```
+
+The picture shows the one expectation the test must share with production.
+
 ## Goal
 
-Make `lint (fmt, clippy -D warnings)` (its Windows-target clippy step) and
-`test (windows-latest)` pass on main.
+Make `test (windows-latest)` pass on main, and read the `lint` job's state.
 
 ## Cause
 
-`crates/greenlift/src/migrate/tests.rs` calls
-`greenlift_core::test_support::prime_script`, which is `#[cfg(unix)]`, outside
-its own `#[cfg(unix)]` block. Both jobs fail to compile the lib test on the
-Windows target with E0425 (run 51909783249). It arrived with the move of
-repository and formula into greenlift (#1494 and its predecessor).
+Re-diagnosed after round 1 (all three reviewing seats showed the first cause
+was already fixed): run 51909783249's E0425 came from
+`migrate/tests.rs` calling the unix-only `prime_script`; commit 55318beb55
+(`migrate` tests compile on unix only) already gates that module, so `lint`
+is green on current main. The Windows job now fails in
+`crates/greenlift/tests/fleet_claim.rs:339`
+(`a_shared_state_with_no_shared_key_is_refused_with_the_next_command`, runs
+51999335287, 52000860299): production (`shared_state/node.rs:282`) prints the
+repo path through `shell_quote`, which single-quotes a Windows path (it
+holds `\`); the test expects the raw display. On unix the temp path is plain,
+so the two agree.
 
-## Change
+## Phase 1: share the quoting with the test
 
-Move the `prime_script` call inside the existing `#[cfg(unix)]` block.
+Edit `crates/greenlift/tests/fleet_claim.rs`: expect
+`shell_quote(&display)` (imported from
+`greenlift_programme::programme::merge_driver`) in the `next:` assertion.
 
 ## Verification
 
-`cargo test -p greenlift migrate`, `cargo fmt --check`, and a Windows-target
-`make lint-windows` where the toolchain allows; then CI `conclusion` on the PR.
+`cargo test -p greenlift --test fleet_claim` and `cargo fmt --check` here. A
+plain unix temp path passes either way, so also run it with
+`TMPDIR="/tmp/q t"`: it fails on the old expectation, passes on the new. The
+Windows result is read from the `conclusion` of `test (windows-latest)` on
+the push-to-main run after merge (the PR's CI skips the Windows jobs in `rnd`
+mode). The `lint` conclusion is read from the same run. If that run shows another Windows failure the fix was hiding, the
+ticket stays open and its test name goes in the report. Ubuntu failures seen
+in the same runs (`session_kill`, `programme_drive` due-date) are separate
+flakes, listed as leftovers.
+
+## Non-goals
+
+No change to production code, to `prime_script`, or to `migrate/tests.rs`.
+Carried: the `next:` line's POSIX single quotes do not paste into `cmd.exe`.
+
+## Code review
+- relais: backend, lang:rust (unix left out: no shell behaviour change)
+
+## Full reviews (reference)
+
+Round 1: architect, rust, backend rework (cause wrong), po approve-with-changes, tui, unix approve. Round 2: all resolved.
+
+<!-- panel: repos=relais -->

@@ -22,6 +22,7 @@ use greenlift_core::test_support::{temp_dir, TempDir};
 use greenlift_programme::programme::claim::{ClaimKey, Contest, Store, Taken};
 use greenlift_programme::programme::gitgate::Gate;
 use greenlift_programme::programme::load::shared_repo_key_at;
+use greenlift_programme::programme::merge_driver::shell_quote;
 use greenlift_programme::programme::model::Place;
 use greenlift_programme::programme::place::Candidate;
 
@@ -338,7 +339,8 @@ fn a_shared_state_with_no_shared_key_is_refused_with_the_next_command() {
         let said = answer.expect_err("refused").to_string();
         assert!(
             said.contains(&format!(
-                "next: git -C {display} remote {verb} origin <url>"
+                "next: git -C {} remote {verb} origin <url>",
+                shell_quote(&display)
             )),
             "{said}"
         );
