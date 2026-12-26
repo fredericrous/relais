@@ -8,16 +8,17 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::time::SystemTime;
 
 use greenlift_programme::programme::drive::{
     repair_answer, short_sha, Entry, RepairAnswer, RunSeen, RunState,
 };
+use greenlift_programme::programme::gitgate::Gate;
 use greenlift_programme::programme::launch::{self as session, record};
+use greenlift_programme::programme::load::{git_answer, git_output, ProgrammeError};
 use greenlift_programme::programme::main_ci::{read_verdict, repo_key, CacheWrites, Verdict};
 
-use super::super::ci_gh::{repo_ref_for, GhCiSource};
+use super::super::ci_gh::{repo_ref_for, GhCiSource, RepoRefError};
 use super::{alive, run_seen};
 use greenlift_programme::programme::main_ci::CiSource;
 
@@ -33,29 +34,22 @@ const STUCK_SECS: i64 = 6 * 60 * 60;
 pub(crate) trait MainCi {
     /// Main's verdict for the repository checked out at `repo_dir`. With
     /// [`CacheWrites::ReadOnly`] nothing is written anywhere.
-    fn verdict(&self, repo_dir: &Path, writes: CacheWrites) -> Verdict;
+    fn verdict(&self, gate: &Gate, repo_dir: &Path, writes: CacheWrites) -> Verdict;
 
     /// An open ticket in that repository's `docs/programmes/follow-ups/` on
     /// `origin/<default>` whose text names a red job and the `since` sha9,
-    /// else an open PR `#<n>` whose title or body does, else `None`.
-    fn existing_repair(&self, repo_dir: &Path, since: &str, jobs: &[String]) -> Option<String>;
+    /// else an open PR `#<n>` whose title or body does, else `None`. An
+    /// error means git did not say, which is not `None`.
+    fn existing_repair(
+        &self,
+        gate: &Gate,
+        repo_dir: &Path,
+        since: &str,
+        jobs: &[String],
+    ) -> Result<Option<String>, ProgrammeError>;
 
     /// The file-name stem of the repository's shared `.filed` marker.
-    fn repo_key(&self, repo_dir: &Path) -> String {
-        let name = repo_dir
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        name.chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || matches!(c, '-' | '.') {
-                    c
-                } else {
-                    '_'
-                }
-            })
-            .collect()
-    }
+    fn repo_key(&self, gate: &Gate, repo_dir: &Path) -> Result<String, ProgrammeError>;
 }
 
 /// The real reader: `gh`, cached under `<state>/orchestrator/main-ci`.
@@ -81,53 +75,60 @@ fn names_the_red(text: &str, since9: &str, jobs: &[String]) -> bool {
     text.contains(since9) && jobs.iter().any(|job| text.contains(job.as_str()))
 }
 
-fn git_text(dir: &Path, args: &[&str]) -> Option<String> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .stdin(Stdio::null())
-        .output()
-        .ok()?;
-    output
-        .status
-        .success()
-        .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
-}
-
 /// The id of an open follow-up ticket on `origin/<branch>` that names a red
 /// job and the since sha.
-fn open_follow_up(dir: &Path, branch: &str, since9: &str, jobs: &[String]) -> Option<String> {
+fn open_follow_up(
+    gate: &Gate,
+    dir: &Path,
+    branch: &str,
+    since9: &str,
+    jobs: &[String],
+) -> Result<Option<String>, ProgrammeError> {
     let origin = format!("origin/{branch}");
-    let listed = git_text(
-        dir,
-        &[
-            "grep",
-            "-l",
-            "-F",
-            "-e",
-            since9,
-            &origin,
-            "--",
-            "docs/programmes/follow-ups",
-        ],
-    )?;
-    listed.lines().find_map(|line| {
-        let path = line.strip_prefix(&format!("{origin}:"))?;
-        let id = Path::new(path).file_stem()?.to_string_lossy().into_owned();
+    // With no such ref there is no ticket; `grep` would call that an error.
+    let verify = ["rev-parse", "--verify", "-q", origin.as_str()];
+    if git_answer(gate, dir, &verify, 1)?.is_none() {
+        return Ok(None);
+    }
+    let grep = [
+        "grep",
+        "-l",
+        "-F",
+        "-e",
+        since9,
+        origin.as_str(),
+        "--",
+        "docs/programmes/follow-ups",
+    ];
+    let Some(listed) = git_answer(gate, dir, &grep, 1)? else {
+        return Ok(None);
+    };
+    for line in listed.lines() {
+        let Some(path) = line.strip_prefix(&format!("{origin}:")) else {
+            continue;
+        };
+        let Some(id) = Path::new(path).file_stem() else {
+            continue;
+        };
+        let id = id.to_string_lossy().into_owned();
         if !path.ends_with(".md") || id == "map" {
-            return None;
+            continue;
         }
-        let text = git_text(dir, &["show", &format!("{origin}:{path}")])?;
+        // A listed path is there, so `show` has no "no".
+        let object = format!("{origin}:{path}");
+        let text = git_output(gate, dir, &["show", &object])?;
         let open = text.lines().any(|line| line.trim() == "status = \"open\"");
-        (open && names_the_red(&text, since9, jobs)).then_some(id)
-    })
+        if open && names_the_red(&text, since9, jobs) {
+            return Ok(Some(id));
+        }
+    }
+    Ok(None)
 }
 
 impl MainCi for GhMainCi {
-    fn verdict(&self, repo_dir: &Path, writes: CacheWrites) -> Verdict {
-        match repo_ref_for(repo_dir) {
-            Err(reason) => Verdict::Unknown(reason),
+    fn verdict(&self, gate: &Gate, repo_dir: &Path, writes: CacheWrites) -> Verdict {
+        match repo_ref_for(gate, repo_dir) {
+            Err(reason) => Verdict::Unknown(reason.to_string()),
             Ok(repo) => read_verdict(
                 &self.source,
                 &repo,
@@ -138,13 +139,23 @@ impl MainCi for GhMainCi {
         }
     }
 
-    fn existing_repair(&self, repo_dir: &Path, since: &str, jobs: &[String]) -> Option<String> {
-        let repo = repo_ref_for(repo_dir).ok()?;
+    fn existing_repair(
+        &self,
+        gate: &Gate,
+        repo_dir: &Path,
+        since: &str,
+        jobs: &[String],
+    ) -> Result<Option<String>, ProgrammeError> {
+        let repo = match repo_ref_for(gate, repo_dir) {
+            Ok(repo) => repo,
+            Err(RepoRefError::NotGitHub(_)) => return Ok(None),
+            Err(RepoRefError::Git(error)) => return Err(error),
+        };
         let since9 = short_sha(since);
-        if let Some(id) = open_follow_up(repo_dir, &repo.default_branch, &since9, jobs) {
-            return Some(id);
+        if let Some(id) = open_follow_up(gate, repo_dir, &repo.default_branch, &since9, jobs)? {
+            return Ok(Some(id));
         }
-        match self.source.open_prs(&repo) {
+        Ok(match self.source.open_prs(&repo) {
             Ok(prs) => prs
                 .iter()
                 .find(|pr| names_the_red(&format!("{} {}", pr.title, pr.body), &since9, jobs))
@@ -156,19 +167,18 @@ impl MainCi for GhMainCi {
                 );
                 None
             }
-        }
+        })
     }
 
-    fn repo_key(&self, repo_dir: &Path) -> String {
-        repo_ref_for(repo_dir).map_or_else(
-            |_| {
-                repo_dir
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_default()
-            },
-            |repo| repo_key(&repo),
-        )
+    fn repo_key(&self, gate: &Gate, repo_dir: &Path) -> Result<String, ProgrammeError> {
+        match repo_ref_for(gate, repo_dir) {
+            Ok(repo) => Ok(repo_key(&repo)),
+            Err(RepoRefError::NotGitHub(_)) => Ok(repo_dir
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default()),
+            Err(RepoRefError::Git(error)) => Err(error),
+        }
     }
 }
 
@@ -400,6 +410,26 @@ mod tests {
         repair: RefCell<Option<String>>,
         reads: RefCell<Vec<(String, CacheWrites)>>,
         repair_asks: Cell<usize>,
+        /// What git says instead of answering the repair look-up.
+        repair_error: Cell<Option<&'static str>>,
+        /// The same for the marker's name.
+        key_error: Cell<Option<&'static str>>,
+        /// Which read a signal arrives in.
+        signal_in: Cell<Option<SignalIn>>,
+        signalled: Cell<bool>,
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum SignalIn {
+        Verdict,
+        RepairLookUp,
+    }
+
+    fn unanswered(detail: &str) -> ProgrammeError {
+        ProgrammeError::Git {
+            repo: PathBuf::from("alpha"),
+            detail: detail.to_string(),
+        }
     }
 
     impl FakeCi {
@@ -409,6 +439,10 @@ mod tests {
                 repair: RefCell::new(None),
                 reads: RefCell::new(Vec::new()),
                 repair_asks: Cell::new(0),
+                repair_error: Cell::new(None),
+                key_error: Cell::new(None),
+                signal_in: Cell::new(None),
+                signalled: Cell::new(false),
             }
         }
 
@@ -418,7 +452,10 @@ mod tests {
     }
 
     impl MainCi for FakeCi {
-        fn verdict(&self, repo_dir: &Path, writes: CacheWrites) -> Verdict {
+        fn verdict(&self, _: &Gate, repo_dir: &Path, writes: CacheWrites) -> Verdict {
+            if self.signal_in.get() == Some(SignalIn::Verdict) {
+                self.signalled.set(true);
+            }
             let name = repo_dir.file_name().unwrap().to_string_lossy().into_owned();
             self.reads.borrow_mut().push((name.clone(), writes));
             self.verdicts
@@ -428,9 +465,28 @@ mod tests {
                 .unwrap_or(Verdict::Green)
         }
 
-        fn existing_repair(&self, _: &Path, _: &str, _: &[String]) -> Option<String> {
+        fn existing_repair(
+            &self,
+            _: &Gate,
+            _: &Path,
+            _: &str,
+            _: &[String],
+        ) -> Result<Option<String>, ProgrammeError> {
             self.repair_asks.set(self.repair_asks.get() + 1);
-            self.repair.borrow().clone()
+            if self.signal_in.get() == Some(SignalIn::RepairLookUp) {
+                self.signalled.set(true);
+            }
+            match self.repair_error.get() {
+                Some(detail) => Err(unanswered(detail)),
+                None => Ok(self.repair.borrow().clone()),
+            }
+        }
+
+        fn repo_key(&self, _: &Gate, repo_dir: &Path) -> Result<String, ProgrammeError> {
+            match self.key_error.get() {
+                Some(detail) => Err(unanswered(detail)),
+                None => Ok(repo_dir.file_name().unwrap().to_string_lossy().into_owned()),
+            }
         }
     }
 
@@ -539,7 +595,7 @@ mod tests {
                     .flatten()
             };
             let greenlift = FakeGreenlift(RefCell::new(Vec::new()));
-            let interrupted = || false;
+            let interrupted = || self.ci.signalled.get();
             let mut report = Report::default();
             let gate = greenlift_programme::programme::gitgate::Gate::new(1);
             let state = self.state();
@@ -1159,6 +1215,149 @@ mod tests {
         let mut harness = Harness::new("mr-wait-other", Verdict::Green);
         let (decision, _) = harness.decision_on("HELD wait: CI pending", 0, 10, GuardEnv::Unset);
         assert_eq!(decision, Decision::Skip);
+    }
+
+    #[test]
+    fn a_look_up_with_no_answer_claims_nothing_and_the_next_pass_looks_again() {
+        let mut harness = Harness::new("mr-lookup", red(&[JOB]));
+        harness
+            .ci
+            .repair_error
+            .set(Some("git grep -l x: timed out"));
+        let first = harness.pass(&["t1"], false, 0);
+        assert_eq!(first.held_back, ["t1"]);
+        assert!(first.pending.is_empty(), "{:?}", first.pending);
+        assert!(harness.filed().is_none());
+        assert_eq!(harness.kinds("main_red_repair_failed"), 0);
+        let why = "git failed in alpha: git grep -l x: timed out";
+        let line = format!("alpha: repair not filed ({why}); the next pass looks again");
+        assert!(harness.pass_log().contains(&line), "{}", harness.pass_log());
+        let word = "repair not filed (git gave no answer)\n";
+        assert!(first.summary.contains(word), "{}", first.summary);
+        harness.ci.repair_error.set(None);
+        *harness.ci.repair.borrow_mut() = Some("f12".to_string());
+        harness.pass(&["t1"], false, 1);
+        assert_eq!(harness.filed().as_deref(), Some("reused 012345678 f12\n"));
+        assert!(harness.queued.is_empty());
+    }
+
+    #[test]
+    fn a_marker_name_with_no_answer_claims_nothing_and_the_next_pass_files_once() {
+        let mut harness = Harness::new("mr-name", red(&[JOB]));
+        harness.ci.key_error.set(Some("timed out"));
+        let first = harness.pass(&["t1"], false, 0);
+        assert!(first.pending.is_empty());
+        assert!(harness.filed().is_none());
+        assert_eq!(harness.ci.repair_asks.get(), 0);
+        let summary = &first.summary;
+        assert!(summary.contains("repair not filed ("), "{summary}");
+        harness.ci.key_error.set(None);
+        harness.pass(&["t1"], false, 1);
+        harness.pass(&["t1"], false, 2);
+        assert_eq!(harness.queued.len(), 1);
+    }
+
+    #[test]
+    fn a_green_main_with_an_unreadable_marker_name_keeps_the_marker_for_later() {
+        let mut harness = Harness::new("mr-green-name", red(&[JOB]));
+        harness.pass(&["t1"], false, 0);
+        harness.ci.set("alpha", Verdict::Green);
+        harness.ci.key_error.set(Some("timed out"));
+        harness.pass(&["t1"], false, 1);
+        assert!(harness.filed().is_some());
+        harness.ci.key_error.set(None);
+        harness.pass(&["t1"], false, 2);
+        assert!(harness.filed().is_none());
+    }
+
+    #[test]
+    fn a_dry_run_with_no_answer_does_not_say_it_would_file() {
+        let mut harness = Harness::new("mr-dry-error", red(&[JOB]));
+        harness.ci.repair_error.set(Some("timed out"));
+        let done = harness.pass(&["t1"], true, 0);
+        let would = done.lines.iter().any(|line| line.contains("would file"));
+        assert!(!would, "{:?}", done.lines);
+        let summary = &done.summary;
+        assert!(summary.contains("repair not filed ("), "{summary}");
+        let entries: Vec<_> = std::fs::read_dir(harness.state()).unwrap().collect();
+        assert!(entries.is_empty(), "{entries:?}");
+    }
+
+    #[test]
+    fn a_signal_in_the_verdict_read_writes_nothing() {
+        for verdict in [red(&[JOB]), Verdict::Unknown("gh interrupted".into())] {
+            let mut harness = Harness::new("mr-signal", verdict);
+            harness.ci.signal_in.set(Some(SignalIn::Verdict));
+            let done = harness.pass(&["t1"], false, 0);
+            assert!(done.pending.is_empty());
+            assert!(harness.jsonl().is_empty());
+            for name in ["main_red", "main_ci_unread"] {
+                assert_eq!(harness.marker(name), None, "{name}");
+            }
+            assert!(!harness.state().join("orchestrator/main-ci").exists());
+        }
+    }
+
+    #[test]
+    fn a_signal_in_the_repair_look_up_claims_no_marker_and_queues_nothing() {
+        let mut harness = Harness::new("mr-signal-late", red(&[JOB]));
+        harness.ci.signal_in.set(Some(SignalIn::RepairLookUp));
+        let done = harness.pass(&["t1"], false, 0);
+        assert_eq!(harness.ci.repair_asks.get(), 1);
+        assert!(done.pending.is_empty());
+        assert!(harness.filed().is_none());
+    }
+
+    fn origin_repo(tag: &str, remote: Option<&str>) -> greenlift_core::test_support::TempDir {
+        let dir = greenlift_core::test_support::short_temp_dir(tag);
+        let git = |args: &[&str]| {
+            let status = greenlift_core::git::git_command(&dir)
+                .args(args)
+                .status()
+                .unwrap();
+            assert!(status.success(), "{args:?}");
+        };
+        git(&["init", "-q"]);
+        if let Some(url) = remote {
+            git(&["remote", "add", "origin", url]);
+        }
+        dir
+    }
+
+    #[test]
+    fn a_missing_origin_branch_is_no_ticket() {
+        let dir = origin_repo("mr-no-ref", Some("git@github.com:o/r.git"));
+        let found = open_follow_up(&Gate::new(1), &dir, "main", "012345678", &[]);
+        assert_eq!(found.unwrap(), None);
+    }
+
+    #[test]
+    fn no_origin_remote_is_an_answer_for_the_name_and_the_repair() {
+        let dir = origin_repo("mr-no-origin", None);
+        let ci = GhMainCi::in_state(&dir, || false);
+        let gate = Gate::new(1);
+        let verdict = ci.verdict(&gate, &dir, CacheWrites::ReadOnly);
+        assert!(
+            matches!(&verdict, Verdict::Unknown(why) if why.contains("has no origin")),
+            "{verdict:?}"
+        );
+        assert_eq!(ci.existing_repair(&gate, &dir, SINCE, &[]).unwrap(), None);
+        let name = dir.file_name().unwrap().to_string_lossy().into_owned();
+        assert_eq!(ci.repo_key(&gate, &dir).unwrap(), name);
+    }
+
+    #[test]
+    fn an_origin_read_on_a_spent_gate_is_unknown_with_gits_error() {
+        let dir = origin_repo("mr-spent", Some("git@github.com:o/r.git"));
+        let ci = GhMainCi::in_state(&dir, || false);
+        let gate = Gate::new(1).budgeted(std::time::Duration::ZERO);
+        let verdict = ci.verdict(&gate, &dir, CacheWrites::ReadOnly);
+        assert!(
+            matches!(&verdict, Verdict::Unknown(why)
+                if why.contains("git remote get-url origin: out of time")),
+            "{verdict:?}"
+        );
+        assert!(ci.repo_key(&gate, &dir).unwrap_err().is_out_of_time());
     }
 
     #[test]
