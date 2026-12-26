@@ -30,7 +30,7 @@ grim-goat `2f7ba5a4`, groovy-bishop `7a851ced`. All five ended at once with the
 same `ENOTFOUND` error, at $0 (`32ceea4c` `.end` 14:27:15Z). Session records:
 `~/.local/state/relais/launches/<session>.json`, `.exit`, `.end`.
 
-Two questions:
+Three questions:
 
 1. **Starts during an outage.** t36 (closed) made a dead-network run keep its
    attempt and wait 600 s, but only for drive *event* runs. Nothing keeps the
@@ -50,6 +50,17 @@ Two questions:
    session that ended on a connection error be treated as interrupted, so its
    ticket is salvage at the next pass?
 
+3. **Coming back on its own, with backoff and jitter.** The person asked
+   (2026-12-26) that after such an outage the tick restart itself: once a pass
+   sees a connection error, it waits before trying again, the wait doubling
+   per failed probe up to a cap, with random jitter so the homelab tick, the
+   relais tick and event retries do not all hit the API in the same second
+   when it returns. When the API answers, the pass restarts the interrupted
+   tickets first (question 2). Today the waits are fixed: t36's 600 s retry
+   for event runs, and `refusal_backoff_seconds` in
+   `crates/greenlift-ledger/src/successor.rs` (60 s doubling to 600 s, no
+   jitter) for refused launches. Can one helper serve all three?
+
 ## Look at
 
 - `docs/programmes/fleet-orchestrator/t36-rearm-given-up-events.md` (its Resolution: the connection-error list and the 600 s retry for events).
@@ -58,7 +69,8 @@ Two questions:
 
 ## Answer looks like
 
-A decision on both questions, and for each change a test: a pass whose last
+A decision on each question, and for each change a test: a pass whose last
 session ended on `ENOTFOUND` less than N s ago starts no session and says so
 in its pass log; a ticket whose session ended on a connection error is
-started again first at the next pass once the API answers.
+started again first at the next pass once the API answers.; the wait between
+probes grows to its cap and is jittered (a test with a seeded random source).
