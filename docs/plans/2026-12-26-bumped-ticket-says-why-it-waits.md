@@ -160,19 +160,19 @@ still goes to the next ticket whose repository can use it.
 
 | Check | Expected | Observed |
 | --- | --- | --- |
-| walk: one place, a bumped ticket of a repository whose budget is 0, a factory ticket of another repository | the factory ticket starts; one `ticket_bump_waiting` with `worktree_budget`; `bump waits` in its map's `pass.log`; the wait file says `relais allows 0` | |
-| the same walk three times, then host full, then budget again | two journal lines, one per reason | |
-| the budget lifts and the ticket starts | `ticket_bump_launched`, and no wait file | |
-| first refused 6 h ago, an `event_runs` pass and a `starts_busy` pass since, still on the budget, two passes | one `ticket_bump_stuck`; its page names the ticket, the wait and `reap` | |
-| waits on a full host for 6 h; or on the budget, then blocked for 7 h, then on the budget again | no `ticket_bump_stuck` | |
-| disk under its floor, two open bumps | both stay queued, each recorded `disk_low`; no event | |
-| two maps of one repository with room for one: the first's launch takes it, then the second's bump is judged | `worktree_budget`, `allows 0`; another repository still starts | |
-| 5 h refused, then admitted but its launch failed, then refused for 2 h | no `ticket_bump_stuck` | |
-| each other reason of Behaviour 1 | its word is recorded; a blocked, running or later-due bump records none | |
-| dry run | the line is printed; the state directory is unchanged | |
-| an entry unbumped, then bumped again | the new bump's reasons are journalled afresh | |
-| `relais programme bumps`, the real binary on a scratch state: recorded, stale, none, stopped, paused, later due | the `waits:` line of each, 80 columns at most, and its JSON | |
-| the wait file does not parse, or its directory is read-only | a warning; the pass and `bumps` still succeed; three passes on a read-only directory append no bump event | |
+| walk: one place, a bumped ticket of a repository whose budget is 0, a factory ticket of another repository | the factory ticket starts; one `ticket_bump_waiting` with `worktree_budget`; `bump waits` in its map's `pass.log`; the wait file says `relais allows 0` | as expected: `a_refused_bump_says_its_worktree_budget_while_the_factory_ticket_starts` |
+| the same walk three times, then host full, then budget again | two journal lines, one per reason | as expected: `each_reason_is_journalled_once` |
+| the budget lifts and the ticket starts | `ticket_bump_launched`, and no wait file | as expected: `a_lifted_budget_starts_the_ticket_and_drops_its_wait` |
+| first refused 6 h ago, an `event_runs` pass and a `starts_busy` pass since, still on the budget, two passes | one `ticket_bump_stuck`; its page names the ticket, the wait and `reap` | as expected: `six_hours_on_the_budget_page_once_through_passes_that_start_nothing` |
+| waits on a full host for 6 h; or on the budget, then blocked for 7 h, then on the budget again | no `ticket_bump_stuck` | as expected: `a_full_host_or_an_interrupted_streak_pages_nothing` |
+| disk under its floor, two open bumps | both stay queued, each recorded `disk_low`; no event | as expected: `a_full_disk_records_every_queued_bump_and_no_event` |
+| two maps of one repository with room for one: the first's launch takes it, then the second's bump is judged | `worktree_budget`, `allows 0`; another repository still starts | as expected: `a_sibling_map_that_takes_the_last_worktree_leaves_the_bump_none` |
+| 5 h refused, then admitted but its launch failed, then refused for 2 h | no `ticket_bump_stuck` | as expected: `a_failed_launch_breaks_the_streak` |
+| each other reason of Behaviour 1 | its word is recorded; a blocked, running or later-due bump records none | as expected: `every_other_reason_is_recorded_by_its_word`, `a_blocked_running_or_later_bump_records_nothing` |
+| dry run | the line is printed; the state directory is unchanged | as expected: `a_dry_run_prints_the_line_and_writes_nothing` |
+| an entry unbumped, then bumped again | the new bump's reasons are journalled afresh | as expected: `a_bump_made_again_is_journalled_afresh` |
+| `relais programme bumps`, the real binary on a scratch state: recorded, stale, none, stopped, paused, later due | the `waits:` line of each, 80 columns at most, and its JSON | as expected, with the binary: `bumps_says_why_a_ready_ticket_waits`, `bumps_says_what_stops_the_passes_now_over_a_recorded_wait` |
+| the wait file does not parse, or its directory is read-only | a warning; the pass and `bumps` still succeed; three passes on a read-only directory append no bump event | as expected: `an_unreadable_wait_is_a_warning_and_no_failure`, `a_read_only_wait_directory_warns_and_appends_no_event`, `bumps_shows_no_wait_under_a_blocked_row_and_warns_on_a_garbled_one` |
 
 ## Rollback
 
@@ -186,5 +186,21 @@ Revert the commit. The `waits/` directory is then ignored.
   days before its disk matters.
 - 2026-12-26: once per bump and reason, not per episode: a budget near its
   limit changes at each pass.
+- 2026-12-26: main renamed relais to greenlift while this was built: the
+  `crates/relais` paths of Phase 1 are `crates/greenlift` here. It also touches
+  `drive/cause.rs` (the import cycle), `drive/prepare.rs` and `bump/waits.rs`.
+- 2026-12-26: a pause reads `paused until <date>: <reason>`, so the 80-column cut
+  keeps the date. A fresh judgement with no reason, a lifted stop and an
+  unreadable wait file have their own words, all `unjudged` in JSON.
+- 2026-12-26: Phase 1 stays open: its code is written and its rows were observed,
+  the full test suite has not finished on it.
+
+## Implementation review
+
+Round 1 (opus; profiles sonnet): 5 approve-with-changes; 2 blocking, 1 high; fixed. Tokens 154k, 117k, 92k, 73k, 86k; 39 to 92 s.
+Delta: backend, unix, tui approve; implementation-review and lang:rust with changes; the blocking one (a test helper) fixed.
+Confirming delta: lang:rust approve; implementation-review approve-with-changes, no blocker (42k, 43 s).
+Deliberate: flat `reason` and `detail` (one writer); budget wording (the ticket's own); `NOT_STARTED` compared by constant.
+**Open, low:** `features/work-programme-tickets.md:254` says stop, pause and due date show only without a fresh judgement; the code shows them first.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix,codex body-sha=70f811698966 -->
