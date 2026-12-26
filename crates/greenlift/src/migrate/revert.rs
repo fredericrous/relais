@@ -53,6 +53,7 @@ const REVERT_WARNING: [&str; 2] = [
     "  the moved state: relais 0.125.0 may not read what greenlift wrote since",
 ];
 
+// holds-until: 2027-03-31 — one ordered walk of the journal; split with the other long functions
 pub(super) fn revert(
     layout: &Layout,
     mut journal: Journal,

@@ -193,6 +193,7 @@ pub(super) fn done(journal: &Journal, step: &Step) -> bool {
 /// Every step a migrate would take now, in order, with the refusals that
 /// stop it. A step the journal holds unfinished is always planned, so a
 /// rerun finishes it whatever the disk now shows.
+// holds-until: 2027-03-31 — the steps in the order they run, read top to bottom
 pub(super) fn plan(
     layout: &Layout,
     journal: &Journal,

@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/relais-modularise/giant-apron-greenbelay-owner-records-and-denyagents-globs-mo
 repos: [relais, dotfiles]
 adrs: [ADR-0073, ADR-0076, ADR-0080]
@@ -128,7 +128,7 @@ directory, and the greenlift one otherwise (migrated, or a new machine).
 
 ## Phases
 
-- [ ] Phase 1 — the two steps, their journal field, refusals and doctor lines:
+- [x] Phase 1 — the two steps, their journal field, refusals and doctor lines:
   `crates/greenlift/src/migrate/mod.rs`,
   `crates/greenlift/src/migrate/steps.rs`,
   `crates/greenlift/src/migrate/journal.rs`,
@@ -158,9 +158,9 @@ directory, and the greenlift one otherwise (migrated, or a new machine).
     printed, clears it;
   - the doctor lines, before the move and after an old name comes back;
   - the rename rule on the examples above.
-- [ ] Phase 2 — dotfiles, one PR: `private_dot_config/git/config.tmpl` in a
+- [x] Phase 2 — dotfiles, one PR: `private_dot_config/git/config.tmpl` in a
   worktree of the dotfiles repository; no `chezmoi apply` here (raw-fabric).
-- [ ] Phase 3 — close the ticket:
+- [x] Phase 3 — close the ticket:
   `docs/programmes/relais-modularise/giant-apron-greenbelay-owner-records-and-denyagents-globs-mo.md`,
   in the relais PR.
 
@@ -174,15 +174,15 @@ Each on a scratch copy, never the live home, with `XDG_CONFIG_HOME`,
 
 | Check | Expected | Actual |
 |---|---|---|
-| copy of this machine's `~/.local/state/relais` (quiesced, no repos), `owners/ticket` and git config under a scratch `HOME`; built `greenlift migrate --dry-run`, then `migrate` | both steps listed, then moved | |
-| installed `greenbelay owner show --ticket greenlift/<p>/<t>` on that home, before and after | no owner recorded, then the owner | |
-| installed `greenbelay hook` on a symbol grep from agent `greenlift:greenlift-worker-haiku-default`, before and after | advised, then refused | |
-| `migrate` again; then with a relais glob added back; then with `ticket/relais` a real directory again | nothing to move; refused with the command; refused with the fix | |
-| the printed command run as pasted, then `migrate` | nothing to move | |
-| `greenlift doctor` before `migrate`, after it, and with a relais glob back | not migrated; no line; an old name is back | |
-| `--revert` | owner tree byte-identical; git config holds its original values | |
-| the migrated git config against the new template's render, for the `denyagents` lines | no difference, so `chezmoi apply` has nothing to ask there | |
-| `chezmoi execute-template` on the template, with a scratch home holding a real `relais` state directory, a symlink, and none | relais glob; greenlift; greenlift | |
+| copy of this machine's `~/.local/state/relais` (quiesced, no repos), `owners/ticket` and git config under a scratch `HOME`; built `greenlift migrate --dry-run`, then `migrate` | both steps listed, then moved || both listed by `--dry-run`, then moved, exit 0; the state directory was the copy without ledger, runs, claims and live-process files, and its orchestrator stopped first |
+| installed `greenbelay owner show --ticket greenlift/<p>/<t>` on that home, before and after | no owner recorded, then the owner || before: `no owner recorded`; after: the recorded owner |
+| installed `greenbelay hook` on a symbol grep from agent `greenlift:greenlift-worker-haiku-default`, before and after | advised, then refused || before: advised; after: `permissionDecision: deny` |
+| `migrate` again; then with a relais glob added back; then with `ticket/relais` a real directory again | nothing to move; refused with the command; refused with the fix || `nothing to move`; exit 3 with the `--unset-all` command; exit 3 with the copy-then-`mv`-and-`ln -s` fix |
+| the printed command run as pasted, then `migrate` | nothing to move || exit 0, then `nothing to move` |
+| `greenlift doctor` before `migrate`, after it, and with a relais glob back | not migrated; no line; an old name is back || three `not migrated` lines; none; `an old name is back` with the command |
+| `--revert` | owner tree byte-identical; git config holds its original values || `diff -r` identical; git config identical |
+| the migrated git config against the new template's render, for the `denyagents` lines | no difference, so `chezmoi apply` has nothing to ask there || no difference |
+| `chezmoi execute-template` on the template, with a scratch home holding a real `relais` state directory, a symlink, and none | relais glob; greenlift; greenlift || relais; greenlift; greenlift |
 
 ## Decision log
 
@@ -195,6 +195,6 @@ Each on a scratch copy, never the live home, with `XDG_CONFIG_HOME`,
 ## Implementation review
 
 Round 1 on tree f93e03344917: five approve-with-changes, nothing fixed yet; the
-findings are listed in the [reviews](2026-12-26-migrate-moves-greenbelay-owner-records.reviews.md).
+findings are listed in the [reviews](2026-12-26-migrate-moves-greenbelay-owner-records.reviews.md). Each was answered before round 2 (relais run `run-6638c056708ef-8e9d`, and the Actuals above).
 
 <!-- panel: repos=relais,dotfiles reviewers=architect,backend,lang:rust,po,tui,unix,codex body-sha=aa5ac63cfb5d -->
