@@ -18,3 +18,9 @@ Transfer the repository to `greenharness/greenlift`, move the release pipeline, 
 ## Answer looks like
 
 - A release built from the new name, the formula installing it, and `relais-fabric` building.
+
+## From super-bolt
+
+- Turn `publish-tap` and `verify-brew` back on (the tap job is off until the formula moves).
+- Ship the `relais` binary copy in the formula: a copy, never a symlink.
+- Repin the PR CI's `programmes` step from relais 0.125.0 to a greenlift release.

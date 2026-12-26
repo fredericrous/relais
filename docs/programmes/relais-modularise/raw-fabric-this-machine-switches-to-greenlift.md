@@ -29,3 +29,7 @@ Then restart every Claude Code session. These commands are the charted form: the
 ## Answer looks like
 
 - `greenlift doctor` passes, `claude` sessions reach the `mcp__greenlift__*` tools, and `chezmoi apply` writes no `relais hook` entry back.
+
+## Runbook from super-bolt
+
+Before the commands above: copy the state and config directories (`~/.local/state/relais`, `~/.config/relais`). Run `greenlift migrate --dry-run`, then `greenlift migrate`, before any other greenlift command. Move this repository's `relais.toml` `[[risk]]` paths to `crates/greenlift/src/{adapter,coordinator}/**` together with the trust re-grant, since until then those directories get no required review.

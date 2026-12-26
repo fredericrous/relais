@@ -18,3 +18,7 @@ Run the census to 0, including `frontninja2`, `greenanchor` and `jellyfish`, whi
 ## Answer looks like
 
 - `t34-name-census.sh` prints `total 0`; the old reads are gone and released.
+
+## From super-bolt
+
+- Move the holdout overlay default from `.relais-holdout/` to `.greenlift-holdout/` together with a holdout re-confirmation (renaming it alone voids every holdout confirmation).
