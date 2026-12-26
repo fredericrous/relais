@@ -13,7 +13,7 @@ Find which test leaves orphaned `sh` processes running from the `rl-clear-adopt-
 
 ## Look at
 
-- `grep -rn rl-clear-adopt crates/`
+- `crates/relais/tests/programme_clear.rs`: `World::new("adopt")` makes the `rl-clear-adopt-*` directory (`rl-` is `SCRATCH_PREFIX`), and `kill_tree` stops the launchers but not the detached sessions.
 - `ps -o pid,ppid,command` for the live orphans.
 
 ## Answer looks like
