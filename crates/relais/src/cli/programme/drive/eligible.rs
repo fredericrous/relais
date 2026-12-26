@@ -241,6 +241,8 @@ pub(super) fn eligible(
                 skipped.extend(listed.out_of_files);
                 found.extend(listed.found);
             }
+            // A signal stopped the listing: the round is leaving (t60).
+            Err(error) if error.is_interrupted() => break,
             Err(error) => problems.push(format!("{}: {error}", repo.display())),
         }
     }
@@ -259,6 +261,7 @@ pub(super) fn eligible(
     for one in found {
         let programme = match load_listed(gate, &one) {
             Ok(programme) => programme,
+            Err(error) if error.is_interrupted() => break,
             Err(error) => {
                 problems.push(format!("{}: {error}", one.dir().display()));
                 continue;

@@ -311,7 +311,8 @@ pub(super) fn origin_view_noted(
 ) -> Result<(Option<OriginView>, Option<String>), ProgrammeError> {
     match origin_view(gate, repo) {
         Ok(view) => Ok((view, None)),
-        Err(error) if error.is_out_of_files() => Err(error),
+        // A signal answered nothing: no fallback is read for it.
+        Err(error) if error.is_out_of_files() || error.is_interrupted() => Err(error),
         Err(error) => Ok((
             None,
             Some(format!(
@@ -366,6 +367,7 @@ pub fn programmes_of(gate: &Gate, repo: &Path) -> Result<Listed, ProgrammeError>
         match state {
             Ok(state) => states.push(state),
             Err(error) if error.is_out_of_files() => out_of_files.push(path.clone()),
+            Err(error) if error.is_interrupted() => return Err(error),
             Err(_) if is_removed(path) => {} // it holds no work to miss
             Err(error) => notes.push(format!("{}: {error}; skipped", path.display())),
         }

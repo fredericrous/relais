@@ -191,6 +191,10 @@ does not pay it. 120 s is a target to measure, not an estimate.
   `programme_launch` and `programme_capacity`: 2796 of 2797 passed; the one
   failure was a new assertion of the capacity case, fixed and rerun with the
   four other signal tests (5 of 5).
+- After round 2's fixes: `relais`, `programme_drive` and `programme_launch`,
+  1942 of 1942 passed; after its delta, `greenlift_programme`, the `relais`
+  `cli::programme` tests, `programme_drive` and `programme_launch`, 1271 of
+  1271 passed.
 - The round: see Outcome.
 
 ## Implementation review
@@ -232,6 +236,15 @@ said approve-with-changes. Settled:
 - Left: no end-to-end test hangs a git of the first load (the fake git cannot
   tell it from the round's ordering reads; the unit test covers the mapping);
   a panic's line has `next:` but no `--dry-run` command.
+
+Round 2's delta, on tree 9d203ab78c77: lang:rust approve; implementation-review,
+backend, tui and unix approve-with-changes. Settled: a signal while the round
+lists or loads its maps ends that listing with no `cannot drive` lines, and
+origin's view and a linked checkout pass a stopped read on instead of reading
+the files; the typed-rows test asserts the running state. Left, low: `programme
+wait` signalled during its load exits 130 or 143 without its `stopped` line;
+`standing`'s stranded read says "stranded work not taken" on a signal; no unit
+test pins `wait`'s `signalled_or` or the plan read's `Preview::Cut` on a signal.
 
 ## Outcome
 

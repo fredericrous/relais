@@ -4133,6 +4133,7 @@ mod tests {
             .collect();
         let tickets: Vec<&str> = typed.iter().map(|row| row.ticket.as_str()).collect();
         assert_eq!(tickets, ["t1", "t2", "t3"]);
+        assert_eq!(typed[1].state, drive::RowState::Running, "{typed:?}");
         assert_eq!(typed[2].cluster, Some(true), "{typed:?}");
         assert_eq!(typed, printed);
     }
