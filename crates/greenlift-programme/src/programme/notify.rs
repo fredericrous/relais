@@ -256,6 +256,9 @@ pub fn page_of(event: &Value, now: DateTime<Utc>) -> Option<Page> {
             let mount = field("mount").unwrap_or_else(|| "?".into());
             (format!("disk_low {at_text}"), disk_low_text(&mount, event))
         }
+        // A bumped ticket the worktree budget has refused for hours: one
+        // page per bump.
+        "ticket_bump_stuck" => bump_stuck_page(event)?,
         _ => return None,
     };
     Some(Page {
@@ -333,6 +336,20 @@ fn stranded_held_page(event: &Value) -> Option<(String, String)> {
         format!("stranded_held {repo} {branch} {head} {reason}"),
         text,
     ))
+}
+
+/// The page of a `ticket_bump_stuck` line. Its identity is the ticket and
+/// the bump's arrival.
+fn bump_stuck_page(event: &Value) -> Option<(String, String)> {
+    let field = |name: &str| event.get(name).and_then(Value::as_str).map(clean);
+    let ticket = field("ticket")?;
+    let detail = field("detail")?;
+    let arrival = event.get("at_ms").and_then(Value::as_u64)?;
+    let hours = event.get("waited_ms").and_then(Value::as_u64)? / 3_600_000;
+    let text = format!(
+        "BUMP WAITS {ticket} - {hours}h, {detail}\nFree places go to other repositories until disk space is back.\nList what can be freed; run it without --dry-run to free it:\ngreenlift programme reap --all --dry-run"
+    );
+    Some((format!("ticket_bump_stuck {ticket} {arrival}"), text))
 }
 
 /// The page of a `disk_low` event (t42).
@@ -905,6 +922,25 @@ add a pause to docs/programmes/p/map.md, then remove it\nclaude --resume r1"
             "STRANDED WORK UNREAD greenlift - board exit 1\n\
              greenlift programme stranded --dry-run --repo greenlift"
         );
+    }
+
+    #[test]
+    fn a_stuck_bump_pages_its_ticket_its_wait_and_reap_once_per_bump() {
+        let event = |at: &str| {
+            json!({"at": at, "kind": "ticket_bump_stuck", "ticket": "relais:p/t1",
+                "detail": "worktree budget (relais allows 0)", "at_ms": 7,
+                "waited_ms": 7 * 3_600_000_u64 + 5})
+        };
+        let page = page_of(&event("2026-12-08T17:59:00Z"), now()).expect("page");
+        assert_eq!(
+            page.text,
+            "BUMP WAITS relais:p/t1 - 7h, worktree budget (relais allows 0)\n\
+             Free places go to other repositories until disk space is back.\n\
+             List what can be freed; run it without --dry-run to free it:\n\
+             greenlift programme reap --all --dry-run"
+        );
+        let later = page_of(&event("2026-12-08T18:00:00Z"), now()).expect("page");
+        assert_eq!(page.identity, later.identity);
     }
 
     #[test]

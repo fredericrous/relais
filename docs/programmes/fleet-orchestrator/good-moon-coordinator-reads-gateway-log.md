@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["homelab"]
 +++
@@ -35,49 +35,56 @@ a read as the coordinator of the gateway log for one run, showing the grant
 works (`kubectl auth can-i` as that identity, and a logs read that returns
 lines).
 
-## Handoff
+## Resolution
 
-2026-12-26: the hold is lifted. The client certificate has been renewed (it
-expires 2027-03-24) and the Forgejo API answers again. The homelab pull request
-is open: 2529, green on `53c0c652c` but behind main. Start at step 1 of
-**Next** below.
+gist: `relais/relais-coordinator` reads the egress gateway log with a namespaced Role over every `ate-system` pod; live since homelab PR 2529.
 
-2026-12-23: the grant is decided, built, reviewed and pushed, but its
-homelab pull request cannot be opened. This Mac's client certificate for
-git.daddyshome.fr expired on 2026-12-22 16:22:40 GMT, so the Forgejo API refuses
-every call (git over SSH still works). Issuing a new one needs the person's
-Authelia login: homelab follow-ups t182 holds the exact steps. Nothing is applied
-to the cluster.
+decided-by: agent (ADR-0080); reopen: set `status = "open"` in
+`docs/programmes/fleet-orchestrator/good-moon-coordinator-reads-gateway-log.md`.
 
-**Decided** (decided-by: agent, ADR-0080): the namespaced Role over all 12
-`ate-system` pods, bound to `relais/relais-coordinator` (t12's name).
+**The grant.** Role and RoleBinding `relais-gateway-log-reader` in `ate-system`
+(`pods` get and list, `pods/log` get), bound to the ServiceAccount
+`relais-coordinator` in the new namespace `relais` (t12's name). The
+coordinator is a process outside the cluster: it uses a short token from
+`kubectl -n relais create token relais-coordinator`. Homelab PR 2529, merged on
+2026-12-26 as `204a9bf76`; plan
+`docs/plans/2026-12-22-coordinator-reads-egress-gateway-log.md` there.
 
-- The width is accepted: a search of the last 20,000 lines of each container
-  found no live credential. The 40-hex values there are commit shas, certificate
-  serials and the random controls the homelab proof scripts plant. `atelet` and
-  `ate-api-server` log an actor's whole spec, so its arguments are readable.
-- Loki is wider (any reader who sends the tenant header reads every homelab pod)
-  and down: `loki-0` on the monitor cluster crash-loops on a full disk. t51 read
-  the homelab stub's empty Endpoints as "no Loki exists"; Loki runs on monitor.
+**Why the whole namespace.** RBAC selects no pod by label, and the pod's name
+changes at each rollout.
+
+- The width is accepted: on 2026-12-22 a search of the last 20,000 lines of each
+  container found no live credential. `atelet` and `ate-api-server` log an
+  actor's whole spec, so a secret must never go in an actor's arguments.
+- A Loki query is wider: any reader who sends the tenant header reads every
+  homelab pod. Loki on the monitor cluster was also down that day.
 - A dedicated reader needs this same Role, and hides no secret.
 
-**Correction to t51:** its read command returns only the last 10 lines of a pod,
-because `kubectl logs -l` defaults `--tail` to 10 even with `--since-time`. It
-needs `--tail=-1`. Without it, earlier denials vanish with exit 0.
+**The read**, for one run:
 
-**Done:** homelab branch `prog/homelab-offload/t63-coordinator-reads-gateway-log`
-at `53c0c652c`, plan `docs/plans/2026-12-22-coordinator-reads-egress-gateway-log.md`;
-push gates passed, implementation-review and the platform review approve.
-Worktree: `homelab-wt-t63`.
+```bash
+kubectl -n ate-system logs -l app=atenet-egress -c envoy --since-time=<run start> --tail=-1
+```
 
-**Next**, once t182's Forgejo probe answers 200:
+Correction to t51: without `--tail=-1`, `kubectl logs -l` returns only the last
+10 lines of a pod, even with `--since-time`, and exits 0.
 
-1. Rebase the branch if main moved, open the pull request, merge it on green.
-2. Wait for Flux. Confirm that `tenants` and `agent-substrate-egress` applied the
-   merged revision, and that their inventories hold the ServiceAccount, the Role
-   and the RoleBinding.
-3. Run the script below with a run start and an actor (`<atespace>/<name>`) that
-   has a denial in the gateway log, then write the Resolution and close.
+**Observed on 2026-12-26**, with a kubeconfig that holds only the token:
+
+- Flux applied `204a9bf76`: the inventory of `tenants` holds the Namespace and
+  the ServiceAccount, that of `agent-substrate-egress` the Role and RoleBinding.
+- `auth whoami`: `system:serviceaccount:relais:relais-coordinator`.
+- `auth can-i` in `ate-system`: yes for get and list `pods` and get `pods/log`;
+  no for watch, patch and delete `pods`, get `secrets` and create `pods/exec`.
+  No for get `pods/log` in `default`. A real `get secrets` is Forbidden.
+- The read since 2026-12-24T04:42:00Z returns 36 lines, byte for byte what the
+  admin reads; without `--tail`, 10 lines.
+- It holds the three denials of the run of actor
+  `probe/an-t71-proof-1798087327dbb6`: `10.96.0.1:443`,
+  `vault-http.vault.svc.cluster.local:8200` (403) and `51.255.47.35:443`.
+
+The pod's log is a live buffer, not a record: a rollout empties it. The check,
+to run again with a run start and an actor (`<atespace>/<name>`):
 
 ```bash
 #!/bin/bash
@@ -104,11 +111,5 @@ echo "one actor's denials:"; cut -d' ' -f2- $d/a | jq -cR --arg a "$2" 'fromjson
 $K -n ate-system get secrets 2>&1 | head -1
 ```
 
-**Still to file in homelab follow-ups**, once t182 is done (its pull request and
-`next-id` both need the Forgejo API, so it could not be filed now). The session
-that resumes this ticket lists it under `leftovers:` as a `file` item: an `afk`
-ticket "Loki on the monitor cluster crash-loops on a full disk". `loki-0` exits
-with `mkdir /var/loki/tsdb-shipper-active/scratch: no space left on device` after
-more than 200 restarts, and homelab's Alloy is dropping log batches. Done when
-`loki-0` is Ready, a `homelab` tenant query returns fresh lines, and the cause of
-the full disk is fixed or alerted on.
+Loki's full disk on the monitor cluster is homelab follow-ups
+`fabled-ginger-monitor-loki-disk-full`.

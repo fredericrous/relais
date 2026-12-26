@@ -84,12 +84,29 @@ const argvOf = (session: string, dir: string | undefined) => [
 
 const oneLine = (text: unknown) => String(text ?? '').split('\n').find(line => line.trim() !== '')?.trim() ?? ''
 
-const TICKET_STATUSES: ReadonlySet<string> = new Set(['closed', 'frontier', 'blocked', 'in_flight', 'out_of_scope'])
+const TICKET_STATUSES: ReadonlySet<string> = new Set(['closed', 'frontier', 'blocked', 'waiting', 'in_flight', 'held', 'out_of_scope'])
 const COUNT_FIELDS = ['closed', 'frontier', 'blocked', 'in_flight', 'open', 'out_of_scope'] as const
+// Counts an older relais does not answer.
+const LATER_COUNT_FIELDS = ['held', 'waiting'] as const
+const WAIT_STATES: ReadonlySet<string> = new Set(['unmet', 'unknown', 'not_checked', 'invalid'])
 
 const isText = (field: unknown): field is string => typeof field === 'string'
 const isTextList = (field: unknown): field is string[] => Array.isArray(field) && field.every(isText)
 const isCount = (field: unknown) => typeof field === 'number' && Number.isInteger(field) && field >= 0
+
+const isTextOrNull = (field: unknown) => field === null || isText(field)
+
+function isWait(wait: any): boolean {
+  return (
+    wait !== null &&
+    typeof wait === 'object' &&
+    isText(wait.condition) &&
+    WAIT_STATES.has(wait.state) &&
+    isTextOrNull(wait.latest) &&
+    isTextOrNull(wait.reason) &&
+    (wait.checked_unix === null || isCount(wait.checked_unix))
+  )
+}
 
 function isTicket(ticket: any): boolean {
   return (
@@ -102,7 +119,8 @@ function isTicket(ticket: any): boolean {
     isTextList(ticket.open_blockers) &&
     isTextList(ticket.dependents) &&
     (ticket.due === null || isText(ticket.due)) &&
-    typeof ticket.held === 'boolean'
+    typeof ticket.held === 'boolean' &&
+    (ticket.waits_on === undefined || (Array.isArray(ticket.waits_on) && ticket.waits_on.every(isWait)))
   )
 }
 
@@ -119,6 +137,7 @@ export function decodeView(programme: unknown): ProgrammeView | undefined {
     view.counts !== null &&
     typeof view.counts === 'object' &&
     COUNT_FIELDS.every(field => isCount(view.counts[field])) &&
+    LATER_COUNT_FIELDS.every(field => view.counts[field] === undefined || isCount(view.counts[field])) &&
     Array.isArray(view.tickets) &&
     view.tickets.every(isTicket) &&
     isTextList(view.ready)

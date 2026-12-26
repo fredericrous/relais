@@ -213,6 +213,7 @@ impl Scene {
             status: Some(MapStatus::Approved),
             anchored: false,
             running: BTreeSet::new(),
+            awaiting: BTreeMap::new(),
             evented: BTreeSet::new(),
             listed: BTreeSet::new(),
             parked: Vec::new(),

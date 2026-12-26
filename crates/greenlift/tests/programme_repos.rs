@@ -611,6 +611,9 @@ esac
 "#;
 /// The call of `choose` that dates a checkout's local work.
 const DATES_LOCAL_WORK: &str = " log -1 --format=%ct ";
+/// The first call that reads a checkout; in the main one, its failure fails
+/// the listing of the whole repository.
+const READS_THE_CHECKOUT: &str = " status --porcelain ";
 /// The call that ends the load of a worktree's copy of a map.
 const ENDS_THE_LOAD: &str = " --git-common-dir ";
 
@@ -712,6 +715,24 @@ fn a_reap_reports_a_worktree_still_on_disk_that_git_cannot_read() {
         world.run_with_git(&["reap", "--all"], &worktree, "fail", DATES_LOCAL_WORK);
     assert_eq!(code, 1, "{stdout}{stderr}");
     assert!(stderr.contains("broken on purpose"), "{stderr}");
+}
+
+#[test]
+fn a_reap_whose_listing_of_one_repository_fails_exits_1() {
+    let world = World::new("reap-unlisted");
+    let alpha = world.repository("alpha", &[("map", APPROVED), ("t1", &ticket(""))]);
+    // Listed after alpha: its success must not clear alpha's failure.
+    world.repository("beta", &[("map", APPROVED), ("t1", &ticket(""))]);
+    let (code, stdout, stderr) =
+        world.run_with_git(&["reap", "--all"], &alpha, "fail", READS_THE_CHECKOUT);
+    assert_eq!(code, 1, "{stdout}{stderr}");
+    let failed = format!("greenlift: {}: ", alpha.display());
+    assert!(
+        stderr
+            .lines()
+            .any(|line| line.starts_with(&failed) && line.contains("broken on purpose")),
+        "{stderr}"
+    );
 }
 
 #[test]

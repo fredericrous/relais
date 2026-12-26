@@ -13,7 +13,11 @@ use greenlift_programme::programme::model::MapStatus;
 use greenlift_programme::programme::orchestrator;
 use serde_json::{json, Value};
 
-use super::{default_root, now_unix, print_stdout, view_store, CliError, CliOutcome, Format};
+use super::{
+    default_root, now_unix, print_stdout, view_store, view_waits, CliError, CliOutcome, Format,
+};
+
+mod waits;
 
 /// The longest `--why`, which bounds one `events.jsonl` line.
 const WHY_MAX: usize = 1024;
@@ -137,6 +141,8 @@ fn load_map(
 enum BumpState {
     Ready,
     Blocked(Vec<String>),
+    /// The `waits_on` conditions not yet met.
+    Waiting(Vec<String>),
     /// In flight, or held by its handoff.
     Held,
     Closed,
@@ -152,6 +158,7 @@ impl BumpState {
         match self {
             Self::Ready => "ready",
             Self::Blocked(_) => "blocked",
+            Self::Waiting(_) => "waiting",
             Self::Held => "held",
             Self::Closed => "closed",
             Self::Gone => "gone",
@@ -182,6 +189,9 @@ fn state_of(programme: &Programme, id: &str, standing: Option<&Standing>) -> Bum
     match standing {
         Standing::Frontier => BumpState::Ready,
         Standing::Blocked(blockers) => BumpState::Blocked(blockers.clone()),
+        Standing::Waiting(waits) => {
+            BumpState::Waiting(waits.iter().map(|wait| wait.condition.clone()).collect())
+        }
         Standing::InFlight { .. } | Standing::Held(_) | Standing::Review(_) => BumpState::Held,
         Standing::Closed | Standing::OutOfScope => BumpState::Closed,
     }
@@ -229,7 +239,7 @@ pub(crate) fn bump_command(args: &BumpArgs<'_>) -> Result<CliOutcome, CliError> 
     }
     let gate_now = now_unix();
     let standings = programme
-        .standings(gate, view_store().as_ref(), gate_now)
+        .standings(gate, view_store().as_ref(), &view_waits(), gate_now)
         .map_err(|error| refusal("programme bump", error.to_string()))?;
     match state_of(&programme, &ticket.id, standings.get(&ticket.id)) {
         BumpState::Closed => {
@@ -241,6 +251,10 @@ pub(crate) fn bump_command(args: &BumpArgs<'_>) -> Result<CliOutcome, CliError> 
         BumpState::Blocked(blockers) => eprintln!(
             "greenlift: warning: {ticket} is blocked by {}; it starts once ready",
             blockers.join(", ")
+        ),
+        BumpState::Waiting(conditions) => eprintln!(
+            "greenlift: warning: {ticket} waits on {}; it starts once met",
+            conditions.join(", ")
         ),
         BumpState::Held => eprintln!(
             "greenlift: warning: {ticket} is in flight or held; the drive starts it only once a hand launch frees it"
@@ -340,6 +354,8 @@ fn age_text(at_ms: u64) -> String {
 
 /// Text rows are cut to this many columns.
 const COLUMNS: usize = 80;
+/// What the line under a ready row starts with.
+const WAITS_LEAD: &str = "  waits: ";
 
 fn cut(text: &str, room: usize) -> String {
     let one_line: String = text
@@ -382,7 +398,8 @@ pub(crate) fn bumps_command(root: Option<&Path>, format: Format) -> Result<CliOu
                 match programme {
                     None => BumpState::NotEligible.word(),
                     Some(programme) => {
-                        let standings = programme.standings(gate, view_store().as_ref(), now);
+                        let standings =
+                            programme.standings(gate, view_store().as_ref(), &view_waits(), now);
                         state_of(
                             programme,
                             &key.id,
@@ -393,13 +410,21 @@ pub(crate) fn bumps_command(root: Option<&Path>, format: Format) -> Result<CliOu
                 }
             }
         };
-        rows.push((index + 1, entry, state_word));
+        let waiting = (state_word == BumpState::Ready.word())
+            .then(|| entry.key())
+            .flatten()
+            .map(|key| {
+                let programme = maps.get(&(key.repo.clone(), key.slug.clone()));
+                let programme = programme.and_then(Option::as_ref);
+                waits::of(&state, gate, programme, &key, entry, now_ms())
+            });
+        rows.push((index + 1, entry, state_word, waiting));
     }
     let out = match format {
         Format::Json => {
             let list: Vec<Value> = rows
                 .iter()
-                .map(|(position, entry, state)| {
+                .map(|(position, entry, state, waiting)| {
                     json!({
                         "position": position,
                         "ticket": entry.ticket,
@@ -408,6 +433,7 @@ pub(crate) fn bumps_command(root: Option<&Path>, format: Format) -> Result<CliOu
                         "at_ms": entry.at_ms,
                         "age_secs": now_ms().saturating_sub(entry.at_ms) / 1000,
                         "state": state,
+                        "waits": waiting.as_ref().map(waits::Shown::json),
                     })
                 })
                 .collect();
@@ -416,7 +442,7 @@ pub(crate) fn bumps_command(root: Option<&Path>, format: Format) -> Result<CliOu
         Format::Text if rows.is_empty() => "no bumps queued\n".to_string(),
         Format::Text => {
             let mut text = String::new();
-            for (position, entry, state) in &rows {
+            for (position, entry, state, waiting) in &rows {
                 let head = format!(
                     "{position}\t{}\t{}\t{}\t{state}\t",
                     entry.ticket,
@@ -425,6 +451,10 @@ pub(crate) fn bumps_command(root: Option<&Path>, format: Format) -> Result<CliOu
                 );
                 let room = COLUMNS.saturating_sub(head.chars().count());
                 text.push_str(&format!("{head}{}\n", cut(&entry.why, room.max(12))));
+                if let Some(waiting) = waiting {
+                    let room = COLUMNS.saturating_sub(WAITS_LEAD.len());
+                    text.push_str(&format!("{WAITS_LEAD}{}\n", cut(&waiting.detail, room)));
+                }
             }
             text
         }

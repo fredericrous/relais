@@ -176,11 +176,12 @@ pub fn handle(
 ) -> Handled {
     let claims = claim::Store::from_environment();
     let for_gather = claims.clone();
+    let waits = super::resume::cached_waits();
     handle_with(
         payload,
         settings,
         gate,
-        move |cwd: &Path| super::resume::gather_with(cwd, for_gather),
+        move |cwd: &Path| super::resume::gather_with(cwd, for_gather, waits),
         GATHER_DEADLINE,
         claims.as_ref(),
         shared,
@@ -778,7 +779,7 @@ mod tests {
     const PANIC_CHILD_ENV: &str = "GREENLIFT_TEST_GATHER_PANIC_CHILD";
 
     /// A load whose scoped worker panics, read on the gather thread the way
-    /// the session-start hook reads `programmes_of` and `frontier::ready`:
+    /// the session-start hook reads `programmes_of` and `frontier::ready_with_waits`:
     /// the worker panics, and its join re-raises the panic.
     fn panicking_load(named: bool) -> Result<Gathered, Skip> {
         std::thread::scope(|scope| {

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use greenlift_programme::programme::disk_floor;
 use greenlift_programme::programme::gitgate::Gate;
-use greenlift_programme::programme::load::{self, Found};
+use greenlift_programme::programme::load::{self, Found, Listed};
 use greenlift_programme::programme::model::Status;
 use greenlift_programme::programme::reap::{self, Reaped};
 use greenlift_programme::programme::sweep_spawn::rotate_log;
@@ -261,13 +261,21 @@ pub(super) fn repositories_root(gate: &Gate, root: Option<&Path>) -> Result<Path
     }
 }
 
+/// How one repository's maps are listed: [`load::programmes_of`], or a test's
+/// answer for what no fake `git` can cause (a spawn out of file descriptors).
+type ListRepository<'a> = &'a dyn Fn(&Gate, &Path) -> Result<Listed, load::ProgrammeError>;
+
 /// Every map under `root`, and whether one that could not be read was left out;
 /// stderr says which.
-fn list_maps(gate: &Gate, root: &Path) -> Result<(Vec<MapRef>, bool), CliError> {
+fn list_maps(
+    gate: &Gate,
+    root: &Path,
+    list: ListRepository<'_>,
+) -> Result<(Vec<MapRef>, bool), CliError> {
     let mut maps = Vec::new();
     let mut failed = false;
     for repo in load::repositories_with_programmes(root).map_err(programme_error)? {
-        match load::programmes_of(gate, &repo) {
+        match list(gate, &repo) {
             Ok(listed) => {
                 for note in &listed.notes {
                     eprintln!("greenlift: {note}");
@@ -293,6 +301,13 @@ fn list_maps(gate: &Gate, root: &Path) -> Result<(Vec<MapRef>, bool), CliError> 
 /// The reap without printing: its outcome and what it did, for a caller that
 /// sends the report elsewhere (the tick's `reap.log`).
 pub(super) fn reap_collect(args: &ReapArgs<'_>) -> Result<(CliOutcome, Reaped), CliError> {
+    reap_collect_from(args, &load::programmes_of)
+}
+
+fn reap_collect_from(
+    args: &ReapArgs<'_>,
+    list: ListRepository<'_>,
+) -> Result<(CliOutcome, Reaped), CliError> {
     let gate = &Gate::for_open_files();
     let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
     let (maps, mut failed) = match args.slug {
@@ -307,7 +322,7 @@ pub(super) fn reap_collect(args: &ReapArgs<'_>) -> Result<(CliOutcome, Reaped), 
             };
             (vec![named], false)
         }
-        None => list_maps(gate, &repositories_root(gate, args.root)?)?,
+        None => list_maps(gate, &repositories_root(gate, args.root)?, list)?,
     };
     let mut all = Reaped::default();
     for map in maps {
@@ -532,6 +547,43 @@ mod tests {
             verdict: Verdict::Kept(why.into()),
         });
         all
+    }
+
+    /// How `reap --all` ends over one repository listed with `out_of_files`.
+    fn reap_all_with_skipped(root: &Path, out_of_files: &[PathBuf]) -> CliOutcome {
+        let listings = std::cell::Cell::new(0);
+        let list = |_: &Gate, _: &Path| {
+            listings.set(listings.get() + 1);
+            Ok(Listed {
+                found: Vec::new(),
+                notes: Vec::new(),
+                unreadable: Vec::new(),
+                out_of_files: out_of_files.to_vec(),
+            })
+        };
+        let args = ReapArgs {
+            slug: None,
+            dir: None,
+            root: Some(root),
+            effects: Effects::DryRun,
+            format: Format::Text,
+        };
+        let (outcome, _) = reap_collect_from(&args, &list).expect("the root is listed");
+        assert_eq!(listings.get(), 1, "the one repository is listed");
+        outcome
+    }
+
+    #[test]
+    fn a_reap_that_skips_a_checkout_for_too_many_open_files_fails() {
+        let root = scratch("skipped");
+        for dir in [".git", "docs/programmes"] {
+            std::fs::create_dir_all(root.join("alpha").join(dir)).expect("dir");
+        }
+        assert_eq!(reap_all_with_skipped(&root, &[]), CliOutcome::Accepted);
+        assert_eq!(
+            reap_all_with_skipped(&root, &[root.join("alpha-wt")]),
+            CliOutcome::OperationalFailure
+        );
     }
 
     #[test]

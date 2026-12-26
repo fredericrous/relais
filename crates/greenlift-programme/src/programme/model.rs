@@ -144,6 +144,8 @@ pub struct Ticket {
     pub mode: Mode,
     pub status: Status,
     pub blocked_by: Vec<String>,
+    /// The outside releases it waits for (`waits_on`).
+    pub waits_on: Vec<crate::programme::waits::Wait>,
     /// `None` when the file does not say: the map's own repository.
     pub repos: Option<Vec<String>>,
     pub has_question: bool,
@@ -170,6 +172,7 @@ pub struct Ticket {
     pub gist: Option<String>,
     pub status_line: usize,
     pub blocked_by_line: usize,
+    pub waits_on_line: usize,
     pub repos_line: usize,
     /// The calendar day a `task` ticket is due; `None` when unset.
     pub due: Option<chrono::NaiveDate>,

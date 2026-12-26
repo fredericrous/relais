@@ -19,6 +19,7 @@ import {
   type ProgrammeTicket,
 } from '../hooks/map.ts'
 import { extraOf, layoutPane, MIN_ROWS } from '../hooks/pane.ts'
+import { decodeView } from '../hooks/programme.ts'
 import { widthOf } from '../hooks/transcript.ts'
 
 const goldenAnswer = {
@@ -277,3 +278,25 @@ test('launches with no view fit the pane at small rooms and keep their summary',
   }
 })
 
+test('a waiting ticket is decoded and drawn with its condition and check time', () => {
+  const at = localSecs(15, 25)
+  const wait = { condition: 'github-release:o/r>=2.0', state: 'unmet' as const, latest: 'v1.0', reason: null, checked_unix: at }
+  const answer: ProgrammeMap = {
+    ...golden(),
+    counts: { ...golden().counts, held: 1, waiting: 1 },
+    tickets: [...golden().tickets.map(t => (t.id === 't3' ? { ...t, status: 'waiting' as const, waits_on: [wait] } : t)), ticket('h', 'held')],
+  }
+  const view = decodeView(answer) as ProgrammeMap
+  expect(view).toBeDefined()
+  const rows = programmeRows(view, 100, at * 1000).map(r => r.text)
+  expect(rows).toContain('└─ ◷ t3 Third (waits on o/r>=2.0, checked 15:25)')
+  expect(rows[rows.length - 1]).toContain('1 held · 1 waiting')
+  const two = { ...answer, tickets: answer.tickets.map(t => (t.id === 't3' ? { ...t, waits_on: [wait, wait] } : t)) }
+  const narrow = programmeRows(decodeView(two) as ProgrammeMap, 30, at * 1000).map(r => r.text)
+  for (const row of narrow) expect(widthOf(row)).toBeLessThanOrEqual(30)
+  expect(programmeRows(decodeView(two) as ProgrammeMap, 100, at * 1000).map(r => r.text)).toContain(
+    '└─ ◷ t3 Third (waits on o/r>=2.0, checked 15:25 +1)',
+  )
+  const unchecked = { ...wait, state: 'nonsense' }
+  expect(decodeView({ ...answer, tickets: [{ ...ticket('x', 'waiting'), waits_on: [unchecked] }] })).toBeUndefined()
+})

@@ -33,11 +33,14 @@ use serde::Deserialize;
 mod main_red;
 use super::{CliError, Fetch, Format};
 use crate::cli::event_runs::alive;
+pub(super) use eligible::programme_root;
 use eligible::{pass_log, Dues};
 use greenlift_core::procs::{interrupt, GroupKill};
 pub(crate) use main_red::{GhMainCi, MainCi};
 pub(crate) use tick::{drive_command, driving, signal_outcome, tick_command, TickArgs};
 
+mod bump_waits;
+mod cause;
 mod eligible;
 mod events;
 mod fleet;
@@ -48,6 +51,7 @@ mod prepare;
 mod queue;
 mod read;
 mod reads;
+mod releases;
 mod runs;
 mod ship;
 mod start;
@@ -368,8 +372,12 @@ struct Report {
     /// Which of `lines` the walk's own output already prints.
     walked: std::ops::Range<usize>,
     waiting: Option<Waiting>,
+    /// The tickets said to wait on an outside release.
+    on_release: BTreeSet<String>,
     /// The line that says which event runs got no host place, and why.
     held_back_runs: Option<String>,
+    /// What the pass saw that says why its bumped tickets wait.
+    observed: bump_waits::Seen,
 }
 
 impl Report {
@@ -395,6 +403,14 @@ impl Report {
     }
 
     fn summary(&self) -> String {
+        let on_release = match self.on_release.len() {
+            0 => String::new(),
+            count => format!("; {count} waiting on an outside release"),
+        };
+        format!("{}{on_release}", self.pass_summary())
+    }
+
+    fn pass_summary(&self) -> String {
         let runs = self
             .held_back_runs
             .as_ref()
@@ -609,6 +625,9 @@ struct Pass<'a> {
     ranks: Ranks,
     /// Claims this pass holds that no session has taken over.
     unlaunched: BTreeSet<String>,
+    /// The open tickets an unmet `waits_on` condition holds, each with the
+    /// lines that say so.
+    awaiting: BTreeMap<String, releases::Held>,
     /// The launch records that are over: session, ticket, launch time.
     over: Vec<(String, String, i64)>,
     /// Those of them that reported `DONE`.
@@ -1202,6 +1221,7 @@ mod tests {
             ready: vec!["t1".to_string(), "t2".to_string()],
             ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
+            awaiting: BTreeMap::new(),
             over: Vec::new(),
             done: BTreeSet::new(),
             launched: 0,
@@ -1296,6 +1316,7 @@ mod tests {
             ready: vec!["t1".to_string(), "t2".to_string()],
             ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
+            awaiting: BTreeMap::new(),
             over: Vec::new(),
             done: BTreeSet::new(),
             launched: 0,
@@ -1389,6 +1410,7 @@ mod tests {
             ready: (1..=7).map(|n| format!("f0{n}")).collect(),
             ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
+            awaiting: BTreeMap::new(),
             over: Vec::new(),
             done: BTreeSet::new(),
             launched: 0,
@@ -1620,6 +1642,7 @@ mod tests {
             ready: Vec::new(),
             ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
+            awaiting: BTreeMap::new(),
             over: Vec::new(),
             done: BTreeSet::new(),
             launched: 0,
@@ -1777,6 +1800,7 @@ mod tests {
             ready: Vec::new(),
             ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
+            awaiting: BTreeMap::new(),
             over: Vec::new(),
             done: BTreeSet::new(),
             launched: 0,
@@ -1934,6 +1958,7 @@ mod tests {
             ready: Vec::new(),
             ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
+            awaiting: BTreeMap::new(),
             over: Vec::new(),
             done: BTreeSet::new(),
             launched: 0,
@@ -2127,6 +2152,7 @@ mod tests {
             ready: ready.iter().map(|id| id.to_string()).collect(),
             ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
+            awaiting: BTreeMap::new(),
             over: Vec::new(),
             done: BTreeSet::new(),
             launched: 0,
@@ -2230,6 +2256,7 @@ mod tests {
             ready: Vec::new(),
             ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
+            awaiting: BTreeMap::new(),
             over,
             done: BTreeSet::new(),
             launched: 0,
@@ -2395,6 +2422,7 @@ mod tests {
             ready: Vec::new(),
             ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
+            awaiting: BTreeMap::new(),
             over: Vec::new(),
             done: BTreeSet::new(),
             launched: 0,
@@ -2510,6 +2538,7 @@ mod tests {
             ready: Vec::new(),
             ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
+            awaiting: BTreeMap::new(),
             over: Vec::new(),
             done: BTreeSet::new(),
             launched: 0,
@@ -2714,6 +2743,7 @@ mod tests {
             ready: Vec::new(),
             ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
+            awaiting: BTreeMap::new(),
             over: Vec::new(),
             done: BTreeSet::new(),
             launched: 0,
@@ -2965,6 +2995,7 @@ mod tests {
             ready: Vec::new(),
             ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
+            awaiting: BTreeMap::new(),
             over: Vec::new(),
             done: BTreeSet::new(),
             launched: 0,
@@ -3943,6 +3974,7 @@ mod tests {
             ready: Vec::new(),
             ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
+            awaiting: BTreeMap::new(),
             over: Vec::new(),
             done: BTreeSet::new(),
             launched: 0,
@@ -4190,6 +4222,58 @@ mod tests {
             "{:?}",
             busy.calls
         );
+    }
+
+    #[test]
+    fn an_unmet_wait_holds_a_retry_and_a_released_branch_until_it_is_met() {
+        for (unmet, name) in [(true, "awaiting-unmet"), (false, "awaiting-met")] {
+            let temp = greenlift_core::test_support::short_temp_dir(name);
+            let relais = ReleaseSeam::new("[]", 0);
+            let interrupted = || false;
+            let mut report = Report::default();
+            let gate = greenlift_programme::programme::gitgate::Gate::new(1);
+            let mut store = Store::default();
+            store.release("t2", 500);
+            let mut pass =
+                release_test_pass(&gate, &relais, &interrupted, &mut report, &temp, store);
+            pass.open = ["t1", "t2"].map(str::to_string).into();
+            pass.now = 10 * 86_400;
+            // A budget or cluster retry, and a released branch.
+            pass.budget.relaunch = vec!["t1".to_string()];
+            pass.parked = vec![parked("t2", "aaa", false, 5 * 86_400)];
+            if unmet {
+                pass.awaiting = ["t1", "t2"]
+                    .map(|id| {
+                        (
+                            id.to_string(),
+                            releases::Held::OwnWaits(vec![format!("{id} waits")]),
+                        )
+                    })
+                    .into();
+            }
+            pass.read_stranded();
+            pass.read_frontier().expect("frontier");
+            pass.add_drained();
+            let mut ready = pass.ready.clone();
+            ready.sort();
+            assert!(pass.events.released.contains_key("t2"), "{name}");
+            assert!(
+                pass.pending.iter().all(|e| e.kind != EventKind::Drained),
+                "{name}"
+            );
+            if unmet {
+                assert!(ready.is_empty(), "{ready:?}");
+                let mut said = pass.report.lines.clone();
+                said.sort();
+                assert_eq!(said, ["t1 waits", "t2 waits"]);
+                assert!(pass
+                    .report
+                    .summary()
+                    .ends_with("; 2 waiting on an outside release"));
+            } else {
+                assert_eq!(ready, ["t1", "t2"]);
+            }
+        }
     }
 
     #[test]

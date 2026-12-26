@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+pub mod waits;
+
 const BUMPS_DIR: &str = "programme-bumps";
 const SUFFIX: &str = ".json";
 /// The longest encoded key kept in a file name (NAME_MAX is 255).
@@ -297,8 +299,8 @@ impl Bumps {
         Ok(Added::New(entry))
     }
 
-    /// Remove `ticket`'s entry, duplicates included; returns the first, or
-    /// `None` when it was not queued.
+    /// Remove `ticket`'s entry, duplicates included, and its wait; returns
+    /// the first entry, or `None` when it was not queued.
     pub fn remove(&self, ticket: &TicketRef) -> Result<Option<Entry>, BumpError> {
         let mut removed = None;
         let read = match std::fs::read_dir(&self.dir) {
@@ -329,6 +331,9 @@ impl Bumps {
                     }
                 }
             }
+        }
+        if removed.is_some() {
+            waits::Waits::in_bumps_dir(&self.dir).remove(ticket);
         }
         Ok(removed)
     }

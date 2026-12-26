@@ -526,6 +526,31 @@ fn launch(
         .get(id)
         .map_or("task", |ticket| ticket.kind.as_str());
     let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
+    // An unmet `waits_on` holds the ticket on every start path, as the drive
+    // holds it: read from the cache alone, never the forge.
+    if let Some(ticket) = programme.tickets.get(id) {
+        let cached = greenlift_programme::programme::waits::load(
+            &greenlift_programme::programme::waits::cache_dir(&state_dir),
+        );
+        let unmet = greenlift_programme::programme::analysis::unmet_waits(ticket, &cached);
+        if !unmet.is_empty() {
+            let held = Waiting {
+                slug,
+                id,
+                driver: &driver,
+                programme_dir: &programme_dir,
+                unmet: &unmet,
+            };
+            let (shared, node) = release_state(states());
+            let site = ClaimSite {
+                shared: &shared,
+                store: &store,
+                state: &state,
+                node: &node,
+            };
+            return Ok(held.refuse(&site, now));
+        }
+    }
     // The kill switch (t23): refused before the claim moves, so the driver
     // still holds the ticket and reports the refusal, and nothing starts.
     if let Some(refused) = stopped_refusal(&state_dir) {
@@ -756,6 +781,50 @@ pub(super) fn refuse_paused(
         state.repo
     );
     CliOutcome::NeedsDecision
+}
+
+/// A ticket an unmet `waits_on` holds, as a launch found it.
+struct Waiting<'a> {
+    slug: &'a str,
+    id: &'a str,
+    driver: &'a str,
+    programme_dir: &'a Path,
+    unmet: &'a [greenlift_programme::programme::analysis::WaitView],
+}
+
+impl Waiting<'_> {
+    /// Says each condition, gives the claim back and names the next step:
+    /// fix an invalid entry, or read the forge again and retry.
+    fn refuse(&self, site: &ClaimSite<'_>, now: i64) -> CliOutcome {
+        let Self {
+            slug, id, driver, ..
+        } = *self;
+        for wait in self.unmet {
+            eprintln!("{}", super::waits::waiting_line(id, wait, now));
+        }
+        let released = if release_claim(site, id, driver, RowChange::Keep, now) {
+            format!("; released the claim of {driver}")
+        } else {
+            String::new()
+        };
+        eprintln!(
+            "greenlift: {} {slug} {id}: nothing started{released}",
+            site.state.repo
+        );
+        let dir = super::shell_quote(&self.programme_dir.to_string_lossy());
+        let invalid = self.unmet.iter().any(|wait| {
+            matches!(
+                wait.state,
+                greenlift_programme::programme::analysis::WaitState::Invalid
+            )
+        });
+        if invalid {
+            eprintln!("next: greenlift programme check {dir}");
+        } else {
+            eprintln!("next: greenlift programme waits refresh {dir}, then run this command again");
+        }
+        CliOutcome::NeedsDecision
+    }
 }
 
 /// Whether the ticket's branch exists and no committed plan names the

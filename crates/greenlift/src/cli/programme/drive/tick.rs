@@ -2,6 +2,7 @@
 
 use super::super::capacity::HostNow;
 use super::super::repos::{Asker, Cloner};
+use super::super::waits::GhReleaseSource;
 use super::super::{
     fetch_all, now_unix, print_stdout, programme_error, CliError, CliOutcome, Fetch, Format,
 };
@@ -18,6 +19,7 @@ use greenlift_programme::programme::drive::{self, EventKind, EventPlaces};
 use greenlift_programme::programme::heartbeat;
 use greenlift_programme::programme::load;
 use greenlift_programme::programme::sweep_spawn::Cadence;
+use greenlift_programme::programme::waits::ReleaseSource;
 use greenlift_programme::programme::Effects;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -36,7 +38,7 @@ pub(crate) fn driving() -> greenlift::doctor::Driving {
         Ok(root) => root,
         Err(error) => return Driving::Unknown(error.to_string()),
     };
-    match eligible(&gate, &root, &state_dir) {
+    match eligible(&gate, &root, &state_dir, None) {
         // A removed repository's maps are watched, so they are driven too.
         Ok(found) if found.targets.is_empty() => {
             match super::super::repos::drives_absent(&state_dir, &root) {
@@ -125,7 +127,9 @@ pub(super) fn targets(
                 repos.dedup();
                 fetch_all(gate, &repos);
             }
-            let mut found = eligible(gate, &root, &state_dir)?;
+            let releases = GhReleaseSource::quiet(interrupt_pending);
+            let releases = (!args.dry_run).then_some(&releases as &dyn ReleaseSource);
+            let mut found = eligible(gate, &root, &state_dir, releases)?;
             // A pause lifts when its ticket closes, which only a clone reads.
             for name in cloner.removed_among(&found.awaited) {
                 if args.dry_run {
@@ -226,7 +230,9 @@ pub(crate) fn drive_with(
         failed,
     };
     let places = EventPlaces::new(Box::new(HostNow::in_state(&state_dir)));
+    let releases = GhReleaseSource::quiet(interrupt_pending);
     let tools = Tools {
+        releases: &releases,
         places: &places,
         gate,
         args: DriveArgs {

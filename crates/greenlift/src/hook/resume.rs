@@ -19,6 +19,7 @@ use greenlift_programme::programme::frontier::{self, due_mark, format_age, Ready
 use greenlift_programme::programme::gitgate::Gate;
 use greenlift_programme::programme::load::{self, main_checkout, Found, Source};
 use greenlift_programme::programme::model::MAP_FILE;
+use greenlift_programme::programme::waits::{self, Waits};
 
 /// Ticket lines shown before the rest are counted.
 pub const TICKET_LINE_CAP: usize = 8;
@@ -50,12 +51,23 @@ pub const OUTSIDE_REPO_DEADLINE: Duration = Duration::from_millis(2500);
 /// When `cwd` is not inside a repository, the child repositories under it
 /// are read instead (see [`render_outside`]).
 pub fn gather(cwd: &Path) -> Result<Gathered, Skip> {
-    gather_with(cwd, Store::from_environment())
+    gather_with(cwd, Store::from_environment(), cached_waits())
 }
 
-/// [`gather`] marking the tickets that `claims` holds. Reads claims and
-/// never writes one.
-pub fn gather_with(cwd: &Path, claims: Option<Store>) -> Result<Gathered, Skip> {
+/// The answers to `waits_on` cached under the state directory the
+/// environment names: the one place the views and the session-start hook
+/// find them. None when there is no state directory, so every condition
+/// reads as not checked.
+pub fn cached_waits() -> Waits {
+    greenlift_core::paths::state_dir()
+        .map(|state| waits::load(&waits::cache_dir(&state)))
+        .unwrap_or_default() // no home directory: nothing was cached
+}
+
+/// [`gather`] marking the tickets that `claims` holds, and reading the
+/// answers to `waits_on` from `waits`, so that a met wait lists its ticket.
+/// Reads claims and never writes one.
+pub fn gather_with(cwd: &Path, claims: Option<Store>, waits: Waits) -> Result<Gathered, Skip> {
     let cutoff = Instant::now() + OUTSIDE_REPO_DEADLINE;
     // One bound on the git processes of this survey, from the open-file
     // limit of the process the hook runs in.
@@ -63,7 +75,7 @@ pub fn gather_with(cwd: &Path, claims: Option<Store>) -> Result<Gathered, Skip> 
     let repo = match main_checkout(&gate, cwd) {
         Ok(repo) => repo,
         Err(not_a_checkout) => {
-            return gather_outside(gate, cwd, cutoff, claims).map_err(|skip| {
+            return gather_outside(gate, cwd, cutoff, claims, waits).map_err(|skip| {
                 // A broken git looks like no checkout at all: keep its cause,
                 // first, so a cut of a long text keeps it.
                 let error = skip
@@ -75,11 +87,12 @@ pub fn gather_with(cwd: &Path, claims: Option<Store>) -> Result<Gathered, Skip> 
     };
     let listed =
         load::programmes_of(&gate, &repo).map_err(|error| Skip::error(error.to_string()))?;
-    let ready = frontier::ready(
+    let ready = frontier::ready_with_waits(
         &gate,
         listed.found,
         listed.unreadable,
         claims.as_ref(),
+        &waits,
         claim::now_unix(),
     );
     let today = chrono::Local::now().date_naive();
@@ -99,6 +112,7 @@ fn gather_outside(
     root: &Path,
     cutoff: Instant,
     claims: Option<Store>,
+    waits: Waits,
 ) -> Result<Gathered, Skip> {
     let repos =
         load::repositories_with_programmes(root).map_err(|error| Skip::error(error.to_string()))?;
@@ -114,7 +128,7 @@ fn gather_outside(
     }
     let collected = collect_within(
         repos,
-        move |repo| read_repository(&gate, repo, claims.as_ref()),
+        move |repo| read_repository(&gate, repo, claims.as_ref(), &waits),
         cutoff,
     );
     let today = chrono::Local::now().date_naive();
@@ -154,16 +168,18 @@ fn read_repository(
     gate: &Gate,
     repo: &Path,
     claims: Option<&Store>,
+    waits: &Waits,
 ) -> Result<RepoReading, String> {
     let listed = load::programmes_of(gate, repo).map_err(|error| error.to_string())?;
     // The handoff flag comes from the parallel loads in `ready`; a map read
     // per programme here, one after another, kept the repository with the
     // most programmes past the cutoff (t27).
-    let ready = frontier::ready(
+    let ready = frontier::ready_with_waits(
         gate,
         listed.found,
         listed.unreadable,
         claims,
+        waits,
         claim::now_unix(),
     );
     let handoffs = ready.handoffs.clone();

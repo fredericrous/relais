@@ -3,13 +3,15 @@
 
 use super::super::{checkout_of, claim_target_read, now_unix, programme_error};
 use super::super::{CliError, Loaded};
+use super::cause::Halt;
 use super::eligible::{cut_by_signal, io_error, map_file, ticket_overrides, Dues, Target};
 use super::fleet::Fleet;
 use super::in_process::InProcess;
 use super::main_red;
 use super::pass::{note_tripwire, read_drift_while_paused, read_parked, skip_reason, Tripwire};
-use super::queue::{Halt, Kept, Readied};
+use super::queue::{Kept, Readied};
 use super::reads;
+use super::releases::{self, Awaiting};
 use super::steps::Next;
 use super::{
     dir_text, interrupt_pending, DriveArgs, Greenlift, MainCi, Pass, PassBudget, PassCluster,
@@ -22,6 +24,7 @@ use greenlift_programme::programme::gitgate::Gate;
 use greenlift_programme::programme::launch as session;
 use greenlift_programme::programme::load::{self, Programme, ProgrammeError};
 use greenlift_programme::programme::model::{Lane, Status};
+use greenlift_programme::programme::waits::ReleaseSource;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -38,6 +41,8 @@ pub(super) struct Tools<'a> {
     pub(super) places: &'a EventPlaces,
     /// The command's hold on the shared primary.
     pub(super) fleet: &'a Fleet,
+    /// Where the answers to `waits_on` are read from.
+    pub(super) releases: &'a dyn ReleaseSource,
 }
 
 fn process_env(name: &str) -> Option<String> {
@@ -92,6 +97,7 @@ pub(super) fn prepare<'a>(
         disk_floor: floor,
         places,
         fleet,
+        releases: release_source,
     } = *tools;
     let (slug, dir) = (target.slug.as_str(), target.dir.as_path());
     let state_dir = fleet.state_dir().to_path_buf();
@@ -251,6 +257,18 @@ pub(super) fn prepare<'a>(
         }
         Err(error) => return Err(error),
     };
+    if !args.dry_run {
+        // On stderr at once, as the eligibility read says them: the pass
+        // report carries what the pass did, and an early error below would
+        // drop a line held for it.
+        for line in releases::refresh_stale([&loaded], &state_dir, release_source, now) {
+            eprintln!("{line}");
+        }
+    }
+    let Awaiting {
+        held: awaiting,
+        standing: awaiting_standing,
+    } = Awaiting::read(gate, &loaded, &store, &state_dir, now)?;
     let (main_red_guard, cluster) = machine_parts(&loaded, &tickets, &state.open, &state.repo);
     let guard = main_red::Guard {
         ci,
@@ -293,6 +311,7 @@ pub(super) fn prepare<'a>(
             ..Ranks::default()
         },
         unlaunched: BTreeSet::new(),
+        awaiting,
         over: Vec::new(),
         done: BTreeSet::new(),
         launched: 0,
@@ -314,6 +333,10 @@ pub(super) fn prepare<'a>(
             dir_arg: dir_text(&programme_dir),
         }),
     };
+    for id in &awaiting_standing {
+        pass.say_awaiting(id);
+    }
+    pass.say_behind_waiting();
     let key = state.key.clone();
     let next = match pass.prepare(&repo_dir) {
         Ok(next) => next,
@@ -449,7 +472,9 @@ fn note_hold_reviews(
     {
         return Ok(());
     }
-    let standings = match loaded.standings(gate, Some(store), now) {
+    // No answers needed: a hold due for review stands so whatever its waits.
+    let waits = greenlift_programme::programme::waits::Waits::default();
+    let standings = match loaded.standings(gate, Some(store), &waits, now) {
         Ok(standings) => standings,
         Err(error) if error.is_interrupted() || error.is_out_of_time() => return Ok(()),
         Err(error) => return Err(format!("hold reviews unread: {error}")),

@@ -45,6 +45,7 @@ pub mod session_state;
 pub mod start_order;
 pub mod stranded;
 pub mod sweep_spawn;
+pub mod waits;
 pub mod wants;
 pub mod watch;
 pub mod words;
