@@ -111,7 +111,7 @@ pub(crate) fn relaunch_command(args: &RelaunchArgs<'_>) -> Result<CliOutcome, Cl
         None
     } else {
         match host_place::ask(&state_dir, &store, &state.key, id)? {
-            host_place::Asked::Place(lock) => Some(lock),
+            host_place::Asked::Place { lock, .. } => Some(lock),
             host_place::Asked::Interrupted(signal) => {
                 return Ok(super::drive::signal_outcome(signal))
             }
@@ -145,6 +145,9 @@ pub(crate) fn relaunch_command(args: &RelaunchArgs<'_>) -> Result<CliOutcome, Cl
         runs: Runs::Here,
         detach: true,
         format: Format::Text,
+        // The claim taken here goes back when the launch fails, so `launch`
+        // alone would be refused.
+        retry: Some(&retry_line(args, id)),
     });
     if !matches!(launched, Ok(CliOutcome::Accepted)) {
         // A detached launch that is not accepted started no session. The

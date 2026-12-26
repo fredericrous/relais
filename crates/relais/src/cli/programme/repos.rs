@@ -3,6 +3,7 @@
 //! before it starts what needs them.
 
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use greenlift_core::disk::DiskProbe;
 use greenlift_core::procs::interrupt;
@@ -17,6 +18,10 @@ use super::{default_root, now_unix, print_stdout, CliError, CliOutcome, Fetch, F
 
 /// How often origin is asked whether a removed repository moved.
 const ASK_EVERY_SECS: i64 = 5 * 60;
+
+/// How long a person's start waits for repository locks, over all of them.
+const REPOSITORY_WAIT: Duration = Duration::from_secs(60);
+const POLL: Duration = Duration::from_millis(50);
 
 fn io_error(cause: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> CliError {
     CliError::Operational {
@@ -44,6 +49,14 @@ impl Unmet {
         match self {
             Self::Unread(..) | Self::Failed(..) => true,
             Self::InUse(_) | Self::Later(..) | Self::Waits(..) => false,
+        }
+    }
+
+    /// Whether the same launch may pass when asked again in a moment.
+    pub(super) fn may_free_soon(&self) -> bool {
+        match self {
+            Self::InUse(_) | Self::Later(..) => true,
+            Self::Waits(..) | Self::Unread(..) | Self::Failed(..) => false,
         }
     }
 
@@ -81,12 +94,65 @@ fn name_of(path: &Path) -> String {
         .into_owned()
 }
 
+/// The repositories held for a start.
+#[derive(Default)]
+pub(super) struct Brought {
+    pub(super) locks: Vec<Held>,
+    /// Another one held a lock: what was read before may be out of date.
+    pub(super) waited: bool,
+}
+
+/// How a wait for one repository ended.
+struct Turn {
+    /// `None` when another one still holds the lock.
+    held: Option<Held>,
+    /// What is left of the time to wait.
+    left: Duration,
+}
+
+/// Locks the repository at `path`, polling for at most `left` while another
+/// holds it. `waiting` is called once, with the time left, when there is a
+/// wait. A pending `SIGINT` or `SIGTERM` ends it; the caller defers them.
+fn hold_waiting(
+    repos: &Repos,
+    path: &Path,
+    left: Duration,
+    waiting: &mut dyn FnMut(Duration),
+) -> std::io::Result<Turn> {
+    let began = Instant::now();
+    let mut said = false;
+    let held = loop {
+        if let Some(held) = repos.hold(path)? {
+            break Some(held);
+        }
+        if interrupt::pending().is_some() || began.elapsed() >= left {
+            break None;
+        }
+        if !said {
+            said = true;
+            waiting(left);
+        }
+        std::thread::sleep(POLL);
+    };
+    let spent = if said {
+        began.elapsed()
+    } else {
+        Duration::ZERO
+    };
+    Ok(Turn {
+        held,
+        left: left.saturating_sub(spent),
+    })
+}
+
 /// Who asks for a clone.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Asker {
-    /// The drive waits after a failure, and makes room first.
+    /// The drive waits after a failure, and makes room first. It never
+    /// waits for a lock.
     Drive,
-    /// A person tries now, and makes room themselves.
+    /// A person tries now, and makes room themselves. A start waits for a
+    /// repository another one holds.
     Person,
 }
 
@@ -119,19 +185,35 @@ impl<'a> Cloner<'a> {
     /// Locks each repository of `names` and clones back the removed ones.
     /// The locks keep a removal away until the caller drops them.
     pub(super) fn bring_back(&self, names: &[String]) -> Result<Vec<Held>, Unmet> {
+        self.bring_back_waiting(names).map(|brought| brought.locks)
+    }
+
+    /// [`Cloner::bring_back`], saying whether a lock was waited for.
+    pub(super) fn bring_back_waiting(&self, names: &[String]) -> Result<Brought, Unmet> {
+        let wait = match self.asker {
+            Asker::Drive => Duration::ZERO,
+            Asker::Person => REPOSITORY_WAIT,
+        };
         let mut names = names.to_vec();
         // One order for every caller, so two never wait on each other.
         names.sort();
         names.dedup();
         let mut locks = Vec::new();
+        let mut left = wait;
+        let mut waited = false;
         for name in names {
             let path = self.root.join(&name);
             let unread = |error: std::io::Error| Unmet::Unread(path.clone(), error.to_string());
-            let held = self
-                .repos
-                .hold(&path)
-                .map_err(unread)?
-                .ok_or_else(|| Unmet::InUse(path.clone()))?;
+            let turn = hold_waiting(&self.repos, &path, left, &mut |left| {
+                waited = true;
+                eprintln!(
+                    "relais: {name} is in use by a removal or another start; waiting up to {} s",
+                    left.as_millis().div_ceil(1000)
+                );
+            })
+            .map_err(unread)?;
+            left = turn.left;
+            let held = turn.held.ok_or_else(|| Unmet::InUse(path.clone()))?;
             let absent = self
                 .repos
                 .absent(&self.root)
@@ -143,7 +225,7 @@ impl<'a> Cloner<'a> {
             }
             locks.push(held);
         }
-        Ok(locks)
+        Ok(Brought { locks, waited })
     }
 
     /// Clones `absent` back, saying so on stderr, and records a failure.
@@ -608,7 +690,41 @@ pub(crate) fn repos_clone_command(root: Option<&Path>, name: &str) -> Result<Cli
 
 #[cfg(test)]
 mod tests {
-    use super::shown_origin;
+    use super::*;
+
+    #[test]
+    fn a_held_repository_is_waited_for_within_the_time_left_and_said_once() {
+        let scratch = greenlift_core::test_support::short_temp_dir("repo-wait");
+        // Canonical, as a cloner keys its repositories.
+        let root = std::fs::canonicalize(&*scratch).expect("canonical");
+        let repos = Repos::in_state_dir(&root);
+        let path = root.join("alpha");
+        let _held = repos.hold(&path).expect("lock").expect("free");
+
+        let mut said = Vec::new();
+        let wait = Duration::from_millis(250);
+        let turn =
+            hold_waiting(&repos, &path, wait, &mut |left| said.push(left)).expect("the wait ends");
+        assert!(turn.held.is_none());
+        assert_eq!(said, [wait]);
+        assert_eq!(turn.left, Duration::ZERO);
+
+        let drive = Cloner::new(
+            &root,
+            &root,
+            (&greenlift_core::disk::StatvfsProbe, 0),
+            Asker::Drive,
+        );
+        let began = Instant::now();
+        assert!(matches!(
+            drive.bring_back(&["alpha".to_string()]),
+            Err(Unmet::InUse(_))
+        ));
+        assert!(
+            began.elapsed() < REPOSITORY_WAIT / 2,
+            "the drive waited for the lock"
+        );
+    }
 
     #[test]
     fn a_token_in_an_origin_is_never_shown() {

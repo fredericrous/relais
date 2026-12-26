@@ -85,9 +85,13 @@ fn refusal(host: HostReading, slots: Result<&Slots, &str>) -> Option<Refusal> {
 
 /// What asking for a place gave.
 pub(super) enum Asked {
-    /// A place, with `starts.lock` still held: drop it once the start's
+    /// A place, with `starts.lock` still held: drop the lock once the start's
     /// claim is written.
-    Place(LockFile),
+    Place {
+        lock: LockFile,
+        /// Another one held the lock: what was read before may be out of date.
+        waited: bool,
+    },
     Refused(Refusal),
     Interrupted(interrupt::Interrupt),
 }
@@ -137,9 +141,11 @@ pub(super) fn ask(
     id: &str,
 ) -> Result<Asked, CliError> {
     let dir = orchestrator::dir(state_dir);
+    let mut waited = false;
     let locked = std::fs::create_dir_all(&dir)
         .and_then(|()| {
             lock_starts(&dir.join("starts.lock"), STARTS_WAIT, &mut || {
+                waited = true;
                 eprintln!("relais: {BUSY}; waiting up to {} s", STARTS_WAIT.as_secs());
             })
         })
@@ -179,7 +185,7 @@ pub(super) fn ask(
     }
     Ok(match refused {
         Some(refused) => Asked::Refused(refused),
-        None => Asked::Place(lock),
+        None => Asked::Place { lock, waited },
     })
 }
 

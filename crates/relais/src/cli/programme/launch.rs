@@ -21,6 +21,7 @@ use super::super::ctx::out_line;
 use super::super::ctx::shared_state;
 
 use super::host_place;
+use super::repos::Brought;
 use super::{
     claim_io, claim_outcome, claim_store, claim_target, dir_argument, now_unix, paused_line,
     programme_error, resolve_dir, take_ticket, writing_session, CliError, CliOutcome, Fetch,
@@ -52,6 +53,8 @@ pub(crate) struct LaunchArgs<'a> {
     /// claim stays with the session until a later pass reads its end.
     pub(crate) detach: bool,
     pub(crate) format: Format,
+    /// The command that asks again, when it is not this launch as given.
+    pub(crate) retry: Option<&'a str>,
 }
 
 /// Where `launch` was told the session runs.
@@ -333,9 +336,13 @@ pub(super) fn launch_counted(args: &LaunchArgs<'_>) -> Result<CliOutcome, CliErr
     launch(args, HostCap::Counted)
 }
 
-/// The launch command repeating the flags it was given.
+/// The caller's own retry, else the launch command repeating the flags it was
+/// given.
 fn retry_as_given(args: &LaunchArgs<'_>, id: &str, driver: &str) -> String {
     use super::shell_quote;
+    if let Some(retry) = args.retry {
+        return retry.to_string();
+    }
     let mut retry = format!(
         "relais programme launch {} {id}{} --driver {driver}",
         args.slug,
@@ -368,25 +375,28 @@ fn retry_as_given(args: &LaunchArgs<'_>, id: &str, driver: &str) -> String {
 }
 
 /// Asks for the host's place under the driver's confirmed claim, which is
-/// already counted by others, so the lock is let go at once. The refusal,
-/// once said, when there is none: the driver keeps its claim.
-fn host_refusal(
+/// already counted by others, so the lock is let go at once. Whether it
+/// waited for the place, or the refusal, once said, when there is none: the
+/// driver keeps its claim.
+fn take_host_place(
     args: &LaunchArgs<'_>,
     target: &Target<'_>,
     state_dir: &Path,
-) -> Result<Option<CliOutcome>, CliError> {
+) -> Result<Result<bool, CliOutcome>, CliError> {
     let asked = host_place::ask(state_dir, &target.store, &target.state.key, target.id)?;
     Ok(match asked {
-        host_place::Asked::Place(_lock) => None,
-        host_place::Asked::Interrupted(signal) => Some(super::drive::signal_outcome(signal)),
+        host_place::Asked::Place { waited, .. } => Ok(waited),
+        host_place::Asked::Interrupted(signal) => {
+            Err(interrupted(args, target.id, &target.driver, signal))
+        }
         host_place::Asked::Refused(refused) => {
             let facts = refused.facts(&target.repo, target.slug, target.id);
-            Some(say_no_place(args, target, &refused.reason(), &facts)?)
+            Err(say_no_place(args, target, &refused.reason(), &facts)?)
         }
     })
 }
 
-/// The cluster's side of [`host_refusal`]: a launch by hand takes a free
+/// The cluster's side of [`take_host_place`]: a launch by hand takes a free
 /// seat too.
 // holds-until: 2027-03-01 — two launches by hand at one moment, or one beside a
 // drive's walk, may take the same last seat: nothing is locked from the count to
@@ -412,6 +422,56 @@ fn seat_refusal(
     say_no_place(args, target, &reason, &facts).map(Some)
 }
 
+/// The way out of a launch the driver does not ask for again.
+fn give_back(args: &LaunchArgs<'_>, id: &str, driver: &str) -> String {
+    format!(
+        "or give the ticket back: relais programme release {} {id}{} --session {driver}",
+        args.slug,
+        dir_argument(args.dir)
+    )
+}
+
+/// How to ask again and, for a driver, which still holds the ticket, how to
+/// give it back; a caller with its own retry gives it back itself.
+fn ways_on(args: &LaunchArgs<'_>, id: &str, driver: &str) -> Vec<String> {
+    let mut lines = vec![format!("next: {}", retry_as_given(args, id, driver))];
+    if args.retry.is_none() {
+        lines.push(give_back(args, id, driver));
+    }
+    lines
+}
+
+/// The outcome, once said, of a launch a signal ended in one of its waits.
+fn interrupted(
+    args: &LaunchArgs<'_>,
+    id: &str,
+    driver: &str,
+    signal: greenlift_core::procs::interrupt::Interrupt,
+) -> CliOutcome {
+    eprintln!("relais: {id} not launched: interrupted; no session was started");
+    for line in ways_on(args, id, driver) {
+        eprintln!("{line}");
+    }
+    super::drive::signal_outcome(signal)
+}
+
+/// What a launch says when its repositories could not be held: why, and the
+/// ways on, less the retry when asking again soon would not help.
+fn unmet_lines(
+    args: &LaunchArgs<'_>,
+    id: &str,
+    driver: &str,
+    unmet: &super::repos::Unmet,
+) -> Vec<String> {
+    let mut lines = vec![format!("relais: {id} not launched: {}", unmet.line())];
+    if unmet.may_free_soon() {
+        lines.extend(ways_on(args, id, driver));
+    } else if args.retry.is_none() {
+        lines.push(give_back(args, id, driver));
+    }
+    lines
+}
+
 /// Says that a launch found no place, how to retry and how to give the
 /// ticket back: the driver keeps its claim.
 fn say_no_place(
@@ -425,13 +485,7 @@ fn say_no_place(
         target.repo, target.slug, target.id
     );
     eprintln!("next: {}", retry_as_given(args, target.id, &target.driver));
-    eprintln!(
-        "or give the ticket back: relais programme release {} {}{} --session {}",
-        target.slug,
-        target.id,
-        dir_argument(args.dir),
-        target.driver
-    );
+    eprintln!("{}", give_back(args, target.id, &target.driver));
     if args.format == Format::Json {
         super::print_stdout(&format!("{facts}\n"))?;
     }
@@ -463,13 +517,7 @@ fn launch(args: &LaunchArgs<'_>, cap: HostCap) -> Result<CliOutcome, CliError> {
     };
     let id = id.as_str();
     if !state.open.contains_key(id) {
-        return Err(CliError::Usage {
-            detail: format!(
-                "{} {slug} {id}: no open ticket\nsee: relais programme show {}",
-                state.repo,
-                super::shell_quote(&programme_dir.to_string_lossy())
-            ),
-        });
+        return Err(not_open(&state.repo, slug, id, &programme_dir));
     }
     let place = SessionPlace::of(args.runs, &state.repo)?;
     // A pause stops new work (fleet-orchestrator t30): read before the kill
@@ -500,11 +548,7 @@ fn launch(args: &LaunchArgs<'_>, cap: HostCap) -> Result<CliOutcome, CliError> {
         slug,
         id,
         repo: state.repo.clone(),
-        retry: format!(
-            "relais programme launch {slug} {id}{} --driver {driver}{}",
-            dir_argument(dir),
-            place.cluster().map_or("", |_| " --cluster")
-        ),
+        retry: retry_as_given(args, id, &driver),
         reclaim: format!(
             "relais programme claim {slug} {id}{} --session {driver}",
             dir_argument(dir)
@@ -520,31 +564,68 @@ fn launch(args: &LaunchArgs<'_>, cap: HostCap) -> Result<CliOutcome, CliError> {
     // Held until the claim moves, so no removal starts in between. A pass has
     // done this before it claimed.
     let repositories = if greenlift_programme::programme::drive::in_pass() {
-        Vec::new()
+        Brought::default()
     } else {
-        match hold_repositories(gate, &programme, id, &state_dir)? {
+        match hold_repositories(gate, &programme, args, &target, &state_dir)? {
             Ok(held) => held,
             Err(outcome) => return Ok(outcome),
         }
     };
+    // Read again: a wait for a repository may have passed.
+    let now = now_unix();
     match drivers_claim(&target, now)? {
         Ok(since) => target.claimed_at = Some(since),
         Err(refused) => return Ok(refused),
     }
-    if cap == HostCap::Ask {
-        // A cluster actor takes a seat and none of this host's places.
-        let refused = match target.place.cluster() {
-            Some(_) => seat_refusal(args, &target, &state_dir)?,
-            None => host_refusal(args, &target, &state_dir)?,
-        };
-        if let Some(refused) = refused {
-            return Ok(refused);
+    let waited_for_place = match (cap, target.place.cluster()) {
+        (HostCap::Counted, _) => false,
+        // A cluster actor takes a seat, asked without a wait, and none of this
+        // host's places.
+        (HostCap::Ask, Some(_)) => match seat_refusal(args, &target, &state_dir)? {
+            Some(refused) => return Ok(refused),
+            None => false,
+        },
+        (HostCap::Ask, None) => match take_host_place(args, &target, &state_dir)? {
+            Ok(waited) => waited,
+            Err(refused) => return Ok(refused),
+        },
+    };
+    // Read again after a wait: a pause, an approval that hands the map to the
+    // tick, a closure or a stop set meanwhile still starts nothing.
+    if repositories.waited || waited_for_place {
+        let again = claim_target(gate, slug, dir, &target.store, now_unix())?;
+        if let Some(held) = again.paused {
+            return Ok(refuse_paused(
+                &target.store,
+                &target.state,
+                slug,
+                id,
+                &target.driver,
+                &held,
+                now_unix(),
+            ));
         }
-        // The wait for a place lasts up to a minute: a stop set meanwhile
-        // still starts nothing.
-        if let Some(refused) = stopped_refusal(&state_dir) {
-            return Ok(refused);
+        if super::tick_driven(&again.map)
+            && !greenlift_programme::programme::drive::permitted(slug, id)
+        {
+            // Kept, the driver's claim would hold the ticket from the tick.
+            if release_claim(
+                &target.store,
+                &target.state.key,
+                id,
+                &target.driver,
+                now_unix(),
+            ) {
+                eprintln!("relais: released the claim of {}", target.driver);
+            }
+            return Ok(super::refuse_tick_driven(slug, &again.state, id, dir));
         }
+        if !again.state.open.contains_key(id) {
+            return Err(not_open(&target.repo, slug, id, &programme_dir));
+        }
+    }
+    if let Some(refused) = stopped_refusal(&state_dir) {
+        return Ok(refused);
     }
     // Read again: the record and the claim date the start, not the wait.
     let now = now_unix();
@@ -574,7 +655,7 @@ fn launch(args: &LaunchArgs<'_>, cap: HostCap) -> Result<CliOutcome, CliError> {
             return Err(error);
         }
     }
-    drop(repositories);
+    drop(repositories.locks);
     let plan_missing = ticket_plan_missing(gate, &programme.repo_dir, &target.repo, slug, id);
     let launch = Launch {
         session: session_id.clone(),
@@ -617,17 +698,29 @@ fn launch(args: &LaunchArgs<'_>, cap: HostCap) -> Result<CliOutcome, CliError> {
     )
 }
 
+/// The refusal of a ticket the map does not hold open.
+fn not_open(repo: &str, slug: &str, id: &str, programme_dir: &Path) -> CliError {
+    CliError::Usage {
+        detail: format!(
+            "{repo} {slug} {id}: no open ticket\nsee: relais programme show {}",
+            super::shell_quote(&programme_dir.to_string_lossy())
+        ),
+    }
+}
+
 /// Locks the repositories the ticket names and clones back the removed ones
 /// (t71). The launch's outcome, once said, when one cannot be there: nothing
 /// is claimed.
 fn hold_repositories(
     gate: &greenlift_programme::programme::gitgate::Gate,
     programme: &greenlift_programme::programme::load::Programme,
-    id: &str,
+    args: &LaunchArgs<'_>,
+    target: &Target<'_>,
     state_dir: &Path,
-) -> Result<Result<Vec<greenlift_programme::programme::repos::Held>, CliOutcome>, CliError> {
+) -> Result<Result<Brought, CliOutcome>, CliError> {
     use super::repos::{Asker, Cloner};
     use greenlift_core::procs::interrupt;
+    let id = target.id;
     let interrupts = |error: std::io::Error| CliError::Operational {
         operation: "programme launch",
         cause: error.into(),
@@ -641,16 +734,18 @@ fn hold_repositories(
         (&greenlift_core::disk::StatvfsProbe, floor);
     // A stop during a clone ends git too; the session keeps the usual effect.
     interrupt::defer().map_err(interrupts)?;
-    let brought = Cloner::new(state_dir, &programme.root, disk, Asker::Person).bring_back(&names);
+    let brought =
+        Cloner::new(state_dir, &programme.root, disk, Asker::Person).bring_back_waiting(&names);
     interrupt::stop_deferring().map_err(interrupts)?;
     if let Some(signal) = interrupt::pending() {
-        eprintln!("relais: {id} not launched: interrupted; nothing was claimed");
-        return Ok(Err(super::drive::signal_outcome(signal)));
+        return Ok(Err(interrupted(args, id, &target.driver, signal)));
     }
     match brought {
         Ok(held) => Ok(Ok(held)),
         Err(unmet) => {
-            eprintln!("relais: {id} not launched: {}", unmet.line());
+            for line in unmet_lines(args, id, &target.driver, &unmet) {
+                eprintln!("{line}");
+            }
             Ok(Err(CliOutcome::OperationalFailure))
         }
     }
@@ -1074,6 +1169,61 @@ mod tests {
         assert_eq!(code(Some(session::ReportKind::Done)), 0);
         assert_eq!(code(Some(session::ReportKind::Held)), 10);
         assert_eq!(code(None), 11);
+    }
+
+    fn by_hand() -> LaunchArgs<'static> {
+        LaunchArgs {
+            slug: "p",
+            id: "t1",
+            dir: None,
+            driver: Some("d1"),
+            model: None,
+            budget_cap: None,
+            permission_mode: "bypassPermissions",
+            runs: Runs::Here,
+            detach: true,
+            format: Format::Text,
+            retry: None,
+        }
+    }
+
+    #[test]
+    fn a_repository_that_may_be_free_soon_gets_a_retry_and_a_way_out() {
+        use crate::cli::programme::repos::Unmet;
+        let alpha = || std::path::PathBuf::from("/r/alpha");
+        let mut args = by_hand();
+        let next = "next: relais programme launch p t1 --driver d1 --detach";
+        let back = "or give the ticket back: relais programme release p t1 --session d1";
+        for soon in [
+            Unmet::InUse(alpha()),
+            Unmet::Later(alpha(), "no room".into()),
+        ] {
+            let lines = unmet_lines(&args, "t1", "d1", &soon);
+            assert!(
+                lines[0].starts_with("relais: t1 not launched: "),
+                "{lines:?}"
+            );
+            assert_eq!(lines[1..], [next, back]);
+        }
+        // Its own line names the clone command.
+        let failed = Unmet::Failed(alpha(), "no route".into());
+        assert_eq!(unmet_lines(&args, "t1", "d1", &failed)[1..], [back]);
+        // The caller gives back the claim it took.
+        args.retry = Some("relais programme relaunch p t1");
+        let lines = unmet_lines(&args, "t1", "d1", &Unmet::InUse(alpha()));
+        assert_eq!(lines[1..], ["next: relais programme relaunch p t1"]);
+    }
+
+    #[test]
+    fn a_refused_launch_names_the_callers_retry_else_the_launch_as_given() {
+        let mut args = by_hand();
+        let given = "relais programme launch p t1 --driver d1 --detach";
+        assert_eq!(retry_as_given(&args, "t1", "d1"), given);
+        args.retry = Some("relais programme relaunch p t1");
+        assert_eq!(
+            retry_as_given(&args, "t1", "d1"),
+            "relais programme relaunch p t1"
+        );
     }
 
     #[test]

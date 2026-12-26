@@ -908,9 +908,11 @@ pub(crate) enum ProgrammeCommand {
     /// reason on stderr are the launch's own.
     ///
     /// It takes one of the host's places for the session it starts, waiting
-    /// up to 60 s while another drive is starting tickets. With no place it
-    /// claims and starts nothing, exits 3, says the reason and a `next:`
-    /// retry on stderr, and prints one JSON line whose `stopped` is
+    /// up to 60 s while another drive is starting tickets, and its launch
+    /// waits up to 60 s for a repository a removal or another start holds: at
+    /// most 120 s of waiting, the time spent cloning not counted. With no
+    /// place it claims and starts nothing, exits 3, says the reason and a
+    /// `next:` retry on stderr, and prints one JSON line whose `stopped` is
     /// `host_full` (the cap is taken), `load_high` (the load is over its
     /// limit) or `starts_busy` (the wait ran out).
     Relaunch {
@@ -948,12 +950,18 @@ pub(crate) enum ProgrammeCommand {
     /// session ended without a report, 8 when the map is tick-driven and this
     /// is not a drive pass (see below).
     ///
-    /// Outside a drive pass it takes one of the host's places, waiting up to
-    /// 60 s while another drive is starting tickets. With no place nothing is
-    /// launched, the driver keeps its claim, and it exits 3 naming why on
-    /// stderr with a `next:` retry: `host_full` (the cap is taken),
-    /// `load_high` (the load is over its limit) or `starts_busy` (the wait
-    /// ran out).
+    /// Outside a drive pass it waits up to 60 s for a repository a removal or
+    /// another start holds (exit 1 with a `next:` retry when still held), and
+    /// takes one of the host's places, waiting up to 60 s while another drive
+    /// is starting tickets: at most 120 s of waiting, the time spent cloning
+    /// not counted. `SIGINT` or `SIGTERM` ends either wait with nothing
+    /// started, exit 130 or 143. A pause, an approval, a closed ticket or the
+    /// kill switch set during a wait starts nothing. `--cluster` waits for the
+    /// repository only, and takes a cluster seat instead of a place. With no
+    /// place nothing is launched, the driver keeps its claim, and it exits 3
+    /// naming why on stderr with a `next:` retry: `host_full` (the cap is
+    /// taken), `load_high` (the load is over its limit) or `starts_busy` (the
+    /// wait ran out).
     ///
     /// On a map the tick drives (approved or standing, not paused), `launch`
     /// outside a drive pass is refused with exit 8, nothing started. The
@@ -3039,6 +3047,7 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 },
                 detach,
                 format: Format::from_json_flag(json),
+                retry: None,
             }),
             ProgrammeCommand::Launches {
                 slug,
