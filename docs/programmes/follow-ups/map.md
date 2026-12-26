@@ -523,6 +523,8 @@ continued on the existing `prog/` branches.
 
 2026-12-26: folded hollow-pillow (PR #1460, closed). Filed urban-clove (page an expired hold on a paused map), creamy-marble (read a `prog/` branch in another repository), modest-gopher (untested held_on paths), fair-marble (hold-review reason cut at 160), breezy-charm (stranded pass loses the cause's error text) and merry-cave (newtype for the released set), all `afk`. Nothing in Not yet specified or Out of scope changed.
 
+2026-12-26: folded docile-stork (PR #1466, closed; the ticket on origin/main reads closed). Filed late-ranch (drive test with an unwritable waits cache dir) and dark-bridle (a waiting ticket's relaunch on a full host names no place before the wait), both `afk` here, from the carried implementation-review findings. Filed alert-guitar in homelab's follow-ups map (add `waits_on` to fair-donkey once a relais release carrying the field is installed on every driving machine; homelab PR #2555), not here. Nothing in Not yet specified changed.
+
 ## Not yet specified
 
 None.
@@ -542,3 +544,5 @@ None.
   map's Destination: `greenspotter cli-probe`'s 600 s `BUILD_DEADLINE` is set in
   greenspotter, not in `greenspotter.toml`, and the gate line is vendored from
   its pack. Filed there as greenspotter follow-up f10, not here.
+- Adding `waits_on` to homelab fair-donkey: a homelab ticket, past this map's
+  Destination. Filed in homelab's follow-ups map as alert-guitar, not here.
