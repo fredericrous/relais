@@ -44,6 +44,11 @@ impl MapReads for InProcess<'_> {
             now_unix(),
             Some(caller),
         );
+        // A signal during the read ends the pass before it releases a claim
+        // on rows read as it came.
+        if greenlift_core::procs::interrupt::pending().is_some() {
+            return Err(io_error(CutBySignal));
+        }
         let listing = read.map_err(|error| {
             say_failed(&diagnostics);
             // The read's own operations already name `programme launches`.

@@ -275,6 +275,18 @@ Tests after the watch fix: the `relais` `cli::programme` tests,
 after the roots guard, `cli::programme`, `programme_drive` and
 `programme_watch`, 404 of 404 passed.
 
+On the tree after merging origin/main's t69 (probes killed with their session,
+852d31d5f9b): backend, lang:rust and tui approve; implementation-review and
+unix approve-with-changes. Settled: the `probe` comment no longer names the
+launches and the frontier as probes; the in-process launches read ends the
+pass as interrupted when a signal came during it, as the frontier read does,
+so no claim is released on rows read as it came; the signal Rule names the
+root sessions. Left, low: no test signals the pass during its launches read
+(the listed signal tests hang `for-each-ref`). Tests on the merged tree, before
+these fixes: `greenlift-core`, `greenlift-programme`, the `relais`
+`cli::programme` tests, `programme_drive`, `programme_watch`,
+`programme_launch` and `programme_capacity`, 1597 of 1597 passed.
+
 ## Outcome
 
 Done on 2026-12-25. Measured with release binaries on
