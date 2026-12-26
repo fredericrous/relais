@@ -23,7 +23,7 @@ none — approve if the Windows `next:` path quoting is the whole Windows failur
 production: next: git -C <shell_quote(path)> ...
 test:       expects <raw path>
 Windows path has backslashes, so it is quoted: mismatch
-fix: the test expects shell_quote(path) too
+fix: the checkout is `check out`; the test expects '<path>' quoted
 ```
 
 The picture shows the one expectation the test must share with production.
