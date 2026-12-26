@@ -113,6 +113,11 @@ impl Actor<'_> {
     pub(super) fn act(&self, dead: &Dead) -> Result<Vec<Action>, CliError> {
         let mut actions = Vec::new();
         let paused = self.resume && self.in_paused_programme(dead);
+        // A signal stops the pause reads' git (t60), so "paused" may be a
+        // read that never ran: act on nothing, the next tick sees the claims.
+        if greenlift_core::procs::interrupt::pending().is_some() {
+            return Ok(actions);
+        }
         if paused {
             // Nothing is resumed; a dead session's claims are still freed.
             actions.push(Action::Paused {

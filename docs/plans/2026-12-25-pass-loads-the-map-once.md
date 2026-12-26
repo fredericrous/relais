@@ -255,6 +255,15 @@ paths, since the flag would reach every test of a `cargo test` process.
 Tests after it: `greenlift_programme`, the `relais` `cli::programme` tests,
 `programme_drive` and `programme_launch`, 1271 of 1271 passed.
 
+The profiles again on tree 9c6eb9eb4f02, with their generated briefs:
+lang:rust approve; backend, tui and unix approve-with-changes. Settled: [high,
+unix] a signal during `tick`'s watch read the pause of a claimed programme as
+"paused" and freed a dead driver's claims; the watch now acts on no dead
+session once a signal is pending. The feature's signal Rule names the pass's
+own reads (a feature delta), and the release note reads plainly. Left, low:
+`origin_project_mode` reads a stopped read as `maintenance`, the conservative
+side.
+
 ## Outcome
 
 Done on 2026-12-25. Measured with release binaries on
