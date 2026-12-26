@@ -2209,7 +2209,6 @@ mod tests {
         assert_eq!(entry["outcome"], "refused_after_waiting");
     }
 
-    #[cfg(unix)]
     #[test]
     fn append_journal_leaves_an_unmigrated_machine_alone() {
         let home = greenlift_core::test_support::temp_dir("hook-journal-unmigrated");
@@ -2226,6 +2225,7 @@ mod tests {
         assert!(path.is_file());
     }
 
+    #[cfg(unix)]
     #[test]
     fn append_journal_creates_an_owner_only_file() {
         use std::os::unix::fs::PermissionsExt;
