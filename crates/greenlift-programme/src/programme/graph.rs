@@ -1855,7 +1855,10 @@ mod tests {
             ticket("c", NodeState::Blocked, &["a"]),
         ]);
         // b, unlinked, sits right of the chains; c is the first open node.
-        assert_eq!(nav_of(&graph, None).selected.as_deref(), Some("c"));
+        let nav = nav_of(&graph, None);
+        assert_eq!(nav.selected.as_deref(), Some("c"));
+        // A following cursor steps from there too, after `f` on a chosen a.
+        assert_eq!(nav_of(&graph, Some("a")).anchor.as_deref(), Some("c"));
     }
 
     #[test]
@@ -1873,8 +1876,26 @@ mod tests {
     }
 
     #[test]
-    fn a_short_header_drops_the_hidden_count_before_the_free_hint() {
-        let mut graph = chain(12, &[(0, WORKED), (1, NodeState::Held)]);
+    fn a_short_header_drops_the_hidden_count_then_cuts_the_slug() {
+        // The plan's header: 2 working, 11 ready, 8 held, 289 closed.
+        let states: Vec<(usize, NodeState)> = (0..310)
+            .map(|i| match i {
+                0..2 => (i, WORKED),
+                2..13 => (i, NodeState::Ready),
+                13..21 => (i, NodeState::Held),
+                _ => (i, NodeState::Closed),
+            })
+            .collect();
+        let mut graph = input(
+            chain(310, &states)
+                .tickets
+                .into_iter()
+                .map(|mut ticket| {
+                    ticket.blocked_by.clear();
+                    ticket
+                })
+                .collect(),
+        );
         graph.slug = "agents-many-nodes".to_string();
         let text = |width| -> String {
             header(
@@ -1889,11 +1910,13 @@ mod tests {
             .map(|cell| cell.ch)
             .collect()
         };
-        // Room for the free hint, not for `(30 hidden)` too.
-        let narrow = text(84);
-        assert!(narrow.contains("free · f to follow"), "{narrow}");
+        let narrow = text(80);
+        assert!(narrow.contains("free · f to follow ? keys"), "{narrow}");
         assert!(!narrow.contains("hidden"), "{narrow}");
+        assert!(narrow.starts_with("agents-many-… ●2 working"), "{narrow}");
+        assert_eq!(narrow.chars().count(), 80, "{narrow}");
         let wide = text(200);
+        assert!(wide.starts_with("agents-many-nodes ●2 working"), "{wide}");
         assert!(wide.contains("(30 hidden) free · f to follow"), "{wide}");
     }
 

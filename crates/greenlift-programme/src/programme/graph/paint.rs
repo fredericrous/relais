@@ -426,28 +426,31 @@ pub(super) fn header(
         Style::Dim,
     ));
     let room = width.saturating_sub(KEYS_HINT.len());
+    let free_hint = match (follow, glyphs) {
+        (Follow::Following, _) => "",
+        (Follow::Free, GlyphSet::Unicode) => " free · f to follow",
+        (Follow::Free, GlyphSet::Ascii) => " free - f to follow",
+    };
+    let free_cells = free_hint.chars().count();
+    let used = |parts: &[(String, Style)]| -> usize {
+        parts.iter().map(|(text, _)| text.chars().count()).sum()
+    };
     if hidden > 0 {
         // Dropped first when the row is short: the footer's `c` says it.
         let hidden_text = format!(" ({hidden} hidden)");
-        let free_cells = if follow == Follow::Free {
-            FREE_HINT_CELLS
-        } else {
-            0
-        };
-        let used: usize = parts.iter().map(|(text, _)| text.chars().count()).sum();
-        if used + hidden_text.chars().count() + free_cells <= room {
+        if used(&parts) + hidden_text.chars().count() + free_cells <= room {
             parts.push((hidden_text, Style::Dim));
         }
     }
-    if follow == Follow::Free {
-        parts.push((
-            match glyphs {
-                GlyphSet::Unicode => " free · f to follow",
-                GlyphSet::Ascii => " free - f to follow",
-            }
-            .to_string(),
-            Style::Bold,
-        ));
+    if !free_hint.is_empty() {
+        // Then the slug is cut, so the hint says what `f` does.
+        let over = (used(&parts) + free_cells).saturating_sub(room);
+        if over > 0 {
+            let slug_cells = parts[0].0.chars().count();
+            let keep = slug_cells.saturating_sub(over).max(1);
+            parts[0].0 = cut(&parts[0].0, keep, glyphs);
+        }
+        parts.push((free_hint.to_string(), Style::Bold));
     }
     let styles: Vec<Style> = parts
         .iter()
@@ -462,9 +465,6 @@ pub(super) fn header(
     row.extend(cells(KEYS_HINT, Style::Dim));
     row
 }
-
-/// The width of the header's free-view hint, ` free · f to follow`.
-const FREE_HINT_CELLS: usize = 19;
 
 /// The states the edge summary names, most urgent first.
 pub(super) const SUMMARY_STATES: [NodeState; 5] = [
@@ -749,6 +749,8 @@ pub enum Move {
 pub struct Nav {
     pub nodes: Vec<NavNode>,
     pub selected: Option<String>,
+    /// Where a following cursor sits: the followed ticket, else the first
+    /// open drawn one.
     pub anchor: Option<String>,
 }
 
@@ -891,6 +893,19 @@ pub fn frame_scrolled(
     let (visible, node_width) = columns_and_width(width, laid.columns, draw.surface);
     let focus = laid.focus(input, visible);
     let position = |i: usize| laid.placed[i].map(|spot| (spot.column, spot.row));
+    // Where a following cursor sits: the anchor, else open work first, so
+    // the panel opens on something to do.
+    let followed: Option<usize> = focus.anchor.or_else(|| {
+        let closed = |i: usize| {
+            matches!(
+                input.state_of(&input.tickets[i]),
+                NodeState::Closed | NodeState::OutOfScope
+            )
+        };
+        laid.drawn()
+            .min_by_key(|&(i, s)| (closed(i), s.column, s.row))
+            .map(|(i, _)| i)
+    });
     let selected: Option<usize> = if live {
         draw.selected
             .and_then(|id| {
@@ -900,19 +915,7 @@ pub fn frame_scrolled(
                     .position(|t| t.id == id)
                     .filter(|&i| laid.placed[i].is_some())
             })
-            .or(focus.anchor)
-            .or_else(|| {
-                // Open work first, so the panel opens on something to do.
-                let closed = |i: usize| {
-                    matches!(
-                        input.state_of(&input.tickets[i]),
-                        NodeState::Closed | NodeState::OutOfScope
-                    )
-                };
-                laid.drawn()
-                    .min_by_key(|&(i, s)| (closed(i), s.column, s.row))
-                    .map(|(i, _)| i)
-            })
+            .or(followed)
     } else {
         None
     };
@@ -1034,7 +1037,7 @@ pub fn frame_scrolled(
         Nav {
             nodes,
             selected: selected.map(|i| input.tickets[i].id.clone()),
-            anchor: focus.anchor.map(|i| input.tickets[i].id.clone()),
+            anchor: followed.map(|i| input.tickets[i].id.clone()),
         }
     });
     Ok(Drawn {
