@@ -452,7 +452,8 @@ fn note_hold_reviews(
 
 /// The checkouts the open held tickets name, by their `held_on` entries and
 /// their `repos`, the map's own left out; a name that resolves to none is
-/// skipped (its hold or its page says why).
+/// skipped (its hold or its page says why), and `repos` that cannot be read
+/// are said on stderr.
 pub(super) fn hold_dirs(gate: &Gate, programme: &Programme) -> Vec<std::path::PathBuf> {
     let mut dirs: Vec<std::path::PathBuf> = programme
         .tickets
@@ -460,7 +461,13 @@ pub(super) fn hold_dirs(gate: &Gate, programme: &Programme) -> Vec<std::path::Pa
         .filter(|ticket| ticket.status == Status::Open && ticket.has_hold())
         .flat_map(|ticket| {
             let causes = ticket.held_on.iter().map(|cause| cause.repo.clone());
-            let repos = programme.repos_of(gate, ticket).unwrap_or_default();
+            let repos = programme.repos_of(gate, ticket).unwrap_or_else(|error| {
+                eprintln!(
+                    "greenlift: {}: {}: repos not fetched: {error}",
+                    programme.slug, ticket.id
+                );
+                Vec::new()
+            });
             causes.chain(repos).collect::<Vec<_>>()
         })
         .filter_map(|name| {

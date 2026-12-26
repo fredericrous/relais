@@ -3795,7 +3795,7 @@ fn sibling_with_ticket(world: &World, name: &str, status: &str) -> PathBuf {
 #[test]
 fn a_held_on_ticket_starts_once_its_cause_closes_and_a_due_hold_pages_once() {
     let world = World::new("held-on");
-    let beta = sibling_with_ticket(&world, "beta", "open");
+    sibling_with_ticket(&world, "beta", "open");
     let held_on = ticket("open", "", "One").replace(
         "blocked_by = []\n",
         "blocked_by = []\nheld_on = [\"beta:q/b1\"]\n",
@@ -3837,15 +3837,23 @@ fn a_held_on_ticket_starts_once_its_cause_closes_and_a_due_hold_pages_once() {
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert_eq!(reviews().len(), 1, "a second pass pages nothing new");
 
-    // The cause closes on beta's origin only; t1 is not edited.
+    // The cause closes on beta's origin, pushed from another clone: beta's
+    // own `origin/main` learns it only through the drive's fetch, and t1 is
+    // not edited.
+    let other = world.root.join("beta-other");
+    let origin = world.root.join("beta.git");
+    let (origin, other_path) = (
+        origin.to_str().expect("utf8"),
+        other.to_str().expect("utf8"),
+    );
+    git(&world.root, &["clone", "-q", origin, other_path]);
     std::fs::write(
-        beta.join("docs/programmes/q/b1.md"),
+        other.join("docs/programmes/q/b1.md"),
         ticket("closed", "", "Cause"),
     )
     .expect("close");
-    git(&beta, &["commit", "-q", "-am", "close b1"]);
-    git(&beta, &["push", "-q", "origin", "main"]);
-    git(&beta, &["reset", "-q", "--hard", "HEAD~1"]);
+    git(&other, &["commit", "-q", "-am", "close b1"]);
+    git(&other, &["push", "-q", "origin", "main"]);
     let out = world.drive(&[]);
     let stdout = text(&out.stdout);
     assert!(out.status.success(), "{stdout}\n{}", text(&out.stderr));

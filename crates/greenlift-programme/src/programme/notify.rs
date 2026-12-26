@@ -610,6 +610,13 @@ fn held_page(event: &Value, day: &str) -> Option<(String, String)> {
 /// repository's key, so two repositories' maps of one slug page apart.
 fn hold_review_page(event: &Value) -> Option<(String, String)> {
     let field = |name: &str| event.get(name).and_then(Value::as_str).map(clean);
+    // Each repository's work and the path to edit are read whole: never cut.
+    let whole = |name: &str| {
+        event
+            .get(name)
+            .and_then(Value::as_str)
+            .map(|text| text.chars().filter(|c| !c.is_control()).collect::<String>())
+    };
     let slug = field("programme")?;
     let ticket = field("ticket")?;
     let key = field("review_by")?;
@@ -631,12 +638,12 @@ fn hold_review_page(event: &Value) -> Option<(String, String)> {
         "HOLD REVIEW {label}/{ticket} - {when}\n{}",
         cut(&reason, PAGE_LINE_MAX)
     );
-    if let Some(branch) = field("branch") {
+    if let Some(branch) = whole("branch") {
         // Never cut: each repository's unmerged work is what the person
         // decides on.
         text.push_str(&format!("\nbranch: {branch}"));
     }
-    match field("file") {
+    match whole("file") {
         Some(file) => text.push_str(&format!(
             "\nedit {file}: {choices}; push the edit to origin"
         )),
@@ -855,6 +862,19 @@ add a pause to docs/programmes/p/map.md, then remove it\nclaude --resume r1"
              relaunch refused by tooling\n\
              branch: prog/follow-ups/f210 (greengate: 2 unmerged commits)\n\
              edit docs/programmes/follow-ups/f210.md: set held_until = \"YYYY-MM-DD\", remove the hold, or close; push the edit to origin"
+        );
+        // A branch line past FIELD_MAX keeps every repository's work.
+        let mut long = review("k1", "relais/follow-ups");
+        let line = format!(
+            "prog/follow-ups/{} (relais: 1 unmerged commit; greengate: none; amont: 3 unmerged commits)",
+            "f210-".repeat(30)
+        );
+        long["branch"] = json!(line);
+        let page = page_of(&long, now()).expect("page");
+        assert!(
+            page.text.contains("amont: 3 unmerged commits)"),
+            "{}",
+            page.text
         );
         // The same slug, ticket and date in another repository pages apart.
         let other = page_of(&review("k2", "greengate/follow-ups"), now()).expect("page");
