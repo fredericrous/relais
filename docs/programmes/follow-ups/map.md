@@ -510,6 +510,8 @@ continued on the existing `prog/` branches.
 
 2026-12-26: folded cool-heron (PR #1412). Filed daring-beach (relaunch's wait ends on a signal without a word, `afk`) and nice-fiddle (relaunch SIGINT tests need the signal reset, `afk`); added the 2026-12-26 occurrence to hushy-mural. Nothing in Not yet specified or Out of scope changed.
 
+2026-12-26: folded fleet-orchestrator t68 (PR #1415). Filed wry-root (a dry-run drive's lossless reap says "removed" for "would remove", `afk`); noted the 102-line count on f279 (reused) and PR #1415's failure on hushy-mural (reused). Nothing in Not yet specified or Out of scope changed.
+
 ## Not yet specified
 
 None.
