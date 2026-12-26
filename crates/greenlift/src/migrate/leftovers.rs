@@ -5,7 +5,8 @@
 use std::path::{Path, PathBuf};
 
 use super::journal::{EntryState, Journal};
-use super::{dirs, done, globs, refusal, shell_word, steps, Layout, Refusal, Step};
+use super::plan::{dirs, done};
+use super::{globs, refusal, shell_word, steps, Layout, Refusal, Step};
 
 /// The owner-records step of this layout, then each other one the journal
 /// holds: a revert or a rerun finds its directory whatever the environment
@@ -34,6 +35,11 @@ fn config_files(layout: &Layout, journal: &Journal) -> Vec<ConfigFile> {
             let values = match walked.error {
                 Some(error) => Err(error),
                 None => read(&walked.file),
+            };
+            // A step is named by its file: a lossy name would be another's.
+            let values = match walked.file.to_str() {
+                Some(_) => values,
+                None => Err(std::io::Error::other("its path is not UTF-8")),
             };
             (walked.file, values)
         })
@@ -88,10 +94,54 @@ pub(super) fn both_directories(old: &Path, new: &Path) -> Refusal {
     )
 }
 
-fn unreadable(file: &Path, error: &std::io::Error) -> Refusal {
+/// The command that undoes a done step whose old directory is back with
+/// nothing at the new path, so the next migrate moves it again.
+fn move_again(step: &Step) -> String {
+    format!(
+        "run `greenlift migrate --revert {}`, then `greenlift migrate`",
+        shell_word(&step.name())
+    )
+}
+
+pub(super) fn moved_back(old: &Path, step: &Step) -> Refusal {
     refusal(
-        format!("{} cannot be read ({error})", file.display()),
-        "fix the file, then run the command again",
+        format!("{} is a directory again", old.display()),
+        move_again(step),
+    )
+}
+
+/// What to do about a new directory made before the migration moved the old
+/// one there.
+pub(super) fn already_there(step: &Step, old: &Path, new: &Path) -> Refusal {
+    let cause = format!("{} already exists beside {}", new.display(), old.display());
+    let fix = match step {
+        Step::OwnerRecords(_) => format!(
+            "greenbelay may have written it: merge its records into {}, then move it aside",
+            old.display()
+        ),
+        Step::ConfigDir
+        | Step::StateDir
+        | Step::Socket
+        | Step::Refs(_)
+        | Step::Launchd
+        | Step::DenyAgents(_) => format!(
+            "greenlift ran before the migration and made {}: move it aside, or remove it if it holds nothing you need",
+            new.display()
+        ),
+    };
+    refusal(cause, fix)
+}
+
+fn unreadable(file: &Path, error: &std::io::Error) -> Refusal {
+    let shown = file.display();
+    let repair = if error.kind() == std::io::ErrorKind::NotFound {
+        "restore"
+    } else {
+        "fix"
+    };
+    refusal(
+        format!("{shown} cannot be read ({error})"),
+        format!("{repair} {shown}, then run the command again"),
     )
 }
 
@@ -160,7 +210,7 @@ pub(super) fn revert_refusals(layout: &Layout, chosen: &[Step]) -> Vec<Refusal> 
             }
         }
         if let Step::DenyAgents(file) = step {
-            if let Err(error) = globs::read(file, &layout.home) {
+            if let Err(error) = globs::read_existing(file, &layout.home) {
                 refusals.push(unreadable(file, &error));
             }
         }
@@ -183,8 +233,8 @@ pub fn not_ready(layout: &Layout) -> Vec<String> {
     let journal = match Journal::load(&layout.journal) {
         Ok(journal) => journal,
         Err(error) => {
-            let hint = if error.to_string().contains("unknown step") {
-                "a newer greenlift may know its steps"
+            let hint = if error.to_string().contains(": unknown ") {
+                "a newer greenlift may know what it records"
             } else {
                 "repair or restore it"
             };
@@ -195,12 +245,6 @@ pub fn not_ready(layout: &Layout) -> Vec<String> {
     };
     let mut lines = Vec::new();
     let unfinished = journal.unfinished();
-    if let Some(entry) = unfinished {
-        lines.push(format!(
-            "migration unfinished at {}: run `greenlift migrate` to finish it, or `greenlift migrate --revert` to undo it",
-            entry.step
-        ));
-    }
     // An unfinished run's line already covers what it has not moved yet.
     let pending = unfinished.is_none();
     let directory_steps = [Step::ConfigDir, Step::StateDir]
@@ -222,14 +266,19 @@ pub fn not_ready(layout: &Layout) -> Vec<String> {
             ));
         } else if entry.is_some_and(|entry| entry.state == EntryState::Done) {
             lines.push(format!(
-                "an old name is back: {}: run `greenlift migrate --revert {}`, then `greenlift migrate`",
+                "an old name is back: {}: {}",
                 old.display(),
-                shell_word(&step.name())
+                move_again(&step)
             ));
         } else if pending {
+            let first = if matches!(step, Step::OwnerRecords(_)) {
+                "merge its records into the old one, then move it aside"
+            } else {
+                "move that aside first"
+            };
             lines.push(not_migrated(&if new.exists() {
                 format!(
-                    "{} (and {} beside it: move that aside first)",
+                    "{} (and {} beside it: {first})",
                     old.display(),
                     new.display()
                 )
@@ -266,6 +315,13 @@ pub fn not_ready(layout: &Layout) -> Vec<String> {
                 file.display()
             )));
         }
+    }
+    // Last: a leftover's own line carries the fix a plain rerun needs first.
+    if let Some(entry) = unfinished {
+        lines.push(format!(
+            "migration unfinished at {}: run `greenlift migrate` to finish it, or `greenlift migrate --revert` to undo it",
+            entry.step
+        ));
     }
     lines
 }

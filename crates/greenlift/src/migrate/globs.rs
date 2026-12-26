@@ -198,14 +198,33 @@ pub(super) fn read(file: &Path, home: &Path) -> io::Result<Vec<Value>> {
     matching(file, home, &[], DENY_KEYS)
 }
 
+/// The `denyAgents` values of a `file` that must be there: a revert cannot
+/// put values back into a missing one.
+pub(super) fn read_existing(file: &Path, home: &Path) -> io::Result<Vec<Value>> {
+    if !present(file)? {
+        return Err(io::Error::new(io::ErrorKind::NotFound, "it does not exist"));
+    }
+    matching(file, home, &[], DENY_KEYS)
+}
+
 /// The files `file` includes. A relative path is resolved from `file`'s
 /// directory; `--type=path` expands `~`.
 fn includes(file: &Path, home: &Path) -> io::Result<Vec<PathBuf>> {
     let from = file.parent().unwrap_or(Path::new("/"));
-    Ok(matching(file, home, &["--type=path"], INCLUDE_KEYS)?
+    matching(file, home, &["--type=path"], INCLUDE_KEYS)?
         .into_iter()
-        .map(|(_, path)| from.join(path))
-        .collect())
+        .map(|(_, path)| {
+            // git's output is decoded lossily: the mark that leaves names
+            // another file than the one included.
+            if path.contains(char::REPLACEMENT_CHARACTER) {
+                Err(io::Error::other(format!(
+                    "it includes a path that is not UTF-8: {path}"
+                )))
+            } else {
+                Ok(from.join(path))
+            }
+        })
+        .collect()
 }
 
 /// One git config file the walk reached, and why its includes could not be
@@ -249,28 +268,29 @@ fn write(file: &Path, home: &Path, args: &[&str]) -> io::Result<()> {
 }
 
 /// Replace `from` with `to` under `key` in one git call, so no crash leaves
-/// neither; only remove `from` when `to` is already there.
+/// neither; only remove `from` when `to` is already there. Returns what the
+/// file holds after.
 fn replace(
     file: &Path,
     home: &Path,
-    values: &mut Vec<Value>,
+    mut values: Vec<Value>,
     key: &str,
     from: &str,
     to: &str,
-) -> io::Result<()> {
-    if has(values, key, to) {
-        write(file, home, &["--fixed-value", "--unset-all", key, from])?;
-        values.retain(|(k, v)| !(k == key && v == from));
-    } else {
+) -> io::Result<Vec<Value>> {
+    let added = (!has(&values, key, to)).then(|| (key.to_string(), to.to_string()));
+    if added.is_some() {
         write(
             file,
             home,
             &["--fixed-value", "--replace-all", key, to, from],
         )?;
-        values.retain(|(k, v)| !(k == key && v == from));
-        values.push((key.to_string(), to.to_string()));
+    } else {
+        write(file, home, &["--fixed-value", "--unset-all", key, from])?;
     }
-    Ok(())
+    values.retain(|(k, v)| !(k == key && v == from));
+    values.extend(added);
+    Ok(values)
 }
 
 /// Rewrite each recorded value still in `file`.
@@ -281,7 +301,7 @@ pub(super) fn apply(file: &Path, home: &Path, records: &[Glob]) -> io::Result<()
             continue;
         };
         if has(&values, &glob.key, &glob.old) {
-            replace(file, home, &mut values, &glob.key, &glob.old, &new)?;
+            values = replace(file, home, values, &glob.key, &glob.old, &new)?;
         }
     }
     Ok(())
@@ -290,13 +310,13 @@ pub(super) fn apply(file: &Path, home: &Path, records: &[Glob]) -> io::Result<()
 /// Put the recorded values back. The file is read first: `--replace-all`
 /// appends when nothing matches.
 pub(super) fn revert(file: &Path, home: &Path, records: &[Glob]) -> io::Result<Vec<Undo>> {
-    let mut values = read(file, home)?;
+    let mut values = read_existing(file, home)?;
     let undos = undos(records, &values);
     for undo in &undos {
         match undo {
             Undo::Rename(glob) => {
                 if let Some(new) = renamed(&glob.old) {
-                    replace(file, home, &mut values, &glob.key, &new, &glob.old)?;
+                    values = replace(file, home, values, &glob.key, &new, &glob.old)?;
                 }
             }
             Undo::Add(glob) => write(file, home, &["--add", &glob.key, &glob.old])?,

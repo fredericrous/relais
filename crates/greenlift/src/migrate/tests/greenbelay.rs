@@ -311,7 +311,12 @@ fn a_greenlift_owner_directory_already_there_is_refused_until_moved_aside() {
     let (ended, lines) = w.migrate(Mode::Apply);
     assert_eq!(ended, Ended::Refused);
     assert!(
-        lines.err.iter().any(|line| line.contains("move it aside")),
+        lines
+            .err
+            .iter()
+            .any(|line| line.contains("greenbelay may have written it")
+                && line.contains("merge its records")
+                && !line.contains("remove it")),
         "{:?}",
         lines.err
     );
@@ -367,10 +372,9 @@ fn an_unreadable_git_config_is_refused_until_fixed() {
     let (ended, lines) = w.migrate(Mode::Apply);
     assert_eq!(ended, Ended::Refused);
     assert!(
-        lines
-            .err
-            .iter()
-            .any(|line| line.contains("cannot be read") && line.contains("fix the file")),
+        lines.err.iter().any(|line| line.contains("cannot be read")
+            && line.contains("bad config")
+            && line.contains(&format!("fix {}", gitconfig(&w).display()))),
         "{:?}",
         lines.err
     );
@@ -429,4 +433,116 @@ fn the_environment_moves_the_owner_directory_and_the_git_configs() {
     );
     let global = |name: &str| (name == "GIT_CONFIG_GLOBAL").then(|| OsString::from("/g"));
     assert_eq!(layout.with_env(&global).git_configs, [PathBuf::from("/g")]);
+}
+
+#[test]
+fn a_done_directory_back_with_the_new_one_missing_is_refused_with_doctors_command() {
+    let w = world();
+    record(&w, "relais");
+    assert_eq!(w.migrate(Mode::Apply).0, Ended::Done);
+    std::fs::remove_file(ticket(&w).join("relais")).expect("symlink");
+    std::fs::rename(ticket(&w).join("greenlift"), ticket(&w).join("relais")).expect("back");
+    let step = Step::OwnerRecords(ticket(&w)).name();
+    let command = format!("`greenlift migrate --revert {}`", shell_word(&step));
+    assert!(has_line(&w.layout, &command), "{:?}", not_ready(&w.layout));
+
+    let (ended, lines) = w.migrate(Mode::Apply);
+    assert_eq!(ended, Ended::Refused, "{:?}", lines.out);
+    assert!(
+        lines.err.iter().any(|line| line.contains(&command)),
+        "{:?}",
+        lines.err
+    );
+    assert!(lines.out.is_empty(), "{:?}", lines.out);
+
+    assert_eq!(w.revert(&[step], Mode::Apply).0, Ended::Done);
+    assert_eq!(w.migrate(Mode::Apply).0, Ended::Done);
+    assert!(ticket(&w).join("greenlift/p/t.json").is_file());
+}
+
+#[test]
+fn a_home_that_never_had_relais_state_is_not_checked_for_relais_at_work() {
+    let w = world();
+    std::fs::remove_dir_all(&w.layout.old_state).expect("no state");
+    std::fs::remove_dir_all(&w.layout.old_config).expect("no config");
+    std::fs::remove_file(&w.layout.plist).expect("no job");
+    // greenlift's own state, its orchestrator not stopped.
+    std::fs::create_dir_all(&w.layout.new_state).expect("greenlift state");
+    record(&w, "relais");
+    config_file(&gitconfig(&w), &deny(&[WORKER]));
+    let (ended, lines) = w.run(Request::default());
+    assert_eq!(ended, Ended::Done, "{:?}", lines.err);
+    assert!(!lines
+        .err
+        .iter()
+        .any(|line| line.contains("orchestrator stop")));
+    assert_eq!(values(&w, &gitconfig(&w)), [NEW_WORKER]);
+}
+
+#[test]
+fn a_failing_git_config_write_fails_the_step_and_a_rerun_finishes_it() {
+    let w = world();
+    config_file(&gitconfig(&w), &deny(&[WORKER]));
+    let lock = w.home.join(".gitconfig.lock");
+    std::fs::write(&lock, "").expect("lock");
+    let (ended, lines) = w.migrate(Mode::Apply);
+    assert_eq!(ended, Ended::StepFailed, "{:?}", lines.out);
+    assert_eq!(values(&w, &gitconfig(&w)), [WORKER]);
+    assert!(has_line(&w.layout, "unfinished at deny-agents:"));
+    std::fs::remove_file(&lock).expect("unlock");
+    assert_eq!(w.migrate(Mode::Apply).0, Ended::Done);
+    assert_eq!(values(&w, &gitconfig(&w)), [NEW_WORKER]);
+}
+
+#[test]
+fn a_revert_on_a_missing_or_unreadable_config_keeps_the_journal_entry() {
+    let w = world();
+    let file = gitconfig(&w);
+    config_file(&file, &deny(&[WORKER]));
+    assert_eq!(w.migrate(Mode::Apply).0, Ended::Done);
+    let step = glob_step(&file);
+    for broken in [None, Some("[greenbelay\n")] {
+        match broken {
+            Some(text) => config_file(&file, text),
+            None => std::fs::remove_file(&file).expect("gone"),
+        }
+        let (ended, lines) = w.revert(std::slice::from_ref(&step), Mode::Apply);
+        assert_eq!(ended, Ended::Refused, "{broken:?}: {:?}", lines.out);
+        let journal = Journal::load(&w.layout.journal).expect("journal");
+        assert!(journal.entry(&step).is_some(), "{broken:?}");
+    }
+}
+
+#[test]
+fn a_journal_with_an_unknown_glob_value_is_rejected() {
+    let w = world();
+    let step = glob_step(&gitconfig(&w));
+    let mut journal = Journal::default();
+    journal.set(&step, EntryState::Done, None);
+    journal.record(
+        &step,
+        vec![Glob {
+            key: KEY.into(),
+            old: "relaisx:*".into(),
+            new_present: false,
+        }],
+    );
+    std::fs::create_dir_all(w.layout.journal.parent().expect("parent")).expect("dir");
+    journal.save(&w.layout.journal).expect("journal");
+    let error = Journal::load(&w.layout.journal).expect_err("unknown value");
+    assert!(error.to_string().contains("unknown glob value `relaisx:*`"));
+}
+
+#[test]
+fn an_included_path_that_is_not_utf8_is_refused() {
+    let w = world();
+    std::fs::write(gitconfig(&w), b"[include]\n\tpath = not-\xff-utf8\n").expect("config");
+    let (ended, lines) = w.migrate(Mode::Apply);
+    assert_eq!(ended, Ended::Refused, "{:?}", lines.out);
+    assert!(
+        lines.err.iter().any(|line| line.contains("not UTF-8")),
+        "{:?}",
+        lines.err
+    );
+    assert!(!w.layout.journal.exists());
 }
