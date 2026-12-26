@@ -51,14 +51,16 @@ pub struct TicketHold {
 }
 
 impl TicketHold {
-    /// The free-text reason, else `on <label>, …`, in one line.
+    /// The free-text reason, then `on <label>, …` for its open `held_on`
+    /// tickets, in one line.
     pub fn summary(&self) -> String {
-        match &self.reason {
-            Some(reason) => reason.clone(),
-            None => {
-                let labels: Vec<String> = self.on.iter().map(OpenCause::line).collect();
-                format!("on {}", labels.join(", "))
-            }
+        let labels: Vec<String> = self.on.iter().map(OpenCause::line).collect();
+        let on = (!labels.is_empty()).then(|| format!("on {}", labels.join(", ")));
+        match (&self.reason, on) {
+            (Some(reason), Some(on)) => format!("{reason}; {on}"),
+            (Some(reason), None) => reason.clone(),
+            (None, Some(on)) => on,
+            (None, None) => String::new(),
         }
     }
 
@@ -972,9 +974,7 @@ mod tests {
             has_resolution: status == Status::Closed,
             handoff_held: None,
             held_on: Vec::new(),
-            held_on_line: 2,
             held_until: None,
-            held_until_line: 2,
             gist: None,
             status_line: 4,
             blocked_by_line: 5,
@@ -1083,6 +1083,12 @@ mod tests {
         };
         assert_eq!(by.summary(), "on other:p/t1");
         assert_eq!(by.review_by(), Some(day(8)));
+        // A reason beside the cause keeps both.
+        let both = TicketHold {
+            reason: Some("waits on the release".into()),
+            ..by.clone()
+        };
+        assert_eq!(both.summary(), "waits on the release; on other:p/t1");
         // The same ticket, unedited, once the named ticket reads closed.
         assert_eq!(
             judged(held, Some(facts(&[], Ok(day(1)))), 2),

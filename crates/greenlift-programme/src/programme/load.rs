@@ -462,43 +462,64 @@ impl Programme {
         ))
     }
 
+    /// The open tickets held by `held_on` entries alone, every one of which
+    /// reads closed on its origin: nothing holds their branches any more. A
+    /// read that fails keeps the hold.
+    pub fn released_holds(&self, gate: &Gate) -> BTreeSet<String> {
+        self.tickets
+            .values()
+            .filter(|ticket| {
+                ticket.status == Status::Open
+                    && ticket.handoff_held.is_none()
+                    && !ticket.held_on.is_empty()
+                    && ticket
+                        .held_on
+                        .iter()
+                        .all(|cause| ticket_closed(gate, &self.root, cause) == Ok(true))
+            })
+            .map(|ticket| ticket.id.clone())
+            .collect()
+    }
+
     /// What each open ticket's hold rests on: whether its `held_on`
     /// tickets read closed on their origins, and the day of the commit that
-    /// last changed its hold. Runs git only for tickets with a hold. A read
-    /// cut by a signal or the gate's time is an error, never a fact.
+    /// last changed its hold. Runs git only for tickets with a hold. A date
+    /// read cut by a signal, the gate's time or a lack of file descriptors
+    /// is an error, never a fact; a `held_on` read that fails is an
+    /// unreadable cause, which keeps the hold.
     pub fn holds(
         &self,
         gate: &Gate,
         today: chrono::NaiveDate,
     ) -> Result<analysis::Holds, ProgrammeError> {
         let mut facts = BTreeMap::new();
-        for ticket in self
+        let held = self
             .tickets
             .values()
-            .filter(|ticket| ticket.status == Status::Open && ticket.has_hold())
-            .map(|ticket| {
-                let open = ticket
-                    .held_on
-                    .iter()
-                    .filter_map(|cause| match ticket_closed(gate, &self.root, cause) {
-                        Ok(true) => None,
-                        Ok(false) => Some(analysis::OpenCause {
-                            label: cause.label(),
-                            unreadable: None,
-                        }),
-                        Err(why) => Some(analysis::OpenCause {
-                            label: cause.label(),
-                            unreadable: Some(why),
-                        }),
-                    })
-                    .collect();
-                (ticket, open)
-            })
-        {
-            let (ticket, open) = ticket;
+            .filter(|ticket| ticket.status == Status::Open && ticket.has_hold());
+        for ticket in held {
+            let open = ticket
+                .held_on
+                .iter()
+                .filter_map(|cause| match ticket_closed(gate, &self.root, cause) {
+                    Ok(true) => None,
+                    Ok(false) => Some(analysis::OpenCause {
+                        label: cause.label(),
+                        unreadable: None,
+                    }),
+                    Err(why) => Some(analysis::OpenCause {
+                        label: cause.label(),
+                        unreadable: Some(why),
+                    }),
+                })
+                .collect();
             let since = match self.hold_day(gate, &ticket.id, today) {
                 Ok(day) => Ok(day),
-                Err(error) if error.is_interrupted() || error.is_out_of_time() => {
+                Err(error)
+                    if error.is_interrupted()
+                        || error.is_out_of_time()
+                        || error.is_out_of_files() =>
+                {
                     return Err(error)
                 }
                 Err(error) => Err(error.to_string()),

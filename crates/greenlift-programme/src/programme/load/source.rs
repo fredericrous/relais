@@ -144,8 +144,9 @@ pub(super) fn answered(
 
 /// The text of `path` in `repo`'s origin default ref, or why it cannot be
 /// read: no repository, no origin ref, no such file.
-/// Out of file descriptors reads as one more reason: its only caller is a
-/// pause check, where an unreadable ticket keeps the pause.
+/// Out of file descriptors reads as one more reason: its callers are a
+/// pause check and a hold's `held_on` check, where an unreadable ticket keeps
+/// the pause or the hold.
 pub(in crate::programme) fn read_at_origin(
     gate: &Gate,
     repo: &Path,

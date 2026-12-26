@@ -878,7 +878,7 @@ mod tests {
         ]
         .into();
         assert_eq!(
-            parkable_ids(&tickets, &BTreeSet::new())
+            parkable_ids(&tickets, &BTreeSet::new(), &BTreeSet::new())
                 .into_iter()
                 .collect::<Vec<_>>(),
             ["open"]
@@ -893,9 +893,40 @@ mod tests {
             vec![head("open"), head("held"), head("closed")],
             &tickets,
             &BTreeSet::new(),
+            &BTreeSet::new(),
         );
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].ticket, "open");
+    }
+
+    /// A `held_on` ticket's branch is held while its cause is open, and
+    /// judged once every cause reads closed (`released`).
+    #[test]
+    fn a_held_on_branch_is_judged_once_its_cause_closes() {
+        let text = "+++\ntype = \"task\"\nmode = \"afk\"\nstatus = \"open\"\nblocked_by = []\nheld_on = [\"other:p/t1\"]\n+++\n# T\n";
+        let (ticket, _) = greenlift_programme::programme::parse::parse_ticket("on", text);
+        let tickets: BTreeMap<String, Ticket> =
+            [("on".to_string(), ticket.expect("ticket"))].into();
+        let head = RefHead {
+            ticket: "on".into(),
+            tip: "abc".into(),
+            committed_unix: 1,
+            merged: false,
+        };
+        let open = BTreeSet::new();
+        assert!(parkable_ids(&tickets, &open, &open).is_empty());
+        assert!(parked_heads(vec![head.clone()], &tickets, &open, &open).is_empty());
+        let released = BTreeSet::from(["on".to_string()]);
+        assert_eq!(
+            parkable_ids(&tickets, &open, &released)
+                .into_iter()
+                .collect::<Vec<_>>(),
+            ["on"]
+        );
+        assert_eq!(
+            parked_heads(vec![head], &tickets, &open, &released).len(),
+            1
+        );
     }
 
     /// f221: a `held:` ticket's branch is judged while the event of that very
@@ -938,12 +969,12 @@ mod tests {
             let mut store = Store::default();
             store.events.insert("stranded:held:abc".into(), entry);
             let judged_again = store.stranded_judged_again(&|_| seen);
-            let ids = parkable_ids(&tickets, &judged_again);
+            let ids = parkable_ids(&tickets, &judged_again, &BTreeSet::new());
             assert_eq!(ids.is_empty(), tips.is_empty());
             let heads = ["abc", "def"]
                 .map(|tip| parked("held", tip, false, 1))
                 .to_vec();
-            let kept: Vec<String> = parked_heads(heads, &tickets, &judged_again)
+            let kept: Vec<String> = parked_heads(heads, &tickets, &judged_again, &BTreeSet::new())
                 .into_iter()
                 .map(|head| head.tip)
                 .collect();
@@ -2277,7 +2308,7 @@ mod tests {
         let heads = ["t1", "t2", "t3", "t9"]
             .map(|id| parked(id, "aaa", false, 0))
             .to_vec();
-        let kept: Vec<String> = parked_heads(heads, &tickets, &BTreeSet::new())
+        let kept: Vec<String> = parked_heads(heads, &tickets, &BTreeSet::new(), &BTreeSet::new())
             .into_iter()
             .map(|head| head.ticket)
             .collect();

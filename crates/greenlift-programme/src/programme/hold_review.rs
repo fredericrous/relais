@@ -48,7 +48,12 @@ pub fn due(gate: &Gate, programme: &Programme, standings: &BTreeMap<String, Stan
             Some(Standing::Review(hold)) => Some(Due {
                 ticket: ticket.id.clone(),
                 name: ticket.name.clone(),
-                reason: hold.summary(),
+                reason: match &hold.review {
+                    ReviewBy::Unreadable(why) => {
+                        format!("{}; its hold date cannot be read: {why}", hold.summary())
+                    }
+                    ReviewBy::Day(_) | ReviewBy::Person => hold.summary(),
+                },
                 key: key_of(hold),
                 person: hold.person(),
                 file: programme
@@ -58,15 +63,24 @@ pub fn due(gate: &Gate, programme: &Programme, standings: &BTreeMap<String, Stan
                     .to_string(),
                 branch: branch_line(gate, programme, &ticket.id),
             }),
-            _ => None,
+            Some(
+                Standing::Frontier
+                | Standing::Blocked(_)
+                | Standing::InFlight { .. }
+                | Standing::Held(_)
+                | Standing::Closed
+                | Standing::OutOfScope,
+            )
+            | None => None,
         })
         .collect()
 }
 
-/// `<repo>: <n> unmerged commits` for each repository the ticket's branch
-/// may live in (the map's, then its `repos`), `<repo>: none` where no
-/// `origin/prog/<slug>/<id>` exists, `<repo>: unknown (<why>)` where it
-/// cannot be read: never `none` for a read that failed.
+/// `prog/<slug>/<id> (<repo>: <n> unmerged commits; …)`, the branch named
+/// once, then each repository it may live in (the map's, then its `repos`):
+/// `<repo>: none` where no `origin/prog/<slug>/<id>` exists, `<repo>:
+/// unknown (<why>)` where it cannot be read: never `none` for a read that
+/// failed.
 pub fn branch_line(gate: &Gate, programme: &Programme, id: &str) -> String {
     let branch = branch_name(&programme.slug, id);
     let mut names = vec![programme.default_repo()];
@@ -76,7 +90,7 @@ pub fn branch_line(gate: &Gate, programme: &Programme, id: &str) -> String {
         .map(|ticket| programme.repos_of(gate, ticket));
     match named {
         Some(Ok(repos)) => names.extend(repos),
-        Some(Err(error)) => return format!("{branch}: unknown ({error})"),
+        Some(Err(error)) => return format!("{branch} (unknown: {error})"),
         None => {}
     }
     let mut seen = BTreeSet::new();
@@ -89,14 +103,14 @@ pub fn branch_line(gate: &Gate, programme: &Programme, id: &str) -> String {
             let read = dir.and_then(|dir| unmerged_on_origin(gate, &dir, &branch));
             match read {
                 Ok(None) => format!("{name}: none"),
-                Ok(Some(0)) => format!("{name}: {branch}, no unmerged commit"),
-                Ok(Some(1)) => format!("{name}: {branch}, 1 unmerged commit"),
-                Ok(Some(n)) => format!("{name}: {branch}, {n} unmerged commits"),
+                Ok(Some(0)) => format!("{name}: no unmerged commit"),
+                Ok(Some(1)) => format!("{name}: 1 unmerged commit"),
+                Ok(Some(count)) => format!("{name}: {count} unmerged commits"),
                 Err(why) => format!("{name}: unknown ({why})"),
             }
         })
         .collect();
-    parts.join("; ")
+    format!("{branch} ({})", parts.join("; "))
 }
 
 /// What a page is about: the map, as the pager and the digest name it.
@@ -317,7 +331,7 @@ mod tests {
         let programme = Programme::load(&gate, &home.join("docs/programmes/m")).unwrap();
         assert_eq!(
             branch_line(&gate, &programme, "h"),
-            "home: prog/m/h, 1 unmerged commit"
+            "prog/m/h (home: 1 unmerged commit)"
         );
     }
 
@@ -379,7 +393,7 @@ mod tests {
         let programme = Programme::load(&gate, &home.join("docs/programmes/m")).unwrap();
         assert_eq!(
             branch_line(&gate, &programme, "h"),
-            "home: none; other: prog/m/h, 1 unmerged commit"
+            "prog/m/h (home: none; other: 1 unmerged commit)"
         );
     }
 

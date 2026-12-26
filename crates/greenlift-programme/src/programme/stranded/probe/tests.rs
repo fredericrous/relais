@@ -170,6 +170,15 @@ fn stub() -> Stub {
 
 /// Probes with each branch of `owners` given that board owner state.
 fn run_with(world: &World, stub: &Stub, ledger: &Repository, owners: &[(&str, &str)]) -> Probed {
+    run_closing(world, stub, (ledger, owners), &|_| None)
+}
+
+fn run_closing(
+    world: &World,
+    stub: &Stub,
+    (ledger, owners): (&Repository, &[(&str, &str)]),
+    cause_closed: &dyn Fn(&crate::programme::model::TicketRef) -> Option<bool>,
+) -> Probed {
     let entries: Vec<serde_json::Value> = owners
         .iter()
         .map(|(branch, state)| {
@@ -183,6 +192,7 @@ fn run_with(world: &World, stub: &Stub, ledger: &Repository, owners: &[(&str, &s
         repo_dir: &world.clone,
         board: &board,
         live_claim: &|_| Some(false),
+        cause_closed,
         record: &|_| SessionRecord::Missing,
         ledger,
         review_dir: &world.root.join("by-tree"),
@@ -442,6 +452,21 @@ fn a_held_on_ticket_s_branch_is_held_like_a_held_line() {
         Some(vec!["held on other:p/t1".to_string()])
     );
     assert!(matches!(ticket.class, Class::Held(_)), "{:?}", ticket.class);
+
+    // Once its cause reads closed, nothing holds the branch.
+    let probed = run_closing(
+        &world,
+        &stub(),
+        (&Repository::default(), &[("prog/p/t", "gone")]),
+        &|cause| Some(cause.label() == "other:p/t1"),
+    );
+    let ticket = of(&probed, "prog/p/t");
+    assert_eq!(ticket.facts.handoff_held, Some(Vec::new()));
+    assert!(
+        !matches!(ticket.class, Class::Held(_)),
+        "{:?}",
+        ticket.class
+    );
 }
 
 #[test]

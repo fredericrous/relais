@@ -158,10 +158,11 @@ pub(super) fn prepare<'a>(
     };
     let repo_dir = loaded.repo_dir.clone();
     // A drive of every map fetched every repository with a map up front; a
-    // drive of one map fetches its own, and here the repositories its
-    // `held_on` tickets live in, so a cause closed there is read.
+    // drive of one map fetches its own, and here the repositories its held
+    // tickets name (`held_on` causes, and `repos` where a branch may live),
+    // so a cause closed there is read and a review page counts fresh work.
     if args.fetch == super::super::Fetch::Origin {
-        super::super::check::fetch_all(gate, &held_on_dirs(gate, &loaded));
+        super::super::check::fetch_all(gate, &hold_dirs(gate, &loaded));
     }
     if let Some(problem) = loaded.map_lane_problem() {
         let file = programme_dir.join(&problem.file);
@@ -176,15 +177,18 @@ pub(super) fn prepare<'a>(
         }
     }
     if !args.dry_run {
-        note_hold_reviews(
+        let noted = note_hold_reviews(
             gate,
             (&state_dir, &own_dir),
             target,
             &state.key.repo_key,
             &loaded,
             (&store, now),
-            report,
         );
+        if let Err(error) = noted {
+            report.failures += 1;
+            eprintln!("greenlift: {slug}: {error}");
+        }
     }
     let day = greenlift_programme::programme::orchestrator::today();
     let pass_budget = PassBudget {
@@ -411,7 +415,8 @@ fn guard_tickets(
 
 /// Pages once each ticket whose hold is due for review (`hold_review` in
 /// `events.jsonl`). A read cut by a signal or the gate's time records
-/// nothing and leaves the marker as it was.
+/// nothing, leaves the marker as it was and is no failure; `Err` says what
+/// could not be read or recorded.
 fn note_hold_reviews(
     gate: &Gate,
     (state_dir, own_dir): (&Path, &Path),
@@ -419,55 +424,48 @@ fn note_hold_reviews(
     repo_key: &str,
     loaded: &greenlift_programme::programme::load::Programme,
     (store, now): (&greenlift_programme::programme::claim::Store, i64),
-    report: &mut Report,
-) {
+) -> Result<(), String> {
     use greenlift_programme::programme::hold_review;
     let slug = target.slug.as_str();
     if !loaded.tickets.values().any(|ticket| ticket.has_hold())
         && !own_dir.join(hold_review::MARKER).exists()
     {
-        return;
+        return Ok(());
     }
     let standings = match loaded.standings(gate, Some(store), now) {
         Ok(standings) => standings,
-        Err(error) => {
-            if !(error.is_interrupted() || error.is_out_of_time()) {
-                report.failures += 1;
-                eprintln!("relais: {slug}: hold reviews unread: {error}");
-            }
-            return;
-        }
+        Err(error) if error.is_interrupted() || error.is_out_of_time() => return Ok(()),
+        Err(error) => return Err(format!("hold reviews unread: {error}")),
     };
     let dues = hold_review::due(gate, loaded, &standings);
     if gate.was_cut() || greenlift_core::procs::interrupt::pending().is_some() {
-        return;
+        return Ok(());
     }
     let map = hold_review::Map {
         repo_key,
         label: &target.label,
         slug,
     };
-    if let Err(error) = hold_review::note(state_dir, own_dir, &map, &dues) {
-        report.failures += 1;
-        eprintln!("relais: {slug}: could not record hold_review: {error}");
-    }
+    hold_review::note(state_dir, own_dir, &map, &dues)
+        .map_err(|error| format!("could not record hold_review: {error}"))
 }
 
-/// The checkouts the open tickets' `held_on` entries name, the map's own
-/// left out; a name that resolves to none is skipped (its hold says why).
-pub(super) fn held_on_dirs(gate: &Gate, programme: &Programme) -> Vec<std::path::PathBuf> {
+/// The checkouts the open held tickets name, by their `held_on` entries and
+/// their `repos`, the map's own left out; a name that resolves to none is
+/// skipped (its hold or its page says why).
+pub(super) fn hold_dirs(gate: &Gate, programme: &Programme) -> Vec<std::path::PathBuf> {
     let mut dirs: Vec<std::path::PathBuf> = programme
         .tickets
         .values()
-        .filter(|ticket| ticket.status == Status::Open)
-        .flat_map(|ticket| &ticket.held_on)
-        .filter_map(|cause| {
-            greenlift_programme::programme::pause::repository_named(
-                gate,
-                &programme.root,
-                &cause.repo,
-            )
-            .ok()
+        .filter(|ticket| ticket.status == Status::Open && ticket.has_hold())
+        .flat_map(|ticket| {
+            let causes = ticket.held_on.iter().map(|cause| cause.repo.clone());
+            let repos = programme.repos_of(gate, ticket).unwrap_or_default();
+            causes.chain(repos).collect::<Vec<_>>()
+        })
+        .filter_map(|name| {
+            greenlift_programme::programme::pause::repository_named(gate, &programme.root, &name)
+                .ok()
         })
         .map(|dir| programme.root.join(dir))
         .filter(|dir| *dir != programme.repo_dir)

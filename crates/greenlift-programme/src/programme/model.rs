@@ -162,11 +162,9 @@ pub struct Ticket {
     /// `held_on`: the tickets whose closing lifts this ticket's hold, by
     /// themselves, with no edit to this one.
     pub held_on: Vec<TicketRef>,
-    pub held_on_line: usize,
     /// `held_until`: the day by which a hold is reviewed; `None` takes the
     /// default, [`HOLD_REVIEW_DAYS`] after the hold's commit.
     pub held_until: Option<chrono::NaiveDate>,
-    pub held_until_line: usize,
     /// The one-line decision a closed ticket's Resolution states: its
     /// `gist:` line, else its first line that is not `decided-by:`.
     pub gist: Option<String>,

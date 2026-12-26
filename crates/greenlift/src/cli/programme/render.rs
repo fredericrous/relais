@@ -348,26 +348,20 @@ pub(crate) fn show_command(
         .values()
         .filter_map(|t| tip_of(&standings[&t.id], now).map(|tip| (t, tip)))
         .collect();
-    // Held tickets, then those whose hold waits on a decision.
-    let held_as = |review: bool| -> Vec<(&Ticket, &analysis::TicketHold)> {
-        programme
-            .tickets
-            .values()
-            .filter_map(|t| match &standings[&t.id] {
-                Standing::Held(hold) if !review => Some((t, hold)),
-                Standing::Review(hold) if review => Some((t, hold)),
-                Standing::Held(_)
-                | Standing::Review(_)
-                | Standing::Frontier
-                | Standing::Blocked(_)
-                | Standing::InFlight { .. }
-                | Standing::Closed
-                | Standing::OutOfScope => None,
-            })
-            .collect()
-    };
-    let held = held_as(false);
-    let review = held_as(true);
+    // Held tickets, and those whose hold waits on a decision.
+    let mut held: Vec<(&Ticket, &analysis::TicketHold)> = Vec::new();
+    let mut review: Vec<(&Ticket, &analysis::TicketHold)> = Vec::new();
+    for t in programme.tickets.values() {
+        match &standings[&t.id] {
+            Standing::Held(hold) => held.push((t, hold)),
+            Standing::Review(hold) => review.push((t, hold)),
+            Standing::Frontier
+            | Standing::Blocked(_)
+            | Standing::InFlight { .. }
+            | Standing::Closed
+            | Standing::OutOfScope => {}
+        }
+    }
     let file = |t: &Ticket| programme.dir.join(format!("{}.md", t.id));
     let (decisions, map_notes) = decisions_view(&programme);
     let out = match format {
@@ -388,6 +382,10 @@ pub(crate) fn show_command(
                     "needs_decision": matches!(standings[&t.id], Standing::Review(_)),
                     "review_by": hold.review_by().map(|day| day.format("%Y-%m-%d").to_string()),
                     "person": hold.person(),
+                    "review_error": match &hold.review {
+                        analysis::ReviewBy::Unreadable(why) => Some(why.as_str()),
+                        analysis::ReviewBy::Day(_) | analysis::ReviewBy::Person => None,
+                    },
                 })).collect::<Vec<_>>(),
                 "in_flight": in_flight.iter().map(|(t, tip)| json!({
                     "id": t.id, "name": t.name,
@@ -438,7 +436,7 @@ pub(crate) fn show_command(
                     ));
                 }
             }
-            for (title, tickets) in [("Held (handoff)", &held), ("Needs a decision", &review)] {
+            for (title, tickets) in [("Held", &held), ("Needs a decision", &review)] {
                 if tickets.is_empty() {
                     continue;
                 }

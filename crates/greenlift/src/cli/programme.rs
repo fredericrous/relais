@@ -315,7 +315,7 @@ fn hold_lines(id: &str, standing: &Standing, file: &Path) -> Vec<String> {
         let renew = if hold.person() {
             ""
         } else {
-            "set held_until, "
+            "set held_until = \"YYYY-MM-DD\", "
         };
         lines.push(format!(
             "  edit {}: {renew}remove the hold, or close; push to origin",
@@ -378,7 +378,7 @@ mod tests {
             super::hold_lines("t2", &Standing::Review(on), file),
             [
                 format!("t2 needs a decision: hold past 2026-12-24: on {long}, x:p/t (cannot be read: x is not on disk)"),
-                "  edit docs/programmes/p/t2.md: set held_until, remove the hold, or close; push to origin".to_string(),
+                "  edit docs/programmes/p/t2.md: set held_until = \"YYYY-MM-DD\", remove the hold, or close; push to origin".to_string(),
             ]
         );
         let person = hold(Some("person: run greengate trust"), &[], ReviewBy::Person);

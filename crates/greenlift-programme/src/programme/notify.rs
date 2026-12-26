@@ -625,14 +625,16 @@ fn hold_review_page(event: &Value) -> Option<(String, String)> {
     let choices = if person {
         "remove the hold, or close"
     } else {
-        "set held_until, remove the hold, or close"
+        "set held_until = \"YYYY-MM-DD\", remove the hold, or close"
     };
     let mut text = format!(
         "HOLD REVIEW {label}/{ticket} - {when}\n{}",
         cut(&reason, PAGE_LINE_MAX)
     );
     if let Some(branch) = field("branch") {
-        text.push_str(&format!("\nbranch: {}", cut(&branch, PAGE_LINE_MAX)));
+        // Never cut: each repository's unmerged work is what the person
+        // decides on.
+        text.push_str(&format!("\nbranch: {branch}"));
     }
     match field("file") {
         Some(file) => text.push_str(&format!(
@@ -842,7 +844,7 @@ add a pause to docs/programmes/p/map.md, then remove it\nclaude --resume r1"
                 "repo_key": repo_key, "programme": "follow-ups", "programme_label": label,
                 "ticket": "f210", "reason": "relaunch refused by tooling",
                 "review_by": "2026-12-07", "person": false,
-                "branch": "greengate: prog/follow-ups/f210, 2 unmerged commits",
+                "branch": "prog/follow-ups/f210 (greengate: 2 unmerged commits)",
                 "file": "docs/programmes/follow-ups/f210.md"})
         };
         let page = page_of(&review("k1", "relais/follow-ups"), now()).expect("page");
@@ -851,8 +853,8 @@ add a pause to docs/programmes/p/map.md, then remove it\nclaude --resume r1"
             page.text,
             "HOLD REVIEW relais/follow-ups/f210 - held past 2026-12-07\n\
              relaunch refused by tooling\n\
-             branch: greengate: prog/follow-ups/f210, 2 unmerged commits\n\
-             edit docs/programmes/follow-ups/f210.md: set held_until, remove the hold, or close; push the edit to origin"
+             branch: prog/follow-ups/f210 (greengate: 2 unmerged commits)\n\
+             edit docs/programmes/follow-ups/f210.md: set held_until = \"YYYY-MM-DD\", remove the hold, or close; push the edit to origin"
         );
         // The same slug, ticket and date in another repository pages apart.
         let other = page_of(&review("k2", "greengate/follow-ups"), now()).expect("page");

@@ -214,20 +214,22 @@ pub(super) fn read_drift_while_paused(
     }
 }
 
-/// The branch heads of the open tickets with no `held:` Handoff (f106): the
-/// ones that may be stranded (t46). A head whose stranded event is being
-/// judged again stays, `held:` or not (f221).
+/// The branch heads of the open tickets nothing holds (f106): the ones that
+/// may be stranded (t46). A `held_on` ticket whose every cause reads closed
+/// is in `released`. A head whose stranded event is being judged again
+/// stays, held or not (f221).
 pub(super) fn parked_heads(
     heads: Vec<RefHead>,
     tickets: &BTreeMap<String, greenlift_programme::programme::model::Ticket>,
     judged_again: &BTreeSet<String>,
+    released: &BTreeSet<String>,
 ) -> Vec<RefHead> {
     heads
         .into_iter()
         .filter(|head| {
             let key = drive::stranded_key(&head.ticket, &head.tip);
             tickets.get(&head.ticket).is_some_and(|ticket| {
-                is_open(ticket) && (!has_handoff_hold(ticket) || judged_again.contains(&key))
+                is_open(ticket) && (!still_held(ticket, released) || judged_again.contains(&key))
             })
         })
         .collect()
@@ -238,9 +240,12 @@ fn is_open(ticket: &greenlift_programme::programme::model::Ticket) -> bool {
 }
 
 /// Whether the ticket holds itself: a `held:` line under its `## Handoff`,
-/// or a `held_on` entry (whose closing is the frontier's to judge).
-fn has_handoff_hold(ticket: &greenlift_programme::programme::model::Ticket) -> bool {
-    ticket.has_hold()
+/// or a `held_on` entry, unless every such entry reads closed (`released`).
+fn still_held(
+    ticket: &greenlift_programme::programme::model::Ticket,
+    released: &BTreeSet<String>,
+) -> bool {
+    ticket.has_hold() && !released.contains(&ticket.id)
 }
 
 /// The ids whose branches the pass judges (t53): those of the tickets
@@ -248,13 +253,14 @@ fn has_handoff_hold(ticket: &greenlift_programme::programme::model::Ticket) -> b
 pub(super) fn parkable_ids(
     tickets: &BTreeMap<String, greenlift_programme::programme::model::Ticket>,
     judged_again: &BTreeSet<String>,
+    released: &BTreeSet<String>,
 ) -> BTreeSet<String> {
     tickets
         .iter()
         .filter(|(id, ticket)| {
             let any_head = drive::stranded_key(id, "");
             is_open(ticket)
-                && (!has_handoff_hold(ticket)
+                && (!still_held(ticket, released)
                     || judged_again.iter().any(|key| key.starts_with(&any_head)))
         })
         .map(|(id, _)| id.clone())
@@ -273,9 +279,13 @@ pub(super) fn read_parked(
     runs_dir: &Path,
 ) -> (Vec<RefHead>, BTreeSet<String>) {
     let judged_again = events.stranded_judged_again(&|entry| run_seen(entry, runs_dir));
-    match loaded.branch_heads(gate, &parkable_ids(&loaded.tickets, &judged_again)) {
+    let released = loaded.released_holds(gate);
+    match loaded.branch_heads(
+        gate,
+        &parkable_ids(&loaded.tickets, &judged_again, &released),
+    ) {
         Ok(heads) => (
-            parked_heads(heads, &loaded.tickets, &judged_again),
+            parked_heads(heads, &loaded.tickets, &judged_again, &released),
             BTreeSet::new(),
         ),
         Err(error) => {

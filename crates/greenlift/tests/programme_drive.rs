@@ -3761,3 +3761,98 @@ fn a_remembered_merge_is_folded_though_its_ticket_closed() {
     assert_eq!(world.event_kinds(), ["done"]);
     assert_eq!(world.said("ships").lines().count(), 1);
 }
+
+/// A second repository beside the world's, with an origin and one ticket.
+fn sibling_with_ticket(world: &World, name: &str, status: &str) -> PathBuf {
+    let repo = world.root.join(name);
+    let dir = repo.join("docs/programmes/q");
+    std::fs::create_dir_all(&dir).expect("programme dir");
+    git(&repo, &["init", "-q", "-b", "main"]);
+    std::fs::write(dir.join("b1.md"), ticket(status, "", "Cause")).expect("ticket");
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "init"]);
+    let origin = world.root.join(format!("{name}.git"));
+    let origin = origin.to_str().expect("utf8");
+    git(
+        &world.root,
+        &[
+            "clone",
+            "-q",
+            "--bare",
+            repo.to_str().expect("utf8"),
+            origin,
+        ],
+    );
+    git(&repo, &["remote", "add", "origin", origin]);
+    git(&repo, &["fetch", "-q", "origin"]);
+    git(&repo, &["remote", "set-head", "origin", "main"]);
+    repo
+}
+
+/// Through real drive passes: a `held_on` ticket waits while its cause in
+/// another repository is open and starts once it reads closed there, with no
+/// edit to it; a hold that waits on the person is paged once, not per pass.
+#[test]
+fn a_held_on_ticket_starts_once_its_cause_closes_and_a_due_hold_pages_once() {
+    let world = World::new("held-on");
+    let beta = sibling_with_ticket(&world, "beta", "open");
+    let held_on = ticket("open", "", "One").replace(
+        "blocked_by = []\n",
+        "blocked_by = []\nheld_on = [\"beta:q/b1\"]\n",
+    );
+    std::fs::write(world.map_dir().join("t1.md"), held_on).expect("t1");
+    let person = format!(
+        "{}\n## Handoff\n\nheld: person: pick a vendor\n",
+        ticket("open", "", "Two")
+    );
+    std::fs::write(world.map_dir().join("t2.md"), person).expect("t2");
+    git(&world.repo(), &["commit", "-q", "-am", "hold t1 and t2"]);
+    git(&world.repo(), &["push", "-q", "origin", "main"]);
+    let reviews = || {
+        std::fs::read_to_string(world.state.join("orchestrator/events.jsonl"))
+            .unwrap_or_default()
+            .lines()
+            .filter(|line| line.contains("\"hold_review\""))
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+    };
+
+    let out = world.drive(&[]);
+    let stdout = text(&out.stdout);
+    assert!(out.status.success(), "{stdout}\n{}", text(&out.stderr));
+    assert!(
+        !stdout.contains("launched t1"),
+        "t1 waits on beta: {stdout}"
+    );
+    assert!(
+        !stdout.contains("launched t2"),
+        "t2 waits on the person: {stdout}"
+    );
+    let paged = reviews();
+    assert_eq!(paged.len(), 1, "{paged:?}");
+    assert!(paged[0].contains("\"ticket\":\"t2\""), "{paged:?}");
+    assert!(paged[0].contains("\"review_by\":\"person\""), "{paged:?}");
+
+    let out = world.drive(&[]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(reviews().len(), 1, "a second pass pages nothing new");
+
+    // The cause closes on beta's origin only; t1 is not edited.
+    std::fs::write(
+        beta.join("docs/programmes/q/b1.md"),
+        ticket("closed", "", "Cause"),
+    )
+    .expect("close");
+    git(&beta, &["commit", "-q", "-am", "close b1"]);
+    git(&beta, &["push", "-q", "origin", "main"]);
+    git(&beta, &["reset", "-q", "--hard", "HEAD~1"]);
+    let out = world.drive(&[]);
+    let stdout = text(&out.stdout);
+    assert!(out.status.success(), "{stdout}\n{}", text(&out.stderr));
+    assert!(
+        stdout.contains("launched t1"),
+        "{stdout}\n{}",
+        text(&out.stderr)
+    );
+    assert_eq!(reviews().len(), 1);
+}
