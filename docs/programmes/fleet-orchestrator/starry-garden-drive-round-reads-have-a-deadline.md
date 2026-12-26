@@ -30,3 +30,14 @@ and the maps already read still run. The test forces a slow read with a fake
 git.
 
 ## Handoff
+
+2026-12-26, held. Plan: docs/plans/2026-12-26-round-order-reads-have-a-deadline.md
+(panel done). Implementation committed on this branch: run
+run-6638ebbf3c537-413d ended `budget_exhausted` in verification (3300 s, with
+the check queued for a host slot), so its candidate was applied by hand.
+Checked by hand before the rebase on origin/main: clippy on `greenlift`,
+`programme_drive` (75 passed), `--lib --bins` (all passed); a host
+`drive --all --dry-run` printed no `timed out after` line (stopped in the pass
+walk after ten minutes, so no elapsed time for the ordering is recorded).
+Next: implementation review with the declared profiles (backend, lang:rust),
+Resolution and `status = "closed"`, PR, merge on green.
