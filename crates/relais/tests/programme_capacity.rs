@@ -1009,8 +1009,8 @@ fn slots_are_granted_in_a_row_while_children_start() {
         }
         for round in 0..20 {
             let dir = world.root.join(format!("slots-{round}"));
-            let held: Vec<Lease> = (0..3).map(|_| world.lease_in(&dir, "sess-other")).collect();
-            assert_eq!(held.len(), 3);
+            // `lease_in` panics on a poll that is not granted.
+            let _held: Vec<Lease> = (0..3).map(|_| world.lease_in(&dir, "sess-other")).collect();
         }
     });
 }
