@@ -108,51 +108,6 @@ pub fn default_state_dir() -> Result<PathBuf, HomeUnset> {
     Ok(home_dir()?.join(".local").join("state").join("greenlift"))
 }
 
-/// The name relais, greenlift's earlier name, gave both directories. Read
-/// only to tell an unmigrated machine apart and by `greenlift migrate`; the
-/// rename window's census (acid-garden) removes it.
-pub const LEGACY_DIR_NAME: &str = "relais";
-
-/// The default config and state directories relais used, whatever the
-/// environment says.
-pub fn legacy_default_dirs() -> Result<(PathBuf, PathBuf), HomeUnset> {
-    let home = home_dir()?;
-    Ok((
-        home.join(".config").join(LEGACY_DIR_NAME),
-        home.join(".local").join("state").join(LEGACY_DIR_NAME),
-    ))
-}
-
-/// Why this machine's relais directories still need `greenlift migrate`, or
-/// `None`. A default directory counts when relais's one is a real directory
-/// (not the symlink a migration leaves) and greenlift's is absent. A run
-/// with either directory relocated is a scratch world (a test, a release
-/// scenario) and is never refused, so it works beside an unmigrated machine.
-pub fn unmigrated() -> Option<String> {
-    if dir_override(CONFIG_DIR_ENV).is_some() || dir_override(STATE_DIR_ENV).is_some() {
-        return None;
-    }
-    let (old_config, old_state) = legacy_default_dirs().ok()?;
-    let pending = [
-        (old_config, config_dir().ok()?),
-        (old_state, state_dir().ok()?),
-    ]
-    .into_iter()
-    .filter(|(old, new)| is_real_dir(old) && !new.exists())
-    .map(|(old, _)| old.display().to_string())
-    .collect::<Vec<_>>();
-    (!pending.is_empty()).then(|| {
-        format!(
-            "relais state not migrated ({}): run `greenlift migrate --dry-run`, then `greenlift migrate`",
-            pending.join(", ")
-        )
-    })
-}
-
-fn is_real_dir(path: &Path) -> bool {
-    std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir())
-}
-
 /// A repository's committed policy file, and the name relais gave it, which
 /// stays readable until the fleet sweep renames every copy (the one fallback
 /// read for committed files, ADR-0073).

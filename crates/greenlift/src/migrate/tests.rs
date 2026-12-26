@@ -159,6 +159,10 @@ fn a_dry_run_lists_every_step_and_moves_nothing() {
 #[test]
 fn migrate_moves_everything_and_revert_puts_it_back() {
     let w = world();
+    assert!(
+        not_ready(&w.layout).is_some_and(|why| why.contains("relais state not migrated")),
+        "doctor names an unmigrated machine"
+    );
     let (ended, lines) = w.run(Request::default());
     assert_eq!(ended, Ended::Done, "{:?}", lines.err);
 

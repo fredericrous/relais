@@ -377,8 +377,17 @@ pub fn doctor(
 /// window, not a broken install.
 fn rename_findings(repo_dir: &std::path::Path) -> Vec<Finding> {
     let mut findings = Vec::new();
+    // A run with either directory relocated is a scratch world (a test, a
+    // release scenario): the person's home is not its business.
+    let relocated = [
+        greenlift_core::paths::CONFIG_DIR_ENV,
+        greenlift_core::paths::STATE_DIR_ENV,
+    ]
+    .iter()
+    .any(|name| greenlift_core::paths::dir_override(name).is_some());
     let pending = greenlift_core::paths::home_dir()
         .ok()
+        .filter(|_| !relocated)
         .and_then(|home| crate::migrate::not_ready(&crate::migrate::Layout::under(&home)));
     if let Some(detail) = pending {
         findings.push(Finding {

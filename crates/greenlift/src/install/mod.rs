@@ -2403,8 +2403,8 @@ mod tests {
         assert!(std::fs::read_to_string(&skill)
             .expect("kept")
             .contains("MY body"));
-        // The plan prints a path the platform's way (`skills\greenlift\…` on Windows).
-        let kept = Path::new("skills").join("greenlift").join("SKILL.md");
+        // The plan prints a path the platform's way (`skills\relais\…` on Windows).
+        let kept = Path::new("skills").join("relais").join("SKILL.md");
         assert!(plan
             .render()
             .contains(&format!("keep    {}", kept.display())));

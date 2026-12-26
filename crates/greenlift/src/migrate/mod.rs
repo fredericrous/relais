@@ -669,7 +669,20 @@ pub fn not_ready(layout: &Layout) -> Option<String> {
             entry.step
         ));
     }
-    greenlift_core::paths::unmigrated()
+    let pending: Vec<String> = [
+        (&layout.old_config, &layout.new_config),
+        (&layout.old_state, &layout.new_state),
+    ]
+    .into_iter()
+    .filter(|(old, new)| steps::is_real_dir(old) && !new.exists())
+    .map(|(old, _)| old.display().to_string())
+    .collect();
+    (!pending.is_empty()).then(|| {
+        format!(
+            "relais state not migrated ({}): run `greenlift migrate --dry-run`, then `greenlift migrate`",
+            pending.join(", ")
+        )
+    })
 }
 
 #[cfg(test)]
