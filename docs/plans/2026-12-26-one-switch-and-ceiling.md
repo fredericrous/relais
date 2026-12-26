@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/icy-deer-one-kill-switch-and-one-spend-ceiling-for-both-t
 repos: [relais]
 adrs: [ADR-0122]
@@ -136,9 +136,8 @@ below runs and no output changes.
 - [x] Phase 1 — the switch and ceiling as a library, with the test the ticket names:
   `crates/greenlift/src/shared_state/switch.rs` (refresh, gate, stop, start and trip as
   library functions over the state, the node's name and the state directory),
-  `crates/greenlift/src/shared_state/fake.rs`,
-  `crates/greenlift/src/shared_state/fake_fleet.rs` (a hook before a control swap; `set_slow`
-  covers the fleet's spend and control calls),
+  `crates/greenlift/src/shared_state/fake.rs` (hooks before a control swap and after a control
+  read; `set_slow` covers the fleet's spend and control calls),
   `crates/greenlift/src/shared_state/mod.rs`,
   `crates/greenlift-programme/src/programme/orchestrator.rs`,
   `crates/greenlift/tests/fleet_ceiling.rs`, `crates/greenlift/Cargo.toml` (the test
@@ -210,5 +209,13 @@ the file as its own stop. No node is on `external`.
 - 2026-12-26 — after review: a trip the primary did not confirm holds that watch pass's resumes; a
   `start` that leaves a newer stop exits 3; the mirror is settled before the budget step.
   decided-by: agent (ADR-0080)
+
+## Implementation review
+
+- implementation-review: approve-with-changes, 3 rounds; 8 of 9 findings fixed; the last (exit 1, not 3, when the lock fails after a lift) is a leftover for the fold.
+- backend: approve on the third round; 6 findings fixed; `relaunch` has no gate test of its own, deliberate: it builds the same `StartSwitch` as `launch`.
+- lang:rust: approve on the third round; 7 findings fixed.
+- unix: approve-with-changes; 5 fixed; a newer stop unsaid when that same lock fails is the same leftover.
+- tui: approve-with-changes; 6 fixed; the exit status in `--help` is the same leftover.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=046f606189e0 -->
