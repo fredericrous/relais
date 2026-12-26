@@ -39,6 +39,8 @@ pub enum Source {
     Ceiling,
     /// The stop file exists and cannot be read. The resume gate fails closed.
     Unreadable,
+    /// The shared switch did not answer. Never written to a file.
+    Unread,
 }
 
 impl Source {
@@ -47,6 +49,7 @@ impl Source {
             Self::Person => "person",
             Self::Ceiling => "ceiling",
             Self::Unreadable => "unreadable",
+            Self::Unread => "shared switch unread",
         }
     }
 }
@@ -64,6 +67,38 @@ pub struct Stop {
     pub spend_micros: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ceiling_micros: Option<i64>,
+    /// This stop is also on the primary the nodes share.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shared: bool,
+}
+
+impl Stop {
+    /// The stop a gate answers when it could not ask the shared switch: it
+    /// starts nothing, and no file is written for it.
+    pub fn unread(why: &str) -> Self {
+        Self {
+            source: Source::Unread,
+            reason: sanitize_reason(why),
+            at: String::new(),
+            day: today(),
+            spend_micros: None,
+            ceiling_micros: None,
+            shared: false,
+        }
+    }
+
+    /// The line that says how this stop ends.
+    pub fn hint(&self) -> &'static str {
+        match self.source {
+            Source::Unread => "starts again when the primary answers",
+            Source::Person | Source::Ceiling | Source::Unreadable if self.shared => {
+                "lift on every node with: greenlift orchestrator start"
+            }
+            Source::Person | Source::Ceiling | Source::Unreadable => {
+                "lift with: greenlift orchestrator start"
+            }
+        }
+    }
 }
 
 /// A day's lift of a tripped ceiling. Read only on the day it was written.
@@ -130,6 +165,7 @@ pub fn ceiling_stop(spend: i64, limit: i64, at: String, day: String) -> Stop {
         day,
         spend_micros: Some(spend),
         ceiling_micros: Some(limit),
+        shared: false,
     }
 }
 
@@ -157,11 +193,11 @@ pub fn dir(state_dir: &Path) -> PathBuf {
     state_dir.join("orchestrator")
 }
 
-fn stop_path(state_dir: &Path) -> PathBuf {
+pub fn stop_path(state_dir: &Path) -> PathBuf {
     dir(state_dir).join("stop.json")
 }
 
-fn lift_path(state_dir: &Path) -> PathBuf {
+pub fn lift_path(state_dir: &Path) -> PathBuf {
     dir(state_dir).join("lifted.json")
 }
 
@@ -243,6 +279,7 @@ fn unreadable(path: &Path, why: &str) -> Stop {
         day: today(),
         spend_micros: None,
         ceiling_micros: None,
+        shared: false,
     }
 }
 
@@ -253,7 +290,16 @@ pub fn write_stop(state_dir: &Path, stop: &Stop) -> io::Result<()> {
 
 /// Removes the switch; a missing file is already lifted.
 pub fn remove_stop(state_dir: &Path) -> io::Result<()> {
-    match fs::remove_file(stop_path(state_dir)) {
+    remove_if_present(&stop_path(state_dir))
+}
+
+/// Removes the lift record; a missing file is already removed.
+pub fn remove_lift(state_dir: &Path) -> io::Result<()> {
+    remove_if_present(&lift_path(state_dir))
+}
+
+fn remove_if_present(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(error),
@@ -391,6 +437,7 @@ mod tests {
             day: today(),
             spend_micros: None,
             ceiling_micros: None,
+            shared: false,
         }
     }
 

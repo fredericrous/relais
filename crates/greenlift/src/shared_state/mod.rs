@@ -31,6 +31,7 @@ mod error;
 mod fleet;
 mod local;
 pub mod node;
+pub mod switch;
 mod types;
 
 #[cfg(any(test, feature = "conformance"))]

@@ -747,13 +747,21 @@ impl PassBudget {
 
 #[cfg(test)]
 mod tests {
+    use super::super::waits::GhReleaseSource;
     use super::eligible::spawn_failure_cause;
     use super::eligible::{capacity_line, io_error, order_rows, EligibleRow, Target};
     use super::pass::{
         next_attempt, parkable_ids, parked_heads, read_drift_while_paused, skip_reason, RetryCost,
     };
+    use super::prepare::{prepare, Tools};
+    use super::queue::DrivenMaps;
     use super::queue::{drive_maps, DriveMode, Readied};
     use super::tick::{failure_text, pass_fetch, Driven};
+    use crate::cli::ctx::StartSwitch;
+    use greenlift::shared_state::fake::FakeState;
+    use greenlift::shared_state::switch::{FleetSwitch, Mirror};
+    use greenlift_programme::programme::orchestrator::{self, Stop};
+    use std::sync::Arc;
     /// `programme capacity --json` of an open host with `free` places.
     pub(super) fn capacity_answer(free: u32) -> String {
         json!({
@@ -766,7 +774,8 @@ mod tests {
 
     /// The walk over one prepared map.
     pub(super) fn start_ready(pass: &mut Pass<'_>) -> Result<(), CliError> {
-        let walked = queue::start_in_order(&mut [pass], &[]);
+        let switch = StartSwitch::local(&pass.state_dir);
+        let walked = queue::start_in_order(&mut [pass], &[], &switch);
         walked
             .failures
             .into_iter()
@@ -3520,7 +3529,7 @@ mod tests {
         let maps = drive_maps(
             &targets,
             &mut reports,
-            &scratch,
+            &StartSwitch::local(&scratch),
             DriveMode::Live,
             &mut |_, target, report| {
                 ran.push(target.slug.clone());
@@ -3572,6 +3581,126 @@ mod tests {
         };
         assert_eq!(error.kind(), std::io::ErrorKind::Interrupted);
         assert!(started.elapsed() < Duration::from_secs(60));
+    }
+
+    /// A greenlift no drive under a stop may reach.
+    struct NeverRun;
+
+    impl Greenlift for NeverRun {
+        fn run(&self, args: &[String]) -> std::io::Result<Ran> {
+            panic!("a stopped drive ran {args:?}");
+        }
+    }
+
+    /// What one drive of two maps left, each asked through `switch`.
+    fn drive_two_maps_under(switch: &StartSwitch, scratch: &Path) -> (Vec<Report>, DrivenMaps) {
+        let targets: Vec<Target> = ["a", "b"]
+            .iter()
+            .map(|slug| Target {
+                label: format!("repo/{slug}"),
+                slug: slug.to_string(),
+                dir: scratch.join(slug),
+            })
+            .collect();
+        let gate = Gate::new(1);
+        let places = open_places();
+        let releases = GhReleaseSource::quiet(interrupt_pending);
+        let ci = GhMainCi::in_state(scratch, interrupt_pending);
+        let tools = Tools {
+            gate: &gate,
+            args: DriveArgs {
+                slug: None,
+                root: None,
+                dir: None,
+                fetch: Fetch::LastFetch,
+                dry_run: false,
+                format: Format::Text,
+            },
+            greenlift: &NeverRun,
+            ci: &ci,
+            disk: &greenlift_core::disk::StatvfsProbe,
+            disk_floor: 0,
+            places,
+            releases: &releases,
+            switch,
+        };
+        let mut reports: Vec<Report> = targets.iter().map(|_| Report::default()).collect();
+        let maps = drive_maps(
+            &targets,
+            &mut reports,
+            switch,
+            DriveMode::Live,
+            &mut |_, target, report| prepare(&tools, target, report),
+        );
+        let failures = maps.failures.iter().filter(|one| one.is_some()).count();
+        assert_eq!(failures, 0, "a stopped map is skipped, not failed");
+        let skipped = reports
+            .iter()
+            .map(|r| r.skipped.clone())
+            .collect::<Vec<_>>();
+        assert!(skipped.iter().all(Option::is_some), "{skipped:?}");
+        (reports, maps)
+    }
+
+    fn switch_of(primary: &FakeState, name: &str) -> FleetSwitch {
+        FleetSwitch::new(Arc::new(primary.clone()), Some(name.to_string()))
+    }
+
+    #[test]
+    fn a_drive_under_a_peers_stop_skips_every_map_and_a_dry_run_writes_no_stop() {
+        let primary = FakeState::new();
+        let peer = greenlift_core::test_support::short_temp_dir("fleet-drive-peer");
+        let stop = Stop {
+            source: orchestrator::Source::Person,
+            reason: "maintenance".to_string(),
+            at: orchestrator::now_rfc3339(),
+            day: orchestrator::today(),
+            spend_micros: None,
+            ceiling_micros: None,
+            shared: false,
+        };
+        switch_of(&primary, "homelab")
+            .share_stop(&peer, &stop)
+            .expect("shared");
+
+        let scratch = greenlift_core::test_support::short_temp_dir("fleet-drive-dry");
+        let dry = StartSwitch::over(switch_of(&primary, "mac"), &scratch, Mirror::ReadOnly);
+        let (reports, _) = drive_two_maps_under(&dry, &scratch);
+        assert_eq!(
+            reports[0].skipped.as_deref(),
+            Some("stopped (person): lift on every node with: greenlift orchestrator start")
+        );
+        assert!(!orchestrator::stop_path(&scratch).exists());
+
+        let live = StartSwitch::over(switch_of(&primary, "mac"), &scratch, Mirror::Write);
+        drive_two_maps_under(&live, &scratch);
+        assert!(orchestrator::stopped(&scratch).expect("mirrored").shared);
+    }
+
+    #[test]
+    fn a_primary_that_did_not_answer_is_asked_once_per_drive() {
+        let primary = FakeState::new();
+        primary.set_degraded(Some("gone"));
+        let scratch = greenlift_core::test_support::short_temp_dir("fleet-drive-unread");
+        let switch = StartSwitch::over(switch_of(&primary, "mac"), &scratch, Mirror::Write);
+        let first = switch.stopped().expect("unread stops");
+        assert_eq!(first.source, orchestrator::Source::Unread);
+        // Asked again, the primary would now answer that nothing is stopped.
+        primary.set_degraded(None);
+        let (reports, _) = drive_two_maps_under(&switch, &scratch);
+        for report in &reports {
+            let said = report.skipped.as_deref().expect("skipped");
+            assert!(
+                said.starts_with("stopped (shared switch unread): "),
+                "{said}"
+            );
+            assert!(said.contains("gone"), "the error is said: {said}");
+            assert!(
+                said.ends_with("starts again when the primary answers"),
+                "{said}"
+            );
+        }
+        assert!(!orchestrator::stop_path(&scratch).exists());
     }
 
     /// Records each command with the [`Greenlift`] method it came through;
@@ -4493,7 +4622,7 @@ mod tests {
         let maps = drive_maps(
             &targets,
             &mut reports,
-            &scratch,
+            &StartSwitch::local(&scratch),
             DriveMode::Live,
             &mut |_, target, _| {
                 ran.push(target.slug.clone());

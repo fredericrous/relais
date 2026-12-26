@@ -6,6 +6,7 @@
 
 use std::path::Path;
 
+use greenlift::shared_state::switch::Mirror;
 use greenlift_programme::programme::claim;
 use serde_json::json;
 
@@ -16,6 +17,7 @@ use super::{
     shell_quote, tick_driven, writing_session, CliError, CliOutcome, Format, LaunchArgs, Loaded,
     Runs,
 };
+use crate::cli::ctx::StartSwitch;
 
 /// What `relaunch` was asked for.
 pub(crate) struct RelaunchArgs<'a> {
@@ -28,12 +30,12 @@ pub(crate) struct RelaunchArgs<'a> {
 /// Whether `claim` or `launch` will refuse the ticket for a reason of its
 /// own: the pause, the map's status, a tick-driven map or the kill switch.
 /// Such a stop keeps its own output, so no place is asked for.
-fn refused_elsewhere(loaded: &Loaded, slug: &str, id: &str, state_dir: &Path) -> bool {
-    use greenlift_programme::programme::{drive, orchestrator};
+fn refused_elsewhere(loaded: &Loaded, slug: &str, id: &str, switch: &StartSwitch) -> bool {
+    use greenlift_programme::programme::drive;
     loaded.paused.is_some()
         || loaded.map.claim_refusal().is_some()
         || (tick_driven(&loaded.map) && !drive::permitted(slug, id))
-        || orchestrator::stopped(state_dir).is_some()
+        || switch.stopped().is_some()
 }
 
 /// The command that asks again, with the flags given.
@@ -107,7 +109,9 @@ pub(crate) fn relaunch_command(args: &RelaunchArgs<'_>) -> Result<CliOutcome, Cl
     }
     let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
     // Held until the claim below is written, so the claims never pass the cap.
-    let place = if refused_elsewhere(&loaded, slug, id, &state_dir) {
+    let shared = crate::cli::ctx::shared_state();
+    let switch = StartSwitch::new(shared.as_ref(), &state_dir, Mirror::Write);
+    let place = if refused_elsewhere(&loaded, slug, id, &switch) {
         None
     } else {
         match host_place::ask(&state_dir, &store, &state.key, id)? {

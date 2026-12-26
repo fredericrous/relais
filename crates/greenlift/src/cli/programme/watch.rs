@@ -11,6 +11,7 @@ use greenlift_programme::programme::claim;
 use greenlift_programme::programme::launch::printable;
 use greenlift_programme::programme::launch::record as launch_record;
 use greenlift_programme::programme::launch::ClaudeCode;
+use greenlift_programme::programme::orchestrator::Stop;
 use greenlift_programme::programme::watch::resume::{self as rules, Action};
 use greenlift_programme::programme::watch::{self, Evidence, RegistryAnswer, Role, State, Watched};
 use serde_json::{json, Value};
@@ -19,6 +20,8 @@ use super::{
     claim_io, claim_store, claim_target, now_unix, print_stdout, CliError, CliOutcome, Format,
     Loaded,
 };
+use crate::cli::ctx::StartSwitch;
+use greenlift::shared_state::switch::Mirror;
 use greenlift_programme::programme::session_state;
 
 mod actor;
@@ -341,8 +344,20 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
     }
     // The kill switch (t23): the day's spend is measured and the ceiling
     // tripped before any resume, so a trip this tick holds this tick's resumes.
-    crate::cli::orchestrator::tick_budget(&state_dir, crate::cli::ctx::load_price_table);
-    let stop = greenlift_programme::programme::orchestrator::stopped(&state_dir);
+    let shared = crate::cli::ctx::shared_state();
+    let unconfirmed = match &shared {
+        Ok(state) => crate::cli::orchestrator::tick_budget(
+            &state_dir,
+            &crate::cli::ctx::fleet_switch(std::sync::Arc::clone(state)),
+            crate::cli::ctx::load_price_table,
+        ),
+        Err(error) => {
+            eprintln!("greenlift: daily spend unread, no budget step this tick: {error}");
+            None
+        }
+    };
+    let gate_switch = StartSwitch::new(shared.as_ref(), &state_dir, Mirror::Write);
+    let stop = pass_stop(&gate_switch, unconfirmed);
     if args.resume {
         skip_summary(&state_dir, &dead_sessions(&listed), stop.as_ref());
     }
@@ -491,13 +506,15 @@ fn exited_resumes(host: &Host, watch_dir: &Path) -> Vec<Action> {
     drivers.chain(roots).collect()
 }
 
+/// The stop that holds a pass: the switch's, else that of a trip the primary
+/// did not confirm.
+fn pass_stop(switch: &StartSwitch, unconfirmed: Option<Stop>) -> Option<Stop> {
+    switch.stopped().or(unconfirmed)
+}
+
 /// The resumes the kill switch holds back, reported once per change: a
 /// line every tick would repeat for as long as the stop lasts.
-fn skip_summary(
-    state_dir: &Path,
-    dead: &[Dead],
-    stop: Option<&greenlift_programme::programme::orchestrator::Stop>,
-) {
+fn skip_summary(state_dir: &Path, dead: &[Dead], stop: Option<&Stop>) {
     let file = greenlift_programme::programme::orchestrator::dir(state_dir).join("skipped.txt");
     let mut held: Vec<&str> = match stop {
         Some(_) => dead
@@ -515,9 +532,10 @@ fn skip_summary(
     }
     if let (Some(stop), false) = (stop, held.is_empty()) {
         eprintln!(
-            "skipped {} dead driver(s): orchestrator stopped ({}); lift with: greenlift orchestrator start",
+            "skipped {} dead driver(s): orchestrator stopped ({}); {}",
             held.len(),
-            stop.source.word()
+            stop.source.word(),
+            stop.hint()
         );
     }
     // A marker that cannot be written only repeats the line next tick: say so.
@@ -585,6 +603,18 @@ fn render(listed: &[Listed], programmes: &[Programme], scope: Scope, format: For
 mod tests {
     use super::actor::driver_model;
     use super::*;
+
+    #[test]
+    fn a_clear_switch_and_an_unconfirmed_trip_hold_the_pass() {
+        use greenlift::shared_state::{fake::FakeState, switch::FleetSwitch};
+        let primary = FakeState::new();
+        let state = greenlift_core::test_support::short_temp_dir("watch-unconfirmed");
+        let switch = FleetSwitch::new(std::sync::Arc::new(primary), Some("mac".into()));
+        let gate = StartSwitch::over(switch, &state, Mirror::Write);
+        assert_eq!(pass_stop(&gate, None), None);
+        let held = Stop::unread("no answer");
+        assert_eq!(pass_stop(&gate, Some(held.clone())), Some(held));
+    }
 
     #[test]
     fn a_driver_resumes_on_sonnet_only_from_95_percent() {

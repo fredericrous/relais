@@ -1,9 +1,11 @@
 //! One map of a drive, up to its starts: the gate, its lock, then the
 //! steps before them.
 
+use crate::cli::ctx::StartSwitch;
+
 use super::super::{checkout_of, claim_target_read, now_unix, programme_error};
 use super::super::{CliError, Loaded};
-use super::cause::Halt;
+use super::cause::{Halt, StoppedBy};
 use super::eligible::{cut_by_signal, io_error, map_file, ticket_overrides, Dues, Target};
 use super::in_process::InProcess;
 use super::main_red;
@@ -40,6 +42,8 @@ pub(super) struct Tools<'a> {
     pub(super) places: &'a EventPlaces,
     /// Where the answers to `waits_on` are read from.
     pub(super) releases: &'a dyn ReleaseSource,
+    /// The kill switch every start of the drive asks.
+    pub(super) switch: &'a StartSwitch,
 }
 
 fn process_env(name: &str) -> Option<String> {
@@ -94,13 +98,20 @@ pub(super) fn prepare<'a>(
         disk_floor: floor,
         places,
         releases: release_source,
+        switch,
     } = *tools;
     let (slug, dir) = (target.slug.as_str(), target.dir.as_path());
     let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
-    if let Some(stop) = greenlift_programme::programme::orchestrator::stopped(&state_dir) {
+    if let Some(stop) = switch.stopped() {
+        let by = StoppedBy::of(&stop);
+        let why = match by {
+            StoppedBy::Unread => format!("{}; ", stop.reason),
+            StoppedBy::Node | StoppedBy::Fleet => String::new(),
+        };
         report.skipped = Some(format!(
-            "stopped ({}): run 'greenlift orchestrator start' to lift",
-            stop.source.word()
+            "stopped ({}): {why}{}",
+            stop.source.word(),
+            by.words()
         ));
         return Ok(Readied::Skipped);
     }

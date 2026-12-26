@@ -1268,6 +1268,7 @@ fn a_stop_set_during_the_wait_for_the_starts_lock_starts_nothing() {
                 day: String::new(),
                 spend_micros: None,
                 ceiling_micros: None,
+                shared: false,
             },
         )
         .expect("stop");
