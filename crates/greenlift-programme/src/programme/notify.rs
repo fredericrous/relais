@@ -184,6 +184,9 @@ pub fn page_of(event: &Value, now: DateTime<Utc>) -> Option<Page> {
     let field = |name: &str| event.get(name).and_then(Value::as_str).map(clean);
     let (identity, text) = match kind {
         "ticket_held" => held_page(event, &day)?,
+        // A hold past its review-by day, or one waiting on the person: one
+        // page per ticket and key, whatever the day.
+        "hold_review" => hold_review_page(event)?,
         // A fold judged a ticket to contradict the map's goal anchor (f116).
         "drift_contradicts" => drift_page(event, &day)?,
         "session_given_up" => given_up_page(event, &day)?,
@@ -486,6 +489,13 @@ impl DigestInput {
             };
             match event.get("kind").and_then(Value::as_str) {
                 Some("ticket_held") => self.held.push(named()),
+                Some("hold_review") => self.held.push(format!(
+                    "{}/{} needs a decision on its hold",
+                    field("programme_label")
+                        .or_else(|| field("programme"))
+                        .unwrap_or_else(|| "?".into()),
+                    field("ticket").unwrap_or_else(|| "?".into()),
+                )),
                 Some("wait_held") => self.held.push(format!(
                     "wait {}",
                     field("session").unwrap_or_else(|| "?".into())
@@ -593,6 +603,56 @@ fn held_page(event: &Value, day: &str) -> Option<(String, String)> {
         None => format!("ticket_held {programme}/{ticket} {day}"),
     };
     Some((identity, text))
+}
+
+/// The page of a `hold_review` line: the hold's reason, its date, what its
+/// branch holds unmerged, and what to edit. Its identity carries the map
+/// repository's key, so two repositories' maps of one slug page apart.
+fn hold_review_page(event: &Value) -> Option<(String, String)> {
+    let field = |name: &str| event.get(name).and_then(Value::as_str).map(clean);
+    // Each repository's work and the path to edit are read whole: never cut.
+    let whole = |name: &str| {
+        event
+            .get(name)
+            .and_then(Value::as_str)
+            .map(|text| text.chars().filter(|c| !c.is_control()).collect::<String>())
+    };
+    let slug = field("programme")?;
+    let ticket = field("ticket")?;
+    let key = field("review_by")?;
+    let repo_key = field("repo_key").unwrap_or_default();
+    let label = field("programme_label").unwrap_or_else(|| slug.clone());
+    let reason = field("reason").unwrap_or_else(|| "held".into());
+    let person = event.get("person").and_then(Value::as_bool) == Some(true);
+    let when = match key.as_str() {
+        _ if person => "waits on you".to_string(),
+        "unreadable" => "its hold date cannot be read".to_string(),
+        day => format!("held past {day}"),
+    };
+    let choices = if person {
+        "remove the hold, or close"
+    } else {
+        "set held_until = \"YYYY-MM-DD\", remove the hold, or close"
+    };
+    let mut text = format!(
+        "HOLD REVIEW {label}/{ticket} - {when}\n{}",
+        cut(&reason, PAGE_LINE_MAX)
+    );
+    if let Some(branch) = whole("branch") {
+        // Never cut: each repository's unmerged work is what the person
+        // decides on.
+        text.push_str(&format!("\nbranch: {branch}"));
+    }
+    match whole("file") {
+        Some(file) => text.push_str(&format!(
+            "\nedit {file}: {choices}; push the edit to origin"
+        )),
+        None => text.push_str(&format!("\n{choices}; push the edit to origin")),
+    }
+    Some((
+        format!("hold_review {repo_key} {slug} {ticket} {key}"),
+        text,
+    ))
 }
 
 /// The page of a `drift_contradicts` line (f116): the map paused, or held
@@ -782,6 +842,56 @@ add a pause to docs/programmes/p/map.md, then remove it\nclaude --resume r1"
         assert!(page
             .text
             .ends_with("name one merged PR in its merge-after: line to release it"));
+    }
+
+    #[test]
+    fn a_hold_review_pages_its_reason_branch_and_file_once_per_repository() {
+        let review = |repo_key: &str, label: &str| {
+            json!({"at": "2026-12-08T17:00:00Z", "kind": "hold_review",
+                "repo_key": repo_key, "programme": "follow-ups", "programme_label": label,
+                "ticket": "f210", "reason": "relaunch refused by tooling",
+                "review_by": "2026-12-07", "person": false,
+                "branch": "prog/follow-ups/f210 (greengate: 2 unmerged commits)",
+                "file": "docs/programmes/follow-ups/f210.md"})
+        };
+        let page = page_of(&review("k1", "relais/follow-ups"), now()).expect("page");
+        assert_eq!(page.identity, "hold_review k1 follow-ups f210 2026-12-07");
+        assert_eq!(
+            page.text,
+            "HOLD REVIEW relais/follow-ups/f210 - held past 2026-12-07\n\
+             relaunch refused by tooling\n\
+             branch: prog/follow-ups/f210 (greengate: 2 unmerged commits)\n\
+             edit docs/programmes/follow-ups/f210.md: set held_until = \"YYYY-MM-DD\", remove the hold, or close; push the edit to origin"
+        );
+        // A branch line past FIELD_MAX keeps every repository's work.
+        let mut long = review("k1", "relais/follow-ups");
+        let line = format!(
+            "prog/follow-ups/{} (relais: 1 unmerged commit; greengate: none; amont: 3 unmerged commits)",
+            "f210-".repeat(30)
+        );
+        long["branch"] = json!(line);
+        let page = page_of(&long, now()).expect("page");
+        assert!(
+            page.text.contains("amont: 3 unmerged commits)"),
+            "{}",
+            page.text
+        );
+        // The same slug, ticket and date in another repository pages apart.
+        let other = page_of(&review("k2", "greengate/follow-ups"), now()).expect("page");
+        assert_ne!(other.identity, page.identity);
+        assert!(other
+            .text
+            .starts_with("HOLD REVIEW greengate/follow-ups/f210"));
+        let mut person = review("k1", "relais/follow-ups");
+        person["person"] = json!(true);
+        person["review_by"] = json!("person");
+        let page = page_of(&person, now()).expect("page");
+        assert!(page
+            .text
+            .starts_with("HOLD REVIEW relais/follow-ups/f210 - waits on you\n"));
+        assert!(page
+            .text
+            .ends_with(": remove the hold, or close; push the edit to origin"));
     }
 
     #[test]

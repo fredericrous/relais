@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 due = "2026-12-25"
@@ -73,3 +73,36 @@ unmerged work, and stands as needing a decision, not ready; tests cover
 both, including a `held_on` whose named ticket never closes. The stranded-work
 question is answered with a test (cross-repository branch found) or a recorded
 reason.
+
+## Resolution
+
+gist: `held_on` names a cause ticket in any repository and clears by itself once it closes; every hold has a review-by day, after which the ticket stands needing a decision and is paged once.
+
+decided-by: agent (ADR-0080); reopen: set status = "open" in docs/programmes/follow-ups/hollow-pillow-a-held-ticket-clears-or-surfaces-when-its-cause.md
+
+Plan: `docs/plans/2026-12-26-held-ticket-clears-or-surfaces.md`.
+
+1. **A named cause.** `held_on = ["<repo>:<slug>/<id>"]` is a field of its
+   own, not a condition kind of docile-stork's `waits_on`: it needs only the
+   git read a map's `pause.until` already does (`pause::ticket_closed`), while
+   `waits_on` needs a cached forge read. A later `waits_on` may accept the
+   same key. An unreadable cause keeps the hold and says why.
+2. **Every hold is reviewed.** `held_until = "YYYY-MM-DD"` in the front
+   matter, else 7 days after the commit that last changed a hold line
+   (`git log -G`, as loose as the parser). From the next day the ticket
+   stands `Review` ("needs a decision"): not ready, not released, counted
+   held, and above an unclaimed `prog/` branch. A `held: person: …` reason
+   and an unreadable date are reviewed at once. The drive appends one
+   `hold_review` event per ticket and date, paged as `HOLD REVIEW` with the
+   reason, each repository's unmerged branch work and the file to edit.
+   `check` refuses a malformed `held_on` entry, a malformed `held_until` and
+   `held_until` with no hold; it cannot tell a new hold, so it does not
+   refuse a past date (which pages at once).
+3. **Stranded work across repositories.** The stranded pass probes every
+   repository holding a map and reads a branch's ticket in that branch's own
+   repository only; the frontier reads `prog/` branches in the map's
+   repository only. A ticket worked from another repository's branch (t02's
+   case) is therefore not in flight. Not fixed here: which repository's
+   branch wins and which worktree a relaunch resumes is a design of its own.
+   A test pins the current reading, and the `hold_review` page names such a
+   branch's unmerged work, which is what made t02's rot invisible.

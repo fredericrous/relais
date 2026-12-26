@@ -193,6 +193,7 @@ pub fn ready(
                             Standing::InFlight { .. }
                             | Standing::Blocked(_)
                             | Standing::Held(_)
+                            | Standing::Review(_)
                             | Standing::Closed
                             | Standing::OutOfScope,
                         )
@@ -228,7 +229,13 @@ mod tests {
 
     #[test]
     fn a_held_standing_is_not_ready() {
-        assert!(!is_ready(&Standing::Held("x".into())));
+        let hold = super::super::analysis::TicketHold {
+            reason: Some("x".into()),
+            on: Vec::new(),
+            review: super::super::analysis::ReviewBy::Person,
+        };
+        assert!(!is_ready(&Standing::Held(hold.clone())));
+        assert!(!is_ready(&Standing::Review(hold)));
         assert!(is_ready(&Standing::Frontier));
     }
 

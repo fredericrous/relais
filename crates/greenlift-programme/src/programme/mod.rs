@@ -17,6 +17,7 @@ pub mod gitgate;
 pub mod graph;
 pub mod heartbeat;
 pub mod herdr;
+pub mod hold_review;
 mod host;
 pub mod ids;
 pub mod launch;

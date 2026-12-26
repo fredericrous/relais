@@ -7,6 +7,9 @@ use std::time::Duration;
 
 use greenlift_programme::programme::claim::{ClaimKey, Store};
 use greenlift_programme::programme::disk_floor;
+use greenlift_programme::programme::gitgate::Gate;
+use greenlift_programme::programme::load::ticket_closed;
+use greenlift_programme::programme::model::TicketRef;
 use greenlift_programme::programme::orchestrator;
 use greenlift_programme::programme::reap::{Real, RealProbes, Runner};
 use greenlift_programme::programme::stranded::act::Actor;
@@ -254,10 +257,14 @@ fn run(
         let record = |session: &str| {
             probe::session_record(&context.state_dir, session, greenlift_core::procs::alive)
         };
+        let gate = Gate::for_open_files();
+        let root = selected.dir.parent().unwrap_or(&selected.dir);
+        let cause_closed = |cause: &TicketRef| ticket_closed(&gate, root, cause).ok();
         let inputs = probe::Inputs {
             repo_dir: &selected.dir,
             board: &board,
             live_claim: &claim,
+            cause_closed: &cause_closed,
             record: &record,
             ledger: repository,
             review_dir: &review_dir,

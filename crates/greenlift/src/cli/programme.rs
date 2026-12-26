@@ -5,6 +5,9 @@
 //! programme's files, or origin's default branch through git, and the
 //! branch names git lists in the map's repository.
 
+use std::path::Path;
+
+use greenlift_programme::programme::analysis::{ReviewBy, Standing};
 use greenlift_programme::programme::claim;
 use greenlift_programme::programme::load::{self, ProgrammeError};
 
@@ -276,8 +279,133 @@ fn handoff_held_line(id: &str, reason: &str) -> String {
     format!("{id} held (handoff): {cut}")
 }
 
+/// `text` on one line, without control characters.
+fn clean_line(text: &str) -> String {
+    text.chars()
+        .map(|c| if c == '\n' { ' ' } else { c })
+        .filter(|c| !c.is_control())
+        .collect()
+}
+
+/// The stderr lines for a held ticket, or one that needs a decision on its
+/// hold: a `held:` reason as [`handoff_held_line`] cuts it; each open
+/// `held_on` ticket on a line of its own, never cut; a hold due for review
+/// says why, then what to edit in `file`.
+fn hold_lines(id: &str, standing: &Standing, file: &Path) -> Vec<String> {
+    let (hold, due) = match standing {
+        Standing::Held(hold) => (hold, false),
+        Standing::Review(hold) => (hold, true),
+        Standing::Frontier
+        | Standing::Blocked(_)
+        | Standing::InFlight { .. }
+        | Standing::Closed
+        | Standing::OutOfScope => return Vec::new(),
+    };
+    let mut lines = Vec::new();
+    if due {
+        let why = match &hold.review {
+            ReviewBy::Day(day) => format!("hold past {}", day.format("%Y-%m-%d")),
+            ReviewBy::Person => "waits on you".to_string(),
+            ReviewBy::Unreadable(why) => format!("hold date unreadable ({})", clean_line(why)),
+        };
+        lines.push(format!(
+            "{id} needs a decision: {why}: {}",
+            clean_line(&hold.summary())
+        ));
+        let renew = if hold.person() {
+            ""
+        } else {
+            "set held_until = \"YYYY-MM-DD\", "
+        };
+        lines.push(format!(
+            "  edit {}: {renew}remove the hold, or close; push to origin",
+            file.display()
+        ));
+        return lines;
+    }
+    if let Some(reason) = &hold.reason {
+        lines.push(handoff_held_line(id, reason));
+    }
+    if !hold.on.is_empty() {
+        lines.push(format!("{id} held on:"));
+        lines.extend(
+            hold.on
+                .iter()
+                .map(|cause| format!("  {}", clean_line(&cause.line()))),
+        );
+    }
+    lines
+}
+
 #[cfg(test)]
 mod tests {
+    use greenlift_programme::programme::analysis::{OpenCause, ReviewBy, Standing, TicketHold};
+    use std::path::Path;
+
+    fn hold(reason: Option<&str>, on: &[(&str, Option<&str>)], review: ReviewBy) -> TicketHold {
+        TicketHold {
+            reason: reason.map(str::to_string),
+            on: on
+                .iter()
+                .map(|(label, why)| OpenCause {
+                    label: label.to_string(),
+                    unreadable: why.map(str::to_string),
+                })
+                .collect(),
+            review,
+        }
+    }
+
+    #[test]
+    fn hold_lines_name_each_cause_uncut_and_what_a_review_asks() {
+        let day = chrono::NaiveDate::from_ymd_opt(2026, 12, 24).unwrap();
+        let file = Path::new("docs/programmes/p/t2.md");
+        let long = "decisions:rnd-ci-rollout/t02-templates-carry-mode-job-for-every-repository";
+        let on = hold(
+            None,
+            &[(long, None), ("x:p/t", Some("x is not on disk"))],
+            ReviewBy::Day(day),
+        );
+        assert_eq!(
+            super::hold_lines("t2", &Standing::Held(on.clone()), file),
+            [
+                "t2 held on:".to_string(),
+                format!("  {long}"),
+                "  x:p/t (cannot be read: x is not on disk)".to_string(),
+            ]
+        );
+        assert_eq!(
+            super::hold_lines("t2", &Standing::Review(on), file),
+            [
+                format!("t2 needs a decision: hold past 2026-12-24: on {long}, x:p/t (cannot be read: x is not on disk)"),
+                "  edit docs/programmes/p/t2.md: set held_until = \"YYYY-MM-DD\", remove the hold, or close; push to origin".to_string(),
+            ]
+        );
+        let person = hold(Some("person: run greengate trust"), &[], ReviewBy::Person);
+        assert_eq!(
+            super::hold_lines("t7", &Standing::Review(person), file),
+            [
+                "t7 needs a decision: waits on you: person: run greengate trust".to_string(),
+                "  edit docs/programmes/p/t2.md: remove the hold, or close; push to origin"
+                    .to_string(),
+            ]
+        );
+        let unread = hold(
+            Some("wait"),
+            &[],
+            ReviewBy::Unreadable("git log failed".into()),
+        );
+        assert_eq!(
+            super::hold_lines("t1", &Standing::Review(unread), file)[0],
+            "t1 needs a decision: hold date unreadable (git log failed): wait"
+        );
+        let free = hold(Some("wait"), &[], ReviewBy::Day(day));
+        assert_eq!(
+            super::hold_lines("t1", &Standing::Held(free), file),
+            ["t1 held (handoff): wait"]
+        );
+    }
+
     #[test]
     fn a_held_line_is_one_short_clean_line() {
         assert_eq!(

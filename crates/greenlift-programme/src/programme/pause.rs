@@ -7,9 +7,8 @@ use std::path::Path;
 
 use chrono::NaiveDate;
 
-use super::load::{checkout_named, read_at_origin, Programme};
-use super::model::{Pause, Status, Until};
-use super::parse::parse_ticket;
+use super::load::{checkout_named, ticket_closed, Programme};
+use super::model::{Pause, Until};
 
 /// A pause that has not lifted.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,36 +64,11 @@ pub fn held(
     };
     match &pause.until {
         Until::Date(day) => (today < *day).then(|| held(None)),
-        Until::Ticket { repo, slug, id } => {
-            let path = format!("docs/programmes/{slug}/{id}.md");
-            // Never hand git an unresolved directory: it would search the
-            // ancestors and could read another repository's ticket.
-            let dir = match checkout_named(gate, root, repo) {
-                Ok(dir) => dir,
-                Err(why) => return Some(held(Some(why))),
-            };
-            // Removed to make room (t71): the next drive clones it back.
-            if !root.join(&dir).exists() {
-                let why = format!(
-                    "{dir} is not on disk; {}",
-                    super::repos::clone_command(&root.join(&dir))
-                );
-                return Some(held(Some(why)));
-            }
-            let looked = if dir == *repo {
-                String::new()
-            } else {
-                format!("in `{dir}`, ")
-            };
-            match read_at_origin(gate, &root.join(&dir), &path) {
-                Err(why) => Some(held(Some(format!("{looked}{why}")))),
-                Ok(text) => match parse_ticket(id, &text).0 {
-                    Some(ticket) if ticket.status == Status::Closed => None,
-                    Some(_) => Some(held(None)),
-                    None => Some(held(Some(format!("{looked}{path} does not parse")))),
-                },
-            }
-        }
+        Until::Ticket(ticket) => match ticket_closed(gate, root, ticket) {
+            Ok(true) => None,
+            Ok(false) => Some(held(None)),
+            Err(why) => Some(held(Some(why))),
+        },
     }
 }
 

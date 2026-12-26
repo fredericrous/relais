@@ -17,8 +17,8 @@ use std::path::Path;
 
 use super::check::{resolve_dir, stderr_is_terminal};
 use super::{
-    display_width, fit_name, handoff_held_line, now_unix, print_stdout, programme_error,
-    terminal_width, view_store, Fetch, Format, Listing,
+    display_width, fit_name, hold_lines, now_unix, print_stdout, programme_error, terminal_width,
+    view_store, Fetch, Format, Listing,
 };
 
 /// What holds a ticket, and for how long, as `frontier --all` and `show`
@@ -90,6 +90,7 @@ fn tip_of(standing: &Standing, now_unix: i64) -> Option<Tip<'_>> {
         Standing::Frontier
         | Standing::Blocked(_)
         | Standing::Held(_)
+        | Standing::Review(_)
         | Standing::Closed
         | Standing::OutOfScope => None,
     }
@@ -182,6 +183,7 @@ pub(super) fn read_frontier<'p>(
                 Standing::Frontier
                 | Standing::Blocked(_)
                 | Standing::Held(_)
+                | Standing::Review(_)
                 | Standing::Closed
                 | Standing::OutOfScope,
                 Listing::ReadyOnly | Listing::WithInFlight,
@@ -192,13 +194,12 @@ pub(super) fn read_frontier<'p>(
     let held = programme
         .tickets
         .values()
-        .filter_map(|ticket| match &standings[&ticket.id] {
-            Standing::Held(reason) => Some(handoff_held_line(&ticket.id, reason)),
-            Standing::Frontier
-            | Standing::Blocked(_)
-            | Standing::InFlight { .. }
-            | Standing::Closed
-            | Standing::OutOfScope => None,
+        .flat_map(|ticket| {
+            hold_lines(
+                &ticket.id,
+                &standings[&ticket.id],
+                &programme.dir.join(format!("{}.md", ticket.id)),
+            )
         })
         .collect();
     let shown = shown
@@ -337,6 +338,7 @@ pub(crate) fn show_command(
             Standing::Frontier
             | Standing::InFlight { .. }
             | Standing::Held(_)
+            | Standing::Review(_)
             | Standing::Closed
             | Standing::OutOfScope => None,
         })
@@ -346,18 +348,21 @@ pub(crate) fn show_command(
         .values()
         .filter_map(|t| tip_of(&standings[&t.id], now).map(|tip| (t, tip)))
         .collect();
-    let held: Vec<(&Ticket, &String)> = programme
-        .tickets
-        .values()
-        .filter_map(|t| match &standings[&t.id] {
-            Standing::Held(reason) => Some((t, reason)),
+    // Held tickets, and those whose hold waits on a decision.
+    let mut held: Vec<(&Ticket, &analysis::TicketHold)> = Vec::new();
+    let mut review: Vec<(&Ticket, &analysis::TicketHold)> = Vec::new();
+    for t in programme.tickets.values() {
+        match &standings[&t.id] {
+            Standing::Held(hold) => held.push((t, hold)),
+            Standing::Review(hold) => review.push((t, hold)),
             Standing::Frontier
             | Standing::Blocked(_)
             | Standing::InFlight { .. }
             | Standing::Closed
-            | Standing::OutOfScope => None,
-        })
-        .collect();
+            | Standing::OutOfScope => {}
+        }
+    }
+    let file = |t: &Ticket| programme.dir.join(format!("{}.md", t.id));
     let (decisions, map_notes) = decisions_view(&programme);
     let out = match format {
         Format::Json => format!(
@@ -369,8 +374,18 @@ pub(crate) fn show_command(
                 "blocked": blocked.iter().map(|(t, by)| json!({
                     "id": t.id, "name": t.name, "blocked_by": by,
                 })).collect::<Vec<_>>(),
-                "held": held.iter().map(|(t, reason)| json!({
-                    "id": t.id, "name": t.name, "reason": reason,
+                "held": held.iter().chain(&review).map(|(t, hold)| json!({
+                    "id": t.id, "name": t.name, "reason": hold.summary(),
+                    "held_on": hold.on.iter().map(|cause| json!({
+                        "ticket": cause.label, "unreadable": cause.unreadable,
+                    })).collect::<Vec<_>>(),
+                    "needs_decision": matches!(standings[&t.id], Standing::Review(_)),
+                    "review_by": hold.review_by().map(|day| day.format("%Y-%m-%d").to_string()),
+                    "person": hold.person(),
+                    "review_error": match &hold.review {
+                        analysis::ReviewBy::Unreadable(why) => Some(why.as_str()),
+                        analysis::ReviewBy::Day(_) | analysis::ReviewBy::Person => None,
+                    },
                 })).collect::<Vec<_>>(),
                 "in_flight": in_flight.iter().map(|(t, tip)| json!({
                     "id": t.id, "name": t.name,
@@ -421,10 +436,15 @@ pub(crate) fn show_command(
                     ));
                 }
             }
-            if !held.is_empty() {
-                text.push_str("\nHeld (handoff)\n");
-                for (ticket, reason) in &held {
-                    text.push_str(&format!("  {}\n", handoff_held_line(&ticket.id, reason)));
+            for (title, tickets) in [("Held", &held), ("Needs a decision", &review)] {
+                if tickets.is_empty() {
+                    continue;
+                }
+                text.push_str(&format!("\n{title}\n"));
+                for (ticket, _) in tickets {
+                    for line in hold_lines(&ticket.id, &standings[&ticket.id], &file(ticket)) {
+                        text.push_str(&format!("  {line}\n"));
+                    }
                 }
             }
             if !in_flight.is_empty() {

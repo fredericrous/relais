@@ -212,6 +212,31 @@ fn map_order(
     }
 }
 
+/// The repositories whose clone a map's holds read: its pause's ticket, and
+/// each open ticket's `held_on` tickets. A hold lifts when its ticket closes,
+/// which only a clone reads; a name that resolves to nothing holds, and says
+/// why.
+fn awaited_by(
+    gate: &greenlift_programme::programme::gitgate::Gate,
+    root: &Path,
+    programme: &greenlift_programme::programme::load::Programme,
+) -> Vec<String> {
+    let pause = match programme.map.pause.as_ref().map(|p| &p.until) {
+        Some(Until::Ticket(ticket)) => Some(ticket),
+        Some(Until::Date(_)) | None => None,
+    };
+    let held_on = programme
+        .tickets
+        .values()
+        .filter(|ticket| ticket.status == greenlift_programme::programme::model::Status::Open)
+        .flat_map(|ticket| &ticket.held_on);
+    pause
+        .into_iter()
+        .chain(held_on)
+        .filter_map(|ticket| pause::repository_named(gate, root, &ticket.repo).ok())
+        .collect()
+}
+
 /// The eligible maps under `root`, in t04's order after f205's: a map with a
 /// ready bumped ticket first (the oldest bump first), then an overdue ready ticket
 /// first, approved before standing, then the programme idle longest. A
@@ -273,12 +298,7 @@ pub(super) fn eligible(
         if !matches!(status, MapStatus::Approved | MapStatus::Standing) {
             continue;
         }
-        if let Some(Until::Ticket { repo, .. }) = programme.map.pause.as_ref().map(|p| &p.until) {
-            // A name that resolves to nothing holds the pause, which says why.
-            if let Ok(dir) = pause::repository_named(gate, root, repo) {
-                awaited.push(dir);
-            }
-        }
+        awaited.extend(awaited_by(gate, root, &programme));
         let repo_name = one.repo.file_name().map_or_else(
             || one.repo.display().to_string(),
             |name| name.to_string_lossy().into_owned(),

@@ -182,7 +182,7 @@ fn state_of(programme: &Programme, id: &str, standing: Option<&Standing>) -> Bum
     match standing {
         Standing::Frontier => BumpState::Ready,
         Standing::Blocked(blockers) => BumpState::Blocked(blockers.clone()),
-        Standing::InFlight { .. } | Standing::Held(_) => BumpState::Held,
+        Standing::InFlight { .. } | Standing::Held(_) | Standing::Review(_) => BumpState::Held,
         Standing::Closed | Standing::OutOfScope => BumpState::Closed,
     }
 }

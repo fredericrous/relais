@@ -159,6 +159,12 @@ pub struct Ticket {
     /// The reason on a `held:` line under the ticket's own `## Handoff`:
     /// the frontier keeps the ticket off until a person removes the line.
     pub handoff_held: Option<String>,
+    /// `held_on`: the tickets whose closing lifts this ticket's hold, by
+    /// themselves, with no edit to this one.
+    pub held_on: Vec<TicketRef>,
+    /// `held_until`: the day by which a hold is reviewed; `None` takes the
+    /// default, [`HOLD_REVIEW_DAYS`] after the hold's commit.
+    pub held_until: Option<chrono::NaiveDate>,
     /// The one-line decision a closed ticket's Resolution states: its
     /// `gist:` line, else its first line that is not `decided-by:`.
     pub gist: Option<String>,
@@ -188,6 +194,23 @@ pub struct Ticket {
     pub lane: Option<Lane>,
     /// `place`; `None` when unset, and the drive then picks the place.
     pub place: Option<Place>,
+}
+
+impl Ticket {
+    /// Whether anything holds the ticket by its own words: a `held:` line
+    /// or a `held_on` entry, closed or not.
+    pub fn has_hold(&self) -> bool {
+        self.handoff_held.is_some() || !self.held_on.is_empty()
+    }
+
+    /// Whether its `held:` reason waits on the person (`person: …`).
+    pub fn holds_for_person(&self) -> bool {
+        self.handoff_held.as_deref().is_some_and(|reason| {
+            reason
+                .get(..PERSON_HOLD.len())
+                .is_some_and(|head| head.eq_ignore_ascii_case(PERSON_HOLD))
+        })
+    }
 }
 
 /// Where a programme map stands, from its optional front matter. A map
@@ -252,35 +275,32 @@ pub enum MapMetadata {
     },
 }
 
-/// When a map's pause lifts: on a day, or when a ticket reads closed.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Until {
-    /// Lifted on this day.
-    Date(chrono::NaiveDate),
-    /// Lifted when `docs/programmes/<slug>/<id>.md` of `repo` reads
-    /// `status = "closed"` on its origin.
-    Ticket {
-        repo: String,
-        slug: String,
-        id: String,
-    },
+/// Days a hold stands before it is reviewed, counted from the commit that
+/// last changed it, when the ticket writes no `held_until`.
+pub const HOLD_REVIEW_DAYS: i64 = 7;
+
+/// The prefix of a `held:` reason that waits on the person: such a hold is
+/// reviewed at once.
+pub const PERSON_HOLD: &str = "person:";
+
+/// A ticket of any repository under the root, `<repo>:<slug>/<id>` as a
+/// plan's `ticket:` writes it (`id` is the file stem).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct TicketRef {
+    pub repo: String,
+    pub slug: String,
+    pub id: String,
 }
 
-impl Until {
-    /// `2026-12-20` or `<repo>:<slug>/<id>`: how the key and `list` write it.
+impl TicketRef {
+    /// `<repo>:<slug>/<id>`.
     pub fn label(&self) -> String {
-        match self {
-            Self::Date(day) => day.format("%Y-%m-%d").to_string(),
-            Self::Ticket { repo, slug, id } => format!("{repo}:{slug}/{id}"),
-        }
+        format!("{}:{}/{}", self.repo, self.slug, self.id)
     }
 
-    /// `until` read from the key's text: a `YYYY-MM-DD` day, or a ticket
-    /// key `<repo>:<slug>/<id>` as a plan's `ticket:` writes it.
+    /// A ticket key read from its text; `None` for anything else, a day
+    /// included.
     pub fn parse(text: &str) -> Option<Self> {
-        if let Ok(day) = chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d") {
-            return (day.format("%Y-%m-%d").to_string() == text).then_some(Self::Date(day));
-        }
         let (repo, rest) = text.split_once(':')?;
         let (slug, id) = rest.split_once('/')?;
         let word = |part: &str| {
@@ -290,11 +310,40 @@ impl Until {
                 && !part.contains(['/', ':', '\\'])
                 && !part.chars().any(char::is_whitespace)
         };
-        (word(repo) && word(slug) && word(id)).then(|| Self::Ticket {
+        (word(repo) && word(slug) && word(id)).then(|| Self {
             repo: repo.to_string(),
             slug: slug.to_string(),
             id: id.to_string(),
         })
+    }
+}
+
+/// When a map's pause lifts: on a day, or when a ticket reads closed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Until {
+    /// Lifted on this day.
+    Date(chrono::NaiveDate),
+    /// Lifted when `docs/programmes/<slug>/<id>.md` of `repo` reads
+    /// `status = "closed"` on its origin.
+    Ticket(TicketRef),
+}
+
+impl Until {
+    /// `2026-12-20` or `<repo>:<slug>/<id>`: how the key and `list` write it.
+    pub fn label(&self) -> String {
+        match self {
+            Self::Date(day) => day.format("%Y-%m-%d").to_string(),
+            Self::Ticket(ticket) => ticket.label(),
+        }
+    }
+
+    /// `until` read from the key's text: a `YYYY-MM-DD` day, or a ticket
+    /// key `<repo>:<slug>/<id>` as a plan's `ticket:` writes it.
+    pub fn parse(text: &str) -> Option<Self> {
+        if let Ok(day) = chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d") {
+            return (day.format("%Y-%m-%d").to_string() == text).then_some(Self::Date(day));
+        }
+        TicketRef::parse(text).map(Self::Ticket)
     }
 }
 

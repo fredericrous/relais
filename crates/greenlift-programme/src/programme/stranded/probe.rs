@@ -14,7 +14,7 @@ use super::body::{body_lines, Change, ChangeKind, MergeAfter};
 use super::forge::{Forge, ForgeError, ForgeKind, PrState, PullRequest};
 use super::ledger::{Judged, Repository};
 use super::{after_failures, classify, judged_head, Class, Facts, OpenPr, Origin, Prs};
-use crate::programme::model::Status;
+use crate::programme::model::{Status, TicketRef};
 use crate::programme::parse::parse_ticket;
 use crate::programme::reap::{
     base_of, git, junk_path, parse_worktrees, work_lines, Out, Runner, Worktree, PROBE_WALL,
@@ -56,6 +56,9 @@ pub struct Inputs<'a> {
     pub board: &'a [BoardBranch],
     /// Whether a branch's ticket has a live claim; `None` when unreadable.
     pub live_claim: &'a dyn Fn(&str) -> Option<bool>,
+    /// Whether a `held_on` ticket reads closed on its origin; `None` when
+    /// it cannot be read, which keeps the hold.
+    pub cause_closed: &'a dyn Fn(&TicketRef) -> Option<bool>,
     /// greenlift's record of a session, as [`session_record`] reads it.
     pub record: &'a dyn Fn(&str) -> SessionRecord,
     pub ledger: &'a Repository,
@@ -311,7 +314,11 @@ impl Repo<'_> {
     /// Whether the ticket reads open at `head`, and the `held:` reasons of
     /// its Handoff at `head` and on the base. A branch with no ticket file in
     /// either is no ticket branch (a fold branch); `None` is a failed read.
-    fn ticket(&self, branch: &str, head: &str) -> (Option<bool>, Option<Vec<String>>) {
+    fn ticket(
+        &self,
+        (branch, head): (&str, &str),
+        cause_closed: &dyn Fn(&TicketRef) -> Option<bool>,
+    ) -> (Option<bool>, Option<Vec<String>>) {
         let Some((slug, id)) = ticket_of(branch) else {
             return (Some(false), Some(Vec::new()));
         };
@@ -326,12 +333,25 @@ impl Repo<'_> {
             (None, Some(None)) => return (Some(false), Some(Vec::new())),
             (None, None) => return (None, None),
         };
-        let open = parse_ticket(id, text)
-            .0
-            .map(|ticket| ticket.status == Status::Open);
+        let parsed = parse_ticket(id, text).0;
+        let open = parsed.as_ref().map(|ticket| ticket.status == Status::Open);
+        // An open `held_on` entry holds the branch as a `held:` line does;
+        // one whose ticket reads closed holds nothing.
+        let held_on: Vec<String> = parsed
+            .iter()
+            .flat_map(|ticket| &ticket.held_on)
+            .filter(|cause| cause_closed(cause) != Some(true))
+            .map(|cause| format!("held on {}", cause.label()))
+            .collect();
         let held = at_base.as_ref().map(|at_base| {
             let mut held = handoff_held(text);
-            for reason in at_base.as_deref().map(handoff_held).unwrap_or_default() {
+            for reason in at_base
+                .as_deref()
+                .map(handoff_held)
+                .unwrap_or_default()
+                .into_iter()
+                .chain(held_on)
+            {
                 if !held.contains(&reason) {
                     held.push(reason);
                 }
@@ -562,7 +582,9 @@ fn gather(
     let plan_active = judged
         .zip(changes.as_deref())
         .and_then(|(head, changes)| repo.plan_active(head, changes));
-    let (ticket_open, handoff_held) = judged.map_or((None, None), |head| repo.ticket(name, head));
+    let (ticket_open, handoff_held) = judged.map_or((None, None), |head| {
+        repo.ticket((name, head), inputs.cause_closed)
+    });
     let reviewed = judged.is_some_and(|head| {
         review_name.and_then(|name| review_stored(repo, inputs.review_dir, name, head))
             == Some(true)

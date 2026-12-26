@@ -7,8 +7,11 @@ use std::path::Path;
 
 use super::claim::rules::Hold;
 use super::ids::Reservation;
+use chrono::NaiveDate;
+
 use super::model::{
-    AnchorItem, AnchorKind, MapDoc, MapMetadata, MapStatus, Mode, Problem, Status, Ticket, MAP_FILE,
+    AnchorItem, AnchorKind, MapDoc, MapMetadata, MapStatus, Mode, Problem, Status, Ticket,
+    HOLD_REVIEW_DAYS, MAP_FILE,
 };
 use super::words::word_pair;
 
@@ -23,10 +26,163 @@ pub enum Standing {
     InFlight {
         holder: Holder,
     },
-    /// Open and unblocked, but its `## Handoff` holds it (`held: <reason>`).
-    Held(String),
+    /// Open and unblocked, and a hold keeps it (a `held:` line under its
+    /// `## Handoff`, or a `held_on` ticket not closed) until its review-by
+    /// day.
+    Held(TicketHold),
+    /// Open, and held past its review-by day, or by a hold that waits on the
+    /// person: it waits on a decision (renew `held_until`, lift the hold, or
+    /// close it). Never ready, and never released by itself.
+    Review(TicketHold),
     Closed,
     OutOfScope,
+}
+
+/// What holds a ticket that stands [`Standing::Held`] or
+/// [`Standing::Review`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TicketHold {
+    /// The reason of its `held:` line, when it has one.
+    pub reason: Option<String>,
+    /// Its `held_on` tickets that do not read closed.
+    pub on: Vec<OpenCause>,
+    /// When the hold is reviewed.
+    pub review: ReviewBy,
+}
+
+impl TicketHold {
+    /// The free-text reason, then `on <label>, …` for its open `held_on`
+    /// tickets, in one line.
+    pub fn summary(&self) -> String {
+        let labels: Vec<String> = self.on.iter().map(OpenCause::line).collect();
+        let on = (!labels.is_empty()).then(|| format!("on {}", labels.join(", ")));
+        match (&self.reason, on) {
+            (Some(reason), Some(on)) => format!("{reason}; {on}"),
+            (Some(reason), None) => reason.clone(),
+            (None, Some(on)) => on,
+            (None, None) => String::new(),
+        }
+    }
+
+    /// Whether the hold waits on the person (`held: person: …`).
+    pub fn person(&self) -> bool {
+        matches!(self.review, ReviewBy::Person)
+    }
+
+    /// The review-by day, when there is one.
+    pub fn review_by(&self) -> Option<NaiveDate> {
+        match self.review {
+            ReviewBy::Day(day) => Some(day),
+            ReviewBy::Person | ReviewBy::Unreadable(_) => None,
+        }
+    }
+}
+
+/// A `held_on` ticket that does not read closed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenCause {
+    /// `<repo>:<slug>/<id>`.
+    pub label: String,
+    /// Why it could not be read, when that is what keeps the hold.
+    pub unreadable: Option<String>,
+}
+
+impl OpenCause {
+    /// The label, and why it could not be read.
+    pub fn line(&self) -> String {
+        match &self.unreadable {
+            Some(why) => format!("{} (cannot be read: {why})", self.label),
+            None => self.label.clone(),
+        }
+    }
+}
+
+/// When a hold is reviewed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReviewBy {
+    /// The hold covers this day; it is reviewed from the next one.
+    Day(NaiveDate),
+    /// It waits on the person: reviewed at once.
+    Person,
+    /// No `held_until`, and the day of the hold could not be read: reviewed
+    /// at once, never left to renew by itself.
+    Unreadable(String),
+}
+
+/// What a held ticket's hold rests on, read by the caller from git.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HoldFacts {
+    /// Its `held_on` entries that do not read closed.
+    pub open: Vec<OpenCause>,
+    /// The day of the commit that last changed the hold; `Err` says why it
+    /// could not be read.
+    pub since: Result<NaiveDate, String>,
+}
+
+/// The facts of every held ticket, and the day they are judged on. A held
+/// ticket with no facts reads every `held_on` entry as open and its hold as
+/// made today: it fails closed and is not reviewed early.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Holds {
+    pub today: NaiveDate,
+    pub facts: BTreeMap<String, HoldFacts>,
+}
+
+impl Holds {
+    /// No facts read, judged on `today`.
+    pub fn none(today: NaiveDate) -> Self {
+        Self {
+            today,
+            facts: BTreeMap::new(),
+        }
+    }
+
+    /// What holds `ticket`, and whether it is due for review; `None` when
+    /// nothing does (no hold, or every `held_on` ticket closed and no
+    /// `held:` line).
+    pub fn of(&self, ticket: &Ticket) -> Option<(TicketHold, bool)> {
+        if !ticket.has_hold() {
+            return None;
+        }
+        let facts = self.facts.get(&ticket.id);
+        let on = match facts {
+            Some(facts) => facts.open.clone(),
+            None => ticket
+                .held_on
+                .iter()
+                .map(|cause| OpenCause {
+                    label: cause.label(),
+                    unreadable: None,
+                })
+                .collect(),
+        };
+        if ticket.handoff_held.is_none() && on.is_empty() {
+            return None;
+        }
+        let review = if ticket.holds_for_person() {
+            ReviewBy::Person
+        } else if let Some(day) = ticket.held_until {
+            ReviewBy::Day(day)
+        } else {
+            match facts.map(|facts| &facts.since) {
+                Some(Ok(since)) => ReviewBy::Day(*since + chrono::Duration::days(HOLD_REVIEW_DAYS)),
+                Some(Err(why)) => ReviewBy::Unreadable(why.clone()),
+                None => ReviewBy::Day(self.today + chrono::Duration::days(HOLD_REVIEW_DAYS)),
+            }
+        };
+        let due = match review {
+            ReviewBy::Day(day) => self.today > day,
+            ReviewBy::Person | ReviewBy::Unreadable(_) => true,
+        };
+        Some((
+            TicketHold {
+                reason: ticket.handoff_held.clone(),
+                on,
+                review,
+            },
+            due,
+        ))
+    }
 }
 
 /// What holds an in-flight ticket.
@@ -68,12 +224,15 @@ pub fn age_secs(now_unix: i64, last_commit_unix: i64) -> u64 {
 /// seconds) among that branch's local and `origin` refs; `claims` maps the
 /// ids that a live claim holds. Both arrive as values, read by the caller.
 /// A branch wins over a claim, and either wins over blockers, because it is
-/// the stronger fact about the ticket.
+/// the stronger fact about the ticket; a hold due for review wins over a
+/// branch with no live claim, so a held branch's rot surfaces. `holds`
+/// carries what each hold rests on.
 pub fn standings(
     tickets: &BTreeMap<String, Ticket>,
     slug: &str,
     working: &BTreeMap<String, i64>,
     claims: &BTreeMap<String, Hold>,
+    holds: &Holds,
 ) -> BTreeMap<String, Standing> {
     tickets
         .values()
@@ -81,30 +240,33 @@ pub fn standings(
             let standing = match ticket.status {
                 Status::Closed => Standing::Closed,
                 Status::OutOfScope => Standing::OutOfScope,
-                Status::Open => match (working.get(&ticket.id), claims.get(&ticket.id)) {
-                    (Some(last_commit_unix), _) => Standing::InFlight {
+                Status::Open => match (
+                    working.get(&ticket.id),
+                    claims.get(&ticket.id),
+                    holds.of(ticket),
+                ) {
+                    (Some(_), None, Some((by, true))) => Standing::Review(by),
+                    (Some(last_commit_unix), _, _) => Standing::InFlight {
                         holder: Holder::Branch {
                             branch: branch_name(slug, &ticket.id),
                             last_commit_unix: *last_commit_unix,
                         },
                     },
-                    (None, Some(hold)) => Standing::InFlight {
+                    (None, Some(hold), _) => Standing::InFlight {
                         holder: Holder::Claim(hold.clone()),
                     },
-                    (None, None) => {
+                    (None, None, held) => {
                         let blockers: Vec<String> = ticket
                             .blocked_by
                             .iter()
                             .filter(|id| tickets.get(*id).map(|t| t.status) != Some(Status::Closed))
                             .cloned()
                             .collect();
-                        if blockers.is_empty() {
-                            match &ticket.handoff_held {
-                                Some(reason) => Standing::Held(reason.clone()),
-                                None => Standing::Frontier,
-                            }
-                        } else {
-                            Standing::Blocked(blockers)
+                        match (blockers.is_empty(), held) {
+                            (false, _) => Standing::Blocked(blockers),
+                            (true, Some((by, true))) => Standing::Review(by),
+                            (true, Some((by, false))) => Standing::Held(by),
+                            (true, None) => Standing::Frontier,
                         }
                     }
                 },
@@ -121,7 +283,7 @@ pub fn counts(standings: &BTreeMap<String, Standing>) -> Counts {
             Standing::Frontier => counts.frontier += 1,
             Standing::Blocked(_) => counts.blocked += 1,
             Standing::InFlight { .. } => counts.in_flight += 1,
-            Standing::Held(_) => counts.held += 1,
+            Standing::Held(_) | Standing::Review(_) => counts.held += 1,
             Standing::Closed => counts.closed += 1,
             Standing::OutOfScope => counts.out_of_scope += 1,
         }
@@ -155,6 +317,7 @@ pub fn relations(
                     Standing::Frontier
                     | Standing::InFlight { .. }
                     | Standing::Held(_)
+                    | Standing::Review(_)
                     | Standing::Closed
                     | Standing::OutOfScope,
                 )
@@ -810,6 +973,8 @@ mod tests {
             has_before_count: false,
             has_resolution: status == Status::Closed,
             handoff_held: None,
+            held_on: Vec::new(),
+            held_until: None,
             gist: None,
             status_line: 4,
             blocked_by_line: 5,
@@ -848,8 +1013,21 @@ mod tests {
             },
         )]);
         let tickets = set(vec![held, blocked, claimed, closed]);
-        let all = standings(&tickets, "p", &BTreeMap::new(), &claims);
-        assert_eq!(all["H"], Standing::Held("wait".to_string()));
+        let all = standings(
+            &tickets,
+            "p",
+            &BTreeMap::new(),
+            &claims,
+            &Holds::none(day(1)),
+        );
+        assert_eq!(
+            all["H"],
+            Standing::Held(TicketHold {
+                reason: Some("wait".to_string()),
+                on: Vec::new(),
+                review: ReviewBy::Day(day(8)),
+            })
+        );
         assert_eq!(all["K"], Standing::Blocked(vec!["H".to_string()]));
         assert!(matches!(all["C"], Standing::InFlight { .. }));
         assert_eq!(all["D"], Standing::Closed);
@@ -859,6 +1037,156 @@ mod tests {
             total.open + total.closed + total.out_of_scope,
             tickets.len()
         );
+    }
+
+    /// Day `n` of December 2026.
+    fn day(n: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(2026, 12, n).unwrap()
+    }
+
+    fn cause(label: &str) -> super::super::model::TicketRef {
+        super::super::model::TicketRef::parse(label).unwrap()
+    }
+
+    fn facts(open: &[&str], since: Result<NaiveDate, String>) -> HoldFacts {
+        HoldFacts {
+            open: open
+                .iter()
+                .map(|label| OpenCause {
+                    label: label.to_string(),
+                    unreadable: None,
+                })
+                .collect(),
+            since,
+        }
+    }
+
+    fn judged(ticket: Ticket, facts: Option<HoldFacts>, today: u32) -> Standing {
+        let id = ticket.id.clone();
+        let holds = Holds {
+            today: day(today),
+            facts: facts.map(|f| (id.clone(), f)).into_iter().collect(),
+        };
+        let tickets = set(vec![ticket]);
+        standings(&tickets, "p", &BTreeMap::new(), &BTreeMap::new(), &holds)
+            .remove(&id)
+            .unwrap()
+    }
+
+    #[test]
+    fn a_ticket_held_on_another_repository_s_ticket_is_ready_once_it_closes() {
+        let mut held = ticket("H", Status::Open, &[]);
+        held.held_on = vec![cause("other:p/t1")];
+        let open = judged(held.clone(), Some(facts(&["other:p/t1"], Ok(day(1)))), 2);
+        let Standing::Held(by) = open else {
+            panic!("{open:?}")
+        };
+        assert_eq!(by.summary(), "on other:p/t1");
+        assert_eq!(by.review_by(), Some(day(8)));
+        // A reason beside the cause keeps both.
+        let both = TicketHold {
+            reason: Some("waits on the release".into()),
+            ..by.clone()
+        };
+        assert_eq!(both.summary(), "waits on the release; on other:p/t1");
+        // The same ticket, unedited, once the named ticket reads closed.
+        assert_eq!(
+            judged(held, Some(facts(&[], Ok(day(1)))), 2),
+            Standing::Frontier
+        );
+    }
+
+    #[test]
+    fn a_held_on_ticket_that_never_closes_is_reviewed_after_its_default_date() {
+        let mut held = ticket("H", Status::Open, &[]);
+        held.held_on = vec![cause("other:p/t1")];
+        let with = |today| {
+            judged(
+                held.clone(),
+                Some(facts(&["other:p/t1"], Ok(day(1)))),
+                today,
+            )
+        };
+        // The hold covers its review-by day, 7 days after its commit.
+        assert!(matches!(with(8), Standing::Held(_)), "{:?}", with(8));
+        let Standing::Review(by) = with(9) else {
+            panic!("{:?}", with(9))
+        };
+        assert_eq!(by.review_by(), Some(day(8)));
+        assert!(!by.person());
+    }
+
+    #[test]
+    fn a_free_text_hold_is_reviewed_past_held_until_and_a_person_hold_at_once() {
+        let mut held = ticket("H", Status::Open, &[]);
+        held.handoff_held = Some("relaunch refused".into());
+        held.held_until = Some(day(20));
+        let since = || Some(facts(&[], Ok(day(1))));
+        assert!(matches!(
+            judged(held.clone(), since(), 20),
+            Standing::Held(_)
+        ));
+        assert!(matches!(judged(held, since(), 21), Standing::Review(_)));
+        let mut person = ticket("P", Status::Open, &[]);
+        person.handoff_held = Some("Person: run greengate trust".into());
+        let Standing::Review(by) = judged(person, since(), 1) else {
+            panic!("a person hold is reviewed at once")
+        };
+        assert!(by.person());
+        assert_eq!(by.review_by(), None);
+    }
+
+    #[test]
+    fn an_unreadable_hold_date_is_reviewed_at_once_and_a_written_date_wins() {
+        let mut held = ticket("H", Status::Open, &[]);
+        held.handoff_held = Some("wait".into());
+        let unread = || Some(facts(&[], Err("git log failed".into())));
+        let Standing::Review(by) = judged(held.clone(), unread(), 1) else {
+            panic!("an unreadable date must not renew by itself")
+        };
+        assert_eq!(by.review, ReviewBy::Unreadable("git log failed".into()));
+        held.held_until = Some(day(20));
+        assert!(matches!(judged(held, unread(), 1), Standing::Held(_)));
+    }
+
+    #[test]
+    fn a_due_hold_beats_a_branch_with_no_claim_and_a_live_claim_beats_it() {
+        let mut held = ticket("H", Status::Open, &[]);
+        held.handoff_held = Some("wait".into());
+        let tickets = set(vec![held]);
+        let working = BTreeMap::from([("H".to_string(), 1_000)]);
+        let holds = Holds {
+            today: day(20),
+            facts: BTreeMap::from([("H".to_string(), facts(&[], Ok(day(1))))]),
+        };
+        let all = standings(&tickets, "p", &working, &BTreeMap::new(), &holds);
+        assert!(matches!(all["H"], Standing::Review(_)), "{:?}", all["H"]);
+        let claims = BTreeMap::from([(
+            "H".to_string(),
+            Hold {
+                holder: ClaimHolder::Session {
+                    id: "s".to_string(),
+                    kind: Kind::Work,
+                },
+                since: 1,
+            },
+        )]);
+        let all = standings(&tickets, "p", &working, &claims, &holds);
+        assert!(matches!(all["H"], Standing::InFlight { .. }));
+        // Not yet due: the branch holds it, as before.
+        let early = Holds {
+            today: day(2),
+            ..holds
+        };
+        let all = standings(&tickets, "p", &working, &BTreeMap::new(), &early);
+        assert!(matches!(all["H"], Standing::InFlight { .. }));
+    }
+
+    #[test]
+    fn a_held_ticket_with_no_facts_fails_closed() {
+        let mut held = ticket("H", Status::Open, &[]);
+        held.held_on = vec![cause("other:p/t1")];
+        assert!(matches!(judged(held, None, 1), Standing::Held(_)));
     }
 
     fn set(tickets: Vec<Ticket>) -> BTreeMap<String, Ticket> {
@@ -907,7 +1235,7 @@ mod tests {
                 },
             ),
         ]);
-        let all = standings(&tickets, "demo", &working, &claims);
+        let all = standings(&tickets, "demo", &working, &claims, &Holds::none(day(1)));
         assert_eq!(
             all["B"],
             Standing::InFlight {

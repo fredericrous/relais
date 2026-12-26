@@ -78,7 +78,9 @@ fn node_state(standing: &Standing, session: Option<Session>, now: i64) -> NodeSt
             None => match open {
                 Standing::Frontier => NodeState::Ready,
                 Standing::Blocked(_) => NodeState::Blocked,
-                Standing::InFlight { .. } | Standing::Held(_) => NodeState::Held,
+                Standing::InFlight { .. } | Standing::Held(_) | Standing::Review(_) => {
+                    NodeState::Held
+                }
                 Standing::Closed | Standing::OutOfScope => NodeState::Closed,
             },
         },

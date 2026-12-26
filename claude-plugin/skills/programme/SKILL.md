@@ -99,6 +99,8 @@ repos = ["greenlift", "amont"]   # the repositories it touches; default: the map
 serves = ["G1"]          # the goals of ## Goal anchor it serves; required there
 invariant = "no step needs the person"   # optional: what every step keeps true
 repairs_main = true      # optional: fixes a red main; the main-red guard lets it run
+held_on = ["greengate:follow-ups/f210"]   # optional: held until that ticket closes
+held_until = "2026-12-24"   # optional: the day its hold is reviewed
 place = "mac"            # optional: never starts in a cluster actor (it needs greenlift runs, Go or uv gates, macOS)
 +++
 # Which object store holds the lake
@@ -111,6 +113,16 @@ place = "mac"            # optional: never starts in a cluster actor (it needs g
 ## Resolution
 <when closed: the answer, and links to assets, ADRs, PRs and runs>
 ```
+
+**A held ticket.** A `held: <reason>` line under the ticket's own
+`## Handoff` keeps it off the frontier. When the cause is a ticket (in any
+repository under the root), write `held_on = ["<repo>:<slug>/<id>"]`
+instead: the ticket is ready on the pass after that ticket reads closed on
+its origin, with no edit to it. Every hold is reviewed: by `held_until`, else
+7 days after the commit that last changed the hold. Past that day the ticket
+stands as needing a decision (renew `held_until`, lift the hold, or close it)
+and is paged once with its reason and its branch's unmerged work. A reason
+that starts `person:` waits on the person and is paged at once.
 
 A `task` ticket may also hold a follow-up measure that a plan schedules for
 later: it carries a due date, and `greenlift programme frontier` lists dated

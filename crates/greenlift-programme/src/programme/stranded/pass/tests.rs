@@ -279,6 +279,7 @@ fn probed(world: &World, stub: &Stub, ledger: &Repository, branches: &[&str]) ->
         repo_dir: &world.clone,
         board: &parse_board(&board, &world.clone).expect("board"),
         live_claim: &|_| Some(false),
+        cause_closed: &|_| None,
         record: &|_| SessionRecord::Missing,
         ledger,
         review_dir: &world.root.join("by-tree"),
