@@ -1,4 +1,4 @@
-//! Programme maps for relais: `docs/programmes/<slug>/map.md` and its
+//! Programme maps for greenlift: `docs/programmes/<slug>/map.md` and its
 //! tickets, read, claimed, driven, launched and watched (`programme`).
 //!
 //! It sits on `greenlift-core` alone and names nothing above it.

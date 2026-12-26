@@ -448,7 +448,7 @@ mod tests {
             dataset_fingerprint: "f".into(),
             solver: crate::learn::learner::SolverSettings::default(),
             trained_at: "now".into(),
-            relais_version: crate::version().into(),
+            greenlift_version: crate::version().into(),
             evaluation: None,
         }
     }
@@ -463,7 +463,7 @@ mod tests {
             &machine,
             &contract(),
             &greenlift_policy::policy::RepoIdentity::common_dir(std::path::Path::new(
-                "/repos/relais/.git",
+                "/repos/greenlift/.git",
             )),
         )
     }

@@ -35,9 +35,9 @@ pub use launch_choice::*;
 pub use notional::*;
 
 /// `real` or `notional`: which spend the tick counts.
-pub const SPEND_ENV: &str = "RELAIS_ORCHESTRATOR_SPEND";
+pub const SPEND_ENV: &str = "GREENLIFT_ORCHESTRATOR_SPEND";
 /// The daily budget, in micro-USD (priced, whether billed or not).
-pub const BUDGET_ENV: &str = "RELAIS_ORCHESTRATOR_DAILY_BUDGET_MICROS";
+pub const BUDGET_ENV: &str = "GREENLIFT_ORCHESTRATOR_DAILY_BUDGET_MICROS";
 /// Read when [`BUDGET_ENV`] is unset: t23's name for the same figure.
 pub const LEGACY_BUDGET_ENV: &str = orchestrator::CEILING_ENV;
 /// The key whose presence means Claude Code bills tokens.
@@ -45,9 +45,9 @@ pub const API_KEY_ENV: &str = "ANTHROPIC_API_KEY";
 /// t23's USD 25 a day, kept where the spend is real.
 pub const DEFAULT_REAL_MICROS: i64 = orchestrator::DEFAULT_CEILING_MICROS;
 /// The 5-hour window's budget on a subscription host, in micro-USD.
-pub const WINDOW_ENV: &str = "RELAIS_ORCHESTRATOR_WINDOW_BUDGET_MICROS";
+pub const WINDOW_ENV: &str = "GREENLIFT_ORCHESTRATOR_WINDOW_BUDGET_MICROS";
 /// The week's allowance on a subscription host, in micro-USD.
-pub const WEEKLY_ENV: &str = "RELAIS_ORCHESTRATOR_WEEKLY_BUDGET_MICROS";
+pub const WEEKLY_ENV: &str = "GREENLIFT_ORCHESTRATOR_WEEKLY_BUDGET_MICROS";
 /// USD 102: the p90 of the trailing 5-hour sums from 2026-11-24 to
 /// 2026-12-08; the account-wide 429 onsets sat at a median of USD 109
 /// (ticket t34's Resolution).
@@ -69,10 +69,10 @@ pub const OVER_BP: i64 = 10_000;
 pub const CHEAPER_MODEL: &str = "sonnet";
 /// The model a held-back launch names explicitly.
 pub const DEFAULT_MODEL: &str = "opus";
-/// The relais tier ticket workers are capped at under a downshift.
+/// The greenlift tier ticket workers are capped at under a downshift.
 pub const CAP_TIER: &str = "implementation";
 /// The ticket session's environment variable carrying the cap.
-pub const CAP_ENV: &str = "RELAIS_BUDGET_CAP";
+pub const CAP_ENV: &str = "GREENLIFT_BUDGET_CAP";
 
 /// Which spend the tick counts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -138,7 +138,7 @@ pub fn deployment(env: &dyn Fn(&str) -> Option<String>) -> Deployment {
         Some("notional") => (Billing::Notional, false),
         Some(other) => {
             warnings.push(format!(
-                "relais: warning: {SPEND_ENV}=\"{}\" is not real|notional; using {} (inferred)",
+                "greenlift: warning: {SPEND_ENV}=\"{}\" is not real|notional; using {} (inferred)",
                 orchestrator::sanitize_reason(other),
                 inferred_billing.word()
             ));
@@ -152,7 +152,7 @@ pub fn deployment(env: &dyn Fn(&str) -> Option<String>) -> Deployment {
     if billing == Billing::Notional {
         if raw.is_some() {
             warnings.push(format!(
-                "relais: warning: {name} is ignored on notional spend; set {WINDOW_ENV} or {WEEKLY_ENV}"
+                "greenlift: warning: {name} is ignored on notional spend; set {WINDOW_ENV} or {WEEKLY_ENV}"
             ));
         }
         let (window_micros, window_warning) = positive(env, WINDOW_ENV, DEFAULT_WINDOW_MICROS);
@@ -177,7 +177,7 @@ pub fn deployment(env: &dyn Fn(&str) -> Option<String>) -> Deployment {
             Ok(micros) if micros >= 0 => micros,
             _ => {
                 warnings.push(format!(
-                    "relais: warning: {name}=\"{}\" is not a number of micro-USD; using {default} (USD {:.2})",
+                    "greenlift: warning: {name}=\"{}\" is not a number of micro-USD; using {default} (USD {:.2})",
                     orchestrator::sanitize_reason(&text),
                     orchestrator::usd(default)
                 ));
@@ -210,7 +210,7 @@ fn positive(
         Ok(_) | Err(_) => (
             default,
             Some(format!(
-                "relais: warning: {name}=\"{}\" is not a positive number of micro-USD; using {default} (USD {:.2})",
+                "greenlift: warning: {name}=\"{}\" is not a positive number of micro-USD; using {default} (USD {:.2})",
                 orchestrator::sanitize_reason(&text),
                 orchestrator::usd(default)
             )),
@@ -227,7 +227,7 @@ pub enum Step {
     #[default]
     Normal,
     Warn,
-    /// Ticket sessions and their relais workers launch on the cheaper model.
+    /// Ticket sessions and their greenlift workers launch on the cheaper model.
     Downshift,
     /// The driver and the large event model move as well.
     DownshiftAll,
@@ -511,13 +511,13 @@ pub fn write_state(state_dir: &Path, state: &State) -> io::Result<()> {
 pub fn next_move(step: Step, billing: Billing) -> &'static str {
     match (step, billing) {
         (Step::Normal, _) => "at 70%: a warning",
-        (Step::Warn, _) => "at 85%: new ticket sessions and their relais workers run on sonnet",
+        (Step::Warn, _) => "at 85%: new ticket sessions and their greenlift workers run on sonnet",
         (Step::Downshift, _) => "at 95%: the driver and the large event model run on sonnet",
         (Step::DownshiftAll, Billing::Real) => "at 100%: the tick stops starting sessions",
         (Step::DownshiftAll, Billing::Notional) => {
             "at 100%: nothing more; spend does not stop a subscription host"
         }
-        (Step::Over, Billing::Real) => "stopped; lift with: relais orchestrator start",
+        (Step::Over, Billing::Real) => "stopped; lift with: greenlift orchestrator start",
         (Step::Over, Billing::Notional) => "nothing more moves; spend is not stopped",
     }
 }
@@ -747,7 +747,8 @@ mod tests {
         let torn = Stored::Unreadable("eof".into());
         assert_eq!(advance(&torn, "d", Step::Warn), (Step::Downshift, vec![]));
         assert_eq!(advance(&torn, "d", Step::Over), (Step::Over, vec![]));
-        let state = std::env::temp_dir().join(format!("relais-budget-torn-{}", std::process::id()));
+        let state =
+            std::env::temp_dir().join(format!("greenlift-budget-torn-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&state); // absent on a first run
         orchestrator::ensure_dir(&state).expect("dir");
         std::fs::write(state_path(&state), "{\"day\":").expect("write");
@@ -760,7 +761,8 @@ mod tests {
 
     #[test]
     fn the_record_round_trips_and_is_private() {
-        let state = std::env::temp_dir().join(format!("relais-budget-rt-{}", std::process::id()));
+        let state =
+            std::env::temp_dir().join(format!("greenlift-budget-rt-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&state); // absent on a first run
         assert_eq!(read_state(&state), Stored::Absent);
         let record = State {
@@ -822,7 +824,7 @@ mod tests {
         assert_eq!(
             bad.warnings,
             vec![format!(
-                "relais: warning: {SPEND_ENV}=\"free\" is not real|notional; using notional (inferred)"
+                "greenlift: warning: {SPEND_ENV}=\"free\" is not real|notional; using notional (inferred)"
             )]
         );
         let shouted = deployment(&env_of(&[(SPEND_ENV, "Real")]));
@@ -851,7 +853,7 @@ mod tests {
         assert_eq!(
             set.warnings,
             vec![format!(
-                "relais: warning: {LEGACY_BUDGET_ENV} is ignored on notional spend; set {WINDOW_ENV} or {WEEKLY_ENV}"
+                "greenlift: warning: {LEGACY_BUDGET_ENV} is ignored on notional spend; set {WINDOW_ENV} or {WEEKLY_ENV}"
             )]
         );
         let zero = deployment(&env_of(&[(WINDOW_ENV, "0"), (WEEKLY_ENV, "-5")]));

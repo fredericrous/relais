@@ -1,5 +1,5 @@
 //! The ready tickets of a repository's programmes, in the order
-//! `relais programme frontier` lists them (SPEC §31): shared by that
+//! `greenlift programme frontier` lists them (SPEC §31): shared by that
 //! command and by the SessionStart hook, so the two never disagree about
 //! which ticket comes first. Nothing here prints.
 

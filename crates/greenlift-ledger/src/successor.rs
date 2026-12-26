@@ -77,8 +77,8 @@ impl IntentReview {
             other => Err(LedgerError::Corrupt {
                 what: "a successor intent's review mode".into(),
                 detail: format!(
-                    "`{other}` is a review mode this relais does not know (it knows `parts`); \
-                     upgrade relais before launching this intent"
+                    "`{other}` is a review mode this greenlift does not know (it knows `parts`); \
+                     upgrade greenlift before launching this intent"
                 ),
             }),
         }

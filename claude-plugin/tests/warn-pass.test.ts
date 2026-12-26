@@ -1,5 +1,5 @@
 // f167: an `amont run --stamp` whose only unstamped gates passed under `warn`
-// exits 4 and relais counts it a pass. The event says so in
+// exits 4 and greenlift counts it a pass. The event says so in
 // `passed_under_warn`, and the timeline and pane read it through one
 // predicate, `checkFailed`, instead of `exit !== 0`.
 

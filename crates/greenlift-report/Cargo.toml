@@ -1,6 +1,6 @@
 [package]
 name = "greenlift-report"
-description = "Reports for relais: the run, harness, holdout, reviewer and repair reports read from the ledger"
+description = "Reports for greenlift: the run, harness, holdout, reviewer and repair reports read from the ledger"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -22,9 +22,9 @@ greenlift-verify = { path = "../greenlift-verify" }
 # Every report is a serde document.
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# Window and timestamp arithmetic; moved from relais, nothing new pulled.
+# Window and timestamp arithmetic; moved from greenlift, nothing new pulled.
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-# `Dimension` is a `--by` value of `relais report`, so it derives `ValueEnum`.
+# `Dimension` is a `--by` value of `greenlift report`, so it derives `ValueEnum`.
 clap = { version = "4", features = ["derive"] }
 
 [dev-dependencies]

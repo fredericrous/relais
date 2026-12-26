@@ -1,6 +1,6 @@
-//! The learning cycle (SPEC §17, relais ADR-0003): dataset build → train →
+//! The learning cycle (SPEC §17, greenlift ADR-0003): dataset build → train →
 //! evaluate → promote when allowed, composed in-process from the functions
-//! `relais dataset build`, `train`, `evaluate` and `promote` already use,
+//! `greenlift dataset build`, `train`, `evaluate` and `promote` already use,
 //! with the rollback check in front and the retention rules behind.
 //!
 //! The decisions are pure functions of values handed in ([`due`],
@@ -52,7 +52,7 @@ const ONE_SIDED_95: f64 = 0.10;
 /// The log is rotated when it reaches this size; one old file is kept.
 pub const LOG_ROTATE_BYTES: u64 = 1024 * 1024;
 
-/// `--log <path>`: relais opens the file itself, in append mode, created
+/// `--log <path>`: greenlift opens the file itself, in append mode, created
 /// 0600, so a detached spawn needs no shell redirection and the log cannot
 /// be world readable.
 pub struct CycleLog {
@@ -395,7 +395,7 @@ impl From<ArtifactError> for CycleError {
     }
 }
 
-/// How the cycle and `relais rollback` write the registry's active
+/// How the cycle and `greenlift rollback` write the registry's active
 /// pointer: compare and swap against the artifact the caller judged. The
 /// CLI hands in the shared state's node half
 /// (`shared_state::node::NodePointers`); this module never builds one.
@@ -489,7 +489,7 @@ pub struct CycleReport {
     pub promote_hint: Option<String>,
 }
 
-/// The dataset, built the way `relais dataset build` builds it.
+/// The dataset, built the way `greenlift dataset build` builds it.
 pub fn build_dataset(
     ledger: &Ledger,
     repo: &RepoPolicy,
@@ -533,7 +533,7 @@ pub fn write_dataset(
     Ok(path)
 }
 
-/// Fit the artifact on `dataset` and evaluate it, as `relais train` does.
+/// Fit the artifact on `dataset` and evaluate it, as `greenlift train` does.
 pub fn train_artifact(
     dataset: &Dataset,
     artifact_id: &str,
@@ -562,7 +562,7 @@ pub fn train_artifact(
         dataset_fingerprint: dataset.fingerprint.clone(),
         solver: settings.solver,
         trained_at: greenlift_ledger::now_rfc3339(),
-        relais_version: crate::version().into(),
+        greenlift_version: crate::version().into(),
         evaluation: Some(
             serde_json::to_value(&outcome.report)
                 .expect("an EvalReport serializes: owned strings and finite f64"),
@@ -774,7 +774,7 @@ impl std::fmt::Display for NothingToRollBack {
             Self::Superseded { active, .. } => write!(
                 f,
                 "another promotion made {} active while this ran; nothing changed — \
-                 run `relais rollback` again if {} should go",
+                 run `greenlift rollback` again if {} should go",
                 active.as_deref().unwrap_or("nothing"),
                 active.as_deref().unwrap_or("it")
             ),
@@ -786,7 +786,7 @@ impl std::fmt::Display for NothingToRollBack {
 /// Roll the active task artifact back through
 /// [`PointerWrites::roll_back`] and record it as a `learning_cycles` row.
 /// `judged` is the artifact the caller judged (the cycle's check); `None`
-/// judges the one active now (a person's `relais rollback`). The rollback
+/// judges the one active now (a person's `greenlift rollback`). The rollback
 /// lands only while that artifact is still active: another promotion in
 /// between makes it [`NothingToRollBack::Superseded`], with no row.
 /// `open_cycle` is the row a running
@@ -987,7 +987,7 @@ fn cycle_body(
     let registry = inputs.registry;
 
     // A promoted typed research recipe that its live runs have not earned
-    // is due for rollback. The cycle never writes relais.toml: its note
+    // is due for rollback. The cycle never writes greenlift.toml: its note
     // says so once per recipe revision, with the reason and the command
     // the person or the orchestrator runs.
     let ended = |run: &RunId, rule: BudgetRule| rollback_ended(ledger, run, rule);
@@ -1164,7 +1164,7 @@ pub fn promote_candidate(
             }
             Err(PointerRefusal::Superseded { found }) => {
                 report.action = LearningAction::AwaitingPromotion;
-                report.promote_hint = Some(format!("relais promote {artifact_id}"));
+                report.promote_hint = Some(format!("greenlift promote {artifact_id}"));
                 add_note(
                     report,
                     format!(
@@ -1175,7 +1175,7 @@ pub fn promote_candidate(
                     ),
                 );
             }
-            // No `relais promote` hint: the refusal (a held lock, a shared
+            // No `greenlift promote` hint: the refusal (a held lock, a shared
             // pointer this node cannot follow) would refuse it the same way.
             Err(PointerRefusal::Refused(reason)) => {
                 add_note(
@@ -1190,7 +1190,7 @@ pub fn promote_candidate(
         }
     } else {
         report.action = LearningAction::AwaitingPromotion;
-        report.promote_hint = Some(format!("relais promote {artifact_id}"));
+        report.promote_hint = Some(format!("greenlift promote {artifact_id}"));
         add_note(report, note.to_string());
     }
     Ok(())
@@ -2115,7 +2115,7 @@ argv = ["true"]
         assert_eq!(report.action, LearningAction::AwaitingPromotion);
         assert_eq!(
             report.promote_hint.as_deref(),
-            Some("relais promote art-new")
+            Some("greenlift promote art-new")
         );
         assert!(world.registry.active().unwrap().is_none());
     }
@@ -2145,7 +2145,7 @@ argv = ["true"]
         assert_eq!(
             rolled_back.unwrap_err().to_string(),
             "another promotion made art-b active while this ran; nothing changed — \
-             run `relais rollback` again if art-b should go"
+             run `greenlift rollback` again if art-b should go"
         );
         assert_eq!(
             world.registry.active_id().unwrap().as_deref(),
@@ -2206,7 +2206,7 @@ argv = ["true"]
         assert_eq!(report.action, LearningAction::AwaitingPromotion);
         assert_eq!(
             report.promote_hint.as_deref(),
-            Some("relais promote art-new")
+            Some("greenlift promote art-new")
         );
         assert_eq!(
             report.note.as_deref(),
@@ -2374,7 +2374,7 @@ tier = "research"
             "{note}"
         );
         assert!(
-            note.contains("`relais recipe rollback change-ui`"),
+            note.contains("`greenlift recipe rollback change-ui`"),
             "{note}"
         );
         // The next cycle finds it said and says nothing more.
@@ -2623,7 +2623,7 @@ tier = "research"
             "{note}"
         );
         assert!(
-            note.ends_with("append the restored revision to relais.toml"),
+            note.ends_with("append the restored revision to greenlift.toml"),
             "{note}"
         );
         // Past the first failing checkpoint, more arm stops change nothing.

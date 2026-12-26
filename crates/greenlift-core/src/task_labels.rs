@@ -1,6 +1,6 @@
-//! The file `relais dataset import-task-types` reads: one JSON object per
+//! The file `greenlift dataset import-task-types` reads: one JSON object per
 //! line, `{"task_id": "...", "task_type": "feature", "reason": "..."}`,
-//! written by whoever classified an export (relais links no model, SPEC
+//! written by whoever classified an export (greenlift links no model, SPEC
 //! §16). Parsing is pure and total: every bad line is reported with its
 //! line number, so a file with one bad row is refused whole and names it.
 

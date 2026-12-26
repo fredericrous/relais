@@ -4,11 +4,12 @@ import { HOLDOUT_CONFIRM_MESSAGE, machineSettingsGuard, MACHINE_SETTINGS_MESSAGE
 import { createStore } from '../hooks/store.ts'
 import { pump } from '../hooks/runs.ts'
 
-// A repository and a relais, scripted: what `git` and `relais` answer, and
+// A repository and a greenlift, scripted: what `git` and `greenlift` answer, and
 // what was asked, toasted and granted.
 function world(options: { detected?: string[][] | null; changes?: Shown['changes']; argvFrom?: string; pendingChange?: Shown['pending_change'] } = {}) {
   const state = {
     policy: false,
+    legacyPolicy: false,
     staged: [] as string[],
     commits: [] as string[],
     grants: [] as string[],
@@ -40,7 +41,7 @@ function world(options: { detected?: string[][] | null; changes?: Shown['changes
   const shown = (): Shown => ({
     grant_key: `key-${steps().length}-${state.typedCommand?.join('_') ?? ''}`,
     repository: '/repo/.git (no origin)',
-    machine_settings: '/home/p/.config/relais/machine.toml',
+    machine_settings: '/home/p/.config/greenlift/machine.toml',
     granted: state.preGranted || state.grants.length > 0,
     declaration: {
       steps: steps(),
@@ -61,8 +62,8 @@ function world(options: { detected?: string[][] | null; changes?: Shown['changes
       if (line === 'symbolic-ref --short -q HEAD') return ok('main\n')
       if (line.startsWith('rev-parse --git-path')) return ok(`.git/${rest[rest.length - 1]}\n`)
       if (line === 'rev-parse --short HEAD') return ok('abc1234\n')
-      if (line === 'add -- relais.toml') {
-        state.staged.push('relais.toml')
+      if (line === 'add -- greenlift.toml') {
+        state.staged.push('greenlift.toml')
         return ok()
       }
       if (line.startsWith('commit')) {
@@ -71,18 +72,21 @@ function world(options: { detected?: string[][] | null; changes?: Shown['changes
         return ok()
       }
     }
-    if (cmd === 'test') return state.policy && rest[1] === '/repo/relais.toml' ? ok() : fail(1, '')
+    if (cmd === 'test') {
+      if (state.policy && rest[1] === '/repo/greenlift.toml') return ok()
+      return state.legacyPolicy && rest[1] === '/repo/relais.toml' ? ok() : fail(1, '')
+    }
     if (cmd === 'rm') {
       if (state.rmFails) return fail(1, 'rm: Permission denied')
       state.policy = false
       return ok()
     }
-    if (cmd === 'relais') {
+    if (cmd === 'greenlift') {
       if (line.startsWith('init --detect --json --command')) {
         const text = rest[rest.length - 1]
-        if (text === 'Yes') return fail(2, 'relais init --command: `Yes` is an acknowledgement, not a command: type the command that verifies this repository')
-        if (text === 'boom') return fail(3, 'relais: the ledger exploded')
-        return text.includes('|') ? fail(2, 'relais init --command: `|` is not allowed: relais runs argv, not a shell line (SPEC §6)') : ok('{}')
+        if (text === 'Yes') return fail(2, 'greenlift init --command: `Yes` is an acknowledgement, not a command: type the command that verifies this repository')
+        if (text === 'boom') return fail(3, 'greenlift: the ledger exploded')
+        return text.includes('|') ? fail(2, 'greenlift init --command: `|` is not allowed: greenlift runs argv, not a shell line (SPEC §6)') : ok('{}')
       }
       if (line === 'init --detect --json') {
         const commands = (state.detected ?? []).map(argv => ({ argv, source: 'Makefile: target check' }))
@@ -97,7 +101,7 @@ function world(options: { detected?: string[][] | null; changes?: Shown['changes
         return ok()
       }
       if (line === 'trust show --json --mark-reported') {
-        if (state.markFails) return fail(1, 'relais trust show --mark-reported: the ledger could not be opened')
+        if (state.markFails) return fail(1, 'greenlift trust show --mark-reported: the ledger could not be opened')
         if (state.markSilent) {
           state.marks += 1
           state.pendingChange = undefined
@@ -109,7 +113,7 @@ function world(options: { detected?: string[][] | null; changes?: Shown['changes
         return reply
       }
       if (line === 'trust show --json') {
-        if (state.showFails) throw new Error('relais is not installed')
+        if (state.showFails) throw new Error('greenlift is not installed')
         if (state.showGarbage) return ok('warning: something went to stdout')
         return ok(JSON.stringify(shown()))
       }
@@ -207,15 +211,15 @@ test('trust_holdouts: in a bypass session nothing is asked or accepted, granted 
     const inner = scene.fx.process.run
     scene.fx.process.run = async (argv: string[], init: any) => {
       const line = argv.slice(1).join(' ')
-      if (argv[0] === 'relais' && line === 'trust holdouts --json') return { exitCode: 0, stdout: JSON.stringify(review), stderr: '' }
-      if (argv[0] === 'relais' && line.startsWith('trust holdouts --accept')) accepts.push(argv)
+      if (argv[0] === 'greenlift' && line === 'trust holdouts --json') return { exitCode: 0, stdout: JSON.stringify(review), stderr: '' }
+      if (argv[0] === 'greenlift' && line.startsWith('trust holdouts --accept')) accepts.push(argv)
       return inner(argv, init)
     }
     const reply = await trustHoldoutsTool(scene.fx, scene.store, '/repo')
     expect(scene.asks.length).toBe(0)
     expect(accepts).toEqual([])
     expect(reply).toBe(
-      'not confirmed (bypass session): report-json. One attached to the run automatically is skipped; one the contract names blocks the run with holdout_unconfirmed. To run them, call mcp__relais__trust_holdouts in a normal session.',
+      'not confirmed (bypass session): report-json. One attached to the run automatically is skipped; one the contract names blocks the run with holdout_unconfirmed. To run them, call mcp__greenlift__trust_holdouts in a normal session.',
     )
   }
 })
@@ -225,7 +229,7 @@ test('trust: Not now is not asked again in this session; a dismissal is', async 
   w.state.policy = true
   w.answers.push(NOT_NOW)
   expect(await trustTool(w.fx, w.store, '/repo', 's')).toContain('declined (not_now)')
-  expect(w.toasts).toContain('relais · not set up in repo · ask Claude to set up relais to be asked again')
+  expect(w.toasts).toContain('greenlift · not set up in repo · ask Claude to set up greenlift to be asked again')
   expect(await trustTool(w.fx, w.store, '/repo', 's')).toContain('declined (not_now)')
   expect(w.asks.length).toBe(1)
 
@@ -277,12 +281,12 @@ test('the trust question lists every command, the models and integrations, safe 
   const q = question2(w.shown(), 'repo')
   expect(q.text).toBe(
     [
-      "relais 2 of 2 · Allow relais to run this repository's commands",
+      "greenlift 2 of 2 · Allow greenlift to run this repository's commands",
       "in repo, outside Claude Code's permission prompts?",
       '  setup  pnpm install --frozen-lockfile',
       '  check  make check',
       '  models sonnet     integrations amont (required)',
-      'Saved once for the repository in /home/p/.config/relais/machine.toml.',
+      'Saved once for the repository in /home/p/.config/greenlift/machine.toml.',
       'A later change to these commands is reported, not asked again.',
     ].join('\n'),
   )
@@ -314,17 +318,17 @@ test('a script name holding a newline cannot draw an Allow line', async () => {
   expect(text.split('\n').some(line => line.startsWith('Allow'))).toBe(false)
 })
 
-test('onboard: both questions, then the commit of relais.toml alone, then the grant', async () => {
+test('onboard: both questions, then the commit of greenlift.toml alone, then the grant', async () => {
   const w = world()
   w.answers.push(USE_CHECKS, YES2)
   const result = await onboardTool(w.fx, w.store, '/repo', 's')
-  expect(result).toContain('ready: relais.toml committed as abc1234 on main')
+  expect(result).toContain('ready: greenlift.toml committed as abc1234 on main')
   expect(w.asks.map(a => a.options)).toEqual([[USE_CHECKS, NOT_NOW], [NOT_NOW, YES2]])
-  expect(w.asks[0].question).toContain('relais 1 of 2 · Use these checks to accept changes in repo?')
+  expect(w.asks[0].question).toContain('greenlift 1 of 2 · Use these checks to accept changes in repo?')
   expect(w.asks[0].question).toContain('Skipped: amont gate cargo-test (not a plain command)')
-  expect(w.state.commits).toEqual(['commit -m chore(relais): add relais.toml -- relais.toml'])
+  expect(w.state.commits).toEqual(['commit -m chore(greenlift): add greenlift.toml -- greenlift.toml'])
   expect(w.state.grants.length).toBe(1)
-  expect(w.toasts.some(t => t.startsWith('relais · set up: relais.toml abc1234 on main'))).toBe(true)
+  expect(w.toasts.some(t => t.startsWith('greenlift · set up: greenlift.toml abc1234 on main'))).toBe(true)
 })
 
 test('onboard: grants the repository without a key, and does not ask a trusted repository again', async () => {
@@ -338,12 +342,12 @@ test('onboard: grants the repository without a key, and does not ask a trusted r
   v.state.preGranted = true
   v.answers.push(USE_CHECKS)
   const result = await onboardTool(v.fx, v.store, '/repo', 's')
-  expect(result).toContain('ready: relais.toml committed as abc1234 on main')
+  expect(result).toContain('ready: greenlift.toml committed as abc1234 on main')
   expect(v.asks.length).toBe(1)
   expect(v.state.grants.length).toBe(0)
 })
 
-test('onboard: declining the trust question removes the relais.toml it wrote', async () => {
+test('onboard: declining the trust question removes the greenlift.toml it wrote', async () => {
   const w = world()
   w.answers.push(USE_CHECKS, NOT_NOW)
   expect(await onboardTool(w.fx, w.store, '/repo', 's')).toContain('declined (not_now)')
@@ -359,7 +363,7 @@ test('onboard: a dismissed first question writes nothing', async () => {
   expect(w.state.policy).toBe(false)
 })
 
-test('onboard: a refused commit keeps relais.toml, grants nothing and passes on what git said', async () => {
+test('onboard: a refused commit keeps greenlift.toml, grants nothing and passes on what git said', async () => {
   const w = world()
   w.state.commitFails = true
   w.answers.push(USE_CHECKS, YES2)
@@ -398,59 +402,81 @@ test('onboard: Not now on the typed-command question is a decline, not a command
 
 test('the guard keeps the model off machine.toml', async () => {
   const env = { home: '/home/p' }
-  const path = '/home/p/.config/relais/machine.toml'
+  const path = '/home/p/.config/greenlift/machine.toml'
   expect(machineSettingsGuard('Write', { file_path: path }, env)).toBe(MACHINE_SETTINGS_MESSAGE)
   expect(machineSettingsGuard('Edit', { file_path: path }, env)).toBe(MACHINE_SETTINGS_MESSAGE)
   expect(machineSettingsGuard('Write', { file_path: '/x/machine.toml' }, { configDir: '/x' })).toBe(MACHINE_SETTINGS_MESSAGE)
-  expect(machineSettingsGuard('Bash', { command: 'relais trust grant --key k --reviewed-by me' }, env)).toBe(MACHINE_SETTINGS_MESSAGE)
+  expect(machineSettingsGuard('Bash', { command: 'greenlift trust grant --key k --reviewed-by me' }, env)).toBe(MACHINE_SETTINGS_MESSAGE)
   expect(machineSettingsGuard('Bash', { command: `cat >> ${path}` }, env)).toBe(MACHINE_SETTINGS_MESSAGE)
+  expect(machineSettingsGuard('Bash', { command: 'greenlift trust show' }, env)).toBe(undefined)
+  expect(machineSettingsGuard('Write', { file_path: '/repo/greenlift.toml' }, env)).toBe(undefined)
+})
+
+// relais's spellings still reach the grants until the rename window closes:
+// `greenlift migrate` leaves a symlink at the old directory, and a `relais`
+// copy of the binary still answers.
+test('the guard keeps the model off machine.toml under relais spellings too', async () => {
+  const env = { home: '/home/p' }
+  const old = '/home/p/.config/relais/machine.toml'
+  expect(machineSettingsGuard('Write', { file_path: old }, env)).toBe(MACHINE_SETTINGS_MESSAGE)
+  expect(machineSettingsGuard('Bash', { command: `cat >> ${old}` }, env)).toBe(MACHINE_SETTINGS_MESSAGE)
+  expect(machineSettingsGuard('Bash', { command: 'relais trust grant --key k --reviewed-by me' }, env)).toBe(MACHINE_SETTINGS_MESSAGE)
+  expect(machineSettingsGuard('Bash', { command: 'relais trust holdouts --accept x --sha a --fingerprint v1:x' }, env)).toBe(HOLDOUT_CONFIRM_MESSAGE)
   expect(machineSettingsGuard('Bash', { command: 'relais trust show' }, env)).toBe(undefined)
-  expect(machineSettingsGuard('Write', { file_path: '/repo/relais.toml' }, env)).toBe(undefined)
+})
+
+test('a repository that has only relais.toml is set up, and onboarding writes nothing', async () => {
+  const w = world()
+  w.state.legacyPolicy = true
+  const reply = await onboardTool(w.fx, w.store, '/repo', 's')
+  expect(reply).toContain('ready: repo already has relais.toml')
+  expect(w.state.policy).toBe(false)
+  expect(w.state.commits).toEqual([])
 })
 
 test('the guard keeps the model from confirming a store holdout itself', async () => {
   const env = { home: '/home/p' }
-  const accept = 'relais trust holdouts --accept report-json --sha abc --fingerprint v1:x'
+  const accept = 'greenlift trust holdouts --accept report-json --sha abc --fingerprint v1:x'
   expect(machineSettingsGuard('Bash', { command: accept }, env)).toBe(HOLDOUT_CONFIRM_MESSAGE)
   expect(machineSettingsGuard('Bash', { command: `cd /repo && ${accept} --json` }, env)).toBe(HOLDOUT_CONFIRM_MESSAGE)
-  expect(machineSettingsGuard('Bash', { command: 'relais trust holdouts' }, env)).toBe(undefined)
-  expect(machineSettingsGuard('Bash', { command: 'relais trust holdouts --json' }, env)).toBe(undefined)
+  expect(machineSettingsGuard('Bash', { command: 'greenlift trust holdouts' }, env)).toBe(undefined)
+  expect(machineSettingsGuard('Bash', { command: 'greenlift trust holdouts --json' }, env)).toBe(undefined)
 })
 
-test('a Not now holds until the person asks for relais again, then they are asked again', async () => {
+test('a Not now holds until the person asks for greenlift again, then they are asked again', async () => {
   const w = world()
   w.state.policy = true
   w.answers.push(NOT_NOW)
   await trustTool(w.fx, w.store, '/repo', 's')
   onPersonPrompt(w.store, 'add a doc comment to add')
-  onPersonPrompt(w.store, "no, don't use relais for this")
-  w.store.ownPrompts.add('relais run abc finished: blocked (no_policy).')
-  onPersonPrompt(w.store, 'relais run abc finished: blocked (no_policy).')
+  onPersonPrompt(w.store, "no, don't use greenlift for this")
+  w.store.ownPrompts.add('greenlift run abc finished: blocked (no_policy).')
+  onPersonPrompt(w.store, 'greenlift run abc finished: blocked (no_policy).')
   expect(await trustTool(w.fx, w.store, '/repo', 's')).toContain('declined (not_now)')
   expect(w.asks.length).toBe(1)
-  onPersonPrompt(w.store, 'ok, set up Relais here')
+  onPersonPrompt(w.store, 'ok, set up Greenlift here')
   w.answers.push(YES2)
   expect(await trustTool(w.fx, w.store, '/repo', 's')).toContain('ready')
   expect(w.asks.length).toBe(2)
 })
 
-test('onboard: output from trust show that is not JSON removes the relais.toml it wrote', async () => {
+test('onboard: output from trust show that is not JSON removes the greenlift.toml it wrote', async () => {
   const w = world()
   w.state.showGarbage = true
   w.answers.push(USE_CHECKS)
   const result = await onboardTool(w.fx, w.store, '/repo', 's')
-  expect(result).toContain('not set up: relais trust show')
+  expect(result).toContain('not set up: greenlift trust show')
   expect(w.state.policy).toBe(false)
   expect(w.state.grants.length).toBe(0)
 })
 
-test('onboard: a relais.toml that cannot be removed after a decline is said', async () => {
+test('onboard: a greenlift.toml that cannot be removed after a decline is said', async () => {
   const w = world()
   w.state.rmFails = true
   w.answers.push(USE_CHECKS, NOT_NOW)
   const result = await onboardTool(w.fx, w.store, '/repo', 's')
   expect(result).toContain('declined (not_now)')
-  expect(result).toContain('relais.toml could not be removed (rm: Permission denied)')
+  expect(result).toContain('greenlift.toml could not be removed (rm: Permission denied)')
 })
 
 test('bidi overrides and line separators are spelled out', async () => {
@@ -461,9 +487,9 @@ test('bidi overrides and line separators are spelled out', async () => {
 test('the system prompt gains the routing rule as one section, once', async () => {
   const base = { sections: [{ id: 'base', text: 'You are Claude Code.', scope: 'global' }] }
   const composed = withRoutingSection(base)
-  expect(composed.sections.map((s: any) => s.id)).toEqual(['base', 'relais-routing'])
-  expect(composed.sections[1].text).toContain('Route each bounded implementation or inspection task through relais')
-  expect(composed.sections[1].text).toContain('`relais:relais`')
+  expect(composed.sections.map((s: any) => s.id)).toEqual(['base', 'greenlift-routing'])
+  expect(composed.sections[1].text).toContain('Route each bounded implementation or inspection task through greenlift')
+  expect(composed.sections[1].text).toContain('`greenlift:greenlift`')
   expect(composed.sections[1].text.split('\n').length).toBe(3)
   expect(composed.sections[1].scope).toBe('global')
   expect(withRoutingSection(composed)).toBe(composed)
@@ -473,7 +499,7 @@ test('the system prompt gains the routing rule as one section, once', async () =
 test('the routing rule is for Claude sessions: a proxy model does not get it', async () => {
   const base = { sections: [{ id: 'base', text: 'You are an agent.', scope: 'global' }] }
   for (const model of ['claude-opus-5-5', 'claude-sonnet-5-5', 'opus', 'Haiku', 'fable-5-1']) {
-    expect(withRoutingSection(base, model).sections.map((s: any) => s.id)).toEqual(['base', 'relais-routing'])
+    expect(withRoutingSection(base, model).sections.map((s: any) => s.id)).toEqual(['base', 'greenlift-routing'])
   }
   for (const model of ['gpt-5', 'qwen', 'gemini-3-pro', 'o4-mini']) {
     expect(withRoutingSection(base, model)).toBe(base)
@@ -489,7 +515,7 @@ test('the routing rule is for Claude sessions: a proxy model does not get it', a
 test('the outcome message the pump submits does not lift a Not now when it comes back through prompt.submit', async () => {
   const store = createStore()
   store.declined.add('/repo')
-  store.verdicts.push('relais run run-1 finished: accepted.\nReceipt: /runs/r1/receipt.json')
+  store.verdicts.push('greenlift run run-1 finished: accepted.\nReceipt: /runs/r1/receipt.json')
   // Should the engine ever feed this plugin's own submit to its own
   // prompt.submit hook (the test kit's engine does not), the mark stops it.
   const fx: any = { prompt: { submit: async ({ text }: { text: string }) => onPersonPrompt(store, text) } }
@@ -501,7 +527,7 @@ test('the outcome message the pump submits does not lift a Not now when it comes
 
 test('an outcome no hook reads leaves no mark behind', async () => {
   const store = createStore()
-  for (const run of ['run-1', 'run-2', 'run-3']) store.verdicts.push(`relais run ${run} finished: accepted.`)
+  for (const run of ['run-1', 'run-2', 'run-3']) store.verdicts.push(`greenlift run ${run} finished: accepted.`)
   // The engine skips the submitter's own prompt.submit hook: nothing
   // consumes the marks, so the pump drops each once its submit settles.
   const fx: any = { prompt: { submit: async () => ({}) } }
@@ -512,7 +538,7 @@ test('an outcome no hook reads leaves no mark behind', async () => {
 
 test('a failed submit leaves no mark behind, and its retry marks it again', async () => {
   const store = createStore()
-  store.verdicts.push('relais run run-1 finished: accepted.')
+  store.verdicts.push('greenlift run run-1 finished: accepted.')
   const marked: number[] = []
   let failures = 1
   const fx: any = {
@@ -540,10 +566,10 @@ test('a failed submit leaves no mark behind, and its retry marks it again', asyn
 test('a request that only mentions a negation elsewhere still lifts a Not now', async () => {
   const store = createStore()
   store.declined.add('/repo')
-  onPersonPrompt(store, 'skip the plan and use relais')
+  onPersonPrompt(store, 'skip the plan and use greenlift')
   expect(store.declined.size).toBe(0)
   store.declined.add('/repo')
-  onPersonPrompt(store, 'no relais for this one')
+  onPersonPrompt(store, 'no greenlift for this one')
   expect(store.declined.size).toBe(1)
 })
 
@@ -556,7 +582,7 @@ test('trust_holdouts: the dialog offers the confirmation and acceptance passes t
       state: 'new',
       store_sha: 'a'.repeat(40),
       fingerprint: 'fp-1',
-      declaration: { path: 'check.sh', overlay: '.relais-holdout/report-json.sh' },
+      declaration: { path: 'check.sh', overlay: '.greenlift-holdout/report-json.sh' },
       diffs: [{ path: 'holdout declaration', change: 'added', text: '+{}\n' }],
     },
     { name: 'settled', state: 'confirmed', store_sha: 'b'.repeat(40), fingerprint: 'fp-2', declaration: {}, diffs: [] },
@@ -564,8 +590,8 @@ test('trust_holdouts: the dialog offers the confirmation and acceptance passes t
   const inner = holdoutWorld.fx.process.run
   holdoutWorld.fx.process.run = async (argv: string[], init: any) => {
     const line = argv.slice(1).join(' ')
-    if (argv[0] === 'relais' && line === 'trust holdouts --json') return { exitCode: 0, stdout: JSON.stringify(review), stderr: '' }
-    if (argv[0] === 'relais' && line.startsWith('trust holdouts --accept')) {
+    if (argv[0] === 'greenlift' && line === 'trust holdouts --json') return { exitCode: 0, stdout: JSON.stringify(review), stderr: '' }
+    if (argv[0] === 'greenlift' && line.startsWith('trust holdouts --accept')) {
       accepts.push(argv.slice(1))
       return { exitCode: 0, stdout: '{"code":"confirmed"}', stderr: '' }
     }
@@ -607,8 +633,8 @@ test('trust_holdouts: a review too long for the dialog offers no confirmation', 
   const inner = longWorld.fx.process.run
   longWorld.fx.process.run = async (argv: string[], init: any) => {
     const line = argv.slice(1).join(' ')
-    if (argv[0] === 'relais' && line === 'trust holdouts --json') return { exitCode: 0, stdout: JSON.stringify(review), stderr: '' }
-    if (argv[0] === 'relais' && line.startsWith('trust holdouts --accept')) {
+    if (argv[0] === 'greenlift' && line === 'trust holdouts --json') return { exitCode: 0, stdout: JSON.stringify(review), stderr: '' }
+    if (argv[0] === 'greenlift' && line.startsWith('trust holdouts --accept')) {
       accepts.push(argv.slice(1))
       return { exitCode: 0, stdout: '{"code":"confirmed"}', stderr: '' }
     }
@@ -649,9 +675,9 @@ test('trust: a change since the grant is listed, marked reported, and not listed
   w.state.preGranted = true
   const first = await trustTool(w.fx, w.store, '/repo', 's')
   expect(first).toContain('ready: repo is already allowed')
-  expect(first).toContain('Commands changed in relais.toml since 2026-11-01:')
+  expect(first).toContain('Commands changed in greenlift.toml since 2026-11-01:')
   expect(first.split('\n').slice(1)).toEqual([
-    'Commands changed in relais.toml since 2026-11-01:',
+    'Commands changed in greenlift.toml since 2026-11-01:',
     '~ changed check make test [default]',
     '- removed check make lint [default]',
     '+ added   check make \\x01x [default]',
@@ -692,11 +718,11 @@ test('onboard: typing the words Not now is a command, not the button', async () 
   expect(w.store.declined.size).toBe(0)
 })
 
-test('onboard: a failure of relais that is not a refusal is not-set-up, not the person\'s command refused', async () => {
+test('onboard: a failure of greenlift that is not a refusal is not-set-up, not the person\'s command refused', async () => {
   const w = world({ detected: null })
   w.answers.push('boom')
   const reply = await onboardTool(w.fx, w.store, '/repo', 's')
-  expect(reply).toMatch(/^not set up: relais init --detect --command failed: .*the ledger exploded/)
+  expect(reply).toMatch(/^not set up: greenlift init --detect --command failed: .*the ledger exploded/)
   expect(reply).not.toContain('declined')
   expect(w.asks.length).toBe(1)
   expect(w.state.policy).toBe(false)

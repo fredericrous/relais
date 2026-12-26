@@ -35,9 +35,9 @@ pub const DEP_DIRS: &[&str] = &["node_modules", "target", ".venv"];
 /// How deep under the worktree's root a dependency directory is looked for.
 const DEPTH: usize = 3;
 /// The marker, in the worktree's private git dir.
-const MARKER: &str = "relais-gave-back";
+const MARKER: &str = "greenlift-gave-back";
 /// The prefix of a directory being deleted, in the private git dir.
-const LEFTOVER: &str = "relais-give-back-";
+const LEFTOVER: &str = "greenlift-give-back-";
 
 /// What became of one worktree's dependencies.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -182,7 +182,7 @@ fn clear_leftovers(git_dir: &Path) {
         if entry.file_name().to_string_lossy().starts_with(LEFTOVER) {
             if let Err(error) = std::fs::remove_dir_all(entry.path()) {
                 eprintln!(
-                    "relais: give back: could not delete {}: {error}",
+                    "greenlift: give back: could not delete {}: {error}",
                     entry.path().display()
                 );
             }

@@ -48,7 +48,7 @@ export type Check = {
 }
 
 // Whether a check ended as a failure: a non-zero or missing status, unless
-// relais counted it a pass because its only unstamped gates passed under
+// greenlift counted it a pass because its only unstamped gates passed under
 // `warn` (f167). A check still running has no verdict.
 export function checkFailed(check: Pick<Check, 'exit' | 'passedUnderWarn'>): boolean {
   const warnPass = check.exit === 4 && check.passedUnderWarn !== undefined && check.passedUnderWarn.length > 0
@@ -115,7 +115,7 @@ export type RunModel = {
   outcome: Outcome | undefined
   events: Entry[]
   ledger: string | undefined
-  // The Claude Code session relais bound the run to: its first stderr line
+  // The Claude Code session greenlift bound the run to: its first stderr line
   // says so, which is metadata, not an error.
   session: string | undefined
   // Whether the run belongs to another Claude Code session: it is in memory
@@ -131,7 +131,7 @@ export type RunModel = {
   // What the next worker attempt is, after a `repairing`/`escalating`
   // transition: its step is titled by it.
   retry: 'repair' | 'escalation' | undefined
-  // The revision of the last `relais native status` applied: the last
+  // The revision of the last `greenlift native status` applied: the last
   // `seq` that status had read. A status no newer than this is stale.
   revision: number | undefined
 }
@@ -164,7 +164,7 @@ const isFailing = (state: string) => FAILED_STATES.includes(state)
 export const isLive = (m: RunModel) => m.outcome === undefined
 
 // The states whose outcome message asks a person for something, as the
-// `done` line spells them (`State::awaits_a_person` in relais).
+// `done` line spells them (`State::awaits_a_person` in greenlift).
 const AWAITS_STATES = new Set(['needs_decision', 'needs_review', 'interrupted'])
 export const awaitsState = (state: string) => AWAITS_STATES.has(state)
 export const awaitsAPerson = (m: RunModel) => m.outcome !== undefined && awaitsState(m.outcome.state)
@@ -363,7 +363,7 @@ export function shownDetail(detail: string): string {
   return points.length <= MAX_DETAIL_CHARS ? oneLine : `${points.slice(0, MAX_DETAIL_CHARS - 1).join('')}…`
 }
 
-// One event line (`{relais:'event', run, at, event}`) folded into the model.
+// One event line (`{greenlift:'event', run, at, event}`) folded into the model.
 export function applyEvent(model: RunModel, event: any, at: number): RunModel {
   let m = model
   switch (event.kind) {
@@ -735,7 +735,7 @@ export function stepOutput(step: Step): string[] {
   return lastRanCheck(step)?.output ?? step.activity
 }
 
-// What a run's candidate changed, from relais's summary object
+// What a run's candidate changed, from greenlift's summary object
 // `{files_changed, insertions, deletions}`: `1 file, +3 -1`, or nothing.
 export function changedText(summary: unknown): string {
   if (typeof summary !== 'object' || summary === null) return ''
@@ -764,16 +764,16 @@ export function statusLine(
 ): string | undefined {
   const live = Object.values(models).filter(m => isLive(m) && !m.foreign)
   // Claude Code draws the line under the plugin's name, so it does not repeat it.
-  if (live.length === 0) return heldOutcome ? `${heldOutcome} · /relais-status` : undefined
+  if (live.length === 0) return heldOutcome ? `${heldOutcome} · /greenlift-status` : undefined
   const latest = live[live.length - 1]
   const count = live.length === 1 ? '1 run' : `${live.length} runs`
   const parts = [count, latest.phase || 'starting', attemptText(latest), mmss(elapsedOf(latest, now))]
-  return `${parts.filter(Boolean).join(' · ')} · /relais-status`
+  return `${parts.filter(Boolean).join(' · ')} · /greenlift-status`
 }
 
 // The same timeline as text, for the transcript and the `status` tool.
 export function timelineText(m: RunModel, now: number): string[] {
-  const head = [`relais run ${m.run}`, m.phase || 'starting', attemptText(m), mmss(elapsedOf(m, now))]
+  const head = [`greenlift run ${m.run}`, m.phase || 'starting', attemptText(m), mmss(elapsedOf(m, now))]
   const lines = [head.filter(Boolean).join(' · ')]
   for (const step of m.steps) {
     const mark = step.state === 'done' ? '✓' : step.state === 'fail' ? 'FAIL' : '▸'
@@ -812,7 +812,7 @@ export function statusReply(m: RunModel, now: number, opts: { output?: boolean }
     ...(m.wait && isLive(m) ? { waiting: m.wait } : {}),
     ...(m.foreign ? { session: m.session, foreign: true } : {}),
     ...(opts.output ? { output: latestOutput(m, MAX_OUTPUT_LINES) } : {}),
-    // relais's own human lines and the plugin's failures, the latest few.
+    // greenlift's own human lines and the plugin's failures, the latest few.
     stderr: m.events.filter(e => e.kind === 'stderr').slice(-MAX_STDERR_LINES).map(e => e.text),
   }
 }
@@ -880,7 +880,7 @@ function answeredModel(model: RunModel, current: any): RunModel {
   return { ...model, phase: current.state, outcome: { ...model.outcome, state: current.state, answer } }
 }
 
-// What a `relais native status` reply says about the cost, applied to the
+// What a `greenlift native status` reply says about the cost, applied to the
 // model: the ledger's total REPLACES the cost, never adds to it, so events
 // replayed or a reconnect converge to the ledger. Only a reply whose
 // revision (the last `seq` it read) is newer than the model's is applied;
@@ -895,7 +895,7 @@ export function reconcileStatus(model: RunModel, timeline: any): RunModel {
   return { ...model, cost, revision }
 }
 
-// Runs rebuilt from `relais native status`: one timeline object (`--run`),
+// Runs rebuilt from `greenlift native status`: one timeline object (`--run`),
 // or `{runs: [timeline…]}` (`--session`).
 export function rebuildRuns(timeline: unknown, now: number): Record<string, RunModel> {
   const entries = Array.isArray((timeline as any)?.runs) ? (timeline as any).runs : [timeline]

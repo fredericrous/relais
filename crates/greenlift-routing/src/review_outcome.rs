@@ -1,6 +1,6 @@
 //! Plan-review outcomes (plan-review-learns-model, Behaviour 2 and 6):
 //! amont-agent's `plan-review record` ledger read, each reviewer labelled
-//! `clean`, `miss` or `unknown`, and the labels written to the relais
+//! `clean`, `miss` or `unknown`, and the labels written to the greenlift
 //! ledger's `review_outcomes` table.
 //!
 //! The ledger is another tool's file under the person's home, so it is read
@@ -475,7 +475,7 @@ pub enum IngestError {
     Refused(String),
     /// The ledger file cannot be read (exit 2).
     Unreadable(String),
-    /// The relais ledger failed (exit 1).
+    /// The greenlift ledger failed (exit 1).
     Ledger(LedgerError),
 }
 
@@ -483,7 +483,7 @@ impl fmt::Display for IngestError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Refused(why) | Self::Unreadable(why) => f.write_str(why),
-            Self::Ledger(e) => write!(f, "the relais ledger: {e}"),
+            Self::Ledger(e) => write!(f, "the greenlift ledger: {e}"),
         }
     }
 }
@@ -824,7 +824,7 @@ mod tests {
             "model": "claude-fable-5-1", "tokens": 1000, "seconds": 2.5, "round": round,
             "body_sha": body_sha, "first_round_sha": "aaaaaaaaaaaaaaaa",
             "plan_path": "/plans/p.md",
-            "plan": {"areas": ["cli"], "repos": ["relais"], "body_lines": 9},
+            "plan": {"areas": ["cli"], "repos": ["greenlift"], "body_lines": 9},
             "verdict": "approve", "remit": if role == "backend" { vec!["*"] } else { vec!["cli"] },
             "findings": [],
         })

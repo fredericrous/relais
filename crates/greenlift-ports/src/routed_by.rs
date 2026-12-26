@@ -42,7 +42,7 @@ impl RoutedBy {
     }
 
     /// The inverse of [`RoutedBy::as_str`], for a value read back from the
-    /// ledger. `None` is a name this relais does not know.
+    /// ledger. `None` is a name this greenlift does not know.
     pub fn parse(stored: &str) -> Option<Self> {
         Some(match stored {
             "deterministic_recipe" => Self::DeterministicRecipe,

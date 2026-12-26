@@ -13,15 +13,23 @@ use crate::programme::repos::Repos;
 
 const FETCH_WALL: Duration = Duration::from_secs(120);
 const ASK_WALL: Duration = Duration::from_secs(30);
-/// The refs relais's own runs leave: saved in a bundle, never pushed.
-const RUN_REFS: &str = "refs/relais/";
+/// The refs greenlift's own runs leave: saved in a bundle, never pushed.
+/// `refs/relais/` is the prefix relais left before the rename, kept by a
+/// checkout `greenlift migrate` did not reach; saved the same way.
+const RUN_REFS: [&str; 2] = ["refs/greenlift/", "refs/relais/"];
+/// The task directory greenlift keeps in a checkout, then relais's name for it.
+const TASK_DIRS: [&str; 2] = [".greenlift", ".relais"];
+
+fn is_run_ref(name: &str) -> bool {
+    RUN_REFS.iter().any(|prefix| name.starts_with(prefix))
+}
 /// Verdicts the gate tools cache as notes.
 const CACHED_NOTES: [&str; 3] = [
     "refs/notes/amont-",
     "refs/notes/greengate-",
     "refs/notes/greensummit",
 ];
-/// `.relais` larger than this keeps its checkout.
+/// `.greenlift` larger than this keeps its checkout.
 const TASKS_CAP: u64 = 16 * 1024 * 1024;
 
 /// What origin was shown to hold.
@@ -196,10 +204,10 @@ impl Checkouts<'_> {
     }
 
     /// Every ignored path is one an install, a build or a tool puts back, or
-    /// relais's own task contracts, which the removal saves.
+    /// greenlift's own task contracts, which the removal saves.
     pub(super) fn only_rebuildable(&self, path: &Path) -> Result<(), Stay> {
         for rel in self.ignored(path)? {
-            if rel == ".relais/" {
+            if TASK_DIRS.iter().any(|dir| rel == format!("{dir}/")) {
                 continue;
             }
             if !gates::is_rebuildable(Path::new(&rel)) {
@@ -323,7 +331,7 @@ impl Checkouts<'_> {
         Ok(())
     }
 
-    /// Saves relais's run refs and task contracts, which no clone has, from
+    /// Saves greenlift's run refs and task contracts, which no clone has, from
     /// the checkout of `path` set aside at `aside`. A bundle that does not
     /// read back whole refuses the removal.
     pub(super) fn keep_aside(
@@ -349,7 +357,7 @@ impl Checkouts<'_> {
                 .filter_map(|line| {
                     let mut words = line.split(' ');
                     let (sha, name) = (words.next()?, words.next_back()?);
-                    name.starts_with(RUN_REFS).then(|| format!("{sha} {name}"))
+                    is_run_ref(name).then(|| format!("{sha} {name}"))
                 })
                 .collect()
         };
@@ -381,9 +389,12 @@ impl Checkouts<'_> {
                 return Err(format!("{text}: {why}"));
             }
         }
-        let tasks = aside.join(".relais");
-        if tasks.is_dir() {
-            let to = dir.join(format!("{stem}.relais"));
+        if let Some(tasks) = TASK_DIRS
+            .iter()
+            .map(|dir| aside.join(dir))
+            .find(|tasks| tasks.is_dir())
+        {
+            let to = dir.join(format!("{stem}.greenlift"));
             kept.tasks = Some(to.clone());
             if let Err(error) = clone::copy_tree(&tasks, &to, TASKS_CAP) {
                 kept.discard();
@@ -404,7 +415,7 @@ fn work_tips(refs: &str, advertised: &BTreeSet<String>) -> Result<BTreeSet<Strin
             return Err(Stay::Unknown(format!("unread ref line {line:?}")));
         };
         if name.starts_with("refs/remotes/")
-            || name.starts_with(RUN_REFS)
+            || is_run_ref(name)
             || CACHED_NOTES.iter().any(|prefix| name.starts_with(prefix))
         {
             continue;

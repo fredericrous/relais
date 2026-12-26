@@ -2,7 +2,7 @@
 //!
 //! Nothing a run does is out of sight: every step is an [`Event`], numbered
 //! within its run, appended to `<artifacts>/<run>/events.jsonl` whether or
-//! not a reader is attached, and — under `relais run --protocol` — written
+//! not a reader is attached, and — under `greenlift run --protocol` — written
 //! as one JSON line to the real stdout, which that flag keeps for protocol
 //! lines only. Every other byte the process writes, to stdout or to stderr,
 //! goes to stderr, and is mirrored into the run's `events.jsonl` as a
@@ -168,11 +168,11 @@ pub enum Event {
         #[serde(skip_serializing_if = "Option::is_none")]
         summary: Option<Summary>,
         /// Why the run ended this way, as a sentence: a reap (a process other
-        /// than the driver ended it) or relais settling a test-only scope
+        /// than the driver ended it) or greenlift settling a test-only scope
         /// overflow itself (the state is then the resolved one, `cancelled`).
         #[serde(skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
-        /// The successor intent relais recorded when it answered a
+        /// The successor intent greenlift recorded when it answered a
         /// test-only scope overflow itself (SPEC §8); the outcome's state is
         /// then `cancelled`, and the plugin launches the intent (through
         /// `startIntent`, without a decide prompt) while a CLI run prints
@@ -198,7 +198,7 @@ pub enum Event {
         position: usize,
         waited_s: u64,
         /// For `host_slot`: who holds the slots, where they said so
-        /// (`relais: cargo test (amont-wt-x, 4m)`). Absent otherwise, and
+        /// (`greenlift: cargo test (amont-wt-x, 4m)`). Absent otherwise, and
         /// from a runner older than the field.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         behind: Option<String>,
@@ -269,7 +269,7 @@ impl Event {
 /// The wire form of an event.
 #[derive(Serialize)]
 struct Line<'a> {
-    relais: &'static str,
+    greenlift: &'static str,
     run: &'a str,
     /// The event's place among the events a reader of the channel sees:
     /// gapless on stdout and in the file alike. A `stderr` event has none.
@@ -283,10 +283,10 @@ struct Line<'a> {
     event: &'a Event,
 }
 
-/// What the run asks of the relais plugin, and its end: one JSON line each,
+/// What the run asks of the greenlift plugin, and its end: one JSON line each,
 /// written through the same [`Wire`] as the events.
 #[derive(Debug, Serialize)]
-#[serde(tag = "relais", rename_all = "snake_case")]
+#[serde(tag = "greenlift", rename_all = "snake_case")]
 pub enum Request<'a> {
     /// Run this agent, in `cwd`.
     Spawn {
@@ -307,7 +307,7 @@ pub enum Request<'a> {
         message: &'a str,
     },
     /// The attempt is over while its agent may run: cancelled, timed out,
-    /// or its plugin said no hello. `agent` is absent when relais never saw
+    /// or its plugin said no hello. `agent` is absent when greenlift never saw
     /// one bound, and the plugin stops the agent it spawned for `dispatch`.
     Stop {
         run: &'a str,
@@ -317,7 +317,7 @@ pub enum Request<'a> {
     },
     /// The run ended — or, with `run: None`, it never started: the
     /// policy, the machine settings, the contract or admission refused it
-    /// before a run id existed. Every `relais run --protocol` that exits
+    /// before a run id existed. Every `greenlift run --protocol` that exits
     /// sends exactly one of these, so the plugin always has an outcome to
     /// hand the model.
     Done {
@@ -325,7 +325,7 @@ pub enum Request<'a> {
         outcome: &'a str,
         receipt: Option<&'a str>,
         summary: Option<Summary>,
-        /// The replay trial a `relais dataset replay` recorded for this run.
+        /// The replay trial a `greenlift dataset replay` recorded for this run.
         #[serde(skip_serializing_if = "Option::is_none")]
         trial: Option<&'a str>,
         /// Why it ended where it did, by name: a block code
@@ -335,7 +335,7 @@ pub enum Request<'a> {
         /// The same sentence the CLI prints on stderr.
         #[serde(skip_serializing_if = "Option::is_none")]
         detail: Option<&'a str>,
-        /// The successor intent relais recorded when it settled a test-only
+        /// The successor intent greenlift recorded when it settled a test-only
         /// scope overflow or a wall-time stop itself (SPEC §8); `outcome` is then
         /// `cancelled` with code `scope_widened_for_tests`, `scope_widened_small`
         /// or `timed_out_verify_queued`, and the plugin launches it.
@@ -530,7 +530,7 @@ impl EventLog {
         self.emit_locked(&mut state, event);
     }
 
-    /// Take up the seq-less `cost` lines that `relais native usage`
+    /// Take up the seq-less `cost` lines that `greenlift native usage`
     /// appended past the tail offset, and emit each once, seq'd, on the
     /// wire. Only whole lines are read: a torn last line waits.
     fn relay_usage(&self) {
@@ -568,7 +568,7 @@ impl EventLog {
             (None, Some(state.next_stderr_seq - 1))
         };
         let line = serde_json::to_string(&Line {
-            relais: "event",
+            greenlift: "event",
             run: &self.run,
             seq,
             stderr_seq,
@@ -605,7 +605,7 @@ impl EventLog {
 }
 
 /// The `cost` events among the whole lines of `bytes` that carry no `seq`
-/// (what `relais native usage` appends), and how many bytes those whole
+/// (what `greenlift native usage` appends), and how many bytes those whole
 /// lines took. Lines that are not such events are passed over.
 fn pending_usage(bytes: &[u8]) -> (Vec<Event>, u64) {
     let whole = bytes
@@ -674,7 +674,7 @@ fn resume_point(path: &Path) -> (u64, u64) {
 pub fn append_event(run: &str, artifacts: &Path, event: &Event) -> io::Result<()> {
     let stderr_seq = None;
     let mut line = serde_json::to_string(&Line {
-        relais: "event",
+        greenlift: "event",
         run,
         seq: None,
         stderr_seq,
@@ -737,7 +737,7 @@ impl Events {
         }
     }
 
-    /// Re-emit, once each and seq'd, the usage lines `relais native usage`
+    /// Re-emit, once each and seq'd, the usage lines `greenlift native usage`
     /// appended to this run's events since the last call (or since the
     /// last seq'd line, for a log reopened by a resume).
     pub fn relay_usage(&self) {
@@ -792,7 +792,7 @@ pub const STATUS_OUTPUT_LINES: usize = 40;
 /// oldest events go).
 pub const STATUS_EVENTS: usize = 1000;
 
-/// A run's timeline as `relais native status` prints it: its phases,
+/// A run's timeline as `greenlift native status` prints it: its phases,
 /// decisions, cost and outcome, and the last [`STATUS_OUTPUT_LINES`] lines
 /// of check output, read from the run's `events.jsonl`. Never the whole file.
 ///
@@ -951,7 +951,7 @@ pub fn install() -> io::Result<Channel> {
     let diverted = crate::procs::divert_stdio()?;
     let kept_stderr = diverted.stderr.try_clone()?;
     let mirror = std::thread::Builder::new()
-        .name("relais-stderr".into())
+        .name("greenlift-stderr".into())
         .spawn(move || mirror(diverted.reader, kept_stderr))?;
     PROTOCOL_STDOUT
         .set(Mutex::new(diverted.stdout.try_clone()?))
@@ -1124,7 +1124,7 @@ mod tests {
 
     fn append_usage(path: &Path, booked: i64) {
         let line = serde_json::json!({
-            "relais": "event", "run": "run-u", "at": "t",
+            "greenlift": "event", "run": "run-u", "at": "t",
             "event": { "kind": "cost", "booked": booked, "completeness": "actual" },
         });
         let mut file = OpenOptions::new()
@@ -1260,7 +1260,7 @@ mod tests {
         let seqs: Vec<Option<u64>> = written.iter().map(|l| l["seq"].as_u64()).collect();
         assert_eq!(seqs, [Some(0), Some(1), None], "a stderr line takes no seq");
         assert_eq!(written[2]["stderr_seq"], 0);
-        assert!(written.iter().all(|l| l["relais"] == "event"));
+        assert!(written.iter().all(|l| l["greenlift"] == "event"));
         assert!(written.iter().all(|l| l["run"] == "run-1"));
         assert_eq!(written[0]["event"]["kind"], "decision");
         assert_eq!(written[1]["event"]["completeness"], "actual");
@@ -1401,10 +1401,10 @@ mod tests {
         let written: Vec<Vec<u8>> = rx.try_iter().collect();
         assert_eq!(written.len(), 2, "one write per line");
         let stop: serde_json::Value = serde_json::from_slice(&written[0]).expect("json");
-        assert_eq!(stop["relais"], "stop");
+        assert_eq!(stop["greenlift"], "stop");
         assert_eq!(stop["agent"], "a");
         let done: serde_json::Value = serde_json::from_slice(&written[1]).expect("json");
-        assert_eq!(done["relais"], "done");
+        assert_eq!(done["greenlift"], "done");
         assert_eq!(done["summary"]["deletions"], 3);
         assert!(done["receipt"].is_null());
         assert!(
@@ -1437,7 +1437,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn channel_child() {
-        let Some(dir) = std::env::var_os("RELAIS_PROTOCOL_TEST_DIR") else {
+        let Some(dir) = std::env::var_os("GREENLIFT_PROTOCOL_TEST_DIR") else {
             return;
         };
         let channel = install().expect("installs");
@@ -1466,14 +1466,14 @@ mod tests {
                 "--nocapture",
                 "--test-threads=1",
             ])
-            .env("RELAIS_PROTOCOL_TEST_DIR", dir.as_os_str())
+            .env("GREENLIFT_PROTOCOL_TEST_DIR", dir.as_os_str())
             .output()
             .expect("the child runs");
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
         for line in stdout.lines().filter(|line| line.starts_with('{')) {
             let value: serde_json::Value = serde_json::from_str(line).expect("json");
-            assert!(value.get("relais").is_some(), "{line}");
+            assert!(value.get("greenlift").is_some(), "{line}");
         }
         assert!(stdout.contains(r#""kind":"decision""#), "{stdout}");
         assert!(

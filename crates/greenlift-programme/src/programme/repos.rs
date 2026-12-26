@@ -1,4 +1,4 @@
-//! The repositories relais may need (t71): which are on disk, which were
+//! The repositories greenlift may need (t71): which are on disk, which were
 //! removed to make room, and how to bring one back.
 //!
 //! `<state>/orchestrator/repos.json` holds one entry per main checkout with
@@ -23,11 +23,11 @@ pub mod clone;
 /// The list's format version.
 const VERSION: u32 = 1;
 /// A clone under way: never a checkout.
-pub const CLONING: &str = ".relais-cloning-";
+pub const CLONING: &str = ".greenlift-cloning-";
 /// A removal under way: never a checkout.
-pub const REMOVING: &str = ".relais-removing-";
+pub const REMOVING: &str = ".greenlift-removing-";
 /// The rest of a deletion that failed: only ever deleted.
-pub const LEFTOVER: &str = ".relais-leftover-";
+pub const LEFTOVER: &str = ".greenlift-leftover-";
 /// The wait before a failed clone is tried again, doubled per failure.
 const RETRY_FIRST_SECS: i64 = 10 * 60;
 const RETRY_MOST_SECS: i64 = 6 * 60 * 60;
@@ -38,7 +38,7 @@ const LOCK_TRIES: u32 = 80;
 const LOCK_PAUSE: Duration = Duration::from_millis(25);
 const PROBE_WALL: Duration = Duration::from_secs(20);
 
-/// Whether a directory name under the root is one of relais's own temporary
+/// Whether a directory name under the root is one of greenlift's own temporary
 /// copies, which hold a `.git` and are no checkout.
 pub fn is_temporary(name: &std::ffi::OsStr) -> bool {
     let name = name.to_string_lossy();
@@ -73,10 +73,10 @@ pub struct Removed {
     /// The local git config a fresh clone lacks, in file order.
     #[serde(default)]
     pub config: Vec<(String, String)>,
-    /// The bundle that holds `refs/relais/*`, when there were any.
+    /// The bundle that holds `refs/greenlift/*`, when there were any.
     #[serde(default)]
     pub bundle: Option<PathBuf>,
-    /// The copy of `.relais/`, its task contracts, when it had one.
+    /// The copy of `.greenlift/`, its task contracts, when it had one.
     #[serde(default)]
     pub tasks: Option<PathBuf>,
 }
@@ -167,7 +167,7 @@ pub fn clone_command(path: &Path) -> String {
         super::merge_driver::shell_quote(&text.unwrap_or_default().to_string_lossy())
     };
     format!(
-        "relais programme repos clone {} --root {}",
+        "greenlift programme repos clone {} --root {}",
         quoted(path.file_name()),
         quoted(path.parent().map(Path::as_os_str))
     )
@@ -339,7 +339,7 @@ impl Repos {
     }
 
     /// Lists the main checkouts among `present` that have an origin, each as
-    /// on disk. One that came back without relais keeps its record of the
+    /// on disk. One that came back without greenlift keeps its record of the
     /// removal, which names what was saved of it ([`clone::recover`]). A
     /// symlink is another checkout's second name and is not listed.
     pub fn refresh(&self, runner: &dyn Runner, present: &[PathBuf]) -> io::Result<()> {

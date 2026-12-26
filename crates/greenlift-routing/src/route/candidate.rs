@@ -1,6 +1,6 @@
 //! Candidate recipe validation: the boundary a learner may not cross.
 //!
-//! A learner may propose a retuned `relais.toml`. Nothing here writes one,
+//! A learner may propose a retuned `greenlift.toml`. Nothing here writes one,
 //! grants one, or enables anything it names — [`validate_candidate`] only
 //! decides whether a proposed policy is ADMISSIBLE, and hands back a value
 //! that says so. No policy file is written, no trust grant is issued, no
@@ -994,7 +994,7 @@ fn validate_new_recipe(
                 field: "execution.widen_scope_small_max_lines",
             });
         }
-        // NOT a knob either: it decides whether relais verifies a timed-out tree.
+        // NOT a knob either: it decides whether greenlift verifies a timed-out tree.
         if *verify_timed_out != incumbent.execution.verify_timed_out {
             return Err(CandidateRejection::FixedRecipeFieldChanged {
                 name: new_name.clone(),
@@ -1265,7 +1265,7 @@ fn check_cap(
     Ok(())
 }
 
-/// The [`TuningBounds`] a replay (`relais dataset replay`) admits a
+/// The [`TuningBounds`] a replay (`greenlift dataset replay`) admits a
 /// candidate under: exactly what the INCUMBENT policy already permits, and
 /// nothing a candidate supplies. "Never sourced from the candidate itself"
 /// (the module doc) extends to where the cap comes from at all — a replay
@@ -2565,7 +2565,7 @@ mod tests {
     fn arb_scope() -> impl Strategy<Value = Vec<String>> {
         prop_oneof![
             Just(vec!["docs/**".to_string()]),
-            Just(vec!["crates/relais/**".to_string()]),
+            Just(vec!["crates/greenlift/**".to_string()]),
             Just(vec!["**".to_string()]),
         ]
     }

@@ -34,7 +34,7 @@ use super::learner::{CostModel, LogisticModel, SolverSettings};
 /// effort) rather than per tier: `observed_identities` is now consulted for
 /// each arm's own effort, so a version-5 artifact's evidence would be read
 /// against arms it never priced. Retrain to get a version-6 artifact; the
-/// previous one stays promotable only by the relais that wrote it.
+/// previous one stays promotable only by the greenlift that wrote it.
 pub const ARTIFACT_SCHEMA_VERSION: u32 = 6;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -63,7 +63,7 @@ pub struct Artifact {
     pub dataset_fingerprint: String,
     pub solver: SolverSettings,
     pub trained_at: String,
-    pub relais_version: String,
+    pub greenlift_version: String,
     /// Promotion requires evidence: the evaluation report of the run that
     /// produced this artifact (SPEC §17).
     pub evaluation: Option<serde_json::Value>,
@@ -125,7 +125,7 @@ impl std::fmt::Display for ArtifactError {
             Self::Malformed(detail) => write!(f, "malformed artifact: {detail}"),
             Self::IncompatibleSchema { found, expected } => write!(
                 f,
-                "artifact schema {found} is not understood (this relais reads {expected})"
+                "artifact schema {found} is not understood (this greenlift reads {expected})"
             ),
             Self::DimensionMismatch {
                 field,
@@ -140,7 +140,7 @@ impl std::fmt::Display for ArtifactError {
             Self::Io(e) => write!(f, "{e}"),
             Self::Unknown { artifact } => write!(
                 f,
-                "no artifact {artifact} in this registry; `relais train` writes a candidate and \
+                "no artifact {artifact} in this registry; `greenlift train` writes a candidate and \
                  names it"
             ),
             Self::NoEvidence { artifact } => write!(
@@ -374,7 +374,7 @@ impl Registry {
     /// hopeful blob (SPEC §17: promotion is evidence-gated).
     ///
     /// Checked here: the report names THIS artifact and the dataset it was
-    /// fitted on, it was written against an evaluation schema this relais
+    /// fitted on, it was written against an evaluation schema this greenlift
     /// reads, and its gate verdict is RECOMPUTED from the report's own
     /// numbers rather than read out of the serialized `gates_passed`.
     pub fn evaluated(
@@ -390,7 +390,7 @@ impl Registry {
         let report: super::evaluate::EvalReport = serde_json::from_value(evaluation.clone())
             .map_err(|e| {
                 ArtifactError::Malformed(format!(
-                    "artifact {artifact_id} carries an evaluation report this relais cannot read: {e}"
+                    "artifact {artifact_id} carries an evaluation report this greenlift cannot read: {e}"
                 ))
             })?;
         for (field, in_report, expected) in [
@@ -741,7 +741,7 @@ mod tests {
     }
 
     /// L9: the report must be evidence about THIS artifact and THIS
-    /// dataset, written against a schema this relais reads.
+    /// dataset, written against a schema this greenlift reads.
     #[test]
     fn evidence_about_another_artifact_is_not_evidence() {
         let (registry, dir) = temp_registry("evidence");

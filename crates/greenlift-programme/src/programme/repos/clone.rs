@@ -61,7 +61,7 @@ impl std::fmt::Display for CloneError {
                 root,
             } => write!(
                 f,
-                "{} free, and it needs {} above the {} floor; make room: {FLOOR_ENV}={} relais programme reclaim --yes --root {}",
+                "{} free, and it needs {} above the {} floor; make room: {FLOOR_ENV}={} greenlift programme reclaim --yes --root {}",
                 human(*free),
                 human(*needed),
                 human(*floor),
@@ -106,7 +106,7 @@ pub fn needed(removed: &Removed) -> u64 {
 
 /// Runs git in `dir`, never prompting: the answer's stdout, or the line of
 /// stderr that says why. A deferred signal ends it: git is in a process
-/// group of its own, and would run on after relais.
+/// group of its own, and would run on after greenlift.
 pub(crate) fn quiet_git(dir: &Path, args: &[&str], wall: Duration) -> Result<String, String> {
     let mut command = remote_git(dir);
     // A server packing a large repository sends nothing for a while.
@@ -253,14 +253,17 @@ pub(super) fn put_back(cloning: &Path, removed: &Removed) -> Result<(), CloneErr
                 "-q",
                 "--no-tags",
                 &bundle.to_string_lossy(),
-                "refs/relais/*:refs/relais/*",
+                "refs/greenlift/*:refs/greenlift/*",
+                // A bundle saved before the rename holds relais's prefix;
+                // a pattern that matches nothing fetches nothing.
+                "refs/relais/*:refs/greenlift/*",
             ],
             LOCAL_WALL,
         )
         .map_err(|why| CloneError::Git(format!("{}: {why}", bundle.display())))?;
     }
     if let Some(tasks) = &removed.tasks {
-        copy_tree(tasks, &cloning.join(".relais"), u64::MAX)?;
+        copy_tree(tasks, &cloning.join(".greenlift"), u64::MAX)?;
     }
     Ok(())
 }
@@ -301,7 +304,7 @@ pub(crate) fn copy_tree(from: &Path, to: &Path, cap: u64) -> io::Result<()> {
             }
             if std::fs::symlink_metadata(&target).is_err() {
                 let mut partial = target.clone().into_os_string();
-                partial.push(".relais-partial");
+                partial.push(".greenlift-partial");
                 std::fs::copy(&source, &partial).map_err(named)?;
                 std::fs::rename(&partial, &target).map_err(named)?;
             }
@@ -317,7 +320,7 @@ pub(crate) fn copy_tree(from: &Path, to: &Path, cap: u64) -> io::Result<()> {
 
 /// Repairs what a killed removal left under `root`: the deletion is finished
 /// when the list says removed, else the checkout goes back to its path. A
-/// checkout that came back without relais gets what was saved of it. One line
+/// checkout that came back without greenlift gets what was saved of it. One line
 /// per repair made, or that could not be.
 pub fn recover(repos: &Repos, root: &Path) -> Vec<String> {
     let root = crate::programme::reap::canonical(root);

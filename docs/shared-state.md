@@ -1,40 +1,40 @@
 # Shared state
 
-relais keeps one ledger per node. A few things cannot be per node once
+greenlift keeps one ledger per node. A few things cannot be per node once
 several nodes run work: the machine's trust and spending settings, the
 daily spend cap, coordinator seats, the claims on programme tickets and
 successor intents, decision answers, the learned registry's active pointer,
 the schema version, the append-only rows other nodes read, and the rows a
 fleet of ticks shares ([below](#fleet-rows)). The
-`relais::shared_state` module names those operations as one trait,
+`greenlift::shared_state` module names those operations as one trait,
 `SharedState`. Everything else stays on the node.
 
 ## Implementations
 
 | `machine.toml` | Implementation | What it does |
 |---|---|---|
-| no `shared_state` key, or `shared_state = "local"` | `LocalState` | Today's behaviour: the file, then the node's ledger, claim files and the registry's pointer files decide (relais writes them in `shared_state::node`). Seats are always granted, the spend slice is unbounded, publish is a no-op and the node is always online. |
+| no `shared_state` key, or `shared_state = "local"` | `LocalState` | Today's behaviour: the file, then the node's ledger, claim files and the registry's pointer files decide (greenlift writes them in `shared_state::node`). Seats are always granted, the spend slice is unbounded, publish is a no-op and the node is always online. |
 | `shared_state = "external"` | a closed client a private build registers | Talks to a shared primary. A public build has no client, so it refuses (below). |
 
 `shared_state` is a top-level key. Any other value is an invalid
-`machine.toml`. A relais older than the release that added the key refuses a
+`machine.toml`. A greenlift older than the release that added the key refuses a
 file that sets it (`deny_unknown_fields`), so remove the key before going
-back to an older relais.
+back to an older greenlift.
 
 ## Which commands go through it
 
 | Operation | Where |
 |---|---|
-| machine settings | every command that reads them through the CLI's `load_machine` (`relais run`, `trust`, `plan`, `replay`, `learn`, ...), the recipe tuning bounds, the `[pricing]` table, the hook's admission settings, `relais native router-state` and `router-observe` |
-| programme ticket claim | `relais programme claim` |
-| a session's work holds renewed or given back | `relais programme claim` (renew), the hook on a resumed `SessionStart` (renew) and on `SessionEnd` (give back) |
-| successor intent claim and release | `relais run --intent` |
-| decision answer, with or without a successor intent | `relais decide` (every answer that closes a decision: approve, reject, revise, `salvaged` and the others) |
-| registry pointer read, swap and rollback | `relais promote`, `relais rollback`, and `relais learn cycle`'s automatic promote and rollback |
-| daily spend ceiling check | `relais run`, `relais dataset replay` (through `RunConfig::shared_state`) |
-| the runner's widen and timed-out settles | `relais run`, `relais dataset replay` |
-| a run's own spend when no coordinator settles it | `relais run`, `relais dataset replay` (through `node::book_unmanaged_spend`) |
-| coordinator seats and their spend reservations | `relais coordinator daemon` (below) |
+| machine settings | every command that reads them through the CLI's `load_machine` (`greenlift run`, `trust`, `plan`, `replay`, `learn`, ...), the recipe tuning bounds, the `[pricing]` table, the hook's admission settings, `greenlift native router-state` and `router-observe` |
+| programme ticket claim | `greenlift programme claim` |
+| a session's work holds renewed or given back | `greenlift programme claim` (renew), the hook on a resumed `SessionStart` (renew) and on `SessionEnd` (give back) |
+| successor intent claim and release | `greenlift run --intent` |
+| decision answer, with or without a successor intent | `greenlift decide` (every answer that closes a decision: approve, reject, revise, `salvaged` and the others) |
+| registry pointer read, swap and rollback | `greenlift promote`, `greenlift rollback`, and `greenlift learn cycle`'s automatic promote and rollback |
+| daily spend ceiling check | `greenlift run`, `greenlift dataset replay` (through `RunConfig::shared_state`) |
+| the runner's widen and timed-out settles | `greenlift run`, `greenlift dataset replay` |
+| a run's own spend when no coordinator settles it | `greenlift run`, `greenlift dataset replay` (through `node::book_unmanaged_spend`) |
+| coordinator seats and their spend reservations | `greenlift coordinator daemon` (below) |
 
 The ceiling check reads the global counter when the implementation keeps
 one, and this node's ledger when it does not (`LocalState`). Every settle
@@ -70,7 +70,7 @@ back in `node::daily_spent`. What still misses the counter, named on purpose
   sweep forgot the entry), so the run writes a `gate_settle_unknown_first`
   decision and one line (an-t38); a retry's `Unknown` stays the only
   `gate_settle_unconfirmed`. Neither line carries `dropped_micros=`, and
-  `relais counter` reads neither: it reads `coordinator.log` and the ledger,
+  `greenlift counter` reads neither: it reads `coordinator.log` and the ledger,
   and a run's decisions and stderr are in neither, so the check keeps saying
   `short` by that cost. Ceiling: cost minus reservation when the lease lapsed
   (the sweep booked the reservation), the whole cost when the coordinator
@@ -81,7 +81,7 @@ back in `node::daily_spent`. What still misses the counter, named on purpose
 - a run's own settle when the primary is unreachable or refuses its seat;
 - a crash between taking the journal and the first write of the file;
 - an agent a hook admitted under `on_coordinator_unreachable = carry_on` with
-  no daemon: it has no dispatch, so relais meters it nowhere (neither ledger
+  no daemon: it has no dispatch, so greenlift meters it nowhere (neither ledger
   nor counter), which leaves the counter-versus-ledger check unskewed;
   booking it to the counter alone would lift the counter and hide an
   undercount elsewhere. A hook-admitted agent books its reservation even
@@ -96,7 +96,7 @@ back in `node::daily_spent`. What still misses the counter, named on purpose
 A shared read that fails stops the run before dispatch.
 
 Not routed yet, so under `external` they still read the node's own files:
-the daemon's read of its limits in `cli/coordinator.rs`; and `relais
+the daemon's read of its limits in `cli/coordinator.rs`; and `greenlift
 doctor`, which checks the file itself.
 `runner/attempt.rs`, `holdout.rs`, `cli/recipe.rs` and the pricing
 preflight only name the file in a message. `announce_schema`, `publish`,
@@ -112,7 +112,7 @@ nothing changes. A shared pointer that names an artifact this node's
 pointer does not (a promote that stopped between its two halves) is made
 active here first, with one stderr note, when the node holds that artifact
 and its evidence checks; otherwise the operation is refused with a sentence
-that names it and says why (exit 3 from `relais promote` and `relais
+that names it and says why (exit 3 from `greenlift promote` and `greenlift
 rollback`, a note in the learning cycle): nothing run on this node moves
 past it until the artifact is stored here or another node moves the
 shared pointer. A failure to read the node's own artifact files is that
@@ -122,7 +122,7 @@ error, not a refusal.
 
 The ticks of several nodes (ADR-0122) share a record on each programme
 ticket and event, each node's beat, each node's spend per day, and one
-control row. No relais command calls these methods yet, so one node behaves
+control row. No greenlift command calls these methods yet, so one node behaves
 as before. `LocalState` answers `Shared::NodeDecides` (`claim_event`:
 `TicketAnswer::NodeDecides`) to every one and keeps nothing. A primary
 stores and fences; which state may follow which is the tick's rule. An
@@ -171,14 +171,14 @@ and `claim::repo_key` hashes the checkout's local path, so two hosts would
 give one ticket two keys: the caller passes a key that is the same
 everywhere.
 
-**Upgrade every node first.** `relais programme holders` prints an event
-hold as kind `event`, which an older relais cannot decode: every node runs
+**Upgrade every node first.** `greenlift programme holders` prints an event
+hold as kind `event`, which an older greenlift cannot decode: every node runs
 v0.124.0 before the first `claim_event`.
 
 ## Settings writes
 
 Every write of the machine settings goes through
-`SharedState::write_settings(writer, edit)` (an-t20): `relais trust grant`
+`SharedState::write_settings(writer, edit)` (an-t20): `greenlift trust grant`
 (both scopes), the learning envelope and its off switch, the routing
 envelope and its off switch, and the installer's two "record when absent"
 writes. `SettingsEdit` names the write in plain values and `SettingsWrite`
@@ -240,23 +240,23 @@ state:
 - The daemon's stderr carries one line per change, never the lease token:
   `seat <dispatch>: the shared state did not grant the seat (<cause>); this
   run waits and asks again; if it lasts, ask the primary's operator to
-  check it (`relais counter` shows this node's side; no relais command reads the primary itself)`, then
+  check it (`greenlift counter` shows this node's side; no greenlift command reads the primary itself)`, then
   `seat <dispatch>: shared seat granted`; `renew`, `release`, `reserve` and
   `settle` failures likewise. A settle the primary refuses (`Refused`) is
   dropped with one line: `seat <dispatch>: booking the spend of $<x> was
   not accepted: <error>; dropped, the shared counter is short by $<x>; if
-  it repeats, ask the primary's operator to check it (`relais counter` shows this node's side; no relais command reads the primary itself) (dropped_micros=<n>)`. Any other
+  it repeats, ask the primary's operator to check it (`greenlift counter` shows this node's side; no greenlift command reads the primary itself) (dropped_micros=<n>)`. Any other
   settle failure is kept and retried. A settle waiting more than 24 h, or
   beyond the newest 500, is dropped with one line for the whole pass
   (`seat settles: dropped <n> waiting settle(s) (oldest dispatch:
-  <dispatch>); the shared counter is short by $<x> (`relais counter` shows this node's side; no relais command reads the primary itself) (dropped_micros=<n>)`). Where these lines are
+  <dispatch>); the shared counter is short by $<x> (`greenlift counter` shows this node's side; no greenlift command reads the primary itself) (dropped_micros=<n>)`). Where these lines are
   written is below (an-t31).
 - The holder is `Principal::node(<host name>)`, so two nodes never share
   one; under `external` a host with no name is refused (exit 3, with the
   command that sets one). A restarted
   daemon on the same host takes its adopted seats again at a higher epoch,
   which fences the dead daemon's tokens.
-- When the daemon stops (`relais coordinator stop`, the idle exit) every
+- When the daemon stops (`greenlift coordinator stop`, the idle exit) every
   seat goes back; a killed daemon's seats end at their TTL. Settles waiting
   for the primary are kept in `seat-settles.json` beside the ledger (owner
   only, since the rows carry seat tokens; written when the list changes,
@@ -277,14 +277,14 @@ state:
 - The coordinator's lines (seats, settles, drops) go to its log when it
   was started on demand (the usual case; one started by hand writes them
   to its own stderr), `coordinator.log` in the state directory beside the ledger
-  (`$RELAIS_STATE_DIR`, else `~/.local/state/relais`), owner only, kept once as
+  (`$GREENLIFT_STATE_DIR`, else `~/.local/state/greenlift`), owner only, kept once as
   `coordinator.log.1` past 1 MiB. Search it for `seat settles: dropped`
   (a pass that dropped waiting settles) and `was not accepted` (a settle
   the primary refused); each ends `(dropped_micros=<n>)`.
 - A run with no coordinator prints its line on the run's own stderr:
-  `relais: dispatch <id>: $<x> was not booked to the shared counter`, and
+  `greenlift: dispatch <id>: $<x> was not booked to the shared counter`, and
   records a `shared_spend_not_booked` decision on the run.
-- `relais counter [--days N] [--json]` reads the counter (an-t35): per UTC
+- `greenlift counter [--days N] [--json]` reads the counter (an-t35): per UTC
   day (today included, default 7, at most 31) the counter's figure, this
   node's ledger sum, the `dropped_micros` summed from the two log files by
   the line's stamp, the settles still waiting (by the day they began to
@@ -294,7 +294,7 @@ state:
   node's: a drop is credited to the day it was logged, up to 24 h after the
   spend, so a day that is short while the next is over by about as much is
   `edge`, not a floor.
-- The 5% check is one run: `relais counter --days 14 --json`, read each
+- The 5% check is one run: `greenlift counter --days 14 --json`, read each
   day's `check`. Restore `max(global, local)` in `node::daily_spent` when a
   day that is not the `cutover` day says `short`. `ok` is within 5%;
   `counter_above_ledger` (over 5% above) means another node feeds the
@@ -309,7 +309,7 @@ state:
   `cutover` is the first day the counter was fed, and the days before it that
   spent while the counter read 0: leave them out of the check. A run with no coordinator logs its drop
   on its own stderr, which the command does not read.
-- `relais programme holders [--json]` lists what is held (an-t287). It
+- `greenlift programme holders [--json]` lists what is held (an-t287). It
   asks the selected shared state for its `holds()` and reads this node's
   programme claim files, and merges them by (kind, resource): the primary's
   row wins and the claim file fills only the fields it left empty; a
@@ -326,14 +326,14 @@ state:
   match by id: a claim file knows a session, not its principal kind.
   A partial view (the shared state does not list holds, answers for this
   node only, or the primary is unreachable, refuses or fails) exits 0 with a
-  `relais: warning: local only: …` line and a `next:` line naming what to do
+  `greenlift: warning: local only: …` line and a `next:` line naming what to do
   on stderr. `--json` prints `{"holds":[...],"complete":bool,"partial":null|
   {"kind":"not_supported|local_only|unreachable|refused|failed","detail":
   null|"<text>"},"skipped":["<repo>/<slug>/<id>" or "<repo>/<slug> (<error>)"]}` with unix-second times
   (null when unknown); a script tells a whole list by `complete`. The primary
   is given 5 seconds. A failure exits with
   the usual table (2 usage, 3 refused by the environment, 1 operational),
-  prints `relais: <what>` and `next: <command>` on stderr and, under
+  prints `greenlift: <what>` and `next: <command>` on stderr and, under
   `--json`, one `{"error","exit"}` object on stdout whose `exit` equals the
   status. A closed pipe ends quietly with exit 0.
 - The command does not read the primary's slice or seats. A private build's client
@@ -347,25 +347,25 @@ commands print one line on stderr and exit 3 (`Blocked`), with nothing on
 stdout without `--json` (with it, the error object, below):
 
 ```
-relais: machine.toml <path> sets shared_state = "external", but this relais build has no shared-state client; set shared_state = "local" or install the build that has one
+greenlift: machine.toml <path> sets shared_state = "external", but this greenlift build has no shared-state client; set shared_state = "local" or install the build that has one
 ```
 
-Under `relais run --protocol`, the `done` line names it `shared_state_absent`.
-`relais hook` keeps exiting 0 with the same answer: its claim passes run
+Under `greenlift run --protocol`, the `done` line names it `shared_state_absent`.
+`greenlift hook` keeps exiting 0 with the same answer: its claim passes run
 on the claim files alone, and a resumed `SessionStart` or a `SessionEnd`
-adds one stderr line, `relais: shared claims skipped, the local claims were
+adds one stderr line, `greenlift: shared claims skipped, the local claims were
 updated: ` followed by the line above. Its admission settings are read from
 `machine.toml` as before. With a client, the hook waits at most 1 s for
 the shared half of a claim pass, then goes on with the claim files; a hold
 it could not renew or give back ends by its TTL.
-`relais doctor` adds a failing `shared_state` finding with the same text.
+`greenlift doctor` adds a failing `shared_state` finding with the same text.
 
 Every routed command follows one stream rule (`cli::decision_record::refusal_streams`,
 an-t31): stdout carries what the command did, its result sentence or, under
 `--json`, exactly one object; stderr carries every refusal, warning and
 failure as one line, under `--json` too; the exit code agrees with both.
-A refusal reads `relais <command>: …`, an error such as the one above
-`relais: …`.
+A refusal reads `greenlift <command>: …`, an error such as the one above
+`greenlift: …`.
 
 The `--json` error contract (an-t32): a failure under `--json`, refusal or
 not, is always the one `{"error","exit"}` object on stdout, with the same
@@ -407,8 +407,8 @@ stderr stay empty: a second exception to "stdout is never empty".
 
 - The trait is the shared half only, in plain values: no `Ledger`, claim
   store, registry, callback or borrowed request crosses it, so each call can
-  go to a primary on another node as it is. relais keeps the node half
-  (`relais::shared_state::node`): for each operation it asks the shared half
+  go to a primary on another node as it is. greenlift keeps the node half
+  (`greenlift::shared_state::node`): for each operation it asks the shared half
   first, then writes the node's ledger, claim file or pointer file, and gives
   the shared hold back once when that local step refuses. An operation with
   no shared half answers "the node decides" (`TicketAnswer::NodeDecides`,
@@ -417,7 +417,7 @@ stderr stay empty: a second exception to "stdout is never empty".
   CLI is a separate binary target: a client implements the trait, never
   `node`.
 - A failed give-back never hides the local answer: a refusal comes back as
-  it is, with one `relais: the shared hold on … could not be given back`
+  it is, with one `greenlift: the shared hold on … could not be given back`
   line on stderr, and a local error comes back as
   `NodeError::Compensation { local, release }`.
   A hold left behind ends by its TTL (tickets) or when a later claim
@@ -426,12 +426,12 @@ stderr stay empty: a second exception to "stdout is never empty".
   promote killed between the shared swap and the local one leaves the
   shared pointer ahead of the node's; the next promote or rollback on that
   node completes it (above).
-- Implement `SharedState` and give its factory to the CLI: public relais
+- Implement `SharedState` and give its factory to the CLI: public greenlift
   builds the implementation in one place, `cli/ctx.rs`, from
   `EXTERNAL_CLIENT` (`None` here), and a private build replaces that one
   line. Library code never builds one itself.
-- Run the suite: build `relais` with `--features conformance` and call
-  `relais::shared_state::conformance::run_all(make)`. It checks what both a
+- Run the suite: build `greenlift` with `--features conformance` and call
+  `greenlift::shared_state::conformance::run_all(make)`. It checks what both a
   single node and a primary must hold: the epoch rises on every acquire, a
   stale epoch is `lease_lost`, a late settle is never refused, a reserve
   beyond a granted slice is refused, a ticket has one holder, an intent is
@@ -451,7 +451,7 @@ stderr stay empty: a second exception to "stdout is never empty".
   1 s (`SHARED_CLAIM_DEADLINE`), then goes on with the defaults or the
   claim files. A client that answers slowly costs every tool call that
   long, so it answers `machine_settings` from its cache (an-t10).
-  `relais::shared_state::fake::FakeState` is the in-memory reference with a
+  `greenlift::shared_state::fake::FakeState` is the in-memory reference with a
   primary's semantics (expiry, degraded mode, a queue).
 - A failure of the node's own files comes back as `node::NodeError`
   (`Shared(SharedStateError)`, `Lock`, `Ledger`, `Claim`, `Registry`,
@@ -463,10 +463,10 @@ stderr stay empty: a second exception to "stdout is never empty".
   the decision for good. `LocalState` holds none: the node's ledger decides.
   The ledger fences a late answer only within one ledger, so a client with
   several answerers adds its own fence (an-t13 owns it). A grant held
-  elsewhere refuses `relais decide` with exit 3; `relais feedback` answers no
+  elsewhere refuses `greenlift decide` with exit 3; `greenlift feedback` answers no
   decision and takes none. The refusal says another answer holds the
   decision and may already be recorded, on this node or another: the grant
-  does not say which, and `relais status` reads this node's ledger only, so
+  does not say which, and `greenlift status` reads this node's ledger only, so
   a salvage recorded on another node does not show there (an-t31; telling
   "answered" from "being answered" needs a grant answer that says so).
   `conformance::run_all_with_clock(make, advance)` runs the lapse check; a
@@ -483,10 +483,10 @@ stderr stay empty: a second exception to "stdout is never empty".
   must end with its seat's lease on the primary (an-t11): a daemon that dies
   before settling leaves it behind, and its successor reserves again.
 - A command builds its state once and hands that instance to every step:
-  `relais run` reads the machine settings and prices, claims and releases
+  `greenlift run` reads the machine settings and prices, claims and releases
   a successor intent, and runs the worker through the one it built, so a
   client that keeps per-instance state releases what it granted.
-  `relais dataset replay` does the same for the effort bounds, the machine
+  `greenlift dataset replay` does the same for the effort bounds, the machine
   settings, the prices and the run (an-t25). Every other command builds one
   too (an-t29): `report` for its import and its routing section, `doctor`
   for its findings, `trust grant` for its read and its write, `install` for
@@ -494,6 +494,6 @@ stderr stay empty: a second exception to "stdout is never empty".
   and `learn cycle` for its settings and the registry pointers. The test
   `every_command_builds_its_shared_state_once` counts the builds per
   function in `src/cli`.
-- The trait still speaks a few relais value types (`MachineSettings`,
+- The trait still speaks a few greenlift value types (`MachineSettings`,
   `MicroUsd`, `RunId`, `Contest`), so a client builds against one exact
-  relais version, as an-t13's build plan pins it.
+  greenlift version, as an-t13's build plan pins it.

@@ -1,4 +1,4 @@
-//! `relais native router-state`'s document (docs/router-protocol.md),
+//! `greenlift native router-state`'s document (docs/router-protocol.md),
 //! assembled from values the caller read: machine settings, the
 //! repository policy, the environment, the ledger's
 //! token totals and the agent definitions. Pure.
@@ -138,9 +138,9 @@ pub struct Inputs<'a> {
     pub session: &'a str,
     pub machine: &'a MachineSettings,
     /// The repository's policy, when the cwd is in a repository with a
-    /// valid `relais.toml`.
+    /// valid `greenlift.toml`.
     pub repo: Option<&'a RepoPolicy>,
-    /// `RELAIS_SESSION_ROUTING`, as read.
+    /// `GREENLIFT_SESSION_ROUTING`, as read.
     pub env_mode: Option<&'a str>,
     /// `(kind, difficulty, total tokens)` of completed tasks.
     pub completed_task_tokens: Vec<(String, u8, u64)>,
@@ -159,8 +159,8 @@ pub struct Inputs<'a> {
 
 /// The environment variable a plugin sets on its `router-state` call to say
 /// it applies a learned adjustment and echoes its `activation_id` through
-/// `router-observe`. A new argv flag would make an older relais exit 2.
-pub const ECHOES_ENV: &str = "RELAIS_ROUTER_ECHOES";
+/// `router-observe`. A new argv flag would make an older greenlift exit 2.
+pub const ECHOES_ENV: &str = "GREENLIFT_ROUTER_ECHOES";
 
 /// The value of [`ECHOES_ENV`] that says it: exactly `activation_id`, or
 /// one item of a comma list. Any other or empty value is unset.
@@ -168,21 +168,21 @@ pub fn echoes_activation(echoes_env: Option<&str>) -> bool {
     echoes_env.is_some_and(|list| list.split(',').any(|item| item.trim() == "activation_id"))
 }
 
-/// The adjustment shape this relais serves (ADR-0018 §6).
+/// The adjustment shape this greenlift serves (ADR-0018 §6).
 pub const ADJUSTMENT_VERSION: i64 = 1;
 
 const RELATIONS: [&str; 2] = ["new_task", "subagent"];
 const BANDS: [&str; 3] = ["d1-2", "d3", "d4-5"];
 
 /// `adjustments` for the active activations, and one line for each row not
-/// served (another version, or a stratum this relais cannot read).
+/// served (another version, or a stratum this greenlift cannot read).
 pub fn adjustments(activations: &[RouterActivation]) -> (Vec<serde_json::Value>, Vec<String>) {
     let mut served = Vec::new();
     let mut skipped = Vec::new();
     for row in activations {
         if row.adjustment_version != ADJUSTMENT_VERSION {
             skipped.push(format!(
-                "router_activations id {} has adjustment_version {}; this relais serves {}; skipped",
+                "router_activations id {} has adjustment_version {}; this greenlift serves {}; skipped",
                 row.id, row.adjustment_version, ADJUSTMENT_VERSION
             ));
             continue;
@@ -193,7 +193,7 @@ pub fn adjustments(activations: &[RouterActivation]) -> (Vec<serde_json::Value>,
             || row.scope.is_empty()
         {
             skipped.push(format!(
-                "router_activations id {} names a stratum this relais cannot read; skipped",
+                "router_activations id {} names a stratum this greenlift cannot read; skipped",
                 row.id
             ));
             continue;
@@ -437,7 +437,9 @@ mod tests {
         assert_eq!(served.len(), 1);
         assert_eq!(served[0]["activation_id"], 3);
         assert_eq!(skipped.len(), 2);
-        assert!(skipped[0].contains("id 1 has adjustment_version 2; this relais serves 1; skipped"));
+        assert!(
+            skipped[0].contains("id 1 has adjustment_version 2; this greenlift serves 1; skipped")
+        );
     }
 
     #[test]

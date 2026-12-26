@@ -123,7 +123,7 @@ impl World {
     }
 
     fn assert_nothing_left(&self) {
-        let salvage = sh(&self.clone, &["branch", "--list", "relais-salvage/*"]);
+        let salvage = sh(&self.clone, &["branch", "--list", "greenlift-salvage/*"]);
         assert_eq!(salvage, "", "no salvage branch");
         let listed = sh(&self.clone, &["worktree", "list", "--porcelain"]);
         assert!(!listed.contains("/scratch/"), "{listed}");
@@ -577,7 +577,7 @@ fn a_pushed_branch_with_no_pr_gets_one_on_either_forge() {
             .find(|c| c.contains("pr create") || c.contains("POST"))
             .expect("created");
         assert!(made.starts_with(create), "{made}");
-        assert!(made.contains("relais tick"), "{made}");
+        assert!(made.contains("greenlift tick"), "{made}");
     }
 }
 
@@ -771,9 +771,9 @@ fn what_a_killed_pass_left_is_removed() {
     let at = left.to_str().expect("utf8");
     sh(
         &world.clone,
-        &["worktree", "add", "-q", "-b", "relais-salvage/x", at],
+        &["worktree", "add", "-q", "-b", "greenlift-salvage/x", at],
     );
-    sh(&world.clone, &["branch", "relais-salvage/orphan"]);
+    sh(&world.clone, &["branch", "greenlift-salvage/orphan"]);
     pass(&world, &stub(), &mut Repository::default(), &[]);
     assert!(!left.exists());
     world.assert_nothing_left();

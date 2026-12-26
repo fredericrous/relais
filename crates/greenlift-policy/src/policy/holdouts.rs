@@ -77,7 +77,7 @@ impl HoldoutSettings {
     /// These settings with the store's declarations for `repo` added: a
     /// machine.toml table of the same name replaces the store's, and a
     /// `{ enabled = false }` table drops it. The result is the one set of
-    /// declarations preflight and `relais plan` look holdouts up in.
+    /// declarations preflight and `greenlift plan` look holdouts up in.
     pub fn with_discovered(&self, repo: &str, discovered: BTreeMap<String, HoldoutDecl>) -> Self {
         let mut effective = self.clone();
         let off = self.disabled.get(repo);

@@ -1,5 +1,5 @@
 //! The Claude Code launcher: the one [`Launcher`] that spawns a process.
-//! It runs `claude -p` (or the program `RELAIS_LAUNCHER` names) in its own
+//! It runs `claude -p` (or the program `GREENLIFT_LAUNCHER` names) in its own
 //! session, with stdout in the launch's result file.
 //!
 //! On Unix the session is detached from the launcher's process tree: a
@@ -23,7 +23,7 @@ use super::{
     LAUNCHER_ENV,
 };
 
-/// The detaching shell: `sh -c DETACH relais-launch <out> <err> <exit>
+/// The detaching shell: `sh -c DETACH greenlift-launch <out> <err> <exit>
 /// <program> <args…>`. A subshell starts the program with stdout in `<out>`
 /// and stderr in `<err>`, prints its pid, lets go of the pipe, waits for it
 /// and writes its exit status to `<exit>`; the outer shell does not wait, so
@@ -91,7 +91,7 @@ impl ClaudeCode {
             command.env(crate::programme::drive::GRANT_ENV, grant);
         }
         command
-            .env("RELAIS_SESSION_ID", &launch.session)
+            .env("GREENLIFT_SESSION_ID", &launch.session)
             .env(DRIVER_ENV, &launch.driver)
             .current_dir(&launch.cwd)
             .stdin(Stdio::null());
@@ -150,7 +150,7 @@ impl ClaudeCode {
         shell
             .arg("-c")
             .arg(DETACH)
-            .arg("relais-launch")
+            .arg("greenlift-launch")
             .args(files)
             .args(args);
         let mut command = environment(shell);
@@ -172,7 +172,7 @@ impl ClaudeCode {
     /// Resumes an existing session detached, as a launch is started (drive-only
     /// t22): `<program> -p <prompt> --resume <session> --output-format json
     /// --permission-mode <mode>`, in `resume.cwd`, stdin `/dev/null`, the
-    /// caller's identity variables removed and `RELAIS_SESSION_ID` set to the
+    /// caller's identity variables removed and `GREENLIFT_SESSION_ID` set to the
     /// session. No `--session-id` and no `-n`: the session keeps its id and
     /// its name. Returns the session's pid.
     #[cfg(unix)]
@@ -189,7 +189,7 @@ impl ClaudeCode {
     fn with_resume_environment(resume: &Resume, command: Command) -> Command {
         let mut command = strip_inherited(command);
         command
-            .env("RELAIS_SESSION_ID", &resume.session)
+            .env("GREENLIFT_SESSION_ID", &resume.session)
             .current_dir(&resume.cwd)
             .stdin(Stdio::null());
         command
@@ -468,12 +468,12 @@ mod tests {
                 .any(|(name, value)| name == crate::programme::drive::PASS_ENV && value.is_none());
             assert!(
                 removed,
-                "RELAIS_DRIVE_PASS must be removed from the session"
+                "GREENLIFT_DRIVE_PASS must be removed from the session"
             );
             let grant_removed = command
                 .get_envs()
                 .any(|(name, value)| name == crate::programme::drive::GRANT_ENV && value.is_none());
-            assert!(grant_removed, "RELAIS_DRIVE_GRANT must be removed");
+            assert!(grant_removed, "GREENLIFT_DRIVE_GRANT must be removed");
         }
     }
 

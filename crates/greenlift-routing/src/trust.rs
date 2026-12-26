@@ -4,7 +4,7 @@
 //! `[trust_repos]` tables.
 //!
 //! A grant is executable authority, so this module never decides to
-//! issue one. `relais trust grant` is run by a person in a shell, or by
+//! issue one. `greenlift trust grant` is run by a person in a shell, or by
 //! the plugin after the person answered its question; no run, recipe or
 //! worker reaches [`grant`] or [`grant_repository`].
 //!
@@ -44,7 +44,7 @@ impl StepKind {
     }
 }
 
-/// One command a grant would let relais run, exactly as it would run.
+/// One command a grant would let greenlift run, exactly as it would run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Step {
     pub profile: String,
@@ -71,7 +71,7 @@ pub struct IntegrationLine {
 /// What a person is shown before granting: every command, the models,
 /// the integrations. The rest of the policy (risk paths, recipes,
 /// execution limits) is hashed into the grant too, but it runs nothing
-/// on its own; `relais.toml` itself is where it is reviewed.
+/// on its own; `greenlift.toml` itself is where it is reviewed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Declaration {
     pub steps: Vec<Step>,
@@ -174,7 +174,7 @@ impl CommandsChanged {
     /// What `run` prints once on stderr: a header, then one line per change.
     pub fn text(&self) -> String {
         let mut out = format!(
-            "relais: commands changed in relais.toml since {}:",
+            "greenlift: commands changed in greenlift.toml since {}:",
             self.since
         );
         for line in &self.lines {
@@ -249,7 +249,7 @@ pub struct Seen {
 
 /// Where the declaration each repository last ran under is kept. A
 /// caller picks the store whose behaviour it needs: [`Recorder`] (what
-/// `relais run` passes) records what it sees, [`Reader`] and
+/// `greenlift run` passes) records what it sees, [`Reader`] and
 /// [`NoHistory`] (what `plan`, `doctor` and a plain `trust show` pass) record
 /// nothing, so looking at a pending change never consumes it; `trust show
 /// --mark-reported` passes [`Recorder`] to consume it on purpose. A replay
@@ -266,7 +266,7 @@ pub struct Recorder<'a>(pub &'a Ledger);
 pub struct Reader<'a>(pub &'a Ledger);
 
 /// No ledger to read, and nothing to record: `plan` on a machine that has
-/// not run relais yet, and a replay, which looks at no pending change.
+/// not run greenlift yet, and a replay, which looks at no pending change.
 pub struct NoHistory;
 
 fn seen_in(ledger: &Ledger, repo_key: &str) -> Result<Option<Seen>, String> {
@@ -442,7 +442,7 @@ pub enum RecordedOn {
     SharedPrimary,
 }
 
-/// What `relais trust show` reports.
+/// What `greenlift trust show` reports.
 #[derive(Debug, Clone, Serialize)]
 pub struct Shown {
     pub grant_key: String,
@@ -539,7 +539,7 @@ impl std::fmt::Display for GrantError {
             }
             GrantError::LockTimeout(path) => write!(
                 f,
-                "{} is held by another relais for more than {}s; try again",
+                "{} is held by another greenlift for more than {}s; try again",
                 path.display(),
                 LOCK_WAIT.as_secs()
             ),
@@ -571,8 +571,8 @@ const MACHINE_FILE_MODE: u32 = 0o600;
 /// Add `[trust."<key>"]` to the machine settings at `path`, creating the
 /// file (and its directory) when there is none, through [`edit_machine`].
 ///
-/// Internal to relais's shared state, its one caller: not a stable interface.
-// holds-until: 2027-03-01 — pub only for relais's shared_state; the writers then sit behind that seam and go back to pub(crate)
+/// Internal to greenlift's shared state, its one caller: not a stable interface.
+// holds-until: 2027-03-01 — pub only for greenlift's shared_state; the writers then sit behind that seam and go back to pub(crate)
 #[doc(hidden)]
 pub fn grant(path: &Path, key: &str, record: &TrustGrant) -> Result<Granted, GrantError> {
     let written = edit_machine(path, |text, current| {
@@ -592,8 +592,8 @@ pub fn grant(path: &Path, key: &str, record: &TrustGrant) -> Result<Granted, Gra
 /// repository is trusted once (ADR-0007). Through [`edit_machine`], so
 /// under the lock, atomic, and 0600 for a new file.
 ///
-/// Internal to relais's shared state, its one caller: not a stable interface.
-// holds-until: 2027-03-01 — pub only for relais's shared_state; the writers then sit behind that seam and go back to pub(crate)
+/// Internal to greenlift's shared state, its one caller: not a stable interface.
+// holds-until: 2027-03-01 — pub only for greenlift's shared_state; the writers then sit behind that seam and go back to pub(crate)
 #[doc(hidden)]
 pub fn grant_repository(
     path: &Path,
@@ -613,7 +613,7 @@ pub fn grant_repository(
     })
 }
 
-/// The one way relais rewrites machine.toml: `trust grant` and
+/// The one way greenlift rewrites machine.toml: `trust grant` and
 /// `native router-envelope` both go through it.
 ///
 /// Read, edit, validate and rename happen under an exclusive lock on a
@@ -690,8 +690,8 @@ fn existing_mode(path: &Path) -> u32 {
 /// `text` with one more `[<section>."<key>"]` table, everything else as it
 /// was.
 ///
-/// Internal to relais's shared state, its one caller: not a stable interface.
-// holds-until: 2027-03-01 — pub only for relais's shared_state; the writers then sit behind that seam and go back to pub(crate)
+/// Internal to greenlift's shared state, its one caller: not a stable interface.
+// holds-until: 2027-03-01 — pub only for greenlift's shared_state; the writers then sit behind that seam and go back to pub(crate)
 #[doc(hidden)]
 pub fn add_grant_to(
     text: &str,
@@ -725,7 +725,7 @@ pub fn add_grant_to(
     Ok(doc.to_string())
 }
 
-/// What `relais trust holdouts` prints for one review, line by line. Every
+/// What `greenlift trust holdouts` prints for one review, line by line. Every
 /// line that carries store text is escaped ([`escape_display`]): a long
 /// review is confirmed in a terminal, so a control character or an escape
 /// sequence in a store script must not erase or redraw a line the person is
@@ -758,7 +758,7 @@ pub fn holdout_review_lines(
             | greenlift_admission::holdout::ConfirmationState::Changed
     ) {
         lines.push(format!(
-            "  accept: relais trust holdouts --accept {} --sha {} --fingerprint {}",
+            "  accept: greenlift trust holdouts --accept {} --sha {} --fingerprint {}",
             shown(&review.name),
             shown(review.store_sha.as_deref().unwrap_or_default()),
             shown(review.fingerprint.as_deref().unwrap_or_default())
@@ -800,7 +800,7 @@ mod tests {
         TrustGrant {
             granted_at: "2026-10-07".into(),
             reviewed_by: "a person (in session)".into(),
-            note: Some("granted by relais trust grant".into()),
+            note: Some("granted by greenlift trust grant".into()),
             repo: Some("git@example.com:o/r.git".into()),
         }
     }
@@ -1020,9 +1020,9 @@ timeout_seconds = 300
         let change = observe(&store, "r", &changed).unwrap().expect("a change");
         assert_eq!(change.since, "2026-10-01");
         assert_eq!(change.lines, ["+ added check cargo test [default]"]);
-        assert!(change
-            .text()
-            .starts_with("relais: commands changed in relais.toml since 2026-10-01:\n  + added"));
+        assert!(change.text().starts_with(
+            "greenlift: commands changed in greenlift.toml since 2026-10-01:\n  + added"
+        ));
         assert_eq!(observe(&store, "r", &changed).unwrap(), None);
     }
 

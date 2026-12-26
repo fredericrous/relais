@@ -137,7 +137,7 @@ export const edit = (file: string, agentId?: string) => ({
 
 export const bash = (command: string, agentId?: string) => ({ tool: 'Bash', command, ...(agentId ? { agentId } : {}) })
 
-// The records sent through `relais native router-observe`, in order.
+// The records sent through `greenlift native router-observe`, in order.
 export const observed = (engine: Engine, kind?: string) =>
   nativeCalls(engine.calls, 'router-observe')
     .flatMap(c => c.payload.records)

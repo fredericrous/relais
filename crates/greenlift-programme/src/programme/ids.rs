@@ -30,7 +30,7 @@ pub const MAX_TRIES: u32 = 20;
 const PUSH_DEADLINE: Duration = Duration::from_secs(60);
 
 /// The environment variable that seeds the draw, for tests.
-pub const SEED_VARIABLE: &str = "RELAIS_ID_SEED";
+pub const SEED_VARIABLE: &str = "GREENLIFT_ID_SEED";
 
 /// A seeded generator when `seed` is given, else one from the OS.
 pub fn generator(seed: Option<&str>) -> StdRng {
@@ -361,10 +361,10 @@ fn empty_tree(repo: &Path) -> Result<String, Failure> {
 fn commit_record(repo: &Path, tree: &str, message: &str) -> Result<String, Failure> {
     let output = git_command(repo)
         .args(["commit-tree", tree, "-m", message])
-        .env("GIT_AUTHOR_NAME", "relais")
-        .env("GIT_AUTHOR_EMAIL", "relais@localhost")
-        .env("GIT_COMMITTER_NAME", "relais")
-        .env("GIT_COMMITTER_EMAIL", "relais@localhost")
+        .env("GIT_AUTHOR_NAME", "greenlift")
+        .env("GIT_AUTHOR_EMAIL", "greenlift@localhost")
+        .env("GIT_COMMITTER_NAME", "greenlift")
+        .env("GIT_COMMITTER_EMAIL", "greenlift@localhost")
         .env("GIT_CONFIG_COUNT", "1")
         .env("GIT_CONFIG_KEY_0", "commit.gpgsign")
         .env("GIT_CONFIG_VALUE_0", "false")

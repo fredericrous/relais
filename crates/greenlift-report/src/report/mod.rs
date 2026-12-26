@@ -43,7 +43,7 @@ use greenlift_core::money::{CostCompleteness, MicroUsd};
 use greenlift_ledger::{DecisionRecord, PhaseCost};
 
 /// Bumped whenever a top-level `Report` key is added, renamed or removed
-/// (this task added `enforcement`, the same summary `relais coordinator
+/// (this task added `enforcement`, the same summary `greenlift coordinator
 /// status` prints, so its JSON agrees with the sentence a person sees),
 /// so a downstream parser can tell an old shape from a new one instead of
 /// guessing from key presence. 9: `never_shipped_tasks`. 10:
@@ -133,7 +133,7 @@ pub struct TaskLine {
     /// still owed a label for.
     pub pending_feedback: bool,
     /// The task's accepted run — when it has one — was judged by a
-    /// person's `relais decide --answer approve`, not by relais's own
+    /// person's `greenlift decide --answer approve`, not by greenlift's own
     /// checks and review. Meaningless when `accepted` is `false`.
     pub accepted_by_person: bool,
 }
@@ -149,14 +149,14 @@ pub struct Report {
     /// runs whose task's `latest_outcome` is `reverted`. A task with no
     /// feedback recorded counts as standing — absence of feedback is
     /// never a negative label. The outcomes table's first reader: this
-    /// is the only place `relais report` looks at it.
+    /// is the only place `greenlift report` looks at it.
     pub standing: usize,
     pub total_cost: MicroUsd,
     pub cost_per_accepted: Option<MicroUsd>,
     pub acceptance_rate: Option<f64>,
     /// Runs whose outcome is owed to a person rather than settled by the
     /// runner and has not yet been answered: a run whose decision row is
-    /// still open. A run that `relais decide` has answered is settled,
+    /// still open. A run that `greenlift decide` has answered is settled,
     /// whatever state it is terminal in — `revise` and `abandon` leave
     /// it where it was on purpose — so counting states here would report
     /// answered runs as waiting and contradict the open-decision list
@@ -183,26 +183,26 @@ pub struct Report {
     /// or miss an unknown one.
     pub task_cost_completeness: CostCompleteness,
     pub accepted_tasks: usize,
-    /// `accepted_tasks` judged by relais's own checks and review
+    /// `accepted_tasks` judged by greenlift's own checks and review
     /// (`Reason::ChecksAndReviewPassed`) — the part of `accepted_tasks`
-    /// that was never a person's own answer. `accepted_tasks_by_relais +
+    /// that was never a person's own answer. `accepted_tasks_by_greenlift +
     /// accepted_tasks_by_person == accepted_tasks` always; printed
     /// separately because a count that mixed the two would say nothing
-    /// about how much of the primary metric's denominator relais itself
+    /// about how much of the primary metric's denominator greenlift itself
     /// vouched for.
-    pub accepted_tasks_by_relais: usize,
-    /// `accepted_tasks` judged by a person's `relais decide --answer
+    pub accepted_tasks_by_greenlift: usize,
+    /// `accepted_tasks` judged by a person's `greenlift decide --answer
     /// approve` instead — most often a mandatory human-sign-off
     /// criterion's own answer (SPEC §10).
     pub accepted_tasks_by_person: usize,
     pub standing_tasks: usize,
     /// Tasks whose accepted change a person marked never shipped
-    /// (`relais feedback --outcome not-shipped`): out of
+    /// (`greenlift feedback --outcome not-shipped`): out of
     /// `accepted_tasks` and `standing_tasks`, not a regression, cost
     /// still in the numerator. Printed so the exclusion is visible.
     pub never_shipped_tasks: usize,
     /// Total cost of every run of every in-window task, whatever its
-    /// outcome, divided by `accepted_tasks` — both relais's own and a
+    /// outcome, divided by `accepted_tasks` — both greenlift's own and a
     /// person's — the primary metric (SPEC §11), denominated in tasks
     /// rather than runs so a task retried to acceptance is not counted
     /// as multiple cheaper successes.
@@ -240,18 +240,18 @@ pub struct Report {
     /// Per pipeline step and model, how often it ran and how often it caught
     /// what it guards against (decisions ADR-0042); ledger facts only.
     pub harness: HarnessReport,
-    /// The settles relais answered itself and how their successors ended
+    /// The settles greenlift answered itself and how their successors ended
     /// (ADR-0011); classified from the successor intents, never from notes.
     pub auto_settled: AutoSettled,
     /// What holdouts caught and leaked over the window's runs (ADR-0045
     /// phase 4): the runs that named one, the catches and the exposures.
     pub holdouts: HoldoutsReport,
-    /// The same enforcement summary `relais coordinator status` prints,
+    /// The same enforcement summary `greenlift coordinator status` prints,
     /// carried as structured data (SPEC §23) so a later tool reading this
     /// report's JSON is never told something the coordinator disagrees
     /// with. `runs_report` itself never touches a coordinator socket —
     /// it stays a pure function of the ledger — so this defaults to
-    /// [`EnforcementReport::observed`]; `relais report`'s CLI layer
+    /// [`EnforcementReport::observed`]; `greenlift report`'s CLI layer
     /// overwrites it with a live snapshot when one is reachable.
     pub enforcement: EnforcementReport,
     /// What the orchestrating Claude Code session itself spent (SPEC
@@ -261,7 +261,7 @@ pub struct Report {
     pub orchestration: OrchestrationSummary,
     /// The primary metric with orchestration spend folded in, labelled
     /// an upper bound (SPEC §11): one orchestrating session can do work
-    /// unrelated to relais runs too, so this over-states what an
+    /// unrelated to greenlift runs too, so this over-states what an
     /// accepted change cost, where [`Report::cost_per_accepted_task`]
     /// under-states it by leaving orchestration out entirely.
     pub cost_per_accepted_task_with_orchestration: Option<MicroUsd>,
@@ -273,21 +273,21 @@ pub struct Report {
     pub observational: Option<String>,
     /// The session router's spend (SPEC §30): cost per completed task in
     /// routed sessions against held-out ones. `runs_report` leaves it
-    /// `None`; `relais report` fills it from the router's tables and
+    /// `None`; `greenlift report` fills it from the router's tables and
     /// `[pricing]`, and it stays `None` when no routed task started in
     /// the window.
     pub session_routing: Option<greenlift_routing::router::report::SessionRoutingReport>,
     /// What the learning loop did (SPEC §17). `runs_report` leaves it
-    /// `None`; `relais report` fills it from the ledger and the registry,
+    /// `None`; `greenlift report` fills it from the ledger and the registry,
     /// always: with nothing learned it is a sentence saying why.
     pub learning: Option<greenlift_routing::learn::summary::LearningReport>,
     /// The plan-review panel's reviewers, per class. `runs_report` leaves
-    /// it `None`; `relais report` fills it from the ledger, always: with
+    /// it `None`; `greenlift report` fills it from the ledger, always: with
     /// nothing ingested it is the empty state.
     pub review_outcomes: Option<ReviewerReport>,
     /// Per check label, how long it ran and waited for admission, split by
     /// whether the outcome was reused (t09). `runs_report` leaves it `None`;
-    /// `relais report` fills it from `check_timings`.
+    /// `greenlift report` fills it from `check_timings`.
     pub check_timings: Option<Vec<greenlift_ledger::CheckTimingStats>>,
 }
 
@@ -312,7 +312,7 @@ impl OrchestrationSummary {
     }
 }
 
-/// The same enforcement summary `relais coordinator status` prints (SPEC
+/// The same enforcement summary `greenlift coordinator status` prints (SPEC
 /// §23), carried as structured data: the counts by
 /// [`greenlift_admission::admission::DispatchSource`] the sentence is computed from,
 /// alongside the sentence itself, so a later reader never has to
@@ -381,7 +381,7 @@ pub fn completeness_label(completeness: CostCompleteness) -> &'static str {
 #[cfg(test)]
 mod tests {
 
-    /// The default every `relais report` starts from, and the one that
+    /// The default every `greenlift report` starts from, and the one that
     /// shipped contradicting itself: with no coordinator reachable the
     /// summary says nothing is capped, so its sentence must not go on to
     /// describe the caps. This is the path a report takes whenever no
@@ -527,7 +527,7 @@ mod tests {
                 accepted_by_person: false,
             }],
             accepted_tasks: 1,
-            accepted_tasks_by_relais: 1,
+            accepted_tasks_by_greenlift: 1,
             accepted_tasks_by_person: 0,
             standing_tasks: 1,
             never_shipped_tasks: 0,
@@ -878,7 +878,7 @@ mod tests {
                 "accepted",
                 "accepted_tasks",
                 "accepted_tasks_by_person",
-                "accepted_tasks_by_relais",
+                "accepted_tasks_by_greenlift",
                 "auto_settled",
                 "backfilled_tasks",
                 "check_timings",
@@ -1072,9 +1072,9 @@ mod tests {
     /// worktree writes an `accepted -> accepted` row whose reason is
     /// `worktree_retired`. Every person-approved run whose tree had been
     /// retired — which is every one of them, since retirement follows
-    /// acceptance — was therefore reported as accepted by relais.
+    /// acceptance — was therefore reported as accepted by greenlift.
     /// Measured live: two runs approved by hand, the report said
-    /// "judged by relais: 5, judged by a person: 1".
+    /// "judged by greenlift: 5, judged by a person: 1".
     #[test]
     fn a_retired_worktree_does_not_disguise_a_person_approved_run() {
         let dir = temp_dir("retired-person-approved");
@@ -1133,17 +1133,17 @@ mod tests {
             after.accepted_tasks_by_person, 1,
             "retiring the worktree does not change who approved the run: {after:?}"
         );
-        assert_eq!(after.accepted_tasks_by_relais, 0, "{after:?}");
+        assert_eq!(after.accepted_tasks_by_greenlift, 0, "{after:?}");
         assert_eq!(
             after.accepted_tasks,
-            after.accepted_tasks_by_relais + after.accepted_tasks_by_person,
+            after.accepted_tasks_by_greenlift + after.accepted_tasks_by_person,
             "the two routes always add up to the whole: {after:?}"
         );
         std::fs::remove_dir_all(&dir).ok();
     }
 
     /// An answered run is settled, whatever state it is terminal in.
-    /// `relais decide --answer revise` moves the run to `cancelled` — a
+    /// `greenlift decide --answer revise` moves the run to `cancelled` — a
     /// person's answer ends the run they answered — so a count by STATE
     /// agrees with the open-decision list right below it, which —
     /// correctly — shows nothing once the run is answered.
@@ -1205,7 +1205,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
-    /// A usage event now says which phase spent the money: `relais
+    /// A usage event now says which phase spent the money: `greenlift
     /// report` prints the breakdown beneath the run's own cost line, and
     /// a run whose reviewer cost more than its worker says so — the
     /// review is not folded silently into an undifferentiated total.
@@ -1479,8 +1479,8 @@ mod tests {
     /// #118: the same task `feedback_task_finds_a_run_the_only_acceptance_was_a_persons_salvage`
     /// (`main.rs`) builds — one run answered `needs_review` -> `revise`
     /// (cancelled, no acceptance), a second run `failed` and then
-    /// salvaged — must read as accepted here too, so `relais feedback
-    /// --task` and `relais report` agree on the same task.
+    /// salvaged — must read as accepted here too, so `greenlift feedback
+    /// --task` and `greenlift report` agree on the same task.
     #[test]
     fn a_task_whose_only_acceptance_is_a_persons_salvage_is_counted_accepted() {
         let dir = temp_dir("salvage-task-report");
@@ -3305,7 +3305,7 @@ mod tests {
     }
 
     #[test]
-    fn auto_settled_counts_relais_settles_by_intent_not_by_note() {
+    fn auto_settled_counts_greenlift_settles_by_intent_not_by_note() {
         use greenlift_ledger::Actor;
         let dir = temp_dir("auto-settled");
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
@@ -3313,7 +3313,7 @@ mod tests {
         settled_by(
             &ledger,
             "t",
-            Actor::Relais,
+            Actor::Greenlift,
             "scope_widened_small",
             &["a/tests/x.rs"],
             State::Accepted,
@@ -3321,7 +3321,7 @@ mod tests {
         settled_by(
             &ledger,
             "s",
-            Actor::Relais,
+            Actor::Greenlift,
             "scope_widened_for_tests",
             &["src/lib.rs"],
             State::Failed,
@@ -3329,7 +3329,7 @@ mod tests {
         settled_by(
             &ledger,
             "v",
-            Actor::Relais,
+            Actor::Greenlift,
             "anything",
             &[],
             State::NeedsReview,

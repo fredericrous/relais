@@ -10,7 +10,7 @@ import { nativeCalls, scriptedEngine, settle, spawnLine, startedRun, turn } from
 const result = (stdout: string, exitCode = 0) => ({ exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false })
 
 const ev = (run: string, seq: number, event: Record<string, unknown>) => ({
-  relais: 'event',
+  greenlift: 'event',
   run,
   seq,
   at: `2026-10-06T11:00:0${seq}Z`,
@@ -62,27 +62,27 @@ test('statusOf never returns another session’s run unless asked by id, and the
     }
     return result(JSON.stringify(timelineOf('run-other', { state: 'accepted', session: 'session-2' })))
   }
-  const list = JSON.parse((await $.tool.call({ tool: 'mcp__relais__status' })).result)
+  const list = JSON.parse((await $.tool.call({ tool: 'mcp__greenlift__status' })).result)
   expect(list.runs.map((r: any) => r.run)).toEqual(['run-mine'])
-  const asked = JSON.parse((await $.tool.call({ tool: 'mcp__relais__status', run: 'run-other' })).result)
+  const asked = JSON.parse((await $.tool.call({ tool: 'mcp__greenlift__status', run: 'run-other' })).result)
   expect(asked[0].run).toBe('run-other')
   expect(asked[0].foreign).toBe(true)
   expect(asked[0].session).toBe('session-2')
-  const again = JSON.parse((await $.tool.call({ tool: 'mcp__relais__status' })).result)
+  const again = JSON.parse((await $.tool.call({ tool: 'mcp__greenlift__status' })).result)
   expect(again.runs.map((r: any) => r.run)).toEqual(['run-mine'])
   expect(list.runs[0].foreign).toBeUndefined()
 })
 
 test('statusOf refreshes a live model from the ledger before it replies', async ($: any, on: any) => {
   const engine = await startedRun($, on)
-  engine.stream.push('stdout', JSON.stringify(ev('run-live', 0, { kind: 'phase', state: 'running', reason: 'x', detail: {} })) .replace('"relais":"event"', '"relais":"event"') + '\n')
+  engine.stream.push('stdout', JSON.stringify(ev('run-live', 0, { kind: 'phase', state: 'running', reason: 'x', detail: {} })) .replace('"greenlift":"event"', '"greenlift":"event"') + '\n')
   await settle(engine)
   engine.script.runResult = (argv: string[]) =>
     argv[2] === 'status' ? result(JSON.stringify(timelineOf('run-live', { state: 'interrupted', reason: 'its driver is gone' }))) : result('')
   // The list reply refreshes it first, then the reply by id shows the reason.
-  const list = JSON.parse((await $.tool.call({ tool: 'mcp__relais__status' })).result)
+  const list = JSON.parse((await $.tool.call({ tool: 'mcp__greenlift__status' })).result)
   expect(list.runs[0].outcome).toBe('interrupted')
-  const [run] = JSON.parse((await $.tool.call({ tool: 'mcp__relais__status', run: 'run-live' })).result)
+  const [run] = JSON.parse((await $.tool.call({ tool: 'mcp__greenlift__status', run: 'run-live' })).result)
   expect(run.outcome.state).toBe('interrupted')
   expect(run.outcome.reason).toBe('its driver is gone')
 })
@@ -90,7 +90,7 @@ test('statusOf refreshes a live model from the ledger before it replies', async 
 test('status refuses an offset that is not a whole number of at least 0', async ($: any, on: any) => {
   await startedRun($, on)
   for (const offset of [-1, 1.5, '10']) {
-    const reply = await $.tool.call({ tool: 'mcp__relais__status', offset })
+    const reply = await $.tool.call({ tool: 'mcp__greenlift__status', offset })
     expect(reply.deny).toContain('offset')
   }
 })
@@ -100,20 +100,20 @@ test('the cancel tool runs native cancel with --run and --session and returns it
   await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
   await settle(engine)
   engine.script.runResult = (argv: string[]) => (argv[2] === 'cancel' ? result('run run-x cancelled\n') : result(''))
-  const reply = await $.tool.call({ tool: 'mcp__relais__cancel', run: 'run-x' })
+  const reply = await $.tool.call({ tool: 'mcp__greenlift__cancel', run: 'run-x' })
   const [call] = nativeCalls(engine.calls, 'cancel')
-  expect(call.argv).toEqual(['relais', 'native', 'cancel', '--run', 'run-x', '--session', 'session-1'])
+  expect(call.argv).toEqual(['greenlift', 'native', 'cancel', '--run', 'run-x', '--session', 'session-1'])
   expect(reply.result).toContain('run run-x cancelled')
   expect(reply.result).toContain('exit status: 0')
 })
 
 test('a cancelled run’s dispatches are stopped in the store: no late stopped is sent', async ($: any, on: any) => {
   const engine = await startedRun($, on)
-  engine.stream.push('stdout', JSON.stringify({ relais: 'event', run: 'run-c', seq: 0, at: '2026-10-06T12:00:00Z', event: { kind: 'phase', state: 'running', reason: 'x', detail: {} } }) + '\n')
+  engine.stream.push('stdout', JSON.stringify({ greenlift: 'event', run: 'run-c', seq: 0, at: '2026-10-06T12:00:00Z', event: { kind: 'phase', state: 'running', reason: 'x', detail: {} } }) + '\n')
   engine.stream.push('stdout', spawnLine('d1'))
   await settle(engine)
   engine.script.runResult = (argv: string[]) => (argv[2] === 'cancel' ? result('run run-c cancelled\n') : result(''))
-  await $.tool.call({ tool: 'mcp__relais__cancel', run: 'run-c' })
+  await $.tool.call({ tool: 'mcp__greenlift__cancel', run: 'run-c' })
   // A turn makes the agent's end an end: without one, nothing is sent
   // either way and the test could not tell the two cases apart.
   await $.turn.complete(turn('agent-1', { input_tokens: 1, output_tokens: 1 }))
@@ -125,12 +125,12 @@ test('a cancelled run’s dispatches are stopped in the store: no late stopped i
 
 test('a cancel still pending leaves the dispatches open: the driver still gets its stopped', async ($: any, on: any) => {
   const engine = await startedRun($, on)
-  engine.stream.push('stdout', JSON.stringify({ relais: 'event', run: 'run-c', seq: 0, at: '2026-10-06T12:00:00Z', event: { kind: 'phase', state: 'running', reason: 'x', detail: {} } }) + '\n')
+  engine.stream.push('stdout', JSON.stringify({ greenlift: 'event', run: 'run-c', seq: 0, at: '2026-10-06T12:00:00Z', event: { kind: 'phase', state: 'running', reason: 'x', detail: {} } }) + '\n')
   engine.stream.push('stdout', spawnLine('d1'))
   await settle(engine)
   engine.script.runResult = (argv: string[]) =>
     argv[2] === 'cancel' ? result('cancel requested; the driver has not ended yet\n') : result('')
-  await $.tool.call({ tool: 'mcp__relais__cancel', run: 'run-c' })
+  await $.tool.call({ tool: 'mcp__greenlift__cancel', run: 'run-c' })
   // A turn makes the agent's end an end: without one, nothing is sent
   // either way and the test could not tell the two cases apart.
   await $.turn.complete(turn('agent-1', { input_tokens: 1, output_tokens: 1 }))
@@ -149,7 +149,7 @@ test('onTurn sends the dispatch’s cumulative usage to native usage', async ($:
   await settle(engine)
   const sent = nativeCalls(engine.calls, 'usage')
   expect(sent.length).toBe(2)
-  expect(sent[1].argv).toEqual(['relais', 'native', 'usage', '--dispatch', 'd1'])
+  expect(sent[1].argv).toEqual(['greenlift', 'native', 'usage', '--dispatch', 'd1'])
   expect(sent[1].payload.agent).toBe('agent-1')
   expect(sent[1].payload.turns).toBe(2)
   expect(sent[1].payload.usage.input_tokens).toBe(120)
@@ -166,7 +166,7 @@ test('formatCost shows unpriced (<model>) when the cost event carries an unprice
 })
 
 test('a long reason wraps at a word boundary within 80 columns', () => {
-  const reason = 'run run-x interrupted: its driver (pid 4242) is gone; the worktree is kept, `relais resume --retire run-x` removes it'
+  const reason = 'run run-x interrupted: its driver (pid 4242) is gone; the worktree is kept, `greenlift resume --retire run-x` removes it'
   const rows = wrapWords(reason, 80, '        ')
   expect(rows.length).toBeGreaterThan(1)
   for (const row of rows) expect(row.length).toBeLessThanOrEqual(80)
@@ -200,7 +200,7 @@ test('a run whose decision is still open keeps its needs_review state', () => {
   expect(models['run-a'].outcome?.answer).toBeUndefined()
 })
 
-const doneLine = (run: string, outcome: string) => JSON.stringify({ relais: 'done', run, outcome }) + '\n'
+const doneLine = (run: string, outcome: string) => JSON.stringify({ greenlift: 'done', run, outcome }) + '\n'
 
 test('statusOf refreshes a model that awaits a person and replies with the answered state', async ($: any, on: any) => {
   const engine = await startedRun($, on)
@@ -212,9 +212,9 @@ test('statusOf refreshes a model that awaits a person and replies with the answe
       ? result(JSON.stringify(timelineOf('run-nr', { state: 'accepted_by_person', decision: salvaged }, reviewEvents('run-nr'))))
       : result('')
   const before = nativeCalls(engine.calls, 'status').length
-  const [run] = JSON.parse((await $.tool.call({ tool: 'mcp__relais__status', run: 'run-nr' })).result)
+  const [run] = JSON.parse((await $.tool.call({ tool: 'mcp__greenlift__status', run: 'run-nr' })).result)
   const calls = nativeCalls(engine.calls, 'status').slice(before)
-  expect(calls.some((c: any) => c.argv.join(' ') === 'relais native status --run run-nr')).toBe(true)
+  expect(calls.some((c: any) => c.argv.join(' ') === 'greenlift native status --run run-nr')).toBe(true)
   expect(run.phase).toBe('accepted_by_person')
   expect(run.outcome.state).toBe('accepted_by_person')
   expect(run.outcome.answer.resolution).toBe('decision_salvaged')
@@ -230,7 +230,7 @@ test('statusOf does not refresh a terminal model that awaits no person', async (
   // successor intents is a different call.
   const aboutRuns = () => nativeCalls(engine.calls, 'status').filter(c => c.argv.includes('--run')).length
   const before = aboutRuns()
-  const [run] = JSON.parse((await $.tool.call({ tool: 'mcp__relais__status', run: 'run-ok' })).result)
+  const [run] = JSON.parse((await $.tool.call({ tool: 'mcp__greenlift__status', run: 'run-ok' })).result)
   expect(run.outcome.state).toBe('accepted')
   expect(aboutRuns()).toBe(before)
 })
@@ -285,9 +285,9 @@ test('status requests are coalesced to one in flight per run, with a 5 s timeout
   engine.script.runResult = (argv: string[]) =>
     argv[2] === 'status' ? result(JSON.stringify(withCost('run-live', 3, 300))) : result('')
   await Promise.all([
-    $.tool.call({ tool: 'mcp__relais__status' }),
-    $.tool.call({ tool: 'mcp__relais__status' }),
-    $.tool.call({ tool: 'mcp__relais__status' }),
+    $.tool.call({ tool: 'mcp__greenlift__status' }),
+    $.tool.call({ tool: 'mcp__greenlift__status' }),
+    $.tool.call({ tool: 'mcp__greenlift__status' }),
   ])
   const calls = nativeCalls(engine.calls, 'status').filter((c: any) => c.argv.includes('run-live'))
   expect(calls.length).toBe(1)
@@ -299,7 +299,7 @@ const twentyRuns = () =>
   Array.from({ length: 20 }, (_, i) => {
     const run = `run-${String(i).padStart(2, '0')}`
     const at = `2026-10-06T11:${String(i).padStart(2, '0')}:00Z`
-    const events = [{ relais: 'event', run, seq: 0, at, event: { kind: 'phase', state: 'running', reason: 'worker_dispatched', detail: {} } }]
+    const events = [{ greenlift: 'event', run, seq: 0, at, event: { kind: 'phase', state: 'running', reason: 'worker_dispatched', detail: {} } }]
     return timelineOf(run, { state: i < 12 ? 'running' : 'accepted', session: 'session-1' }, events)
   })
 
@@ -317,7 +317,7 @@ const listTwenty = async ($: any, on: any) => {
 
 test('status without run is a bounded summary: 10 entries, live first, more and waiting counted', async ($: any, on: any) => {
   await listTwenty($, on)
-  const text = (await $.tool.call({ tool: 'mcp__relais__status' })).result
+  const text = (await $.tool.call({ tool: 'mcp__greenlift__status' })).result
   expect(new TextEncoder().encode(text).length).toBeLessThanOrEqual(6144)
   const reply = JSON.parse(text)
   expect(reply.runs.length).toBe(10)
@@ -334,7 +334,7 @@ test('status pages with offset: every run once, each page bounded, next_offset a
   let offset: number | undefined = 0
   let pages = 0
   while (offset !== undefined) {
-    const text = (await $.tool.call({ tool: 'mcp__relais__status', offset })).result
+    const text = (await $.tool.call({ tool: 'mcp__greenlift__status', offset })).result
     expect(new TextEncoder().encode(text).length).toBeLessThanOrEqual(6144)
     const reply = JSON.parse(text)
     seen.push(...reply.runs.map((r: any) => r.run))
@@ -350,7 +350,7 @@ test('status pages with offset: every run once, each page bounded, next_offset a
 
 test('status with run still carries phases, decisions, stderr and outcome', async ($: any, on: any) => {
   await listTwenty($, on)
-  const [reply] = JSON.parse((await $.tool.call({ tool: 'mcp__relais__status', run: 'run-15' })).result)
+  const [reply] = JSON.parse((await $.tool.call({ tool: 'mcp__greenlift__status', run: 'run-15' })).result)
   expect(reply.run).toBe('run-15')
   expect(Array.isArray(reply.phases)).toBe(true)
   expect(Array.isArray(reply.decisions)).toBe(true)

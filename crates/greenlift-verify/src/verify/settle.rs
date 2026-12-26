@@ -23,7 +23,7 @@ use super::{
 /// failing check and needs no separate gap, and preflight already
 /// refuses a name no profile defines, so that branch here is defensive.
 /// A human sign-off is unmet unless `signoffs` names this criterion's own
-/// id — `relais decide --answer approve --criterion <id>` is the only
+/// id — `greenlift decide --answer approve --criterion <id>` is the only
 /// writer of that set (SPEC §10); nothing else can clear this gap, so a
 /// mandatory criterion asking for one can never be silently waived.
 ///
@@ -209,7 +209,7 @@ pub enum MissingEvidence {
     GateNotCovered { gate: String },
     /// `amont attest covered` could not be asked at all: amont is
     /// absent, too old to have the subcommand, or failed some other way.
-    /// The cause relais actually observed, never guessed.
+    /// The cause greenlift actually observed, never guessed.
     GateUnavailable { gate: String, detail: String },
     /// A holdout criterion (ADR-0045) with no run on record; defensive,
     /// since every resolved holdout is run at verification.
@@ -392,7 +392,7 @@ fn find_named_test(
 /// The criterion id inside an ALREADY-STORED sign-off gap sentence, or
 /// `None` when the sentence is some other gap.
 ///
-/// This exists for one reader: `relais decide`, which must decide
+/// This exists for one reader: `greenlift decide`, which must decide
 /// whether a sign-off has since cleared a gap recorded in a transition
 /// detail frozen months ago. That detail holds prose and nothing else,
 /// so the prose is parsed — by the exact inverse of
@@ -664,7 +664,7 @@ pub struct Attestations<'a> {
 /// A review, or a bare string with no evidence declared, is met exactly
 /// when the report as a whole is accepted, because nothing here can
 /// isolate one test's result inside a command that runs many. An LLM
-/// review is still accepted when the checks pass: relais reports what it
+/// review is still accepted when the checks pass: greenlift reports what it
 /// knows (the evidence was not independent) rather than inventing a
 /// stricter rule than the contract asked for (SPEC §10).
 ///
@@ -684,7 +684,7 @@ pub struct Attestations<'a> {
 /// A human sign-off is the one kind that passing checks cannot settle,
 /// because it is not a claim about the code: it is met exactly when
 /// `signoffs` names this criterion's own id, recorded by nothing but
-/// `relais decide --answer approve --criterion <id>` (SPEC §10). Reading
+/// `greenlift decide --answer approve --criterion <id>` (SPEC §10). Reading
 /// it off `accepted` would report a sign-off nobody gave.
 ///
 /// An amont gate is settled the same way: met exactly when
@@ -788,7 +788,7 @@ pub fn settle_acceptance(
 /// The `mandatory_evidence_independence` a set of already-settled
 /// criteria imply, taken together (SPEC §10): every mandatory
 /// criterion's evidence independent, none of it, or a mix. Shared by
-/// [`settle_acceptance`] and `relais decide`'s receipt re-seal, so
+/// [`settle_acceptance`] and `greenlift decide`'s receipt re-seal, so
 /// recomputing this after a sign-off is recorded is the same
 /// computation the receipt was built with the first time, not a second
 /// one that could drift from it.
@@ -1115,7 +1115,7 @@ mod tests {
     }
 
     /// `AcceptanceGap::message` is the only writer of a gap sentence and
-    /// `sign_off_gap_criterion` the only reader of one, and `relais
+    /// `sign_off_gap_criterion` the only reader of one, and `greenlift
     /// decide` clears a gap recorded months ago by pairing them. A
     /// reworded message that silently stopped parsing would leave an
     /// answered criterion blocking its run forever, so the pair is
@@ -1533,7 +1533,7 @@ mod tests {
         assert_eq!(summary, Some(IndependenceSummary::AllIndependent));
     }
 
-    /// The other half of the test above: once `relais decide --answer
+    /// The other half of the test above: once `greenlift decide --answer
     /// approve --criterion <id>` has recorded a sign-off for this exact
     /// criterion id, it is no longer a gap and settles as met — the
     /// person's answer is the ONLY thing that clears it (SPEC §10).
@@ -1718,7 +1718,7 @@ mod tests {
 
     /// amont's own interface is fail-open by design: it answers "not
     /// covered" for an absent attestation and for one whose signature
-    /// failed to verify alike. relais must not turn that into a pass —
+    /// failed to verify alike. greenlift must not turn that into a pass —
     /// it is a gap, through the same mechanism every other gap goes
     /// through — and the gap's message says it cannot tell which of the
     /// two amont meant, naming `amont attest covered` as the command a
@@ -1812,7 +1812,7 @@ mod tests {
     }
 
     /// amont being absent, too old to have the subcommand, or refusing
-    /// for any other reason is a gap naming the cause relais actually
+    /// for any other reason is a gap naming the cause greenlift actually
     /// observed — never a silent pass and never confused with the
     /// documented "not covered" answer (SPEC §10, §18).
     #[test]
@@ -1838,7 +1838,7 @@ mod tests {
         let message = gaps[0].message();
         assert!(
             message.contains("amont: command not found"),
-            "the cause relais actually observed is named, not guessed: {message}"
+            "the cause greenlift actually observed is named, not guessed: {message}"
         );
     }
 

@@ -3,7 +3,7 @@
 #
 #   EVENT=pull_request PLATFORM_CODE=false FULL_CI=false ci-platform-plan.sh
 #
-# macOS is relais's primary platform (decisions ADR-0041 and the programme
+# macOS is greenlift's primary platform (decisions ADR-0041 and the programme
 # ticket t08): every run tests it. Ubuntu and Windows run too, except on a
 # pull request that touches nothing platform-specific (PLATFORM_CODE, from
 # ci-platform-touched.sh) and does not carry the `full-ci` label (FULL_CI).

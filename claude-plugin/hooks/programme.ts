@@ -1,6 +1,6 @@
-// The session's programme: `relais programme session --json` is read on
+// The session's programme: `greenlift programme session --json` is read on
 // events only (never polled), outside the 100 ms flush, and the pane draws
-// the answer (map.ts). relais owns the claims and the map; this module only
+// the answer (map.ts). greenlift owns the claims and the map; this module only
 // asks, and keeps the newest answer for the session that asked.
 
 import type { Fx } from './fx.ts'
@@ -10,12 +10,12 @@ import type { LaunchTarget, Store } from './store.ts'
 import { markDirty, openPane } from './ui.ts'
 
 export const PROGRAMME_BOUND_MS = 5000
-export const OLDER_RELAIS_ROW = 'programme view needs a newer relais · relais install'
-const STALE_NOTE = 'programme view may be stale · relais programme session --session <id>'
+export const OLDER_GREENLIFT_ROW = 'programme view needs a newer greenlift · greenlift install'
+const STALE_NOTE = 'programme view may be stale · greenlift programme session --session <id>'
 
 // A main-chain Bash command that changes which ticket the session holds, or
 // starts one (`launch`: the session's claim is handed over).
-const PROGRAMME_COMMAND = /\brelais\s+programme\s+(claim|release|next|launch)\b/
+const PROGRAMME_COMMAND = /\bgreenlift\s+programme\s+(claim|release|next|launch)\b/
 
 const isMainChainBash = (e: any): boolean => String(e?.tool) === 'Bash' && e?.agentId === undefined && typeof e?.command === 'string'
 
@@ -23,7 +23,7 @@ export const isProgrammeCommand = (e: any): boolean => isMainChainBash(e) && PRO
 
 // A main-chain Bash command after which the launched tickets are read again
 // (follow-ups f69): an event, never a poll.
-const LAUNCHES_COMMAND = /\brelais\s+programme\s+(launch|launches|wait|drive)\b/
+const LAUNCHES_COMMAND = /\bgreenlift\s+programme\s+(launch|launches|wait|drive)\b/
 
 export const isLaunchesCommand = (e: any): boolean => isMainChainBash(e) && LAUNCHES_COMMAND.test(e.command)
 
@@ -72,7 +72,7 @@ export function launchTargetOf(command: string): LaunchTarget | undefined {
 export type ReadSource = 'start' | 'clear' | 'resume' | 'fork' | 'command'
 
 const argvOf = (session: string, dir: string | undefined) => [
-  'relais',
+  'greenlift',
   'programme',
   'session',
   '--json',
@@ -177,7 +177,7 @@ export async function readProgramme(fx: Fx, store: Store, _source: ReadSource = 
   if (exitCode === 2 && /unrecognized subcommand\s+'?session'?/i.test(String(stderr ?? ''))) {
     memory.isOlder = true
     memory.shown = undefined
-    memory.note = OLDER_RELAIS_ROW
+    memory.note = OLDER_GREENLIFT_ROW
     markDirty(store)
     await recordEvent(fx, store, { at: now, kind: 'read', result: 'error' })
     return
@@ -219,7 +219,7 @@ export function onProgrammeSessionEnd(store: Store, reason: string, _ended: stri
   const memory = store.programme
   memory.session = undefined
   memory.shown = undefined
-  memory.note = memory.isOlder ? OLDER_RELAIS_ROW : undefined
+  memory.note = memory.isOlder ? OLDER_GREENLIFT_ROW : undefined
   memory.newest = memory.seq + 1
   memory.seq = memory.newest
   const launches = memory.launches
@@ -231,7 +231,7 @@ export function onProgrammeSessionEnd(store: Store, reason: string, _ended: stri
   markDirty(store)
 }
 
-export const OLDER_LAUNCHES_ROW = 'launch rows need a newer relais · relais install'
+export const OLDER_LAUNCHES_ROW = 'launch rows need a newer greenlift · greenlift install'
 
 const isFiniteNumber = (field: unknown): field is number => typeof field === 'number' && Number.isFinite(field)
 const fieldOf = (value: unknown, key: string): unknown =>
@@ -314,7 +314,7 @@ export async function readLaunches(fx: Fx, store: Store) {
   const seq = memory.seq
   memory.newest = seq
   const dir = target.dir ?? store.router.cwd
-  const argv = ['relais', 'programme', 'launches', target.slug, '--json', '--no-fetch', ...(dir ? ['--dir', dir] : [])]
+  const argv = ['greenlift', 'programme', 'launches', target.slug, '--json', '--no-fetch', ...(dir ? ['--dir', dir] : [])]
   const reply = await withinBound(fx, PROGRAMME_BOUND_MS, () =>
     fx.process.run(argv, { ...(store.router.cwd ? { cwd: store.router.cwd } : {}), timeoutMs: PROGRAMME_BOUND_MS }),
   )
@@ -322,7 +322,7 @@ export async function readLaunches(fx: Fx, store: Store) {
   if (!current()) return
   const now = await fx.clock.now()
   if (!current()) return
-  const stale = `launches may be stale · relais programme launches ${target.slug}${target.dir ? ` --dir ${target.dir}` : ''}`
+  const stale = `launches may be stale · greenlift programme launches ${target.slug}${target.dir ? ` --dir ${target.dir}` : ''}`
   if (reply.kind !== 'ok') {
     memory.note = stale
     markDirty(store)

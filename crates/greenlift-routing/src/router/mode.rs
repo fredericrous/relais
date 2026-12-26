@@ -5,7 +5,7 @@
 use serde::Serialize;
 
 /// The environment variable that narrows the mode.
-pub const MODE_ENV: &str = "RELAIS_SESSION_ROUTING";
+pub const MODE_ENV: &str = "GREENLIFT_SESSION_ROUTING";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -21,10 +21,10 @@ pub enum Mode {
 /// The mode and the reason for it, from whether an envelope is in
 /// machine.toml and the value of [`MODE_ENV`].
 pub fn resolve_mode(envelope: bool, off: bool, env: Option<&str>) -> (Mode, String) {
-    // `/relais-routing off` means off: no classifier call, no cost, until
+    // `/greenlift-routing off` means off: no classifier call, no cost, until
     // routing is turned on again (which removes the tombstone).
     if off && !envelope {
-        return (Mode::Off, "turned off (/relais-routing off)".to_string());
+        return (Mode::Off, "turned off (/greenlift-routing off)".to_string());
     }
     let (base, reason) = if envelope {
         (Mode::On, "envelope recorded".to_string())
@@ -76,7 +76,7 @@ mod tests {
         assert_eq!(resolve_mode(true, false, Some("off")).0, Mode::Off);
         assert_eq!(
             resolve_mode(true, false, Some("shadow")),
-            (Mode::Shadow, "env RELAIS_SESSION_ROUTING=shadow".into())
+            (Mode::Shadow, "env GREENLIFT_SESSION_ROUTING=shadow".into())
         );
         assert_eq!(resolve_mode(false, false, Some("off")).0, Mode::Off);
         // `on` in the environment never turns routing on by itself.

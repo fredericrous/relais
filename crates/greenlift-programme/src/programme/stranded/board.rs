@@ -130,7 +130,7 @@ pub fn parse_board(board: &str, repo: &Path) -> Result<Vec<BoardBranch>, BoardEr
     serde_json::from_value(worktrees).map_err(BoardError::Shape)
 }
 
-/// What relais's own record of a session says.
+/// What greenlift's own record of a session says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionRecord {
     /// It names a living process.

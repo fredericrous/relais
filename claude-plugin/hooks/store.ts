@@ -32,9 +32,9 @@ export type Shown =
       status: string | undefined
     }
 
-// One `relais run` child, as the module started it.
+// One `greenlift run` child, as the module started it.
 export type Child = {
-  // The session the child was told (RELAIS_SESSION_ID): its hello names it.
+  // The session the child was told (GREENLIFT_SESSION_ID): its hello names it.
   session: string
   cwd: string
   // The request's argv as JSON: how the `process.spawn` hook recognises it.
@@ -54,7 +54,7 @@ export type Child = {
   stderrTail?: string[]
 }
 
-// What the pane shows of the session's programme: the last answer relais gave.
+// What the pane shows of the session's programme: the last answer greenlift gave.
 export type ProgrammeShown = { view: ProgrammeView; readAt: number; seq: number }
 
 export type ProgrammeMemory = {
@@ -66,7 +66,7 @@ export type ProgrammeMemory = {
   shown: ProgrammeShown | undefined
   // A dim note kept beside the view: the last read failed.
   note: string | undefined
-  // An older relais answered `session` with an unknown subcommand: never read again.
+  // An older greenlift answered `session` with an unknown subcommand: never read again.
   isOlder: boolean
   // Sessions whose first programme read opened the pane.
   opened: Set<string>
@@ -86,7 +86,7 @@ export type LaunchesMemory = {
   // The rows last read, for `key` (slug and dir), and a dim note.
   shown: (LaunchesShown & { key: string }) | undefined
   note: string | undefined
-  // An older relais has no `launches --json`: never read again.
+  // An older greenlift has no `launches --json`: never read again.
   isOlder: boolean
 }
 
@@ -128,12 +128,12 @@ export type Store = {
   // dispatch id -> the cwd its spawn must run in
   pending: Map<string, { cwd: string }>
   // Set around the module's own SendMessage, so its `agent.offer` hook lets
-  // a relais type through (Claude Code refuses to resume a hidden one).
+  // a greenlift type through (Claude Code refuses to resume a hidden one).
   resuming: number
   // Session ids the module says hello for.
   sessions: Set<string>
   isDirty: boolean
-  // Why the last `relais native status` could not be read, if it could not.
+  // Why the last `greenlift native status` could not be read, if it could not.
   statusFailure: string | undefined
   // Whether the last look at `$.agent.list()` failed (said once a streak).
   isListFailing: boolean
@@ -167,12 +167,12 @@ export type Store = {
   // exact text, until submitted: the pump checks each against what the
   // ledger holds just before submitting it (runs.ts, `freshen`).
   pendingOutcomes: Map<string, PendingOutcome>
-  // Whether this session was told its relais gives no `current` state.
+  // Whether this session was told its greenlift gives no `current` state.
   isCurrentMissingNoted: boolean
   // The session's decide proof (decide.ts): minted at session start, sent
   // on stdin with every decide call, forgotten at session end.
   decideNonce: { session: string; nonce: string } | undefined
-  // Why the last intent reconcile could not read relais's status (runs.ts,
+  // Why the last intent reconcile could not read greenlift's status (runs.ts,
   // `reconcileIntents`); cleared by the next one that could.
   intentFailure: ReconcileFailure | undefined
   // When each run's outcome message reached the model, in the clock's ms:

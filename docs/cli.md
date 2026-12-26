@@ -1,16 +1,16 @@
-# relais command line: viewers
+# greenlift command line: viewers
 
-## relais slots
+## greenlift slots
 
 ```
-relais slots [--once] [--ascii] [--width N] [--height N]
+greenlift slots [--once] [--ascii] [--width N] [--height N]
 ```
 
 Shows the host slot holders (repository, command, age) and the queue behind
 them (`#n`, repository, command, time waited), one block per pool, as a bar
 of boxes: `[#]` busy, `[ ]` free. It never waits for the admission lock
 (it takes it briefly when free), takes no slot and writes nothing to the slot
-directory. For a relais job the command column holds a name for the check, not
+directory. For a greenlift job the command column holds a name for the check, not
 its command line: `holdout` for a holdout, else the command's `name` in the
 profile, else the gates of an `amont run --stamp` command, else the program's
 file name and at most one plain word after it, with `setup: ` before a setup
@@ -46,7 +46,7 @@ incomplete, and off Unix.
 for events (a ticket's report, an end with no report, a drained map) that are alive
 now, over every programme, against the host's cap for them: the slot cap plus the
 session headroom. It is the count a drive pass uses before it starts one; a run older
-than 6 hours is not counted. `RELAIS_DRIVE_SESSION_HEADROOM` set for the drive only,
+than 6 hours is not counted. `GREENLIFT_DRIVE_SESSION_HEADROOM` set for the drive only,
 or for the viewer only, gives them different caps.
 `event runs: 4 of 5 (1 map unreadable)` means that one programme's record could not be
 read and is not in the count; `--once` names it on stderr, as the full-screen row says
@@ -56,13 +56,13 @@ cannot be listed, or the slot pool cannot be read) and while the slots shown are
 stale.
 
 `ticket sessions: 4 of 5 running`, the row under it, counts the live ticket sessions of
-every programme against the host session cap. It is the count `relais programme capacity`
-uses and the number of `ticket` rows `relais programme holders` lists, less the sessions
+every programme against the host session cap. It is the count `greenlift programme capacity`
+uses and the number of `ticket` rows `greenlift programme holders` lists, less the sessions
 launched into a cluster actor, which use none of the host. Above the cap it
 reads `ticket sessions: 10 of 5, over the cap`. When the claims cannot be read it says
 `ticket sessions: not counted`, and `--once` gives the reason on stderr. Every command
 that starts a ticket session asks for a place under this cap: the drive,
-`relais programme relaunch` and `relais programme launch`. With no place the last two
+`greenlift programme relaunch` and `greenlift programme launch`. With no place the last two
 start nothing and exit 3.
 
 - On a terminal at both stdin and stdout it runs full-screen and refreshes
@@ -75,14 +75,14 @@ start nothing and exit 3.
   the terminal's size, 80x24); on a terminal they need `--once`. Below 40x8
   the frame says the terminal is too small, with its size. Width counts
   characters, so wide glyphs (CJK, emoji) are not supported.
-- `--ascii`, `RELAIS_GRAPH_ASCII=1`, `TERM=dumb` or a non-UTF-8 locale draw
+- `--ascii`, `GREENLIFT_GRAPH_ASCII=1`, `TERM=dumb` or a non-UTF-8 locale draw
   ASCII glyphs; `NO_COLOR` (any non-empty value) is the only colour switch,
   as for `programme graph`; here it also turns off bold and dim.
 
-The tick keeps `relais slots` open in herdr's `orchestrator` space, tab
+The tick keeps `greenlift slots` open in herdr's `orchestrator` space, tab
 `slots`, pane `slots`. A closed pane is made again on the next tick; one that
-exits before the next tick (an installed binary without `relais slots`) is
-made again at most once per 5 ticks. Nothing is done when `RELAIS_HERDR=off`.
+exits before the next tick (an installed binary without `greenlift slots`) is
+made again at most once per 5 ticks. Nothing is done when `GREENLIFT_HERDR=off`.
 A tab or pane of that space that the tick did not make is never touched.
 
 Exit codes: 0 done, 1 the slots could not be read, 2 usage, 128+n when a

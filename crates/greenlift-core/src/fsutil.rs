@@ -59,16 +59,16 @@ fn replace_file(
     mode: Option<u32>,
     durability: Durability,
 ) -> std::io::Result<()> {
-    // A sibling, hidden, and unique per process and per call: two relais
+    // A sibling, hidden, and unique per process and per call: two greenlift
     // processes installing at once must not share a staging file.
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let file_name = path
         .file_name()
         .map(|name| name.to_string_lossy().to_string())
-        .unwrap_or_else(|| "relais-owned".to_string());
+        .unwrap_or_else(|| "greenlift-owned".to_string());
     let parent = path.parent().unwrap_or(Path::new("."));
     let temp = parent.join(format!(
-        ".{file_name}.relais-{}-{}",
+        ".{file_name}.greenlift-{}-{}",
         std::process::id(),
         NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));

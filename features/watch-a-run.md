@@ -1,7 +1,7 @@
 ---
 id: watch-a-run
 code:
-  - crates/relais/src/cli/status.rs
+  - crates/greenlift/src/cli/status.rs
   - claude-plugin/hooks/pane.ts
   - claude-plugin/hooks/timeline.ts
   - claude-plugin/hooks/ui.ts
@@ -13,12 +13,12 @@ code:
 
 ## Scenarios
 
-### cli:relais status
+### cli:greenlift status
 
 **Trigger.** A person asks for recent runs or the current state of one run.
 **Outcome.** Recent runs, or the current state of the named run, are shown.
 
-### cli:relais explain
+### cli:greenlift explain
 
 **Trigger.** A person asks why a run went as it did.
 **Outcome.** The run's decisions and their reasons are shown.
@@ -28,14 +28,14 @@ code:
 **Trigger.** The model calls the status tool for a run or for the runs of this session.
 **Outcome.** The status of the run, or of this session's runs, is returned to the model.
 
-### slash:/relais-status
+### slash:/greenlift-status
 
-**Trigger.** A person opens the relais pane.
+**Trigger.** A person opens the greenlift pane.
 **Outcome.** The pane opens on the current run.
 
 ### plugin:ui.render Pane
 
-**Trigger.** Claude Code draws the relais pane.
+**Trigger.** Claude Code draws the greenlift pane.
 **Outcome.** The pane shows the run's timeline, tail and live lines.
 
 ### plugin:session.start
@@ -83,10 +83,10 @@ Read one run: its phases, decisions, cost and outcome, in the plugin pane, the s
 
 After, per Scenario (the source of `depends_on`):
 
-- `cli:relais status`: run-a-task-verified
-- `cli:relais explain`: run-a-task-verified
+- `cli:greenlift status`: run-a-task-verified
+- `cli:greenlift explain`: run-a-task-verified
 - `tool:status`: run-a-task-verified
-- `slash:/relais-status`: run-a-task-verified
+- `slash:/greenlift-status`: run-a-task-verified
 - `plugin:ui.render Pane`: run-a-task-verified
 - `plugin:session.start`: -
 - `plugin:session.end`: -

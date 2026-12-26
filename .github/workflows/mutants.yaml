@@ -1,7 +1,7 @@
 # Did a branch delete a test whose bugs nothing else catches?
 #
 # Copied from amont's .github/workflows/mutants.yaml at b247e39 (2026-10-19)
-# and hardened for relais by Phase 4 of decisions'
+# and hardened for greenlift by Phase 4 of decisions'
 # docs/plans/2026-10-25-relais-tests-follow-user-flows.md: the check fails
 # closed, and each cell reports `exit=<rc>` (0 nothing lost, 1 a mutant lost,
 # 2 an invalid manifest or incomplete evidence).
@@ -11,7 +11,7 @@
 # that remain. scripts/mutants-check.sh says how that is checked; this runs
 # it on a branch, on demand, for the product files a pull request names:
 #
-#   gh workflow run mutants.yaml --ref <branch> -f files="crates/relais/src/runner/mod.rs" \
+#   gh workflow run mutants.yaml --ref <branch> -f files="crates/greenlift/src/runner/mod.rs" \
 #     -f manifest="$(cat manifest.tsv)"
 #
 # Each file is checked on its own runners, `shards` of them, in parallel: a
@@ -26,7 +26,7 @@
 # deleted tests exercised. The pull request quotes the summary.
 #
 # cargo-mutants and cargo-llvm-cov are CI tools here, like cargo-audit: they
-# build and run the tests, and link into nothing relais ships (ADR-0020).
+# build and run the tests, and link into nothing greenlift ships (ADR-0020).
 name: mutants
 
 on:
@@ -117,8 +117,8 @@ jobs:
           fi
       # The tests make commits in scratch repositories.
       - run: |
-          git config --global user.email "ci@relais.invalid"
-          git config --global user.name "relais ci"
+          git config --global user.email "ci@greenlift.invalid"
+          git config --global user.name "greenlift ci"
           git config --global init.defaultBranch main
       # The suite runs with `CI=true`, where a missing greengate is a failure.
       - name: install greengate for the hook test

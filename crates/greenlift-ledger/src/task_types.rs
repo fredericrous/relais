@@ -1,8 +1,8 @@
 //! Task types in the ledger (step v29): the label a task carries, how it
 //! got it (`declared` by its contract, or `classified` afterwards for
 //! history), the taxonomy version it was given under, and the export and
-//! import `relais dataset export-tasks` / `import-task-types` run on.
-//! Mechanism only: relais links no model, so the classification itself is
+//! import `greenlift dataset export-tasks` / `import-task-types` run on.
+//! Mechanism only: greenlift links no model, so the classification itself is
 //! the orchestrator's, and a label arrives here already chosen.
 
 use crate::error::SqlResultExt;
@@ -49,7 +49,7 @@ pub struct StoredTaskType {
     pub taxonomy_version: u32,
 }
 
-/// One recorded task as `relais dataset export-tasks` writes it: what a
+/// One recorded task as `greenlift dataset export-tasks` writes it: what a
 /// classifier needs to place it, and no file contents. The contract
 /// fields are absent for a task with no readable contract on record.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -100,7 +100,7 @@ fn stored_type(
     Ok(Some(StoredTaskType {
         task_type: TaskType::parse_stored(&task_type).ok_or_else(|| {
             corrupt(format!(
-                "`{task_type}` is not a task type this relais knows"
+                "`{task_type}` is not a task type this greenlift knows"
             ))
         })?,
         source: TaskTypeSource::parse(&source)

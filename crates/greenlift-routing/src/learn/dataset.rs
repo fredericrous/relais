@@ -50,7 +50,7 @@ pub type ContractLookup<'a> = dyn Fn(&str) -> Result<Option<ContractMaterial>, L
 /// (SPEC §24) as an arm observation of its task beside the source run's
 /// own example, where a version-5 build let the replay supersede the
 /// source and then excluded the replay itself; it also carries the
-/// `counterfactual_gap`. Rebuild with `relais dataset build` to train again.
+/// `counterfactual_gap`. Rebuild with `greenlift dataset build` to train again.
 pub const DATASET_VERSION: u32 = 6;
 
 /// The version of the rule in [`labelling_of`] and the acceptance
@@ -71,13 +71,13 @@ pub const DATASET_VERSION: u32 = 6;
 /// is its own route, and an orchestrator's contained salvage its own label
 /// source, so neither is read as the person's judgment.
 ///
-/// Version 4 reads reverts relais detects in git (`learn::revert`) as
+/// Version 4 reads reverts greenlift detects in git (`learn::revert`) as
 /// task outcomes: an accepted run whose task has a detected revert is a
 /// failure like any other reverted task.
 pub const LABEL_POLICY_VERSION: u32 = 4;
 
 /// The window dataset construction reads: every run the ledger holds.
-/// Far enough in the past that no relais ledger predates it.
+/// Far enough in the past that no greenlift ledger predates it.
 const EPOCH: &str = "2000-01-01T00:00:00+00:00";
 
 /// Dataset construction failed against the ledger. A failed read is never
@@ -291,7 +291,7 @@ pub struct Dataset {
 /// counterfactual a replay would supply (SPEC §24). The estimate prices
 /// those replays at the mean complete cost observed at the cheaper tier,
 /// and is unknown, never zero, when that tier has no priced observation.
-/// A report line, never an action: `relais dataset replay` stays a
+/// A report line, never an action: `greenlift dataset replay` stays a
 /// person's command.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct CounterfactualGap {
@@ -309,10 +309,12 @@ impl CounterfactualGap {
             self.tasks
         );
         let next = match &self.estimate {
-            Some(cost) => format!("  to fill it: relais dataset replay (estimated cost ~{cost})"),
+            Some(cost) => {
+                format!("  to fill it: greenlift dataset replay (estimated cost ~{cost})")
+            }
             None if self.tasks == 0 => "  to fill it: nothing to replay".to_string(),
             None => format!(
-                "  to fill it: relais dataset replay (cost unknown: {})",
+                "  to fill it: greenlift dataset replay (cost unknown: {})",
                 self.basis
             ),
         };
@@ -463,7 +465,7 @@ impl Dataset {
 ///
 /// Two kinds of run: a task's own LIVE runs, of which the most recent
 /// attempt represents the task, and REPLAYS of the task on another arm
-/// (`relais dataset replay`, SPEC §24), each an observation of its own
+/// (`greenlift dataset replay`, SPEC §24), each an observation of its own
 /// arm. A replay shares its source's task id, so it used to supersede the
 /// accepted source run and, excluded itself for want of a trial match,
 /// left the task with no example at all. Replays are read after every
@@ -715,7 +717,7 @@ impl Reading<'_> {
             "escalation attempts",
             ledger.escalation_attempted(run_id),
         )?;
-        // A person's approval (`relais decide --answer approve`) accepts
+        // A person's approval (`greenlift decide --answer approve`) accepts
         // the candidate, but it is not the VERIFIED acceptance SPEC §17
         // reserves a positive label for: the acceptance predictor is
         // fitted to estimate verification success, and a human override
@@ -1424,7 +1426,7 @@ mod tests {
             gap.render_lines(),
             [
                 "counterfactual gap: 1 accepted task(s) lack a cheaper arm",
-                "  to fill it: relais dataset replay (estimated cost ~$0.0001)"
+                "  to fill it: greenlift dataset replay (estimated cost ~$0.0001)"
             ]
         );
         // Nothing priced at the cheaper tier: unknown, never zero.
@@ -1894,7 +1896,7 @@ argv = ["true"]
         );
     }
 
-    /// A person's approval (`relais decide --answer approve`) accepts a
+    /// A person's approval (`greenlift decide --answer approve`) accepts a
     /// candidate too, but it is not the verified acceptance a positive
     /// label requires — the example still enters the dataset, naming its
     /// route, but never contributes a positive label.
@@ -2177,7 +2179,7 @@ argv = ["true"]
                 },
                 correction_magnitude: None,
                 evidence: vec![],
-                actor: "relais".into(),
+                actor: "greenlift".into(),
                 note: None,
                 source: Some("detected".into()),
             },

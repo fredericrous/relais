@@ -25,7 +25,7 @@ pub enum Kind {
 }
 
 /// What kind of work a task is (docs/plans/2026-10-12-task-types.md). The
-/// orchestrator declares one in the contract; relais never infers it from
+/// orchestrator declares one in the contract; greenlift never infers it from
 /// prose at routing time. A closed set: a type is added by changing this
 /// enum and bumping [`TASK_TYPE_TAXONOMY_VERSION`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -293,7 +293,7 @@ pub enum Task {
     },
     Inspect,
     /// Verify an existing candidate (SPEC §4): no worker, no repair, no
-    /// escalation. The candidate is applied by relais and goes through the
+    /// escalation. The candidate is applied by greenlift and goes through the
     /// run's post-attempt pipeline; the scope bounds what it may change.
     Verify {
         write_scope: WriteScope,
@@ -303,7 +303,7 @@ pub enum Task {
 
 /// Which earlier candidate a `kind: verify` contract names: a run, and
 /// optionally one of its attempts (the latest when absent). It is the
-/// public syntax; relais resolves it once, at validation, to a
+/// public syntax; greenlift resolves it once, at validation, to a
 /// [`ResolvedCandidate`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -471,7 +471,7 @@ pub struct TaskContract {
     pub task_type: Option<TaskType>,
     /// A repo-relative markdown file (at most [`MAX_DESIGN_BYTES`]) holding
     /// the program design the worker is handed. Only the path is part of
-    /// the contract; relais reads the file at preflight from `base_sha`.
+    /// the contract; greenlift reads the file at preflight from `base_sha`.
     /// Omitted from the canonical form when absent.
     pub design: Option<String>,
 }
@@ -971,7 +971,7 @@ impl std::fmt::Display for ContractError {
             Self::UnsupportedSchemaVersion(v) => {
                 write!(
                     f,
-                    "unsupported schema_version {v} (this relais understands {SCHEMA_VERSION})"
+                    "unsupported schema_version {v} (this greenlift understands {SCHEMA_VERSION})"
                 )
             }
             Self::UnknownField(name) => write!(
@@ -1606,7 +1606,7 @@ mod tests {
     fn a_compiled_scope_matches_repository_relative_paths() {
         let scope =
             WriteScope::compile(vec!["crates/**".into(), "Cargo.toml".into()]).expect("compiles");
-        assert!(scope.is_match("crates/relais/src/main.rs"));
+        assert!(scope.is_match("crates/greenlift/src/main.rs"));
         assert!(scope.is_match("Cargo.toml"));
         assert!(!scope.is_match("docs/x.md"));
         assert_eq!(scope.patterns(), ["crates/**", "Cargo.toml"]);

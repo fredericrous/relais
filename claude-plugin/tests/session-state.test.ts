@@ -22,7 +22,7 @@ test('a tool call that is not a question writes nothing, and a returning tool wr
   expect(lineOf('PostToolUse', {}, undefined)).toEqual({ state: 'working' })
 })
 
-test('the line is written by relais native session-state, and a failed call is the hook\'s own', async () => {
+test('the line is written by greenlift native session-state, and a failed call is the hook\'s own', async () => {
   const writer = sessionStateWriter()
   const calls: string[][] = []
   const fx = {
@@ -31,13 +31,13 @@ test('the line is written by relais native session-state, and a failed call is t
     process: {
       run: async (argv: string[]) => {
         calls.push(argv)
-        throw new Error('spawn relais ENOENT')
+        throw new Error('spawn greenlift ENOENT')
       },
     },
   } as any
   await writer.note(fx, 'Notification', { session_id: SESSION, notification_type: 'permission_prompt', cwd: '/w' })
   expect(calls).toEqual([
-    ['relais', 'native', 'session-state', '--session', SESSION, '--state', 'waiting', '--kind', 'permission_prompt', '--cwd', '/w'],
+    ['greenlift', 'native', 'session-state', '--session', SESSION, '--state', 'waiting', '--kind', 'permission_prompt', '--cwd', '/w'],
   ])
 })
 

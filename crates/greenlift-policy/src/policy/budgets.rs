@@ -1,4 +1,4 @@
-//! The four budgets a run consumes (relais ADR-0010, SPEC §9, §10, §11, §23).
+//! The four budgets a run consumes (greenlift ADR-0010, SPEC §9, §10, §11, §23).
 //!
 //! * `work` — attempts, candidate verification and review after the
 //!   baseline (the repository's `max_wall_seconds`, narrowed by

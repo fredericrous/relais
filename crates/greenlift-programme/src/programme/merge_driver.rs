@@ -23,7 +23,7 @@ pub const ATTRIBUTES_LINE: &str = "docs/programmes/*/map.md merge=programme-map"
 pub const DRIVER_KEY: &str = "merge.programme-map.driver";
 
 /// The fix command every warning names.
-pub const FIX_COMMAND: &str = "relais install --git --write";
+pub const FIX_COMMAND: &str = "greenlift install --git --write";
 
 /// The oldest git that accepts `%S %X %Y` in a merge driver command.
 pub const LABELS_MIN_GIT: (u32, u32) = (2, 35);
@@ -48,24 +48,24 @@ pub fn shell_quote(text: &str) -> String {
     }
 }
 
-/// The driver command for the relais binary at `relais`: the merge, then,
+/// The driver command for the greenlift binary at `greenlift`: the merge, then,
 /// when it fails with anything but a refusal, git's own text merge.
-pub fn driver_command(relais: &Path) -> String {
-    let quoted = shell_quote(&relais.to_string_lossy());
+pub fn driver_command(greenlift: &Path) -> String {
+    let quoted = shell_quote(&greenlift.to_string_lossy());
     format!(
-        "{quoted} programme merge-map %O %A %B %P %L %S %X %Y || {{ rc=$?; [ $rc -eq 1 ] && exit 1; echo \"relais programme merge-map: driver failed (exit $rc), text merge used; fix: {FIX_COMMAND}\" >&2; git merge-file --marker-size=%L -L %X -L %S -L %Y %A %O %B; exit $?; }}"
+        "{quoted} programme merge-map %O %A %B %P %L %S %X %Y || {{ rc=$?; [ $rc -eq 1 ] && exit 1; echo \"greenlift programme merge-map: driver failed (exit $rc), text merge used; fix: {FIX_COMMAND}\" >&2; git merge-file --marker-size=%L -L %X -L %S -L %Y %A %O %B; exit $?; }}"
     )
 }
 
-/// The three keys and the values they hold for the binary at `relais`, in
+/// The three keys and the values they hold for the binary at `greenlift`, in
 /// the order they are printed and written.
-pub fn config_keys(relais: &Path) -> [(&'static str, String); 3] {
+pub fn config_keys(greenlift: &Path) -> [(&'static str, String); 3] {
     [
         (
             "merge.programme-map.name",
-            "relais programme map".to_string(),
+            "greenlift programme map".to_string(),
         ),
-        (DRIVER_KEY, driver_command(relais)),
+        (DRIVER_KEY, driver_command(greenlift)),
         ("merge.programme-map.recursive", "text".to_string()),
     ]
 }
@@ -345,16 +345,16 @@ pub enum Heal {
 
 /// The self-healing write of `claim` and the drive pass: when the work tree
 /// at `dir` selects the driver in its `.gitattributes` and the keys are
-/// missing or stale for the binary at `relais`, writes them to the clone's
+/// missing or stale for the binary at `greenlift`, writes them to the clone's
 /// common config. Config only; the attributes file is never touched.
-pub fn heal(dir: &Path, relais: &Path) -> Heal {
+pub fn heal(dir: &Path, greenlift: &Path) -> Heal {
     let Some(root) = work_tree_root(dir) else {
         return Heal::Nothing;
     };
     if attribute_in(&root) != Attribute::Driver {
         return Heal::Nothing;
     }
-    match write_keys(&root, &config_keys(relais)) {
+    match write_keys(&root, &config_keys(greenlift)) {
         Ok(KeysWritten::Unchanged) => Heal::Nothing,
         Ok(KeysWritten::Changed(_)) => Heal::Written {
             config: common_config_path(&root).unwrap_or_else(|| root.join(".git/config")),
@@ -370,10 +370,10 @@ pub fn heal_line(outcome: &Heal) -> Option<String> {
     match outcome {
         Heal::Nothing => None,
         Heal::Written { config } => Some(format!(
-            "relais: wrote {DRIVER_KEY} to {}",
+            "greenlift: wrote {DRIVER_KEY} to {}",
             config.display()
         )),
-        Heal::Failed { warning } => Some(format!("relais: warning: {warning}")),
+        Heal::Failed { warning } => Some(format!("greenlift: warning: {warning}")),
     }
 }
 
@@ -390,7 +390,7 @@ pub fn add_attribute_line(root: &Path) -> std::io::Result<bool> {
         Some(text) => {
             // Temp file then rename, so an interrupt never leaves a truncated
             // tracked file; the original's permissions are kept.
-            let temp = root.join(".gitattributes.relais-tmp");
+            let temp = root.join(".gitattributes.greenlift-tmp");
             let written = std::fs::write(&temp, text)
                 .and_then(|()| match std::fs::metadata(&path) {
                     Ok(meta) => std::fs::set_permissions(&temp, meta.permissions()),
@@ -414,16 +414,20 @@ mod tests {
 
     #[test]
     fn the_command_quotes_a_path_with_a_space() {
-        let command = driver_command(Path::new("/opt/my tools/relais"));
+        let command = driver_command(Path::new("/opt/my tools/greenlift"));
         assert!(command.starts_with(
-            "'/opt/my tools/relais' programme merge-map %O %A %B %P %L %S %X %Y || { rc=$?;"
+            "'/opt/my tools/greenlift' programme merge-map %O %A %B %P %L %S %X %Y || { rc=$?;"
         ));
-        assert!(command.contains("fix: relais install --git --write\" >&2;"));
+        assert!(command.contains("fix: greenlift install --git --write\" >&2;"));
     }
 
     #[test]
     fn the_program_is_read_back_from_the_command() {
-        for path in ["/usr/bin/relais", "/opt/my tools/relais", "/o'k/relais"] {
+        for path in [
+            "/usr/bin/greenlift",
+            "/opt/my tools/greenlift",
+            "/o'k/greenlift",
+        ] {
             assert_eq!(command_program(&driver_command(Path::new(path))), path);
         }
     }

@@ -113,7 +113,7 @@ impl Ledger {
 
     /// Every root run created at or after `since` (RFC3339), oldest first,
     /// with the span its attempts cover. Read-only: this is the query
-    /// behind `relais report runs`.
+    /// behind `greenlift report runs`.
     ///
     /// `ended_at` is `None` while the run's projected state is not
     /// terminal, whatever its finished attempts say: an earlier attempt's
@@ -195,10 +195,10 @@ impl Ledger {
     }
 
     /// Every session id that is the `root_session` of at least one run
-    /// (SPEC §11): the population `relais usage import` and `relais
+    /// (SPEC §11): the population `greenlift usage import` and `greenlift
     /// report` import orchestration spend for. A worker's own session is
     /// never in here as a worker — only as whatever it happens to have
-    /// been the root of, if anything — so a relais worker's spend, which
+    /// been the root of, if anything — so a greenlift worker's spend, which
     /// is already paid for as a usage event of its run, is never
     /// double-counted as orchestration too.
     pub fn distinct_root_sessions(&self) -> Result<Vec<String>> {
@@ -215,7 +215,7 @@ impl Ledger {
     /// same `created_at >= ?1` a report's own run population is windowed
     /// by ([`Self::runs_since`]). Without this, a session from long
     /// before the window — one already reported `unattributable` or
-    /// `transcript missing` on every past `relais report` — would keep
+    /// `transcript missing` on every past `greenlift report` — would keep
     /// showing up in that count forever, on every window, rather than
     /// only the ones a person is actually looking at right now.
     pub fn distinct_root_sessions_since(&self, since: &str) -> Result<Vec<String>> {
@@ -238,7 +238,7 @@ impl Ledger {
     /// streaming carries a partial `output_tokens`; a later import of the
     /// finished message raises it (and its cost), and nothing else ever
     /// changes an existing row — re-importing the same content is a no-op.
-    /// A message a relais run already booked (`native_usage_messages`) is
+    /// A message a greenlift run already booked (`native_usage_messages`) is
     /// never inserted, and the check is part of the insert itself: an
     /// import that read the message as unbooked, racing a native run that
     /// books it and deletes any imported copy in one transaction, cannot
@@ -490,7 +490,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
-    /// A relais worker's own session is never in `distinct_root_sessions`
+    /// A greenlift worker's own session is never in `distinct_root_sessions`
     /// as a worker — only ever as whatever it was the root of, if
     /// anything — so its spend, already paid for as a usage event of its
     /// run, is never imported and double-counted as orchestration too.
@@ -510,7 +510,7 @@ mod tests {
 
     /// A session from long before the report window must not keep
     /// showing up as `unattributable`/`transcript missing` on every
-    /// later `relais report` (SPEC §11): `distinct_root_sessions_since`
+    /// later `greenlift report` (SPEC §11): `distinct_root_sessions_since`
     /// narrows those COUNTS to runs created inside the window. It never
     /// narrows what is imported — see `import_for_report` in main.rs.
     #[test]

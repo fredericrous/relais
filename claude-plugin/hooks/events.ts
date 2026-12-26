@@ -5,7 +5,7 @@
 import type { Fx } from './fx.ts'
 import type { Store } from './store.ts'
 
-const EVENTS_KEY = 'relais.programmeEvents'
+const EVENTS_KEY = 'greenlift.programmeEvents'
 export const MAX_EVENTS = 200
 
 export type ProgrammeEvent =
@@ -58,7 +58,7 @@ export function recordEvent(fx: Fx, store: Store, event: ProgrammeEvent): Promis
   return store.eventChain
 }
 
-// The one line `/relais-status` prints, or nothing when no programme or tail was ever shown.
+// The one line `/greenlift-status` prints, or nothing when no programme or tail was ever shown.
 export async function eventsLine(fx: Fx, store: Store): Promise<string | undefined> {
   await store.eventChain
   let events: ProgrammeEvent[]

@@ -9,7 +9,7 @@ const at = (seq: number) => new Date(Date.parse('2026-10-06T12:00:00Z') + seq * 
 
 // One run in verification: a worker attempt done, `make check` streaming.
 function liveTimeline(run: string, lines = 30) {
-  const ev = (seq: number, event: Record<string, unknown>) => ({ relais: 'event', run, seq, at: at(seq), event })
+  const ev = (seq: number, event: Record<string, unknown>) => ({ greenlift: 'event', run, seq, at: at(seq), event })
   const events = [
     ev(1, { kind: 'phase', state: 'running', reason: 'started', detail: {} }),
     ev(2, { kind: 'step', name: 'preflight', detail: 'route implementation · sonnet@medium' }),
@@ -35,7 +35,7 @@ const rowsOf = (timelines: any[], rows: number) =>
 // inside the bound.
 const ONE_LIVE_RUN = [
   {
-    "text": "relais · run run-…c35c · verifying · attempt 1 · 9:59",
+    "text": "greenlift · run run-…c35c · verifying · attempt 1 · 9:59",
     "bold": true
   },
   {
@@ -213,7 +213,7 @@ test('one live run alone draws as before the fold, plus the activity row', () =>
 // A finished run (accepted or not) that started `offset` seconds after the base.
 function doneTimeline(run: string, offset: number, state = 'accepted') {
   const ev = (seq: number, event: Record<string, unknown>) => ({
-    relais: 'event',
+    greenlift: 'event',
     run,
     seq,
     at: at(offset + seq),
@@ -229,7 +229,7 @@ function doneTimeline(run: string, offset: number, state = 'accepted') {
 // A live run that started `offset` seconds after the base, with `agents` workers.
 function liveAt(run: string, offset: number, lines: number, agents = 1, stderr = 0, review = false) {
   const ev = (seq: number, event: Record<string, unknown>) => ({
-    relais: 'event',
+    greenlift: 'event',
     run,
     seq,
     at: at(offset + seq),
@@ -250,7 +250,7 @@ function liveAt(run: string, offset: number, lines: number, agents = 1, stderr =
 
 const withStderr = (t: any, n: number) => {
   const events = [...t.events]
-  for (let i = 0; i < n; i++) events.push({ relais: 'event', run: t.run, seq: 900 + i, at: t.events[0].at, event: { kind: 'stderr', text: `err ${i}` } })
+  for (let i = 0; i < n; i++) events.push({ greenlift: 'event', run: t.run, seq: 900 + i, at: t.events[0].at, event: { kind: 'stderr', text: `err ${i}` } })
   return { ...t, events }
 }
 
@@ -273,7 +273,7 @@ const outputs = (rows: any[]) => rows.filter(r => r.text.startsWith('  │ ')).l
 test('20 finished runs and a live run mid-check: output first, the head drawn, 40 rows at most', () => {
   const rows = run([...finished(20), liveAt('live-1', 100, 40)], 40)
   expect(outputs(rows)).toBeGreaterThanOrEqual(20)
-  expect(rows.some(r => r.text.startsWith('relais · run live-1'))).toBe(true)
+  expect(rows.some(r => r.text.startsWith('greenlift · run live-1'))).toBe(true)
   expect(rows.length).toBeLessThanOrEqual(40)
 })
 
@@ -294,7 +294,7 @@ test('the same at 24 rows keeps 8 output rows and folds the runs to one count ro
 test('a live run with 3 agents and 3 stderr lines in a 12-row body keeps its head and Buttons', () => {
   const rows = run([withStderr(liveAt('live-1', 0, 30, 3), 3)], 12)
   expect(rows.length).toBeLessThanOrEqual(12)
-  expect(rows.some(r => r.text.startsWith('relais · run live-1'))).toBe(true)
+  expect(rows.some(r => r.text.startsWith('greenlift · run live-1'))).toBe(true)
   expect(rows.filter(r => r.button).length).toBe(3)
 })
 
@@ -306,7 +306,7 @@ test('a live run older than an awaiting one keeps its head and output, behind a 
   expect(rows.length).toBeLessThanOrEqual(12)
   expect(rows[0].text).toMatch(/^↑ \d+ rows above$/)
   expect(rows[0].dim).toBe(true)
-  expect(rows.some(r => r.text.startsWith('relais · run live-1'))).toBe(true)
+  expect(rows.some(r => r.text.startsWith('greenlift · run live-1'))).toBe(true)
   expect(outputs(rows)).toBeGreaterThanOrEqual(1)
 })
 
@@ -352,7 +352,7 @@ test('a running check with no output yet says so, in one row', () => {
 
 test('a finished check draws no activity row', () => {
   const t = liveTimeline('run-a', 3)
-  t.events.push({ relais: 'event', run: 'run-a', seq: 99, at: at(99), event: { kind: 'check_ended', label: 'make@1', exit: 0, duration_ms: 1 } })
+  t.events.push({ greenlift: 'event', run: 'run-a', seq: 99, at: at(99), event: { kind: 'check_ended', label: 'make@1', exit: 0, duration_ms: 1 } })
   expect(activityOf(rowsOf([t], 40))).toHaveLength(0)
 })
 
@@ -380,7 +380,7 @@ test('a folded failed run starts with FAIL in the error colour; an accepted one 
 })
 
 const slotEvent = (run: string, seq: number) => ({
-  relais: 'event',
+  greenlift: 'event',
   run,
   seq,
   at: at(seq),
@@ -420,7 +420,7 @@ test('two live runs in 12 rows: the shrunk frame keeps its head and wait row', (
   waiting.events.push(slotEvent('live-a', 500))
   const rows = run([waiting, liveAt('live-b', 100, 40)], 12)
   expect(rows.length).toBeLessThanOrEqual(12)
-  const head = rows.findIndex(r => r.text.startsWith('relais · run live-a'))
+  const head = rows.findIndex(r => r.text.startsWith('greenlift · run live-a'))
   expect(head).toBeGreaterThanOrEqual(0)
   expect(rows[head + 1].text).toBe(`  │ ⠋ ${WAIT_TEXT}`)
 })

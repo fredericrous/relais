@@ -1,4 +1,4 @@
-//! `relais native gate-stamp --cwd <repo>`: what amont's pre-push gate
+//! `greenlift native gate-stamp --cwd <repo>`: what amont's pre-push gate
 //! stamped on the repository's current TREE (docs/router-protocol.md,
 //! "The amont gate stamp"; amont `docs/gate-evidence.md`). Read-only. The
 //! parser is pure; `read` is the only function that runs git.

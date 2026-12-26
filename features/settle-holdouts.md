@@ -1,9 +1,9 @@
 ---
 id: settle-holdouts
 code:
-  - crates/relais/src/runner/holdouts.rs
-  - crates/relais/src/runner/holdout_exposure.rs
-  - crates/relais/src/runner/tests/holdouts.rs
+  - crates/greenlift/src/runner/holdouts.rs
+  - crates/greenlift/src/runner/holdout_exposure.rs
+  - crates/greenlift/src/runner/tests/holdouts.rs
   - crates/greenlift-admission/src/holdout.rs
   - crates/greenlift-admission/src/holdout/discovery.rs
   - crates/greenlift-verify/src/verify/holdout_run.rs

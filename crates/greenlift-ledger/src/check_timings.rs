@@ -12,7 +12,7 @@ use greenlift_core::ids::RunId;
 use super::{Ledger, Result};
 use greenlift_ports::CheckTimingRow;
 
-/// Per-label aggregate of the timings since a date: what `relais report`
+/// Per-label aggregate of the timings since a date: what `greenlift report`
 /// prints.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct CheckTimingStats {

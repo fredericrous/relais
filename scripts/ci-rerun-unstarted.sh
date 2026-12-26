@@ -19,7 +19,7 @@
 #     re-run would share the newer run's concurrency group and cancel it;
 #   - LATEST_ONLY=true and the same workflow has a newer run for the same
 #     branch and event. A repository whose main runs cancel each other needs
-#     it; relais's do not, since a release wants each commit's own run.
+#     it; greenlift's do not, since a release wants each commit's own run.
 #
 # Exit 0 when there is nothing (more) to do, also when the attempts ran out:
 # the run itself is already red. Exit 1 when GitHub could not be read or

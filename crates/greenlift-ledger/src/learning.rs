@@ -29,7 +29,7 @@ pub enum LearningAction {
     None,
     /// The cycle promoted the artifact it trained.
     Promoted,
-    /// The artifact passed its gates and waits for `relais promote`
+    /// The artifact passed its gates and waits for `greenlift promote`
     /// (there is no `[learning]` envelope).
     AwaitingPromotion,
     /// The active artifact was rolled back, by the cycle or by a person.
@@ -72,9 +72,9 @@ impl LearningAction {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LearningSource {
-    /// `relais learn cycle`, by hand or from the plugin.
+    /// `greenlift learn cycle`, by hand or from the plugin.
     Cycle,
-    /// `relais rollback`: a person's own decision.
+    /// `greenlift rollback`: a person's own decision.
     Person,
 }
 
@@ -159,7 +159,7 @@ fn learning_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<LearningCycleRow> {
         cohorts: serde_json::from_str(&text(7)?.unwrap_or_default()).unwrap_or_default(),
         artifact_id: row.get(8)?,
         evaluate: text(9)?.and_then(|stored| serde_json::from_str(&stored).ok()),
-        // A name this relais does not know reads as an error row rather
+        // A name this greenlift does not know reads as an error row rather
         // than failing the whole report: the row is real, its meaning is
         // another version's.
         action: LearningAction::parse(&row.get::<_, String>(10)?).unwrap_or(LearningAction::Error),

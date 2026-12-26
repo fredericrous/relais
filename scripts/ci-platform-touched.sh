@@ -5,11 +5,11 @@
 #
 # Prints `true` or `false` on the last line of stdout, after one reason line
 # per platform-specific file. `true` makes the pull request run Ubuntu and
-# Windows as well as macOS, relais's primary platform (decisions ADR-0041,
+# Windows as well as macOS, greenlift's primary platform (decisions ADR-0041,
 # `ci.platform-schedule`). `false` defers them to the push to main, which
 # the release waits for.
 #
-# Copied from amont's scripts/ci-platform-touched.sh, with relais's paths.
+# Copied from amont's scripts/ci-platform-touched.sh, with greenlift's paths.
 # A file counts as platform-specific when it is one of these:
 # - what CI and the release build from: the workflows, the scripts, the
 #   toolchain, the manifests and lockfile, the Makefile;

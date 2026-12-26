@@ -3,13 +3,13 @@ id: confirm-holdouts
 code:
   - crates/greenlift-admission/src/holdout/confirmation.rs
   - crates/greenlift-admission/src/holdout/fingerprint.rs
-  - crates/relais/src/cli/trust.rs:trust_holdouts
+  - crates/greenlift/src/cli/trust.rs:trust_holdouts
 ---
 # Confirm a holdout at the commit and fingerprint shown
 
 ## Scenarios
 
-### cli:relais trust holdouts
+### cli:greenlift trust holdouts
 
 **Trigger.** A person reviews the holdouts the store declares, or confirms one at the sha and fingerprint printed.
 **Outcome.** The holdouts are listed, or the named one is confirmed at the printed commit and fingerprint.
@@ -38,6 +38,6 @@ The person reviews the new or changed holdouts a store declares and confirms eac
 
 After, per Scenario (the source of `depends_on`):
 
-- `cli:relais trust holdouts`: -
+- `cli:greenlift trust holdouts`: -
 - `tool:trust_holdouts`: -
 - `plugin:classic.UserPromptSubmit`: -

@@ -49,7 +49,7 @@ pub(super) fn migrate(conn: &Connection, clock: &dyn Clock) -> Result<()> {
     )
     .db()?;
     // Migrations are additive and never edited, so more applied steps
-    // than this binary ships means a NEWER relais owns this ledger.
+    // than this binary ships means a NEWER greenlift owns this ledger.
     // Refuse before touching it: its extra tables and columns are not
     // ours to write through.
     let applied = applied_count(conn)?;
@@ -159,7 +159,7 @@ pub(super) fn prepare_actor_step(conn: &Connection) -> Result<()> {
 
 /// Before v30 runs: write a copy of the ledger file beside it
 /// (`<ledger>.bak-v30`, by `VACUUM INTO`, because a file copy can miss WAL
-/// pages), so a rollback to the previous relais has a ledger it can read.
+/// pages), so a rollback to the previous greenlift has a ledger it can read.
 /// Does nothing when the step is already applied or for an in-memory
 /// ledger. A ledger that holds no run is skipped too, because a fresh file
 /// several openers are creating at once, whose earlier steps this same
@@ -420,7 +420,7 @@ mod tests {
     }
 
     #[test]
-    fn a_ledger_from_a_newer_relais_is_refused() {
+    fn a_ledger_from_a_newer_greenlift_is_refused() {
         let (ledger, dir) = temp_ledger();
         drop(ledger);
         let path = dir.join("ledger.sqlite");
@@ -430,7 +430,7 @@ mod tests {
                 "INSERT INTO schema_migrations (version, applied_at) VALUES ('v99', 'then')",
                 [],
             )
-            .expect("a migration this relais does not ship");
+            .expect("a migration this greenlift does not ship");
         }
         match Ledger::open(&path) {
             Err(LedgerError::SchemaAhead { found, known }) => {
@@ -456,7 +456,7 @@ mod tests {
         drop(ledger);
         let path = dir.join("ledger.sqlite");
         // Rewind to v1: drop the v2 columns' migration record and the
-        // columns themselves, as a ledger written by an older relais
+        // columns themselves, as a ledger written by an older greenlift
         // would look.
         {
             let conn = Connection::open(&path).expect("raw open");
@@ -488,7 +488,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
-    /// A v3 ledger — the shape every relais installed before the task
+    /// A v3 ledger — the shape every greenlift installed before the task
     /// spine wrote — upgrades to v4 keeping every row, every run's cost,
     /// AND gets a `task-legacy-<root run id>` task backfilled onto its
     /// whole tree: the root and the package it decomposed into.
@@ -498,7 +498,7 @@ mod tests {
     /// `apply_step` skips them, so they existed only in tests, which
     /// always start from nothing (found in review of
     /// run-65c1620e17aec-1000062a1).
-    /// A ledger already at v6 — every machine that ran `relais decide`
+    /// A ledger already at v6 — every machine that ran `greenlift decide`
     /// before this step — has its open decisions repointed at the
     /// transition that RAISED them. v6 backfilled from the run's last
     /// transition, which for a retired run is the `worktree_retired`
@@ -543,7 +543,7 @@ mod tests {
                                  '2026-01-01T00:01:00+00:00');
                          INSERT INTO transitions (run_id, from_state, to_state, reason, detail_json, at)
                          VALUES ('run-w', 'needs_decision', 'needs_decision', 'worktree_retired',
-                                 '{\"reference\":\"refs/relais/candidates/run-w/final\"}',
+                                 '{\"reference\":\"refs/greenlift/candidates/run-w/final\"}',
                                  '2026-01-01T00:02:00+00:00');",
                     )
                     .expect("fixture rows");
@@ -642,7 +642,7 @@ mod tests {
     /// A ledger pinned at exactly v9 — every machine that ran the
     /// human-signoff release and no later one — upgrades to v10 keeping
     /// its outcome rows, and can then record one with no candidate: the
-    /// case `relais feedback` gained for a person-approved run that
+    /// case `greenlift feedback` gained for a person-approved run that
     /// never wrote a receipt.
     #[test]
     fn a_v9_ledger_upgrades_to_v10_and_accepts_an_outcome_with_no_candidate() {

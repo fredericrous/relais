@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { continueLine, event, RELAIS_AGENT_TYPE, settle, spawnLine, startedRun } from './support.ts'
+import { continueLine, event, GREENLIFT_AGENT_TYPE, settle, spawnLine, startedRun } from './support.ts'
 import { containsWords, decideTool, feedbackTool, mintNonce, RUN_CONTRACT_DESCRIPTION, TASK_TYPES } from '../hooks/decide.ts'
 import { DECIDE_MESSAGE, DENY_MESSAGE, decideGuard } from '../hooks/guards.ts'
 import { createStore } from '../hooks/store.ts'
@@ -8,7 +8,7 @@ const offer = (agent: string) => ({
   agent,
   description: '',
   source: 'plugin',
-  provider: { plugin: 'relais', tier: 'user' },
+  provider: { plugin: 'greenlift', tier: 'user' },
 })
 
 const notification = (id: string) =>
@@ -23,26 +23,26 @@ async function spawned($: any, on: any) {
   return engine
 }
 
-test('agent.offer hides relais:* from the model and offers the rest', async ($: any, on: any) => {
+test('agent.offer hides greenlift:* from the model and offers the rest', async ($: any, on: any) => {
   await startedRun($, on)
-  expect((await $.agent.offer(offer(RELAIS_AGENT_TYPE))).isOffered).toBe(false)
-  expect((await $.agent.offer(offer('relais:planner'))).isOffered).toBe(false)
+  expect((await $.agent.offer(offer(GREENLIFT_AGENT_TYPE))).isOffered).toBe(false)
+  expect((await $.agent.offer(offer('greenlift:planner'))).isOffered).toBe(false)
   expect((await $.agent.offer(offer('Explore'))).isOffered).toBe(true)
 })
 
-test('agent.offer lets a relais type through while the plugin resumes its own agent', async ($: any, on: any) => {
+test('agent.offer lets a greenlift type through while the plugin resumes its own agent', async ($: any, on: any) => {
   const engine = await spawned($, on)
   const during: boolean[] = []
   engine.script.duringTool = async (_hook$: any, e: any) => {
-    if (e.tool === 'SendMessage') during.push((await $.agent.offer(offer(RELAIS_AGENT_TYPE))).isOffered)
+    if (e.tool === 'SendMessage') during.push((await $.agent.offer(offer(GREENLIFT_AGENT_TYPE))).isOffered)
   }
   engine.stream.push('stdout', continueLine('d2', 'agent-1'))
   await settle(engine)
   expect(during).toEqual([true])
-  expect((await $.agent.offer(offer(RELAIS_AGENT_TYPE))).isOffered).toBe(false)
+  expect((await $.agent.offer(offer(GREENLIFT_AGENT_TYPE))).isOffered).toBe(false)
 })
 
-test('a model SendMessage or TaskStop aimed at a relais agent is denied; the plugin’s own goes through', async ($: any, on: any) => {
+test('a model SendMessage or TaskStop aimed at a greenlift agent is denied; the plugin’s own goes through', async ($: any, on: any) => {
   const engine = await spawned($, on)
   const message = await $.tool.call({ tool: 'SendMessage', to: 'agent-1', message: 'hello' })
   expect(typeof message.deny).toBe('string')
@@ -50,7 +50,7 @@ test('a model SendMessage or TaskStop aimed at a relais agent is denied; the plu
   expect(typeof stop.deny).toBe('string')
   expect(engine.calls.tool.filter((t: any) => t.tool === 'SendMessage' || t.tool === 'TaskStop').length).toBe(0)
 
-  // Another agent is none of relais's business.
+  // Another agent is none of greenlift's business.
   const other = await $.tool.call({ tool: 'SendMessage', to: 'someone-else', message: 'hello' })
   expect(other.deny).toBe(undefined)
   // The plugin's own continue passes the same guard.
@@ -61,20 +61,20 @@ test('a model SendMessage or TaskStop aimed at a relais agent is denied; the plu
 })
 
 // f24: the deny names the way out, the run to cancel, else the person.
-test('a model TaskStop of a relais agent is told which run to cancel', async ($: any, on: any) => {
+test('a model TaskStop of a greenlift agent is told which run to cancel', async ($: any, on: any) => {
   const engine = await startedRun($, on)
   engine.stream.push('stdout', event('run-c', 0, { kind: 'phase', state: 'running', reason: 'x', detail: {} }))
   engine.stream.push('stdout', spawnLine('d1'))
   await settle(engine)
   const stop = await $.tool.call({ tool: 'TaskStop', task_id: 'agent-1' })
-  expect(stop.deny).toContain('relais run run-c')
-  expect(stop.deny).toContain('mcp__relais__cancel with run run-c')
+  expect(stop.deny).toContain('greenlift run run-c')
+  expect(stop.deny).toContain('mcp__greenlift__cancel with run run-c')
   const message = await $.tool.call({ tool: 'SendMessage', to: 'agent-1', message: 'hello' })
   expect(message.deny).toBe(DENY_MESSAGE)
 })
 
 // f25: an agent list that cannot be read must not let a stop through.
-test('a model TaskStop or SendMessage of a store-bound relais agent is denied when the agent list throws', async ($: any, on: any) => {
+test('a model TaskStop or SendMessage of a store-bound greenlift agent is denied when the agent list throws', async ($: any, on: any) => {
   const engine = await spawned($, on)
   const down = Promise.reject(new Error('list down'))
   down.catch(() => {})
@@ -88,7 +88,7 @@ test('a model TaskStop or SendMessage of a store-bound relais agent is denied wh
 
 test('a model TaskStop of an agent the store does not hold goes through when the agent list throws', async ($: any, on: any) => {
   const engine = await startedRun($, on)
-  engine.agents.push({ id: 'agent-9', status: 'running', type: RELAIS_AGENT_TYPE, description: '' })
+  engine.agents.push({ id: 'agent-9', status: 'running', type: GREENLIFT_AGENT_TYPE, description: '' })
   const down = Promise.reject(new Error('list down'))
   down.catch(() => {})
   engine.script.listHold = down
@@ -97,9 +97,9 @@ test('a model TaskStop of an agent the store does not hold goes through when the
   expect(engine.calls.tool.filter((t: any) => t.tool === 'TaskStop').map((t: any) => t.task_id)).toEqual(['agent-9'])
 })
 
-test('a model TaskStop of a relais agent the store does not hold is sent to the person', async ($: any, on: any) => {
+test('a model TaskStop of a greenlift agent the store does not hold is sent to the person', async ($: any, on: any) => {
   const engine = await startedRun($, on)
-  engine.agents.push({ id: 'agent-9', status: 'running', type: RELAIS_AGENT_TYPE, description: '' })
+  engine.agents.push({ id: 'agent-9', status: 'running', type: GREENLIFT_AGENT_TYPE, description: '' })
   const stop = await $.tool.call({ tool: 'TaskStop', task_id: 'agent-9' })
   expect(stop.deny).toContain('stop it in Claude Code')
 })
@@ -109,10 +109,10 @@ test('a model TaskStop of an agent whose run is still starting is sent to status
   engine.stream.push('stdout', spawnLine('d1'))
   await settle(engine)
   const stop = await $.tool.call({ tool: 'TaskStop', task_id: 'agent-1' })
-  expect(stop.deny).toContain('mcp__relais__status')
+  expect(stop.deny).toContain('mcp__greenlift__status')
 })
 
-test('a relais agent’s task-notification is dropped; an unrelated one that mentions its id is kept', async ($: any, on: any) => {
+test('a greenlift agent’s task-notification is dropped; an unrelated one that mentions its id is kept', async ($: any, on: any) => {
   const engine = await spawned($, on)
   const dropped = await $.prompt.submit(prompt(notification('agent-1'), 'task-notification'))
   expect(typeof dropped.drop).toBe('string')
@@ -132,28 +132,28 @@ test('a relais agent’s task-notification is dropped; an unrelated one that men
   ])
 })
 
-test('tool.check refuses the model’s learning-envelope calls and [learning] writes, naming /relais-learning', async ($: any, on: any) => {
+test('tool.check refuses the model’s learning-envelope calls and [learning] writes, naming /greenlift-learning', async ($: any, on: any) => {
   await startedRun($, on)
   const check = (tool: string, input: Record<string, unknown>) => $.tool.check({ tool, input, ...input })
-  const bash = await check('Bash', { command: 'relais native learning-envelope --by me' })
+  const bash = await check('Bash', { command: 'greenlift native learning-envelope --by me' })
   expect(bash.decision).toBe('deny')
-  expect(bash.reason).toContain('/relais-learning')
-  const write = await check('Write', { file_path: '/Users/p/.config/relais/machine.toml', content: '[learning]\nauto_promote = {}' })
+  expect(bash.reason).toContain('/greenlift-learning')
+  const write = await check('Write', { file_path: '/Users/p/.config/greenlift/machine.toml', content: '[learning]\nauto_promote = {}' })
   expect(write.decision).toBe('deny')
-  expect(write.reason).toContain('/relais-learning')
-  expect((await check('Bash', { command: 'relais learn last --json' })).decision).not.toBe('deny')
+  expect(write.reason).toContain('/greenlift-learning')
+  expect((await check('Bash', { command: 'greenlift learn last --json' })).decision).not.toBe('deny')
 })
 
 // The decide tool (ADR-0004), here rather than a file of its own: a
 // fifteenth test file starves the suite's other children on this machine.
 const NONCE = 'a'.repeat(64)
-// What `relais decide --json` prints on success, as the Rust test
+// What `greenlift decide --json` prints on success, as the Rust test
 // `every_actor_but_the_terminal_one_round_trips_and_json_has_the_documented_shape`
 // asserts it.
 const decided = (actor: string) =>
   JSON.stringify({ run: 'run-1', resolution: 'decision_revised', actor, from_state: 'needs_decision', to_state: 'cancelled', advice: null })
 
-// A relais, scripted: what `decide` and `decide-nonce` answer, and every
+// A greenlift, scripted: what `decide` and `decide-nonce` answer, and every
 // call made with its stdin.
 function world(reply: (argv: string[]) => { exitCode: number; stdout: string; stderr: string } = () => ({ exitCode: 0, stdout: decided('orchestrator'), stderr: '' })) {
   const calls: { argv: string[]; stdin?: string }[] = []
@@ -176,7 +176,7 @@ test('the tool records the orchestrator, sends the proof on stdin only, and pars
   await mintNonce(w.fx, w.store, 'session-1')
   const out: any = await decideTool(w.fx, w.store, { run: 'run-1', answer: 'revise', note: 'scope too wide' })
   const call = w.calls.find(c => c.argv[1] === 'decide')!
-  expect(call.argv).toEqual(['relais', 'decide', 'run-1', '--answer', 'revise', '--actor', 'orchestrator', '--json', '--note', 'scope too wide', '--proof-stdin'])
+  expect(call.argv).toEqual(['greenlift', 'decide', 'run-1', '--answer', 'revise', '--actor', 'orchestrator', '--json', '--note', 'scope too wide', '--proof-stdin'])
   expect(call.argv.join(' ')).not.toContain(NONCE)
   expect(JSON.parse(call.stdin!)).toEqual({ session: 'session-1', nonce: NONCE })
   expect(out.result).toContain('by orchestrator')
@@ -210,13 +210,13 @@ test("on_behalf_of_person needs the person's own later words, whole, of at least
   expect(call.argv.slice(5, 10)).toEqual(['--actor', 'person-via-orchestrator', '--json', '--person-quote', 'revise it, the scope is wide'])
 })
 
-test("a relais refusal comes back as the tool's result, in relais's words", async () => {
+test("a greenlift refusal comes back as the tool's result, in greenlift's words", async () => {
   const w = world(() => ({ exitCode: 2, stdout: JSON.stringify({ error: 'run run-1 still carries verification gaps (x)', exit: 2 }), stderr: '' }))
   const out: any = await decideTool(w.fx, w.store, { run: 'run-1', answer: 'approve' })
-  expect(out.result).toBe('relais refused the answer (exit 2): run run-1 still carries verification gaps (x)')
+  expect(out.result).toBe('greenlift refused the answer (exit 2): run run-1 still carries verification gaps (x)')
 })
 
-test('an input the tool cannot pass on is denied before relais runs', async () => {
+test('an input the tool cannot pass on is denied before greenlift runs', async () => {
   const w = world()
   expect(((await decideTool(w.fx, w.store, { answer: 'revise' })) as any).deny).toContain('run')
   expect(((await decideTool(w.fx, w.store, { run: 'run-1', answer: 'yes' })) as any).deny).toContain('approve, revise')
@@ -230,14 +230,14 @@ test('whole words: a quote must start and end on word boundaries', () => {
   expect(containsWords('yes, revise it.', 'revise it.')).toBe(true)
 })
 
-test('the Bash reminder catches relais decide as a command, not as text', () => {
-  for (const command of ['relais decide run-1 --answer revise', 'cd x && relais decide r', 'echo; relais decide r', 'out=$(relais decide r)', '/usr/local/bin/relais decide r']) {
+test('the Bash reminder catches greenlift decide as a command, not as text', () => {
+  for (const command of ['greenlift decide run-1 --answer revise', 'cd x && greenlift decide r', 'echo; greenlift decide r', 'out=$(greenlift decide r)', '/usr/local/bin/greenlift decide r']) {
     expect(decideGuard('Bash', { command })).toBe(DECIDE_MESSAGE)
   }
-  for (const command of ['grep -rn "relais decide" docs/', 'echo relais decide', 'relais native decide-nonce --session s', 'relais status']) {
+  for (const command of ['grep -rn "greenlift decide" docs/', 'echo greenlift decide', 'greenlift native decide-nonce --session s', 'greenlift status']) {
     expect(decideGuard('Bash', { command })).toBe(undefined)
   }
-  expect(decideGuard('Write', { command: 'relais decide r' })).toBe(undefined)
+  expect(decideGuard('Write', { command: 'greenlift decide r' })).toBe(undefined)
 })
 
 test('the feedback tool fixes the actor, sends the nonce on stdin only, and denies corrected without a magnitude', async () => {
@@ -245,7 +245,7 @@ test('the feedback tool fixes the actor, sends the nonce on stdin only, and deni
   await mintNonce(w.fx, w.store, 'session-1')
   const out: any = await feedbackTool(w.fx, w.store, { task: 't1', outcome: 'reverted', evidence: 'abc123', actor: 'person' } as any)
   const call = w.calls.find(c => c.argv[1] === 'feedback')!
-  expect(call.argv).toEqual(['relais', 'feedback', '--task', 't1', '--outcome', 'reverted', '--actor', 'orchestrator', '--json', '--evidence', 'abc123', '--proof-stdin'])
+  expect(call.argv).toEqual(['greenlift', 'feedback', '--task', 't1', '--outcome', 'reverted', '--actor', 'orchestrator', '--json', '--evidence', 'abc123', '--proof-stdin'])
   expect(call.argv.join(' ')).not.toContain(NONCE)
   expect(JSON.parse(call.stdin!)).toEqual({ session: 'session-1', nonce: NONCE })
   expect(out.result).toContain('by orchestrator')
@@ -254,20 +254,20 @@ test('the feedback tool fixes the actor, sends the nonce on stdin only, and deni
   expect(denied.deny).toContain('requires a correction magnitude')
   expect(w.calls.length).toBe(before)
   await feedbackTool(w.fx, w.store, { run: 'run-1', outcome: 'corrected', magnitude: 0.2 })
-  expect(w.calls[w.calls.length - 1].argv).toEqual(['relais', 'feedback', 'run-1', '--outcome', 'corrected', '--actor', 'orchestrator', '--json', '--magnitude', '0.2', '--proof-stdin'])
+  expect(w.calls[w.calls.length - 1].argv).toEqual(['greenlift', 'feedback', 'run-1', '--outcome', 'corrected', '--actor', 'orchestrator', '--json', '--magnitude', '0.2', '--proof-stdin'])
 })
 
-test("a feedback refusal comes back verbatim from relais's {error, exit}", async () => {
+test("a feedback refusal comes back verbatim from greenlift's {error, exit}", async () => {
   const w = world(() => ({ exitCode: 10, stdout: JSON.stringify({ error: 'unknown run run-9', exit: 10 }), stderr: '' }))
   const out: any = await feedbackTool(w.fx, w.store, { run: 'run-9', outcome: 'regression' })
-  expect(out.result).toBe('relais refused the feedback (exit 10): unknown run run-9')
+  expect(out.result).toBe('greenlift refused the feedback (exit 10): unknown run run-9')
 })
 
-test('the Bash reminder catches relais feedback as a command, not as text', () => {
-  for (const command of ['relais feedback run-1 --outcome reverted', 'cd x && relais feedback r']) {
+test('the Bash reminder catches greenlift feedback as a command, not as text', () => {
+  for (const command of ['greenlift feedback run-1 --outcome reverted', 'cd x && greenlift feedback r']) {
     expect(decideGuard('Bash', { command })).toBe(DECIDE_MESSAGE)
   }
-  expect(decideGuard('Bash', { command: 'grep -rn "relais feedback" docs/' })).toBe(undefined)
+  expect(decideGuard('Bash', { command: 'grep -rn "greenlift feedback" docs/' })).toBe(undefined)
 })
 
 // The task types (docs/plans/2026-10-12-task-types.md): the plugin's list is

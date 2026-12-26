@@ -125,7 +125,7 @@ pub fn is_confirmed(confirmation: Option<&HoldoutConfirmation>, fingerprint: Opt
     }
 }
 
-/// One holdout discovered for the repository, as `relais doctor` lists it.
+/// One holdout discovered for the repository, as `greenlift doctor` lists it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ListedHoldout {
     pub name: String,

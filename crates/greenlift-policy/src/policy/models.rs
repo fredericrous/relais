@@ -25,7 +25,7 @@ impl Tier {
     }
 
     /// The inverse of [`Tier::as_str`], for a tier read back from the
-    /// ledger or a dataset. `None` is a name this relais does not know.
+    /// ledger or a dataset. `None` is a name this greenlift does not know.
     pub fn parse(name: &str) -> Option<Self> {
         Some(match name {
             "research" => Tier::Research,

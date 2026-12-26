@@ -18,11 +18,11 @@ pub struct Store {
     /// pass for an event run refused a host place, each with the Unix second
     /// of the release: the launches that started before it no longer pin the
     /// ticket to their events. The pass that launches the ticket removes it.
-    /// An older relais that rewrites the store drops it.
+    /// An older greenlift that rewrites the store drops it.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub released: BTreeMap<String, i64>,
     /// What the cluster starts (t58) remember between passes. An older
-    /// relais that rewrites the store drops it.
+    /// greenlift that rewrites the store drops it.
     #[serde(default, skip_serializing_if = "ClusterMemo::is_empty")]
     pub cluster: ClusterMemo,
 }

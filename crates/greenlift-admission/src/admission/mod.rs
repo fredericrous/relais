@@ -441,7 +441,7 @@ pub struct AdmissionState {
     /// settled dispatch is removed from that map, and the enforcement
     /// line's "admitted total" would otherwise forget it existed.
     admitted_by_source: BTreeMap<DispatchSource, u32>,
-    /// The native dispatches relais asked the parent session to run
+    /// The native dispatches greenlift asked the parent session to run
     /// (`native.rs`), each keyed by a dispatch above.
     native: native::NativeRegistry,
     /// When each Training lease holder took it; owned by `training`.

@@ -141,7 +141,7 @@ impl OrphanEffects {
             };
             if let Err(e) = fence.name_agent(report, agent) {
                 eprintln!(
-                    "relais: agent {agent} of dispatch {} was not written to {}: {e}",
+                    "greenlift: agent {agent} of dispatch {} was not written to {}: {e}",
                     report.dispatch_id,
                     report.marker.display()
                 );
@@ -150,7 +150,7 @@ impl OrphanEffects {
         for report in &self.confirmed {
             if let Err(e) = fence.confirm_stopped(report, at) {
                 eprintln!(
-                    "relais: the stop of dispatch {} was not written to {}, to be retried: {e}",
+                    "greenlift: the stop of dispatch {} was not written to {}, to be retried: {e}",
                     report.dispatch_id,
                     report.marker.display()
                 );
@@ -175,7 +175,7 @@ impl OrphanEffects {
                 .and_then(|text| greenlift_core::fsutil::write_atomic(&path, &text));
             if let Err(e) = written {
                 eprintln!(
-                    "relais: the lost workers were not journalled to {}: {e}",
+                    "greenlift: the lost workers were not journalled to {}: {e}",
                     path.display()
                 );
             }
@@ -192,7 +192,7 @@ pub fn read_journal(path: &Path) -> Vec<HeldOrphan> {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
         Err(e) => {
-            eprintln!("relais: {} cannot be read: {e}", path.display());
+            eprintln!("greenlift: {} cannot be read: {e}", path.display());
             return Vec::new();
         }
     };
@@ -200,12 +200,12 @@ pub fn read_journal(path: &Path) -> Vec<HeldOrphan> {
         let aside = corrupt_name(path);
         match std::fs::rename(path, &aside) {
             Ok(()) => eprintln!(
-                "relais: {} cannot be parsed ({e}); kept as {}",
+                "greenlift: {} cannot be parsed ({e}); kept as {}",
                 path.display(),
                 aside.display()
             ),
             Err(rename_error) => eprintln!(
-                "relais: {} cannot be parsed ({e}) and could not be set aside: {rename_error}",
+                "greenlift: {} cannot be parsed ({e}) and could not be set aside: {rename_error}",
                 path.display()
             ),
         }

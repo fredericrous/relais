@@ -1,7 +1,7 @@
-//! The settles relais answered itself (decisions ADR-0011,
+//! The settles greenlift answered itself (decisions ADR-0011,
 //! `execution.settle-before-asking`), read from the ledger only.
 //!
-//! A scope settle is a decision answered by actor `relais`; its kind comes
+//! A scope settle is a decision answered by actor `greenlift`; its kind comes
 //! from the successor intent written with the answer (joined on the decision
 //! id), never from the decision's note: an empty `scope_delta` is a timed-out
 //! verify, a delta of test paths alone is `widen_tests`, any other delta is
@@ -81,7 +81,7 @@ impl Widening {
     }
 }
 
-/// The outcome code of the settle a relais-written successor intent
+/// The outcome code of the settle a greenlift-written successor intent
 /// carries, read from its scope delta exactly as the report counts it, never
 /// from the decision's note. The CLI names a settled run's code with it.
 pub fn settle_code_of_intent(scope_delta: &[String]) -> Result<&'static str, LedgerError> {
@@ -121,11 +121,11 @@ pub fn auto_settled_report(
         if repaired {
             section.review_repair.add(ledger.run_status(&run)?);
         }
-        let settled_by_relais = ledger.decision_of_run(&run)?.is_some_and(|d| {
-            d.actor.as_deref() == Some(Actor::Relais.as_str())
+        let settled_by_greenlift = ledger.decision_of_run(&run)?.is_some_and(|d| {
+            d.actor.as_deref() == Some(Actor::Greenlift.as_str())
                 && d.resolution == Some(Reason::DecisionRevised)
         });
-        if settled_by_relais {
+        if settled_by_greenlift {
             if let Some(intent) = ledger.intent_of_decision(&run)? {
                 let ended = match &intent.run_id {
                     Some(successor) => ledger.run_status(successor)?,

@@ -24,8 +24,8 @@ const SHIP_WALL: Duration = Duration::from_secs(10 * 60);
 const WORKTREE_WALL: Duration = Duration::from_secs(10 * 60);
 const REBASE_WALL: Duration = Duration::from_secs(5 * 60);
 /// The branches of the throwaway rebase worktrees.
-/// Named after relais, so the sweep never meets a person's own branch.
-const SALVAGE: &str = "relais-salvage/";
+/// Named after greenlift, so the sweep never meets a person's own branch.
+const SALVAGE: &str = "greenlift-salvage/";
 
 /// Why a step did not do its work.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -287,7 +287,7 @@ pub fn open_pr(actor: &Actor<'_>, branch: &Branch) -> Result<(u64, String), Halt
     };
     let listed: Vec<String> = subjects.iter().map(|line| format!("- {line}")).collect();
     let body = format!(
-        "{}\n\nOpened by the relais tick, because the session that pushed this branch ended.",
+        "{}\n\nOpened by the greenlift tick, because the session that pushed this branch ended.",
         listed.join("\n")
     );
     let forge = Forge::open(actor.runner, actor.repo_dir, actor.netrc)?;

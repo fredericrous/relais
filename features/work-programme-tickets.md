@@ -2,142 +2,142 @@
 id: work-programme-tickets
 code:
   - crates/greenlift-programme/src/programme/
-  - crates/relais/src/cli/programme.rs
-  - crates/relais/src/cli/programme/
-  - crates/relais/src/cli/outcome.rs
-  - crates/relais/src/cli/orchestrator.rs
-  - crates/relais/src/cli/orchestrator/
-  - crates/relais/src/hook/resume.rs
+  - crates/greenlift/src/cli/programme.rs
+  - crates/greenlift/src/cli/programme/
+  - crates/greenlift/src/cli/outcome.rs
+  - crates/greenlift/src/cli/orchestrator.rs
+  - crates/greenlift/src/cli/orchestrator/
+  - crates/greenlift/src/hook/resume.rs
   - claude-plugin/hooks/programme.ts
   - claude-plugin/hooks/map.ts
   - claude-plugin/hooks/register.ts
   - claude-plugin/hooks/store.ts
   - claude-plugin/README.md
-  - crates/relais/src/cli/mod.rs
+  - crates/greenlift/src/cli/mod.rs
   - claude-plugin/skills/programme/
-  - crates/relais/tests/programme_claims.rs
+  - crates/greenlift/tests/programme_claims.rs
   - crates/greenlift-core/src/procs/session_kill.rs
 ---
 # Work the tickets of a programme map
 
 ## Scenarios
 
-### cli:relais programme list
+### cli:greenlift programme list
 
 **Trigger.** A person lists the programme maps under a root.
 **Outcome.** The programme maps under the root are listed.
 
-### cli:relais programme frontier
+### cli:greenlift programme frontier
 
 **Trigger.** A person lists the open tickets whose blockers are closed.
 **Outcome.** The open tickets whose blockers are closed are listed.
 
-### cli:relais programme show
+### cli:greenlift programme show
 
 **Trigger.** A person reads the destination, counts and blocked tickets of a programme.
 **Outcome.** The destination, counts and blocked tickets are shown.
 
-### cli:relais programme graph
+### cli:greenlift programme graph
 
 **Trigger.** A person opens a programme's ticket graph.
 **Outcome.** The tickets are drawn by dependency depth, with the worked ones in view and the tickets that link to nothing in columns of their own after the last depth; the live viewer folds closed work far from open tickets into one row per column, and `--once` draws every ticket.
 
-### cli:relais programme check
+### cli:greenlift programme check
 
 **Trigger.** A person asks for every problem in a map and its tickets.
 **Outcome.** Every problem in the map and its tickets is reported with its file and line.
 
-### cli:relais programme claim
+### cli:greenlift programme claim
 
 **Trigger.** A session takes a ticket as work.
 **Outcome.** The ticket is recorded as held by the session.
 
-### cli:relais programme release
+### cli:greenlift programme release
 
 **Trigger.** A session deletes its claim on a ticket.
 **Outcome.** The session's claim on the ticket is deleted.
 
-### cli:relais programme session
+### cli:greenlift programme session
 
 **Trigger.** A caller asks which ticket a session holds and the standings of its programme.
 **Outcome.** The session's ticket and its programme's standings are shown.
 
-### cli:relais programme next
+### cli:greenlift programme next
 
 **Trigger.** A caller asks for the next ticket to hand off to.
 **Outcome.** The next ticket to hand off to is named.
 
-### cli:relais programme launch
+### cli:greenlift programme launch
 
 **Trigger.** A driver starts a ticket it claimed as an independent session and waits for its report.
 **Outcome.** The ticket's claim passes to a new session working the ticket, and its report line is printed when it ends.
 
-### cli:relais programme launches
+### cli:greenlift programme launches
 
 **Trigger.** A driver lists the sessions started on a programme's tickets and what each is now.
 **Outcome.** Each ticket's newest launched session is listed with its state, and with prune the finished launch records are deleted.
 
-### cli:relais programme wait
+### cli:greenlift programme wait
 
 **Trigger.** A driver waits for a session another driver started on a ticket.
 **Outcome.** The session's report line is printed when it ends, and a claim it still holds is released.
 
-### cli:relais programme holders
+### cli:greenlift programme holders
 
 **Trigger.** A person or agent asks who holds what: which session or node holds each seat, ticket, intent or event, at which epoch, renewed when.
 **Outcome.** The shared state's own list and this node's claim files are merged into one row per hold, with its source; when the shared state cannot give the whole list the view says it is local only and why, and still exits 0.
 
-### cli:relais programme watch
+### cli:greenlift programme watch
 
 **Trigger.** A driver asks which sessions holding a programme's claims are alive, silent, dead or ended.
 **Outcome.** Each session is shown with its state, and on request a dead session's claims are freed.
 
-### cli:relais programme capacity
+### cli:greenlift programme capacity
 
 **Trigger.** A driver asks how many ready tickets it may start now.
 **Outcome.** The number of tickets it may start is printed, from one count of the host: the slot cap plus a headroom, less the live ticket sessions of every programme, and 0 while the load is over its limit.
 
-### cli:relais programme drive
+### cli:greenlift programme drive
 
 **Trigger.** The tick, or a person, runs one pass of the drive loop over a programme or every eligible one.
 **Outcome.** The ready tickets of every map stand in one order, the first ones the host has places for are claimed and started as sessions, and each new session report gets one model run that folds it into the map.
 
-### cli:relais programme rearm
+### cli:greenlift programme rearm
 
 **Trigger.** A person asks for a programme's given-up drive events, or every programme's with `--all`, to be started again, optionally narrowed with `--from`, `--to` or `--ticket`, or only listed with `--dry-run`.
 **Outcome.** Each given-up event in range goes back to pending with its attempts and free runs reset, under the programme's drive lock, and is printed; the next pass handles it like a new event. With `--held --ticket <id>` the person instead releases a ticket a held or ended event names: the release is recorded under the drive lock and the next pass starts the ticket once it is due and no judgement run of it is at work. With `--rerun --ticket <id>` the person instead has a held event judged again: the event is marked under the drive lock and the next pass with a free run starts one more model run for it; a paused map, a live claim and an event that is not held are refused.
 
-### cli:relais programme tick
+### cli:greenlift programme tick
 
 **Trigger.** The scheduled job fires on the host.
 **Outcome.** Dead sessions are freed or resumed, root sessions are judged, every eligible programme is driven one pass, and the pager runs.
 
-### cli:relais programme reap
+### cli:greenlift programme reap
 
 **Trigger.** The tick's drive pass, its hourly sweep, or a person runs it for one programme or every one, optionally with `--dry-run`.
 **Outcome.** The worktree of each closed ticket with no session at work is removed when its work is on origin, its tree is clean and no process is inside it, and each one kept is printed with the reason; nothing is removed when a probe cannot answer.
 
-### cli:relais programme repos
+### cli:greenlift programme repos
 
-**Trigger.** A person asks which repositories relais keeps on this machine, or to bring a removed one back with `repos clone <name>`.
+**Trigger.** A person asks which repositories greenlift keeps on this machine, or to bring a removed one back with `repos clone <name>`.
 **Outcome.** Each repository is printed as present, removed or missing, with its origin, its programmes and its last clone failure; a clone puts the checkout back at its path with its saved config, or says why it could not.
 
-### cli:relais programme notify
+### cli:greenlift programme notify
 
 **Trigger.** The tick, or a person, asks for what nothing else can settle to be paged, and for the day's digest.
 **Outcome.** Each new held ticket, given-up session, background session's wait its run could not settle, or tripped kill switch is posted at once, and yesterday's digest is posted once a day.
 
-### cli:relais orchestrator
+### cli:greenlift orchestrator
 
 **Trigger.** A person stops the orchestrator's unattended starts, or lifts the stop.
 **Outcome.** While stopped, no tick-driven session starts or resumes; once lifted, the tick starts them again.
 
-### hook:relais hook SessionStart
+### hook:greenlift hook SessionStart
 
 **Trigger.** A session starts empty and is told the ready tickets, or continues and its claims are refreshed.
 **Outcome.** The session is told the ready tickets, or its claims are refreshed.
 
-### hook:relais hook SessionEnd
+### hook:greenlift hook SessionEnd
 
 **Trigger.** A session ends and its claims are handed off or dropped.
 **Outcome.** The session's claims are handed off or dropped.
@@ -167,22 +167,22 @@ code:
 **Trigger.** Claude Code draws the pane and the programme window is drawn in it.
 **Outcome.** The programme window is drawn in the pane.
 
-### cli:relais programme new-ticket
+### cli:greenlift programme new-ticket
 
 **Trigger.** A session files a ticket in a programme map.
 **Outcome.** A word-pair id is reserved on the forge, the ticket file is written, and its id and path are printed.
 
-### cli:relais programme file-inbox
+### cli:greenlift programme file-inbox
 
 **Trigger.** A session files the repository's inbox lines as tickets.
 **Outcome.** Each line becomes a committed ticket on one pushed branch with one pull request, a filed line leaves the inbox only after its commit exists, and a line that cannot be filed stays with its reason.
 
-### cli:relais programme rename-ticket
+### cli:greenlift programme rename-ticket
 
 **Trigger.** A session renumbers a ticket whose id collides or was never allocated.
 **Outcome.** The ticket gets a fresh reserved id, its file moves, and every `blocked_by`, map mention and plan `ticket:` key naming it is rewritten.
 
-### cli:relais programme ids
+### cli:greenlift programme ids
 
 **Trigger.** A person lists the ids reserved for a programme.
 **Outcome.** Each reserved id is listed with its stem, date, session and state.
@@ -211,17 +211,17 @@ code:
 - A launched ticket session holds the ticket's claim, and keeps it when the launcher stops waiting.
 - The launch brief tells a ticket session that, when the ticket changes code or config, the first commit is the plan `docs/plans/<date>-<slug>.md` with the ticket's filled `ticket: <repo>:<slug>/<id>` key in its front matter, and that the push guards recognise the ticket only by it; the brief test `the_brief_names_the_ticket_both_sessions_and_the_last_line` asserts that sentence and that no key is left unfilled.
 - A waited-on session's report is printed with its exit status once the status is written, for a bounded time; a report left without a status, because the session ended without one or still ran at the bound, is said to be unchecked; a session with no detaching shell to write a status (a remote session, a non-Unix host) is not waited on and nothing is said for it.
-- A waiting `relais programme launch` records the session's last tool call as the launch record's `heartbeat` (`tool`, `at`) whenever it changes and prints `relais: still running: …[; last: <tool>, <m> min ago]` on stderr; `relais programme launches` reads the heartbeat live from the transcript for a detached session, and from the record for a pod actor.
-- The plugin reads `relais programme launches <slug> --json --no-fetch` after a `launch`, `launches`, `wait` or `drive` command and at session start, clear, resume and fork, and the pane draws at most 4 launch rows, running ones first, with clock times; rows change only on those events.
+- A waiting `greenlift programme launch` records the session's last tool call as the launch record's `heartbeat` (`tool`, `at`) whenever it changes and prints `greenlift: still running: …[; last: <tool>, <m> min ago]` on stderr; `greenlift programme launches` reads the heartbeat live from the transcript for a detached session, and from the record for a pod actor.
+- The plugin reads `greenlift programme launches <slug> --json --no-fetch` after a `launch`, `launches`, `wait` or `drive` command and at session start, clear, resume and fork, and the pane draws at most 4 launch rows, running ones first, with clock times; rows change only on those events.
 - A launch on a paused map starts nothing and releases only the driver's own claim on the ticket.
 - A dead session's claims are freed only on request, as its SessionEnd would.
 - The check lists every problem in a map and its tickets, each with its file.
 - The check reports a map whose `## Handoff` section appears twice (the damage a `merge=union` rebase leaves), on the second heading's line.
-- `relais programme merge-map <O> <A> <B> <P> [<L> <S> <X> <Y>]` is the merge driver for `docs/programmes/*/map.md`: it runs `git merge-file` first and keeps git's clean result, merges `## Decisions so far` and `## Handoff` entry by entry where git would stop, refuses (exit 1, markers in `%A`, one reason per line on stderr) any shape it cannot decide, including a section of more than 2,000 entries, and exits 70 on an internal error leaving `%A` untouched; each run appends a `map_merge` line to the events journal.
-- `relais install --git` prints the three `merge.programme-map.*` keys as `git config` commands and the `docs/programmes/*/map.md merge=programme-map` line, and ends with `re-run with --write to apply`; `--write` sets the keys in the clone's common config (rewriting a stale value) and adds the line to the work tree's `.gitattributes`, keeping unrelated content and an explicit opt-out (`merge=text`, `merge`, `-merge` or `!merge`).
-- `relais programme claim` and the drive pass, before launching a ticket, write a missing or stale driver key (config only) when `.gitattributes` names `merge=programme-map`: silent when current, one stderr line when written, three retries with backoff on `config.lock` and then a warning naming `relais install --git --write`; the exit code never changes.
-- Charting a programme (the `programme` skill's commit step) and the drive's fold brief run `relais install --git --write` in the map's repository before a map change is committed, and include any `.gitattributes` change in that commit; a repository adopts the driver the next time its maps are charted or folded.
-- `relais doctor` reports the driver as present, stale (with the other path) or missing, with the config scope that supplies it, whether git supports `%S %X %Y`, and the fix command; `relais programme check` notes once on stderr a repository whose maps lack the attributes line, never for an explicit `merge=text` opt-out, with the exit code unchanged.
+- `greenlift programme merge-map <O> <A> <B> <P> [<L> <S> <X> <Y>]` is the merge driver for `docs/programmes/*/map.md`: it runs `git merge-file` first and keeps git's clean result, merges `## Decisions so far` and `## Handoff` entry by entry where git would stop, refuses (exit 1, markers in `%A`, one reason per line on stderr) any shape it cannot decide, including a section of more than 2,000 entries, and exits 70 on an internal error leaving `%A` untouched; each run appends a `map_merge` line to the events journal.
+- `greenlift install --git` prints the three `merge.programme-map.*` keys as `git config` commands and the `docs/programmes/*/map.md merge=programme-map` line, and ends with `re-run with --write to apply`; `--write` sets the keys in the clone's common config (rewriting a stale value) and adds the line to the work tree's `.gitattributes`, keeping unrelated content and an explicit opt-out (`merge=text`, `merge`, `-merge` or `!merge`).
+- `greenlift programme claim` and the drive pass, before launching a ticket, write a missing or stale driver key (config only) when `.gitattributes` names `merge=programme-map`: silent when current, one stderr line when written, three retries with backoff on `config.lock` and then a warning naming `greenlift install --git --write`; the exit code never changes.
+- Charting a programme (the `programme` skill's commit step) and the drive's fold brief run `greenlift install --git --write` in the map's repository before a map change is committed, and include any `.gitattributes` change in that commit; a repository adopts the driver the next time its maps are charted or folded.
+- `greenlift doctor` reports the driver as present, stale (with the other path) or missing, with the config scope that supplies it, whether git supports `%S %X %Y`, and the fix command; `greenlift programme check` notes once on stderr a repository whose maps lack the attributes line, never for an explicit `merge=text` opt-out, with the exit code unchanged.
 - The check warns, and its exit code is unchanged, when an open dated ticket's `## Look at` names a path under `/tmp` and holds no filled `Before-count:` line.
 - The check refuses a `model_floor` other than haiku, sonnet or opus, and a `budget_downshift` other than never, on the line that sets it.
 - A map may name its goals, non-goals and stop conditions by id in an optional `## Goal anchor`; the check reports an item without an id, a repeated id and an anchor with no goal, each on its line, and a map without the anchor checks as before.
@@ -234,9 +234,9 @@ code:
 - The check reports a word-pair id that was never allocated (no reservation ref, or a ref recording another stem), a numbered ticket added after the allocator, and refs that were not fetched (`unverified`); in the CLI these stay warnings and leave the exit code alone; `scripts/check-programmes.sh`, run by the `programmes` CI job, fails on them (exit 2, or 23 when the refs were not fetched).
 - A drive pass starts nothing while the orchestrator is stopped, the map is not approved or standing, or its pause holds; a pass already running on the programme is not doubled.
 - A drive pass, and a reap over every programme, go on when a ticket worktree they read is removed under them: they use what the main checkout resolves. A copy still on disk that cannot be read is said and fails that programme.
-- `drive --all` starts at most the slot cap plus a headroom (2 unless `RELAIS_DRIVE_SESSION_HEADROOM` or machine.toml `[drive] session_headroom` says otherwise) ticket sessions on the host, counted over every programme.
+- `drive --all` starts at most the slot cap plus a headroom (2 unless `GREENLIFT_DRIVE_SESSION_HEADROOM` or machine.toml `[drive] session_headroom` says otherwise) ticket sessions on the host, counted over every programme.
 - A ready ticket starts in a cluster actor when machine.toml has a `[drive.cluster.<repo>]` launcher for the map's repository, the ticket names no other repository and has no `place = "mac"`, no cluster start of it failed that UTC day, and `[resources] cluster_seats` leaves a seat; else on the host. A full or loaded host and a spent worktree budget stop host starts only (ADR-0025).
-- A session launched into a cluster actor is in no host count: not the session cap, not `relais slots`, not the worktree budget. The seats in use are the larger of the actors listed and the cluster launches still live, and they are listed at most once a drive, only for an eligible ready ticket.
+- A session launched into a cluster actor is in no host count: not the session cap, not `greenlift slots`, not the worktree budget. The seats in use are the larger of the actors listed and the cluster launches still live, and they are listed at most once a drive, only for an eligible ready ticket.
 - A cluster launcher that exits 75 started no actor: the launch reads `ended`, `no actor started: <last stderr line>`, makes no event, keeps its claim until the pass starts the ticket on the host, and is said once with one `cluster_start_failed` line in `events.jsonl`. Any other exit is an ordinary end.
 - An actor's `HELD fork-pr …: <PR>` is shipped by the pass with `greengate ship <n> --wait 0`, one pull request a pass, only when the forge says its head is the configured `fork`'s `prog/<slug>/<id>`; merged, it is one `DONE <PR>` closure run, whether or not the ticket reads closed. A refused one (`not shipped <id>: <why>`), or one still waiting 2 hours after it was first asked, is a held event that names why. A signal waits for a ship under way.
 - `launch --cluster` run by hand takes a free cluster seat and no host place; with none, or with no `cluster_seats`, it starts nothing, exits 3 and says why (`cluster_full`).
@@ -276,15 +276,15 @@ code:
 - A ticket or map with `model_floor = "opus"` or `budget_downshift = "never"` keeps its sessions off the cheaper model a budget step would move them to, and each step held back is logged.
 - A ticket session stopped by the budget cap is held, and relaunched once after the next UTC midnight.
 - A closed ticket's `prog/<slug>/<id>` worktree is removed only when its tree is clean, its HEAD (or its squash-merged content) is on `origin/<base>`, no process has its working directory inside it and the fetch answered; a probe that cannot answer keeps it, and `--force` is never used.
-- Below the free-space floor (`RELAIS_DISK_FLOOR_GIB`, 15 GiB by default) a drive pass claims and launches nothing and runs no event model run, the tick resumes no session, and one `disk_low` page goes out per episode.
+- Below the free-space floor (`GREENLIFT_DISK_FLOOR_GIB`, 15 GiB by default) a drive pass claims and launches nothing and runs no event model run, the tick resumes no session, and one `disk_low` page goes out per episode.
 - About once an hour (every 10 minutes while the disk is low) the tick reaps every programme's closed tickets and starts the worktree sweep detached, once at a time.
 - The tick's reap report goes to `<state>/orchestrator/reap.log`, headed by its time and exit status: each kept worktree with its reason, or a line for a reap that failed. An empty clean pass writes nothing; at 256 KiB the log moves to `reap.log.1`.
 - A drive pass starts at most `(free - floor) / footprint - in_flight` tickets of one repository. The footprint is the largest of the last 5 measured ticket worktrees of that repository; a measure under a quarter of the largest one of the last 30 days (a session that ended before its install) is not kept. `in_flight` counts its running launches across every map. With no footprint recorded, the budget is off.
-- A pass that the worktree budget caps publishes only the demand it can run to `relais programme capacity`. It says `worktree budget: …` with its numbers. It appends one `worktree_budget` event per episode.
+- A pass that the worktree budget caps publishes only the demand it can run to `greenlift programme capacity`. It says `worktree budget: …` with its numbers. It appends one `worktree_budget` event per episode.
 - A ticket worktree is measured once, when its session ends, and again at its reap. A worktree whose dependencies were given back, and not reinstalled since, is never measured as a footprint.
 - A held ticket gives back its ignored `node_modules`, `target` and `.venv` directories a day after its session ended, and keeps its worktree. This happens only when its tree is clean, no process is inside it, and its HEAD equals `origin/prog/<slug>/<id>`. A symlinked or tracked directory is kept.
 - A ticket session pushes its branch before it reports `HELD`. `ticket_held` records whether the branch was on origin, and an unpushed hold prints the push command.
-- At most every 10 minutes the tick starts `relais programme stranded` detached (log `<state>/orchestrator/stranded.log`). For each branch whose owner the board reads as gone, it takes one step a pass: pushes unpushed commits, opens a PR for a pushed branch, reruns only-cancelled checks once, rebases a green branch behind its base and lands it on its own branch, or merges a green PR that holds its base and has a review on record or changes docs only. It never commits another session's files, deletes a remote branch or closes a PR.
+- At most every 10 minutes the tick starts `greenlift programme stranded` detached (log `<state>/orchestrator/stranded.log`). For each branch whose owner the board reads as gone, it takes one step a pass: pushes unpushed commits, opens a PR for a pushed branch, reruns only-cancelled checks once, rebases a green branch behind its base and lands it on its own branch, or merges a green PR that holds its base and has a review on record or changes docs only. It never commits another session's files, deletes a remote branch or closes a PR.
 - Uncommitted files, a `held:` line in the PR body or the ticket's Handoff, or several `merge-after:` PRs hold the branch: one `stranded_held` event and one page per branch, head and reason.
 - A red, conflicting or unreviewed branch needs a session: a ticket branch's `ended` event comes at once, any other branch makes one `finish` model run in its map (else `follow-ups`), one live per map, taken before a new ticket starts; over the daily cap it waits and holds no launch.
 - A live or unknown owner's branch is listed and never touched; a hand run that writes needs `--yes`, and `--dry-run --json` lists every branch's class with no lock and no write.
@@ -296,9 +296,9 @@ code:
 - A forge that cannot be reached makes `new-ticket` exit 23 and write nothing; it never falls back to an unproven id.
 - A bare pair that names no ticket, or several, exits 24 and lists what it found.
 - A rename never re-points an existing ref and never changes a remote branch or pull request.
-- The git reads a map's drive pass makes in its own process share one wall, 300 s of the time at least one of them runs (`RELAIS_DRIVE_READS_WALL_SECS`, 1 to 86400; a bad value is named on stderr and 300 s is used). A read past it is cut and starts no further git: the pass fails with `programme git reads: timed out after <n> s (cut at <read>)` on stderr and `failed:` in `pass.log`, `drive` exits 1, and the next map runs. A read cut in a later step takes that step's answer for a git failure, except that a cut stranded read makes no event and a cut pass is never drained; the pass fails once it has settled, and its line says the pass ran to its end.
+- The git reads a map's drive pass makes in its own process share one wall, 300 s of the time at least one of them runs (`GREENLIFT_DRIVE_READS_WALL_SECS`, 1 to 86400; a bad value is named on stderr and 300 s is used). A read past it is cut and starts no further git: the pass fails with `programme git reads: timed out after <n> s (cut at <read>)` on stderr and `failed:` in `pass.log`, `drive` exits 1, and the next map runs. A read cut in a later step takes that step's answer for a git failure, except that a cut stranded read makes no event and a cut pass is never drained; the pass fails once it has settled, and its line says the pass ran to its end.
 - A SIGINT or SIGTERM to `programme tick` or `drive` ends at once the pass's own git reads (its launches and frontier are read in its process) and the read probe under way (`capacity`, and the hourly reap's `launches`), and the command exits 130 or 143. A read a signal stopped is never read as git's answer: a map cut while being prepared is `skipped: interrupted`, not failed, a round cut while it lists its maps drives none, the watch signalled while it judges claimed sessions starts on no further one and resumes no root session after, and a cut reap is `interrupted` in `reap.log`. A claim, launch or release under way finishes first, and nothing more is started; one still waiting for a busy claim lock gives up once it has waited 2 s.
-- A relais command that a drive pass or a reap ends at its wall or on a signal takes its `git` processes with it: the command and its own process group are killed at once, every other process of its session (each `git` has a group of its own) is asked to end and killed 500 ms later if still there, while a ticket session it launched, which has a session of its own, keeps running. What is still running after 2 s is named by pid on the line that reports the end. On Windows the tree kill does this; on a Unix other than Linux and macOS only the command's process group is killed.
+- A greenlift command that a drive pass or a reap ends at its wall or on a signal takes its `git` processes with it: the command and its own process group are killed at once, every other process of its session (each `git` has a group of its own) is asked to end and killed 500 ms later if still there, while a ticket session it launched, which has a session of its own, keeps running. What is still running after 2 s is named by pid on the line that reports the end. On Windows the tree kill does this; on a Unix other than Linux and macOS only the command's process group is killed.
 
 ## Notes
 
@@ -306,37 +306,37 @@ Query programme maps, claim and release their tickets for a session, hand off af
 
 After, per Scenario (the source of `depends_on`):
 
-- `cli:relais programme list`: -
-- `cli:relais programme frontier`: -
-- `cli:relais programme show`: -
-- `cli:relais programme check`: -
-- `cli:relais programme claim`: -
-- `cli:relais programme release`: -
-- `cli:relais programme session`: -
-- `cli:relais programme next`: -
-- `cli:relais programme launch`: -
-- `cli:relais programme repos`: -
-- `cli:relais programme launches`: -
-- `cli:relais programme wait`: -
-- `cli:relais programme holders`: -
-- `cli:relais programme watch`: -
-- `cli:relais programme capacity`: -
-- `cli:relais programme drive`: -
-- `cli:relais programme rearm`: -
-- `cli:relais programme tick`: -
-- `cli:relais programme notify`: -
-- `cli:relais orchestrator`: -
-- `hook:relais hook SessionStart`: -
-- `hook:relais hook SessionEnd`: -
+- `cli:greenlift programme list`: -
+- `cli:greenlift programme frontier`: -
+- `cli:greenlift programme show`: -
+- `cli:greenlift programme check`: -
+- `cli:greenlift programme claim`: -
+- `cli:greenlift programme release`: -
+- `cli:greenlift programme session`: -
+- `cli:greenlift programme next`: -
+- `cli:greenlift programme launch`: -
+- `cli:greenlift programme repos`: -
+- `cli:greenlift programme launches`: -
+- `cli:greenlift programme wait`: -
+- `cli:greenlift programme holders`: -
+- `cli:greenlift programme watch`: -
+- `cli:greenlift programme capacity`: -
+- `cli:greenlift programme drive`: -
+- `cli:greenlift programme rearm`: -
+- `cli:greenlift programme tick`: -
+- `cli:greenlift programme notify`: -
+- `cli:greenlift orchestrator`: -
+- `hook:greenlift hook SessionStart`: -
+- `hook:greenlift hook SessionEnd`: -
 - `plugin:session.start`: -
 - `plugin:session.end`: -
 - `plugin:classic.SessionStart`: -
 - `plugin:tool.call Bash|edit tools`: -
 - `plugin:ui.render Pane`: -
-- `cli:relais programme new-ticket`: -
-- `cli:relais programme file-inbox`: -
-- `cli:relais programme rename-ticket`: -
-- `cli:relais programme ids`: -
+- `cli:greenlift programme new-ticket`: -
+- `cli:greenlift programme file-inbox`: -
+- `cli:greenlift programme rename-ticket`: -
+- `cli:greenlift programme ids`: -
 - `bare-pair-resolved`: -
 - `forge-unreachable`: -
 - The graph keeps the leftmost ticket with a live session in view, and every other one that fits beside it.

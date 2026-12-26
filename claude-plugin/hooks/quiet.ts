@@ -1,5 +1,5 @@
 // Quiet runs: a check or command an agent runs whose output goes to a log
-// file. `relais quiet watch --protocol` (quiet-watch.ts) tells this module
+// file. `greenlift quiet watch --protocol` (quiet-watch.ts) tells this module
 // about them as JSON lines; this file is the pure part: folding a line into
 // the runs, and choosing which of them the pane and status line draw.
 // Contract: docs/quiet-runs.md (the protocol); the entry is amont's,
@@ -30,7 +30,7 @@ export type QuietRun = {
 export type QuietMemory = {
   runs: ReadonlyMap<string, QuietRun>
   // `live`: the watcher child runs; `down`: it exited and waits to be
-  // respawned; `unsupported`: an older relais without `quiet watch`.
+  // respawned; `unsupported`: an older greenlift without `quiet watch`.
   watcher: 'off' | 'live' | 'down' | 'unsupported'
   // The watcher is started once per module.
   hasWatcher: boolean
@@ -62,7 +62,7 @@ export function foldQuiet(
   line: ProtocolLine,
   now: number,
 ): ReadonlyMap<string, QuietRun> | undefined {
-  if (line.relais !== 'quiet' || typeof line.id !== 'string') return undefined
+  if (line.greenlift !== 'quiet' || typeof line.id !== 'string') return undefined
   const id = line.id
   switch (line.event) {
     case 'started': {

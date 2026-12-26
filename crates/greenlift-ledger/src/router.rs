@@ -1,7 +1,7 @@
-//! The session router's tables (ledger step v20, SPEC §30): what `relais
-//! native router-observe` writes and what `router-state` and `relais
+//! The session router's tables (ledger step v20, SPEC §30): what `greenlift
+//! native router-observe` writes and what `router-state` and `greenlift
 //! report` read back. What a record means, and how one outcome ranks
-//! against another, is `relais::router`'s; a task row arrives here carrying
+//! against another, is `greenlift::router`'s; a task row arrives here carrying
 //! its rank. The one rule this module owns is the rank-0 merge: between
 //! `answered` and `unknown`, `unknown` wins in either arrival order, and a
 //! task with files is never `answered`.
@@ -24,7 +24,7 @@ pub const OWN_SOURCE: &str = "own";
 
 /// The reassess event of a correction.
 const CORRECTION_EVENT: &str = "correction";
-/// The reassess event of a `/relais-flag`.
+/// The reassess event of a `/greenlift-flag`.
 const FLAG_EVENT: &str = "flag";
 /// The most a correction is charged back from its time: 24 hours.
 const CORRECTION_LOOKBACK_HOURS: i64 = 24;
@@ -218,7 +218,7 @@ pub enum RouterProvenance {
     },
 }
 
-/// What `relais report` reads for its session-routing section: every
+/// What `greenlift report` reads for its session-routing section: every
 /// session with a task started in the window, with all of those sessions'
 /// tasks, usage and decision flags.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -2081,7 +2081,7 @@ mod tests {
         let (ledger, _dir) = ledger();
         let written = vec![
             RouterProvenance::Envelope {
-                by: "relais install".into(),
+                by: "greenlift install".into(),
                 epsilon_max: 0.1,
                 source: "install".into(),
                 at: "2026-10-07T00:00:00Z".into(),

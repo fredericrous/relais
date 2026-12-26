@@ -48,7 +48,7 @@ pub(super) fn parse_outcome_row(
 ) -> Result<StoredOutcome> {
     let kind = OutcomeKind::parse(&kind).ok_or_else(|| LedgerError::Corrupt {
         what: format!("the outcome kind of run {run_id}"),
-        detail: format!("`{kind}` is not an outcome kind this relais knows"),
+        detail: format!("`{kind}` is not an outcome kind this greenlift knows"),
     })?;
     let task_id = task_id.ok_or_else(|| LedgerError::Corrupt {
         what: format!("the outcome of run {run_id}"),
@@ -123,7 +123,7 @@ impl Ledger {
         .transpose()
     }
 
-    /// The most recently recorded outcome for a run, if any — `relais
+    /// The most recently recorded outcome for a run, if any — `greenlift
     /// explain <run>`'s source: a per-run query (`WHERE run_id = ?`), not
     /// [`Ledger::latest_outcome`]'s task-scoped one. A later run of the
     /// same task recording its own feedback must not shadow an earlier
@@ -231,7 +231,7 @@ impl Ledger {
         rows.collect::<std::result::Result<Vec<_>, _>>().db()
     }
 
-    /// Record a revert relais found in git (`learn::revert`), unless the
+    /// Record a revert greenlift found in git (`learn::revert`), unless the
     /// task already has it or has since been vouched for. Checked and
     /// inserted in one `BEGIN IMMEDIATE` transaction, so `dataset build`
     /// and a learn cycle running together insert one row between them.
@@ -422,7 +422,7 @@ mod tests {
     /// P6: a stored outcome row this binary cannot read is reported, not
     /// silently dropped or defaulted.
     #[test]
-    fn a_stored_outcome_this_relais_cannot_read_is_corrupt() {
+    fn a_stored_outcome_this_greenlift_cannot_read_is_corrupt() {
         let (ledger, dir) = temp_ledger();
         ledger
             .insert_run(&run("run-a"), "/repo", None, &task("a"), "rk")
@@ -431,7 +431,7 @@ mod tests {
             .conn
             .execute(
                 "INSERT INTO outcomes (run_id, task_id, candidate_sha, kind, detail_json, at)
-                 VALUES ('run-a', 'task-a', 'sha', 'not-a-kind-this-relais-knows', '{}', ?1)",
+                 VALUES ('run-a', 'task-a', 'sha', 'not-a-kind-this-greenlift-knows', '{}', ?1)",
                 params![now_rfc3339()],
             )
             .expect("hand-inserted row");

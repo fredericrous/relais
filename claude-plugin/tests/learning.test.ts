@@ -9,7 +9,7 @@ const lastOf = (engine: any, row: unknown) => {
       ? { exitCode: 0, stdout: JSON.stringify({ schema: 1, last: row }), stderr: '' }
       : { exitCode: 0, stdout: '', stderr: '' }
 }
-const CYCLE = ['relais', 'learn', 'cycle', '--if-due', '--log', '/Users/p/.local/state/relais/learn-cycle.log']
+const CYCLE = ['greenlift', 'learn', 'cycle', '--if-due', '--log', '/Users/p/.local/state/greenlift/learn-cycle.log']
 
 test('session start and end spawn the cycle detached: no run, no announcement, no outcome', async ($: any, on: any) => {
   const engine = scriptedEngine(on)
@@ -39,12 +39,12 @@ test('session start sweeps orphaned runs detached: no run, no announcement, no o
   await settle(engine)
   expect(engine.calls.resume.length).toBe(1)
   expect(engine.calls.resume[0].argv).toEqual([
-    'relais',
+    'greenlift',
     'resume',
     '--retire',
     '--all',
     '--log',
-    '/Users/p/.local/state/relais/resume.log',
+    '/Users/p/.local/state/greenlift/resume.log',
   ])
   expect(engine.calls.spawn.length).toBe(0)
   expect(engine.calls.prompts.length).toBe(0)
@@ -52,9 +52,9 @@ test('session start sweeps orphaned runs detached: no run, no announcement, no o
 })
 
 for (const [action, names] of [
-  ['promoted', ['relais report', 'relais rollback']],
-  ['rolled_back', ['relais report']],
-  ['error', ['relais report']],
+  ['promoted', ['greenlift report', 'greenlift rollback']],
+  ['rolled_back', ['greenlift report']],
+  ['error', ['greenlift report']],
 ] as const) {
   test(`a new ${action} row earns one line, and not again`, async ($: any, on: any) => {
     const engine = scriptedEngine(on)
@@ -88,7 +88,7 @@ test('a cycle that cannot be spawned leaves one pane note', async ($: any, on: a
   engine.script.learnSpawnFails = true
   await start($)
   await settle(engine)
-  const status = await $.tool.call({ tool: 'mcp__relais__status', run: JSON.parse((await $.tool.call({ tool: 'mcp__relais__status' })).result).runs[0].run })
+  const status = await $.tool.call({ tool: 'mcp__greenlift__status', run: JSON.parse((await $.tool.call({ tool: 'mcp__greenlift__status' })).result).runs[0].run })
   expect(JSON.stringify(status)).toContain('learning cycle could not be started')
 })
 
@@ -97,8 +97,8 @@ test('the line goes to the pane when a run is there', async ($: any, on: any) =>
   lastOf(engine, { id: 3, action: 'promoted' })
   await start($)
   await settle(engine)
-  const status = await $.tool.call({ tool: 'mcp__relais__status', run: JSON.parse((await $.tool.call({ tool: 'mcp__relais__status' })).result).runs[0].run })
-  expect(JSON.stringify(status)).toContain('relais rollback')
+  const status = await $.tool.call({ tool: 'mcp__greenlift__status', run: JSON.parse((await $.tool.call({ tool: 'mcp__greenlift__status' })).result).runs[0].run })
+  expect(JSON.stringify(status)).toContain('greenlift rollback')
 })
 
 test('none, awaiting_promotion, interrupted, no row and a failing read earn no line', async ($: any, on: any) => {
@@ -119,32 +119,32 @@ test('none, awaiting_promotion, interrupted, no row and a failing read earn no l
   expect(engine.calls.toasts.length).toBe(0)
 })
 
-test('/relais-learning on asks, then records the envelope; off removes it unasked', async ($: any, on: any) => {
+test('/greenlift-learning on asks, then records the envelope; off removes it unasked', async ($: any, on: any) => {
   const engine = scriptedEngine(on)
   await start($)
   await settle(engine)
   const presentation = { layout: 'main', columns: 120 }
   engine.script.ask = () => 'Not now'
-  const declined = await $.command.run({ command: 'relais-learning', args: 'on', origin: { kind: 'composer' }, presentation })
+  const declined = await $.command.run({ command: 'greenlift-learning', args: 'on', origin: { kind: 'composer' }, presentation })
   expect(declined.text).toContain('not granted')
   expect(nativeCalls(engine.calls, 'learning-envelope').length).toBe(0)
   engine.script.ask = () => 'Allow automatic promotion'
-  const granted = await $.command.run({ command: 'relais-learning', args: 'on', origin: { kind: 'composer' }, presentation })
+  const granted = await $.command.run({ command: 'greenlift-learning', args: 'on', origin: { kind: 'composer' }, presentation })
   expect(granted.text).toContain('granted')
   const [call] = nativeCalls(engine.calls, 'learning-envelope')
   expect(call.argv).toEqual([
-    'relais', 'native', 'learning-envelope',
+    'greenlift', 'native', 'learning-envelope',
     '--by', 'the person in Claude Code session session-1',
     '--source', 'plugin-ask',
   ])
-  expect(engine.calls.asked[engine.calls.asked.length - 1].question).toContain('/relais-learning off')
+  expect(engine.calls.asked[engine.calls.asked.length - 1].question).toContain('/greenlift-learning off')
   const asked = engine.calls.asked.length
-  const off = await $.command.run({ command: 'relais-learning', args: ' off ', origin: { kind: 'composer' }, presentation })
+  const off = await $.command.run({ command: 'greenlift-learning', args: ' off ', origin: { kind: 'composer' }, presentation })
   expect(off.text).toContain('off')
   expect(engine.calls.asked.length).toBe(asked)
   const removed = nativeCalls(engine.calls, 'learning-envelope')[1]
   expect(removed.argv).toEqual([
-    'relais', 'native', 'learning-envelope', '--off',
+    'greenlift', 'native', 'learning-envelope', '--off',
     '--by', 'the person in Claude Code session session-1',
     '--source', 'plugin-ask',
   ])
@@ -157,16 +157,16 @@ test('the model’s learning-envelope calls and [learning] writes are refused', 
   const check = (tool: string, input: Record<string, unknown>) => $.tool.check({ tool, input, ...input })
   const reason = async (tool: string, input: Record<string, unknown>) => (await check(tool, input)).reason
   const refused = async (tool: string, input: Record<string, unknown>) => (await check(tool, input)).decision
-  expect(await reason('Bash', { command: 'relais native learning-envelope --by me' })).toBe(LEARNING_ENVELOPE_MESSAGE)
-  expect(LEARNING_ENVELOPE_MESSAGE).toContain('/relais-learning')
-  expect(await reason('Write', { file_path: '/Users/p/.config/relais/machine.toml', content: '[learning]\nauto_promote = {}' })).toBe(
+  expect(await reason('Bash', { command: 'greenlift native learning-envelope --by me' })).toBe(LEARNING_ENVELOPE_MESSAGE)
+  expect(LEARNING_ENVELOPE_MESSAGE).toContain('/greenlift-learning')
+  expect(await reason('Write', { file_path: '/Users/p/.config/greenlift/machine.toml', content: '[learning]\nauto_promote = {}' })).toBe(
     LEARNING_ENVELOPE_MESSAGE,
   )
-  expect(await reason('Edit', { file_path: '/Users/p/.config/relais/machine.toml', old_string: 'a', new_string: '[learning]' })).toBe(
+  expect(await reason('Edit', { file_path: '/Users/p/.config/greenlift/machine.toml', old_string: 'a', new_string: '[learning]' })).toBe(
     LEARNING_ENVELOPE_MESSAGE,
   )
-  expect(await refused('Bash', { command: "echo '[learning]' >> ~/.config/relais/machine.toml" })).toBe('deny')
-  expect(await refused('Bash', { command: 'relais native learning-envelope --off --by me' })).toBe('deny')
-  expect(await refused('Bash', { command: 'relais learn last --json' })).not.toBe('deny')
+  expect(await refused('Bash', { command: "echo '[learning]' >> ~/.config/greenlift/machine.toml" })).toBe('deny')
+  expect(await refused('Bash', { command: 'greenlift native learning-envelope --off --by me' })).toBe('deny')
+  expect(await refused('Bash', { command: 'greenlift learn last --json' })).not.toBe('deny')
   expect(await refused('Write', { file_path: '/repo/notes.md', content: '[learning]' })).not.toBe('deny')
 })

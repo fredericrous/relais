@@ -58,21 +58,21 @@ pub struct ResourceSettings {
     /// The host slot directory every heavy job on the machine queues on
     /// (amont ADR-0014, greengate's `greenharness-slots` crate): a heavy command
     /// takes as many slots as its weight after its coordinator tokens. Unset:
-    /// greengate's own directory, so relais joins the host queue with nothing
+    /// greengate's own directory, so greenlift joins the host queue with nothing
     /// configured. `"off"`: the coordinator's queue alone.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shared_host_slots: Option<String>,
     /// How many host slots there are, fixed, with no load test. Deprecated:
-    /// relais reads `greengate.hostSlots` (and `greengate.hostCores`) itself
+    /// greenlift reads `greengate.hostSlots` (and `greengate.hostCores`) itself
     /// through the slots crate, as greengate does, so nothing needs copying
-    /// here. When set it still wins, and `relais doctor` says so and names a
+    /// here. When set it still wins, and `greenlift doctor` says so and names a
     /// mismatch. Unset: the keys, else the automatic sizing
     /// (`greenharness-slots` `Sizing::Auto`, half the physical cores,
     /// admitted while the load is below that count).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub host_slots: Option<u32>,
     /// How many actors may run at once in the cluster's Substrate atespace
-    /// (fleet-orchestrator t56). Unset: `relais programme capacity` reports
+    /// (fleet-orchestrator t56). Unset: `greenlift programme capacity` reports
     /// no cluster pool.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cluster_seats: Option<u32>,
@@ -102,7 +102,7 @@ impl ResourceSettings {
     }
 }
 
-/// Machine-owned settings, `~/.config/relais/machine.toml`. Never written
+/// Machine-owned settings, `~/.config/greenlift/machine.toml`. Never written
 /// by a run; workers cannot update grants or policy during a run (SPEC §5).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -121,7 +121,7 @@ pub struct MachineSettings {
     pub trust: BTreeMap<String, TrustGrant>,
     /// Repository grants (ADR-0007), keyed by [`repo_key`](crate::policy::repo_key): one reviewed
     /// grant covers every policy of that repository, a routing candidate
-    /// included. Written only by `relais trust grant` without `--key`.
+    /// included. Written only by `greenlift trust grant` without `--key`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub trust_repos: BTreeMap<String, TrustGrant>,
     #[serde(default)]
@@ -146,7 +146,7 @@ pub struct MachineSettings {
     pub admission: HookAdmissionSettings,
     /// The machine's own usage prices (SPEC §11), read from `[pricing]`, so
     /// an Anthropic price change is a config edit. `None` when machine.toml
-    /// has no `[pricing]` block. What relais prices from is
+    /// has no `[pricing]` block. What greenlift prices from is
     /// [`Self::price_table`], never this field alone. Machine policy, not repo policy: this field belongs to
     /// `MachineSettings`, not [`RepoPolicy`](crate::policy::RepoPolicy), so it never feeds
     /// [`RepoPolicy::authority_hash`](crate::policy::RepoPolicy::authority_hash) and never invalidates a trust
@@ -158,7 +158,7 @@ pub struct MachineSettings {
     /// and `doctor` reports what is missing.
     #[serde(default)]
     pub efforts: EffortSettings,
-    /// `[sandbox]` as written, kept and never read: relais keeps no OS
+    /// `[sandbox]` as written, kept and never read: greenlift keeps no OS
     /// sandbox (SPEC §8), and a machine.toml that still has the section
     /// keeps parsing, with any keys. `doctor` reports it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -171,7 +171,7 @@ pub struct MachineSettings {
     #[serde(default)]
     pub session_routing: SessionRoutingSettings,
     /// `[learning]`: whether the learning cycle may promote a task
-    /// artifact that passed every gate (SPEC §17, relais ADR-0003).
+    /// artifact that passed every gate (SPEC §17, greenlift ADR-0003).
     /// Machine-owned: a repository can neither grant nor widen it. With no
     /// `auto_promote` the cycle stops at `awaiting_promotion`.
     #[serde(default)]
@@ -199,7 +199,7 @@ pub struct DriveSettings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub main_red_guard: Option<bool>,
     /// How many ticket sessions beyond the host slot cap may run at once.
-    /// `None` is 2; `RELAIS_DRIVE_SESSION_HEADROOM` beats it.
+    /// `None` is 2; `GREENLIFT_DRIVE_SESSION_HEADROOM` beats it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session_headroom: Option<u32>,
     /// `[drive.cluster.<repo>]`, by repository checkout name: how an
@@ -268,7 +268,7 @@ pub struct FingerprintSettings {
     #[serde(default = "FingerprintSettings::enabled_by_default")]
     pub enabled: bool,
     /// Files or directories watched in addition to the defaults, e.g.
-    /// `~/.config/relais`. Absolute paths, or `~/` under the home directory.
+    /// `~/.config/greenlift`. Absolute paths, or `~/` under the home directory.
     #[serde(default)]
     pub extra_paths: Vec<std::path::PathBuf>,
 }
@@ -293,7 +293,7 @@ impl Default for FingerprintSettings {
 }
 
 /// `[learning]` in machine.toml. Only `auto_promote` is authority, and
-/// only the plugin installer and `relais native learning-envelope` write
+/// only the plugin installer and `greenlift native learning-envelope` write
 /// it.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -350,7 +350,7 @@ pub struct AutoPromoteOff {
 }
 
 /// `[session_routing]` in machine.toml (SPEC §30). Only `envelope` is
-/// authority, and only `relais native router-envelope` writes it; the rest
+/// authority, and only `greenlift native router-envelope` writes it; the rest
 /// are tuning with safe defaults.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -360,8 +360,8 @@ pub struct SessionRoutingSettings {
     /// that passes every gate. Absent: `shadow`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub envelope: Option<RoutingEnvelope>,
-    /// The person turned routing off (`/relais-routing off`): a tombstone
-    /// that keeps `relais install` from recording the envelope again.
+    /// The person turned routing off (`/greenlift-routing off`): a tombstone
+    /// that keeps `greenlift install` from recording the envelope again.
     /// Recording an envelope removes it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub off: Option<RoutingOff>,
@@ -588,7 +588,7 @@ pub struct TrustGrant {
     pub reviewed_by: String,
     #[serde(default)]
     pub note: Option<String>,
-    /// Which repository this grant was issued for, as `relais plan`
+    /// Which repository this grant was issued for, as `greenlift plan`
     /// prints it. Informational — the binding is in the key — but it is
     /// what makes a machine.toml readable.
     #[serde(default)]
@@ -672,7 +672,7 @@ pub struct Permissions {
 /// Bash access are not a security sandbox". Any worker that can run one
 /// unlisted program can run `git` through it (`make push`, a script it
 /// wrote, a language runtime's subprocess call), and no deny list
-/// enumerates that. What actually holds is downstream: relais snapshots
+/// enumerates that. What actually holds is downstream: greenlift snapshots
 /// the candidate itself, judges the diff against the declared scope,
 /// and never integrates anything — a worker that did manage to commit
 /// has changed nothing about what gets accepted. Stronger confinement is
@@ -684,8 +684,8 @@ pub struct Permissions {
 /// (run-65c89ac482819-d958): in print mode the Agent tool needs no
 /// permission, and a sonnet worker handed its whole task to a background
 /// `general-purpose` subagent with `model: "opus"` — 124 Opus 5.5 turns
-/// against 14 of its own. That routed around relais's model choice, and
-/// relais noticed only after the spend, as an unapproved substitution.
+/// against 14 of its own. That routed around greenlift's model choice, and
+/// greenlift noticed only after the spend, as an unapproved substitution.
 /// Falsified: with `Agent` removed from this list the test
 /// `the_floor_denies_subagent_spawning` failed; restored.
 pub fn default_disallowed_tools() -> Vec<String> {
@@ -902,7 +902,7 @@ pub struct TrialEnvelope {
     /// Ceiling on the day's recorded trial cost, in micro-USD; a trial
     /// whose cost is unknown counts as this full amount. 0: none.
     pub max_trial_cost_micros: i64,
-    /// Candidate `relais.toml` files, each admitted at run time against
+    /// Candidate `greenlift.toml` files, each admitted at run time against
     /// the repository's current policy, and run under the repository's
     /// grant or a legacy grant for its exact authority hash.
     pub candidates: Vec<std::path::PathBuf>,
@@ -1013,7 +1013,7 @@ fn strip_shared_state(text: &str) -> Result<Option<String>, PolicyError> {
 
 /// Where this machine's programme tick runs, from the top-level `tick` key
 /// of `machine.toml`. Absent means [`TickMode::Launchd`], the job
-/// `relais install --watcher` writes. `pane` says a loop in a terminal pane
+/// `greenlift install --watcher` writes. `pane` says a loop in a terminal pane
 /// runs it, because macOS Local Network privacy blocks a launchd child from
 /// the LAN API proxy: a launchd tick there starts sessions that all fail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -1067,7 +1067,7 @@ fn strip_tick(text: &str) -> Result<Option<String>, PolicyError> {
 }
 
 impl MachineSettings {
-    /// The table relais prices from: the machine's `[pricing]` entries,
+    /// The table greenlift prices from: the machine's `[pricing]` entries,
     /// each winning for its model, and the built-in list for the rest.
     pub fn price_table(&self) -> PriceTable {
         self.pricing
@@ -1260,7 +1260,7 @@ mod tests {
     }
 
     /// A machine.toml from before `[session_routing]` (the shape every
-    /// installed relais wrote) parses, and means shadow: no envelope.
+    /// installed greenlift wrote) parses, and means shadow: no envelope.
     #[test]
     fn an_older_machine_toml_without_session_routing_parses_with_defaults() {
         let older = "schema_version = 1\n\n[spending]\nper_run_micros = 3000000\n\n\

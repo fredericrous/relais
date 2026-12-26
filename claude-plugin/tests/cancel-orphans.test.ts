@@ -26,7 +26,7 @@ const answering = (engine: any, line: string, exitCode = 0) => {
   engine.script.runResult = (argv: string[]) => (argv[2] === 'cancel' ? fakeCancelOutput(line + '\n', exitCode) : fakeCancelOutput(''))
 }
 const stops = (engine: any) => engine.calls.tool.filter((t: any) => t.tool === 'TaskStop').map((t: any) => t.task_id)
-const cancel = async ($: any) => (await $.tool.call({ tool: 'mcp__relais__cancel', run: 'run-c' })).result as string
+const cancel = async ($: any) => (await $.tool.call({ tool: 'mcp__greenlift__cancel', run: 'run-c' })).result as string
 
 test('cancel of an ended run stops its agent still running, after the CLI line', async ($: any, on: any) => {
   const engine = await runWith($, on, ['d1'])
@@ -57,7 +57,7 @@ test('a second cancel still stops the agent the first one marked stopped', async
 
 test('an agent rebound to another run’s dispatch is that run’s, and kept', async ($: any, on: any) => {
   const engine = await runWith($, on, ['d1'])
-  await $.tool.call({ tool: 'mcp__relais__run', task: 'other.json', cwd: '/repo' })
+  await $.tool.call({ tool: 'mcp__greenlift__run', task: 'other.json', cwd: '/repo' })
   await startQueued(engine)
   const other = engine.feed('other.json')
   other.push('stdout', named('run-o'))
@@ -71,7 +71,7 @@ test('an agent rebound to another run’s dispatch is that run’s, and kept', a
 
 test('an agent rebound while the agent list is awaited is kept', async ($: any, on: any) => {
   const engine = await runWith($, on, ['d1'])
-  await $.tool.call({ tool: 'mcp__relais__run', task: 'other.json', cwd: '/repo' })
+  await $.tool.call({ tool: 'mcp__greenlift__run', task: 'other.json', cwd: '/repo' })
   await startQueued(engine)
   const other = engine.feed('other.json')
   other.push('stdout', named('run-o'))

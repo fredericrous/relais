@@ -1,0 +1,630 @@
+//! `drive` and `tick`: the commands that run the passes.
+
+use super::super::capacity::HostNow;
+use super::super::repos::{Asker, Cloner};
+use super::super::{
+    fetch_all, now_unix, print_stdout, programme_error, CliError, CliOutcome, Fetch, Format,
+};
+use super::eligible::{
+    eligible, io_error, model_error, pass_log, programme_root, Eligible, Target,
+};
+use super::prepare::{prepare, Tools};
+use super::queue::{drive_maps, DriveMode, DrivenMaps};
+use super::reads;
+use super::{interrupt_pending, DriveArgs, GhMainCi, Greenlift, MainCi, Report, SelfExec};
+use greenlift_core::procs::interrupt::{self, Interrupt};
+use greenlift_programme::programme::drive::{self, EventKind, EventPlaces};
+use greenlift_programme::programme::heartbeat;
+use greenlift_programme::programme::load;
+use greenlift_programme::programme::sweep_spawn::Cadence;
+use greenlift_programme::programme::Effects;
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+
+/// Whether the tick has a map to drive: any eligible map under the root
+/// `drive --all` reads. A state directory, root or map that cannot be read is
+/// `Unknown`, with the reason.
+pub(crate) fn driving() -> greenlift::doctor::Driving {
+    use greenlift::doctor::Driving;
+    let state_dir = match greenlift_core::paths::state_dir() {
+        Ok(state_dir) => state_dir,
+        Err(error) => return Driving::Unknown(error.to_string()),
+    };
+    let gate = greenlift_programme::programme::gitgate::Gate::for_open_files();
+    let root = match programme_root(&gate) {
+        Ok(root) => root,
+        Err(error) => return Driving::Unknown(error.to_string()),
+    };
+    match eligible(&gate, &root, &state_dir) {
+        // A removed repository's maps are watched, so they are driven too.
+        Ok(found) if found.targets.is_empty() => {
+            match super::super::repos::drives_absent(&state_dir, &root) {
+                Ok(true) => Driving::Yes,
+                Ok(false) => Driving::No,
+                Err(error) => Driving::Unknown(error.to_string()),
+            }
+        }
+        Ok(_) => Driving::Yes,
+        Err(error) => Driving::Unknown(error.to_string()),
+    }
+}
+
+pub(crate) fn drive_command(args: &DriveArgs<'_>) -> Result<CliOutcome, CliError> {
+    let floor =
+        greenlift_programme::programme::disk_floor::floor_bytes(&|name| std::env::var(name).ok())
+            .map_err(|error| CliError::Usage {
+            detail: error.to_string(),
+        })?;
+    let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
+    drive_with(
+        args,
+        &SelfExec,
+        (&greenlift_core::disk::StatvfsProbe, floor),
+        &GhMainCi::in_state(&state_dir, interrupt_pending),
+    )
+}
+
+/// The maps a `drive` call runs: the one named, else every eligible one,
+/// with the problems met while finding them.
+pub(super) fn targets(
+    gate: &greenlift_programme::programme::gitgate::Gate,
+    args: &DriveArgs<'_>,
+    disk: (&dyn greenlift_core::disk::DiskProbe, u64),
+) -> Result<Eligible, CliError> {
+    let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
+    Ok(match args.slug {
+        Some(slug) => {
+            let dir = args.dir.map_or_else(
+                || PathBuf::from(format!("docs/programmes/{slug}")),
+                Path::to_path_buf,
+            );
+            let target = Target {
+                label: slug.to_string(),
+                slug: slug.to_string(),
+                dir,
+            };
+            Eligible {
+                targets: vec![target],
+                ..Eligible::default()
+            }
+        }
+        None => {
+            let root = match args.root {
+                Some(root) => root.to_path_buf(),
+                None => programme_root(gate)?,
+            };
+            // A signal may have cut the root's read: drive nothing from a guess.
+            if greenlift_core::procs::interrupt::pending().is_some() {
+                return Ok(Eligible::default());
+            }
+            let cloner = Cloner::new(&state_dir, &root, disk, Asker::Drive);
+            let would_clone = |name: &String| format!("would clone {name}");
+            let mut notes = Vec::new();
+            let mut unlisted = if args.dry_run {
+                notes.extend(cloner.due_today().iter().map(would_clone));
+                Vec::new()
+            } else {
+                cloner.sync(args.fetch)
+            };
+            // One fetch per repository for the whole round, before the maps
+            // are read and ordered; every pass then reads that fetch (t52).
+            if args.fetch == Fetch::Origin {
+                let mut repos =
+                    load::repositories_with_programmes(&root).map_err(programme_error)?;
+                repos.sort();
+                repos.dedup();
+                fetch_all(gate, &repos);
+            }
+            let mut found = eligible(gate, &root, &state_dir)?;
+            // A pause lifts when its ticket closes, which only a clone reads.
+            for name in cloner.removed_among(&found.awaited) {
+                if args.dry_run {
+                    notes.push(would_clone(&name));
+                } else {
+                    unlisted.extend(cloner.bring_back_or_say(&name));
+                }
+            }
+            found.unlisted = unlisted;
+            found.notes = notes;
+            found
+        }
+    })
+}
+
+/// The fetch each pass of a drive makes: a drive over every map fetched its
+/// repositories once up front ([`targets`]), so its passes read that fetch; a
+/// drive of one named map fetches in its own pass.
+pub(super) fn pass_fetch(named: Option<&str>, requested: Fetch) -> Fetch {
+    match named {
+        None => Fetch::LastFetch,
+        Some(_) => requested,
+    }
+}
+
+/// The `pass.log` line of one map's pass.
+fn log_pass(report: &Report, failure: Option<&CliError>, prefix: &str) {
+    let Some(own) = &report.own_dir else {
+        return;
+    };
+    let counts = format!(
+        "launched={} events={} held={} failed={}",
+        report.launched, report.events, report.held, report.failures
+    );
+    let line = match (failure, &report.skipped) {
+        (Some(error), _) => format!("failed: {error} {counts}"),
+        (None, Some(reason)) => format!("skipped: {reason} {counts}"),
+        (None, None) => format!("pass {counts}"),
+    };
+    if let Err(error) = pass_log(own, &line) {
+        eprintln!("{prefix}could not write pass.log: {error}");
+    }
+}
+
+pub(crate) fn drive_with(
+    args: &DriveArgs<'_>,
+    greenlift: &dyn Greenlift,
+    disk: (&dyn greenlift_core::disk::DiskProbe, u64),
+    ci: &dyn MainCi,
+) -> Result<CliOutcome, CliError> {
+    // Models are validated before anything starts, so a typo never shows up
+    // as a failed detached run nobody reads: a usage error, exit 2.
+    let env = |name: &str| std::env::var(name).ok();
+    for kind in [EventKind::Done, EventKind::Held] {
+        drive::model_for(kind, &env).map_err(model_error)?;
+    }
+    let gate = &greenlift_programme::programme::gitgate::Gate::for_open_files();
+    if !args.dry_run {
+        // Before the first removal or clone: neither is cut between two moves.
+        interrupt::defer().map_err(io_error)?;
+    }
+    let Eligible {
+        targets,
+        problems,
+        skipped,
+        unlisted,
+        notes,
+        awaited: _,
+    } = targets(gate, args, disk)?;
+    interrupt::defer().map_err(io_error)?;
+    let mut failed: Vec<String> = unlisted;
+    for problem in problems {
+        eprintln!("greenlift: cannot drive {problem}");
+        failed.push(problem);
+    }
+    if !skipped.is_empty() {
+        eprint!(
+            "{}",
+            greenlift_programme::programme::gitgate::skipped_summary(
+                &skipped,
+                greenlift_programme::programme::gitgate::soft_limit()
+            )
+        );
+        failed.push(format!("{} skipped for too many open files", skipped.len()));
+    }
+    let notes: String = notes.iter().map(|note| format!("{note}\n")).collect();
+    let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
+    let mut said = Driven {
+        objects: Vec::new(),
+        out: match args.format {
+            Format::Text => notes,
+            Format::Json => {
+                eprint!("{notes}"); // stdout is one document
+                String::new()
+            }
+        },
+        failed,
+    };
+    let places = EventPlaces::new(Box::new(HostNow::in_state(&state_dir)));
+    let tools = Tools {
+        places: &places,
+        gate,
+        args: DriveArgs {
+            fetch: pass_fetch(args.slug, args.fetch),
+            ..*args
+        },
+        greenlift,
+        ci,
+        disk: disk.0,
+        disk_floor: disk.1,
+    };
+    let mode = if args.dry_run {
+        DriveMode::DryRun
+    } else {
+        DriveMode::Live
+    };
+    // Each map's pass reads git through its own gate, on its own budget.
+    let wall = reads::wall_or_default();
+    let gates: Vec<_> = targets.iter().map(|_| gate.budgeted(wall)).collect();
+    let mut reports: Vec<Report> = targets.iter().map(|_| Report::default()).collect();
+    let driven = drive_maps(
+        &targets,
+        &mut reports,
+        &state_dir,
+        mode,
+        &mut |index, target, report| {
+            let gate = &gates[index];
+            prepare(&Tools { gate, ..tools }, target, report)
+        },
+    );
+    said.say_maps(&targets, &reports, &driven, args);
+    finish(args, said.objects, &said.out, &said.failed)
+}
+
+/// What the passes of one drive left: the JSON objects, the text, and the
+/// labels of the maps that failed.
+pub(super) struct Driven {
+    pub(super) objects: Vec<Value>,
+    pub(super) out: String,
+    pub(super) failed: Vec<String>,
+}
+
+impl Driven {
+    /// Says what the drive did: the walk's start lines in its order, then
+    /// each map reached with its other lines and its summary. A map that
+    /// failed is said on stderr and in pass.log and counted failed.
+    pub(super) fn say_maps(
+        &mut self,
+        targets: &[Target],
+        reports: &[Report],
+        maps: &DrivenMaps,
+        args: &DriveArgs<'_>,
+    ) {
+        let many = args.slug.is_none();
+        let prefix_of = |target: &Target| match many {
+            true => format!("{}: ", target.label),
+            false => String::new(),
+        };
+        for (index, line) in &maps.start_lines {
+            let prefix = prefix_of(&targets[*index]);
+            self.out.push_str(&format!("{prefix}{line}\n"));
+        }
+        for ((target, report), failure) in targets.iter().zip(reports).zip(&maps.failures) {
+            let prefix = prefix_of(target);
+            for (_, line) in report
+                .lines
+                .iter()
+                .enumerate()
+                .filter(|(place, _)| !report.walked.contains(place))
+            {
+                self.out.push_str(&format!("{prefix}{line}\n"));
+            }
+            self.say_end(target, report, failure.as_ref(), args, &prefix);
+            if !args.dry_run {
+                log_pass(report, failure.as_ref(), &prefix);
+            }
+            self.objects
+                .push(map_object(&target.label, report, failure.as_ref()));
+        }
+    }
+
+    /// One map's summary, or its failure.
+    fn say_end(
+        &mut self,
+        target: &Target,
+        report: &Report,
+        failure: Option<&CliError>,
+        args: &DriveArgs<'_>,
+        prefix: &str,
+    ) {
+        if let Some(error) = failure {
+            self.failed.push(target.label.clone());
+            eprintln!("{}", failure_text(prefix, error, &target.slug));
+            return;
+        }
+        self.out
+            .push_str(&format!("{prefix}{}\n", report.summary()));
+        // A hand pass says why it skipped; the tick, every minute, leaves
+        // routine skips to stdout and pass.log.
+        if let (Some(reason), Format::Text, Some(_)) = (&report.skipped, args.format, args.slug) {
+            eprintln!("skipped: {reason}");
+        }
+        if report.failures > 0 {
+            self.failed.push(target.label.clone());
+        }
+    }
+}
+
+fn map_object(label: &str, report: &Report, failure: Option<&CliError>) -> Value {
+    let starts: Vec<Value> = report
+        .starts
+        .iter()
+        .map(|one| json!({"id": one.id, "tier": one.tier, "order": one.order}))
+        .collect();
+    json!({
+        "programme": label,
+        "result": match (failure, &report.skipped) {
+            (Some(_), _) => "failed",
+            (None, Some(_)) => "skipped",
+            (None, None) => "pass",
+        },
+        "reason": report.skipped,
+        "launched": report.launched,
+        "events": report.events,
+        "held": report.held,
+        "lines": report.lines,
+        "starts": starts,
+        "waiting": report.waiting.as_ref().map(ToString::to_string),
+    })
+}
+
+/// The stderr lines of a failed pass.
+pub(super) fn failure_text(prefix: &str, error: &CliError, slug: &str) -> String {
+    format!("{prefix}drive failed: {error}\nnext: greenlift programme drive {slug}")
+}
+
+/// The end of a drive: what the passes printed, then the interrupt notice or
+/// the failed summary, and the outcome they decide.
+fn finish(
+    args: &DriveArgs<'_>,
+    objects: Vec<Value>,
+    out: &str,
+    failed: &[String],
+) -> Result<CliOutcome, CliError> {
+    match args.format {
+        Format::Json => {
+            let value = if args.slug.is_none() {
+                Value::Array(objects)
+            } else {
+                objects.into_iter().next().unwrap_or(Value::Null)
+            };
+            print_stdout(&format!("{value}\n"))?;
+        }
+        Format::Text => print_stdout(out)?,
+    }
+    if let Some(signal) = interrupt::pending() {
+        eprintln!("greenlift: interrupted; nothing more was started");
+        return Ok(signal_outcome(signal));
+    }
+    if failed.is_empty() {
+        Ok(CliOutcome::Accepted)
+    } else {
+        eprintln!("drive failed for: {}", failed.join(", "));
+        Ok(CliOutcome::OperationalFailure)
+    }
+}
+
+/// `greenlift programme tick`: `watch --all --end-dead --resume`, then `drive
+/// --all`, even when the watch failed, then `notify` whatever both ended
+/// with (also under the stop file: that is when a page matters). The
+/// launchd job runs it.
+pub(crate) struct TickArgs<'a> {
+    pub(crate) root: Option<&'a Path>,
+    pub(crate) dry_run: bool,
+    pub(crate) quiet: bool,
+}
+
+pub(crate) fn tick_command(args: &TickArgs<'_>) -> Result<CliOutcome, CliError> {
+    // Deferred before the watch, which ends and resumes sessions: a stop
+    // lets the step under way finish.
+    interrupt::defer().map_err(io_error)?;
+    let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
+    // The heartbeat `greenlift doctor` reads: touched now and when the pass
+    // returns, whatever its result; a hang, a kill or a panic leaves it stale.
+    let watch_dir = greenlift_programme::programme::watch::resume::watch_dir(&state_dir);
+    let _beat = (!args.dry_run).then(|| {
+        heartbeat::touch(&watch_dir);
+        heartbeat::Guard::new(&watch_dir)
+    });
+    let floor = greenlift_programme::programme::disk_floor::floor_or_default();
+    let low = guard_disk(args, &state_dir, floor);
+    let watched = if args.dry_run {
+        eprintln!("greenlift: --dry-run: the watch is skipped (it ends and resumes sessions)");
+        Ok(CliOutcome::Accepted)
+    } else {
+        super::super::watch_command(&super::super::WatchArgs {
+            slug: None,
+            dir: None,
+            end_dead: true,
+            // Under the floor a dead session's claim is freed but nothing
+            // is resumed.
+            resume: low.is_none(),
+            format: Format::Text,
+        })
+    };
+    if let Some(signal) = interrupt::pending() {
+        if let Err(error) = &watched {
+            eprintln!("watch failed: {error}");
+        }
+        eprintln!("greenlift: interrupted after the watch; the drive did not run");
+        return Ok(signal_outcome(signal));
+    }
+    // Before the drive, and detached: the board alone outlasts a tick.
+    if !args.dry_run {
+        start_stranded(&state_dir, args.root);
+    }
+    // The tick tolerates a bad floor variable (`floor_or_default` said so):
+    // it must keep guarding the disk, so it does not go through the strict
+    // `drive_command`.
+    let driven = drive_with(
+        &DriveArgs {
+            slug: None,
+            root: args.root,
+            dir: None,
+            fetch: Fetch::Origin,
+            dry_run: args.dry_run,
+            format: Format::Text,
+        },
+        &SelfExec,
+        (&greenlift_core::disk::StatvfsProbe, floor),
+        &GhMainCi::in_state(&state_dir, interrupt_pending),
+    );
+    if !args.dry_run && interrupt::pending().is_none() {
+        let cadence = if low.is_some() {
+            Cadence::DiskLow
+        } else {
+            Cadence::Hourly
+        };
+        sweep_hourly(&state_dir, args.root, cadence);
+    }
+    let notified = notify(args);
+    if let Some(signal) = interrupt::pending() {
+        eprintln!("greenlift: interrupted; the tick stopped after its step");
+        return Ok(signal_outcome(signal));
+    }
+    let ticked = tick_outcome(watched, driven);
+    // A notify failure (a failed post, a refused webhook file) is the
+    // tick's exit 1 only when watch and drive both did their part.
+    match (ticked, notified) {
+        (Ok(CliOutcome::Accepted), false) => Ok(CliOutcome::OperationalFailure),
+        (ticked, _) => ticked,
+    }
+}
+
+/// Guards the disk before the tick does anything: reclaims under the floor,
+/// then pages once per episode; the low filesystem, when one still is.
+fn guard_disk(
+    args: &TickArgs<'_>,
+    state_dir: &Path,
+    floor: u64,
+) -> Option<greenlift_programme::programme::disk_floor::Low> {
+    let effects = Effects::from_dry_run(args.dry_run);
+    let mut watched_paths = vec![state_dir.to_path_buf()];
+    watched_paths.extend(
+        args.root
+            .map(Path::to_path_buf)
+            .or_else(|| std::env::var_os("GREENLIFT_PROGRAMME_ROOT").map(PathBuf::from))
+            .or_else(|| std::env::var_os("HOME").map(PathBuf::from)),
+    );
+    // Under the floor, free regenerable space first: the page below opens
+    // only if free space is still short afterwards.
+    if !args.dry_run
+        && greenlift_programme::programme::disk_floor::check(
+            &greenlift_core::disk::StatvfsProbe,
+            &watched_paths,
+            floor,
+        )
+        .is_some()
+    {
+        super::super::reclaim::reclaim_for_tick(args.root, floor);
+    }
+    // The page is once per episode (the episode file); the line is the
+    // pass's own, so a dry run prints it from the drive below.
+    greenlift_programme::programme::disk_floor::tick(
+        state_dir,
+        &greenlift_core::disk::StatvfsProbe,
+        &watched_paths,
+        floor,
+        effects,
+    )
+}
+
+/// About once an hour (every 10 minutes while the disk is low): claim the
+/// due time, reap every map's closed tickets, then start the hand sweep
+/// detached for what that misses. A missing script is one stderr line,
+/// never a tick failure.
+fn sweep_hourly(state_dir: &Path, root: Option<&Path>, cadence: Cadence) {
+    use greenlift_programme::programme::sweep_spawn::{self, Started};
+    if !sweep_spawn::claim_due(state_dir, now_unix(), cadence) {
+        return;
+    }
+    // A sweep that still runs keeps every worktree anyway: skip the reap.
+    if !sweep_spawn::alive(state_dir) {
+        let reaped = super::super::reap::reap_collect(&super::super::reap::ReapArgs {
+            slug: None,
+            dir: None,
+            root,
+            effects: Effects::Write,
+            format: Format::Text,
+        });
+        super::super::reap::log_reap(state_dir, chrono::Utc::now(), &reaped);
+    }
+    // A signal during the reap: the sweep waits for the next due time.
+    if interrupt::pending().is_some() {
+        return;
+    }
+    let Some(script) = sweep_spawn::script() else {
+        eprintln!("greenlift: sweep not started: HOME is not set; set GREENLIFT_SWEEP_SCRIPT");
+        return;
+    };
+    match sweep_spawn::start(state_dir, &script, "python3") {
+        Started::Skipped(why) => eprintln!("greenlift: sweep not started: {why}"),
+        Started::Spawned(pid) => eprintln!(
+            "greenlift: sweep started (pid {pid}); see sweep.log in the orchestrator directory"
+        ),
+        Started::Running => {}
+    }
+}
+
+/// Starts `programme stranded` detached when it is due; never a tick failure.
+fn start_stranded(state_dir: &Path, root: Option<&Path>) {
+    use greenlift_programme::programme::stranded::spawn::{self, Started};
+    let exe = match std::env::current_exe() {
+        Ok(exe) => exe,
+        Err(cause) => {
+            eprintln!("greenlift: stranded pass not started: {cause}");
+            return;
+        }
+    };
+    let request = spawn::Request {
+        state_dir,
+        exe: &exe,
+        root,
+        now: chrono::Utc::now(),
+    };
+    match spawn::start(&request) {
+        Started::Spawned(pid) => eprintln!(
+            "greenlift: stranded pass started (pid {pid}); see {}",
+            spawn::log_path(state_dir).display()
+        ),
+        Started::Skipped(why) => eprintln!("greenlift: stranded pass not started: {why}"),
+        Started::Stopped | Started::Running | Started::NotDue => {}
+    }
+}
+
+/// Runs notify after the drive; false when it failed. Skipped by
+/// `--dry-run`, which writes nothing.
+fn notify(args: &TickArgs<'_>) -> bool {
+    if args.dry_run {
+        return true;
+    }
+    match super::super::notify_command(&super::super::NotifyArgs {
+        dry_run: false,
+        digest: None,
+        quiet: args.quiet,
+        caller: super::super::Caller::Tick,
+    }) {
+        Ok(CliOutcome::Accepted) => true,
+        Ok(_) => false,
+        Err(error) => {
+            eprintln!("notify failed: {error}");
+            false
+        }
+    }
+}
+
+fn tick_outcome(
+    watched: Result<CliOutcome, CliError>,
+    driven: Result<CliOutcome, CliError>,
+) -> Result<CliOutcome, CliError> {
+    match (watched, driven) {
+        (Ok(CliOutcome::Accepted), Ok(CliOutcome::Accepted)) => Ok(CliOutcome::Accepted),
+        (Ok(CliOutcome::Accepted), Ok(drive)) => Ok(drive),
+        (watch, Ok(drive)) => {
+            match &watch {
+                Err(error) => eprintln!("watch failed: {error}"),
+                Ok(outcome) => eprintln!(
+                    "watch ended with exit {}",
+                    crate::cli::outcome::exit_code(outcome)
+                ),
+            }
+            Ok(if drive == CliOutcome::Accepted {
+                CliOutcome::OperationalFailure
+            } else {
+                drive
+            })
+        }
+        (watch, Err(error)) => {
+            if let Err(first) = watch {
+                eprintln!("watch failed: {first}");
+            }
+            Err(error)
+        }
+    }
+}
+
+pub(crate) fn signal_outcome(signal: Interrupt) -> CliOutcome {
+    match signal {
+        Interrupt::Int => CliOutcome::Sigint,
+        Interrupt::Term => CliOutcome::Sigterm,
+    }
+}

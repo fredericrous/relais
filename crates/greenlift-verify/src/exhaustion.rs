@@ -13,7 +13,7 @@
 //!
 //! - Only a failed check is read. A check that exited 0 passed, whatever
 //!   its output says.
-//! - relais's own kills are never memory. A timeout or a cancellation ends
+//! - greenlift's own kills are never memory. A timeout or a cancellation ends
 //!   [`Ended::TimedOut`] or [`Ended::Cancelled`], which is never classified;
 //!   only a process that died on a signal nobody here sent, or reported the
 //!   shell's `137` (128 + SIGKILL), is a memory suspect.
@@ -117,7 +117,7 @@ pub fn classify(ended: Ended, tail: &str) -> Option<Exhaustion> {
         });
     }
     let killed = match ended {
-        Ended::Signalled => Some("the process died on a signal relais did not send"),
+        Ended::Signalled => Some("the process died on a signal greenlift did not send"),
         Ended::Exited(EXIT_SIGKILL) => Some("the process was killed (exit 137, SIGKILL)"),
         _ => None,
     };
@@ -228,7 +228,7 @@ pub fn candidate_text(check: &str, found: &Exhaustion, measured: &Measured, run:
         "{}. Exhaustion was observed; it is not proof that the code is innocent, since a \
          candidate can itself cause the out-of-memory kill or the disk blow-up. No repair was \
          spent and the candidate is preserved. Once the machine has room, rerun this same \
-         candidate as a `kind: verify` successor intent with `relais decide {run} --answer \
+         candidate as a `kind: verify` successor intent with `greenlift decide {run} --answer \
          revise --rerun-verify`, or answer `revise` with a changed contract",
         observed(check, found, measured)
     )
@@ -293,7 +293,7 @@ mod tests {
     }
 
     #[test]
-    fn relais_own_kills_and_passes_are_never_exhaustion() {
+    fn greenlift_own_kills_and_passes_are_never_exhaustion() {
         let loud = "No space left on device\nCannot allocate memory\n";
         assert_eq!(classify(Ended::TimedOut, loud), None);
         assert_eq!(classify(Ended::Cancelled, loud), None);

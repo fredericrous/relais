@@ -1,4 +1,4 @@
-// The quiet-run watcher: `relais quiet watch --protocol`, a child with its
+// The quiet-run watcher: `greenlift quiet watch --protocol`, a child with its
 // own spawn path and read loop. It is not a run: no model, no `starting`
 // entry, no announcement, and its exit draws no run.
 
@@ -8,10 +8,10 @@ import { drawnQuiet, foldQuiet } from './quiet.ts'
 import { after, detach, type Store } from './store.ts'
 import { markDirty, openPane } from './ui.ts'
 
-const WATCHER_ARGV = ['relais', 'quiet', 'watch', '--protocol']
+const WATCHER_ARGV = ['greenlift', 'quiet', 'watch', '--protocol']
 // At most one respawn per this long.
 export const RESPAWN_MS = 30_000
-// clap's usage error: a relais older than `quiet watch`.
+// clap's usage error: a greenlift older than `quiet watch`.
 const UNSUPPORTED_EXIT = 2
 
 // Starts the watcher once per module; it outlives /clear and /resume.
@@ -32,7 +32,7 @@ async function watch(fx: Fx, store: Store) {
     const request = {
       argv: WATCHER_ARGV,
       ...(store.router.cwd ? { cwd: store.router.cwd } : {}),
-      env: { RELAIS_HOST: 'claude-code-mod' },
+      env: { GREENLIFT_HOST: 'claude-code-mod' },
     }
     const stream = fx.process.spawn(request)
     let step = await stream.next()
@@ -95,6 +95,6 @@ export async function tickQuiet(fx: Fx, store: Store) {
     if (run.session === null || memory.opened.has(run.session)) continue
     memory.opened.add(run.session)
     const opened = await openPane(fx, store)
-    if (!opened.isPlaced) fx.ui.toast(`${run.tool} ${run.check} running: /relais-status`)
+    if (!opened.isPlaced) fx.ui.toast(`${run.tool} ${run.check} running: /greenlift-status`)
   }
 }

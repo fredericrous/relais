@@ -93,7 +93,7 @@ impl HoldoutSource {
     }
 }
 
-/// The id of the criterion relais adds for an attached holdout.
+/// The id of the criterion greenlift adds for an attached holdout.
 pub fn attached_criterion_id(name: &str) -> String {
     format!("attached:{name}")
 }
@@ -199,7 +199,7 @@ pub fn attachments(
         .collect()
 }
 
-/// The refusal for a contract criterion whose id is one relais would give
+/// The refusal for a contract criterion whose id is one greenlift would give
 /// an attached holdout's criterion.
 pub fn attachment_collision(
     contract: &greenlift_core::contract::TaskContract,
@@ -211,7 +211,7 @@ pub fn attachment_collision(
         Some(HoldoutBlock {
             code: BlockCode::HoldoutCriterionCollision,
             detail: format!(
-                "the contract's criterion `{id}` (\"{}\") has the id of the criterion relais \
+                "the contract's criterion `{id}` (\"{}\") has the id of the criterion greenlift \
                  would attach for holdout `{}` (\"{}\"); rename the contract's criterion",
                 existing.statement(),
                 attachment.name,
@@ -794,7 +794,7 @@ pub fn digest_of(
     digest_with(DIGEST_VERSION, repo, name, store, sha, decl, source)
 }
 
-/// The digest under the formula `version` names. A version this relais does
+/// The digest under the formula `version` names. A version this greenlift does
 /// not know is computed as the current one.
 pub fn digest_with(
     version: u32,
@@ -1036,7 +1036,7 @@ pub fn sweep_ended(root: &Path, has_ended: &dyn Fn(&str) -> Result<bool, String>
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
         Err(e) => {
             eprintln!(
-                "relais: the holdout directory {} could not be read: {e}",
+                "greenlift: the holdout directory {} could not be read: {e}",
                 root.display()
             );
             return;
@@ -1047,7 +1047,7 @@ pub fn sweep_ended(root: &Path, has_ended: &dyn Fn(&str) -> Result<bool, String>
             Ok(entry) => entry,
             Err(e) => {
                 eprintln!(
-                    "relais: an entry of the holdout directory {} could not be read: {e}",
+                    "greenlift: an entry of the holdout directory {} could not be read: {e}",
                     root.display()
                 );
                 continue;
@@ -1061,13 +1061,13 @@ pub fn sweep_ended(root: &Path, has_ended: &dyn Fn(&str) -> Result<bool, String>
             Ok(true) => {
                 if let Err(e) = std::fs::remove_dir_all(entry.path()) {
                     eprintln!(
-                        "relais: the holdout directory {} could not be removed: {e}",
+                        "greenlift: the holdout directory {} could not be removed: {e}",
                         entry.path().display()
                     );
                 }
             }
             Err(e) => eprintln!(
-                "relais: the run {name} could not be looked up, its holdout directory is kept: {e}"
+                "greenlift: the run {name} could not be looked up, its holdout directory is kept: {e}"
             ),
         }
     }
@@ -1602,10 +1602,10 @@ pub(crate) mod tests {
                 declared: vec!["x".into(), "y".into()]
             }
         );
-        let detail = refusal.describe("z", "/home/me/.config/relais/config.toml");
+        let detail = refusal.describe("z", "/home/me/.config/greenlift/config.toml");
         assert!(detail.contains("x, y"), "{detail}");
         assert!(
-            detail.contains("/home/me/.config/relais/config.toml"),
+            detail.contains("/home/me/.config/greenlift/config.toml"),
             "{detail}"
         );
     }

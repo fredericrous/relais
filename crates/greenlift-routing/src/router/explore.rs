@@ -1,7 +1,7 @@
 //! Exploration's evidence (learning-loop Phase 4, SPEC §30): which tasks the
 //! draw lowered ("drawn") and which it passed over ("undrawn"), counted per
 //! stratum (kind x difficulty band x scope), the automatic stop rule, and the
-//! projection `relais report` prints. Pure: the ledger adapter reads the
+//! projection `greenlift report` prints. Pure: the ledger adapter reads the
 //! rows, this module counts them.
 
 use std::collections::BTreeMap;

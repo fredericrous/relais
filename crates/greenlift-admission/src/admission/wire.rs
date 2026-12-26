@@ -67,7 +67,7 @@ pub struct DispatchRequest {
     pub reserve_micros: i64,
     /// Where this request came from: a field the caller that builds it
     /// already knows, not a bool and not inferred at the far end (SPEC
-    /// §23). `#[serde(default)]` so a request written by an older relais
+    /// §23). `#[serde(default)]` so a request written by an older greenlift
     /// — over the wire or to disk — deserializes as `ManagedRun` rather
     /// than becoming unrepresentable.
     #[serde(default)]
@@ -86,7 +86,7 @@ pub struct DispatchRequest {
     /// used to have no way to make.
     ///
     /// Additive and defaulted, not a `PROTOCOL_VERSION` bump, for the same
-    /// reason `source` above is: an older relais's request has no such
+    /// reason `source` above is: an older greenlift's request has no such
     /// key at all and deserializes with `None`, and a newer request's
     /// extra key is simply unread by a struct that predates this field —
     /// neither `DispatchRequest` nor the `Request` wire enum that carries
@@ -123,19 +123,19 @@ fn takes_one_token(weight: &u32) -> bool {
 /// [`Self::ManagedRun`] — at the one place each builds the request, never
 /// guessed afterward from what the dispatch looks like. [`Self::Observed`]
 /// is for a dispatch this coordinator only ever watched, never gated
-/// (SPEC §23: `relais coordinator status` must say which of these a count
+/// (SPEC §23: `greenlift coordinator status` must say which of these a count
 /// is, since a hook-admitted spawn is capped differently than a managed
 /// one).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum DispatchSource {
-    /// A headless dispatch relais launched itself. Nothing produces it any
+    /// A headless dispatch greenlift launched itself. Nothing produces it any
     /// more, but old ledger rows and the default of an absent source hold it.
     #[default]
     ManagedRun,
     HookAdmitted,
     Observed,
-    /// A dispatch of a `relais run`: a managed dispatch whose agent is a
+    /// A dispatch of a `greenlift run`: a managed dispatch whose agent is a
     /// subagent the parent session spawns (SPEC §23).
     NativeRun,
 }
@@ -434,7 +434,7 @@ pub enum AgentSettleOutcome {
     /// `SubagentStop` precedes it — which is why the stop is remembered,
     /// and a later bind of the same agent finishes the dispatch at once.
     NothingBound,
-    /// The agent is a native dispatch's (the relais plugin spawned it).
+    /// The agent is a native dispatch's (the greenlift plugin spawned it).
     /// Its end is the plugin's `stop_native`, which carries the answer and
     /// the usage, and the runner settles it with the real spend: a
     /// `SubagentStop` leaves it alone. Settling here would drop the record
@@ -558,7 +558,7 @@ mod tests {
     }
 
     /// `caller_agent_id` is additive and `#[serde(default)]`, deliberately
-    /// not a `PROTOCOL_VERSION` bump: an older relais's `DispatchRequest`
+    /// not a `PROTOCOL_VERSION` bump: an older greenlift's `DispatchRequest`
     /// has no such key, and `Request`/`DispatchRequest` deny unknown
     /// fields only on the wire enum's OWN variant fields, never inside a
     /// struct they merely embed (`Request`'s `deny_unknown_fields` covers
@@ -569,7 +569,7 @@ mod tests {
     /// asserting the attribute is present.
     #[test]
     fn a_mixed_version_pair_of_dispatch_requests_stays_wire_compatible() {
-        // An older relais's request, serialized before this field existed:
+        // An older greenlift's request, serialized before this field existed:
         // no `caller_agent_id` key on the wire at all. A newer daemon still
         // parses it, with the field absent rather than a parse error.
         let older_clients_json = serde_json::json!({
@@ -586,7 +586,7 @@ mod tests {
             serde_json::from_value(older_clients_json).expect("an older request still parses");
         assert_eq!(parsed_by_newer_daemon.caller_agent_id, None);
 
-        // A newer relais's request, carrying the field. An older daemon's
+        // A newer greenlift's request, carrying the field. An older daemon's
         // `DispatchRequest` — modelled here as the pre-change shape, since
         // two versions of the real type cannot both be compiled in at
         // once — has no field to put it in, and parses anyway rather than

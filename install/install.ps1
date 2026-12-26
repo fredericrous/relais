@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Install the relais binary on Windows. Nothing else.
+    Install the greenlift binary on Windows. Nothing else.
 
 .DESCRIPTION
     irm https://raw.githubusercontent.com/fredericrous/relais/main/install/install.ps1 | iex
@@ -22,8 +22,8 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$Version = $env:RELAIS_VERSION,
-    [string]$BinDir  = $env:RELAIS_BIN_DIR
+    [string]$Version = $env:GREENLIFT_VERSION,
+    [string]$BinDir  = $env:GREENLIFT_BIN_DIR
 )
 
 $ErrorActionPreference = 'Stop'
@@ -48,7 +48,7 @@ try {
 }
 
 Write-Host ''
-Write-Host '  relais installer'
+Write-Host '  greenlift installer'
 Write-Host ''
 
 # Only x86_64 is published today. Windows on ARM runs x64 binaries through
@@ -63,7 +63,7 @@ if ($arch -eq 'ARM64') {
 if ($Version -eq 'latest') {
     try {
         $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" `
-            -Headers @{ 'User-Agent' = 'relais-installer' }
+            -Headers @{ 'User-Agent' = 'greenlift-installer' }
         $Version = $release.tag_name
     } catch {
         Fail "could not determine the latest release (rate limited? pass -Version v1.2.3): $_"
@@ -71,7 +71,7 @@ if ($Version -eq 'latest') {
 }
 $v = $Version -replace '^v', ''
 
-$name = "relais-$v-$target"
+$name = "greenlift-$v-$target"
 $base = "https://github.com/$Repo/releases/download/v$v"
 
 Write-Host "  version:  $v"
@@ -79,7 +79,7 @@ Write-Host "  platform: $target"
 Write-Host "  into:     $BinDir"
 Write-Host ''
 
-$tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("relais-" + [guid]::NewGuid().ToString('N'))
+$tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("greenlift-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $tmp -Force | Out-Null
 
 try {
@@ -97,18 +97,18 @@ try {
     # about workers, applied to itself.
     #
     # So an UNVERIFIABLE download is fatal, not a warning, exactly as in
-    # install.sh: RELAIS_SKIP_CHECKSUM=1 is the explicit way to accept an
+    # install.sh: GREENLIFT_SKIP_CHECKSUM=1 is the explicit way to accept an
     # unverified binary, and there is no implicit one.
-    $skipChecksum = ($env:RELAIS_SKIP_CHECKSUM -eq '1')
+    $skipChecksum = ($env:GREENLIFT_SKIP_CHECKSUM -eq '1')
     $sums = Join-Path $tmp 'SHA256SUMS'
     try {
         Invoke-WebRequest -Uri "$base/SHA256SUMS" -OutFile $sums -UseBasicParsing
     } catch {
         $sums = $null
         if ($skipChecksum) {
-            Write-Warn 'no SHA256SUMS for this release - installing UNVERIFIED because RELAIS_SKIP_CHECKSUM=1'
+            Write-Warn 'no SHA256SUMS for this release - installing UNVERIFIED because GREENLIFT_SKIP_CHECKSUM=1'
         } else {
-            Fail "no SHA256SUMS published for this release - refusing to install an unverified binary.`n         Set RELAIS_SKIP_CHECKSUM=1 to accept that risk deliberately."
+            Fail "no SHA256SUMS published for this release - refusing to install an unverified binary.`n         Set GREENLIFT_SKIP_CHECKSUM=1 to accept that risk deliberately."
         }
     }
 
@@ -128,21 +128,21 @@ try {
     $src = Join-Path $tmp $name
     # Whether this is an upgrade decides what to say at the end: the
     # first-install steps are wrong advice the second time.
-    $upgrading = Test-Path (Join-Path $BinDir 'relais.exe')
+    $upgrading = Test-Path (Join-Path $BinDir 'greenlift.exe')
     New-Item -ItemType Directory -Path $BinDir -Force | Out-Null
 
-    # An archive with no relais.exe in it is a failed install, not a quiet
+    # An archive with no greenlift.exe in it is a failed install, not a quiet
     # one: the sh sibling dies on exactly this, and printing the "here is
     # what to run next" epilogue after installing nothing sent people
     # looking for a binary that was never written (C8).
     $installed = 0
-    foreach ($exe in @('relais.exe')) {
+    foreach ($exe in @('greenlift.exe')) {
         $from = Join-Path $src $exe
         if (Test-Path $from) {
             $to = Join-Path $BinDir $exe
             # Copy beside the destination and move it into place: replacing a
             # RUNNING executable in place fails on Windows with a sharing
-            # violation, and a move is atomic, so a half-copied relais.exe
+            # violation, and a move is atomic, so a half-copied greenlift.exe
             # never exists.
             $staged = "$to.new"
             Copy-Item -Path $from -Destination $staged -Force
@@ -152,7 +152,7 @@ try {
         }
     }
     if ($installed -eq 0) {
-        Fail "$name archive holds no relais.exe - nothing was installed"
+        Fail "$name archive holds no greenlift.exe - nothing was installed"
     }
 } finally {
     Remove-Item -Path $tmp -Recurse -Force -ErrorAction SilentlyContinue
@@ -175,11 +175,11 @@ if ($upgrading) {
 } else {
     Write-Host '  Nothing runs yet, on purpose. In a repository:'
     Write-Host ''
-    Write-Host '    relais doctor                      # what is installed and what is missing'
-    Write-Host '    relais init                        # write relais.toml, then commit it'
-    Write-Host '    relais plan --task task.json       # the route, and the trust grant to paste'
+    Write-Host '    greenlift doctor                      # what is installed and what is missing'
+    Write-Host '    greenlift init                        # write greenlift.toml, then commit it'
+    Write-Host '    greenlift plan --task task.json       # the route, and the trust grant to paste'
     Write-Host ''
     Write-Host '  The trust grant and the worker permission allowlist live in'
-    Write-Host '  ~\.config\relais\machine.toml - see the README.'
+    Write-Host '  ~\.config\greenlift\machine.toml - see the README.'
     Write-Host ''
 }

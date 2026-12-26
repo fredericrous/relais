@@ -1,7 +1,7 @@
-//! greenlift-core: the lowest layer of relais — ids, contract, acceptance, money,
+//! greenlift-core: the lowest layer of greenlift — ids, contract, acceptance, money,
 //! host process facts, filesystem helpers, the coordinator wire protocol and the
 //! lifecycle. It depends on no other workspace member. It is internal to
-//! relais (`publish = false`): every module is `pub` so the crate above can
+//! greenlift (`publish = false`): every module is `pub` so the crate above can
 //! reach it, and none of that surface is stable for outside callers.
 
 pub mod acceptance;

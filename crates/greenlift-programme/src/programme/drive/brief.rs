@@ -18,7 +18,7 @@ pub struct Said<'a> {
 
 /// What an event run does when `relaunch` claimed the ticket but could not
 /// start its session: the cause passes by itself, so the tick tries again.
-pub(super) const LAUNCH_FAILED_RULE: &str = "When `relais programme relaunch` prints \
+pub(super) const LAUNCH_FAILED_RULE: &str = "When `greenlift programme relaunch` prints \
 `\"stopped\":\"launch_failed\"`, change nothing and end with `HELD wait: launch failed`: the tick runs you \
 again later. When it prints `\"stopped\":\"host_full\"`, `\"load_high\"` or \
 `\"starts_busy\"`, change nothing and end with `HELD wait: no host place`: the tick starts the ticket \
@@ -283,7 +283,7 @@ pub(super) fn main_red_task(detail: &str) -> String {
 docs/programmes/follow-ups/ on origin's default branch, and an open PR (`gh pr list --state open`), whose \
 text names a red job and the since sha above; when you find one, change nothing and end with \
 `DONE reused <ref>` (the ticket id or `#<PR>`). \
-2. Otherwise, in a worktree of your own, file it with `relais programme new-ticket follow-ups --name \"<name>\" \
+2. Otherwise, in a worktree of your own, file it with `greenlift programme new-ticket follow-ups --name \"<name>\" \
 --type task --mode afk`, which reserves the id and prints the ticket's path; when it exits 23 or 1, change \
 nothing and end with `HELD wait: new-ticket`. \
 3. In the file it printed, set `repairs_main = true` in its frontmatter, \
@@ -318,7 +318,7 @@ impl MainRedNote {
             .iter()
             .map(|red| {
                 format!(
-                    "main is red since {}: {} (relais guard)",
+                    "main is red since {}: {} (greenlift guard)",
                     red.since9,
                     red.jobs.join(", ")
                 )
@@ -386,8 +386,8 @@ fresh fetch that its PR is merged and the ticket file on origin/main reads close
 fold), else `HELD person: <why>`. Then, from its final answer below and its Resolution, sort every leftover as the rule below says \
 (file / decide / hold, over the whole answer and the Resolution, including implementation-review findings \
 the session left unfixed), remove from `## Not yet specified` what the answer made precise, and mark out of scope what \
-is now past the Destination. Make those edits in one PR and merge it on green; `relais programme check` \
-must exit 0. Before you commit a map change, run `relais install --git --write` in the repository and \
+is now past the Destination. Make those edits in one PR and merge it on green; `greenlift programme check` \
+must exit 0. Before you commit a map change, run `greenlift install --git --write` in the repository and \
 include any `.gitattributes` change in that commit. When nothing needs folding, change nothing.{drift}",
             event.detail,
             drift = if anchored { DRIFT_BRIEF } else { "" },
@@ -396,7 +396,7 @@ include any `.gitattributes` change in that commit. When nothing needs folding, 
             "The session of ticket {id} reported HELD: {detail}. A preview is never a hold reason in a drive \
 (ADR-0098): the push-preview guard passes a ticket's push once the branch's plan names the ticket, and \
 branch prog/{slug}/{id} carries no plan under docs/plans/ with `ticket: {key}` in its front matter. Do not \
-hold it and record no hold. Relaunch it: `relais programme relaunch {slug} {id} --session {session}` (its branch holds the work; the launch \
+hold it and record no hold. Relaunch it: `greenlift programme relaunch {slug} {id} --session {session}` (its branch holds the work; the launch \
 brief tells the new session to add the plan `docs/plans/<date>-<slug>.md` with that front matter, land, and \
 not hold for a preview). Hold it only when its report or its branch shows another reason that needs a \
 secret, sudo or a physical step. {LAUNCH_FAILED_RULE}",
@@ -406,13 +406,13 @@ secret, sudo or a physical step. {LAUNCH_FAILED_RULE}",
             "Ticket {id} is open, but its branch prog/{slug}/{id} is already merged into origin's default \
 branch and no session works it. Read the branch and its PR: when the work is done, close the ticket \
 (Resolution with a `gist:` line, `status = \"closed\"`) through a PR you merge on green; when the ticket \
-still has work, relaunch it: `relais programme relaunch {slug} {id} --session {session}`; or say why it stays open: record \
+still has work, relaunch it: `greenlift programme relaunch {slug} {id} --session {session}`; or say why it stays open: record \
 `held: <reason>` in its `## Handoff` through a PR you merge on green. {LAUNCH_FAILED_RULE}",
         ),
         (EventKind::Ended, _) if event.stranded() => format!(
             "Ticket {id} is open and its branch prog/{slug}/{id} was parked ({parked}) with no live claim \
 and no session on it. Read the branch and its PR, then decide: when it can \
-continue, relaunch it: `relais programme relaunch {slug} {id} --session {session}` (its branch holds the work); when it is \
+continue, relaunch it: `greenlift programme relaunch {slug} {id} --session {session}` (its branch holds the work); when it is \
 finished, close its ticket; when it needs a secret, sudo or a physical step, or cannot succeed as \
 written, hold it: leave the ticket open and record `held: <reason>` in its `## Handoff` through a PR \
 you merge on green. The pass reads a ticket still held after your run and records it. {LAUNCH_FAILED_RULE}",
@@ -420,7 +420,7 @@ you merge on green. The pass reads a ticket still held after your run and record
         ),
         (EventKind::Held | EventKind::Ended, _) => format!(
             "The session of ticket {id} {what}: {detail}. Read its branch prog/{slug}/{id} and its PR, then decide: \
-when it can continue, relaunch it: `relais programme relaunch {slug} {id} --session {session}` (its branch holds the work; the new \
+when it can continue, relaunch it: `greenlift programme relaunch {slug} {id} --session {session}` (its branch holds the work; the new \
 session continues there); when it is finished, close its ticket; \
 when it needs a secret, sudo or a physical step, or cannot succeed as written, hold it: leave the ticket \
 open and record `held: <reason>` in its `## Handoff` through a PR you merge on green, and do not retry what \
@@ -517,7 +517,7 @@ docs/programmes/{slug}/map.md only as far as you need; there is no ticket to rea
         ),
     };
     format!(
-        "You are a model run of the relais tick for programme {slug} (repo {repo}), session {session}. \
+        "You are a model run of the greenlift tick for programme {slug} (repo {repo}), session {session}. \
 {context} Do not enter plan mode, never pass --steal, \
 touch no other programme, and file findings you make in the follow-ups map of the repository concerned. \
 Make every edit in a worktree of your own {worktree} (`git worktree add`), never in the checkout at {repo}, \

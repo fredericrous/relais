@@ -1,5 +1,5 @@
 //! Agent definitions that pin a model (plan §6). The `agent.spawn` event
-//! cannot show where a model came from (S0), so relais reads the
+//! cannot show where a model came from (S0), so greenlift reads the
 //! definitions the person maintains and serves the pins. Pure: the caller
 //! reads the files.
 
@@ -153,7 +153,9 @@ mod tests {
             opus
         );
         assert_eq!(
-            parse("---\nname: x\n# relais:begin abc\nmodel: inherit\npreferred-model: opus\n---\n"),
+            parse(
+                "---\nname: x\n# greenlift:begin abc\nmodel: inherit\npreferred-model: opus\n---\n"
+            ),
             Ok(pin("x", "opus", PinSource::Preferred))
         );
     }

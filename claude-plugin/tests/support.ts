@@ -1,6 +1,6 @@
 // A scripted engine beneath the plugin: it answers every `$` call the plugin
 // makes from memory and records what reached it, so a test drives the plugin
-// with relais's request lines and reads what the plugin did.
+// with greenlift's request lines and reads what the plugin did.
 
 import { mock } from 'claude-code/testing'
 
@@ -44,11 +44,11 @@ export const ROUTER_STATE = {
 export type Calls = {
   run: { argv: string[]; init: any }[]
   spawn: any[]
-  // The detached `relais learn cycle` spawns, kept apart from the runs'.
+  // The detached `greenlift learn cycle` spawns, kept apart from the runs'.
   learn: any[]
-  // The detached `relais resume --retire --all` sweeps.
+  // The detached `greenlift resume --retire --all` sweeps.
   resume: any[]
-  // The `relais quiet watch --protocol` spawns, kept apart from the runs'.
+  // The `greenlift quiet watch --protocol` spawns, kept apart from the runs'.
   quiet: any[]
   // How many toasts had been shown when each learn spawn arrived.
   toastsAtLearnSpawn: number[]
@@ -74,7 +74,7 @@ const ok = { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isSt
 
 const noProgramme = { ...ok, stdout: '{"programme":null,"reason":"none"}' }
 
-export const RELAIS_AGENT_TYPE = 'relais:relais-worker-sonnet-medium'
+export const GREENLIFT_AGENT_TYPE = 'greenlift:greenlift-worker-sonnet-medium'
 
 export const zeroUsage = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }
 
@@ -110,7 +110,7 @@ export function scriptedEngine(
     messages: [],
   }
   const agents: Agents = []
-  // What a test changes to script the world: `relais native …` results, a
+  // What a test changes to script the world: `greenlift native …` results, a
   // tool's answer, and a hook run inside a tool call.
   const script = {
     // A session with no programme claim, unless a test says otherwise.
@@ -152,7 +152,7 @@ export function scriptedEngine(
     sessionId: undefined as string | undefined,
     // Holds each `agent.list` call until it settles. Null answers at once.
     listHold: null as Promise<void> | null,
-    // Set by a test that answers `relais native router-state` itself.
+    // Set by a test that answers `greenlift native router-state` itself.
     isRouterStateScripted: false,
     // Holds each `process.run` until it settles: a test delays one reply. Null answers at once.
     runGate: null as ((argv: string[]) => Promise<void> | undefined) | null,
@@ -161,7 +161,7 @@ export function scriptedEngine(
   let nextAgent = 1
 
   // Each child's output, fed by the test one chunk at a time. A child is
-  // known by its task (`relais run --task <task> --protocol`, or `relais
+  // known by its task (`greenlift run --task <task> --protocol`, or `greenlift
   // dataset replay --task <task> --recipe <recipe> --protocol`).
   const queues = new Map<string, { items: any[]; wake: (() => void) | undefined }>()
   const queueOf = (task: string) => {
@@ -194,7 +194,7 @@ export function scriptedEngine(
     if (options.quiet && e.reason !== 'clear' && e.reason !== 'resume') quietFeed.end(0)
     return { sessionId: e.sessionId }
   })
-  on('tool.register', (_$: any, e: any) => ({ value: { tool: `mcp__relais__${e.name}` } }))
+  on('tool.register', (_$: any, e: any) => ({ value: { tool: `mcp__greenlift__${e.name}` } }))
   on('command.register', (_$: any, e: any) => ({ value: { command: e.name } }))
   on('process.run', async (_$: any, e: any) => {
     calls.run.push({ argv: [...e.argv], init: e.init })
@@ -222,7 +222,7 @@ export function scriptedEngine(
       calls.quiet.push(e)
       // A watcher that stays up keeps a spawn pending, which slows the mock
       // clock's long advances: only a test of quiet runs asks for one. The
-      // others get an older relais (exit 2: no `quiet watch`).
+      // others get an older greenlift (exit 2: no `quiet watch`).
       if (!options.quiet) return { value: { code: 2, signal: null } }
       const quietQueue = queueOf('quiet-watch')
       for (;;) {
@@ -246,7 +246,7 @@ export function scriptedEngine(
   on('agent.list', async () => {
     // The snapshot is taken after the hold: a list begun earlier answers with what is true later.
     if (script.listHold) await script.listHold
-    return { value: agents.map(a => ({ type: RELAIS_AGENT_TYPE, description: '', ...a })) }
+    return { value: agents.map(a => ({ type: GREENLIFT_AGENT_TYPE, description: '', ...a })) }
   })
   // `agent.spawn` hooks decide the model and the directory; the agent then
   // shows in `$.agent.list()` as running.
@@ -351,7 +351,7 @@ export async function startedRun($: any, on: any, options: { isPlaced?: boolean;
   const engine = scriptedEngine(on, options)
   await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
   await settle(engine)
-  await $.tool.call({ tool: 'mcp__relais__run', task: 'fix-it.json', cwd: '/repo' })
+  await $.tool.call({ tool: 'mcp__greenlift__run', task: 'fix-it.json', cwd: '/repo' })
   await startQueued(engine)
   return engine
 }
@@ -360,7 +360,7 @@ export const line = (value: unknown) => JSON.stringify(value) + '\n'
 
 export const event = (run: string, seq: number, body: Record<string, unknown>) =>
   line({
-    relais: 'event',
+    greenlift: 'event',
     run,
     seq,
     at: new Date(Date.parse('2026-10-06T12:00:00Z') + seq * 1000).toISOString(),
@@ -369,17 +369,17 @@ export const event = (run: string, seq: number, body: Record<string, unknown>) =
 
 export const spawnLine = (dispatch: string, extra: Record<string, unknown> = {}) =>
   line({
-    relais: 'spawn',
+    greenlift: 'spawn',
     dispatch,
     prompt: 'do the thing',
-    subagent_type: RELAIS_AGENT_TYPE,
+    subagent_type: GREENLIFT_AGENT_TYPE,
     model: 'sonnet',
     cwd: `/work/${dispatch}`,
     ...extra,
   })
 
 export const continueLine = (dispatch: string, agent: string) =>
-  line({ relais: 'continue', dispatch, agent, message: 'the checks failed: fix them' })
+  line({ greenlift: 'continue', dispatch, agent, message: 'the checks failed: fix them' })
 
 export const turn = (agentId: string, usage: Record<string, unknown>, answer = 'done') => ({
   agentId,
@@ -398,12 +398,12 @@ export const turn = (agentId: string, usage: Record<string, unknown>, answer = '
   },
 })
 
-// The `relais native <verb>` calls the plugin made, with their stdin parsed.
+// The `greenlift native <verb>` calls the plugin made, with their stdin parsed.
 export const nativeCalls = (calls: Calls, verb: string) =>
   calls.run
     .filter(c => c.argv[1] === 'native' && c.argv[2] === verb)
     .map(c => ({ argv: c.argv, init: c.init, payload: c.init?.stdin ? JSON.parse(c.init.stdin) : undefined }))
 
-// A line of the quiet watcher's protocol (`relais quiet watch --protocol`).
+// A line of the quiet watcher's protocol (`greenlift quiet watch --protocol`).
 export const quietLine = (event: string, body: Record<string, unknown> = {}) =>
-  line({ relais: 'quiet', event, ...body })
+  line({ greenlift: 'quiet', event, ...body })

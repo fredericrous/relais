@@ -1,16 +1,16 @@
 ---
 id: watch-quiet-runs
 code:
-  - crates/relais/src/quiet.rs
+  - crates/greenlift/src/quiet.rs
   - claude-plugin/hooks/quiet.ts
   - claude-plugin/hooks/quiet-watch.ts
-  - crates/relais/src/cli/coordinator.rs:quiet_command
+  - crates/greenlift/src/cli/coordinator.rs:quiet_command
 ---
 # Watch the runs another tool keeps quiet
 
 ## Scenarios
 
-### cli:relais quiet watch
+### cli:greenlift quiet watch
 
 **Trigger.** The plugin starts the watcher of the active-run directory for quiet runs.
 **Outcome.** The watcher follows the active-run directory and reports quiet runs.
@@ -44,7 +44,7 @@ Watch the runs that amont and amont-agent keep quiet and show them in the pane.
 
 After, per Scenario (the source of `depends_on`):
 
-- `cli:relais quiet watch`: -
+- `cli:greenlift quiet watch`: -
 - `plugin:session.start`: -
 - `plugin:session.attach`: -
 - `plugin:ui.render Pane`: -

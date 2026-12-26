@@ -1,6 +1,6 @@
 //! Starting a programme ticket as an independent session (drive-only t05).
 //!
-//! A driver claims a ticket, then `relais programme launch` hands the claim
+//! A driver claims a ticket, then `greenlift programme launch` hands the claim
 //! to a fresh session id and starts the ticket there through a
 //! [`Launcher`]. The one launcher today runs Claude Code headless
 //! (`claude -p --session-id`); a pod launcher can follow behind the same
@@ -36,13 +36,13 @@ pub const CLAUDE_PROGRAM: &str = "claude";
 /// that runs the session in a cluster actor. A launch with it set is recorded
 /// as an actor (`watch` never judges one `dead`). Read from the environment
 /// only.
-pub const LAUNCHER_ENV: &str = "RELAIS_LAUNCHER";
+pub const LAUNCHER_ENV: &str = "GREENLIFT_LAUNCHER";
 
 /// The command that continues an actor's session, `{session}` replaced.
-pub const LAUNCHER_RESUME_ENV: &str = "RELAIS_LAUNCHER_RESUME";
+pub const LAUNCHER_RESUME_ENV: &str = "GREENLIFT_LAUNCHER_RESUME";
 
 /// The variable that carries the driver's session id into the session.
-pub const DRIVER_ENV: &str = "RELAIS_DRIVER_SESSION";
+pub const DRIVER_ENV: &str = "GREENLIFT_DRIVER_SESSION";
 
 /// The longest report line printed, in characters.
 pub const REPORT_MAX_CHARS: usize = 200;
@@ -64,13 +64,21 @@ const IDENTITY_NAMES: &[&str] = &[
     "CLAUDE_CODE_ENTRYPOINT",
     "CLAUDE_CODE_EXECPATH",
     "CLAUDE_CODE_SESSION_ATTENDED",
-    "RELAIS_SESSION_ID",
+    "GREENLIFT_SESSION_ID",
     DRIVER_ENV,
 ];
 
 /// Prefixes of identity variables: a child session's link to its parent,
-/// and the parent's messaging channel.
-const IDENTITY_PREFIXES: &[&str] = &["CLAUDE_CODE_CHILD_", "CLAUDE_CODE_MESSAGING_", "HERDR_"];
+/// the parent's messaging channel, and every variable relais (greenlift's
+/// earlier name) read, which a driver started under relais may still carry:
+/// greenlift never reads them, and a nested `relais` must not inherit a
+/// relocated authority from them either.
+const IDENTITY_PREFIXES: &[&str] = &[
+    "CLAUDE_CODE_CHILD_",
+    "CLAUDE_CODE_MESSAGING_",
+    "HERDR_",
+    "RELAIS_",
+];
 
 /// Whether `name` is one of the driver's identity variables.
 pub fn is_identity_variable(name: &OsStr) -> bool {
@@ -109,7 +117,7 @@ fn format_uuid_v4(mut bytes: [u8; 16]) -> String {
 pub struct BriefFacts<'a> {
     /// The main checkout of the map's repository.
     pub repo_path: &'a Path,
-    /// The repository's name, as `relais programme claim` passes it to
+    /// The repository's name, as `greenlift programme claim` passes it to
     /// [`plan_holder::ticket_key`]: the brief's `ticket:` key is that key.
     pub repo: &'a str,
     pub slug: &'a str,
@@ -148,17 +156,17 @@ add it as the next commit, before any push, then land. A push-preview refusal is
     };
     let heading = TICKET_PROTOCOL_HEADING.trim_start_matches('#').trim();
     format!(
-        "You are a ticket agent in a relais programme drive, started by `relais programme launch` as your own session. \
+        "You are a ticket agent in a greenlift programme drive, started by `greenlift programme launch` as your own session. \
 Do ticket {id} of programme {slug} (repo {repo}). Read it with: git -C {repo} show origin/main:docs/programmes/{slug}/{id}.md, \
 and the map's Destination and Notes in docs/programmes/{slug}/map.md.\n\n\
 Your session id is {session}; the driver's is {driver}. The driver claimed the ticket and handed the claim to your session: \
-a `relais programme claim` you run refreshes it. Never pass --steal, do not enter plan mode, and do not touch the map's Handoff or any other ticket.\n\n\
-Follow the \"{heading}\" section of the relais `programme` skill for a {kind} ticket, on the branch prog/{slug}/{id}. \
+a `greenlift programme claim` you run refreshes it. Never pass --steal, do not enter plan mode, and do not touch the map's Handoff or any other ticket.\n\n\
+Follow the \"{heading}\" section of the greenlift `programme` skill for a {kind} ticket, on the branch prog/{slug}/{id}. \
 When the ticket changes code or config, the first commit is the plan `docs/plans/<date>-<slug>.md` with `ticket: {ticket}` in its front matter: \
 the push guards recognise the ticket only by it.{missing}\n\n\
-You run as `claude -p`: when your turn ends the session exits and takes every relais run you started down with it (`driver_gone`). \
-While a relais run you started is open, never end your turn and never wait for its outcome in the background: wait in successive foreground calls \
-(a foreground Bash call that loops `sleep 60; relais status <run>`, which prints once and returns, until the state is one of accepted, accepted_by_person, needs_review, needs_decision, blocked, failed, budget_exhausted, cancelled or interrupted (any other state, such as prepared, running, verifying, repairing or escalating, means keep polling); end each call before 9 minutes, with the Bash timeout set to 600000 ms since the default is shorter, and start the next). \
+You run as `claude -p`: when your turn ends the session exits and takes every greenlift run you started down with it (`driver_gone`). \
+While a greenlift run you started is open, never end your turn and never wait for its outcome in the background: wait in successive foreground calls \
+(a foreground Bash call that loops `sleep 60; greenlift status <run>`, which prints once and returns, until the state is one of accepted, accepted_by_person, needs_review, needs_decision, blocked, failed, budget_exhausted, cancelled or interrupted (any other state, such as prepared, running, verifying, repairing or escalating, means keep polling); end each call before 9 minutes, with the Bash timeout set to 600000 ms since the default is shorter, and start the next). \
 A run that ends in any state but accepted or accepted_by_person makes your last line `HELD <reason>` naming the run id and its state.\n\n\
 {rule}\n\n\
 When the ticket's acceptance cannot hold until a step you can do is done, do that step before `DONE`. \
@@ -180,8 +188,8 @@ pub struct Launch {
     pub cwd: PathBuf,
     pub brief: String,
     pub model: Option<String>,
-    /// The relais tier the session's own `relais run`s start at most at,
-    /// set as `RELAIS_BUDGET_CAP` in its environment (t28); `None` removes
+    /// The greenlift tier the session's own `greenlift run`s start at most at,
+    /// set as `GREENLIFT_BUDGET_CAP` in its environment (t28); `None` removes
     /// any cap the launcher's environment carries.
     pub budget_cap: Option<String>,
     pub permission_mode: String,
@@ -554,9 +562,12 @@ mod tests {
             "CLAUDE_CODE_CHILD_NOTES_DIR",
             "CLAUDE_CODE_MESSAGING_SOCKET",
             "CLAUDE_CODE_MESSAGING_TOKEN",
-            "RELAIS_SESSION_ID",
-            "RELAIS_DRIVER_SESSION",
+            "GREENLIFT_SESSION_ID",
+            "GREENLIFT_DRIVER_SESSION",
             "HERDR_PANE_ID",
+            // A driver started under relais carries its names.
+            "RELAIS_SESSION_ID",
+            "RELAIS_STATE_DIR",
         ] {
             assert!(is_identity_variable(OsStr::new(name)), "{name}");
         }
@@ -685,7 +696,7 @@ is never a hold reason in a drive (ADR-0098).";
             "\"The ticket protocol\"",
             "for a task ticket",
             "never end your turn",
-            "`sleep 60; relais status <run>`",
+            "`sleep 60; greenlift status <run>`",
             "Bash timeout set to 600000 ms",
             "naming the run id and its state",
             "repairing or escalating",

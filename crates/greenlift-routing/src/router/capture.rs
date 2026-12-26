@@ -1,4 +1,4 @@
-//! Classifier inputs kept for training (relais ADR-0002, learning-loop
+//! Classifier inputs kept for training (greenlift ADR-0002, learning-loop
 //! plan Phase 5). The text of each classifier call goes to a local day file
 //! (`<state dir>/classifier/<YYYY-MM-DD>.jsonl`, directory 0700, file 0600),
 //! with the secret shapes redacted first; the ledger holds only the text's
@@ -403,7 +403,7 @@ mod tests {
         let short = "1".repeat(39);
         assert_eq!(redact(&short), (short.clone(), 0));
         // A long path is not base64.
-        let path = "crates/relais/src/router/capture/very/long/path/to/some/file.rs";
+        let path = "crates/greenlift/src/router/capture/very/long/path/to/some/file.rs";
         assert_eq!(redact(path), (path.to_string(), 0));
         let prose = "rename foo to bar in the task-1234 helper; the disk-cache is fine";
         assert_eq!(redact(prose), (prose.to_string(), 0));

@@ -194,7 +194,10 @@ fn a_removed_checkout_comes_back_with_its_config_and_its_run_refs() {
     sh(&alpha, &["add", "b.txt"]);
     sh(&alpha, &["commit", "-q", "-m", "candidate"]);
     let candidate = sh(&alpha, &["rev-parse", "HEAD"]);
-    sh(&alpha, &["update-ref", "refs/relais/runs/r1", &candidate]);
+    sh(
+        &alpha,
+        &["update-ref", "refs/greenlift/runs/r1", &candidate],
+    );
     std::fs::create_dir_all(world.repos.bundles()).expect("dir");
     let bundle = world.repos.bundles().join("alpha.bundle");
     sh(
@@ -204,10 +207,10 @@ fn a_removed_checkout_comes_back_with_its_config_and_its_run_refs() {
             "create",
             "-q",
             &bundle.to_string_lossy(),
-            "refs/relais/runs/r1",
+            "refs/greenlift/runs/r1",
         ],
     );
-    let tasks = world.repos.bundles().join("alpha.relais");
+    let tasks = world.repos.bundles().join("alpha.greenlift");
     std::fs::create_dir_all(tasks.join("tasks")).expect("dir");
     std::fs::write(tasks.join("tasks/1.json"), "{}").expect("write");
     world.remove(Removed {
@@ -230,7 +233,7 @@ fn a_removed_checkout_comes_back_with_its_config_and_its_run_refs() {
         "a"
     );
     assert_eq!(
-        sh(&alpha, &["show", "refs/relais/runs/r1:b.txt"]),
+        sh(&alpha, &["show", "refs/greenlift/runs/r1:b.txt"]),
         "candidate"
     );
     assert_eq!(sh(&alpha, &["config", "greengate.mode"]), "rnd");
@@ -238,10 +241,55 @@ fn a_removed_checkout_comes_back_with_its_config_and_its_run_refs() {
         sh(&alpha, &["config", "--get-all", "greengate.skip"]),
         "a\nb c"
     );
-    assert!(alpha.join(".relais/tasks/1.json").exists());
+    assert!(alpha.join(".greenlift/tasks/1.json").exists());
     assert!(!bundle.exists() && !tasks.exists());
     assert_eq!(world.repos.absent(&world.root).expect("read"), []);
     assert!(!beside(&alpha, CLONING).exists());
+}
+
+/// A checkout removed before the rename saved relais's run refs: the clone
+/// brings them back under greenlift's prefix, where greenlift looks.
+#[test]
+fn a_bundle_saved_before_the_rename_comes_back_under_greenlift_refs() {
+    let world = world();
+    let alpha = world.alpha();
+    sh(&alpha, &["checkout", "-q", "--detach"]);
+    std::fs::write(alpha.join("b.txt"), "candidate").expect("write");
+    sh(&alpha, &["add", "b.txt"]);
+    sh(&alpha, &["commit", "-q", "-m", "candidate"]);
+    let candidate = sh(&alpha, &["rev-parse", "HEAD"]);
+    sh(
+        &alpha,
+        &["update-ref", "refs/relais/candidates/r1/final", &candidate],
+    );
+    std::fs::create_dir_all(world.repos.bundles()).expect("dir");
+    let bundle = world.repos.bundles().join("alpha.bundle");
+    sh(
+        &alpha,
+        &[
+            "bundle",
+            "create",
+            "-q",
+            &bundle.to_string_lossy(),
+            "refs/relais/candidates/r1/final",
+        ],
+    );
+    world.remove(Removed {
+        at: NOW,
+        bundle: Some(bundle.clone()),
+        ..Removed::default()
+    });
+
+    world.clone_with(ROOMY).expect("clones");
+
+    assert_eq!(
+        sh(
+            &alpha,
+            &["show", "refs/greenlift/candidates/r1/final:b.txt"]
+        ),
+        "candidate"
+    );
+    assert_eq!(sh(&alpha, &["for-each-ref", "refs/relais"]), "");
 }
 
 #[test]
@@ -286,7 +334,7 @@ fn a_clone_that_would_cross_the_floor_does_not_start() {
         error.to_string(),
         format!(
             "22.0 GiB free, and it needs 3.0 GiB above the 20.0 GiB floor; make room: \
-             RELAIS_DISK_FLOOR_GIB=23 relais programme reclaim --yes --root {}",
+             GREENLIFT_DISK_FLOOR_GIB=23 greenlift programme reclaim --yes --root {}",
             crate::programme::merge_driver::shell_quote(&world.root.to_string_lossy())
         )
     );
@@ -525,7 +573,7 @@ fn origin_names_its_head() {
 /// A checkout cloned again by hand, without what the removal saved.
 fn cloned_by_hand(origin_of_clone: impl Fn(&World) -> PathBuf) -> (World, PathBuf) {
     let world = world();
-    let tasks = world.repos.bundles().join("alpha.relais");
+    let tasks = world.repos.bundles().join("alpha.greenlift");
     std::fs::create_dir_all(tasks.join("tasks")).expect("dir");
     std::fs::write(tasks.join("tasks/1.json"), "{}").expect("write");
     world.remove(Removed {
@@ -556,7 +604,7 @@ fn a_checkout_cloned_by_hand_gets_what_was_saved_of_it() {
         "{lines:?}"
     );
     assert_eq!(sh(&alpha, &["config", "greengate.mode"]), "rnd");
-    assert!(alpha.join(".relais/tasks/1.json").exists() && !tasks.exists());
+    assert!(alpha.join(".greenlift/tasks/1.json").exists() && !tasks.exists());
     assert_eq!(world.repos.read().expect("read")[&alpha].removed, None);
     assert_eq!(recover(&world.repos, &world.root), Vec::<String>::new());
 }
@@ -652,7 +700,7 @@ fn another_repository_at_its_path_gets_none_of_it() {
     });
     let lines = recover(&world.repos, &world.root);
     assert!(lines[0].contains("is another repository now"), "{lines:?}");
-    assert!(tasks.exists() && !world.alpha().join(".relais").exists());
+    assert!(tasks.exists() && !world.alpha().join(".greenlift").exists());
 }
 
 #[test]

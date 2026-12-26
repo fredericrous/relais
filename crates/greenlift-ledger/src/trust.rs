@@ -30,7 +30,7 @@ pub struct TrustGrantRecord<'a> {
 }
 
 impl Ledger {
-    /// Record a trust grant `relais trust grant` just wrote to
+    /// Record a trust grant `greenlift trust grant` just wrote to
     /// machine.toml (SPEC §5). `steps_json` is the JSON list of the steps
     /// the grant authorized, as `trust show --json` printed them.
     pub fn record_trust_grant(&self, grant: &TrustGrantRecord<'_>) -> Result<()> {
@@ -123,7 +123,7 @@ impl Ledger {
     }
 
     /// How many runs created at or after `since` (RFC3339) a legacy
-    /// `[trust]` grant admitted: what `relais doctor` reports before the
+    /// `[trust]` grant admitted: what `greenlift doctor` reports before the
     /// legacy grants can be retired.
     pub fn legacy_grant_runs_since(&self, since: &str) -> Result<u64> {
         let count: i64 = self

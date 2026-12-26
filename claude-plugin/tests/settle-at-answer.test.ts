@@ -9,7 +9,7 @@ const POLL_MS = 2000
 const F12_ANSWER =
   "I'm working f12: a session started by a /clear relay now keeps its ticket instead of losing it to another session. PR #561 is open with reviews passed and local checks green; next I merge it once CI goes green."
 const PLUGIN_NOTE =
-  'relais plugin: the worker ended its turn with background work still running; it was stopped before the snapshot, and its output was not read.'
+  'greenlift plugin: the worker ended its turn with background work still running; it was stopped before the snapshot, and its output was not read.'
 
 async function spawned($: any, on: any) {
   const engine = await startedRun($, on)
@@ -30,7 +30,7 @@ const poll = async (engine: any, times = 1) => {
 const taskStops = (engine: any) => engine.calls.tool.filter((t: any) => t.tool === 'TaskStop')
 const stoppedOf = (engine: any) => nativeCalls(engine.calls, 'stopped')
 // What the run's timeline says, as the status reply shows it.
-const timelineOf = async ($: any) => (await $.tool.call({ tool: 'mcp__relais__status', run: 'run-1' })).result as string
+const timelineOf = async ($: any) => (await $.tool.call({ tool: 'mcp__greenlift__status', run: 'run-1' })).result as string
 
 // Resolves when `release` is called.
 const gate = () => {

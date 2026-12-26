@@ -1,7 +1,7 @@
-//! Display units shared by the prune output and `relais doctor`.
+//! Display units shared by the prune output and `greenlift doctor`.
 
 /// Binary units, one decimal above bytes: `330.0 MiB`. The one size
-/// format of the prune output and `relais doctor`.
+/// format of the prune output and `greenlift doctor`.
 pub fn human_bytes(bytes: u64) -> String {
     const UNITS: [&str; 4] = ["B", "KiB", "MiB", "GiB"];
     if bytes < 1024 {

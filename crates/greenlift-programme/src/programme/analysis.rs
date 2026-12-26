@@ -408,13 +408,13 @@ pub fn id_allocation(
                 None => report(
                     stem,
                     format!(
-                        "id {pair} was never allocated: no reservation under refs/programmes/ids/{slug}/{pair}; rename it with relais programme rename-ticket {slug} {stem}"
+                        "id {pair} was never allocated: no reservation under refs/programmes/ids/{slug}/{pair}; rename it with greenlift programme rename-ticket {slug} {stem}"
                     ),
                 ),
                 Some(held) if held.stem != *stem => report(
                     stem,
                     format!(
-                        "id {pair} was never allocated for {stem}: its reservation records {}; rename it with relais programme rename-ticket {slug} {stem}",
+                        "id {pair} was never allocated for {stem}: its reservation records {}; rename it with greenlift programme rename-ticket {slug} {stem}",
                         held.stem
                     ),
                 ),
@@ -425,13 +425,13 @@ pub fn id_allocation(
                 Some((letters, digits)) => report(
                     stem,
                     format!(
-                        "numbered id {letters}{digits} added after the allocator; rename it with relais programme rename-ticket {slug} {stem}"
+                        "numbered id {letters}{digits} added after the allocator; rename it with greenlift programme rename-ticket {slug} {stem}"
                     ),
                 ),
                 None => report(
                     stem,
                     format!(
-                        "id {stem} was never allocated: it is neither a numbered id nor a listed word pair; rename it with relais programme rename-ticket {slug} {stem}"
+                        "id {stem} was never allocated: it is neither a numbered id nor a listed word pair; rename it with greenlift programme rename-ticket {slug} {stem}"
                     ),
                 ),
             }

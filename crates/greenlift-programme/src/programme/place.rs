@@ -86,10 +86,10 @@ mod tests {
     #[test]
     fn a_ticket_that_is_not_eligible_goes_to_the_mac_whatever_the_seats() {
         let launchers = launchers();
-        let two = ["homelab".to_string(), "relais".to_string()];
+        let two = ["homelab".to_string(), "greenlift".to_string()];
         for ticket in [
             candidate(&launchers, Some(Place::Mac), "homelab", None),
-            candidate(&launchers, None, "relais", None),
+            candidate(&launchers, None, "greenlift", None),
             candidate(&launchers, None, "homelab", Some(&two[..])),
         ] {
             assert!(!ticket.eligible());

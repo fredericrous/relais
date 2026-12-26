@@ -1,6 +1,6 @@
-//! Detected reverts (SPEC §17 labels): a change relais accepted that landed
+//! Detected reverts (SPEC §17 labels): a change greenlift accepted that landed
 //! in git and was undone shortly after is a "no", and nobody has to run
-//! `relais feedback` for it.
+//! `greenlift feedback` for it.
 //!
 //! The rule, for an approved run or a contained-salvaged run that ended in
 //! the last [`WINDOW_DAYS`] days. The run's verified candidate patch
@@ -503,7 +503,7 @@ fn scan(
 }
 
 /// The detected outcome for a run (its strategy read off the ledger, as
-/// `relais feedback` does), or why it cannot be built.
+/// `greenlift feedback` does), or why it cannot be built.
 fn detected_outcome(
     ledger: &Ledger,
     candidate: &RevertCandidate,
@@ -523,7 +523,7 @@ fn detected_outcome(
         },
         correction_magnitude: None,
         evidence: vec![],
-        actor: "relais".to_string(),
+        actor: "greenlift".to_string(),
         note: Some("a later commit undid this change".to_string()),
         source: Some(SOURCE.to_string()),
     };

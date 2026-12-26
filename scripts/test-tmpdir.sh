@@ -4,7 +4,7 @@
 # ends, whether it passed, failed or was killed. So a test needs no cleanup of
 # its own, and a directory that cannot be removed fails the run.
 #
-# The same file is in greenbelay, relais, greengate, greenspotter and
+# The same file is in greenbelay, greenlift, greengate, greenspotter and
 # greenrack: change one, copy it to the others.
 #
 # usage: test-tmpdir.sh <binary> [args...]

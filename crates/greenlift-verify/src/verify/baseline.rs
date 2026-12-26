@@ -14,7 +14,7 @@ use super::{CheckOutcome, JunitReport};
 /// the argv names, where it resolved and what version it reports, plus
 /// the machine's declared identity.
 ///
-/// `ToolVersions` names relais, greentopo, amont and Claude Code — none of
+/// `ToolVersions` names greenlift, greentopo, amont and Claude Code — none of
 /// which decides whether `cargo test` passes. After a `rustup update` or
 /// a new `make`, the old key still matched and a real regression came
 /// back as "failed at the base too" (audit V2).
@@ -81,7 +81,7 @@ pub fn resolve_toolchain(
 }
 
 /// The baseline cache key: everything the base verdict is a function of
-/// that relais can observe (SPEC §18: "candidate content, dependency
+/// that greenlift can observe (SPEC §18: "candidate content, dependency
 /// lockfiles, toolchain, command, configuration"). Lockfiles are part of
 /// the base tree; the toolchain is the resolved programs the commands
 /// run, on the machine identity they run on.
@@ -540,7 +540,7 @@ mod tests {
         assert_eq!(BASELINE_MEANING_VERSION, 5);
         let profile = VerificationProfile::default();
         let tools = serde_json::json!({
-            "relais": "0.1.0",
+            "greenlift": "0.1.0",
             "greentopo": null,
             "amont": null,
             "claude_code": null,
@@ -595,7 +595,7 @@ mod tests {
     }
 
     /// V2: the key must move when the TOOLCHAIN moves. `ToolVersions`
-    /// names relais, greentopo, amont and Claude Code, none of which decides
+    /// names greenlift, greentopo, amont and Claude Code, none of which decides
     /// whether `cargo test` passes: after a `rustup update` the old key
     /// still matched and a genuine regression came back as
     /// "failed at the base too".
@@ -612,7 +612,7 @@ mod tests {
             cache_baseline: true,
         };
         let tools = serde_json::json!({
-            "relais": "0.1.0",
+            "greenlift": "0.1.0",
             "greentopo": null,
             "amont": "amont 1.36.1",
             "claude_code": null,
@@ -733,7 +733,7 @@ mod tests {
             cache_baseline: true,
         };
         let tools = serde_json::json!({
-            "relais": "0.2.0",
+            "greenlift": "0.2.0",
             "greentopo": null,
             "amont": null,
             "claude_code": null,

@@ -9,13 +9,13 @@
 //!    holds them);
 //! 2. `weight` host slots, all or none, through greengate's `greenharness-slots` crate
 //!    (amont ADR-0014, decisions ADR-0049), so every heavy job on the
-//!    machine shares one queue: greengate's gates, relais's checks, anything run
+//!    machine shares one queue: greengate's gates, greenlift's checks, anything run
 //!    through `amont slot run`. The directory is greengate's by default
 //!    (`[resources] shared_host_slots`, `"off"` for the coordinator's queue
 //!    alone); a directory the crate refuses is said once as
 //!    `host_slots_off`. The runner holds the slots, never the check: their
 //!    descriptors are close-on-exec, so a daemon a check leaves behind does
-//!    not keep one. Where an ancestor already holds slots (relais's own
+//!    not keep one. Where an ancestor already holds slots (greenlift's own
 //!    `GREENHARNESS_HOST_SLOT` is a marker the slots crate's reader accepts:
 //!    a live `held:<lease>`, or the bare `held` during the rollout) nothing
 //!    is queued for, and the checks get that marker unchanged; under its
@@ -99,7 +99,7 @@ pub const UNREACHABLE_BACKOFF_MAX: Duration = Duration::from_secs(30);
 /// spent retrying), so the run stays visibly alive.
 pub const COORDINATOR_UNREACHABLE_CLASS: &str = "coordinator_unreachable";
 
-/// relais's own held marker, judged once at the composition root (the CLI
+/// greenlift's own held marker, judged once at the composition root (the CLI
 /// reads it before `execute`) by the slots crate's one reader, with the log
 /// that says a refusal once: every admission of one run, and of the child
 /// runs it hosts, gets the same answer (amont host-slot-admission t15).
@@ -165,7 +165,7 @@ impl HostMarker {
 }
 
 /// Whether an ancestor already holds host slots for this process tree, and
-/// the line to say when it does not: `marker` is relais's own
+/// the line to say when it does not: `marker` is greenlift's own
 /// `GREENHARNESS_HOST_SLOT` as the slots crate's one reader judged it (amont
 /// ADR-0022, amended for t15; the bare `held` is refused since
 /// greenharness-slots 6.2, t15 phase 3), and `log` the run's ([`HostMarker`]); the runner prints the
@@ -184,8 +184,8 @@ pub fn ancestor_holds_slots(
 ) -> (bool, Option<String>) {
     // `record` appends the journal row: an action, so a match, not a filter.
     let said = match queues {
-        Some(dir) if log.record(dir, "relais", marker) => {
-            greenharness_slots::refused_line_with("relais", None, marker)
+        Some(dir) if log.record(dir, "greenlift", marker) => {
+            greenharness_slots::refused_line_with("greenlift", None, marker)
         }
         _ => None,
     };
@@ -308,15 +308,15 @@ pub fn heavy_cap(configured: Option<u32>, cores: u32) -> u32 {
 }
 
 /// The logical cores this machine has, never zero. Only the coordinator's
-/// own cap ([`default_heavy_commands`]) reads this (relais ADR-0010: a
+/// own cap ([`default_heavy_commands`]) reads this (greenlift ADR-0010: a
 /// quarter of them); a command's width counts the cores the host slots
 /// count ([`HostPlan::machine`]).
 pub fn logical_cores() -> u32 {
     greenharness_slots::logical_cores()
 }
 
-/// What relais sizes the host queue from: greengate's two host keys,
-/// resolved once by the slots crate for every client, and relais's own
+/// What greenlift sizes the host queue from: greengate's two host keys,
+/// resolved once by the slots crate for every client, and greenlift's own
 /// `[resources] host_slots`, which is deprecated but still wins.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostPlan {
@@ -386,7 +386,7 @@ impl HostSlots {
     }
 }
 
-/// The plan for `host` and relais's own `override_slots`. Pure: the caller
+/// The plan for `host` and greenlift's own `override_slots`. Pure: the caller
 /// resolves the host with [`greenharness_slots::host::from_host`].
 /// Precedence: `GREENGATE_HOST_SLOTS` (an environment variable outranks a
 /// file), then the deprecated `override_slots` from machine.toml, then
@@ -417,7 +417,7 @@ pub fn host_plan(
     }
 }
 
-/// The host queue relais's heavy commands join, as a reader of it sees it:
+/// The host queue greenlift's heavy commands join, as a reader of it sees it:
 /// its directory and sizing, or why there is none.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HostQueue {
@@ -436,10 +436,10 @@ pub enum HostQueue {
 /// (`shared_setting`): the plan's sizing on the setting's directory (a
 /// path, else greengate's [`greenharness_slots::dir`]), checked by
 /// [`slot_dir_problem`], which may create the directory, private, as the
-/// slots crate does on every read. For readers (`relais programme
-/// capacity`). The runner (`runner::engine::host_queue`) and `relais
+/// slots crate does on every read. For readers (`greenlift programme
+/// capacity`). The runner (`runner::engine::host_queue`) and `greenlift
 /// doctor` resolve the same two settings their own way; moving them onto
-/// this one is a follow-up (drive-only t24), as is `relais programme
+/// this one is a follow-up (drive-only t24), as is `greenlift programme
 /// capacity`'s own machine.toml read; holds-until: 2027-01-31, the inbox
 /// ticket "move runner::engine::host_queue and doctor slot resolution onto
 /// verify::host_queue_for".
@@ -469,7 +469,7 @@ pub fn host_queue_for(plan: &HostPlan, shared_setting: Option<&str>) -> HostQueu
 
 /// Why host slots that are on by setting cannot be used here: a platform
 /// without flock, or a slot directory the crate refuses as unsafe. `None`
-/// when they can. `relais doctor` asks the same two questions of the crate.
+/// when they can. `greenlift doctor` asks the same two questions of the crate.
 fn slot_dir_problem(dir: &Path) -> Option<String> {
     if !greenharness_slots::SUPPORTED {
         return Some("host slots need flock, which this platform does not have".to_string());
@@ -526,7 +526,7 @@ impl Placement {
 /// The cap a command's width divides the cores by, and the placement it
 /// was counted for: the host slots' cap for a command under a host slot
 /// when the slots are on, else the coordinator's `cap`. Pure: the one rule
-/// the admission and `relais doctor` both apply.
+/// the admission and `greenlift doctor` both apply.
 pub fn host_share(
     machine: greenharness_slots::Machine,
     sizing: Option<greenharness_slots::Sizing>,
@@ -544,12 +544,12 @@ pub fn host_share(
 }
 
 /// The environment of a command admitted with `jobs` jobs: the bounds
-/// relais sets, with any key the check names itself replaced by the
+/// greenlift sets, with any key the check names itself replaced by the
 /// check's value.
 ///
 /// The keys are greengate's own list ([`greenharness_slots::WIDTH_KEYS`]),
 /// so a key greengate learns to bound is bounded here on the next bump.
-/// Every key is set whatever relais's own environment holds: the check's
+/// Every key is set whatever greenlift's own environment holds: the check's
 /// own `env` is the only override.
 pub fn child_environment(jobs: u32, own: &BTreeMap<String, String>) -> BTreeMap<String, String> {
     let mut environment: BTreeMap<String, String> = greenharness_slots::width_env(jobs, |_| None)
@@ -618,7 +618,7 @@ pub enum SlotLineEnd {
     Stalled { window_s: u64, position: usize },
     /// The queue was joined, then its lock failed `failures` polls in a row.
     Unreadable { failures: u32, cause: String },
-    /// The line's hard ceiling ran out after `waited_s`: never under relais's
+    /// The line's hard ceiling ran out after `waited_s`: never under greenlift's
     /// `Duration::MAX`, kept so the crate's every end has a name here.
     Ceiling { waited_s: u64 },
 }
@@ -715,7 +715,7 @@ impl Tries {
 }
 
 /// The start of the session id `coordinator::resolve_session` makes up
-/// when neither `RELAIS_SESSION_ID` nor `CLAUDE_CODE_SESSION_ID` is set: a
+/// when neither `GREENLIFT_SESSION_ID` nor `CLAUDE_CODE_SESSION_ID` is set: a
 /// stand-in, never a caller's identity (amont host-slot-admission t24).
 pub const UNATTRIBUTED_SESSION_PREFIX: &str = "unattributed-";
 
@@ -803,10 +803,10 @@ impl SetupSlot {
 /// An open [`SetupSlot`]; dropping it, on every way out of the setup,
 /// gives the kept slot back, which writes its one `released` row.
 ///
-/// deliberate: relais installs no SIGINT/SIGTERM handler, so a killed runner
+/// deliberate: greenlift installs no SIGINT/SIGTERM handler, so a killed runner
 /// never drops this guard: the kernel frees the flock, but no `released` row
 /// is written and the holder record keeps the last step's name, for the
-/// whole setup. holds-until: relais handles a terminating signal by
+/// whole setup. holds-until: greenlift handles a terminating signal by
 /// unwinding its run.
 #[must_use = "dropping the guard gives the kept slot back at once"]
 pub struct KeptSlot<'k> {
@@ -827,7 +827,7 @@ fn never_exhausted(_: Ended, _: &str) -> bool {
 
 /// The window a host-slot line may make no progress for before the wait ends
 /// (ADR-0015, amended 2026-11-28). `setting` is the text of
-/// `GREENHARNESS_SLOT_STALL_S`, read by the caller at relais's edge: a whole
+/// `GREENHARNESS_SLOT_STALL_S`, read by the caller at greenlift's edge: a whole
 /// number of seconds from 1 wins as given (the test seam and the pilot's
 /// knob). Without one the window is the run's `admission_wait`, never under
 /// the crate's 300 s [`greenharness_slots::STALL`]; a wait with no run
@@ -975,7 +975,7 @@ impl<'a> HeavyAdmission<'a> {
         if let Err(e) = renamed {
             // The record keeps the previous step's name; said once a setup.
             let detail = format!("the kept host slot still names the previous step: {e}");
-            eprintln!("relais: host slot rename: {detail}");
+            eprintln!("greenlift: host slot rename: {detail}");
             self.events.emit(Event::EnvironmentWarning {
                 what: "host_slot_rename_failed".into(),
                 detail,
@@ -1326,7 +1326,7 @@ impl<'a> HeavyAdmission<'a> {
             return;
         }
         for warning in &plan.warnings {
-            eprintln!("relais: host sizing: {warning}");
+            eprintln!("greenlift: host sizing: {warning}");
             self.events.emit(Event::EnvironmentWarning {
                 what: "host_sizing".into(),
                 detail: warning.clone(),
@@ -1343,7 +1343,7 @@ impl<'a> HeavyAdmission<'a> {
 
     /// Say once, on stderr and as a decision event (not a warning), that the
     /// host slots are on by setting but this machine cannot use them: the run
-    /// goes unqueued without anyone having chosen it. `relais doctor` reports
+    /// goes unqueued without anyone having chosen it. `greenlift doctor` reports
     /// the same condition ([`slot_dir_problem`]).
     fn host_slots_unavailable(&self, why: &str) {
         if self.tries.slots_off_said.swap(true, Ordering::SeqCst) {
@@ -1353,7 +1353,7 @@ impl<'a> HeavyAdmission<'a> {
             "shared host slots are unavailable, so heavy work on this run is not queued behind \
              other jobs on the machine: {why}"
         );
-        eprintln!("relais: host_slots_off: {reason}");
+        eprintln!("greenlift: host_slots_off: {reason}");
         self.events.emit(Event::Decision {
             what: "host_slots_off".into(),
             reason,
@@ -1369,7 +1369,7 @@ impl<'a> HeavyAdmission<'a> {
         let detail = format!("shared host slots are off for this run: {why}");
         // `eprintln!` panics on a closed stderr, and this can run inside a
         // host-slot wait, before its journal row is written.
-        let line = format!("relais: host_slots_off: {detail}");
+        let line = format!("greenlift: host_slots_off: {detail}");
         let _ = writeln!(std::io::stderr(), "{line}"); // best-effort: the event carries it
         self.events.emit(Event::EnvironmentWarning {
             what: "host_slots_off".into(),
@@ -1634,7 +1634,7 @@ impl Drop for Admitted<'_> {
         if let Err(e) = given_back {
             // Nowhere to return this from a drop; the coordinator frees a
             // lease whose runner is gone (SPEC §23).
-            eprintln!("relais: heavy lease {} was not given back: {e}", self.id);
+            eprintln!("greenlift: heavy lease {} was not given back: {e}", self.id);
         }
     }
 }
@@ -1643,7 +1643,7 @@ mod slots {
     //! The host slots, through greengate's `greenharness-slots` crate (amont ADR-0014):
     //! a waiter keeps its place across polls in the crate's one wait loop
     //! (`wait_in_line_clocked`, amont ADR-0022, on the sleeper's clock), and
-    //! relais owns the pause between polls through its own queue, so the
+    //! greenlift owns the pause between polls through its own queue, so the
     //! coordinator lease keeps its heartbeat and the wait is charged like any
     //! other.
 
@@ -1693,7 +1693,7 @@ mod slots {
         Ok(Some(dir.to_path_buf()))
     }
 
-    /// The holder record of a relais command: its slot name, under the session
+    /// The holder record of a greenlift command: its slot name, under the session
     /// that dispatched the run, so that session may move it ahead with
     /// `greengate slot promote` (amont host-slot-admission t06, t24). With
     /// no session, or only the `unattributed-` stand-in, the run id names
@@ -1703,7 +1703,7 @@ mod slots {
         admission: &HeavyAdmission<'_>,
         slot_name: &str,
     ) -> greenharness_slots::Holder {
-        let mut holder = greenharness_slots::Holder::here("relais", slot_name);
+        let mut holder = greenharness_slots::Holder::here("greenlift", slot_name);
         let session = &admission.session_id;
         holder.session =
             if session.is_empty() || session.starts_with(super::UNATTRIBUTED_SESSION_PREFIX) {
@@ -1735,7 +1735,7 @@ mod slots {
         let record = |waited_ms: u128, outcome: &str, end: Option<greenharness_slots::WaitEnd>| {
             greenharness_slots::record_wait_named(
                 dir,
-                "relais",
+                "greenlift",
                 greenharness_slots::WaitContext {
                     cap: Some(slot_cap),
                     cores: Some(admission.machine.cores),
@@ -1769,7 +1769,7 @@ mod slots {
         // default `admission_wait_seconds` itself, at least 300 s) ends it
         // (ADR-0015, amended 2026-11-28). The
         // crate's one loop (amont ADR-0022) owns the stall rule and the
-        // failure count, relais the pause; its budgets end a wait, not a ceiling.
+        // failure count, greenlift the pause; its budgets end a wait, not a ceiling.
         let bounds = WaitBounds {
             window: Some(admission.stall_window),
             ceiling: Duration::MAX,
@@ -1920,9 +1920,9 @@ mod slots {
         Err(LeaseStop::SlotLine(end))
     }
 
-    /// What ends a host-slot wait from relais's side of the pause: slots that
+    /// What ends a host-slot wait from greenlift's side of the pause: slots that
     /// could not be used before the line was joined (said once, the command
-    /// runs unqueued), or a stop of relais's own queue (a spent budget, a
+    /// runs unqueued), or a stop of greenlift's own queue (a spent budget, a
     /// cancel).
     enum Halt {
         Unusable,
@@ -1937,10 +1937,10 @@ mod slots {
             Ok(status) if status.known => None,
             Ok(_) => Some(format!(
                 "lease {lease} unknown to the coordinator (revoked or restarted); still \
-                 queued; run `relais doctor`"
+                 queued; run `greenlift doctor`"
             )),
             Err(e) => Some(format!(
-                "lease {lease} heartbeat failed: {e}; still queued; run `relais doctor`"
+                "lease {lease} heartbeat failed: {e}; still queued; run `greenlift doctor`"
             )),
         }
     }
@@ -1949,7 +1949,7 @@ mod slots {
     /// is best-effort: `eprintln!` would panic on a closed pipe and end the
     /// wait with no journal row.
     fn warn_beat_failed(admission: &HeavyAdmission<'_>, detail: String) {
-        let line = format!("relais: host_slot_wait_heartbeat_failed: {detail}");
+        let line = format!("greenlift: host_slot_wait_heartbeat_failed: {detail}");
         let _ = writeln!(std::io::stderr(), "{line}"); // best-effort: the event carries it
         admission.events.emit(Event::EnvironmentWarning {
             what: "host_slot_wait_heartbeat_failed".into(),
@@ -1983,7 +1983,7 @@ mod slots {
         now
     }
 
-    /// `relais: cargo test (amont-wt-x, 4m), 1 unrecorded`, or nothing when
+    /// `greenlift: cargo test (amont-wt-x, 4m), 1 unrecorded`, or nothing when
     /// no holder said who it is. `unrecorded` is greengate's word for a held
     /// slot with no live record (`greengate slots`, f32); the library's
     /// `unknown` count is that same case.

@@ -84,5 +84,5 @@ keys:
 # counted; `greentopo rules --all-traits` lists them. `greentopo traits --check`, run
 # by this repository's gate, reports a package this stops describing.
 areas:
-  # cli: crates/relais/Cargo.toml — `crates/relais/src/main.rs`
-  "crates/relais/**": [cli]
+  # cli: crates/greenlift/Cargo.toml — `crates/greenlift/src/main.rs`
+  "crates/greenlift/**": [cli]

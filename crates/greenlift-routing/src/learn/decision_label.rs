@@ -27,7 +27,7 @@ pub enum DecisionLabelSource {
     /// A recorded outcome of the task (or the verified candidate landing
     /// intact), whoever reported it.
     Outcome,
-    /// A revert relais itself detected in git.
+    /// A revert greenlift itself detected in git.
     Detected,
     /// A revert the orchestrator reported through the plugin.
     Orchestrator,
@@ -76,24 +76,24 @@ pub enum DecisionLabel {
     Excluded(&'static str),
 }
 
-/// Who answered, as far as the rule cares: neither the advisor nor relais
+/// Who answered, as far as the rule cares: neither the advisor nor greenlift
 /// itself (a policy rule settling a test-only scope overflow) is a judge
 /// whose unlabelled answer trains a model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Answerer {
     Advisor,
-    Relais,
+    Greenlift,
     Anyone,
 }
 
 impl Answerer {
-    /// Read the stored actor text; `advisor` and `relais` are actors no
-    /// `--actor` accepts: a later release records the first, relais itself
-    /// the second.
+    /// Read the stored actor text; `advisor` and `greenlift` are actors no
+    /// `--actor` accepts: a later release records the first, greenlift itself
+    /// the second, which rows written before the rename spell `relais`.
     pub fn of_stored(actor: Option<&str>) -> Self {
         match actor {
             Some("advisor") => Self::Advisor,
-            Some("relais") => Self::Relais,
+            Some("greenlift" | "relais") => Self::Greenlift,
             Some(_) | None => Self::Anyone,
         }
     }
@@ -178,7 +178,7 @@ const NOT_AN_ANSWER: &str = "the decision is open, or was not answered with a de
 ///
 /// - an approval: its task's outcome decides (stands → yes, withdrawn →
 ///   no with the reporter's source); with no outcome the answer does (yes),
-///   unless the advisor or relais gave it;
+///   unless the advisor or greenlift gave it;
 /// - a salvage raised for review findings: the verified candidate landing
 ///   intact is yes, the landed commit rewriting it is no (`rewritten`), a
 ///   withdrawn outcome beats containment; unknown containment and any
@@ -186,7 +186,7 @@ const NOT_AN_ANSWER: &str = "the decision is open, or was not answered with a de
 /// - a revision that asked for a review in parts: excluded, the candidate
 ///   was not judged;
 /// - revise, reject and abandon: no from the answer, unless the advisor
-///   or relais gave it;
+///   or greenlift gave it;
 /// - `decided`/`recorded`, a run raised from any other state, and a
 ///   `never_shipped` task: excluded.
 pub fn decision_label_of(facts: &DecisionFacts) -> DecisionLabel {
@@ -208,7 +208,9 @@ pub fn decision_label_of(facts: &DecisionFacts) -> DecisionLabel {
         Reason::DecisionRevised | Reason::DecisionRejected | Reason::DecisionAbandoned => {
             match facts.answerer {
                 Answerer::Advisor => DecisionLabel::Excluded("the advisor's own unlabelled answer"),
-                Answerer::Relais => DecisionLabel::Excluded("relais's own answer, not a judgement"),
+                Answerer::Greenlift => {
+                    DecisionLabel::Excluded("greenlift's own answer, not a judgement")
+                }
                 Answerer::Anyone => DecisionLabel::No(DecisionLabelSource::Answer),
             }
         }
@@ -232,8 +234,8 @@ fn approval_label(facts: &DecisionFacts) -> DecisionLabel {
         (Judgement::NoOutcome, Answerer::Advisor) => {
             DecisionLabel::Excluded("the advisor's own unlabelled answer")
         }
-        (Judgement::NoOutcome, Answerer::Relais) => {
-            DecisionLabel::Excluded("relais's own answer, not a judgement")
+        (Judgement::NoOutcome, Answerer::Greenlift) => {
+            DecisionLabel::Excluded("greenlift's own answer, not a judgement")
         }
         (Judgement::NoOutcome, Answerer::Anyone) => DecisionLabel::Yes(DecisionLabelSource::Answer),
     }
@@ -513,10 +515,10 @@ mod tests {
     }
 
     #[test]
-    fn a_relais_answer_is_excluded_like_the_advisors() {
+    fn a_greenlift_answer_is_excluded_like_the_advisors() {
         let revised = DecisionFacts {
             raised_state: State::NeedsDecision,
-            answerer: Answerer::of_stored(Some("relais")),
+            answerer: Answerer::of_stored(Some("greenlift")),
             ..facts(Reason::DecisionRevised)
         };
         assert!(matches!(decision_label_of(&revised), Excluded(_)));
@@ -524,7 +526,9 @@ mod tests {
 
     #[test]
     fn the_stored_spellings_read_back() {
-        assert_eq!(Answerer::of_stored(Some("relais")), Answerer::Relais);
+        assert_eq!(Answerer::of_stored(Some("greenlift")), Answerer::Greenlift);
+        // A row relais wrote before the rename is greenlift's own answer.
+        assert_eq!(Answerer::of_stored(Some("relais")), Answerer::Greenlift);
         assert_eq!(Answerer::of_stored(Some("advisor")), Answerer::Advisor);
         assert_eq!(Answerer::of_stored(Some("orchestrator")), Answerer::Anyone);
         assert_eq!(Answerer::of_stored(None), Answerer::Anyone);

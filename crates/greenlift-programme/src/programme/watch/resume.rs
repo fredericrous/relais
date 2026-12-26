@@ -62,7 +62,7 @@ pub fn log_path(watch: &Path) -> PathBuf {
 }
 
 /// `<state>/watch/last-tick`, touched by every acting tick and by `programme
-/// tick` when it starts and returns; `relais doctor` reads its age.
+/// tick` when it starts and returns; `greenlift doctor` reads its age.
 pub fn last_tick_path(watch: &Path) -> PathBuf {
     watch.join("last-tick")
 }
@@ -508,7 +508,7 @@ fn take(path: &Path, session: &str, text: &str) -> Option<Ended> {
             // Said each tick until it is fixed; the file stays for a retry.
             let dir = path.parent().unwrap_or(path);
             eprintln!(
-                "relais: could not mark {} read: {error}; its failed line waits until {} is writable (check its owner and permissions)",
+                "greenlift: could not mark {} read: {error}; its failed line waits until {} is writable (check its owner and permissions)",
                 path.display(),
                 dir.display()
             );
@@ -529,10 +529,10 @@ pub fn prompt(slugs: &[String], at: i64) -> String {
     let when = utc_stamp(at);
     let slugs = slugs.join(", ");
     format!(
-        "relais watcher: this session drove {slugs} and its process was found dead at {when}; \
+        "greenlift watcher: this session drove {slugs} and its process was found dead at {when}; \
          it is resumed headless (claude -p). Resume the drive: for each programme run \
-         relais programme launches <slug> --json and relais programme watch <slug> --json, \
-         wait on the running ticket sessions with relais programme wait (exit 75 means it is still running: run its last stderr line, `rerun: ...`, again; call it with a Bash timeout of 600000 ms), then continue the \
+         greenlift programme launches <slug> --json and greenlift programme watch <slug> --json, \
+         wait on the running ticket sessions with greenlift programme wait (exit 75 means it is still running: run its last stderr line, `rerun: ...`, again; call it with a Bash timeout of 600000 ms), then continue the \
          programme skill's Drive loop at step 0."
     )
 }

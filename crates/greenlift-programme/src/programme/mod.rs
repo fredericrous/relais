@@ -53,7 +53,7 @@ pub mod worktree_budget;
 /// session-start hook reads programmes on its gather thread, and its panic
 /// hook keeps a panic on a thread of this name off stderr: the worker's
 /// panic is caught at its join, as the gather thread's own is.
-pub const WORKER_THREAD_NAME: &str = "relais-programme-worker";
+pub const WORKER_THREAD_NAME: &str = "greenlift-programme-worker";
 
 /// Spawn `work` on a scoped thread named [`WORKER_THREAD_NAME`]. Like
 /// `Scope::spawn`, it panics when the thread cannot start.

@@ -2,14 +2,14 @@
 
 amont (`amont run`, pre-commit checks) and `amont-agent quiet` keep a
 check's output out of the agent's context, and write one small JSON file
-while each such run is active. `relais quiet watch --protocol` turns those
+while each such run is active. `greenlift quiet watch --protocol` turns those
 files into JSON lines the plugin draws in its pane. The writers never
 depend on the watcher.
 
 The file itself (its directory, its name, its fields and the `v` version
 token, how and when a writer writes and sweeps it) is amont's contract:
 amont `docs/quiet-runs.md` (decisions ADR-0039, `harness.cross-tool-reads`).
-This page says only what relais does with it.
+This page says only what greenlift does with it.
 
 ## What the watcher does with an entry
 
@@ -33,8 +33,8 @@ This page says only what relais does with it.
 
 ## The protocol
 
-`relais quiet watch --protocol` prints one JSON object per line on stdout,
-each with `"relais":"quiet"`. It never reads stdin, and exits when a
+`greenlift quiet watch --protocol` prints one JSON object per line on stdout,
+each with `"greenlift":"quiet"`. It never reads stdin, and exits when a
 stdout write fails or its parent pid changes.
 
 It polls every 250 ms while anything happens. After 8 polls in a row with
@@ -50,13 +50,13 @@ The plugin starts one watcher per session, and only in a session that draws:
 `session.attach` of a session that started with none (`claude -p`, the
 SDK). Every reader of these lines is the pane, the status line or its toast.
 
-- `{"relais":"quiet","event":"started","id","session","tool","check","repo","started"}`
+- `{"greenlift":"quiet","event":"started","id","session","tool","check","repo","started"}`
   when an entry is first seen live, or first seen already ended.
-- `{"relais":"quiet","event":"output","id","lines":[...]}`: new log lines,
+- `{"greenlift":"quiet","event":"output","id","lines":[...]}`: new log lines,
   oldest first.
-- `{"relais":"quiet","event":"ended","id","exit","ended"}`; `exit` is null
+- `{"greenlift":"quiet","event":"ended","id","exit","ended"}`; `exit` is null
   when the run vanished without one.
-- `{"relais":"quiet","event":"heartbeat"}` every 5 s (the first at once), so a closed reader
+- `{"greenlift":"quiet","event":"heartbeat"}` every 5 s (the first at once), so a closed reader
   shows as a failed write. The plugin ignores it.
 
 An entry first seen already ended yields `started`, then `output` with the

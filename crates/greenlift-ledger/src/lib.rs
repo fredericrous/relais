@@ -1,7 +1,7 @@
 //! greenlift-ledger: the machine-local ledger (SPEC §12). It depends only on
 //! `greenlift-core`, `greenlift-policy`, `greenlift-admission` and
 //! `greenlift-ports` (whose values it re-exports), and is
-//! internal to relais (`publish = false`).
+//! internal to greenlift (`publish = false`).
 //!
 //! SQLite for records (runs, contract revisions, attempts, transitions,
 //! evidence, usage events, dispatch intents), an artifact directory per
@@ -548,7 +548,7 @@ mod tests {
                 at: now_rfc3339(),
             })
             .expect("transition");
-        // A state only a newer relais knows, in both places one is read.
+        // A state only a newer greenlift knows, in both places one is read.
         ledger
             .conn
             .execute_batch(
@@ -703,7 +703,7 @@ mod tests {
         // worker, reviewer and planner all set `event_id: dispatch_id`,
         // and all 47 usage events in a live ledger are keyed that way,
         // none otherwise. A fixture that invented its own id would be
-        // asserting against a shape relais never writes.
+        // asserting against a shape greenlift never writes.
         let mut reported = event("disp-partial-1", "run-partial", 500);
         reported.attempt_id = Some(first);
         ledger.record_usage(&reported).expect("reported");
@@ -908,13 +908,13 @@ mod tests {
         // The same function the negative controls below run on fixture
         // trees, so what they prove holds for this check too.
         // The contract tree moved to `greenlift-core`: the boundary reads it there.
-        // The CLI tree stayed in `relais` and this crate holds the ledger
+        // The CLI tree stayed in `greenlift` and this crate holds the ledger
         // tree: the boundary reads all three where they live.
         let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let relais = manifest.join("../relais");
+        let greenlift = manifest.join("../greenlift");
         let contract = manifest.join("../greenlift-core/src/contract");
         let ledger = manifest.join("src");
-        if let Err(e) = check_arm_boundary_with(&relais, &contract, &ledger) {
+        if let Err(e) = check_arm_boundary_with(&greenlift, &contract, &ledger) {
             panic!("{e}");
         }
     }
@@ -986,7 +986,7 @@ mod tests {
         //
         // `trial_id` and `arm_recipe_id` were on this list and are not
         // any more. That was over-broad, and only passed while nothing
-        // recorded a trial from the CLI: `relais dataset replay` now
+        // recorded a trial from the CLI: `greenlift dataset replay` now
         // does, and both are DERIVED there — the id from
         // `IdSource::mint_replay_trial`, the recipe from the candidate
         // `validate_candidate` already admitted. Forbidding the
@@ -1006,7 +1006,7 @@ mod tests {
                     if source.contains(forbidden) {
                         return Err(format!(
                             "{what} must not name `{forbidden}` (found in {path}): a trial's \
-                             arm and the probability it was drawn with come from relais's own \
+                             arm and the probability it was drawn with come from greenlift's own \
                              assignment, never from a flag a person types or a field a model \
                              writes"
                         ));

@@ -61,10 +61,10 @@ pub fn log_path(state_dir: &Path) -> PathBuf {
     super::orchestrator::dir(state_dir).join("sweep.log")
 }
 
-/// The sweep script: `$RELAIS_SWEEP_SCRIPT`, else the skill's; `None` when
+/// The sweep script: `$GREENLIFT_SWEEP_SCRIPT`, else the skill's; `None` when
 /// neither it nor `$HOME` is set.
 pub fn script() -> Option<PathBuf> {
-    match std::env::var_os("RELAIS_SWEEP_SCRIPT").filter(|path| !path.is_empty()) {
+    match std::env::var_os("GREENLIFT_SWEEP_SCRIPT").filter(|path| !path.is_empty()) {
         Some(path) => Some(PathBuf::from(path)),
         None => std::env::var_os("HOME")
             .map(|home| PathBuf::from(home).join(".claude/skills/worktree-sweep/sweep.py")),
@@ -109,7 +109,7 @@ fn write_stamp(state_dir: &Path, stamp: &Path, now: i64) {
     let written = super::orchestrator::ensure_dir(state_dir)
         .and_then(|_| write_atomic_with_mode(stamp, &now.to_string(), Some(0o600)));
     if let Err(cause) = written {
-        eprintln!("relais: could not write {}: {cause}", stamp.display());
+        eprintln!("greenlift: could not write {}: {cause}", stamp.display());
     }
 }
 
@@ -162,7 +162,7 @@ pub fn start(state_dir: &Path, script: &Path, python: &str) -> Started {
     }
     if !script.is_file() {
         return Started::Skipped(format!(
-            "the sweep script {} is missing; set RELAIS_SWEEP_SCRIPT",
+            "the sweep script {} is missing; set GREENLIFT_SWEEP_SCRIPT",
             script.display()
         ));
     }
@@ -189,12 +189,14 @@ pub(crate) fn record_pid(pid_file: &Path, pid: u32) {
                 write_atomic_with_mode(pid_file, &format!("{pid} {start}"), Some(0o600))
             {
                 eprintln!(
-                    "relais: could not write {name}: {cause}; pid {pid} will not count as running"
+                    "greenlift: could not write {name}: {cause}; pid {pid} will not count as running"
                 );
             }
         }
         None => {
-            eprintln!("relais: could not read the start time of pid {pid}; {name} is not written")
+            eprintln!(
+                "greenlift: could not read the start time of pid {pid}; {name} is not written"
+            )
         }
     }
 }
@@ -234,7 +236,8 @@ mod tests {
     use super::*;
 
     fn scratch(name: &str) -> PathBuf {
-        let path = std::env::temp_dir().join(format!("relais-sweep-{name}-{}", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("greenlift-sweep-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&path); // a fresh scratch: absence is fine
         std::fs::create_dir_all(&path).expect("scratch");
         path
@@ -256,7 +259,7 @@ mod tests {
         assert_eq!(read_stamp(&state), Some(5_000));
         assert!(!claim_due(&state, 5_100, Cadence::Hourly), "not due again");
         let started = start(&state, &state.join("none.py"), "python3");
-        assert!(matches!(started, Started::Skipped(why) if why.contains("RELAIS_SWEEP_SCRIPT")));
+        assert!(matches!(started, Started::Skipped(why) if why.contains("GREENLIFT_SWEEP_SCRIPT")));
     }
 
     // Unix only: the script runs under `sh`, and the start time that makes

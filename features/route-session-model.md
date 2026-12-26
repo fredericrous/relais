@@ -16,23 +16,23 @@ code:
   - crates/greenlift-routing/src/router/wire.rs
   - claude-plugin/hooks/router.ts
   - claude-plugin/hooks/routing.ts
-  - crates/relais/src/cli/learn.rs:export_classifier_command
+  - crates/greenlift/src/cli/learn.rs:export_classifier_command
 ---
 # Route the orchestrating session and its subagents to a model
 
 ## Scenarios
 
-### cli:relais router export-classifier
+### cli:greenlift router export-classifier
 
 **Trigger.** A person exports the kept classifier calls for training a local classifier.
 **Outcome.** The kept classifier calls are written out for training a local classifier.
 
-### slash:/relais-routing
+### slash:/greenlift-routing
 
 **Trigger.** A person turns session routing on, or off, from the session.
 **Outcome.** Session routing is switched on or off.
 
-### slash:/relais-flag
+### slash:/greenlift-flag
 
 **Trigger.** A person marks the current task as wrongly routed.
 **Outcome.** The task is recorded as wrongly routed.
@@ -93,9 +93,9 @@ Route the orchestrating session and its subagents to a model by the task, within
 
 After, per Scenario (the source of `depends_on`):
 
-- `cli:relais router export-classifier`: -
-- `slash:/relais-routing`: -
-- `slash:/relais-flag`: -
+- `cli:greenlift router export-classifier`: -
+- `slash:/greenlift-routing`: -
+- `slash:/greenlift-flag`: -
 - `plugin:session.start`: -
 - `plugin:prompt.submit`: -
 - `plugin:prompt.compose`: -

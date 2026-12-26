@@ -14,12 +14,12 @@ const GIB: u64 = 1024 * 1024 * 1024;
 /// Free space below which nothing starts, when the environment sets none.
 pub const DEFAULT_FLOOR_GIB: u64 = 15;
 /// The environment name of the floor, a positive integer of GiB.
-pub const FLOOR_ENV: &str = "RELAIS_DISK_FLOOR_GIB";
+pub const FLOOR_ENV: &str = "GREENLIFT_DISK_FLOOR_GIB";
 /// An episode ends only once free space is this far above the floor, so a
 /// disk hovering at the floor does not page every tick.
 pub const CLEAR_MARGIN: u64 = GIB;
 
-/// A bad `RELAIS_DISK_FLOOR_GIB`.
+/// A bad `GREENLIFT_DISK_FLOOR_GIB`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BadFloor(pub String);
 
@@ -50,7 +50,7 @@ pub fn floor_bytes(env: &dyn Fn(&str) -> Option<String>) -> Result<u64, BadFloor
 /// the tick must keep guarding the disk whatever the environment says.
 pub fn floor_or_default() -> u64 {
     floor_bytes(&|name| std::env::var(name).ok()).unwrap_or_else(|error| {
-        eprintln!("relais: {error}; using {DEFAULT_FLOOR_GIB} GiB");
+        eprintln!("greenlift: {error}; using {DEFAULT_FLOOR_GIB} GiB");
         DEFAULT_FLOOR_GIB * GIB
     })
 }
@@ -67,7 +67,7 @@ impl Low {
     /// The line a pass prints.
     pub fn line(&self) -> String {
         format!(
-            "disk low: {} free under the {} floor on {}; starting nothing; see 'relais programme reap --all --dry-run'",
+            "disk low: {} free under the {} floor on {}; starting nothing; see 'greenlift programme reap --all --dry-run'",
             human(self.free),
             human(self.floor),
             self.mount
@@ -161,16 +161,16 @@ pub fn tick(
                             &body.to_string(),
                             Some(0o600),
                         ) {
-                            eprintln!("relais: could not write {}: {error}", file.display());
+                            eprintln!("greenlift: could not write {}: {error}", file.display());
                         }
                     }
-                    Err(error) => eprintln!("relais: could not append disk_low: {error}"),
+                    Err(error) => eprintln!("greenlift: could not append disk_low: {error}"),
                 }
             }
         }
         Episode::Close => {
             if let Err(error) = std::fs::remove_file(&file) {
-                eprintln!("relais: could not remove {}: {error}", file.display());
+                eprintln!("greenlift: could not remove {}: {error}", file.display());
             }
         }
         Episode::Keep => {}
@@ -207,7 +207,8 @@ mod tests {
     }
 
     fn scratch(name: &str) -> PathBuf {
-        let path = std::env::temp_dir().join(format!("relais-floor-{name}-{}", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("greenlift-floor-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&path); // a fresh scratch: absence is fine
         std::fs::create_dir_all(&path).expect("scratch");
         path
@@ -221,7 +222,7 @@ mod tests {
             let error = floor_bytes(&|_| Some(bad.into())).expect_err(bad);
             assert_eq!(
                 error.to_string(),
-                format!("RELAIS_DISK_FLOOR_GIB must be a positive integer (GiB), got \"{bad}\"")
+                format!("GREENLIFT_DISK_FLOOR_GIB must be a positive integer (GiB), got \"{bad}\"")
             );
         }
     }

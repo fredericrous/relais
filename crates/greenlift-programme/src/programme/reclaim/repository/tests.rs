@@ -692,12 +692,15 @@ fn a_removed_checkout_is_recorded_and_comes_back_whole() {
     );
     sh(&alpha, &["config", "greengate.mode", "rnd"]);
     sh(&alpha, &["config", "branch.main.description", "mine"]);
-    write(&alpha.join(".relais/.gitignore"), "*\n");
-    write(&alpha.join(".relais/tasks/1.json"), "{}");
+    write(&alpha.join(".greenlift/.gitignore"), "*\n");
+    write(&alpha.join(".greenlift/tasks/1.json"), "{}");
     // A candidate no remote has: it is saved, so it holds nothing back.
     sh(&alpha, &["checkout", "-q", "--detach"]);
     let candidate = commit(&alpha, "c.txt", "candidate");
-    sh(&alpha, &["update-ref", "refs/relais/runs/r1", &candidate]);
+    sh(
+        &alpha,
+        &["update-ref", "refs/greenlift/runs/r1", &candidate],
+    );
     sh(&alpha, &["checkout", "-q", "main"]);
     age(&alpha);
     let head = sh(&alpha, &["rev-parse", "HEAD"]);
@@ -716,12 +719,12 @@ fn a_removed_checkout_is_recorded_and_comes_back_whole() {
 
     world.clone_back();
     assert_eq!(
-        sh(&alpha, &["show", "refs/relais/runs/r1:c.txt"]),
+        sh(&alpha, &["show", "refs/greenlift/runs/r1:c.txt"]),
         "candidate"
     );
     assert_eq!(sh(&alpha, &["config", "greengate.mode"]), "rnd");
     assert_eq!(sh(&alpha, &["config", "branch.main.description"]), "mine");
-    assert!(alpha.join(".relais/tasks/1.json").exists());
+    assert!(alpha.join(".greenlift/tasks/1.json").exists());
     assert_eq!(listing(&world.repos().bundles()), Ok(Vec::new()));
 }
 
@@ -851,7 +854,7 @@ fn a_deletion_cut_short_is_finished_by_the_next_pass() {
     let world = world();
     let alpha = world.alpha();
     age(&alpha);
-    let trash = alpha.join(".git/relais-trash");
+    let trash = alpha.join(".git/greenlift-trash");
     write(&trash.join("x/i.js"), "half of a node_modules");
     let checkouts = world.checkouts(&QUIET);
     let gated = checkouts.gate(&Action::CleanCheckout(alpha.clone()), Effects::Write);

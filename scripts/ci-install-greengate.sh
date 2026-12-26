@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Installs the pinned greengate the ref-only push test runs through
-# (crates/relais/tests/it/programme_ids.rs), and names it to later CI steps as
-# RELAIS_TEST_GREENGATE. PATH is left alone: the rest of the suite runs with no
+# (crates/greenlift/tests/it/programme_ids.rs), and names it to later CI steps as
+# GREENLIFT_TEST_GREENGATE. PATH is left alone: the rest of the suite runs with no
 # sibling tool present.
 #
 # Needs `gh` with GH_TOKEN, and GITHUB_ENV. macOS and Linux.
@@ -43,4 +43,4 @@ fi
 tar -xzf "$dir/$name.tar.gz" -C "$dir"
 binary="$dir/$name/greengate"
 "$binary" --version
-echo "RELAIS_TEST_GREENGATE=$binary" >> "$GITHUB_ENV"
+echo "GREENLIFT_TEST_GREENGATE=$binary" >> "$GITHUB_ENV"

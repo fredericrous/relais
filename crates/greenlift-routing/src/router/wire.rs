@@ -1,4 +1,4 @@
-//! `relais native router-observe`'s payload (docs/router-protocol.md):
+//! `greenlift native router-observe`'s payload (docs/router-protocol.md):
 //! parsed and validated whole, before anything is written, so a bad record
 //! drops the batch and names itself. Unknown fields are refused. Pure.
 
@@ -12,7 +12,7 @@ use greenlift_ledger::{
     RouterRecord, RouterTaskOutcomeRow, RouterTaskRow, RouterUsageRow, UNMATCHED_CHECKS_MAX,
 };
 
-/// The wire schema this relais reads.
+/// The wire schema this greenlift reads.
 pub const WIRE_SCHEMA: u32 = 1;
 
 /// A validated batch: the session and its records, ready to write.
@@ -198,11 +198,11 @@ fn file_hashes(files: Vec<String>) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-/// What this relais accepts on the wire beyond the v0.35 form: the
+/// What this greenlift accepts on the wire beyond the v0.35 form: the
 /// `answered` outcome, a task's `parent_task_id` and `parent_link_recorded`,
 /// its `unmatched_checks`, its `outcome_uncorrected`, and a decision's
 /// `activation_id`. `router-state` serves the list as `accepts`, so the
-/// plugin sends the new form only to a relais that lists it, whatever its
+/// plugin sends the new form only to a greenlift that lists it, whatever its
 /// version number.
 pub const WIRE_ACCEPTS: [&str; 5] = [
     "answered",
@@ -865,17 +865,17 @@ mod tests {
         task["parent_task_id"] = serde_json::json!("t0");
         task["parent_link_recorded"] = serde_json::json!(true);
         task["unmatched_checks"] = serde_json::json!([
-            "relais: npm run test",
-            "relais: make check",
-            "relais: make check",
-            "relais: cargo"
+            "greenlift: npm run test",
+            "greenlift: make check",
+            "greenlift: make check",
+            "greenlift: cargo"
         ]);
         let batch = parse_batch(&batch_json.to_string()).unwrap();
         assert!(matches!(&batch.records[3], RouterRecord::Task(t)
             if t.parent_task_id.as_deref() == Some("t0")
                 && t.parent_link_recorded
                 && t.unmatched_checks
-                    == vec!["relais: cargo", "relais: make check", "relais: npm run test"]));
+                    == vec!["greenlift: cargo", "greenlift: make check", "greenlift: npm run test"]));
     }
 
     #[test]

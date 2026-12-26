@@ -870,7 +870,7 @@ mod tests {
         assert!(counted.is_err(), "{counted:?}");
     }
 
-    /// A claim file of the retired `handoff` kind, as an older relais wrote
+    /// A claim file of the retired `handoff` kind, as an older greenlift wrote
     /// it, with a fresh mtime.
     fn write_old_handoff(fixture: &Fixture, id: &str) {
         let dir = fixture.scratch.to_path_buf().join("claims/k/p");

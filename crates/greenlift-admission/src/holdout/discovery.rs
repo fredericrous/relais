@@ -1,6 +1,6 @@
 //! Holdouts the store declares for themselves (SPEC §4).
 //!
-//! At preflight relais asks the store for one commit, fetches that commit
+//! At preflight greenlift asks the store for one commit, fetches that commit
 //! into a cache keyed by its sha, and reads `<repo>/<name>/holdout.toml`
 //! (every key optional) for each holdout directory of the repository. What
 //! it finds is merged with machine.toml's declarations by
@@ -136,7 +136,7 @@ fn prune(cache_root: &Path, keep: &str) {
         Ok(entries) => entries,
         Err(e) => {
             eprintln!(
-                "relais: the holdout cache {} could not be read: {e}",
+                "greenlift: the holdout cache {} could not be read: {e}",
                 cache_root.display()
             );
             return;
@@ -158,7 +158,7 @@ fn prune(cache_root: &Path, keep: &str) {
     for (_, path) in others.into_iter().skip(KEPT_COMMITS - 1) {
         if let Err(e) = std::fs::remove_dir_all(&path) {
             eprintln!(
-                "relais: the cached store {} could not be removed: {e}",
+                "greenlift: the cached store {} could not be removed: {e}",
                 path.display()
             );
         }
@@ -297,6 +297,10 @@ fn read_declaration(
             clean(&overlay, "overlay")?;
             overlay
         }
+        // relais's spelling, kept on purpose: the fingerprint a person's
+        // holdout confirmation binds hashes the whole declaration, this
+        // default included, so renaming it would void every confirmation.
+        // It moves with a re-confirmation, when the rename window closes.
         None => format!(".relais-holdout/{name}.sh"),
     };
     let command = raw.command.unwrap_or_default();

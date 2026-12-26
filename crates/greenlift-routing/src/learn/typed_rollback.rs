@@ -18,9 +18,9 @@
 //! It is checked at [`FIRST_CHECK`] live runs and then every
 //! [`CHECK_EVERY`], each time over the runs up to that checkpoint.
 //!
-//! The rule decides that a rollback is due; it never writes `relais.toml`.
+//! The rule decides that a rollback is due; it never writes `greenlift.toml`.
 //! The learn cycle says so in its note, once per recipe revision
-//! ([`unsaid`]), naming the reason and the `relais recipe rollback <name>`
+//! ([`unsaid`]), naming the reason and the `greenlift recipe rollback <name>`
 //! command for the person or the orchestrator to run: that command makes
 //! the amendment ([`crate::learn::promote::Amendment::for_rollback`]).
 //! Once it is applied the recipe's effective revision is no longer
@@ -199,16 +199,16 @@ pub struct Rollback {
 
 impl Rollback {
     /// What the person or the orchestrator runs: it prints the restored
-    /// revision, and with `--write` appends it to `relais.toml`.
+    /// revision, and with `--write` appends it to `greenlift.toml`.
     pub fn command(&self) -> String {
-        format!("relais recipe rollback {}", self.name)
+        format!("greenlift recipe rollback {}", self.name)
     }
 
     /// The learn cycle's note, which begins with [`Self::subject`].
     pub fn note(&self) -> String {
         format!(
             "{} {} runs: {}; run `{}`, then add `--write` to append the restored revision to \
-             relais.toml",
+             greenlift.toml",
             self.subject(),
             self.task_type.as_str(),
             self.reason,
@@ -858,7 +858,7 @@ tier = "research"
             "{note}"
         );
         assert!(
-            note.contains("`relais recipe rollback change-ui`"),
+            note.contains("`greenlift recipe rollback change-ui`"),
             "{note}"
         );
         assert_eq!(unsaid(&w.ledger, due.clone()).expect("reads"), due);

@@ -36,7 +36,7 @@ pub struct AmontCheck {
 
 /// What amont's inventory says about a check. Docs say
 /// `ready|inert|skipped|unavailable`; code has emitted `runs` — only the
-/// in-force spellings count as such, and a spelling this relais does not
+/// in-force spellings count as such, and a spelling this greenlift does not
 /// know is kept verbatim and treated as a gap, the conservative direction
 /// (SPEC §10).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,7 +59,7 @@ impl AmontStatus {
     }
 
     /// Genuinely in force, as opposed to inert, skipped, unavailable or
-    /// something this relais cannot vouch for.
+    /// something this greenlift cannot vouch for.
     pub fn in_force(&self) -> bool {
         matches!(self, Self::Ready | Self::Runs | Self::Active)
     }
@@ -93,7 +93,7 @@ pub enum InventoryError {
     /// It ran and did not exit 0.
     Refused { ended: String },
     /// It exited 0 and what it printed is not an `amont-list-v1`
-    /// envelope this relais can read.
+    /// envelope this greenlift can read.
     Unreadable { detail: String },
 }
 
@@ -115,12 +115,12 @@ impl std::fmt::Display for InventoryError {
 
 impl std::error::Error for InventoryError {}
 
-/// The listing envelopes relais reads: greengate 4.0's, then the one
+/// The listing envelopes greenlift reads: greengate 4.0's, then the one
 /// greengate 3.x and amont print. The only copy; the census of greengate's
 /// hard rename drops the old one.
 pub(crate) const LIST_FORMATS: [&str; 2] = ["greengate-list-v1", "amont-list-v1"];
 
-/// Read a `greengate-list-v1` or `amont-list-v1` envelope. A shape this relais cannot read is
+/// Read a `greengate-list-v1` or `amont-list-v1` envelope. A shape this greenlift cannot read is
 /// [`InventoryError::Unreadable`] naming what was wrong with it — never
 /// an empty inventory, which would read as "nothing is enforced".
 pub fn parse_amont_list(stdout: &str) -> Result<AmontInventory, InventoryError> {
@@ -204,7 +204,7 @@ pub enum Stage {
 /// declarations.
 pub const INVENTORY_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// The effective check inventory, as a port relais owns. The runner asks
+/// The effective check inventory, as a port greenlift owns. The runner asks
 /// a `HookInventory`; only `AmontCli` knows the binary's name.
 pub trait HookInventory {
     /// The inventory for `dir`, or why there is none — which
@@ -409,7 +409,7 @@ pub fn default_required_checks(inventory: &AmontInventory) -> Vec<String> {
 }
 
 /// Why amont could not say whether a gate covers this candidate's tree.
-/// Distinct from amont answering "no": every variant here means relais
+/// Distinct from amont answering "no": every variant here means greenlift
 /// could not reach a documented answer at all, and turns into a gap
 /// naming the cause it actually observed, never a silent pass and never
 /// a crash (SPEC §10, §18).
@@ -420,7 +420,7 @@ pub enum AttestError {
     NotRun { detail: String },
     /// It ran and did not exit 0: a usage error, such as an amont too
     /// old to have this subcommand. The documented interface's own
-    /// "not covered" answer is `Ok(false)`, not this — this is relais
+    /// "not covered" answer is `Ok(false)`, not this — this is greenlift
     /// failing to ask, not amont answering.
     Refused { ended: String },
 }
@@ -437,17 +437,17 @@ impl std::fmt::Display for AttestError {
 impl std::error::Error for AttestError {}
 
 /// Whether a valid signed attestation covers one gate on one tree, as a
-/// port relais owns. The runner asks a `HookAttest`; only `AmontCli`
+/// port greenlift owns. The runner asks a `HookAttest`; only `AmontCli`
 /// knows the binary's name. The gate and its attestation stay amont's to
 /// own (SPEC §10, §18): this asks amont's own documented interface and
 /// nothing here reads `refs/notes/greensummit`, parses an attestation
 /// format, or verifies a signature.
 pub trait HookAttest {
     /// Whether `gate` is covered by a valid signed attestation on the
-    /// tree at `dir`, or why relais could not ask. amont's own interface
+    /// tree at `dir`, or why greenlift could not ask. amont's own interface
     /// is fail-open — it prints nothing and exits 0 on any failure, so
     /// `Ok(false)` cannot tell an absent attestation from one whose
-    /// signature failed to verify; only `Err` means relais itself could
+    /// signature failed to verify; only `Err` means greenlift itself could
     /// not reach an answer.
     fn covered(&self, dir: &Path, gate: &str) -> Result<bool, AttestError>;
 }
@@ -483,8 +483,8 @@ pub const ATTEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// Run `amont attest covered <gate>` against the tree at `dir` — the
 /// candidate's own tree, never the user's checkout, so a signed
 /// attestation is asked about the exact commit being verified. This is
-/// the only place relais spawns `amont attest`: the gate and its
-/// attestation are amont's to own, so relais asks through this one
+/// the only place greenlift spawns `amont attest`: the gate and its
+/// attestation are amont's to own, so greenlift asks through this one
 /// documented interface and reads nothing else — no git notes, no
 /// signature verifier (SPEC §10, §18).
 pub fn amont_attest_covered(
@@ -515,7 +515,7 @@ pub fn amont_attest_covered(
 
 /// Whether `amont attest covered`'s output names this gate.
 ///
-/// Pure, and tested, because it is the whole of what relais concludes
+/// Pure, and tested, because it is the whole of what greenlift concludes
 /// from amont: the command prints the covered gate names separated by
 /// whitespace, and everything else about the attestation — that it
 /// exists, that it verifies, that it is for this tree — amont already
@@ -692,7 +692,7 @@ mod tests {
     /// as the answer. That command ignores the argument and prints every
     /// covered gate, so a criterion naming an UNCOVERED gate read as
     /// covered whenever any other gate was — a silent pass, through the
-    /// one evidence kind relais cannot observe for itself. Every test
+    /// one evidence kind greenlift cannot observe for itself. Every test
     /// passed anyway, because they all stand in for amont at the
     /// `HookAttest` port and never reach the parsing.
     #[test]

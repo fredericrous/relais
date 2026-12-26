@@ -5,7 +5,7 @@ use greenlift_core::procs::interrupt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// How long a fetch runs before relais asks it to stop; git's own ssh and
+/// How long a fetch runs before greenlift asks it to stop; git's own ssh and
 /// HTTP limits (5 s) normally end it first.
 pub const FETCH_BACKSTOP: Duration = Duration::from_secs(10);
 /// How long a fetch asked to stop has before it is killed.
@@ -121,12 +121,12 @@ pub(in crate::programme) fn telling_line(stderr: &str) -> Option<String> {
 /// `git fetch --prune -q origin` in `repo`, bounded by `backstop`
 /// (SPEC §31; callers pass [`FETCH_BACKSTOP`]).
 ///
-/// The child stays in relais's own process group, so a terminal Ctrl-C
+/// The child stays in greenlift's own process group, so a terminal Ctrl-C
 /// reaches git and its ssh, and git removes its own lock files; the
 /// backstop asks it to stop with SIGTERM, which git also cleans up after,
 /// and kills it when it did not stop within the grace period. A parent
-/// that signals relais's pid alone (a `timeout(1)`, a hook's limit) ends
-/// relais and its backstop: git then runs on, bounded only by the ssh and
+/// that signals greenlift's pid alone (a `timeout(1)`, a hook's limit) ends
+/// greenlift and its backstop: git then runs on, bounded only by the ssh and
 /// HTTP limits set here (about 5 s), and not at all over a local or `ext::`
 /// transport.
 ///

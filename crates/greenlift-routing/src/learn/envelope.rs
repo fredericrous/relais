@@ -1,11 +1,11 @@
-//! The `[learning]` promotion envelope in machine.toml (SPEC §17, relais
+//! The `[learning]` promotion envelope in machine.toml (SPEC §17, greenlift
 //! ADR-0003): what the person granted once, so the learning cycle may
 //! promote a task artifact that passed every gate.
 //!
 //! The writer is the session-routing envelope's: [`crate::trust::edit_machine`]
 //! takes the lock, validates, keeps comments and the file's mode, and
 //! renames atomically. Mechanism only; who may call it (the installer, and
-//! `relais native learning-envelope` for the person's own command) is the
+//! `greenlift native learning-envelope` for the person's own command) is the
 //! caller's rule.
 
 use std::path::Path;
@@ -73,8 +73,8 @@ pub fn set_off(text: &str, off: &AutoPromoteOff) -> Result<String, GrantError> {
 
 /// Write the grant to machine.toml (locked, atomic, comments and mode kept).
 ///
-/// Internal to relais's shared state, its one caller: not a stable interface.
-// holds-until: 2027-03-01 — pub only for relais's shared_state; the writers then sit behind that seam and go back to pub(crate)
+/// Internal to greenlift's shared state, its one caller: not a stable interface.
+// holds-until: 2027-03-01 — pub only for greenlift's shared_state; the writers then sit behind that seam and go back to pub(crate)
 #[doc(hidden)]
 pub fn write_auto_promote(machine_path: &Path, grant: &AutoPromote) -> Result<(), GrantError> {
     crate::trust::edit_machine(machine_path, |text, _| {
@@ -88,8 +88,8 @@ pub fn write_auto_promote(machine_path: &Path, grant: &AutoPromote) -> Result<()
 /// recorded is never replaced, and promotion they turned off stays off.
 /// Whether it was written.
 ///
-/// Internal to relais's shared state, its one caller: not a stable interface.
-// holds-until: 2027-03-01 — pub only for relais's shared_state; the writers then sit behind that seam and go back to pub(crate)
+/// Internal to greenlift's shared state, its one caller: not a stable interface.
+// holds-until: 2027-03-01 — pub only for greenlift's shared_state; the writers then sit behind that seam and go back to pub(crate)
 #[doc(hidden)]
 pub fn write_auto_promote_if_absent(
     machine_path: &Path,
@@ -106,8 +106,8 @@ pub fn write_auto_promote_if_absent(
 /// Turn automatic promotion off (the same locked writer): the grant
 /// removed, the tombstone recorded. Whether a grant was removed.
 ///
-/// Internal to relais's shared state, its one caller: not a stable interface.
-// holds-until: 2027-03-01 — pub only for relais's shared_state; the writers then sit behind that seam and go back to pub(crate)
+/// Internal to greenlift's shared state, its one caller: not a stable interface.
+// holds-until: 2027-03-01 — pub only for greenlift's shared_state; the writers then sit behind that seam and go back to pub(crate)
 #[doc(hidden)]
 pub fn write_off(machine_path: &Path, off: &AutoPromoteOff) -> Result<bool, GrantError> {
     let mut had_grant = false;

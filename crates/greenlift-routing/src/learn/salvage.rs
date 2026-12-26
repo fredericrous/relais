@@ -1,6 +1,6 @@
 //! Salvage evidence for labelling (SPEC §17 labels).
 //!
-//! A run a person salvaged (`relais decide --answer salvaged`) is a
+//! A run a person salvaged (`greenlift decide --answer salvaged`) is a
 //! positive label only when the runner itself had verified the candidate
 //! and stopped for review findings, and that verified candidate survives
 //! intact in the commit that landed. Everything else about a salvage says
@@ -90,7 +90,7 @@ struct ScratchIndex(PathBuf);
 impl ScratchIndex {
     fn create() -> std::io::Result<Self> {
         let dir = std::env::temp_dir().join(format!(
-            "relais-salvage-{}-{}",
+            "greenlift-salvage-{}-{}",
             std::process::id(),
             NEXT_INDEX.fetch_add(1, Ordering::Relaxed)
         ));

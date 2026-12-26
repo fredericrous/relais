@@ -19,7 +19,7 @@ use sha2::{Digest as _, Sha256};
 
 use super::watch::roots::shell_quote;
 
-/// The webhook file's name, in relais's config directory.
+/// The webhook file's name, in greenlift's config directory.
 pub const WEBHOOK_FILE: &str = "discord-sessions-webhook";
 /// Discord refuses a `content` over 2,000 characters; this leaves room.
 pub const MAX_CONTENT: usize = 1900;
@@ -216,7 +216,7 @@ pub fn page_of(event: &Value, now: DateTime<Utc>) -> Option<Page> {
             let source = field("source").unwrap_or_else(|| "unknown".into());
             let reason = field("reason").unwrap_or_default();
             let text = format!(
-                "STOPPED {source} - {reason}\nNothing starts or resumes until:\nrelais orchestrator start"
+                "STOPPED {source} - {reason}\nNothing starts or resumes until:\ngreenlift orchestrator start"
             );
             (format!("kill_switch_tripped {source} {at_text}"), text)
         }
@@ -242,7 +242,7 @@ pub fn page_of(event: &Value, now: DateTime<Utc>) -> Option<Page> {
             let repo = field("repo")?;
             let reason = field("reason").unwrap_or_else(|| "unknown".into());
             let text = format!(
-                "STRANDED WORK UNREAD {repo} - {reason}\nrelais programme stranded --dry-run --repo {}",
+                "STRANDED WORK UNREAD {repo} - {reason}\ngreenlift programme stranded --dry-run --repo {}",
                 shell_quote(&repo)
             );
             (format!("stranded_unread {repo} {day}"), text)
@@ -341,7 +341,7 @@ fn disk_low_text(mount: &str, event: &Value) -> String {
             .map_or_else(|| "?".into(), super::disk_floor::human)
     };
     format!(
-        "DISK LOW {mount} - {} free, floor {}\nThe tick starts nothing and sweeps worktrees; it resumes on its own once space is back.\nFree space, or run: relais programme reap --all",
+        "DISK LOW {mount} - {} free, floor {}\nThe tick starts nothing and sweeps worktrees; it resumes on its own once space is back.\nFree space, or run: greenlift programme reap --all",
         gib("free_bytes"),
         gib("floor_bytes")
     )
@@ -669,7 +669,7 @@ mod tests {
             &drift(
                 "drift_contradicts",
                 at,
-                Some("relais:p/d1"),
+                Some("greenlift:p/d1"),
                 "builds a hold",
             ),
             now(),
@@ -678,7 +678,7 @@ mod tests {
         assert_eq!(page.identity, "drift_contradicts p/t1 2026-12-08");
         assert_eq!(
             page.text,
-            "PAUSED p - drift contradicts the goal anchor\nt1: builds a hold\ndecide: relais:p/d1\nclaude --resume r1"
+            "PAUSED p - drift contradicts the goal anchor\nt1: builds a hold\ndecide: greenlift:p/d1\nclaude --resume r1"
         );
         let held = page_of(&drift("drift_contradicts", at, None, "x"), now()).expect("paged");
         assert_eq!(
@@ -709,7 +709,7 @@ add a pause to docs/programmes/p/map.md, then remove it\nclaude --resume r1"
             drift("drift_missing", at, None, ""),
             drift("left_missing", at, None, ""),
         ]);
-        digest.add_events(&[drift("drift_contradicts", at, Some("relais:p/d1"), "y")]);
+        digest.add_events(&[drift("drift_contradicts", at, Some("greenlift:p/d1"), "y")]);
         assert_eq!(
             digest.drift,
             [
@@ -750,32 +750,32 @@ add a pause to docs/programmes/p/map.md, then remove it\nclaude --resume r1"
     fn a_stranded_hold_pages_the_line_to_paste_once_per_head_and_reason() {
         let held = |extra: &str, value: &str| {
             let mut event = json!({"at": "2026-12-08T17:00:00Z", "kind": "stranded_held",
-                "repo": "relais", "branch": "chore/x", "head": "abc", "reason": "held: ask"});
+                "repo": "greenlift", "branch": "chore/x", "head": "abc", "reason": "held: ask"});
             event[extra] = value.into();
             page_of(&event, now()).expect("page")
         };
         let github = held("url", "https://github.com/a/b/pull/1");
         assert_eq!(
             github.text,
-            "HELD relais chore/x - held: ask\ngh pr view https://github.com/a/b/pull/1\n\
+            "HELD greenlift chore/x - held: ask\ngh pr view https://github.com/a/b/pull/1\n\
              remove the held: line (PR body or ticket Handoff) to release it"
         );
         assert_eq!(
             github.identity,
-            "stranded_held relais chore/x abc held: ask"
+            "stranded_held greenlift chore/x abc held: ask"
         );
         let forgejo = held("url", "https://git.example.org/a/b/pulls/1");
         assert_eq!(
             forgejo.text,
-            "HELD relais chore/x - held: ask\nhttps://git.example.org/a/b/pulls/1\n\
+            "HELD greenlift chore/x - held: ask\nhttps://git.example.org/a/b/pulls/1\n\
              remove the held: line (PR body or ticket Handoff) to release it"
         );
         assert_eq!(
             held("path", "/w/my tree").text,
-            "HELD relais chore/x - held: ask\ngit -C '/w/my tree' status"
+            "HELD greenlift chore/x - held: ask\ngit -C '/w/my tree' status"
         );
         let several = json!({"at": "2026-12-08T17:00:00Z", "kind": "stranded_held",
-            "repo": "relais", "branch": "chore/x", "head": "abc",
+            "repo": "greenlift", "branch": "chore/x", "head": "abc",
             "reason": "merge-after names several PRs: a#1, b#2",
             "url": "https://git.example.org/a/b/pulls/1"});
         let page = page_of(&several, now()).expect("page");
@@ -787,13 +787,13 @@ add a pause to docs/programmes/p/map.md, then remove it\nclaude --resume r1"
     #[test]
     fn an_unread_repository_pages_once_a_day() {
         let event = json!({"at": "2026-12-08T17:00:00Z", "kind": "stranded_unread",
-            "repo": "relais", "reason": "board exit 1"});
+            "repo": "greenlift", "reason": "board exit 1"});
         let page = page_of(&event, now()).expect("page");
-        assert_eq!(page.identity, "stranded_unread relais 2026-12-08");
+        assert_eq!(page.identity, "stranded_unread greenlift 2026-12-08");
         assert_eq!(
             page.text,
-            "STRANDED WORK UNREAD relais - board exit 1\n\
-             relais programme stranded --dry-run --repo relais"
+            "STRANDED WORK UNREAD greenlift - board exit 1\n\
+             greenlift programme stranded --dry-run --repo greenlift"
         );
     }
 
@@ -808,19 +808,19 @@ add a pause to docs/programmes/p/map.md, then remove it\nclaude --resume r1"
             .starts_with("DISK LOW / - 10.0 GiB free, floor 20.0 GiB\n"));
         assert!(page
             .text
-            .ends_with("Free space, or run: relais programme reap --all"));
+            .ends_with("Free space, or run: greenlift programme reap --all"));
     }
 
     #[test]
     fn a_failed_clone_pages_the_repository_the_reason_and_the_command() {
         let event = json!({"at": "2026-12-08T17:59:00Z", "kind": "repo_clone_failed",
             "repo": "beta", "reason": "not found",
-            "command": "relais programme repos clone beta"});
+            "command": "greenlift programme repos clone beta"});
         let page = page_of(&event, now()).expect("page");
         assert_eq!(page.identity, "repo_clone_failed beta 2026-12-08");
         assert_eq!(
             page.text,
-            "CLONE FAILED beta - not found\nThe tickets that need it wait. It is tried again on its own; to try now:\nrelais programme repos clone beta"
+            "CLONE FAILED beta - not found\nThe tickets that need it wait. It is tried again on its own; to try now:\ngreenlift programme repos clone beta"
         );
         let mut asked = event;
         asked["tried"] = json!("question");
@@ -961,7 +961,7 @@ add a pause to docs/programmes/p/map.md, then remove it\nclaude --resume r1"
         let two = page_of(&trip("2026-12-08T04:59:58+00:00"), now()).expect("two");
         assert_ne!(one.identity, two.identity);
         assert!(one.text.starts_with("STOPPED ceiling - daily spend"));
-        assert!(one.text.ends_with("\nrelais orchestrator start"));
+        assert!(one.text.ends_with("\ngreenlift orchestrator start"));
     }
 
     #[test]

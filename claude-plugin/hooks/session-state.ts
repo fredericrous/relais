@@ -1,7 +1,7 @@
 // The session's own state, written as it changes (fleet-orchestrator t26).
-// Claude Code's hooks report each transition; `relais native session-state`
-// appends one line to `<relais state>/sessions/<session>.state`, which
-// `relais programme watch` reads before any signal from outside the
+// Claude Code's hooks report each transition; `greenlift native session-state`
+// appends one line to `<greenlift state>/sessions/<session>.state`, which
+// `greenlift programme watch` reads before any signal from outside the
 // process: no timer decides a session is silent or waiting.
 
 import type { Fx } from './fx.ts'
@@ -69,7 +69,7 @@ export function sessionStateWriter(): SessionStateWriter {
         typeof hookInput?.session_id === 'string' && hookInput.session_id !== '' ? hookInput.session_id : await fx.session.id()
       const line = lineOf(event, hookInput, lastBySession.get(session))
       if (!line) return
-      const argv = ['relais', 'native', 'session-state', '--session', session, '--state', line.state]
+      const argv = ['greenlift', 'native', 'session-state', '--session', session, '--state', line.state]
       if (line.kind) argv.push('--kind', line.kind)
       if (typeof hookInput?.cwd === 'string' && hookInput.cwd !== '') argv.push('--cwd', hookInput.cwd)
       const call = await fx.process.run(argv, { ...(await homeCwd(fx)), timeoutMs: CALL_TIMEOUT_MS })

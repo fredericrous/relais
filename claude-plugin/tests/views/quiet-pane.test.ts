@@ -12,7 +12,7 @@ const started = (id: string, check = 'clippy', session: string | null = A, tool 
 const lines = (id: string, ...text: string[]) => quietLine('output', { id, lines: text })
 const ended = (id: string, exit: number | null) => quietLine('ended', { id, exit })
 
-// A session with the plugin loaded and the quiet watcher up, no relais run.
+// A session with the plugin loaded and the quiet watcher up, no greenlift run.
 async function quietSession($: any, on: any, options: { isPlaced?: boolean; session?: string } = {}) {
   const engine = scriptedEngine(on, { ...options, quiet: true })
   await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
@@ -29,12 +29,12 @@ async function pass(engine: any, ms: number) {
 async function drawn($: any, engine: any, bodyRows = 40) {
   await pass(engine, 200)
   const ui = await $.ui.mount({
-    plugin: 'relais',
+    plugin: 'greenlift',
     surface: 'terminal',
     component: 'Pane',
-    requestId: 'relais',
+    requestId: 'greenlift',
     props: {
-      title: 'relais',
+      title: 'greenlift',
       isFocused: false,
       bodyColumns: 72,
       placement: 'dock',
@@ -55,7 +55,7 @@ test('a quiet run past 1 s draws a dim head and its last lines; before 1 s nothi
   const engine = await quietSession($, on)
   engine.quiet.push('stdout', started('q1') + lines('q1', 'Checking amont', 'Compiling x'))
   await settle(engine)
-  expect((await drawn($, engine)).texts).toEqual(['relais · waiting for the first event'])
+  expect((await drawn($, engine)).texts).toEqual(['greenlift · waiting for the first event'])
   await pass(engine, 1000)
   const { texts, rows } = await drawn($, engine)
   expect(texts).toEqual(['amont · clippy · 0:01', '  │ Checking amont', '  │ Compiling x'])
@@ -71,7 +71,7 @@ test('a quiet run with no line yet says it waits for output', async ($: any, on:
   expect(texts[1]).toBe('  │ waiting for output')
 })
 
-test('quiet rows sit below every relais run, as Text, and the agent Buttons keep their order', async ($: any, on: any) => {
+test('quiet rows sit below every greenlift run, as Text, and the agent Buttons keep their order', async ($: any, on: any) => {
   const engine = await startedRun($, on, { quiet: true })
   engine.stream.push(
     'stdout',
@@ -99,7 +99,7 @@ test('a passed run drops on ended', async ($: any, on: any) => {
   await pass(engine, 1200)
   expect((await drawn($, engine)).texts.length).toBe(2)
   engine.quiet.push('stdout', ended('q1', 0))
-  expect((await drawn($, engine)).texts).toEqual(['relais · waiting for the first event'])
+  expect((await drawn($, engine)).texts).toEqual(['greenlift · waiting for the first event'])
 })
 
 test('a failed run stays in the error colour until the same session, tool and check starts again', async ($: any, on: any) => {
@@ -137,7 +137,7 @@ test('a sub-second pass never draws or opens the pane; a sub-second failure does
   const opened = engine.calls.opened.length
   engine.quiet.push('stdout', started('q1') + ended('q1', 0))
   await pass(engine, 1500)
-  expect((await drawn($, engine)).texts).toEqual(['relais · waiting for the first event'])
+  expect((await drawn($, engine)).texts).toEqual(['greenlift · waiting for the first event'])
   expect(engine.calls.opened.length).toBe(opened)
   engine.quiet.push('stdout', started('q2', 'test') + lines('q2', 'FAILED') + ended('q2', 101))
   const { texts } = await drawn($, engine)
@@ -153,12 +153,12 @@ test('the first run past 1 s opens the pane on a tick with no further line; a se
   expect(engine.calls.opened.length).toBe(opened)
   await pass(engine, 700)
   expect(engine.calls.opened.length).toBe(opened + 1)
-  const toast = 'amont clippy running: /relais-status'
+  const toast = 'amont clippy running: /greenlift-status'
   expect(engine.calls.toasts.filter(t => t === toast).length).toBe(1)
   engine.quiet.push('stdout', started('q2', 'test'))
   await pass(engine, 1500)
   expect(engine.calls.opened.length).toBe(opened + 1)
-  expect(engine.calls.toasts.filter(t => t.endsWith('running: /relais-status')).length).toBe(1)
+  expect(engine.calls.toasts.filter(t => t.endsWith('running: /greenlift-status')).length).toBe(1)
 })
 
 test('runs of sessions not served are never drawn; a session added later shows its earlier run', async ($: any, on: any) => {
@@ -210,7 +210,7 @@ test('a watcher with no quiet run leaves the empty state unchanged and the pane 
   const flushes = engine.calls.statuses.length
   await pass(engine, 5000)
   expect(engine.calls.statuses.length).toBe(flushes)
-  expect((await drawn($, engine)).texts).toEqual(['relais · waiting for the first event'])
+  expect((await drawn($, engine)).texts).toEqual(['greenlift · waiting for the first event'])
 })
 
 test('6 concurrent quiet runs draw 3 heads and a +3 more line', async ($: any, on: any) => {
@@ -237,7 +237,7 @@ test('live runs come before kept failures, and the status line lists both', asyn
 const masked = (texts: string[]) => texts.map(t => t.replace(/\d+:\d\d/g, 'm:ss').replace(/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/g, '*'))
 
 for (const rows of [8, 24]) {
-  test(`relais rows are the same with or without a quiet run at ${rows} rows`, async ($: any, on: any) => {
+  test(`greenlift rows are the same with or without a quiet run at ${rows} rows`, async ($: any, on: any) => {
     const engine = await startedRun($, on, { quiet: true })
     const many = Array.from({ length: 30 }, (_, i) => `out-${i}`).join('\n') + '\n'
     engine.stream.push(
@@ -251,7 +251,7 @@ for (const rows of [8, 24]) {
     engine.quiet.push('stdout', started('q1') + lines('q1', ...Array.from({ length: 12 }, (_, i) => `q-${i}`)))
     await pass(engine, 1500)
     const withQuiet = masked((await drawn($, engine, rows)).texts)
-    // The relais rows come first and are untouched; the quiet run gets only
+    // The greenlift rows come first and are untouched; the quiet run gets only
     // the rows they leave, right below them, and the pane never grows past
     // its body.
     expect(withQuiet.slice(0, baseline.length)).toEqual(baseline)
@@ -266,17 +266,17 @@ test('watcher exit 2 is noted without a respawn and nothing is drawn', async ($:
   engine.quiet.end(2)
   await pass(engine, 90_000)
   expect(engine.calls.quiet.length).toBe(1)
-  expect((await drawn($, engine)).texts).toEqual(['relais · waiting for the first event'])
+  expect((await drawn($, engine)).texts).toEqual(['greenlift · waiting for the first event'])
 })
 
 test('a crashed watcher is respawned after 30 s, and says it is down meanwhile', async ($: any, on: any) => {
   const engine = await quietSession($, on)
   engine.quiet.end(1)
   await pass(engine, 200)
-  expect((await drawn($, engine)).texts).toEqual(['relais · waiting for the first event', 'quiet watcher down'])
+  expect((await drawn($, engine)).texts).toEqual(['greenlift · waiting for the first event', 'quiet watcher down'])
   await pass(engine, 28_000)
   expect(engine.calls.quiet.length).toBe(1)
   await pass(engine, 2_500)
   expect(engine.calls.quiet.length).toBe(2)
-  expect((await drawn($, engine)).texts).toEqual(['relais · waiting for the first event'])
+  expect((await drawn($, engine)).texts).toEqual(['greenlift · waiting for the first event'])
 })

@@ -1,7 +1,7 @@
 //! The repository a run belongs to, on disk.
 //!
-//! Finding the `relais.toml` that governs a directory, and writing the
-//! starter one `relais init` produces. Both are filesystem operations on
+//! Finding the `greenlift.toml` that governs a directory, and writing the
+//! starter one `greenlift init` produces. Both are filesystem operations on
 //! a policy document, which is why they are here and not in `policy`:
 //! that module decides authority from parsed text and touches nothing.
 
@@ -20,7 +20,7 @@ pub use detect::{
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LocateError {
     /// The repository root (the nearest `.git`) was reached and holds no
-    /// `relais.toml`; the path is that root, where `relais init` belongs.
+    /// `greenlift.toml`; the path is that root, where `greenlift init` belongs.
     RepoWithoutPolicy(std::path::PathBuf),
     /// Neither a policy nor a repository between the start directory and
     /// the filesystem root; the path is the start directory.
@@ -32,12 +32,12 @@ impl std::fmt::Display for LocateError {
         match self {
             Self::RepoWithoutPolicy(root) => write!(
                 f,
-                "no relais.toml in the repository at {} — run `relais init` there",
+                "no greenlift.toml in the repository at {} — run `greenlift init` there",
                 root.display()
             ),
             Self::NotInRepository(start) => write!(
                 f,
-                "no relais.toml in {} or any parent, and no repository above it — cd into the repository (or its task worktree) and run `relais init`",
+                "no greenlift.toml in {} or any parent, and no repository above it — cd into the repository (or its task worktree) and run `greenlift init`",
                 start.display()
             ),
         }
@@ -46,7 +46,7 @@ impl std::fmt::Display for LocateError {
 
 impl std::error::Error for LocateError {}
 
-/// The directory whose `relais.toml` governs `start`: the nearest
+/// The directory whose `greenlift.toml` governs `start`: the nearest
 /// ancestor (including `start` itself) holding one. The policy is the
 /// repository's, not the shell's, so a subdirectory or a crate inside the
 /// repository resolves to the same root. The search stops at the nearest
@@ -55,7 +55,7 @@ impl std::error::Error for LocateError {}
 pub fn locate_repo_root(start: &std::path::Path) -> Result<std::path::PathBuf, LocateError> {
     let mut dir = start.to_path_buf();
     loop {
-        if dir.join("relais.toml").is_file() {
+        if greenlift_core::paths::has_policy_file(&dir) {
             return Ok(dir);
         }
         if dir.join(".git").exists() {
@@ -73,7 +73,7 @@ pub fn locate_repo_root(start: &std::path::Path) -> Result<std::path::PathBuf, L
 /// remote URL when git reports one, otherwise the canonical git common
 /// directory (`git rev-parse --git-common-dir`), which every worktree of
 /// one repository shares. So the live checkout and each task worktree
-/// `relais run` creates from it — or a worktree the user made by hand —
+/// `greenlift run` creates from it — or a worktree the user made by hand —
 /// resolve to one identity and one grant. Outside any repository the
 /// canonical `root` stands in, since there is nothing else to name; it
 /// is canonicalized so `.`, a relative path and a symlinked path are one
@@ -179,7 +179,7 @@ pub fn write_new_policy(path: &std::path::Path, text: &str) -> std::io::Result<b
 /// exactly what the lockfile says. A verification worktree is a checkout
 /// of one revision and nothing else, so a profile in such a repository
 /// usually needs a setup step before its commands can run — `usually`,
-/// because a documentation profile needs nothing, which is why relais
+/// because a documentation profile needs nothing, which is why greenlift
 /// only ever SUGGESTS the block and never runs it uninvited (SPEC §7).
 ///
 /// Go and Rust are absent on purpose: `go test` and `cargo test` fetch
@@ -266,7 +266,7 @@ pub const ECOSYSTEMS: &[Ecosystem] = &[
 
 /// The ecosystems whose lockfile sits at the repository root, in table
 /// order. A repository carrying two lockfiles (a `package-lock.json`
-/// beside a `pnpm-lock.yaml`) is reported twice: relais does not know
+/// beside a `pnpm-lock.yaml`) is reported twice: greenlift does not know
 /// which one is live, and saying so is more honest than picking.
 pub fn lockfiles(repo_dir: &Path) -> Vec<&'static Ecosystem> {
     ECOSYSTEMS
@@ -334,7 +334,7 @@ mod tests {
         let outer = base.join("outer");
         std::fs::create_dir_all(outer.join("crates/x")).expect("mkdir");
         std::fs::write(outer.join(".git"), "gitdir: elsewhere").expect("worktree .git file");
-        std::fs::write(outer.join("relais.toml"), "schema_version = 1\n").expect("policy");
+        std::fs::write(outer.join("greenlift.toml"), "schema_version = 1\n").expect("policy");
         assert_eq!(
             locate_repo_root(&outer),
             Ok(outer.clone()),
@@ -370,7 +370,7 @@ mod tests {
     fn init_never_overwrites() {
         let dir = temp_dir("init");
         std::fs::create_dir_all(&dir).expect("mkdir");
-        let path = dir.join("relais.toml");
+        let path = dir.join("greenlift.toml");
         assert!(write_init_template(&path).expect("first write"));
         std::fs::write(&path, "schema_version = 1").expect("user edit");
         assert!(!write_init_template(&path).expect("second write"));
@@ -430,9 +430,9 @@ mod tests {
             &live,
             &["config", "core.hooksPath", &no_hooks.to_string_lossy()],
         );
-        git(&live, &["config", "user.email", "relais@test"]);
-        git(&live, &["config", "user.name", "relais test"]);
-        std::fs::write(live.join("relais.toml"), "schema_version = 1\n").expect("policy");
+        git(&live, &["config", "user.email", "greenlift@test"]);
+        git(&live, &["config", "user.name", "greenlift test"]);
+        std::fs::write(live.join("greenlift.toml"), "schema_version = 1\n").expect("policy");
         git(&live, &["add", "-A"]);
         git(&live, &["commit", "-q", "-m", "base"]);
         let linked = base.join("wt");
@@ -471,8 +471,8 @@ mod tests {
             &main_checkout,
             &["config", "core.hooksPath", &no_hooks.to_string_lossy()],
         );
-        git(&main_checkout, &["config", "user.email", "relais@test"]);
-        git(&main_checkout, &["config", "user.name", "relais test"]);
+        git(&main_checkout, &["config", "user.email", "greenlift@test"]);
+        git(&main_checkout, &["config", "user.name", "greenlift test"]);
         git(
             &main_checkout,
             &["commit", "-q", "--allow-empty", "-m", "base"],
@@ -512,9 +512,9 @@ mod tests {
             &live,
             &["config", "core.hooksPath", &no_hooks.to_string_lossy()],
         );
-        git(&live, &["config", "user.email", "relais@test"]);
-        git(&live, &["config", "user.name", "relais test"]);
-        std::fs::write(live.join("relais.toml"), "schema_version = 1\n").expect("policy");
+        git(&live, &["config", "user.email", "greenlift@test"]);
+        git(&live, &["config", "user.name", "greenlift test"]);
+        std::fs::write(live.join("greenlift.toml"), "schema_version = 1\n").expect("policy");
         git(&live, &["add", "-A"]);
         git(&live, &["commit", "-q", "-m", "base"]);
         let first = base.join("wt-1");

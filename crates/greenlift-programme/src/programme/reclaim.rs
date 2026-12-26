@@ -404,7 +404,7 @@ impl Report {
                 String::new()
             } else {
                 format!(
-                    "; still below target: free {now}, need {}; {} kept, {}free space by hand or lower RELAIS_DISK_FLOOR_GIB",
+                    "; still below target: free {now}, need {}; {} kept, {}free space by hand or lower GREENLIFT_DISK_FLOOR_GIB",
                     human(self.target),
                     self.entries
                         .iter()

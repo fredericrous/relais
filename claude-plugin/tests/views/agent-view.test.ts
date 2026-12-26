@@ -37,12 +37,12 @@ const mounted = new WeakMap<object, any>()
 async function mount($: any, columns = 72) {
   await mounted.get($)?.unmount()
   const ui = await $.ui.mount({
-    plugin: 'relais',
+    plugin: 'greenlift',
     surface: 'terminal',
     component: 'Pane',
-    requestId: 'relais',
+    requestId: 'greenlift',
     props: {
-      title: 'relais',
+      title: 'greenlift',
       isFocused: false,
       bodyColumns: columns,
       placement: 'dock',
@@ -81,7 +81,7 @@ test('a known agent is a Button with its subagent type under it, and one hint', 
   const { ui, texts } = await mount($)
   const button = await ui.find({ key: KEY })
   expect(button?.type).toBe('Button')
-  expect(texts.some(t => t.trim() === 'relais:relais-worker-sonnet-medium')).toBe(true)
+  expect(texts.some(t => t.trim() === 'greenlift:greenlift-worker-sonnet-medium')).toBe(true)
   const hints = texts.filter(t => t.includes('to manage'))
   expect(hints.length).toBe(1)
   expect(hints[0].startsWith('Click or Enter an agent')).toBe(true)
@@ -95,7 +95,7 @@ test('an agent known only by a continue has a Button and no name row', async ($:
   await tick(engine, 2)
   const { ui, texts } = await mount($)
   expect((await ui.find({ key: KEY }))?.type).toBe('Button')
-  expect(texts.some(t => t.includes('relais:relais-'))).toBe(false)
+  expect(texts.some(t => t.includes('greenlift:greenlift-'))).toBe(false)
 })
 
 test('an agent not yet known is plain text: no Button, no hint', async ($: any, on: any) => {
@@ -147,7 +147,7 @@ test('a deny is shown, read once and noted once on the run', async ($: any, on: 
   let drawn = await mount($)
   expect(drawn.texts.some(t => t === 'transcript unavailable · agent has no saved transcript')).toBe(true)
   // The run carries the note exactly once, as the status reply shows it.
-  const [brief] = JSON.parse((await $.tool.call({ tool: 'mcp__relais__status', run: RUN })).result)
+  const [brief] = JSON.parse((await $.tool.call({ tool: 'mcp__greenlift__status', run: RUN })).result)
   expect(brief.stderr.filter((line: string) => line.includes('transcript unavailable')).length).toBe(1)
   void ui
 })
@@ -264,7 +264,7 @@ test('another run’s outcome leaves the view alone and updates the status line'
   const engine = await withWorker($, on)
   engine.script.messages = () => ROWS
   const second = engine.feed('second-task.json')
-  await $.tool.call({ tool: 'mcp__relais__run', task: 'second-task.json', cwd: '/repo' })
+  await $.tool.call({ tool: 'mcp__greenlift__run', task: 'second-task.json', cwd: '/repo' })
   await startQueued(engine)
   second.push('stdout', event('run-two', 0, { kind: 'phase', state: 'running', reason: 'ok', detail: {} }))
   await settle(engine)
@@ -311,7 +311,7 @@ test('on a live run the elapsed time advances while the agent is shown', async (
 test('a view left in the state by an earlier load is replaced by the runs view', async ($: any, on: any) => {
   const engine = scriptedEngine(on, {
     store: {
-      'relais.pane': {
+      'greenlift.pane': {
         value: {
           runs: [],
           now: 0,

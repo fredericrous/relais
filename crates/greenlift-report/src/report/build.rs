@@ -98,7 +98,7 @@ pub fn runs_report(
     let accepted = runs.iter().filter(|run| run.status.is_accepted()).count();
     let standing = runs.iter().filter(|run| run.standing).count();
     let total_cost = runs.iter().fold(MicroUsd::ZERO, |acc, run| acc + run.cost);
-    // An OPEN decision, not a state: once `relais decide` answers a run
+    // An OPEN decision, not a state: once `greenlift decide` answers a run
     // the person is no longer owed anything, and `revise`/`abandon`
     // deliberately leave the run terminal in the state it reached. A
     // count by state would keep reporting answered runs as waiting, and
@@ -149,7 +149,7 @@ pub fn runs_report(
         ),
         tasks,
         accepted_tasks: totals.accepted,
-        accepted_tasks_by_relais: totals.accepted - totals.accepted_by_person,
+        accepted_tasks_by_greenlift: totals.accepted - totals.accepted_by_person,
         accepted_tasks_by_person: totals.accepted_by_person,
         standing_tasks: totals.standing,
         never_shipped_tasks: totals.never_shipped,
