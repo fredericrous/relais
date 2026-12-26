@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/sheer-hare-main-red-git-text-has-a-deadline
 repos: [relais]
 adrs: []
@@ -67,7 +67,7 @@ Both get the pass's bounded git, and "git did not answer" becomes an error.
   no `main_red` event and still holds the tickets back. It says
   `<repo>: repair not filed (<error>); the next pass looks again` on stderr and in
   `pass.log`, as a marker that cannot be written does today, and the summary's repair
-  word is `not filed (<error>)`. A dry run says the same on stderr, and not "would file
+  word is `not filed (git gave no answer)`. A dry run says the same on stderr, and not "would file
   repair ticket".
 - The same holds when the repository's marker name cannot be read, since the
   fallback name would miss a marker already there. On a green main the marker is
@@ -84,21 +84,21 @@ Both get the pass's bounded git, and "git did not answer" becomes an error.
 
 One PR.
 
-- [ ] Phase 1 — the git calls are bounded and say when they got no answer.
+- [x] Phase 1 — the git calls are bounded and say when they got no answer.
   `crates/greenlift-programme/src/programme/load/git.rs`: `git_answer(gate,
-  repo, args, no: Option<i32>) -> Result<Option<String>, ProgrammeError>` over
-  `run_git_ended`: `Some` on exit 0, `None` on the status `no`, `Err` otherwise. The
+  repo, args, no: i32) -> Result<Option<String>, ProgrammeError>` over
+  `run_git_ended`, with `git_output` beside it for a command with no "no": `Some` on exit 0, `None` on the status `no`, `Err` otherwise. The
   mapping from a `ProcessEnd` is its own pure function, so a test gives it each ending.
   `crates/greenlift/src/cli/programme/ci_gh.rs`: `git_line` goes; `repo_ref_for`
   takes the gate and returns an enum error: not a GitHub remote, or git did not
   answer. `crates/greenlift/src/cli/programme/list.rs` passes its gate.
-- [ ] Phase 2 — the caller retries instead of filing.
+- [x] Phase 2 — the caller retries instead of filing.
   `crates/greenlift/src/cli/programme/drive/main_red.rs`: `git_text` goes; the
   `MainCi` methods take the gate, and `existing_repair` and `repo_key` return a
   `Result`. `crates/greenlift/src/cli/programme/drive/main_red/guard.rs`:
   `file_repair` and `on_clear` follow the Behaviour. `guard_main_red` notes a cut
   before its `red.is_empty()` return, and `repo_verdict` after a late read.
-- [ ] Phase 3 — tests, note, Resolution.
+- [x] Phase 3 — tests, note, Resolution.
   `crates/greenlift/tests/programme_drive.rs`,
   `changes/main-red-git-has-a-deadline.md`,
   `claude-plugin/skills/programme/SKILL.md` (one clause in "main is red"),
@@ -115,10 +115,38 @@ One PR.
 - Unit, with a real repository: a missing `origin/<branch>` is "no ticket"; an
   `origin` read on a spent gate gives `Unknown` with git's error.
 - End to end: a fake `gh` shows a red main and a fake `git` hangs on `git grep`,
-  with `GREENLIFT_DRIVE_READS_WALL_SECS=10`. The drive ends well under the hang's
+  with `GREENLIFT_DRIVE_READS_WALL_SECS=20`. The drive ends well under the hang's
   60 s with exit 1, says `cut at the main-red check` and `repair not filed` on stderr, and
   leaves no `.filed` marker and no model run. A second drive with the real git
   files the repair.
 - The end-to-end test fails on the code before this change.
+
+## Verification results
+
+Observed on 2026-12-26.
+
+- Unit, the mapping (fake `ProcessEnd` to expected answer or error):
+  `exit_0_and_the_named_status_are_the_only_answers`,
+  `an_output_cut_short_is_no_answer`, the two naming tests: passed.
+- Unit, the guard and real repository (input: git with no answer, or no
+  `origin` branch; expected: nothing claimed or queued, or "no ticket"): the
+  `main_red` and `ci_gh` tests, 46 passed; `load::`, 46 passed.
+- End to end (`git grep` hangs 60 s): before the change the drive waited the
+  60 s and read "no repair ticket"; after it, exit 1 at the 10 s wall set for
+  that run, and `timed out` after 33 s with a 120 s wall, with no marker.
+- The two hang tests with the 20 s wall, 5 runs under `scripts/under-load.sh 6`:
+  2 passed each time, about 26 s.
+- `cargo clippy --workspace --all-targets -- -D warnings`: exit 0.
+
+## Decision log
+
+- After review: the summary word is shorter, the end-to-end wall is 20 s, and
+  `git_answer` takes a plain `i32` beside a new `git_output`.
+
+## Implementation review
+
+- implementation-review: approve-with-changes, then the same on plan text only, corrected here; opus, 46k, 39 s.
+- backend, lang:rust, tui: approve-with-changes, all findings fixed, then approve; sonnet, 32-37k each, under 25 s.
+- unix: approve, no findings; sonnet, 81k, 52 s.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=ad2770048bff -->
