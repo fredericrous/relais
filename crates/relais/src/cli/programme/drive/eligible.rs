@@ -202,10 +202,11 @@ fn map_order(
                 .min();
             (overdue, bumped_at)
         }
-        // A signal stopped the read: the round is leaving, so say nothing.
-        Err(error) if error.is_interrupted() => (false, None),
         Err(error) => {
-            eprintln!("relais: {slug}: standings unread, ordered as not overdue: {error}");
+            // A signal stopped the read: the round is leaving, so say nothing.
+            if !error.is_interrupted() {
+                eprintln!("relais: {slug}: standings unread, ordered as not overdue: {error}");
+            }
             (false, None)
         }
     }

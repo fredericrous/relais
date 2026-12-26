@@ -364,6 +364,15 @@ fn newest_record(
         .rfind(|record| record.ticket == id))
 }
 
+/// A signal stops a load's git (t60): leave as the signal says, else fail.
+fn signalled_or(error: CliError) -> Result<CliOutcome, CliError> {
+    match interrupt::pending() {
+        Some(interrupt::Interrupt::Int) => Ok(CliOutcome::Sigint),
+        Some(interrupt::Interrupt::Term) => Ok(CliOutcome::Sigterm),
+        None => Err(error),
+    }
+}
+
 pub(crate) fn wait_command(
     slug: &str,
     id: &str,
@@ -388,12 +397,7 @@ pub(crate) fn wait_command(
     let started_at = now_unix();
     let Loaded { state, .. } = match claim_target(gate, slug, dir, &store, started_at) {
         Ok(loaded) => loaded,
-        // A signal stops the load's git (t60): leave as the signal says.
-        Err(error) => match interrupt::pending() {
-            Some(interrupt::Interrupt::Int) => return Ok(CliOutcome::Sigint),
-            Some(interrupt::Interrupt::Term) => return Ok(CliOutcome::Sigterm),
-            None => return Err(error),
-        },
+        Err(error) => return signalled_or(error),
     };
     let id = match crate::cli::programme::resolve_in_state(&state, slug, id) {
         Ok(stem) => stem,
