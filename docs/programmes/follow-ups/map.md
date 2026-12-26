@@ -527,6 +527,8 @@ continued on the existing `prog/` branches.
 
 2026-12-26: folded jaunty-orbit (PR #1470, closed; the ticket on origin/main reads closed). Filed bold-donkey (`a_bounded_run_ends_an_orphaned_git_and_names_no_leftover` is flaky in a full run) here, `afk`. Added the four SIGINT tests the run found to nice-fiddle, which already covers the subject, rather than filing them. The wooden-kite follow-up stays open. Nothing in Not yet specified or Out of scope changed.
 
+2026-12-26: folded dandy-coyote (PR #1498, closed; the ticket on origin/main reads closed). Its Windows failure was the `next: git -C` quoting in `fleet_claim`, fixed by the test; the lint job was already green. Filed spotty-buckle (quote the `next:` line for cmd.exe on Windows, `afk`), fit-frost (reuse `checkout_of` in the fleet_claim test setup, `afk`) and faint-flurry (`a_process_gets_to_clean_up_before_it_is_killed` flakes on Ubuntu, `afk`). The released-parked due-date flake is hushy-mural (open), reused with its new occurrence rather than refiled. Nothing in Not yet specified or Out of scope changed.
+
 ## Not yet specified
 
 None.

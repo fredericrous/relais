@@ -25,6 +25,8 @@ attempt 1); the rerun was green.
 
 Again on main's ubuntu CI after v0.126.2 (twice, 2026-12-26); the rerun was green.
 
+Again on 2026-12-26 in run 51998076691 (dandy-coyote window, #1498), failing at `programme_drive.rs:1641`.
+
 ## Look at
 
 - `crates/relais/tests/programme_drive.rs:1608`, the failing assertion.
