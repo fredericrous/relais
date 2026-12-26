@@ -74,6 +74,15 @@ actor.
 
 ## Handoff
 
+2026-12-26: noble-dingo closed (PR #1476, merged as b18ae50c): `reap --all`
+has a test for each failure, a repository's failed listing (through the real
+binary) and a checkout skipped for too many open files (a unit test, with the
+per-repository listing now a parameter of `list_maps`); each fails when the
+exit turns 0. Filed from its answer: relais follow-ups
+[cozy-stag](../follow-ups/cozy-stag-main-tests-names-a-cancelled-leg-instead-of-no-s.md)
+(afk; `greensummit/main-tests` read `no status computed (join failure)` when
+one leg was cancelled and another failed).
+
 2026-12-26: good-moon closed (PR #1472; homelab PR 2529, merged as
 204a9bf76): a Role in `ate-system` (`pods` get and list, `pods/log` get)
 bound to `relais/relais-coordinator` lets the coordinator read the egress
@@ -192,7 +201,7 @@ Steps only the person can run:
   the drive relaunches them.
 
 The programme stays `approved`, not `done`, until t19, t47, t51, t56 to
-t59, t63 to t66, noble-dingo and the tickets filed since close.
+t59, t63 to t66 and the tickets filed since close.
 
 Spend: the daily ceiling was lifted by the person on 2026-12-08 and
 2026-12-09; t28 and t34 replace it with a graded budget once installed.
