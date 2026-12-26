@@ -239,7 +239,11 @@ fn bumps_lists_the_queue_and_unbump_takes_an_entry_off() {
     assert_eq!(listed.status.code(), Some(0));
     let rows = text(&listed.stdout);
     let lines: Vec<&str> = rows.lines().collect();
-    assert_eq!(lines.len(), 2, "{rows}");
+    assert_eq!(lines.len(), 3, "two rows and the ready one's wait: {rows}");
+    assert_eq!(
+        lines[2], "  waits: no drive pass has judged it yet",
+        "{rows}"
+    );
     assert!(lines[0].starts_with("1\talpha:p/t3\tperson\t"), "{rows}");
     assert!(
         lines[1].starts_with("2\talpha:p/t1\t") && lines[1].contains("\tready\t"),
@@ -277,5 +281,138 @@ fn bumps_lists_the_queue_and_unbump_takes_an_entry_off() {
         text(&again.stderr).contains("not queued: alpha:p/t3; see greenlift programme bumps"),
         "{}",
         text(&again.stderr)
+    );
+}
+
+/// Writes the wait a drive pass would have kept for the bump of
+/// `alpha:p/t1`, judged `ago_ms` before now.
+fn keep_wait(world: &World, detail: &str, ago_ms: u64) {
+    let entry = greenlift_programme::programme::bumps::Bumps::in_state_dir(&world.state)
+        .list()
+        .expect("queue")
+        .remove(0);
+    let judged = u64::try_from(chrono::Utc::now().timestamp_millis()).expect("after 1970") - ago_ms;
+    let wait = serde_json::json!({
+        "ticket": entry.ticket, "at_ms": entry.at_ms, "reason": "worktree_budget",
+        "detail": detail, "judged_ms": judged, "since_ms": judged,
+        "refused_since_ms": judged, "journalled": ["worktree_budget"], "paged": false,
+    });
+    let dir = world.state.join("programme-bumps/waits");
+    std::fs::create_dir_all(&dir).expect("dir");
+    std::fs::write(dir.join("alpha%3Ap%2Ft1.json"), wait.to_string()).expect("wait");
+}
+
+/// The `waits:` line of `bumps`, at most 80 columns, and the JSON `waits`.
+fn waits_of(world: &World) -> (String, serde_json::Value) {
+    let listed = world.with_root("bumps", &[]);
+    assert_eq!(listed.status.code(), Some(0), "{}", text(&listed.stderr));
+    let line = text(&listed.stdout)
+        .lines()
+        .find(|line| line.starts_with("  waits: "))
+        .unwrap_or_default()
+        .to_string();
+    assert!(line.chars().count() <= 80, "{line}");
+    let json = world.with_root("bumps", &["--json"]);
+    let rows: serde_json::Value = serde_json::from_slice(&json.stdout).expect("json");
+    (line, rows[0]["waits"].clone())
+}
+
+/// A world with `t1` bumped.
+fn bumped_world(tag: &str) -> World {
+    let world = World::new(tag);
+    let out = world.with_root("bump", &["alpha:p/t1", "--why", "first"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    world
+}
+
+fn rewrite(world: &World, file: &str, from: &str, to: &str) {
+    let repo = world.root.join("alpha");
+    let path = repo.join("docs/programmes/p").join(file);
+    let old = std::fs::read_to_string(&path).expect("read");
+    assert!(old.contains(from), "{old}");
+    std::fs::write(&path, old.replacen(from, to, 1)).expect("write");
+    git(&repo, &["commit", "-q", "-a", "-m", "change"]);
+}
+
+#[test]
+fn bumps_says_why_a_ready_ticket_waits() {
+    let world = bumped_world("waits");
+    let (line, waits) = waits_of(&world);
+    assert_eq!(line, "  waits: no drive pass has judged it yet");
+    assert_eq!(waits["reason"], "unjudged");
+    assert!(waits["since_ms"].is_null() && waits["judged_ms"].is_null());
+
+    keep_wait(&world, "worktree budget (alpha allows 0)", 1_000);
+    let (line, waits) = waits_of(&world);
+    assert_eq!(line, "  waits: worktree budget (alpha allows 0)");
+    assert_eq!(waits["reason"], "worktree_budget");
+    assert_eq!(waits["detail"], "worktree budget (alpha allows 0)");
+    assert!(waits["since_ms"].is_u64() && waits["judged_ms"].is_u64());
+
+    keep_wait(&world, &"x".repeat(200), 1_000);
+    assert!(waits_of(&world).0.ends_with("..."));
+
+    keep_wait(&world, "worktree budget (alpha allows 0)", 2 * 3600 * 1000);
+    let (line, waits) = waits_of(&world);
+    assert_eq!(line, "  waits: no drive pass has judged it for 2h");
+    assert_eq!(waits["reason"], "unjudged");
+}
+
+#[test]
+fn bumps_says_what_stops_the_passes_now_over_a_recorded_wait() {
+    let world = bumped_world("held");
+    keep_wait(&world, "worktree budget (alpha allows 0)", 1_000);
+    rewrite(
+        &world,
+        "t1.md",
+        "blocked_by = []",
+        "blocked_by = []\ndue = \"2099-01-01\"",
+    );
+    let (line, waits) = waits_of(&world);
+    assert_eq!(line, "  waits: due 2099-01-01");
+    assert_eq!(waits["reason"], "due_later");
+
+    rewrite(
+        &world,
+        "map.md",
+        "approved = \"2026-12-01\"",
+        "approved = \"2026-12-01\"\npause = { reason = \"gate\", until = \"2099-01-01\" }",
+    );
+    let (line, waits) = waits_of(&world);
+    assert_eq!(line, "  waits: paused: gate (until 2099-01-01)");
+    assert_eq!(waits["reason"], "paused");
+
+    let stop = greenlift_programme::programme::orchestrator::ceiling_stop(
+        2,
+        1,
+        "2026-12-26T00:00:00Z".into(),
+        "2026-12-26".into(),
+    );
+    greenlift_programme::programme::orchestrator::write_stop(&world.state, &stop).expect("stop");
+    let (line, waits) = waits_of(&world);
+    assert_eq!(
+        line,
+        "  waits: orchestrator stopped; greenlift orchestrator start"
+    );
+    assert_eq!(waits["reason"], "stopped");
+}
+
+#[test]
+fn bumps_shows_no_wait_under_a_blocked_row_and_warns_on_a_garbled_one() {
+    let world = World::new("garbled");
+    world.with_root("bump", &["alpha:p/t3", "--why", "after t1"]);
+    let (line, waits) = waits_of(&world);
+    assert_eq!((line.as_str(), waits.is_null()), ("", true));
+
+    let world = bumped_world("garbled-ready");
+    let dir = world.state.join("programme-bumps/waits");
+    std::fs::create_dir_all(&dir).expect("dir");
+    std::fs::write(dir.join("alpha%3Ap%2Ft1.json"), "{not json").expect("garble");
+    let listed = world.with_root("bumps", &[]);
+    assert_eq!(listed.status.code(), Some(0));
+    assert!(
+        text(&listed.stderr).contains("bump wait unread"),
+        "{}",
+        text(&listed.stderr)
     );
 }

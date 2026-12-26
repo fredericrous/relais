@@ -17,6 +17,8 @@ use super::{
     default_root, now_unix, print_stdout, view_store, view_waits, CliError, CliOutcome, Format,
 };
 
+mod waits;
+
 /// The longest `--why`, which bounds one `events.jsonl` line.
 const WHY_MAX: usize = 1024;
 
@@ -352,6 +354,8 @@ fn age_text(at_ms: u64) -> String {
 
 /// Text rows are cut to this many columns.
 const COLUMNS: usize = 80;
+/// What the line under a ready row starts with.
+const WAITS_LEAD: &str = "  waits: ";
 
 fn cut(text: &str, room: usize) -> String {
     let one_line: String = text
@@ -406,13 +410,21 @@ pub(crate) fn bumps_command(root: Option<&Path>, format: Format) -> Result<CliOu
                 }
             }
         };
-        rows.push((index + 1, entry, state_word));
+        let waiting = (state_word == BumpState::Ready.word())
+            .then(|| entry.key())
+            .flatten()
+            .map(|key| {
+                let programme = maps.get(&(key.repo.clone(), key.slug.clone()));
+                let programme = programme.and_then(Option::as_ref);
+                waits::of(&state, gate, programme, &key, entry, now_ms())
+            });
+        rows.push((index + 1, entry, state_word, waiting));
     }
     let out = match format {
         Format::Json => {
             let list: Vec<Value> = rows
                 .iter()
-                .map(|(position, entry, state)| {
+                .map(|(position, entry, state, waiting)| {
                     json!({
                         "position": position,
                         "ticket": entry.ticket,
@@ -421,6 +433,7 @@ pub(crate) fn bumps_command(root: Option<&Path>, format: Format) -> Result<CliOu
                         "at_ms": entry.at_ms,
                         "age_secs": now_ms().saturating_sub(entry.at_ms) / 1000,
                         "state": state,
+                        "waits": waiting.as_ref().map(waits::Shown::json),
                     })
                 })
                 .collect();
@@ -429,7 +442,7 @@ pub(crate) fn bumps_command(root: Option<&Path>, format: Format) -> Result<CliOu
         Format::Text if rows.is_empty() => "no bumps queued\n".to_string(),
         Format::Text => {
             let mut text = String::new();
-            for (position, entry, state) in &rows {
+            for (position, entry, state, waiting) in &rows {
                 let head = format!(
                     "{position}\t{}\t{}\t{}\t{state}\t",
                     entry.ticket,
@@ -438,6 +451,10 @@ pub(crate) fn bumps_command(root: Option<&Path>, format: Format) -> Result<CliOu
                 );
                 let room = COLUMNS.saturating_sub(head.chars().count());
                 text.push_str(&format!("{head}{}\n", cut(&entry.why, room.max(12))));
+                if let Some(waiting) = waiting {
+                    let room = COLUMNS.saturating_sub(WAITS_LEAD.len());
+                    text.push_str(&format!("{WAITS_LEAD}{}\n", cut(&waiting.detail, room)));
+                }
             }
             text
         }

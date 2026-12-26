@@ -9,11 +9,13 @@
 
 use super::super::capacity::warn_unreadable_want;
 use super::super::{now_unix, CliError};
+use super::cause::{Cause, Halt};
 use super::eligible::{cut_by_signal, io_error, Target};
 use super::start::{AskSeats, Start};
 use super::{main_red, CapacityAnswer, Pass, Report, Waiting};
 use greenlift_core::procs::{interrupt, LockFile};
 use greenlift_policy::policy::ClusterLauncher;
+use greenlift_programme::programme::bumps::waits::Reason;
 use greenlift_programme::programme::capacity::{self, Host, LoadGate, Priority};
 use greenlift_programme::programme::claim::ClaimKey;
 use greenlift_programme::programme::model::MapStatus;
@@ -213,14 +215,20 @@ fn start_under_lock(
                 "greenlift: another drive is starting tickets; nothing started; run again when it ends"
             );
             for pass in passes.iter_mut() {
-                pass.wait_for("another drive is starting tickets");
+                pass.wait_for(Cause::new(
+                    Reason::StartsBusy,
+                    "another drive is starting tickets",
+                ));
             }
             Walked::nothing(passes.len())
         }
         Err(error) => {
             for pass in passes.iter_mut() {
                 pass.warn(format!("could not lock {}: {error}", path.display()));
-                pass.wait_for("the starts lock could not be taken");
+                pass.wait_for(Cause::new(
+                    Reason::Other,
+                    "the starts lock could not be taken",
+                ));
             }
             Walked::nothing(passes.len())
         }
@@ -234,27 +242,11 @@ struct MapLine {
     /// The ready tickets the worktree budget admits.
     admissible: usize,
     /// Why the map starts no more tickets this walk.
-    over: Option<&'static str>,
+    over: Option<Cause>,
     /// Why the map starts no more on the Mac; the cluster still takes its
     /// tickets.
-    mac_over: Option<&'static str>,
+    mac_over: Option<Cause>,
     failure: Option<CliError>,
-}
-
-/// What ended the walk before its list did.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Halt {
-    Stopped,
-    Interrupted,
-}
-
-impl Halt {
-    pub(super) fn reason(self) -> &'static str {
-        match self {
-            Self::Stopped => "stopped: run 'greenlift orchestrator start' to lift",
-            Self::Interrupted => "interrupted",
-        }
-    }
 }
 
 /// The host as the maps' answers gave it, and the demand from outside.
@@ -274,8 +266,8 @@ pub(super) fn start_in_order(passes: &mut [&mut Pass<'_>], prepared: &[ClaimKey]
     let Some(mut view) = host_view(passes, &lines, prepared) else {
         for (pass, line) in passes.iter_mut().zip(&lines) {
             pass.wait_for(match line.failure {
-                Some(_) => "a start failed",
-                None => Halt::Interrupted.reason(),
+                Some(_) => Cause::new(Reason::CapacityUnread, "a start failed"),
+                None => Halt::Interrupted.cause(),
             });
         }
         return Walked {
@@ -297,6 +289,9 @@ pub(super) fn start_in_order(passes: &mut [&mut Pass<'_>], prepared: &[ClaimKey]
     };
     let halt = walk.start_tickets(passes);
     view.room = walk.room;
+    for pass in passes.iter_mut() {
+        pass.note_walk_end(walk.seats, halt);
+    }
     let mut walked = Walked {
         failures: Vec::new(),
         lines: walk.said,
@@ -338,11 +333,11 @@ fn ask_maps(passes: &mut [&mut Pass<'_>]) -> Vec<MapLine> {
                     line.answer = Some(answer);
                 }
                 Err(error) if cut_by_signal(&error) => {
-                    line.over = Some(Halt::Interrupted.reason());
+                    line.over = Some(Halt::Interrupted.cause());
                 }
                 Err(error) => {
                     line.failure = Some(error);
-                    line.over = Some("a start failed");
+                    line.over = Some(Cause::new(Reason::CapacityUnread, "a start failed"));
                 }
             }
         }
@@ -476,8 +471,10 @@ impl Walk {
                 return;
             }
             if !pass.has_worktree_room(line.budget.as_ref()) {
-                line.mac_over =
-                    Some("worktree budget full; see greenlift programme reap --all --dry-run");
+                line.mac_over = Some(Cause::new(
+                    Reason::WorktreeBudget,
+                    "worktree budget full; see greenlift programme reap --all --dry-run",
+                ));
                 return;
             }
         }
@@ -494,16 +491,22 @@ impl Walk {
             // What failed one launch fails its siblings': the other maps
             // go on.
             Ok(Start::Failed) => {
-                self.lines[one.map].over = Some("a launch failed; see the lines above");
+                self.lines[one.map].over = Some(Cause::new(
+                    Reason::MapFailed,
+                    "a launch failed; see the lines above",
+                ));
             }
             Ok(Start::Unconfirmed) => {
                 self.take(place);
-                self.lines[one.map].over = Some("a launch is unconfirmed; see the lines above");
+                self.lines[one.map].over = Some(Cause::new(
+                    Reason::MapFailed,
+                    "a launch is unconfirmed; see the lines above",
+                ));
             }
             Err(error) => {
                 let line = &mut self.lines[one.map];
                 line.failure = Some(error);
-                line.over = Some("a start failed");
+                line.over = Some(Cause::new(Reason::MapFailed, "a start failed"));
             }
         }
         let new = pass.report.walked(before);
@@ -542,24 +545,28 @@ fn places(count: u32) -> String {
 impl HostView {
     /// Why a map's ready ticket was not started, when neither its own map
     /// nor a halt says so.
-    fn reason(&self, priority: Priority) -> String {
+    fn reason(&self, priority: Priority) -> Cause {
         if let Some(shut) = self.load.shut() {
-            return capacity::load_shut_reason(shut);
+            return Cause::new(Reason::LoadHigh, &capacity::load_shut_reason(shut));
         }
         if self.room.left() == 0 {
-            return capacity::host_full_reason(
-                self.host.sessions.saturating_add(self.room.launched),
-                self.host.cap,
+            let sessions = self.host.sessions.saturating_add(self.room.launched);
+            return Cause::new(
+                Reason::HostFull,
+                &capacity::host_full_reason(sessions, self.host.cap),
             );
         }
         if priority == Priority::Standing && self.room.left() <= self.room.reserved() {
-            return format!(
-                "{} left for ticket demand ({})",
-                places(self.room.reserved()),
-                self.asking.join(", ")
+            return Cause::new(
+                Reason::Other,
+                &format!(
+                    "{} left for ticket demand ({})",
+                    places(self.room.reserved()),
+                    self.asking.join(", ")
+                ),
             );
         }
-        "not started; see the skipped lines above".to_string()
+        Cause::new(Reason::Other, "not started; see the skipped lines above")
     }
 }
 
@@ -581,6 +588,7 @@ impl Pass<'_> {
         let admissible = budget.as_ref().map_or(self.ready.len(), |budget| {
             budget.allowed.min(self.ready.len())
         });
+        self.note_first_budget(budget.as_ref());
         MapLine {
             answer: None,
             budget,
@@ -606,7 +614,7 @@ impl Pass<'_> {
         })
     }
 
-    fn place_of_start(&self, id: &str, free_seats: u32) -> StartPlace {
+    pub(super) fn place_of_start(&self, id: &str, free_seats: u32) -> StartPlace {
         self.placed(id).map_or(StartPlace::Mac, |ticket| {
             ticket.place_of_start(self.failed_today(id), free_seats)
         })
@@ -663,12 +671,12 @@ impl Pass<'_> {
             let unstarted = self.ready.len().saturating_sub(self.launched);
             self.record_demand(on_the_mac.min(unstarted));
         }
-        let reason = match (line.over.or(line.mac_over), halt) {
-            (Some(own), _) => own.to_string(),
-            (None, Some(halt)) => halt.reason().to_string(),
+        let cause = match (line.over.as_ref().or(line.mac_over.as_ref()), halt) {
+            (Some(own), _) => own.clone(),
+            (None, Some(halt)) => halt.cause(),
             (None, None) => view.reason(self.priority()),
         };
-        self.wait_for(&reason);
+        self.wait_for(cause);
     }
 
     /// The failure the map ends with; one after it is said, never dropped.
@@ -687,15 +695,16 @@ impl Pass<'_> {
     }
 
     /// Notes why the ready tickets not started wait, for the summary.
-    pub(super) fn wait_for(&mut self, reason: &str) {
+    pub(super) fn wait_for(&mut self, cause: Cause) {
         // `report` alone counts a dry run's starts, `self` alone an
         // unconfirmed one.
         let started = self.report.launched.max(self.launched);
         let left = self.ready.len().saturating_sub(started);
         self.report.waiting = (left > 0).then(|| Waiting {
             ready: left,
-            reason: reason.to_string(),
+            reason: cause.said.clone(),
         });
+        self.report.observed.map = Some(cause);
     }
 }
 

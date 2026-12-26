@@ -782,7 +782,12 @@ pub(crate) enum ProgrammeCommand {
     /// The bump queue, oldest first: position, ticket, who, age, state, why
     ///
     /// State is one of ready, blocked, held, closed, gone, unknown or
-    /// map-not-eligible. `no bumps queued` when empty.
+    /// map-not-eligible. `no bumps queued` when empty. Under a ready row, a
+    /// `  waits:` line says why the drive has not started it, cut to 80
+    /// columns. In JSON each row has `waits`: null, or `reason`, `detail`,
+    /// `since_ms` and `judged_ms`; when no pass judged it in the last 10
+    /// minutes, `reason` is stopped, paused, due_later or unjudged and both
+    /// times are null. Scripts read `--json`.
     Bumps {
         /// The directory holding the repositories (default: the parent of
         /// the current repository's main checkout)

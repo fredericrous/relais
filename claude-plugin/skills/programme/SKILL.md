@@ -328,6 +328,13 @@ One pass, under the programme's drive lock (a busy lock skips the pass):
   has places for (slot cap + 2, counted over every map; none while the load
   is over its limit) and starts each with `greenlift programme launch --detach`. A pass
   that finds no free slot does nothing but say why; the next tick tries again.
+  A bumped ticket that is ready and does not start says why: `bump waits <id>:
+  <reason>` in `pass.log`, `ticket_bump_waiting` in `events.jsonl` once per bump
+  and reason, and a `waits:` line under its row in `greenlift programme bumps`
+  (scripts read `--json`, field `waits`). Six hours refused by the worktree
+  budget writes `ticket_bump_stuck` and pages once; `greenlift programme reap --all`
+  is the remedy. The order does not change: the freed place goes to the next
+  ticket whose repository can use it.
   A ticket session is never a subagent: it outlives the pass and has
   its own working directory. The panel and the implementation review still
   run on every ticket; their recorded verdicts are the audit record;

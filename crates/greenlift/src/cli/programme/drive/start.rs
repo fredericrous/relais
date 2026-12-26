@@ -99,7 +99,14 @@ impl Pass<'_> {
         if bumped {
             self.report.say(format!("starting bumped {key}"));
         }
-        let started = self.start_one(&one.id, place)?;
+        let started = self.start_one(&one.id, place).inspect_err(|_| {
+            if bumped {
+                self.keep_start(&one.id, Start::Failed);
+            }
+        })?;
+        if bumped {
+            self.keep_start(&one.id, started);
+        }
         let unstarted = match started {
             Start::Launched => {
                 self.settle_bump(&one.id, room.left());
