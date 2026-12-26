@@ -28,6 +28,23 @@ pub(crate) struct Entry {
     /// revert moves back those and no ref greenlift wrote since.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) refs: Vec<String>,
+    /// The `denyAgents` values a `deny-agents:<file>` step replaces,
+    /// written before the file is, so a revert puts back exactly those.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) values: Vec<Glob>,
+}
+
+/// One `denyAgents` value the migration replaces.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Glob {
+    /// The key as git lists it.
+    pub(crate) key: String,
+    /// The value that named relais's agents.
+    pub(crate) old: String,
+    /// Whether its new spelling was in the file already, so the old one was
+    /// only removed.
+    #[serde(default)]
+    pub(crate) new_present: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -88,7 +105,15 @@ impl Journal {
                 step: step.to_string(),
                 state,
                 refs: refs.unwrap_or_default(),
+                values: Vec::new(),
             }),
+        }
+    }
+
+    /// Replace the values recorded for `step`, which [`Self::set`] made.
+    pub(crate) fn record(&mut self, step: &str, values: Vec<Glob>) {
+        if let Some(entry) = self.entries.iter_mut().find(|entry| entry.step == step) {
+            entry.values = values;
         }
     }
 

@@ -371,7 +371,8 @@ pub fn doctor(
 }
 
 /// What the relais -> greenlift rename still leaves on this machine and in
-/// this repository: relais directories `greenlift migrate` has not moved, a
+/// this repository: relais directories and greenbelay state `greenlift
+/// migrate` has not moved, or an old name that came back, a
 /// `relais.toml` that a `greenlift.toml` shadows, and `RELAIS_*` variables,
 /// which greenlift never reads. Warnings: each is a step of the rename
 /// window, not a broken install.
@@ -388,8 +389,13 @@ fn rename_findings(repo_dir: &std::path::Path) -> Vec<Finding> {
     let pending = greenlift_core::paths::home_dir()
         .ok()
         .filter(|_| !relocated)
-        .and_then(|home| crate::migrate::not_ready(&crate::migrate::Layout::under(&home)));
-    if let Some(detail) = pending {
+        .map(|home| {
+            let layout =
+                crate::migrate::Layout::under(&home).with_env(&|name| std::env::var_os(name));
+            crate::migrate::not_ready(&layout)
+        })
+        .unwrap_or_default();
+    for detail in pending {
         findings.push(Finding {
             component: "migrate",
             level: Level::Warn,
