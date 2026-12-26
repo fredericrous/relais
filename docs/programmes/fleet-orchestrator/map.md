@@ -74,6 +74,19 @@ actor.
 
 ## Handoff
 
+2026-12-26: weary-bay closed (PR #1487, merged as b314dc1d): the four wildcard
+forms flat-oyster left are answered on throwaway actors in the scratch atespace
+`wb-probe`. A deeper name over `https` or `tlsPassthrough` is refused; IPv6
+metadata and loopback literals are refused under `*`, and IPv6 names do not
+resolve on this cluster; other clients are checked like curl; a random label
+under a `*.<domain>` or `*` rule is forwarded upstream as a DNS query, so such a
+rule is a DNS channel out. Full logging was restored and the probe objects
+deleted. Nothing filed here: the `*.<domain>` DNS case is homelab follow-up
+t215 (`t215-validate-actor-egresspolicy-before-apply`, open; reused, not
+extended from this fold), and the untested name path and other ULA addresses
+are homelab follow-up `fond-quiver` (open; reused). elated-bridle closed
+2026-12-26 (the homelab actor templates mount the trust bundle).
+
 2026-12-26: icy-deer closed (PR #1481, merged as 84e941c5): nodes sharing a
 primary have one kill switch and one daily spend ceiling, through
 `FleetSwitch` in `crates/greenlift/src/shared_state/switch.rs`; the sum of the
@@ -266,13 +279,6 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   (closed; the coordinator reads the gateway log),
   [azure-shore](azure-shore-actor-denials-typed-and-loud.md),
   [sylvan-wheel](sylvan-wheel-actor-denials-feature-file.md) (were t63, t65 and t66).
-- Actor egress, probed by flat-oyster (closed 2026-12-23): the wildcard forms
-  and the CA trust are answered.
-  [elated-bridle](elated-bridle-actor-template-mounts-the-egress-trust-bundle.md)
-  (closed 2026-12-26: the homelab actor templates mount the trust bundle) is
-  done. Open follow-up from it:
-  [weary-bay](weary-bay-probe-the-wildcard-forms-left-untested.md) (the four
-  forms it left untested).
 
 ## Out of scope
 
