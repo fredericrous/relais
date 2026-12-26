@@ -108,9 +108,14 @@ impl std::fmt::Display for CutBySignal {
 
 impl std::error::Error for CutBySignal {}
 
-/// Whether `error` is a read probe a signal ended: no failure of its map.
+/// Whether `error` is a read probe or an in-process git read a signal
+/// ended: no failure of its map.
 pub(super) fn cut_by_signal(error: &CliError) -> bool {
-    matches!(error, CliError::Operational { cause, .. } if cause.is::<CutBySignal>())
+    matches!(error, CliError::Operational { cause, .. }
+        if cause.is::<CutBySignal>()
+            || cause
+                .downcast_ref::<greenlift_programme::programme::load::ProgrammeError>()
+                .is_some_and(|error| error.is_interrupted()))
 }
 
 /// The `capacity` line of `pass.log`: what the pass was answered for its
@@ -198,7 +203,10 @@ fn map_order(
             (overdue, bumped_at)
         }
         Err(error) => {
-            eprintln!("relais: {slug}: standings unread, ordered as not overdue: {error}");
+            // A signal stopped the read: the round is leaving, so say nothing.
+            if !error.is_interrupted() {
+                eprintln!("relais: {slug}: standings unread, ordered as not overdue: {error}");
+            }
             (false, None)
         }
     }
@@ -233,6 +241,8 @@ pub(super) fn eligible(
                 skipped.extend(listed.out_of_files);
                 found.extend(listed.found);
             }
+            // A signal stopped the listing: the round is leaving (t60).
+            Err(error) if error.is_interrupted() => break,
             Err(error) => problems.push(format!("{}: {error}", repo.display())),
         }
     }
@@ -251,6 +261,7 @@ pub(super) fn eligible(
     for one in found {
         let programme = match load_listed(gate, &one) {
             Ok(programme) => programme,
+            Err(error) if error.is_interrupted() => break,
             Err(error) => {
                 problems.push(format!("{}: {error}", one.dir().display()));
                 continue;

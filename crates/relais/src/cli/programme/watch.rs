@@ -394,7 +394,9 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
             }
         }
     }
-    if scope == Scope::All && args.resume {
+    // A signal ends the watch here: no root session is resumed after it.
+    let signalled = greenlift_core::procs::interrupt::pending().is_some();
+    if scope == Scope::All && args.resume && !signalled {
         // The root sessions (t21): every session the listing named is
         // judged above, never again here.
         let claimed: std::collections::BTreeSet<String> = listed

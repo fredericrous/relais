@@ -79,7 +79,7 @@ pub(super) fn read_origins(gate: &Gate, root: &Path) -> Result<Origins, Programm
             // The git dir is named so that a damaged `.git` never answers
             // with the origin of a repository around it.
             command.args(["--git-dir=.git", "remote", "get-url", "origin"]);
-            greenlift_core::procs::run_with_timeout(command, wall, None, None)
+            greenlift_core::procs::run_with_timeout(command, wall, None, super::cancel())
         })?;
         match output.ended {
             Ended::Exited(0) => {
@@ -311,7 +311,8 @@ pub(super) fn origin_view_noted(
 ) -> Result<(Option<OriginView>, Option<String>), ProgrammeError> {
     match origin_view(gate, repo) {
         Ok(view) => Ok((view, None)),
-        Err(error) if error.is_out_of_files() => Err(error),
+        // A signal answered nothing: no fallback is read for it.
+        Err(error) if error.is_out_of_files() || error.is_interrupted() => Err(error),
         Err(error) => Ok((
             None,
             Some(format!(
@@ -366,6 +367,7 @@ pub fn programmes_of(gate: &Gate, repo: &Path) -> Result<Listed, ProgrammeError>
         match state {
             Ok(state) => states.push(state),
             Err(error) if error.is_out_of_files() => out_of_files.push(path.clone()),
+            Err(error) if error.is_interrupted() => return Err(error),
             Err(_) if is_removed(path) => {} // it holds no work to miss
             Err(error) => notes.push(format!("{}: {error}; skipped", path.display())),
         }
@@ -374,7 +376,7 @@ pub fn programmes_of(gate: &Gate, repo: &Path) -> Result<Listed, ProgrammeError>
     if let Some(view) = &view {
         slugs.extend(view.slugs.iter().cloned());
     }
-    let chosen: Vec<_> = std::thread::scope(|scope| {
+    let mut chosen: Vec<_> = std::thread::scope(|scope| {
         let handles: Vec<_> = slugs
             .iter()
             .map(|slug| {
@@ -384,6 +386,13 @@ pub fn programmes_of(gate: &Gate, repo: &Path) -> Result<Listed, ProgrammeError>
             .collect();
         handles.into_iter().map(join_scoped).collect()
     });
+    // A signal answered nothing: the listing ends, with no note per slug.
+    let stopped =
+        |choice: &Result<_, ProgrammeError>| matches!(choice, Err(e) if e.is_interrupted());
+    if let Some(at) = chosen.iter().position(stopped) {
+        // `stopped` matched an error, so this returns it.
+        chosen.swap_remove(at)?;
+    }
     let settled = settle(repo, slugs.iter(), chosen);
     notes.extend(settled.notes);
     out_of_files.extend(settled.out_of_files);
@@ -487,7 +496,11 @@ pub fn locate(gate: &Gate, dir: &Path) -> Result<Located, ProgrammeError> {
 /// A located programme and where it is read from, with lines for stderr.
 pub struct Resolved {
     pub found: Found,
+    /// Lines for stderr, but for the one in `set_aside`.
     pub notes: Vec<String>,
+    /// The line naming local work set aside for origin, kept apart so a
+    /// second resolution of the same map in one command can leave it out.
+    pub set_aside: Option<String>,
 }
 
 /// Where `frontier`, `show` and `check` read a located programme from
@@ -497,7 +510,7 @@ pub struct Resolved {
 /// a `check` that passes on origin never hides the edits it did not read.
 pub fn resolve(gate: &Gate, located: &Located) -> Result<Resolved, ProgrammeError> {
     let (view, note) = origin_view_noted(gate, &located.repo)?;
-    let mut notes: Vec<String> = note.into_iter().collect();
+    let notes: Vec<String> = note.into_iter().collect();
     let state = checkout_state(gate, &located.checkout)?;
     let choice = choose(
         gate,
@@ -506,12 +519,12 @@ pub fn resolve(gate: &Gate, located: &Located) -> Result<Resolved, ProgrammeErro
         std::slice::from_ref(&state),
         view.as_ref(),
     )?;
-    if let Some(rev) = &choice.set_aside {
-        notes.push(format!(
+    let set_aside = choice.set_aside.as_ref().map(|rev| {
+        format!(
             "{}: local work older than {rev}'s last change; reading {rev} (commit or edit the files to read yours)",
             located.dir.display()
-        ));
-    }
+        )
+    });
     let files = programme_path(&located.checkout, &located.slug).join(MAP_FILE);
     let found = match choice.found {
         Some(found) => Found {
@@ -531,7 +544,11 @@ pub fn resolve(gate: &Gate, located: &Located) -> Result<Resolved, ProgrammeErro
             })
         }
     };
-    Ok(Resolved { found, notes })
+    Ok(Resolved {
+        found,
+        notes,
+        set_aside,
+    })
 }
 
 impl Found {
@@ -555,6 +572,7 @@ impl Found {
             dir: self.main_dir(),
         };
         let mut resolved = resolve(gate, &main)?;
+        resolved.notes.extend(resolved.set_aside.take());
         if !is_removed(&self.checkout) {
             resolved.notes.push(format!(
                 "{}: {error}; reading what the main checkout resolves",

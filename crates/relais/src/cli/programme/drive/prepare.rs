@@ -1,9 +1,10 @@
 //! One map of a drive, up to its starts: the gate, its lock, then the
 //! steps before them.
 
-use super::super::{checkout_of, claim_target_read, now_unix, programme_error, resolve_dir};
-use super::super::{CliError, Fetch, Loaded};
+use super::super::{checkout_of, claim_target_read, now_unix, programme_error};
+use super::super::{CliError, Loaded};
 use super::eligible::{cut_by_signal, io_error, map_file, ticket_overrides, Dues, Target};
+use super::in_process::InProcess;
 use super::main_red;
 use super::pass::{note_tripwire, read_drift_while_paused, read_parked, skip_reason, Tripwire};
 use super::queue::{Halt, Kept, Readied};
@@ -21,6 +22,7 @@ use greenlift_programme::programme::launch as session;
 use greenlift_programme::programme::load::{self, Programme, ProgrammeError};
 use greenlift_programme::programme::model::{Lane, Status};
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 /// What every map of one drive is prepared with.
 #[derive(Clone, Copy)]
@@ -106,6 +108,7 @@ pub(super) fn prepare<'a>(
         report.own_dir = own_dir_after_cut(&state_dir, slug, dir, key);
     }
     reads::check_after(gate, "the map", slug, &dir_text(dir))?;
+    let interrupted = || Some(Halt::Interrupted.reason().to_string());
     let Loaded {
         state,
         dir: programme_dir,
@@ -113,7 +116,14 @@ pub(super) fn prepare<'a>(
         paused,
         source,
         ..
-    } = claimed?;
+    } = match claimed {
+        Ok(claimed) => claimed,
+        Err(error) if cut_by_signal(&error) => {
+            report.skipped = interrupted();
+            return Ok(Readied::Skipped);
+        }
+        Err(error) => return Err(error),
+    };
     let status = map.status();
     if let Some(reason) = skip_reason(&map, paused.as_ref(), &source, slug) {
         // A pause still reads fold answers: the fold's merge paused it (f116).
@@ -131,14 +141,21 @@ pub(super) fn prepare<'a>(
         report.skipped = Some(format!("busy: another pass holds {}", lock_path.display()));
         return Ok(Readied::Skipped);
     };
+    let launch_state_dir = state_dir.clone();
     let own_dir = drive::programme_dir(&state_dir, &state.key.repo_key, slug);
     report.own_dir = Some(own_dir.clone());
     let store_path = own_dir.join("events.json");
     let events = Store::read(&store_path).map_err(io_error)?;
-    let loaded = resolve_dir(gate, &programme_dir, Fetch::LastFetch)
-        .and_then(|found| found.load(gate).map_err(programme_error));
+    let loaded = load_again(gate, &programme_dir);
     reads::check_after(gate, "the map's load", slug, &dir_text(&programme_dir))?;
-    let loaded = loaded?;
+    let loaded = match loaded {
+        Ok(loaded) => loaded,
+        Err(error) if cut_by_signal(&error) => {
+            report.skipped = interrupted();
+            return Ok(Readied::Finished(state.key.clone()));
+        }
+        Err(error) => return Err(error),
+    };
     let repo_dir = loaded.repo_dir.clone();
     if let Some(problem) = loaded.map_lane_problem() {
         let file = programme_dir.join(&problem.file);
@@ -178,6 +195,11 @@ pub(super) fn prepare<'a>(
     };
     let (parked, kept_stranded) = read_parked(gate, slug, &loaded, &events, &own_dir.join("runs"));
     reads::check_after(gate, "the branch heads", slug, &dir_text(&programme_dir))?;
+    if greenlift_core::procs::interrupt::pending().is_some() {
+        // The branch heads may be unread: nothing is concluded from them.
+        report.skipped = interrupted();
+        return Ok(Readied::Finished(state.key.clone()));
+    }
     let tickets = guard_tickets(gate, &loaded);
     reads::check_after(
         gate,
@@ -185,7 +207,14 @@ pub(super) fn prepare<'a>(
         slug,
         &dir_text(&programme_dir),
     )?;
-    let tickets = tickets.map_err(programme_error)?;
+    let tickets = match tickets.map_err(programme_error) {
+        Ok(tickets) => tickets,
+        Err(error) if cut_by_signal(&error) => {
+            report.skipped = interrupted();
+            return Ok(Readied::Finished(state.key.clone()));
+        }
+        Err(error) => return Err(error),
+    };
     let (main_red_guard, cluster) = machine_parts(&loaded, &tickets, &state.open, &state.repo);
     let guard = main_red::Guard {
         ci,
@@ -238,6 +267,14 @@ pub(super) fn prepare<'a>(
         main_red: Some(guard),
         cluster,
         report,
+        reads: Box::new(InProcess {
+            gate,
+            programme: loaded,
+            key: state.key.clone(),
+            launches: session::record::launches_dir(&launch_state_dir),
+            store,
+            dir_arg: dir_text(&programme_dir),
+        }),
     };
     let key = state.key.clone();
     let next = match pass.prepare(&repo_dir) {
@@ -260,6 +297,18 @@ pub(super) fn prepare<'a>(
         Next::Finish => Readied::Unwalked(key, held(pass, repo_dir)),
         Next::Leave => Readied::Finished(key),
     })
+}
+
+/// The map loaded again under its drive lock, from memory but for refs and
+/// status. Its notes go to stderr but for the set-aside one, which the read
+/// before the lock already printed.
+fn load_again(gate: &Gate, programme_dir: &Path) -> Result<Programme, CliError> {
+    let located = load::locate(gate, programme_dir).map_err(programme_error)?;
+    let resolved = load::resolve(gate, &located).map_err(programme_error)?;
+    for note in &resolved.notes {
+        eprintln!("relais: {note}");
+    }
+    resolved.found.load(gate).map_err(programme_error)
 }
 
 /// What the pass takes from machine.toml: the main-red guard's setting and

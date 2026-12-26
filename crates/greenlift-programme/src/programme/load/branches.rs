@@ -1,5 +1,8 @@
 use super::super::gitgate::Gate;
-use super::{answered, git_failed, git_stdout, origin_default, run_git_ended, ProgrammeError};
+use super::{
+    answered, git_failed, git_objects, git_stdout, origin_default, run_git_ended, ObjectId,
+    ProgrammeError,
+};
 use greenlift_core::procs::Ended;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -58,7 +61,7 @@ pub fn branch_plan(
                 "--",
                 "docs/plans",
             ]);
-            greenlift_core::procs::run_with_timeout(command, wall, None, None)
+            greenlift_core::procs::run_with_timeout(command, wall, None, super::cancel())
         })?;
         match output.ended {
             Ended::Exited(0) => {}
@@ -155,17 +158,8 @@ pub(super) fn ref_heads(
             &remote,
         ],
     )?;
-    let base = match origin_default(gate, repo)? {
-        // a base that does not resolve keeps every branch held
-        Some(base) => answered(git_stdout(
-            gate,
-            repo,
-            &["rev-parse", "--verify", "-q", &format!("{base}^{{commit}}")],
-        ))?
-        .map(|id| id.trim().to_string())
-        .filter(|id| !id.is_empty()),
-        None => None,
-    };
+    // a base that does not resolve keeps every branch held
+    let base = origin_default(gate, repo)?.map(|branch| branch.id);
     let mut heads = Vec::new();
     for line in printed.lines() {
         let mut fields = line.splitn(3, '\t');
@@ -183,7 +177,7 @@ pub(super) fn ref_heads(
             continue;
         }
         let merged = match &base {
-            Some(base) => branch_is_merged(gate, repo, base, tip)?,
+            Some(base) => branch_is_merged(gate, repo, base, &ObjectId::printed_in(repo, tip)?)?,
             None => false,
         };
         let committed = date
@@ -226,13 +220,16 @@ pub(super) fn ref_heads(
 pub(super) fn branch_is_merged(
     gate: &Gate,
     repo: &Path,
-    base: &str,
-    tip: &str,
+    base: &ObjectId,
+    tip: &ObjectId,
 ) -> Result<bool, ProgrammeError> {
-    let ahead = answered(git_stdout(
+    let range = format!("{}..{}", base.as_str(), tip.as_str());
+    let ahead = answered(git_objects(
         gate,
         repo,
-        &["rev-list", "--count", &format!("{base}..{tip}")],
+        &[base, tip],
+        &["rev-list", "--count", &range],
+        None,
     ))?;
     let Some(ahead) = ahead.and_then(|n| n.trim().parse::<u64>().ok()) else {
         return Ok(false);
@@ -240,15 +237,19 @@ pub(super) fn branch_is_merged(
     if ahead == 0 {
         return merged_as_second_parent(gate, repo, base, tip);
     }
-    let merged = answered(git_stdout(
+    let merged = answered(git_objects(
         gate,
         repo,
-        &["merge-tree", "--write-tree", base, tip],
+        &[base, tip],
+        &["merge-tree", "--write-tree", base.as_str(), tip.as_str()],
+        None,
     ))?;
-    let tree = answered(git_stdout(
+    let tree = answered(git_objects(
         gate,
         repo,
-        &["rev-parse", &format!("{base}^{{tree}}")],
+        &[base],
+        &["rev-parse", &format!("{}^{{tree}}", base.as_str())],
+        None,
     ))?;
     Ok(matches!((merged, tree), (Some(m), Some(t))
         if m.lines().next().map(str::trim) == Some(t.trim())))
@@ -262,18 +263,16 @@ pub(super) fn branch_is_merged(
 pub(super) fn merged_as_second_parent(
     gate: &Gate,
     repo: &Path,
-    base: &str,
-    tip: &str,
+    base: &ObjectId,
+    tip: &ObjectId,
 ) -> Result<bool, ProgrammeError> {
-    let walked = answered(git_stdout(
+    let range = format!("{}..{}", tip.as_str(), base.as_str());
+    let walked = answered(git_objects(
         gate,
         repo,
-        &[
-            "log",
-            "--first-parent",
-            "--format=%P",
-            &format!("{tip}..{base}"),
-        ],
+        &[tip, base],
+        &["log", "--first-parent", "--format=%P", &range],
+        None,
     ))?;
     let Some(walked) = walked else {
         return Ok(false);
@@ -285,5 +284,5 @@ pub(super) fn merged_as_second_parent(
     else {
         return Ok(false);
     };
-    Ok(parent != tip.trim())
+    Ok(parent != tip.as_str())
 }

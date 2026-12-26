@@ -7,10 +7,12 @@ use greenlift_programme::programme::claim;
 use greenlift_programme::programme::frontier::{
     due_mark, format_age, is_overdue, is_ready, order_frontier,
 };
+use greenlift_programme::programme::gitgate::Gate;
 use greenlift_programme::programme::load::{Programme, ProgrammeError, Source};
 use greenlift_programme::programme::model::{Lane, Status, Ticket};
+use greenlift_programme::programme::pause;
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use super::check::{resolve_dir, stderr_is_terminal};
@@ -145,19 +147,85 @@ fn counts_json(counts: &Counts) -> Value {
     })
 }
 
+/// What `frontier` lists of a loaded programme.
+pub(super) struct Frontier<'p> {
+    /// The listed tickets in the frontier's order, each with its repositories.
+    pub(super) shown: Vec<(&'p Ticket, Vec<String>)>,
+    standings: BTreeMap<String, Standing>,
+    paused: Option<pause::Held>,
+}
+
+/// Reads the frontier of `programme`: branches from git and claims from
+/// `claims` as of `now`. Prints nothing: the stderr lines of the held
+/// handoffs come back beside the result, which may be a failure.
+pub(super) fn read_frontier<'p>(
+    gate: &Gate,
+    programme: &'p Programme,
+    claims: Option<&claim::Store>,
+    now: i64,
+    today: NaiveDate,
+    listing: Listing,
+) -> (Vec<String>, Result<Frontier<'p>, ProgrammeError>) {
+    let standings = match programme.standings(gate, claims, now) {
+        Ok(standings) => standings,
+        Err(error) => return (Vec::new(), Err(error)),
+    };
+    let paused = programme.paused(gate, today);
+    let mut shown: Vec<&Ticket> = programme
+        .tickets
+        .values()
+        .filter(|ticket| match (&standings[&ticket.id], listing) {
+            (standing, _) if is_ready(standing) && paused.is_none() => true,
+            (Standing::InFlight { .. }, Listing::WithInFlight) => true,
+            (Standing::InFlight { .. }, Listing::ReadyOnly)
+            | (
+                Standing::Frontier
+                | Standing::Blocked(_)
+                | Standing::Held(_)
+                | Standing::Closed
+                | Standing::OutOfScope,
+                Listing::ReadyOnly | Listing::WithInFlight,
+            ) => false,
+        })
+        .collect();
+    order_frontier(&mut shown, |ticket| ticket.due);
+    let held = programme
+        .tickets
+        .values()
+        .filter_map(|ticket| match &standings[&ticket.id] {
+            Standing::Held(reason) => Some(handoff_held_line(&ticket.id, reason)),
+            Standing::Frontier
+            | Standing::Blocked(_)
+            | Standing::InFlight { .. }
+            | Standing::Closed
+            | Standing::OutOfScope => None,
+        })
+        .collect();
+    let shown = shown
+        .into_iter()
+        .map(|ticket| Ok((ticket, programme.repos_of(gate, ticket)?)))
+        .collect::<Result<_, ProgrammeError>>();
+    let read = shown.map(|shown| Frontier {
+        shown,
+        standings,
+        paused,
+    });
+    (held, read)
+}
+
 /// The `--json` rows of `frontier`, a queued ticket marked `bumped` (f205).
 fn frontier_rows(
-    gate: &greenlift_programme::programme::gitgate::Gate,
     programme: &Programme,
-    shown: &[(&Ticket, Option<Tip<'_>>)],
+    read: &Frontier<'_>,
     bumped: &BTreeSet<String>,
+    now: i64,
     today: NaiveDate,
-) -> Result<Vec<Value>, ProgrammeError> {
-    shown
+) -> Vec<Value> {
+    read.shown
         .iter()
-        .map(|(ticket, tip)| {
-            let repos = programme.repos_of(gate, ticket)?;
-            let mut row = ticket_json(repos, ticket, tip.as_ref(), today);
+        .map(|(ticket, repos)| {
+            let tip = tip_of(&read.standings[&ticket.id], now);
+            let mut row = ticket_json(repos.clone(), ticket, tip.as_ref(), today);
             if let (true, Some(row)) = (bumped.contains(&ticket.id), row.as_object_mut()) {
                 row.insert("bumped".to_string(), Value::Bool(true));
             }
@@ -165,7 +233,7 @@ fn frontier_rows(
             if let (Lane::Factory, Some(row)) = (lane, row.as_object_mut()) {
                 row.insert("lane".to_string(), Value::from(lane.as_str()));
             }
-            Ok(row)
+            row
         })
         .collect()
 }
@@ -183,40 +251,17 @@ pub(crate) fn frontier_command(
     }
     let programme = found.load(gate).map_err(programme_error)?;
     let now = now_unix();
-    let standings = programme
-        .standings(gate, view_store().as_ref(), now)
-        .map_err(programme_error)?;
     let today = chrono::Local::now().date_naive();
-    let paused = programme.paused(gate, today);
-    let mut shown: Vec<(&Ticket, Option<Tip<'_>>)> = programme
-        .tickets
-        .values()
-        .filter_map(|ticket| match (&standings[&ticket.id], listing) {
-            (standing, _) if is_ready(standing) && paused.is_none() => Some((ticket, None)),
-            (standing @ Standing::InFlight { .. }, Listing::WithInFlight) => {
-                Some((ticket, tip_of(standing, now)))
-            }
-            (Standing::InFlight { .. }, Listing::ReadyOnly)
-            | (
-                Standing::Frontier
-                | Standing::Blocked(_)
-                | Standing::Held(_)
-                | Standing::Closed
-                | Standing::OutOfScope,
-                Listing::ReadyOnly | Listing::WithInFlight,
-            ) => None,
-        })
-        .collect();
-    order_frontier(&mut shown, |(ticket, _)| ticket.due);
-    for ticket in programme.tickets.values() {
-        if let Standing::Held(reason) = &standings[&ticket.id] {
-            eprintln!("{}", handoff_held_line(&ticket.id, reason));
-        }
+    let (held_lines, read) =
+        read_frontier(gate, &programme, view_store().as_ref(), now, today, listing);
+    for line in &held_lines {
+        eprintln!("{line}");
     }
-    if let (true, Some(held)) = (shown.is_empty(), &paused) {
+    let read = read.map_err(programme_error)?;
+    if let (true, Some(held)) = (read.shown.is_empty(), &read.paused) {
         eprintln!("{} is paused: {}", programme.slug, held.line());
-    } else if shown.is_empty() {
-        let counts = analysis::counts(&standings);
+    } else if read.shown.is_empty() {
+        let counts = analysis::counts(&read.standings);
         let held = if counts.held > 0 {
             format!(", {} held", counts.held)
         } else {
@@ -231,23 +276,20 @@ pub(crate) fn frontier_command(
     let bumped = super::bump::queued_ids(&found.repo, &programme.slug);
     let out = match format {
         Format::Json => {
-            let rows =
-                frontier_rows(gate, &programme, &shown, &bumped, today).map_err(programme_error)?;
+            let rows = frontier_rows(&programme, &read, &bumped, now, today);
             format!("{}\n", Value::Array(rows))
         }
         Format::Text => {
             let width = terminal_width();
             let mut text = String::new();
-            for (ticket, tip) in &shown {
+            for (ticket, repos) in &read.shown {
+                let tip = tip_of(&read.standings[&ticket.id], now);
                 let prefix = format!(
                     "{}\t{}/{}\t{}\t",
                     ticket.id,
                     ticket.kind.as_str(),
                     ticket.mode.as_str(),
-                    programme
-                        .repos_of(gate, ticket)
-                        .map_err(programme_error)?
-                        .join(",")
+                    repos.join(",")
                 );
                 // Under --all every line has five fields: a ready ticket's
                 // fifth is empty, so `cut` and `awk` see one shape.
