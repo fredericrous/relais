@@ -382,6 +382,16 @@ fn an_inplace_marker_is_refused() {
         "{:?}",
         lines.err
     );
+    // The remedy works with any binary: a hand step, not a `resume` that the
+    // greenlift binary would not apply to `relais-inplace/`.
+    assert!(
+        lines
+            .err
+            .iter()
+            .any(|line| line.contains("delete") && line.contains("run-9.json")),
+        "{:?}",
+        lines.err
+    );
 }
 
 #[test]
