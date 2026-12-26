@@ -3921,7 +3921,7 @@ impl World {
 #[test]
 fn a_hung_git_grep_files_no_repair_and_the_next_drive_files_it() {
     let world = World::red_main("red-hang");
-    world.git_that("grep\\ *", "exec sleep 60");
+    world.git_that("*grep\\ -l\\ *", "exec sleep 60");
     let dir = world.map_dir();
     let started = Instant::now();
     let out = world
@@ -3958,7 +3958,7 @@ fn a_git_show_that_fails_is_not_read_as_no_repair_ticket() {
     .expect("follow-up");
     world.commit("a repair ticket");
     world.git_that(
-        "show\\ origin/main:docs/programmes/follow-ups/*",
+        "*show\\ origin/main:docs/programmes/follow-ups/*",
         "echo 'fatal: boom' >&2; exit 128",
     );
     let out = world.drive(&[]);
