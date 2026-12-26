@@ -508,6 +508,8 @@ continued on the existing `prog/` branches.
 
 2026-12-26: folded murky-guava (PR #1375, closed; no change to the verification profile, decided by agent per ADR-0080). Filed proud-ember (cycle gates share one host slot, `afk`). The main checkout's fast-forward is hidden-chess (open), not refiled. Nothing in Not yet specified or Out of scope changed.
 
+2026-12-26: folded cool-heron (PR #1412). Filed daring-beach (relaunch's wait ends on a signal without a word, `afk`) and nice-fiddle (relaunch SIGINT tests need the signal reset, `afk`); added the 2026-12-26 occurrence to hushy-mural. Nothing in Not yet specified or Out of scope changed.
+
 ## Not yet specified
 
 None.

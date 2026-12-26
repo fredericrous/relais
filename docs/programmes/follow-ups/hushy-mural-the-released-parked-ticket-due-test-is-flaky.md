@@ -18,6 +18,8 @@ release, this is a bug in relais and not only in the test.
 It failed twice more on `main` on ubuntu-latest on 2026-12-25 (jobs
 160251702210 and 160290130724), now at line 1632.
 
+Again on 2026-12-26: job 160409081581, `programme_drive.rs:1636`.
+
 ## Look at
 
 - `crates/relais/tests/programme_drive.rs:1608`, the failing assertion.
