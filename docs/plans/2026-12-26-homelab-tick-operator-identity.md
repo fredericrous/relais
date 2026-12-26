@@ -185,13 +185,22 @@ Confirm with a `SELECT` that it is gone.
   decided-by: agent (ADR-0080).
 - 2026-12-26: a pod binding is required, so a token minted by hand without
   `--bound-object-kind Pod` is not an operator. decided-by: agent (ADR-0080).
-- 2026-12-26 (implementation): the Verification line "the minted task token
-  reaches the pod on stdin (`kubectl exec -i`)" is superseded. Every caller of
-  the check, the task included, gets its token as a projected volume of its own
-  throwaway pod (audience `relais-primary`, 600 s, bound to that pod), so no
-  token is minted, held by the Mac or piped through `kubectl`. The token
-  appears only in `wget`'s argv inside that one-container pod, which ends with
-  the run. `kubectl exec -i` was also dropped because it hung without a
-  terminal. decided-by: agent (ADR-0080).
+- 2026-12-26 (implementation): the Verification sentence "The minted task
+  token reaches the pod on stdin (`kubectl exec -i`), never in a pod spec, an
+  argument or the output" is superseded. Each in-cluster caller of the check,
+  the task included, gets its token as a projected volume of its own throwaway
+  pod (audience `relais-primary`, 600 s, bound to that pod), so no token is
+  minted, held by the Mac or piped through `kubectl`. The token is in `wget`'s
+  argv inside that one-container pod, which ends with the run, and never in a
+  pod spec or the output. `kubectl exec -i` was also dropped: it hung when run
+  without a terminal. decided-by: agent (ADR-0080).
+- 2026-12-26 (implementation): the check as built goes beyond the script
+  contract above. A fourth caller, the Mac, calls `fleet_control` on the 8081
+  door with its client certificate (`--no-mac` skips it). Two more lines read
+  back the persisted sentinel beat and spend, so a full run has 15 lines (14
+  with `--no-mac`), not twelve. The tick and Mac lines expect a status and a
+  result tag (`200 done`). Exit 3 also covers a failed cleanup, and 130 or 143
+  a signal. The pods are created with `kubectl apply`.
+  decided-by: agent (ADR-0080).
 
 <!-- panel: repos=relais,relais-fabric,homelab adds=contract reviewers=backend,lang:rust,platform,tui,unix,architect,po,codex body-sha=6c3cb5481468 -->
