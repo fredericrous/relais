@@ -181,10 +181,13 @@ met: the build time after a one-line edit, and the size of the largest file.
   Its `blocked_by` names only tickets on this map, so the order is held in
   those two tickets and here, not in raw-fabric's `blocked_by`.
 - windy-kelp is closed (PR #1355): skills 0.39.0 is released with #168, and grh
-  0.16.21 pins it for both the skills tarball and `retro-weekly`. This machine's
-  grh is not upgraded yet, so [fluent-coyote](fluent-coyote-this-machine-s-grh-upgrades-to-0-16-21-and-reins.md)
-  (afk) upgrades it and runs `grh install greengate workflow`; raw-fabric waits
-  for it.
+  0.16.21 pins it for both the skills tarball and `retro-weekly`.
+- Folded from [fluent-coyote](fluent-coyote-this-machine-s-grh-upgrades-to-0-16-21-and-reins.md)
+  (PR #1380, merged 2026-12-24): this machine runs grh 0.16.21, and its
+  `sweep.py` and `retro-weekly` are the skills 0.39.0 copies, which read both
+  names. raw-fabric no longer waits on it. Three locally edited files grh skips
+  (`worktree-task/SKILL.md`, `tag-release/SKILL.md`, `browser-check.md`) are
+  left to the skills repository's open follow-ups t37.
 - Lessons: a slot-quiet host is not a quiet host; read the load, not only the
   slots. relais read fmt/clippy verdicts as absent on split runs; read the
   run's logs before deciding.
@@ -212,4 +215,5 @@ met: the build time after a one-line edit, and the size of the largest file.
 - [Reconcile the dotfiles source with live machine config](../follow-ups/nutmeg-vessel-reconcile-dotfiles-source-with-live-machine-conf.md): past the Destination; dotfiles and this machine's live settings, not the relais crates.
 - [Bring the live chezmoi checkout to main](../follow-ups/weary-stork-bring-live-chezmoi-checkout-to-main.md): past the Destination; the machine's chezmoi checkout, not the relais crates.
 - [Hint for skipped marked files in grh install](../follow-ups/obtuse-cub-grh-install-hint-for-skipped-marked-files.md): past the Destination; a grh summary line, not the workspace split. grh has no follow-ups map, so the ticket sits in this one.
+- Reconciling this machine's three locally edited skill files with skills 0.39.0: the skills repository's follow-ups t37 (reused, `tag-release` added); past the Destination, which names no skills content.
 - retro-weekly install under a scratch `HOME` replaces the login session's launchd job: filed as `wet-gannet` in the skills repository's follow-ups map; past the Destination, which names no skills behaviour.
