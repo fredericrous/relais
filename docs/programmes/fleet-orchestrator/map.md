@@ -1,6 +1,7 @@
 +++
 status = "approved"
 approved = "2026-12-06"
+lane = "factory"
 +++
 # Fleet orchestrator
 
