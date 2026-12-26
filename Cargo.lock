@@ -373,6 +373,7 @@ dependencies = [
  "chrono",
  "clap",
  "greenharness-slots",
+ "greenlift",
  "greenlift-admission",
  "greenlift-core",
  "greenlift-ledger",

@@ -15,9 +15,10 @@ use std::collections::BTreeSet;
 use chrono::NaiveDate;
 
 pub use rules::{
-    held, repo_key, resolve_session, Claim, ClaimKey, ClaimRecord, Contest, Elsewhere, Hold,
-    Holder, Kind, Next, Pick, ProgrammeState, ReadyTicket, Resolution, SessionClaim, SessionClaims,
-    Unreadable, FUTURE_SKEW_SECS, UNPARSEABLE_HOLD_SECS, WORK_HOLD_SECS,
+    held, repo_key, resolve_session, shared_repo_key, Claim, ClaimKey, ClaimRecord, Contest,
+    Elsewhere, Hold, Holder, Kind, Next, Pick, ProgrammeState, ReadyTicket, Resolution,
+    SessionClaim, SessionClaims, Unreadable, FUTURE_SKEW_SECS, UNPARSEABLE_HOLD_SECS,
+    WORK_HOLD_SECS,
 };
 pub use store::{
     now_unix, Acquired, ClaimError, Event, LockState, Pass, Released, SlugLock, Store, Taken,
@@ -297,6 +298,7 @@ mod tests {
                 repo_key: repo_key(Path::new(repo)),
                 slug: slug.into(),
             },
+            shared_repo_key: None,
             ready,
             open,
             closed: BTreeSet::new(),

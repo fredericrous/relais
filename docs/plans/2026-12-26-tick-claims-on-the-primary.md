@@ -117,12 +117,12 @@ Two ticks that share a primary start each ready ticket once. A node on
 
 ## Phases
 
-- [ ] Phase 1 — the shared key: `crates/greenlift-programme/src/programme/claim/rules.rs`,
+- [x] Phase 1 — the shared key: `crates/greenlift-programme/src/programme/claim/rules.rs`,
   `crates/greenlift-programme/src/programme/load.rs`,
   `crates/greenlift/src/shared_state/node.rs`,
   `crates/greenlift/src/cli/programme/claim_cli.rs`,
   `crates/greenlift/src/cli/programme/holders.rs`
-- [ ] Phase 2 — the tick's rules as a library, with the test the ticket names:
+- [x] Phase 2 — the tick's rules as a library, with the test the ticket names:
   `crates/greenlift/src/shared_state/tick.rs`,
   `crates/greenlift/src/shared_state/node.rs`,
   `crates/greenlift/tests/fleet_claim.rs`, `crates/greenlift/Cargo.toml` (the test

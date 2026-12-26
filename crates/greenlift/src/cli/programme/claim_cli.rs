@@ -1,6 +1,7 @@
 //! The claim plumbing the claiming commands share: the writing session, the claim store, and the lines a refused claim prints.
 
 use crate::cli::outcome::{CliError, CliOutcome};
+use greenlift::shared_state::Selection;
 use greenlift_programme::programme::analysis::{Holder, Standing};
 use greenlift_programme::programme::claim;
 use greenlift_programme::programme::drive;
@@ -334,6 +335,11 @@ pub(super) fn programme_state(
         .standings(gate, Some(store), now)
         .map_err(programme_error)?;
     let key = programme.claim_key(gate).map_err(programme_error)?;
+    // Only a shared primary asks for it: a local node makes no git call more.
+    let shared_repo_key = match crate::cli::ctx::selected_state() {
+        Selection::Local => None,
+        Selection::External => programme.shared_repo_key(gate).map_err(programme_error)?,
+    };
     let mut ready: Vec<&Ticket> =
         greenlift_programme::programme::frontier::ready_tickets(&programme, &standings).collect();
     order_frontier(&mut ready, |ticket| ticket.due);
@@ -357,6 +363,7 @@ pub(super) fn programme_state(
         repo_path: programme.repo_dir.display().to_string(),
         slug: programme.slug.clone(),
         key,
+        shared_repo_key,
         ready: ready
             .into_iter()
             .filter(|_| runnable)

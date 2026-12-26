@@ -247,6 +247,16 @@ impl Contest {
     }
 }
 
+/// The key every node computes for one repository, however its checkout
+/// reaches the forge: `<owner>:<name>` of `origin`, in lower case. The host,
+/// user, port and URL form are left out, since two names for one forge would
+/// otherwise start a ticket twice. `None` when the URL names no owner and
+/// repository. A segment holds no `/`, so neither does the key.
+pub fn shared_repo_key(origin_url: &str) -> Option<String> {
+    let remote = crate::programme::stranded::forge::parse_remote(origin_url).ok()?;
+    Some(format!("{}:{}", remote.owner, remote.name).to_ascii_lowercase())
+}
+
 /// A ready ticket, as selection sees it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReadyTicket {
@@ -265,6 +275,10 @@ pub struct ProgrammeState {
     pub repo_path: String,
     pub slug: String,
     pub key: ClaimKey,
+    /// The repository's key on a shared primary ([`shared_repo_key`]); `None`
+    /// when `origin` is missing or names no owner and repository, and on a
+    /// node whose shared state is local, which never reads it.
+    pub shared_repo_key: Option<String>,
     /// Open tickets with every blocker closed and no branch, in frontier order.
     pub ready: Vec<ReadyTicket>,
     /// Every open ticket, by id, with its name.

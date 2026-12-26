@@ -173,11 +173,25 @@ pub(super) fn take_ticket(
 ) -> Result<Result<claim::Taken, claim::ClaimError>, CliError> {
     store.forget_ended(session).map_err(claim_io)?;
     let holder = greenlift::shared_state::Principal::operator(session.to_string());
+    let Some(node) = greenlift::shared_state::node::seat_holder(
+        shared.selection(),
+        greenlift_core::procs::host_name(),
+    ) else {
+        return Err(crate::cli::ctx::node_error(
+            "claiming the ticket",
+            NodeError::Shared(greenlift::shared_state::SharedStateError::Refused {
+                reason: "this host has no usable name to claim under on a shared primary"
+                    .to_string(),
+            }),
+        ));
+    };
     let taken = greenlift::shared_state::node::claim_ticket(
         shared,
         store,
         &greenlift::shared_state::TicketClaim {
             key: &state.key,
+            shared_key: state.shared_repo_key.as_deref(),
+            node: &node.id,
             closed: &state.closed,
             id,
             holder: &holder,

@@ -10,6 +10,8 @@ use std::sync::OnceLock;
 
 use std::time::Duration;
 
+use greenlift_core::procs::Ended;
+
 use super::gitgate::Gate;
 
 use super::analysis;
@@ -594,6 +596,30 @@ impl Programme {
             repo_key: claim::repo_key(&common),
             slug: self.slug.clone(),
         })
+    }
+
+    /// The repository's key on a shared primary ([`shared_repo_key_at`]).
+    pub fn shared_repo_key(&self, gate: &Gate) -> Result<Option<String>, ProgrammeError> {
+        shared_repo_key_at(gate, &self.repo_dir)
+    }
+}
+
+/// [`claim::shared_repo_key`] of the `origin` of the repository at `repo`:
+/// `None` when it has no `origin` or one that does not parse. A git that
+/// fails is an error, never `None`.
+pub fn shared_repo_key_at(gate: &Gate, repo: &Path) -> Result<Option<String>, ProgrammeError> {
+    let output = git::run_git_ended(gate, repo, |wall| {
+        let mut command = greenlift_core::git::git_command(repo);
+        command.args(["remote", "get-url", "origin"]);
+        greenlift_core::procs::run_with_timeout(command, wall, None, cancel())
+    })?;
+    match output.ended {
+        Ended::Exited(0) => Ok(claim::shared_repo_key(&output.stdout)),
+        // No remote of that name.
+        Ended::Exited(2) => Ok(None),
+        Ended::Exited(_) | Ended::TimedOut | Ended::Cancelled | Ended::Signalled => {
+            Err(git::git_failed(repo, &output))
+        }
     }
 }
 

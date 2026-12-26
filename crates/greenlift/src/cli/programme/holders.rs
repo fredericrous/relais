@@ -3,12 +3,16 @@
 //! with this node's programme claim files. It fetches nothing, writes
 //! nothing and prompts nothing.
 
+use std::collections::BTreeMap;
 use std::io::IsTerminal;
+use std::path::Path;
 use std::time::Duration;
 
 use chrono::{DateTime, SecondsFormat};
 use greenlift::shared_state::node::{holds_within, local_holds};
-use greenlift::shared_state::{Hold, HoldKind, Holds, ResourceId, SharedStateError};
+use greenlift::shared_state::{Hold, HoldKind, Holds, ResourceId, Selection, SharedStateError};
+use greenlift_programme::programme::gitgate::Gate;
+use greenlift_programme::programme::load::shared_repo_key_at;
 use serde_json::{json, Value};
 
 use super::super::decision_record::print_error_object;
@@ -215,6 +219,45 @@ fn filled(mut primary: Hold, claim: &Hold) -> Hold {
     primary
 }
 
+/// Each claim file's path key with its repository's shared key. A repository
+/// whose origin names none, or cannot be read (said on stderr), keeps its
+/// path key.
+fn shared_keys(repos: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+    let gate = Gate::for_open_files();
+    repos
+        .iter()
+        .filter_map(
+            |(path_key, repo)| match shared_repo_key_at(&gate, Path::new(repo)) {
+                Ok(shared) => shared.map(|shared| (path_key.clone(), shared)),
+                Err(error) => {
+                    eprintln!(
+                        "greenlift: warning: could not read the origin of {}: {}",
+                        escaped(repo),
+                        escaped(&error.to_string())
+                    );
+                    None
+                }
+            },
+        )
+        .collect()
+}
+
+/// The claim files' ticket holds, named as the primary names them, so
+/// [`merge`] pairs the two.
+fn under_shared_keys(claims: Vec<Hold>, keys: &BTreeMap<String, String>) -> Vec<Hold> {
+    claims
+        .into_iter()
+        .map(|mut hold| {
+            if let ResourceId::Ticket { repo_key, .. } = &mut hold.resource {
+                if let Some(shared) = keys.get(repo_key) {
+                    repo_key.clone_from(shared);
+                }
+            }
+            hold
+        })
+        .collect()
+}
+
 /// The resource without its kind, which has a column of its own.
 fn key(resource: &ResourceId) -> String {
     match resource {
@@ -349,7 +392,11 @@ fn gather(format: Format) -> Result<CliOutcome, CliError> {
             escaped(name)
         );
     }
-    let view = merge(holds_within(&state, HOLDS_WAIT), local.holds);
+    let claims = match state.selection() {
+        Selection::Local => local.holds,
+        Selection::External => under_shared_keys(local.holds, &shared_keys(&local.repos)),
+    };
+    let view = merge(holds_within(&state, HOLDS_WAIT), claims);
     for conflict in &view.conflicts {
         eprintln!("greenlift: warning: conflict: {conflict}");
     }
@@ -394,6 +441,16 @@ mod tests {
             },
             Principal::operator(holder),
         )
+    }
+
+    #[test]
+    fn a_claim_file_under_the_shared_key_merges_with_the_primarys_row() {
+        let shared = BTreeMap::from([("r".to_string(), "owner:name".to_string())]);
+        let claims = under_shared_keys(vec![ticket("t1", "one")], &shared);
+        let primary = under_shared_keys(vec![ticket("t1", "one")], &shared);
+        let view = merge(Ok(Holds::new(primary, true)), claims);
+        assert_eq!(view.rows.len(), 1, "{view:?}");
+        assert_eq!(key(&view.rows[0].hold.resource), "owner:name/s/t1");
     }
 
     #[test]

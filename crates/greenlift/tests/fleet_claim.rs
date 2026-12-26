@@ -1,0 +1,537 @@
+//! Two ticks that share a primary start each ready ticket once: two claim
+//! stores in two directories, one `FakeState`, a Mac host and a cluster
+//! host.
+
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use greenlift::shared_state::fake::FakeState;
+use greenlift::shared_state::node::{claim_ticket, within};
+use greenlift::shared_state::tick::{
+    hand_over, placement, read_row, release, renew, HandOver, Handed, HostKind, PeerSeats,
+    Placement, Release, Renewal, RowChange, StartQuestion, TicketRef,
+};
+use greenlift::shared_state::{
+    FleetRow, Launched, LocalState, NodeBeat, Principal, Shared, SharedState, SharedStateError,
+    TicketClaim, TicketGrant, UtcDay,
+};
+use greenlift_core::test_support::{temp_dir, TempDir};
+use greenlift_programme::programme::claim::{ClaimKey, Contest, Store, Taken};
+use greenlift_programme::programme::gitgate::Gate;
+use greenlift_programme::programme::load::shared_repo_key_at;
+use greenlift_programme::programme::model::Place;
+use greenlift_programme::programme::place::Candidate;
+
+const SHARED_KEY: &str = "owner:homelab";
+const REPO: &str = "homelab";
+const SLUG: &str = "prog";
+const NOW: i64 = 1_800_000_000;
+const PAST_THE_HOLD: i64 = 31 * 60;
+
+#[derive(Clone, Copy)]
+struct Ticket {
+    id: &'static str,
+    place: Option<Place>,
+    two_repos: bool,
+}
+
+const fn ticket(id: &'static str) -> Ticket {
+    Ticket {
+        id,
+        place: None,
+        two_repos: false,
+    }
+}
+
+struct Node {
+    name: &'static str,
+    host: HostKind,
+    seats: u32,
+    store: Store,
+    dir: TempDir,
+}
+
+impl Node {
+    fn new(test: &str, name: &'static str, host: HostKind, seats: u32) -> Self {
+        let dir = temp_dir(&format!("fleet-claim-{test}-{name}"));
+        Self {
+            name,
+            host,
+            seats,
+            store: Store::in_state_dir(&dir),
+            dir,
+        }
+    }
+
+    fn mac(test: &str) -> Self {
+        Self::new(test, "mac", HostKind::Mac, 0)
+    }
+
+    fn cluster(test: &str, seats: u32) -> Self {
+        Self::new(test, "homelab", HostKind::Cluster, seats)
+    }
+
+    fn key(&self) -> ClaimKey {
+        ClaimKey {
+            repo_key: format!("path-of-{}", self.name),
+            slug: SLUG.into(),
+        }
+    }
+
+    fn launchers(&self) -> BTreeMap<String, ()> {
+        match self.host {
+            HostKind::Mac => BTreeMap::new(),
+            HostKind::Cluster => BTreeMap::from([(REPO.to_string(), ())]),
+        }
+    }
+
+    fn beat(&self, state: &dyn SharedState) -> Result<(), SharedStateError> {
+        state.beat_node(&NodeBeat {
+            node: self.name.into(),
+            free_seats: self.seats,
+            repos: self.launchers().into_keys().collect(),
+        })?;
+        Ok(())
+    }
+
+    fn claim(&self, state: &dyn SharedState, id: &str, session: &str) -> TicketGrant {
+        claim_ticket(
+            state,
+            &self.store,
+            &TicketClaim {
+                key: &self.key(),
+                shared_key: Some(SHARED_KEY),
+                node: self.name,
+                closed: &BTreeSet::new(),
+                id,
+                holder: &Principal::operator(session),
+                repo_display: "/r",
+                contest: Contest::Refuse,
+                now: NOW,
+            },
+        )
+        .expect("answered")
+    }
+
+    /// One pass: what this node launched, as `(ticket, session)`.
+    fn tick(
+        &self,
+        state: &dyn SharedState,
+        tickets: &[Ticket],
+    ) -> Result<Vec<(&'static str, String)>, SharedStateError> {
+        self.beat(state)?;
+        let mut peers = PeerSeats::fresh(&state.fleet_nodes()?, self.name);
+        let launchers = self.launchers();
+        let other = [REPO.to_string(), "relais".to_string()];
+        let mut seats = self.seats;
+        let mut launched = Vec::new();
+        for ticket in tickets {
+            let (row, now) = rows_of(state, ticket.id)?;
+            let question = StartQuestion {
+                ticket: Candidate {
+                    place: ticket.place,
+                    map_repo: REPO,
+                    repos: ticket.two_repos.then_some(&other[..]),
+                    launchers: &launchers,
+                },
+                row: row.as_ref(),
+                node: self.name,
+                now,
+                today: day_of(now),
+                failed_here: false,
+                free_seats: seats,
+            };
+            if placement(self.host, &question, &mut peers) != Placement::Here {
+                continue;
+            }
+            let driver = format!("driver-{}", self.name);
+            if !matches!(
+                self.claim(state, ticket.id, &driver).taken,
+                Taken::Claimed { .. }
+            ) {
+                continue;
+            }
+            let session = format!("{}-{}", self.name, ticket.id);
+            let handed = hand_over(
+                state,
+                &HandOver {
+                    ticket: &shared(ticket.id),
+                    node: self.name,
+                    driver: &driver,
+                    session: &session,
+                    launched: Launched::Tick,
+                },
+            )?;
+            if matches!(handed, Handed::Written(_)) {
+                seats = seats.saturating_sub(1);
+                launched.push((ticket.id, session));
+            }
+        }
+        Ok(launched)
+    }
+}
+
+fn shared(id: &str) -> TicketRef {
+    TicketRef {
+        repo_key: SHARED_KEY.into(),
+        slug: SLUG.into(),
+        id: id.into(),
+    }
+}
+
+/// The ticket's row and the primary's clock.
+fn rows_of(state: &dyn SharedState, id: &str) -> Result<(Option<FleetRow>, i64), SharedStateError> {
+    let now = match state.fleet_nodes()? {
+        Shared::Shared(nodes) => nodes.now,
+        Shared::NodeDecides => NOW,
+    };
+    Ok(match read_row(state, &shared(id))? {
+        Shared::Shared(row) => (row, now),
+        Shared::NodeDecides => (None, now),
+    })
+}
+
+fn day_of(now: i64) -> UtcDay {
+    let text = chrono::DateTime::from_timestamp(now, 0)
+        .expect("a time")
+        .format("%Y-%m-%d")
+        .to_string();
+    UtcDay::parse(&text).expect("a day")
+}
+
+fn row(state: &dyn SharedState, id: &str) -> FleetRow {
+    rows_of(state, id).expect("read").0.expect("a row")
+}
+
+fn ids(launched: &[(&'static str, String)]) -> Vec<&'static str> {
+    launched.iter().map(|(id, _)| *id).collect()
+}
+
+#[test]
+fn two_ticks_start_each_ready_ticket_once_and_the_mac_leaves_only_what_the_peer_takes() {
+    let state = FakeState::new();
+    let mac = Node::mac("once");
+    let cluster = Node::cluster("once", 1);
+    let tickets = [
+        ticket("eligible"),
+        ticket("past-the-seats"),
+        Ticket {
+            place: Some(Place::Mac),
+            ..ticket("mac-only")
+        },
+        Ticket {
+            two_repos: true,
+            ..ticket("two-repos")
+        },
+    ];
+    cluster.beat(&state).expect("beat");
+
+    let on_mac = mac.tick(&state, &tickets).expect("mac");
+    let on_cluster = cluster.tick(&state, &tickets).expect("cluster");
+    assert_eq!(ids(&on_mac), ["past-the-seats", "mac-only", "two-repos"]);
+    assert_eq!(ids(&on_cluster), ["eligible"]);
+
+    assert!(mac.tick(&state, &tickets).expect("mac again").is_empty());
+    assert!(cluster.tick(&state, &tickets).expect("again").is_empty());
+}
+
+#[test]
+fn a_beat_past_180_seconds_leaves_nothing_to_the_peer() {
+    for (age, mac_starts) in [(180, 0), (181, 1)] {
+        let state = FakeState::new();
+        let mac = Node::mac("stale");
+        let cluster = Node::cluster("stale", 1);
+        cluster.beat(&state).expect("beat");
+        state.advance(age);
+        let launched = mac.tick(&state, &[ticket("t1")]).expect("mac");
+        assert_eq!(launched.len(), mac_starts, "a beat {age} s old");
+    }
+}
+
+#[test]
+fn a_tick_whose_state_is_unreachable_starts_nothing() {
+    let state = FakeState::new();
+    let mac = Node::mac("down");
+    state.set_degraded(Some("network down"));
+    let answer = mac.tick(&state, &[ticket("t1")]);
+    assert!(
+        matches!(answer, Err(SharedStateError::Unreachable { .. })),
+        "{answer:?}"
+    );
+    assert!(mac.store.records(&mac.key()).expect("records").is_empty());
+}
+
+fn git(dir: &Path, args: &[&str]) {
+    let done = greenlift_core::git::git_command(dir)
+        .args(args)
+        .output()
+        .expect("git runs");
+    assert!(done.status.success(), "git {args:?}: {done:?}");
+}
+
+/// A new repository under `node`'s directory.
+fn checkout_of(node: &Node) -> PathBuf {
+    let checkout = node.dir.join("checkout");
+    std::fs::create_dir_all(&checkout).expect("checkout");
+    git(&checkout, &["init", "--quiet"]);
+    checkout
+}
+
+#[test]
+fn two_checkouts_of_one_repository_claim_one_ticket_under_one_key() {
+    let state = FakeState::new();
+    let mac = Node::mac("key");
+    let cluster = Node::cluster("key", 1);
+    let gate = Gate::new(2);
+    let key_of = |node: &Node, url: &str| {
+        let checkout = checkout_of(node);
+        assert_eq!(
+            shared_repo_key_at(&gate, &checkout).expect("no origin"),
+            None
+        );
+        git(&checkout, &["remote", "add", "origin", url]);
+        shared_repo_key_at(&gate, &checkout)
+            .expect("read")
+            .expect("a key")
+    };
+    let ssh = key_of(&mac, "git@forge.example:Owner/HomeLab.git");
+    let https = key_of(&cluster, "https://other.example:8443/owner/homelab");
+    assert_eq!(ssh, SHARED_KEY);
+    assert_eq!(https, SHARED_KEY);
+    assert!(shared_repo_key_at(&gate, &mac.dir.join("absent")).is_err());
+
+    assert!(matches!(
+        mac.claim(&state, "t1", "one").taken,
+        Taken::Claimed { .. }
+    ));
+    assert!(matches!(
+        cluster.claim(&state, "t1", "two").taken,
+        Taken::Refused { .. }
+    ));
+}
+
+#[test]
+fn a_shared_state_with_no_shared_key_is_refused_with_the_next_command() {
+    let state = FakeState::new();
+    let mac = Node::mac("nokey");
+    let checkout = checkout_of(&mac);
+    let display = checkout.display().to_string();
+    let refusal = |verb: &str| {
+        let answer = claim_ticket(
+            &state,
+            &mac.store,
+            &TicketClaim {
+                key: &mac.key(),
+                shared_key: None,
+                node: mac.name,
+                closed: &BTreeSet::new(),
+                id: "t1",
+                holder: &Principal::operator("s"),
+                repo_display: &display,
+                contest: Contest::Refuse,
+                now: NOW,
+            },
+        );
+        let said = answer.expect_err("refused").to_string();
+        assert!(
+            said.contains(&format!(
+                "next: git -C {display} remote {verb} origin <url>"
+            )),
+            "{said}"
+        );
+    };
+    refusal("add");
+    git(&checkout, &["remote", "add", "origin", "/somewhere"]);
+    refusal("set-url");
+}
+
+#[test]
+fn a_claim_on_a_row_another_node_ran_is_given_back_and_names_it() {
+    let state = FakeState::new();
+    let mac = Node::mac("ran");
+    let cluster = Node::cluster("ran", 1);
+    cluster.tick(&state, &[ticket("t1")]).expect("cluster");
+    state.advance(PAST_THE_HOLD);
+
+    let grant = mac.claim(&state, "t1", "mine");
+    let launch = grant.launched_by.expect("named");
+    assert_eq!(
+        (launch.node.as_str(), launch.session.as_str()),
+        ("homelab", "homelab-t1")
+    );
+    assert!(grant.lease.is_none());
+    assert!(row(&state, "t1").hold.is_none(), "given back");
+    // The node that launched it is not refused.
+    assert!(cluster.claim(&state, "t1", "again").launched_by.is_none());
+}
+
+#[test]
+fn a_peer_that_runs_inside_the_hand_over_leaves_nothing_spawned() {
+    let state = FakeState::new();
+    let mac = Node::mac("race");
+    mac.claim(&state, "t1", "driver-mac");
+    state.after_next_release(|state| {
+        let cluster = Node::cluster("race", 1);
+        let launched = cluster.tick(state, &[ticket("t1")]).expect("peer");
+        assert_eq!(ids(&launched), ["t1"]);
+        let done = release(
+            state,
+            &shared("t1"),
+            "homelab",
+            "homelab-t1",
+            RowChange::Keep,
+        );
+        assert_eq!(done.expect("peer releases"), Release::Released);
+    });
+
+    let handed = hand_over(
+        &state,
+        &HandOver {
+            ticket: &shared("t1"),
+            node: "mac",
+            driver: "driver-mac",
+            session: "mac-t1",
+            launched: Launched::Hand,
+        },
+    )
+    .expect("answered");
+    assert!(matches!(handed, Handed::RanElsewhere(_)), "{handed:?}");
+    let row = row(&state, "t1");
+    assert!(row.hold.is_none());
+    let record = row.written.expect("the peer's row stands").record;
+    assert_eq!(record.node, "homelab");
+    assert_eq!(record.session.as_deref(), Some("homelab-t1"));
+}
+
+#[test]
+fn a_session_that_ended_unfolded_is_not_started_by_the_peer() {
+    let state = FakeState::new();
+    let mac = Node::mac("unfolded");
+    let cluster = Node::cluster("unfolded", 1);
+    let on_cluster = cluster.tick(&state, &[ticket("t1")]).expect("cluster");
+    assert_eq!(ids(&on_cluster), ["t1"]);
+    state.advance(PAST_THE_HOLD);
+    assert!(mac.tick(&state, &[ticket("t1")]).expect("mac").is_empty());
+}
+
+#[test]
+fn a_failed_cluster_start_goes_to_the_mac_and_not_the_cluster_that_day() {
+    let state = FakeState::new();
+    let mac = Node::mac("failed");
+    let cluster = Node::cluster("failed", 2);
+    cluster.tick(&state, &[ticket("t1")]).expect("cluster");
+    let today = day_of(NOW);
+    let done = release(
+        &state,
+        &shared("t1"),
+        "homelab",
+        "homelab-t1",
+        RowChange::ClusterFailed(today),
+    );
+    assert_eq!(done.expect("released"), Release::Released);
+    let record = row(&state, "t1").written.expect("written").record;
+    assert_eq!(record.session, None);
+    assert_eq!(record.cluster_failed_on, Some(today));
+
+    assert!(cluster
+        .tick(&state, &[ticket("t1")])
+        .expect("cluster")
+        .is_empty());
+    assert_eq!(
+        ids(&mac.tick(&state, &[ticket("t1")]).expect("mac")),
+        ["t1"]
+    );
+    let record = row(&state, "t1").written.expect("written").record;
+    assert_eq!(record.cluster_failed_on, Some(today), "the day is kept");
+}
+
+#[test]
+fn a_renewal_claims_an_unheld_row_and_says_a_lost_one() {
+    let state = FakeState::new();
+    let t1 = shared("t1");
+    let renewal =
+        |session: &str| renew(&state, &t1, "mac", session, Launched::Tick).expect("answered");
+    assert_eq!(renewal("old"), Renewal::Claimed);
+    let record = row(&state, "t1").written.expect("written").record;
+    assert_eq!(record.session.as_deref(), Some("old"));
+    state.advance(PAST_THE_HOLD);
+    assert_eq!(renewal("old"), Renewal::Renewed);
+    assert_eq!(
+        renewal("other"),
+        Renewal::Lost {
+            holder: Principal::operator("old")
+        }
+    );
+    // Another session's release changes nothing.
+    let not_mine = release(&state, &t1, "mac", "other", RowChange::ClearSession);
+    assert_eq!(not_mine.expect("answered"), Release::NotHeld);
+    assert!(row(&state, "t1").hold.is_some());
+}
+
+#[test]
+fn a_release_is_bounded_and_clears_a_session_that_never_ran() {
+    let fake = FakeState::new();
+    let mac = Node::mac("bounded");
+    mac.tick(&fake, &[ticket("t1")]).expect("mac");
+    let state: Arc<dyn SharedState> = Arc::new(fake.clone());
+    let done = within(&state, Duration::from_secs(5), |state| {
+        release(
+            state,
+            &shared("t1"),
+            "mac",
+            "mac-t1",
+            RowChange::ClearSession,
+        )
+    });
+    assert_eq!(done.expect("in time").expect("released"), Release::Released);
+    let row = row(&fake, "t1");
+    assert!(row.hold.is_none());
+    assert_eq!(row.written.expect("written").record.session, None);
+}
+
+#[test]
+fn under_a_local_state_every_rule_changes_nothing() {
+    let state = LocalState::new();
+    let t1 = shared("t1");
+    assert_eq!(
+        renew(&state, &t1, "mac", "s", Launched::Tick).expect("renew"),
+        Renewal::NodeDecides
+    );
+    assert_eq!(
+        release(&state, &t1, "mac", "s", RowChange::ClearSession).expect("release"),
+        Release::NodeDecides
+    );
+    let over = HandOver {
+        ticket: &t1,
+        node: "mac",
+        driver: "d",
+        session: "s",
+        launched: Launched::Tick,
+    };
+    assert_eq!(
+        hand_over(&state, &over).expect("hand-over"),
+        Handed::NodeDecides
+    );
+    let mut peers = PeerSeats::fresh(&state.fleet_nodes().expect("nodes"), "mac");
+    let launchers: BTreeMap<String, ()> = BTreeMap::new();
+    let question = StartQuestion {
+        ticket: Candidate {
+            place: None,
+            map_repo: REPO,
+            repos: None,
+            launchers: &launchers,
+        },
+        row: None,
+        node: "mac",
+        now: NOW,
+        today: day_of(NOW),
+        failed_here: false,
+        free_seats: 0,
+    };
+    for host in [HostKind::Mac, HostKind::Cluster] {
+        assert_eq!(placement(host, &question, &mut peers), Placement::Here);
+    }
+}
