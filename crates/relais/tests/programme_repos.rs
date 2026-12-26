@@ -934,6 +934,14 @@ fn a_cluster_launch_waits_for_a_held_repository_too() {
         } else {
             assert_eq!(code, 0, "{stdout}{stderr}");
             assert!(stdout.contains("DONE 1"), "{stdout}{stderr}");
+            let record = std::fs::read_dir(world.base.join("state/launches"))
+                .expect("launches")
+                .map(|entry| entry.expect("entry").path())
+                .find(|path| path.to_string_lossy().ends_with(".launch.json"))
+                .expect("a launch record");
+            let record = std::fs::read_to_string(record).expect("record");
+            let record: serde_json::Value = serde_json::from_str(&record).expect("json");
+            assert_eq!(record["cluster"], true, "{record}");
         }
     }
 }
@@ -958,7 +966,11 @@ fn a_signal_ends_the_wait_for_a_repository_with_nothing_claimed() {
         assert!(began.elapsed().as_secs() < 30, "{stderr}");
         assert_eq!(code, expected, "{stdout}{stderr}");
         assert!(
-            stderr.contains("t1 not launched: interrupted; nothing was claimed"),
+            stderr.contains("t1 not launched: interrupted; no session was started"),
+            "{stderr}"
+        );
+        assert!(
+            stderr.contains("or give the ticket back: relais programme release p t1"),
             "{stderr}"
         );
         assert_no_session(&world, &stderr);
@@ -1050,6 +1062,22 @@ fn a_pause_set_during_the_wait_starts_nothing() {
     assert_eq!(code, 8, "{stdout}{stderr}");
     assert!(stderr.contains("p is paused: "), "{stderr}");
     assert!(stderr.contains("released the claim of"), "{stderr}");
+    assert_no_session(&world, &stderr);
+}
+
+/// Approved, the map is the tick's.
+#[test]
+fn an_approval_during_the_wait_starts_nothing() {
+    let (world, alpha) = hand_world("wait-approve");
+    let dir = alpha.join("docs/programmes/p");
+    let dir = dir.to_string_lossy();
+    claimed(&world, &dir);
+    let launch = ["launch", "p", "t1", "--dir", &dir, "--driver", DRIVER];
+    let (code, stdout, stderr) = during_the_wait(&world, &alpha, &launch, Lock::LetGo, |_| {
+        commit_and_push(&alpha, &[("map", APPROVED)]);
+    });
+    assert_eq!(code, 8, "{stdout}{stderr}");
+    assert!(stderr.contains("p is driven by the tick"), "{stderr}");
     assert_no_session(&world, &stderr);
 }
 

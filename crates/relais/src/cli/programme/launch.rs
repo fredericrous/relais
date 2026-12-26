@@ -420,6 +420,35 @@ fn seat_refusal(
     say_no_place(args, target, &reason, &facts).map(Some)
 }
 
+/// The way out of a launch the driver does not ask for again.
+fn give_back(args: &LaunchArgs<'_>, id: &str, driver: &str) -> String {
+    format!(
+        "or give the ticket back: relais programme release {} {id}{} --session {driver}",
+        args.slug,
+        dir_argument(args.dir)
+    )
+}
+
+/// What a launch says when its repositories could not be held: why, and for
+/// one that may be free soon the retry. A driver still holds the ticket, so it
+/// reads how to give it back; a caller with its own retry gives it back itself.
+fn unmet_lines(
+    args: &LaunchArgs<'_>,
+    id: &str,
+    driver: &str,
+    unmet: &super::repos::Unmet,
+) -> Vec<String> {
+    use super::repos::Unmet;
+    let mut lines = vec![format!("relais: {id} not launched: {}", unmet.line())];
+    if matches!(unmet, Unmet::InUse(_) | Unmet::Later(..)) {
+        lines.push(format!("next: {}", retry_as_given(args, id, driver)));
+        if args.retry.is_none() {
+            lines.push(give_back(args, id, driver));
+        }
+    }
+    lines
+}
+
 /// Says that a launch found no place, how to retry and how to give the
 /// ticket back: the driver keeps its claim.
 fn say_no_place(
@@ -433,13 +462,7 @@ fn say_no_place(
         target.repo, target.slug, target.id
     );
     eprintln!("next: {}", retry_as_given(args, target.id, &target.driver));
-    eprintln!(
-        "or give the ticket back: relais programme release {} {}{} --session {}",
-        target.slug,
-        target.id,
-        dir_argument(args.dir),
-        target.driver
-    );
+    eprintln!("{}", give_back(args, target.id, &target.driver));
     if args.format == Format::Json {
         super::print_stdout(&format!("{facts}\n"))?;
     }
@@ -544,8 +567,8 @@ fn launch(args: &LaunchArgs<'_>, cap: HostCap) -> Result<CliOutcome, CliError> {
             Err(refused) => return Ok(refused),
         },
     };
-    // Nothing read before a wait is trusted after it: a pause, a closure or a
-    // stop set meanwhile still starts nothing.
+    // Read again after a wait: a pause, an approval that hands the map to the
+    // tick, a closure or a stop set meanwhile still starts nothing.
     if repositories.waited || waited_for_place {
         let again = claim_target(gate, slug, dir, &target.store, now_unix())?;
         if let Some(held) = again.paused {
@@ -558,6 +581,11 @@ fn launch(args: &LaunchArgs<'_>, cap: HostCap) -> Result<CliOutcome, CliError> {
                 &held,
                 now_unix(),
             ));
+        }
+        if super::tick_driven(&again.map)
+            && !greenlift_programme::programme::drive::permitted(slug, id)
+        {
+            return Ok(super::refuse_tick_driven(slug, &again.state, id, dir));
         }
         if !again.state.open.contains_key(id) {
             return Err(not_open(&target.repo, slug, id, &programme_dir));
@@ -657,7 +685,7 @@ fn hold_repositories(
     target: &Target<'_>,
     state_dir: &Path,
 ) -> Result<Result<Brought, CliOutcome>, CliError> {
-    use super::repos::{Asker, Cloner, Unmet};
+    use super::repos::{Asker, Cloner};
     use greenlift_core::procs::interrupt;
     let id = target.id;
     let interrupts = |error: std::io::Error| CliError::Operational {
@@ -677,15 +705,17 @@ fn hold_repositories(
         Cloner::new(state_dir, &programme.root, disk, Asker::Person).bring_back_waiting(&names);
     interrupt::stop_deferring().map_err(interrupts)?;
     if let Some(signal) = interrupt::pending() {
-        eprintln!("relais: {id} not launched: interrupted; nothing was claimed");
+        eprintln!("relais: {id} not launched: interrupted; no session was started");
+        if args.retry.is_none() {
+            eprintln!("{}", give_back(args, id, &target.driver));
+        }
         return Ok(Err(super::drive::signal_outcome(signal)));
     }
     match brought {
         Ok(held) => Ok(Ok(held)),
         Err(unmet) => {
-            eprintln!("relais: {id} not launched: {}", unmet.line());
-            if matches!(unmet, Unmet::InUse(_)) {
-                eprintln!("next: {}", retry_as_given(args, id, &target.driver));
+            for line in unmet_lines(args, id, &target.driver, &unmet) {
+                eprintln!("{line}");
             }
             Ok(Err(CliOutcome::OperationalFailure))
         }
@@ -1112,9 +1142,8 @@ mod tests {
         assert_eq!(code(None), 11);
     }
 
-    #[test]
-    fn a_refused_launch_names_the_callers_retry_else_the_launch_as_given() {
-        let mut args = LaunchArgs {
+    fn by_hand() -> LaunchArgs<'static> {
+        LaunchArgs {
             slug: "p",
             id: "t1",
             dir: None,
@@ -1126,7 +1155,39 @@ mod tests {
             detach: true,
             format: Format::Text,
             retry: None,
-        };
+        }
+    }
+
+    #[test]
+    fn a_repository_that_may_be_free_soon_gets_a_retry_and_a_way_out() {
+        use crate::cli::programme::repos::Unmet;
+        let alpha = || std::path::PathBuf::from("/r/alpha");
+        let mut args = by_hand();
+        let next = "next: relais programme launch p t1 --driver d1 --detach";
+        let back = "or give the ticket back: relais programme release p t1 --session d1";
+        for soon in [
+            Unmet::InUse(alpha()),
+            Unmet::Later(alpha(), "no room".into()),
+        ] {
+            let lines = unmet_lines(&args, "t1", "d1", &soon);
+            assert!(
+                lines[0].starts_with("relais: t1 not launched: "),
+                "{lines:?}"
+            );
+            assert_eq!(lines[1..], [next, back]);
+        }
+        // Its own line names the clone command.
+        let failed = Unmet::Failed(alpha(), "no route".into());
+        assert_eq!(unmet_lines(&args, "t1", "d1", &failed).len(), 1);
+        // The caller gives back the claim it took.
+        args.retry = Some("relais programme relaunch p t1");
+        let lines = unmet_lines(&args, "t1", "d1", &Unmet::InUse(alpha()));
+        assert_eq!(lines[1..], ["next: relais programme relaunch p t1"]);
+    }
+
+    #[test]
+    fn a_refused_launch_names_the_callers_retry_else_the_launch_as_given() {
+        let mut args = by_hand();
         let given = "relais programme launch p t1 --driver d1 --detach";
         assert_eq!(retry_as_given(&args, "t1", "d1"), given);
         args.retry = Some("relais programme relaunch p t1");

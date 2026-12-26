@@ -955,8 +955,9 @@ pub(crate) enum ProgrammeCommand {
     /// takes one of the host's places, waiting up to 60 s while another drive
     /// is starting tickets: at most 120 s of waiting, the time spent cloning
     /// not counted. `SIGINT` or `SIGTERM` ends either wait with nothing
-    /// started. A pause, a closed ticket or the kill switch set during a wait
-    /// starts nothing. With no place nothing is launched, the driver keeps its
+    /// started, exit 130 or 143. A pause, an approval, a closed ticket or the
+    /// kill switch set during a wait starts nothing. `--cluster` waits for the
+    /// repository only, and takes a cluster seat instead of a place. With no place nothing is launched, the driver keeps its
     /// claim, and it exits 3 naming why on stderr with a `next:` retry:
     /// `host_full` (the cap is taken), `load_high` (the load is over its
     /// limit) or `starts_busy` (the wait ran out).

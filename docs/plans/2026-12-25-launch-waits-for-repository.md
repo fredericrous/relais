@@ -117,7 +117,9 @@ exits 1 every time and `t2.started` never appears; with nothing forced, 31 of
 | --- | --- | --- |
 | before: `launch t2` with the lock held elsewhere, 3 times | exit 1, t2 never starts | exit 1, 3 of 3 |
 | before: 60 worlds, 8 at a time, 3 launches each | refusals | 31 of 180 |
-| the new integration test without the fix | red | red with the wait set to zero: all 6 `wait` tests; with the re-reads off, the pause, close and `relaunch` kill-switch tests |
+| the new integration test without the fix | red | before the rebase: red with the wait set to zero, and the `relaunch` kill-switch test red with its re-read off. On the rebased tree, 2026-12-26: all 8 `wait` tests red with the wait set to zero; with the programme not read again, the pause, approval, close and paused cluster tests |
+| `launch --cluster` with the lock held, then let go | the actor starts, recorded `cluster`; paused meanwhile, nothing starts | as expected: exit 0 and `"cluster": true`; exit 8, no session |
+| the rebased tree, 2026-12-26 | the launch, relaunch and repository tests pass, and the clear test | 39, 19 and 33 pass; the clear file's 14 pass, then the clear test 3 times more, 6.9 to 10.5 s; the load figures above are from before the rebase |
 | the same 60 worlds, 8 at a time, after | none refused | 0 of 180 refused |
 | 24 worlds at a time, after | no repository refusal; claim-lock timeouts counted | no repository refusal; 16 of 180 ended on the claim lock's 2 s bound |
 | the clear test 200 times in a row beside a CPU load | 200 pass; time per run no worse than before (7.3 to 8.6 s) | 222 of 222 passed beside a CPU load, host load 18 to 50 at the end of each batch, at most 25.4 s; interleaved on a calmer host: 9.7 s before, 10.1 s after, means of 8 runs each; then 36 of 36 on the test as reviewed, host load 52 |
@@ -155,6 +157,12 @@ Revert the commit: a launch tries once again.
 - 2026-12-26: the wait tests start the command with SIGINT and SIGTERM at their
   default, because a run in the background inherits SIGINT ignored, and there
   the signal test failed every time.
+- 2026-12-26: the review of the rebased tree added three behaviours. An approval
+  during a wait hands the map to the tick, so the launch is refused as it is
+  before the wait. A launch that ends on a held repository or a signal also says
+  how to give the ticket back, since the driver still holds it. The interrupt
+  line says `no session was started`, not `nothing was claimed`, which read as if
+  the ticket were free. decided-by: agent (ADR-0080).
 
 ## Outcome
 
