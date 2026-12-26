@@ -12,3 +12,10 @@ Part of [The Rust repositories take the mode job](https://github.com/fredericrou
 ## Code review
 
 - relais: backend, lang:python, platform (unix, tui left out: CI scripts, no command a person types)
+
+## Implementation review
+
+- implementation-review: approve-with-changes, then the same on the Delta; every finding fixed, the last (a missing evidence row) in the canonical plan's Outcome. 212k tokens, 200 s.
+- backend: approve-with-changes twice; four resolved. deliberate: an older commit's re-run becomes the newest baseline (labels only, next save corrects it; goes to greengate); a failed save hides the ids in the status (the run summary lists them). 131k, 119 s.
+- lang:python: approve-with-changes twice; four resolved. deliberate: a non-string `result` in `JOBS` raises `TypeError` (GitHub never sends one, and the join still fails and posts `failure`). 89k, 49 s.
+- platform: approve-with-changes twice; both resolved. deliberate: the same re-run limit. 101k, 87 s.
