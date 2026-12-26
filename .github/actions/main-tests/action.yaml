@@ -4,7 +4,7 @@
 # test `new since <sha>` or `still failing since <sha>` against main's previous
 # run.
 #
-# Who calls it: each rnd Rust repository's ci.yaml, pinned by commit SHA; relais
+# Who calls it: each rnd Rust repository's ci.yaml, pinned by commit SHA; greenlift
 # itself by local path (`uses: ./.github/actions/main-tests`) after a checkout.
 # The calling job needs every test job, runs with `if: always()` on a push to
 # main only, and holds `statuses: write`.

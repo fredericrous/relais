@@ -161,18 +161,19 @@ jobs:
         timeout-minutes: 3
         env:
           GH_TOKEN: ${{ github.token }}
-          GREENLIFT: "0.125.0"
-          GREENLIFT_SHA256: ba7682bd55ca4b85f5cacbafe653ede929ec0810c4ba472d45ebd2d8d679b7fa
+          # A published release, named as it shipped: relais until 0.126.0.
+          RELAIS: "0.125.0"
+          RELAIS_SHA256: ba7682bd55ca4b85f5cacbafe653ede929ec0810c4ba472d45ebd2d8d679b7fa
         run: |
-          name="greenlift-$GREENLIFT-x86_64-unknown-linux-gnu"
-          gh release download "v$GREENLIFT" --repo fredericrous/relais \
+          name="relais-$RELAIS-x86_64-unknown-linux-gnu"
+          gh release download "v$RELAIS" --repo fredericrous/relais \
             --pattern "$name.tar.gz" --dir "$RUNNER_TEMP"
-          echo "$GREENLIFT_SHA256  $RUNNER_TEMP/$name.tar.gz" | sha256sum -c -
+          echo "$RELAIS_SHA256  $RUNNER_TEMP/$name.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/$name.tar.gz" -C "$RUNNER_TEMP"
           # The mode step fetched main at depth 1, which cuts its history here.
           git fetch -q --no-tags --unshallow origin '+refs/heads/main:refs/remotes/origin/main' \
             '+refs/programmes/ids/*:refs/programmes/ids/*'
-          scripts/check-programmes.sh "$RUNNER_TEMP/$name/greenlift"
+          scripts/check-programmes.sh "$RUNNER_TEMP/$name/relais"
       - id: pushgate
         if: steps.mode.outputs.full == 'false'
         uses: greenharness/greensummit@9a54c1db68fc641e123f91fbb98a715bba5474ab # v2.0.0
