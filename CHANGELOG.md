@@ -8,6 +8,16 @@ missing here.
 
 ## Unreleased
 
+## v0.126.0
+
+A probe that a drive pass or a reap ends at its wall, or on a signal, no longer leaves a `git` process running: relais now runs it in a session of its own and ends every process of that session (each `git` is asked first, so that it removes its lock files, and killed 500 ms later), while a ticket session that was launched keeps running. If something is still left after 2 s, the timeout error names its pids.
+
+`relais programme launch` and `relaunch` now wait up to 60 seconds when a removal or another start is using the same repository, instead of starting nothing right away, so several tickets of one repository can be launched at the same moment. A pause, an approval that hands the map to the tick, a closed ticket or the kill switch set during the wait still starts nothing, and Ctrl-C ends the wait at once.
+
+A drive round takes about a third less time and makes well under half the git calls (34 maps: 622 s and 6149 calls before, 427 s and 2582 after). A pass reads its launches and its frontier in its own process from the programme it loaded, where it ran `relais programme launches` and `frontier` and loaded the map again in each, and git reads that name objects by id are asked once per drive. A signal still ends those reads at once, a panic while one map is prepared fails that map alone, and a note on local work set aside is printed once per pass.
+
+relais is now greenlift: the binary, the crate, every `RELAIS_*` variable (now `GREENLIFT_*`, and the old ones are not read), `~/.config/greenlift` and `~/.local/state/greenlift`, `refs/greenlift/*`, the plugin `greenlift@greenlift-local`, the `mcp__greenlift__*` tools and the `greenlift:begin`/`end` markers. A machine that ran relais moves once with `greenlift migrate` (journalled, refused with what to fix while relais is at work, `--revert [<step>...]` undoes it by name), before any other greenlift command; `doctor` says what is left. `greenlift install` replaces what relais installed: its `relais hook` entries, its marked blocks and its plugin. A repository's `relais.toml` is still read when it has no `greenlift.toml`. The release archives are `greenlift-<version>-<target>`; the Homebrew tap is not updated until the formula moves.
+
 ## v0.125.0
 
 The git reads a drive pass makes itself now share 300 s for each map (`RELAIS_DRIVE_READS_WALL_SECS` sets 1 to 86400), where only each call was bounded. A map whose reads run past it fails with `programme git reads: timed out` and the command to time them by hand, `drive` exits 1, and the next map runs.
