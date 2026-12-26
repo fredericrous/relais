@@ -79,7 +79,7 @@ The name rows do **not** test the address filter. The `node-local-dns` Corefile 
 
 ### 3. Clients other than curl: checked like curl
 
-Under **wide-https**, with the bundle variables set: curl (HTTP/2), Python `urllib` (and a raw Python socket speaking HTTP/1.1), Node `fetch` and `git ls-remote` completed, and each left a `leg":"mitm"` line with its method and path. With the four variables unset they all failed certificate verification (curl 60, `CERTIFICATE_VERIFY_FAILED`, `UNABLE_TO_VERIFY_LEAF_SIGNATURE`, git exit 128). `openssl s_client` reports `Verify return code: 21` and carries on: trust is the client's choice, but its traffic still ends at the gateway. Under **wide-pass** they completed with or without the variables.
+Under **wide-https**, with the bundle variables set: curl (HTTP/2), Python `urllib`, Node `fetch` and `git ls-remote` completed, and each left a `leg":"mitm"` line with its method and path. A raw Python socket speaking HTTP/1.1, given the bundle by path, also completed and left a `mitm` line; it was not run without the bundle. With the four variables unset, curl, `urllib`, Node and git all failed certificate verification (curl 60, `CERTIFICATE_VERIFY_FAILED`, `UNABLE_TO_VERIFY_LEAF_SIGNATURE`, git exit 128). `openssl s_client` reports `Verify return code: 21` and carries on: trust is the client's choice, but its traffic still ends at the gateway. Under **wide-pass** those four completed with or without the variables.
 
 Malformed or unusual clients, all under `*`:
 
@@ -103,7 +103,7 @@ Malformed or unusual clients, all under `*`:
 | `<r>.<r>.203-0-113-77.nip.io`, `<r>.198-51-100-7.sslip.io` under an exact-suffix policy | NXDOMAIN | none |
 | The same two under `*` | answered | the full name |
 
-Two limits on this evidence. The four actors resumed from one golden snapshot, so they drew the same "random" labels: only the first query of each name shows forwarding upstream, and the later ones are often answered from the node cache (`aa`). And the four actors sat on three worker pods, so the "none" rows rest on counts: two two-label queries a round, matching the two `*` actors. The relay's decision itself is the actor's NXDOMAIN.
+Two limits on this evidence. The four actors resumed from one golden snapshot, so they drew the same "random" labels: only a query logged without `aa` shows forwarding upstream, and most repeats were answered from the node cache (`aa`). And the four actors sat on three worker pods, so the "none" rows rest on counts: two two-label queries a round, matching the two `*` actors. The relay's decision itself is the actor's NXDOMAIN.
 
 Example: `10.244.3.16:42965 - 12661 "NULL IN wbqftsoravrq.203-0-113-77.nip.io. udp 50 false 512" NOERROR`. The sandbox's DNS relay (`internal/atunnel/dns` at v1.1.0) forwards any query type but AXFR and IXFR when the name matches a host pattern of any rule, whatever the rule's protocol or port. So a wildcard rule lets an actor send data in a name to that zone's server, and `*` to any server. The gateway logs nothing for it, and `node-local-dns` logs the worker pod's IP, not the actor. No homelab actor policy holds a wildcard today (`scripts/substrate/relais-actor/egress-policy.yaml` names two exact hosts).
 
