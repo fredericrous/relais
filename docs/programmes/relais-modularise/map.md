@@ -130,6 +130,13 @@ met: the build time after a one-line edit, and the size of the largest file.
   [urban-timber](urban-timber-repository-and-formula-move-to-greenlift.md), [raw-fabric](raw-fabric-this-machine-switches-to-greenlift.md) (hitl), [yellow-sail](yellow-sail-fleet-committed-names-follow-greenlift.md),
   [genial-violin](genial-violin-homelab-and-fabric-names-follow-greenlift.md) and [acid-garden](acid-garden-census-at-zero-and-old-reads-removed.md)
   ([t34](t34-chart-tool-rename-window.md)).
+- Repository move (urban-timber, PR #1494, 2026-12-26): the repository is
+  `greenharness/greenlift`, v0.126.2 was built from it, and the tap carries
+  `Formula/greenlift.rb` (`greenlift` plus a copied `relais`). Filed from its
+  answer: [sharp-hazel](sharp-hazel-consumers-repoint-uses-lines-to-greenharness-gre.md)
+  (consumers' `uses:` lines) and [jazzy-copper](jazzy-copper-fabric-bump-script-follows-the-greenlift-crate-p.md)
+  (fabric's bump script)
+  ([urban-timber](urban-timber-repository-and-formula-move-to-greenlift.md)).
 
 ## Handoff
 

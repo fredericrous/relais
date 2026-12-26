@@ -23,6 +23,8 @@ Again on 2026-12-26: job 160409081581, `programme_drive.rs:1636`.
 Again on 2026-12-25 on PR #1415 (t68), job 160262730945 (run 51838210297,
 attempt 1); the rerun was green.
 
+Again on main's ubuntu CI after v0.126.2 (twice, 2026-12-26); the rerun was green.
+
 ## Look at
 
 - `crates/relais/tests/programme_drive.rs:1608`, the failing assertion.
