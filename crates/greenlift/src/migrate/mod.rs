@@ -2,22 +2,27 @@
 //! (the rename window's step 2, relais-modularise t34). Under a lock, it
 //! moves the config and state directories (a symlink left at each old
 //! path), removes a stale socket, renames every checkout's `refs/relais/*`
-//! to `refs/greenlift/*` and sets relais's launchd job aside. It refuses,
+//! to `refs/greenlift/*`, sets relais's launchd job aside, moves
+//! greenbelay's ticket-owner records and rewrites the `denyAgents` globs in
+//! the global git config. It refuses,
 //! moving nothing, while relais may still be at work, naming each fix. Each
 //! step is journalled before and after it acts, so a stopped run is
 //! finished by the next one, and `--revert [<step>…]` undoes steps by name.
 
+mod globs;
 mod journal;
+mod leftovers;
 mod steps;
 
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use journal::{EntryState, Journal};
+use journal::{Entry, EntryState, Journal};
+pub use leftovers::not_ready;
 pub(crate) use steps::Step;
 
-/// Where the migration reads and writes, all under one home directory.
+/// Where the migration reads and writes.
 #[derive(Debug, Clone)]
 pub struct Layout {
     pub old_config: PathBuf,
@@ -34,11 +39,19 @@ pub struct Layout {
     /// The `launchctl` to run and the domain its job lives in.
     pub launchctl: PathBuf,
     pub domain: String,
+    /// What `~` means in a git config file's include paths.
+    pub home: PathBuf,
+    /// greenbelay's ticket-owner directory.
+    pub owners: PathBuf,
+    /// The global git config files, whose includes are walked too.
+    pub git_configs: Vec<PathBuf>,
 }
 
 impl Layout {
     /// The layout under `home`, with this machine's `launchctl`
-    /// (`GREENLIFT_LAUNCHCTL` replaces it, as for `install`).
+    /// (`GREENLIFT_LAUNCHCTL` replaces it, as for `install`). Every path it
+    /// names stays inside `home`; [`Self::with_env`] follows the variables
+    /// that move greenbelay's and git's files.
     pub fn under(home: &Path) -> Self {
         let state_root = home.join(".local").join("state");
         Self {
@@ -55,8 +68,44 @@ impl Layout {
             saved_plist: state_root.join(format!("greenlift-migrate.{}.plist", steps::OLD_LABEL)),
             launchctl: crate::install::watcher::launchctl(),
             domain: crate::install::watcher::domain(),
+            home: home.to_path_buf(),
+            owners: owners_in(&home.join(".claude")),
+            git_configs: vec![
+                home.join(".gitconfig"),
+                home.join(".config").join("git").join("config"),
+            ],
         }
     }
+
+    /// The owner directory and git config files as greenbelay and git
+    /// resolve them: `CLAUDE_CONFIG_DIR`, `GIT_CONFIG_GLOBAL` (which
+    /// replaces both default files, and names none when empty) and
+    /// `XDG_CONFIG_HOME`. Each is made absolute, so a journalled step names
+    /// the same place from any directory.
+    pub fn with_env(mut self, env: &dyn Fn(&str) -> Option<OsString>) -> Self {
+        let absolute = |value: OsString| {
+            let path = PathBuf::from(value);
+            std::path::absolute(&path).unwrap_or(path)
+        };
+        let set = |name: &str| env(name).filter(|value| !value.is_empty()).map(absolute);
+        if let Some(claude) = set("CLAUDE_CONFIG_DIR") {
+            self.owners = owners_in(&claude);
+        }
+        if let Some(global) = env("GIT_CONFIG_GLOBAL") {
+            self.git_configs = if global.is_empty() {
+                Vec::new()
+            } else {
+                vec![absolute(global)]
+            };
+        } else if let Some(xdg) = set("XDG_CONFIG_HOME") {
+            self.git_configs = vec![self.home.join(".gitconfig"), xdg.join("git").join("config")];
+        }
+        self
+    }
+}
+
+fn owners_in(claude: &Path) -> PathBuf {
+    claude.join("greenbelay").join("owners").join("ticket")
 }
 
 /// Whether the command acts or only says what it would do.
@@ -421,27 +470,8 @@ fn plan(
 ) -> (Vec<Step>, Vec<Refusal>) {
     let mut refusals = Vec::new();
     let mut planned = Vec::new();
-    for (step, old, new) in [
-        (Step::ConfigDir, &layout.old_config, &layout.new_config),
-        (Step::StateDir, &layout.old_state, &layout.new_state),
-    ] {
-        if done(journal, &step) {
-            continue;
-        }
-        let journalled = journal.entry(&step.name()).is_some();
-        if !steps::is_real_dir(old) && !journalled {
-            continue;
-        }
-        if !journalled && (new.exists() || steps::is_symlink(new)) {
-            refusals.push(refusal(
-                format!("{} already exists beside {}", new.display(), old.display()),
-                format!(
-                    "greenlift ran before the migration and made {}: move it aside, or remove it if it holds nothing you need",
-                    new.display()
-                ),
-            ));
-        }
-        planned.push(step);
+    for step in [Step::ConfigDir, Step::StateDir] {
+        plan_dir(layout, journal, step, &mut planned, &mut refusals);
     }
     if !done(journal, &Step::Socket)
         && (steps::stale_socket(layout).is_some() || journal.entry(&Step::Socket.name()).is_some())
@@ -512,6 +542,12 @@ fn plan(
     {
         planned.push(Step::Launchd);
     }
+    for step in leftovers::owner_steps(layout, journal) {
+        plan_dir(layout, journal, step, &mut planned, &mut refusals);
+    }
+    let (mut glob_steps, mut glob_refusals) = leftovers::plan_globs(layout, journal);
+    planned.append(&mut glob_steps);
+    refusals.append(&mut glob_refusals);
     // relais may be at work only where there is something left to move:
     // on a migrated machine, greenlift's own live state is not relais's.
     if !planned.is_empty() {
@@ -526,6 +562,46 @@ fn plan(
         refusals = live;
     }
     (planned, refusals)
+}
+
+/// The old and new directory of a step that moves one.
+fn dirs(layout: &Layout, step: &Step) -> Option<(PathBuf, PathBuf)> {
+    match step {
+        Step::ConfigDir => Some((layout.old_config.clone(), layout.new_config.clone())),
+        Step::StateDir => Some((layout.old_state.clone(), layout.new_state.clone())),
+        Step::OwnerRecords(dir) => Some((dir.join("relais"), dir.join("greenlift"))),
+        Step::Socket | Step::Refs(_) | Step::Launchd | Step::DenyAgents(_) => None,
+    }
+}
+
+/// Plan one directory's move, or refuse it.
+fn plan_dir(
+    layout: &Layout,
+    journal: &Journal,
+    step: Step,
+    planned: &mut Vec<Step>,
+    refusals: &mut Vec<Refusal>,
+) {
+    let Some((old, new)) = dirs(layout, &step) else {
+        return;
+    };
+    let journalled = journal.entry(&step.name()).is_some();
+    if journalled && steps::is_real_dir(&old) && steps::is_real_dir(&new) {
+        refusals.push(leftovers::both_directories(&old, &new));
+    }
+    if done(journal, &step) || (!steps::is_real_dir(&old) && !journalled) {
+        return;
+    }
+    if !journalled && (new.exists() || steps::is_symlink(&new)) {
+        refusals.push(refusal(
+            format!("{} already exists beside {}", new.display(), old.display()),
+            format!(
+                "greenlift ran before the migration and made {}: move it aside, or remove it if it holds nothing you need",
+                new.display()
+            ),
+        ));
+    }
+    planned.push(step);
 }
 
 /// What a step moves.
@@ -553,6 +629,12 @@ fn describe(layout: &Layout, step: &Step) -> String {
             steps::OLD_LABEL,
             layout.plist.display()
         ),
+        Step::OwnerRecords(dir) => format!(
+            "{} -> {} (symlink left)",
+            dir.join("relais").display(),
+            dir.join("greenlift").display()
+        ),
+        Step::DenyAgents(file) => format!("relais globs -> greenlift globs in {}", file.display()),
     }
 }
 
@@ -581,6 +663,14 @@ fn describe_revert(layout: &Layout, step: &Step) -> String {
             layout.plist.display(),
             steps::OLD_LABEL
         ),
+        Step::OwnerRecords(dir) => format!(
+            "{} -> {} (symlink removed)",
+            dir.join("greenlift").display(),
+            dir.join("relais").display()
+        ),
+        Step::DenyAgents(file) => {
+            format!("the recorded globs put back in {}", file.display())
+        }
     }
 }
 
@@ -588,7 +678,7 @@ fn describe_revert(layout: &Layout, step: &Step) -> String {
 const AFTER: [&str; 5] = [
     "next, not done by migrate:",
     "  greenlift install    (updates the hook entries and the plugin)",
-    "  chezmoi apply",
+    "  chezmoi update",
     "  restart every Claude Code session",
     "  greenlift orchestrator start",
 ];
@@ -626,6 +716,17 @@ fn migrate(
                 step.name(),
                 describe(layout, step)
             ));
+            if let Step::DenyAgents(file) = step {
+                // An unreadable file is among the refusals below.
+                let current = globs::read(file, &layout.home).unwrap_or_default();
+                let recorded = journal
+                    .entry(&step.name())
+                    .map(|entry| entry.values.as_slice())
+                    .unwrap_or_default();
+                for glob in globs::records(recorded, &current) {
+                    sink.out(&globs::change_line(&glob));
+                }
+            }
         }
     }
     if !refusals.is_empty() {
@@ -641,15 +742,18 @@ fn migrate(
     let mut finished = Vec::new();
     for step in planned {
         let name = step.name();
-        let result = intend(layout, &mut journal, &step)
-            .and_then(|refs| apply(layout, &step, &refs))
-            .and_then(|()| {
-                journal.set(&name, EntryState::Done, None);
-                journal.save(&layout.journal)
-            });
+        let result = intend(layout, &mut journal, &step).and_then(|entry| {
+            apply(layout, &step, &entry)?;
+            journal.set(&name, EntryState::Done, None);
+            journal.save(&layout.journal)?;
+            Ok(entry.values)
+        });
         match result {
-            Ok(()) => {
+            Ok(values) => {
                 sink.out(&format!("moved {name}: {}", describe(layout, &step)));
+                for glob in &values {
+                    sink.out(&globs::change_line(glob));
+                }
                 finished.push(name);
             }
             Err(error) => {
@@ -718,16 +822,18 @@ fn forget_vanished(
     journal.save(&layout.journal)
 }
 
-/// Record a step's intent before it acts. For a refs step the intent holds
-/// every name it may move (those recorded by an interrupted run, and those
-/// under `refs/relais/` now), so a crash between the transaction and the
-/// journal's next write still leaves a revert the names to move back.
-fn intend(layout: &Layout, journal: &mut Journal, step: &Step) -> std::io::Result<Vec<String>> {
+/// Record a step's intent before it acts, and return the entry. For a refs
+/// step the intent holds every name it may move (those recorded by an
+/// interrupted run, and those under `refs/relais/` now), so a crash between
+/// the transaction and the journal's next write still leaves a revert the
+/// names to move back. A `deny-agents` step records its values the same way.
+fn intend(layout: &Layout, journal: &mut Journal, step: &Step) -> std::io::Result<Entry> {
     let name = step.name();
+    let recorded = journal.entry(&name).cloned();
     let refs = match step {
         Step::Refs(repo) => {
-            let mut names = journal
-                .entry(&name)
+            let mut names = recorded
+                .as_ref()
                 .map(|e| e.refs.clone())
                 .unwrap_or_default();
             for found in steps::old_ref_names(repo)? {
@@ -738,14 +844,35 @@ fn intend(layout: &Layout, journal: &mut Journal, step: &Step) -> std::io::Resul
             names.sort();
             Some(names)
         }
-        Step::ConfigDir | Step::StateDir | Step::Socket | Step::Launchd => None,
+        Step::ConfigDir
+        | Step::StateDir
+        | Step::Socket
+        | Step::Launchd
+        | Step::OwnerRecords(_)
+        | Step::DenyAgents(_) => None,
     };
-    journal.set(&name, EntryState::Intended, refs.clone());
+    let values = match step {
+        Step::DenyAgents(file) => Some(globs::records(
+            recorded
+                .as_ref()
+                .map(|e| e.values.as_slice())
+                .unwrap_or_default(),
+            &globs::read(file, &layout.home)?,
+        )),
+        _ => None,
+    };
+    journal.set(&name, EntryState::Intended, refs);
+    if let Some(values) = values {
+        journal.record(&name, values);
+    }
     journal.save(&layout.journal)?;
-    Ok(refs.unwrap_or_default())
+    journal
+        .entry(&name)
+        .cloned()
+        .ok_or_else(|| std::io::Error::other(format!("{name}: its intent was not recorded")))
 }
 
-fn apply(layout: &Layout, step: &Step, refs: &[String]) -> std::io::Result<()> {
+fn apply(layout: &Layout, step: &Step, entry: &Entry) -> std::io::Result<()> {
     match step {
         Step::ConfigDir => steps::move_dir(&layout.old_config, &layout.new_config),
         Step::StateDir => steps::move_dir(&layout.old_state, &layout.new_state),
@@ -755,19 +882,28 @@ fn apply(layout: &Layout, step: &Step, refs: &[String]) -> std::io::Result<()> {
             }),
             None => Ok(()),
         },
-        Step::Refs(repo) => steps::migrate_refs(repo, refs),
+        Step::Refs(repo) => steps::migrate_refs(repo, &entry.refs),
         Step::Launchd => steps::remove_launchd(layout),
+        Step::OwnerRecords(dir) => steps::move_dir(&dir.join("relais"), &dir.join("greenlift")),
+        Step::DenyAgents(file) => globs::apply(file, &layout.home, &entry.values),
     }
 }
 
-fn unapply(layout: &Layout, step: &Step, refs: &[String]) -> std::io::Result<()> {
+/// Undo a step, returning the lines that say what it did to each value.
+fn unapply(layout: &Layout, step: &Step, entry: &Entry) -> std::io::Result<Vec<String>> {
     match step {
-        Step::ConfigDir => steps::unmove_dir(&layout.old_config, &layout.new_config),
-        Step::StateDir => steps::unmove_dir(&layout.old_state, &layout.new_state),
-        Step::Socket => Ok(()),
-        Step::Refs(repo) => steps::revert_refs(repo, refs),
-        Step::Launchd => steps::restore_launchd(layout),
+        Step::ConfigDir => steps::unmove_dir(&layout.old_config, &layout.new_config)?,
+        Step::StateDir => steps::unmove_dir(&layout.old_state, &layout.new_state)?,
+        Step::Socket => {}
+        Step::Refs(repo) => steps::revert_refs(repo, &entry.refs)?,
+        Step::Launchd => steps::restore_launchd(layout)?,
+        Step::OwnerRecords(dir) => steps::unmove_dir(&dir.join("relais"), &dir.join("greenlift"))?,
+        Step::DenyAgents(file) => {
+            let done = globs::revert(file, &layout.home, &entry.values)?;
+            return Ok(done.iter().map(globs::undo_line).collect());
+        }
     }
+    Ok(Vec::new())
 }
 
 const REVERT_WARNING: [&str; 2] = [
@@ -824,7 +960,8 @@ fn revert(
         .chain(dry)
         .collect::<Vec<_>>()
         .join(" ");
-    let refusals = at_work(&layout.new_state, &GREENLIFT, &retry);
+    let mut refusals = at_work(&layout.new_state, &GREENLIFT, &retry);
+    refusals.extend(leftovers::revert_refusals(layout, &chosen));
     if !refusals.is_empty() {
         return refuse(&refusals, sink);
     }
@@ -851,30 +988,43 @@ fn revert(
                 }
             }
         }
+        // Every chosen name is a journalled one.
+        let Some(entry) = journal.entry(&name).cloned() else {
+            continue;
+        };
         if mode == Mode::DryRun {
             sink.out(&format!(
                 "would revert {name}: {}",
                 describe_revert(layout, step)
             ));
+            if let Step::DenyAgents(file) = step {
+                // An unreadable file was refused above.
+                let current = globs::read(file, &layout.home).unwrap_or_default();
+                for undo in globs::undos(&entry.values, &current) {
+                    sink.out(&globs::undo_line(&undo));
+                }
+            }
             continue;
         }
-        let refs = journal
-            .entry(&name)
-            .map(|entry| entry.refs.clone())
-            .unwrap_or_default();
         journal.set(&name, EntryState::RevertIntended, None);
         let result = journal
             .save(&layout.journal)
-            .and_then(|()| unapply(layout, step, &refs))
-            .and_then(|()| {
+            .and_then(|()| unapply(layout, step, &entry))
+            .and_then(|lines| {
                 journal.remove(&name);
-                journal.save(&layout.journal)
+                journal.save(&layout.journal)?;
+                Ok(lines)
             });
         match result {
-            Ok(()) => sink.out(&format!(
-                "reverted {name}: {}",
-                describe_revert(layout, step)
-            )),
+            Ok(lines) => {
+                sink.out(&format!(
+                    "reverted {name}: {}",
+                    describe_revert(layout, step)
+                ));
+                for line in lines {
+                    sink.out(&line);
+                }
+            }
             Err(error) => {
                 sink.err(&format!(
                     "greenlift migrate: --revert {name} failed: {error}"
@@ -898,59 +1048,6 @@ fn revert(
         }
     }
     Ended::Done
-}
-
-/// What the migration still owes this machine, when it owes something: an
-/// unreadable or unfinished journal, or a relais directory still real (and
-/// a greenlift directory made beside one, which `migrate` refuses to move
-/// into). `doctor` reports it. Nothing refuses on it: a check of the
-/// person's real home refused this repository's own suite on the one
-/// machine that still holds relais's state.
-pub fn not_ready(layout: &Layout) -> Option<String> {
-    match Journal::load(&layout.journal) {
-        Err(error) => {
-            let hint = if error.to_string().contains("unknown step") {
-                "a newer greenlift may know its steps"
-            } else {
-                "repair or restore it"
-            };
-            return Some(format!(
-                "the migration journal cannot be read ({error}): {hint}; move it aside only once you know which steps ran"
-            ));
-        }
-        Ok(journal) => {
-            if let Some(entry) = journal.unfinished() {
-                return Some(format!(
-                    "migration unfinished at {}: run `greenlift migrate` to finish it, or `greenlift migrate --revert` to undo it",
-                    entry.step
-                ));
-            }
-        }
-    }
-    let pending: Vec<String> = [
-        (&layout.old_config, &layout.new_config),
-        (&layout.old_state, &layout.new_state),
-    ]
-    .into_iter()
-    .filter(|(old, _)| steps::is_real_dir(old))
-    .map(|(old, new)| {
-        if new.exists() {
-            format!(
-                "{} (and {} beside it: move that aside first)",
-                old.display(),
-                new.display()
-            )
-        } else {
-            old.display().to_string()
-        }
-    })
-    .collect();
-    (!pending.is_empty()).then(|| {
-        format!(
-            "relais state not migrated: {}; run `greenlift migrate --dry-run`, then `greenlift migrate`, before any other greenlift command",
-            pending.join(", ")
-        )
-    })
 }
 
 // The tests build symlinks and a shell-script `launchctl`, which Windows

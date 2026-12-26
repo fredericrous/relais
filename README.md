@@ -33,10 +33,22 @@ plain shell with no run, claim or session at work:
 `greenlift migrate` moves `~/.config/relais` and `~/.local/state/relais`
 to their greenlift names (a symlink stays at each old path), renames every
 checkout's `refs/relais/*` to `refs/greenlift/*` and sets relais's launchd
-job aside. It journals each step in `~/.local/state/greenlift-migrate.json`,
+job aside. It also moves the greenbelay state that carries the old name:
+
+- `owner-records:<dir>` renames the ticket-owner records
+  `<claude>/greenbelay/owners/ticket/relais` to `.../greenlift`, a symlink
+  left behind (`<claude>` is `$CLAUDE_CONFIG_DIR`, else `~/.claude`);
+- `deny-agents:<file>` rewrites `greenbelay.<rule>.denyAgents` values such
+  as `relais:relais-worker-*` to `greenlift:greenlift-worker-*`, in the
+  global git config files and every file they include.
+
+If an old name comes back later (a directory made again, a glob written
+again by a config manager), `migrate` refuses and `doctor` says so, each
+with the command that fixes it. It journals each step in `~/.local/state/greenlift-migrate.json`,
 so a stopped run is finished by the next one, and `greenlift migrate
 --revert [<step>...]` undoes steps by name (`config-dir`, `state-dir`,
-`socket`, `refs:<path>`, `launchd`), newest first. Exit codes: 0 done or
+`socket`, `refs:<path>`, `launchd`, `owner-records:<dir>`,
+`deny-agents:<file>`), newest first. Exit codes: 0 done or
 nothing to move, 1 a step failed (the next run resumes it), 2 an unknown
 step, 3 refused or locked, with nothing moved. Run it before any other
 greenlift command: one that runs first makes a fresh greenlift directory,

@@ -25,6 +25,11 @@ pub(crate) enum Step {
     Refs(PathBuf),
     /// relais's launchd job, booted out and its plist set aside.
     Launchd,
+    /// greenbelay's ticket-owner records in one directory, `relais` to
+    /// `greenlift`, a symlink left behind.
+    OwnerRecords(PathBuf),
+    /// relais's `denyAgents` globs in one git config file.
+    DenyAgents(PathBuf),
 }
 
 pub(crate) const OLD_SOCKET: &str = "relais.sock";
@@ -40,6 +45,8 @@ impl Step {
             Step::Socket => "socket".into(),
             Step::Refs(repo) => format!("refs:{}", repo.display()),
             Step::Launchd => "launchd".into(),
+            Step::OwnerRecords(dir) => format!("owner-records:{}", dir.display()),
+            Step::DenyAgents(file) => format!("deny-agents:{}", file.display()),
         }
     }
 
@@ -49,10 +56,16 @@ impl Step {
             "state-dir" => Some(Step::StateDir),
             "socket" => Some(Step::Socket),
             "launchd" => Some(Step::Launchd),
-            _ => name
-                .strip_prefix("refs:")
-                .filter(|path| !path.is_empty())
-                .map(|path| Step::Refs(PathBuf::from(path))),
+            _ => {
+                let (kind, path) = name.split_once(':')?;
+                let step: fn(PathBuf) -> Step = match kind {
+                    "refs" => Step::Refs,
+                    "owner-records" => Step::OwnerRecords,
+                    "deny-agents" => Step::DenyAgents,
+                    _ => return None,
+                };
+                (!path.is_empty()).then(|| step(PathBuf::from(path)))
+            }
         }
     }
 }
@@ -67,7 +80,8 @@ pub(crate) fn is_symlink(path: &Path) -> bool {
 
 /// Move `old` to `new` and leave a symlink at `old`, from any point a
 /// crash could have left: already moved and linked, moved but not linked,
-/// or not moved yet.
+/// or not moved yet. It fails unless it ends with the symlink: another
+/// program may make `old` again while the directory moves.
 pub(crate) fn move_dir(old: &Path, new: &Path) -> io::Result<()> {
     if is_symlink(old) && is_real_dir(new) {
         return Ok(());
@@ -87,17 +101,31 @@ pub(crate) fn move_dir(old: &Path, new: &Path) -> io::Result<()> {
     if !old.exists() && !is_symlink(old) && is_real_dir(new) {
         symlink_dir(new, old)?;
     }
-    Ok(())
+    if is_symlink(old) && is_real_dir(new) {
+        return Ok(());
+    }
+    Err(io::Error::other(format!(
+        "{} did not end as a symlink to {}",
+        old.display(),
+        new.display()
+    )))
 }
 
 /// Undo [`move_dir`] from any point: the symlink goes, then the directory
-/// moves back.
+/// moves back. It fails when both directories are left.
 pub(crate) fn unmove_dir(old: &Path, new: &Path) -> io::Result<()> {
     if is_symlink(old) {
         std::fs::remove_file(old)?;
     }
     if !old.exists() && is_real_dir(new) {
         std::fs::rename(new, old)?;
+    }
+    if is_real_dir(old) && is_real_dir(new) {
+        return Err(io::Error::other(format!(
+            "{} and {} are both directories",
+            old.display(),
+            new.display()
+        )));
     }
     Ok(())
 }
@@ -138,7 +166,7 @@ const WALL: Duration = Duration::from_secs(120);
 /// Run `command` within [`WALL`], with everything it wrote. A pipe that
 /// was not read to its end is an error: a short ref list taken for the
 /// whole would leave refs out of the journal.
-fn finished(
+pub(super) fn finished(
     mut command: Command,
     what: &str,
     stdin: Option<&str>,

@@ -33,6 +33,9 @@ struct World {
 fn git(dir: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
         .current_dir(dir)
+        // The machine's git config is not this test's to read.
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
         // The machine's global hooks (a commit-message gate) are not this test's.
         .args(["-c", "core.hooksPath=/dev/null"])
         .args(args)
@@ -117,6 +120,10 @@ fn world() -> World {
     }
 }
 
+fn has_line(layout: &Layout, part: &str) -> bool {
+    not_ready(layout).iter().any(|line| line.contains(part))
+}
+
 fn no_env(_: &str) -> Option<OsString> {
     None
 }
@@ -181,7 +188,7 @@ fn a_dry_run_lists_every_step_and_moves_nothing() {
 fn migrate_moves_everything_and_revert_puts_it_back() {
     let w = world();
     assert!(
-        not_ready(&w.layout).is_some_and(|why| why.contains("relais state not migrated")),
+        has_line(&w.layout, "relais state not migrated"),
         "doctor names an unmigrated machine"
     );
     let (ended, lines) = w.migrate(Mode::Apply);
@@ -216,7 +223,7 @@ fn migrate_moves_everything_and_revert_puts_it_back() {
     let (again, lines) = w.migrate(Mode::Apply);
     assert_eq!(again, Ended::Done, "{:?}", lines.err);
     assert_eq!(lines.out, ["nothing to move"]);
-    assert_eq!(not_ready(&w.layout), None);
+    assert!(not_ready(&w.layout).is_empty());
 
     // The revert dry run says what it would undo, in the revert's terms.
     let (dry, lines) = w.revert(&[], Mode::DryRun);
@@ -301,7 +308,7 @@ fn a_journal_naming_an_unknown_step_is_unreadable_not_a_panic() {
         "{:?}",
         lines.err
     );
-    assert!(not_ready(&w.layout).is_some_and(|why| why.contains("cannot be read")));
+    assert!(has_line(&w.layout, "cannot be read"));
 }
 
 #[test]
@@ -339,7 +346,7 @@ fn a_greenlift_directory_already_holding_files_is_refused() {
         lines.err
     );
     assert!(steps::is_real_dir(&w.layout.old_state));
-    assert!(not_ready(&w.layout).is_some_and(|why| why.contains("move that aside first")));
+    assert!(has_line(&w.layout, "move that aside first"));
 }
 
 #[test]
@@ -420,12 +427,12 @@ fn a_migrate_stopped_between_the_rename_and_the_symlink_is_finished() {
     journal.set("state-dir", EntryState::Intended, None);
     steps::move_dir(&w.layout.old_config, &w.layout.new_config).expect("config moved");
     journal.save(&w.layout.journal).expect("journal");
-    assert!(not_ready(&w.layout).is_some_and(|why| why.contains("unfinished at state-dir")));
+    assert!(has_line(&w.layout, "unfinished at state-dir"));
 
     let (ended, lines) = w.migrate(Mode::Apply);
     assert_eq!(ended, Ended::Done, "{:?}", lines.err);
     assert!(steps::is_symlink(&w.layout.old_state) && steps::is_real_dir(&w.layout.new_state));
-    assert_eq!(not_ready(&w.layout), None);
+    assert!(not_ready(&w.layout).is_empty());
     assert!(w.home.join(".local/state/greenlift-migrate.json").is_file());
 }
 
@@ -546,7 +553,7 @@ fn a_journalled_checkout_that_vanished_is_forgotten() {
         "{:?}",
         lines.err
     );
-    assert_eq!(not_ready(&w.layout), None);
+    assert!(not_ready(&w.layout).is_empty());
 
     let mut journal = Journal::load(&w.layout.journal).expect("journal");
     journal.set(&gone, EntryState::Done, Some(vec!["starts/run-1".into()]));
@@ -578,7 +585,7 @@ fn a_launchctl_that_cannot_run_fails_the_launchd_step() {
         w.layout.plist.is_file(),
         "the plist stays while the job may run"
     );
-    assert!(not_ready(&w.layout).is_some_and(|why| why.contains("unfinished at launchd")));
+    assert!(has_line(&w.layout, "unfinished at launchd"));
 }
 
 #[test]
@@ -624,3 +631,5 @@ fn refs_moved_through_a_removed_worktree_still_revert() {
         "refs/relais/candidates/run-1/final\nrefs/relais/starts/run-1"
     );
 }
+
+mod greenbelay;
