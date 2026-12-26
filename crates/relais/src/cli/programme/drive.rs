@@ -3206,10 +3206,11 @@ mod tests {
     const GIT_IN_ITS_OWN_GROUP: &str =
         "perl -e 'setpgrp(0,0); exec @ARGV' git -c 'alias.nap=!sleep 600' nap";
 
-    /// Waits until the group whose pid `$1` holds is up, then says so.
+    /// Waits until the group whose pid `$1` holds is up, then says so. Not
+    /// `kill -0`: dash, the `/bin/sh` of Ubuntu, refuses it before `--`.
     #[cfg(unix)]
     const GIT_IS_UP: &str =
-        r#"until kill -0 -- "-$(cat "$1")" 2>/dev/null; do sleep 0.1; done; echo up > "$1.up""#;
+        r#"until kill -s 0 -- "-$(cat "$1")" 2>/dev/null; do sleep 0.1; done; echo up > "$1.up""#;
 
     /// Whether the group `pid` led and `pid` itself are gone, giving whoever
     /// adopted them time to reap; kills what is not, so a failure leaks none.
