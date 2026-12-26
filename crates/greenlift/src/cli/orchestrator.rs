@@ -33,7 +33,8 @@ use greenlift_core::orchestration::PriceTable;
 pub(crate) enum OrchestratorCommand {
     /// Stop every tick-driven session start and resume. Running sessions
     /// and their claims are left alone; alerts still flow. Where nodes share
-    /// a primary it stops them all; exit 3 when the primary did not take it.
+    /// a primary it stops them all; exit 3 when the stop is not complete on the
+    /// primary and on this node, and stderr says which.
     Stop {
         /// Why, printed and kept in the stop file (default: stopped by the
         /// person).
@@ -44,7 +45,8 @@ pub(crate) enum OrchestratorCommand {
     /// ceiling to that many micro-USD. On notional (subscription) spend it
     /// replaces today's share of the week only; the 5-hour window still holds.
     /// Where nodes share a primary it lifts the stop on them all; exit 3 when
-    /// the primary did not take it or a newer stop stays.
+    /// that is not complete on the primary and on this node, or a newer stop
+    /// stays, and stderr says which.
     Start {
         #[arg(long = "ceiling-micros")]
         ceiling_micros: Option<i64>,
@@ -321,7 +323,12 @@ fn start(
             None
         }
     };
-    let _lock = operational(orch::lock(state_dir), "orchestrator start: the lock")?;
+    let lock = orch::lock(state_dir);
+    if lock.is_err() {
+        eprintln!("greenlift: the start is in force, but did not finish on this node");
+        eprintln!("run again: {}", start_line(ceiling));
+    }
+    let _lock = operational(lock, "orchestrator start: the lock")?;
     let Started {
         lifted,
         still_stopped,
@@ -1228,8 +1235,15 @@ fn trip(state_dir: &Path, switch: &FleetSwitch, spend: &Spend, limit: i64) -> Op
             eprintln!("greenlift: the ceiling was not checked: {error}");
             None
         }
-        Err(error) => {
-            eprintln!("greenlift: the ceiling is not confirmed on the primary: {error}");
+        Err(
+            error @ (SwitchError::NotTaken(_)
+            | SwitchError::OutcomeUnknown(_)
+            | SwitchError::KeptChanging),
+        ) => {
+            eprintln!(
+                "greenlift: the ceiling's stop is not confirmed on the primary: {error}; no resumes this pass"
+            );
+            eprintln!("to stop this node now: greenlift orchestrator stop");
             Some(Stop::unread(&error.to_string()))
         }
     }

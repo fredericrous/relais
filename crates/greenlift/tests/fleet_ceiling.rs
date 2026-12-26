@@ -345,6 +345,23 @@ fn a_start_never_clears_a_stop_newer_than_the_one_it_read() {
 }
 
 #[test]
+fn a_stop_whose_time_no_node_can_read_is_lifted_by_start() {
+    let (primary, mac, _) = fleet();
+    mac.stop("x");
+    let Ok(Shared::Shared(row)) = primary.fleet_control() else {
+        panic!("the fake shares its control row");
+    };
+    let mut settings = row.settings;
+    settings.stop.as_mut().expect("the stop").at = i64::MAX;
+    primary
+        .swap_fleet_control(row.revision, &settings)
+        .expect("swapped");
+    let started = mac.start(0, NewCeiling::Keep).expect("start");
+    assert_eq!(started.still_stopped, None);
+    assert_eq!(mac.gate(), None);
+}
+
+#[test]
 fn a_newer_local_stop_made_while_start_swaps_stays() {
     let (primary, mac, _) = fleet();
     let first = write_earlier_stop(&mac.dir, "first");

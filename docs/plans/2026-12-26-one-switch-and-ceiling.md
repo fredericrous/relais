@@ -161,7 +161,7 @@ below runs and no output changes.
   and a start on one lifts both; a node stopped alone stays stopped; a lower second
   figure does not lower the sum; a silent node's figure counts; a primary that is down, or
   slower than the deadline, stops the gate and leaves no file →
-  23 passed (2026-12-26), one test per case named here.
+  24 passed (2026-12-26), one test per case named here.
 - Phase 1: a `start` lands between a trip's read and its swap → no stop is written →
   no stop written (`a_start_between_a_trips_read_and_its_swap_writes_no_stop`).
 - Phase 1: a trip's swap lands but its answer is lost, or lands later → at least one event →

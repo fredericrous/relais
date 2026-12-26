@@ -504,9 +504,12 @@ impl FleetSwitch {
         let changed = self.change_row(|settings| {
             let read = first.get_or_insert_with(|| settings.stop.clone());
             let read_stop = read.as_ref().map(stop_from_row);
+            // Compared as the row holds them: a time this node cannot read
+            // still agrees with itself.
             let newer = settings.stop.as_ref().filter(|now| {
-                let now = stop_from_row(now);
-                !read_stop.as_ref().is_some_and(|read| same_stop(read, &now))
+                !read
+                    .as_ref()
+                    .is_some_and(|read| read.source == now.source && read.at == now.at)
             });
             let lifted = read_stop.clone().or_else(|| file.clone());
             if lifted.is_none() && request.ceiling == NewCeiling::Keep {
