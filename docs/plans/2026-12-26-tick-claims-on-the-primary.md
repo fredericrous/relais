@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/homey-quill-each-tick-claims-a-ticket-on-the-primary-before
 repos: [relais]
 adrs: [ADR-0122]
