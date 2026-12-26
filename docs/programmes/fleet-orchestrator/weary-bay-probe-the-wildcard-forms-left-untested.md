@@ -42,7 +42,7 @@ template and atespace are deleted afterwards. The Resolution names the evidence.
 
 gist: a `*.<domain>` rule refuses a deeper name over `https` and `tlsPassthrough`; the gateway refuses IPv6 metadata and loopback literals, and IPv6 names do not resolve on this cluster; other clients are checked like curl; a matched random label leaves the cluster as a DNS query (A, TXT and NULL tried), so a `*` rule is a DNS channel out.
 
-Measured 2026-12-26 on the homelab cluster, Substrate v1.1.0, throwaway actors in a scratch atespace `wb-probe`: four running a Python probe in the relais actor image (`sha256:243a4c7b…`, for its curl, python, node, git and openssl), and two more (`v6-wide-https`, `v6-wide-pass`) for the IPv6 names. The templates mounted the `egress-mitm.ate.dev` and `system-roots.ate.dev` bundles. No policy injected a credential. Policies:
+Measured 2026-12-26 on the homelab cluster, Substrate v1.1.0, throwaway actors in a scratch atespace `wb-probe`: four running a Python probe in the relais actor image (`sha256:243a4c7b…`, for its curl, python, node, git and openssl), and two more (`v6-wide-https`, `v6-wide-pass`) for the IPv6 names. The templates mounted the `egress-mitm.ate.dev` and `system-roots.ate.dev` bundles. No policy injected a credential. The four main actors are named `wb-` plus their policy's name (`wb-deep-https`). Policies:
 
 - **deep-https**: `https` `*.example.com`, `*.github.io`, `*.203-0-113-77.nip.io` on 443; `http` `*.example.com:80`.
 - **deep-pass**: `tlsPassthrough` the same three patterns on 443.
@@ -79,7 +79,7 @@ The name rows do **not** test the address filter. The `node-local-dns` Corefile 
 
 ### 3. Clients other than curl: checked like curl
 
-Under **wide-https**, with the bundle variables set: curl (HTTP/1.1 and HTTP/2), Python `urllib`, Node `fetch` and `git ls-remote` completed, and each left a `leg":"mitm"` line with its method and path. With the four variables unset they all failed certificate verification (curl 60, `CERTIFICATE_VERIFY_FAILED`, `UNABLE_TO_VERIFY_LEAF_SIGNATURE`, git exit 128). `openssl s_client` reports `Verify return code: 21` and carries on: trust is the client's choice, but its traffic still ends at the gateway. Under **wide-pass** they completed with or without the variables.
+Under **wide-https**, with the bundle variables set: curl (HTTP/2), Python `urllib` (and a raw Python socket speaking HTTP/1.1), Node `fetch` and `git ls-remote` completed, and each left a `leg":"mitm"` line with its method and path. With the four variables unset they all failed certificate verification (curl 60, `CERTIFICATE_VERIFY_FAILED`, `UNABLE_TO_VERIFY_LEAF_SIGNATURE`, git exit 128). `openssl s_client` reports `Verify return code: 21` and carries on: trust is the client's choice, but its traffic still ends at the gateway. Under **wide-pass** they completed with or without the variables.
 
 Malformed or unusual clients, all under `*`:
 
@@ -102,6 +102,8 @@ Malformed or unusual clients, all under `*`:
 | `<r>.example.com`, A | `NOERROR`, no data | the full name |
 | `<r>.<r>.203-0-113-77.nip.io`, `<r>.198-51-100-7.sslip.io` under an exact-suffix policy | NXDOMAIN | none |
 | The same two under `*` | answered | the full name |
+
+Two limits on this evidence. The four actors resumed from one golden snapshot, so they drew the same "random" labels: only the first query of each name shows forwarding upstream, and the later ones are often answered from the node cache (`aa`). And the four actors sat on three worker pods, so the "none" rows rest on counts: two two-label queries a round, matching the two `*` actors. The relay's decision itself is the actor's NXDOMAIN.
 
 Example: `10.244.3.16:42965 - 12661 "NULL IN wbqftsoravrq.203-0-113-77.nip.io. udp 50 false 512" NOERROR`. The sandbox's DNS relay (`internal/atunnel/dns` at v1.1.0) forwards any query type but AXFR and IXFR when the name matches a host pattern of any rule, whatever the rule's protocol or port. So a wildcard rule lets an actor send data in a name to that zone's server, and `*` to any server. The gateway logs nothing for it, and `node-local-dns` logs the worker pod's IP, not the actor. No homelab actor policy holds a wildcard today (`scripts/substrate/relais-actor/egress-policy.yaml` names two exact hosts).
 
