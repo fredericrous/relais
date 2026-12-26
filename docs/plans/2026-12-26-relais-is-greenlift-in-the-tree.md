@@ -242,6 +242,7 @@ the merge at once; a failed release is fixed forward.
 | unmigrated machine | a scratch `HOME` with empty relais directories, then `doctor` | (changed, see the Decision log) `doctor` names the migration | `doctor` warned `relais state not migrated` and named the unread `RELAIS_*` variables; no command refuses (deviation) |
 | fallback read | `paths::tests::the_policy_file_falls_back_to_relais_toml`, the protected-path test, the plugin's onboarding test | `relais.toml` read alone, `greenlift.toml` wins beside it and the old one is reported shadowed, both protected | pass |
 | focused rerun | `cargo nextest run --workspace` on the migrate, install, policy, report, recipe, plugin-install, repos, launch, plugin-test, transitions, decision-label, paths, doctor, workspace, holdout and fingerprint tests, after the review fixes | pass | 435 of 435, then 115 of 115 for migrate, install and doctor after the Delta's fixes; the full suite runs in CI on the pushed tree |
+| after the rebase | onto `origin/main` at 50 commits more; conflicts only in 13 mechanically renamed files (main's text, rewrite re-applied), the names main added in 5 more files renamed; census and the programme drive, launch and repos binaries with `cli::programme`, migrate and install tests | builds; no `crates/relais` reference left; tests pass | builds (`cargo check`); census 3092 to 281, every hit classed; those tests 585 of 585 pass; the full suite runs in CI |
 | crash points | unit tests that leave the disk as a kill would | a rerun finishes, a revert still undoes | stopped between rename and symlink: finished; stopped after the ref transaction: the intent held every name, the revert moved them back |
 
 ## Implementation review
@@ -249,6 +250,7 @@ the merge at once; a failed release is fixed forward.
 - implementation-review (opus): approve-with-changes ×4 (round 1, Delta, two confirming); fixed the refs-intent crash gap, unbounded commands, swallowed launchctl errors, flag args, vanished worktrees; deliberate: no unmigrated refusal (Decision log). ~530k tokens.
 - backend, lang:rust, unix, tui (sonnet): approve-with-changes, then resolved on the Delta and its confirmation; fixed resume checks, same-sha refs, retry commands, revert wording, closed-pipe writes.
 - platform (sonnet): approve after the confirmation (installer pins, ps1 notice, tap off). architect (sonnet): approve-with-changes, its high finding (refs keyed by worktree path) fixed and confirmed.
+- post-rebase Delta (all seven seats): six approve, implementation-review approve-with-changes (this row's record); no lost change of main's, no missed rename.
 - deliberate: wording, after the Delta: the in-place-marker hint names the common `.git` directory, the `known_gone` comment overstates the unmounted-volume case, `run` prints the journal path twice; rename-only lines the candidates flag (banners, discards, `result` names) predate the branch. All left to a follow-up.
 
 ## Decision log

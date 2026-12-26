@@ -62,14 +62,14 @@ Plan: [2026-12-26-relais-is-greenlift-in-the-tree](../../plans/2026-12-26-relais
   `greenlift-<version>-<target>`, `publish-tap` off (`if: false`) and
   `verify-brew` skipped with it, so this machine stays on relais 0.125.0
   until the cut.
-- **Census**, this repository's tracked files: 3071 hits on `origin/main`
-  before, 271 after, each in a class: test fixtures 89, decision records 49,
-  `greenlift migrate` 28, install replacing what relais installed 27,
-  `relais.toml`/`.relais/` fallback and protection 19, repository URL and
-  formula 16, plugin guards and onboarding 9, old run refs read 8,
-  `RELAIS_*` named or dropped 8, the holdout overlay default 6,
-  `RELAIS_CHECK` 6, stored values read 4, fabric names 2, generated
-  AGENTS.md 1.
+- **Census**, this repository's tracked files after the rebase: 3092 hits
+  on `origin/main`, 281 on the branch, each in a class: test fixtures 89,
+  decision records 49, `greenlift migrate` 36, install replacing what relais
+  installed 27, `relais.toml`/`.relais/` fallback and protection 19,
+  repository URL, formula and installer notes 18, plugin guards and
+  onboarding 9, old run refs read 8, `RELAIS_*` named or dropped 8,
+  `RELAIS_CHECK` 6, the holdout overlay default 5, stored values read 4,
+  fabric names 2, generated AGENTS.md 1.
 - **Deviations from the plan**, each decided-by: agent (ADR-0080): no
   command refuses on an unmigrated machine (a check of the person's real
   home refused this repository's own suite on the one machine holding relais
