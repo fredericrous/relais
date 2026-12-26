@@ -433,7 +433,7 @@ fn the_host_plan_counts_the_detected_cores_and_sizes_the_slots_automatically() {
 }
 
 #[test]
-fn relais_own_host_slots_still_wins_over_the_greengate_keys() {
+fn greenlift_own_host_slots_still_wins_over_the_greengate_keys() {
     let rows = [(
         "global".to_string(),
         "greengate.hostslots".to_string(),
@@ -459,7 +459,7 @@ fn relais_own_host_slots_still_wins_over_the_greengate_keys() {
 }
 
 #[test]
-fn greengate_host_slots_zero_turns_the_host_slots_off_for_relais_too() {
+fn greengate_host_slots_zero_turns_the_host_slots_off_for_greenlift_too() {
     let rows = [(
         "global".to_string(),
         "greengate.hostslots".to_string(),
@@ -634,7 +634,7 @@ fn parallelism_is_the_weight_s_share_of_the_cores() {
 }
 
 /// With host slots off there is no host queue (t06): two heavy runs both
-/// start at once, with no relais wait, and each is granted and released.
+/// start at once, with no greenlift wait, and each is granted and released.
 #[test]
 fn with_host_slots_off_two_heavy_runs_start_without_a_wait() {
     let dir = temp_dir("slots-off");
@@ -1156,13 +1156,13 @@ fn a_host_marker_passes_an_accepted_value_on_unchanged() {
         first.ancestor_marker, None,
         "a refused value is not passed on"
     );
-    assert!(first.said.is_some_and(|l| l.starts_with("relais: ")));
+    assert!(first.said.is_some_and(|l| l.starts_with("greenlift: ")));
     assert_eq!(refused.judge(Some(&*dir)), said_nothing(None), "said once");
     assert_eq!(judged(None).judge(Some(&*dir)), said_nothing(None));
     assert_eq!(HostMarker::absent().judge(Some(&*dir)), said_nothing(None));
 }
 
-/// A refusal names no survey: relais has no `slots` subcommand (f46). The
+/// A refusal names no survey: greenlift has no `slots` subcommand (f46). The
 /// dead-pid and bare lines are pinned whole, with no `see:` hint.
 #[test]
 fn a_refusal_line_names_no_survey_command() {
@@ -1177,14 +1177,14 @@ fn a_refusal_line_names_no_survey_command() {
     assert_eq!(
         said(&refused(Refusal::DeadPid)).as_deref(),
         Some(
-            "relais: GREENHARNESS_HOST_SLOT=held:9-0 names no live lease (dead_pid); queueing\n  \
+            "greenlift: GREENHARNESS_HOST_SLOT=held:9-0 names no live lease (dead_pid); queueing\n  \
              its holder has ended"
         )
     );
     assert_eq!(
         said(&refused(Refusal::Bare)).as_deref(),
         Some(
-            "relais: GREENHARNESS_HOST_SLOT=held:9-0 names no live lease (bare); queueing\n  \
+            "greenlift: GREENHARNESS_HOST_SLOT=held:9-0 names no live lease (bare); queueing\n  \
              its holder predates greengate 6.0 or relais 0.96"
         )
     );
@@ -1203,7 +1203,7 @@ fn a_refused_marker_is_journalled_once_where_the_run_queues() {
     let (held, said) = ancestor_holds_slots(&refused, Some(&*dir), &log);
     assert!(!held);
     let said = said.expect("the first refusal is said");
-    assert!(said.starts_with("relais: "), "{said}");
+    assert!(said.starts_with("greenlift: "), "{said}");
     assert_eq!(
         ancestor_holds_slots(&refused, Some(&*dir), &log),
         (false, None),
@@ -1211,7 +1211,7 @@ fn a_refused_marker_is_journalled_once_where_the_run_queues() {
     );
     let journal = std::fs::read_to_string(dir.join("waits.jsonl")).expect("journal");
     assert_eq!(journal.lines().count(), 1, "{journal}");
-    assert!(journal.contains("\"tool\":\"relais\""), "{journal}");
+    assert!(journal.contains("\"tool\":\"greenlift\""), "{journal}");
     assert!(
         journal.contains("\"outcome\":\"marker_refused\""),
         "{journal}"
@@ -1288,8 +1288,10 @@ mod host_slots {
 
     /// A private slot directory, as `greenharness-slots` requires (0700, ours).
     fn slot_dir(tag: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("relais-heavy-slots-{tag}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "greenlift-heavy-slots-{tag}-{}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&dir); // best-effort: a fresh scratch dir
         std::fs::DirBuilder::new()
             .recursive(true)
@@ -1315,7 +1317,7 @@ mod host_slots {
     }
 
     /// A missing directory is made, private, and the command holds a slot
-    /// in it: relais joins the host queue with nothing configured.
+    /// in it: greenlift joins the host queue with nothing configured.
     #[test]
     fn a_missing_directory_is_made_private_and_a_slot_is_held() {
         let scratch = temp_dir("slots-new");
@@ -1360,7 +1362,7 @@ mod host_slots {
         );
         let line = std::fs::read_to_string(slots.join("waits.jsonl")).expect("waits.jsonl");
         for part in [
-            "\"tool\":\"relais\"",
+            "\"tool\":\"greenlift\"",
             "\"weight\":1",
             "\"jobs\":2",
             "\"cap\":4",
@@ -1380,7 +1382,7 @@ mod host_slots {
             .filter(|l| l.contains("\"outcome\":\"released\""))
             .collect();
         assert_eq!(released.len(), 1, "{journal}");
-        assert!(released[0].contains("\"tool\":\"relais\""), "{journal}");
+        assert!(released[0].contains("\"tool\":\"greenlift\""), "{journal}");
         assert!(released[0].contains("\"held_ms\":"), "{journal}");
         // The dispatching session is the holder's session (t24), so the
         // release names it, not the run.
@@ -1546,11 +1548,11 @@ mod host_slots {
         std::fs::remove_dir_all(&dir).ok(); // best-effort: a scratch dir
     }
 
-    /// An older relais counted the `slot-*` files of the directory to size
+    /// An older greenlift counted the `slot-*` files of the directory to size
     /// the queue. The holder records live under `holders/`, so that count
     /// never grows past the real slots while one is held.
     #[test]
-    fn an_old_relais_counting_slot_files_never_counts_a_holder_record() {
+    fn an_old_greenlift_counting_slot_files_never_counts_a_holder_record() {
         let dir = slot_dir("old-reader");
         let held = other_holder(&dir, "cargo test");
         assert!(dir.join("holders/slot-0.who").exists());
@@ -1664,22 +1666,22 @@ mod host_slots {
             assert_eq!(holder.session, expected, "session {session:?}");
             assert_eq!(
                 (holder.tool.as_str(), holder.command.as_str()),
-                ("relais", "cmd0")
+                ("greenlift", "cmd0")
             );
         }
     }
 
-    /// amont host-slot-admission t24: a relais job belongs to the session
+    /// amont host-slot-admission t24: a greenlift job belongs to the session
     /// that dispatched its run, so that session, and only it, moves the job
     /// ahead (`greengate slot promote`), and the pane's place drops with it.
     #[test]
-    fn the_dispatching_session_moves_its_relais_job_ahead_and_no_other_can() {
+    fn the_dispatching_session_moves_its_greenlift_job_ahead_and_no_other_can() {
         use greenharness_slots::{JobState, Promote, Refused};
         let dir = temp_dir("slots-promote");
         let slots_dir = slot_dir("promote");
         let held = Arc::new(Mutex::new(Some(other_holder(&slots_dir, "xcodebuild"))));
         // Two waiters of another session join first. They never poll again,
-        // so the relais job is granted before them only if it moved.
+        // so the greenlift job is granted before them only if it moved.
         let theirs = |command: &str| {
             let mut holder = greenharness_slots::Holder::here("other", command);
             holder.session = "session-other".into();
@@ -1776,7 +1778,7 @@ mod host_slots {
                 let queue = greenharness_slots::queue_in(&queue_dir).unwrap_or_default();
                 let job = queue.iter().find(|j| {
                     matches!(j.state, JobState::Waiting { .. })
-                        && j.holder.as_ref().is_some_and(|h| h.tool == "relais")
+                        && j.holder.as_ref().is_some_and(|h| h.tool == "greenlift")
                 });
                 if let Some(job) = job {
                     let ask = |session| Promote {
@@ -1868,8 +1870,10 @@ mod host_slots {
         let journal = std::fs::read_to_string(slots_dir.join("waits.jsonl")).expect("journal");
         let released = journal
             .lines()
-            .find(|l| l.contains("\"outcome\":\"released\"") && l.contains("\"tool\":\"relais\""))
-            .expect("a relais release row");
+            .find(|l| {
+                l.contains("\"outcome\":\"released\"") && l.contains("\"tool\":\"greenlift\"")
+            })
+            .expect("a greenlift release row");
         assert!(released.contains("\"session\":\"tab\""), "{released}");
         drop((first, second));
         std::fs::remove_dir_all(&slots_dir).ok(); // best-effort: a scratch dir
@@ -1914,7 +1918,7 @@ mod host_slots {
                         jobs.iter()
                             .filter(|job| {
                                 matches!(job.state, greenharness_slots::JobState::Waiting { .. })
-                                    && job.holder.as_ref().is_some_and(|h| h.tool == "relais")
+                                    && job.holder.as_ref().is_some_and(|h| h.tool == "greenlift")
                             })
                             .count(),
                     );
@@ -1945,9 +1949,9 @@ mod host_slots {
     }
 
     /// `hostSlots 0`: there is no host queue, so two heavy runs both start
-    /// with no wait of relais's own.
+    /// with no wait of greenlift's own.
     #[test]
-    fn with_host_slots_off_two_heavy_runs_start_without_a_relais_wait() {
+    fn with_host_slots_off_two_heavy_runs_start_without_a_greenlift_wait() {
         let gate = gate_with(1);
         register(&gate, "run-a");
         register(&gate, "run-b");
@@ -2203,7 +2207,7 @@ mod host_slots {
             written.contains("the host slot line made no progress for 1 s at position"),
             "{written}"
         );
-        // t36: the reason names what to do next, in relais's own settings.
+        // t36: the reason names what to do next, in greenlift's own settings.
         assert!(
             written.contains(
                 "raise `[resources] admission_wait_seconds` above 1 s to wait longer \
@@ -2307,7 +2311,7 @@ mod host_slots {
         std::fs::remove_dir_all(&parent).ok(); // best-effort: a scratch dir
     }
 
-    /// A cancel during a host-slot wait ends it from relais's side of the
+    /// A cancel during a host-slot wait ends it from greenlift's side of the
     /// pause: `Cancelled`, one `deferred` row with no `end`, and the waiter
     /// has left the queue (no ticket of it is left in the directory).
     #[test]
@@ -2364,7 +2368,9 @@ mod host_slots {
         let journal = std::fs::read_to_string(slots_dir.join("waits.jsonl")).expect("waits.jsonl");
         let deferred: Vec<&str> = journal
             .lines()
-            .filter(|l| l.contains("\"tool\":\"relais\"") && l.contains("\"outcome\":\"deferred\""))
+            .filter(|l| {
+                l.contains("\"tool\":\"greenlift\"") && l.contains("\"outcome\":\"deferred\"")
+            })
             .collect();
         assert_eq!(deferred.len(), 1, "{journal}");
         assert!(!deferred[0].contains("\"end\""), "{journal}");
@@ -2456,7 +2462,7 @@ mod host_slots {
             );
             assert!(warnings[0].contains(cause), "{name}: {written}");
             assert!(
-                warnings[0].contains("run `relais doctor`"),
+                warnings[0].contains("run `greenlift doctor`"),
                 "{name}: {written}"
             );
             std::fs::remove_dir_all(&slots_dir).ok(); // best-effort: a scratch dir
@@ -2503,7 +2509,7 @@ mod host_slots {
         let journal = std::fs::read_to_string(slots_dir.join("waits.jsonl")).expect("waits.jsonl");
         let rows: Vec<&str> = journal
             .lines()
-            .filter(|l| l.contains("\"tool\":\"relais\""))
+            .filter(|l| l.contains("\"tool\":\"greenlift\""))
             .collect();
         assert_eq!(rows.len(), 1, "{journal}");
         assert!(rows[0].contains("\"outcome\":\"deferred\""), "{journal}");
@@ -3154,7 +3160,7 @@ mod setup_keeps_one_slot {
     /// A private slot directory, as `greenharness-slots` requires (0700, ours).
     fn slot_dir(tag: &str) -> PathBuf {
         let dir =
-            std::env::temp_dir().join(format!("relais-kept-slots-{tag}-{}", std::process::id()));
+            std::env::temp_dir().join(format!("greenlift-kept-slots-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir); // best-effort: a fresh scratch dir
         std::fs::DirBuilder::new()
             .recursive(true)
@@ -3223,12 +3229,12 @@ mod setup_keeps_one_slot {
         }
     }
 
-    /// relais's rows of `outcome` in the slot journal.
+    /// greenlift's rows of `outcome` in the slot journal.
     fn rows(slots: &Path, outcome: &str) -> usize {
         let journal = std::fs::read_to_string(slots.join("waits.jsonl")).unwrap_or_default();
         journal
             .lines()
-            .filter(|l| l.contains("\"tool\":\"relais\""))
+            .filter(|l| l.contains("\"tool\":\"greenlift\""))
             .filter(|l| l.contains(&format!("\"outcome\":\"{outcome}\"")))
             .count()
     }
@@ -3386,7 +3392,7 @@ mod setup_keeps_one_slot {
         let journal = std::fs::read_to_string(slots.join("waits.jsonl")).expect("journal");
         let takes = journal
             .lines()
-            .filter(|l| l.contains("\"tool\":\"relais\"") && l.contains("\"waited_ms\""))
+            .filter(|l| l.contains("\"tool\":\"greenlift\"") && l.contains("\"waited_ms\""))
             .count();
         assert_eq!(takes, 1, "one slots::take for 3 steps: {journal}");
         assert_eq!(rows(&slots, "admitted"), 1);

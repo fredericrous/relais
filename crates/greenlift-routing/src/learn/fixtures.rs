@@ -49,12 +49,12 @@ pub fn artifact(id: &str, evaluation: Option<serde_json::Value>) -> Artifact {
         dataset_fingerprint: "abc".into(),
         solver: SolverSettings::default(),
         trained_at: "2026-09-18".into(),
-        relais_version: crate::version().into(),
+        greenlift_version: crate::version().into(),
         evaluation,
     }
 }
 
-/// The evaluator's report, as `relais train` stores it — the ONLY
+/// The evaluator's report, as `greenlift train` stores it — the ONLY
 /// shape promotion may read. A hand-written `{"gates_passed": true}`
 /// here once let promotion pass its test while refusing every real
 /// artifact.

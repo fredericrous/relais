@@ -42,7 +42,7 @@ test('a failed stopped call is retried with backoff until it succeeds, the paylo
     expect(call.payload.usage.input_tokens).toBe(42)
     expect(call.payload.agent).toBe('agent-1')
     expect(typeof call.init.timeoutMs).toBe('number')
-    expect(call.argv).toEqual(['relais', 'native', 'stopped', '--dispatch', 'd1'])
+    expect(call.argv).toEqual(['greenlift', 'native', 'stopped', '--dispatch', 'd1'])
   }
 })
 
@@ -90,7 +90,7 @@ test('hello goes out at session.start and every 30 s', SLOW, async ($: any, on: 
   await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
   await settle(engine)
   expect(nativeCalls(engine.calls, 'hello').length).toBe(1)
-  expect(nativeCalls(engine.calls, 'hello')[0].argv).toEqual(['relais', 'native', 'hello', '--session', 'session-1'])
+  expect(nativeCalls(engine.calls, 'hello')[0].argv).toEqual(['greenlift', 'native', 'hello', '--session', 'session-1'])
   await advance(engine, 30000)
   expect(nativeCalls(engine.calls, 'hello').length).toBe(2)
   await advance(engine, 30000)
@@ -110,12 +110,12 @@ test('after the module unloads there is no hello', SLOW, async ($: any, on: any)
 
 // relais#408: the session's working directory can be removed while a run is
 // live (a worktree torn down), and a spawn whose cwd is gone fails with ENOENT
-// before relais starts. The hello names its session and reads no repository,
+// before greenlift starts. The hello names its session and reads no repository,
 // so it runs from HOME and keeps going.
 test('hello runs from HOME, so a removed session directory does not stop it', SLOW, async ($: any, on: any) => {
   const engine = scriptedEngine(on)
   engine.script.runResult = (argv: string[], init: any) => {
-    if (argv[2] === 'hello' && init?.cwd !== '/Users/p') throw new Error('spawn relais ENOENT')
+    if (argv[2] === 'hello' && init?.cwd !== '/Users/p') throw new Error('spawn greenlift ENOENT')
     return acknowledged
   }
   await $.session.start({ cwd: '/Users/p/gone-worktree', surface: 'terminal', isInteractive: true })
@@ -133,7 +133,7 @@ test('a stop that names only an ended dispatch makes no TaskStop', SLOW, async (
   engine.script.runResult = () => acknowledged
   await advance(engine, 2000) // the poll sees the end: the dispatch is stopped
   expect(nativeCalls(engine.calls, 'stopped').length).toBe(1)
-  engine.stream.push('stdout', JSON.stringify({ relais: 'stop', dispatch: 'd1' }) + '\n')
+  engine.stream.push('stdout', JSON.stringify({ greenlift: 'stop', dispatch: 'd1' }) + '\n')
   await settle(engine)
   expect(engine.calls.tool.filter((t: any) => t.tool === 'TaskStop').length).toBe(0)
 })

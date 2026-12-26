@@ -16,11 +16,11 @@ use greenlift_ledger::{DecisionRecord, Ledger, LedgerError};
 use serde::Serialize;
 
 /// Whether the transition that landed this run in `Accepted` carries a
-/// person's own answer (`relais decide --answer approve`) rather than
-/// relais's own checks and review (`Reason::ChecksAndReviewPassed`) — or
+/// person's own answer (`greenlift decide --answer approve`) rather than
+/// greenlift's own checks and review (`Reason::ChecksAndReviewPassed`) — or
 /// the run reached `AcceptedByPerson` at all, which is never anything
-/// but a person's own answer (`relais decide --answer salvaged`): the
-/// fact the report's accepted-by-relais/accepted-by-person split is read
+/// but a person's own answer (`greenlift decide --answer salvaged`): the
+/// fact the report's accepted-by-greenlift/accepted-by-person split is read
 /// off, since nothing else on the run records who judged it. `false` for
 /// a run that never reached either state.
 ///
@@ -29,7 +29,7 @@ use serde::Serialize;
 /// transitions after it becomes terminal — retiring its worktree writes
 /// an `accepted -> accepted` row — so the LAST row landing on `Accepted`
 /// is usually that retirement, and reading its reason reports every
-/// person-approved run as relais-approved. The same same-state row
+/// person-approved run as greenlift-approved. The same same-state row
 /// defeated `decide --answer approve`'s gap check (#43) and the v6
 /// decision backfill (#44); this is the third reader to meet it.
 pub(super) fn accepted_by_person(ledger: &Ledger, run_id: &RunId) -> Result<bool, LedgerError> {
@@ -73,7 +73,7 @@ const AWAITING_ANSWER: &str = "awaiting_answer";
 const NO_TRANSITION: &str = "no_transition_recorded";
 
 /// The prefix of an `other` key whose stored reason this binary does not
-/// know: a newer relais wrote it, and the report still renders.
+/// know: a newer greenlift wrote it, and the report still renders.
 const UNKNOWN_REASON: &str = "unknown:";
 
 /// What a run's stop says about its worker's candidate.
@@ -144,7 +144,7 @@ pub fn stop_class(reason: Reason) -> StopClass {
         | R::DiskLow
         | R::ResourceExhausted
         | R::BaselineResourceExhausted
-        | R::RelaisStorageFull => StopClass::Infrastructure,
+        | R::GreenliftStorageFull => StopClass::Infrastructure,
         R::ChecksAndReviewPassed
         | R::CancelledByUser
         | R::CancelledWithoutWorker
@@ -174,9 +174,9 @@ pub fn stop_class(reason: Reason) -> StopClass {
 pub struct ModelOutcomes {
     pub model: String,
     pub runs: u32,
-    /// Runs accepted by relais's own checks and review.
-    pub accepted_by_relais: u32,
-    /// Runs accepted by a `relais decide --answer approve`.
+    /// Runs accepted by greenlift's own checks and review.
+    pub accepted_by_greenlift: u32,
+    /// Runs accepted by a `greenlift decide --answer approve`.
     pub accepted_by_answer: u32,
     /// Salvaged runs whose candidate landed intact, by who answered.
     pub salvage_contained: BTreeMap<String, u32>,
@@ -204,7 +204,7 @@ pub struct ModelOutcomes {
 
 impl ModelOutcomes {
     pub fn accepted(&self) -> u32 {
-        self.accepted_by_relais + self.accepted_by_answer
+        self.accepted_by_greenlift + self.accepted_by_answer
     }
 }
 
@@ -214,7 +214,7 @@ fn total(map: &BTreeMap<String, u32>) -> u32 {
 
 /// The bucket one run lands in.
 enum Bucket {
-    AcceptedByRelais,
+    AcceptedByGreenlift,
     AcceptedByAnswer,
     Salvage(Option<bool>, String),
     Stopped(StopClass, String),
@@ -268,7 +268,7 @@ fn entering_reason(
 }
 
 /// A stop by its stored reason. A reason this binary does not know (a newer
-/// relais wrote it) is counted under `other` as `unknown:<reason>`, so an
+/// greenlift wrote it) is counted under `other` as `unknown:<reason>`, so an
 /// older binary still renders the whole report.
 fn stopped(reason: &str) -> Bucket {
     match Reason::parse(reason) {
@@ -295,7 +295,7 @@ fn bucket_of(
         return Ok(if accepted_by_person(ledger, run)? {
             Bucket::AcceptedByAnswer
         } else {
-            Bucket::AcceptedByRelais
+            Bucket::AcceptedByGreenlift
         });
     }
     if !status.is_terminal() {
@@ -350,8 +350,8 @@ pub fn model_outcomes(
             row.via_verify += 1;
         }
         let (counts, key) = match bucket {
-            Bucket::AcceptedByRelais => {
-                row.accepted_by_relais += 1;
+            Bucket::AcceptedByGreenlift => {
+                row.accepted_by_greenlift += 1;
                 continue;
             }
             Bucket::AcceptedByAnswer => {
@@ -449,9 +449,9 @@ pub fn render(rows: &[ModelOutcomes]) -> String {
         out.push_str(&format!("  {}  {rate}, {} {runs}\n", row.model, row.runs));
         if row.accepted() > 0 {
             out.push_str(&format!(
-                "    accepted {} (by relais {}, by approval {})\n",
+                "    accepted {} (by greenlift {}, by approval {})\n",
                 row.accepted(),
-                row.accepted_by_relais,
+                row.accepted_by_greenlift,
                 row.accepted_by_answer
             ));
         }
@@ -704,7 +704,7 @@ mod tests {
         assert!(rows.iter().all(|row| row.model != "haiku"), "{rows:?}");
         let sonnet = row(&rows, "sonnet");
         assert_eq!(sonnet.runs, 8);
-        assert_eq!(sonnet.accepted_by_relais, 1);
+        assert_eq!(sonnet.accepted_by_greenlift, 1);
         assert_eq!(sonnet.salvage_contained, one("orchestrator"));
         assert_eq!(sonnet.salvage_uncontained, one("orchestrator"));
         assert_eq!(sonnet.salvage_unknown, one("orchestrator"));
@@ -719,7 +719,7 @@ mod tests {
     }
 
     /// Who answered a salvage is a key of its own, never folded into
-    /// another; an approval is accepted, apart from relais's own.
+    /// another; an approval is accepted, apart from greenlift's own.
     #[test]
     fn salvage_actors_stay_apart_and_an_approval_is_its_own_count() {
         let held = fixture("actors");
@@ -773,7 +773,10 @@ mod tests {
                 ("person-via-orchestrator".into(), 1),
             ])
         );
-        assert_eq!((opus.accepted_by_relais, opus.accepted_by_answer), (0, 1));
+        assert_eq!(
+            (opus.accepted_by_greenlift, opus.accepted_by_answer),
+            (0, 1)
+        );
         assert_eq!(opus.success_rate, Some(1.0));
     }
 
@@ -813,7 +816,7 @@ mod tests {
     }
 
     /// A run with no worker model has its own row, last; a stored reason
-    /// this binary does not know (a newer relais wrote it) is counted under
+    /// this binary does not know (a newer greenlift wrote it) is counted under
     /// `other`, and the report still renders.
     #[test]
     fn no_worker_model_is_its_own_row_and_an_unknown_reason_is_other() {
@@ -882,7 +885,7 @@ mod tests {
         let rows = vec![ModelOutcomes {
             model: model.into(),
             runs: 120,
-            accepted_by_relais: 3,
+            accepted_by_greenlift: 3,
             stopped_infrastructure: reasons,
             success: 3,
             judged: 3,

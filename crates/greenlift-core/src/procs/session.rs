@@ -1,5 +1,5 @@
 //! Claude Code's session registry and the `pgrep` probe of a session id: the
-//! one reading of "is this session alive" for relais (follow-ups f65). The
+//! one reading of "is this session alive" for greenlift (follow-ups f65). The
 //! registry is `~/.claude/sessions/<pid>.json`, one file per session, gated on
 //! `peerProtocol = 1`; the probe asks `pgrep -f` for the id in a process's
 //! arguments. greenbelay reads the same files for its own question (which

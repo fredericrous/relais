@@ -371,7 +371,7 @@ impl Ledger {
     }
 
     /// The effort a worker attempt REQUESTED, as a label — the one reader
-    /// every effort figure goes through (`relais report --by effort`, the
+    /// every effort figure goes through (`greenlift report --by effort`, the
     /// repair outcomes, a receipt's `efforts_used`), so they cannot
     /// disagree about what an attempt asked for.
     ///
@@ -769,6 +769,21 @@ impl Ledger {
         status.map(|s| parse_state(&s)).transpose()
     }
 
+    /// Every repository a run was recorded in, once each, sorted: what
+    /// `greenlift migrate` renames run refs in.
+    pub fn repo_paths(&self) -> Result<Vec<std::path::PathBuf>> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT DISTINCT repo_path FROM runs ORDER BY repo_path")
+            .db()?;
+        let rows = statement
+            .query_map([], |row| row.get::<_, String>(0))
+            .db()?
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .db()?;
+        Ok(rows.into_iter().map(std::path::PathBuf::from).collect())
+    }
+
     /// Every run that has not reached a terminal state, with its state. A
     /// row whose status this binary cannot read is skipped, not fatal: one
     /// bad row must not stop the reap sweep for every other run.
@@ -789,7 +804,9 @@ impl Ledger {
             match parse_state(&status) {
                 Ok(state) if !state.is_terminal() => open.push((RunId::from_stored(&id), state)),
                 Ok(_) => {}
-                Err(e) => eprintln!("relais: run {id} has an unreadable status, not judged: {e}"),
+                Err(e) => {
+                    eprintln!("greenlift: run {id} has an unreadable status, not judged: {e}")
+                }
             }
         }
         Ok(open)
@@ -966,9 +983,9 @@ impl Ledger {
 
     /// Record why a run exists, when it is not ordinary work (SPEC §17,
     /// §24). Written once, by the one caller minting that kind of run —
-    /// `relais dataset replay` for [`RunPurpose::Replay`] — never by
+    /// `greenlift dataset replay` for [`RunPurpose::Replay`] — never by
     /// anything a contract or a worker can reach: no `TaskContract` field
-    /// and no CLI flag on `relais plan`/`relais run` accepts a purpose.
+    /// and no CLI flag on `greenlift plan`/`greenlift run` accepts a purpose.
     /// `changed != 1` is a run id nothing on record recognizes, reported
     /// rather than silently accepted as a no-op.
     pub fn set_run_purpose(&self, id: &RunId, purpose: RunPurpose) -> Result<()> {
@@ -1425,7 +1442,7 @@ impl Ledger {
 pub(super) fn parse_task_origin(stored: &str) -> Result<TaskOrigin> {
     TaskOrigin::parse(stored).ok_or_else(|| LedgerError::Corrupt {
         what: "task origin".into(),
-        detail: format!("`{stored}` is not a task origin this relais knows"),
+        detail: format!("`{stored}` is not a task origin this greenlift knows"),
     })
 }
 
@@ -1697,7 +1714,7 @@ mod tests {
                  FROM usage_events WHERE event_id = 'a'",
                 [],
             )
-            .expect("older relais row");
+            .expect("older greenlift row");
         let observations = ledger.model_observations().expect("observations");
         assert_eq!(
             observations,

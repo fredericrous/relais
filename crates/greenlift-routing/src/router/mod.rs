@@ -1,10 +1,10 @@
-//! The session router's relais side (SPEC §30, plan
+//! The session router's greenlift side (SPEC §30, plan
 //! `docs/plans/2026-10-07-session-router.md`, wire contract
-//! `docs/router-protocol.md`). The relais plugin routes the session's own
-//! model; relais serves it what it needs to decide (`router-state`),
+//! `docs/router-protocol.md`). The greenlift plugin routes the session's own
+//! model; greenlift serves it what it needs to decide (`router-state`),
 //! records what it decided and how tasks ended (`router-observe`), holds
 //! the person's envelope (`router-envelope`), and reports the spend
-//! (`relais report`).
+//! (`greenlift report`).
 //!
 //! This file is the adapter: it reads machine.toml, the repository's
 //! policy, the agent definitions, the environment and the ledger, and
@@ -35,7 +35,7 @@ use greenlift_policy::policy::{MachineSettings, RepoPolicy, RoutingEnvelope, Rou
 
 /// Where a write came from. The CLI cannot tell a person's shell from the
 /// model's Bash call, so anything not the plugin's own question or
-/// `relais install` is unattributed.
+/// `greenlift install` is unattributed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
     PluginAsk,
@@ -97,7 +97,7 @@ pub fn definition_pins(dirs: &[PathBuf]) -> Vec<pins::DefinitionPin> {
             // the router would then override models they chose.
             Err(e) => {
                 eprintln!(
-                    "relais native router-state: warning: {} could not be read ({e}); its agent pins are not applied",
+                    "greenlift native router-state: warning: {} could not be read ({e}); its agent pins are not applied",
                     dir.display()
                 );
                 continue;
@@ -121,7 +121,7 @@ pub fn definition_pins(dirs: &[PathBuf]) -> Vec<pins::DefinitionPin> {
                 Ok(Some(pin)) => pins.push(pin),
                 Ok(None) => {}
                 Err(e) => eprintln!(
-                    "relais native router-state: warning: agent definition {} skipped: {e}",
+                    "greenlift native router-state: warning: agent definition {} skipped: {e}",
                     path.display()
                 ),
             }
@@ -144,7 +144,7 @@ fn completed_task_tokens(path: &Path) -> Vec<(String, u8, u64)> {
         Ok(totals) => totals,
         Err(e) => {
             eprintln!(
-                "relais native router-state: warning: the ledger could not be read ({e}); no observed priors"
+                "greenlift native router-state: warning: the ledger could not be read ({e}); no observed priors"
             );
             Vec::new()
         }
@@ -180,7 +180,7 @@ fn exploration_stopped(path: &Path, epsilon_in_force: bool) -> bool {
         Ok(stopped) => stopped,
         Err(e) => {
             eprintln!(
-                "relais native router-state: warning: the ledger could not be read ({e}); exploration stop rule not applied"
+                "greenlift native router-state: warning: the ledger could not be read ({e}); exploration stop rule not applied"
             );
             false
         }
@@ -198,14 +198,14 @@ fn active_activations(path: &Path) -> Vec<greenlift_ledger::RouterActivation> {
         Ok(rows) => rows,
         Err(e) => {
             eprintln!(
-                "relais native router-state: warning: the ledger could not be read ({e}); no adjustments"
+                "greenlift native router-state: warning: the ledger could not be read ({e}); no adjustments"
             );
             Vec::new()
         }
     }
 }
 
-/// `relais native router-state --session <id>`, run in `cwd`, on the
+/// `greenlift native router-state --session <id>`, run in `cwd`, on the
 /// machine's settings as the CLI read them through the shared state
 /// (absent is the defaults; an error is said as `machine.toml: …`).
 pub fn router_state(
@@ -230,13 +230,13 @@ pub fn router_state(
     let (served, skipped) = state::adjustments(&activations);
     if !activations.is_empty() {
         eprintln!(
-            "relais native router-state: adjustments served {}, skipped {}",
+            "greenlift native router-state: adjustments served {}, skipped {}",
             served.len(),
             skipped.len()
         );
     }
     for line in &skipped {
-        eprintln!("relais native router-state: warning: {line}");
+        eprintln!("greenlift native router-state: warning: {line}");
     }
     Ok(state::build(state::Inputs {
         session,
@@ -284,7 +284,7 @@ impl std::error::Error for ObserveError {}
 
 /// Whether this machine keeps classifier inputs (ADR-0002): off when
 /// `[session_routing] keep_classifier_inputs = false`, when routing is off
-/// (the tombstone, or `RELAIS_SESSION_ROUTING=off`), and when machine.toml
+/// (the tombstone, or `GREENLIFT_SESSION_ROUTING=off`), and when machine.toml
 /// cannot be read, which is said: a person who may have turned capture off
 /// is not guessed at.
 pub fn capture_policy(
@@ -296,7 +296,9 @@ pub fn capture_policy(
     let machine = match machine {
         Ok(machine) => machine,
         Err(e) => {
-            eprintln!("relais native router-observe: warning: {e}; classifier inputs are not kept");
+            eprintln!(
+                "greenlift native router-observe: warning: {e}; classifier inputs are not kept"
+            );
             return capture::CapturePolicy::Off;
         }
     };
@@ -403,8 +405,8 @@ pub fn set_off(text: &str, off: &RoutingOff) -> Result<String, GrantError> {
 /// Write the envelope to machine.toml (locked, atomic, comments and mode
 /// kept: the same writer as `trust grant`).
 ///
-/// Internal to relais's shared state, its one caller: not a stable interface.
-// holds-until: 2027-03-01 — pub only for relais's shared_state; the writers then sit behind that seam and go back to pub(crate)
+/// Internal to greenlift's shared state, its one caller: not a stable interface.
+// holds-until: 2027-03-01 — pub only for greenlift's shared_state; the writers then sit behind that seam and go back to pub(crate)
 #[doc(hidden)]
 pub fn write_envelope(machine_path: &Path, envelope: &RoutingEnvelope) -> Result<(), GrantError> {
     crate::trust::edit_machine(machine_path, |text, _| {
@@ -418,8 +420,8 @@ pub fn write_envelope(machine_path: &Path, envelope: &RoutingEnvelope) -> Result
 /// person recorded is never replaced, and routing they turned off stays
 /// off. Whether it was written.
 ///
-/// Internal to relais's shared state, its one caller: not a stable interface.
-// holds-until: 2027-03-01 — pub only for relais's shared_state; the writers then sit behind that seam and go back to pub(crate)
+/// Internal to greenlift's shared state, its one caller: not a stable interface.
+// holds-until: 2027-03-01 — pub only for greenlift's shared_state; the writers then sit behind that seam and go back to pub(crate)
 #[doc(hidden)]
 pub fn write_envelope_if_absent(
     machine_path: &Path,
@@ -438,8 +440,8 @@ pub fn write_envelope_if_absent(
 /// envelope removed, the tombstone recorded. Whether an envelope was
 /// removed.
 ///
-/// Internal to relais's shared state, its one caller: not a stable interface.
-// holds-until: 2027-03-01 — pub only for relais's shared_state; the writers then sit behind that seam and go back to pub(crate)
+/// Internal to greenlift's shared state, its one caller: not a stable interface.
+// holds-until: 2027-03-01 — pub only for greenlift's shared_state; the writers then sit behind that seam and go back to pub(crate)
 #[doc(hidden)]
 pub fn write_off(machine_path: &Path, off: &RoutingOff) -> Result<bool, GrantError> {
     let mut had_envelope = false;
@@ -450,7 +452,7 @@ pub fn write_off(machine_path: &Path, off: &RoutingOff) -> Result<bool, GrantErr
     Ok(had_envelope)
 }
 
-/// `relais report`'s section, or `None` when no routed task started in
+/// `greenlift report`'s section, or `None` when no routed task started in
 /// the window.
 pub fn report_section(
     ledger: &Ledger,

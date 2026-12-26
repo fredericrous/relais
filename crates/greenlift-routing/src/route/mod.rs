@@ -1,7 +1,7 @@
 //! Routing (SPEC §6): a pure function over validated inputs.
 //!
 //! Eligibility, risk floors and acceptance are deterministic. Within the
-//! eligible profiles, an owned, Relais-trained predictor estimates
+//! eligible profiles, an owned, Greenlift-trained predictor estimates
 //! acceptance and total cost; with insufficient trained evidence the
 //! configured conservative baseline runs and outcomes are collected. No
 //! silent fallback: unavailable models yield `blocked:model_unavailable`,
@@ -39,7 +39,7 @@ pub use candidate::{
 pub use ladder::{held_repair_models, held_text, held_would_text, Ladder, RungIndex, RungRole};
 pub use rung::{authority_ceiling, models_in_play, resolve_catalogs, EffortRequest, Rung};
 
-/// Estimates from an owned, Relais-trained artifact (SPEC §16). The
+/// Estimates from an owned, Greenlift-trained artifact (SPEC §16). The
 /// predictor abstains (returns `None`) when it has no supported coverage
 /// for the eligible profiles — the router then uses the conservative
 /// baseline and records why.
@@ -75,7 +75,7 @@ pub struct Estimates {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Admission {
     /// A live run. A research-tier `change` recipe that names task types
-    /// covers it (such a recipe is in relais.toml only through the
+    /// covers it (such a recipe is in greenlift.toml only through the
     /// typed-research promotion gate), with a seeded draw to the
     /// implementation tier on top.
     #[default]
@@ -93,7 +93,7 @@ pub const TYPE_DRAW_SEED: &str = "task-type";
 pub const TYPE_DRAW_RATE: f64 = 0.1;
 
 /// Whose draw it is: the task and the run, the two strings the seeded draw
-/// keys on. A caller that routes without running (`relais plan`) passes
+/// keys on. A caller that routes without running (`greenlift plan`) passes
 /// none and no draw is made.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DrawKey<'a> {
@@ -430,7 +430,7 @@ pub fn kind_floor(kind: Kind) -> Tier {
 /// the stricter of the two floors, rather than letting an unconstrained
 /// recipe hide behind the lower inspect floor. An empty `scope_within`
 /// covers any path (same as `recipe_covers`), so it is judged against `**`
-/// — every risk rule it could touch, not none of them. A scope this relais
+/// — every risk rule it could touch, not none of them. A scope this greenlift
 /// cannot even compile is judged at the top of the ladder: an unreadable
 /// declaration is not evidence of safety.
 fn recipe_tier_floor(kind: Option<Kind>, scope_within: &[String], risk: &[RiskRule]) -> Tier {
@@ -1271,7 +1271,7 @@ mod tests {
 
     fn identity() -> greenlift_policy::policy::RepoIdentity {
         greenlift_policy::policy::RepoIdentity::common_dir(std::path::Path::new(
-            "/repos/relais/.git",
+            "/repos/greenlift/.git",
         ))
     }
 
@@ -2375,13 +2375,13 @@ mod tests {
         }
     }
 
-    /// This repository's own `relais.toml`: a typed contract routes to the
+    /// This repository's own `greenlift.toml`: a typed contract routes to the
     /// implementation tier through `change-<type>`, a typeless one through
     /// `change-routing`, exactly as before the per-type recipes were seeded.
     #[test]
     fn the_seeded_per_type_recipes_leave_routing_unchanged() {
         let repo = RepoPolicy::from_toml_str(include_str!("../../../../relais.toml"))
-            .expect("this repository's own relais.toml parses");
+            .expect("this repository's own greenlift.toml parses");
         let contract = TaskContract::from_json_str(
             &serde_json::json!({
                 "schema_version": 1,
@@ -2523,7 +2523,7 @@ mod tests {
         let d = route_drawn(&safe, &repo, Admission::Replay, Some(key));
         assert_eq!(d.tier, Tier::Research, "a replay always runs research");
         assert_eq!(d.type_draw, None);
-        // `relais plan` names no run: no draw.
+        // `greenlift plan` names no run: no draw.
         let d = route_drawn(&safe, &repo, Admission::Live, None);
         assert_eq!(d.tier, Tier::Research);
         assert_eq!(d.type_draw, None);
@@ -3823,7 +3823,7 @@ mod tests {
                 proptest::sample::select(vec![
                     "src/**".to_string(),
                     "docs/**".to_string(),
-                    "crates/relais/src/policy/**".to_string(),
+                    "crates/greenlift/src/policy/**".to_string(),
                     "**".to_string(),
                     "Cargo.toml".to_string(),
                 ]),

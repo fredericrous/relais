@@ -2,7 +2,7 @@ name: Release
 
 # Cutting a release means: a tag, prebuilt binaries for every platform the
 # siblings (amont, greentopo) ship to, and checksums. The shape is greentopo's release
-# workflow, job for job, minus the npm and crates.io channels: `relais` is a
+# workflow, job for job, minus the npm and crates.io channels: `greenlift` is a
 # working name whose package availability has not been checked (SPEC.md). Until this existed the only install path was
 # `git clone` into a specific config directory — a 2015 install story for a Rust
 # binary, and the reason `curl | sh` and `brew install` were impossible.
@@ -127,14 +127,14 @@ jobs:
           sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 update
           sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 install -y ${{ matrix.packages }}
 
-      - run: cargo build --release --target ${{ matrix.target }} --bin relais
+      - run: cargo build --release --target ${{ matrix.target }} --bin greenlift
 
       - name: Archive
         id: archive
         run: |
           set -euo pipefail
           version="${{ needs.guard.outputs.version }}"
-          name="relais-${version}-${{ matrix.target }}"
+          name="greenlift-${version}-${{ matrix.target }}"
           staging="dist/$name"
           mkdir -p "$staging"
           # SPEC.md travels WITH the binary. It is the normative spec, and a
@@ -142,11 +142,11 @@ jobs:
           # with an exit code and nothing that says what it means.
           cp README.md LICENSE docs/SPEC.md "$staging/"
           if [ "${{ runner.os }}" = "Windows" ]; then
-            cp "target/${{ matrix.target }}/release/relais.exe" "$staging/"
+            cp "target/${{ matrix.target }}/release/greenlift.exe" "$staging/"
             (cd dist && 7z a "$name.zip" "$name" > /dev/null)
             echo "asset=dist/$name.zip" >> "$GITHUB_OUTPUT"
           else
-            cp "target/${{ matrix.target }}/release/relais" "$staging/"
+            cp "target/${{ matrix.target }}/release/greenlift" "$staging/"
             (cd dist && tar czf "$name.tar.gz" "$name")
             echo "asset=dist/$name.tar.gz" >> "$GITHUB_OUTPUT"
           fi
@@ -159,7 +159,7 @@ jobs:
         run: |
           set -euo pipefail
           version="${{ needs.guard.outputs.version }}"
-          bin="dist/relais-${version}-${{ matrix.target }}/relais"
+          bin="dist/greenlift-${version}-${{ matrix.target }}/greenlift"
           # An `if`, not `[ … ] && …`: under `set -e` a false test as the last
           # command of a line is a FAILING step, so the short form would abort
           # every non-Windows target here.
@@ -174,7 +174,7 @@ jobs:
         if: matrix.target == 'aarch64-apple-darwin'
         run: |
           set -euo pipefail
-          bin="dist/relais-${{ needs.guard.outputs.version }}-${{ matrix.target }}/relais"
+          bin="dist/greenlift-${{ needs.guard.outputs.version }}-${{ matrix.target }}/greenlift"
           test "$(lipo -archs "$bin")" = arm64
           codesign --verify --verbose "$bin"
 
@@ -185,7 +185,7 @@ jobs:
           if-no-files-found: error
 
   # Every platform tested this exact commit on main. A pull request tests
-  # macOS, relais's primary platform; Ubuntu and Windows wait for the push
+  # macOS, greenlift's primary platform; Ubuntu and Windows wait for the push
   # to main (ci.yaml, `plan`; decisions ADR-0041, `ci.platform-schedule`).
   # Deferring them is safe only because nothing ships until they passed:
   # this waits for the `test (<os>)` jobs of the PUSH-TO-MAIN runs for the
@@ -394,8 +394,8 @@ jobs:
             echo "| channel | armed | needs |"
             echo "|---|---|---|"
             echo "| GitHub release | yes | nothing |"
-            echo "| crates.io, npm | not built | \`relais\` is a working name; package availability is unchecked (SPEC.md) |"
-            echo "| homebrew tap | yes | \`TAP_DEPLOY_KEY\` + the seeded \`Formula/relais.rb\` |"
+            echo "| crates.io, npm | not built | \`greenlift\` is a working name; package availability is unchecked (SPEC.md) |"
+            echo "| homebrew tap | no | off until the formula moves to greenlift (relais-modularise urban-timber): \`Formula/relais.rb\` must not point at a greenlift archive |"
           } >> "$GITHUB_STEP_SUMMARY"
 
   # The release's last manual step, retired. The tap formula was bumped by
@@ -423,7 +423,13 @@ jobs:
     # than hoping a sed matched. Every tag publishes, as amont's release
     # does: the variable gate this job waited behind kept the tap at 0.1.1
     # through v0.9.0 although the deploy key was in place.
-    if: github.ref_type == 'tag'
+    #
+    # Off while the rename window is open (relais-modularise t34): the
+    # archives are `greenlift-*` now, and rewriting `Formula/relais.rb` to
+    # them would switch every `brew upgrade` machine to greenlift before its
+    # state is migrated. urban-timber moves the formula and turns this job,
+    # and `verify-brew` with it, back on.
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -471,7 +477,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add Formula/relais.rb
-          git commit -m "chore: relais $VERSION"
+          git commit -m "chore: greenlift $VERSION"
           git push origin HEAD
           echo "### Published to the homebrew tap" >> "$GITHUB_STEP_SUMMARY"
           echo "\`brew upgrade fredericrous/tap/relais\` — v$VERSION" >> "$GITHUB_STEP_SUMMARY"
@@ -524,8 +530,8 @@ jobs:
       - name: The installed binaries are the version just published
         run: |
           set -euo pipefail
-          relais --version | tee /tmp/v
-          grep -qx "relais $VERSION" /tmp/v
+          greenlift --version | tee /tmp/v
+          grep -qx "greenlift $VERSION" /tmp/v
 
       # The formula's own test block, which is the only place the INSTALLED
       # artifact is exercised — and which referenced the departed binary too,

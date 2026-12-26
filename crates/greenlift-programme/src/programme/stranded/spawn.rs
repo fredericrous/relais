@@ -1,4 +1,4 @@
-//! The tick's start of `relais programme stranded`: detached, at most every
+//! The tick's start of `greenlift programme stranded`: detached, at most every
 //! ten minutes, never under the stop file or beside one that still runs. It
 //! shares the stamp, the pid file and the log rotation with [`sweep_spawn`].
 
@@ -62,7 +62,7 @@ pub fn start(request: &Request<'_>) -> Started {
     }
     let log = log_path(state_dir);
     if let Err(cause) = sweep_spawn::rotate_log(&log) {
-        eprintln!("relais: could not rotate {}: {cause}", log.display());
+        eprintln!("greenlift: could not rotate {}: {cause}", log.display());
     }
     if let Err(cause) = head(&log, request.now) {
         return Started::Skipped(format!("could not open {}: {cause}", log.display()));
@@ -111,7 +111,10 @@ mod tests {
                 now: first + chrono::Duration::seconds(secs),
             })
         };
-        assert!(matches!(at(0, "/nonexistent/relais"), Started::Skipped(_)));
+        assert!(matches!(
+            at(0, "/nonexistent/greenlift"),
+            Started::Skipped(_)
+        ));
         assert_eq!(
             at(599, "/bin/echo"),
             Started::NotDue,

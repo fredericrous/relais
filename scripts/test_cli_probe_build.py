@@ -16,9 +16,9 @@ echo "$(pwd -P) $*" >> "$FAKE_CARGO_LOG"
 eval "${FAKE_CARGO_DO:-}"
 out=${CARGO_TARGET_DIR:-target}
 case "$*" in *"--target-dir target"*) out=target;; esac
-mkdir -p "$out/debug" && pwd -P > "$out/debug/relais"
+mkdir -p "$out/debug" && pwd -P > "$out/debug/greenlift"
 """
-ARGV = "build -q --bin relais --examples --target-dir target"
+ARGV = "build -q --bin greenlift --examples --target-dir target"
 
 
 class CliProbeBuild(unittest.TestCase):
@@ -74,7 +74,7 @@ class CliProbeBuild(unittest.TestCase):
         return done.returncode, [where for where, _ in runs]
 
     def binary(self):
-        with open(os.path.join(self.snapshot, "target/debug/relais")) as f:
+        with open(os.path.join(self.snapshot, "target/debug/greenlift")) as f:
             return f.read().strip()
 
     def test_a_clean_worktree_on_the_same_tree_is_built_and_its_binary_copied(self):
@@ -92,7 +92,7 @@ class CliProbeBuild(unittest.TestCase):
         self.assertEqual(self.build(), (0, [self.snapshot]))
 
     def test_an_old_binary_is_not_copied_under_a_target_dir_override(self):
-        self.write("target/debug/relais", "old\n")
+        self.write("target/debug/greenlift", "old\n")
         elsewhere = os.path.join(self.source, "..", "elsewhere")
         self.assertEqual(self.build(CARGO_TARGET_DIR=elsewhere), (0, [self.source]))
         self.assertEqual(self.binary(), self.source)

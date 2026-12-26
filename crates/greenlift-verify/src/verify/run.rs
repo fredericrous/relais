@@ -448,7 +448,7 @@ fn spawn_and_wait(
         Some(Ok(child)) => wait_with_lease(child, watch).inspect_err(|_| {
             emit_ended(events, label, started, None, Vec::new());
         }),
-        // A program that is not there is the same fact whether relais
+        // A program that is not there is the same fact whether greenlift
         // spawned it directly or a shell looked for it: the shell says
         // "command not found" and exits 127, and so does this. Written
         // into the log so the evidence reads the same either way, and
@@ -459,7 +459,7 @@ fn spawn_and_wait(
         Some(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => {
             use std::io::Write as _;
             let mut log = std::fs::OpenOptions::new().append(true).open(log_path)?;
-            let message = format!("relais: {}: command not found", spec.argv[0]);
+            let message = format!("greenlift: {}: command not found", spec.argv[0]);
             writeln!(log, "{message}")?;
             // No follower runs for a command that never started, so the
             // line the log got is sent as its output here.
@@ -672,13 +672,13 @@ pub fn check_label(spec: &CommandSpec) -> String {
     )
 }
 
-/// The most `char`s a slot name has, so a row of `relais slots` mostly fits
+/// The most `char`s a slot name has, so a row of `greenlift slots` mostly fits
 /// 80 columns.
 const SLOT_NAME_CHARS: usize = 40;
 
 /// The `command` of the host slot record a command holds or waits for: what
 /// a person reads to tell the checks apart, where [`check_label`] is what
-/// relais pairs them by. The slot directory is read by any process of the
+/// greenlift pairs them by. The slot directory is read by any process of the
 /// user, a worker included, so no argument is written beyond an amont gate
 /// id or one plain subcommand, and nothing at all of a holdout (SPEC §10).
 fn slot_name(role: CheckRole, spec: &CommandSpec) -> String {
@@ -977,10 +977,10 @@ pub fn setup_failure(outcomes: &[CheckOutcome]) -> Option<&CheckOutcome> {
     outcomes.last().filter(|outcome| outcome.failed())
 }
 
-/// The variable the plugin sets in a bypass-permissions session. `relais
+/// The variable the plugin sets in a bypass-permissions session. `greenlift
 /// run` already removes it from its own environment; verify removes it
 /// again for every caller that does not come through that entry.
-const PERMISSION_MODE_ENV: &str = "RELAIS_PERMISSION_MODE";
+const PERMISSION_MODE_ENV: &str = "GREENLIFT_PERMISSION_MODE";
 
 /// The process a check runs as: its argv in the checked tree, output to the
 /// log, no stdin. The plugin's session mode never reaches it: the commands
@@ -998,7 +998,7 @@ fn check_command(
         .stdin(std::process::Stdio::null())
         .stdout(stdout)
         .stderr(stderr)
-        .env("RELAIS_CHECK", "1");
+        .env("GREENLIFT_CHECK", "1");
     command
 }
 
@@ -1089,7 +1089,7 @@ mod tests {
             .map(|(name, setting)| (name.to_string_lossy().into_owned(), setting.is_some()))
             .collect();
         assert_eq!(env.get(PERMISSION_MODE_ENV), Some(&false), "{env:?}");
-        assert_eq!(env.get("RELAIS_CHECK"), Some(&true));
+        assert_eq!(env.get("GREENLIFT_CHECK"), Some(&true));
         std::fs::remove_dir_all(&dir).ok(); // best-effort temp cleanup
     }
 
@@ -1196,9 +1196,9 @@ mod tests {
     }
 
     #[test]
-    fn a_check_sees_relais_check_in_its_environment() {
+    fn a_check_sees_greenlift_check_in_its_environment() {
         let dir = temp_dir("env");
-        let spec = command(&["sh", "-c", "echo \"[$RELAIS_CHECK]\""], 10);
+        let spec = command(&["sh", "-c", "echo \"[$GREENLIFT_CHECK]\""], 10);
         let outcome = run_command(&dir, &spec, &dir.join("logs"), "c", "s").expect("runs");
         assert_eq!(std::fs::read_to_string(&outcome.log_path).unwrap(), "[1]\n");
     }
@@ -1307,7 +1307,7 @@ mod tests {
     }
 
     /// f167: greengate#566 exits 4 for a push gate that passed under `warn`.
-    /// relais counts that check a pass, names the gate, and runs it once even
+    /// greenlift counts that check a pass, names the gate, and runs it once even
     /// under a declared retry; anything else that exits 4 still fails.
     #[cfg(unix)]
     #[test]
@@ -1678,7 +1678,7 @@ mod tests {
 
     /// A program that is not there is an outcome (exit 127, "command not
     /// found" in the log), not an io error that interrupts the run — and
-    /// the same outcome whether relais spawned it or a shell looked for
+    /// the same outcome whether greenlift spawned it or a shell looked for
     /// it, which is what the application-landscape baseline actually
     /// did (`npm run typecheck` → `sh: react-router: command not found`).
     #[test]
@@ -1687,9 +1687,9 @@ mod tests {
         let logs = dir.join("logs");
         let direct = run_command(
             &dir,
-            &command(&["relais-no-such-binary-4f3a"], 10),
+            &command(&["greenlift-no-such-binary-4f3a"], 10),
             &logs,
-            "relais-no-such-binary-4f3a@0",
+            "greenlift-no-such-binary-4f3a@0",
             "base-cmd0",
         )
         .expect("not a runner failure");
@@ -1702,7 +1702,7 @@ mod tests {
 
         let via_shell = run_command(
             &dir,
-            &command(&["sh", "-c", "relais-no-such-binary-4f3a"], 10),
+            &command(&["sh", "-c", "greenlift-no-such-binary-4f3a"], 10),
             &logs,
             "sh@0",
             "base-cmd1",
@@ -1843,7 +1843,7 @@ mod tests {
     fn a_missing_program_reports_its_line_and_ends() {
         let dir = temp_dir("missing");
         let events = Events::for_run("run-m", &dir.join("art"));
-        let spec = command(&["relais-no-such-program-anywhere"], 10);
+        let spec = command(&["greenlift-no-such-program-anywhere"], 10);
         run_observed(
             &dir,
             &spec,

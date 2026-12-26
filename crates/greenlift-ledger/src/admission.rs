@@ -74,7 +74,7 @@ impl greenlift_core::disk::Growth for LedgerGrowth {
         match self.with_connection(|ledger| ledger.check_disk_growth(label)) {
             Ok(bytes) => bytes,
             Err(e) => {
-                eprintln!("relais: the disk estimate of `{label}` could not be read: {e}");
+                eprintln!("greenlift: the disk estimate of `{label}` could not be read: {e}");
                 None
             }
         }
@@ -83,7 +83,7 @@ impl greenlift_core::disk::Growth for LedgerGrowth {
     fn record(&self, label: &str, bytes: u64) {
         let written = self.with_connection(|ledger| ledger.record_check_disk_growth(label, bytes));
         if let Err(e) = written {
-            eprintln!("relais: the disk growth of `{label}` could not be recorded: {e}");
+            eprintln!("greenlift: the disk growth of `{label}` could not be recorded: {e}");
         }
     }
 }

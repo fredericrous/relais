@@ -2,7 +2,7 @@
 """The pure logic of scripts/mutants-check.sh.
 
 Copied from amont's mutants-check (b247e39, 2026-10-19) and hardened for
-relais by Phase 4 of decisions' plan 2026-10-25-relais-tests-follow-user-flows:
+greenlift by Phase 4 of decisions' plan 2026-10-25-greenlift-tests-follow-user-flows:
 the deletion check fails closed. Manifest parsing and validation, the Rust
 item-span scan, diff-hunk mapping, outcome reconciliation, exit-code choice
 and mutant key matching live here so that fixtures can test them; the shell

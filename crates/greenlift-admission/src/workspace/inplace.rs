@@ -8,7 +8,7 @@
 //!   with a free lock);
 //! * a START SNAPSHOT `S`, a commit of the working tree (dirty edits
 //!   included) built in a PRIVATE index, so the person's real index is
-//!   never staged, and kept under `refs/relais/starts/<run>`;
+//!   never staged, and kept under `refs/greenlift/starts/<run>`;
 //! * a persisted FINALIZATION: the tree the worktree must end as (the
 //!   accepted candidate, or `S`) is written to the marker before the tree
 //!   is touched, and applying it is idempotent, so a crash at any point is
@@ -89,7 +89,7 @@ pub struct Target {
     pub tree: String,
 }
 
-/// The per-run record under `<git-dir>/relais-inplace/<run>.json`. It is
+/// The per-run record under `<git-dir>/greenlift-inplace/<run>.json`. It is
 /// removed last, and only once the target is applied and verified.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Marker {
@@ -107,7 +107,7 @@ pub struct Marker {
     /// The ref the unkept work was exported to, once it was.
     pub exported: Option<String>,
     /// A worker the run lost and cannot prove stopped. While it stands, the
-    /// tree is fenced. A relais that predates the field ignores it.
+    /// tree is fenced. A greenlift that predates the field ignores it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub orphan: Option<OrphanedWorker>,
 }
@@ -126,7 +126,7 @@ const ESCALATE_AFTER_HOURS: i64 = 2;
 pub enum StoppedBy {
     /// The coordinator saw the plugin's `SubagentStop` for the agent.
     Subagent,
-    /// The person, with `relais resume --retire <run> --worker-stopped`.
+    /// The person, with `greenlift resume --retire <run> --worker-stopped`.
     Person,
 }
 
@@ -194,12 +194,12 @@ impl OrphanedWorker {
         let frees = match &self.agent_id {
             Some(agent) => format!(
                 "the coordinator's confirmation that agent {agent} stopped, or \
-                 `relais resume --retire {run} --worker-stopped` once you have closed \
+                 `greenlift resume --retire {run} --worker-stopped` once you have closed \
                  session {}",
                 self.session
             ),
             None => format!(
-                "`relais resume --retire {run} --worker-stopped` once you have closed \
+                "`greenlift resume --retire {run} --worker-stopped` once you have closed \
                  session {} (no agent id is known, so nothing else can confirm it)",
                 self.session
             ),
@@ -239,7 +239,7 @@ pub enum LeaseRefusal {
         run: String,
         orphan: Box<OrphanedWorker>,
     },
-    /// A marker is in the git directory that relais cannot read, so what
+    /// A marker is in the git directory that greenlift cannot read, so what
     /// run left it, and what it decided, is unknown. Nothing may start on
     /// top of a tree whose last run cannot be named.
     UnreadableMarker {
@@ -264,9 +264,9 @@ pub struct Lease {
     run: String,
 }
 
-const LOCK_FILE: &str = "relais-inplace.lock";
-const HOLDER_FILE: &str = "relais-inplace.holder";
-const MARKERS_DIR: &str = "relais-inplace";
+const LOCK_FILE: &str = "greenlift-inplace.lock";
+const HOLDER_FILE: &str = "greenlift-inplace.holder";
+const MARKERS_DIR: &str = "greenlift-inplace";
 
 fn markers_dir(git_dir: &Path) -> PathBuf {
     git_dir.join(MARKERS_DIR)
@@ -276,7 +276,7 @@ fn marker_path(git_dir: &Path, run: &str) -> PathBuf {
     markers_dir(git_dir).join(format!("{run}.json"))
 }
 
-/// A marker file relais could not read or parse, and why.
+/// A marker file greenlift could not read or parse, and why.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnreadableMarker {
     pub path: PathBuf,
@@ -285,7 +285,7 @@ pub struct UnreadableMarker {
 
 /// What `git_dir` holds from runs that are not running: the markers that
 /// parse, and the files that look like markers and do not. A file that
-/// cannot be read is still a run relais cannot vouch for, so it is listed,
+/// cannot be read is still a run greenlift cannot vouch for, so it is listed,
 /// never dropped.
 #[derive(Debug, Default)]
 pub struct Leftovers {
@@ -393,7 +393,7 @@ pub fn set_orphan_agent(path: &Path, dispatch: &str, agent_id: &str) -> io::Resu
 }
 
 /// Whether `marker` is where `run`'s in-place marker lives:
-/// `<git-dir>/relais-inplace/<run>.json`, in a directory that is a git
+/// `<git-dir>/greenlift-inplace/<run>.json`, in a directory that is a git
 /// directory. Nothing else is a marker the coordinator may write to.
 pub fn names_marker_of(marker: &Path, run: &str) -> bool {
     let in_markers_dir = marker.parent().filter(|dir| {
@@ -534,10 +534,10 @@ impl Lease {
         &self.dir
     }
 
-    /// The index relais itself reads and writes: private to this run, so
+    /// The index greenlift itself reads and writes: private to this run, so
     /// nothing the worker does through a variable or a flag reaches it.
-    pub fn relais_index(&self) -> PathBuf {
-        markers_dir(&self.dir).join(format!("{}.relais.index", self.run))
+    pub fn greenlift_index(&self) -> PathBuf {
+        markers_dir(&self.dir).join(format!("{}.greenlift.index", self.run))
     }
 
     fn orig_index(&self) -> PathBuf {
@@ -574,13 +574,13 @@ impl Lease {
         // and nothing else, so a failure to remove them must not keep the
         // marker alive and make the next run read a finished one as dead.
         // The marker is the record, and its removal is the one that counts.
-        for scratch in [self.relais_index(), self.dir.join(HOLDER_FILE)]
+        for scratch in [self.greenlift_index(), self.dir.join(HOLDER_FILE)]
             .into_iter()
             .chain((!keep_original_index).then(|| self.orig_index()))
         {
             if let Err(e) = std::fs::remove_file(&scratch) {
                 if e.kind() != io::ErrorKind::NotFound {
-                    eprintln!("relais: {} was not removed: {e}", scratch.display());
+                    eprintln!("greenlift: {} was not removed: {e}", scratch.display());
                 }
             }
         }
@@ -628,7 +628,7 @@ pub struct Start {
 }
 
 /// A tree of the whole working tree (tracked and untracked-not-ignored,
-/// `.relais/` scratch excluded) built in the private `index`, which is
+/// `.greenlift/` scratch excluded) built in the private `index`, which is
 /// reset to `HEAD` first so nothing from a previous call leaks in.
 pub fn working_tree(root: &Path, index: &Path) -> io::Result<String> {
     // A stale private index is rebuilt below; one that cannot be removed
@@ -648,11 +648,11 @@ pub fn working_tree(root: &Path, index: &Path) -> io::Result<String> {
 fn commit_of(root: &Path, tree: &str, parent: &str, message: &str) -> io::Result<String> {
     let output = git_command(root)
         .args(["commit-tree", tree, "-p", parent, "-m", message])
-        .env("GIT_AUTHOR_NAME", "relais")
-        .env("GIT_AUTHOR_EMAIL", "relais@localhost")
+        .env("GIT_AUTHOR_NAME", "greenlift")
+        .env("GIT_AUTHOR_EMAIL", "greenlift@localhost")
         .env("GIT_AUTHOR_DATE", SNAPSHOT_DATE)
-        .env("GIT_COMMITTER_NAME", "relais")
-        .env("GIT_COMMITTER_EMAIL", "relais@localhost")
+        .env("GIT_COMMITTER_NAME", "greenlift")
+        .env("GIT_COMMITTER_EMAIL", "greenlift@localhost")
         .env("GIT_COMMITTER_DATE", SNAPSHOT_DATE)
         .output()?;
     if !output.status.success() {
@@ -681,15 +681,15 @@ pub fn start_snapshot(lease: &Lease) -> io::Result<Start> {
     let sha = if dirty.is_empty() {
         head_sha.clone()
     } else {
-        let tree = working_tree(root, &lease.relais_index())?;
-        commit_of(root, &tree, &head_sha, "relais start snapshot")?
+        let tree = working_tree(root, &lease.greenlift_index())?;
+        commit_of(root, &tree, &head_sha, "greenlift start snapshot")?
     };
     git_text(
         root,
         None,
         &[
             "update-ref",
-            &format!("refs/relais/starts/{}", lease.run()),
+            &format!("refs/greenlift/starts/{}", lease.run()),
             &sha,
         ],
     )?;
@@ -741,7 +741,7 @@ impl std::fmt::Display for ApplyError {
                     .collect();
                 write!(
                     f,
-                    "restoring would replace a path that holds files relais did not make: {}",
+                    "restoring would replace a path that holds files greenlift did not make: {}",
                     paths.join(", ")
                 )
             }
@@ -956,7 +956,7 @@ pub enum Outcome {
 }
 
 /// What became of the person's own git index. Only something outside
-/// relais's private index can have changed it: a worker that ran `git add`.
+/// greenlift's private index can have changed it: a worker that ran `git add`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IndexOutcome {
     /// Its listing at the end is the one at the start.
@@ -1053,7 +1053,7 @@ pub fn finalize(
         marker.exported = Some(export()?);
         lease.write_marker(&marker)?;
     }
-    apply_tree(lease.root(), &lease.relais_index(), &target.tree)?;
+    apply_tree(lease.root(), &lease.greenlift_index(), &target.tree)?;
     let outcome = if !real_index_changed(lease.root(), &marker.index_listing)? {
         IndexOutcome::Untouched
     } else if index == IndexPolicy::Restore {
@@ -1074,8 +1074,8 @@ pub fn real_index_changed(root: &Path, listing_at_start: &str) -> io::Result<boo
 }
 
 /// The run, other than `except`, that holds the worktree at `root`: any
-/// `*.json` under its `relais-inplace/` directory counts, parseable or not,
-/// because a marker relais cannot read is still a run it cannot vouch for.
+/// `*.json` under its `greenlift-inplace/` directory counts, parseable or not,
+/// because a marker greenlift cannot read is still a run it cannot vouch for.
 /// `Err` when the git directory cannot be read, which callers treat as "do
 /// not clone from here": a tree whose state is unknown is not a safe source.
 pub fn held_by(root: &Path, except: Option<&str>) -> io::Result<Option<String>> {
@@ -1146,16 +1146,16 @@ mod tests {
         git(dir, &["rev-parse", &format!("{rev}^{{tree}}")])
     }
 
-    /// A repository that ignores `.relais` itself (relais's own does): the
+    /// A repository that ignores `.greenlift` itself (greenlift's own does): the
     /// exclude pathspec made `git add` exit 1, so `resume --retire` could not
     /// retire a salvaged run and every later run there was refused.
     #[test]
     fn a_worktree_that_ignores_the_scratch_still_snapshots_without_it() {
-        for ignore in ["*.log\ncache/\n.relais\n", "*.log\ncache/\n"] {
+        for ignore in ["*.log\ncache/\n.greenlift\n", "*.log\ncache/\n"] {
             let (_keep, wt) = linked_worktree();
             std::fs::write(wt.join(".gitignore"), ignore).expect("ignore");
-            std::fs::create_dir_all(wt.join(".relais")).expect("scratch");
-            std::fs::write(wt.join(".relais/task.json"), "{}\n").expect("task");
+            std::fs::create_dir_all(wt.join(".greenlift")).expect("scratch");
+            std::fs::write(wt.join(".greenlift/task.json"), "{}\n").expect("task");
             std::fs::write(wt.join("new.txt"), "new\n").expect("new");
             let index = wt.join("private-index");
             let tree = working_tree(&wt, &index).unwrap_or_else(|e| panic!("{ignore:?}: {e}"));
@@ -1165,7 +1165,7 @@ mod tests {
                 "{ignore:?}: {listed}"
             );
             assert!(
-                !listed.lines().any(|l| l.starts_with(".relais")),
+                !listed.lines().any(|l| l.starts_with(".greenlift")),
                 "{ignore:?}: the scratch is never part of a tree: {listed}"
             );
         }
@@ -1223,7 +1223,7 @@ mod tests {
             "edited"
         );
         assert_eq!(
-            git(&wt, &["rev-parse", "refs/relais/starts/run-2"]),
+            git(&wt, &["rev-parse", "refs/greenlift/starts/run-2"]),
             dirty.sha,
             "kept so the uncommitted work is recoverable"
         );
@@ -1251,7 +1251,7 @@ mod tests {
         std::fs::write(wt.join("cache/blob"), "ignored").expect("ignored");
         std::fs::write(wt.join("build.log"), "ignored").expect("ignored");
 
-        apply_tree(&wt, &lease.relais_index(), &start_tree).expect("apply");
+        apply_tree(&wt, &lease.greenlift_index(), &start_tree).expect("apply");
         assert_eq!(std::fs::read_to_string(wt.join("a.txt")).expect("a"), "a\n");
         assert_eq!(
             std::fs::read_to_string(wt.join("keep.txt")).expect("keep"),
@@ -1260,7 +1260,7 @@ mod tests {
         assert!(!wt.join("src").exists(), "emptied directories go too");
         assert!(wt.join("cache/blob").exists() && wt.join("build.log").exists());
         // Idempotent: applying again changes nothing and still succeeds.
-        apply_tree(&wt, &lease.relais_index(), &start_tree).expect("again");
+        apply_tree(&wt, &lease.greenlift_index(), &start_tree).expect("again");
     }
 
     #[test]
@@ -1280,7 +1280,7 @@ mod tests {
         )
         .expect("log");
 
-        match apply_tree(&wt, &lease.relais_index(), &start_tree) {
+        match apply_tree(&wt, &lease.greenlift_index(), &start_tree) {
             Err(ApplyError::Collisions(found)) => {
                 assert!(
                     found.iter().any(|c| c.path == "item/debug.log"),
@@ -1313,7 +1313,7 @@ mod tests {
         std::fs::create_dir_all(wt.join("file")).expect("file as dir");
         std::fs::write(wt.join("file/x"), "x\n").expect("x");
 
-        apply_tree(&wt, &lease.relais_index(), &start_tree).expect("restores both");
+        apply_tree(&wt, &lease.greenlift_index(), &start_tree).expect("restores both");
         assert_eq!(
             std::fs::read_to_string(wt.join("dir/inner.txt")).expect("inner"),
             "inner\n"
@@ -1337,7 +1337,7 @@ mod tests {
         std::fs::create_dir_all(wt.join("link")).expect("dir");
         std::fs::write(wt.join("link/f"), "f\n").expect("f");
 
-        apply_tree(&wt, &lease.relais_index(), &start_tree).expect("restore");
+        apply_tree(&wt, &lease.greenlift_index(), &start_tree).expect("restore");
         assert_eq!(
             std::fs::read_link(wt.join("link"))
                 .expect("still a link")
@@ -1381,7 +1381,7 @@ mod tests {
             IndexPolicy::Restore,
             &mut || {
                 exports += 1;
-                Ok("refs/relais/candidates/run-1/final".to_string())
+                Ok("refs/greenlift/candidates/run-1/final".to_string())
             },
         )
         .expect("finalize");
@@ -1406,7 +1406,7 @@ mod tests {
         let start = start_snapshot(&lease).expect("start");
         let accepted_tree = {
             std::fs::write(wt.join("a.txt"), "accepted change\n").expect("edit");
-            working_tree(&wt, &lease.relais_index()).expect("tree")
+            working_tree(&wt, &lease.greenlift_index()).expect("tree")
         };
         let mut marker = marker_for(&lease, &start);
         marker.stage = Stage::Finalizing;
@@ -1414,7 +1414,7 @@ mod tests {
             kind: TargetKind::Accepted,
             tree: accepted_tree.clone(),
         });
-        marker.exported = Some("refs/relais/candidates/run-1/final".into());
+        marker.exported = Some("refs/greenlift/candidates/run-1/final".into());
         lease.write_marker(&marker).expect("marker");
         // The process died here, mid-restore: the tree is half way somewhere else.
         std::fs::write(wt.join("a.txt"), "half applied\n").expect("half");
@@ -1444,7 +1444,7 @@ mod tests {
         );
     }
 
-    /// A marker anywhere under `relais-inplace/` means a run holds the
+    /// A marker anywhere under `greenlift-inplace/` means a run holds the
     /// worktree, readable or not; the run asking is not held against itself;
     /// a directory git cannot read is "cannot tell", never "free".
     #[test]
@@ -1465,26 +1465,26 @@ mod tests {
             None,
             "its own marker"
         );
-        let corrupt = lease.git_dir().join("relais-inplace/run-2.json");
+        let corrupt = lease.git_dir().join("greenlift-inplace/run-2.json");
         std::fs::write(&corrupt, "{ not json").expect("corrupt marker");
         assert_eq!(
             held_by(&wt, Some("run-1")).expect("readable"),
             Some("run-2".to_string()),
-            "a marker relais cannot parse still holds the worktree"
+            "a marker greenlift cannot parse still holds the worktree"
         );
         let nowhere = keep.join("not-a-repo");
         std::fs::create_dir_all(&nowhere).expect("mkdir");
         assert!(held_by(&nowhere, None).is_err());
     }
 
-    /// A marker file relais cannot read is listed with its path and the
+    /// A marker file greenlift cannot read is listed with its path and the
     /// reason, beside the markers that parse; a file that is not a marker at
     /// all is ignored; and a run may not start on top of it.
     #[test]
     fn an_unreadable_marker_is_reported_not_dropped_and_blocks_a_new_run() {
         let (_keep, wt) = linked_worktree();
         let gd = git_dir(&wt).expect("git dir");
-        let markers = gd.join("relais-inplace");
+        let markers = gd.join("greenlift-inplace");
         std::fs::create_dir_all(&markers).expect("mkdir");
         std::fs::write(markers.join("run-bad.json"), "{ not json").expect("garbage");
         std::fs::write(markers.join("run-bytes.json"), [0xff, 0xfe, 0x00]).expect("bytes");
@@ -1522,7 +1522,7 @@ mod tests {
             ),
         }
         assert!(
-            !gd.join("relais-inplace/run-1.json").exists(),
+            !gd.join("greenlift-inplace/run-1.json").exists(),
             "nothing was started"
         );
     }
@@ -1556,7 +1556,7 @@ mod tests {
                 tree: tree_of(&wt, &start.sha),
             },
             IndexPolicy::Restore,
-            &mut || Ok("refs/relais/candidates/run-1/final".to_string()),
+            &mut || Ok("refs/greenlift/candidates/run-1/final".to_string()),
         )
         .expect("finalize");
         assert_eq!(
@@ -1571,13 +1571,13 @@ mod tests {
             "byte for byte"
         );
         assert!(
-            !gd.join("relais-inplace/run-1.index.orig").exists(),
+            !gd.join("greenlift-inplace/run-1.index.orig").exists(),
             "nothing left to offer"
         );
         assert!(!gd.join("index.lock").exists(), "git's lock is released");
     }
 
-    /// A git running at the end holds `index.lock`; relais does not race it,
+    /// A git running at the end holds `index.lock`; greenlift does not race it,
     /// does not remove a lock it did not make, and keeps the copy.
     #[test]
     fn a_held_index_lock_leaves_the_index_alone_and_keeps_the_copy() {
@@ -1600,7 +1600,7 @@ mod tests {
                 tree: tree_of(&wt, &start.sha),
             },
             IndexPolicy::Restore,
-            &mut || Ok("refs/relais/candidates/run-1/final".to_string()),
+            &mut || Ok("refs/greenlift/candidates/run-1/final".to_string()),
         )
         .expect("finalize");
         assert!(
@@ -1614,13 +1614,13 @@ mod tests {
         );
         assert_eq!(std::fs::read(gd.join("index")).expect("index"), staged);
         assert!(
-            gd.join("relais-inplace/run-1.index.orig").is_file(),
+            gd.join("greenlift-inplace/run-1.index.orig").is_file(),
             "the copy is kept"
         );
         assert_eq!(
             std::fs::read_to_string(gd.join("index.lock")).expect("their lock"),
             "someone else's git",
-            "a lock relais did not make is left as it is"
+            "a lock greenlift did not make is left as it is"
         );
     }
 
@@ -1646,7 +1646,7 @@ mod tests {
                 tree: tree_of(&wt, &start.sha),
             },
             IndexPolicy::Keep,
-            &mut || Ok("refs/relais/candidates/run-1/final".to_string()),
+            &mut || Ok("refs/greenlift/candidates/run-1/final".to_string()),
         )
         .expect("finalize");
         assert_eq!(
@@ -1656,7 +1656,7 @@ mod tests {
             }
         );
         assert_eq!(std::fs::read(gd.join("index")).expect("index"), staged);
-        assert!(gd.join("relais-inplace/run-1.index.orig").is_file());
+        assert!(gd.join("greenlift-inplace/run-1.index.orig").is_file());
     }
 
     #[test]
@@ -1678,7 +1678,7 @@ mod tests {
                 tree: tree_of(&wt, &start.sha),
             },
             IndexPolicy::Restore,
-            &mut || Ok("refs/relais/candidates/run-1/final".to_string()),
+            &mut || Ok("refs/greenlift/candidates/run-1/final".to_string()),
         )
         .expect("finalize");
         assert_eq!(

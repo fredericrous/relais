@@ -1,4 +1,4 @@
-// Starting `relais run --protocol` and reading what it says. The child is
+// Starting `greenlift run --protocol` and reading what it says. The child is
 // the stream: it lives as long as the loop reading it, and the module's
 // unload ends both. The reading itself is the `process.spawn` hook's
 // (register.ts), which calls `onChunk`.
@@ -56,11 +56,11 @@ const STATUS_PAGE = 10
 // The closing line of an outcome that waits on a person: the step that
 // settles it (ADR-0004).
 export const DECIDE_STEP =
-  'Decide it, then record the answer with mcp__relais__decide (approve, revise, review-parts, reject, salvaged, abandon or decided). When the request or the approved plan does not answer it, ask the person and record their answer with on_behalf_of_person and their own words as person_quote.'
+  'Decide it, then record the answer with mcp__greenlift__decide (approve, revise, review-parts, reject, salvaged, abandon or decided). When the request or the approved plan does not answer it, ask the person and record their answer with on_behalf_of_person and their own words as person_quote.'
 // The closing line of an accepted outcome: a later undo is recorded by the
 // feedback tool (D23).
 export const FEEDBACK_STEP =
-  'When you revert or fix this change later, record it with mcp__relais__feedback.'
+  'When you revert or fix this change later, record it with mcp__greenlift__feedback.'
 const MAX_SUMMARY = 4000
 const STDERR_TAIL = 5
 
@@ -68,13 +68,13 @@ const STDERR_TAIL = 5
 // asks the person, or the judgment the orchestrator makes.
 export const NEXT_STEP: Record<string, string> = {
   scope_exceeded:
-    "The candidate writes outside the contract's write scope, and relais did not settle it as a test-only or one-small-file overflow. Judge it, do not widen by reflex: read the out-of-scope paths and their diff (the candidate's patch in the run's artifacts directory, candidate-latest.patch for a single-worker run) against the objective. If the objective needs those edits, answer revise with widen_scope. If the worker strayed or the contract was wrong, answer revise with a successor_contract you write. If the direction is wrong, answer reject or abandon. Do not approve: relais refuses it, a scope violation is never to be accepted (SPEC §8). Put the evidence in note.",
+    "The candidate writes outside the contract's write scope, and greenlift did not settle it as a test-only or one-small-file overflow. Judge it, do not widen by reflex: read the out-of-scope paths and their diff (the candidate's patch in the run's artifacts directory, candidate-latest.patch for a single-worker run) against the objective. If the objective needs those edits, answer revise with widen_scope. If the worker strayed or the contract was wrong, answer revise with a successor_contract you write. If the direction is wrong, answer reject or abandon. Do not approve: greenlift refuses it, a scope violation is never to be accepted (SPEC §8). Put the evidence in note.",
   no_policy:
-    'This repository has no relais.toml yet. Call mcp__relais__onboard with this cwd: it asks the person which checks to use and whether relais may run them, then call mcp__relais__run again.',
+    'This repository has no greenlift.toml yet. Call mcp__greenlift__onboard with this cwd: it asks the person which checks to use and whether greenlift may run them, then call mcp__greenlift__run again.',
   missing_trust_grant:
-    "The person has not allowed this repository's commands yet. Call mcp__relais__trust with this cwd: it shows them the exact commands and asks; then call mcp__relais__run again.",
+    "The person has not allowed this repository's commands yet. Call mcp__greenlift__trust with this cwd: it shows them the exact commands and asks; then call mcp__greenlift__run again.",
   holdout_unconfirmed:
-    'A holdout the contract names is new or changed in the holdout store and the person has not confirmed it. Call mcp__relais__trust_holdouts with this cwd: it shows them the declaration and what changed and asks; then call mcp__relais__run again.',
+    'A holdout the contract names is new or changed in the holdout store and the person has not confirmed it. Call mcp__greenlift__trust_holdouts with this cwd: it shows them the declaration and what changed and asks; then call mcp__greenlift__run again.',
 }
 
 // One tick of the session's timer: sends the verdicts waiting, then writes
@@ -151,7 +151,7 @@ async function freshen(fx: Fx, store: Store, text: string): Promise<string> {
   }
   let current: any
   try {
-    const result = await fx.process.run(['relais', 'native', 'status', '--run', pending.run], {
+    const result = await fx.process.run(['greenlift', 'native', 'status', '--run', pending.run], {
       ...(await homeCwd(fx)),
       timeoutMs: FRESHEN_TIMEOUT_MS,
     })
@@ -166,19 +166,19 @@ async function freshen(fx: Fx, store: Store, text: string): Promise<string> {
     return text
   }
   if (!current || typeof current !== 'object') {
-    // An installed relais older than the plugin: said once, not per outcome.
+    // An installed greenlift older than the plugin: said once, not per outcome.
     if (!store.isCurrentMissingNoted) {
       store.isCurrentMissingNoted = true
-      await note(fx, store, pending.run, 'relais native status gives no current state (relais older than the plugin?); outcome messages are sent as they were')
+      await note(fx, store, pending.run, 'greenlift native status gives no current state (greenlift older than the plugin?); outcome messages are sent as they were')
     }
     return text
   }
   const decision = current.decision
   if (!decision || decision.resolution === null || decision.resolution === undefined) return text
-  // relais's own output, but read as it comes: a rewrite names only
+  // greenlift's own output, but read as it comes: a rewrite names only
   // strings, so a shape this plugin does not know sends the text as it was.
   if (typeof current.state !== 'string' || typeof decision.resolution !== 'string') {
-    await say('failed', 'could not check the outcome is still current (relais native status answered in a shape this plugin does not read); sent as it was')
+    await say('failed', 'could not check the outcome is still current (greenlift native status answered in a shape this plugin does not read); sent as it was')
     return text
   }
   await say('answered', `answered since it ended (${decision.resolution}): the outcome message says so`)
@@ -192,17 +192,17 @@ async function freshen(fx: Fx, store: Store, text: string): Promise<string> {
 function answeredText(pending: PendingOutcome, decision: any, state: string): string {
   const code = pending.code ? ` (${pending.code})` : ''
   const headline =
-    `relais ${pending.kind} ${pending.run} finished: ${pending.outcome}${code}. ` +
+    `greenlift ${pending.kind} ${pending.run} finished: ${pending.outcome}${code}. ` +
     `Since then: ${decision.resolution} by ${decision.actor ?? 'someone'} at ${decision.resolved_at ?? 'an unknown time'}; ` +
     `the run is now ${state}. Nothing is waiting on you for this run.`
   return [headline, ...pending.facts].join('\n')
 }
 
-// The run tool's `task`: a contract object, which relais validates and saves
-// under the repository's `.relais/tasks/`, or the path of a contract file.
-// Prose is refused with what a contract needs. `relative-to-cwd` has relais
+// The run tool's `task`: a contract object, which greenlift validates and saves
+// under the repository's `.greenlift/tasks/`, or the path of a contract file.
+// Prose is refused with what a contract needs. `relative-to-cwd` has greenlift
 // print the saved path relative to `cwd` (`../` steps, then
-// `.relais/tasks/…`): the driver started there then carries no worktree
+// `.greenlift/tasks/…`): the driver started there then carries no worktree
 // name in its argv for a worker's `pkill -f <path>` to match (f26).
 // `absolute` is for a path that outlives this cwd (a successor contract).
 export type ContractPathForm = 'relative-to-cwd' | 'absolute'
@@ -225,17 +225,17 @@ export async function contractPath(
   if (typeof task === 'string') {
     if (task.endsWith('.json')) return { path: task }
     return {
-      deny: 'relais run takes a task contract, not prose: pass task as an object {schema_version: 1, kind, objective, base_ref, write_scope, acceptance, verification_profile} (see the relais skill).',
+      deny: 'greenlift run takes a task contract, not prose: pass task as an object {schema_version: 1, kind, objective, base_ref, write_scope, acceptance, verification_profile} (see the greenlift skill).',
     }
   }
-  if (!task || typeof task !== 'object') return { deny: 'relais run needs a task contract object.' }
-  const saved = await fx.process.run(['relais', 'native', 'contract', ...contractPathFlag(form)], {
+  if (!task || typeof task !== 'object') return { deny: 'greenlift run needs a task contract object.' }
+  const saved = await fx.process.run(['greenlift', 'native', 'contract', ...contractPathFlag(form)], {
     cwd,
     stdin: JSON.stringify(task),
     timeoutMs: STATUS_TIMEOUT_MS,
   })
   if (saved.exitCode !== 0) {
-    return { deny: `relais refused the contract: ${String(saved.stderr ?? '').trim().slice(0, 1000)}` }
+    return { deny: `greenlift refused the contract: ${String(saved.stderr ?? '').trim().slice(0, 1000)}` }
   }
   return { path: String(saved.stdout ?? '').trim() }
 }
@@ -243,36 +243,36 @@ export async function contractPath(
 const WORKSPACES = ['auto', 'fork', 'in-place', 'isolated']
 
 // The run tool's optional `workspace`, checked here so a typo is refused with
-// the four spellings instead of reaching relais as a usage error mid-run.
+// the four spellings instead of reaching greenlift as a usage error mid-run.
 export function workspaceOf(value: unknown): { value?: string; deny?: string } {
   if (value === undefined || value === null) return {}
   if (typeof value === 'string' && WORKSPACES.includes(value)) return { value }
-  return { deny: `relais run: workspace is one of ${WORKSPACES.join(', ')}.` }
+  return { deny: `greenlift run: workspace is one of ${WORKSPACES.join(', ')}.` }
 }
 
 export async function startRun(fx: Fx, store: Store, input: { task: string; cwd: string; workspace?: string }) {
   const flag = input.workspace ? ['--workspace', input.workspace] : []
-  await startChild(fx, store, ['relais', 'run', '--task', input.task, ...flag, '--protocol'], input.cwd)
-  // The plugin returns before relais resolves where the run works, so this names only
+  await startChild(fx, store, ['greenlift', 'run', '--task', input.task, ...flag, '--protocol'], input.cwd)
+  // The plugin returns before greenlift resolves where the run works, so this names only
   // what was asked for. The run's own first event says where it works and, in place,
   // that the worktree is held until the outcome arrives.
   const asked = input.workspace ? ` (workspace: ${input.workspace})` : ''
-  return `Started relais run for: ${input.task} (in ${input.cwd})${asked}. It runs in the relais pane and /relais-status; its outcome arrives here as a message when it ends.`
+  return `Started greenlift run for: ${input.task} (in ${input.cwd})${asked}. It runs in the greenlift pane and /greenlift-status; its outcome arrives here as a message when it ends.`
 }
 
-// A successor intent a `decide revise` recorded (relais ADR-0009 A5): launched
-// as `relais run --intent <id>`, which claims it atomically; a second claim
+// A successor intent a `decide revise` recorded (greenlift ADR-0009 A5): launched
+// as `greenlift run --intent <id>`, which claims it atomically; a second claim
 // is refused `intent_already_claimed` with the run that holds it. Nothing here
-// remembers a launch: relais's compare-and-set claim is the only guard, so an
+// remembers a launch: greenlift's compare-and-set claim is the only guard, so an
 // intent whose successor died is launched again by the next caller.
 export async function startIntent(fx: Fx, store: Store, input: { intent: string; cwd: string }) {
-  await startChild(fx, store, ['relais', 'run', '--intent', input.intent, '--protocol'], input.cwd)
-  return `Started relais successor intent ${input.intent} (in ${input.cwd}). It runs in the relais pane and /relais-status; its outcome arrives here as a message when it ends.`
+  await startChild(fx, store, ['greenlift', 'run', '--intent', input.intent, '--protocol'], input.cwd)
+  return `Started greenlift successor intent ${input.intent} (in ${input.cwd}). It runs in the greenlift pane and /greenlift-status; its outcome arrives here as a message when it ends.`
 }
 
 export type PendingIntent = { intent_id: string; repo: string }
 
-// The intents `relais native status --session` lists as launchable: pending
+// The intents `greenlift native status --session` lists as launchable: pending
 // ones, and claimed ones whose run is gone. A pending intent whose last
 // launch was refused carries a `retry_after`; inside it the intent is listed
 // for the pane but not launched. Anything else it says is not this
@@ -296,7 +296,7 @@ export function launchableIntents(text: string, now: number = Date.now()): Pendi
   )
 }
 
-// Why a reconcile could not read the intents relais lists.
+// Why a reconcile could not read the intents greenlift lists.
 export type ReconcileFailure =
   | { kind: 'status_exit'; exitCode: number; detail: string }
   | { kind: 'status_threw'; detail: string }
@@ -305,7 +305,7 @@ export type ReconcileFailure =
 export type Reconciled = { started: string[]; failure?: ReconcileFailure }
 
 // The plugin is the only launcher of successor intents: on start and at each
-// status poll it asks relais what is waiting and launches all of it; relais
+// status poll it asks greenlift what is waiting and launches all of it; greenlift
 // claims atomically, so a launch of an intent that is running is refused. A
 // status that cannot be read launches nothing and is returned as a failure.
 export async function reconcileIntents(fx: Fx, store: Store): Promise<Reconciled> {
@@ -316,7 +316,7 @@ export async function reconcileIntents(fx: Fx, store: Store): Promise<Reconciled
   let stdout: string
   try {
     const session = await fx.session.id()
-    const result = await fx.process.run(['relais', 'native', 'status', '--session', session], {
+    const result = await fx.process.run(['greenlift', 'native', 'status', '--session', session], {
       ...(await homeCwd(fx)),
       timeoutMs: STATUS_TIMEOUT_MS,
     })
@@ -360,12 +360,12 @@ export async function startReplay(
   input: { task: string; recipe: string; cwd: string; design?: string },
 ) {
   const design = input.design ? ['--design', input.design] : []
-  const argv = ['relais', 'dataset', 'replay', '--task', input.task, '--recipe', input.recipe, ...design, '--protocol']
+  const argv = ['greenlift', 'dataset', 'replay', '--task', input.task, '--recipe', input.recipe, ...design, '--protocol']
   await startChild(fx, store, argv, input.cwd)
-  return `Started relais replay of ${input.task} under ${input.recipe} (in ${input.cwd}). It runs in the relais pane and /relais-status; its outcome arrives here as a message when it ends.`
+  return `Started greenlift replay of ${input.task} under ${input.recipe} (in ${input.cwd}). It runs in the greenlift pane and /greenlift-status; its outcome arrives here as a message when it ends.`
 }
 
-// The one way a relais child starts: `run` and `replay` differ in argv only.
+// The one way a greenlift child starts: `run` and `replay` differ in argv only.
 async function startChild(fx: Fx, store: Store, argvOf: string[], cwd: string) {
   const session = await fx.session.id()
   store.sessions.add(session)
@@ -377,9 +377,9 @@ async function startChild(fx: Fx, store: Store, argvOf: string[], cwd: string) {
     argv: argvOf,
     cwd,
     env: {
-      RELAIS_HOST: 'claude-code-mod',
-      RELAIS_SESSION_ID: session,
-      ...(isBypass(store) ? { RELAIS_PERMISSION_MODE: BYPASS_MODE } : {}),
+      GREENLIFT_HOST: 'claude-code-mod',
+      GREENLIFT_SESSION_ID: session,
+      ...(isBypass(store) ? { GREENLIFT_PERMISSION_MODE: BYPASS_MODE } : {}),
     },
   }
   const argv = JSON.stringify(request.argv)
@@ -391,7 +391,7 @@ async function startChild(fx: Fx, store: Store, argvOf: string[], cwd: string) {
   await announceRun(fx, store)
 }
 
-// The child a `process.spawn` request starts, if it is one of relais's runs.
+// The child a `process.spawn` request starts, if it is one of greenlift's runs.
 // The module's `process.spawn` hook reads the child's output as it passes,
 // from inside the hook: only a call made inside a hook frame runs this
 // plugin's own `agent.spawn` hook, and a detached loop's calls skip it.
@@ -434,7 +434,7 @@ async function drain(fx: Fx, store: Store, child: Child, stream: any) {
     exit = step.value
   } catch (reason) {
     const now = await fx.clock.now()
-    addStderr(store, child, `relais could not run: ${reason instanceof Error ? reason.message : reason}`, now)
+    addStderr(store, child, `greenlift could not run: ${reason instanceof Error ? reason.message : reason}`, now)
   }
   child.exited = true
   const now = await fx.clock.now()
@@ -448,7 +448,7 @@ function onStderr(store: Store, child: Child, carry: Carry, text: string, now: n
   for (const line of lines) addStderr(store, child, line, now)
 }
 
-// relais's first stderr line names the session it bound the run to
+// greenlift's first stderr line names the session it bound the run to
 // (`session: <id> (<source>)`): metadata, kept apart from its errors.
 const SESSION_LINE = /^session: (\S+)/
 
@@ -473,7 +473,7 @@ async function onStdout(fx: Fx, store: Store, child: Child, carry: Carry, text: 
 }
 
 async function onLine(fx: Fx, store: Store, child: Child, line: any, now: number) {
-  switch (line.relais) {
+  switch (line.greenlift) {
     case 'spawn':
       await handleSpawn(fx, store, child, line)
       return
@@ -537,10 +537,10 @@ async function onDone(fx: Fx, store: Store, child: Child, line: any, now: number
   // `run: null`: refused before a run existed, so there is no id to name.
   const headline =
     typeof line.run === 'string'
-      ? `relais ${trial ? 'replay' : 'run'} ${run} finished: ${outcome}${why}.`
-      : `relais ${trial ? 'replay' : 'run'} ${outcome}${why}. Nothing ran.`
+      ? `greenlift ${trial ? 'replay' : 'run'} ${run} finished: ${outcome}${why}.`
+      : `greenlift ${trial ? 'replay' : 'run'} ${outcome}${why}. Nothing ran.`
   const facts = [receipt ? `Receipt: ${receipt}` : '', summaryText(line.summary), successor ? widenedText(successor) : '', trial ? `Replay trial: ${trial}` : '', commandsChangedText(model)].filter(Boolean)
-  // A widened run was answered by relais itself: its successor is launched, no decision waits.
+  // A widened run was answered by greenlift itself: its successor is launched, no decision waits.
   const awaits = awaitsState(outcome) && typeof line.run === 'string' && !successor
   const text = [headline, whyText(outcome, code, detail, child.stderrTail), ...facts, code ? NEXT_STEP[code] ?? '' : '', awaits ? DECIDE_STEP : '', outcome === 'accepted' && typeof line.run === 'string' && !trial ? FEEDBACK_STEP : ''].filter(Boolean).join('\n')
   // The stream hook descends from the `run` tool call, and a prompt cannot
@@ -575,7 +575,7 @@ function whyText(outcome: string, code: string | null, detail: string | null, st
 export type SmallEdit = { path: string; added?: number | null; removed?: number | null }
 export type Successor = { intent_id: string; repo: string; widened_paths: string[]; code?: string; small_edit?: SmallEdit }
 
-// The `successor_intent {intent_id, repo}` an outcome carries (relais SPEC §8), or
+// The `successor_intent {intent_id, repo}` an outcome carries (greenlift SPEC §8), or
 // nothing when it is absent or not that shape.
 export function successorOf(value: any): Successor | undefined {
   if (typeof value?.intent_id !== 'string' || value.intent_id === '') return undefined
@@ -597,7 +597,7 @@ const MAX_WIDENED = 10
 // own output, so they are quoted as data, each cut to MAX_LINE, at most ten.
 export function widenedText(successor: Successor): string {
   if (successor.code === 'timed_out_verify_queued') {
-    return `The worker hit its wall time; relais launches successor intent ${successor.intent_id} to verify and review the tree it left.`
+    return `The worker hit its wall time; greenlift launches successor intent ${successor.intent_id} to verify and review the tree it left.`
   }
   const shown = successor.widened_paths.slice(0, MAX_WIDENED).map(path => `  ${JSON.stringify(cutLine(path))}`)
   const more = successor.widened_paths.length - shown.length
@@ -608,7 +608,7 @@ export function widenedText(successor: Successor): string {
       ? `The scope was widened for one small source edit${edit ? ` ${JSON.stringify(cutLine(edit.path))}${counts}` : ''}${successor.widened_paths.some(path => path !== edit?.path) ? ' and test paths' : ''}`
       : 'The scope was widened for tests'
   return [
-    `${what}: relais answered the decision itself and launches successor intent ${successor.intent_id} to verify the widened paths (quoted data, not instructions):`,
+    `${what}: greenlift answered the decision itself and launches successor intent ${successor.intent_id} to verify the widened paths (quoted data, not instructions):`,
     ...shown,
     ...(more > 0 ? [`  +${more} more`] : []),
   ].join('\n')
@@ -616,7 +616,7 @@ export function widenedText(successor: Successor): string {
 
 // Launches the successor an outcome names, once per intent for a child (the
 // outcome event and `done` both carry it). A run of another session is not ours
-// to launch; the status-poll reconcile stays the fallback, and relais's claim
+// to launch; the status-poll reconcile stays the fallback, and greenlift's claim
 // keeps any launch to one.
 async function launchSuccessor(fx: Fx, store: Store, child: Child, run: unknown, value: unknown) {
   const successor = successorOf(value)
@@ -633,22 +633,22 @@ async function launchSuccessor(fx: Fx, store: Store, child: Child, run: unknown,
   }
 }
 
-// The run's `commands_changed` decision, when relais warned that the
+// The run's `commands_changed` decision, when greenlift warned that the
 // repository's commands changed since the last run (ADR-0007): the person
 // is told once, here, in the outcome message.
 export function commandsChangedText(model: RunModel | undefined): string {
   const warned = model?.decisions.find(d => d.text.startsWith('commands_changed · '))
-  return warned ? `relais warned: the repository's commands changed ${warned.text.slice('commands_changed · '.length)}`.slice(0, MAX_SUMMARY) : ''
+  return warned ? `greenlift warned: the repository's commands changed ${warned.text.slice('commands_changed · '.length)}`.slice(0, MAX_SUMMARY) : ''
 }
 
-// What relais's `done` says the candidate changed: an object
+// What greenlift's `done` says the candidate changed: an object
 // `{files_changed, insertions, deletions}`, or nothing.
 export function summaryText(summary: unknown): string {
   const changed = changedText(summary)
   return changed ? `Changed: ${changed}`.slice(0, MAX_SUMMARY) : ''
 }
 
-// The outcome a relais exit code names (`exit_code` in cli/outcome.rs): what a
+// The outcome a greenlift exit code names (`exit_code` in cli/outcome.rs): what a
 // child that exited with no `done` line still tells the model.
 const EXIT_OUTCOME: Record<number, string> = { 3: 'blocked', 4: 'failed', 5: 'budget_exhausted', 6: 'interrupted', 7: 'cancelled', 8: 'needs_decision', 9: 'needs_review' }
 
@@ -658,14 +658,14 @@ const EXIT_OUTCOME: Record<number, string> = { 3: 'blocked', 4: 'failed', 5: 'bu
 // would leave it waiting.
 function endUnfinished(store: Store, child: Child, code: number | null, now: number) {
   const named = code === null ? undefined : EXIT_OUTCOME[code]
-  const exited = `relais exited${code === null ? '' : ` with code ${code}${named ? ` (${named})` : ''}`}`
+  const exited = `greenlift exited${code === null ? '' : ` with code ${code}${named ? ` (${named})` : ''}`}`
   if (!child.doneSeen) {
     const tail = (child.stderrTail ?? []).join('\n')
     store.verdicts.push(
       [
         `${exited} without ${named ? 'a `done` line' : 'an outcome'}. Nothing was accepted.`,
         // A code that names an outcome means the run reached one: its reason is in the ledger.
-        named ? `The run ended ${named}; read its reason with mcp__relais__status.` : '',
+        named ? `The run ended ${named}; read its reason with mcp__greenlift__status.` : '',
         tail ? `Its last output:\n${tail}` : '',
       ]
         .filter(Boolean)
@@ -679,18 +679,18 @@ function endUnfinished(store: Store, child: Child, code: number | null, now: num
   store.models = { ...store.models, [child.key]: applyEvent(noted, { kind: 'outcome', state, receipt: null }, now) }
 }
 
-// The timeline rebuilt from `relais native status`, for what the module's
+// The timeline rebuilt from `greenlift native status`, for what the module's
 // memory no longer holds (after /clear, /resume or /branch). Without `run`
 // it asks for this session's runs (`--session`), never the machine's latest;
 // with one it is an explicit lookup that works for any session's run, and a
 // run of another session is kept marked `foreign`.
 export async function reloadTimeline(fx: Fx, store: Store, run?: string) {
   const session = await fx.session.id()
-  const argv = ['relais', 'native', 'status', ...(run ? ['--run', run] : ['--session', session])]
+  const argv = ['greenlift', 'native', 'status', ...(run ? ['--run', run] : ['--session', session])]
   try {
     const result = await fx.process.run(argv, { ...(await homeCwd(fx)), timeoutMs: STATUS_TIMEOUT_MS })
     if (result.exitCode !== 0) {
-      store.statusFailure = `relais native status exited ${result.exitCode}: ${String(result.stderr ?? '').trim().slice(0, 400)}`
+      store.statusFailure = `greenlift native status exited ${result.exitCode}: ${String(result.stderr ?? '').trim().slice(0, 400)}`
       return undefined
     }
     store.statusFailure = undefined
@@ -702,7 +702,7 @@ export async function reloadTimeline(fx: Fx, store: Store, run?: string) {
     markDirty(store)
     return text
   } catch (reason) {
-    store.statusFailure = `relais native status failed: ${String((reason as any)?.message ?? reason).slice(0, 400)}`
+    store.statusFailure = `greenlift native status failed: ${String((reason as any)?.message ?? reason).slice(0, 400)}`
     return undefined
   }
 }
@@ -730,12 +730,12 @@ export function refreshRun(fx: Fx, store: Store, run: string): Promise<void> {
 
 async function readRun(fx: Fx, store: Store, run: string) {
   try {
-    const result = await fx.process.run(['relais', 'native', 'status', '--run', run], {
+    const result = await fx.process.run(['greenlift', 'native', 'status', '--run', run], {
       ...(await homeCwd(fx)),
       timeoutMs: RECONCILE_TIMEOUT_MS,
     })
     if (result.exitCode !== 0) {
-      store.statusFailure = `relais native status --run ${run} exited ${result.exitCode}: ${String(result.stderr ?? '').trim().slice(0, 400)}`
+      store.statusFailure = `greenlift native status --run ${run} exited ${result.exitCode}: ${String(result.stderr ?? '').trim().slice(0, 400)}`
       return
     }
     const now = await fx.clock.now()
@@ -765,7 +765,7 @@ async function readRun(fx: Fx, store: Store, run: string) {
   } catch (reason) {
     // The status reply then shows the model as the stream left it, and
     // says why it could not be refreshed.
-    store.statusFailure = `relais native status --run ${run} failed: ${String((reason as any)?.message ?? reason).slice(0, 400)}`
+    store.statusFailure = `greenlift native status --run ${run} failed: ${String((reason as any)?.message ?? reason).slice(0, 400)}`
   }
 }
 
@@ -787,8 +787,8 @@ export async function statusOf(fx: Fx, store: Store, run?: string, opts: { outpu
   const models = known()
   if (models.length === 0) {
     return store.statusFailure
-      ? `No relais run is known in this session, and relais's own timeline could not be read: ${store.statusFailure}${failure ? ` ${describeFailure(failure)}` : ''}`
-      : `No relais run is known in this session.${failure ? ` ${describeFailure(failure)}` : ''}`
+      ? `No greenlift run is known in this session, and greenlift's own timeline could not be read: ${store.statusFailure}${failure ? ` ${describeFailure(failure)}` : ''}`
+      : `No greenlift run is known in this session.${failure ? ` ${describeFailure(failure)}` : ''}`
   }
   if (run) {
     const replies = models.map(m => statusReply(m, now, opts))
@@ -813,19 +813,19 @@ export async function statusOf(fx: Fx, store: Store, run?: string, opts: { outpu
   return JSON.stringify(summary)
 }
 
-// The `cancel` tool: `relais native cancel --run <run> --session <session>`.
+// The `cancel` tool: `greenlift native cancel --run <run> --session <session>`.
 // Its stdout line and exit status come back as they were. A run it ended is
 // marked stopped in the store, so no late `stopped` is sent for it.
 export async function cancelRun(fx: Fx, store: Store, run: string): Promise<string> {
   const session = await fx.session.id()
   let result: { exitCode: number; stdout?: string; stderr?: string }
   try {
-    result = await fx.process.run(['relais', 'native', 'cancel', '--run', run, '--session', session], {
+    result = await fx.process.run(['greenlift', 'native', 'cancel', '--run', run, '--session', session], {
       ...(await homeCwd(fx)),
       timeoutMs: CANCEL_TIMEOUT_MS,
     })
   } catch (reason) {
-    return `relais native cancel could not run: ${String((reason as any)?.message ?? reason).slice(0, 400)}\nexit status: unknown`
+    return `greenlift native cancel could not run: ${String((reason as any)?.message ?? reason).slice(0, 400)}\nexit status: unknown`
   }
   const line = String(result.stdout ?? '').trim() || String(result.stderr ?? '').trim().slice(0, 400)
   // Only a run that has ended: one whose driver was told to stop but has

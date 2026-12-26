@@ -119,7 +119,7 @@ impl IdSource {
         Ok(TrialId(self.mint("trial")?))
     }
 
-    /// The identifier for `relais dataset replay`'s one trial row (SPEC
+    /// The identifier for `greenlift dataset replay`'s one trial row (SPEC
     /// §24). A thin wrapper over [`IdSource::trial_id`] so no CLI source
     /// text has to spell the identifier column's own name — see
     /// `ledger::tests::nothing_a_model_can_reach_names_a_trials_arm`,

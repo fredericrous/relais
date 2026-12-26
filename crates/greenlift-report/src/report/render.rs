@@ -1,4 +1,4 @@
-//! The human-readable report: every line `relais report` prints.
+//! The human-readable report: every line `greenlift report` prints.
 
 use super::{cost_line, Report, TrialSpend};
 
@@ -33,7 +33,7 @@ impl Report {
     /// (SPEC §11: reports distinguish them; unknown is never zero).
     pub fn render(&self) -> String {
         let mut out = String::new();
-        out.push_str(&format!("relais report since {}\n", self.since));
+        out.push_str(&format!("greenlift report since {}\n", self.since));
         out.push('\n');
         if self.runs.is_empty() {
             out.push_str("no runs recorded in this window\n");
@@ -186,8 +186,8 @@ impl Report {
             self.accepted_tasks.saturating_sub(self.standing_tasks)
         ));
         out.push_str(&format!(
-            "  judged by relais: {}, judged by a person: {}\n",
-            self.accepted_tasks_by_relais, self.accepted_tasks_by_person
+            "  judged by greenlift: {}, judged by a person: {}\n",
+            self.accepted_tasks_by_greenlift, self.accepted_tasks_by_person
         ));
         out.push_str(&self.primary_metric());
         match self.cost_per_standing_change {
@@ -232,9 +232,9 @@ impl Report {
         // exists to print.
         match self.cost_per_accepted_task {
             Some(cost) => out.push_str(&format!(
-                "cost per accepted task (N={}, relais {} + person {}): {} ({}) (primary metric)\n",
+                "cost per accepted task (N={}, greenlift {} + person {}): {} ({}) (primary metric)\n",
                 self.accepted_tasks,
-                self.accepted_tasks_by_relais,
+                self.accepted_tasks_by_greenlift,
                 self.accepted_tasks_by_person,
                 cost_line(cost, self.task_cost_completeness),
                 feedback_coverage

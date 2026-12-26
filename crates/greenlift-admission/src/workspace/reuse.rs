@@ -8,7 +8,7 @@
 //! 2. WHAT is seeded into a fork: [`detect_deps`] names the git-ignored
 //!    dependency directories, [`seed`] clones them copy-on-write.
 //! 3. WHEN a setup step may be skipped: [`step_key`] identifies a step's
-//!    result, [`StampStore`] remembers what relais itself produced, and
+//!    result, [`StampStore`] remembers what greenlift itself produced, and
 //!    [`decide_skip`] says whether a seeded tree already has it. The
 //!    default is that nothing is skipped.
 
@@ -63,7 +63,7 @@ pub enum Requested {
 
 impl Requested {
     /// `auto|fork|in-place|isolated`, as spelled on the command line and
-    /// in `RELAIS_WORKSPACE`.
+    /// in `GREENLIFT_WORKSPACE`.
     pub fn parse(text: &str) -> Result<Self, ModeRefusal> {
         match text {
             "auto" => Ok(Self::Auto),
@@ -83,7 +83,7 @@ pub struct ModeInputs<'a> {
     pub env_workspace: Option<&'a str>,
     pub ci: Option<&'a str>,
     pub machine: WorkspaceMode,
-    /// `[workspace] in_place = false` in the repository's relais.toml.
+    /// `[workspace] in_place = false` in the repository's greenlift.toml.
     pub repo_opts_out_of_in_place: bool,
     /// `repo::is_linked_worktree`; `None` = git could not say.
     pub linked_worktree: Option<bool>,
@@ -93,7 +93,7 @@ pub struct ModeInputs<'a> {
 pub enum ModeRefusal {
     /// A value that is none of the four (usage error, exit 2).
     Unknown(String),
-    /// `RELAIS_WORKSPACE=isolated` or `CI` forces isolation and the flag
+    /// `GREENLIFT_WORKSPACE=isolated` or `CI` forces isolation and the flag
     /// asked for less (block, exit 3).
     WidenedPastTheEnvironment,
     /// `--workspace in-place` outside a linked worktree.
@@ -107,7 +107,7 @@ fn ci_is_on(ci: Option<&str>) -> bool {
     ci.is_some_and(|value| !matches!(value.trim(), "" | "0" | "false"))
 }
 
-/// Precedence, once: `--workspace` > `RELAIS_WORKSPACE` > `CI` > the
+/// Precedence, once: `--workspace` > `GREENLIFT_WORKSPACE` > `CI` > the
 /// machine setting > `auto`. The environment and `CI` can force isolation
 /// and the flag cannot widen past that; a repository can only turn
 /// in-place off.
@@ -437,7 +437,7 @@ pub struct Stamp {
     pub at_unix: u64,
 }
 
-/// What relais itself produced, per workspace and setup step, so a seeded
+/// What greenlift itself produced, per workspace and setup step, so a seeded
 /// tree can be compared with its source. A hand-installed tree has no
 /// stamp, and its steps simply run.
 #[derive(Debug, Clone)]
@@ -919,11 +919,11 @@ mod tests {
 
     /// What seeding costs on a real tree: one survey (symlink check and
     /// count), one fingerprint walk, one more after. Read-only:
-    /// `RELAIS_PROBE_DIR=<repo>/node_modules cargo test -- --ignored a_real_tree_costs`.
+    /// `GREENLIFT_PROBE_DIR=<repo>/node_modules cargo test -- --ignored a_real_tree_costs`.
     #[test]
-    #[ignore = "reads RELAIS_PROBE_DIR and prints timings; not a pass/fail check"]
+    #[ignore = "reads GREENLIFT_PROBE_DIR and prints timings; not a pass/fail check"]
     fn a_real_tree_costs() {
-        let Ok(dir) = std::env::var("RELAIS_PROBE_DIR") else {
+        let Ok(dir) = std::env::var("GREENLIFT_PROBE_DIR") else {
             return;
         };
         let dir = PathBuf::from(dir);

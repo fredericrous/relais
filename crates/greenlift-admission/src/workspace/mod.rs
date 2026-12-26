@@ -60,7 +60,7 @@ impl std::fmt::Display for WorkspaceError {
             Self::Git(detail) => write!(f, "git failed: {detail}"),
             Self::DirtyBase(paths) => write!(
                 f,
-                "the working tree is dirty ({}); commit or stash first — relais never copies uncommitted work",
+                "the working tree is dirty ({}); commit or stash first — greenlift never copies uncommitted work",
                 paths.join(", ")
             ),
             Self::ScopeViolation(paths) => write!(
@@ -88,32 +88,32 @@ impl From<std::io::Error> for WorkspaceError {
 
 type Result<T> = std::result::Result<T, WorkspaceError>;
 
-/// The pathspec that stages a worktree without relais's own `.relais/`
-/// scratch directory. When `.relais` is already ignored, `add -A` never
+/// The pathspec that stages a worktree without greenlift's own `.greenlift/`
+/// scratch directory. When `.greenlift` is already ignored, `add -A` never
 /// adds it, and naming it in an exclude makes git exit 1 ("The following
 /// paths are ignored", every pathspec form) after staging everything else:
 /// `resume --retire` then failed on every repository that ignores it.
 pub fn add_all_but_scratch(dir: &Path) -> &'static [&'static str] {
     let ignored = git_command(dir)
-        .args(["check-ignore", "-q", ".relais"])
+        .args(["check-ignore", "-q", ".greenlift"])
         .status()
         .is_ok_and(|status| status.success());
     if ignored {
         &["add", "-A", "--", "."]
     } else {
-        &["add", "-A", "--", ".", ":(exclude).relais"]
+        &["add", "-A", "--", ".", ":(exclude).greenlift"]
     }
 }
 
 /// Git, as this crate uses it: a subcommand run in a directory, its
 /// stdout captured, a non-zero status an error.
 ///
-/// The interface belongs to relais, not to the modules that happen to
+/// The interface belongs to greenlift, not to the modules that happen to
 /// need a repository fact: `context` fingerprints a read hint with
 /// `ls-tree` and `verify` creates a throwaway worktree, and both used to
 /// spawn their own `git` — one of them without the `GIT_*` scrubbing
 /// `git_command` does, which is how a run could fingerprint one
-/// repository and verify another (audit V7). Every `git` process relais
+/// repository and verify another (audit V7). Every `git` process greenlift
 /// starts is now behind this trait, and `SystemGit` is its one
 /// production implementation.
 pub trait Git {
@@ -200,9 +200,9 @@ pub fn resolve_base(repo_dir: &Path, base_ref: &str) -> Result<String> {
 }
 
 /// Explicit dirty-tree handling (SPEC §8, §14): every uncommitted path is
-/// reported, because relais will not silently ignore or copy them.
+/// reported, because greenlift will not silently ignore or copy them.
 ///
-/// `repo_dir` is the policy root — where `relais.toml` sits, which since
+/// `repo_dir` is the policy root — where `greenlift.toml` sits, which since
 /// the upward search is not necessarily the git root. `git status`
 /// prints paths relative to the GIT root whatever directory it runs in,
 /// so the scratch directory is recognised through the policy root's own
@@ -213,8 +213,8 @@ pub fn dirty_paths(repo_dir: &Path) -> Result<Vec<String>> {
     Ok(status
         .lines()
         .filter_map(|line| line.get(3..).map(|path| path.trim().to_string()))
-        // `.relais/` is where the /relais skill writes the task contract
-        // it is about to hand over. It is relais's own scratch, never part
+        // `.greenlift/` is where the /greenlift skill writes the task contract
+        // it is about to hand over. It is greenlift's own scratch, never part
         // of a candidate — the worktree is created from the base SHA, so
         // nothing in it is copied — and a contract that dirtied the tree
         // it describes would refuse every run it was written for.
@@ -222,15 +222,15 @@ pub fn dirty_paths(repo_dir: &Path) -> Result<Vec<String>> {
         .collect())
 }
 
-/// Where relais's scratch directory sits as `git status` prints paths:
-/// the policy root's path relative to the git root, plus `.relais/`.
-/// With `relais.toml` at the git root this is just `.relais/`; with it in
-/// `crates/relais`, an untracked contract prints as
-/// `crates/relais/.relais/task.json`, which the root-anchored test read
+/// Where greenlift's scratch directory sits as `git status` prints paths:
+/// the policy root's path relative to the git root, plus `.greenlift/`.
+/// With `greenlift.toml` at the git root this is just `.greenlift/`; with it in
+/// `crates/greenlift`, an untracked contract prints as
+/// `crates/greenlift/.greenlift/task.json`, which the root-anchored test read
 /// as the user's uncommitted work and refused the run it described.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScratchPrefix {
-    /// `""` at the git root, otherwise `"crates/relais/"`.
+    /// `""` at the git root, otherwise `"crates/greenlift/"`.
     prefix: String,
 }
 
@@ -250,7 +250,7 @@ impl ScratchPrefix {
         Ok(Self::under(prefix))
     }
 
-    /// The prefix as git spells it (`""` or `"crates/relais/"`).
+    /// The prefix as git spells it (`""` or `"crates/greenlift/"`).
     pub fn under(prefix: &str) -> Self {
         let prefix = prefix.trim().trim_start_matches('/');
         let prefix = match prefix {
@@ -261,14 +261,14 @@ impl ScratchPrefix {
         Self { prefix }
     }
 
-    /// Is this status path inside relais's scratch directory? Paths with
+    /// Is this status path inside greenlift's scratch directory? Paths with
     /// non-ASCII bytes arrive C-quoted, which the quotes are stripped for.
     pub fn covers(&self, status_path: &str) -> bool {
         let path = status_path.trim_matches('"');
         let Some(rest) = path.strip_prefix(&self.prefix) else {
             return false;
         };
-        rest == ".relais" || rest == ".relais/" || rest.starts_with(".relais/")
+        rest == ".greenlift" || rest == ".greenlift/" || rest.starts_with(".greenlift/")
     }
 }
 
@@ -277,9 +277,9 @@ impl ScratchPrefix {
 pub struct TaskWorktree {
     pub path: PathBuf,
     pub base_sha: String,
-    /// The index relais reads and writes in this tree. `None` = the tree's
-    /// own (a worktree relais made, whose index nobody else uses). An
-    /// in-place run names a private one, so relais never stages the
+    /// The index greenlift reads and writes in this tree. `None` = the tree's
+    /// own (a worktree greenlift made, whose index nobody else uses). An
+    /// in-place run names a private one, so greenlift never stages the
     /// person's real index (ADR-0008).
     pub index: Option<PathBuf>,
 }
@@ -376,7 +376,7 @@ impl TaskWorktree {
             self.git_indexed(&["read-tree", &self.base_sha])?;
         }
         if self.index.is_some() {
-            // The caller's own worktree holds relais's scratch directory
+            // The caller's own worktree holds greenlift's scratch directory
             // (the task contract); it is never part of a candidate.
             self.git_indexed(add_all_but_scratch(&self.path))?;
         } else {
@@ -390,13 +390,13 @@ impl TaskWorktree {
                 "-p",
                 &self.base_sha,
                 "-m",
-                "relais candidate snapshot",
+                "greenlift candidate snapshot",
             ])
-            .env("GIT_AUTHOR_NAME", "relais")
-            .env("GIT_AUTHOR_EMAIL", "relais@localhost")
+            .env("GIT_AUTHOR_NAME", "greenlift")
+            .env("GIT_AUTHOR_EMAIL", "greenlift@localhost")
             .env("GIT_AUTHOR_DATE", SNAPSHOT_DATE)
-            .env("GIT_COMMITTER_NAME", "relais")
-            .env("GIT_COMMITTER_EMAIL", "relais@localhost")
+            .env("GIT_COMMITTER_NAME", "greenlift")
+            .env("GIT_COMMITTER_EMAIL", "greenlift@localhost")
             .env("GIT_COMMITTER_DATE", SNAPSHOT_DATE)
             .output()
             .map_err(|e| WorkspaceError::Git(format!("commit-tree: {e}")))?;
@@ -669,9 +669,9 @@ fn has_conflict_marker(path: &Path) -> Result<bool> {
 
 /// Protected repository configuration (SPEC §8): changes here are rejected
 /// unless the contract explicitly includes them in its write scope. The
-/// policy file itself, relais's own scratch, the check gate's trust
+/// policy file itself, greenlift's own scratch, the check gate's trust
 /// declaration, Claude Code project settings, the greentopo registry, CI on
-/// every forge relais runs against, the project instructions a
+/// every forge greenlift runs against, the project instructions a
 /// reviewer's session loads, and the ignore file (an unprotected
 /// `.gitignore` lets a worker hide files from the diff, the snapshot and
 /// the exported patch) are all positions a worker could use to widen its
@@ -682,12 +682,17 @@ fn has_conflict_marker(path: &Path) -> Result<bool> {
 /// Code session exactly as the root ones are, and a root-anchored test
 /// left them writable inside an ordinary `src/**` scope (audit V10).
 pub const PROTECTED_PATH_PREFIXES: &[&str] = &[
+    "greenlift.toml",
+    // relais's names for the policy file and the run directory: a
+    // `relais.toml` is still read when `greenlift.toml` is absent, so it is
+    // as much the worker's authority as the new name until acid-garden.
     "relais.toml",
+    ".relais/",
     "amont.conf",
     "greengate.conf",
     ".adr.yaml",
     ".claude/",
-    ".relais/",
+    ".greenlift/",
     ".github/workflows/",
     ".forgejo/workflows/",
     ".gitea/workflows/",
@@ -829,13 +834,13 @@ pub fn check_scope_from(
 
 /// The ref name a run's attempt candidate is kept under.
 pub fn candidate_ref(run_id: &str, attempt: u32) -> String {
-    format!("refs/relais/candidates/{run_id}/{attempt}")
+    format!("refs/greenlift/candidates/{run_id}/{attempt}")
 }
 
 /// The namespace every candidate ref of one run lives under, with its
 /// trailing slash.
 fn candidate_namespace(run_id: &str) -> String {
-    format!("refs/relais/candidates/{run_id}/")
+    format!("refs/greenlift/candidates/{run_id}/")
 }
 
 /// The patch a retired worktree's final tree is exported to, in the
@@ -904,7 +909,7 @@ pub fn export_unkept(
 /// (a) The tree — tracked and untracked-but-not-ignored, exactly what
 /// [`TaskWorktree::snapshot_candidate`] snapshots — is compared, tree
 /// object to tree object, with every candidate already named under
-/// `refs/relais/candidates/<run>/` and with the base. When none of them
+/// `refs/greenlift/candidates/<run>/` and with the base. When none of them
 /// holds it, it is snapshotted, named `…/<run>/final` (or the first
 /// free `final-N` if a differing `final` already exists, so retiring
 /// twice never overwrites what the first retirement kept) and exported
@@ -1205,9 +1210,9 @@ fn subdirectories(dir: &Path) -> Result<Vec<PathBuf>> {
 /// nothing references: it survives only until the next `git gc`, which
 /// would take the receipt's `candidate_sha`, the retained worktree's
 /// history and the patch's base with it. A ref under
-/// `refs/relais/candidates/` is outside `refs/heads`, so it shows up in
+/// `refs/greenlift/candidates/` is outside `refs/heads`, so it shows up in
 /// no branch listing, is not pushed by a default refspec, and keeps the
-/// object reachable for exactly as long as relais says it should be.
+/// object reachable for exactly as long as greenlift says it should be.
 pub fn name_candidate(repo_dir: &Path, run_id: &str, attempt: u32, sha: &str) -> Result<String> {
     let name = candidate_ref(run_id, attempt);
     git(repo_dir, &["update-ref", &name, sha])?;
@@ -1240,14 +1245,14 @@ fn attempt_of(leaf: &str) -> Option<u32> {
 /// own yet: a candidate outlives its run on purpose (SPEC §8 — the patch
 /// and the base revision stay integrable afterwards), and deciding WHEN a
 /// run's evidence stops being wanted is a retention policy, not a runner
-/// step. It is the one operation a future `relais gc` needs, and it takes
+/// step. It is the one operation a future `greenlift gc` needs, and it takes
 /// the pins so that a candidate a running `kind: verify` run applies
 /// cannot be swept from under it. `candidate-latest.patch` is kept while
 /// any attempt of the run is pinned, since a pin may have resolved
 /// "the latest".
 ///
 /// holds-until: a command that garbage-collects candidates (a future
-/// `relais gc`) calls `reap::release_candidates`; until then nothing does,
+/// `greenlift gc`) calls `reap::release_candidates`; until then nothing does,
 /// and `retire` and reap never delete candidate refs.
 pub fn forget_run_candidates(
     repo_dir: &Path,
@@ -1255,7 +1260,7 @@ pub fn forget_run_candidates(
     artifacts_dir: &Path,
     pinned: &Pins,
 ) -> Result<Released> {
-    let prefix = format!("refs/relais/candidates/{run_id}/");
+    let prefix = format!("refs/greenlift/candidates/{run_id}/");
     let listed = git(
         repo_dir,
         &["for-each-ref", "--format=%(refname)", &format!("{prefix}*")],
@@ -1335,7 +1340,7 @@ pub fn parse_git_version(line: &str) -> Option<(u32, u32)> {
 }
 
 /// Does the installed git have `merge-tree --write-tree`? `Err` carries
-/// the sentence `relais doctor` and a refusal print.
+/// the sentence `greenlift doctor` and a refusal print.
 pub fn merge_tree_supported() -> std::result::Result<(), String> {
     let output = Command::new("git")
         .arg("--version")
@@ -1345,7 +1350,7 @@ pub fn merge_tree_supported() -> std::result::Result<(), String> {
     match parse_git_version(&printed) {
         Some(version) if version >= MERGE_TREE_MIN_GIT => Ok(()),
         _ => Err(format!(
-            "`{printed}` is older than git {}.{}, whose `merge-tree --write-tree` relais needs \
+            "`{printed}` is older than git {}.{}, whose `merge-tree --write-tree` greenlift needs \
              to apply a candidate",
             MERGE_TREE_MIN_GIT.0, MERGE_TREE_MIN_GIT.1
         )),
@@ -1492,7 +1497,7 @@ fn candidate_diff_args<'a>(base: &'a str, candidate: &'a str) -> Vec<&'a str> {
 /// `dest` ends up a complete, ordinary repository (not a linked worktree),
 /// which is deliberate: a caller then treats it exactly as it would treat
 /// any freshly cloned repository — including handing its path to
-/// [`create_worktree`] the way `relais run` hands it the live repository's
+/// [`create_worktree`] the way `greenlift run` hands it the live repository's
 /// root, so the rest of a run's machinery (routing, verification,
 /// snapshotting, scope checks) needs no replay-specific path through it.
 pub fn create_replay_checkout(source_repo: &Path, base_sha: &str, dest: &Path) -> Result<()> {
@@ -1550,7 +1555,7 @@ fn git_answer_opt(dir: &Path, args: &[&str]) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
-/// Bring a replay checkout's own `refs/relais/*` into the live
+/// Bring a replay checkout's own `refs/greenlift/*` into the live
 /// repository, so what the arm produced survives the checkout.
 ///
 /// The runner names its candidate and snapshot refs in the repository it
@@ -1568,7 +1573,7 @@ pub fn fetch_candidate_refs(live_repo: &Path, checkout: &Path) -> Result<()> {
             "--no-tags",
             "-q",
             &source,
-            "refs/relais/*:refs/relais/*",
+            "refs/greenlift/*:refs/greenlift/*",
         ],
     )?;
     Ok(())
@@ -1624,8 +1629,8 @@ mod tests {
             &["config", "core.hooksPath", &no_hooks.to_string_lossy()],
         )
         .expect("hooks off");
-        git(&repo, &["config", "user.email", "relais@test"]).expect("email");
-        git(&repo, &["config", "user.name", "relais test"]).expect("name");
+        git(&repo, &["config", "user.email", "greenlift@test"]).expect("email");
+        git(&repo, &["config", "user.name", "greenlift test"]).expect("name");
         std::fs::write(repo.join("file.txt"), "base\n").expect("write");
         std::fs::create_dir_all(repo.join("src")).expect("mkdir");
         std::fs::write(repo.join("src/main.rs"), "fn main() {}\n").expect("write");
@@ -1663,11 +1668,11 @@ mod tests {
     #[test]
     fn the_contract_directory_never_counts_as_dirty() {
         let (_dir, repo) = temp_repo();
-        std::fs::create_dir_all(repo.join(".relais")).expect("mkdir");
-        std::fs::write(repo.join(".relais/task.json"), "{}").expect("contract");
+        std::fs::create_dir_all(repo.join(".greenlift")).expect("mkdir");
+        std::fs::write(repo.join(".greenlift/task.json"), "{}").expect("contract");
         assert!(
             dirty_paths(&repo).expect("status").is_empty(),
-            "the /relais skill's own contract file must not refuse the run it describes"
+            "the /greenlift skill's own contract file must not refuse the run it describes"
         );
         std::fs::write(repo.join("file.txt"), "dirty\n").expect("dirty");
         assert_eq!(
@@ -1676,32 +1681,32 @@ mod tests {
             "everything else still counts"
         );
         let root = ScratchPrefix::under("");
-        assert!(root.covers(".relais/task.json"));
-        assert!(root.covers(r#"".relais/t\303\242che.json""#));
-        assert!(!root.covers(".relais-notes.md"));
+        assert!(root.covers(".greenlift/task.json"));
+        assert!(root.covers(r#"".greenlift/t\303\242che.json""#));
+        assert!(!root.covers(".greenlift-notes.md"));
     }
 
-    /// V5: `relais.toml` may sit below the git root, and `git status`
+    /// V5: `greenlift.toml` may sit below the git root, and `git status`
     /// prints paths relative to the GIT root wherever it runs. The
-    /// root-anchored test saw `crates/relais/.relais/task.json` as the
+    /// root-anchored test saw `crates/greenlift/.greenlift/task.json` as the
     /// user's uncommitted work and refused every run the contract in it
     /// described.
     #[test]
     fn the_contract_directory_is_found_under_a_subdirectory_policy_root() {
         let (_dir, repo) = temp_repo();
-        let policy_root = repo.join("crates/relais");
-        std::fs::create_dir_all(policy_root.join(".relais")).expect("mkdir");
-        std::fs::write(policy_root.join("relais.toml"), "schema_version = 1\n").expect("policy");
-        std::fs::write(policy_root.join(".relais/task.json"), "{}").expect("contract");
+        let policy_root = repo.join("crates/greenlift");
+        std::fs::create_dir_all(policy_root.join(".greenlift")).expect("mkdir");
+        std::fs::write(policy_root.join("greenlift.toml"), "schema_version = 1\n").expect("policy");
+        std::fs::write(policy_root.join(".greenlift/task.json"), "{}").expect("contract");
         git(&repo, &["add", "crates"]).expect("add");
         git(&repo, &["commit", "-q", "-m", "policy below the root"]).expect("commit");
 
         let prefix = ScratchPrefix::resolve(&SystemGit, &policy_root).expect("prefix");
-        assert_eq!(prefix, ScratchPrefix::under("crates/relais/"));
-        assert!(prefix.covers("crates/relais/.relais/task.json"));
+        assert_eq!(prefix, ScratchPrefix::under("crates/greenlift/"));
+        assert!(prefix.covers("crates/greenlift/.greenlift/task.json"));
         assert!(
-            !prefix.covers(".relais/task.json"),
-            "a `.relais/` at the git root is not this policy root's scratch"
+            !prefix.covers(".greenlift/task.json"),
+            "a `.greenlift/` at the git root is not this policy root's scratch"
         );
 
         assert!(
@@ -1714,7 +1719,7 @@ mod tests {
         std::fs::write(policy_root.join("src.rs"), "// work\n").expect("write");
         assert_eq!(
             dirty_paths(&policy_root).expect("status"),
-            vec!["crates/relais/src.rs".to_string()],
+            vec!["crates/greenlift/src.rs".to_string()],
             "everything else still counts, in git's own frame"
         );
     }
@@ -1733,8 +1738,13 @@ mod tests {
             ".forgejo/workflows/ci.yaml",
             "sub/.gitea/workflows/ci.yaml",
             ".gitlab-ci.yml",
-            "crates/relais/relais.toml",
-            "crates/relais/.relais/task.json",
+            "crates/greenlift/greenlift.toml",
+            "crates/greenlift/.greenlift/task.json",
+            // relais's spellings stay the worker's authority while the
+            // fallback reads them.
+            "relais.toml",
+            "crates/x/relais.toml",
+            "crates/x/.relais/task.json",
             "amont.conf",
             "greengate.conf",
         ] {
@@ -1884,10 +1894,13 @@ mod tests {
         );
         // Naming ONE protected area unlocks that area only: the policy
         // file is a different prefix and stays protected.
-        std::fs::write(wt_path.join("relais.toml"), "schema_version = 1\n").expect("write");
+        std::fs::write(wt_path.join("greenlift.toml"), "schema_version = 1\n").expect("write");
         let candidate = wt.snapshot_candidate("attempt-2").expect("snapshot");
         let err = check_scope(&wt, &candidate, &explicit).unwrap_err();
-        assert!(err.to_string().contains("relais.toml (protected"), "{err}");
+        assert!(
+            err.to_string().contains("greenlift.toml (protected"),
+            "{err}"
+        );
         remove_worktree(&repo, &wt_path);
     }
 
@@ -1979,7 +1992,7 @@ mod tests {
         std::fs::write(wt_path.join("src/main.rs"), "fn main() { kept }\n").expect("edit");
         let candidate = wt.snapshot_candidate("attempt-1").expect("snapshot");
         let name = name_candidate(&repo, "run-42", 1, &candidate).expect("ref");
-        assert_eq!(name, "refs/relais/candidates/run-42/1");
+        assert_eq!(name, "refs/greenlift/candidates/run-42/1");
         assert_eq!(
             git(&repo, &["rev-parse", &name]).expect("resolves"),
             candidate
@@ -2194,7 +2207,7 @@ mod tests {
         let artifacts = dir.join("runs/run-7");
         let retired = retire(&wt, "run-7", &artifacts).expect("retired");
         let exported = retired.exported.expect("the edit was in no patch");
-        assert_eq!(exported.reference, "refs/relais/candidates/run-7/final");
+        assert_eq!(exported.reference, "refs/greenlift/candidates/run-7/final");
         assert_eq!(exported.patch_path, artifacts.join(FINAL_PATCH));
         let patch = std::fs::read_to_string(&exported.patch_path).expect("patch");
         assert!(patch.contains("+fn main() { unexported }"), "{patch}");
@@ -2290,7 +2303,7 @@ mod tests {
                 &[
                     "rev-parse",
                     "--verify",
-                    "refs/relais/candidates/run-8/final"
+                    "refs/greenlift/candidates/run-8/final"
                 ]
             )
             .is_err(),
@@ -2320,8 +2333,8 @@ mod tests {
         let second = retire(&wt, "run-10", &artifacts).expect("retired");
         let first = first.exported.expect("one");
         let second = second.exported.expect("two");
-        assert_eq!(first.reference, "refs/relais/candidates/run-10/final");
-        assert_eq!(second.reference, "refs/relais/candidates/run-10/final-2");
+        assert_eq!(first.reference, "refs/greenlift/candidates/run-10/final");
+        assert_eq!(second.reference, "refs/greenlift/candidates/run-10/final-2");
         assert_eq!(second.patch_path, artifacts.join("candidate-final-2.patch"));
         assert_eq!(
             git(

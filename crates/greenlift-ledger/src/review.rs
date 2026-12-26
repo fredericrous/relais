@@ -1,8 +1,8 @@
 //! What a review leaves in the ledger: the clearance of a tree and the
 //! basis of a patch on a review dispatch's intent, and the reviewer outcomes
-//! table (ledger step v26): what `relais native
-//! review-outcome` writes and `relais report` reads back. Mechanism only:
-//! how a review earns its label is `relais::review_outcome`'s; a row
+//! table (ledger step v26): what `greenlift native
+//! review-outcome` writes and `greenlift report` reads back. Mechanism only:
+//! how a review earns its label is `greenlift::review_outcome`'s; a row
 //! arrives here already labelled.
 
 use crate::error::SqlResultExt;

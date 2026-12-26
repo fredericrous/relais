@@ -58,7 +58,7 @@ impl std::fmt::Display for BackendError {
             } => write!(
                 f,
                 "the harness (version {harness_version}) does not accept effort `{effort}` for \
-                 model `{model}`; run `relais doctor` for what it accepts"
+                 model `{model}`; run `greenlift doctor` for what it accepts"
             ),
         }
     }
@@ -262,7 +262,7 @@ pub enum Cost {
         /// inclusive parent: SPEC §11), so it is never summed with them.
         inclusive: bool,
     },
-    /// A figure relais computed from the usage it read (tokens times the
+    /// A figure greenlift computed from the usage it read (tokens times the
     /// machine's price table), not one the harness reported: what the
     /// same usage would cost at API rates.
     Estimated { micros: MicroUsd },
@@ -523,12 +523,12 @@ pub fn verify_model(
 
 /// Does a worker's terminal text PROPOSE blockage? The marker must open a
 /// line: a worker that merely mentions the protocol ("do not write
-/// relais-blocked: unless…") is not claiming it. The runner, not the
+/// greenlift-blocked: unless…") is not claiming it. The runner, not the
 /// worker, assigns the blocked state from this proposal (SPEC §9).
 pub fn claims_blockage(result_text: &str) -> bool {
     result_text.lines().any(|line| {
         let line = line.trim_start();
-        line.starts_with("relais-blocked:") || line.starts_with("RELAIS-BLOCKED:")
+        line.starts_with("greenlift-blocked:") || line.starts_with("GREENLIFT-BLOCKED:")
     })
 }
 
@@ -602,12 +602,14 @@ mod tests {
 
     #[test]
     fn a_blockage_claim_opens_a_line_and_a_mention_does_not() {
-        assert!(claims_blockage("relais-blocked: the crate is not vendored"));
         assert!(claims_blockage(
-            "done reading\n  RELAIS-BLOCKED: no network"
+            "greenlift-blocked: the crate is not vendored"
+        ));
+        assert!(claims_blockage(
+            "done reading\n  GREENLIFT-BLOCKED: no network"
         ));
         assert!(!claims_blockage(
-            "I will not write relais-blocked: here because the task is possible"
+            "I will not write greenlift-blocked: here because the task is possible"
         ));
     }
 

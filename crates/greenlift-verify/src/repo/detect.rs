@@ -1,5 +1,5 @@
 //! A verification profile proposed from what a repository already says,
-//! for `relais init --detect`.
+//! for `greenlift init --detect`.
 //!
 //! Only TEXT is read. Nothing here runs `make -n`, `npm`, or any other
 //! program of the repository's: GNU make evaluates `$(shell …)` while it
@@ -7,9 +7,9 @@
 //! repository code before a person agreed to anything. The one program run
 //! is the person's own `amont`, from PATH, asked what it declares
 //! (`amont list --json`, which reads its configuration and runs no check):
-//! amont owns its configuration's grammar, so relais does not parse it
+//! amont owns its configuration's grammar, so greenlift does not parse it
 //! (decisions ADR-0037). A proposal is a
-//! suggestion; what the person accepts is written to `relais.toml` and
+//! suggestion; what the person accepts is written to `greenlift.toml` and
 //! hashed into the trust grant like any hand-written policy (SPEC §5).
 
 use std::path::Path;
@@ -23,7 +23,7 @@ use greenlift_policy::policy::INIT_TEMPLATE;
 /// The profile every proposal fills.
 pub const DETECTED_PROFILE: &str = "default";
 
-/// One argv relais would declare, and where it was read from.
+/// One argv greenlift would declare, and where it was read from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ProposedCommand {
     pub argv: Vec<String>,
@@ -47,7 +47,7 @@ pub struct ProposedIntegrations {
     pub amont_agent: &'static str,
 }
 
-/// What `relais init --detect` would write, and why.
+/// What `greenlift init --detect` would write, and why.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Proposal {
     pub profile: &'static str,
@@ -55,7 +55,7 @@ pub struct Proposal {
     pub commands: Vec<ProposedCommand>,
     pub skipped: Vec<Skipped>,
     pub integrations: ProposedIntegrations,
-    /// The `relais.toml` this proposal writes. Kept in step with the
+    /// The `greenlift.toml` this proposal writes. Kept in step with the
     /// fields above: every constructor renders it.
     pub toml: String,
     /// What detection itself wants a person to know, one line each: a
@@ -279,7 +279,7 @@ fn detect_setup(root: &Path, skipped: &mut Vec<Skipped>) -> Vec<ProposedCommand>
     setup
 }
 
-/// How long `amont list --json` may take before relais reads the file
+/// How long `amont list --json` may take before greenlift reads the file
 /// itself.
 const AMONT_LIST_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -443,7 +443,7 @@ fn render_toml(
     let mut out = String::new();
     out.push_str(template_head());
     out.push_str(
-        "# Proposed by `relais init --detect` from this repository's files.\n\
+        "# Proposed by `greenlift init --detect` from this repository's files.\n\
          # Nothing here runs until a person grants trust for it.\n\
          # \"required\" blocks runs on machines without the tool;\n\
          # \"optional\" reports it missing; \"off\" skips it.\n",
@@ -482,7 +482,7 @@ fn render_toml(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CommandTextError {
     Empty,
-    /// A shell operator, named. Relais runs argv, never a shell line.
+    /// A shell operator, named. Greenlift runs argv, never a shell line.
     ShellCharacter(char),
     UnclosedQuote(char),
     /// A bare "yes", "ok", "no": an answer to a question, not a command.
@@ -498,15 +498,15 @@ impl std::fmt::Display for CommandTextError {
             Self::Empty => write!(f, "the command is empty"),
             Self::ShellCharacter('\n') => write!(
                 f,
-                "a newline is not allowed: relais runs one argv, not a shell script (SPEC §6)"
+                "a newline is not allowed: greenlift runs one argv, not a shell script (SPEC §6)"
             ),
             Self::ShellCharacter('\r') => write!(
                 f,
-                "a carriage return is not allowed: relais runs one argv, not a shell script (SPEC §6)"
+                "a carriage return is not allowed: greenlift runs one argv, not a shell script (SPEC §6)"
             ),
             Self::ShellCharacter(c) => write!(
                 f,
-                "`{c}` is not allowed: relais runs argv, not a shell line (SPEC §6)"
+                "`{c}` is not allowed: greenlift runs argv, not a shell line (SPEC §6)"
             ),
             Self::UnclosedQuote(q) => write!(f, "unclosed {q} quote"),
             Self::Acknowledgement(word) => write!(

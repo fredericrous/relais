@@ -1,6 +1,6 @@
 [package]
 name = "greenlift-ledger"
-description = "The machine-local ledger of relais: SQLite records of runs, attempts, transitions, evidence, usage and learning"
+description = "The machine-local ledger of greenlift: SQLite records of runs, attempts, transitions, evidence, usage and learning"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,7 +9,7 @@ repository.workspace = true
 authors.workspace = true
 publish = false
 
-# Every dependency below is one `crates/relais` already argues in its own
+# Every dependency below is one `crates/greenlift` already argues in its own
 # manifest and already compiles (same version, same features), so nothing new
 # enters the resolved tree by this cut.
 [dependencies]
@@ -38,6 +38,6 @@ workspace = true
 
 [features]
 default = []
-# The crash points the successor outbox tests arm (`failpoint`), for relais's
+# The crash points the successor outbox tests arm (`failpoint`), for greenlift's
 # runner tests; never enabled in a release build.
 testing = []

@@ -113,7 +113,7 @@ pub fn models_in_play<'a>(repo: &'a RepoPolicy, authority: &'a EffectiveAuthorit
 /// The catalogs [`super::RouteInputs::catalogs`] carries, for every model
 /// in play: what the harness accepts (`cli`, `None` when it could not be
 /// probed — every fact of it unknown) and machine.toml's `[efforts]` and
-/// `[routing] max_effort`. The one place the callers (`relais plan`, the
+/// `[routing] max_effort`. The one place the callers (`greenlift plan`, the
 /// runner preflight) resolve them, so they cannot disagree.
 pub fn resolve_catalogs(
     repo: &RepoPolicy,

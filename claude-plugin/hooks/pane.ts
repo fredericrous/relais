@@ -104,9 +104,9 @@ function frame(m: RunModel, room: Room, isLast: boolean): Frame {
   const meta = new Set<Row>()
   const head: Row[] = [
     {
-      // Before relais names the run, the plugin's placeholder key is no id.
+      // Before greenlift names the run, the plugin's placeholder key is no id.
       text: [
-        'relais',
+        'greenlift',
         m.run.startsWith('starting-') ? '' : `run ${shortId(m.run)}`,
         m.phase || 'starting',
         attemptText(m),
@@ -130,7 +130,7 @@ function frame(m: RunModel, room: Room, isLast: boolean): Frame {
   const stderr = m.events.filter(e => e.kind === 'stderr').slice(-MAX_STDERR_ROWS)
   const tail: Row[] = []
   // The latest decision (repair, escalate, accept…) with its reason; every
-  // one is in the timeline `/relais-status` prints.
+  // one is in the timeline `/greenlift-status` prints.
   const decision = m.decisions[m.decisions.length - 1]
   if (decision) tail.push({ text: `decision ${decision.text}`, bold: true })
   tail.push(...stderr.map(e => ({ text: `stderr │ ${e.text}`, color: 'error' })))
@@ -292,7 +292,7 @@ const MAX_FOLDED = 3
 const OUTPUT_FLOOR = 8
 
 // The pane never returns more than max(room.rows, MIN_ROWS) rows, quiet rows
-// included. The trim order, followed in `relaisRows`: the output down to 8
+// included. The trim order, followed in `greenliftRows`: the output down to 8
 // lines, then the folded rows to one `+N earlier runs` row, then the live
 // frame's ledger, session and hint rows, then the output down to 1 row, then
 // the tail's dim rows. Still too tall: the other focus runs shrink to their
@@ -307,24 +307,24 @@ export function layoutPane(runs: RunModel[], room: Room, quiet: QuietPane = NO_Q
   const down: Row[] = quiet.down ? [{ text: 'quiet watcher down', dim: true }] : []
   const hasExtra = extra.programme !== undefined || extra.tail !== undefined
   if (runs.length === 0 && quiet.runs.length === 0 && !hasExtra) {
-    return [{ text: 'relais · waiting for the first event', dim: true }, ...down]
+    return [{ text: 'greenlift · waiting for the first event', dim: true }, ...down]
   }
   const limit = Math.max(room.rows, MIN_ROWS)
   // The programme's current row, the tail's header and its newest row are
   // never given up: the runs and the quiet rows are laid out in what is left
   // of them, so the newest tail row now outranks older runs' agent Buttons.
   const reserved = (extra.programme ? 1 : 0) + tailReserve(extra)
-  const relaisRoom = limit - down.length - reserved
-  // The relais frames come first; the quiet runs get only the rows they leave.
-  let relais = relaisRows(runs, room, relaisRoom)
-  if (reserved > 0 && relais.length > relaisRoom) {
-    const withoutIndicator = relais[0]?.text.startsWith('↑ ') ? relais.slice(1) : relais
-    relais = trimKeepingButtons(withoutIndicator, relaisRoom)
+  const greenliftRoom = limit - down.length - reserved
+  // The greenlift frames come first; the quiet runs get only the rows they leave.
+  let greenlift = greenliftRows(runs, room, greenliftRoom)
+  if (reserved > 0 && greenlift.length > greenliftRoom) {
+    const withoutIndicator = greenlift[0]?.text.startsWith('↑ ') ? greenlift.slice(1) : greenlift
+    greenlift = trimKeepingButtons(withoutIndicator, greenliftRoom)
   }
-  const spare = Math.max(0, relaisRoom - relais.length)
+  const spare = Math.max(0, greenliftRoom - greenlift.length)
   const quietDrawn = quietRows(quiet.runs, room, spare).slice(0, spare)
-  const left = limit - down.length - relais.length - quietDrawn.length
-  return [...relais, ...quietDrawn, ...extraRows(extra, left), ...down]
+  const left = limit - down.length - greenlift.length - quietDrawn.length
+  return [...greenlift, ...quietDrawn, ...extraRows(extra, left), ...down]
 }
 
 // `rows` cut to `room`, plain rows first, from the top: the agent Buttons
@@ -499,9 +499,9 @@ function wantedLines(m: RunModel): number {
   return Math.max(isLive(m) && current ? 1 : 0, active, failedLines)
 }
 
-// The relais runs' rows, at most `limit` of them when they can be (see
+// The greenlift runs' rows, at most `limit` of them when they can be (see
 // `layoutPane` for the trim order).
-function relaisRows(runs: RunModel[], room: Room, limit: number): Row[] {
+function greenliftRows(runs: RunModel[], room: Room, limit: number): Row[] {
   if (runs.length === 0) return []
   const lastLive = runs.map(isLive).lastIndexOf(true)
   let focus = runs.flatMap((m, i) => (isLive(m) ? [i] : []))
@@ -584,7 +584,7 @@ function relaisRows(runs: RunModel[], room: Room, limit: number): Row[] {
   return [...head, ...before, ...body, ...after]
 }
 
-// Quiet runs below every relais run: Text only, so the agent Buttons keep
+// Quiet runs below every greenlift run: Text only, so the agent Buttons keep
 // their keyboard order. At most MAX_QUIET_HEADS heads (the caller sorts live
 // before kept failures), each with its share of the `spare` rows.
 function quietRows(runs: QuietRun[], room: Room, spare: number): Row[] {

@@ -3,7 +3,7 @@
 //! herdr is a viewer only. A ticket session stays a headless `claude -p`
 //! process the tick started; [`open`] puts one pane per ticket in herdr's
 //! workspace of its repository, in a tab per programme, and the pane runs
-//! `relais programme follow`, which prints the transcript. Nothing here
+//! `greenlift programme follow`, which prints the transcript. Nothing here
 //! starts, attaches to or signals a session, so t21's attached rule is
 //! unchanged: the follower has a terminal, the `claude` process has none.
 //!
@@ -31,15 +31,15 @@ pub use sweep::*;
 mod orchestrator_space;
 
 /// The catch-all workspace: the tick's own panes, the `sessions` tab, the
-/// panes opened before there was a space per repository, and the relais
+/// panes opened before there was a space per repository, and the greenlift
 /// repository's own space.
-pub const WORKSPACE: &str = "relais";
+pub const WORKSPACE: &str = "greenlift";
 
 /// The program run instead of `herdr`: a test's fake, or a path the launchd
 /// job's `PATH` does not reach.
-pub const PROGRAM_ENV: &str = "RELAIS_HERDR";
+pub const PROGRAM_ENV: &str = "GREENLIFT_HERDR";
 
-/// `RELAIS_HERDR=off`: no viewer pane is opened and nothing is logged.
+/// `GREENLIFT_HERDR=off`: no viewer pane is opened and nothing is logged.
 pub fn disabled() -> bool {
     std::env::var(PROGRAM_ENV).is_ok_and(|value| value == "off")
 }
@@ -88,7 +88,7 @@ impl Cli {
         }
     }
 
-    /// `RELAIS_HERDR`, else `herdr` on `PATH`, else its usual homes; `None`
+    /// `GREENLIFT_HERDR`, else `herdr` on `PATH`, else its usual homes; `None`
     /// when herdr is not installed.
     pub fn from_environment() -> Option<Self> {
         if disabled() {
@@ -512,7 +512,7 @@ mod tests {
             &api,
             "homelab/prog",
             "t01-a",
-            "relais programme follow s",
+            "greenlift programme follow s",
             None,
         )
         .unwrap();
@@ -526,7 +526,7 @@ mod tests {
                 "tab rename w2:t1 prog",
                 "pane list --workspace w2",
                 "pane rename w2:p1 t01-a",
-                "pane run w2:p1 relais programme follow s",
+                "pane run w2:p1 greenlift programme follow s",
             ]
         );
     }
@@ -534,7 +534,7 @@ mod tests {
     #[test]
     fn a_repository_gets_its_own_workspace_named_after_it() {
         let mut api = Fake::empty();
-        api.workspaces = vec![json!({"label": "relais", "workspace_id": "w1"})];
+        api.workspaces = vec![json!({"label": "greenlift", "workspace_id": "w1"})];
         let pane = open(&api, "homelab/agents", "t01-a", "go", None).unwrap();
         assert_eq!(pane, "w2:p1");
         assert!(api
@@ -546,7 +546,7 @@ mod tests {
     fn an_existing_repository_workspace_is_reused_with_its_tab() {
         let mut api = Fake::empty();
         api.workspaces = vec![
-            json!({"label": "relais", "workspace_id": "w1"}),
+            json!({"label": "greenlift", "workspace_id": "w1"}),
             json!({"label": "homelab", "workspace_id": "w3"}),
         ];
         api.tabs = vec![json!({"label": "agents", "tab_id": "w3:t2"})];
@@ -571,7 +571,7 @@ mod tests {
     #[test]
     fn a_session_shown_in_the_old_workspace_keeps_its_pane() {
         let mut api = Fake::empty();
-        api.workspaces = vec![json!({"label": "relais", "workspace_id": "w1"})];
+        api.workspaces = vec![json!({"label": "greenlift", "workspace_id": "w1"})];
         api.tabs = vec![json!({"label": "homelab/agents", "tab_id": "w1:t2"})];
         api.panes = vec![pane("w1:p6", "w1:t2", "t01-a")];
         let pane = open(&api, "homelab/agents", "t01-a", "go", None).unwrap();
@@ -583,13 +583,13 @@ mod tests {
         assert!(!calls.iter().any(|call| call.starts_with("pane split")));
     }
 
-    /// `relais` is `w1`, `homelab` is `w3`; both hold a tab labelled
+    /// `greenlift` is `w1`, `homelab` is `w3`; both hold a tab labelled
     /// `homelab/agents`, and only `holder` holds the ticket's pane in it.
     fn two_workspaces_with_one_tab_label(holder: &str) -> Fake {
         let mut api = Fake::empty();
         api.scoped = true;
         api.workspaces = vec![
-            json!({"label": "relais", "workspace_id": "w1"}),
+            json!({"label": "greenlift", "workspace_id": "w1"}),
             json!({"label": "homelab", "workspace_id": "w3"}),
         ];
         api.tabs = vec![
@@ -624,22 +624,22 @@ mod tests {
     }
 
     #[test]
-    fn the_relais_repository_shares_the_old_workspace_label() {
+    fn the_greenlift_repository_shares_the_old_workspace_label() {
         let mut api = Fake::empty();
-        api.workspaces = vec![json!({"label": "relais", "workspace_id": "w1"})];
-        api.tabs = vec![json!({"label": "relais/follow-ups", "tab_id": "w1:t2"})];
+        api.workspaces = vec![json!({"label": "greenlift", "workspace_id": "w1"})];
+        api.tabs = vec![json!({"label": "greenlift/follow-ups", "tab_id": "w1:t2"})];
         api.panes = vec![pane("w1:p6", "w1:t2", "t01-a [ended]")];
         // The legacy tab's pane is reused, not duplicated into a new tab.
         assert_eq!(
-            open(&api, "relais/follow-ups", "t01-a", "go", None).unwrap(),
+            open(&api, "greenlift/follow-ups", "t01-a", "go", None).unwrap(),
             "w1:p6"
         );
         // A new session lands in the same workspace, in the slug-named tab.
         let mut api = Fake::empty();
-        api.workspaces = vec![json!({"label": "relais", "workspace_id": "w1"})];
-        api.tabs = vec![json!({"label": "relais/follow-ups", "tab_id": "w1:t2"})];
+        api.workspaces = vec![json!({"label": "greenlift", "workspace_id": "w1"})];
+        api.tabs = vec![json!({"label": "greenlift/follow-ups", "tab_id": "w1:t2"})];
         api.panes = vec![pane("w1:p6", "w1:t2", "t00-z")];
-        open(&api, "relais/follow-ups", "t09-n", "go", None).unwrap();
+        open(&api, "greenlift/follow-ups", "t09-n", "go", None).unwrap();
         let calls = api.calls();
         assert!(!calls
             .iter()
@@ -652,10 +652,10 @@ mod tests {
     #[test]
     fn an_existing_tab_gets_a_split_pane() {
         let mut api = Fake::empty();
-        api.workspaces = vec![json!({"label": "relais", "workspace_id": "w1"})];
+        api.workspaces = vec![json!({"label": "greenlift", "workspace_id": "w1"})];
         api.tabs = vec![json!({"label": "prog", "tab_id": "w1:t2"})];
         api.panes = vec![pane("w1:p5", "w1:t2", "t00-z")];
-        let pane = open(&api, "relais/prog", "t01-a", "go", None).unwrap();
+        let pane = open(&api, "greenlift/prog", "t01-a", "go", None).unwrap();
         assert_eq!(pane, "w1:p30");
         assert!(api
             .calls()
@@ -665,13 +665,13 @@ mod tests {
     #[test]
     fn a_resumed_ticket_reuses_its_pane_found_by_name() {
         let mut api = Fake::empty();
-        api.workspaces = vec![json!({"label": "relais", "workspace_id": "w1"})];
+        api.workspaces = vec![json!({"label": "greenlift", "workspace_id": "w1"})];
         api.tabs = vec![json!({"label": "prog", "tab_id": "w1:t2"})];
         api.panes = vec![
             pane("w1:p5", "w1:t2", "t00-z"),
             pane("w1:p6", "w1:t2", "t01-a [ended]"),
         ];
-        let pane = open(&api, "relais/prog", "t01-a", "go", None).unwrap();
+        let pane = open(&api, "greenlift/prog", "t01-a", "go", None).unwrap();
         assert_eq!(pane, "w1:p6");
         assert!(!api
             .calls()
@@ -687,7 +687,7 @@ mod tests {
     #[test]
     fn a_resumed_session_reuses_its_pane_in_the_sessions_tab() {
         let mut api = Fake::empty();
-        api.workspaces = vec![json!({"label": "relais", "workspace_id": "w1"})];
+        api.workspaces = vec![json!({"label": "greenlift", "workspace_id": "w1"})];
         api.tabs = vec![json!({"label": "sessions", "tab_id": "w1:t2"})];
         api.panes = vec![
             pane("w1:p5", "w1:t2", "root ffff0000"),
@@ -704,12 +704,12 @@ mod tests {
     #[test]
     fn a_launch_closes_nothing() {
         let mut api = Fake::empty();
-        api.workspaces = vec![json!({"label": "relais", "workspace_id": "w1"})];
+        api.workspaces = vec![json!({"label": "greenlift", "workspace_id": "w1"})];
         api.tabs = vec![json!({"label": "prog", "tab_id": "w1:t2"})];
         api.panes = (1..=9)
             .map(|n| pane(&format!("w1:p{n}"), "w1:t2", &format!("t{n} [ended]")))
             .collect();
-        open(&api, "relais/prog", "t11", "go", None).unwrap();
+        open(&api, "greenlift/prog", "t11", "go", None).unwrap();
         assert!(!api.calls().iter().any(|call| call.contains("close")));
     }
 
@@ -725,7 +725,7 @@ mod tests {
     impl Live {
         fn new(tabs: &[(&str, &str, &str)], panes: &[(&str, &str, &str)]) -> Self {
             let mut workspaces: Vec<Value> = Vec::new();
-            for (workspace, label) in [("w1", "relais"), ("w2", "Perso")] {
+            for (workspace, label) in [("w1", "greenlift"), ("w2", "Perso")] {
                 workspaces.push(json!({"workspace_id": workspace, "label": label}));
             }
             Self {
@@ -833,7 +833,7 @@ mod tests {
             .push(json!({"workspace_id": "w3", "label": "orchestrator"}));
         api.tabs
             .borrow_mut()
-            .push(json!({"tab_id": "w3:t1", "workspace_id": "w3", "label": "relais-tick-loop"}));
+            .push(json!({"tab_id": "w3:t1", "workspace_id": "w3", "label": "greenlift-tick-loop"}));
         api.panes.borrow_mut().push(pane("w3:p1", "w3:t1", ""));
     }
 
@@ -873,7 +873,7 @@ mod tests {
         let calls = api.calls();
         let at = |call: &str| calls.iter().position(|c| c == call).unwrap();
         assert!(
-            at("pane run w2:p1 exec relais slots") < at("tab list"),
+            at("pane run w2:p1 exec greenlift slots") < at("tab list"),
             "{calls:?}"
         );
         let log = std::fs::read_to_string(watch.join("actions.log")).unwrap();
@@ -884,7 +884,7 @@ mod tests {
     }
 
     fn keep_slots() -> SlotsPane {
-        SlotsPane::Keep("exec relais slots".into())
+        SlotsPane::Keep("exec greenlift slots".into())
     }
 
     /// For the reap tests: the viewer is not what they exercise.
@@ -942,7 +942,7 @@ mod tests {
         assert!(!api.calls().iter().any(|call| call.starts_with("pane run")));
         let log = std::fs::read_to_string(watch.join("actions.log")).unwrap();
         assert!(
-            log.contains("slots pane not kept open: no path; set RELAIS_HERDR=off"),
+            log.contains("slots pane not kept open: no path; set GREENLIFT_HERDR=off"),
             "{log}"
         );
     }
@@ -1101,7 +1101,7 @@ mod tests {
             command
                 .get_envs()
                 .any(|(name, value)| name == crate::programme::drive::PASS_ENV && value.is_none()),
-            "RELAIS_DRIVE_PASS must be removed from the herdr child"
+            "GREENLIFT_DRIVE_PASS must be removed from the herdr child"
         );
     }
 
@@ -1352,7 +1352,7 @@ mod tests {
     fn a_server_that_is_down_is_a_cause_and_nothing_else() {
         let mut api = Fake::empty();
         api.down = true;
-        let cause = open(&api, "relais/prog", "t01", "go", None).unwrap_err();
+        let cause = open(&api, "greenlift/prog", "t01", "go", None).unwrap_err();
         assert_eq!(cause, "no herdr server is running");
         assert_eq!(api.calls().len(), 1);
     }
@@ -1484,11 +1484,11 @@ mod tests {
         assert_eq!(log.lines().count(), 3, "{log}");
     }
 
-    const MAP_COMMAND: &str = "relais programme graph /repo/docs/programmes/prog";
+    const MAP_COMMAND: &str = "greenlift programme graph /repo/docs/programmes/prog";
 
     fn map_tab(panes: Vec<Value>) -> Fake {
         let mut api = Fake::empty();
-        api.workspaces = vec![json!({"label": "relais", "workspace_id": "w1"})];
+        api.workspaces = vec![json!({"label": "greenlift", "workspace_id": "w1"})];
         api.tabs = vec![json!({"label": "prog", "tab_id": "w1:t2"})];
         api.panes = panes;
         api
@@ -1504,11 +1504,11 @@ mod tests {
     #[test]
     fn a_fresh_tab_gets_the_map_as_its_root_and_the_ticket_below() {
         let mut api = Fake::empty();
-        api.workspaces = vec![json!({"label": "relais", "workspace_id": "w1"})];
+        api.workspaces = vec![json!({"label": "greenlift", "workspace_id": "w1"})];
         // herdr lists the new tab's root pane, still unlabelled: it is the
         // map to be, never a follower to split right of.
         api.panes = vec![pane("w1:p20", "w1:t9", "")];
-        let pane = open(&api, "relais/prog", "t01-a", "go", Some(MAP_COMMAND)).unwrap();
+        let pane = open(&api, "greenlift/prog", "t01-a", "go", Some(MAP_COMMAND)).unwrap();
         assert_eq!(pane, "w1:p30");
         assert_eq!(
             api.calls(),
@@ -1533,7 +1533,7 @@ mod tests {
             pane("w1:p1", "w1:t2", MAP_PANE),
             pane("w1:p2", "w1:t2", "t00-z"),
         ]);
-        open(&api, "relais/prog", "t01-a", "go", Some(MAP_COMMAND)).unwrap();
+        open(&api, "greenlift/prog", "t01-a", "go", Some(MAP_COMMAND)).unwrap();
         let calls = api.calls();
         assert!(!calls.iter().any(|call| call.contains(MAP_COMMAND)));
         assert!(!calls.iter().any(|call| call.ends_with(" map")));
@@ -1549,7 +1549,7 @@ mod tests {
             pane("w1:p7", "w1:t2", "t01-a"),
             pane("w1:p5", "w1:t2", "t00-z"),
         ]);
-        open(&api, "relais/prog", "t02-b", "go", Some(MAP_COMMAND)).unwrap();
+        open(&api, "greenlift/prog", "t02-b", "go", Some(MAP_COMMAND)).unwrap();
         let calls = api.calls();
         assert_eq!(splits(&api).len(), 2);
         assert!(calls.contains(&"pane split w1:p5 --direction down --no-focus".to_string()));
@@ -1561,7 +1561,7 @@ mod tests {
     fn a_replayed_pending_entry_gets_the_map() {
         let dir = greenlift_core::test_support::temp_dir("pending-map");
         let entry = Pending {
-            tab: "relais/prog".into(),
+            tab: "greenlift/prog".into(),
             pane: "t01-a".into(),
             command: "go".into(),
             map: Some(MAP_COMMAND.into()),
@@ -1571,7 +1571,7 @@ mod tests {
         let taken = take_pending(&dir, 1_000_000);
         assert_eq!(taken, [entry]);
         let mut api = Fake::empty();
-        api.workspaces = vec![json!({"label": "relais", "workspace_id": "w1"})];
+        api.workspaces = vec![json!({"label": "greenlift", "workspace_id": "w1"})];
         let entry = &taken[0];
         open(
             &api,
@@ -1596,7 +1596,7 @@ mod tests {
     #[test]
     fn the_sessions_tab_gets_no_map() {
         let mut api = Fake::empty();
-        api.workspaces = vec![json!({"label": "relais", "workspace_id": "w1"})];
+        api.workspaces = vec![json!({"label": "greenlift", "workspace_id": "w1"})];
         api.tabs = vec![json!({"label": "sessions", "tab_id": "w1:t2"})];
         api.panes = vec![pane("w1:p5", "w1:t2", "driver aa")];
         open(&api, "sessions", "root bb", "go", Some(MAP_COMMAND)).unwrap();
@@ -1613,7 +1613,7 @@ mod tests {
             pane("w1:p1", "w1:t2", MAP_PANE),
             pane("w1:p2", "w1:t2", "t01-a"),
         ]);
-        open(&api, "relais/prog", "t02-b", "go", Some(MAP_COMMAND)).unwrap();
+        open(&api, "greenlift/prog", "t02-b", "go", Some(MAP_COMMAND)).unwrap();
         assert_eq!(
             splits(&api),
             ["pane split w1:p2 --direction right --no-focus"]
@@ -1623,7 +1623,7 @@ mod tests {
             pane("w1:p2", "w1:t2", "t01-a"),
             pane("w1:p3", "w1:t2", "t02-b"),
         ]);
-        open(&api, "relais/prog", "t03-c", "go", Some(MAP_COMMAND)).unwrap();
+        open(&api, "greenlift/prog", "t03-c", "go", Some(MAP_COMMAND)).unwrap();
         assert_eq!(
             splits(&api),
             ["pane split w1:p3 --direction down --no-focus"]
@@ -1636,7 +1636,7 @@ mod tests {
             pane("w1:p1", "w1:t2", MAP_PANE),
             pane("w1:p2", "w1:t2", "t01-a [ended]"),
         ]);
-        open(&api, "relais/prog", "t02-b", "go", Some(MAP_COMMAND)).unwrap();
+        open(&api, "greenlift/prog", "t02-b", "go", Some(MAP_COMMAND)).unwrap();
         assert_eq!(
             splits(&api),
             ["pane split w1:p2 --direction right --no-focus"]
@@ -1646,7 +1646,7 @@ mod tests {
     #[test]
     fn a_map_only_tab_splits_the_ticket_below_the_map() {
         let api = map_tab(vec![pane("w1:p1", "w1:t2", MAP_PANE)]);
-        open(&api, "relais/prog", "t01-a", "go", Some(MAP_COMMAND)).unwrap();
+        open(&api, "greenlift/prog", "t01-a", "go", Some(MAP_COMMAND)).unwrap();
         assert_eq!(
             splits(&api),
             ["pane split w1:p1 --direction down --no-focus"]
@@ -1673,9 +1673,9 @@ mod tests {
     fn a_failed_map_rename_or_run_still_opens_the_ticket() {
         for refuse in ["rename w1:p20 map", "pane run w1:p20"] {
             let mut inner = Fake::empty();
-            inner.workspaces = vec![json!({"label": "relais", "workspace_id": "w1"})];
+            inner.workspaces = vec![json!({"label": "greenlift", "workspace_id": "w1"})];
             let api = Refusing { inner, refuse };
-            let result = open(&api, "relais/prog", "t01-a", "go", Some(MAP_COMMAND));
+            let result = open(&api, "greenlift/prog", "t01-a", "go", Some(MAP_COMMAND));
             assert_eq!(result.unwrap(), "w1:p30", "{refuse}");
             assert!(api
                 .inner
@@ -1698,7 +1698,7 @@ mod tests {
             }
         }
         let api = FirstSplitFails(map_tab(vec![pane("w1:p5", "w1:t2", "t00-z")]));
-        let pane = open(&api, "relais/prog", "t01-a", "go", Some(MAP_COMMAND)).unwrap();
+        let pane = open(&api, "greenlift/prog", "t01-a", "go", Some(MAP_COMMAND)).unwrap();
         assert_eq!(pane, "w1:p30");
         assert!(!api.0.calls().iter().any(|call| call.contains(MAP_COMMAND)));
     }

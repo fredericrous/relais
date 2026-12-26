@@ -1,7 +1,7 @@
 //! Policy and authority (SPEC §5).
 //!
-//! Repository policy lives in `relais.toml`; machine-owned settings (under
-//! `~/.config/relais/machine.toml`) hold spending ceilings, allowed
+//! Repository policy lives in `greenlift.toml`; machine-owned settings (under
+//! `~/.config/greenlift/machine.toml`) hold spending ceilings, allowed
 //! models, permissions and trust grants. Effective authority is the
 //! intersection of repo policy, machine settings and per-run contract
 //! limits — a contract can narrow a grant but nothing broadens one, and
@@ -63,7 +63,7 @@ pub use authority::{
     TrustStatus,
 };
 
-/// The highest `relais.toml` `schema_version` this relais understands.
+/// The highest `greenlift.toml` `schema_version` this greenlift understands.
 /// `RepoPolicy::validate` accepts every version from
 /// [`MIN_POLICY_SCHEMA_VERSION`] through this one — the format is
 /// additive, so a repository's existing declaration keeps working
@@ -72,7 +72,7 @@ pub use authority::{
 /// constant never invalidates a grant on its own.
 pub const POLICY_SCHEMA_VERSION: u64 = 2;
 
-/// The lowest `relais.toml` `schema_version` `RepoPolicy::validate`
+/// The lowest `greenlift.toml` `schema_version` `RepoPolicy::validate`
 /// accepts.
 pub const MIN_POLICY_SCHEMA_VERSION: u64 = 1;
 
@@ -83,7 +83,7 @@ pub const MIN_POLICY_SCHEMA_VERSION: u64 = 1;
 /// version upward.
 pub const MACHINE_SCHEMA_VERSION: u64 = 1;
 
-/// How much context a worker prompt may carry when `relais.toml` says
+/// How much context a worker prompt may carry when `greenlift.toml` says
 /// nothing. Repositories override it with `[context] budget_bytes`, which
 /// is part of the hashed authority. Sizing problems are explicit;
 /// nothing is silently truncated (SPEC §7).
@@ -109,7 +109,7 @@ pub enum PolicyError {
         micros: i64,
     },
     /// A `[trust."…"]` block that is not a reviewed grant: no reviewer
-    /// named, or a `granted_at` that is not a date this relais can read.
+    /// named, or a `granted_at` that is not a date this greenlift can read.
     InvalidTrustGrant {
         key: String,
         detail: String,
@@ -148,7 +148,7 @@ impl std::fmt::Display for PolicyError {
         match self {
             Self::UnsupportedSchemaVersion(v) => write!(
                 f,
-                "unsupported relais.toml schema_version {v} (this relais understands \
+                "unsupported greenlift.toml schema_version {v} (this greenlift understands \
                  {MIN_POLICY_SCHEMA_VERSION}..={POLICY_SCHEMA_VERSION})"
             ),
             Self::RetiredAvalIntegrationKey => write!(
@@ -197,7 +197,7 @@ impl std::fmt::Display for PolicyError {
 
 impl std::error::Error for PolicyError {}
 
-/// Starter `relais.toml` written by `relais init`. Models and profiles
+/// Starter `greenlift.toml` written by `greenlift init`. Models and profiles
 /// are placeholders the user edits; init never writes machine-owned
 /// settings.
 pub const INIT_TEMPLATE: &str = r#"schema_version = 1
@@ -233,7 +233,7 @@ max_agents_total = 24
 
 # required blocks execution when missing; optional gaps are reported and
 # never counted as passed checks. `off` is not checked at all, and
-# `relais doctor` says which of the three each one is.
+# `greenlift doctor` says which of the three each one is.
 [integrations]
 greentopo = "required"
 amont = "required"
@@ -247,8 +247,8 @@ amont_agent = "required"
 # It runs first, in EVERY worktree the commands run in (the base, the
 # task worktree, each candidate — five `npm ci` in a three-attempt run),
 # and it is executable authority like the commands: hashed into the
-# trust grant, and never run unless you confirmed it. `relais doctor` says
-# when a lockfile is present and no setup is declared; `relais init
+# trust grant, and never run unless you confirmed it. `greenlift doctor` says
+# when a lockfile is present and no setup is declared; `greenlift init
 # --detect` proposes one.
 # [[verification.profiles.default.setup]]
 # argv = ["npm", "ci"]
@@ -289,7 +289,7 @@ timeout_seconds = 300
 # tier with mandatory review and the cheap tiers become unreachable.
 #
 # Write rules against the real directories instead of a `**` prefix
-# (`crates/relais/src/trust/**`, not `**/trust/**`), and scope contracts
+# (`crates/greenlift/src/trust/**`, not `**/trust/**`), and scope contracts
 # as narrowly as the task allows.
 # [[risk]]
 # paths = ["crates/*/src/trust/**", "crates/*/src/restore/**"]
@@ -463,7 +463,7 @@ keys = ["output.contract"]
     }
 
     /// A setup step runs the repository's own lifecycle scripts inside a
-    /// worktree relais owns: executable authority, so declaring one must
+    /// worktree greenlift owns: executable authority, so declaring one must
     /// invalidate a grant reviewed without it (SPEC §5).
     #[test]
     fn a_declared_setup_step_changes_the_authority_hash() {
@@ -1015,7 +1015,7 @@ keys = ["output.contract"]
             Some(MicroUsd::from_micros(2500))
         );
 
-        // granted_at must be a date this relais can read.
+        // granted_at must be a date this greenlift can read.
         let bad = MachineSettings::from_toml_str(&machine_toml(
             "[trust.\"k\"]\ngranted_at = \"yesterday\"\nreviewed_by = \"me\"\n",
         ))
@@ -1226,12 +1226,12 @@ keys = ["output.contract"]
     }
 
     /// A FROZEN policy fixture, deliberately not `include_str!` of this
-    /// repository's live `relais.toml`.
+    /// repository's live `greenlift.toml`.
     ///
     /// The hashes below were measured against this exact text with the
     /// PRE-CHANGE binary. Reading the live file instead would make the
     /// policy content and the pinned hash two copies of one fact with
-    /// only one of them frozen: any ordinary edit to `relais.toml` — a
+    /// only one of them frozen: any ordinary edit to `greenlift.toml` — a
     /// raised wall clock, a new risk rule — would fail this test, and the
     /// obvious repair would be to update the literal, which is precisely
     /// what the pin exists to forbid. The fixture is minimal because what
@@ -1384,7 +1384,7 @@ timeout_seconds = 60
     #[test]
     fn the_authority_hash_survives_effort_becoming_data() {
         let own = RepoPolicy::from_toml_str(include_str!("../../../../relais.toml"))
-            .expect("this repository's own relais.toml parses");
+            .expect("this repository's own greenlift.toml parses");
         assert_eq!(
             own.authority_hash(),
             "5ae20cab0d561259c8509492a002a3c38df562139519e32d5951f7c2e0fbcabd",
@@ -1408,7 +1408,7 @@ module into greenlift-admission, and eleventh: the test gate is stamped by its f
 
     /// `minimum_effort` and `max_effort` are new keys. Absent, they do not
     /// appear in the serialized form, which is why the pinned hashes above
-    /// (this repository's `relais.toml`, and REPO_TOML: a `[[risk]]` rule
+    /// (this repository's `greenlift.toml`, and REPO_TOML: a `[[risk]]` rule
     /// and per-tier efforts) did not move; present, they are authority and
     /// move the hash like any other.
     #[test]

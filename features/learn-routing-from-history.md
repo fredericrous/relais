@@ -16,7 +16,7 @@ code:
   - crates/greenlift-routing/src/learn/salvage.rs
   - crates/greenlift-routing/src/learn/typed_gate.rs
   - crates/greenlift-routing/src/learn/typed_rollback.rs
-  - crates/relais/src/cli/learn.rs
+  - crates/greenlift/src/cli/learn.rs
   - crates/greenlift-routing/src/review_outcome.rs
   - claude-plugin/hooks/learning.ts
   - crates/greenlift-core/src/task_labels.rs
@@ -25,57 +25,57 @@ code:
 
 ## Scenarios
 
-### cli:relais dataset build
+### cli:greenlift dataset build
 
 **Trigger.** A person snapshots a versioned dataset from the ledger.
 **Outcome.** A versioned dataset is written from the ledger.
 
-### cli:relais dataset export-tasks
+### cli:greenlift dataset export-tasks
 
 **Trigger.** A person exports the recorded tasks for the orchestrator to label.
 **Outcome.** The recorded tasks are written out for labelling.
 
-### cli:relais dataset import-task-types
+### cli:greenlift dataset import-task-types
 
 **Trigger.** A person imports classified task types back.
 **Outcome.** The classified task types are stored with their tasks.
 
-### cli:relais train
+### cli:greenlift train
 
 **Trigger.** A person fits transforms and predictors on an owned dataset.
 **Outcome.** Transforms and predictors are fitted and saved as an artifact.
 
-### cli:relais evaluate
+### cli:greenlift evaluate
 
 **Trigger.** A person compares a candidate artifact with baselines on held-out data.
 **Outcome.** The candidate artifact is scored against the baselines on held-out data.
 
-### cli:relais promote
+### cli:greenlift promote
 
 **Trigger.** A person activates an evaluated artifact.
 **Outcome.** The evaluated artifact becomes the active one.
 
-### cli:relais rollback
+### cli:greenlift rollback
 
 **Trigger.** A person returns to the previous artifact.
 **Outcome.** The previous artifact becomes the active one.
 
-### cli:relais learn cycle
+### cli:greenlift learn cycle
 
 **Trigger.** A session or a person runs a learning cycle that builds, trains, evaluates and promotes inside the envelope.
 **Outcome.** The cycle builds, trains, evaluates and promotes within the envelope.
 
-### cli:relais learn last
+### cli:greenlift learn last
 
 **Trigger.** A person reads the most recent learning cycle.
 **Outcome.** The most recent cycle's result is shown.
 
-### cli:relais native review-outcome
+### cli:greenlift native review-outcome
 
 **Trigger.** A person or the cycle ingests the plan-review outcomes ledger of another tool.
 **Outcome.** The other tool's plan-review outcomes are ingested into the ledger.
 
-### slash:/relais-learning
+### slash:/greenlift-learning
 
 **Trigger.** A person grants or removes automatic promotion from the session.
 **Outcome.** Automatic promotion is granted or removed.
@@ -104,20 +104,20 @@ code:
 
 Build an owned dataset from the ledger, train, evaluate, promote and roll back routing artifacts, by hand or in an automatic cycle inside the person's envelope.
 
-Rule check: the code cannot fully establish "never changes after it is built" for a dataset. `dataset_build_command` in crates/relais/src/cli/learn.rs names the file by the second and writes it with `std::fs::write`, so a second build within the same second replaces the first; nothing else rewrites a dataset file.
+Rule check: the code cannot fully establish "never changes after it is built" for a dataset. `dataset_build_command` in crates/greenlift/src/cli/learn.rs names the file by the second and writes it with `std::fs::write`, so a second build within the same second replaces the first; nothing else rewrites a dataset file.
 
 After, per Scenario (the source of `depends_on`):
 
-- `cli:relais dataset build`: run-a-task-verified
-- `cli:relais dataset export-tasks`: run-a-task-verified
-- `cli:relais dataset import-task-types`: -
-- `cli:relais train`: -
-- `cli:relais evaluate`: -
-- `cli:relais promote`: -
-- `cli:relais rollback`: -
-- `cli:relais learn cycle`: run-a-task-verified
-- `cli:relais learn last`: -
-- `cli:relais native review-outcome`: -
-- `slash:/relais-learning`: -
+- `cli:greenlift dataset build`: run-a-task-verified
+- `cli:greenlift dataset export-tasks`: run-a-task-verified
+- `cli:greenlift dataset import-task-types`: -
+- `cli:greenlift train`: -
+- `cli:greenlift evaluate`: -
+- `cli:greenlift promote`: -
+- `cli:greenlift rollback`: -
+- `cli:greenlift learn cycle`: run-a-task-verified
+- `cli:greenlift learn last`: -
+- `cli:greenlift native review-outcome`: -
+- `slash:/greenlift-learning`: -
 - `plugin:session.start`: -
 - `plugin:tool.check Write|Edit|MultiEdit|NotebookEdit|Bash`: -

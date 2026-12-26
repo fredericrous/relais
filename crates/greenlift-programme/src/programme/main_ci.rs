@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 /// The environment variable that overrides the main-red guard.
-pub const GUARD_ENV: &str = "RELAIS_MAIN_RED_GUARD";
+pub const GUARD_ENV: &str = "GREENLIFT_MAIN_RED_GUARD";
 
 /// Where the guard's setting came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,7 +27,7 @@ pub struct GuardSetting {
     pub warning: Option<String>,
 }
 
-/// Resolve the guard: `RELAIS_MAIN_RED_GUARD`, then machine.toml
+/// Resolve the guard: `GREENLIFT_MAIN_RED_GUARD`, then machine.toml
 /// `[drive] main_red_guard`, then on. An empty value is unset; an
 /// unrecognised one leaves the lower sources in charge and warns.
 pub fn guard_setting(env: &dyn Fn(&str) -> Option<String>, machine: Option<bool>) -> GuardSetting {
@@ -417,7 +417,7 @@ fn warn_cache_unwritable(path: &Path, error: &std::io::Error) {
     static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
         eprintln!(
-            "relais: main CI cache {} is not writable ({error}); reads will not be cached",
+            "greenlift: main CI cache {} is not writable ({error}); reads will not be cached",
             path.display()
         );
     }
@@ -913,7 +913,7 @@ mod tests {
 
     fn scratch(name: &str) -> PathBuf {
         let path =
-            std::env::temp_dir().join(format!("relais-main-ci-{name}-{}", std::process::id()));
+            std::env::temp_dir().join(format!("greenlift-main-ci-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&path); // a fresh scratch: absence is fine
         std::fs::create_dir_all(&path).expect("scratch");
         path

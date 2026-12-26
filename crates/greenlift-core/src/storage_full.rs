@@ -1,13 +1,13 @@
-//! relais's own storage running out (SPEC §10; plan B4).
+//! greenlift's own storage running out (SPEC §10; plan B4).
 //!
-//! When relais cannot write its own record (a log, a snapshot, a ref, a
+//! When greenlift cannot write its own record (a log, a snapshot, a ref, a
 //! patch, the ledger) the run cannot be trusted to keep going, and the
-//! little that can still be saved has to be saved in a fixed order. relais
+//! little that can still be saved has to be saved in a fixed order. greenlift
 //! therefore keeps a 64 MiB ballast file in the state directory, made at
 //! start when space allows. On a full disk it deletes the ballast, checks
 //! that the volume really has more room afterwards (an APFS local snapshot
 //! can keep a deleted file's blocks), and only then persists: the candidate
-//! ref, the `blocked (relais_storage_full)` transition, the follow-up note.
+//! ref, the `blocked (greenlift_storage_full)` transition, the follow-up note.
 //! Everything here is a calculation on an error or a small file action; the
 //! runner decides what the outcome is.
 //!
@@ -28,7 +28,7 @@ pub const BALLAST_BYTES: u64 = 64 * 1024 * 1024;
 /// The ballast's file name in the state directory.
 pub const BALLAST_FILE: &str = "ballast";
 
-/// The write relais makes that can find the disk full.
+/// The write greenlift makes that can find the disk full.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Site {
     /// A check's log.

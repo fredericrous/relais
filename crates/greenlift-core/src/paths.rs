@@ -1,16 +1,16 @@
 //! Machine-local directory conventions.
 //!
-//! Settings live under `~/.config/relais/`, mutable state (ledger, registry,
-//! run artifacts) under `~/.local/state/relais/`. Constructed from the home
+//! Settings live under `~/.config/greenlift/`, mutable state (ledger, registry,
+//! run artifacts) under `~/.local/state/greenlift/`. Constructed from the home
 //! directory rather than a platform abstraction, so the paths are the same
 //! everywhere and predictable in reports. Constructors that consume these
 //! take explicit paths instead, which is what keeps tests isolated.
 //!
-//! `RELAIS_CONFIG_DIR` and `RELAIS_STATE_DIR` relocate both, which moves
+//! `GREENLIFT_CONFIG_DIR` and `GREENLIFT_STATE_DIR` relocate both, which moves
 //! the machine authority (trust grants, spending ceilings, permissions)
 //! and the ledger with them. That is deliberate — the release scenarios
 //! drive a whole isolated machine through them, and the worker's
-//! environment is stripped of both so a nested `relais` cannot inherit a
+//! environment is stripped of both so a nested `greenlift` cannot inherit a
 //! relocated authority — but it is also invisible, so `doctor` names the
 //! directories in effect and flags the ones the environment supplied.
 
@@ -30,8 +30,8 @@ use std::path::{Path, PathBuf};
 /// The environment variables that relocate the two directories. Named
 /// here so `doctor` and the paths themselves cannot disagree about the
 /// spelling.
-pub const CONFIG_DIR_ENV: &str = "RELAIS_CONFIG_DIR";
-pub const STATE_DIR_ENV: &str = "RELAIS_STATE_DIR";
+pub const CONFIG_DIR_ENV: &str = "GREENLIFT_CONFIG_DIR";
+pub const STATE_DIR_ENV: &str = "GREENLIFT_STATE_DIR";
 
 /// Neither `HOME` nor `USERPROFILE` is set, so there is no directory to
 /// build the defaults from. An error, never a panic: the CLI prints it
@@ -42,9 +42,9 @@ pub struct HomeUnset;
 impl std::fmt::Display for HomeUnset {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(
-            "HOME is not set (nor USERPROFILE); relais keeps its settings under \
-             $HOME/.config/relais and its state under $HOME/.local/state/relais. \
-             Set HOME, or point RELAIS_CONFIG_DIR and RELAIS_STATE_DIR at explicit \
+            "HOME is not set (nor USERPROFILE); greenlift keeps its settings under \
+             $HOME/.config/greenlift and its state under $HOME/.local/state/greenlift. \
+             Set HOME, or point GREENLIFT_CONFIG_DIR and GREENLIFT_STATE_DIR at explicit \
              directories",
         )
     }
@@ -85,7 +85,7 @@ pub fn dir_override(var: &str) -> Option<PathBuf> {
 pub fn config_dir() -> Result<PathBuf, HomeUnset> {
     match dir_override(CONFIG_DIR_ENV) {
         Some(dir) => Ok(dir),
-        None => Ok(home_dir()?.join(".config").join("relais")),
+        None => Ok(home_dir()?.join(".config").join("greenlift")),
     }
 }
 
@@ -105,7 +105,38 @@ pub fn state_dir() -> Result<PathBuf, HomeUnset> {
 /// The state directory when no override is set, whatever the environment
 /// says now.
 pub fn default_state_dir() -> Result<PathBuf, HomeUnset> {
-    Ok(home_dir()?.join(".local").join("state").join("relais"))
+    Ok(home_dir()?.join(".local").join("state").join("greenlift"))
+}
+
+/// A repository's committed policy file, and the name relais gave it, which
+/// stays readable until the fleet sweep renames every copy (the one fallback
+/// read for committed files, ADR-0073).
+pub const POLICY_FILE: &str = "greenlift.toml";
+pub const LEGACY_POLICY_FILE: &str = "relais.toml";
+
+/// The policy file of the repository rooted at `root`: `greenlift.toml`
+/// when it exists, else `relais.toml` when that exists, else the
+/// `greenlift.toml` path (what a caller reports missing, or writes).
+pub fn policy_file(root: &Path) -> PathBuf {
+    let new = root.join(POLICY_FILE);
+    let old = root.join(LEGACY_POLICY_FILE);
+    if !new.is_file() && old.is_file() {
+        old
+    } else {
+        new
+    }
+}
+
+/// Whether `dir` holds a policy file under either name.
+pub fn has_policy_file(dir: &Path) -> bool {
+    dir.join(POLICY_FILE).is_file() || dir.join(LEGACY_POLICY_FILE).is_file()
+}
+
+/// The `relais.toml` that `greenlift.toml` shadows, when both exist: it is
+/// never read, and `doctor` names it.
+pub fn shadowed_policy_file(root: &Path) -> Option<PathBuf> {
+    let old = root.join(LEGACY_POLICY_FILE);
+    (root.join(POLICY_FILE).is_file() && old.is_file()).then_some(old)
 }
 
 /// The ledger's file name inside the state directory.
@@ -130,9 +161,9 @@ pub fn ledger_path() -> Result<PathBuf, HomeUnset> {
     Ok(state_dir()?.join(LEDGER_FILE))
 }
 
-/// The directory marketplace `relais install --claude` writes the
+/// The directory marketplace `greenlift install --claude` writes the
 /// Claude Code plugin into (`.claude-plugin/marketplace.json` and
-/// `plugins/relais/`), and registers with `claude plugin marketplace add`.
+/// `plugins/greenlift/`), and registers with `claude plugin marketplace add`.
 pub fn claude_marketplace_dir() -> Result<PathBuf, HomeUnset> {
     Ok(state_dir()?.join("claude-marketplace"))
 }
@@ -162,7 +193,7 @@ pub fn runs_dir() -> Result<PathBuf, HomeUnset> {
     Ok(state_dir()?.join(RUNS_DIR))
 }
 
-/// Where `relais hook` journals every firing it answers, one JSON line
+/// Where `greenlift hook` journals every firing it answers, one JSON line
 /// per firing (SPEC §23). A payload carries a transcript path and a
 /// working directory that name a person's machine, so this file is
 /// created owner-only and never shared with the socket or settings
@@ -173,7 +204,7 @@ pub fn hook_journal_path() -> Result<PathBuf, HomeUnset> {
 
 /// Claude Code's own config directory relocator (SPEC §11): a session's
 /// transcripts live under it, at `<dir>/projects/<slug>/<session>.jsonl`.
-/// Named for Claude Code's own variable, not relais's — this is the
+/// Named for Claude Code's own variable, not greenlift's — this is the
 /// other CLI's directory, not this one's.
 pub const CLAUDE_CONFIG_DIR_ENV: &str = "CLAUDE_CONFIG_DIR";
 
@@ -392,5 +423,29 @@ mod tests {
         std::fs::write(&main, "{}\n").expect("main transcript");
         assert_eq!(subagent_transcripts(&main), Vec::<PathBuf>::new());
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The one fallback read for committed files: `relais.toml` governs a
+    /// repository that has no `greenlift.toml`, the new name wins when both
+    /// exist (and the old one is reported shadowed), and a repository with
+    /// neither is told the new name.
+    #[test]
+    fn the_policy_file_falls_back_to_relais_toml() {
+        let dir = scratch("policy");
+        let root: &Path = &dir;
+        assert_eq!(policy_file(root), root.join(POLICY_FILE));
+        assert!(!has_policy_file(root));
+
+        std::fs::write(root.join(LEGACY_POLICY_FILE), "schema_version = 1\n").expect("old");
+        assert_eq!(policy_file(root), root.join(LEGACY_POLICY_FILE));
+        assert!(has_policy_file(root));
+        assert_eq!(shadowed_policy_file(root), None);
+
+        std::fs::write(root.join(POLICY_FILE), "schema_version = 1\n").expect("new");
+        assert_eq!(policy_file(root), root.join(POLICY_FILE));
+        assert_eq!(
+            shadowed_policy_file(root),
+            Some(root.join(LEGACY_POLICY_FILE))
+        );
     }
 }

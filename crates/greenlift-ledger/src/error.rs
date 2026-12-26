@@ -38,7 +38,7 @@ impl<T> SqlResultExt<T> for std::result::Result<T, rusqlite::Error> {
 pub(super) type Result<T> = std::result::Result<T, LedgerError>;
 
 /// A state string as the ledger stored it. An unrecognised one is a
-/// corrupt row — a value from a newer relais, a truncated write, a hand
+/// corrupt row — a value from a newer greenlift, a truncated write, a hand
 /// edit — and the caller is told, rather than the state silently reading
 /// as "no such run" or the process aborting mid-report.
 pub(super) fn parse_state(stored: &str) -> Result<State> {
@@ -52,18 +52,18 @@ pub(super) fn parse_state(stored: &str) -> Result<State> {
 pub(super) fn parse_tier(stored: &str) -> Result<Tier> {
     Tier::parse(stored).ok_or_else(|| LedgerError::Corrupt {
         what: "attempt tier".into(),
-        detail: format!("`{stored}` is not a tier this relais knows"),
+        detail: format!("`{stored}` is not a tier this greenlift knows"),
     })
 }
 
 /// A `routed_by` string as a dispatch row stored it. An unparseable value
 /// is a corrupt row, never silently read as `ConservativeBaseline` — that
 /// would assert a decision was actually made when the string just names
-/// nothing this relais knows.
+/// nothing this greenlift knows.
 pub(super) fn parse_routed_by(stored: &str) -> Result<RoutedBy> {
     RoutedBy::parse(stored).ok_or_else(|| LedgerError::Corrupt {
         what: "dispatch routed_by".into(),
-        detail: format!("`{stored}` is not a routing decision this relais knows"),
+        detail: format!("`{stored}` is not a routing decision this greenlift knows"),
     })
 }
 

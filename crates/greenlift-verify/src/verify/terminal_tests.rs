@@ -1,7 +1,7 @@
 //! A check run from a process that owns a controlling terminal must never
 //! read that terminal (relais#383). Under a terminal, a check that asked a
 //! question on `/dev/tty` was stopped by SIGTTIN and sat there until its
-//! timeout: amont's install journey did exactly that under relais.
+//! timeout: amont's install journey did exactly that under greenlift.
 //!
 //! The test process may have no terminal of its own, so it re-runs this
 //! test binary as a helper in a new session whose controlling terminal is
@@ -19,10 +19,10 @@ use greenlift_policy::policy::CommandSpec;
 use super::run_observed;
 
 /// Set in the helper: which check it runs.
-const CASE_ENV: &str = "RELAIS_TERMINAL_TEST_CASE";
+const CASE_ENV: &str = "GREENLIFT_TERMINAL_TEST_CASE";
 
 /// The shell command line the `command` case runs.
-const COMMAND_ENV: &str = "RELAIS_TERMINAL_TEST_COMMAND";
+const COMMAND_ENV: &str = "GREENLIFT_TERMINAL_TEST_COMMAND";
 
 /// The check's own timeout. A stopped check reaches it; an isolated one
 /// ends in milliseconds.
@@ -93,10 +93,10 @@ fn a_check_reads_end_of_file_on_stdin() {
 
 /// A real command, run under a terminal through the production launcher,
 /// must pass on its own: the after-check for relais#383 on amont's install
-/// journey. Ignored: it runs only with `RELAIS_TERMINAL_TEST_COMMAND` set
+/// journey. Ignored: it runs only with `GREENLIFT_TERMINAL_TEST_COMMAND` set
 /// to a shell command line.
 #[test]
-#[ignore = "needs RELAIS_TERMINAL_TEST_COMMAND"]
+#[ignore = "needs GREENLIFT_TERMINAL_TEST_COMMAND"]
 fn a_real_command_passes_under_a_terminal() {
     if std::env::var_os(COMMAND_ENV).is_none() {
         eprintln!("not run: {COMMAND_ENV} is not set");

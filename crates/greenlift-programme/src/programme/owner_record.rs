@@ -1,8 +1,8 @@
 //! Mirrors a programme claim into greenbelay's owner store.
 //!
 //! greenbelay records which session holds a programme ticket, and until now
-//! learned it by watching `relais programme claim` from a hook. A claim
-//! relais wrote for the calling session now runs `greenbelay owner claim
+//! learned it by watching `greenlift programme claim` from a hook. A claim
+//! greenlift wrote for the calling session now runs `greenbelay owner claim
 //! --ticket <repo>/<slug>/<id>` itself (follow-ups f41). greenbelay is
 //! optional (ADR-0073): its absence changes nothing, and nothing it answers
 //! changes the claim's exit status.
@@ -41,16 +41,16 @@ pub enum OwnerRecord {
 }
 
 impl OwnerRecord {
-    /// The warning line, after `relais: warning: `, or `None` when there is
+    /// The warning line, after `greenlift: warning: `, or `None` when there is
     /// nothing to say. It names no greenbelay command (ADR-0073), and never
     /// quotes greenbelay's stderr, whose refusal carries a `--steal` command.
     /// The exit-3 cause may be the worktree or the ticket, so it names
     /// neither.
     pub fn warning(&self, key: &str) -> Option<String> {
-        self.worded(key, "record", "the relais claim stands")
+        self.worded(key, "record", "the greenlift claim stands")
     }
 
-    /// The warning line of a release, after `relais: warning: `, or `None`.
+    /// The warning line of a release, after `greenlift: warning: `, or `None`.
     /// A launch hands the driver's record over; a failed release only means
     /// the ticket session's first claim may warn.
     pub fn release_warning(&self, key: &str) -> Option<String> {
@@ -112,9 +112,9 @@ fn release_ticket_with(program: &OsStr, key: &str, timeout: Duration) -> OwnerRe
 
 /// `greenbelay owner <verb> --ticket <key>` with the program named, for tests.
 ///
-/// A Ctrl-C reaches relais, not greenbelay (its own process group): relais
+/// A Ctrl-C reaches greenlift, not greenbelay (its own process group): greenlift
 /// exits, and greenbelay finishes its two small writes alone within its own
-/// lookup; the relais claim is already written, so nothing is left half done.
+/// lookup; the greenlift claim is already written, so nothing is left half done.
 fn run_owner(program: &OsStr, verb: &str, key: &str, timeout: Duration) -> OwnerRecord {
     let mut command = Command::new(program);
     command
@@ -221,7 +221,9 @@ mod tests {
         assert_eq!(outcome, OwnerRecord::Failed(None));
         assert_eq!(
             outcome.warning("a/p/t").as_deref(),
-            Some("greenbelay did not record a/p/t (killed by a signal); the relais claim stands")
+            Some(
+                "greenbelay did not record a/p/t (killed by a signal); the greenlift claim stands"
+            )
         );
     }
 
@@ -244,14 +246,14 @@ mod tests {
             OwnerRecord::NoAnswer(OWNER_CLAIM_TIMEOUT)
                 .warning("a/p/t")
                 .as_deref(),
-            Some("greenbelay did not record a/p/t (no answer in 5 s); the relais claim stands")
+            Some("greenbelay did not record a/p/t (no answer in 5 s); the greenlift claim stands")
         );
         assert_eq!(
             OwnerRecord::Spawn("denied".into())
                 .warning("a/p/t")
                 .as_deref(),
             Some(
-                "greenbelay did not record a/p/t (could not run: denied); the relais claim stands"
+                "greenbelay did not record a/p/t (could not run: denied); the greenlift claim stands"
             )
         );
         let missing = dir.join("no-such-greenbelay");

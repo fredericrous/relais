@@ -2,6 +2,6 @@
 # and read by Claude Code on every platform: it keeps LF on every checkout.
 claude-plugin/** text eol=lf
 
-# Programme maps merge entry by entry through `relais programme merge-map`;
-# `relais install --git --write` configures the driver in a clone.
+# Programme maps merge entry by entry through `greenlift programme merge-map`;
+# `greenlift install --git --write` configures the driver in a clone.
 docs/programmes/*/map.md merge=programme-map

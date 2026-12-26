@@ -3,7 +3,7 @@
 //!
 //! The snapshot is the receipt the candidate would have earned, bound to
 //! the candidate, base, contract and policy hashes it was verified under.
-//! `relais decide <run> approve` seals the person's receipt from it, so
+//! `greenlift decide <run> approve` seals the person's receipt from it, so
 //! nothing in the receipt is recomputed or invented at approval time.
 
 use crate::error::SqlResultExt;

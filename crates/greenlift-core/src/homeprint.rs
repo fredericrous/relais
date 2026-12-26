@@ -1,6 +1,6 @@
 //! A fingerprint of the sensitive files in the home directory (SPEC §8).
 //!
-//! relais keeps no OS sandbox, and its scope check sees only the worktree
+//! greenlift keeps no OS sandbox, and its scope check sees only the worktree
 //! diff, so a worker or a baseline test run that rewrites `~/.gitconfig`
 //! went unseen. A snapshot before and after a run turns that into a
 //! warning. Nothing here decides anything: the result is a list of
@@ -223,13 +223,13 @@ impl fmt::Display for Change {
 }
 
 /// One drifted path, as stored on the run. The path is absolute; [`report`]
-/// shortens it to `~/…` when it prints. A record an older relais wrote
+/// shortens it to `~/…` when it prints. A record an older greenlift wrote
 /// already holds the `~/…` form, which prints unchanged.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Drift {
     pub path: String,
     pub change: Change,
-    /// Why the path changed; absent on a record an older relais wrote.
+    /// Why the path changed; absent on a record an older greenlift wrote.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cause: Option<Cause>,
 }
@@ -1157,7 +1157,7 @@ mod tests {
 
     #[test]
     fn a_record_stored_with_a_tilde_prints_unchanged() {
-        // A record an older relais wrote holds the printed `~/…` form.
+        // A record an older greenlift wrote holds the printed `~/…` form.
         let drifts = [Drift {
             path: "~/.gitconfig".into(),
             change: Change::Modified,
@@ -1305,10 +1305,10 @@ mod tests {
     fn a_leading_tilde_slash_is_expanded_against_the_home() {
         let home = PathBuf::from("/h");
         let absolute = absolute_tool_path();
-        let paths = [PathBuf::from("~/.config/relais"), absolute.clone()];
+        let paths = [PathBuf::from("~/.config/greenlift"), absolute.clone()];
         assert_eq!(
             expand_extra_paths(&paths, &home),
-            vec![PathBuf::from("/h/.config/relais"), absolute.clone()]
+            vec![PathBuf::from("/h/.config/greenlift"), absolute.clone()]
         );
         assert!(is_valid_extra_path(Path::new("~/x")));
         assert!(is_valid_extra_path(&absolute));

@@ -1,4 +1,4 @@
-//! The text edits of `relais programme rename-ticket`: pure functions from a
+//! The text edits of `greenlift programme rename-ticket`: pure functions from a
 //! file's text to its new text, so the verb's shell only reads and writes.
 
 /// Whether `ch` can continue a ticket stem.
@@ -85,7 +85,7 @@ pub fn migration_recipe(slug: &str, old: &str, new: &str, remote: &str) -> Strin
     let old_branch = format!("prog/{slug}/{old}");
     let new_branch = format!("prog/{slug}/{new}");
     format!(
-        "branch {old_branch} exists. Renaming a branch on GitHub closes its open pull request, so move the work to a new branch and a replacement PR:\n  git branch {new_branch} {old_branch}\n  git push {remote} {new_branch}\n  gh pr create --head {new_branch} --title \"<same title>\" --body \"Replaces #<old PR number>\"\n  gh pr close <old PR number> --comment \"Replaced by the PR for {new_branch}\"\n  git push {remote} --delete {old_branch}\n  git branch -D {old_branch}\nrelais changed no branch and no pull request; plans on other checkouts that name {old} keep it until you rewrite them there."
+        "branch {old_branch} exists. Renaming a branch on GitHub closes its open pull request, so move the work to a new branch and a replacement PR:\n  git branch {new_branch} {old_branch}\n  git push {remote} {new_branch}\n  gh pr create --head {new_branch} --title \"<same title>\" --body \"Replaces #<old PR number>\"\n  gh pr close <old PR number> --comment \"Replaced by the PR for {new_branch}\"\n  git push {remote} --delete {old_branch}\n  git branch -D {old_branch}\ngreenlift changed no branch and no pull request; plans on other checkouts that name {old} keep it until you rewrite them there."
     )
 }
 
@@ -121,10 +121,11 @@ mod tests {
 
     #[test]
     fn only_an_exact_ticket_key_in_a_plan_is_rewritten() {
-        let plan = "ticket: relais:demo/f1-a # why\nbranch: x\nticket: relais:demo/f1-a-more\n";
+        let plan =
+            "ticket: greenlift:demo/f1-a # why\nbranch: x\nticket: greenlift:demo/f1-a-more\n";
         assert_eq!(
-            rewrite_plan_keys(plan, "relais:demo/f1-a", "relais:demo/bold-fox-a"),
-            "ticket: relais:demo/bold-fox-a # why\nbranch: x\nticket: relais:demo/f1-a-more\n"
+            rewrite_plan_keys(plan, "greenlift:demo/f1-a", "greenlift:demo/bold-fox-a"),
+            "ticket: greenlift:demo/bold-fox-a # why\nbranch: x\nticket: greenlift:demo/f1-a-more\n"
         );
     }
 

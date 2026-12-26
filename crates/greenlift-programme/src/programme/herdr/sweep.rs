@@ -7,7 +7,7 @@ use std::path::Path;
 /// tick's binary builds it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SlotsPane {
-    /// The shell command the pane runs (`exec <relais> slots`).
+    /// The shell command the pane runs (`exec <greenlift> slots`).
     Keep(String),
     /// The command could not be built; why, for the watch log.
     Unavailable(String),
@@ -46,7 +46,7 @@ pub(super) fn sweep_with(
     };
     match slots {
         SlotsPane::Unavailable(why) => {
-            tick_went_on(&format!("{why}; set RELAIS_HERDR=off to stop trying"))
+            tick_went_on(&format!("{why}; set GREENLIFT_HERDR=off to stop trying"))
         }
         SlotsPane::Keep(command) => match super::orchestrator_space::ensure(api, watch_dir, command, now)
         {
@@ -58,7 +58,7 @@ pub(super) fn sweep_with(
                 now,
                 &format!(
                     "slots pane waiting={waited} of {WAIT_TICKS}: it exited before a tick saw it, \
-                     or was closed at once; an installed relais without `relais slots` needs an upgrade"
+                     or was closed at once; an installed greenlift without `greenlift slots` needs an upgrade"
                 ),
             ),
             Ensured::Failed(Failure::Unreachable(cause)) => {
@@ -108,7 +108,7 @@ pub(super) fn append_watch_line(watch_dir: &Path, now: i64, what: &str) {
         // Not `eprintln!`: it panics when stderr is closed.
         let _ = writeln!(
             std::io::stderr(),
-            "relais: could not write {}: {error}",
+            "greenlift: could not write {}: {error}",
             path.display()
         ); // stderr closed too: nobody is left to tell
     }

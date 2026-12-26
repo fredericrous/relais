@@ -11,7 +11,7 @@
 use serde::{Deserialize, Serialize};
 
 /// A stored name that is not one of this binary's variants: a value a
-/// newer relais wrote, a truncated write, a hand edit. Parsing a stored
+/// newer greenlift wrote, a truncated write, a hand edit. Parsing a stored
 /// name is fallible, so callers say what they do about it — the ledger
 /// turns it into `LedgerError::Corrupt` rather than reading it as "no
 /// such run".
@@ -27,7 +27,7 @@ impl std::fmt::Display for UnknownVariant {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "`{}` is not a {} this relais knows",
+            "`{}` is not a {} this greenlift knows",
             self.found, self.what
         )
     }
@@ -56,11 +56,11 @@ pub enum Reason {
     ProcessCrash,
     CancelledByUser,
     ReconciledInterrupted,
-    /// The driving `relais run` of a non-terminal run is gone: its
+    /// The driving `greenlift run` of a non-terminal run is gone: its
     /// `events.jsonl` stayed silent past the attempt wall time plus a
     /// margin, and no live driver would (SPEC §12).
     DriverGone,
-    /// `relais coordinator cancel --run` found no bound worker process to
+    /// `greenlift coordinator cancel --run` found no bound worker process to
     /// signal, so nothing else would ever end the run.
     CancelledWithoutWorker,
     BlockedPreflight,
@@ -91,7 +91,7 @@ pub enum Reason {
     AdmissionRefused,
     DuplicateDispatch,
     /// The harness refused the worker a tool it needed (SPEC §8). Nothing
-    /// produces it any more; a ledger written by a headless relais holds it.
+    /// produces it any more; a ledger written by a headless greenlift holds it.
     PermissionDenied,
     /// Nothing produces this any more (it came from the OS sandbox's denial
     /// classification); the ledger may still hold it.
@@ -155,14 +155,14 @@ pub enum Reason {
     DecisionAbandoned,
     /// A person finished and merged the candidate a terminal run left
     /// behind, for a reason unrelated to the work itself
-    /// (`relais decide --answer salvaged --candidate <sha>`). The run's
+    /// (`greenlift decide --answer salvaged --candidate <sha>`). The run's
     /// own terminal reason is untouched by this — it is recorded
     /// alongside, on the same decision row, not replaced.
     DecisionSalvaged,
     /// A substitution `machine.toml` authorised in advance was accepted:
     /// the run carried on, and this is the record that it did. Without
     /// it the fact lives only in two usage-event columns nobody reads
-    /// side by side, and `relais explain` would show a run that quietly
+    /// side by side, and `greenlift explain` would show a run that quietly
     /// ran on a model nobody asked it for.
     ModelSubstitutionApproved,
     /// A `kind: verify` contract names a candidate whose run has not ended:
@@ -194,9 +194,9 @@ pub enum Reason {
     /// The base's failed check showed exhaustion: the baseline gave no
     /// verdict, so the run is blocked and the base is never called red.
     BaselineResourceExhausted,
-    /// relais's own write met a full disk: new launches stopped, running
+    /// greenlift's own write met a full disk: new launches stopped, running
     /// checks were killed and what could be persisted was (SPEC §10).
-    RelaisStorageFull,
+    GreenliftStorageFull,
     /// The candidate patch is larger than one reviewer is given to read
     /// (`REVIEW_PATCH_BUDGET_BYTES`): no reviewer was dispatched and the run
     /// waits on a person (SPEC §10).
@@ -277,7 +277,7 @@ impl Reason {
         Self::DiskLow,
         Self::ResourceExhausted,
         Self::BaselineResourceExhausted,
-        Self::RelaisStorageFull,
+        Self::GreenliftStorageFull,
         Self::ReviewOverBudget,
     ];
 
@@ -350,7 +350,7 @@ impl Reason {
             Self::DiskLow => "disk_low",
             Self::ResourceExhausted => "resource_exhausted",
             Self::BaselineResourceExhausted => "baseline_resource_exhausted",
-            Self::RelaisStorageFull => "relais_storage_full",
+            Self::GreenliftStorageFull => "greenlift_storage_full",
             Self::ReviewOverBudget => "review_over_budget",
         }
     }
@@ -382,7 +382,7 @@ impl std::fmt::Display for Reason {
 
 /// The lifecycle states (SPEC §9). Stored as their snake_case names in
 /// the ledger. The runner assigns every terminal state on its own; a
-/// person's answer to `relais decide` can also assign exactly two —
+/// person's answer to `greenlift decide` can also assign exactly two —
 /// `Accepted` for `approve`, `Cancelled` for every other answer — and
 /// what was answered lives on the decision row (SPEC's decision spine:
 /// `ledger::DecisionRecord`), not on the transition detail a
@@ -404,7 +404,7 @@ pub enum State {
     Cancelled,
     Interrupted,
     /// A person finished and merged the candidate a terminal run left
-    /// behind (`relais decide --answer salvaged`) — accepted, but never
+    /// behind (`greenlift decide --answer salvaged`) — accepted, but never
     /// by the runner's own verification, so it is a distinct state from
     /// [`State::Accepted`] rather than the same one reached a second way.
     AcceptedByPerson,
@@ -481,10 +481,10 @@ impl State {
     /// Whether a run's own state counts as an accepted candidate (SPEC
     /// §20): the runner's own verification (`Accepted`), or a person's
     /// salvage of a terminal run's work (`AcceptedByPerson`) — the
-    /// candidate `relais decide --answer approve`/`salvaged` accepted
+    /// candidate `greenlift decide --answer approve`/`salvaged` accepted
     /// either way, never a state still in flight or one that ended
-    /// without one. The single definition both `relais feedback` (the
-    /// per-run path and the `--task` lookup) and `relais report` read, so
+    /// without one. The single definition both `greenlift feedback` (the
+    /// per-run path and the `--task` lookup) and `greenlift report` read, so
     /// the two cannot drift apart (#118).
     ///
     /// Spelled out, not `matches!`: that macro expands to a wildcard arm,
@@ -514,7 +514,7 @@ impl State {
     /// never retried on its own (`interrupted`, SPEC §12). Total over
     /// `State`, so a new state is a decision made here rather than a
     /// silent omission — the single definition `record_transition` opens
-    /// a decision row for and `report`/`relais decide` read back.
+    /// a decision row for and `report`/`greenlift decide` read back.
     pub fn awaits_a_person(self) -> bool {
         // Spelled out, not `matches!`: that macro expands to a wildcard
         // arm, so a state added later would answer `false` here without
@@ -660,7 +660,7 @@ impl std::fmt::Display for RunPurpose {
     }
 }
 
-/// Codes a relais settle ends its run with.
+/// Codes a greenlift settle ends its run with.
 pub const CODE_WIDENED_FOR_TESTS: &str = "scope_widened_for_tests";
 pub const CODE_WIDENED_SMALL: &str = "scope_widened_small";
 pub const CODE_TIMED_OUT_VERIFY_QUEUED: &str = "timed_out_verify_queued";

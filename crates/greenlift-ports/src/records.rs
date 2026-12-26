@@ -21,13 +21,13 @@ pub enum Actor {
     /// person's words is recorded with the answer.
     #[serde(rename = "person-via-orchestrator")]
     PersonViaOrchestrator,
-    /// relais answered on its own, by a policy rule that settles the
+    /// greenlift answered on its own, by a policy rule that settles the
     /// decision without anyone asking (`[execution] widen_scope_for_tests`).
-    #[serde(rename = "relais")]
-    Relais,
+    #[serde(rename = "greenlift")]
+    Greenlift,
 }
 
-/// How an answer reached relais (ADR-0004): through the plugin's decide
+/// How an answer reached greenlift (ADR-0004): through the plugin's decide
 /// tool, proved by the session's nonce, or from any other command line.
 /// Rows written before the column existed read `legacy`, which nothing
 /// writes now.
@@ -60,7 +60,7 @@ pub struct DecisionAnswer<'a> {
     pub actor: Actor,
     /// The person's words, when `actor` is [`Actor::PersonViaOrchestrator`].
     pub person_quote: Option<&'a str>,
-    /// How the answer reached relais.
+    /// How the answer reached greenlift.
     pub recorded_via: RecordedVia,
     pub note: Option<&'a str>,
     pub successor_run: Option<&'a RunId>,
@@ -76,11 +76,11 @@ impl Actor {
         Actor::Orchestrator,
         Actor::Person,
         Actor::PersonViaOrchestrator,
-        Actor::Relais,
+        Actor::Greenlift,
     ];
 
-    /// The values the command line may name: `relais` is written only by
-    /// relais itself.
+    /// The values the command line may name: `greenlift` is written only by
+    /// greenlift itself.
     pub const CLI: [Actor; 3] = [
         Actor::Orchestrator,
         Actor::Person,
@@ -92,7 +92,7 @@ impl Actor {
             Actor::Orchestrator => "orchestrator",
             Actor::Person => "person",
             Actor::PersonViaOrchestrator => "person-via-orchestrator",
-            Actor::Relais => "relais",
+            Actor::Greenlift => "greenlift",
         }
     }
 
@@ -112,8 +112,13 @@ impl Actor {
     }
 
     /// Read a stored actor leniently: a canonical value, or a legacy
-    /// spelling mapped to its replacement.
+    /// spelling mapped to its replacement. Rows relais wrote before the
+    /// rename say `relais`, which is greenlift under its old name; it is not
+    /// in [`LEGACY_ACTORS`], whose rows the v27 SQL `CASE` mirrors.
     pub fn from_stored(text: &str) -> Option<Actor> {
+        if text == RELAIS_ACTOR {
+            return Some(Actor::Greenlift);
+        }
         Actor::ALL
             .into_iter()
             .find(|a| a.as_str() == text)
@@ -140,6 +145,10 @@ impl RecordedVia {
         }
     }
 }
+
+/// The actor value relais wrote for its own answers, read as
+/// [`Actor::Greenlift`].
+pub const RELAIS_ACTOR: &str = "relais";
 
 /// Every actor spelling a ledger written before the typed [`Actor`] may
 /// hold, and the actor it becomes. The v27 SQL `CASE` repeats this table;
@@ -177,7 +186,7 @@ pub enum EvidenceKind {
     Receipt,
     /// A declared setup's log.
     SetupLog,
-    /// Evidence another tool produced, recorded by `relais evidence
+    /// Evidence another tool produced, recorded by `greenlift evidence
     /// attach` and decided about by nothing here.
     ExternalAttestation,
     /// A person's sign-off, recorded as evidence like any other kind.
@@ -187,7 +196,7 @@ pub enum EvidenceKind {
     /// Nothing produces this any more (the OS sandbox's denial report); the
     /// ledger may still hold it.
     SandboxDenials,
-    /// What relais did differently for a native worker than it asked
+    /// What greenlift did differently for a native worker than it asked
     /// (SPEC §23): a continuation keeps its agent's own effort.
     NativeNote,
     /// One watched home file that changed while the run was active

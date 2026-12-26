@@ -226,7 +226,7 @@ pub(crate) const MIGRATIONS: &[(&str, &str)] = &[
         // decision spine: `State::awaits_a_person`). Before this, that
         // wait had no record of its own — only the run's transition
         // history, which never says WHO answered it or WHEN. One open
-        // row per such run, closed by `relais decide`; `record_transition`
+        // row per such run, closed by `greenlift decide`; `record_transition`
         // opens the row for every run from here on, in the same
         // transaction as the transition that raises it, so a run can
         // never be waiting without one.
@@ -345,7 +345,7 @@ pub(crate) const MIGRATIONS: &[(&str, &str)] = &[
         // to be answered: `verify::acceptance_gaps` raised it forever,
         // because nothing recorded that a person ever gave one. This
         // table is that record — one row per (run, criterion), written
-        // only by `relais decide --answer approve --criterion <id>` — so
+        // only by `greenlift decide --answer approve --criterion <id>` — so
         // `acceptance_gaps`/`settle_acceptance` can read the id back and
         // stop treating an answered criterion as unmet.
         "v9",
@@ -364,9 +364,9 @@ pub(crate) const MIGRATIONS: &[(&str, &str)] = &[
         // `record_outcome` always had a receipt-derived candidate to
         // write, because a run reaching `accepted` had always gone
         // through verification, which always stores one. A run accepted
-        // through a person's approval (`relais decide --answer approve`)
+        // through a person's approval (`greenlift decide --answer approve`)
         // on a contract interrupted before verification never wrote a
-        // receipt, so `relais feedback` about it has no candidate to
+        // receipt, so `greenlift feedback` about it has no candidate to
         // name. `candidate_sha` was always a nullable column — `ALTER
         // TABLE ADD COLUMN` cannot declare NOT NULL without a default —
         // but nothing before this step ever inserted NULL there, so the
@@ -398,7 +398,7 @@ pub(crate) const MIGRATIONS: &[(&str, &str)] = &[
         // columns let a row say that: `tool` and `external_id` are where
         // it came from, `subject` and `criterion_id` are what it attests
         // to. All nullable, so every row this ledger has ever written
-        // reads back unchanged, and `relais evidence attach` is the only
+        // reads back unchanged, and `greenlift evidence attach` is the only
         // thing that ever fills them all in.
         "v11",
         r#"
@@ -552,7 +552,7 @@ pub(crate) const MIGRATIONS: &[(&str, &str)] = &[
     "#,
     ),
     (
-        // Every trust grant `relais trust grant` wrote (SPEC §5): who
+        // Every trust grant `greenlift trust grant` wrote (SPEC §5): who
         // granted which key for which repository, from where, and the
         // exact steps it authorized. machine.toml holds the grant itself;
         // this is the audit trail, and what the next question for the
@@ -575,7 +575,7 @@ pub(crate) const MIGRATIONS: &[(&str, &str)] = &[
     ),
     (
         // The session router's own records (SPEC §30), written by
-        // `relais native router-observe`. Keys are the wire contract's
+        // `greenlift native router-observe`. Keys are the wire contract's
         // (docs/router-protocol.md); an absent turn or agent id is stored
         // as '' so a key holding one is still UNIQUE (SQLite treats NULLs
         // as distinct). No cost column anywhere: a cost is computed from
@@ -699,7 +699,7 @@ pub(crate) const MIGRATIONS: &[(&str, &str)] = &[
         // The learning loop's record (SPEC §17): one row per cycle, inserted
         // when it starts with `ended_at` NULL, closed when it finishes, and
         // closed as `interrupted` by the next cycle when it never did. A
-        // person's `relais rollback` writes a finished row of its own
+        // person's `greenlift rollback` writes a finished row of its own
         // (`source = 'person'`). Additive: a binary that predates it never
         // reads the table, and the older ledger it opens has one more table.
         "v22",
@@ -758,7 +758,7 @@ pub(crate) const MIGRATIONS: &[(&str, &str)] = &[
     ),
     (
         // The session router's classifier calls kept for training
-        // (learning-loop Phase 5, relais ADR-0002): everything about a
+        // (learning-loop Phase 5, greenlift ADR-0002): everything about a
         // call EXCEPT its text, which lives in a local 0600 day file. The
         // text is represented by its SHA-256 only, never stored. `answer_json`
         // is the parsed answer without the person's quoted words. Additive:
@@ -784,7 +784,7 @@ pub(crate) const MIGRATIONS: &[(&str, &str)] = &[
     ),
     (
         // The plan-review panel's outcomes (plan-review-learns-model
-        // Phase 2), written by `relais native review-outcome`: one row per
+        // Phase 2), written by `greenlift native review-outcome`: one row per
         // reviewer launch, keyed by its agent id, labelled `clean`, `miss`
         // or `unknown`. Not router outcomes, so not in `router_tasks`.
         // Additive: a binary that predates it never reads the table.
@@ -813,7 +813,7 @@ pub(crate) const MIGRATIONS: &[(&str, &str)] = &[
         // Who decided, typed (orchestrator-decides plan, Phase 1): the
         // free-text `actor` becomes one of three values, the original
         // spelling is kept in `actor_raw`, and each answer records how it
-        // reached relais (`recorded_via`; every existing row is
+        // reached greenlift (`recorded_via`; every existing row is
         // `legacy`), the person's words when the orchestrator typed for
         // them (`person_quote`), and the advisor's stored advice (columns
         // only; nothing writes them yet). `apply_actor_step` refuses, by
@@ -896,7 +896,7 @@ pub(crate) const MIGRATIONS: &[(&str, &str)] = &[
         // each repository last ran under, one row per `repo_key`, so a
         // change to the commands is said once and not on every run.
         // `runs.trust_status` is which grant admitted a run
-        // (`repository` or `legacy_exact`), what `relais doctor` counts to
+        // (`repository` or `legacy_exact`), what `greenlift doctor` counts to
         // say whether a legacy grant is still in use. Additive: a run
         // written before the step has no status, never a guessed one. The
         // step is preceded by a copy of the ledger file (`TRUST_STEP`).
@@ -1086,7 +1086,7 @@ pub(crate) const MIGRATIONS: &[(&str, &str)] = &[
         // did not fit or could not be had (plan review-over-budget, SPEC
         // §10): the receipt the candidate would have earned, bound to the
         // candidate, base, contract and policy hashes it was verified under.
-        // `relais decide <run> approve` seals the person's receipt from it.
+        // `greenlift decide <run> approve` seals the person's receipt from it.
         // Expand-only: one new table, nothing an older binary reads, no
         // existing value rewritten.
         "v41",

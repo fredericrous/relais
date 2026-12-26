@@ -36,7 +36,7 @@ pub struct ExecutionPolicy {
     #[serde(default, skip_serializing_if = "RepairEffort::is_default")]
     pub repair_effort: RepairEffort,
     /// Whether a scope overflow made only of test-tree paths is answered
-    /// by relais itself, as `revise` with the scope widened to those paths
+    /// by greenlift itself, as `revise` with the scope widened to those paths
     /// (SPEC §8). `false` keeps the stop for a person. Left out of the
     /// serialized declaration while it is the default, so a policy that
     /// never names it keeps its authority hash.
@@ -46,7 +46,7 @@ pub struct ExecutionPolicy {
     )]
     pub widen_scope_for_tests: bool,
     /// How many non-test files a scope overflow may add to its test paths
-    /// and still be widened by relais itself; `0` turns the small rule
+    /// and still be widened by greenlift itself; `0` turns the small rule
     /// off. Left out of the serialized declaration while it is the
     /// default, so a policy that never names it keeps its authority hash.
     #[serde(
@@ -63,7 +63,7 @@ pub struct ExecutionPolicy {
     )]
     pub widen_scope_small_max_lines: u32,
     /// Whether a change run whose worker hit its wall time, was confirmed
-    /// stopped and left an edit is answered by relais itself with a
+    /// stopped and left an edit is answered by greenlift itself with a
     /// `kind: verify` successor of that candidate. `false` keeps the
     /// interrupted stop for a person. Left out of the serialized
     /// declaration while it is the default.

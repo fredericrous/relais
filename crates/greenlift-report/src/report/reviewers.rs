@@ -14,7 +14,7 @@ const TOP_CLASSES: usize = 5;
 /// The widest line the section prints.
 const WIDTH: usize = 80;
 const STILL_LEARNING: &str = "still learning";
-const EMPTY: &str = "no reviewer outcomes yet: relais learn cycle ingests them";
+const EMPTY: &str = "no reviewer outcomes yet: greenlift learn cycle ingests them";
 
 /// One class's row.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -215,7 +215,7 @@ mod tests {
         assert!(report.empty && report.classes.is_empty() && report.more == 0);
         assert_eq!(
             report.render(),
-            "\nno reviewer outcomes yet: relais learn cycle ingests them\n"
+            "\nno reviewer outcomes yet: greenlift learn cycle ingests them\n"
         );
     }
 

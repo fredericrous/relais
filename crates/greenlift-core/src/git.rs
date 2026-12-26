@@ -1,4 +1,4 @@
-//! The one place relais builds a `git` child process.
+//! The one place greenlift builds a `git` child process.
 //!
 //! Below every module that spawns git, so a crate cut out of the layers
 //! above reaches it without reaching `workspace`.
@@ -6,16 +6,16 @@
 use std::path::Path;
 use std::process::Command;
 
-/// Every git process relais spawns, with the ambient repository
+/// Every git process greenlift spawns, with the ambient repository
 /// environment removed. `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`,
 /// `GIT_COMMON_DIR`, `GIT_OBJECT_DIRECTORY` and
 /// `GIT_ALTERNATE_OBJECT_DIRECTORIES` override `current_dir`: inherited
 /// from a hook, a rebase or a parent `git` they silently point the
 /// snapshot, the scope check or the worktree at another repository's
-/// objects — the run would then verify one tree and record another. Relais
+/// objects — the run would then verify one tree and record another. Greenlift
 /// always means the directory it names.
 ///
-/// `GIT_OPTIONAL_LOCKS=0` applies to every relais git child, not only the
+/// `GIT_OPTIONAL_LOCKS=0` applies to every greenlift git child, not only the
 /// hook's: a read-only command such as `git status` never needs the
 /// optional index refresh, and without it none of them takes `index.lock`
 /// against the person's own git. A command that writes the index asks for

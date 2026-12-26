@@ -4,9 +4,12 @@
 # EVERY failure is that timeout, rerun the whole suite once and exit with the
 # rerun's status. Any other failure exits non-zero at once, with no rerun.
 #
-# One retry owner per execution context: under relais (RELAIS_CHECK is set in
+# One retry owner per execution context: under greenlift (GREENLIFT_CHECK is set in
 # every check's environment) the check's own `retry` owns the rerun, so this
-# script never reruns; CI, without it, keeps the rerun.
+# script never reruns; CI, without it, keeps the rerun. RELAIS_CHECK is the
+# same flag as relais, greenlift's earlier name, sets it: read until the
+# rename window closes, since the installed relais runs this repository's
+# checks until the machine switches.
 #
 # CLAUDE_BIN overrides the command (used by the script's test).
 set -u
@@ -31,7 +34,7 @@ failed=$(grep -c '^(fail) ' "$out")
 timed=$(grep -c 'timed out after 5000 ms' "$out")
 other=$(grep -i -E '^[[:space:]]*([a-z]*error|fatal)[:[:space:]]' "$out" | grep -v -c 'timed out after 5000 ms')
 
-if [ -z "${RELAIS_CHECK:-}" ] && [ "$failed" -gt 0 ] && [ "$timed" -ge "$failed" ] && [ "$other" -eq 0 ]; then
+if [ -z "${GREENLIFT_CHECK:-}${RELAIS_CHECK:-}" ] && [ "$failed" -gt 0 ] && [ "$timed" -ge "$failed" ] && [ "$other" -eq 0 ]; then
 	echo "plugin-test: every failure was 'timed out after 5000 ms' (machine load); rerunning the suite once" >&2
 	"$claude_bin" plugin test
 	exit $?

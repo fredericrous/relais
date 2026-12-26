@@ -1,4 +1,4 @@
-//! Verification for relais: running a task's checks (`verify`), finding what a
+//! Verification for greenlift: running a task's checks (`verify`), finding what a
 //! repository declares (`repo`) and telling an exhausted attempt from a failed
 //! one (`exhaustion`).
 //!

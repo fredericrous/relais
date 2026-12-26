@@ -1,13 +1,13 @@
 //! The `orchestrator` space in herdr: one tab `slots` whose pane `slots`
-//! runs the slot viewer (`relais slots`).
+//! runs the slot viewer (`greenlift slots`).
 //!
 //! The tick's sweep calls [`ensure`] before it reaps. It is idempotent: a
 //! viewer that is already there is never touched, a tab or pane of the space
-//! that this module did not make (a `relais-tick-loop` tab, say) is never
+//! that this module did not make (a `greenlift-tick-loop` tab, say) is never
 //! renamed, closed or run in, and two ticks that race end with one space and
 //! one viewer pane.
 //!
-//! The pane runs `exec <relais> slots`, so herdr closes it when the viewer
+//! The pane runs `exec <greenlift> slots`, so herdr closes it when the viewer
 //! exits: a missing pane means the viewer is not running.
 //!
 //! herdr is a viewer here as everywhere: a failure is a value the sweep
@@ -397,7 +397,7 @@ mod tests {
             let api = Self::empty();
             api.add_space("w1");
             api.tabs.borrow_mut().push(
-                json!({"tab_id": "w1:t1", "workspace_id": "w1", "label": "relais-tick-loop"}),
+                json!({"tab_id": "w1:t1", "workspace_id": "w1", "label": "greenlift-tick-loop"}),
             );
             api.panes
                 .borrow_mut()
@@ -552,7 +552,7 @@ mod tests {
         }
     }
 
-    const COMMAND: &str = "exec relais slots";
+    const COMMAND: &str = "exec greenlift slots";
     const NOW: i64 = 1_000;
 
     fn watch() -> greenlift_core::test_support::TempDir {
@@ -569,7 +569,7 @@ mod tests {
             [
                 "workspace create --label orchestrator --no-focus",
                 "tab rename w9:t1 slots",
-                "pane run w9:p1 exec relais slots",
+                "pane run w9:p1 exec greenlift slots",
                 "pane rename w9:p1 slots",
             ]
         );
@@ -584,12 +584,12 @@ mod tests {
             api.mutating(),
             [
                 "tab create --workspace w1 --label slots --no-focus",
-                "pane run w1:p20 exec relais slots",
+                "pane run w1:p20 exec greenlift slots",
                 "pane rename w1:p20 slots",
             ]
         );
         let tabs = api.tabs.borrow();
-        assert_eq!(text(&tabs[0], "label"), Some("relais-tick-loop"));
+        assert_eq!(text(&tabs[0], "label"), Some("greenlift-tick-loop"));
         let panes = api.panes.borrow();
         assert_eq!(text(&panes[0], "label"), Some(""));
     }
@@ -609,7 +609,7 @@ mod tests {
             api.mutating(),
             [
                 "pane split w1:p8 --direction down --no-focus",
-                "pane run w1:p30 exec relais slots",
+                "pane run w1:p30 exec greenlift slots",
                 "pane rename w1:p30 slots",
             ]
         );

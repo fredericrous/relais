@@ -52,11 +52,11 @@ pub const DEFAULT_BOOTSTRAP_RESAMPLES: usize = 2_000;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ComparisonBasis {
-    /// Each task's arm was drawn by relais's own random assignment, its
+    /// Each task's arm was drawn by greenlift's own random assignment, its
     /// probability recorded at the moment of the draw. Not produced by
     /// anything in this crate yet.
     Randomized,
-    /// Each task's arm is `relais dataset replay`'s one deliberate
+    /// Each task's arm is `greenlift dataset replay`'s one deliberate
     /// re-run: assigned with certainty, never sampled among several arms.
     Replay,
     /// Data that was never assigned at all — whatever produced it chose
@@ -497,7 +497,7 @@ impl ComparisonReport {
     }
 
     pub fn render(&self) -> String {
-        let mut out = String::from("relais recipe evaluate\n");
+        let mut out = String::from("greenlift recipe evaluate\n");
         out.push_str(
             "this evaluation reads and reports; it promotes nothing, writes no policy, and \
              issues no grant\n",
@@ -1673,7 +1673,7 @@ mod tests {
         ledger
             .insert_run(&run_id, "/repo", None, &task_id, "rk")
             .expect("live arm's run");
-        // The run's own state agrees with the trial's outcome, as `relais
+        // The run's own state agrees with the trial's outcome, as `greenlift
         // run` leaves it: an accepted arm names an ACCEPTED run, the case
         // in which leaking a live row into replay pairing would count it
         // as the incumbent's accepted result and move the figures.

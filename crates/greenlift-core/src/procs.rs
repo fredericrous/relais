@@ -101,7 +101,7 @@ pub enum SignalFailure {
     /// was delivered and nothing needs to be.
     Gone,
     /// A process with that PID exists and does not belong to this user
-    /// (`EPERM`, `ERROR_ACCESS_DENIED`). Since relais only ever binds
+    /// (`EPERM`, `ERROR_ACCESS_DENIED`). Since greenlift only ever binds
     /// PIDs of processes it launched, that means the number was
     /// recycled: the worker is gone and a stranger has its PID.
     /// Escalating would mean signalling the stranger.
@@ -391,7 +391,7 @@ pub fn parent_pid() -> Option<u32> {
 }
 
 /// Arrange for `kill_tree` to reach everything the command spawns. Every
-/// subprocess relais waits on goes through here.
+/// subprocess greenlift waits on goes through here.
 pub fn own_process_group(command: &mut Command) {
     imp::own_process_group(command);
 }
@@ -604,7 +604,7 @@ pub fn kill_tree(child: &mut Child) -> io::Result<()> {
     }
 }
 
-/// Kill a whole process group by its id — which, for everything relais
+/// Kill a whole process group by its id — which, for everything greenlift
 /// spawns, is the child's own PID (`own_process_group`). Reported rather
 /// than returned as a bare `io::Result` because "there was nothing left
 /// to kill" is the ordinary outcome, not an error.
@@ -618,7 +618,7 @@ pub fn kill_tree(child: &mut Child) -> io::Result<()> {
 /// documented limit as `alive` (C6).
 pub fn kill_group(pgid: u32) -> GroupKill {
     // 0 is the caller's own group and 1 is init's: `kill(-1, …)` means
-    // every process this user owns. Neither is ever a group relais made,
+    // every process this user owns. Neither is ever a group greenlift made,
     // so nothing is signalled and the answer is `NothingLeft`.
     if pgid <= 1 {
         return GroupKill::NothingLeft;
@@ -710,7 +710,7 @@ pub fn stop_group(pgid: u32, leader_started: Option<&str>, kind: SignalKind) -> 
 }
 
 /// What killing the worker's process group found. Recorded on the
-/// `ProcessEnd`: a survivor relais could not stop is a fact about the
+/// `ProcessEnd`: a survivor greenlift could not stop is a fact about the
 /// machine the run happened on, not something to discard.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -809,7 +809,7 @@ pub fn clone_unsupported(error: &io::Error) -> bool {
 /// This is what makes coordinator election atomic (SPEC §23: "atomically
 /// elect one coordinator"). A PID written into a file is not: after a
 /// SIGKILL the file stays, the PID gets recycled by an unrelated
-/// process, and every later `relais run` reads a live PID and refuses to
+/// process, and every later `greenlift run` reads a live PID and refuses to
 /// elect until somebody deletes the file by hand. With the lock, the
 /// file's content is informational and the question "is a coordinator
 /// serving?" is answered by the kernel.
@@ -860,7 +860,7 @@ impl LockFile {
         }
     }
 
-    /// Record who holds it. Informational only — `relais coordinator
+    /// Record who holds it. Informational only — `greenlift coordinator
     /// status` and a human reading the state directory — never the
     /// election's evidence.
     pub fn write_pid(&mut self) -> io::Result<()> {
@@ -1104,7 +1104,7 @@ fn prompt_delivered(
         (Ok(()), _) => Ok(()),
         (Err(e), Ended::Exited(_) | Ended::Signalled) => Err(RunError::PromptWrite(e)),
         // Killed by the wall clock or a cancellation: the pipe broke
-        // because relais stopped the process, and that is the outcome
+        // because greenlift stopped the process, and that is the outcome
         // already being reported.
         (Err(_), Ended::TimedOut | Ended::Cancelled) => Ok(()),
     }
@@ -1177,7 +1177,7 @@ pub struct Supervised {
 
 /// Wait for a child under a wall clock and an optional cancel flag, then
 /// kill its WHOLE process group — on every path, including a clean exit.
-/// The one loop every subprocess in relais waits in.
+/// The one loop every subprocess in greenlift waits in.
 ///
 /// The group kill is unconditional because a child that exits leaves its
 /// descendants behind: a backgrounded `npm run dev &`, an MCP server, a
@@ -1571,7 +1571,7 @@ mod imp {
     }
 
     /// `_IOW(0x94, 9, int)`: the same value on every architecture Linux
-    /// ships FICLONE for that relais targets. `libc::Ioctl` is the request
+    /// ships FICLONE for that greenlift targets. `libc::Ioctl` is the request
     /// type of the target's libc (`c_ulong` on glibc, `c_int` on musl).
     #[cfg(target_os = "linux")]
     const FICLONE: libc::Ioctl = 0x4004_9409;
@@ -2303,7 +2303,7 @@ mod tests {
         );
     }
 
-    /// …but a broken pipe caused by relais's own kill is the kill, not a
+    /// …but a broken pipe caused by greenlift's own kill is the kill, not a
     /// prompt failure: the cancellation stays the outcome.
     #[test]
     fn a_cancelled_launch_reports_the_cancellation_not_the_broken_prompt() {
@@ -2541,7 +2541,7 @@ mod tests {
     }
 
     /// 0 (this process's own group) and 1 (`kill(-1)`: every process this
-    /// user owns) are never a group relais made; nothing is signalled.
+    /// user owns) are never a group greenlift made; nothing is signalled.
     #[test]
     fn the_own_group_and_every_process_are_never_killed_as_a_group() {
         assert_eq!(kill_group(0), GroupKill::NothingLeft);
@@ -2808,7 +2808,7 @@ pub mod interrupt {
 
 #[cfg(unix)]
 pub mod terminal {
-    //! The controlling terminal of a full-screen view (`relais programme
+    //! The controlling terminal of a full-screen view (`greenlift programme
     //! graph`): its saved settings and raw mode, its size, waiting on its
     //! input, writes to it and the signals that stop the view. Standard
     //! input and output are the terminal. Every system call is one small

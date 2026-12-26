@@ -1,4 +1,4 @@
-// The programme read: when relais is asked, what a reply is bound to, and
+// The programme read: when greenlift is asked, what a reply is bound to, and
 // what the pane shows of the answer.
 
 import { expect, test } from 'claude-code/testing'
@@ -57,11 +57,11 @@ async function paneTexts($: any, engine: Engine, bodyRows = 40) {
   await settle(engine)
   await mounted.get($)?.unmount()
   const ui = await $.ui.mount({
-    plugin: 'relais',
+    plugin: 'greenlift',
     surface: 'terminal',
     component: 'Pane',
-    requestId: 'relais',
-    props: { title: 'relais', isFocused: false, bodyColumns: 72, placement: 'dock', scroll: { offset: 0, bodyRows }, view: {} },
+    requestId: 'greenlift',
+    props: { title: 'greenlift', isFocused: false, bodyColumns: 72, placement: 'dock', scroll: { offset: 0, bodyRows }, view: {} },
     viewport: { columns: 100, rows: 40, isFullscreen: true },
   })
   mounted.set($, ui)
@@ -69,11 +69,11 @@ async function paneTexts($: any, engine: Engine, bodyRows = 40) {
   return { ui, texts: rows.map((r: any) => r.text as string) }
 }
 
-test('session.start asks relais which ticket the session holds, bounded at 5 s', async ($: any, on: any) => {
+test('session.start asks greenlift which ticket the session holds, bounded at 5 s', async ($: any, on: any) => {
   const engine = await started($, on)
   expect(reads(engine).length).toBe(1)
   expect(reads(engine)[0].argv).toEqual([
-    'relais', 'programme', 'session', '--json', '--no-fetch', '--session', 'session-1', '--dir', '/repo',
+    'greenlift', 'programme', 'session', '--json', '--no-fetch', '--session', 'session-1', '--dir', '/repo',
   ])
   expect(reads(engine)[0].init.timeoutMs).toBe(5000)
   const { texts } = await paneTexts($, engine)
@@ -93,16 +93,16 @@ test('an empty session id spawns nothing', async ($: any, on: any) => {
   expect(reads(engine).length).toBe(0)
 })
 
-test('a main-chain relais programme claim, release or next reads again; nothing else does', async ($: any, on: any) => {
+test('a main-chain greenlift programme claim, release or next reads again; nothing else does', async ($: any, on: any) => {
   const engine = await started($, on)
   for (const verb of ['claim p t1', 'release p t1', 'next']) {
-    await $.tool.call({ tool: 'Bash', command: `relais programme ${verb}` })
+    await $.tool.call({ tool: 'Bash', command: `greenlift programme ${verb}` })
     await settle(engine)
   }
   expect(reads(engine).length).toBe(4)
-  await $.tool.call({ tool: 'Bash', command: 'relais programme show .' })
-  await $.tool.call({ tool: 'Bash', command: 'relais programme claim p t1', agentId: 'agent-1' })
-  await $.tool.call({ tool: 'Read', command: 'relais programme claim p t1' })
+  await $.tool.call({ tool: 'Bash', command: 'greenlift programme show .' })
+  await $.tool.call({ tool: 'Bash', command: 'greenlift programme claim p t1', agentId: 'agent-1' })
+  await $.tool.call({ tool: 'Read', command: 'greenlift programme claim p t1' })
   await settle(engine)
   expect(reads(engine).length).toBe(4)
 })
@@ -110,7 +110,7 @@ test('a main-chain relais programme claim, release or next reads again; nothing 
 test('the first read of a session opens the pane unasked, once', async ($: any, on: any) => {
   const engine = await started($, on)
   expect(engine.calls.opened.length).toBe(1)
-  await $.tool.call({ tool: 'Bash', command: 'relais programme claim p t1' })
+  await $.tool.call({ tool: 'Bash', command: 'greenlift programme claim p t1' })
   await settle(engine)
   expect(engine.calls.opened.length).toBe(1)
 })
@@ -119,7 +119,7 @@ test('no claim draws nothing and opens nothing', async ($: any, on: any) => {
   const engine = await started($, on, null)
   expect(engine.calls.opened.length).toBe(0)
   const { texts } = await paneTexts($, engine)
-  expect(texts).toEqual(['relais · waiting for the first event'])
+  expect(texts).toEqual(['greenlift · waiting for the first event'])
   expect(engine.calls.statuses.filter(s => s?.includes('▶')).length).toBe(0)
 })
 
@@ -132,7 +132,7 @@ test('a reply older than the newest spawn is dropped', async ($: any, on: any) =
   engine.script.runGate = (argv: string[]) => (argv[2] === 'session' && spawned === 1 ? held : undefined)
   await $.session.start(START)
   await settle(engine)
-  await $.tool.call({ tool: 'Bash', command: 'relais programme claim p new' })
+  await $.tool.call({ tool: 'Bash', command: 'greenlift programme claim p new' })
   await settle(engine)
   release()
   await settle(engine)
@@ -172,17 +172,17 @@ test('no read passes --previous, after a clear or otherwise', async ($: any, on:
   expect(reads(engine)[reads(engine).length - 1].argv).not.toContain('--previous')
 })
 
-test('an older relais is noted once in one dim row and never asked again', async ($: any, on: any) => {
+test('an older greenlift is noted once in one dim row and never asked again', async ($: any, on: any) => {
   const engine = scriptedEngine(on)
   engine.script.runResult = (argv: string[]) =>
-    argv[2] === 'session' ? failure(2, "error: unrecognized subcommand 'session'\n\nUsage: relais programme <COMMAND>") : other(argv)
+    argv[2] === 'session' ? failure(2, "error: unrecognized subcommand 'session'\n\nUsage: greenlift programme <COMMAND>") : other(argv)
   await $.session.start(START)
   await settle(engine)
-  await $.tool.call({ tool: 'Bash', command: 'relais programme claim p t1' })
+  await $.tool.call({ tool: 'Bash', command: 'greenlift programme claim p t1' })
   await settle(engine)
   expect(reads(engine).length).toBe(1)
   const { texts } = await paneTexts($, engine)
-  expect(texts.filter(t => t === 'programme view needs a newer relais · relais install').length).toBe(1)
+  expect(texts.filter(t => t === 'programme view needs a newer greenlift · greenlift install').length).toBe(1)
 })
 
 test('any other exit 2 is retried on the next trigger', async ($: any, on: any) => {
@@ -190,17 +190,17 @@ test('any other exit 2 is retried on the next trigger', async ($: any, on: any) 
   engine.script.runResult = (argv: string[]) => (argv[2] === 'session' ? failure(2, 'error: unexpected argument') : other(argv))
   await $.session.start(START)
   await settle(engine)
-  await $.tool.call({ tool: 'Bash', command: 'relais programme claim p t1' })
+  await $.tool.call({ tool: 'Bash', command: 'greenlift programme claim p t1' })
   await settle(engine)
   expect(reads(engine).length).toBe(2)
   const { texts } = await paneTexts($, engine)
-  expect(texts.some(t => t.includes('programme view needs a newer relais'))).toBe(false)
+  expect(texts.some(t => t.includes('programme view needs a newer greenlift'))).toBe(false)
 })
 
 test('exit 1 keeps the last view and adds one dim note', async ($: any, on: any) => {
   const engine = await started($, on)
-  engine.script.runResult = (argv: string[]) => (argv[2] === 'session' ? failure(1, 'relais: claim store unreadable') : other(argv))
-  await $.tool.call({ tool: 'Bash', command: 'relais programme claim p t1' })
+  engine.script.runResult = (argv: string[]) => (argv[2] === 'session' ? failure(1, 'greenlift: claim store unreadable') : other(argv))
+  await $.tool.call({ tool: 'Bash', command: 'greenlift programme claim p t1' })
   await settle(engine)
   const { texts } = await paneTexts($, engine)
   expect(texts).toContain('▶ t1 Ticket t1 ◀ you')
@@ -210,21 +210,21 @@ test('exit 1 keeps the last view and adds one dim note', async ($: any, on: any)
 test('a read past 5 s keeps the view of the same session', async ($: any, on: any) => {
   const engine = await started($, on)
   engine.script.runGate = () => new Promise<void>(() => {})
-  await $.tool.call({ tool: 'Bash', command: 'relais programme claim p t1' })
+  await $.tool.call({ tool: 'Bash', command: 'greenlift programme claim p t1' })
   await engine.clock.advance(5000)
   await settle(engine)
   const { texts } = await paneTexts($, engine)
   expect(texts).toContain('▶ t1 Ticket t1 ◀ you')
 })
 
-test('/relais-status counts the reads, and says nothing before any programme was shown', async ($: any, on: any) => {
+test('/greenlift-status counts the reads, and says nothing before any programme was shown', async ($: any, on: any) => {
   await started($, on, null)
-  expect((await $.command.run({ command: 'relais-status' })).text).not.toContain('programme reads')
+  expect((await $.command.run({ command: 'greenlift-status' })).text).not.toContain('programme reads')
 })
 
-test('/relais-status counts the programme reads and the tails in one line', async ($: any, on: any) => {
+test('/greenlift-status counts the programme reads and the tails in one line', async ($: any, on: any) => {
   await started($, on)
-  const text = (await $.command.run({ command: 'relais-status' })).text as string
+  const text = (await $.command.run({ command: 'greenlift-status' })).text as string
   expect(text).toContain('programme reads: 1 shown, 0 none, 0 failed · tails: 0 frozen, 0 non-empty, 0 hidden (0 within 60 s)')
 })
 
@@ -251,7 +251,7 @@ for (const [what, extra] of brokenReplies) {
 test('an exit code other than 0, 1 or 2 sets the stale note', async ($: any, on: any) => {
   const engine = await started($, on)
   engine.script.runResult = (argv: string[]) => (argv[2] === 'session' ? failure(101, 'panicked') : other(argv))
-  await $.tool.call({ tool: 'Bash', command: 'relais programme claim p t1' })
+  await $.tool.call({ tool: 'Bash', command: 'greenlift programme claim p t1' })
   await settle(engine)
   const { texts } = await paneTexts($, engine)
   expect(texts).toContain('▶ t1 Ticket t1 ◀ you')
@@ -272,14 +272,14 @@ test('a clear runs no adopt; the successor reads without --previous', async ($: 
   expect(programme.some(c => c.argv[2] === 'adopt')).toBe(false)
   expect(reads(engine).length).toBe(2)
   expect(reads(engine)[1].argv).toEqual([
-    'relais', 'programme', 'session', '--json', '--no-fetch', '--session', 'session-2', '--dir', '/repo',
+    'greenlift', 'programme', 'session', '--json', '--no-fetch', '--session', 'session-2', '--dir', '/repo',
   ])
   expect(reads(engine)[1].init.timeoutMs).toBe(5000)
 })
 
-test('a relais programme adopt command reads nothing again', async ($: any, on: any) => {
+test('a greenlift programme adopt command reads nothing again', async ($: any, on: any) => {
   const engine = await started($, on)
-  await $.tool.call({ tool: 'Bash', command: 'relais programme adopt --previous session-0 --session session-1' })
+  await $.tool.call({ tool: 'Bash', command: 'greenlift programme adopt --previous session-0 --session session-1' })
   await settle(engine)
   expect(reads(engine).length).toBe(1)
 })
@@ -303,19 +303,19 @@ const launch = (ticket: string, state: string, extra: Record<string, unknown> = 
 })
 
 test('a launch command names its programme; --all, a relative or unsafe dir names none', () => {
-  expect(launchTargetOf('relais programme launch --model opus p t2 --dir=/x --detach')).toEqual({ slug: 'p', dir: '/x' })
-  expect(launchTargetOf('relais programme launch --model=opus p t2')).toEqual({ slug: 'p', dir: undefined })
-  expect(launchTargetOf('cd /r && relais programme drive p --dir /x && echo ok')).toEqual({ slug: 'p', dir: '/x' })
-  expect(launchTargetOf('relais programme wait p t2')).toEqual({ slug: 'p', dir: undefined })
-  expect(launchTargetOf('relais programme drive --all --root /maps')).toBeUndefined()
-  expect(launchTargetOf('relais programme drive --all --root=/maps')).toBeUndefined()
-  expect(launchTargetOf('relais programme launch p t2 --dir ../x')).toBeUndefined()
-  expect(launchTargetOf('relais programme launch "$SLUG" t2')).toBeUndefined()
-  expect(launchTargetOf('relais programme launches')).toBeUndefined()
-  expect(launchTargetOf('relais programme launch p; ls')).toBeUndefined()
-  expect(launchTargetOf('relais programme launch 2>/dev/null p t2')).toBeUndefined()
-  expect(launchTargetOf('relais programme launch -- p t2')).toEqual({ slug: 'p', dir: undefined })
-  expect(launchTargetOf('relais programme show p')).toBeUndefined()
+  expect(launchTargetOf('greenlift programme launch --model opus p t2 --dir=/x --detach')).toEqual({ slug: 'p', dir: '/x' })
+  expect(launchTargetOf('greenlift programme launch --model=opus p t2')).toEqual({ slug: 'p', dir: undefined })
+  expect(launchTargetOf('cd /r && greenlift programme drive p --dir /x && echo ok')).toEqual({ slug: 'p', dir: '/x' })
+  expect(launchTargetOf('greenlift programme wait p t2')).toEqual({ slug: 'p', dir: undefined })
+  expect(launchTargetOf('greenlift programme drive --all --root /maps')).toBeUndefined()
+  expect(launchTargetOf('greenlift programme drive --all --root=/maps')).toBeUndefined()
+  expect(launchTargetOf('greenlift programme launch p t2 --dir ../x')).toBeUndefined()
+  expect(launchTargetOf('greenlift programme launch "$SLUG" t2')).toBeUndefined()
+  expect(launchTargetOf('greenlift programme launches')).toBeUndefined()
+  expect(launchTargetOf('greenlift programme launch p; ls')).toBeUndefined()
+  expect(launchTargetOf('greenlift programme launch 2>/dev/null p t2')).toBeUndefined()
+  expect(launchTargetOf('greenlift programme launch -- p t2')).toEqual({ slug: 'p', dir: undefined })
+  expect(launchTargetOf('greenlift programme show p')).toBeUndefined()
 })
 
 test('a launch reads the view, then the launches of its programme, and draws a row per ticket', async ($: any, on: any) => {
@@ -330,11 +330,11 @@ test('a launch reads the view, then the launches of its programme, and draws a r
             launch('t2', 'running', { heartbeat: { tool: 'Bash (Run the suite)', at } }),
           ])
         : ok
-  await $.tool.call({ tool: 'Bash', command: 'relais programme launch p t2 --dir /x --detach' })
+  await $.tool.call({ tool: 'Bash', command: 'greenlift programme launch p t2 --dir /x --detach' })
   await settle(engine)
   expect(reads(engine).length).toBe(2)
   const last = launchReads(engine)[launchReads(engine).length - 1]
-  expect(last.argv).toEqual(['relais', 'programme', 'launches', 'p', '--json', '--no-fetch', '--dir', '/x'])
+  expect(last.argv).toEqual(['greenlift', 'programme', 'launches', 'p', '--json', '--no-fetch', '--dir', '/x'])
   expect(last.init.timeoutMs).toBe(5000)
   const { texts } = await paneTexts($, engine)
   expect(texts.some(t => t.startsWith('launches p · as of '))).toBe(true)
@@ -347,13 +347,13 @@ test('a launch reads the view, then the launches of its programme, and draws a r
 test('a wait, launches or drive command reads the launches alone; claim does not', async ($: any, on: any) => {
   const engine = await started($, on)
   const before = launchReads(engine).length
-  for (const command of ['relais programme wait p t2', 'relais programme launches p', 'relais programme drive p']) {
+  for (const command of ['greenlift programme wait p t2', 'greenlift programme launches p', 'greenlift programme drive p']) {
     await $.tool.call({ tool: 'Bash', command })
     await settle(engine)
   }
   expect(launchReads(engine).length).toBe(before + 3)
   expect(reads(engine).length).toBe(1)
-  await $.tool.call({ tool: 'Bash', command: 'relais programme wait p t2', agentId: 'agent-1' })
+  await $.tool.call({ tool: 'Bash', command: 'greenlift programme wait p t2', agentId: 'agent-1' })
   await settle(engine)
   expect(launchReads(engine).length).toBe(before + 3)
 })
@@ -361,12 +361,12 @@ test('a wait, launches or drive command reads the launches alone; claim does not
 test('drive --all keeps the remembered programme and its rows', async ($: any, on: any) => {
   const engine = await started($, on, null)
   engine.script.runResult = (argv: string[]) => (argv[2] === 'launches' ? listed([launch('t2', 'running')]) : answer(null))
-  await $.tool.call({ tool: 'Bash', command: 'relais programme launch p t2 --dir /x' })
+  await $.tool.call({ tool: 'Bash', command: 'greenlift programme launch p t2 --dir /x' })
   await settle(engine)
-  await $.tool.call({ tool: 'Bash', command: 'relais programme drive --all --root /maps' })
+  await $.tool.call({ tool: 'Bash', command: 'greenlift programme drive --all --root /maps' })
   await settle(engine)
   const last = launchReads(engine)[launchReads(engine).length - 1]
-  expect(last.argv).toEqual(['relais', 'programme', 'launches', 'p', '--json', '--no-fetch', '--dir', '/x'])
+  expect(last.argv).toEqual(['greenlift', 'programme', 'launches', 'p', '--json', '--no-fetch', '--dir', '/x'])
   expect(launchReads(engine).some(c => c.argv.includes('/maps'))).toBe(false)
   const { texts } = await paneTexts($, engine)
   expect(texts).toContain('⇢ t2 running')
@@ -380,10 +380,10 @@ test('a new programme drops the old rows, and a late reply for the old one is ig
   engine.script.runResult = (argv: string[]) =>
     argv[2] === 'launches' ? listed([launch(argv[3] === 'p' ? 'old-p' : 'new-q', 'running')]) : answer(null)
   engine.script.runGate = (argv: string[]) => (argv[2] === 'launches' && argv[3] === 'p' && pReads++ === 1 ? heldP : undefined)
-  await $.tool.call({ tool: 'Bash', command: 'relais programme launch p t1 --dir /x' })
+  await $.tool.call({ tool: 'Bash', command: 'greenlift programme launch p t1 --dir /x' })
   await settle(engine)
-  await $.tool.call({ tool: 'Bash', command: 'relais programme wait p t1 --dir /x' })
-  await $.tool.call({ tool: 'Bash', command: 'relais programme launch q t1 --dir /y' })
+  await $.tool.call({ tool: 'Bash', command: 'greenlift programme wait p t1 --dir /x' })
+  await $.tool.call({ tool: 'Bash', command: 'greenlift programme launch q t1 --dir /y' })
   await settle(engine)
   releaseP()
   await settle(engine)
@@ -401,7 +401,7 @@ test('the view and the launches read in flight together both land', async ($: an
   engine.script.runGate = (argv: string[]) => (argv[2] === 'launches' ? held : undefined)
   await $.session.start(START)
   await settle(engine)
-  await $.tool.call({ tool: 'Bash', command: 'relais programme claim p t1' })
+  await $.tool.call({ tool: 'Bash', command: 'greenlift programme claim p t1' })
   await settle(engine)
   release()
   await settle(engine)
@@ -410,40 +410,40 @@ test('the view and the launches read in flight together both land', async ($: an
   expect(texts).toContain('⇢ t2 running')
 })
 
-test('a failed launches read keeps the rows with a stale note; an older relais is asked once', async ($: any, on: any) => {
+test('a failed launches read keeps the rows with a stale note; an older greenlift is asked once', async ($: any, on: any) => {
   const engine = await started($, on, null)
   engine.script.runResult = (argv: string[]) => (argv[2] === 'launches' ? listed([launch('t2', 'running')]) : answer(null))
-  await $.tool.call({ tool: 'Bash', command: 'relais programme launch p t2 --dir /x' })
+  await $.tool.call({ tool: 'Bash', command: 'greenlift programme launch p t2 --dir /x' })
   await settle(engine)
-  engine.script.runResult = (argv: string[]) => (argv[2] === 'launches' ? failure(1, 'relais: state unreadable') : answer(null))
-  await $.tool.call({ tool: 'Bash', command: 'relais programme wait p t2 --dir /x' })
+  engine.script.runResult = (argv: string[]) => (argv[2] === 'launches' ? failure(1, 'greenlift: state unreadable') : answer(null))
+  await $.tool.call({ tool: 'Bash', command: 'greenlift programme wait p t2 --dir /x' })
   await settle(engine)
   let { texts } = await paneTexts($, engine)
   expect(texts).toContain('⇢ t2 running')
-  expect(texts).toContain('launches may be stale · relais programme launches p --dir /x')
+  expect(texts).toContain('launches may be stale · greenlift programme launches p --dir /x')
   engine.script.runResult = (argv: string[]) => (argv[2] === 'launches' ? { ...listed([]), stdout: 'not json' } : answer(null))
-  await $.tool.call({ tool: 'Bash', command: 'relais programme wait p t2 --dir /x' })
+  await $.tool.call({ tool: 'Bash', command: 'greenlift programme wait p t2 --dir /x' })
   await settle(engine)
   ;({ texts } = await paneTexts($, engine))
   expect(texts).toContain('⇢ t2 running')
   engine.script.runResult = (argv: string[]) => (argv[2] === 'launches' ? failure(2, "error: unrecognized subcommand 'launches'") : answer(null))
-  await $.tool.call({ tool: 'Bash', command: 'relais programme wait p t2' })
+  await $.tool.call({ tool: 'Bash', command: 'greenlift programme wait p t2' })
   await settle(engine)
   const asked = launchReads(engine).length
   for (let i = 0; i < 3; i++) {
-    await $.tool.call({ tool: 'Bash', command: 'relais programme wait p t2' })
+    await $.tool.call({ tool: 'Bash', command: 'greenlift programme wait p t2' })
     await settle(engine)
   }
   expect(launchReads(engine).length).toBe(asked)
   ;({ texts } = await paneTexts($, engine))
-  expect(texts.filter(t => t === 'launch rows need a newer relais · relais install').length).toBe(1)
+  expect(texts.filter(t => t === 'launch rows need a newer greenlift · greenlift install').length).toBe(1)
   expect(texts.some(t => t.startsWith('⇢ '))).toBe(false)
 })
 
 test('a session end drops the rows; a /clear keeps the programme for its successor', async ($: any, on: any) => {
   const engine = await started($, on, null)
   engine.script.runResult = (argv: string[]) => (argv[2] === 'launches' ? listed([launch('t2', 'running')]) : answer(null))
-  await $.tool.call({ tool: 'Bash', command: 'relais programme launch p t2 --dir /x' })
+  await $.tool.call({ tool: 'Bash', command: 'greenlift programme launch p t2 --dir /x' })
   await settle(engine)
   await $.session.end({ reason: 'clear', sessionId: 'session-1' })
   let { texts } = await paneTexts($, engine)
@@ -452,7 +452,7 @@ test('a session end drops the rows; a /clear keeps the programme for its success
   await $.session.start(START)
   await settle(engine)
   const last = launchReads(engine)[launchReads(engine).length - 1]
-  expect(last.argv).toEqual(['relais', 'programme', 'launches', 'p', '--json', '--no-fetch', '--dir', '/x'])
+  expect(last.argv).toEqual(['greenlift', 'programme', 'launches', 'p', '--json', '--no-fetch', '--dir', '/x'])
   ;({ texts } = await paneTexts($, engine))
   expect(texts).toContain('⇢ t2 running')
 })
@@ -464,9 +464,9 @@ test('a driver holding no ticket sees its launches, and the pane opens once', as
     argv[2] === 'launches'
       ? listed([1, 2, 3, 4, 5].map(n => launch(`t${n}`, 'done', { launched_at: n, report: { kind: 'done', text: 'DONE x' } })).concat([launch('t9', 'running', { launched_at: 1 })]))
       : answer(null)
-  await $.tool.call({ tool: 'Bash', command: 'relais programme launch p t9 --dir /x' })
+  await $.tool.call({ tool: 'Bash', command: 'greenlift programme launch p t9 --dir /x' })
   await settle(engine)
-  await $.tool.call({ tool: 'Bash', command: 'relais programme wait p t9' })
+  await $.tool.call({ tool: 'Bash', command: 'greenlift programme wait p t9' })
   await settle(engine)
   expect(engine.calls.opened.length).toBe(1)
   const { texts } = await paneTexts($, engine)

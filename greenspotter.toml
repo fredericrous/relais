@@ -4,7 +4,7 @@
 # The script reuses the debug build of the worktree the push comes from, and
 # builds here when it cannot; its header says when.
 build = ["scripts/cli-probe-build.sh"]
-run = ["target/debug/relais"]
+run = ["target/debug/greenlift"]
 # The build is silent after its `building` line. A cold build measured 212 s
 # and 209 s (1-min load 15 to 28, cargo jobs 4, 2026-12-23). The limit is
 # three times that, rounded up to the next multiple of 600 (1200), then raised
@@ -14,10 +14,10 @@ build_timeout_seconds = 1800
 [size]
 # ADR-0089 code.size-signals: warn only. Defaults: ceiling 1000, growth 200 lines in 30 d,
 # function 100 lines, package group 300 lines.
-package_root = "crates/relais/src"
+package_root = "crates/greenlift/src"
 
 # No [architecture] contract yet (ADR-0056). holds-until: 2027-03-31 — the
 # contract (only_in rusqlite and libc, cycles on) lands once
 # claude-plugin/hooks is acyclic: its 35 TypeScript cycle edges would fail
 # the cycle check, and general.no-disabled-safety rules out waiving them
-# (relais ports build PR 0b, decisions arch-dep-checks t14).
+# (greenlift ports build PR 0b, decisions arch-dep-checks t14).

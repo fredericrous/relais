@@ -509,7 +509,7 @@ impl Store {
                 };
                 if let Err(error) = locked.apply_tombstones(now) {
                     eprintln!(
-                        "relais: claims {}/{}: applying the ended sessions failed: {error}",
+                        "greenlift: claims {}/{}: applying the ended sessions failed: {error}",
                         key.repo_key, key.slug
                     );
                 }
@@ -538,7 +538,7 @@ impl Store {
                 // Not `eprintln!`: it panics when stderr is closed.
                 let _ = writeln!(
                     std::io::stderr(),
-                    "relais: waiting for the claim lock {}: other claims are being written",
+                    "greenlift: waiting for the claim lock {}: other claims are being written",
                     path.display()
                 ); // a wait nobody can be told of goes on
             }

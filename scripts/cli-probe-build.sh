@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds target/debug/relais for `greenspotter cli-probe` (greenspotter.toml).
+# Builds target/debug/greenlift for `greenspotter cli-probe` (greenspotter.toml).
 #
 # At push the gate runs in a throwaway checkout of the pushed commit, whose
 # target/ is always empty: a cold build of minutes, on every push. greengate
@@ -10,7 +10,7 @@
 # here, from cold. A build under way in that worktree is waited for. Past its
 # time limit greenspotter kills this script alone: a cargo it started goes on.
 #
-# relais has no example: `--examples` makes cargo enable the dev-dependencies'
+# greenlift has no example: `--examples` makes cargo enable the dev-dependencies'
 # `testing` features, as `cargo test` does, so tests already built are reused.
 # Without it 17 crates compile again.
 #
@@ -38,7 +38,7 @@ unset $(git rev-parse --local-env-vars)
 # the binary copied below is the one just built.
 # holds-until: a machine sets `build.target` or CARGO_BUILD_TARGET — cargo then
 # writes to target/<triple>/debug, and the copy must read from there.
-build=(cargo build -q --bin relais --examples --target-dir target)
+build=(cargo build -q --bin greenlift --examples --target-dir target)
 from=${GREENGATE_WORKTREE:-}
 
 # Sets `why` to what keeps the build of `from` from standing for this checkout,
@@ -71,7 +71,7 @@ if [ -n "$from" ] && ! [ "$from" -ef . ]; then
     # Copied before the second look, so a later build there is never taken.
     if [ "$rc" = 0 ]; then
       mkdir -p target/debug
-      cp "$from/target/debug/relais" target/debug/relais.new
+      cp "$from/target/debug/greenlift" target/debug/greenlift.new
     fi
     # An edit or a commit made there meanwhile may be in the binary, or be why
     # the build failed: only an unmoved tree is an answer.
@@ -84,7 +84,7 @@ if [ -n "$from" ] && ! [ "$from" -ef . ]; then
         echo "cli-probe-build: the build failed in $from; rerun there: ${build[*]}" >&2
         exit "$rc"
       fi
-      mv -f target/debug/relais.new target/debug/relais
+      mv -f target/debug/greenlift.new target/debug/greenlift
       exit 0
     fi
   fi

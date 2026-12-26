@@ -15,7 +15,7 @@ use greenlift_ports::{Actor, DecisionAnswer, RecordedVia, Transition};
 use super::error::parse_state;
 use super::{Ledger, LedgerError, Result};
 
-/// Who answered a salvage, and how the answer reached relais: the three
+/// Who answered a salvage, and how the answer reached greenlift: the three
 /// facts [`Ledger::record_salvage_contained`] stores beside the answer.
 #[derive(Debug, Clone, Copy)]
 pub struct Answerer<'a> {
@@ -58,7 +58,7 @@ pub type RunDriver = (Option<i64>, Option<String>, Option<String>);
 /// by the other, so there is one copy.
 ///
 /// `runs.status` is updated on every transition, not only terminal ones:
-/// `relais status` used to say `prepared` for a run ten minutes into
+/// `greenlift status` used to say `prepared` for a run ten minutes into
 /// verifying.
 fn append_transition(tx: &rusqlite::Transaction<'_>, transition: &Transition) -> Result<()> {
     let detail = transition
@@ -130,7 +130,7 @@ pub(super) const PROJECTED_STATUS: &str = "COALESCE(\
 /// first owed a look, what state and reason raised it, and — once
 /// answered — who decided what, when, and any successor run their
 /// decision names. `resolved_at.is_none()` is the open half `report`
-/// lists and `relais decide` closes; `waited_seconds` is derived from the
+/// lists and `greenlift decide` closes; `waited_seconds` is derived from the
 /// recorded timestamps, never stored, so it is always current for an open
 /// row and exact for a resolved one.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -348,7 +348,7 @@ impl Ledger {
     }
 
     /// Every run still waiting for a person to answer it, oldest raised
-    /// first — the queue `relais report` lists and `relais decide`
+    /// first — the queue `greenlift report` lists and `greenlift decide`
     /// closes one row at a time from.
     pub fn open_decisions(&self) -> Result<Vec<DecisionRecord>> {
         let now = self.now();
@@ -382,7 +382,7 @@ impl Ledger {
             .collect()
     }
 
-    /// One run's own decision row, open or resolved — what `relais
+    /// One run's own decision row, open or resolved — what `greenlift
     /// explain` reads back. `None` for a run that never raised one.
     pub fn decision_of_run(&self, run_id: &RunId) -> Result<Option<DecisionRecord>> {
         let now = self.now();
@@ -462,7 +462,7 @@ impl Ledger {
     }
 
     /// Record that a person finished and merged the candidate a run left
-    /// behind — `relais decide --answer salvaged --candidate <sha>` —
+    /// behind — `greenlift decide --answer salvaged --candidate <sha>` —
     /// whether that run ended on its own (terminal, never awaiting anyone)
     /// or is still waiting on a person (an OPEN decision row). Either way
     /// the run's own reason for stopping is kept exactly as its last
@@ -711,7 +711,7 @@ impl Ledger {
     }
 
     /// Record that a person signed off on one acceptance criterion of
-    /// one run — written only by `relais decide --answer approve
+    /// one run — written only by `greenlift decide --answer approve
     /// --criterion <id>`. `INSERT OR REPLACE`: answering the same
     /// criterion twice updates who last signed it and when, rather than
     /// refusing or silently duplicating a row a later reader would have
@@ -1843,8 +1843,8 @@ mod tests {
         for actor in Actor::CLI {
             assert_eq!(Actor::parse(actor.as_str()), Ok(actor));
         }
-        let relais = Actor::parse("relais").unwrap_err();
-        assert!(relais.contains("unknown actor"), "{relais}");
+        let greenlift = Actor::parse("greenlift").unwrap_err();
+        assert!(greenlift.contains("unknown actor"), "{greenlift}");
         assert!(Actor::parse("claude")
             .unwrap_err()
             .contains("`orchestrator`"));
@@ -1852,7 +1852,21 @@ mod tests {
         for actor in Actor::CLI {
             assert!(unknown.contains(actor.as_str()), "{unknown}");
         }
-        assert!(!unknown.contains("relais"), "{unknown}");
+        assert!(!unknown.contains("greenlift"), "{unknown}");
+    }
+
+    /// Ledger rows relais wrote before the rename carry the actor `relais`:
+    /// they read back as greenlift's own answers, and new rows are written
+    /// `greenlift`. The command line never accepts either.
+    #[test]
+    fn a_stored_relais_actor_reads_as_greenlift() {
+        assert_eq!(Actor::from_stored("relais"), Some(Actor::Greenlift));
+        assert_eq!(Actor::Greenlift.as_str(), "greenlift");
+        assert_eq!(
+            serde_json::to_string(&Actor::Greenlift).expect("write"),
+            "\"greenlift\""
+        );
+        assert!(Actor::parse("relais").is_err());
     }
 
     /// The projected status of every run must look its latest transition up

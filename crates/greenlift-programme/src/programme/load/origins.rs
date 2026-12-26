@@ -139,7 +139,7 @@ fn removed_under(root: &Path) -> (Vec<Absent>, Option<String>) {
 /// The one rule for every reader of a written name: the directory of that
 /// name when it is a checkout, else the only checkout whose `origin` has that
 /// repository name (a renamed checkout directory). A name that is not one
-/// path component is never resolved. A repository relais removed to make room
+/// path component is never resolved. A repository greenlift removed to make room
 /// (t71) answers as if it were there: its directory may be absent.
 pub(super) fn resolve_names(
     gate: &Gate,

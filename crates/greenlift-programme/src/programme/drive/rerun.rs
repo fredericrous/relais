@@ -222,7 +222,7 @@ pub fn run_disk_full(result: Option<&[u8]>, err: Option<&[u8]>) -> bool {
         .any(crate::programme::launch::disk_full)
 }
 
-/// Which given-up events `relais programme rearm` puts back.
+/// Which given-up events `greenlift programme rearm` puts back.
 #[derive(Debug, Clone, Default)]
 pub struct RearmFilter {
     /// Only events whose last run started at or after this Unix second.

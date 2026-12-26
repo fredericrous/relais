@@ -8,7 +8,7 @@
 //! by other sessions are reported and not subtracted: the slot queue and the
 //! load gate already hold that work. The serialised field names of
 //! [`Capacity`], [`Host`] and [`Pool`] are the public `--json` contract of
-//! `relais programme capacity`.
+//! `greenlift programme capacity`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -142,7 +142,7 @@ pub fn load_shut_reason(shut: LoadShut) -> String {
 
 /// Why a host at its cap starts nothing.
 pub fn host_full_reason(sessions: u32, cap: u32) -> String {
-    format!("host full ({sessions} of {cap}); see relais programme holders")
+    format!("host full ({sessions} of {cap}); see greenlift programme holders")
 }
 
 /// What the load test of the host slots answered.

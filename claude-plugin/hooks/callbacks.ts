@@ -1,6 +1,6 @@
-// The module calls back into relais with short subcommands. The payload goes
+// The module calls back into greenlift with short subcommands. The payload goes
 // on stdin (a hooks module has no files), every call has an explicit
-// timeout, and a failure is retried until relais acknowledges (exit 0) or the
+// timeout, and a failure is retried until greenlift acknowledges (exit 0) or the
 // run's child is gone.
 
 import type { Fx } from './fx.ts'
@@ -14,11 +14,11 @@ export const HELLO_EVERY_MS = 30_000
 
 const backoff = (attempt: number) => BACKOFF_MS[Math.min(attempt, BACKOFF_MS.length - 1)]
 
-// Runs `relais native …` once; true when acknowledged.
+// Runs `greenlift native …` once; true when acknowledged.
 async function callOnce(fx: Fx, argv: string[], payload: unknown): Promise<boolean> {
   try {
     const stdin = payload === undefined ? undefined : JSON.stringify(payload)
-    const result = await fx.process.run(['relais', 'native', ...argv], {
+    const result = await fx.process.run(['greenlift', 'native', ...argv], {
       ...(await homeCwd(fx)),
       stdin,
       timeoutMs: CALL_TIMEOUT_MS,
@@ -48,7 +48,7 @@ export const sendStopped = (fx: Fx, store: Store, child: Child, dispatch: string
   deliver(fx, store, child, ['stopped', '--dispatch', dispatch], payload)
 
 // The same retrying delivery: a usage that lands late or twice is harmless,
-// relais keeps the highest cumulative.
+// greenlift keeps the highest cumulative.
 export const sendUsage = (fx: Fx, store: Store, child: Child, dispatch: string, payload: unknown) =>
   deliver(fx, store, child, ['usage', '--dispatch', dispatch], payload)
 

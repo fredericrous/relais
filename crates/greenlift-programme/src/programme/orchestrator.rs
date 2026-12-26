@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 
 /// t23's name for the daily budget, in micro-USD; `budget` reads
 /// it when its own name is unset.
-pub const CEILING_ENV: &str = "RELAIS_ORCHESTRATOR_DAILY_CEILING_MICROS";
+pub const CEILING_ENV: &str = "GREENLIFT_ORCHESTRATOR_DAILY_CEILING_MICROS";
 /// USD 25 a UTC day: the budget where the spend is real.
 pub const DEFAULT_CEILING_MICROS: i64 = 25_000_000;
 /// How long a stop or a trip waits for the lock before it gives up.
@@ -236,7 +236,7 @@ fn unreadable(path: &Path, why: &str) -> Stop {
     Stop {
         source: Source::Unreadable,
         reason: printable(&format!(
-            "stop file unreadable; fix or remove with: relais orchestrator start ({why}: {})",
+            "stop file unreadable; fix or remove with: greenlift orchestrator start ({why}: {})",
             path.display()
         )),
         at: String::new(),
@@ -303,9 +303,9 @@ struct GivenUp<'a> {
 pub enum GiveUpSource {
     /// The tick's root-session pass (t21).
     Root,
-    /// `relais programme watch` on a claim holder.
+    /// `greenlift programme watch` on a claim holder.
     Watch,
-    /// `relais programme drive` on an event run.
+    /// `greenlift programme drive` on an event run.
     Drive,
 }
 
@@ -374,8 +374,10 @@ mod tests {
     use super::*;
 
     fn scratch(name: &str) -> PathBuf {
-        let path =
-            std::env::temp_dir().join(format!("relais-orchestrator-{name}-{}", std::process::id()));
+        let path = std::env::temp_dir().join(format!(
+            "greenlift-orchestrator-{name}-{}",
+            std::process::id()
+        ));
         let _ = fs::remove_dir_all(&path);
         fs::create_dir_all(&path).expect("scratch dir");
         path
@@ -412,7 +414,7 @@ mod tests {
         fs::write(stop_path(&state), "{not json").expect("write");
         let stop = stopped(&state).expect("a corrupt file still stops");
         assert_eq!(stop.source, Source::Unreadable);
-        assert!(stop.reason.contains("relais orchestrator start"));
+        assert!(stop.reason.contains("greenlift orchestrator start"));
     }
 
     #[test]

@@ -4,7 +4,7 @@
 import { expect, test } from 'claude-code/testing'
 import { nativeCalls, settle, spawnLine, startQueued } from './support.ts'
 import { CLASSIFIER_SYSTEM, createRouterMemory, newTask, outcomeOf, scopedFileHash, sha256Hex, unmatchedChecksOf, withUnmatchedChecks } from '../hooks/router.ts'
-import { hashFiles, noteRelaisLaunch, resolveRoot, settledWithin } from '../hooks/routing.ts'
+import { hashFiles, noteGreenliftLaunch, resolveRoot, settledWithin } from '../hooks/routing.ts'
 import {
   answered,
   bash,
@@ -183,9 +183,9 @@ test('a continuation inherits the task: an easier follow-up keeps its class and 
   expect(follow.class.kind).toBe('edit')
 })
 
-test('a relais worker is never routed: its spawn keeps the rung model and is not classified', async ($: any, on: any) => {
+test('a greenlift worker is never routed: its spawn keeps the rung model and is not classified', async ($: any, on: any) => {
   const engine = await routedSession($, on)
-  await $.tool.call({ tool: 'mcp__relais__run', task: 'fix-it.json', cwd: '/repo' })
+  await $.tool.call({ tool: 'mcp__greenlift__run', task: 'fix-it.json', cwd: '/repo' })
   await startQueued(engine)
   engine.stream.push('stdout', spawnLine('d1'))
   await settle(engine)
@@ -196,10 +196,10 @@ test('a relais worker is never routed: its spawn keeps the rung model and is not
   expect(engine.calls.steps[0].model).toBe(SONNET)
 })
 
-test('a relais worker’s requests are not booked against the person’s task', async ($: any, on: any) => {
+test('a greenlift worker’s requests are not booked against the person’s task', async ($: any, on: any) => {
   const engine = await routedSession($, on)
   await personTurn($, engine, 'rename foo to bar, tests exist')
-  await $.tool.call({ tool: 'mcp__relais__run', task: 'fix-it.json', cwd: '/repo' })
+  await $.tool.call({ tool: 'mcp__greenlift__run', task: 'fix-it.json', cwd: '/repo' })
   await startQueued(engine)
   engine.stream.push('stdout', spawnLine('d1'))
   await settle(engine)
@@ -326,7 +326,7 @@ const PIN_ROW_CASES: [string, Parameters<typeof pinRow>[2], string, string][] = 
   ['a machine pin records the session’s model', { pins: { rev: 'inherit' }, pin_sources: { rev: 'machine' }, sessionModel: HAIKU }, HAIKU, 'research'],
   ['a mistyped preference never reaches the row while the session’s model is known', { pins: { rev: 'opsu' }, pin_sources: { rev: 'preferred' }, sessionModel: HAIKU }, HAIKU, 'research'],
   ['an own model that does not resolve is kept as written', { pins: { rev: 'opsu' }, pin_sources: { rev: 'own' }, sessionModel: OPUS }, 'opsu', 'implementation'],
-  ['a relais that serves no pin sources gets the value recorded before', { pins: { rev: 'opus' }, sessionModel: SONNET }, 'opus', 'escalation'],
+  ['a greenlift that serves no pin sources gets the value recorded before', { pins: { rev: 'opus' }, sessionModel: SONNET }, 'opus', 'escalation'],
   ['a pin source the plugin does not know is dropped', { pins: { rev: 'opus' }, pin_sources: { rev: 'someday' }, sessionModel: SONNET }, 'opus', 'escalation'],
   ['with no session model and no call model the pin’s string is kept', { ...PREFERRED, sessionModel: undefined }, 'opus', 'escalation'],
   ['a session model with a context suffix is recorded without it', { ...PREFERRED, sessionModel: `${SONNET}[1m]` }, SONNET, 'implementation'],
@@ -390,9 +390,9 @@ test('an isOwn or notification prompt is never classified', async ($: any, on: a
   await $.prompt.submit({ text: '<task-notification><task-id>x</task-id></task-notification>', wait: false, origin: { kind: 'task-notification' } })
   await $.prompt.submit({ text: 'scheduled', wait: false, origin: { kind: 'scheduled-trigger' } })
   // The plugin's own verdict message, submitted by its timer.
-  await $.tool.call({ tool: 'mcp__relais__run', task: 'fix-it.json', cwd: '/repo' })
+  await $.tool.call({ tool: 'mcp__greenlift__run', task: 'fix-it.json', cwd: '/repo' })
   await startQueued(engine)
-  engine.stream.push('stdout', JSON.stringify({ relais: 'done', run: 'run-1', outcome: 'accepted' }) + '\n')
+  engine.stream.push('stdout', JSON.stringify({ greenlift: 'done', run: 'run-1', outcome: 'accepted' }) + '\n')
   await settle(engine)
   await engine.clock.advance(100)
   await settle(engine)
@@ -431,7 +431,7 @@ test('mode_effective follows router-state: on routes with no plugin store record
   expect(steps[0].model).toBe(HAIKU)
   await engine.clock.advance(100)
   await settle(engine)
-  expect(engine.calls.statuses[engine.calls.statuses.length - 1]).toBe('relais · research (haiku-5-5)')
+  expect(engine.calls.statuses[engine.calls.statuses.length - 1]).toBe('greenlift · research (haiku-5-5)')
   expect(engine.calls.toasts.filter(t => t.includes('routing')).length).toBe(0)
   await endSession($, engine)
   expect(observed(engine, 'decision').every((d: any) => d.mode_effective === 'on')).toBe(true)
@@ -443,9 +443,9 @@ test('the router-state call says the plugin echoes activation_id, in the child e
   await endSession($, engine)
   const calls = nativeCalls(engine.calls, 'router-state')
   expect(calls.length > 0).toBe(true)
-  for (const call of calls) expect(call.init.env).toEqual({ RELAIS_ROUTER_ECHOES: 'activation_id' })
+  for (const call of calls) expect(call.init.env).toEqual({ GREENLIFT_ROUTER_ECHOES: 'activation_id' })
   // The observe call carries no such variable.
-  for (const call of nativeCalls(engine.calls, 'router-observe')) expect(call.init?.env?.RELAIS_ROUTER_ECHOES).toBe(undefined)
+  for (const call of nativeCalls(engine.calls, 'router-observe')) expect(call.init?.env?.GREENLIFT_ROUTER_ECHOES).toBe(undefined)
 })
 
 test('mode_effective: router-state in shadow (no envelope) routes nothing and says nothing', async ($: any, on: any) => {
@@ -499,10 +499,10 @@ test('observations: exit 2 is dropped and noted; exit 1 is retried at most five 
   expect(nativeCalls(engine.calls, 'router-observe').length).toBe(1 + 6)
 })
 
-test('/relais-flag marks the task corrected and moves its next request up', async ($: any, on: any) => {
+test('/greenlift-flag marks the task corrected and moves its next request up', async ($: any, on: any) => {
   const engine = await routedSession($, on)
   const { turnId } = await personTurn($, engine, 'rename foo to bar, tests exist')
-  const reply = await $.command.run({ command: 'relais-flag', args: '', origin: { kind: 'composer' }, presentation: { layout: 'main', columns: 120 } })
+  const reply = await $.command.run({ command: 'greenlift-flag', args: '', origin: { kind: 'composer' }, presentation: { layout: 'main', columns: 120 } })
   expect(reply.text).toContain('corrected')
   expect((await nextStep($, engine, turnId, 1)).model).toBe(SONNET)
   await endSession($, engine)
@@ -510,7 +510,7 @@ test('/relais-flag marks the task corrected and moves its next request up', asyn
   expect(observed(engine, 'reassess')[0].event).toBe('flag')
 })
 
-// router-state as relais would serve it after each router-envelope call.
+// router-state as greenlift would serve it after each router-envelope call.
 function followEnvelope(engine: any) {
   const base = engine.script.runResult
   engine.script.runResult = (argv: string[], init: any) => {
@@ -523,61 +523,61 @@ function followEnvelope(engine: any) {
   }
 }
 
-test('/relais-routing records the envelope on the yes, and routing follows', async ($: any, on: any) => {
+test('/greenlift-routing records the envelope on the yes, and routing follows', async ($: any, on: any) => {
   const engine = await routedSession($, on, { state: { mode: 'shadow', mode_reason: 'no envelope', envelope: null } })
   followEnvelope(engine)
   engine.script.ask = () => 'Not now'
   const presentation = { layout: 'main', columns: 120 }
-  const declined = await $.command.run({ command: 'relais-routing', args: '', origin: { kind: 'composer' }, presentation })
+  const declined = await $.command.run({ command: 'greenlift-routing', args: '', origin: { kind: 'composer' }, presentation })
   expect(declined.text).toContain('not granted')
   expect(nativeCalls(engine.calls, 'router-envelope').length).toBe(0)
   expect((await personTurn($, engine, 'rename foo to bar, tests exist')).steps[0].model).toBe(SONNET)
   engine.script.ask = () => 'Allow session routing'
-  const granted = await $.command.run({ command: 'relais-routing', args: '', origin: { kind: 'composer' }, presentation })
+  const granted = await $.command.run({ command: 'greenlift-routing', args: '', origin: { kind: 'composer' }, presentation })
   expect(granted.text).toContain('Mode now: on')
   const [call] = nativeCalls(engine.calls, 'router-envelope')
   expect(call.argv).toEqual([
-    'relais', 'native', 'router-envelope',
+    'greenlift', 'native', 'router-envelope',
     '--by', 'the person in Claude Code session session-1',
     '--epsilon-max', '0.1',
     '--source', 'plugin-ask',
   ])
   expect(engine.calls.asked[0].question).toContain('ε ≤ 0.1')
-  expect(engine.calls.asked[0].question).toContain('/relais-routing off')
+  expect(engine.calls.asked[0].question).toContain('/greenlift-routing off')
   const { steps } = await personTurn($, engine, 'rename foo to bar, tests exist')
   expect(steps[0].model).toBe(HAIKU)
 })
 
-test('/relais-routing off removes the envelope without asking, and routing stops', async ($: any, on: any) => {
+test('/greenlift-routing off removes the envelope without asking, and routing stops', async ($: any, on: any) => {
   const engine = await routedSession($, on)
   followEnvelope(engine)
   expect((await personTurn($, engine, 'rename foo to bar, tests exist')).steps[0].model).toBe(HAIKU)
   const presentation = { layout: 'main', columns: 120 }
-  const reply = await $.command.run({ command: 'relais-routing', args: ' off ', origin: { kind: 'composer' }, presentation })
+  const reply = await $.command.run({ command: 'greenlift-routing', args: ' off ', origin: { kind: 'composer' }, presentation })
   expect(reply.text).toContain('Mode now: shadow')
   expect(engine.calls.asked.length).toBe(0)
   const [call] = nativeCalls(engine.calls, 'router-envelope')
   expect(call.argv).toEqual([
-    'relais', 'native', 'router-envelope', '--off',
+    'greenlift', 'native', 'router-envelope', '--off',
     '--by', 'the person in Claude Code session session-1',
     '--source', 'plugin-ask',
   ])
   expect((await personTurn($, engine, 'rename baz to qux, tests exist')).steps[0].model).toBe(SONNET)
 })
 
-test('the model’s Bash calls of router-envelope and relais install --claude are refused; the store is not guarded', async ($: any, on: any) => {
+test('the model’s Bash calls of router-envelope and greenlift install --claude are refused; the store is not guarded', async ($: any, on: any) => {
   await routedSession($, on)
   const check = (tool: string, input: Record<string, unknown>) => $.tool.check({ tool, input, ...input })
   const refused = async (tool: string, input: Record<string, unknown>) => (await check(tool, input)).decision
-  expect(await refused('Bash', { command: 'relais native router-envelope --by me --epsilon-max 0.1' })).toBe('deny')
-  expect(await refused('Bash', { command: 'relais native router-envelope --off --by me' })).toBe('deny')
-  expect(await refused('Bash', { command: 'relais install --claude' })).toBe('deny')
-  expect(await refused('Bash', { command: 'relais  install --write --claude --hooks' })).toBe('deny')
-  expect(await refused('Bash', { command: 'cd /x && relais install --claude --write' })).toBe('deny')
-  expect(await refused('Write', { file_path: '/Users/p/.config/relais/machine.toml', content: '' })).toBe('deny')
-  expect(await refused('Bash', { command: 'relais native router-state --session s' })).not.toBe('deny')
-  expect(await refused('Bash', { command: 'relais uninstall --claude' })).not.toBe('deny')
-  expect(await refused('Write', { file_path: '/Users/p/.claude/plugins/store/relais_x.json', content: '{}' })).not.toBe('deny')
+  expect(await refused('Bash', { command: 'greenlift native router-envelope --by me --epsilon-max 0.1' })).toBe('deny')
+  expect(await refused('Bash', { command: 'greenlift native router-envelope --off --by me' })).toBe('deny')
+  expect(await refused('Bash', { command: 'greenlift install --claude' })).toBe('deny')
+  expect(await refused('Bash', { command: 'greenlift  install --write --claude --hooks' })).toBe('deny')
+  expect(await refused('Bash', { command: 'cd /x && greenlift install --claude --write' })).toBe('deny')
+  expect(await refused('Write', { file_path: '/Users/p/.config/greenlift/machine.toml', content: '' })).toBe('deny')
+  expect(await refused('Bash', { command: 'greenlift native router-state --session s' })).not.toBe('deny')
+  expect(await refused('Bash', { command: 'greenlift uninstall --claude' })).not.toBe('deny')
+  expect(await refused('Write', { file_path: '/Users/p/.claude/plugins/store/greenlift_x.json', content: '{}' })).not.toBe('deny')
 })
 
 const LIB_HASH = scopedFileHash('/repo/.git', 'src/lib.rs')
@@ -963,11 +963,11 @@ test('a subagent the router did not create keeps the parent task unknown', async
   expect(observed(engine, 'task').find((r: any) => r.agent_id === null).outcome).toBe('unknown')
 })
 
-test('a relais run or replay launched from the task keeps it unknown', () => {
+test('a greenlift run or replay launched from the task keeps it unknown', () => {
   const store: any = { router: createRouterMemory() }
   store.router.task = newTask('t', null, 'what is this?', { kind: 'question', difficulty: 1, scope: 'local', uncertainty: 'low', verifiable: false, confidence: 0.9 } as any, 'research', 0)
   expect(outcomeOf(store.router.task)).toBe('answered')
-  noteRelaisLaunch(store)
+  noteGreenliftLaunch(store)
   expect(store.router.task.maybeWrote).toBe(true)
   expect(outcomeOf(store.router.task)).toBe('unknown')
 })
@@ -975,10 +975,10 @@ test('a relais run or replay launched from the task keeps it unknown', () => {
 test('the run tool launched in a routed session ends the task unknown', async ($: any, on: any) => {
   const engine = await routedSession($, on)
   await personTurn($, engine, 'what does this function do?')
-  const reply = await $.tool.call({ tool: 'mcp__relais__run', task: 'fix-it.json', cwd: '/repo' })
-  expect(reply.result).toContain('Started relais run')
+  const reply = await $.tool.call({ tool: 'mcp__greenlift__run', task: 'fix-it.json', cwd: '/repo' })
+  expect(reply.result).toContain('Started greenlift run')
   await startQueued(engine)
-  engine.stream.push('stdout', JSON.stringify({ relais: 'done', run: 'run-1', outcome: 'blocked' }) + '\n')
+  engine.stream.push('stdout', JSON.stringify({ greenlift: 'done', run: 'run-1', outcome: 'blocked' }) + '\n')
   await settle(engine)
   await engine.clock.advance(100)
   await personTurn($, engine, 'and this one?')
@@ -989,7 +989,7 @@ test('the run tool launched in a routed session ends the task unknown', async ($
 test('a run call refused for its workspace leaves the task answered', async ($: any, on: any) => {
   const engine = await routedSession($, on)
   await personTurn($, engine, 'what does this function do?')
-  const reply = await $.tool.call({ tool: 'mcp__relais__run', task: 'fix-it.json', cwd: '/repo', workspace: 'everywhere' })
+  const reply = await $.tool.call({ tool: 'mcp__greenlift__run', task: 'fix-it.json', cwd: '/repo', workspace: 'everywhere' })
   expect(reply.deny).toContain('auto, fork, in-place, isolated')
   await endSession($, engine)
   expect(observed(engine, 'task').map((r: any) => r.outcome)).toEqual(['answered'])
@@ -1017,7 +1017,7 @@ test('a router-state whose accepts lacks answered gets the v0.35 form: answered 
   expect(asked.length).toBe(0)
 })
 
-test('a router-state from a relais that predates accepts (0.38.0 and older) gets the v0.35 form', async ($: any, on: any) => {
+test('a router-state from a greenlift that predates accepts (0.38.0 and older) gets the v0.35 form', async ($: any, on: any) => {
   const engine = await routedSession($, on, { state: { accepts: undefined } })
   await personTurn($, engine, 'what does this function do?')
   await toolCall($, engine, bash('make check'), { result: {}, text: 'ok' })
@@ -1061,7 +1061,7 @@ test('a correction is recorded as a corrected task when it happens, not only whe
   engine.labels.set('still wrong', label({ relation: 'correction', explicit: { value: 'correct', quote: 'still wrong' } }))
   await personTurn($, engine, 'still wrong')
   // The session dies here: no turn ends the task, no session.end. The next
-  // prompt's flush is the last thing that reaches relais.
+  // prompt's flush is the last thing that reaches greenlift.
   await $.prompt.submit({ text: 'anything', wait: false, origin: { kind: 'composer' } })
   await settle(engine)
   expect(observed(engine, 'reassess').map((r: any) => r.event)).toEqual(['correction'])
@@ -1071,10 +1071,10 @@ test('a correction is recorded as a corrected task when it happens, not only whe
   expect(tasks[0].completed_at_end).toBe(null)
 })
 
-test('/relais-flag records the corrected task at once too', async ($: any, on: any) => {
+test('/greenlift-flag records the corrected task at once too', async ($: any, on: any) => {
   const engine = await routedSession($, on)
   await personTurn($, engine, 'fix the parser, tests exist')
-  await $.command.run({ command: 'relais-flag', args: '', origin: { kind: 'composer' }, presentation: { layout: 'main', columns: 120 } })
+  await $.command.run({ command: 'greenlift-flag', args: '', origin: { kind: 'composer' }, presentation: { layout: 'main', columns: 120 } })
   await $.prompt.submit({ text: 'anything', wait: false, origin: { kind: 'composer' } })
   await settle(engine)
   expect(observed(engine, 'reassess').map((r: any) => r.event)).toEqual(['flag'])
@@ -1136,7 +1136,7 @@ test('a flag from a subdirectory stores one git-root entry, never the subdirecto
     argv[0] === 'git' && argv[1] === 'rev-parse' ? { ...succeeded, stdout: '/repo\n' } : base(argv, init)
   await personTurn($, engine, 'what does this function do?')
   await toolCall($, engine, bash('make check'), { result: {}, text: 'ok' })
-  await $.command.run({ command: 'relais-flag', args: '', origin: { kind: 'composer' }, presentation: { layout: 'main', columns: 120 } })
+  await $.command.run({ command: 'greenlift-flag', args: '', origin: { kind: 'composer' }, presentation: { layout: 'main', columns: 120 } })
   await endSession($, engine)
   const entries = observed(engine, 'task').flatMap((record: any) => record.unmatched_checks)
   expect(entries.length).toBeGreaterThan(0)
@@ -1481,7 +1481,7 @@ test('no correction means no correction row; a flag leaves outcome_uncorrected n
   await personTurn($, engine, 'fix the parser, tests exist')
   await toolCall($, engine, edit('/repo/src/x.rs'), { result: {}, text: 'ok' })
   await toolCall($, engine, bash('cargo test'), passingCheck)
-  await $.command.run({ command: 'relais-flag', args: '', origin: { kind: 'composer' }, presentation: { layout: 'main', columns: 120 } })
+  await $.command.run({ command: 'greenlift-flag', args: '', origin: { kind: 'composer' }, presentation: { layout: 'main', columns: 120 } })
   await endSession($, engine)
   expect(correctionRows(engine)).toEqual([])
   expect(observed(engine, 'task').every((t: any) => t.outcome_uncorrected === null)).toBe(true)
@@ -1528,11 +1528,11 @@ const stateGate = (engine: any) => {
 test('after a clear, a relayed opening prompt opens the task and a pinned launch is recorded under the new session', async ($: any, on: any) => {
   on('classic.SessionStart', () => ({}))
   const engine = await routedSession($, on)
-  await clearInto($, engine, { 'relais-review': 'opus' })
+  await clearInto($, engine, { 'greenlift-review': 'opus' })
   await startAfterClear($, engine)
   await $.prompt.submit({ text: 'resume the plan', wait: false, origin: { kind: 'plugin', name: 'relay' } })
   await step($, { turnId: 'turn-relayed', index: 0 })
-  await $.agent.spawn({ prompt: 'review it', description: 'review', subagentType: 'relais-review', model: 'sonnet' })
+  await $.agent.spawn({ prompt: 'review it', description: 'review', subagentType: 'greenlift-review', model: 'sonnet' })
   expect(engine.calls.spawned[0].model).toBe('sonnet')
   await endSession($, engine)
   expect(decisionSessions(engine).filter(d => d.reason === 'pin')).toEqual([{ session: 'session-2', reason: 'pin', applied: false }])
@@ -1541,11 +1541,11 @@ test('after a clear, a relayed opening prompt opens the task and a pinned launch
 test('after a clear, a launch with no prompt waits for the pending router-state and sees its pins', async ($: any, on: any) => {
   on('classic.SessionStart', () => ({}))
   const engine = await routedSession($, on)
-  await clearInto($, engine, { 'relais-review': 'opus' })
+  await clearInto($, engine, { 'greenlift-review': 'opus' })
   const release = stateGate(engine)
   await startAfterClear($, engine)
   const completes = engine.calls.completes.length
-  const launched = $.agent.spawn({ prompt: 'review it', description: 'review', subagentType: 'relais-review', model: 'sonnet' })
+  const launched = $.agent.spawn({ prompt: 'review it', description: 'review', subagentType: 'greenlift-review', model: 'sonnet' })
   await settle(engine)
   expect(engine.calls.spawned.length).toBe(0)
   release()
@@ -1605,7 +1605,7 @@ for (const [name, failure, text] of [
     const toasts = engine.calls.toasts.slice(before)
     expect(toasts.length).toBe(1)
     expect(toasts[0]).toContain('session routing is off for this session: router-state failed (')
-    expect(toasts[0]).toContain('to reproduce: relais native router-state --session session-1')
+    expect(toasts[0]).toContain('to reproduce: greenlift native router-state --session session-1')
     expect(toasts[0]).toContain(text)
   })
 }
@@ -1651,14 +1651,14 @@ test('a plugin-origin prompt later in the session is not classified', async ($: 
 test('a router-state read begun before a clear writes nothing, and a launch after it waits for a new read', async ($: any, on: any) => {
   on('classic.SessionStart', () => ({}))
   const engine = await routedSession($, on)
-  // The read in flight answers the state from before the clear: no pin for relais-review.
+  // The read in flight answers the state from before the clear: no pin for greenlift-review.
   const release = stateGate(engine)
   await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
-  await clearInto($, engine, { 'relais-review': 'opus' })
+  await clearInto($, engine, { 'greenlift-review': 'opus' })
   release()
   await settle(engine)
   const completes = engine.calls.completes.length
-  await $.agent.spawn({ prompt: 'review it', description: 'review', subagentType: 'relais-review', model: 'sonnet' })
+  await $.agent.spawn({ prompt: 'review it', description: 'review', subagentType: 'greenlift-review', model: 'sonnet' })
   expect(engine.calls.spawned[0].model).toBe('sonnet')
   // Pinned on the new state, so not classified; on the old one it would have been.
   expect(engine.calls.completes.length).toBe(completes)

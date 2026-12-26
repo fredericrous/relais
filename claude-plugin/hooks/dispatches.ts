@@ -49,7 +49,7 @@ export const ANSWER_GRACE_MS = 5000
 // How long after the stop the agent may stay `running` before the person is told.
 export const STOP_CONFIRM_MS = 30000
 export const PLUGIN_STOP_NOTE =
-  'relais plugin: the worker ended its turn with background work still running; it was stopped before the snapshot, and its output was not read.'
+  'greenlift plugin: the worker ended its turn with background work still running; it was stopped before the snapshot, and its output was not read.'
 
 export type Listed = { id: string; status: string }
 
@@ -205,7 +205,7 @@ export function stoppedPayload(d: Dispatch, status: string) {
   return { agent: d.agent, status, usage: d.usage, answer }
 }
 
-// What `relais native usage` takes: the dispatch's usage cumulative over its
+// What `greenlift native usage` takes: the dispatch's usage cumulative over its
 // turns so far, and the ids of the turn just added.
 export function usagePayload(d: Dispatch, messageIds: string[]) {
   return { agent: d.agent, turns: d.turns, usage: d.usage, message_ids: messageIds }

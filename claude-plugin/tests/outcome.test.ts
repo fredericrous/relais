@@ -5,10 +5,10 @@ import { DECIDE_STEP, FEEDBACK_STEP, NEXT_STEP } from '../hooks/runs.ts'
 const RUN = 'run-65d322006dd13-c35c'
 
 const phase = (seq: number, state: string) => event(RUN, seq, { kind: 'phase', state, reason: 'ok', detail: {} })
-// The shape relais writes: the summary is an object, `trial` only for a replay.
+// The shape greenlift writes: the summary is an object, `trial` only for a replay.
 const done = (outcome = 'accepted', extra: Record<string, unknown> = {}) =>
   line({
-    relais: 'done',
+    greenlift: 'done',
     run: RUN,
     outcome,
     receipt: '/runs/r1/receipt.json',
@@ -37,7 +37,7 @@ test('while a run is live the status line carries the count, phase, attempt, ela
   expect(status).toContain('running')
   expect(status).toContain('attempt 2')
   expect(/0:0[45]/.test(status)).toBe(true)
-  expect(status).toContain('/relais-status')
+  expect(status).toContain('/greenlift-status')
 })
 
 test('done toasts the outcome, tells the model, and the status line keeps the outcome', async ($: any, on: any) => {
@@ -48,10 +48,10 @@ test('done toasts the outcome, tells the model, and the status line keeps the ou
   expect(engine.calls.toasts.some((t: string) => t.includes('accepted') && t.includes('receipt.json'))).toBe(true)
   expect(engine.calls.prompts.length).toBe(1)
   const text = engine.calls.prompts[0].text
-  expect(text).not.toContain('mcp__relais__decide')
+  expect(text).not.toContain('mcp__greenlift__decide')
   expect(text).toContain('accepted')
   expect(text).toContain('/runs/r1/receipt.json')
-  expect(text).toContain(`relais run ${RUN} finished: accepted.`)
+  expect(text).toContain(`greenlift run ${RUN} finished: accepted.`)
   expect(text).toContain('Changed: 1 file, +3 -1')
   expect(text).not.toContain('Replay trial')
   expect(text.split('\n').pop()).toBe(FEEDBACK_STEP)
@@ -69,7 +69,7 @@ test('a replay\'s done names the replay and its trial', async ($: any, on: any) 
   await settle(engine)
   await tick(engine)
   const text = engine.calls.prompts[0].text
-  expect(text).toContain(`relais replay ${RUN} finished: accepted.`)
+  expect(text).toContain(`greenlift replay ${RUN} finished: accepted.`)
   expect(text).toContain('Replay trial: trial-65d3-r')
 })
 
@@ -84,7 +84,7 @@ test('a verdict whose submit fails stays queued and is sent on the next tick', a
   expect(engine.calls.prompts.length).toBe(1)
   expect(engine.calls.prompts[0].text).toContain('finished: accepted')
   // The failed attempt was said, once, in the run's timeline.
-  const reply = await $.tool.call({ tool: 'mcp__relais__status', run: RUN })
+  const reply = await $.tool.call({ tool: 'mcp__greenlift__status', run: RUN })
   // Two failed ticks, one line: said once per streak.
   expect(reply.result.split('the outcome message could not be sent yet').length - 1).toBe(1)
 })
@@ -109,17 +109,17 @@ test('a verdict whose submit is still pending is not submitted again on the next
   await tick(engine)
   expect(engine.calls.prompts.length).toBe(1)
   expect(engine.calls.prompts[0].text).toContain('finished: accepted')
-  const reply = await $.tool.call({ tool: 'mcp__relais__status', run: RUN })
+  const reply = await $.tool.call({ tool: 'mcp__greenlift__status', run: RUN })
   expect(reply.result).not.toContain('could not be sent yet')
 })
 
-test('a status relais cannot give says why instead of "no run"', async ($: any, on: any) => {
+test('a status greenlift cannot give says why instead of "no run"', async ($: any, on: any) => {
   const engine = await startedRun($, on)
   engine.script.runResult = (argv: string[]) =>
     argv[2] === 'status'
       ? { exitCode: 3, stdout: '', stderr: 'no such run', isStdoutTruncated: false, isStderrTruncated: false }
       : { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
-  const reply = await $.tool.call({ tool: 'mcp__relais__status', run: 'run-missing' })
+  const reply = await $.tool.call({ tool: 'mcp__greenlift__status', run: 'run-missing' })
   expect(reply.result).toContain('could not be read')
   expect(reply.result).toContain('no such run')
 })
@@ -130,7 +130,7 @@ test('the kept outcome goes when the pane is opened', async ($: any, on: any) =>
   await settle(engine)
   await tick(engine)
   expect(lastStatus(engine)).toContain('accepted')
-  await $.command.run({ command: 'relais-status' })
+  await $.command.run({ command: 'greenlift-status' })
   await tick(engine)
   expect(lastStatus(engine)).toBe(undefined)
 })
@@ -141,7 +141,7 @@ test('the kept outcome goes when the next run starts', async ($: any, on: any) =
   await settle(engine)
   await tick(engine)
   expect(lastStatus(engine)).toContain('accepted')
-  await $.tool.call({ tool: 'mcp__relais__run', task: 'next.json', cwd: '/repo' })
+  await $.tool.call({ tool: 'mcp__greenlift__run', task: 'next.json', cwd: '/repo' })
   await startQueued(engine)
   await tick(engine)
   expect(lastStatus(engine)).not.toContain('accepted')
@@ -167,13 +167,13 @@ test('escalations are toasted, and decisions within 3 s merge into one toast', a
   expect(merged[0]).not.toContain('checks_failed')
 })
 
-test('after /clear the timeline is reloaded from relais native status', async ($: any, on: any) => {
+test('after /clear the timeline is reloaded from greenlift native status', async ($: any, on: any) => {
   on('classic.SessionStart', () => ({}))
   const engine = await startedRun($, on)
-  // The shape `relais native status` prints: the summary, and the event
+  // The shape `greenlift native status` prints: the summary, and the event
   // lines themselves (as `events.jsonl` holds them) to rebuild from.
   const ev = (seq: number, event: Record<string, unknown>) => ({
-    relais: 'event',
+    greenlift: 'event',
     run: 'run-old',
     seq,
     at: `2026-10-06T11:00:0${seq}Z`,
@@ -200,7 +200,7 @@ test('after /clear the timeline is reloaded from relais native status', async ($
       : { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
   await $.classic.SessionStart({ source: 'clear' })
   await settle(engine)
-  const reply = await $.tool.call({ tool: 'mcp__relais__status', run: 'run-old' })
+  const reply = await $.tool.call({ tool: 'mcp__greenlift__status', run: 'run-old' })
   const [run] = JSON.parse(reply.result)
   expect(run.run).toBe('run-old')
   expect(run.decisions).toEqual(['repair · checks_failed'])
@@ -209,7 +209,7 @@ test('after /clear the timeline is reloaded from relais native status', async ($
   expect(/^[a-z_]+: attempt 1 · worker/.test(run.phases[1])).toBe(true)
   expect(run.phases.every((phase: string) => typeof phase === 'string' && !phase.includes(' ·  · '))).toBe(true)
   expect(run.maxAttempts).toBe(3)
-  expect(engine.calls.run.some((c: any) => c.argv.join(' ') === 'relais native status --session session-1')).toBe(true)
+  expect(engine.calls.run.some((c: any) => c.argv.join(' ') === 'greenlift native status --session session-1')).toBe(true)
 })
 
 test('a child that exits with its run unfinished ends that run as interrupted', async ($: any, on: any) => {
@@ -219,7 +219,7 @@ test('a child that exits with its run unfinished ends that run as interrupted', 
   engine.stream.end(137)
   await settle(engine)
   await tick(engine)
-  const reply = await $.tool.call({ tool: 'mcp__relais__status', run: RUN })
+  const reply = await $.tool.call({ tool: 'mcp__greenlift__status', run: RUN })
   const [run] = JSON.parse(reply.result)
   expect(run.outcome.state).toBe('interrupted')
 })
@@ -228,15 +228,15 @@ test('a run refused before it started names why and the tool that fixes it', asy
   const engine = await startedRun($, on)
   engine.stream.push(
     'stdout',
-    line({ relais: 'done', run: null, outcome: 'blocked', receipt: null, summary: null, code: 'no_policy', detail: 'no relais.toml in the repository at /repo' }),
+    line({ greenlift: 'done', run: null, outcome: 'blocked', receipt: null, summary: null, code: 'no_policy', detail: 'no greenlift.toml in the repository at /repo' }),
   )
   engine.stream.end(2)
   await settle(engine)
   await tick(engine)
   expect(engine.calls.prompts.length).toBe(1)
   const text = engine.calls.prompts[0].text
-  expect(text).toContain('relais run blocked (no_policy): no relais.toml in the repository at /repo. Nothing ran.')
-  expect(text).toContain('mcp__relais__onboard')
+  expect(text).toContain('greenlift run blocked (no_policy): no greenlift.toml in the repository at /repo. Nothing ran.')
+  expect(text).toContain('mcp__greenlift__onboard')
   expect(text).not.toContain('starting-')
 })
 
@@ -251,8 +251,8 @@ test('a missing trust grant points the model at the trust tool', async ($: any, 
   await tick(engine)
   expect(engine.calls.prompts.length).toBe(1)
   const text = engine.calls.prompts[0].text
-  expect(text).toContain(`relais run ${RUN} finished: blocked (missing_trust_grant): no trust grant`)
-  expect(text).toContain('mcp__relais__trust')
+  expect(text).toContain(`greenlift run ${RUN} finished: blocked (missing_trust_grant): no trust grant`)
+  expect(text).toContain('mcp__greenlift__trust')
 })
 
 test('a child that exits without a done line still tells the model, once, with its last output', async ($: any, on: any) => {
@@ -263,7 +263,7 @@ test('a child that exits without a done line still tells the model, once, with i
   await tick(engine)
   expect(engine.calls.prompts.length).toBe(1)
   const text = engine.calls.prompts[0].text
-  expect(text).toContain('relais exited with code 101 without an outcome')
+  expect(text).toContain('greenlift exited with code 101 without an outcome')
   expect(text).toContain('thread main panicked')
   expect(text).not.toContain('one\n')
 })
@@ -284,7 +284,7 @@ test('a done line followed by the exit sends exactly one message', async ($: any
 
 const ok = (stdout = '') => ({ exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false })
 
-// `relais native status --run <run>` with its `current` key.
+// `greenlift native status --run <run>` with its `current` key.
 const statusWith = (run: string, current: unknown) =>
   ok(JSON.stringify({ run, phases: [], decisions: [], cost: [], outcome: null, output: [], events: [], ...(current === undefined ? {} : { current }) }))
 
@@ -305,7 +305,7 @@ const stillOpen = {
 }
 
 const statusCalls = (engine: any, run = RUN) =>
-  engine.calls.run.filter((c: any) => c.argv.join(' ') === `relais native status --run ${run}`)
+  engine.calls.run.filter((c: any) => c.argv.join(' ') === `greenlift native status --run ${run}`)
 
 const needsDecision = (extra: Record<string, unknown> = {}) =>
   done('needs_decision', {
@@ -315,7 +315,7 @@ const needsDecision = (extra: Record<string, unknown> = {}) =>
   })
 
 const paneNotes = async ($: any, run = RUN) => {
-  const reply = await $.tool.call({ tool: 'mcp__relais__status', run })
+  const reply = await $.tool.call({ tool: 'mcp__greenlift__status', run })
   return reply.result as string
 }
 
@@ -350,7 +350,7 @@ const incident = async ($: any, on: any, code: string | null) => {
 test('an outcome answered while it waited behind a held one says so, not "yours to decide"', async ($: any, on: any) => {
   const { text } = await incident($, on, 'verification_inputs_changed')
   expect(text).toContain(
-    `relais run ${RUN} finished: needs_decision (verification_inputs_changed). ` +
+    `greenlift run ${RUN} finished: needs_decision (verification_inputs_changed). ` +
       'Since then: decision_approved by person at 2026-10-09T11:34:19Z; the run is now accepted. ' +
       'Nothing is waiting on you for this run.',
   )
@@ -374,7 +374,7 @@ test('an identical outcome later is checked again: nothing of the first was kept
   await settle(engine)
   await tick(engine)
   expect(engine.calls.prompts[0].text).toContain('Since then: decision_approved')
-  expect(engine.calls.prompts[0].text).not.toContain('mcp__relais__decide')
+  expect(engine.calls.prompts[0].text).not.toContain('mcp__greenlift__decide')
   current = stillOpen
   engine.stream.push('stdout', needsDecision())
   await settle(engine)
@@ -393,7 +393,7 @@ test('an outcome whose decision is still open goes out byte for byte', async ($:
   expect(engine.calls.prompts.length).toBe(1)
   expect(engine.calls.prompts[0].text).toBe(
     [
-      `relais run ${RUN} finished: needs_decision (verification_inputs_changed): the checks changed under the run. This is yours to decide.`,
+      `greenlift run ${RUN} finished: needs_decision (verification_inputs_changed): the checks changed under the run. This is yours to decide.`,
       'Receipt: /runs/r1/receipt.json',
       'Changed: 1 file, +3 -1',
       DECIDE_STEP,
@@ -479,7 +479,7 @@ test('an outcome whose submit keeps failing is checked every retry and noted onc
   expect(said.split('could not check the outcome is still current').length - 1).toBe(1)
 })
 
-test('a relais without `current` is said once per session, not once per outcome', async ($: any, on: any) => {
+test('a greenlift without `current` is said once per session, not once per outcome', async ($: any, on: any) => {
   const engine = await startedRun($, on)
   engine.script.runResult = (argv: string[]) => (argv[2] === 'status' ? statusWith(argv[4], undefined) : ok())
   engine.stream.push(
@@ -579,7 +579,7 @@ test('a stderr line contained in detail is skipped', async ($: any, on: any) => 
 test('a run: null refusal carries the Why line', async ($: any, on: any) => {
   const engine = await startedRun($, on)
   engine.stream.push('stderr', 'config exploded\n')
-  engine.stream.push('stdout', line({ relais: 'done', run: null, outcome: 'blocked', receipt: null, summary: null }))
+  engine.stream.push('stdout', line({ greenlift: 'done', run: null, outcome: 'blocked', receipt: null, summary: null }))
   engine.stream.end(2)
   await settle(engine)
   await tick(engine)

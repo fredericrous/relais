@@ -11,7 +11,7 @@
 //! are already missing from `free`. With no footprint the budget is off.
 //!
 //! The budget is a clamp on how many ready tickets a pass admits, applied
-//! after the host figure of `relais programme capacity`; it is not a second
+//! after the host figure of `greenlift programme capacity`; it is not a second
 //! capacity source.
 
 use std::collections::BTreeMap;
@@ -122,7 +122,7 @@ pub enum ReadError {
     Io(io::Error),
     /// It does not parse: `record` moves it aside before writing.
     Corrupt(String),
-    /// A newer relais wrote it: never overwritten.
+    /// A newer greenlift wrote it: never overwritten.
     Newer(u32),
 }
 
@@ -166,7 +166,7 @@ impl Footprints {
     pub fn read(state_dir: &Path) -> Self {
         Self::read_checked(state_dir).unwrap_or_else(|error| {
             eprintln!(
-                "relais: {}: {error}; the worktree budget reads it as empty",
+                "greenlift: {}: {error}; the worktree budget reads it as empty",
                 path(state_dir).display()
             );
             Self::default()
@@ -224,7 +224,7 @@ impl Footprints {
 /// `footprints.lock`, so two maps' passes lose no measure. A lock still busy
 /// after a short wait is an error; the measure is retried by the next pass
 /// that finds it unseen. A file that does not parse is moved aside to
-/// `footprints.json.corrupt` first; one a newer relais wrote is never
+/// `footprints.json.corrupt` first; one a newer greenlift wrote is never
 /// overwritten.
 pub fn record(
     state_dir: &Path,
@@ -258,7 +258,7 @@ pub fn record(
             let aside = path(state_dir).with_extension("json.corrupt");
             std::fs::rename(path(state_dir), &aside)?;
             eprintln!(
-                "relais: {} did not parse ({why}); moved to {}",
+                "greenlift: {} did not parse ({why}); moved to {}",
                 path(state_dir).display(),
                 aside.display()
             );
@@ -356,7 +356,7 @@ impl Budget {
     /// The line a capped pass prints.
     pub fn line(&self, starting: usize, ready: usize) -> String {
         format!(
-            "worktree budget: {} allows {} more (free {}, floor {}, footprint {}, in flight {}); starting {starting} of {ready} ready; see 'relais programme reap --all --dry-run'",
+            "worktree budget: {} allows {} more (free {}, floor {}, footprint {}, in flight {}); starting {starting} of {ready} ready; see 'greenlift programme reap --all --dry-run'",
             self.repo,
             self.allowed,
             human(self.free),
@@ -540,7 +540,7 @@ mod tests {
         let budget = Budget::of("happier", "k", 27 * GB, 20 * GIB, Some(7 * GB), 0).expect("on");
         assert_eq!(
             budget.line(0, 7),
-            "worktree budget: happier allows 0 more (free 25.1 GiB, floor 20.0 GiB, footprint 6.5 GiB, in flight 0); starting 0 of 7 ready; see 'relais programme reap --all --dry-run'"
+            "worktree budget: happier allows 0 more (free 25.1 GiB, floor 20.0 GiB, footprint 6.5 GiB, in flight 0); starting 0 of 7 ready; see 'greenlift programme reap --all --dry-run'"
         );
     }
 
@@ -651,7 +651,7 @@ mod tests {
         assert_eq!(in_flight(launches, "other", now).expect("read"), 1);
         assert_eq!(in_flight(&(*dir).join("none"), "k", now).expect("read"), 0);
         // A launch into a cluster actor takes no worktree here; `actor`
-        // alone, a local `RELAIS_LAUNCHER`, still does.
+        // alone, a local `GREENLIFT_LAUNCHER`, still does.
         let mut actor = records[1].clone();
         actor.actor = true;
         record::write(launches, &actor).expect("write");

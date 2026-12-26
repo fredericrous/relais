@@ -1,7 +1,7 @@
-// Where the module's `relais` calls run (relais#408). The session's working
+// Where the module's `greenlift` calls run (relais#408). The session's working
 // directory can be removed while a run is live (a worktree torn down), and a
-// spawn whose cwd is gone fails with ENOENT before relais starts: every hello
-// then fails, and relais reads the run's worker as lost. A call that names its
+// spawn whose cwd is gone fails with ENOENT before greenlift starts: every hello
+// then fails, and greenlift reads the run's worker as lost. A call that names its
 // session or run and reads no repository runs from HOME instead. A call that
 // needs a repository keeps its directory, and runs again from HOME only when
 // that directory is gone.

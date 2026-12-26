@@ -15,9 +15,9 @@ export function splitLines(carry: string, chunk: string): Split {
   return { lines, carry: rest.length > MAX_CARRY ? '' : rest }
 }
 
-export type ProtocolLine = { relais: string; [key: string]: unknown }
+export type ProtocolLine = { greenlift: string; [key: string]: unknown }
 
-// A protocol line is a JSON object with a `relais` key; anything else
+// A protocol line is a JSON object with a `greenlift` key; anything else
 // (a stray print, half a line, a number) is not ours and is ignored.
 export function parseProtocolLine(line: string): ProtocolLine | undefined {
   const text = line.trim()
@@ -25,7 +25,7 @@ export function parseProtocolLine(line: string): ProtocolLine | undefined {
   try {
     const value = JSON.parse(text)
     const isObject = typeof value === 'object' && value !== null && !Array.isArray(value)
-    return isObject && typeof value.relais === 'string' ? value : undefined
+    return isObject && typeof value.greenlift === 'string' ? value : undefined
   } catch {
     return undefined
   }

@@ -1,7 +1,7 @@
 // The learning loop's plugin side (plan 2026-10-10-learning-loop, Phase 2):
-// the detached `relais learn cycle --if-due`, the one pane line a new
-// promotion, rollback or error earns, and /relais-learning. The cycle is
-// relais's own work in the background: not a run, so no Child, no
+// the detached `greenlift learn cycle --if-due`, the one pane line a new
+// promotion, rollback or error earns, and /greenlift-learning. The cycle is
+// greenlift's own work in the background: not a run, so no Child, no
 // `--protocol`, no announcement and no outcome message.
 
 import { note } from './agents.ts'
@@ -16,15 +16,15 @@ const NOTED_KEY = 'learning.noted'
 
 export const LEARNING_YES = 'Allow automatic promotion'
 
-// Where relais keeps its state: `$RELAIS_STATE_DIR`, else
-// `~/.local/state/relais` (crates/greenlift-core/src/paths.rs).
+// Where greenlift keeps its state: `$GREENLIFT_STATE_DIR`, else
+// `~/.local/state/greenlift` (crates/greenlift-core/src/paths.rs).
 export function stateDir(env: { home?: unknown; stateDir?: unknown }): string | undefined {
   if (typeof env.stateDir === 'string' && env.stateDir !== '') return env.stateDir.replace(/\/+$/, '')
-  if (typeof env.home === 'string' && env.home !== '') return `${env.home.replace(/\/+$/, '')}/.local/state/relais`
+  if (typeof env.home === 'string' && env.home !== '') return `${env.home.replace(/\/+$/, '')}/.local/state/greenlift`
   return undefined
 }
 
-// Starts `relais learn cycle --if-due` and lets it go: not a Child, and a
+// Starts `greenlift learn cycle --if-due` and lets it go: not a Child, and a
 // failure to start leaves one pane note. Callers detach it.
 export async function startCycle(fx: Fx, store: Store): Promise<void> {
   try {
@@ -32,9 +32,9 @@ export async function startCycle(fx: Fx, store: Store): Promise<void> {
     if (dir === undefined) return
     const session = await fx.session.id()
     const request = {
-      argv: ['relais', 'learn', 'cycle', '--if-due', '--log', `${dir}/learn-cycle.log`],
+      argv: ['greenlift', 'learn', 'cycle', '--if-due', '--log', `${dir}/learn-cycle.log`],
       ...(store.router.cwd ? { cwd: store.router.cwd } : {}),
-      env: { RELAIS_HOST: 'claude-code-mod', RELAIS_SESSION_ID: session },
+      env: { GREENLIFT_HOST: 'claude-code-mod', GREENLIFT_SESSION_ID: session },
     }
     const stream = fx.process.spawn(request)
     void (async () => {
@@ -50,7 +50,7 @@ export async function startCycle(fx: Fx, store: Store): Promise<void> {
   }
 }
 
-// Starts `relais resume --retire --all` at session start and lets it go: it
+// Starts `greenlift resume --retire --all` at session start and lets it go: it
 // interrupts the runs whose driver is gone and retires their worktrees. Not a
 // run, no pane note, no outcome message; a failure to start is silent.
 export async function startResumeSweep(fx: Fx, store: Store): Promise<void> {
@@ -59,9 +59,9 @@ export async function startResumeSweep(fx: Fx, store: Store): Promise<void> {
     if (dir === undefined) return
     const session = await fx.session.id()
     const request = {
-      argv: ['relais', 'resume', '--retire', '--all', '--log', `${dir}/resume.log`],
+      argv: ['greenlift', 'resume', '--retire', '--all', '--log', `${dir}/resume.log`],
       ...(store.router.cwd ? { cwd: store.router.cwd } : {}),
-      env: { RELAIS_HOST: 'claude-code-mod', RELAIS_SESSION_ID: session },
+      env: { GREENLIFT_HOST: 'claude-code-mod', GREENLIFT_SESSION_ID: session },
     }
     const stream = fx.process.spawn(request)
     void (async () => {
@@ -90,16 +90,16 @@ async function noteSpawnFailure(fx: Fx, store: Store, error: unknown): Promise<v
 
 const SAYS: Record<string, string> = {
   promoted:
-    'relais learned: a new routing artifact was promoted automatically. See `relais report`; undo it with `relais rollback`.',
-  rolled_back: 'relais learned: the active routing artifact was rolled back. See `relais report`.',
-  error: 'relais learned: the last learning cycle ended in an error. See `relais report`.',
+    'greenlift learned: a new routing artifact was promoted automatically. See `greenlift report`; undo it with `greenlift rollback`.',
+  rolled_back: 'greenlift learned: the active routing artifact was rolled back. See `greenlift report`.',
+  error: 'greenlift learned: the last learning cycle ended in an error. See `greenlift report`.',
 }
 
 // One pane line when the latest cycle row is a promotion, a rollback or an
 // error this plugin has not noted yet. Fails open.
 export async function noteLastCycle(fx: Fx, store: Store): Promise<void> {
   try {
-    const result = await runFallingBackHome(fx, ['relais', 'learn', 'last', '--json'], {
+    const result = await runFallingBackHome(fx, ['greenlift', 'learn', 'last', '--json'], {
       ...(store.router.cwd ? { cwd: store.router.cwd } : {}),
       timeoutMs: LAST_TIMEOUT_MS,
     })
@@ -121,15 +121,15 @@ export async function noteLastCycle(fx: Fx, store: Store): Promise<void> {
 
 export function learningQuestion(): string {
   return [
-    'relais · Allow automatic promotion of learned routing?',
-    '- once a day, from a session start or end, relais trains on your recorded runs;',
+    'greenlift · Allow automatic promotion of learned routing?',
+    '- once a day, from a session start or end, greenlift trains on your recorded runs;',
     '- an artifact that passes every evaluation gate becomes active without asking;',
     '- it is rolled back on a revert, a confirmed regression, or acceptance below its floor.',
-    'Turn it off with /relais-learning off. Undo one promotion with relais rollback.',
+    'Turn it off with /greenlift-learning off. Undo one promotion with greenlift rollback.',
   ].join('\n')
 }
 
-// `/relais-learning on|off`: records or removes the envelope.
+// `/greenlift-learning on|off`: records or removes the envelope.
 export async function learningCommand(fx: Fx, store: Store, args = ''): Promise<string> {
   const session = await fx.session.id()
   const by = `the person in Claude Code session ${session}`
@@ -138,11 +138,11 @@ export async function learningCommand(fx: Fx, store: Store, args = ''): Promise<
   const failed = (result: any) => String(result?.stderr ?? '').trim().slice(0, 600)
   const arg = args.trim()
   if (arg === 'off') {
-    const result = await run(['relais', 'native', 'learning-envelope', '--off', '--by', by, '--source', 'plugin-ask'])
-    if (result?.exitCode !== 0) return `relais could not turn automatic promotion off (exit ${result?.exitCode}): ${failed(result)}.`
-    return 'Automatic promotion is off: a passing artifact waits for `relais promote`, until you run /relais-learning on.'
+    const result = await run(['greenlift', 'native', 'learning-envelope', '--off', '--by', by, '--source', 'plugin-ask'])
+    if (result?.exitCode !== 0) return `greenlift could not turn automatic promotion off (exit ${result?.exitCode}): ${failed(result)}.`
+    return 'Automatic promotion is off: a passing artifact waits for `greenlift promote`, until you run /greenlift-learning on.'
   }
-  if (arg !== 'on' && arg !== '') return 'Usage: /relais-learning on | off'
+  if (arg !== 'on' && arg !== '') return 'Usage: /greenlift-learning on | off'
   let answer: string | undefined
   try {
     answer = await fx.ui.ask(learningQuestion(), [NOT_NOW, LEARNING_YES])
@@ -150,7 +150,7 @@ export async function learningCommand(fx: Fx, store: Store, args = ''): Promise<
     answer = undefined
   }
   if (answer !== LEARNING_YES) return 'Automatic promotion was not granted. Nothing was written.'
-  const result = await run(['relais', 'native', 'learning-envelope', '--by', by, '--source', 'plugin-ask'])
-  if (result?.exitCode !== 0) return `relais could not record the envelope (exit ${result?.exitCode}): ${failed(result)}. Nothing was granted.`
-  return 'Automatic promotion granted. Turn it off with /relais-learning off.'
+  const result = await run(['greenlift', 'native', 'learning-envelope', '--by', by, '--source', 'plugin-ask'])
+  if (result?.exitCode !== 0) return `greenlift could not record the envelope (exit ${result?.exitCode}): ${failed(result)}. Nothing was granted.`
+  return 'Automatic promotion granted. Turn it off with /greenlift-learning off.'
 }

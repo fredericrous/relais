@@ -1,11 +1,11 @@
 #!/bin/sh
-# Install the relais binary. Nothing else.
+# Install the greenlift binary. Nothing else.
 #
 #   curl -fsSL https://raw.githubusercontent.com/fredericrous/relais/main/install/install.sh | sh
 #
 # It downloads a checksum-verified binary, puts it on your PATH, and tells you
 # what to run next. Nothing else: it writes no policy, grants no trust and
-# starts no coordinator. That restraint is the point — relais launches
+# starts no coordinator. That restraint is the point — greenlift launches
 # models with your credentials, and an installer that armed anything on first
 # contact with your machine would contradict the guarantee on its way in.
 #
@@ -16,8 +16,8 @@ set -eu
 REPO="fredericrous/relais"
 # `$HOME/.local/bin` by default: the conventional per-user location, already on
 # PATH in most shells, and writable without sudo.
-BIN_DIR="${RELAIS_BIN_DIR:-$HOME/.local/bin}"
-VERSION="${RELAIS_VERSION:-latest}"
+BIN_DIR="${GREENLIFT_BIN_DIR:-$HOME/.local/bin}"
+VERSION="${GREENLIFT_VERSION:-latest}"
 
 RED='\033[31m'; GREEN='\033[32m'; YELLOW='\033[33m'; OFF='\033[0m'
 if [ -n "${NO_COLOR:-}" ] || [ ! -t 1 ]; then RED=''; GREEN=''; YELLOW=''; OFF=''; fi
@@ -88,16 +88,22 @@ resolve_version() {
     # handing you a tarball full of HTML.
     tag=$(fetch "https://api.github.com/repos/$REPO/releases/latest" \
         | sed -n 's/.*"tag_name" *: *"\([^"]*\)".*/\1/p' | head -n 1)
-    [ -n "$tag" ] || die "could not determine the latest release (rate limited? set RELAIS_VERSION=vX.Y.Z)"
+    [ -n "$tag" ] || die "could not determine the latest release (rate limited? set GREENLIFT_VERSION=vX.Y.Z)"
     echo "${tag#v}"
 }
 
 main() {
-    printf '\n  relais installer\n\n'
+    printf '\n  greenlift installer\n\n'
 
     t=$(target)
     v=$(resolve_version)
-    name="relais-${v}-${t}"
+    # Releases before 0.126.0 shipped as relais, under relais's archive
+    # names: this installer cannot fetch them.
+    case "$v" in
+        0.[0-9].*|0.[0-9][0-9].*|0.1[01][0-9].*|0.12[0-5].*)
+            die "v$v predates the rename and ships as relais: curl -fsSL https://raw.githubusercontent.com/$REPO/v$v/install/install.sh | RELAIS_VERSION=v$v sh" ;;
+    esac
+    name="greenlift-${v}-${t}"
     base="https://github.com/$REPO/releases/download/v${v}"
 
     say "version:  $v"
@@ -122,9 +128,9 @@ main() {
     # no sha256 tool, no matching entry — each of them means nobody
     # checked what is about to run with your credentials, and the comment
     # above would otherwise be describing something the code does not do.
-    # RELAIS_SKIP_CHECKSUM=1 is the explicit, typed-out way to say "I
+    # GREENLIFT_SKIP_CHECKSUM=1 is the explicit, typed-out way to say "I
     # accept an unverified binary"; there is no implicit one.
-    skip_checksum="${RELAIS_SKIP_CHECKSUM:-}"
+    skip_checksum="${GREENLIFT_SKIP_CHECKSUM:-}"
     if fetch_to "$base/SHA256SUMS" "$tmp/SHA256SUMS" 2> /dev/null; then
         if command -v sha256sum > /dev/null 2>&1; then
             got=$(sha256sum "$tmp/${name}.tar.gz" | cut -d' ' -f1)
@@ -141,50 +147,61 @@ main() {
     got      $got"
             ok "checksum verified"
         elif [ "$skip_checksum" = "1" ]; then
-            warn "no sha256 tool found — installing UNVERIFIED because RELAIS_SKIP_CHECKSUM=1"
+            warn "no sha256 tool found — installing UNVERIFIED because GREENLIFT_SKIP_CHECKSUM=1"
         else
             die "no sha256 tool found (install coreutils or perl) — refusing to install an
-    unverified binary. Set RELAIS_SKIP_CHECKSUM=1 to accept that risk deliberately."
+    unverified binary. Set GREENLIFT_SKIP_CHECKSUM=1 to accept that risk deliberately."
         fi
     elif [ "$skip_checksum" = "1" ]; then
-        warn "no SHA256SUMS for this release — installing UNVERIFIED because RELAIS_SKIP_CHECKSUM=1"
+        warn "no SHA256SUMS for this release — installing UNVERIFIED because GREENLIFT_SKIP_CHECKSUM=1"
     else
         die "no SHA256SUMS published for this release — refusing to install an unverified
-    binary. Set RELAIS_SKIP_CHECKSUM=1 to accept that risk deliberately."
+    binary. Set GREENLIFT_SKIP_CHECKSUM=1 to accept that risk deliberately."
     fi
 
     tar xzf "$tmp/${name}.tar.gz" -C "$tmp"
     # Whether this is an upgrade decides what to say at the end: the
     # first-install steps are wrong advice the second time.
     upgrading=0
-    [ -x "$BIN_DIR/relais" ] && upgrading=1
+    [ -x "$BIN_DIR/greenlift" ] && upgrading=1
     mkdir -p "$BIN_DIR"
     # Write to a temporary name and rename over the destination: replacing a
     # RUNNING binary in place fails on some platforms, and rename is atomic, so
-    # a half-copied relais never exists.
-    [ -f "$tmp/$name/relais" ] || die "$name archive holds no relais binary"
-    cp "$tmp/$name/relais" "$BIN_DIR/.relais.new"
-    chmod 755 "$BIN_DIR/.relais.new"
-    mv "$BIN_DIR/.relais.new" "$BIN_DIR/relais"
-    ok "installed $BIN_DIR/relais"
+    # a half-copied greenlift never exists.
+    [ -f "$tmp/$name/greenlift" ] || die "$name archive holds no greenlift binary"
+    cp "$tmp/$name/greenlift" "$BIN_DIR/.greenlift.new"
+    chmod 755 "$BIN_DIR/.greenlift.new"
+    mv "$BIN_DIR/.greenlift.new" "$BIN_DIR/greenlift"
+    ok "installed $BIN_DIR/greenlift"
 
     printf '\n'
     case ":$PATH:" in
         *":$BIN_DIR:"*) ;;
-        *) warn "$BIN_DIR is not on your PATH — add it, or the /relais skill will report the binary as missing" ;;
+        *) warn "$BIN_DIR is not on your PATH — add it, or the /greenlift skill will report the binary as missing" ;;
     esac
 
+    # A machine relais ran on keeps its history under relais's names until
+    # `greenlift migrate` moves it; any other command run first makes a fresh
+    # greenlift directory, which migrate then refuses to move into.
+    if [ -d "$HOME/.local/state/relais" ] && [ ! -L "$HOME/.local/state/relais" ] \
+        && [ ! -e "$HOME/.local/state/greenlift" ]; then
+        printf '  relais ran on this machine. Before any other greenlift command:\n\n'
+        printf '    relais orchestrator stop\n'
+        printf '    greenlift migrate --dry-run           # the steps, and what refuses\n'
+        printf '    greenlift migrate\n\n'
+        return
+    fi
     if [ "$upgrading" -eq 1 ]; then
         printf '  Upgraded. Runs already in the ledger stay readable; a trust grant in\n'
         printf '  machine.toml is bound to the policy, not to the binary, so it holds.\n\n'
         return
     fi
     printf '  Nothing runs yet, on purpose. In a repository:\n\n'
-    printf '    relais doctor                      # what is installed and what is missing\n'
-    printf '    relais init                        # write relais.toml, then commit it\n'
-    printf '    relais plan --task task.json       # the route, and the trust grant to paste\n\n'
+    printf '    greenlift doctor                      # what is installed and what is missing\n'
+    printf '    greenlift init                        # write greenlift.toml, then commit it\n'
+    printf '    greenlift plan --task task.json       # the route, and the trust grant to paste\n\n'
     printf '  The trust grant and the worker permission allowlist live in\n'
-    printf '  ~/.config/relais/machine.toml — see the README.\n\n'
+    printf '  ~/.config/greenlift/machine.toml — see the README.\n\n'
 }
 
 main "$@"

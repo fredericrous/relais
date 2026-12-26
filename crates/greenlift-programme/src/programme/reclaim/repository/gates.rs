@@ -201,7 +201,7 @@ pub(super) fn exclude_is_plain(path: &Path) -> Result<(), Stay> {
         let own = text
             .lines()
             .map(str::trim)
-            .any(|line| !line.is_empty() && !line.starts_with('#') && line != ".relais/");
+            .any(|line| !line.is_empty() && !line.starts_with('#') && line != ".greenlift/");
         if own {
             return kept(format!(".git/info/{name} was edited"));
         }

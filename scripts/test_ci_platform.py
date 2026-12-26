@@ -46,8 +46,8 @@ class Touched(unittest.TestCase):
         self.repo = self.tmp.name
         git(self.repo, "init", "-q", "-b", "main")
         write(self.repo, "README.md", "hello\n")
-        write(self.repo, "crates/relais/src/ipc.rs", "#[cfg(unix)]\nfn a() {}\n")
-        write(self.repo, "crates/relais/src/plain.rs", "fn b() {}\n")
+        write(self.repo, "crates/greenlift/src/ipc.rs", "#[cfg(unix)]\nfn a() {}\n")
+        write(self.repo, "crates/greenlift/src/plain.rs", "fn b() {}\n")
         git(self.repo, "add", "-A")
         git(self.repo, "commit", "-q", "-m", "base")
         self.base = git(self.repo, "rev-parse", "HEAD")
@@ -72,14 +72,14 @@ class Touched(unittest.TestCase):
         self.assertEqual(self.verdict()[0], "false")
 
     def test_a_portable_source_file_is_not_platform_code(self):
-        self.change("crates/relais/src/plain.rs", "fn b() { let _ = 1; }\n")
+        self.change("crates/greenlift/src/plain.rs", "fn b() { let _ = 1; }\n")
         self.assertEqual(self.verdict()[0], "false")
 
     def test_a_cfg_gated_source_file_is_platform_code(self):
-        self.change("crates/relais/src/ipc.rs", "#[cfg(unix)]\nfn a() { }\n")
+        self.change("crates/greenlift/src/ipc.rs", "#[cfg(unix)]\nfn a() { }\n")
         verdict, reasons = self.verdict()
         self.assertEqual(verdict, "true")
-        self.assertIn("crates/relais/src/ipc.rs: compiles per platform", reasons)
+        self.assertIn("crates/greenlift/src/ipc.rs: compiles per platform", reasons)
 
     def test_every_cfg_form_is_platform_code(self):
         forms = {
@@ -92,30 +92,30 @@ class Touched(unittest.TestCase):
         }
         for name, text in forms.items():
             with self.subTest(form=name):
-                self.change("crates/relais/src/plain.rs", text)
+                self.change("crates/greenlift/src/plain.rs", text)
                 verdict, reasons = self.verdict()
                 self.assertEqual(verdict, "true")
-                self.assertIn("crates/relais/src/plain.rs: compiles per platform", reasons)
+                self.assertIn("crates/greenlift/src/plain.rs: compiles per platform", reasons)
                 git(self.repo, "reset", "-q", "--hard", self.base)
 
     def test_a_cfg_that_names_no_platform_is_not_platform_code(self):
-        self.change("crates/relais/src/plain.rs", "#[cfg(test)]\nfn a() {}\n#[cfg(feature = \"x\")]\nfn b() {}\n")
+        self.change("crates/greenlift/src/plain.rs", "#[cfg(test)]\nfn a() {}\n#[cfg(feature = \"x\")]\nfn b() {}\n")
         self.assertEqual(self.verdict()[0], "false")
 
     def test_a_deleted_source_file_cannot_be_inspected_so_it_counts(self):
-        git(self.repo, "rm", "-q", "crates/relais/src/plain.rs")
+        git(self.repo, "rm", "-q", "crates/greenlift/src/plain.rs")
         git(self.repo, "commit", "-q", "-m", "delete")
         verdict, reasons = self.verdict()
         self.assertEqual(verdict, "true")
-        self.assertIn("crates/relais/src/plain.rs: deleted, cannot inspect", reasons)
+        self.assertIn("crates/greenlift/src/plain.rs: deleted, cannot inspect", reasons)
 
     def test_a_cfg_gated_test_is_not_platform_code(self):
-        self.change("crates/relais/tests/it/x.rs", "#[cfg(unix)]\n#[test]\nfn t() {}\n")
+        self.change("crates/greenlift/tests/it/x.rs", "#[cfg(unix)]\n#[test]\nfn t() {}\n")
         self.assertEqual(self.verdict()[0], "false")
 
     def test_build_inputs_are_platform_code(self):
         for path in [".github/workflows/ci.yaml", "scripts/x.sh", "Makefile",
-                     "Cargo.lock", "crates/relais/Cargo.toml", "install/install.sh"]:
+                     "Cargo.lock", "crates/greenlift/Cargo.toml", "install/install.sh"]:
             with self.subTest(path=path):
                 self.change(path, path + "\n")
                 self.assertEqual(self.verdict()[0], "true")

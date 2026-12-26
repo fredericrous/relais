@@ -1,4 +1,4 @@
-//! `relais report`'s "session routing" section (plan §5, "Spend
+//! `greenlift report`'s "session routing" section (plan §5, "Spend
 //! headline"): the total cost per completed task in routed sessions
 //! against held-out ones, priced from `[pricing]` at read time, with a
 //! cluster-bootstrap interval over sessions. Every figure is an
@@ -109,7 +109,7 @@ pub struct SessionRoutingReport {
     pub exploration: ExplorationReport,
 }
 
-/// The strata rows `relais report` prints: at most this many, then
+/// The strata rows `greenlift report` prints: at most this many, then
 /// `+N more`.
 pub const STRATA_SHOWN: usize = 5;
 
@@ -499,7 +499,7 @@ fn unknown_cost(unpriced: &[String]) -> String {
 }
 
 impl SessionRoutingReport {
-    /// The section as `relais report` prints it.
+    /// The section as `greenlift report` prints it.
     pub fn render(&self) -> String {
         let version = if self.pricing_version.is_empty() {
             "no [pricing] table".to_string()

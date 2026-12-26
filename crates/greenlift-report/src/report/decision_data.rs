@@ -1,7 +1,7 @@
-//! What the decision label rule has collected so far, as `relais report`
+//! What the decision label rule has collected so far, as `greenlift report`
 //! prints it (orchestrator-decides plan, 4c): yes and no counts by label
 //! source, the projected date of the training floor, and how far the
-//! orchestrator's reported reverts and the ones relais detects in git agree.
+//! orchestrator's reported reverts and the ones greenlift detects in git agree.
 //!
 //! The arithmetic is pure and takes already-read values; [`decision_labels`]
 //! is the one function that touches the ledger.
@@ -75,7 +75,7 @@ pub struct FloorProjection {
     pub reached: bool,
 }
 
-/// Everything `relais report` says about decision labels.
+/// Everything `greenlift report` says about decision labels.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct DecisionLabels {
     pub label_policy_version: u32,
@@ -213,7 +213,7 @@ fn instant(what: &str, stamp: &str) -> Result<DateTime<Utc>, LedgerError> {
 }
 
 /// Agreement and coverage between the orchestrator's reported reverts and
-/// the ones relais detected, both over distinct tasks. A `cli` or
+/// the ones greenlift detected, both over distinct tasks. A `cli` or
 /// source-less row is in neither.
 ///
 /// - agreement: tasks with both an orchestrator and a detected revert, over
@@ -291,7 +291,7 @@ pub fn decision_labels(ledger: &Ledger, now: DateTime<Utc>) -> Result<DecisionLa
 }
 
 impl DecisionLabels {
-    /// The lines `relais report` prints.
+    /// The lines `greenlift report` prints.
     pub fn lines(&self) -> String {
         let mut out = format!(
             "decision labels (policy v{}), yes / no by label source:\n",

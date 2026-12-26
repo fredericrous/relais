@@ -2,7 +2,7 @@
 //! a store was asked for its commit, so a test can tell a cache hit from a
 //! fetch and count the questions a preflight puts to the store.
 //!
-//! Compiled only under `cfg(test)` or the `testing` feature, which relais
+//! Compiled only under `cfg(test)` or the `testing` feature, which greenlift
 //! enables from its dev-dependencies, so a release build has no counter.
 
 use std::collections::HashMap;

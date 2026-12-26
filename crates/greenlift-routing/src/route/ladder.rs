@@ -384,11 +384,11 @@ fn repair_effort_held(
 }
 
 /// The models a repair COULD run at with its effort held: every configured
-/// tier's model with a configured effort and an unknown order. What `relais
+/// tier's model with a configured effort and an unknown order. What `greenlift
 /// doctor` reports. Doctor has no task and no budget, and a repair runs at
 /// the initial rung's tier — which a risk floor can make any configured
 /// tier — so this is a superset of one run's [`Ladder::held`], the models
-/// `relais plan` names for that run's own ladder.
+/// `greenlift plan` names for that run's own ladder.
 pub fn held_repair_models(
     models: &BTreeMap<Tier, ModelProfile>,
     catalogs: &EffortCatalogs,
@@ -412,13 +412,13 @@ pub fn held_repair_models(
     held
 }
 
-/// The line `relais plan` prints on stderr for each model THIS run's ladder
+/// The line `greenlift plan` prints on stderr for each model THIS run's ladder
 /// holds ([`Ladder::held`]).
 pub fn held_text(model: &str) -> String {
     format!("repair effort held: effort order unknown for {model}")
 }
 
-/// The line `relais doctor` adds to its effort finding: conditional, because
+/// The line `greenlift doctor` adds to its effort finding: conditional, because
 /// doctor has no task or budget and names the models a repair COULD run at
 /// held ([`held_repair_models`]), not the ones a run's ladder holds.
 pub fn held_would_text(models: &[String]) -> String {

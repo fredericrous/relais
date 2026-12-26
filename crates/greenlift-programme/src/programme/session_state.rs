@@ -1,7 +1,7 @@
 //! A session's own state, written by its hooks (fleet-orchestrator t26).
 //!
-//! The relais plugin appends one JSON line per change to
-//! `<relais state>/sessions/<session>.state`: `working`, `idle`, `waiting`
+//! The greenlift plugin appends one JSON line per change to
+//! `<greenlift state>/sessions/<session>.state`: `working`, `idle`, `waiting`
 //! (with its kind) or `ended`, each with the session's pid, its process
 //! start, cwd and entrypoint, and whether that process had a controlling
 //! terminal (`tty`, fleet-orchestrator t31). [`marker`] reads the last line; `watch`
@@ -314,7 +314,7 @@ pub struct Record {
     /// The session's name and when it was set (unix milliseconds); `None`
     /// for a line written before t54, or for an unnamed session.
     /// `name_since` is meaningful only when `name` is set. A reader other
-    /// than this module (greenbelay) reads both through `relais find-session
+    /// than this module (greenbelay) reads both through `greenlift find-session
     /// --json`, not from the file.
     pub name: Option<String>,
     pub name_since: Option<i64>,

@@ -1,6 +1,6 @@
 [package]
 name = "greenlift-admission"
-description = "The host-scheduling layer of relais: admission (leases, slots, orphan fencing), task workspaces and holdouts"
+description = "The host-scheduling layer of greenlift: admission (leases, slots, orphan fencing), task workspaces and holdouts"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,7 +9,7 @@ repository.workspace = true
 authors.workspace = true
 publish = false
 
-# Every dependency below is one `crates/relais` already argues in its own
+# Every dependency below is one `crates/greenlift` already argues in its own
 # manifest and already compiles (same version, same features), so nothing new
 # enters the resolved tree by this cut; each line says what the moved modules
 # use it for.
@@ -37,7 +37,7 @@ greenlift-core = { path = "../greenlift-core", features = ["testing"] }
 
 [features]
 default = []
-# The holdout fetch counter, for the tests of the crate above (relais's
+# The holdout fetch counter, for the tests of the crate above (greenlift's
 # runner holdout tests); never enabled in a release build.
 testing = []
 

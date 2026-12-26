@@ -1,6 +1,6 @@
 [package]
 name = "greenlift-programme"
-description = "Programme maps for relais: parse, claim, drive, launch and watch the tickets of docs/programmes"
+description = "Programme maps for greenlift: parse, claim, drive, launch and watch the tickets of docs/programmes"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -16,11 +16,11 @@ greenlift-core = { path = "../greenlift-core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.8"
-# Timestamps; same version and features as relais, nothing new pulled.
+# Timestamps; same version and features as greenlift, nothing new pulled.
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
 # Draws the two words of a ticket id and the nonce of its reservation commit.
 # Why not the rungs above: std has no seeded generator, and the draw must be
-# reproducible under RELAIS_ID_SEED. rand 0.9.5 and its chacha/getrandom tree
+# reproducible under GREENLIFT_ID_SEED. rand 0.9.5 and its chacha/getrandom tree
 # are already in Cargo.lock (no build script of its own, steady releases);
 # if it is abandoned, the draw is thirty lines of splitmix to own instead.
 rand = { version = "0.9", default-features = false, features = ["std", "std_rng", "os_rng"] }

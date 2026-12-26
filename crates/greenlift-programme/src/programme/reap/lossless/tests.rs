@@ -172,7 +172,7 @@ fn a_clean_pushed_idle_worktree_is_removed_and_its_branch_stays() {
     );
     assert!(!copy.path().join("node_modules").exists());
     let log = std::fs::read_to_string(f.sweep.join("removed.jsonl")).expect("log");
-    assert!(log.contains("relais-lossless"), "{log}");
+    assert!(log.contains("greenlift-lossless"), "{log}");
 }
 
 #[test]

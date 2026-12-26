@@ -354,7 +354,8 @@ mod tests {
     use super::*;
 
     fn scratch(name: &str) -> PathBuf {
-        let path = std::env::temp_dir().join(format!("relais-bumps-{name}-{}", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("greenlift-bumps-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&path); // a scratch dir that may not exist yet
         std::fs::create_dir_all(&path).expect("scratch");
         path

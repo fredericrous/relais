@@ -7,7 +7,7 @@
 ignore = [
     # RUSTSEC-2026-0543: chrono is unmaintained. The advisory is
     # informational, with no patched version ("all versions are
-    # affected"), so no bump clears it. relais uses chrono for timestamps
+    # affected"), so no bump clears it. greenlift uses chrono for timestamps
     # only (now, RFC 3339, dates, durations), across eight crates. The
     # way out is a move to `jiff` (or `time`), and then this line goes.
     # holds-until: 2027-03-10 — recheck the advisory and the migration,

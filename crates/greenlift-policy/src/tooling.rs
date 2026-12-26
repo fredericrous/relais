@@ -82,7 +82,7 @@ pub(crate) fn probe_integrations_in(repo: &RepoPolicy, path: &std::ffi::OsStr) -
 
 /// Where this machine's `PATH` holds `bin` in some form that is not a
 /// runnable file (a dangling link, a directory), if it does: a broken
-/// install, which `relais doctor` and the run probe both name as found.
+/// install, which `greenlift doctor` and the run probe both name as found.
 /// `None` when `bin` resolves as a file, or when nothing of that name is
 /// there at all.
 pub fn not_runnable_on_path(bin: &str) -> Option<PathBuf> {
@@ -111,11 +111,11 @@ fn found_in_any_form(bin: &str, dirs: &[PathBuf], extensions: &[String]) -> Opti
 }
 
 /// The one sentence for a required integration whose binary is found but is
-/// not a runnable file: the run's blocker and `relais doctor` print it alike.
+/// not a runnable file: the run's blocker and `greenlift doctor` print it alike.
 pub fn not_runnable_detail(name: &str, bin: &str, found: &Path) -> String {
     format!(
         "required integration `{name}` is found at `{}` but it is not a runnable file; \
-         reinstall `{bin}`, or set [integrations] {name} = \"optional\" in relais.toml",
+         reinstall `{bin}`, or set [integrations] {name} = \"optional\" in greenlift.toml",
         found.display()
     )
 }
@@ -126,17 +126,17 @@ fn missing_integration_detail(name: &str, bin: &str, declared_bin: Option<&str>)
         return match declared_bin {
             Some(declared) => format!(
                 "required integration `{TOPO_KEY}` (binary `{bin}`) is not available on PATH; \
-                 install `{declared}`, or set [integrations] {TOPO_KEY} = \"optional\" in relais.toml"
+                 install `{declared}`, or set [integrations] {TOPO_KEY} = \"optional\" in greenlift.toml"
             ),
             None => format!(
                 "required integration `{TOPO_KEY}` is not available on PATH; \
-                 install {bin}, or set [integrations] {TOPO_KEY} = \"optional\" in relais.toml"
+                 install {bin}, or set [integrations] {TOPO_KEY} = \"optional\" in greenlift.toml"
             ),
         };
     }
     format!(
         "required integration `{name}` is not available on PATH; \
-         set [integrations] {name} = \"optional\" in relais.toml \
+         set [integrations] {name} = \"optional\" in greenlift.toml \
          to run without it"
     )
 }
@@ -386,7 +386,7 @@ mod tests {
         assert_eq!(
             blocker.detail,
             "required integration `greentopo` is not available on PATH; \
-             install greentopo, or set [integrations] greentopo = \"optional\" in relais.toml"
+             install greentopo, or set [integrations] greentopo = \"optional\" in greenlift.toml"
         );
         assert!(!blocker.detail.contains("aval"), "{}", blocker.detail);
 
@@ -417,7 +417,7 @@ mod tests {
             format!(
                 "required integration `greentopo` is found at `{}` but it is not a runnable \
                  file; reinstall `greentopo`, or set [integrations] greentopo = \"optional\" in \
-                 relais.toml",
+                 greenlift.toml",
                 dir.join("greentopo").display()
             )
         );
@@ -454,7 +454,7 @@ mod tests {
                 format!(
                     "required integration `greentopo` is found at `{}` but it is not a runnable \
                      file; reinstall `{bin}`, or set [integrations] greentopo = \"optional\" in \
-                     relais.toml",
+                     greenlift.toml",
                     link.display()
                 ),
                 "bin {bin}"
@@ -519,31 +519,31 @@ mod tests {
         assert_eq!(
             missing_integration_detail(TOPO_KEY, "/opt/x/topo", Some("/opt/x/topo")),
             "required integration `greentopo` (binary `/opt/x/topo`) is not available on PATH; \
-             install `/opt/x/topo`, or set [integrations] greentopo = \"optional\" in relais.toml"
+             install `/opt/x/topo`, or set [integrations] greentopo = \"optional\" in greenlift.toml"
         );
     }
 
     #[test]
     fn a_declared_bin_wins_over_the_default() {
         let policy = RepoPolicy::from_toml_str(
-            "schema_version = 1\n[integrations]\ngreentopo = { mode = \"required\", bin = \"relais-test-no-such-bin\" }\n",
+            "schema_version = 1\n[integrations]\ngreentopo = { mode = \"required\", bin = \"greenlift-test-no-such-bin\" }\n",
         )
         .unwrap();
         let blockers = probe_integrations(&policy);
         let [blocker] = blockers.as_slice() else {
             panic!("{blockers:?}")
         };
-        assert!(blocker.detail.contains("relais-test-no-such-bin"));
+        assert!(blocker.detail.contains("greenlift-test-no-such-bin"));
     }
 
     /// A name no machine has on PATH is missing; the interpreter running
     /// this test is not.
     #[test]
     fn a_binary_is_missing_when_no_path_entry_holds_it() {
-        assert!(!binary_available("relais-no-such-binary-4f3a"));
-        assert!(integration_version("relais-no-such-binary-4f3a").is_none());
+        assert!(!binary_available("greenlift-no-such-binary-4f3a"));
+        assert!(integration_version("greenlift-no-such-binary-4f3a").is_none());
         assert!(matches!(
-            program_version("relais-no-such-binary-4f3a", None),
+            program_version("greenlift-no-such-binary-4f3a", None),
             Err(VersionUnknown::NotOnPath { .. })
         ));
     }

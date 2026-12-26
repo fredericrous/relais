@@ -1,6 +1,6 @@
 [package]
 name = "greenlift-ports"
-description = "The port traits of relais and the values they name: what application code depends on instead of an adapter"
+description = "The port traits of greenlift and the values they name: what application code depends on instead of an adapter"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

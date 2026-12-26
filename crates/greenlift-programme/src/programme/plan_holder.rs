@@ -2,7 +2,7 @@
 //! `prog/<slug>/<id>` (decisions ADR-0091). The in-flight question belongs to
 //! greenbelay's board (ADR-0075): this module asks it once, in its own
 //! process group and under one deadline, and reads the answer. The board's
-//! `--json` is the only contract; relais filters the entries itself, so a
+//! `--json` is the only contract; greenlift filters the entries itself, so a
 //! greenbelay that ignores `--ticket` never makes a false hold.
 //!
 //! [`ask_board`] runs the process; [`parse_board`] and [`holders_of`] are the
@@ -31,7 +31,7 @@ const PIPE_DRAIN: Duration = Duration::from_secs(2);
 
 const POLL: Duration = Duration::from_millis(10);
 
-/// The deadline `RELAIS_BOARD_TIMEOUT` (seconds) asks for, and the warning a
+/// The deadline `GREENLIFT_BOARD_TIMEOUT` (seconds) asks for, and the warning a
 /// bad value earns: it then falls back to [`DEFAULT_BOARD_TIMEOUT`].
 pub fn board_timeout(setting: Option<&str>) -> (Duration, Option<String>) {
     let Some(text) = setting.map(str::trim).filter(|text| !text.is_empty()) else {
@@ -47,7 +47,7 @@ pub fn board_timeout(setting: Option<&str>) -> (Duration, Option<String>) {
         None => (
             DEFAULT_BOARD_TIMEOUT,
             Some(format!(
-                "RELAIS_BOARD_TIMEOUT={text} is not a positive number of seconds; using {}",
+                "GREENLIFT_BOARD_TIMEOUT={text} is not a positive number of seconds; using {}",
                 DEFAULT_BOARD_TIMEOUT.as_secs()
             )),
         ),
@@ -84,7 +84,7 @@ impl std::fmt::Display for CouldNotAsk {
             Self::Exit(None) => write!(formatter, "greenbelay was killed by a signal"),
             Self::Deadline(timeout) => write!(
                 formatter,
-                "no answer within {} s (RELAIS_BOARD_TIMEOUT)",
+                "no answer within {} s (GREENLIFT_BOARD_TIMEOUT)",
                 timeout.as_secs_f64()
             ),
             Self::Unreadable(detail) => write!(formatter, "its answer did not read: {detail}"),

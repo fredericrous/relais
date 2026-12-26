@@ -1,14 +1,14 @@
-//! How relais names the native agents it asks the plugin to spawn, and
-//! what the plugin sets on the `relais run` it starts. Pure.
+//! How greenlift names the native agents it asks the plugin to spawn, and
+//! what the plugin sets on the `greenlift run` it starts. Pure.
 
 use crate::protocol::AgentKind;
 
 /// The agent definition a native dispatch runs as:
-/// `relais-<kind>-<model>-<effort>`, with the effort `default` when the
+/// `greenlift-<kind>-<model>-<effort>`, with the effort `default` when the
 /// route chose none.
 pub fn agent_type(kind: AgentKind, model: &str, effort: Option<&str>) -> String {
     format!(
-        "relais-{}-{model}-{}",
+        "greenlift-{}-{model}-{}",
         kind_word(kind),
         effort.unwrap_or("default")
     )
@@ -28,12 +28,12 @@ pub fn kind_word(kind: AgentKind) -> &'static str {
     }
 }
 
-/// The name the relais plugin gives an agent definition it ships.
+/// The name the greenlift plugin gives an agent definition it ships.
 pub fn plugin_agent_type(agent_type: &str) -> String {
-    format!("relais:{agent_type}")
+    format!("greenlift:{agent_type}")
 }
 
-/// What the plugin sets on the `relais run` it starts.
+/// What the plugin sets on the `greenlift run` it starts.
 pub const MOD_HOST: &str = "claude-code-mod";
 
 /// The Claude Code versions the plugin is tested against, as `claude
@@ -83,18 +83,18 @@ pub fn unsupported_claude_code_because(
             (None, None) => "unknown (`claude --version` printed nothing)".to_string(),
         };
         format!(
-            "the relais plugin supports Claude Code {SUPPORTED_CLAUDE_CODE}; installed: {shown}"
+            "the greenlift plugin supports Claude Code {SUPPORTED_CLAUDE_CODE}; installed: {shown}"
         )
     })
 }
 
-/// What a `relais run` knows about how it was started.
+/// What a `greenlift run` knows about how it was started.
 #[derive(Debug, Clone, Copy)]
 pub struct RunOrigin<'a> {
     pub protocol: bool,
-    /// The value of `RELAIS_HOST`.
+    /// The value of `GREENLIFT_HOST`.
     pub host: Option<&'a str>,
-    /// The value of `RELAIS_PERMISSION_MODE`: the plugin's session mode.
+    /// The value of `GREENLIFT_PERMISSION_MODE`: the plugin's session mode.
     pub permission_mode: Option<&'a str>,
 }
 
@@ -106,7 +106,7 @@ impl RunOrigin<'_> {
     }
 }
 
-/// The value of `RELAIS_PERMISSION_MODE` the plugin sets in a session whose
+/// The value of `GREENLIFT_PERMISSION_MODE` the plugin sets in a session whose
 /// Claude Code permission mode bypasses permissions.
 const BYPASS_PERMISSION_MODE: &str = "bypassPermissions";
 
@@ -117,41 +117,41 @@ pub fn bypass_session(host: Option<&str>, permission_mode: Option<&str>) -> bool
     host == Some(MOD_HOST) && permission_mode == Some(BYPASS_PERMISSION_MODE)
 }
 
-/// Why a `relais run` started outside the relais plugin is refused, if it
+/// Why a `greenlift run` started outside the greenlift plugin is refused, if it
 /// is. A guard against mistakes, not a security boundary.
 pub fn origin_refusal(origin: &RunOrigin<'_>) -> Option<String> {
     let from_the_plugin = origin.protocol && origin.host == Some(MOD_HOST);
     (!from_the_plugin).then(|| {
-        "relais run starts from Claude Code with the relais plugin: use /relais, or the \
-         relais tool, in an interactive session"
+        "greenlift run starts from Claude Code with the greenlift plugin: use /greenlift, or the \
+         greenlift tool, in an interactive session"
             .to_string()
     })
 }
 
-/// Why a `relais run` is refused for the session it names, given how long
+/// Why a `greenlift run` is refused for the session it names, given how long
 /// ago the plugin of that session last said hello, if it ever did.
 pub fn hello_refusal(age: Option<std::time::Duration>) -> Option<String> {
     let recent = age.is_some_and(|age| age < HELLO_FRESH);
     (!recent).then(|| {
         format!(
-            "the relais plugin of this session has not said hello within {}s: start runs from \
-             Claude Code with the relais plugin",
+            "the greenlift plugin of this session has not said hello within {}s: start runs from \
+             Claude Code with the greenlift plugin",
             HELLO_FRESH.as_secs()
         )
     })
 }
 
-/// The models relais ships agent definitions for. `haiku` has no effort
+/// The models greenlift ships agent definitions for. `haiku` has no effort
 /// levels, so it ships only the default.
 const MODELS: [&str; 4] = ["haiku", "sonnet", "opus", "fable"];
 
 /// The efforts every model but `haiku` ships besides its default.
 const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
-/// The kinds of agent relais ships definitions for.
+/// The kinds of agent greenlift ships definitions for.
 const KINDS: [AgentKind; 3] = [AgentKind::Worker, AgentKind::Reviewer, AgentKind::Planner];
 
-/// Every (model, effort) relais ships a definition for, the same for every
+/// Every (model, effort) greenlift ships a definition for, the same for every
 /// kind, in install order; `None` is the model's default effort.
 fn model_efforts() -> Vec<(String, Option<String>)> {
     let mut pairs = Vec::new();
@@ -168,7 +168,7 @@ fn model_efforts() -> Vec<(String, Option<String>)> {
     pairs
 }
 
-/// Every (kind, model, effort) relais ships a native agent definition for.
+/// Every (kind, model, effort) greenlift ships a native agent definition for.
 pub fn agent_types() -> Vec<(AgentKind, String, Option<String>)> {
     KINDS
         .into_iter()
@@ -190,7 +190,7 @@ pub fn worker_agent_types() -> Vec<(String, Option<String>)> {
         .collect()
 }
 
-/// Whether relais ships a definition of this kind for this (model, effort).
+/// Whether greenlift ships a definition of this kind for this (model, effort).
 pub fn has_definition(kind: AgentKind, model: &str, effort: Option<&str>) -> bool {
     agent_types()
         .iter()
@@ -205,11 +205,11 @@ mod tests {
     fn a_worker_agent_type_names_its_model_and_effort() {
         assert_eq!(
             worker_agent_type("sonnet", Some("medium")),
-            "relais-worker-sonnet-medium"
+            "greenlift-worker-sonnet-medium"
         );
         assert_eq!(
             worker_agent_type("haiku", None),
-            "relais-worker-haiku-default"
+            "greenlift-worker-haiku-default"
         );
     }
 
@@ -230,11 +230,11 @@ mod tests {
     fn an_agent_type_names_its_kind_model_and_effort() {
         assert_eq!(
             agent_type(AgentKind::Reviewer, "opus", Some("high")),
-            "relais-reviewer-opus-high"
+            "greenlift-reviewer-opus-high"
         );
         assert_eq!(
             agent_type(AgentKind::Planner, "haiku", None),
-            "relais-planner-haiku-default"
+            "greenlift-planner-haiku-default"
         );
     }
 
@@ -242,7 +242,7 @@ mod tests {
     fn the_plugin_names_its_agents_under_its_own_prefix() {
         assert_eq!(
             plugin_agent_type(&worker_agent_type("sonnet", Some("medium"))),
-            "relais:relais-worker-sonnet-medium"
+            "greenlift:greenlift-worker-sonnet-medium"
         );
     }
 
@@ -316,7 +316,7 @@ mod tests {
         for origin in refusals {
             let refusal = origin_refusal(&origin).expect("refused");
             assert!(refusal.contains("Claude Code"), "{refusal}");
-            assert!(refusal.contains("relais plugin"), "{refusal}");
+            assert!(refusal.contains("greenlift plugin"), "{refusal}");
         }
     }
 

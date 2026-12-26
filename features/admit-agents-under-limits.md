@@ -2,20 +2,20 @@
 id: admit-agents-under-limits
 code:
   - crates/greenlift-admission/src/admission/
-  - crates/relais/src/coordinator/
-  - crates/relais/src/hook/decide.rs
-  - crates/relais/src/hook/event.rs
-  - crates/relais/src/hook/gather.rs
-  - crates/relais/src/hook/mod.rs
-  - crates/relais/src/hook/pairing.rs
-  - crates/relais/src/hook/respond.rs
-  - crates/relais/src/cli/coordinator.rs:coordinator_status_command
-  - crates/relais/src/cli/coordinator.rs:coordinator_command
-  - crates/relais/src/cli/coordinator.rs:opt
-  - crates/relais/src/cli/doctor.rs:hook_command
-  - crates/relais/src/cli/doctor.rs:hook_respond_command
-  - crates/relais/src/cli/doctor.rs:print_hook_answer
-  - crates/relais/src/cli/doctor.rs:hook_respond
+  - crates/greenlift/src/coordinator/
+  - crates/greenlift/src/hook/decide.rs
+  - crates/greenlift/src/hook/event.rs
+  - crates/greenlift/src/hook/gather.rs
+  - crates/greenlift/src/hook/mod.rs
+  - crates/greenlift/src/hook/pairing.rs
+  - crates/greenlift/src/hook/respond.rs
+  - crates/greenlift/src/cli/coordinator.rs:coordinator_status_command
+  - crates/greenlift/src/cli/coordinator.rs:coordinator_command
+  - crates/greenlift/src/cli/coordinator.rs:opt
+  - crates/greenlift/src/cli/doctor.rs:hook_command
+  - crates/greenlift/src/cli/doctor.rs:hook_respond_command
+  - crates/greenlift/src/cli/doctor.rs:print_hook_answer
+  - crates/greenlift/src/cli/doctor.rs:hook_respond
   - crates/greenlift-verify/src/verify/heavy.rs
   - crates/greenlift-verify/src/verify/heavy/tests.rs
   - crates/greenlift-core/src/disk.rs
@@ -24,32 +24,32 @@ code:
 
 ## Scenarios
 
-### cli:relais hook
+### cli:greenlift hook
 
-**Trigger.** Claude Code runs the live hook and relais answers the payload on stdin.
+**Trigger.** Claude Code runs the live hook and greenlift answers the payload on stdin.
 **Outcome.** The payload is answered with an admit, queue or refuse decision on stdout.
 
-### cli:relais coordinator status
+### cli:greenlift coordinator status
 
 **Trigger.** A person asks for the sessions, runs, agent trees, queued work and limits in force.
 **Outcome.** The sessions, runs, agent trees, queued work and limits in force are shown.
 
-### cli:relais coordinator stop
+### cli:greenlift coordinator stop
 
 **Trigger.** A person asks the running coordinator to exit.
 **Outcome.** The coordinator exits and the next hook starts a new one.
 
-### hook:relais hook PreToolUse
+### hook:greenlift hook PreToolUse
 
 **Trigger.** A session asks to spawn an agent and the coordinator must admit, queue or refuse it.
 **Outcome.** The spawn is admitted, queued or refused against the limits.
 
-### hook:relais hook PostToolUse
+### hook:greenlift hook PostToolUse
 
 **Trigger.** An admitted spawn returns and the seat is bound to the agent it started.
 **Outcome.** The seat is bound to the agent the spawn started.
 
-### hook:relais hook SubagentStop
+### hook:greenlift hook SubagentStop
 
 **Trigger.** An agent ends and its seat is given back.
 **Outcome.** The agent's seat is given back and a queued spawn may start.
@@ -80,11 +80,11 @@ Admit, queue or refuse the agents and heavy commands of every Claude Code sessio
 
 After, per Scenario (the source of `depends_on`):
 
-- `cli:relais hook`: -
-- `cli:relais coordinator status`: -
-- `cli:relais coordinator stop`: -
-- `hook:relais hook PreToolUse`: -
-- `hook:relais hook PostToolUse`: -
-- `hook:relais hook SubagentStop`: -
+- `cli:greenlift hook`: -
+- `cli:greenlift coordinator status`: -
+- `cli:greenlift coordinator stop`: -
+- `hook:greenlift hook PreToolUse`: -
+- `hook:greenlift hook PostToolUse`: -
+- `hook:greenlift hook SubagentStop`: -
 - `native-dispatch-queued`: run-a-task-verified
 - `lost-worker-fenced`: run-a-task-verified

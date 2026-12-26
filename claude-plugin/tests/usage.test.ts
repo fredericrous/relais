@@ -15,7 +15,7 @@ const poll = async (engine: any) => {
   await settle(engine)
 }
 
-test('turn.complete of a relais agent adds its usage; another agent’s turn adds nothing', async ($: any, on: any) => {
+test('turn.complete of a greenlift agent adds its usage; another agent’s turn adds nothing', async ($: any, on: any) => {
   const engine = await spawned($, on)
   await $.turn.complete(turn('agent-1', { input_tokens: 100, output_tokens: 10 }))
   await $.turn.complete(turn('somebody-else', { input_tokens: 5000, output_tokens: 5000 }))
@@ -37,7 +37,7 @@ test('a status that leaves running ends the dispatch with one stopped, usage sum
   await poll(engine)
   const stopped = nativeCalls(engine.calls, 'stopped')
   expect(stopped.length).toBe(1)
-  expect(stopped[0].argv).toEqual(['relais', 'native', 'stopped', '--dispatch', 'd1'])
+  expect(stopped[0].argv).toEqual(['greenlift', 'native', 'stopped', '--dispatch', 'd1'])
   expect(stopped[0].payload).toEqual({
     agent: 'agent-1',
     status: 'completed',
@@ -84,7 +84,7 @@ test('a continue then a stale completed is no end until the repair’s first tur
   await poll(engine)
   const stopped = nativeCalls(engine.calls, 'stopped')
   expect(stopped.length).toBe(2)
-  expect(stopped[1].argv).toEqual(['relais', 'native', 'stopped', '--dispatch', 'd2'])
+  expect(stopped[1].argv).toEqual(['greenlift', 'native', 'stopped', '--dispatch', 'd2'])
   expect(stopped[1].payload.usage.input_tokens).toBe(7)
   expect(stopped[1].payload.answer).toBe('repaired')
   const sent = engine.calls.tool.filter((t: any) => t.tool === 'SendMessage')
@@ -112,7 +112,7 @@ test('a continue after a failed run is no end until the status moves', async ($:
   await poll(engine)
   const stopped = nativeCalls(engine.calls, 'stopped')
   expect(stopped.length).toBe(2)
-  expect(stopped[1].argv).toEqual(['relais', 'native', 'stopped', '--dispatch', 'd2'])
+  expect(stopped[1].argv).toEqual(['greenlift', 'native', 'stopped', '--dispatch', 'd2'])
   expect(stopped[1].payload.status).toBe('failed')
   expect(stopped[1].payload.usage.input_tokens).toBe(0)
 })
@@ -124,7 +124,7 @@ test('a rejected SendMessage is stopped as failed', async ($: any, on: any) => {
   await settle(engine)
   const stopped = nativeCalls(engine.calls, 'stopped')
   expect(stopped.length).toBe(1)
-  expect(stopped[0].argv).toEqual(['relais', 'native', 'stopped', '--dispatch', 'd2'])
+  expect(stopped[0].argv).toEqual(['greenlift', 'native', 'stopped', '--dispatch', 'd2'])
   expect(stopped[0].payload.status).toBe('failed')
   expect(stopped[0].payload.answer).toContain('agent is gone')
   // Nothing further for it: it is over.

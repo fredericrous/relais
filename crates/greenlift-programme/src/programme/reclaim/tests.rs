@@ -70,7 +70,8 @@ impl Host for Stub {
 }
 
 fn scratch(name: &str) -> PathBuf {
-    let path = std::env::temp_dir().join(format!("relais-reclaim-{name}-{}", std::process::id()));
+    let path =
+        std::env::temp_dir().join(format!("greenlift-reclaim-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&path); // a fresh scratch: absence is fine
     std::fs::create_dir_all(&path).expect("scratch");
     path
@@ -154,7 +155,7 @@ fn a_target_that_cannot_be_reached_says_so_and_is_not_ok() {
     assert!(!report.reached && !report.ok());
     let last = report.lines(Effects::Write).pop().expect("last line");
     assert!(last.contains("still below target"), "{last}");
-    assert!(last.contains("lower RELAIS_DISK_FLOOR_GIB"), "{last}");
+    assert!(last.contains("lower GREENLIFT_DISK_FLOOR_GIB"), "{last}");
     assert_eq!(report.json()["reached_target"], false);
 }
 

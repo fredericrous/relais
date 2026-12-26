@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "snake_case")]
 pub enum TaskOutcome {
     /// The last verification in the task passed with no failure after
-    /// it, or a relais run in it ended accepted.
+    /// it, or a greenlift run in it ended accepted.
     CompletedVerified,
     /// The person said so ("looks good", "ship it").
     CompletedAccepted,

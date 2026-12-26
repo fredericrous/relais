@@ -1,16 +1,16 @@
-// What keeps the model out of relais's agents. Pure predicates; the hooks
+// What keeps the model out of greenlift's agents. Pure predicates; the hooks
 // that use them are written to fail closed.
 
-export const isRelaisType = (type: unknown): boolean =>
-  typeof type === 'string' && type.startsWith('relais:')
+export const isGreenliftType = (type: unknown): boolean =>
+  typeof type === 'string' && type.startsWith('greenlift:')
 
 type Listed = { id: string; name?: string; type?: string; spawnedBy?: string }
 
-// The ids and names SendMessage may address a relais agent by.
-export function relaisAddresses(agents: readonly Listed[], plugin: string): Set<string> {
+// The ids and names SendMessage may address a greenlift agent by.
+export function greenliftAddresses(agents: readonly Listed[], plugin: string): Set<string> {
   const addresses = new Set<string>()
   for (const a of agents) {
-    if (!isRelaisType(a.type) && a.spawnedBy !== plugin) continue
+    if (!isGreenliftType(a.type) && a.spawnedBy !== plugin) continue
     addresses.add(a.id)
     if (a.name) addresses.add(a.name)
   }
@@ -18,59 +18,59 @@ export function relaisAddresses(agents: readonly Listed[], plugin: string): Set<
 }
 
 // A `task-notification` names its agent in `<task-id>`. Only a notification
-// that starts with the tag and names a relais agent is ours; a prompt that
+// that starts with the tag and names a greenlift agent is ours; a prompt that
 // merely mentions an id is somebody's words and is kept.
-export function isRelaisNotification(text: string, agentIds: ReadonlySet<string>): boolean {
+export function isGreenliftNotification(text: string, agentIds: ReadonlySet<string>): boolean {
   if (!text.startsWith('<task-notification>')) return false
   const named = /<task-id>\s*([^<\s]+)\s*<\/task-id>/.exec(text)
   return named !== null && agentIds.has(named[1])
 }
 
 export const DENY_MESSAGE =
-  'This agent belongs to a relais run; relais drives it. Ask relais (the relais tool), not the agent.'
+  'This agent belongs to a greenlift run; greenlift drives it. Ask greenlift (the greenlift tool), not the agent.'
 
-// The model's `TaskStop` of a relais agent stays denied, and the deny names
+// The model's `TaskStop` of a greenlift agent stays denied, and the deny names
 // the way out (f24): cancel of the agent's run, which stops an ended run's
 // agents still running; else the person. `run` is the store's key for the
 // agent's run: `starting-…` until the run's first event names it.
 export function taskStopDenyMessage(run: string | undefined): string {
   if (run === undefined) {
-    return 'This agent belongs to a relais run this plugin no longer knows. Ask the person to stop it in Claude Code.'
+    return 'This agent belongs to a greenlift run this plugin no longer knows. Ask the person to stop it in Claude Code.'
   }
   if (run.startsWith('starting-')) {
-    return 'This agent belongs to a relais run that is still starting; relais drives it. Check it with mcp__relais__status.'
+    return 'This agent belongs to a greenlift run that is still starting; greenlift drives it. Check it with mcp__greenlift__status.'
   }
-  return `This agent belongs to relais run ${run}; relais drives it. To stop it, call mcp__relais__cancel with run ${run}: cancelling a run that has already ended also stops its agents still running.`
+  return `This agent belongs to greenlift run ${run}; greenlift drives it. To stop it, call mcp__greenlift__cancel with run ${run}: cancelling a run that has already ended also stops its agents still running.`
 }
 
 export const MACHINE_SETTINGS_MESSAGE =
-  "machine.toml holds relais's trust grants, and only the person grants them. Call mcp__relais__trust with the repository's cwd: it shows them the exact commands and asks."
+  "machine.toml holds greenlift's trust grants, and only the person grants them. Call mcp__greenlift__trust with the repository's cwd: it shows them the exact commands and asks."
 
-// Where relais keeps machine.toml: `$RELAIS_CONFIG_DIR`, else
-// `~/.config/relais` (crates/greenlift-core/src/paths.rs).
+// Where greenlift keeps machine.toml: `$GREENLIFT_CONFIG_DIR`, else
+// `~/.config/greenlift` (crates/greenlift-core/src/paths.rs).
 export function machineSettingsPath(env: { home?: string; configDir?: string }): string | undefined {
   if (env.configDir) return `${env.configDir.replace(/\/+$/, '')}/machine.toml`
-  if (env.home) return `${env.home.replace(/\/+$/, '')}/.config/relais/machine.toml`
+  if (env.home) return `${env.home.replace(/\/+$/, '')}/.config/greenlift/machine.toml`
   return undefined
 }
 
 export const ROUTER_ENVELOPE_MESSAGE =
-  'Session routing is the person\'s to turn on or off: `relais install --claude` or /relais-routing records the envelope, and /relais-routing off removes it. The model does not run router-envelope or relais install --claude.'
+  'Session routing is the person\'s to turn on or off: `greenlift install --claude` or /greenlift-routing records the envelope, and /greenlift-routing off removes it. The model does not run router-envelope or greenlift install --claude.'
 
 // Why the model's Bash call may not record or remove the routing envelope,
-// or undefined: `relais native router-envelope`, and `relais install …
+// or undefined: `greenlift native router-envelope`, and `greenlift install …
 // --claude` (which records the envelope). A reminder, not a boundary: in a
 // bypass-permissions session a deliberate write is the stated limit.
 export function routerEnvelopeGuard(tool: string, input: Record<string, unknown>): string | undefined {
   if (tool !== 'Bash') return undefined
   const command = String(input.command ?? '')
   if (/\brouter-envelope\b/.test(command)) return ROUTER_ENVELOPE_MESSAGE
-  if (/\brelais\s+install\b[^|;&\n]*--claude\b/.test(command)) return ROUTER_ENVELOPE_MESSAGE
+  if (/\b(?:greenlift|relais)\s+install\b[^|;&\n]*--claude\b/.test(command)) return ROUTER_ENVELOPE_MESSAGE
   return undefined
 }
 
 export const HOLDOUT_CONFIRM_MESSAGE =
-  'Confirming a store holdout is the person\'s decision: what it runs is text from the store. Call mcp__relais__trust_holdouts with the repository\'s cwd: it shows the person each review and asks. The model does not run `relais trust holdouts --accept`.'
+  'Confirming a store holdout is the person\'s decision: what it runs is text from the store. Call mcp__greenlift__trust_holdouts with the repository\'s cwd: it shows the person each review and asks. The model does not run `greenlift trust holdouts --accept`.'
 
 // Why the model's Write, Edit or Bash call may not touch the grants, or
 // undefined. Write and Edit are matched on the exact path. Bash is a shell
@@ -82,38 +82,43 @@ export function machineSettingsGuard(
   env: { home?: string; configDir?: string },
 ): string | undefined {
   const path = machineSettingsPath(env)
+  // `.config/relais` is relais's directory: `greenlift migrate` leaves a
+  // symlink there, and a `relais` copy of the binary still answers, so both
+  // spellings reach the grants until the rename window closes (acid-garden).
   const named = (text: string) =>
-    (path !== undefined && text.includes(path)) || text.includes('.config/relais/machine.toml')
+    (path !== undefined && text.includes(path)) ||
+    text.includes('.config/greenlift/machine.toml') ||
+    text.includes('.config/relais/machine.toml')
   if (tool === 'Bash') {
     const command = String(input.command ?? '')
-    if (/\brelais\s+trust\s+holdouts\b[^\n;&|]*--accept\b/.test(command)) return HOLDOUT_CONFIRM_MESSAGE
-    return /\brelais\s+trust\s+grant\b/.test(command) || named(command) ? MACHINE_SETTINGS_MESSAGE : undefined
+    if (/\b(?:greenlift|relais)\s+trust\s+holdouts\b[^\n;&|]*--accept\b/.test(command)) return HOLDOUT_CONFIRM_MESSAGE
+    return /\b(?:greenlift|relais)\s+trust\s+grant\b/.test(command) || named(command) ? MACHINE_SETTINGS_MESSAGE : undefined
   }
   const file = String(input.file_path ?? '')
   return file !== '' && (file === path || named(file)) ? MACHINE_SETTINGS_MESSAGE : undefined
 }
 
 export const DECIDE_MESSAGE =
-  'Record a decision with mcp__relais__decide, and an outcome with mcp__relais__feedback, not relais decide or relais feedback in Bash: the tools set who answered and prove the call was their own (ADR-0004). The person answers from their own terminal.'
+  'Record a decision with mcp__greenlift__decide, and an outcome with mcp__greenlift__feedback, not greenlift decide or greenlift feedback in Bash: the tools set who answered and prove the call was their own (ADR-0004). The person answers from their own terminal.'
 
 // Why the model's Bash call should go through the decide or feedback tool, or
-// undefined: `relais decide` or `relais feedback` as a command (at the start, or after `;`,
+// undefined: `greenlift decide` or `greenlift feedback` as a command (at the start, or after `;`,
 // `&`, `|`, `(` or `$(`). Text that only mentions it — a grep, an echo —
-// passes. A reminder, not a boundary, as the others are: relais itself
+// passes. A reminder, not a boundary, as the others are: greenlift itself
 // records such a call as `cli`, never as the plugin's.
 export function decideGuard(tool: string, input: Record<string, unknown>): string | undefined {
   if (tool !== 'Bash') return undefined
   const command = String(input.command ?? '')
-  return /(?:^|[;&|(\n])\s*(?:\S*\/)?relais\s+(?:decide|feedback)\b/.test(command) ? DECIDE_MESSAGE : undefined
+  return /(?:^|[;&|(\n])\s*(?:\S*\/)?(?:greenlift|relais)\s+(?:decide|feedback)\b/.test(command) ? DECIDE_MESSAGE : undefined
 }
 
 export const LEARNING_ENVELOPE_MESSAGE =
-  "Automatic promotion of learned routing is the person's to turn on or off: the person turns it on or off with /relais-learning (or `relais install --claude`). The model does not run learning-envelope or write the [learning] block of the machine settings."
+  "Automatic promotion of learned routing is the person's to turn on or off: the person turns it on or off with /greenlift-learning (or `greenlift install --claude`). The model does not run learning-envelope or write the [learning] block of the machine settings."
 
 const LEARNING_BLOCK = /\[learning\]|\bauto_promote\b/
 
 // Why the model's call may not record or remove the learning envelope, or
-// undefined: `relais native learning-envelope` in Bash, and a write of the
+// undefined: `greenlift native learning-envelope` in Bash, and a write of the
 // `[learning]` block into machine.toml. A reminder, as the routing one is.
 export function learningEnvelopeGuard(
   tool: string,
@@ -122,7 +127,7 @@ export function learningEnvelopeGuard(
 ): string | undefined {
   const path = machineSettingsPath(env)
   const isMachine = (text: string) =>
-    (path !== undefined && text.includes(path)) || text.includes('.config/relais/machine.toml') || /(^|\/)machine\.toml\b/.test(text)
+    (path !== undefined && text.includes(path)) || text.includes('.config/greenlift/machine.toml') || /(^|\/)machine\.toml\b/.test(text)
   if (tool === 'Bash') {
     const command = String(input.command ?? '')
     if (/\blearning-envelope\b/.test(command)) return LEARNING_ENVELOPE_MESSAGE

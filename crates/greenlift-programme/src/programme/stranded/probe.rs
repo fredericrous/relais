@@ -56,7 +56,7 @@ pub struct Inputs<'a> {
     pub board: &'a [BoardBranch],
     /// Whether a branch's ticket has a live claim; `None` when unreadable.
     pub live_claim: &'a dyn Fn(&str) -> Option<bool>,
-    /// relais's record of a session, as [`session_record`] reads it.
+    /// greenlift's record of a session, as [`session_record`] reads it.
     pub record: &'a dyn Fn(&str) -> SessionRecord,
     pub ledger: &'a Repository,
     /// `<home>/.claude/greenbelay/implementation-review/by-tree`.
@@ -107,7 +107,7 @@ pub struct Probed {
     pub forge_error: Option<ForgeError>,
 }
 
-/// relais's own record of `session`, with `alive` asked of its pid.
+/// greenlift's own record of `session`, with `alive` asked of its pid.
 pub fn session_record(
     state_dir: &Path,
     session: &str,

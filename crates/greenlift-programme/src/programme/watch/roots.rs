@@ -274,7 +274,7 @@ fn when(at: i64) -> String {
 /// The prompt a resumed root session receives.
 pub fn resume_prompt(at: i64) -> String {
     format!(
-        "relais tick: this session's process was found dead at {} while it was working; it is \
+        "greenlift tick: this session's process was found dead at {} while it was working; it is \
          resumed headless (claude -p) with bypass permissions, and nobody can answer a question. \
          Continue the work it was doing. Before you stop, sort what is left as this rule says: \
          {} Only when what remains needs a secret, sudo or a physical step, stop and end your \
@@ -299,7 +299,7 @@ pub fn wait_brief(
     );
     let start = proc_start.unwrap_or("unknown");
     format!(
-        "You are a model run of the relais tick. Session {session} runs headless (no terminal) in \
+        "You are a model run of the greenlift tick. Session {session} runs headless (no terminal) in \
 {cwd}, pid {pid} (process start {start}), and waits on the person ({kind}). Its transcript is \
 {transcript}: read its end to see what it waits for. Nothing can type into it. Decide:\n\
 - answer it: when the transcript holds enough to answer safely, check the pid still has that start \
@@ -523,8 +523,8 @@ mod tests {
         assert!(!is_drive_line(
             "resume decisions greenrack-rename t08-fleet-sweep: x"
         ));
-        assert!(!is_drive_line("implement docs/plans/x.md in relais"));
-        assert!(!is_drive_line("resume relais drive: x"));
+        assert!(!is_drive_line("implement docs/plans/x.md in greenlift"));
+        assert!(!is_drive_line("resume greenlift drive: x"));
     }
 
     #[test]
@@ -579,7 +579,7 @@ mod tests {
 
     #[test]
     fn a_path_is_quoted_only_when_it_needs_it() {
-        assert_eq!(shell_quote("/w/relais-wt"), "/w/relais-wt");
+        assert_eq!(shell_quote("/w/greenlift-wt"), "/w/greenlift-wt");
         assert_eq!(shell_quote("/w/my dir"), "'/w/my dir'");
         assert_eq!(shell_quote("/w/it's"), "'/w/it'\\''s'");
         assert_eq!(shell_quote(""), "''");

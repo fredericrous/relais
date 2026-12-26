@@ -1,7 +1,7 @@
 //! Recipe promotion and rollback (SPEC §27): the two human-gated ways a
 //! recipe revision enters or leaves a repository's policy.
 //!
-//! Both produce one [`Amendment`] — the recipe revisions a `relais.toml`
+//! Both produce one [`Amendment`] — the recipe revisions a `greenlift.toml`
 //! would gain — and an amendment is only ever APPENDED as text: existing
 //! bytes, comments and ordering are never rewritten, and recipe history
 //! stays append-only, as `route::validate_candidate` already demands of a
@@ -37,8 +37,8 @@ pub enum Operation {
 impl fmt::Display for Operation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Promote => f.write_str("relais recipe promote"),
-            Self::Rollback => f.write_str("relais recipe rollback"),
+            Self::Promote => f.write_str("greenlift recipe promote"),
+            Self::Rollback => f.write_str("greenlift recipe rollback"),
         }
     }
 }
@@ -173,7 +173,7 @@ impl fmt::Display for AmendError {
             } => write!(f, "{operation}: {}", count.refusal(name, *revision)),
             Self::UnknownRecipe { name, known } if known.is_empty() => write!(
                 f,
-                "{operation}: no recipe named `{name}`; relais.toml declares no recipes"
+                "{operation}: no recipe named `{name}`; greenlift.toml declares no recipes"
             ),
             Self::UnknownRecipe { name, known } => write!(
                 f,
@@ -212,7 +212,7 @@ impl fmt::Display for AmendError {
 
 impl std::error::Error for AmendError {}
 
-/// The recipe revisions a `relais.toml` would gain. The field is private
+/// The recipe revisions a `greenlift.toml` would gain. The field is private
 /// and the two constructors are the only ways in: one needs a
 /// [`Promotable`], the other only removes a change.
 #[derive(Debug, Clone, PartialEq)]
@@ -344,7 +344,7 @@ impl Amendment {
         Ok(out)
     }
 
-    /// The text to append to `existing` (the current `relais.toml`).
+    /// The text to append to `existing` (the current `greenlift.toml`).
     /// Checked before it is returned: `existing` followed by it must
     /// parse to exactly [`Self::resulting_policy`], so a file the
     /// fragment cannot be appended to — recipes written inline, say —
@@ -431,7 +431,7 @@ mod tests {
         let refused = check_typed_gate(&added, &evidence(7, 7)).unwrap_err();
         assert_eq!(
             refused.to_string(),
-            "relais recipe promote: typed-research gate: change-ui@2 has 7 qualifying trials, \
+            "greenlift recipe promote: typed-research gate: change-ui@2 has 7 qualifying trials, \
              needs 15 with at least 14 accepted without escalation"
         );
         // A recipe that is not a typed research change is not the gate's.
@@ -520,7 +520,7 @@ mod tests {
             "{BASE}\n[[recipes]]\nname = \"docs\"\ntier = \"research\"\n\n[[recipes]]\nname = \"docs\"\ntier = \"implementation\"\nrevision = 1\n"
         );
         let appendix = amendment
-            .appendix(&base_two, "relais.toml")
+            .appendix(&base_two, "greenlift.toml")
             .expect("appends");
         assert!(appendix.contains("[[recipes]]"), "{appendix}");
         let after = format!("{base_two}{appendix}");

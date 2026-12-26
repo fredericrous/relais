@@ -192,7 +192,7 @@ test('scope growth and green checks never escalate; growth may raise the tier th
 
 test('checks are matched on argv prefixes after env assignments; background and refused runs are ignored', () => {
   const checks = state.checks
-  expect(matchesCheck('RUST_LOG=debug cargo test -p relais', checks)).toBe(true)
+  expect(matchesCheck('RUST_LOG=debug cargo test -p greenlift', checks)).toBe(true)
   expect(matchesCheck('cd crates && cargo test', checks)).toBe(true)
   expect(matchesCheck('cargo build', checks)).toBe(false)
   expect(matchesCheck('echo cargo test', checks)).toBe(false)
@@ -226,7 +226,7 @@ test('lint, vet and test commands are passing checks, each with its kind; a fail
   expect(outcomeOf(task)).toBe('completed_verified')
 })
 
-test('a relais that serves no check kinds has them read off the argv', () => {
+test('a greenlift that serves no check kinds has them read off the argv', () => {
   const { check_kinds: _kinds, ...served } = ROUTER_STATE
   const old = parseRouterState(JSON.stringify(served))!
   expect(old.check_kinds).toEqual(['test', 'test', 'test', 'lint', 'lint'])
@@ -296,11 +296,11 @@ test('reverts: checkout -- paths and restore are found; a branch switch or unsta
 })
 
 test('reverts: a restored path resolves to the absolute path of the edit (the t02 case)', () => {
-  const edited = '/Users/p/Developer/Perso/relais-wt-replay-floors/docs/plans/x.md'
+  const edited = '/Users/p/Developer/Perso/greenlift-wt-replay-floors/docs/plans/x.md'
   const cwd = '/Users/p/Developer/Perso'
-  const paths = pathsOf('cd /Users/p/Developer/Perso/relais-wt-replay-floors && git restore docs/plans/x.md', cwd)
+  const paths = pathsOf('cd /Users/p/Developer/Perso/greenlift-wt-replay-floors && git restore docs/plans/x.md', cwd)
   expect(paths).toEqual([edited])
-  expect(pathsOf('cd /Users/p/Developer/Perso/relais-wt-replay-floors && git restore $P', cwd)).toEqual([])
+  expect(pathsOf('cd /Users/p/Developer/Perso/greenlift-wt-replay-floors && git restore $P', cwd)).toEqual([])
 })
 
 test('reverts: cd, subshells and git -C give the directory a path is resolved in', () => {
@@ -400,8 +400,8 @@ test('outcomes: corrected outranks verified; an accept is completed_accepted; in
   expect(outcomeOf({ ...task, inferred: ['no_complaint'] })).toBe('answered')
   expect(outcomeOf({ ...task, inferred: ['aborted', 'no_complaint'] })).toBe('unknown')
   expect(outcomeOf({ ...task, acceptQuote: 'ship it' })).toBe('completed_accepted')
-  expect(outcomeOf({ ...task, relaisAccepted: true })).toBe('completed_verified')
-  expect(outcomeOf({ ...task, corrected: true, relaisAccepted: true })).toBe('corrected')
+  expect(outcomeOf({ ...task, greenliftAccepted: true })).toBe('completed_verified')
+  expect(outcomeOf({ ...task, corrected: true, greenliftAccepted: true })).toBe('corrected')
 })
 
 test('outcomes: a task that edited or might have written is unknown, never answered', () => {
@@ -416,10 +416,10 @@ test('outcomes: a task that edited or might have written is unknown, never answe
 })
 
 test('mayWrite: sed -i, redirections, tee, git writers and formatters write; reads do not', () => {
-  for (const command of ['sed -i s/a/b/ f', "sed -i '' s/a/b/ f", 'echo x > f', 'cat a >> b', 'ls | tee out', 'git apply p.diff', 'git commit -m x', 'git -C r checkout main', 'cargo fmt', 'prettier --write .', 'FOO=1 rm -f x', 'relais run --task t.json', 'relais dataset replay --recipe r', 'git rm f', 'git mv a b', 'git clean -fd', 'env FOO=1 rm x', 'env -i sed -i s/a/b/ f', 'xargs rm', 'npx prettier --write .', 'bunx prettier --write .', 'pnpm exec prettier --write .', 'uv run black .', 'perl -i -pe s/a/b/ f', 'perl -pi -e s/a/b/ f', 'cargo clippy --fix']) {
+  for (const command of ['sed -i s/a/b/ f', "sed -i '' s/a/b/ f", 'echo x > f', 'cat a >> b', 'ls | tee out', 'git apply p.diff', 'git commit -m x', 'git -C r checkout main', 'cargo fmt', 'prettier --write .', 'FOO=1 rm -f x', 'greenlift run --task t.json', 'greenlift dataset replay --recipe r', 'git rm f', 'git mv a b', 'git clean -fd', 'env FOO=1 rm x', 'env -i sed -i s/a/b/ f', 'xargs rm', 'npx prettier --write .', 'bunx prettier --write .', 'pnpm exec prettier --write .', 'uv run black .', 'perl -i -pe s/a/b/ f', 'perl -pi -e s/a/b/ f', 'cargo clippy --fix']) {
     expect(mayWrite(command)).toBe(true)
   }
-  for (const command of ['sed -n 1,5p f', 'grep -rn foo . 2>/dev/null', 'ls 2>&1', 'git status && git diff', 'git log --oneline', 'cargo fmt --check', 'cat f | head', 'cargo test', 'relais dataset replay --recipe r --dry-run', 'relais --version']) {
+  for (const command of ['sed -n 1,5p f', 'grep -rn foo . 2>/dev/null', 'ls 2>&1', 'git status && git diff', 'git log --oneline', 'cargo fmt --check', 'cat f | head', 'cargo test', 'greenlift dataset replay --recipe r --dry-run', 'greenlift --version']) {
     expect(mayWrite(command)).toBe(false)
   }
 })
@@ -447,7 +447,7 @@ test('router-state that does not parse, or names no tier models, is none', () =>
   expect(parseRouterState(JSON.stringify({ ...ROUTER_STATE, tiers: { research: { model: 'x' } } }))).toBe(undefined)
 })
 
-test('router-state accepts keeps its strings, and is empty from a relais that predates it', () => {
+test('router-state accepts keeps its strings, and is empty from a greenlift that predates it', () => {
   expect(state.accepts).toEqual(['answered', 'parent_task_id', 'unmatched_checks', 'outcome_uncorrected'])
   const { accepts: _, ...older } = ROUTER_STATE
   expect(parseRouterState(JSON.stringify(older))!.accepts).toEqual([])
@@ -719,7 +719,7 @@ const adjusted = (entries: unknown[] = [ENTRY], over: Record<string, unknown> = 
 const recordOf = (out: ReturnType<typeof main>) =>
   decisionRecord({ task: out.task!, turnId: 't', agentId: null, relation: 'new_task', decision: out.decision!, mode: 'on', holdout: false, applied: true, now: 0 })
 
-test('entries are read only from a relais that accepts activation_id, and a bad entry is ignored', () => {
+test('entries are read only from a greenlift that accepts activation_id, and a bad entry is ignored', () => {
   expect(adjusted().adjustments).toEqual([ENTRY])
   expect(parseRouterState(JSON.stringify({ ...ROUTER_STATE, adjustments: [ENTRY] }))!.adjustments).toEqual([])
   const bad = [

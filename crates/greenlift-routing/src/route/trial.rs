@@ -151,7 +151,7 @@ fn not_eligible(reason: NotEligible) -> TrialAssignment {
 /// a recorded assignment must be reproducible by a later build.
 fn draw_key(seed: u64, task_id: &str, utc_day: &str) -> u64 {
     let mut hasher = Sha256::new();
-    hasher.update(b"relais-trial-draw-v1\0");
+    hasher.update(b"greenlift-trial-draw-v1\0");
     hasher.update(seed.to_be_bytes());
     hasher.update(b"\0");
     hasher.update(task_id.as_bytes());

@@ -1,5 +1,5 @@
 //! The tick's heartbeat (`<state>/watch/last-tick`): written by the tick,
-//! read by `relais doctor` to say that no tick has run lately.
+//! read by `greenlift doctor` to say that no tick has run lately.
 //!
 //! The file's mtime means "a tick pass started or finished". A hang, SIGTERM
 //! or SIGKILL touches nothing, so a dead tick reads stale; a tick that fails
@@ -18,7 +18,7 @@ pub const STALE_AFTER: Duration = Duration::from_secs(5 * 60);
 
 /// The command that restarts the tick loop (a herdr pane: launchd children
 /// cannot reach the LAN proxy).
-pub const RESTART: &str = "~/.local/bin/relais-tick-loop";
+pub const RESTART: &str = "~/.local/bin/greenlift-tick-loop";
 
 /// What the heartbeat says at a given time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,7 +97,7 @@ mod tests {
     impl Scratch {
         fn new(name: &str) -> Self {
             let path =
-                std::env::temp_dir().join(format!("relais-beat-{name}-{}", std::process::id()));
+                std::env::temp_dir().join(format!("greenlift-beat-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&path); // a fresh scratch: absence is fine
             std::fs::create_dir_all(&path).expect("scratch");
             Self(path)

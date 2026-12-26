@@ -1,6 +1,6 @@
-// The programme window: rows as data from the JSON relais answers.
+// The programme window: rows as data from the JSON greenlift answers.
 // `goldenAnswer` is a copy of tests/fixtures/programme-session.golden.json, the
-// file the Rust test pins `relais programme session --json` to. A plugin test
+// file the Rust test pins `greenlift programme session --json` to. A plugin test
 // cannot read a file that is not code (the runner loads .ts modules only), so
 // a change to the golden file is copied here.
 
@@ -184,7 +184,7 @@ test('a closed or out-of-scope dependent gets neither the ready nor the active g
   for (const row of rows) expect(/[○▶]/.test(row)).toBe(false)
 })
 
-test('the ready list keeps relais order and wraps onto two rows at most', () => {
+test('the ready list keeps greenlift order and wraps onto two rows at most', () => {
   const ids = ['t10', 't11', 't12', 't13', 't14', 't15', 't16', 't17', 't18']
   const view: ProgrammeMap = {
     ...golden(),
@@ -201,7 +201,7 @@ test('the ready list keeps relais order and wraps onto two rows at most', () => 
 
 test('an error-shape programme is one dim line', () => {
   const rows = programmeRows({ repo: 'alpha', slug: 'p', ticket: 't2', kind: 'work', error: 'repository gone' }, 60)
-  expect(rows).toEqual([{ text: 'programme p · repository gone · relais programme session', dim: true }])
+  expect(rows).toEqual([{ text: 'programme p · repository gone · greenlift programme session', dim: true }])
 })
 
 test('rows are cut in terminal cells, so wide text never passes the width', () => {

@@ -1,12 +1,12 @@
 ---
 id: review-a-candidate
 code:
-  - crates/relais/src/runner/review/
-  - crates/relais/src/runner/tests/review_repair.rs
-  - crates/relais/src/runner/tests/review_stop.rs
-  - crates/relais/src/runner/tests/review_parts.rs
-  - crates/relais/src/runner/tests/review_retry.rs
-  - claude-plugin/agents/relais-reviewer-*.md
+  - crates/greenlift/src/runner/review/
+  - crates/greenlift/src/runner/tests/review_repair.rs
+  - crates/greenlift/src/runner/tests/review_stop.rs
+  - crates/greenlift/src/runner/tests/review_parts.rs
+  - crates/greenlift/src/runner/tests/review_retry.rs
+  - claude-plugin/agents/greenlift-reviewer-*.md
 ---
 # Have a separate reviewer read a candidate that passed its checks
 

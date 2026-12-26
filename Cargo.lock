@@ -366,6 +366,32 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d8fd01e9ba1d3a1415867a27f7bd3b181e3b660ad81ff636004fc743b5c53145"
 
 [[package]]
+name = "greenlift"
+version = "0.125.0"
+dependencies = [
+ "amont-quiet",
+ "chrono",
+ "clap",
+ "greenharness-slots",
+ "greenlift-admission",
+ "greenlift-core",
+ "greenlift-ledger",
+ "greenlift-policy",
+ "greenlift-programme",
+ "greenlift-report",
+ "greenlift-routing",
+ "greenlift-verify",
+ "libc",
+ "proptest",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "toml",
+ "toml_edit",
+]
+
+[[package]]
 name = "greenlift-admission"
 version = "0.125.0"
 dependencies = [
@@ -769,32 +795,6 @@ name = "regex-syntax"
 version = "0.8.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
-
-[[package]]
-name = "relais"
-version = "0.125.0"
-dependencies = [
- "amont-quiet",
- "chrono",
- "clap",
- "greenharness-slots",
- "greenlift-admission",
- "greenlift-core",
- "greenlift-ledger",
- "greenlift-policy",
- "greenlift-programme",
- "greenlift-report",
- "greenlift-routing",
- "greenlift-verify",
- "libc",
- "proptest",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2",
- "toml",
- "toml_edit",
-]
 
 [[package]]
 name = "rsqlite-vfs"

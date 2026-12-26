@@ -9,7 +9,7 @@ A programme is work that needs more than one session, or that holds
 decisions nobody can state as a question yet. It is charted as a **map**,
 `docs/programmes/<slug>/map.md`, in the repository that owns the outcome.
 Beside the map is one **ticket** file per decision. Any session resumes the
-programme from the map and `relais programme frontier`, not from pasted
+programme from the map and `greenlift programme frontier`, not from pasted
 context.
 
 Triage first:
@@ -37,7 +37,7 @@ status = "proposed"
 ## Notes
 <domain, skills every session reads, standing preferences>
 ## Decisions so far
-<optional, hand-written: decisions no ticket carries. `relais programme show` lists the closed tickets from their Resolutions>
+<optional, hand-written: decisions no ticket carries. `greenlift programme show` lists the closed tickets from their Resolutions>
 ## Handoff
 <optional: where the last session left off; replaced at each boundary, never appended>
 ## Not yet specified
@@ -56,7 +56,7 @@ its origin (a repository that cannot be read keeps it). While it holds, no
 tool lists the programme as ready, `claim` exits 8 except for a session's
 refresh of its own live work claim, which exits 0, and `next --from` parks.
 An optional `charter_tickets = <n>` key records the number of ticket files at
-approval (it needs a relais that knows the key: an older one reads the map as
+approval (it needs a greenlift that knows the key: an older one reads the map as
 invalid). A drive pass on a map holding more than `2 * n` ticket files starts
 nothing and appends `scope_tripwire` to `orchestrator/events.jsonl` (once per
 distinct ticket count), until the person raises `charter_tickets` or pauses the
@@ -64,27 +64,27 @@ map.
 An optional `lane = "factory"` key, on a map or on a ticket, starts factory
 work (tooling defaults, offloading, faster test runs) ahead of other maps'
 tickets. A ticket's `lane` beats its map's, and `lane = "normal"` takes a
-ticket out of its map's lane. An older relais reads a map with the key as
+ticket out of its map's lane. An older greenlift reads a map with the key as
 invalid.
 
 `## Goal anchor` is optional and makes the Destination checkable. Each item
 is `- <id>: <text>`, the id `G<n>` (a goal), `N<n>` (a non-goal) or `S<n>`
 (a stop condition); ids never change once tickets name them. A map with the
-section needs a `serves = ["G1"]` on every open ticket: `relais programme
+section needs a `serves = ["G1"]` on every open ticket: `greenlift programme
 check` refuses an open ticket that serves no goal, a `serves` id the anchor
 does not hold, and one that names an N or S id. A map without the section
 checks as before, and a ticket there may not carry `serves`.
 
-**File a ticket with `relais programme new-ticket <slug> --name "<name>"`.**
+**File a ticket with `greenlift programme new-ticket <slug> --name "<name>"`.**
 It reserves a two-word id (`amber-otter`) as a forge ref, writes
 `docs/programmes/<slug>/<id>-<name-slug>.md` and prints `<id>` and the path.
 Never pick or increment an id yourself. Exit 23 means the forge cannot be
 reached and nothing was written: send the line back to the inbox and file it
 at the next boundary;
-`relais programme file-inbox` files every queued line of a repository in one
+`greenlift programme file-inbox` files every queued line of a repository in one
 run. Every ticket command accepts the bare two words
-(`relais programme claim <slug> amber-otter`); `relais programme ids <slug>`
-lists the reserved ids and `relais programme rename-ticket <slug> <id>` gives
+(`greenlift programme claim <slug> amber-otter`); `greenlift programme ids <slug>`
+lists the reserved ids and `greenlift programme rename-ticket <slug> <id>` gives
 a ticket a fresh one. Tickets numbered before the allocator keep their names.
 
 A ticket, `<id>.md` (the id is the file stem, for example `amber-otter-storage`, or `t03-storage` for one numbered earlier):
@@ -95,11 +95,11 @@ type = "research"        # research | prototype | grilling | task
 mode = "afk"             # afk (agent alone) | hitl (needs the person outside a drive)
 status = "open"          # open | closed | out-of-scope
 blocked_by = ["t01-auth-model"]
-repos = ["relais", "amont"]   # the repositories it touches; default: the map's
+repos = ["greenlift", "amont"]   # the repositories it touches; default: the map's
 serves = ["G1"]          # the goals of ## Goal anchor it serves; required there
 invariant = "no step needs the person"   # optional: what every step keeps true
 repairs_main = true      # optional: fixes a red main; the main-red guard lets it run
-place = "mac"            # optional: never starts in a cluster actor (it needs relais runs, Go or uv gates, macOS)
+place = "mac"            # optional: never starts in a cluster actor (it needs greenlift runs, Go or uv gates, macOS)
 +++
 # Which object store holds the lake
 ## Question
@@ -113,7 +113,7 @@ place = "mac"            # optional: never starts in a cluster actor (it needs r
 ```
 
 A `task` ticket may also hold a follow-up measure that a plan schedules for
-later: it carries a due date, and `relais programme frontier` lists dated
+later: it carries a due date, and `greenlift programme frontier` lists dated
 tickets first, soonest first, marking the overdue ones.
 
 ```markdown
@@ -135,7 +135,7 @@ before-count in the ticket when it is charted, as a
 (`- Before-count: 23 (2026-12-01)`), or names a source that outlives a
 reboot (a ledger, run events, `~/.local/state`). A path under `/tmp` alone
 is not enough: a reboot before the due date empties it.
-`relais programme check` warns about an open dated ticket whose
+`greenlift programme check` warns about an open dated ticket whose
 `## Look at` names a path under `/tmp`, `/private/tmp` or `$TMPDIR` and
 holds no filled `Before-count:` line.
 
@@ -152,10 +152,10 @@ id.
 
 | Type | Mode | Resolve it with |
 |---|---|---|
-| research | afk | a relais `inspect` run or an Explore agent; several may run at once |
+| research | afk | a greenlift `inspect` run or an Explore agent; several may run at once |
 | prototype | hitl | a cheap artifact to react to: a mockup, a stub, a rough take. Outside a drive, the person reacts to it. In a drive, the agent runs the experiment and takes its recommendation, `decided-by: agent` (ADR-0080) |
 | grilling | hitl | Outside a drive, the person answers proposal rounds (below; `work.person-decisions`, ADR-0112). In a drive, the agent takes the recommendation and records `decided-by: agent` (ADR-0080) |
-| task | afk or hitl | a relais run, or an exact checklist for the person; it only unblocks a decision |
+| task | afk or hitl | a greenlift run, or an exact checklist for the person; it only unblocks a decision |
 
 **Grilling rounds.** A grilling ticket is a design tree, not one question. Its
 frontier is every open question whose prerequisites are settled: the questions
@@ -202,13 +202,13 @@ Resolution.
    work fits one session, stop and say "medium tier: use plan mode".
    Multi-session work with every decision clear still gets a map. Done when
    each decision is a ticket or a line under Not yet specified.
-3. **Write the files.** File each ticket with `relais programme new-ticket
+3. **Write the files.** File each ticket with `greenlift programme new-ticket
    <slug> --name "<name>"` (exit 23: put the line back in the inbox). Make a question a ticket when you can state it
    precisely now, even if it is blocked; otherwise it is fog. An afk
    ticket requires `## Look at` and `## Answer looks like`; `check` warns
    on an open afk ticket without them. Done when
-   `relais programme check docs/programmes/<slug>` exits 0 and
-   `relais programme frontier docs/programmes/<slug>` lists at least one
+   `greenlift programme check docs/programmes/<slug>` exits 0 and
+   `greenlift programme frontier docs/programmes/<slug>` lists at least one
    ticket.
 4. **Fan out research.** Start one run per research ticket, as inspect runs
    with no claim. Wait for every
@@ -232,7 +232,7 @@ Resolution.
    Done when the map's status is approved, abandoned or deleted, or the
    awaiting line is printed.
 6. **Commit** through the `worktree-task` skill. Before it, run
-   `relais install --git --write` in the map's repository: it sets the
+   `greenlift install --git --write` in the map's repository: it sets the
    clone's `programme-map` merge driver and adds the line
    `docs/programmes/*/map.md merge=programme-map` to `.gitattributes`
    (an existing `merge=text` line is an opt-out and is left as it is).
@@ -247,7 +247,7 @@ to say what is next or to resume a programme drives that programme: there is
 no session that works one ticket on its own, and no `next:` prompt names one
 ticket. A ticket the person names starts first among the ready ones.
 
-0. **Find the map.** Run `relais programme list` (from `~/Developer/...`
+0. **Find the map.** Run `greenlift programme list` (from `~/Developer/...`
    or any repository beside the one that holds it) and match on the
    destination or the programme's name. If nothing matches, ask the
    person; never chart a second map for the same work. The path may be in
@@ -258,7 +258,7 @@ ticket. A ticket the person names starts first among the ready ones.
    `git show <ref>:docs/programmes/<slug>/map.md` in the repository, since
    the file may be absent on disk. Done when the Destination, Notes and
    Handoff are read.
-2. **Drive it.** Run `relais programme drive <slug> --dir <dir>`, as the
+2. **Drive it.** Run `greenlift programme drive <slug> --dir <dir>`, as the
    tick does. Every line that resumes work names the programme to drive, as
    `resume <repo> <slug> drive: <ticket ids>`.
 
@@ -266,20 +266,20 @@ ticket. A ticket the person names starts first among the ready ones.
 
 Once the person approves a programme, that approval covers its tickets: no
 ticket plan is approved again, and no `next:` prompt waits for the person.
-Relais drives it. The tick, a launchd job that runs `relais programme tick`
-every minute, runs `relais programme drive` over every approved or standing,
+Greenlift drives it. The tick, a launchd job that runs `greenlift programme tick`
+every minute, runs `greenlift programme drive` over every approved or standing,
 unpaused map, so no driver session exists: no lease, no capacity wait and no
 200k clear. A person who drives by hand runs the same command, the same code
 and the same lock:
 
 ```bash
-relais programme drive <slug> --dir <dir>      # one pass; --all for every map
-relais programme drive <slug> --dry-run        # what a pass would do
+greenlift programme drive <slug> --dir <dir>      # one pass; --all for every map
+greenlift programme drive <slug> --dry-run        # what a pass would do
 ```
 
 One pass, under the programme's drive lock (a busy lock skips the pass):
 
-- it starts nothing while `relais orchestrator stop` is in force, when the
+- it starts nothing while `greenlift orchestrator stop` is in force, when the
   map is not approved or standing (a map with no front matter stays a hand
   drive), when its `pause` holds, or when the map's `source` is the working
   tree instead of a ref;
@@ -291,28 +291,28 @@ One pass, under the programme's drive lock (a busy lock skips the pass):
   that are on neither the base nor origin: a session that ended with no report
   cannot push for itself. A refused gate holds the ticket (`push_failed`, the
   gate's reason; the same head is retried after an hour) and the worktree stays;
-- at most every 10 minutes it starts `relais programme stranded` detached,
+- at most every 10 minutes it starts `greenlift programme stranded` detached,
   which finishes what gone sessions left in every driven repository (push,
   open the PR, rerun cancelled checks, rebase, merge a reviewed green PR) and
   holds with one page what it must not touch (ADR-0023); red, conflicting or
   unreviewed work becomes an `ended` or `finish` event, taken before a new
   ticket starts;
-- it reads the frontier and `relais programme capacity`, and `--all` puts
+- it reads the frontier and `greenlift programme capacity`, and `--all` puts
   every map's ready tickets in one order: resumed from a branch, bumped,
   factory lane, approved map, standing map. It claims the first ones the host
   has places for (slot cap + 2, counted over every map; none while the load
-  is over its limit) and starts each with `relais programme launch --detach`. A pass
+  is over its limit) and starts each with `greenlift programme launch --detach`. A pass
   that finds no free slot does nothing but say why; the next tick tries again.
   A ticket session is never a subagent: it outlives the pass and has
   its own working directory. The panel and the implementation review still
   run on every ticket; their recorded verdicts are the audit record;
-- every start on the Mac asks the host cap (ADR-0024): this walk, `relais programme
-  relaunch` and a hand `relais programme launch` count the same live claims and
+- every start on the Mac asks the host cap (ADR-0024): this walk, `greenlift programme
+  relaunch` and a hand `greenlift programme launch` count the same live claims and
   read the same load gate. With no place the two commands start nothing, exit 3
   and say `host_full`, `load_high` or `starts_busy`. An event run refused this
   way ends with `HELD wait: no host place`; the next pass releases its ticket,
   and the walk starts it when a place is free, with no further model run and no
-  page. `relais slots` shows the count (`ticket sessions: 4 of 5 running`);
+  page. `greenlift slots` shows the count (`ticket sessions: 4 of 5 running`);
 - a ready ticket takes a cluster seat before a Mac place (ADR-0025) when the
   machine settings hold a `[drive.cluster.<repo>]` launcher for the map's
   repository and `[resources] cluster_seats`, the ticket names no other
@@ -336,7 +336,7 @@ One pass, under the programme's drive lock (a busy lock skips the pass):
   no report and a drained map go to the larger one (read the branch and the PR,
   then relaunch, close or hold with a reason; write the closing `## Handoff`
   PR and, when every ticket is closed, `status = "done"`). Both are named by
-  `RELAIS_DRIVE_SMALL_MODEL` and `RELAIS_DRIVE_LARGE_MODEL`. At most 3 judgement
+  `GREENLIFT_DRIVE_SMALL_MODEL` and `GREENLIFT_DRIVE_LARGE_MODEL`. At most 3 judgement
   runs a pass and 60 a day per programme (`done` runs have their own 6 a pass
   and 200 a day), and the host runs at most as many at once as ticket sessions
   (slot cap + 2, a count of its own), none started while the load is over its
@@ -346,18 +346,18 @@ One pass, under the programme's drive lock (a busy lock skips the pass):
   released a few at a time, not as one run per map: a pass starts runs only for
   the free places, and the rest stay pending for the next passes. `ended` and
   `held` events reserve their places first, map by map in the order the drive
-  visits them; `relais slots` shows the runs alive (`event runs: 4 of 5 running`);
+  visits them; `greenlift slots` shows the runs alive (`event runs: 4 of 5 running`);
 - a ticket whose newest launch ended held (or with no report) stays out of
   the frontier until it is released. On a map the tick drives, release it
-  with `relais programme rearm <slug> --held --ticket <id>`: the launches
+  with `greenlift programme rearm <slug> --held --ticket <id>`: the launches
   that ended before the release stop pinning it, and the next pass starts it
   (on its `prog/` branch when one exists) once it is due and no judgement run
   of it is at work; that launch clears the release. To have the hold judged again
-  instead, `relais programme rearm <slug> --rerun --ticket <id>`: the next
+  instead, `greenlift programme rearm <slug> --rerun --ticket <id>`: the next
   pass runs one more model run for the held event, which relaunches, closes
   or holds the ticket. A hand `claim`, `launch` or
   `relaunch` there exits 8 and names this command. On a hand-driven map (no
-  front matter), `relais programme relaunch <slug> <id>` claims it and
+  front matter), `greenlift programme relaunch <slug> <id>` claims it and
   launches it detached; it never steals, and prints JSON facts when a live
   session holds the ticket or it is not open. A ticket still held after its
   run is appended as `ticket_held` to
@@ -380,11 +380,11 @@ One pass, under the programme's drive lock (a busy lock skips the pass):
 - a pass removes the worktree of a closed ticket with no session at work
   (`prog/<slug>/<id>`) once its work is on `origin/<base>`: a clean tree, no
   process inside, never `--force`; a probe that cannot answer keeps it
-  (`relais programme reap` runs this step alone). Under a free-space floor
-  (`RELAIS_DISK_FLOOR_GIB`, default 15) a pass starts nothing and the tick
+  (`greenlift programme reap` runs this step alone). Under a free-space floor
+  (`GREENLIFT_DISK_FLOOR_GIB`, default 15) a pass starts nothing and the tick
   pages `disk_low` once; about hourly the tick starts the worktree sweep;
 - the git reads a map's pass makes itself share 300 s of the time at least
-  one of them runs (`RELAIS_DRIVE_READS_WALL_SECS`, 1 to 86400). Past it the
+  one of them runs (`GREENLIFT_DRIVE_READS_WALL_SECS`, 1 to 86400). Past it the
   pass fails, naming the read that was cut and the command that times it by
   hand, and the next map runs; raise the wall with the variable when a map
   needs more. A read cut in a later step takes that step's
@@ -410,20 +410,20 @@ One pass, under the programme's drive lock (a busy lock skips the pass):
   `events.jsonl`; `main_green` when it lifts; `main_red_stuck` past 6 h).
   It files one repair ticket per red through a `main_red` event run, which
   reuses an open ticket or PR that names the job and sha, and files a new
-  one with `relais programme new-ticket follow-ups --name "<name>"`. A `HELD wait: main red` event runs again on the first
+  one with `greenlift programme new-ticket follow-ups --name "<name>"`. A `HELD wait: main red` event runs again on the first
   green pass. CI that cannot be read (no `gh`, no auth, not GitHub) fails
-  open with one warning. `RELAIS_MAIN_RED_GUARD=off`, or `[drive]
-  main_red_guard = false` in `machine.toml`, turns the guard off. `relais
+  open with one warning. `GREENLIFT_MAIN_RED_GUARD=off`, or `[drive]
+  main_red_guard = false` in `machine.toml`, turns the guard off. `greenlift
   programme list` shows `main red since …` from the cache.
 
-The person's controls are `relais orchestrator stop` and `start`, the spend
+The person's controls are `greenlift orchestrator stop` and `start`, the spend
 ceiling, and a map's `pause` key. A session with a terminal attached is the
 person's: the tick never touches it. Never enter plan mode while a drive
 runs.
 
 ### The ticket protocol
 
-What each ticket session does, by the ticket's type. `relais programme
+What each ticket session does, by the ticket's type. `greenlift programme
 launch` builds its brief from this section:
 
 - **research**: the session runs the inspect run and lands its Resolution
@@ -433,7 +433,7 @@ launch` builds its brief from this section:
   pass then reads the closure, so the dependents start in this drive.
 - **a code or config change**: the session runs the whole `worktree-task`
   loop itself, in its own transcript, and reports only at the end. The claim
-  was handed to it: it runs `relais programme claim <slug> <id> --dir <map
+  was handed to it: it runs `greenlift programme claim <slug> <id> --dir <map
   dir>` again at each commit on the ticket, which refreshes it:
   1. starts `worktree-task` on `prog/<slug>/<id>` and writes the plan as
      `docs/plans/<date>-<slug>.md`, without plan mode, with
@@ -450,7 +450,7 @@ launch` builds its brief from this section:
      that serves no copied goal, or breaks the invariant, is a finding;
   3. lands the plan commit, implements, verifies, and writes the ticket's
      Resolution with `status = "closed"` and a `gist: <one line>` line, and
-     edits no map file (on relais newer than v0.99.0, see Who writes the map),
+     edits no map file (on greenlift newer than v0.99.0, see Who writes the map),
      so two sibling closures never conflict there, so the reviewed tree is
      the pushed tree;
   4. runs F4b itself: `greenbelay tree-sha --block`, then
@@ -471,7 +471,7 @@ launch` builds its brief from this section:
   `git push origin prog/<slug>/<id>` (through `amont land` when the push
   gate asks for it), no PR. A session cannot tell which node relaunches the
   ticket, and an unpushed branch is invisible to any node but its own; the
-  push costs one commit. `relais programme frontier` and `launch` already
+  push costs one commit. `greenlift programme frontier` and `launch` already
   see an `origin/prog/...` branch, so they read a pushed handoff like a
   local one.
 
@@ -488,7 +488,7 @@ launch` builds its brief from this section:
   a physical step, or when a rework survives its delta. A decision is never
   a hold reason: the drive takes the recommended option, or files a `grilling`
   ticket. Its dependents wait;
-  the rest of the map runs. A `relais run` that prints `held: budget cap`
+  the rest of the map runs. A `greenlift run` that prints `held: budget cap`
   (its capped attempt and its one escalation failed under a budget
   downshift) holds the ticket too: report `HELD budget: <what failed>`, and
   the tick starts it again on a later UTC day. A UI ticket is not held for a preview: the
@@ -506,21 +506,21 @@ launch` builds its brief from this section:
 ### Who writes the map
 
 A ticket agent writes only its ticket file: the Decisions list is built by
-`relais programme show` from the closed tickets' Resolutions (their
+`greenlift programme show` from the closed tickets' Resolutions (their
 `gist:` line, else the first line after `decided-by:`), so sibling closures
-do not conflict in the map. This needs a relais newer than v0.99.0: an
+do not conflict in the map. This needs a greenlift newer than v0.99.0: an
 older `check` still asks for a `(<id>.md)` line under Decisions so far, and
 the agent adds it. A map's hand-written lines stay valid and are listed
 under Map notes. The event's model run writes
 every other section. It **reconciles** each report in its own worktree:
-every leftover sorted by the leftovers rule (file it with `relais programme new-ticket <slug> --name "<name>"`
+every leftover sorted by the leftovers rule (file it with `greenlift programme new-ticket <slug> --name "<name>"`
 as an `afk` ticket, exit 23 sending the line back to the inbox;
 decide it with `decided-by: agent (ADR-0080)`, or hold it as a `hitl` ticket
 only for a secret, sudo or a physical step), clarified fog removed from Not yet
 specified, tickets past the Destination ruled out with their dependents
 updated. A new ticket within the Destination runs in this drive, at most 5
 per drive; the rest are filed and listed in the summary. Then
-`relais programme check <dir>` exits 0. An empty
+`greenlift programme check <dir>` exits 0. An empty
 frontier does not end the drive while fog or follow-ups are unfiled:
 fog that stays unresolved is held or ruled out of scope, with its reason.
 

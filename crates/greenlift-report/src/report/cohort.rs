@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 
 use super::cost_line;
 
-/// A dimension `relais report --by` groups the window's tasks over (SPEC
+/// A dimension `greenlift report --by` groups the window's tasks over (SPEC
 /// §11: "compare like task classes and policy versions"). Total over the
 /// values a task can be grouped by, so a new dimension is a decision made
 /// here rather than a silently unhandled CLI value.
@@ -521,7 +521,7 @@ fn cohort_runs(
 /// without the caveat.
 pub const RECIPE_OBSERVATIONAL_NOTE: &str = "these figures are observational: cohorts differ in \
 which tasks they received, so they are not a comparison between recipes; a comparison is what \
-`relais recipe evaluate` produces";
+`greenlift recipe evaluate` produces";
 
 /// The window's tasks, grouped as they are added: what `runs_report` hands
 /// a task to, so the per-task cohort row and the grouping stay here.

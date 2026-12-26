@@ -1,4 +1,4 @@
-// relais's requests to spawn, continue and stop agents, and what comes back:
+// greenlift's requests to spawn, continue and stop agents, and what comes back:
 // each turn's usage, and the one `stopped` a dispatch ends with.
 
 import type { Fx } from './fx.ts'
@@ -13,9 +13,9 @@ const POLL_MS = 2000
 const text = (value: unknown): string | undefined =>
   typeof value === 'string' && value.length > 0 ? value : undefined
 
-// The dispatch id a spawn's `description` carries: `relais <dispatch>`.
+// The dispatch id a spawn's `description` carries: `greenlift <dispatch>`.
 export const dispatchOfDescription = (description: unknown): string | undefined => {
-  const match = /^relais (\S+)$/.exec(typeof description === 'string' ? description : '')
+  const match = /^greenlift (\S+)$/.exec(typeof description === 'string' ? description : '')
   return match ? match[1] : undefined
 }
 
@@ -35,7 +35,7 @@ function open(store: Store, child: Child, d: Dispatch) {
   store.agentDispatch.set(d.agent, d.id)
 }
 
-// A dispatch that ended without an agent run to report: relais is told it failed.
+// A dispatch that ended without an agent run to report: greenlift is told it failed.
 function failDispatch(fx: Fx, store: Store, child: Child, dispatch: string, agent: string, why: string) {
   const d = { ...openDispatch(dispatch, agent), isStopped: true, answer: why }
   store.dispatches.set(dispatch, d)
@@ -49,7 +49,7 @@ export async function handleSpawn(fx: Fx, store: Store, child: Child, line: any)
   if (!dispatch || !prompt) return
   // The `agent.spawn` hook reads this, so it is set before the call.
   store.pending.set(dispatch, { cwd: text(line.cwd) ?? child.cwd })
-  const request: Record<string, unknown> = { prompt, description: `relais ${dispatch}` }
+  const request: Record<string, unknown> = { prompt, description: `greenlift ${dispatch}` }
   const type = text(line.subagent_type) ?? text(line.subagentType)
   if (type) request.subagentType = type
   if (text(line.model)) request.model = line.model
@@ -77,7 +77,7 @@ export async function handleSpawn(fx: Fx, store: Store, child: Child, line: any)
 async function agentOf(fx: Fx, dispatch: string): Promise<string | undefined> {
   try {
     const listed: any[] = await fx.agent.list()
-    return listed.find(a => a.description === `relais ${dispatch}`)?.id
+    return listed.find(a => a.description === `greenlift ${dispatch}`)?.id
   } catch {
     return undefined
   }
@@ -122,7 +122,7 @@ export async function handleContinue(fx: Fx, store: Store, child: Child, line: a
   startPoll(fx, store)
 }
 
-// relais names the agent when it saw it bound; otherwise only the dispatch,
+// greenlift names the agent when it saw it bound; otherwise only the dispatch,
 // and the agent is the one this plugin spawned for it (relais#408: a lost
 // plugin's `bound` call is what failed). A child's lines are handled in
 // order, so the stop comes after its dispatch's spawn has been handled.
@@ -156,7 +156,7 @@ async function taskStop(fx: Fx, agent: string, ms = STOP_CONFIRM_MS): Promise<St
 
 async function stopAgent(fx: Fx, store: Store, run: string | undefined, agent: string, ms = STOP_CONFIRM_MS): Promise<StopAnswer> {
   const answer = await taskStop(fx, agent, ms)
-  // Said in the run's timeline: an agent relais asked to stop may still be
+  // Said in the run's timeline: an agent greenlift asked to stop may still be
   // running, and the person is the one who can stop it.
   if (answer.kind === 'late') await note(fx, store, run, `TaskStop of agent ${agent} had ${answer.why}; it may still take.`)
   if (answer.kind === 'refused') await note(fx, store, run, `TaskStop of agent ${agent} failed: ${answer.why}`)
@@ -224,7 +224,7 @@ export async function note(fx: Fx, store: Store, run: string | undefined, messag
   // only once its run has ended).
   const runs = run && store.models[run] ? [run] : live.length > 0 ? live : keys.slice(-1)
   for (const key of runs) {
-    store.models = { ...store.models, [key]: applyEvent(store.models[key], { kind: 'stderr', text: `relais plugin: ${message}` }, now) }
+    store.models = { ...store.models, [key]: applyEvent(store.models[key], { kind: 'stderr', text: `greenlift plugin: ${message}` }, now) }
   }
   store.isDirty = true
 }
@@ -262,7 +262,7 @@ export function markTranscript(store: Store, agent: string | undefined) {
   }
 }
 
-// What a tool call of a relais agent is, in one line: the tool and the
+// What a tool call of a greenlift agent is, in one line: the tool and the
 // argument that names what it touches.
 const ACTIVITY_ARGS = ['command', 'file_path', 'notebook_path', 'pattern', 'path', 'url', 'query', 'description']
 
@@ -285,7 +285,7 @@ export function onAgentTool(store: Store, e: any, now: number) {
   }
 }
 
-// The ids that name this turn's responses, for relais's dedup: the turn's
+// The ids that name this turn's responses, for greenlift's dedup: the turn's
 // own list when it carries one, else the turn id.
 function messageIdsOf(e: any): string[] {
   if (Array.isArray(e?.messageIds)) return e.messageIds.filter((id: unknown): id is string => typeof id === 'string')

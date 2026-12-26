@@ -38,7 +38,7 @@ mod tests {
     }
 }
 """
-FILE = "crates/relais/src/lib.rs"
+FILE = "crates/greenlift/src/lib.rs"
 KEPT_ASSERTION = "        assert_eq!(product(1), 2);"
 
 
@@ -54,8 +54,8 @@ def diff_removing(*numbers: int, path: str = FILE) -> str:
 
 
 def gate(diff, manifest="", base=None, head=None):
-    base = base if base is not None else {("relais", "tests::keeps"), ("relais", "tests::goes")}
-    head = head if head is not None else {("relais", "tests::keeps")}
+    base = base if base is not None else {("greenlift", "tests::keeps"), ("greenlift", "tests::goes")}
+    head = head if head is not None else {("greenlift", "tests::keeps")}
     return mc.run_gate(diff, base, head, manifest, lambda p: BASE_SOURCE if p == FILE else None)
 
 
@@ -120,10 +120,10 @@ class Gate(unittest.TestCase):
         self.assertIn(f"{FILE}:{line_of(KEPT_ASSERTION)}: in fn keeps", "\n".join(report))
 
     def test_same_test_listed_passes(self):
-        manifest = f"# why\ntest\trelais\ttests::keeps\t{FILE}\n"
+        manifest = f"# why\ntest\tgreenlift\ttests::keeps\t{FILE}\n"
         code, _, affected = gate(diff_removing(line_of(KEPT_ASSERTION)), manifest)
         self.assertEqual(code, 0)
-        self.assertIn(("relais", "tests::keeps"), affected)
+        self.assertIn(("greenlift", "tests::keeps"), affected)
 
     def test_a_whole_deleted_test_with_its_blank_line_passes(self):
         # The real shape of a deletion: the blank line before the test and
@@ -139,7 +139,7 @@ class Gate(unittest.TestCase):
 
     def test_a_removed_comment_or_blank_line_alone_needs_no_entry(self):
         source_diff = "\n".join([f"--- a/{FILE}", f"+++ b/{FILE}", "@@ -2 +1,0 @@", "-", "@@ -14 +12,0 @@", "-    // a note"]) + "\n"
-        code, report, _ = gate(source_diff, head={("relais", "tests::keeps"), ("relais", "tests::goes")})
+        code, report, _ = gate(source_diff, head={("greenlift", "tests::keeps"), ("greenlift", "tests::goes")})
         self.assertEqual(code, 0, report)
 
     def test_removed_lines_of_a_disappeared_test_pass(self):
@@ -149,34 +149,34 @@ class Gate(unittest.TestCase):
     def test_a_same_named_test_deleted_elsewhere_does_not_cover(self):
         # `keeps` is deleted from another file; this file's `keeps` stays,
         # and the assertion removed from it is not covered by that deletion.
-        base = {("relais", "tests::keeps"), ("relais", "other::tests::keeps")}
-        head = {("relais", "tests::keeps")}
+        base = {("greenlift", "tests::keeps"), ("greenlift", "other::tests::keeps")}
+        head = {("greenlift", "tests::keeps")}
         code, report, _ = gate(diff_removing(line_of(KEPT_ASSERTION)), base=base, head=head)
         self.assertEqual(code, 2)
         self.assertIn("in fn keeps", "\n".join(report))
 
     def test_module_paths_follow_the_layout(self):
         cases = [
-            ("crates/relais/src/lib.rs", []),
-            ("crates/relais/src/main.rs", []),
-            ("crates/relais/src/route.rs", ["route"]),
-            ("crates/relais/src/runner/mod.rs", ["runner"]),
-            ("crates/relais/src/runner/tests/verify_kind.rs", ["runner", "tests", "verify_kind"]),
-            ("crates/relais/tests/it/main.rs", []),
-            ("crates/relais/tests/it/release_scenarios.rs", ["release_scenarios"]),
-            ("crates/relais/tests/it/common/mod.rs", ["common"]),
-            ("crates/relais/tests/other.rs", None),
-            ("crates/relais/build.rs", None),
+            ("crates/greenlift/src/lib.rs", []),
+            ("crates/greenlift/src/main.rs", []),
+            ("crates/greenlift/src/route.rs", ["route"]),
+            ("crates/greenlift/src/runner/mod.rs", ["runner"]),
+            ("crates/greenlift/src/runner/tests/verify_kind.rs", ["runner", "tests", "verify_kind"]),
+            ("crates/greenlift/tests/it/main.rs", []),
+            ("crates/greenlift/tests/it/release_scenarios.rs", ["release_scenarios"]),
+            ("crates/greenlift/tests/it/common/mod.rs", ["common"]),
+            ("crates/greenlift/tests/other.rs", None),
+            ("crates/greenlift/build.rs", None),
         ]
         for path, want in cases:
             with self.subTest(path=path):
                 self.assertEqual(mc.module_path(path), want)
         scan = "a_world_is_countable_by_doctors_scan"
-        release = "crates/relais/tests/it/release_scenarios.rs"
+        release = "crates/greenlift/tests/it/release_scenarios.rs"
         self.assertTrue(mc.names_this_fn(f"release_scenarios::{scan}", release, [], scan))
         self.assertFalse(mc.names_this_fn(f"hook_respond::{scan}", release, [], scan))
-        self.assertTrue(mc.names_this_fn("route::tests::x", "crates/relais/src/route.rs", ["tests"], "x"))
-        self.assertFalse(mc.names_this_fn("route::x", "crates/relais/src/route.rs", ["tests"], "x"))
+        self.assertTrue(mc.names_this_fn("route::tests::x", "crates/greenlift/src/route.rs", ["tests"], "x"))
+        self.assertFalse(mc.names_this_fn("route::x", "crates/greenlift/src/route.rs", ["tests"], "x"))
 
     def test_removed_use_or_const_outside_helpers_fails(self):
         code, report, _ = gate(diff_removing(line_of("use std::fmt;")))
@@ -187,10 +187,10 @@ class Gate(unittest.TestCase):
         self.assertIn("const LIMIT", "\n".join(report))
 
     def test_helper_entry_covers_its_item(self):
-        manifest = f"helper\t{FILE}\tLIMIT\ntest\trelais\ttests::keeps\t{FILE}\n"
+        manifest = f"helper\t{FILE}\tLIMIT\ntest\tgreenlift\ttests::keeps\t{FILE}\n"
         code, _, affected = gate(diff_removing(line_of("const LIMIT: usize = 3;")), manifest)
         self.assertEqual(code, 0)
-        self.assertIn(("relais", "tests::keeps"), affected)
+        self.assertIn(("greenlift", "tests::keeps"), affected)
 
     def test_a_helper_entry_without_any_test_entry_is_refused(self):
         # Nothing would run on base: the change to LIMIT would go unchecked.
@@ -200,14 +200,14 @@ class Gate(unittest.TestCase):
 
     def test_a_test_entry_must_name_its_fn_by_module_path(self):
         # `keeps` exists in FILE, but as tests::keeps, not other::keeps.
-        base = {("relais", "tests::keeps"), ("relais", "tests::goes"), ("relais", "other::keeps")}
-        code, report, _ = gate(diff_removing(line_of(KEPT_ASSERTION)), f"test\trelais\tother::keeps\t{FILE}\n", base=base)
+        base = {("greenlift", "tests::keeps"), ("greenlift", "tests::goes"), ("greenlift", "other::keeps")}
+        code, report, _ = gate(diff_removing(line_of(KEPT_ASSERTION)), f"test\tgreenlift\tother::keeps\t{FILE}\n", base=base)
         self.assertEqual(code, 2)
         self.assertIn("defines no test fn named other::keeps", "\n".join(report))
 
     def test_addition_only_diff_with_empty_manifest_passes(self):
         diff = f"--- a/{FILE}\n+++ b/{FILE}\n@@ -3,0 +4,2 @@\n+fn new() {{}}\n+\n"
-        both = {("relais", "tests::keeps")}
+        both = {("greenlift", "tests::keeps")}
         code, report, affected = gate(diff, "", base=both, head=both)
         self.assertEqual((code, report), (0, []))
         self.assertEqual(affected, set())
@@ -218,12 +218,12 @@ class Gate(unittest.TestCase):
 
     def test_invalid_manifest_entries_exit_2(self):
         for manifest in (
-            f"test\trelais\ttests::missing\t{FILE}\n",
-            "test\trelais\ttests::keeps\tcrates/none.rs\n",
-            f"test\trelais\ttests::keeps\t{FILE}x\n",
+            f"test\tgreenlift\ttests::missing\t{FILE}\n",
+            "test\tgreenlift\ttests::keeps\tcrates/none.rs\n",
+            f"test\tgreenlift\ttests::keeps\t{FILE}x\n",
             f"helper\t{FILE}\tNOPE\n",
             "helper\tonly-two\n",
-            f"test\trelais\ttests::product\t{FILE}\n",
+            f"test\tgreenlift\ttests::product\t{FILE}\n",
         ):
             code, report, _ = gate("", manifest)
             self.assertEqual(code, 2, manifest)

@@ -16,7 +16,7 @@ export { TAIL_CHARS }
 export const LIVE_READ_BOUND_MS = 5000
 // The last read, at the clear, only has to be quick: the live tail stands in.
 export const FINAL_READ_BOUND_MS = 500
-const KEY = 'relais.clearTail'
+const KEY = 'greenlift.clearTail'
 const ELLIPSIS = '…'
 
 const isNotification = (text: string) => text.trimStart().startsWith('<task-notification')

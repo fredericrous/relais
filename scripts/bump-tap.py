@@ -32,14 +32,14 @@ def main() -> None:
         if len(parts) != 2:
             continue
         sha, name = parts
-        m = re.fullmatch(r"relais-([0-9.]+)-(.+?)\.(?:tar\.gz|zip)", name)
+        m = re.fullmatch(r"greenlift-([0-9.]+)-(.+?)\.(?:tar\.gz|zip)", name)
         if not m:
             continue
         assert m.group(1) == version, (
             f"SHA256SUMS is for {m.group(1)}, not {version} — wrong release?"
         )
         sums[m.group(2)] = (sha, name)
-    assert sums, f"no relais checksums parsed from {sums_path}"
+    assert sums, f"no greenlift checksums parsed from {sums_path}"
 
     formula = pathlib.Path(formula_path)
     text = formula.read_text()
@@ -62,13 +62,13 @@ def main() -> None:
 
     pair = re.compile(
         r'url "https://github\.com/fredericrous/relais/releases/'
-        r'download/v[0-9.]+/relais-[0-9.]+-(?P<target>[a-z0-9_-]+)\.tar\.gz"'
+        r'download/v[0-9.]+/greenlift-[0-9.]+-(?P<target>[a-z0-9_-]+)\.tar\.gz"'
         r'(?P<mid>\s+)sha256 "[0-9a-f]{64}"'
     )
     text, n = pair.subn(rewrite, text)
     assert n == 4, f"expected 4 url/sha pairs in the formula, rewrote {n}"
 
-    stale = set(re.findall(r"relais-([0-9.]+)-", text)) - {version}
+    stale = set(re.findall(r"greenlift-([0-9.]+)-", text)) - {version}
     assert not stale, f"stale release versions survived the rewrite: {stale}"
 
     formula.write_text(text)

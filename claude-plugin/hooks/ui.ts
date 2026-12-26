@@ -16,13 +16,13 @@ import {
   type RunModel,
 } from './timeline.ts'
 
-export const PANE_ID = 'relais'
-const PANE_TITLE = 'relais'
+export const PANE_ID = 'greenlift'
+const PANE_TITLE = 'greenlift'
 export const FLUSH_MS = 100
 // Redraw the elapsed time about once a second while a run is live.
 const CLOCK_REDRAW_MS = 1000
 const DECISION_MERGE_MS = 3000
-const TAIL_STATUS = 'before /clear saved · open the relais pane'
+const TAIL_STATUS = 'before /clear saved · open the greenlift pane'
 
 // State is JSON data: a field left undefined is dropped.
 const asJson = (value: unknown) => JSON.parse(JSON.stringify(value))
@@ -78,7 +78,7 @@ export function statusText(store: Store, now: number): string | undefined {
 }
 
 // Opens the pane. Unasked it is placed only on a wide terminal, and asked
-// (by `/relais-status`) at any width; `isPlaced` says which, never a width.
+// (by `/greenlift-status`) at any width; `isPlaced` says which, never a width.
 export async function openPane(fx: Fx, store: Store) {
   store.heldOutcome = undefined
   store.isDirty = true
@@ -89,7 +89,7 @@ export async function openPane(fx: Fx, store: Store) {
 
 export async function announceRun(fx: Fx, store: Store) {
   const opened = await openPane(fx, store)
-  if (!opened.isPlaced) fx.ui.toast('relais run started: /relais-status')
+  if (!opened.isPlaced) fx.ui.toast('greenlift run started: /greenlift-status')
 }
 
 // A decision that needs the person is toasted; those within 3 s merge.
@@ -102,14 +102,14 @@ export function toastDecision(fx: Fx, store: Store, text: string) {
   const texts = [text]
   const timer = after(fx, store, DECISION_MERGE_MS, () => {
     store.decisionToast = undefined
-    fx.ui.toast(`relais · ${texts.join(' · ')}`)
+    fx.ui.toast(`greenlift · ${texts.join(' · ')}`)
   })
   store.decisionToast = { texts, timer }
 }
 
 export function toastOutcome(fx: Fx, run: string, outcome: string, receipt: string | null) {
   const suffix = receipt ? ` · receipt ${receipt}` : ''
-  fx.ui.toast(`relais run ${shortId(run)}: ${outcome}${suffix}`)
+  fx.ui.toast(`greenlift run ${shortId(run)}: ${outcome}${suffix}`)
 }
 
 // The timeline in the transcript, for a pane that cannot be placed.

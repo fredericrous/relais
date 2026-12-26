@@ -1,4 +1,4 @@
-//! Routing and learning for relais: what a task is routed to (`route`,
+//! Routing and learning for greenlift: what a task is routed to (`route`,
 //! `router`), what the machine trusts (`trust`), how a review settles
 //! (`review_outcome`) and what the learner derives from recorded runs
 //! (`learn`).
@@ -13,7 +13,7 @@ pub mod router;
 pub mod trust;
 
 /// Crate version, which is the workspace's: the learner stamps it on every
-/// artifact it writes as `relais_version`.
+/// artifact it writes as `greenlift_version`.
 pub fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }

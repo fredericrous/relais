@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Architecture gates over `crates/relais/src`, `crates/greenlift-report/src`, `crates/greenlift-programme/src`, `crates/greenlift-verify/src`, `crates/greenlift-routing/src`, `crates/greenlift-ledger/src`,
+"""Architecture gates over `crates/greenlift/src`, `crates/greenlift-report/src`, `crates/greenlift-programme/src`, `crates/greenlift-verify/src`, `crates/greenlift-routing/src`, `crates/greenlift-ledger/src`,
 `crates/greenlift-admission/src`,
 `crates/greenlift-policy/src`, `crates/greenlift-ports/src` and `crates/greenlift-core/src`, run by
 `make lint` and CI.
@@ -43,8 +43,8 @@ from pathlib import Path
 CRATES = Path(__file__).resolve().parent.parent / "crates"
 # Every member's `src`: a module that moved into `greenlift-admission`,
 # `greenlift-policy` or `greenlift-core` keeps its purity claim, and a gate that read only
-# `relais/src` would drop it silently.
-MEMBERS = ["relais", "greenlift-programme", "greenlift-report", "greenlift-verify", "greenlift-routing", "greenlift-ledger", "greenlift-admission", "greenlift-policy", "greenlift-ports", "greenlift-core"]
+# `greenlift/src` would drop it silently.
+MEMBERS = ["greenlift", "greenlift-programme", "greenlift-report", "greenlift-verify", "greenlift-routing", "greenlift-ledger", "greenlift-admission", "greenlift-policy", "greenlift-ports", "greenlift-core"]
 SRCS = [CRATES / member / "src" for member in MEMBERS]
 # A member whose modules sit flat under its `src` and share names with other
 # members' modules (`greenlift-ledger` has an `admission` and a `router`):
@@ -148,7 +148,7 @@ def rel(path: Path) -> Path:
 
 def shown(path: Path) -> str:
     """The path as a failure message names it: crate first, so a finding in
-    `greenlift-core` is not mistaken for one in `relais`."""
+    `greenlift-core` is not mistaken for one in `greenlift`."""
     return f"{root_of(path).parent.name}/{rel(path)}"
 
 # `main.rs` is the binary crate and `lib.rs` the library root: both are

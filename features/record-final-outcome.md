@@ -1,14 +1,14 @@
 ---
 id: record-final-outcome
 code:
-  - crates/relais/src/cli/feedback.rs
+  - crates/greenlift/src/cli/feedback.rs
   - crates/greenlift-policy/src/outcome.rs
 ---
 # Record what finally happened to an accepted candidate
 
 ## Scenarios
 
-### cli:relais feedback
+### cli:greenlift feedback
 
 **Trigger.** A person or the orchestrator records the final outcome of an accepted candidate.
 **Outcome.** The final outcome is recorded against the accepted candidate.
@@ -31,5 +31,5 @@ Record what actually happened to an accepted candidate (kept, reverted, regresse
 
 After, per Scenario (the source of `depends_on`):
 
-- `cli:relais feedback`: run-a-task-verified
+- `cli:greenlift feedback`: run-a-task-verified
 - `tool:feedback`: run-a-task-verified

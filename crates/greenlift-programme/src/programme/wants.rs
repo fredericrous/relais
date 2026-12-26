@@ -1,5 +1,5 @@
 //! Want records: how many unclaimed ready tickets a ticket map's driver is
-//! waiting to start. A driver writes its map's record through `relais
+//! waiting to start. A driver writes its map's record through `greenlift
 //! programme capacity --ready <n>` and clears it at its end; a standing
 //! map's driver reads the other maps' fresh records and leaves that many
 //! slots free. One file per map under `<state dir>/programme-wants/`; a

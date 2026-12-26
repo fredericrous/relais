@@ -1,5 +1,5 @@
-//! `relais router export-classifier`: the kept classifier calls that
-//! parsed, as the training set for a local model (relais ADR-0002). Each
+//! `greenlift router export-classifier`: the kept classifier calls that
+//! parsed, as the training set for a local model (greenlift ADR-0002). Each
 //! call is its text (from the day files) joined to its answer (from the
 //! ledger) by session and call id, split by time, behind a header line that
 //! carries the capability table and its version. Pure: the command reads
@@ -58,7 +58,7 @@ pub struct Counts {
 impl Counts {
     pub fn summary(&self) -> String {
         format!(
-            "relais router export-classifier: {} call(s) written (train {}, calibration {}, test {}); \
+            "greenlift router export-classifier: {} call(s) written (train {}, calibration {}, test {}); \
              left out: {} unparsed, {} before --since, {} without their text",
             self.written,
             self.train,

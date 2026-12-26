@@ -1,19 +1,19 @@
 ---
 id: watch-host-slots
 code:
-  - crates/relais/src/cli/event_runs.rs
-  - crates/relais/src/cli/host_slots.rs
-  - crates/relais/src/cli/slots/
-  - crates/relais/src/cli/tui/
-  - crates/relais/src/cli/stdout.rs
-  - crates/relais/src/cli/outcome.rs:Sighup
-  - crates/relais/tests/slots_once.rs
+  - crates/greenlift/src/cli/event_runs.rs
+  - crates/greenlift/src/cli/host_slots.rs
+  - crates/greenlift/src/cli/slots/
+  - crates/greenlift/src/cli/tui/
+  - crates/greenlift/src/cli/stdout.rs
+  - crates/greenlift/src/cli/outcome.rs:Sighup
+  - crates/greenlift/tests/slots_once.rs
 ---
 # Watch the host's slots
 
 ## Scenarios
 
-### cli:relais slots
+### cli:greenlift slots
 
 **Trigger.** A person asks who holds the host's slots and what waits behind them.
 **Outcome.** One block per slot pool shows the holders with their age and the waiting jobs in order, live on a terminal and as one plain frame otherwise.
@@ -33,8 +33,8 @@ code:
 
 ## Notes
 
-The full-screen shell in `cli/tui/` is shared with `relais programme graph`, which keeps its output unchanged.
+The full-screen shell in `cli/tui/` is shared with `greenlift programme graph`, which keeps its output unchanged.
 
 After, per Scenario (the source of `depends_on`):
 
-- `cli:relais slots`: -
+- `cli:greenlift slots`: -

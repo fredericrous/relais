@@ -23,7 +23,7 @@ pub const UNTOKENED_LIFE_SECS: i64 = 24 * 60 * 60;
 /// An `ended` launch is pruned once its files are this old.
 pub const ENDED_PRUNE_SECS: i64 = 7 * 24 * 60 * 60;
 
-/// One launch, as `relais programme launch` records it.
+/// One launch, as `greenlift programme launch` records it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LaunchRecord {
     pub version: u32,
@@ -40,7 +40,7 @@ pub struct LaunchRecord {
     pub pid: Option<u32>,
     /// The process start-time token of `pid`, when it could be read.
     pub started: Option<String>,
-    /// The `relais programme launch` process that wrote the record.
+    /// The `greenlift programme launch` process that wrote the record.
     pub launcher_pid: Option<u32>,
     /// Unix seconds.
     pub launched_at: i64,
@@ -50,7 +50,7 @@ pub struct LaunchRecord {
     #[serde(default)]
     pub actor: bool,
     /// For an actor: the command that continues it, from
-    /// `RELAIS_LAUNCHER_RESUME` at launch with `{session}` replaced. `watch`
+    /// `GREENLIFT_LAUNCHER_RESUME` at launch with `{session}` replaced. `watch`
     /// prints it on an `unknown` row; there is no default, since `claude
     /// --resume` finds no transcript on this host.
     #[serde(default)]
@@ -67,7 +67,7 @@ pub struct LaunchRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claimed_at: Option<i64>,
     /// The session was started by `launch --cluster`, in an actor of the
-    /// cluster; `actor` alone is also a local `RELAIS_LAUNCHER`.
+    /// cluster; `actor` alone is also a local `GREENLIFT_LAUNCHER`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cluster: bool,
 }
@@ -252,7 +252,7 @@ pub fn await_exit(
     let path = exit_path(launches, &record.session);
     // The detaching shell's file is created, empty, before the session
     // starts: with none, nothing on this host will write a status. `actor`
-    // is no guide: any `RELAIS_LAUNCHER` sets it, local or not. A file that
+    // is no guide: any `GREENLIFT_LAUNCHER` sets it, local or not. A file that
     // cannot be asked about is waited on as if it were there.
     if matches!(std::fs::exists(&path), Ok(false)) {
         return ExitRead::NoShell;
@@ -408,7 +408,7 @@ fn read_matching(
         let record = match parsed {
             Ok(record) if record.version > RECORD_VERSION => {
                 found.skipped.push(format!(
-                    "{}: format {} is newer than this relais reads ({RECORD_VERSION})",
+                    "{}: format {} is newer than this greenlift reads ({RECORD_VERSION})",
                     path.display(),
                     record.version
                 ));

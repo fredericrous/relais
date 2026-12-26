@@ -473,7 +473,7 @@ impl<'a> Checkouts<'a> {
 /// Where an output waits for its deletion, inside `.git` so that no tool of
 /// the repository sees it.
 fn trash(checkout: &Path) -> PathBuf {
-    checkout.join(".git/relais-trash")
+    checkout.join(".git/greenlift-trash")
 }
 
 /// Moves the output away before it is deleted: a deletion cut short never

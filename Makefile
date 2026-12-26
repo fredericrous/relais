@@ -57,21 +57,21 @@ lint-windows:
 lint: lint-tools
 	$(CARGO) fmt --all --check
 	$(CARGO) clippy --all-targets -- -D warnings
-	@echo "lint: relais with the conformance feature alone (about 1.5 min locally); on failure see [features] in crates/relais/Cargo.toml"
+	@echo "lint: greenlift with the conformance feature alone (about 1.5 min locally); on failure see [features] in crates/greenlift/Cargo.toml"
 	@# As CI's `lint` job runs it. Never --all-targets or --tests: the
 	@# dev-dependency on greenlift-core with `testing` would be built and
 	@# hide a feature that no longer enables what its suite needs.
-	$(CARGO) check -p relais --no-default-features --features conformance
+	$(CARGO) check -p greenlift --no-default-features --features conformance
 	greenspotter check .
 	python3 scripts/check-module-cycles.py
 	python3 scripts/check-child-cycles.py crates/greenlift-ledger/src
-	python3 scripts/check-child-cycles.py crates/relais/src/runner
-	python3 scripts/check-child-cycles.py crates/relais/src/cli
-	python3 scripts/check-child-cycles.py crates/relais/src/coordinator
+	python3 scripts/check-child-cycles.py crates/greenlift/src/runner
+	python3 scripts/check-child-cycles.py crates/greenlift/src/cli
+	python3 scripts/check-child-cycles.py crates/greenlift/src/coordinator
 	python3 scripts/check-child-cycles.py crates/greenlift-admission/src/admission
 	python3 scripts/check-child-cycles.py crates/greenlift-verify/src/verify
 	python3 scripts/check-child-cycles.py crates/greenlift-policy/src
-	python3 scripts/check-child-cycles.py crates/relais/src/doctor
+	python3 scripts/check-child-cycles.py crates/greenlift/src/doctor
 	@# Until greenspotter.toml's cycle check lands (its holds-until), so the
 	@# report cycle broken in the ports build PR 0b stays broken.
 	python3 scripts/check-child-cycles.py crates/greenlift-report/src/report
@@ -123,14 +123,14 @@ audit:
 	$(CARGO) audit --color never || \
 		echo "audit: advisories above. Advisory here and in CI; the RELEASE workflow blocks on a vulnerability."
 
-## The Claude Code the relais plugin (claude-plugin/) is tested on: the
+## The Claude Code the greenlift plugin (claude-plugin/) is tested on: the
 ## range its manifest names, and the exact version CI installs. Raising the
 ## range means re-running the plugin's probes first (plan: all-native-mod §9).
 CLAUDE_CODE_MIN := 2.1.291
 CLAUDE_CODE_MAX := 2.2.0
 CLAUDE_CODE_PIN := 2.1.291
 
-## The relais Claude Code plugin: `claude plugin validate` reads the manifest
+## The greenlift Claude Code plugin: `claude plugin validate` reads the manifest
 ## and the hooks module the way the engine will, `claude plugin test` runs
 ## its tests (no sign-in, no network). A missing `claude` FAILS rather than
 ## skips, as `msrv` and `audit` do; `PLUGIN_SKIP_OK=1` opts out explicitly.

@@ -1,4 +1,4 @@
-//! Reports for relais: what the ledger says about runs, the harness, holdouts,
+//! Reports for greenlift: what the ledger says about runs, the harness, holdouts,
 //! reviewers and repairs (`report`).
 //!
 //! It sits on `greenlift-core`, `greenlift-policy`, `greenlift-admission`,

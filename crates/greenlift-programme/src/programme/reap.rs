@@ -606,7 +606,7 @@ fn remove(request: &Request<'_>, runner: &dyn Runner, wt: &Worktree, bytes: u64)
         repo_dir: request.repo_dir,
         sweep_dir: request.sweep_dir,
         slug: request.slug,
-        by: "relais",
+        by: "greenlift",
     };
     remove_recorded(&who, runner, wt, bytes)
 }
@@ -645,7 +645,7 @@ pub(crate) fn remove_recorded(
         let line = json!({"path": path, "cleared": true, "time": now_secs()});
         if let Err(cause) = append(&removing, &line) {
             eprintln!(
-                "relais: reap: could not clear the attempt on {}: {cause}",
+                "greenlift: reap: could not clear the attempt on {}: {cause}",
                 path.display()
             );
         }
@@ -714,8 +714,9 @@ mod tests {
     }
 
     pub(super) fn world(name: &str) -> World {
-        let root =
-            real(&std::env::temp_dir().join(format!("relais-reap-{name}-{}", std::process::id())));
+        let root = real(
+            &std::env::temp_dir().join(format!("greenlift-reap-{name}-{}", std::process::id())),
+        );
         let _ = std::fs::remove_dir_all(&root); // a fresh scratch: absence is fine
         std::fs::create_dir_all(&root).expect("root");
         let origin = root.join("origin.git");
@@ -872,7 +873,7 @@ mod tests {
         let given = fixture.worktree("t2");
         let text = std::fs::read_to_string(given.join(".git")).expect(".git file");
         let git_dir = PathBuf::from(text.trim().trim_start_matches("gitdir:").trim());
-        std::fs::write(git_dir.join("relais-gave-back"), "x\n").expect("marker");
+        std::fs::write(git_dir.join("greenlift-gave-back"), "x\n").expect("marker");
         let reaped = reap(
             &fixture.request(&ids(&["t1", "t2"]), Effects::Write),
             &Stub::default(),
@@ -907,7 +908,9 @@ mod tests {
             Some(expected.as_path()),
             "{log}"
         );
-        assert!(fixture.log("removed.jsonl").contains("\"by\":\"relais\""));
+        assert!(fixture
+            .log("removed.jsonl")
+            .contains("\"by\":\"greenlift\""));
         assert!(fixture.log("removed.jsonl").contains("\"ticket\":\"t1\""));
         assert!(fixture.log("removed.jsonl").contains("\"programme\":\"p\""));
         assert!(fixture.log("removing.jsonl").contains("\"head\""));

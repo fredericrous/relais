@@ -4,7 +4,7 @@
 #   scripts/mutants-check.sh [--base REV] [--manifest FILE] [--equivalents FILE] FILE...
 #
 # Copied from amont's scripts/mutants-check.sh at b247e39 (2026-10-19) and
-# hardened for relais by Phase 4 of decisions'
+# hardened for greenlift by Phase 4 of decisions'
 # docs/plans/2026-10-25-relais-tests-follow-user-flows.md: the check fails
 # closed. The pure logic lives in scripts/mutants_check.py, tested by
 # scripts/test_mutants_check.py; this script runs git and cargo.

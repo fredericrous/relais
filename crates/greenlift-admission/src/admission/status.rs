@@ -61,7 +61,7 @@ pub struct StatusSnapshot {
     #[serde(default)]
     pub write_leases: BTreeMap<String, String>,
     /// Live (not yet released) dispatches, by [`DispatchSource::as_str`] —
-    /// the count `relais coordinator status`'s enforcement line names for
+    /// the count `greenlift coordinator status`'s enforcement line names for
     /// hook-admitted spawns, since a released dispatch is no longer
     /// holding a seat to be capped at all.
     #[serde(default)]
@@ -149,7 +149,7 @@ pub struct LeasedAgentBinding {
 /// paths are labelled, never claimed as guarantees). The three read as
 /// what a person would ask: in-process caps bind inside one process,
 /// coordinator caps bind across every tab of this OS user, observed means
-/// relais is watching and refusing nothing.
+/// greenlift is watching and refusing nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum Enforcement {
@@ -183,7 +183,7 @@ impl std::fmt::Display for Enforcement {
     }
 }
 
-/// The sentence `relais coordinator status` and `relais report` both
+/// The sentence `greenlift coordinator status` and `greenlift report` both
 /// print, derived from the coordinator's own counts rather than asserted
 /// beside them (SPEC §23) — the reason `main.rs` no longer carries this as
 /// a string literal nothing computes.
@@ -212,8 +212,8 @@ pub fn enforcement_line(enforcement: Enforcement, snapshot: &StatusSnapshot) -> 
         // The variant's own label already says nothing is capped, so
         // this half says only WHY and what that leaves true.
         Enforcement::Observed => format!(
-            "enforcement: {enforcement} — either no relais hook is wired into this session's \
-             settings.json (`relais install --claude --hooks`), or the coordinator could not \
+            "enforcement: {enforcement} — either no greenlift hook is wired into this session's \
+             settings.json (`greenlift install --claude --hooks`), or the coordinator could not \
              be reached and `on_coordinator_unreachable` is `carry_on`. Spawns are seen and \
              recorded, and none of them can be refused ({live} hook-admitted seat(s) still \
              held from before)"
@@ -435,7 +435,7 @@ mod tests {
     use crate::admission::tests::*;
     use crate::admission::*;
 
-    /// SPEC §23: `relais coordinator status`'s enforcement line has to
+    /// SPEC §23: `greenlift coordinator status`'s enforcement line has to
     /// name both halves — what a hook-admitted spawn IS capped on (agent
     /// count, and now depth through a resolved caller) and what it is
     /// still NOT (spend, and depth beyond a resolved caller) — derived

@@ -50,7 +50,7 @@ pub enum LedgerError {
         detail: String,
     },
     /// The ledger carries more applied migrations than this binary knows:
-    /// a newer relais wrote it, and writing it back could lose what that
+    /// a newer greenlift wrote it, and writing it back could lose what that
     /// version recorded.
     SchemaAhead {
         found: u64,
@@ -107,14 +107,14 @@ impl std::fmt::Display for LedgerError {
             }
             LedgerError::SchemaAhead { found, known } => write!(
                 f,
-                "ledger: {found} applied migration(s), this relais knows {known} — \
-                 a newer relais wrote this ledger; upgrade relais or point \
-                 RELAIS_STATE_DIR at another one"
+                "ledger: {found} applied migration(s), this greenlift knows {known} — \
+                 a newer greenlift wrote this ledger; upgrade greenlift or point \
+                 GREENLIFT_STATE_DIR at another one"
             ),
             LedgerError::SchemaMismatch { found, known } => write!(
                 f,
-                "ledger: {found} applied migration(s), this relais reads {known} — \
-                 not read; the next relais that writes it migrates it"
+                "ledger: {found} applied migration(s), this greenlift reads {known} — \
+                 not read; the next greenlift that writes it migrates it"
             ),
             LedgerError::Busy { what } => write!(
                 f,

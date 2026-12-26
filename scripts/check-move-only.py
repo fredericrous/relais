@@ -5,7 +5,7 @@ Compares the multiset of code tokens a commit removes with the multiset it
 adds. Before tokenising, it drops `use` and `mod` statements (multi-line
 ones whole), `#[cfg(test)]` lines and `mod x {` openers (with the `}` that
 closes each), strips visibility (`pub`, `pub(crate)`, `pub(super)`,
-`pub(in ...)`) and `crate::`, `super::`, `self::` and `relais::` path
+`pub(in ...)`) and `crate::`, `super::`, `self::` and `greenlift::` path
 prefixes. Tokens make rustfmt's re-wrapping invisible. Two additions are
 structure and accepted: splitting an impl block (`impl`, the type's name,
 `{`, `}`) and commas that end a line (rustfmt wrapping a list), up to the
@@ -23,7 +23,7 @@ diff = subprocess.run(["git","-C",repo,"show","--format=","-U8","--no-renames",c
                       capture_output=True, text=True, check=True).stdout
 SKIP = re.compile(r'^\s*(pub(\([^)]*\))?\s+)?(use|mod)\s')
 VIS = re.compile(r'\bpub(\((crate|super|self|in [^)]*)\))?\s*')
-QUAL = re.compile(r'\b(?:(?:crate|super|self|relais)::)+(?:[a-z_][a-z0-9_]*::)*')
+QUAL = re.compile(r'\b(?:(?:crate|super|self|greenlift)::)+(?:[a-z_][a-z0-9_]*::)*')
 TOK = re.compile(r'[A-Za-z_][A-Za-z0-9_]*|\d+|"(?:[^"\\]|\\.)*"|\S')
 def tokens(text):
     if SKIP.match(text) or not text.strip(): return []

@@ -9,7 +9,7 @@ import { createStore } from '../hooks/store.ts'
 import { scriptedEngine, settle, turn, type Engine } from './support.ts'
 
 const START = { cwd: '/repo', surface: 'terminal', isInteractive: true }
-const KEY = 'relais.clearTail'
+const KEY = 'greenlift.clearTail'
 
 const talk = [
   { role: 'user', text: 'hand off now' },
@@ -46,11 +46,11 @@ async function drawn($: any, engine: Engine) {
   await settle(engine)
   await mounted.get($)?.unmount()
   const ui = await $.ui.mount({
-    plugin: 'relais',
+    plugin: 'greenlift',
     surface: 'terminal',
     component: 'Pane',
-    requestId: 'relais',
-    props: { title: 'relais', isFocused: false, bodyColumns: 72, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} },
+    requestId: 'greenlift',
+    props: { title: 'greenlift', isFocused: false, bodyColumns: 72, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} },
     viewport: { columns: 100, rows: 40, isFullscreen: true },
   })
   mounted.set($, ui)
@@ -155,7 +155,7 @@ test('the status line carries the saved tail only where the pane is not placed, 
   await clear($, engine)
   await engine.clock.advance(200)
   await settle(engine)
-  expect(engine.calls.statuses[engine.calls.statuses.length - 1]).toBe('before /clear saved · open the relais pane')
+  expect(engine.calls.statuses[engine.calls.statuses.length - 1]).toBe('before /clear saved · open the greenlift pane')
 })
 
 test('session.end by clear waits on no store write', async ($: any, on: any) => {
@@ -294,7 +294,7 @@ test('a reload restores the frozen tail from the plugin store, until it is hidde
   expect((await drawn($, engine)).texts.some(t => t.startsWith('before /clear'))).toBe(false)
 })
 
-test('/relais-status counts the freezes and hides', async ($: any, on: any) => {
+test('/greenlift-status counts the freezes and hides', async ($: any, on: any) => {
   const engine = await started($, on)
   await $.turn.complete(mainTurn())
   await settle(engine)
@@ -302,7 +302,7 @@ test('/relais-status counts the freezes and hides', async ($: any, on: any) => {
   const { ui } = await drawn($, engine)
   await ui.press({ key: 'hide' })
   await settle(engine)
-  const text = (await $.command.run({ command: 'relais-status' })).text as string
+  const text = (await $.command.run({ command: 'greenlift-status' })).text as string
   expect(text).toContain('tails: 1 frozen, 1 non-empty, 1 hidden (1 within 60 s)')
 })
 
@@ -344,7 +344,7 @@ test('[ open ] shows every tail row under [ back ] and the scroll hint; [ back ]
   const back = (await drawn($, engine)).texts
   expect(back).toContain('[ open ]')
   expect(back).not.toContain('agent  │ line 0')
-  const text = (await $.command.run({ command: 'relais-status' })).text as string
+  const text = (await $.command.run({ command: 'greenlift-status' })).text as string
   expect(text).toContain('1 opened')
 })
 

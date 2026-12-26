@@ -7,7 +7,7 @@ const result = (stdout: string, exitCode = 0) => ({ exitCode, stdout, stderr: ''
 
 const INTENT = { intent_id: 'intent-1', repo: '/repo', state: 'pending' }
 
-// What `relais decide ... --json` prints for an answer that wrote an intent.
+// What `greenlift decide ... --json` prints for an answer that wrote an intent.
 const decided = (intent: Record<string, unknown> = INTENT) =>
   JSON.stringify({
     run: 'run-1',
@@ -19,12 +19,12 @@ const decided = (intent: Record<string, unknown> = INTENT) =>
     successor_intent: intent,
   })
 
-// The runs `relais run --intent` started.
+// The runs `greenlift run --intent` started.
 const launches = (engine: ReturnType<typeof scriptedEngine>) =>
   engine.calls.spawn.filter((e: any) => e.argv[1] === 'run' && e.argv.includes('--intent'))
 
 const decide = ($: any, extra: Record<string, unknown> = {}) =>
-  $.tool.call({ tool: 'mcp__relais__decide', run: 'run-1', answer: 'revise', widen_scope: true, ...extra })
+  $.tool.call({ tool: 'mcp__greenlift__decide', run: 'run-1', answer: 'revise', widen_scope: true, ...extra })
 
 test('launchableIntents reads the intents a status lists and nothing else', () => {
   expect(launchableIntents(JSON.stringify({ runs: [], intents: [INTENT] }))).toEqual([{ intent_id: 'intent-1', repo: '/repo' }])
@@ -34,7 +34,7 @@ test('launchableIntents reads the intents a status lists and nothing else', () =
   expect(launchableIntents(JSON.stringify({ intents: [{ intent_id: 'intent-2' }, { repo: '/r' }] }))).toEqual([])
 })
 
-test('a decide that returns a successor_intent launches it; a repeat launches it again and the relais claim refuses the duplicate', async ($: any, on: any) => {
+test('a decide that returns a successor_intent launches it; a repeat launches it again and the greenlift claim refuses the duplicate', async ($: any, on: any) => {
   const engine = scriptedEngine(on)
   await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
   await settle(engine)
@@ -42,17 +42,17 @@ test('a decide that returns a successor_intent launches it; a repeat launches it
 
   const first = await decide($)
   await settle(engine)
-  expect(first.result).toContain('Started relais successor intent intent-1')
+  expect(first.result).toContain('Started greenlift successor intent intent-1')
   const decideCall = engine.calls.run.find(c => c.argv[1] === 'decide')!
   expect(decideCall.argv).toContain('--widen-scope')
-  expect(launches(engine).map((e: any) => e.argv)).toEqual([['relais', 'run', '--intent', 'intent-1', '--protocol']])
+  expect(launches(engine).map((e: any) => e.argv)).toEqual([['greenlift', 'run', '--intent', 'intent-1', '--protocol']])
   expect(launches(engine)[0].cwd).toBe('/repo')
 
-  // The same decide again launches the same intent; relais's claim, not the
+  // The same decide again launches the same intent; greenlift's claim, not the
   // plugin, refuses the duplicate.
   const again = await decide($)
   await settle(engine)
-  expect(again.result).toContain('Started relais successor intent intent-1')
+  expect(again.result).toContain('Started greenlift successor intent intent-1')
   expect(launches(engine).every((e: any) => e.argv[3] === 'intent-1')).toBe(true)
 })
 
@@ -64,13 +64,13 @@ test('a pending intent found on start is launched, and a poll that still lists i
       : result('')
   await $.session.start({ cwd: '/elsewhere', surface: 'terminal', isInteractive: true })
   await settle(engine)
-  // Launched where relais says the decided run worked, not where the
+  // Launched where greenlift says the decided run worked, not where the
   // session happens to be.
   expect(launches(engine).map((e: any) => [e.argv[3], e.cwd])).toEqual([['intent-1', '/repo']])
 
-  await $.tool.call({ tool: 'mcp__relais__status' })
+  await $.tool.call({ tool: 'mcp__greenlift__status' })
   await settle(engine)
-  // relais still lists it, so its successor is not running: relais's claim
+  // greenlift still lists it, so its successor is not running: greenlift's claim
   // decides, not the plugin.
   expect(launches(engine).length).toBe(2)
   expect(nativeCalls(engine.calls, 'status').some(c => c.argv.includes('--session'))).toBe(true)
@@ -83,17 +83,17 @@ test('an intent whose successor died is relaunched by a later poll in the same s
   let listed = [INTENT]
   engine.script.runResult = (argv: string[]) =>
     argv.includes('--session') ? result(JSON.stringify({ runs: [], intents: listed })) : result('')
-  await $.tool.call({ tool: 'mcp__relais__status' })
+  await $.tool.call({ tool: 'mcp__greenlift__status' })
   await settle(engine)
   expect(launches(engine).length).toBe(1)
-  // The successor lives: relais lists nothing, so nothing is launched.
+  // The successor lives: greenlift lists nothing, so nothing is launched.
   listed = []
-  await $.tool.call({ tool: 'mcp__relais__status' })
+  await $.tool.call({ tool: 'mcp__greenlift__status' })
   await settle(engine)
   expect(launches(engine).length).toBe(1)
-  // It died: relais lists the intent again and the same session relaunches.
+  // It died: greenlift lists the intent again and the same session relaunches.
   listed = [INTENT]
-  await $.tool.call({ tool: 'mcp__relais__status' })
+  await $.tool.call({ tool: 'mcp__greenlift__status' })
   await settle(engine)
   expect(launches(engine).length).toBe(2)
 })
@@ -105,7 +105,7 @@ test('a status poll launches an intent that appeared after start', async ($: any
   expect(launches(engine).length).toBe(0)
   engine.script.runResult = (argv: string[]) =>
     argv.includes('--session') ? result(JSON.stringify({ runs: [], intents: [INTENT] })) : result('')
-  await $.tool.call({ tool: 'mcp__relais__status' })
+  await $.tool.call({ tool: 'mcp__greenlift__status' })
   await settle(engine)
   expect(launches(engine).length).toBe(1)
 })
@@ -123,16 +123,16 @@ test('a poll launches no run for an intent refused inside its backoff, and does 
   let listed = [refused(new Date(Date.now() + 60 * 60_000).toISOString())]
   engine.script.runResult = (argv: string[]) =>
     argv.includes('--session') ? result(JSON.stringify({ runs: [], intents: listed })) : result('')
-  await $.tool.call({ tool: 'mcp__relais__status' })
+  await $.tool.call({ tool: 'mcp__greenlift__status' })
   await settle(engine)
   expect(launches(engine).length).toBe(0)
   listed = [refused(new Date(Date.now() - 1000).toISOString())]
-  await $.tool.call({ tool: 'mcp__relais__status' })
+  await $.tool.call({ tool: 'mcp__greenlift__status' })
   await settle(engine)
   expect(launches(engine).length).toBe(1)
 })
 
-test('a status relais cannot give launches nothing', async ($: any, on: any) => {
+test('a status greenlift cannot give launches nothing', async ($: any, on: any) => {
   const engine = scriptedEngine(on)
   engine.script.runResult = () => result('', 1)
   await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
@@ -145,7 +145,7 @@ const failing = (script: (argv: string[]) => any) => async ($: any, on: any) => 
   await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
   await settle(engine)
   engine.script.runResult = script
-  const out = await $.tool.call({ tool: 'mcp__relais__status' })
+  const out = await $.tool.call({ tool: 'mcp__greenlift__status' })
   await settle(engine)
   expect(launches(engine).length).toBe(0)
   return String(out.result ?? out.deny)
@@ -187,39 +187,39 @@ test('a successor_contract object is saved first and its path passed to decide',
   await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
   await settle(engine)
   engine.script.runResult = (argv: string[]) =>
-    argv[2] === 'contract' ? result('/repo/.relais/tasks/next.json\n') : argv[1] === 'decide' ? result(decided()) : result('')
+    argv[2] === 'contract' ? result('/repo/.greenlift/tasks/next.json\n') : argv[1] === 'decide' ? result(decided()) : result('')
   const contract = { schema_version: 1, kind: 'verify', candidate: { run: 'run-1' } }
   const out = await $.tool.call({
-    tool: 'mcp__relais__decide',
+    tool: 'mcp__greenlift__decide',
     run: 'run-1',
     answer: 'revise',
     successor_contract: contract,
     cwd: '/repo',
   })
   await settle(engine)
-  expect(out.result).toContain('Started relais successor intent intent-1')
+  expect(out.result).toContain('Started greenlift successor intent intent-1')
   const saved = nativeCalls(engine.calls, 'contract')
   expect(saved.length).toBe(1)
   expect(saved[0].payload).toEqual(contract)
   // A successor contract stays absolute: it outlives this cwd (f26).
-  expect(saved[0].argv).toEqual(['relais', 'native', 'contract'])
+  expect(saved[0].argv).toEqual(['greenlift', 'native', 'contract'])
   const call = engine.calls.run.find(c => c.argv[1] === 'decide')!
-  expect(call.argv.slice(call.argv.indexOf('--successor-contract'))[1]).toBe('/repo/.relais/tasks/next.json')
+  expect(call.argv.slice(call.argv.indexOf('--successor-contract'))[1]).toBe('/repo/.greenlift/tasks/next.json')
   expect(launches(engine).length).toBe(1)
 })
 
-test('a review-parts answer is passed to relais as the answer and launches the successor it records', async ($: any, on: any) => {
+test('a review-parts answer is passed to greenlift as the answer and launches the successor it records', async ($: any, on: any) => {
   const engine = scriptedEngine(on)
   await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
   await settle(engine)
   engine.script.runResult = (argv: string[]) => (argv[1] === 'decide' ? result(decided()) : result(''))
 
-  const reply = await $.tool.call({ tool: 'mcp__relais__decide', run: 'run-1', answer: 'review-parts' })
+  const reply = await $.tool.call({ tool: 'mcp__greenlift__decide', run: 'run-1', answer: 'review-parts' })
   await settle(engine)
-  expect(reply.result).toContain('Started relais successor intent intent-1')
+  expect(reply.result).toContain('Started greenlift successor intent intent-1')
   const decideCall = engine.calls.run.find(c => c.argv[1] === 'decide')!
-  expect(decideCall.argv.slice(0, 6)).toEqual(['relais', 'decide', 'run-1', '--answer', 'review-parts', '--actor'])
-  expect(launches(engine).map((e: any) => e.argv)).toEqual([['relais', 'run', '--intent', 'intent-1', '--protocol']])
+  expect(decideCall.argv.slice(0, 6)).toEqual(['greenlift', 'decide', 'run-1', '--answer', 'review-parts', '--actor'])
+  expect(launches(engine).map((e: any) => e.argv)).toEqual([['greenlift', 'run', '--intent', 'intent-1', '--protocol']])
 })
 
 test('widen_scope does not go with review-parts', async ($: any, on: any) => {
@@ -239,12 +239,12 @@ test('one outcome line carrying a successor intent launches exactly one child an
   engine.stream.push(
     'stdout',
     event(WIDENED_RUN, 0, { kind: 'outcome', state: 'cancelled', receipt: null, reason: 'widened', successor_intent: successor }) +
-      line({ relais: 'done', run: WIDENED_RUN, outcome: 'cancelled', receipt: null, code: 'scope_widened_for_tests', detail: 'widened', successor_intent: successor }),
+      line({ greenlift: 'done', run: WIDENED_RUN, outcome: 'cancelled', receipt: null, code: 'scope_widened_for_tests', detail: 'widened', successor_intent: successor }),
   )
   await settle(engine)
   await engine.clock.advance(200)
   await settle(engine)
-  expect(launches(engine).map((e: any) => [e.argv, e.cwd])).toEqual([[['relais', 'run', '--intent', 'intent-w', '--protocol'], '/repo']])
+  expect(launches(engine).map((e: any) => [e.argv, e.cwd])).toEqual([[['greenlift', 'run', '--intent', 'intent-w', '--protocol'], '/repo']])
   const prompts = engine.calls.prompts.map((p: any) => p.text).join('\n')
   expect(prompts).toContain('cancelled (scope_widened_for_tests)')
   expect(prompts).toContain("+3 more")
@@ -289,14 +289,14 @@ test('models rebuilt from status launch no child', async ($: any, on: any) => {
     run: WIDENED_RUN,
     revision: 1,
     events: [
-      { relais: 'event', run: WIDENED_RUN, seq: 0, at: '2026-10-23T12:00:00Z', event: { kind: 'outcome', state: 'cancelled', receipt: null, reason: 'widened', successor_intent: successor } },
+      { greenlift: 'event', run: WIDENED_RUN, seq: 0, at: '2026-10-23T12:00:00Z', event: { kind: 'outcome', state: 'cancelled', receipt: null, reason: 'widened', successor_intent: successor } },
     ],
     current: { state: 'cancelled', session: undefined },
   }
   engine.script.runResult = () => result(JSON.stringify({ runs: [widened], intents: [] }))
   await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
   await settle(engine)
-  await $.tool.call({ tool: 'mcp__relais__status' })
+  await $.tool.call({ tool: 'mcp__greenlift__status' })
   await settle(engine)
   expect(launches(engine)).toEqual([])
 })

@@ -1,7 +1,7 @@
 //! Recipe specs (SPEC §6, step 3): deterministic recipes, versioned.
 //!
 //! A recipe is a versioned, hashed unit. `revision` and `enabled` default
-//! to values that leave a `relais.toml` written before this module existed
+//! to values that leave a `greenlift.toml` written before this module existed
 //! behaving exactly as it did: every recipe implicitly at revision 0 and
 //! always enabled. `recipe_id` is derived purely from a recipe's own
 //! content — no address, no iteration order, no clock — so it is stable

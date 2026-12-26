@@ -167,11 +167,11 @@ export async function loadRouterState(fx: Fx, store: Store) {
   try {
     session = r.session ?? (await fx.session.id())
     if (r.generation === generation) r.session = session
-    const result = await runFallingBackHome(fx, ['relais', 'native', 'router-state', '--session', session], {
+    const result = await runFallingBackHome(fx, ['greenlift', 'native', 'router-state', '--session', session], {
       ...(r.cwd ? { cwd: r.cwd } : {}),
       // Says this plugin applies a learned adjustment and echoes its
-      // `activation_id`; a relais that predates it ignores the variable.
-      env: { RELAIS_ROUTER_ECHOES: 'activation_id' },
+      // `activation_id`; a greenlift that predates it ignores the variable.
+      env: { GREENLIFT_ROUTER_ECHOES: 'activation_id' },
       timeoutMs: STATE_TIMEOUT_MS,
     })
     const code = result?.exitCode
@@ -201,7 +201,7 @@ export async function loadRouterState(fx: Fx, store: Store) {
   await report(
     fx,
     store,
-    `session routing is off for this session: router-state failed (${describeFailure(failure)}); to reproduce: relais native router-state --session ${session}`,
+    `session routing is off for this session: router-state failed (${describeFailure(failure)}); to reproduce: greenlift native router-state --session ${session}`,
   )
 }
 
@@ -438,7 +438,7 @@ export function afterStep(store: Store, e: any, result: any, now: number) {
   const r = store.router
   const usage = result?.usage
   if (!usage || !r.state) return
-  // relais's own run agents are accounted by relais's run, never here; any
+  // greenlift's own run agents are accounted by greenlift's run, never here; any
   // other subagent the router did not route counts against the main task.
   if (e.agentId && !r.subtasks[e.agentId] && store.agentDispatch.has(e.agentId)) return
   const task = e.agentId ? r.subtasks[e.agentId] ?? r.task : r.task
@@ -464,7 +464,7 @@ export function afterStep(store: Store, e: any, result: any, now: number) {
 
 // --- agent.spawn ------------------------------------------------------------------
 
-// A subagent the model asked for (never one of relais's own: the caller
+// A subagent the model asked for (never one of greenlift's own: the caller
 // passes those by): classified, then routed within the envelope. The
 // parent's `model` is a preference; a pin or the person's model is kept.
 export async function routeSpawn(fx: Fx, store: Store, e: any, next: any, remainingMs: number) {
@@ -519,7 +519,7 @@ export async function routeSpawn(fx: Fx, store: Store, e: any, next: any, remain
   try {
     await afterSpawn(fx, store, { state, spawn, applied, classified, description, prompt, result, taskId, type, callModel, sessionRead, deadline })
   } catch (reason) {
-    await note(fx, store, undefined, `relais router: the spawn's bookkeeping failed: ${String((reason as any)?.message ?? reason).slice(0, 200)}`).catch(() => {})
+    await note(fx, store, undefined, `greenlift router: the spawn's bookkeeping failed: ${String((reason as any)?.message ?? reason).slice(0, 200)}`).catch(() => {})
   }
   return result
 }
@@ -741,7 +741,7 @@ function refreshRoute(store: Store) {
   setStatus(store, r.route.decision)
 }
 
-// --- /relais-flag ---------------------------------------------------------------------
+// --- /greenlift-flag ---------------------------------------------------------------------
 
 export async function flag(fx: Fx, store: Store): Promise<string> {
   const r = store.router
@@ -776,7 +776,7 @@ export function onTurnComplete(fx: Fx, store: Store, e: any, now: number) {
 // `corrected` then, not only when it ends, because a session that dies
 // before its end (a crash, a kill) would leave the reassessment in the
 // ledger with no task for it to belong to. The end's record, later,
-// carries the outcome at the end; relais keeps the first one it gets.
+// carries the outcome at the end; greenlift keeps the first one it gets.
 // The repository name is resolved first: a name guessed from a subdirectory
 // would be stored with the unmatched checks.
 async function queueCorrected(fx: Fx, store: Store, task: TaskState) {
@@ -798,9 +798,9 @@ function hashCorrections(fx: Fx, store: Store, task: TaskState): Promise<string[
 }
 
 // Each correction's row again, same key, with the hashes of the files edited
-// since it: relais merges the files into the row sent at the correction. The
+// since it: greenlift merges the files into the row sent at the correction. The
 // session is the one taken before any await, as noteRevert does. An edit made
-// while these were hashed is in the end's send, and relais keeps the union.
+// while these were hashed is in the end's send, and greenlift keeps the union.
 function queueCorrectionRows(store: Store, task: TaskState, session: string | null | undefined, hashed: string[][]) {
   if (!session) return
   ;(task.corrections ?? []).forEach((entry, index) => {
@@ -959,7 +959,7 @@ async function readGateChecks(fx: Fx, store: Store, task: TaskState, now: number
   const stamps = await Promise.all(
     repositories.map(async repository => {
       const result = await fx.process
-        .run(['relais', 'native', 'gate-stamp', '--cwd', repository], { cwd: repository, timeoutMs: GATE_TIMEOUT_MS })
+        .run(['greenlift', 'native', 'gate-stamp', '--cwd', repository], { cwd: repository, timeoutMs: GATE_TIMEOUT_MS })
         .catch(() => undefined)
       return result?.exitCode === 0 ? parseGateStamp(result.stdout) : undefined
     }),
@@ -967,20 +967,20 @@ async function readGateChecks(fx: Fx, store: Store, task: TaskState, now: number
   return stamps.flatMap(stamp => (stamp ? gateChecks(stamp, task.startedAt, now) : [])).map(c => ({ command: c.name, kind: c.kind, passed: c.passed }))
 }
 
-// A relais run or replay was launched from the task: it may write files the
+// A greenlift run or replay was launched from the task: it may write files the
 // hook never sees.
-export function noteRelaisLaunch(store: Store) {
+export function noteGreenliftLaunch(store: Store) {
   const r = store.router
   if (r.task) r.task = { ...r.task, maybeWrote: true }
 }
 
-// A relais run ended: its acceptance verifies the task, which ends at the
+// A greenlift run ended: its acceptance verifies the task, which ends at the
 // next prompt.
 export function onRunDone(store: Store, outcome: string) {
   const r = store.router
   if (!r.task) return
   r.task = { ...r.task, maybeWrote: true }
-  if (outcome === 'accepted') r.task = { ...r.task, relaisAccepted: true }
+  if (outcome === 'accepted') r.task = { ...r.task, greenliftAccepted: true }
   r.isTaskEndRequested = true
 }
 
@@ -1015,7 +1015,7 @@ export async function onSessionEnd(fx: Fx, store: Store, reason: string, now: nu
 
 // --- router-observe ----------------------------------------------------------------------
 
-// The queue sent as one `relais native router-observe` per session: 0 is
+// The queue sent as one `greenlift native router-observe` per session: 0 is
 // done, 2 is a bad payload (dropped, noted), anything else is retried at
 // most five times, then dropped and noted.
 // A final flush that failed is kept, since a note at the session's end may
@@ -1075,10 +1075,10 @@ export async function flushObservations(fx: Fx, store: Store, options: { isFinal
   }
 }
 
-// Whether the relais this session talks to accepts `answered` and the parent
+// Whether the greenlift this session talks to accepts `answered` and the parent
 // and unmatched-check fields: it lists all three in router-state's `accepts`. A
 // router-state that was not read, or that lists nothing, gets the v0.35 form,
-// so an older relais never sees a field it refuses (docs/router-protocol.md).
+// so an older greenlift never sees a field it refuses (docs/router-protocol.md).
 function supportsAnswered(store: Store): boolean {
   const accepts = store.router.state?.accepts ?? []
   return NEW_FORM.every((field) => accepts.includes(field))
@@ -1088,7 +1088,7 @@ function supportsAnswered(store: Store): boolean {
 const NEW_FORM: readonly string[] = ['answered', 'parent_task_id', 'unmatched_checks']
 
 // The v0.35 form of a record: `answered` and the parent and unmatched-check
-// fields did not exist (relais refuses unknown fields), so they are dropped.
+// fields did not exist (greenlift refuses unknown fields), so they are dropped.
 function withoutAnswered(record: any): unknown {
   if (!record || typeof record !== 'object') return record
   const out = { ...record }
@@ -1100,7 +1100,7 @@ function withoutAnswered(record: any): unknown {
   return out
 }
 
-// A task record for a relais whose router-state does not list
+// A task record for a greenlift whose router-state does not list
 // `outcome_uncorrected` (0.77.0 and older): it refuses the field.
 function withoutUncorrected(record: any): unknown {
   if (!record || typeof record !== 'object' || !('outcome_uncorrected' in record)) return record
@@ -1113,7 +1113,7 @@ async function observe(fx: Fx, store: Store, payload: unknown, attempt: number, 
   let code: number | undefined
   let stderr = ''
   try {
-    const result = await runFallingBackHome(fx, ['relais', 'native', 'router-observe'], {
+    const result = await runFallingBackHome(fx, ['greenlift', 'native', 'router-observe'], {
       stdin: JSON.stringify(payload),
       timeoutMs: OBSERVE_TIMEOUT_MS,
       ...(store.router.cwd ? { cwd: store.router.cwd } : {}),
@@ -1153,17 +1153,17 @@ async function ask(fx: Fx, question: string, options: string[]): Promise<string 
 export function envelopeQuestion(state: RouterMemory['state']): string {
   const tiers = state
     ? TIERS.map(t => `${t} ${escapeDisplay(state.tiers[t].model)}`).join(' · ')
-    : 'the tiers relais.toml or machine.toml name'
+    : 'the tiers greenlift.toml or machine.toml name'
   return [
-    'relais · Allow session routing in your Claude Code sessions?',
+    'greenlift · Allow session routing in your Claude Code sessions?',
     `- route the session's own model and its subagents' by the task, and move up on failure evidence (${tiers});`,
     `- explore one tier lower at ε ≤ ${ENVELOPE_EPSILON} at a task start (R2);`,
     '- switch on a learned adjustment only when it passes every gate (R2).',
-    'Turn it off with /relais-routing off, or RELAIS_SESSION_ROUTING=off for one shell.',
+    'Turn it off with /greenlift-routing off, or GREENLIFT_SESSION_ROUTING=off for one shell.',
   ].join('\n')
 }
 
-// `/relais-routing`: routing on (the envelope, after the person's yes), or
+// `/greenlift-routing`: routing on (the envelope, after the person's yes), or
 // with `off` routing off (the envelope removed, and kept off).
 export async function routingCommand(fx: Fx, store: Store, args = ''): Promise<string> {
   const r = store.router
@@ -1172,15 +1172,15 @@ export async function routingCommand(fx: Fx, store: Store, args = ''): Promise<s
   const run = (argv: string[]) => fx.process.run(argv, { ...(r.cwd ? { cwd: r.cwd } : {}), timeoutMs: STATE_TIMEOUT_MS })
   const failed = (result: any) => clip(String(result?.stderr ?? '').trim(), 600)
   if (args.trim() === 'off') {
-    const result = await run(['relais', 'native', 'router-envelope', '--off', '--by', by, '--source', 'plugin-ask'])
-    if (result?.exitCode !== 0) return `relais could not turn session routing off (exit ${result?.exitCode}): ${failed(result)}.`
+    const result = await run(['greenlift', 'native', 'router-envelope', '--off', '--by', by, '--source', 'plugin-ask'])
+    if (result?.exitCode !== 0) return `greenlift could not turn session routing off (exit ${result?.exitCode}): ${failed(result)}.`
     await refresh(fx, store)
-    return `Session routing is off: no classifier call and no model switch, until you run /relais-routing again. Mode now: ${modeOf(r)}.`
+    return `Session routing is off: no classifier call and no model switch, until you run /greenlift-routing again. Mode now: ${modeOf(r)}.`
   }
   const answer = await ask(fx, envelopeQuestion(r.state), [NOT_NOW, ENVELOPE_YES])
   if (answer !== ENVELOPE_YES) return 'Session routing was not granted. Nothing was written.'
-  const result = await run(['relais', 'native', 'router-envelope', '--by', by, '--epsilon-max', ENVELOPE_EPSILON, '--source', 'plugin-ask'])
-  if (result?.exitCode !== 0) return `relais could not record the envelope (exit ${result?.exitCode}): ${failed(result)}. Nothing was granted.`
+  const result = await run(['greenlift', 'native', 'router-envelope', '--by', by, '--epsilon-max', ENVELOPE_EPSILON, '--source', 'plugin-ask'])
+  if (result?.exitCode !== 0) return `greenlift could not record the envelope (exit ${result?.exitCode}): ${failed(result)}. Nothing was granted.`
   await refresh(fx, store)
-  return `Session routing granted. Mode now: ${modeOf(r)}. Turn it off with /relais-routing off.`
+  return `Session routing granted. Mode now: ${modeOf(r)}. Turn it off with /greenlift-routing off.`
 }

@@ -146,7 +146,7 @@ fn survey_links(repo_root: &Path, dir: &Path) -> Result<(CloneStats, Vec<PathBuf
 /// of `dest_dir`? Clones one EXISTING regular file of the source into
 /// `dest_dir` and removes it; nothing is written to the source.
 pub fn probe(source_file: &Path, dest_dir: &Path) -> Result<(), CloneError> {
-    let probe_path = dest_dir.join(format!(".relais-cow-probe-{}", std::process::id()));
+    let probe_path = dest_dir.join(format!(".greenlift-cow-probe-{}", std::process::id()));
     let result = crate::procs::clone_file(source_file, &probe_path);
     // The probe file is a one-byte scratch; the clone's own result is what
     // is reported, and a leftover with this process id is overwritten next time.

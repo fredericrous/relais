@@ -535,7 +535,7 @@ fn decide(
         repo_dir: request.repo_dir,
         sweep_dir: request.sweep_dir,
         slug: request.slug,
-        by: "relais-lossless",
+        by: "greenlift-lossless",
     };
     remove_recorded(&who, runner, wt, bytes)
 }

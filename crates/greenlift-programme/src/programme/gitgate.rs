@@ -387,7 +387,7 @@ pub fn skipped_summary(skipped: &[PathBuf], soft: Option<u64>) -> String {
     };
     let limit = soft.map_or_else(String::new, |soft| format!(" (ulimit -n is {soft})"));
     let raise = soft.map_or(4096, |soft| soft.saturating_mul(4).max(4096));
-    let mut out = format!("relais: {count} {noun} skipped: too many open files{limit}\n");
+    let mut out = format!("greenlift: {count} {noun} skipped: too many open files{limit}\n");
     for path in skipped.iter().take(SHOWN) {
         let _ = writeln!(out, "  {}", path.display());
     }
@@ -628,7 +628,7 @@ mod tests {
         let one = skipped_summary(&[PathBuf::from("/r/a")], Some(256));
         assert_eq!(
             one,
-            "relais: 1 directory skipped: too many open files (ulimit -n is 256)\n  \
+            "greenlift: 1 directory skipped: too many open files (ulimit -n is 256)\n  \
              /r/a\n  raise the limit and rerun, e.g. ulimit -n 4096 (max: ulimit -Hn)\n"
         );
         let paths: Vec<PathBuf> = ["/r/a", "/r/b", "/r/c", "/r/d", "/r/e"]
@@ -638,11 +638,11 @@ mod tests {
         let many = skipped_summary(&paths, Some(2048));
         assert_eq!(
             many,
-            "relais: 5 directories skipped: too many open files (ulimit -n is 2048)\n  \
+            "greenlift: 5 directories skipped: too many open files (ulimit -n is 2048)\n  \
              /r/a\n  /r/b\n  /r/c\n  +2 more\n  raise the limit and rerun, \
              e.g. ulimit -n 8192 (max: ulimit -Hn)\n"
         );
         assert!(skipped_summary(&paths[..2], None)
-            .starts_with("relais: 2 directories skipped: too many open files\n"));
+            .starts_with("greenlift: 2 directories skipped: too many open files\n"));
     }
 }

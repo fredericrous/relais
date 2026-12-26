@@ -49,7 +49,7 @@ export type Classification = Class & {
   user_model_for: 'session' | 'subagent' | null
 }
 
-// `relais native router-state`, as far as the plugin reads it. Unknown
+// `greenlift native router-state`, as far as the plugin reads it. Unknown
 // fields are ignored (contract).
 export type RouterState = {
   mode: Mode
@@ -57,7 +57,7 @@ export type RouterState = {
   envelope: unknown
   holdout: boolean
   // The session's exploration seed and the rate in force (0 without an
-  // envelope, or once the stop rule fired). From a relais that predates
+  // envelope, or once the stop rule fired). From a greenlift that predates
   // them: '' and 0, so nothing is explored.
   seed: string
   epsilon: number
@@ -66,19 +66,19 @@ export type RouterState = {
   rates: Record<string, { input: number; output: number; cache_read: number; cache_write: number } | null>
   priors: { task_tokens_by_difficulty: number[]; task_tokens: Record<string, number> }
   pins: Record<string, string>
-  // Where each pin came from, same keys. Empty from a relais that predates
+  // Where each pin came from, same keys. Empty from a greenlift that predates
   // it; a value this plugin does not know is dropped.
   pin_sources: Record<string, PinSource>
   excluded_models: string[]
   checks: string[][]
   // The kind of each entry of `checks` (same order): test, lint or build.
-  // Empty from a relais that predates it: the kind is then read off the argv.
+  // Empty from a greenlift that predates it: the kind is then read off the argv.
   check_kinds: string[]
   // What `router-observe` accepts beyond the v0.35 form (`answered`, the
-  // parent link, unmatched checks). Empty from a relais that predates it, so
-  // records go in the v0.35 form whatever the relais version number.
+  // parent link, unmatched checks). Empty from a greenlift that predates it, so
+  // records go in the v0.35 form whatever the greenlift version number.
   accepts: string[]
-  // The learned adjustments in force (ADR-0018): empty from a relais that
+  // The learned adjustments in force (ADR-0018): empty from a greenlift that
   // does not serve them, and always empty unless `accepts` lists
   // `activation_id`, the id this plugin echoes with every decision made
   // under one.
@@ -122,7 +122,7 @@ export type TaskState = {
   hasEdit: boolean
   // Sticky: the task did something that could have written a file the hook
   // cannot see (a Bash writer, a subagent the router did not create, a
-  // relais run or replay). With it a task with no recorded edit is `unknown`,
+  // greenlift run or replay). With it a task with no recorded edit is `unknown`,
   // never `answered`.
   maybeWrote: boolean
   // How many of `files` a Bash command wrote (capped, BASH_FILES_MAX).
@@ -147,7 +147,7 @@ export type TaskState = {
   acceptQuote: string | null
   // The person's latest explicit words (accept or correct), for the record.
   explicitQuote: string | null
-  relaisAccepted: boolean
+  greenliftAccepted: boolean
   inferred: string[]
   lastReason: Reason
   // The task started one tier below the table's choice, by the exploration
@@ -472,7 +472,7 @@ export function kindOfArgv(argv: string[]): CheckKind {
 // --- the mode ---------------------------------------------------------------
 
 // router-state's mode (R1b: on whenever the envelope is recorded, narrowed
-// by RELAIS_SESSION_ROUTING); shadow when there is no state to route by.
+// by GREENLIFT_SESSION_ROUTING); shadow when there is no state to route by.
 export function modeEffective(state: RouterState | undefined): Mode {
   return state ? state.mode : 'shadow'
 }
@@ -640,7 +640,7 @@ export function newTask(id: string, agentId: string | null, opening: string, tas
     corrected: false,
     acceptQuote: null,
     explicitQuote: null,
-    relaisAccepted: false,
+    greenliftAccepted: false,
     inferred: [],
     lastReason: 'table',
     exploredDown: false,
@@ -993,8 +993,8 @@ export function mayWrite(command: string): boolean {
     if (program === 'go' && rest[0] === 'fmt') return true
     if (program === 'cargo' && rest[0] === 'clippy' && rest.includes('--fix')) return true
     if (program === 'perl' && rest.some(w => /^-[a-zA-Z]*i/.test(w))) return true
-    if (program === 'relais' && rest[0] === 'run') return true
-    if (program === 'relais' && rest[0] === 'dataset' && rest[1] === 'replay' && !rest.includes('--dry-run')) return true
+    if (program === 'greenlift' && rest[0] === 'run') return true
+    if (program === 'greenlift' && rest[0] === 'dataset' && rest[1] === 'replay' && !rest.includes('--dry-run')) return true
   }
   return false
 }
@@ -1649,7 +1649,7 @@ function pinnedCallModel(named: string | undefined): string | undefined {
 
 // Where a pinned spawn's row takes its model from, before the session's
 // model is read: the call's own model, the pin (an own `model:`, or the
-// value recorded before by a relais that serves no sources), or the
+// value recorded before by a greenlift that serves no sources), or the
 // session's model (a preference, a machine pin, or `inherit`).
 // `resolve` says whether the pin's value names the model run (an own
 // `model:`) or is only the value recorded before (no source served).
@@ -1678,7 +1678,7 @@ function assertNever(source: never): never {
 
 // The decision a pinned spawn's row records: the model the router infers the
 // call ran, never the pin's value (`pinRowSource` says from where). An own
-// pin that does not resolve, and a relais that serves no sources, keep the
+// pin that does not resolve, and a greenlift that serves no sources, keep the
 // pin's string; so does a session model that is unknown. Inferred, not
 // observed: a spawn made by a subagent on another model, or after `/model`,
 // can differ.
@@ -1705,7 +1705,7 @@ export function pinRowDecision(
 
 // `personModel` is a model the PERSON named for subagents (the active main
 // task's `subagentModel`). A model named inside the spawn's own prompt was
-// written by the parent agent: a preference relais overrides, never a pin.
+// written by the parent agent: a preference greenlift overrides, never a pin.
 // `session` and `taskId` (the subagent task's id, minted before the spawn)
 // key the exploration draw; without them nothing is drawn.
 export function decideSpawn(input: {
@@ -1791,7 +1791,7 @@ export function decideSpawn(input: {
 export function outcomeOf(task: TaskState): Outcome {
   if (task.corrected) return 'corrected'
   const last = task.verifications[task.verifications.length - 1]
-  if ((last && last.passed) || task.relaisAccepted) return 'completed_verified'
+  if ((last && last.passed) || task.greenliftAccepted) return 'completed_verified'
   if (task.acceptQuote !== null) return 'completed_accepted'
   // Nothing was edited and nothing could have been: a question, a review.
   // An aborted task says nothing about what it would have done.
@@ -1835,7 +1835,7 @@ export function decisionRecord(input: {
     draw: input.decision.exploration?.draw ?? null,
     would_pass_gate: input.decision.wouldPassGate,
     table_version: input.tableVersion ?? null,
-    // Only a decision made under an adjustment, so a relais that does not
+    // Only a decision made under an adjustment, so a greenlift that does not
     // accept the field never sees it.
     ...(input.decision.activationId !== undefined ? { activation_id: input.decision.activationId } : {}),
     at: iso(input.now),
@@ -1883,7 +1883,7 @@ export function classifierVersion(): string {
 
 // One classifier call, kept for training (docs/router-protocol.md): the
 // text sent, and the parsed answer with every field, or null when the
-// reply did not parse. relais keeps the text in a local file and only its
+// reply did not parse. greenlift keeps the text in a local file and only its
 // hash in the ledger.
 export function classificationRecord(input: {
   callId: string
@@ -1938,7 +1938,7 @@ export function taskRecord(task: TaskState, endedAt: number | null, files: strin
     ended_at: endedAt === null ? null : iso(endedAt),
     class: task.class,
     outcome,
-    // The outcome as the task ended: relais keeps the first one it gets, so
+    // The outcome as the task ended: greenlift keeps the first one it gets, so
     // a later correction is measured against it (plan §5, missed failures).
     completed_at_end: endedAt === null ? null : outcome,
     outcome_uncorrected: uncorrected,
@@ -1956,7 +1956,7 @@ export function taskRecord(task: TaskState, endedAt: number | null, files: strin
   }
 }
 
-// A parent's outcome for a subagent task that ended before it: relais
+// A parent's outcome for a subagent task that ended before it: greenlift
 // applies it only over an `unknown` outcome of its own.
 export function taskOutcomeRecord(sub: { taskId: string; agentId: string | null }, outcome: Outcome, at: number) {
   return { kind: 'task_outcome', task_id: sub.taskId, agent_id: sub.agentId, outcome, at: iso(at) }
@@ -1964,7 +1964,7 @@ export function taskOutcomeRecord(sub: { taskId: string; agentId: string | null 
 
 // --- the amont gate stamp -----------------------------------------------------------------
 
-// `relais native gate-stamp`'s document.
+// `greenlift native gate-stamp`'s document.
 export type GateStamp = {
   stamped: boolean
   tree?: string
@@ -2019,7 +2019,7 @@ export type RootAnswer = { kind: 'root'; root: Root } | { kind: 'none' } | { kin
 export type RootEntry = { promise: Promise<RootAnswer>; settled?: RootAnswer }
 
 export type RouterMemory = {
-  // `relais native router-state`, or undefined (shadow, nothing decided).
+  // `greenlift native router-state`, or undefined (shadow, nothing decided).
   state: RouterState | undefined
   // The session the state and the queued records belong to.
   session: string | undefined
@@ -2091,5 +2091,5 @@ export const createRouterMemory = (): RouterMemory => ({
 export function routeStatus(decision: Decision | undefined, mode: Mode, holdout: boolean): string | undefined {
   if (!decision) return undefined
   const suffix = mode !== 'on' ? ` · ${mode}` : holdout ? ' · holdout' : ''
-  return `relais · ${decision.tier} (${shortModel(decision.model)})${suffix}`
+  return `greenlift · ${decision.tier} (${shortModel(decision.model)})${suffix}`
 }

@@ -11,7 +11,7 @@ import { emptyRun } from '../hooks/timeline.ts'
 
 const ANSWER = 'DONE. I will wait for the completion notice.'
 const PLUGIN_NOTE =
-  'relais plugin: the worker ended its turn with background work still running; it was stopped before the snapshot, and its output was not read.'
+  'greenlift plugin: the worker ended its turn with background work still running; it was stopped before the snapshot, and its output was not read.'
 
 // Lets every pending promise chain run.
 const flush = async () => {
@@ -81,7 +81,7 @@ test('a stop held past 30 s is noted once, and when it takes late the dispatch e
   expect(stopped.length).toBe(0)
   const late = notes().filter(text => text.includes('no answer in 30 s; it may still take'))
   expect(late).toEqual([
-    'relais plugin: the stop of agent agent-1 after its answer had no answer in 30 s; it may still take, else the run ends when its background work ends or at the wall time.',
+    'greenlift plugin: the stop of agent agent-1 after its answer had no answer in 30 s; it may still take, else the run ends when its background work ends or at the wall time.',
   ])
   // The call was not cancelled: the engine carries the stop out late.
   releaseStop()
@@ -103,7 +103,7 @@ test('an agent still running 30 s after its stop answered is noted once, and not
   for (let i = 0; i < 4; i++) await lookAt(10000)
   const still = notes().filter(text => text.includes('still runs 30 s after its stop'))
   expect(still).toEqual([
-    'relais plugin: agent agent-1 still runs 30 s after its stop; it ends with its shell or at the wall time. To end it now, stop it in Claude Code.',
+    'greenlift plugin: agent agent-1 still runs 30 s after its stop; it ends with its shell or at the wall time. To end it now, stop it in Claude Code.',
   ])
   expect(stopped.length).toBe(0)
   expect(state.stops).toBe(1)

@@ -87,7 +87,7 @@ pub trait Gate {
     fn report_orphan(&self, _report: &OrphanReport) -> Result<OrphanRegistration, GateError> {
         Ok(OrphanRegistration::Held)
     }
-    /// Record what relais asked the parent session to run for an
+    /// Record what greenlift asked the parent session to run for an
     /// admitted dispatch (see `AdmissionState::register_native`). The
     /// native calls below default to a gate that holds no native
     /// dispatches: nothing is registered, claimed or bound.
@@ -136,7 +136,7 @@ pub trait Gate {
     ) -> Result<StopNativeOutcome, GateError> {
         Ok(StopNativeOutcome::NotNative)
     }
-    /// The session's relais plugin said hello (see
+    /// The session's greenlift plugin said hello (see
     /// `AdmissionState::native_hello`).
     fn native_hello(&self, _session_id: &str) -> Result<(), GateError> {
         Ok(())
@@ -240,7 +240,7 @@ pub enum GateError {
     /// allows. A delay, not a failure: the parent stays waiting and
     /// polls again (C8).
     OverCeiling { entity: String, over: u32, max: u32 },
-    /// The reply was not one this version of relais can act on — a
+    /// The reply was not one this version of greenlift can act on — a
     /// daemon left running from another install, or a corrupted line.
     Protocol {
         operation: &'static str,

@@ -802,7 +802,7 @@ impl Ledger {
     }
 
     /// What was spent in `[from, to)`: [`Ledger::spend_since`] with an end
-    /// (an-t35, `relais counter`). The bounds are compared as the stored
+    /// (an-t35, `greenlift counter`). The bounds are compared as the stored
     /// text, as `spend_since` does.
     pub fn spend_between(&self, from: &str, to: &str) -> Result<MicroUsd> {
         let micros: i64 = self
@@ -998,11 +998,11 @@ impl Ledger {
             .db()
     }
 
-    /// Is this agent the one a relais dispatch recorded
+    /// Is this agent the one a greenlift dispatch recorded
     /// (`dispatches.agent_id`)? Its whole transcript is the run's, so
     /// `usage import` leaves it alone even when no message id of it was
     /// booked.
-    pub fn is_relais_agent(&self, agent_id: &str) -> Result<bool> {
+    pub fn is_greenlift_agent(&self, agent_id: &str) -> Result<bool> {
         self.conn
             .query_row(
                 "SELECT EXISTS (SELECT 1 FROM dispatches WHERE agent_id = ?1)",

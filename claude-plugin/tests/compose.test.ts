@@ -17,9 +17,9 @@ const ids = async ($: any, on: any, promptModel: string) => {
 }
 
 test('the compose hook adds the routing rule for a Claude model', async ($: any, on: any) => {
-  expect(await ids($, on, 'claude-sonnet-5-5')).toContain('relais-routing')
+  expect(await ids($, on, 'claude-sonnet-5-5')).toContain('greenlift-routing')
 })
 
 test('the compose hook leaves the routing rule out for a proxy model', async ($: any, on: any) => {
-  expect(await ids($, on, 'gpt-5')).not.toContain('relais-routing')
+  expect(await ids($, on, 'gpt-5')).not.toContain('greenlift-routing')
 })

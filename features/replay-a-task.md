@@ -1,8 +1,8 @@
 ---
 id: replay-a-task
 code:
-  - crates/relais/src/cli/replay.rs
-  - crates/relais/src/cli/learn.rs:judge_trial_command
+  - crates/greenlift/src/cli/replay.rs
+  - crates/greenlift/src/cli/learn.rs:judge_trial_command
 ---
 # Replay a task under a candidate recipe
 
@@ -13,12 +13,12 @@ code:
 **Trigger.** The model calls the replay tool for a task and a candidate recipe.
 **Outcome.** The replay runs and its trial is returned to the model.
 
-### cli:relais dataset replay
+### cli:greenlift dataset replay
 
 **Trigger.** A person or the plugin replays the accepted run of a task under a candidate recipe.
 **Outcome.** The accepted run is replayed in a scratch checkout and one arm's trial is recorded.
 
-### cli:relais dataset judge-trial
+### cli:greenlift dataset judge-trial
 
 **Trigger.** A person records a ground-truth verdict on a review-rejected replay trial.
 **Outcome.** The verdict is recorded on the trial.
@@ -36,10 +36,10 @@ code:
 
 Replay a task's accepted run under a candidate recipe in a scratch checkout, recording one arm's trial, and judge a rejected trial.
 
-Rule check: the code cannot establish "A replay of the same task and recipe is recorded once". `replay_command` in crates/relais/src/cli/replay.rs mints a fresh trial id per replay (`mint_replay_trial`) and `insert_settled_replay_trial` in crates/greenlift-ledger/src/trials.rs writes each trial once, but no check refuses or merges a second replay of the same task and recipe.
+Rule check: the code cannot establish "A replay of the same task and recipe is recorded once". `replay_command` in crates/greenlift/src/cli/replay.rs mints a fresh trial id per replay (`mint_replay_trial`) and `insert_settled_replay_trial` in crates/greenlift-ledger/src/trials.rs writes each trial once, but no check refuses or merges a second replay of the same task and recipe.
 
 After, per Scenario (the source of `depends_on`):
 
 - `tool:replay`: run-a-task-verified
-- `cli:relais dataset replay`: run-a-task-verified
-- `cli:relais dataset judge-trial`: -
+- `cli:greenlift dataset replay`: run-a-task-verified
+- `cli:greenlift dataset judge-trial`: -

@@ -1,4 +1,4 @@
-//! What `relais report` says about learning (SPEC §17): the last cycle, the
+//! What `greenlift report` says about learning (SPEC §17): the last cycle, the
 //! labelled examples, the active artifact and the share of dispatches it
 //! routed, the last rollback. Nothing learned is a sentence that says why,
 //! never an empty section. Every rendered row fits in 80 columns.
@@ -147,7 +147,7 @@ pub fn learning_report(
                 origins_of(&report),
                 report.counterfactual_gap.clone(),
                 None,
-                Some("not in this artifact; run relais learn cycle".to_string()),
+                Some("not in this artifact; run greenlift learn cycle".to_string()),
             ),
             LatestEvaluation::Report(report) => (
                 origins_of(&report),
@@ -199,7 +199,7 @@ fn reason_nothing_learned(last: Option<&LearningCycleRow>) -> String {
             .to_string(),
         Some(row) => match row.action {
             LearningAction::AwaitingPromotion => format!(
-                "the last cycle's artifact {} passed its gates and waits for `relais promote`",
+                "the last cycle's artifact {} passed its gates and waits for `greenlift promote`",
                 row.artifact_id.as_deref().unwrap_or("?")
             ),
             LearningAction::Error => format!(
@@ -506,7 +506,7 @@ mod tests {
             "{text}"
         );
         assert!(
-            text.contains("to fill it: relais dataset replay (estimated cost ~$123456.789012)"),
+            text.contains("to fill it: greenlift dataset replay (estimated cost ~$123456.789012)"),
             "{text}"
         );
     }
@@ -549,12 +549,12 @@ mod tests {
     fn a_missing_sweep_is_an_explicit_line_and_null_in_json() {
         let mut report = report();
         report.floor_sweep = None;
-        report.floor_sweep_note = Some("not in this artifact; run relais learn cycle".into());
+        report.floor_sweep_note = Some("not in this artifact; run greenlift learn cycle".into());
         report.examples_by_origin = None;
         report.counterfactual_gap = None;
         let text = report.render();
         assert!(
-            text.contains("floor sweep: not in this artifact; run relais learn cycle"),
+            text.contains("floor sweep: not in this artifact; run greenlift learn cycle"),
             "{text}"
         );
         assert!(!text.contains("examples by origin"), "{text}");

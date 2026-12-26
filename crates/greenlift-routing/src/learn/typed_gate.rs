@@ -25,7 +25,7 @@
 //!
 //! A trial's recorded outcome is taken as is ([`judge`]), except that a
 //! review-rejected replay a person judged `pass` against the source work
-//! (`relais dataset judge-trial`, plan D9) counts as a success.
+//! (`greenlift dataset judge-trial`, plan D9) counts as a success.
 
 use crate::route::{
     is_typed_research_change, validity_floor_rule, FloorRule, TypedGateCount, TypedGateEvidence,

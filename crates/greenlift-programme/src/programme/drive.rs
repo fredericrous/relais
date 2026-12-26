@@ -29,9 +29,9 @@ pub use rerun::*;
 pub use store::*;
 
 /// The environment variable that names the model for a clean `DONE`.
-pub const SMALL_MODEL_ENV: &str = "RELAIS_DRIVE_SMALL_MODEL";
+pub const SMALL_MODEL_ENV: &str = "GREENLIFT_DRIVE_SMALL_MODEL";
 /// The environment variable that names the model for everything else.
-pub const LARGE_MODEL_ENV: &str = "RELAIS_DRIVE_LARGE_MODEL";
+pub const LARGE_MODEL_ENV: &str = "GREENLIFT_DRIVE_LARGE_MODEL";
 /// The small model when nothing overrides it.
 pub const SMALL_MODEL: &str = "haiku";
 /// The larger model when nothing overrides it.
@@ -476,12 +476,12 @@ pub struct Entry {
     pub waits: u32,
     /// `rearm --rerun` asked for one more judgement run of this held event
     /// (f221). The run that follows replaces the entry, so the mark is spent.
-    /// An older relais that rewrites the store drops it.
+    /// An older greenlift that rewrites the store drops it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub rerun: bool,
     /// The run answered `HELD wait: no host place` and a pass released its
     /// ticket for it: that answer releases nothing more, runs nothing again
-    /// and is not paged. An older relais that rewrites the store drops it.
+    /// and is not paged. An older greenlift that rewrites the store drops it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub place_released: bool,
 }
@@ -561,7 +561,7 @@ impl Entry {
 /// (follow-ups f162). The drive lock cannot say who is calling: a child sees
 /// it busy whoever holds it, and a hand `claim` during a tick pass sees the
 /// same.
-pub const PASS_ENV: &str = "RELAIS_DRIVE_PASS";
+pub const PASS_ENV: &str = "GREENLIFT_DRIVE_PASS";
 
 /// Whether this process runs inside a drive pass.
 pub fn in_pass() -> bool {
@@ -573,7 +573,7 @@ pub fn in_pass() -> bool {
 /// the tick drives. A slug is a directory name and an id a file stem, so the
 /// value is unambiguous. Like [`PASS_ENV`] it guards against accidents, not a
 /// hostile shell. A ticket session never inherits it.
-pub const GRANT_ENV: &str = "RELAIS_DRIVE_GRANT";
+pub const GRANT_ENV: &str = "GREENLIFT_DRIVE_GRANT";
 
 /// The grant an event run for `slug`/`id` carries.
 pub fn grant_value(slug: &str, id: &str) -> String {
@@ -639,7 +639,7 @@ mod tests {
             "HELD wait: main red",
             "x\n`HELD wait: main red`",
             "held WAIT: Main Red since abc",
-            "HELD wait: main red (relais guard)\n",
+            "HELD wait: main red (greenlift guard)\n",
         ] {
             assert!(waits_on_main_red(yes), "{yes}");
         }
@@ -679,7 +679,7 @@ mod tests {
     fn red_brief(kind: EventKind, red: Option<&MainRedNote>) -> String {
         brief_with_main_red(
             &red_event(kind),
-            Path::new("/w/relais"),
+            Path::new("/w/greenlift"),
             "p",
             "f.md",
             "s",
@@ -693,7 +693,9 @@ mod tests {
         for kind in [EventKind::Held, EventKind::Ended] {
             let text = red_brief(kind, Some(&note(true)));
             assert!(
-                text.contains("main is red since 012345678: test (windows-latest) (relais guard)"),
+                text.contains(
+                    "main is red since 012345678: test (windows-latest) (greenlift guard)"
+                ),
                 "{text}"
             );
             assert!(text.contains("red main since 012345678: test (windows-latest)"));
@@ -719,22 +721,22 @@ mod tests {
     #[test]
     fn a_main_red_key_counts_runs_of_one_red() {
         assert_eq!(
-            main_red_key("relais", "0123456789abcdef", 2),
-            "main_red:relais:012345678:2"
+            main_red_key("greenlift", "0123456789abcdef", 2),
+            "main_red:greenlift:012345678:2"
         );
-        assert!(main_red_key("relais", "0123456789abcdef", 0)
-            .starts_with(&main_red_prefix("relais", "0123456789")));
+        assert!(main_red_key("greenlift", "0123456789abcdef", 0)
+            .starts_with(&main_red_prefix("greenlift", "0123456789")));
     }
 
     #[test]
     fn the_main_red_brief_sends_the_run_to_reuse_or_file_one_ticket() {
         let event = Event {
-            key: "main_red:relais:012345678:0".into(),
+            key: "main_red:greenlift:012345678:0".into(),
             kind: EventKind::MainRed,
             ticket: None,
             detail: main_red_detail(
-                "relais",
-                Path::new("/w/relais"),
+                "greenlift",
+                Path::new("/w/greenlift"),
                 "0123456789abcdef",
                 &["test (windows-latest)".to_string()],
             ),
@@ -746,13 +748,13 @@ mod tests {
             preview_without_plan: None,
             anchored: false,
         };
-        let text = brief(&event, Path::new("/w/relais"), "p", "f.md", "s", &said);
+        let text = brief(&event, Path::new("/w/greenlift"), "p", "f.md", "s", &said);
         for needle in [
             "Event: main_red.",
             "since 012345678",
             "test (windows-latest)",
             "`DONE reused <ref>`",
-            "relais programme new-ticket follow-ups",
+            "greenlift programme new-ticket follow-ups",
             "HELD wait: new-ticket",
             "repairs_main = true",
             "## Look at",
@@ -1173,7 +1175,7 @@ mod tests {
             "sess",
             &Said::default(),
         );
-        assert!(fold.contains("relais install --git --write"));
+        assert!(fold.contains("greenlift install --git --write"));
     }
 
     #[test]
@@ -1532,7 +1534,7 @@ mod tests {
             "ADR-0098",
             "ticket: alpha:p/t3",
             "Do not hold it",
-            "relais programme relaunch p t3 --session sess",
+            "greenlift programme relaunch p t3 --session sess",
         ] {
             assert!(relaunch.contains(want), "{want}: {relaunch}");
         }
@@ -1705,7 +1707,7 @@ mod tests {
             ask(&of(EventKind::Ended, &stranded, STRANDED_MERGED), None),
             ask(&of(EventKind::Ended, &stranded, "2 h ago"), None),
         ] {
-            assert!(text.contains("relais programme relaunch p t3"), "{text}");
+            assert!(text.contains("greenlift programme relaunch p t3"), "{text}");
             assert!(text.contains(r#"`"stopped":"launch_failed"`"#), "{text}");
             assert!(
                 text.contains("end with `HELD wait: launch failed`"),

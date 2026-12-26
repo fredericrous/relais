@@ -189,7 +189,7 @@ pub struct TrialRow {
     /// was handed none (and on every row written before ledger step v29).
     pub design_sha256: Option<String>,
     /// The person's verdict on a review-rejected replay, once judged
-    /// (`relais dataset judge-trial`); `None` until then and on every row
+    /// (`greenlift dataset judge-trial`); `None` until then and on every row
     /// written before ledger step v32.
     pub ground_truth: Option<GroundTruth>,
 }
@@ -382,11 +382,11 @@ impl Ledger {
     /// The boundary that does hold: no CLI subcommand or flag accepts a
     /// trial id, an arm index or an assignment probability, and no
     /// `TaskContract` field feeds one. A trial's arm and probability come
-    /// from relais's own assignment (not yet written), never from
+    /// from greenlift's own assignment (not yet written), never from
     /// anything a model can put in a file or a command. When assignment
     /// arrives it must keep that true — and a test over the CLI surface,
     /// not a visibility modifier, is what will say so.
-    /// Record `relais dataset replay`'s one deliberate arm (SPEC §24):
+    /// Record `greenlift dataset replay`'s one deliberate arm (SPEC §24):
     /// nothing was drawn, so this fixes what an ordinary trial's arm index
     /// and assignment probability are for a replay, rather than handing
     /// either to a caller that has no business naming them — the CLI must
@@ -972,7 +972,7 @@ pub(super) fn parse_trial_row(columns: TrialColumns) -> Result<TrialRow> {
         (Some(stored), Some(note), Some(at)) => Some(GroundTruth {
             verdict: GroundTruthVerdict::parse(&stored).ok_or_else(|| LedgerError::Corrupt {
                 what: "trials.ground_truth".into(),
-                detail: format!("`{stored}` is not a verdict this relais knows"),
+                detail: format!("`{stored}` is not a verdict this greenlift knows"),
             })?,
             note,
             at,
@@ -1047,7 +1047,7 @@ pub(super) fn parse_trial_cost(
 pub(super) fn parse_trial_outcome(stored: &str) -> Result<super::TrialOutcome> {
     super::TrialOutcome::parse(stored).ok_or_else(|| LedgerError::Corrupt {
         what: "trial outcome".into(),
-        detail: format!("`{stored}` is not a trial outcome this relais knows"),
+        detail: format!("`{stored}` is not a trial outcome this greenlift knows"),
     })
 }
 

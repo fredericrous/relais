@@ -53,8 +53,8 @@ pub(super) fn ticket_pane_in(
 
 /// Opens, or reuses, the pane of `ticket` and runs `command` in it. A
 /// `<repo>/<slug>` `tab_label` puts the pane in the tab `slug` of the
-/// workspace `repo`; any other label is a tab of the `relais` workspace. A
-/// session whose pane the old catch-all `relais` workspace still holds, in
+/// workspace `repo`; any other label is a tab of the `greenlift` workspace. A
+/// session whose pane the old catch-all `greenlift` workspace still holds, in
 /// its `<repo>/<slug>` tab, keeps that pane. Returns the pane id, or the
 /// cause herdr could not be used.
 pub fn open(
@@ -67,7 +67,7 @@ pub fn open(
     let (space, tab_label_in_space) = place(tab_label);
     let workspaces = api.call(&["workspace", "list"])?;
     if tab_label_in_space != tab_label {
-        // The catch-all workspace is the relais repository's space too, and
+        // The catch-all workspace is the greenlift repository's space too, and
         // the home of every pane opened before the split: a live session
         // shown there is not given a second pane.
         if let Some(old) = workspace_named(&workspaces, WORKSPACE) {
@@ -249,7 +249,7 @@ pub(super) fn note_map_failure(step: &str, cause: &str) {
     // Not `eprintln!`: it panics when stderr is closed.
     let _ = writeln!(
         std::io::stderr(),
-        "relais: herdr: map pane {step} failed: {cause}"
+        "greenlift: herdr: map pane {step} failed: {cause}"
     ); // stderr closed too: nobody is left to tell
 }
 

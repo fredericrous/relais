@@ -1120,7 +1120,7 @@ pub fn micros_of(mean: Option<i64>) -> Option<MicroUsd> {
 
 impl EvalReport {
     pub fn render(&self) -> String {
-        let mut out = String::from("relais evaluate\n");
+        let mut out = String::from("greenlift evaluate\n");
         out.push_str(&format!(
             "artifact: {} on dataset {}\n",
             self.artifact_id, self.dataset_fingerprint

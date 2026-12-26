@@ -753,7 +753,7 @@ impl Drop for VerificationWorktree<'_> {
         // return to — it is reported on stderr rather than discarded.
         if let Err(e) = self.release() {
             eprintln!(
-                "relais: the verification worktree {} could not be released: {e}",
+                "greenlift: the verification worktree {} could not be released: {e}",
                 self.path.display()
             );
         }

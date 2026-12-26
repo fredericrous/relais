@@ -56,7 +56,7 @@ impl OutcomeKind {
     }
 
     /// The inverse of [`OutcomeKind::as_str`]. `None` is a name this
-    /// relais does not know — a newer relais's kind, or a hand-edited row.
+    /// greenlift does not know — a newer greenlift's kind, or a hand-edited row.
     pub fn parse(stored: &str) -> Option<Self> {
         match stored {
             "accepted_unchanged" => Some(Self::AcceptedUnchanged),
@@ -170,7 +170,7 @@ pub struct Strategy {
 /// evidence references and who is recording it (SPEC §20).
 ///
 /// `candidate_sha` is optional: a run accepted through a person's
-/// approval (`relais decide --answer approve`) on a contract interrupted
+/// approval (`greenlift decide --answer approve`) on a contract interrupted
 /// before verification never wrote a receipt, and a receipt is the only
 /// place a candidate identity comes from. Feedback about such a run is
 /// still worth recording; it just has no candidate to name.
@@ -182,11 +182,11 @@ pub struct OutcomeDetail {
     pub evidence: Vec<String>,
     pub actor: String,
     /// Free-text context for this outcome (issue #98), the same shape as
-    /// `relais decide --note`. Additive: `#[serde(default)]` so a row
+    /// `greenlift decide --note`. Additive: `#[serde(default)]` so a row
     /// stored before this field existed still reads back as `None`.
     #[serde(default)]
     pub note: Option<String>,
-    /// Who or what produced the row: `detected` for a revert relais found
+    /// Who or what produced the row: `detected` for a revert greenlift found
     /// in git itself (`learn::revert`). Additive like `note`: a row stored
     /// before this field existed reads back as `None`, and `None` is not
     /// written.
@@ -196,7 +196,7 @@ pub struct OutcomeDetail {
 
 /// `OutcomeDetail::source` of an outcome the orchestrator reported through
 /// the plugin: stored only when the plugin's decide nonce verified
-/// (`relais feedback --proof-stdin`, ADR-0004).
+/// (`greenlift feedback --proof-stdin`, ADR-0004).
 pub const SOURCE_ORCHESTRATOR: &str = "orchestrator";
 
 /// `OutcomeDetail::source` of an outcome recorded from a command line
@@ -284,7 +284,7 @@ mod tests {
         }
     }
 
-    /// A person's approval (`relais decide --answer approve`) can accept
+    /// A person's approval (`greenlift decide --answer approve`) can accept
     /// a run that never wrote a receipt, so an outcome about it has no
     /// candidate to name. `Outcome::new` does not require one.
     #[test]

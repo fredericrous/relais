@@ -1,6 +1,6 @@
 // The programme window the pane draws: a pure function of the JSON that
-// `relais programme session --json` answers. The map logic (standings,
-// dependents, the ready order) is relais's; this file only lays it out.
+// `greenlift programme session --json` answers. The map logic (standings,
+// dependents, the ready order) is greenlift's; this file only lays it out.
 
 import type { Row } from './pane.ts'
 import { cellsOf, widthOf } from './transcript.ts'
@@ -83,7 +83,7 @@ function named(lead: string, name: string, tail: string, width: number): string 
 }
 
 // What to run to see the reason the map could not be read.
-export const FAILED_HINT = ' · relais programme session'
+export const FAILED_HINT = ' · greenlift programme session'
 
 const dueText = (due: string | null) => (due ? ` (due ${due.slice(5)})` : '')
 
@@ -195,7 +195,7 @@ export function programmeLayers(view: ProgrammeView, width: number): ProgrammeLa
 
 export const programmeRows = (view: ProgrammeView, width: number): Row[] => programmeLayers(view, width).full
 
-// One launched ticket, as `relais programme launches --json` lists it
+// One launched ticket, as `greenlift programme launches --json` lists it
 // (follow-ups f69), one case per state; `heartbeat.at` is unix seconds.
 export const LAUNCH_STATES = ['running', 'done', 'held', 'ended', 'unrecorded'] as const
 export type LaunchState = (typeof LAUNCH_STATES)[number]

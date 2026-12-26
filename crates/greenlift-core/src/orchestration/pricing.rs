@@ -1,6 +1,6 @@
 //! Pricing an orchestration usage record from a machine-owned price
 //! table (SPEC §11). Prices come from `[pricing]` in
-//! `~/.config/relais/machine.toml`, read and parsed by the caller, so an
+//! `~/.config/greenlift/machine.toml`, read and parsed by the caller, so an
 //! Anthropic price change is a config edit, not a code change. For a model
 //! machine.toml does not price, every command falls back to
 //! [`built_in_prices`], so a new model does not block a native run; a
@@ -95,7 +95,7 @@ impl PriceTable {
 }
 
 /// The version recorded for a cost priced only from [`built_in_prices`].
-pub const BUILT_IN_PRICES_VERSION: &str = "relais built-in 2026-12-24";
+pub const BUILT_IN_PRICES_VERSION: &str = "greenlift built-in 2026-12-24";
 
 /// The built-in rates, micro-USD per million tokens, used where machine.toml
 /// prices no entry for a model (a machine.toml entry wins per model).

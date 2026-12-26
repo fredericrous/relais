@@ -347,7 +347,7 @@ impl Standardization {
 }
 
 /// How a task's acceptance was decided: verification alone, or a
-/// person's explicit approval through `relais decide --answer approve`
+/// person's explicit approval through `greenlift decide --answer approve`
 /// on a run interrupted before verification completed (SPEC's decision
 /// spine). A dataset that read the second as the first would train the
 /// acceptance predictor on human judgement it never observed evidence
@@ -396,7 +396,7 @@ impl LabelSource {
 }
 
 /// Where an example's run came from: the task's own live run, or a replay
-/// of that task on another arm (`relais dataset replay`, SPEC §24). A
+/// of that task on another arm (`greenlift dataset replay`, SPEC §24). A
 /// replay is an arm observation of its task, never a later attempt at it:
 /// the source run keeps its own example and the two share a family.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]

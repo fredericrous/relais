@@ -48,7 +48,7 @@ impl Ledger {
         )
     }
 
-    /// Evidence produced by another tool: `relais evidence attach`
+    /// Evidence produced by another tool: `greenlift evidence attach`
     /// records one row and decides nothing about it — no criterion is
     /// marked met, no run's state changes, no gap clears.
     pub fn attach_evidence(
@@ -272,7 +272,7 @@ impl Ledger {
 pub(super) fn parse_evidence_kind(stored: &str) -> Result<EvidenceKind> {
     EvidenceKind::parse(stored).ok_or_else(|| LedgerError::Corrupt {
         what: "evidence kind".into(),
-        detail: format!("`{stored}` is not an evidence kind this relais knows"),
+        detail: format!("`{stored}` is not an evidence kind this greenlift knows"),
     })
 }
 

@@ -2,7 +2,7 @@
 //!
 //! A native dispatch is an ordinary dispatch the runner already admitted
 //! under its run, plus one record here, keyed by dispatch id, that follows
-//! the subagent the parent session spawns (or continues) on relais's
+//! the subagent the parent session spawns (or continues) on greenlift's
 //! behalf: asked for, claimed by the hook, given its tree, bound to its
 //! agent, stopped. The record decides nothing about money or seats: the
 //! dispatch settles and releases as any other, when the runner says so,
@@ -19,11 +19,11 @@ use serde::{Deserialize, Serialize};
 
 use super::{AdmissionState, BindOutcome, OrphanRegistration, Provenance};
 
-/// What relais asked the parent session to run.
+/// What greenlift asked the parent session to run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "ask", rename_all = "snake_case")]
 pub enum NativeAsk {
-    /// A fresh subagent, in the tree relais prepared at `worktree`.
+    /// A fresh subagent, in the tree greenlift prepared at `worktree`.
     Spawn {
         subagent_type: String,
         model: String,
@@ -61,7 +61,7 @@ pub struct AgentUsage {
     pub model: Option<String>,
 }
 
-/// What `relais native stopped` carries: how an agent's run ended.
+/// What `greenlift native stopped` carries: how an agent's run ended.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoppedReport {
     #[serde(rename = "agent")]
@@ -136,7 +136,7 @@ pub enum RegisterOutcome {
     UnknownDispatch,
     WrongSession,
     Finished,
-    /// The dispatch or its run was cancelled: relais no longer asks for it.
+    /// The dispatch or its run was cancelled: greenlift no longer asks for it.
     Cancelled,
     AlreadyRegistered,
 }
@@ -162,13 +162,13 @@ pub enum ClaimOutcome {
     AlreadyClaimed,
     Finished,
     /// The dispatch or its run was cancelled, and the cancellation has not
-    /// been acknowledged yet: the dispatch is still on record, but relais
+    /// been acknowledged yet: the dispatch is still on record, but greenlift
     /// no longer stands behind it, so nothing may run under it.
     Cancelled,
     /// The dispatch's last heartbeat is older than the agent lease ttl:
-    /// relais is no longer heartbeating, so nothing may run under it.
+    /// greenlift is no longer heartbeating, so nothing may run under it.
     LeaseLapsed,
-    /// The call's recipient is not the one relais asked for (or a spawn
+    /// The call's recipient is not the one greenlift asked for (or a spawn
     /// was addressed to someone).
     WrongRecipient,
     /// The dispatch is bound to a process, which a lease cannot replace.
@@ -178,7 +178,7 @@ pub enum ClaimOutcome {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
 pub enum WorktreeOutcome {
-    /// The tree relais prepared for the spawn it just claimed.
+    /// The tree greenlift prepared for the spawn it just claimed.
     Path { path: PathBuf },
     /// No claimed spawn is waiting for a tree in that session.
     NotNative,
@@ -203,7 +203,7 @@ pub enum StopNativeOutcome {
     NotNative,
 }
 
-/// What `relais native bound` is answered. `Bound` acknowledges, whether
+/// What `greenlift native bound` is answered. `Bound` acknowledges, whether
 /// this call bound the agent or an earlier one did.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
@@ -213,7 +213,7 @@ pub enum BoundOutcome {
     NotNative,
 }
 
-/// What `relais native stopped` is answered. `Recorded` and
+/// What `greenlift native stopped` is answered. `Recorded` and
 /// `AlreadyStopped` both acknowledge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
@@ -373,7 +373,7 @@ impl NativeAnswer {
 }
 
 impl AdmissionState {
-    /// Record what relais asked the session to run for a dispatch the
+    /// Record what greenlift asked the session to run for a dispatch the
     /// runner already admitted.
     pub fn register_native(
         &mut self,
@@ -563,7 +563,7 @@ impl AdmissionState {
             | NativeState::Stopped { .. }
             | NativeState::Failed { .. } => return BindNativeOutcome::NotNative,
         };
-        // Both trees are relais's, and nothing is cleaned up here: the
+        // Both trees are greenlift's, and nothing is cleaned up here: the
         // dispatch is failed and the runner decides what comes next.
         if name != format!("agent-{agent_id}") {
             return self.fail_native(dispatch_id, TREE_MISMATCH);
@@ -754,7 +754,7 @@ impl AdmissionState {
     }
 
     /// Is the agent bound, or was it, to a native dispatch still on
-    /// record? Then the session may not talk to it behind relais's back.
+    /// record? Then the session may not talk to it behind greenlift's back.
     pub fn is_native_agent(&self, session_id: &str, agent_id: &str) -> bool {
         self.native.records.values().any(|record| {
             record.session_id == session_id
@@ -847,9 +847,9 @@ mod tests {
     /// run `admitted` registers lives at.
     fn marker_path_in(dir: &std::path::Path) -> std::path::PathBuf {
         let git_dir = dir.join("git");
-        std::fs::create_dir_all(git_dir.join("relais-inplace")).expect("markers dir");
+        std::fs::create_dir_all(git_dir.join("greenlift-inplace")).expect("markers dir");
         std::fs::write(git_dir.join("HEAD"), "ref: refs/heads/main\n").expect("HEAD");
-        git_dir.join("relais-inplace").join("run.json")
+        git_dir.join("greenlift-inplace").join("run.json")
     }
 
     fn admitted(state: &mut AdmissionState, dispatch: &str, session: &str, now: Instant) {
@@ -884,7 +884,7 @@ mod tests {
 
     fn spawn_ask(dispatch: &str) -> NativeAsk {
         NativeAsk::Spawn {
-            subagent_type: "relais-worker".into(),
+            subagent_type: "greenlift-worker".into(),
             model: "sonnet".into(),
             prompt: format!("do it for {dispatch}"),
             worktree: PathBuf::from("/trees/task"),
@@ -1292,7 +1292,7 @@ mod tests {
         admitted(&mut state, "d1", "s1", now);
         for named in [
             foreign,
-            dir.join("git").join("relais-inplace").join("other.json"),
+            dir.join("git").join("greenlift-inplace").join("other.json"),
         ] {
             let outcome = state.report_orphan(OrphanReport {
                 dispatch_id: "d1".into(),

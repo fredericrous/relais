@@ -1,7 +1,7 @@
 ---
 id: read-actor-denials
 code:
-  - crates/relais/src/actor_denials.rs
+  - crates/greenlift/src/actor_denials.rs
 ---
 # Read an actor's denials
 

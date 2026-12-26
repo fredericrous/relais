@@ -59,7 +59,7 @@ pub enum BlockCode {
     ArchitectureContradiction,
     DecompositionKind,
     /// The harness refused the worker a tool it needed (SPEC §8). Nothing
-    /// produces it any more; a ledger written by a headless relais holds it.
+    /// produces it any more; a ledger written by a headless greenlift holds it.
     PermissionDenied,
     /// The harness reported no effective model, so nothing establishes
     /// that the routed model ran. Unverified is not approved (SPEC §6).
@@ -75,7 +75,7 @@ pub enum BlockCode {
     /// top of the model's admissible set) allows. Never clamped: a spend
     /// the policy did not authorize is refused, not lowered.
     EffortAboveCap,
-    /// Nothing produces this any more (relais keeps no OS sandbox); the
+    /// Nothing produces this any more (greenlift keeps no OS sandbox); the
     /// ledger may still hold it.
     SandboxUnavailable,
     /// Nothing produces this any more; the ledger may still hold it.
@@ -100,7 +100,7 @@ pub enum BlockCode {
     HoldoutBadOverlay,
     /// A holdout's overlay path already exists at the base revision.
     HoldoutOverlayExists,
-    /// A contract criterion's id is the one relais gives the criterion it
+    /// A contract criterion's id is the one greenlift gives the criterion it
     /// attaches for a declared holdout (`attached:<name>`).
     HoldoutCriterionCollision,
     /// The holdout store does not resolve its ref to one commit.
@@ -109,7 +109,7 @@ pub enum BlockCode {
     /// not clean or a file the store lacks.
     HoldoutDeclarationInvalid,
     /// A contract names a store holdout whose fingerprint the person has not
-    /// confirmed (`relais trust holdouts`).
+    /// confirmed (`greenlift trust holdouts`).
     HoldoutUnconfirmed,
     /// A holdout store could not be fetched at the commit recorded at
     /// preflight, when verification came to run it.
@@ -127,7 +127,7 @@ pub enum BlockCode {
     /// person's branch. The tree and the branch were left as they are.
     InPlaceHeadMoved,
     /// Restoring an in-place worktree would replace a path that holds
-    /// files relais did not make; nothing was deleted.
+    /// files greenlift did not make; nothing was deleted.
     RestoreBlockedIgnoredCollision,
 }
 
@@ -229,7 +229,7 @@ pub struct EffectiveAuthority {
     /// The hash of the repository's executable declaration.
     pub authority_hash: String,
     /// The machine.toml key a grant for THIS declaration in THIS
-    /// repository is recorded under; what `relais plan` prints to paste.
+    /// repository is recorded under; what `greenlift plan` prints to paste.
     pub grant_key: String,
     /// Which grant, if any, lets this repository run (ADR-0007).
     pub trust_status: TrustStatus,
@@ -310,7 +310,7 @@ pub fn allowed_models_of(
 ///
 /// `repo_identity` is which repository this is, built at a boundary
 /// (`repo::identity`) and passed in. A grant is bound to the pair
-/// (declaration, repository), so the public `relais init` template
+/// (declaration, repository), so the public `greenlift init` template
 /// hashing the same in two repositories no longer lets one borrow the
 /// other's review (P2).
 pub fn effective_authority(
@@ -338,7 +338,7 @@ pub fn effective_authority(
             blockers.push(Blocker {
                 code: BlockCode::VerificationProfileUnknown,
                 detail: format!(
-                    "verification profile `{}` is not defined in relais.toml",
+                    "verification profile `{}` is not defined in greenlift.toml",
                     contract.verification_profile
                 ),
             });
@@ -372,9 +372,9 @@ pub fn effective_authority(
             code: BlockCode::MissingTrustGrant,
             detail: format!(
                 "no trust grant for this repository ({repo_identity}); review its commands \
-                 with `relais trust show`, then run `relais trust grant --reviewed-by \
+                 with `greenlift trust show`, then run `greenlift trust grant --reviewed-by \
                  <your name>` once (a legacy grant for this exact declaration, authority \
-                 hash {authority_hash}, is the [trust.\"{grant_key}\"] block `relais plan` \
+                 hash {authority_hash}, is the [trust.\"{grant_key}\"] block `greenlift plan` \
                  prints)"
             ),
         });

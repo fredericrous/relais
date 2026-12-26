@@ -1,4 +1,4 @@
-//! Repository policy: what `relais.toml` declares, how it is validated
+//! Repository policy: what `greenlift.toml` declares, how it is validated
 //! and hashed into the authority a trust grant is bound to, and the
 //! repository identity that binding names.
 
@@ -122,7 +122,7 @@ pub struct CommandSpec {
     /// authority hash moves.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry: Option<u32>,
-    /// Environment this command sets itself, after relais's own parallelism
+    /// Environment this command sets itself, after greenlift's own parallelism
     /// bounds (`greenharness_slots::WIDTH_KEYS`: `MAKEFLAGS`,
     /// `CARGO_BUILD_JOBS`, …): a key named here wins. Omitted when empty.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -288,7 +288,7 @@ pub struct ArchitectureMapping {
     pub scope: Option<String>,
 }
 
-/// Repository policy, `relais.toml`.
+/// Repository policy, `greenlift.toml`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RepoPolicy {
@@ -416,13 +416,13 @@ pub const AUTHORITY_EXCLUSIONS: &[&str] = &["schema_version"];
 /// Which repository a trust grant was reviewed for.
 ///
 /// A grant used to be bound to the policy's content alone, so any other
-/// repository whose `relais.toml` hashed the same — the public `relais
+/// repository whose `greenlift.toml` hashed the same — the public `greenlift
 /// init` template does — ran its `make check` under a grant nobody had
 /// reviewed for it (P2). The identity is the REPOSITORY, never one
 /// checkout of it: the `origin` remote URL when git reports one, else
 /// the repository's common git directory. Every worktree of one
 /// repository shares both, so a grant reviewed in the live checkout
-/// covers the task worktrees `relais run` creates from it — the
+/// covers the task worktrees `greenlift run` creates from it — the
 /// checkout path used to be hashed in, and a run from a worktree
 /// blocked on a grant the user had already issued. Built at a boundary
 /// (`repo::identity`) and passed in: this module decides, it does not
@@ -464,7 +464,7 @@ impl RepoIdentity {
     }
 }
 
-/// How `relais plan` and `relais doctor` name the identity in use:
+/// How `greenlift plan` and `greenlift doctor` name the identity in use:
 /// `<url>`, or `<common-dir> (no origin)` so a reader knows which of the
 /// two bindings a grant will be keyed on.
 impl std::fmt::Display for RepoIdentity {

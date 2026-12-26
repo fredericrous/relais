@@ -3,7 +3,7 @@
 #
 #   ci-release-platforms.sh <sha> [--wait SECONDS]
 #
-# A pull request tests macOS, relais's primary platform. Ubuntu and Windows
+# A pull request tests macOS, greenlift's primary platform. Ubuntu and Windows
 # are tested by the push to main (decisions ADR-0041, `ci.platform-schedule`).
 # So nothing is released until the CI `test` job has passed for this exact
 # commit on all three platforms, in a run of the PUSH TO MAIN: a pull
