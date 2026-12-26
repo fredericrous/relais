@@ -3,7 +3,7 @@
 //! said in `pass.log` at each pass. The judgement itself changes nothing in
 //! the start order.
 
-use super::cause::{Cause, Halt};
+use super::cause::{Cause, Halt, NOT_STARTED};
 use super::eligible::pass_log;
 use super::start::Start;
 use super::Pass;
@@ -21,27 +21,29 @@ use std::collections::BTreeMap;
 pub(super) struct Seen {
     /// Why the map's ready tickets that did not start wait.
     pub(super) map: Option<Cause>,
-    /// How far each bumped ticket's start went.
-    starts: BTreeMap<String, Start>,
+    /// How far each bumped ticket's start went, and where it was to run.
+    starts: BTreeMap<String, (Start, StartPlace)>,
     /// What the worktree budget allowed when the walk opened the map.
     first_allowed: Option<usize>,
-    /// The cluster seats the walk left.
-    seats: u32,
+    /// The cluster seats the walk left; `None` when no walk counted them.
+    seats: Option<u32>,
     /// What cut the walk short.
     halt: Option<Halt>,
 }
 
-/// The words of a finding's reason, from the map's cause.
+/// The words of a finding's reason, from the map's cause. They are read away
+/// from the drive's own output, so none points at it.
 fn waiting_text(cause: &Cause) -> String {
     match cause.reason {
-        Reason::MapFailed => "a sibling's launch failed; see the drive's output",
+        Reason::MapFailed => "a sibling's launch failed; the next pass tries again",
         Reason::Stopped => "orchestrator stopped; greenlift orchestrator start",
         Reason::Interrupted => "interrupted",
-        Reason::CapacityUnread => "capacity unread; see the drive's output",
+        Reason::CapacityUnread => "capacity unread; the next pass asks again",
         Reason::StartsBusy => "another drive is starting tickets",
         Reason::Drift => "held by a drift verdict",
         Reason::Scope => "more tickets than the charter allows",
         Reason::EventRuns => "event runs go first",
+        Reason::Other if cause.said == NOT_STARTED => "not started",
         Reason::StartFailed
         | Reason::WorktreeBudget
         | Reason::LoadHigh
@@ -53,6 +55,13 @@ fn waiting_text(cause: &Cause) -> String {
     .to_string()
 }
 
+/// A line of `events.jsonl` about one bump's wait; the ticket and the time are
+/// added when it is appended.
+struct WaitEvent {
+    kind: &'static str,
+    facts: Vec<(&'static str, Value)>,
+}
+
 fn waits_for(reason: Reason, text: &str, budget: Observed) -> Finding {
     Finding::Waits {
         cause: waits::Cause::new(reason, text),
@@ -62,8 +71,11 @@ fn waits_for(reason: Reason, text: &str, budget: Observed) -> Finding {
 
 impl Pass<'_> {
     /// Keeps how far a bumped ticket's start went.
-    pub(super) fn keep_start(&mut self, id: &str, start: Start) {
-        self.report.observed.starts.insert(id.to_string(), start);
+    pub(super) fn keep_start(&mut self, id: &str, start: Start, place: StartPlace) {
+        self.report
+            .observed
+            .starts
+            .insert(id.to_string(), (start, place));
     }
 
     pub(super) fn note_first_budget(&mut self, budget: Option<&Budget>) {
@@ -71,7 +83,7 @@ impl Pass<'_> {
     }
 
     pub(super) fn note_walk_end(&mut self, seats: u32, halt: Option<Halt>) {
-        self.report.observed.seats = seats;
+        self.report.observed.seats = Some(seats);
         self.report.observed.halt = halt;
     }
 
@@ -175,15 +187,14 @@ impl Pass<'_> {
 
     /// The first reason that applies to a ready ticket that did not start.
     fn ready_finding(&mut self, id: &str) -> Finding {
-        if let Some(start) = self.report.observed.starts.get(id).copied() {
-            let text = match start {
-                Start::Unconfirmed => "its launch is unconfirmed",
-                Start::Launched | Start::Skipped | Start::Failed | Start::Unstarted => {
-                    "claim or launch did not start it"
-                }
+        if let Some((start, place)) = self.report.observed.starts.get(id).copied() {
+            let Some(text) = start.unstarted() else {
+                return Finding::NotWaiting;
             };
-            // The budget admitted it before its claim.
-            let budget = match self.place_of_start(id, self.report.observed.seats) {
+            // On the Mac the budget admitted it before its claim. The place is
+            // the one it was started for: a failed cluster start moves the
+            // ticket to the Mac, whose budget this pass never asked.
+            let budget = match place {
                 StartPlace::Mac => Observed::Room,
                 StartPlace::Cluster => Observed::Unread,
             };
@@ -226,7 +237,10 @@ impl Pass<'_> {
     /// What admission would find now: the budget read again, less this map's
     /// own starts.
     fn observe_budget(&mut self, id: &str) -> Observed {
-        if self.place_of_start(id, self.report.observed.seats) == StartPlace::Cluster {
+        // With the seats not counted, one may be free: a ticket that could take
+        // it is not known to wait on the Mac's budget.
+        let seats = self.report.observed.seats.unwrap_or(u32::MAX);
+        if self.place_of_start(id, seats) == StartPlace::Cluster {
             return Observed::Unread;
         }
         let Some(budget) = self.worktree_budget() else {
@@ -258,7 +272,7 @@ impl Pass<'_> {
         });
         let now_ms = u64::try_from(self.now).unwrap_or(0).saturating_mul(1000);
         if let Finding::Waits { cause, .. } = finding {
-            self.say_wait(&key.id, &cause.text);
+            self.say_wait(&key.id, cause.text());
         }
         let judgement = waits::judged(
             previous.as_ref(),
@@ -277,9 +291,12 @@ impl Pass<'_> {
                 return;
             }
         };
-        let waiting = judgement.waiting.as_ref().map(|cause| {
-            json!({"kind": "ticket_bump_waiting", "reason": cause.reason,
-                "detail": cause.text})
+        let waiting = judgement.waiting.as_ref().map(|cause| WaitEvent {
+            kind: "ticket_bump_waiting",
+            facts: vec![
+                ("reason", json!(cause.reason())),
+                ("detail", cause.text().into()),
+            ],
         });
         let stuck = judgement.stuck.map(|stuck| self.stuck_event(entry, stuck));
         for event in waiting.into_iter().chain(stuck) {
@@ -303,18 +320,24 @@ impl Pass<'_> {
         }
     }
 
-    fn stuck_event(&self, entry: &Entry, stuck: Stuck) -> Value {
-        json!({"kind": "ticket_bump_stuck", "detail": self.budget_text(stuck.left),
-            "at_ms": entry.at_ms, "waited_ms": stuck.waited_ms})
+    fn stuck_event(&self, entry: &Entry, stuck: Stuck) -> WaitEvent {
+        WaitEvent {
+            kind: "ticket_bump_stuck",
+            facts: vec![
+                ("detail", self.budget_text(stuck.left).into()),
+                ("at_ms", entry.at_ms.into()),
+                ("waited_ms", stuck.waited_ms.into()),
+            ],
+        }
     }
 
-    fn append_wait_event(&self, key: &TicketRef, mut event: Value) -> std::io::Result<()> {
-        if let Some(object) = event.as_object_mut() {
-            object.insert("at".into(), orchestrator::now_rfc3339().into());
-            object.insert("ticket".into(), key.to_string().into());
-            object.insert("repo".into(), key.repo.clone().into());
+    fn append_wait_event(&self, key: &TicketRef, event: WaitEvent) -> std::io::Result<()> {
+        let mut line = json!({"kind": event.kind, "at": orchestrator::now_rfc3339(),
+            "ticket": key.to_string(), "repo": key.repo});
+        for (name, fact) in event.facts {
+            line[name] = fact;
         }
-        orchestrator::append_json(&self.state_dir, &event)
+        orchestrator::append_json(&self.state_dir, &line)
     }
 }
 

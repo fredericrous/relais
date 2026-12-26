@@ -2,6 +2,7 @@
 //! pass's finish with a fake greenlift.
 
 use super::super::tests::open_places;
+use super::super::ClusterLauncher;
 use super::super::{queue, Dues, Greenlift, PassBudget, PassCluster, PassDisk, Ran, Ranks, Report};
 use super::*;
 use greenlift_core::test_support::{short_temp_dir, TempDir};
@@ -30,6 +31,7 @@ struct Host {
     free: Cell<u32>,
     broken: Cell<bool>,
     records: bool,
+    frontier: &'static str,
     launched: RefCell<Vec<String>>,
 }
 
@@ -44,7 +46,8 @@ impl Greenlift for Host {
                 "load_gate": "open", "load_shut": null,
             })
             .to_string(),
-            "launches" | "frontier" => "[]".to_string(),
+            "launches" => "[]".to_string(),
+            "frontier" => self.frontier.to_string(),
             "launch" => {
                 self.launched.borrow_mut().push(args[3].clone());
                 code = i32::from(self.broken.get());
@@ -70,6 +73,7 @@ impl Host {
             free: Cell::new(1),
             broken: Cell::new(false),
             records: false,
+            frontier: "[]",
             launched: RefCell::new(Vec::new()),
         }
     }
@@ -384,6 +388,68 @@ fn a_failed_launch_breaks_the_streak() {
     assert!(scene.kinds("ticket_bump_stuck").is_empty());
 }
 
+/// `b` may run in the cluster.
+fn cluster_eligible(pass: &mut Pass<'_>) {
+    let launcher = ClusterLauncher {
+        launcher: PathBuf::from("/launch.sh"),
+        resume: None,
+        fork: "bot/relais".to_string(),
+    };
+    pass.cluster.launchers.insert("relais".into(), launcher);
+    pass.cluster.tickets.insert("b".into(), Default::default());
+}
+
+#[test]
+fn a_failed_cluster_start_leaves_the_budget_streak_as_it_was() {
+    let mut scene = Scene::new("actor");
+    scene.half_hours(2, NONE);
+    let since = scene.wait("b").expect("wait").refused_since_ms;
+    assert!(since.is_some());
+    scene.judge(&bumped(NONE), |pass| {
+        cluster_eligible(pass);
+        let day = pass.budget.day.clone();
+        pass.events.cluster.failed.insert("b".into(), day);
+        pass.note_walk_end(0, None);
+        pass.keep_start("b", Start::Unstarted, StartPlace::Cluster);
+    });
+    let wait = scene.wait("b").expect("wait");
+    assert_eq!(wait.reason, Some(Reason::StartFailed));
+    assert_eq!(wait.refused_since_ms, since);
+}
+
+#[test]
+fn a_pass_that_counted_no_seats_does_not_blame_the_budget_of_a_cluster_ticket() {
+    let scene = Scene::new("seats");
+    scene.judge(&bumped(NONE), |pass| {
+        cluster_eligible(pass);
+        pass.wait_for(Cause::new(Reason::StartsBusy, "busy"));
+    });
+    let wait = scene.wait("b").expect("wait");
+    assert_eq!(wait.reason, Some(Reason::StartsBusy));
+    assert_eq!(wait.refused_since_ms, None);
+    scene.judge(&bumped(NONE), |pass| {
+        cluster_eligible(pass);
+        pass.note_walk_end(0, None);
+    });
+    assert_eq!(scene.reason("b"), Some(Reason::WorktreeBudget));
+}
+
+#[test]
+fn a_tripped_charter_is_recorded_by_the_pass_itself() {
+    let mut scene = Scene::new("scope");
+    scene.host.frontier = r#"[{"id": "b"}]"#;
+    let gate = Gate::new(1);
+    let mut report = Report {
+        tripwire: Some("scope tripwire: 5 tickets".into()),
+        ..Report::default()
+    };
+    let mut pass = scene.pass(&gate, &bumped(PLENTY), &mut report);
+    pass.prepare(Path::new("")).expect("prepare");
+    pass.finish(Path::new("")).expect("finish");
+    drop(pass);
+    assert_eq!(scene.reason("b"), Some(Reason::Scope));
+}
+
 #[test]
 fn a_full_disk_records_every_queued_bump_and_no_event() {
     let scene = Scene::new("floor");
@@ -461,7 +527,7 @@ fn every_other_reason_is_recorded_by_its_word() {
         assert_eq!(word, halt.cause().reason);
     }
     assert_eq!(
-        recorded(&|pass| pass.keep_start("b", Start::Failed)),
+        recorded(&|pass| pass.keep_start("b", Start::Failed, StartPlace::Mac)),
         Reason::StartFailed
     );
     assert_eq!(

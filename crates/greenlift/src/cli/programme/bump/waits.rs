@@ -69,9 +69,11 @@ fn held_now(
     let programme = programme?;
     let today = chrono::Local::now().date_naive();
     if let Some(held) = programme.paused(gate, today) {
+        let note = held.unreadable.map_or("", |_| " (it cannot be read)");
         return Some(Shown::live(
             Word::Paused,
-            format!("paused: {}", held.line()),
+            // The date first: the row is cut at its end.
+            format!("paused until {}{note}: {}", held.until, held.reason),
         ));
     }
     let due = programme.tickets.get(&key.id)?.due?;
@@ -89,33 +91,39 @@ pub(super) fn of(
     if let Some(held) = held_now(state, gate, programme, key) {
         return held;
     }
-    let kept = Waits::in_state_dir(state)
-        .read(key)
-        .unwrap_or_else(|error| {
+    let unjudged = |detail: String| Shown::live(Word::Unjudged, detail);
+    let kept = match Waits::in_state_dir(state).read(key) {
+        Ok(kept) => kept.filter(|wait| wait.at_ms == entry.at_ms),
+        Err(error) => {
             eprintln!("greenlift: warning: bump wait unread: {error}");
-            None
-        })
-        .filter(|wait| wait.at_ms == entry.at_ms);
-    let age = kept
-        .as_ref()
-        .map(|wait| now_ms.saturating_sub(wait.judged_ms));
-    let fresh = kept.filter(|_| age.is_some_and(|age| age <= FRESH_MS));
-    if let Some((wait, reason)) = fresh.and_then(|wait| {
-        let reason = wait.reason?;
-        Some((wait, reason))
-    }) {
-        let word = Word::Judged {
-            reason,
-            since_ms: wait.since_ms,
-            judged_ms: wait.judged_ms,
-        };
-        return Shown::live(word, wait.detail);
+            return unjudged(
+                "its wait file cannot be read; the next drive pass rewrites it".into(),
+            );
+        }
+    };
+    let Some(wait) = kept else {
+        return unjudged("no drive pass has judged it yet".into());
+    };
+    let age = now_ms.saturating_sub(wait.judged_ms);
+    if age > FRESH_MS {
+        return unjudged(format!(
+            "no drive pass has judged it for {}",
+            format_age(age / 1000)
+        ));
     }
-    match age {
-        Some(age) => Shown::live(
-            Word::Unjudged,
-            format!("no drive pass has judged it for {}", format_age(age / 1000)),
+    match wait.reason {
+        None => unjudged("ready since the last drive pass; the next one judges it".into()),
+        // No stop is in force: it was lifted after that pass.
+        Some(Reason::Stopped) => {
+            unjudged("the stop was lifted; the next drive pass judges it".into())
+        }
+        Some(reason) => Shown::live(
+            Word::Judged {
+                reason,
+                since_ms: wait.since_ms,
+                judged_ms: wait.judged_ms,
+            },
+            wait.detail,
         ),
-        None => Shown::live(Word::Unjudged, "no drive pass has judged it yet".into()),
     }
 }

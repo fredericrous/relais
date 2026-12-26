@@ -3,6 +3,9 @@
 
 use greenlift_programme::programme::bumps::waits::Reason;
 
+/// Why a ready ticket was not started when nothing more precise is known.
+pub(super) const NOT_STARTED: &str = "not started; see the skipped lines above";
+
 /// A reason with the words the pass's summary prints for it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Cause {

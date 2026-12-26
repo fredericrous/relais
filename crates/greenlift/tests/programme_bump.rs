@@ -287,13 +287,17 @@ fn bumps_lists_the_queue_and_unbump_takes_an_entry_off() {
 /// Writes the wait a drive pass would have kept for the bump of
 /// `alpha:p/t1`, judged `ago_ms` before now.
 fn keep_wait(world: &World, detail: &str, ago_ms: u64) {
+    keep_reason(world, Some("worktree_budget"), detail, ago_ms);
+}
+
+fn keep_reason(world: &World, reason: Option<&str>, detail: &str, ago_ms: u64) {
     let entry = greenlift_programme::programme::bumps::Bumps::in_state_dir(&world.state)
         .list()
         .expect("queue")
         .remove(0);
     let judged = u64::try_from(chrono::Utc::now().timestamp_millis()).expect("after 1970") - ago_ms;
     let wait = serde_json::json!({
-        "ticket": entry.ticket, "at_ms": entry.at_ms, "reason": "worktree_budget",
+        "ticket": entry.ticket, "at_ms": entry.at_ms, "reason": reason,
         "detail": detail, "judged_ms": judged, "since_ms": judged,
         "refused_since_ms": judged, "journalled": ["worktree_budget"], "paged": false,
     });
@@ -356,6 +360,24 @@ fn bumps_says_why_a_ready_ticket_waits() {
     let (line, waits) = waits_of(&world);
     assert_eq!(line, "  waits: no drive pass has judged it for 2h");
     assert_eq!(waits["reason"], "unjudged");
+
+    // The last pass found it blocked, and it is ready since.
+    keep_reason(&world, None, "", 1_000);
+    let (line, waits) = waits_of(&world);
+    assert_eq!(
+        line,
+        "  waits: ready since the last drive pass; the next one judges it"
+    );
+    assert_eq!(waits["reason"], "unjudged");
+
+    // The stop that cut the last pass is no longer in force.
+    keep_reason(&world, Some("stopped"), "orchestrator stopped", 1_000);
+    let (line, waits) = waits_of(&world);
+    assert_eq!(
+        line,
+        "  waits: the stop was lifted; the next drive pass judges it"
+    );
+    assert_eq!(waits["reason"], "unjudged");
 }
 
 #[test]
@@ -379,7 +401,7 @@ fn bumps_says_what_stops_the_passes_now_over_a_recorded_wait() {
         "approved = \"2026-12-01\"\npause = { reason = \"gate\", until = \"2099-01-01\" }",
     );
     let (line, waits) = waits_of(&world);
-    assert_eq!(line, "  waits: paused: gate (until 2099-01-01)");
+    assert_eq!(line, "  waits: paused until 2099-01-01: gate");
     assert_eq!(waits["reason"], "paused");
 
     let stop = greenlift_programme::programme::orchestrator::ceiling_stop(
@@ -408,6 +430,10 @@ fn bumps_shows_no_wait_under_a_blocked_row_and_warns_on_a_garbled_one() {
     let dir = world.state.join("programme-bumps/waits");
     std::fs::create_dir_all(&dir).expect("dir");
     std::fs::write(dir.join("alpha%3Ap%2Ft1.json"), "{not json").expect("garble");
+    assert_eq!(
+        waits_of(&world).0,
+        "  waits: its wait file cannot be read; the next drive pass rewrites it"
+    );
     let listed = world.with_root("bumps", &[]);
     assert_eq!(listed.status.code(), Some(0));
     assert!(

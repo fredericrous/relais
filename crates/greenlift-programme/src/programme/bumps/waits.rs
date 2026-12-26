@@ -55,11 +55,11 @@ pub enum Observed {
     Refused { left: usize },
 }
 
-/// A reason and its words.
+/// A reason and its words, at most [`TEXT_MAX`] characters.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cause {
-    pub reason: Reason,
-    pub text: String,
+    reason: Reason,
+    text: String,
 }
 
 impl Cause {
@@ -69,6 +69,14 @@ impl Cause {
             reason,
             text: text.chars().take(TEXT_MAX).collect(),
         }
+    }
+
+    pub fn reason(&self) -> Reason {
+        self.reason
+    }
+
+    pub fn text(&self) -> &str {
+        &self.text
     }
 }
 
@@ -175,7 +183,7 @@ pub fn judged(
                 left: *left,
             })
         }
-        _ => None,
+        (Observed::Unread | Observed::Room | Observed::Refused { .. }, _) => None,
     };
     wait.paged |= stuck.is_some();
     Some(Judgement {
@@ -205,8 +213,7 @@ impl Staged {
 
     /// Drops the written file, so the next pass starts from the old one.
     pub fn discard(self) {
-        // Best effort: a leftover temporary is never read.
-        let _ = std::fs::remove_file(&self.temporary);
+        let _ = std::fs::remove_file(&self.temporary); // best effort: a leftover temporary is never read
     }
 }
 

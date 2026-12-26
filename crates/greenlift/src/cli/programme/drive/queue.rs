@@ -9,7 +9,7 @@
 
 use super::super::capacity::warn_unreadable_want;
 use super::super::{now_unix, CliError};
-use super::cause::{Cause, Halt};
+use super::cause::{Cause, Halt, NOT_STARTED};
 use super::eligible::{cut_by_signal, io_error, Target};
 use super::start::{AskSeats, Start};
 use super::{main_red, CapacityAnswer, Pass, Report, Waiting};
@@ -566,7 +566,7 @@ impl HostView {
                 ),
             );
         }
-        Cause::new(Reason::Other, "not started; see the skipped lines above")
+        Cause::new(Reason::Other, NOT_STARTED)
     }
 }
 
