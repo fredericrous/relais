@@ -208,8 +208,10 @@ trait MapReads {
 }
 
 /// How long one read probe of a pass may run: the `capacity` probe (the
-/// frontier is read in process, under the pass's budget). agents-many-nodes' frontier takes 18 s at a load average of 840
-/// (2026-12-20); on 0.112.0 it ran over 75 minutes and held the tick (t51).
+/// frontier is read in process, under the pass's budget). The wall was set
+/// when the frontier was a probe too: agents-many-nodes' took 18 s at a load
+/// average of 840 (2026-12-20), and on 0.112.0 over 75 minutes, holding the
+/// tick (t51).
 /// Longer than reap's `LAUNCHES_WALL` (120 s): that probe is one of many
 /// across every map of a reap, this one gates a whole map's pass.
 const PROBE_WALL: Duration = Duration::from_secs(300);

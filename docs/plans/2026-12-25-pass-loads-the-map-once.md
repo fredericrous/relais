@@ -297,6 +297,13 @@ sessions (a signal during the root resumes is not checked between resumes).
 Left, low: no test signals the pass during its launches read; the root resume
 loop does not check the flag between resumes.
 
+Their delta, on tree 0238468459f: backend and lang:rust approve;
+implementation-review, tui and unix approve-with-changes, all on one wording:
+the watch acts on its claimed sessions one at a time, so a signal leaves those
+already acted on as they are. The Rule now says the watch "starts on no
+further one", and the `PROBE_WALL` comment is rewrapped and dates its figures
+to when the frontier was a probe. No code changed since the 440 run.
+
 ## Outcome
 
 Done on 2026-12-25. Measured with release binaries on
