@@ -78,6 +78,7 @@ use self::programme::{
     session_command as programme_session_command, show_command as programme_show_command,
     stranded_command as programme_stranded_command, tick_command as programme_tick_command,
     unbump_command as programme_unbump_command, wait_command as programme_wait_command,
+    waits_refresh_command as programme_waits_refresh_command,
     watch_command as programme_watch_command, AskedFor, BumpArgs as ProgrammeBumpArgs,
     Caller as ProgrammeNotifyCaller, Claimants as ProgrammeClaimants, ClusterPool,
     DriveArgs as ProgrammeDriveArgs, Fetch, FileInboxArgs as ProgrammeFileInboxArgs, Format,
@@ -85,7 +86,7 @@ use self::programme::{
     LaunchArgs as ProgrammeLaunchArgs, LaunchesArgs as ProgrammeLaunchesArgs, Listing,
     MergeMapArgs, NewTicketArgs as ProgrammeNewTicketArgs, NotifyArgs as ProgrammeNotifyArgs,
     ReapArgs as ProgrammeReapArgs, RearmArgs as ProgrammeRearmArgs,
-    ReclaimArgs as ProgrammeReclaimArgs, RelaunchArgs as ProgrammeRelaunchArgs,
+    ReclaimArgs as ProgrammeReclaimArgs, RefreshTarget, RelaunchArgs as ProgrammeRelaunchArgs,
     RenameTicketArgs as ProgrammeRenameTicketArgs, ReplayArgs as ProgrammeReplayArgs,
     RunMode as ProgrammeRunMode, Runs as ProgrammeRuns, StrandedArgs as ProgrammeStrandedArgs,
     TickArgs as ProgrammeTickArgs, WatchArgs as ProgrammeWatchArgs,
@@ -641,6 +642,34 @@ pub(crate) enum ReposAction {
 }
 
 #[derive(Subcommand)]
+pub(crate) enum WaitsCommand {
+    /// Ask GitHub, through `gh`, about every condition of the open tickets
+    /// that is not met, and cache each answer
+    ///
+    /// Stdout is one `<condition>`, a tab, `met`, `unmet` or `unknown`, a tab
+    /// and the latest release, per condition (`--json`: an array of
+    /// `{condition, state, latest, reason, checked_unix}`). Exit 0: every
+    /// condition got an answer, or none waits; 1: one is unknown, an entry is
+    /// malformed, or a map or the cache could not be read or written; 130,
+    /// 143 or 129 when SIGINT, SIGTERM or SIGHUP stopped it (the answers
+    /// already received are kept).
+    Refresh {
+        /// The programme directory, docs/programmes/<slug>
+        #[arg(required_unless_present = "all")]
+        dir: Option<PathBuf>,
+        /// Every map under the programme root
+        #[arg(long, conflicts_with = "dir")]
+        all: bool,
+        /// Read origin as of the last fetch instead of fetching it first
+        #[arg(long)]
+        no_fetch: bool,
+        /// Print the answers as a JSON array
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand)]
 pub(crate) enum ProgrammeCommand {
     /// Every programme map under a root, with its destination and counts
     List {
@@ -826,6 +855,11 @@ pub(crate) enum ProgrammeCommand {
         #[arg(long)]
         no_fetch: bool,
     },
+    /// The outside releases that tickets wait on (`waits_on`)
+    Waits {
+        #[command(subcommand)]
+        action: WaitsCommand,
+    },
     /// Report every problem in the map and its tickets, as
     /// `<path>:<line>: <problem>` on stderr; exit 2 when there is one
     Check {
@@ -922,7 +956,9 @@ pub(crate) enum ProgrammeCommand {
     /// board holder) print on stderr as `claim` does. The session is `--session`, else
     /// `GREENLIFT_SESSION_ID`, else `CLAUDE_CODE_SESSION_ID`. The pause, the
     /// tick-driven refusal (exit 8; `GREENLIFT_DRIVE_PASS=1` in a drive pass, or `GREENLIFT_DRIVE_GRANT=<slug>/<id>` on an event run) and
-    /// the kill switch are those of `claim` and `launch`. Prints `started <id>`.
+    /// the kill switch are those of `claim` and `launch`, and so is the
+    /// refusal of a ticket an unmet `waits_on` holds (exit 8, nothing
+    /// started, the claim given back). Prints `started <id>`.
     /// When the claim succeeded and the launch did not, the claim is given
     /// back and the JSON line says `launch_failed`; the exit code and the
     /// reason on stderr are the launch's own.
@@ -968,7 +1004,8 @@ pub(crate) enum ProgrammeCommand {
     /// Exit 0 with a report, 1 when the launch failed and nothing ran, 2 on
     /// a usage error, 3 when the claim is not the driver's, 4 when the
     /// session ended without a report, 8 when the map is tick-driven and this
-    /// is not a drive pass (see below).
+    /// is not a drive pass (see below), or when an unmet `waits_on`, read from
+    /// the cache, holds the ticket (nothing started, the claim given back).
     ///
     /// Outside a drive pass it waits up to 60 s for a repository a removal or
     /// another start holds (exit 1 with a `next:` retry when still held), and
@@ -2989,6 +3026,20 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 &dir,
                 Format::from_json_flag(json),
                 Fetch::from_no_fetch_flag(no_fetch),
+            ),
+            ProgrammeCommand::Waits {
+                action:
+                    WaitsCommand::Refresh {
+                        dir,
+                        no_fetch,
+                        json,
+                        ..
+                    },
+            } => programme_waits_refresh_command(
+                &dir.as_deref()
+                    .map_or(RefreshTarget::All, RefreshTarget::Dir),
+                Fetch::from_no_fetch_flag(no_fetch),
+                Format::from_json_flag(json),
             ),
             ProgrammeCommand::Check {
                 dir,

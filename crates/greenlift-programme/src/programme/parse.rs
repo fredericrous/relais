@@ -8,6 +8,7 @@ use super::model::{
     Lane, MapMetadata, Mode, Pause, Place, Problem, Status, Ticket, TicketRef, TicketType,
 };
 use super::sections::prose_lines;
+use super::waits::Wait;
 
 mod map_front;
 
@@ -149,6 +150,41 @@ fn key_line_in(frontmatter_lines: &[&str], key: &str) -> usize {
             rest.is_some_and(|rest| rest.trim_start().starts_with('='))
         })
         .map_or(2, |index| index + 2)
+}
+
+/// A ticket's `waits_on`, with a problem for each entry that is not a known
+/// condition. A refused value is kept as [`Wait::Invalid`], never dropped:
+/// the ticket is still built, and dropping it would read it ready.
+fn parse_waits(
+    waits_on: Option<&toml::Value>,
+    file: &str,
+    line: usize,
+) -> (Vec<Wait>, Vec<Problem>) {
+    let not_strings = || problem(file, line, "`waits_on` must be an array of strings");
+    let entries = match waits_on {
+        None => return (Vec::new(), Vec::new()),
+        Some(toml::Value::Array(entries)) => entries,
+        Some(other) => {
+            let raw = other.to_string();
+            return (vec![Wait::Invalid { raw }], vec![not_strings()]);
+        }
+    };
+    let mut problems = Vec::new();
+    let waits = entries
+        .iter()
+        .map(|entry| {
+            let Some(text) = entry.as_str() else {
+                problems.push(not_strings());
+                return Wait::Invalid {
+                    raw: entry.to_string(),
+                };
+            };
+            let (wait, error) = Wait::parse(text);
+            problems.extend(error.map(|error| problem(file, line, error.to_string())));
+            wait
+        })
+        .collect();
+    (waits, problems)
 }
 
 /// `model_floor` and `budget_downshift` (t28), from a ticket's or a map's
@@ -300,6 +336,7 @@ pub fn parse_ticket(id: &str, text: &str) -> (Option<Ticket>, Vec<Problem>) {
             "mode",
             "status",
             "blocked_by",
+            "waits_on",
             "repos",
             "due",
             "model_floor",
@@ -370,6 +407,7 @@ pub fn parse_ticket(id: &str, text: &str) -> (Option<Ticket>, Vec<Problem>) {
     });
     let blocked_by = words("blocked_by");
     let repos = words("repos");
+    let (waits_on, wait_problems) = parse_waits(table.get("waits_on"), &file, key_line("waits_on"));
     let serves = words("serves");
     let held_on = words("held_on");
     let invariant = match table.get("invariant") {
@@ -390,6 +428,7 @@ pub fn parse_ticket(id: &str, text: &str) -> (Option<Ticket>, Vec<Problem>) {
             "`repairs_main` must be a boolean",
         )),
     };
+    problems.extend(wait_problems);
     let kind = kind.map_err(|found| problems.push(found)).ok();
     let mode = mode.map_err(|found| problems.push(found)).ok();
     let status = status.map_err(|found| problems.push(found)).ok();
@@ -518,6 +557,7 @@ pub fn parse_ticket(id: &str, text: &str) -> (Option<Ticket>, Vec<Problem>) {
         mode,
         status,
         blocked_by: blocked_by.unwrap_or_default(),
+        waits_on,
         repos,
         has_question,
         has_look_at,
@@ -531,6 +571,7 @@ pub fn parse_ticket(id: &str, text: &str) -> (Option<Ticket>, Vec<Problem>) {
         gist,
         status_line: key_line("status"),
         blocked_by_line: key_line("blocked_by"),
+        waits_on_line: key_line("waits_on"),
         repos_line: key_line("repos"),
         due,
         due_line: key_line("due"),
@@ -1202,6 +1243,34 @@ mod tests {
                 .collect();
             assert_eq!(found, [(line, message)], "{extra}");
         }
+    }
+
+    #[test]
+    fn a_malformed_waits_on_is_refused_on_its_line_and_kept() {
+        for (toml_text, raw) in [
+            ("[\"github-pr:o/r#1\"]", "github-pr:o/r#1"),
+            ("\"github-release:o/r>=1\"", "\"github-release:o/r>=1\""),
+            ("[3]", "3"),
+        ] {
+            let text = TICKET.replace("blocked_by", &format!("waits_on = {toml_text}\nblocked_by"));
+            let (ticket, problems) = parse_ticket("B", &text);
+            assert_eq!(
+                problems.iter().map(|p| p.line).collect::<Vec<_>>(),
+                [5],
+                "{toml_text}"
+            );
+            let ticket = ticket.expect("still a ticket");
+            assert_eq!(ticket.waits_on, [Wait::Invalid { raw: raw.into() }]);
+        }
+        let text = TICKET.replace(
+            "blocked_by",
+            "waits_on = [\"github-release:o/r>=v1.2.3\"]\nblocked_by",
+        );
+        let (ticket, problems) = parse_ticket("B", &text);
+        assert_eq!(problems, []);
+        let ticket = ticket.expect("a ticket");
+        assert!(matches!(ticket.waits_on[..], [Wait::GithubRelease(_)]));
+        assert_eq!(ticket.waits_on_line, 5);
     }
 
     #[test]

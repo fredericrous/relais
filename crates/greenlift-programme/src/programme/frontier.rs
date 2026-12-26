@@ -8,10 +8,11 @@ use std::path::PathBuf;
 
 use chrono::NaiveDate;
 
-use super::analysis::{age_secs, Holder, Standing};
+use super::analysis::{age_secs, unmet_waits, Holder, Standing};
 use super::claim;
 use super::load::{Found, Programme};
 use super::model::{Mode, Status, Ticket};
+use super::waits::Waits;
 
 /// Whether a ticket in this standing is ready: open and not blocked, in
 /// flight or out of scope. The one place that says so.
@@ -31,13 +32,18 @@ pub fn ready_tickets<'a>(
 }
 
 /// Whether every ticket that blocks `ticket` is closed.
-fn is_unblocked(programme: &Programme, ticket: &Ticket) -> bool {
+fn is_unblocked(tickets: &BTreeMap<String, Ticket>, ticket: &Ticket) -> bool {
     ticket.blocked_by.iter().all(|id| {
-        programme
-            .tickets
+        tickets
             .get(id)
             .is_some_and(|blocker| blocker.status == Status::Closed)
     })
+}
+
+/// Whether a ticket a claim holds is still listed: nothing else keeps it
+/// off the frontier.
+fn lists_claim_held(tickets: &BTreeMap<String, Ticket>, ticket: &Ticket, waits: &Waits) -> bool {
+    is_unblocked(tickets, ticket) && unmet_waits(ticket, waits).is_empty()
 }
 
 /// The frontier's order: tickets with a due date first, soonest first, then
@@ -128,11 +134,14 @@ impl Ready {
 /// is counted in [`Ready::unreadable`], never fatal; `unlisted` are the
 /// directories of programmes that could not even be selected, which are
 /// counted the same way, before the ones that failed to load.
-pub fn ready(
+///
+/// `waits` holds the cached answers to `waits_on`.
+pub fn ready_with_waits(
     gate: &super::gitgate::Gate,
     found: Vec<Found>,
     unlisted: Vec<PathBuf>,
     claims: Option<&claim::Store>,
+    waits: &Waits,
     now: i64,
 ) -> Ready {
     let mut rows = Vec::new();
@@ -152,7 +161,7 @@ pub fn ready(
                 super::spawn_worker(scope, move || {
                     one.load(gate).and_then(|programme| {
                         programme
-                            .standings(gate, claims, now)
+                            .standings(gate, claims, waits, now)
                             .map(|s| (programme, s))
                     })
                 })
@@ -185,13 +194,14 @@ pub fn ready(
                         Some(Standing::Frontier) => None,
                         Some(Standing::InFlight {
                             holder: Holder::Claim(hold),
-                        }) if is_unblocked(&programme, ticket) => Some(HeldBy {
+                        }) if lists_claim_held(&programme.tickets, ticket, waits) => Some(HeldBy {
                             holder: hold.holder.clone(),
                             age_secs: age_secs(now, hold.since),
                         }),
                         Some(
                             Standing::InFlight { .. }
                             | Standing::Blocked(_)
+                            | Standing::Waiting(_)
                             | Standing::Held(_)
                             | Standing::Review(_)
                             | Standing::Closed
@@ -226,6 +236,7 @@ pub fn ready(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::programme::waits::{Answer, Entry};
 
     #[test]
     fn a_held_standing_is_not_ready() {
@@ -237,6 +248,22 @@ mod tests {
         assert!(!is_ready(&Standing::Held(hold.clone())));
         assert!(!is_ready(&Standing::Review(hold)));
         assert!(is_ready(&Standing::Frontier));
+    }
+
+    #[test]
+    fn a_claim_held_ticket_is_not_listed_while_it_waits() {
+        let text = "+++\ntype = \"task\"\nmode = \"afk\"\nstatus = \"open\"\nwaits_on = [\"github-release:o/r>=1\"]\n+++\n# W\n\n## Question\n\nq\n";
+        let ticket = crate::programme::parse::parse_ticket("W", text)
+            .0
+            .expect("a ticket");
+        let tickets = BTreeMap::from([("W".to_string(), ticket.clone())]);
+        assert!(!lists_claim_held(&tickets, &ticket, &Waits::default()));
+        let met = Waits::from_iter([Entry {
+            condition: "github-release:o/r>=1".into(),
+            answer: Answer::Met { latest: "1".into() },
+            checked_unix: 0,
+        }]);
+        assert!(lists_claim_held(&tickets, &ticket, &met));
     }
 
     #[test]

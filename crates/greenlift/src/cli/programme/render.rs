@@ -2,7 +2,9 @@
 
 use crate::cli::outcome::{CliError, CliOutcome};
 use chrono::NaiveDate;
-use greenlift_programme::programme::analysis::{self, age_secs, Counts, Holder, Standing};
+use greenlift_programme::programme::analysis::{
+    self, age_secs, Counts, Holder, Standing, WaitState, WaitView,
+};
 use greenlift_programme::programme::claim;
 use greenlift_programme::programme::frontier::{
     due_mark, format_age, is_overdue, is_ready, order_frontier,
@@ -16,9 +18,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use super::check::{resolve_dir, stderr_is_terminal};
+use super::waits::{waiting_line, WaitRow};
 use super::{
     display_width, fit_name, hold_lines, now_unix, print_stdout, programme_error, terminal_width,
-    view_store, Fetch, Format, Listing,
+    view_store, view_waits, Fetch, Format, Listing,
 };
 
 /// What holds a ticket, and for how long, as `frontier --all` and `show`
@@ -89,6 +92,7 @@ fn tip_of(standing: &Standing, now_unix: i64) -> Option<Tip<'_>> {
         }),
         Standing::Frontier
         | Standing::Blocked(_)
+        | Standing::Waiting(_)
         | Standing::Held(_)
         | Standing::Review(_)
         | Standing::Closed
@@ -143,6 +147,7 @@ fn counts_json(counts: &Counts) -> Value {
         "blocked": counts.blocked,
         "in_flight": counts.in_flight,
         "held": counts.held,
+        "waiting": counts.waiting,
         "closed": counts.closed,
         "out_of_scope": counts.out_of_scope,
     })
@@ -158,7 +163,8 @@ pub(super) struct Frontier<'p> {
 
 /// Reads the frontier of `programme`: branches from git and claims from
 /// `claims` as of `now`. Prints nothing: the stderr lines of the held
-/// handoffs come back beside the result, which may be a failure.
+/// handoffs and of the tickets an outside release holds come back beside
+/// the result, which may be a failure.
 pub(super) fn read_frontier<'p>(
     gate: &Gate,
     programme: &'p Programme,
@@ -167,7 +173,7 @@ pub(super) fn read_frontier<'p>(
     today: NaiveDate,
     listing: Listing,
 ) -> (Vec<String>, Result<Frontier<'p>, ProgrammeError>) {
-    let standings = match programme.standings(gate, claims, now) {
+    let standings = match programme.standings(gate, claims, &view_waits(), now) {
         Ok(standings) => standings,
         Err(error) => return (Vec::new(), Err(error)),
     };
@@ -182,6 +188,7 @@ pub(super) fn read_frontier<'p>(
             | (
                 Standing::Frontier
                 | Standing::Blocked(_)
+                | Standing::Waiting(_)
                 | Standing::Held(_)
                 | Standing::Review(_)
                 | Standing::Closed
@@ -194,12 +201,16 @@ pub(super) fn read_frontier<'p>(
     let held = programme
         .tickets
         .values()
-        .flat_map(|ticket| {
-            hold_lines(
+        .flat_map(|ticket| match &standings[&ticket.id] {
+            Standing::Waiting(conditions) => conditions
+                .iter()
+                .map(|wait| waiting_line(&ticket.id, wait, now))
+                .collect(),
+            standing => hold_lines(
                 &ticket.id,
-                &standings[&ticket.id],
+                standing,
                 &programme.dir.join(format!("{}.md", ticket.id)),
-            )
+            ),
         })
         .collect();
     let shown = shown
@@ -262,18 +273,9 @@ pub(crate) fn frontier_command(
     if let (true, Some(held)) = (read.shown.is_empty(), &read.paused) {
         eprintln!("{} is paused: {}", programme.slug, held.line());
     } else if read.shown.is_empty() {
-        let counts = analysis::counts(&read.standings);
-        let held = if counts.held > 0 {
-            format!(", {} held", counts.held)
-        } else {
-            String::new()
-        };
-        eprintln!(
-            "no open ticket is ready: {} blocked, {} in flight{held}",
-            counts.blocked, counts.in_flight
-        );
-        eprintln!("next: greenlift programme show {}", dir.display());
+        say_nothing_ready(&read.standings, dir);
     }
+    say_refresh_hint(&read.standings, dir);
     let bumped = super::bump::queued_ids(&found.repo, &programme.slug);
     let out = match format {
         Format::Json => {
@@ -316,6 +318,95 @@ pub(crate) fn frontier_command(
     Ok(CliOutcome::Accepted)
 }
 
+fn say_nothing_ready(standings: &BTreeMap<String, Standing>, dir: &Path) {
+    let counts = analysis::counts(standings);
+    let count = |number: usize, what: &str| {
+        if number > 0 {
+            format!(", {number} {what}")
+        } else {
+            String::new()
+        }
+    };
+    eprintln!(
+        "no open ticket is ready: {} blocked, {} in flight{}{}",
+        counts.blocked,
+        counts.in_flight,
+        count(counts.held, "held"),
+        count(counts.waiting, "waiting")
+    );
+    eprintln!("next: greenlift programme show {}", dir.display());
+}
+
+/// Names the refresh when a ticket waits on a condition a read could change,
+/// and `check` when one waits on an entry only an edit can fix.
+fn say_refresh_hint(standings: &BTreeMap<String, Standing>, dir: &Path) {
+    let waits = || {
+        standings.values().flat_map(|standing| match standing {
+            Standing::Waiting(conditions) => conditions.as_slice(),
+            Standing::Frontier
+            | Standing::Blocked(_)
+            | Standing::InFlight { .. }
+            | Standing::Held(_)
+            | Standing::Review(_)
+            | Standing::Closed
+            | Standing::OutOfScope => &[],
+        })
+    };
+    let dir = super::shell_quote(&dir.to_string_lossy());
+    if waits().any(|wait| wait.state == WaitState::Invalid) {
+        eprintln!("next: greenlift programme check {dir}");
+    }
+    if waits().any(|wait| wait.state != WaitState::Invalid) {
+        eprintln!("next: greenlift programme waits refresh {dir}");
+    }
+}
+
+/// The tickets an outside release holds, each with its unmet conditions.
+fn waiting_of<'a>(
+    programme: &'a Programme,
+    standings: &'a BTreeMap<String, Standing>,
+) -> Vec<(&'a Ticket, &'a Vec<WaitView>)> {
+    programme
+        .tickets
+        .values()
+        .filter_map(|ticket| match &standings[&ticket.id] {
+            Standing::Waiting(conditions) => Some((ticket, conditions)),
+            Standing::Frontier
+            | Standing::Blocked(_)
+            | Standing::InFlight { .. }
+            | Standing::Held(_)
+            | Standing::Review(_)
+            | Standing::Closed
+            | Standing::OutOfScope => None,
+        })
+        .collect()
+}
+
+fn waiting_json(waiting: &[(&Ticket, &Vec<WaitView>)]) -> Value {
+    waiting
+        .iter()
+        .map(|(ticket, conditions)| {
+            let rows: Vec<WaitRow> = conditions.iter().map(WaitRow::from).collect();
+            json!({"id": ticket.id, "name": ticket.name, "waits_on": rows})
+        })
+        .collect()
+}
+
+/// The `Waiting` section of `show`, empty when nothing waits.
+fn waiting_section(waiting: &[(&Ticket, &Vec<WaitView>)], now: i64) -> String {
+    let mut text = String::new();
+    for (ticket, conditions) in waiting {
+        for wait in conditions.iter() {
+            text.push_str(&format!("  {}\n", waiting_line(&ticket.id, wait, now)));
+        }
+    }
+    if text.is_empty() {
+        text
+    } else {
+        format!("\nWaiting\n{text}")
+    }
+}
+
 // holds-until: 2027-03-01 — this function is split into its read and its report once the fleet-orchestrator tickets settle
 pub(crate) fn show_command(
     dir: &Path,
@@ -327,7 +418,7 @@ pub(crate) fn show_command(
     let programme = found.load(gate).map_err(programme_error)?;
     let now = now_unix();
     let standings = programme
-        .standings(gate, view_store().as_ref(), now)
+        .standings(gate, view_store().as_ref(), &view_waits(), now)
         .map_err(programme_error)?;
     let counts = analysis::counts(&standings);
     let blocked: Vec<(&Ticket, &Vec<String>)> = programme
@@ -339,6 +430,7 @@ pub(crate) fn show_command(
             | Standing::InFlight { .. }
             | Standing::Held(_)
             | Standing::Review(_)
+            | Standing::Waiting(_)
             | Standing::Closed
             | Standing::OutOfScope => None,
         })
@@ -358,11 +450,13 @@ pub(crate) fn show_command(
             Standing::Frontier
             | Standing::Blocked(_)
             | Standing::InFlight { .. }
+            | Standing::Waiting(_)
             | Standing::Closed
             | Standing::OutOfScope => {}
         }
     }
     let file = |t: &Ticket| programme.dir.join(format!("{}.md", t.id));
+    let waiting = waiting_of(&programme, &standings);
     let (decisions, map_notes) = decisions_view(&programme);
     let out = match format {
         Format::Json => format!(
@@ -387,6 +481,7 @@ pub(crate) fn show_command(
                         analysis::ReviewBy::Day(_) | analysis::ReviewBy::Person => None,
                     },
                 })).collect::<Vec<_>>(),
+                "waiting": waiting_json(&waiting),
                 "in_flight": in_flight.iter().map(|(t, tip)| json!({
                     "id": t.id, "name": t.name,
                     "branch": match tip.holder {
@@ -416,8 +511,13 @@ pub(crate) fn show_command(
             } else {
                 String::new()
             };
+            let waiting_count = if counts.waiting > 0 {
+                format!(", waiting {}", counts.waiting)
+            } else {
+                String::new()
+            };
             text.push_str(&format!(
-                "open {} (frontier {}, blocked {}, in flight {}{held_count}), closed {}, out of scope {}\n",
+                "open {} (frontier {}, blocked {}, in flight {}{held_count}{waiting_count}), closed {}, out of scope {}\n",
                 counts.open,
                 counts.frontier,
                 counts.blocked,
@@ -447,6 +547,7 @@ pub(crate) fn show_command(
                     }
                 }
             }
+            text.push_str(&waiting_section(&waiting, now));
             if !in_flight.is_empty() {
                 text.push_str("\nIn flight\n");
                 for (ticket, tip) in &in_flight {
@@ -479,6 +580,8 @@ pub(crate) fn show_command(
         }
     };
     print_stdout(&out)?;
+    // After the report, so that on a terminal the next step reads last.
+    say_refresh_hint(&standings, dir);
     Ok(CliOutcome::Accepted)
 }
 

@@ -16,6 +16,7 @@ use super::analysis;
 use super::claim;
 use super::model::{MapDoc, Problem, Status, Ticket, MAP_FILE};
 use super::parse::{parse_map, parse_ticket};
+use super::waits::Waits;
 
 mod branches;
 mod checkout;
@@ -433,6 +434,7 @@ impl Programme {
         &self,
         gate: &Gate,
         claims: Option<&claim::Store>,
+        waits: &Waits,
         now: i64,
     ) -> Result<BTreeMap<String, analysis::Standing>, ProgrammeError> {
         // Only an open ticket's standing reads its branch (`analysis::standings`),
@@ -459,6 +461,7 @@ impl Programme {
             &working,
             &holds,
             &self.holds(gate, today)?,
+            waits,
         ))
     }
 
@@ -1365,7 +1368,7 @@ mod tests {
         let repo = published_programme("load-budget-spent");
         let (programme, _) = loaded(&Gate::new(4), &repo);
         let spent = Gate::new(4).budgeted(Duration::ZERO);
-        let read = programme.standings(&spent, None, 0);
+        let read = programme.standings(&spent, None, &Waits::default(), 0);
         assert!(
             matches!(&read, Err(error) if error.is_out_of_time()),
             "{read:?}"
@@ -1561,11 +1564,12 @@ mod tests {
             slug: slug.to_string(),
             source: Source::WorkingTree,
         };
-        let ready = super::super::frontier::ready(
+        let ready = super::super::frontier::ready_with_waits(
             &Gate::new(4),
             vec![found("held"), found("lifted")],
             Vec::new(),
             None,
+            &Default::default(),
             0,
         );
         let slugs: Vec<&str> = ready.rows.iter().map(|row| row.slug.as_str()).collect();
@@ -1609,7 +1613,7 @@ mod tests {
             assert!(handed.handoff, "{source:?}");
             assert!(!plain.handoff, "a fenced heading is not one: {source:?}");
         }
-        let ready = super::super::frontier::ready(
+        let ready = super::super::frontier::ready_with_waits(
             &Gate::new(4),
             vec![
                 found("handed", Source::Ref("HEAD".to_string())),
@@ -1617,6 +1621,7 @@ mod tests {
             ],
             Vec::new(),
             None,
+            &Default::default(),
             0,
         );
         assert_eq!(
