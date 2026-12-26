@@ -421,6 +421,10 @@ One pass, under the programme's drive lock (a busy lock skips the pass):
   hand, and the next map runs; raise the wall with the variable when a map
   needs more. A read cut in a later step takes that step's
   fallback, and the pass fails once it has settled;
+- with `--all`, the git reads that order the maps have the same 300 s and the
+  same variable, and each repository's reads at most a third of it. What is cut
+  is one `timed out after` line per repository (and one that counts those never
+  started), the maps read before it run, and the drive exits 1;
 - a repository's ticket worktrees share one disk budget (f200). A worktree
   is measured when its session ends, and again at its reap. The footprint
   is the largest of the last 5 sizes. A pass then starts at most

@@ -1,0 +1,1 @@
+The git reads that order a `drive --all` round now have a deadline: each repository is read on its own budget, at most a third of the 300 s wall (`GREENLIFT_DRIVE_READS_WALL_SECS`). Past it the round drives the maps it read, says what it did not read on one `timed out after` line per repository, and exits 1.

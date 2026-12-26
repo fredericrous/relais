@@ -1,9 +1,12 @@
-//! The wall a pass's own git reads share (docs/plans/2026-12-25-pass-reads-have-one-deadline.md):
-//! its variable, and the failure of a pass whose reads ran past it.
+//! The wall a pass's own git reads share (docs/plans/2026-12-25-pass-reads-have-one-deadline.md),
+//! and the one on the reads that order a round
+//! (docs/plans/2026-12-26-round-order-reads-have-a-deadline.md): its variable,
+//! and what is said of reads that ran past it.
 
 use super::super::claim_cli::shell_quote;
 use super::super::CliError;
 use greenlift_programme::programme::gitgate::Gate;
+use std::path::Path;
 use std::time::Duration;
 
 const WALL_ENV: &str = "GREENLIFT_DRIVE_READS_WALL_SECS";
@@ -49,6 +52,58 @@ fn wall_or_default_of(set: Option<String>) -> Duration {
         eprintln!("greenlift: {error}; using {} s", READS_WALL.as_secs());
         READS_WALL
     })
+}
+
+/// What the ordering of a round left unread.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct CutRead {
+    /// The map, the repository or the round that was cut.
+    pub(super) what: String,
+    /// The line that says it, starting with `what`.
+    pub(super) line: String,
+}
+
+/// The wall of the git reads that order a drive round.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct OrderingWall<'a> {
+    pub(super) wall: Duration,
+    /// The `--root` the drive was given, which the by-hand command carries.
+    pub(super) named_root: Option<&'a Path>,
+}
+
+impl OrderingWall<'_> {
+    /// The budget of the next repository once the round has `spent` of its
+    /// wall: a third of the wall or what is left, whichever is smaller;
+    /// `None` when nothing is left.
+    pub(super) fn share(&self, spent: Duration) -> Option<Duration> {
+        let left = self.wall.saturating_sub(spent);
+        (!left.is_zero()).then(|| (self.wall / 3).min(left))
+    }
+
+    /// What a budget of `after` that cut a read of `what` left unread.
+    pub(super) fn cut_read(&self, what: String, unread: &str, after: Duration) -> CutRead {
+        let root = self.named_root.map_or_else(String::new, |root| {
+            format!(" --root {}", shell_quote(&root.display().to_string()))
+        });
+        let line = format!(
+            "{what}: timed out after {} s of git reads ordering the round; not read: {unread}; \
+             set {WALL_ENV} to raise the wall; time it by hand: \
+             time env {WALL_ENV}={BY_HAND_SECS} greenlift programme drive --all{root} --dry-run",
+            after.as_millis().div_ceil(1000)
+        );
+        CutRead { what, line }
+    }
+
+    /// The repositories never started, the round's wall spent.
+    pub(super) fn never_read(&self, count: usize) -> CutRead {
+        let noun = if count == 1 {
+            "repository"
+        } else {
+            "repositories"
+        };
+        let unread = format!("{count} {noun}");
+        self.cut_read("the round".to_string(), &unread, self.wall)
+    }
 }
 
 /// A pass whose git reads ran past their wall.
@@ -158,6 +213,52 @@ mod tests {
             Duration::from_secs(7)
         );
         assert_eq!(wall_or_default_of(None), Duration::from_secs(300));
+    }
+
+    #[test]
+    fn a_repository_gets_a_third_of_the_wall_or_what_is_left() {
+        let secs = Duration::from_secs;
+        let wall = OrderingWall {
+            wall: secs(300),
+            named_root: None,
+        };
+        assert_eq!(wall.share(Duration::ZERO), Some(secs(100)));
+        assert_eq!(wall.share(secs(250)), Some(secs(50)));
+        assert_eq!(wall.share(secs(300)), None);
+        assert_eq!(wall.share(secs(400)), None);
+    }
+
+    #[test]
+    fn a_share_under_a_second_is_never_said_as_zero() {
+        let wall = OrderingWall {
+            wall: Duration::from_secs(1),
+            named_root: None,
+        };
+        let cut = wall.cut_read(
+            "alpha".into(),
+            "the rest of alpha",
+            Duration::from_millis(333),
+        );
+        assert!(
+            cut.line.starts_with("alpha: timed out after 1 s "),
+            "{}",
+            cut.line
+        );
+    }
+
+    #[test]
+    fn the_unread_repositories_are_counted_and_a_named_root_is_quoted() {
+        let wall = OrderingWall {
+            wall: Duration::from_secs(300),
+            named_root: Some(Path::new("a root")),
+        };
+        assert_eq!(
+            wall.never_read(2).line,
+            "the round: timed out after 300 s of git reads ordering the round; \
+             not read: 2 repositories; set GREENLIFT_DRIVE_READS_WALL_SECS to raise the wall; \
+             time it by hand: time env GREENLIFT_DRIVE_READS_WALL_SECS=3600 \
+             greenlift programme drive --all --root 'a root' --dry-run"
+        );
     }
 
     #[test]

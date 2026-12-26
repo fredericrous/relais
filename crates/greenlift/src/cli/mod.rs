@@ -1318,6 +1318,11 @@ pub(crate) enum ProgrammeCommand {
     /// A map's pass shares one wall among its own git reads, 300 s of busy
     /// git time by default (`GREENLIFT_DRIVE_READS_WALL_SECS`, 1 to 86400). Past
     /// it the pass fails with `timed out after <n> s`, and the next map runs.
+    ///
+    /// With `--all`, the reads that order the maps have the same wall, in
+    /// elapsed time, and each repository at most a third of it. What is cut is
+    /// said on a `timed out after <n> s` line, the maps read before it run,
+    /// and the drive exits 1.
     Drive {
         /// The programme's slug (or `--all`)
         #[arg(required_unless_present = "all", value_parser = programme_slug)]

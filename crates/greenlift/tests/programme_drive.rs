@@ -3340,6 +3340,131 @@ fn a_map_whose_git_reads_pass_their_wall_fails_and_the_next_map_runs() {
     assert!(stdout.contains("alpha/q: launched t1"), "{stdout}");
 }
 
+/// A `git` on the world's `PATH` that hangs when `"$PWD $*"` matches `pattern`
+/// before any drive lock file exists: a read that orders the round.
+fn hang_an_ordering_read(world: &World, pattern: &str) {
+    let path = std::env::var_os("PATH").expect("PATH");
+    let real = std::env::split_paths(&path)
+        .map(|dir| dir.join("git"))
+        .find(|git| git.is_file())
+        .expect("git on PATH");
+    let fake = world.bin_dir.join("git");
+    let script = format!(
+        "#!/bin/sh\n\
+         case \"$PWD $*\" in\n\
+         {pattern})\n\
+         \x20 started=\n\
+         \x20 for lock in '{}'/drive/*.lock; do [ -e \"$lock\" ] && started=1; done\n\
+         \x20 [ -z \"$started\" ] && exec sleep 60 ;;\n\
+         esac\n\
+         exec '{}' \"$@\"\n",
+        world.state.display(),
+        real.display()
+    );
+    std::fs::write(&fake, script).expect("fake git");
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+}
+
+#[test]
+fn a_cut_ordering_read_names_its_map_and_the_map_read_before_it_runs() {
+    let world = World::new("order-wall");
+    world.set_maps(&[
+        ("p", APPROVED, &[("t1", "")]),
+        ("q", APPROVED, &[("t5", "")]),
+    ]);
+    hang_an_ordering_read(&world, "*for-each-ref*refs/heads/prog/q/*");
+
+    let out = world
+        .command(&["drive", "--all", "--no-fetch", "--root"])
+        .arg(&world.root)
+        .env("GREENLIFT_DRIVE_READS_WALL_SECS", "30")
+        .output()
+        .expect("greenlift runs");
+    let (stdout, stderr) = (text(&out.stdout), text(&out.stderr));
+    assert_eq!(out.status.code(), Some(1), "{stdout}\n{stderr}");
+    let cuts: Vec<&str> = stderr
+        .lines()
+        .filter(|line| line.contains("timed out after"))
+        .collect();
+    assert_eq!(cuts.len(), 1, "one cut line: {stderr}");
+    assert!(
+        cuts[0].starts_with(
+            "greenlift: cannot drive alpha/q: timed out after 10 s of git reads ordering \
+             the round; not read: the rest of alpha;"
+        ),
+        "{stderr}"
+    );
+    assert!(cuts[0].contains(" drive --all --root "), "{stderr}");
+    assert!(stderr.contains("drive failed for: alpha/q\n"), "{stderr}");
+    assert!(!stderr.contains("standings unread"), "{stderr}");
+    assert!(stdout.contains("alpha/p: launched t1"), "{stdout}");
+    assert!(!stdout.contains("alpha/q"), "{stdout}");
+}
+
+#[test]
+fn a_repository_whose_listing_is_cut_leaves_the_next_one_driven() {
+    let world = World::new("order-list");
+    let beta = sibling_with_ticket(&world, "beta", "open");
+    std::fs::write(beta.join("docs/programmes/q/map.md"), MAP).expect("map");
+    git(&beta, &["add", "."]);
+    git(&beta, &["commit", "-q", "-m", "map"]);
+    git(&beta, &["push", "-q", "origin", "main"]);
+    hang_an_ordering_read(&world, "*\"/alpha \"*|*/alpha/*");
+
+    let out = world
+        .command(&["drive", "--all", "--no-fetch", "--root"])
+        .arg(&world.root)
+        // Not alpha, whose every git the fake would take for a read of it.
+        .current_dir(&world.root)
+        .env("GREENLIFT_DRIVE_READS_WALL_SECS", "30")
+        .output()
+        .expect("greenlift runs");
+    let (stdout, stderr) = (text(&out.stdout), text(&out.stderr));
+    assert_eq!(out.status.code(), Some(1), "{stdout}\n{stderr}");
+    assert!(
+        stderr.contains(
+            "greenlift: cannot drive alpha: timed out after 10 s of git reads ordering \
+             the round; not read: the rest of alpha;"
+        ),
+        "{stderr}"
+    );
+    assert!(stdout.contains("beta/q: launched b1"), "{stdout}");
+}
+
+#[test]
+fn a_round_whose_wall_is_spent_counts_the_repositories_it_never_read() {
+    let world = World::new("order-spent");
+    for name in ["beta", "gamma", "omega"] {
+        let repo = sibling_with_ticket(&world, name, "open");
+        std::fs::write(repo.join("docs/programmes/q/map.md"), MAP).expect("map");
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-q", "-m", "map"]);
+        git(&repo, &["push", "-q", "origin", "main"]);
+    }
+    // alpha, beta and gamma each take their third of the wall; omega is left.
+    hang_an_ordering_read(
+        &world,
+        "*\"/alpha status\"*|*\"/beta status\"*|*\"/gamma status\"*",
+    );
+
+    let out = world
+        .command(&["drive", "--all", "--no-fetch", "--root"])
+        .arg(&world.root)
+        .current_dir(&world.root)
+        .env("GREENLIFT_DRIVE_READS_WALL_SECS", "9")
+        .output()
+        .expect("greenlift runs");
+    let (stdout, stderr) = (text(&out.stdout), text(&out.stderr));
+    assert_eq!(out.status.code(), Some(1), "{stdout}\n{stderr}");
+    assert!(
+        stderr.contains(
+            "greenlift: cannot drive the round: timed out after 9 s of git reads ordering \
+             the round; not read: 1 repository;"
+        ),
+        "{stderr}"
+    );
+}
+
 #[test]
 fn a_named_drive_whose_fetch_the_wall_cuts_fails_once() {
     let world = World::new("reads-wall-fetch");
