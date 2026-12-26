@@ -1,0 +1,20 @@
+greengate-provenance-v1
+commit d61459c54186b5273f08b8e031a43f0da5d9c902
+tree e7b1fe13b875e6b4d12afc9f43acde5dd20d77e1
+canon e5707278185f8c47a8400dfe6b50a416c3165b40
+patch ba20ab97d27dc32f55511b7362909d4d1bdaa5d2
+plan docs/plans/2026-12-26-bumped-ticket-says-why-it-waits.md 5c5895394dd0a90e7f8167671bcfb1babdef4730fbbbdf53d6ef6e743454b3ba
+review reviewed df58f9bb3a9e1dbc02f0e04a5e3dfd4cef41307d5c883ff5c9cdfa1083a26a4d
+code-review backend carried 526e3ac42870159ce2d5dd86985a0558e3292a45aff3547a52193b3267d7a3d8
+code-review lang:rust carried 526e3ac42870159ce2d5dd86985a0558e3292a45aff3547a52193b3267d7a3d8
+code-review unix carried 526e3ac42870159ce2d5dd86985a0558e3292a45aff3547a52193b3267d7a3d8
+code-review tui carried 526e3ac42870159ce2d5dd86985a0558e3292a45aff3547a52193b3267d7a3d8
+preview not-required
+producer greenbelay 6.38.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAUWiJExeuW470J4cnqI0GNCwtXfY3s5wTvi//VILs+s
+uyartlEbtmW8DWBuN6UHjbgLSsOvyk+Ei7XRcnfNI0DQ==
+-----END SSH SIGNATURE-----
