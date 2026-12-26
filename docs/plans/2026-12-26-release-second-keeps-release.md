@@ -55,7 +55,7 @@ enough that all can share one second.
 - Earlier and later launches behave as before.
 
 ## Phases
-- [ ] Phase 1: `Store::covers` takes the launch's session and decides both
+- [x] Phase 1: `Store::covers` takes the launch's session and decides both
   questions; `read_launches` clears the release for a timed launch that is
   not covered, only when the ticket has one (`covers` is also false with no
   release: set `cleared` from what `released.remove` returns, so a pass with
@@ -80,10 +80,21 @@ enough that all can share one second.
   `hushy-mural` names the same flake: main cannot stay green without it.
 
 ## Verification
-- The new pass test fails on the old code and passes on the new.
-- `a_released_parked_ticket_starts_on_its_due_date_not_before` passes 50 runs
-  in a row under load.
-- `test (ubuntu-latest)` concludes `success` on the PR and on main.
+- New pass test on the old `store.rs` and `read.rs` → should fail → failed
+  (`a_held_launch_in_the_release_second_keeps_the_release`, first assertion).
+- Same test and the other release tests with the fix → should pass → 18 passed
+  (greenlift bin), 5 passed (greenlift lib).
+- `a_released_parked_ticket_starts_on_its_due_date_not_before`, 50 runs in a
+  row under load → all pass → 35 then 15 passed, load averages 5 to 13.
+- relais run `run-663901d4df937-3a5f` → accepted → `blocked`
+  (`baseline_unrunnable`): `closing_the_terminal_ends_the_viewer_within_a_second`
+  (`programme_graph_tty.rs:320`) failed on the candidate, and the same command
+  passed the 1800 s wall limit on the base. The ticket is held on it; no pull
+  request is open.
+
+## Implementation review
+- implementation-review: approve-with-changes, then delta approve-with-changes; plan rows recorded here, doc wording fixed.
+- backend: approve. lang:rust: approve-with-changes, both findings fixed, delta approve.
 
 ## Full reviews (reference)
 
