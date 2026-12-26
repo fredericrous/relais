@@ -1598,23 +1598,34 @@ mod tests {
     }
 
     #[test]
-    fn a_release_covers_only_the_launches_that_started_before_it() {
+    fn a_release_covers_only_the_launches_it_came_after() {
         let mut store = Store::default();
-        assert!(!store.covers("t1", Some(1)), "no release covers nothing");
+        assert!(
+            !store.covers("t1", Some(1), "s1"),
+            "no release covers nothing"
+        );
         assert!(store.release("t1", 500));
         assert!(
             !store.release("t1", 900),
             "a second release keeps the first"
         );
         assert_eq!(store.released["t1"], 500);
-        assert!(store.covers("t1", Some(499)));
+        assert!(store.covers("t1", Some(499), "s1"));
         assert!(
-            !store.covers("t1", Some(500)),
-            "a launch in the release second is after it"
+            !store.covers("t1", Some(500), "s1"),
+            "a launch in the release second with no event is after it"
         );
-        assert!(!store.covers("t1", Some(501)));
-        assert!(store.covers("t1", None), "an untimed record is old");
-        assert!(!store.covers("t2", Some(1)));
+        store
+            .events
+            .insert("s1".into(), entry(RunState::Started, 100));
+        assert!(
+            store.covers("t1", Some(500), "s1"),
+            "a launch in the release second with an event is before it"
+        );
+        assert!(!store.covers("t1", Some(500), "s2"));
+        assert!(!store.covers("t1", Some(501), "s1"));
+        assert!(store.covers("t1", None, "s1"), "an untimed record is old");
+        assert!(!store.covers("t2", Some(1), "s1"));
     }
 
     #[test]

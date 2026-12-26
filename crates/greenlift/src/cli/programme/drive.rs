@@ -4240,6 +4240,34 @@ mod tests {
     }
 
     #[test]
+    fn a_held_launch_in_the_release_second_keeps_the_release() {
+        let row = HELD_S1.replace(r#""launched_at":100"#, r#""launched_at":500"#);
+        assert_ne!(row, HELD_S1);
+        // A failed launch writes nothing, so seed what the pass would leave.
+        let seed = |state: &Path| {
+            let text = serde_json::to_string(&released_hold()).expect("serialise");
+            std::fs::write(state.join("events.json"), text).expect("events.json");
+        };
+        let seen = release_pass(
+            "release-same-second",
+            &row,
+            released_hold(),
+            1,
+            RunMode::Live,
+            Vec::new(),
+            &seed,
+        );
+        assert!(
+            !launch_tail(&seen.calls, "t1").is_empty(),
+            "{:?}",
+            seen.calls
+        );
+        assert!(seen.pending.is_empty(), "no event for the released launch");
+        assert!(seen.store.released.contains_key("t1"));
+        assert!(seen.on_disk.released.contains_key("t1"));
+    }
+
+    #[test]
     fn a_launch_at_or_after_the_release_clears_it_on_the_next_pass() {
         for (state, at) in [("running", 500), ("ended", 700)] {
             let rows = format!(

@@ -1,0 +1,1 @@
+A `rearm --held` run in the same second the held launch started is no longer lost: when that launch already has an event, the next `drive` pass reads it as ended before the release, keeps the release and starts the ticket.
