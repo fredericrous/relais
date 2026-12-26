@@ -200,6 +200,13 @@ fn start_under_lock(
     if passes.is_empty() {
         return Walked::default();
     }
+    // The walk beats too: a round over every map outlasts a beat.
+    if !passes.first().is_some_and(|pass| pass.fleet.alive()) {
+        for pass in passes.iter_mut() {
+            pass.wait_for("shared primary unread");
+        }
+        return Walked::nothing(passes.len());
+    }
     if mode == DriveMode::DryRun {
         return start_in_order(passes, prepared);
     }
@@ -702,7 +709,7 @@ impl Pass<'_> {
 #[cfg(test)]
 mod tests {
     use super::super::eligible::io_error;
-    use super::super::tests::capacity_answer;
+    use super::super::tests::{capacity_answer, local_fleet};
     use super::super::{Dues, Greenlift, PassBudget, PassCluster, PassDisk, Ran, Ranks};
     use super::*;
     use greenlift_core::test_support::{short_temp_dir, TempDir};
@@ -932,6 +939,8 @@ mod tests {
                 budget: PassBudget::default(),
                 main_red: None,
                 cluster,
+                fleet: local_fleet(),
+                fleet_rows: Default::default(),
                 report,
             }
         }

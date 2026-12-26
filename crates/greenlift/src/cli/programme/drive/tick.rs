@@ -8,6 +8,7 @@ use super::super::{
 use super::eligible::{
     eligible, io_error, model_error, pass_log, programme_root, Eligible, Target,
 };
+use super::fleet::{Fleet, RunBy};
 use super::prepare::{prepare, Tools};
 use super::queue::{drive_maps, DriveMode, DrivenMaps};
 use super::reads;
@@ -56,11 +57,20 @@ pub(crate) fn drive_command(args: &DriveArgs<'_>) -> Result<CliOutcome, CliError
             detail: error.to_string(),
         })?;
     let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
+    let fleet = Fleet::open(RunBy::Hand, args.dry_run, &state_dir, || {
+        greenlift_programme::programme::disk_floor::check(
+            &greenlift_core::disk::StatvfsProbe,
+            std::slice::from_ref(&state_dir),
+            floor,
+        )
+        .is_some()
+    })?;
     drive_with(
         args,
         &SelfExec,
         (&greenlift_core::disk::StatvfsProbe, floor),
         &GhMainCi::in_state(&state_dir, interrupt_pending),
+        &fleet,
     )
 }
 
@@ -165,6 +175,7 @@ pub(crate) fn drive_with(
     greenlift: &dyn Greenlift,
     disk: (&dyn greenlift_core::disk::DiskProbe, u64),
     ci: &dyn MainCi,
+    fleet: &Fleet,
 ) -> Result<CliOutcome, CliError> {
     // Models are validated before anything starts, so a typo never shows up
     // as a failed detached run nobody reads: a usage error, exit 2.
@@ -202,7 +213,7 @@ pub(crate) fn drive_with(
         failed.push(format!("{} skipped for too many open files", skipped.len()));
     }
     let notes: String = notes.iter().map(|note| format!("{note}\n")).collect();
-    let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
+    let state_dir = fleet.state_dir().to_path_buf();
     let mut said = Driven {
         objects: Vec::new(),
         out: match args.format {
@@ -226,6 +237,7 @@ pub(crate) fn drive_with(
         ci,
         disk: disk.0,
         disk_floor: disk.1,
+        fleet,
     };
     let mode = if args.dry_run {
         DriveMode::DryRun
@@ -247,7 +259,13 @@ pub(crate) fn drive_with(
         },
     );
     said.say_maps(&targets, &reports, &driven, args);
-    finish(args, said.objects, &said.out, &said.failed)
+    fleet.note_outage();
+    let outcome = finish(args, said.objects, &said.out, &said.failed)?;
+    // An unread primary blocks the drive; a signal's outcome still wins.
+    Ok(match interrupt::pending() {
+        None if fleet.is_down() => CliOutcome::Blocked,
+        _ => outcome,
+    })
 }
 
 /// What the passes of one drive left: the JSON objects, the text, and the
@@ -407,6 +425,9 @@ pub(crate) fn tick_command(args: &TickArgs<'_>) -> Result<CliOutcome, CliError> 
     });
     let floor = greenlift_programme::programme::disk_floor::floor_or_default();
     let low = guard_disk(args, &state_dir, floor);
+    let fleet = Fleet::open(RunBy::Tick, args.dry_run, &state_dir, || low.is_some());
+    // An unread primary resumes nothing.
+    let up = fleet.as_ref().is_ok_and(Fleet::alive);
     let watched = if args.dry_run {
         eprintln!("greenlift: --dry-run: the watch is skipped (it ends and resumes sessions)");
         Ok(CliOutcome::Accepted)
@@ -414,10 +435,11 @@ pub(crate) fn tick_command(args: &TickArgs<'_>) -> Result<CliOutcome, CliError> 
         super::super::watch_command(&super::super::WatchArgs {
             slug: None,
             dir: None,
-            end_dead: true,
+            // Nor does it free a claim whose shared half cannot be given back.
+            end_dead: up,
             // Under the floor a dead session's claim is freed but nothing
             // is resumed.
-            resume: low.is_none(),
+            resume: low.is_none() && up,
             format: Format::Text,
         })
     };
@@ -429,25 +451,28 @@ pub(crate) fn tick_command(args: &TickArgs<'_>) -> Result<CliOutcome, CliError> 
         return Ok(signal_outcome(signal));
     }
     // Before the drive, and detached: the board alone outlasts a tick.
-    if !args.dry_run {
+    if !args.dry_run && fleet.as_ref().is_ok_and(|fleet| !fleet.is_down()) {
         start_stranded(&state_dir, args.root);
     }
     // The tick tolerates a bad floor variable (`floor_or_default` said so):
     // it must keep guarding the disk, so it does not go through the strict
     // `drive_command`.
-    let driven = drive_with(
-        &DriveArgs {
-            slug: None,
-            root: args.root,
-            dir: None,
-            fetch: Fetch::Origin,
-            dry_run: args.dry_run,
-            format: Format::Text,
-        },
-        &SelfExec,
-        (&greenlift_core::disk::StatvfsProbe, floor),
-        &GhMainCi::in_state(&state_dir, interrupt_pending),
-    );
+    let driven = fleet.and_then(|fleet| {
+        drive_with(
+            &DriveArgs {
+                slug: None,
+                root: args.root,
+                dir: None,
+                fetch: Fetch::Origin,
+                dry_run: args.dry_run,
+                format: Format::Text,
+            },
+            &SelfExec,
+            (&greenlift_core::disk::StatvfsProbe, floor),
+            &GhMainCi::in_state(&state_dir, interrupt_pending),
+            &fleet,
+        )
+    });
     if !args.dry_run && interrupt::pending().is_none() {
         let cadence = if low.is_some() {
             Cadence::DiskLow

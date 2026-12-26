@@ -364,6 +364,7 @@ fn read_lines(path: &Path) -> Vec<String> {
 #[cfg(test)]
 mod tests {
 
+    use super::super::tests::local_fleet;
     use super::super::{Dues, Pass};
     use super::*;
     use crate::cli::programme::drive::{
@@ -593,6 +594,8 @@ mod tests {
                 budget: PassBudget::default(),
                 main_red: Some(guard),
                 cluster: Default::default(),
+                fleet: local_fleet(),
+                fleet_rows: Default::default(),
                 report: &mut report,
             };
             pass.guard_main_red();
@@ -1092,6 +1095,8 @@ mod tests {
                 budget: PassBudget::default(),
                 main_red: Some(guard),
                 cluster: Default::default(),
+                fleet: local_fleet(),
+                fleet_rows: Default::default(),
                 report: &mut report,
             };
             let decision = pass.decide("k");

@@ -40,6 +40,7 @@ pub(crate) use tick::{drive_command, driving, signal_outcome, tick_command, Tick
 
 mod eligible;
 mod events;
+mod fleet;
 mod in_process;
 mod intake;
 mod pass;
@@ -625,6 +626,9 @@ struct Pass<'a> {
     main_red: Option<main_red::Guard<'a>>,
     /// What the pass knows of cluster starts (t58).
     cluster: PassCluster,
+    /// The command's hold on the shared primary.
+    fleet: &'a fleet::Fleet,
+    fleet_rows: fleet::PassRows,
     report: &'a mut Report,
 }
 
@@ -829,6 +833,20 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::process::Command;
     use std::time::Duration;
+
+    /// The fleet of a test pass on a node whose shared state is local.
+    pub(super) fn local_fleet() -> &'static fleet::Fleet {
+        Box::leak(Box::new(fleet::Fleet::new(fleet::Setup {
+            shared: std::sync::Arc::new(greenlift::shared_state::LocalState::new()),
+            node: "local".to_string(),
+            host: greenlift::shared_state::tick::HostKind::Mac,
+            repos: Vec::new(),
+            seats: Box::new(|| 0),
+            by: fleet::RunBy::Hand,
+            dry_run: false,
+            state_dir: PathBuf::new(),
+        })))
+    }
 
     struct FixedHost;
 
@@ -1193,6 +1211,8 @@ mod tests {
             budget: PassBudget::default(),
             main_red: None,
             cluster: Default::default(),
+            fleet: local_fleet(),
+            fleet_rows: Default::default(),
             report: &mut report,
         };
         start_ready(&mut pass).expect("the pass runs");
@@ -1285,6 +1305,8 @@ mod tests {
             budget: PassBudget::default(),
             main_red: None,
             cluster: Default::default(),
+            fleet: local_fleet(),
+            fleet_rows: Default::default(),
             report,
         };
         step(&mut pass)
@@ -1381,6 +1403,8 @@ mod tests {
             budget: PassBudget::default(),
             main_red: None,
             cluster: Default::default(),
+            fleet: local_fleet(),
+            fleet_rows: Default::default(),
             report: &mut report,
         };
         start_ready(&mut pass).expect("the pass runs");
@@ -1614,6 +1638,8 @@ mod tests {
             budget: PassBudget::default(),
             main_red: None,
             cluster: Default::default(),
+            fleet: local_fleet(),
+            fleet_rows: Default::default(),
             report: &mut report,
         };
         pass.measure_and_give_back(&repo);
@@ -1769,6 +1795,8 @@ mod tests {
             budget: PassBudget::default(),
             main_red: None,
             cluster: Default::default(),
+            fleet: local_fleet(),
+            fleet_rows: Default::default(),
             report: &mut report,
         };
         let wall = std::time::Duration::from_secs(60);
@@ -1931,6 +1959,8 @@ mod tests {
             budget: PassBudget::default(),
             main_red: None,
             cluster: Default::default(),
+            fleet: local_fleet(),
+            fleet_rows: Default::default(),
             report: &mut report,
         };
         let wall = std::time::Duration::from_secs(60);
@@ -2112,6 +2142,8 @@ mod tests {
             },
             main_red: None,
             cluster: Default::default(),
+            fleet: local_fleet(),
+            fleet_rows: Default::default(),
             report: &mut report,
         };
         pass.read_launches().expect("launches");
@@ -2210,6 +2242,8 @@ mod tests {
             },
             main_red: None,
             cluster: Default::default(),
+            fleet: local_fleet(),
+            fleet_rows: Default::default(),
             report: &mut report,
         };
         pass.read_stranded();
@@ -2370,6 +2404,8 @@ mod tests {
             budget: PassBudget::default(),
             main_red: None,
             cluster: Default::default(),
+            fleet: local_fleet(),
+            fleet_rows: Default::default(),
             report: &mut report,
         };
         run_steps(&mut pass, &state).expect("the pass runs");
@@ -2483,6 +2519,8 @@ mod tests {
             budget: PassBudget::default(),
             main_red: None,
             cluster: Default::default(),
+            fleet: local_fleet(),
+            fleet_rows: Default::default(),
             report: &mut report,
         };
         run_steps(&mut pass, state).expect("the pass runs");
@@ -2691,6 +2729,8 @@ mod tests {
             },
             main_red: None,
             cluster: Default::default(),
+            fleet: local_fleet(),
+            fleet_rows: Default::default(),
             report: &mut report,
         };
         let fake = Briefed(RefCell::new(Vec::new()));
@@ -2934,6 +2974,8 @@ mod tests {
             budget: PassBudget::default(),
             main_red: None,
             cluster: Default::default(),
+            fleet: local_fleet(),
+            fleet_rows: Default::default(),
             report: &mut report,
         };
         std::fs::create_dir_all(&pass.own_dir).expect("own dir");
@@ -3910,6 +3952,8 @@ mod tests {
             budget: PassBudget::default(),
             main_red: None,
             cluster: Default::default(),
+            fleet: local_fleet(),
+            fleet_rows: Default::default(),
             report,
         }
     }

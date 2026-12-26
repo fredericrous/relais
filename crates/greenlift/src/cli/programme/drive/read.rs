@@ -107,6 +107,9 @@ impl Pass<'_> {
             // Only a held or ended launch is released: a `Done` row's fold runs.
             let covered = matches!(row.state, drive::RowState::Held | drive::RowState::Ended)
                 && self.events.covers(&row.ticket, row.launched_at);
+            if row.state == drive::RowState::Running {
+                self.renew_lease(&row.ticket, &row.session);
+            }
             if !row.over() {
                 self.running.insert(row.ticket.clone());
                 continue;
@@ -388,6 +391,9 @@ impl Pass<'_> {
         }
         for id in std::mem::take(&mut self.budget.relaunch) {
             let startable = !self.evented.contains(&id) && !self.running.contains(&id);
+            if self.is_elsewhere(&id) && self.dues.later(&id).is_none() {
+                self.say_barred(&id);
+            }
             if startable && self.dues.later(&id).is_none() {
                 self.ranks.resumed.insert(id.clone());
                 self.ready.push(id);
@@ -403,6 +409,9 @@ impl Pass<'_> {
                 }
                 None => false,
             };
+            if !due_later && !self.evented.contains(&row.id) && self.is_elsewhere(&row.id) {
+                self.say_barred(&row.id);
+            }
             if due_later
                 || self.evented.contains(&row.id)
                 || self.running.contains(&row.id)

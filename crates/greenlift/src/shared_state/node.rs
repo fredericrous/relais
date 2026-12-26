@@ -268,7 +268,8 @@ fn request_key(state: &dyn SharedState, claim: &TicketClaim<'_>) -> Result<Strin
     }
 }
 
-fn no_shared_key(repo: &str) -> SharedStateError {
+/// The refusal of a shared primary that cannot key `repo`'s tickets.
+pub fn no_shared_key(repo: &str) -> SharedStateError {
     let verb = if has_origin(&Gate::new(1), Path::new(repo)) {
         "set-url"
     } else {

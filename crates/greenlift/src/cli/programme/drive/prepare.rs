@@ -4,6 +4,7 @@
 use super::super::{checkout_of, claim_target_read, now_unix, programme_error};
 use super::super::{CliError, Loaded};
 use super::eligible::{cut_by_signal, io_error, map_file, ticket_overrides, Dues, Target};
+use super::fleet::Fleet;
 use super::in_process::InProcess;
 use super::main_red;
 use super::pass::{note_tripwire, read_drift_while_paused, read_parked, skip_reason, Tripwire};
@@ -35,6 +36,8 @@ pub(super) struct Tools<'a> {
     pub(super) disk_floor: u64,
     /// The host's places for event runs, one tally for every map.
     pub(super) places: &'a EventPlaces,
+    /// The command's hold on the shared primary.
+    pub(super) fleet: &'a Fleet,
 }
 
 fn process_env(name: &str) -> Option<String> {
@@ -88,14 +91,19 @@ pub(super) fn prepare<'a>(
         disk: probe,
         disk_floor: floor,
         places,
+        fleet,
     } = *tools;
     let (slug, dir) = (target.slug.as_str(), target.dir.as_path());
-    let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
+    let state_dir = fleet.state_dir().to_path_buf();
     if let Some(stop) = greenlift_programme::programme::orchestrator::stopped(&state_dir) {
         report.skipped = Some(format!(
             "stopped ({}): run 'greenlift orchestrator start' to lift",
             stop.source.word()
         ));
+        return Ok(Readied::Skipped);
+    }
+    if !fleet.alive() {
+        report.skipped = Some(fleet.unread_reason());
         return Ok(Readied::Skipped);
     }
     let store = super::super::claim_store()?;
@@ -139,6 +147,10 @@ pub(super) fn prepare<'a>(
     }
     let Some(lock) = LockFile::try_acquire_private(&lock_path).map_err(io_error)? else {
         report.skipped = Some(format!("busy: another pass holds {}", lock_path.display()));
+        return Ok(Readied::Skipped);
+    };
+    let Some(fleet_rows) = fleet.map_rows(&state, &store, now)? else {
+        report.skipped = Some(fleet.unread_reason());
         return Ok(Readied::Skipped);
     };
     let launch_state_dir = state_dir.clone();
@@ -203,6 +215,9 @@ pub(super) fn prepare<'a>(
         &[state_dir.clone(), repo_dir.clone()],
         floor,
     );
+    if disk_low.is_some() {
+        fleet.note_under_floor();
+    }
     let free = greenlift_programme::programme::disk_floor::tightest(
         probe,
         &[state_dir.clone(), repo_dir.clone()],
@@ -287,6 +302,8 @@ pub(super) fn prepare<'a>(
         budget: pass_budget,
         main_red: Some(guard),
         cluster,
+        fleet,
+        fleet_rows,
         report,
         reads: Box::new(InProcess {
             gate,
