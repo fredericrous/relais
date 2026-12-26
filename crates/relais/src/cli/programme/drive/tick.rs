@@ -93,6 +93,10 @@ pub(super) fn targets(
                 Some(root) => root.to_path_buf(),
                 None => programme_root(gate)?,
             };
+            // A signal may have cut the root's read: drive nothing from a guess.
+            if greenlift_core::procs::interrupt::pending().is_some() {
+                return Ok(Eligible::default());
+            }
             let cloner = Cloner::new(&state_dir, &root, disk, Asker::Drive);
             let would_clone = |name: &String| format!("would clone {name}");
             let mut notes = Vec::new();

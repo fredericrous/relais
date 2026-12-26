@@ -246,6 +246,15 @@ wait` signalled during its load exits 130 or 143 without its `stopped` line;
 `standing`'s stranded read says "stranded work not taken" on a signal; no unit
 test pins `wait`'s `signalled_or` or the plan read's `Preview::Cut` on a signal.
 
+Its delta, on tree 560b4570b4bd: lang:rust approve; the others
+approve-with-changes on one path: a signal during a slug's source choice still
+became a `cannot drive` note. Settled: `programmes_of` returns the stopped
+read before `settle`, and `targets` drives nothing when a signal cut the root's
+read. Left, low: no test sets the process-wide interrupt flag to pin these
+paths, since the flag would reach every test of a `cargo test` process.
+Tests after it: `greenlift_programme`, the `relais` `cli::programme` tests,
+`programme_drive` and `programme_launch`, 1271 of 1271 passed.
+
 ## Outcome
 
 Done on 2026-12-25. Measured with release binaries on

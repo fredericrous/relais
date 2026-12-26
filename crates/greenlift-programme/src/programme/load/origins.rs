@@ -376,7 +376,7 @@ pub fn programmes_of(gate: &Gate, repo: &Path) -> Result<Listed, ProgrammeError>
     if let Some(view) = &view {
         slugs.extend(view.slugs.iter().cloned());
     }
-    let chosen: Vec<_> = std::thread::scope(|scope| {
+    let mut chosen: Vec<_> = std::thread::scope(|scope| {
         let handles: Vec<_> = slugs
             .iter()
             .map(|slug| {
@@ -386,6 +386,14 @@ pub fn programmes_of(gate: &Gate, repo: &Path) -> Result<Listed, ProgrammeError>
             .collect();
         handles.into_iter().map(join_scoped).collect()
     });
+    // A signal answered nothing: the listing ends, with no note per slug.
+    let stopped =
+        |choice: &Result<_, ProgrammeError>| matches!(choice, Err(e) if e.is_interrupted());
+    if let Some(at) = chosen.iter().position(stopped) {
+        if let Err(error) = chosen.swap_remove(at) {
+            return Err(error);
+        }
+    }
     let settled = settle(repo, slugs.iter(), chosen);
     notes.extend(settled.notes);
     out_of_files.extend(settled.out_of_files);
