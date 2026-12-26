@@ -52,6 +52,14 @@ impl Unmet {
         }
     }
 
+    /// Whether the same launch may pass when asked again in a moment.
+    pub(super) fn may_free_soon(&self) -> bool {
+        match self {
+            Self::InUse(_) | Self::Later(..) => true,
+            Self::Waits(..) | Self::Unread(..) | Self::Failed(..) => false,
+        }
+    }
+
     pub(super) fn line(&self) -> String {
         match self {
             Self::InUse(path) => format!(

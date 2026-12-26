@@ -1227,7 +1227,7 @@ fn a_waiting_hand_launch_leaves_the_starts_lock_free() {
 /// Runs a hand launch while the test holds `starts.lock`, calls `meanwhile`
 /// once it says it waits, then lets the lock go: what it printed on stderr,
 /// and its end.
-fn launch_through_the_starts_wait(world: &World, meanwhile: impl FnOnce()) -> (String, Output) {
+fn launch_through_the_starts_wait(world: &World, meanwhile: impl FnOnce(u32)) -> (String, Output) {
     let dir = world.state.join("orchestrator");
     std::fs::create_dir_all(&dir).expect("orchestrator dir");
     let held = greenlift_core::procs::LockFile::try_acquire_private(&dir.join("starts.lock"))
@@ -1245,7 +1245,7 @@ fn launch_through_the_starts_wait(world: &World, meanwhile: impl FnOnce()) -> (S
         let read = std::io::BufRead::read_line(&mut stderr, &mut said).expect("stderr");
         assert!(read > 0, "it never waited: {said}");
     }
-    meanwhile();
+    meanwhile(child.id());
     drop(held);
     std::io::Read::read_to_string(&mut stderr, &mut said).expect("stderr");
     (said, child.wait_with_output().expect("ends"))
@@ -1255,7 +1255,7 @@ fn launch_through_the_starts_wait(world: &World, meanwhile: impl FnOnce()) -> (S
 fn a_stop_set_during_the_wait_for_the_starts_lock_starts_nothing() {
     let world = World::new("hand-stopped-waiting");
     world.claim("t2", DRIVER);
-    let (said, out) = launch_through_the_starts_wait(&world, || {
+    let (said, out) = launch_through_the_starts_wait(&world, |_| {
         greenlift_programme::programme::orchestrator::write_stop(
             &world.state,
             &greenlift_programme::programme::orchestrator::Stop {
@@ -1480,11 +1480,34 @@ fn exit_75_reads_as_unstarted_only_on_a_cluster_record() {
 }
 
 #[test]
+fn a_signal_during_the_wait_for_the_starts_lock_says_what_is_left() {
+    let world = World::new("hand-signal-waiting");
+    world.claim("t2", DRIVER);
+    // SIGTERM: a background run inherits SIGINT ignored.
+    let (said, out) = launch_through_the_starts_wait(&world, |pid| {
+        let sent = Command::new("kill")
+            .args(["-TERM", &pid.to_string()])
+            .status();
+        assert!(sent.expect("kill runs").success());
+    });
+    assert_eq!(out.status.code(), Some(143), "{said}");
+    for line in [
+        "t2 not launched: interrupted; no session was started",
+        "next: relais programme launch p t2",
+        "or give the ticket back: relais programme release p t2",
+    ] {
+        assert!(said.contains(line), "{said}");
+    }
+    assert_eq!(world.holds(DRIVER)["programme"]["ticket"], "t2");
+    assert!(!world.fake_ran(), "nothing may start");
+}
+
+#[test]
 fn a_pause_set_during_the_wait_for_the_starts_lock_starts_nothing() {
     let world = World::new("hand-paused-waiting");
     world.claim("t2", DRIVER);
     let (said, out) =
-        launch_through_the_starts_wait(&world, || world.front_matter(PAUSED_UNTIL_2999));
+        launch_through_the_starts_wait(&world, |_| world.front_matter(PAUSED_UNTIL_2999));
     assert_eq!(out.status.code(), Some(8), "{said}");
     assert!(said.contains("released the claim of sess-driver"), "{said}");
     assert_eq!(world.launch_files(), 0);

@@ -957,10 +957,11 @@ pub(crate) enum ProgrammeCommand {
     /// not counted. `SIGINT` or `SIGTERM` ends either wait with nothing
     /// started, exit 130 or 143. A pause, an approval, a closed ticket or the
     /// kill switch set during a wait starts nothing. `--cluster` waits for the
-    /// repository only, and takes a cluster seat instead of a place. With no place nothing is launched, the driver keeps its
-    /// claim, and it exits 3 naming why on stderr with a `next:` retry:
-    /// `host_full` (the cap is taken), `load_high` (the load is over its
-    /// limit) or `starts_busy` (the wait ran out).
+    /// repository only, and takes a cluster seat instead of a place. With no
+    /// place nothing is launched, the driver keeps its claim, and it exits 3
+    /// naming why on stderr with a `next:` retry: `host_full` (the cap is
+    /// taken), `load_high` (the load is over its limit) or `starts_busy` (the
+    /// wait ran out).
     ///
     /// On a map the tick drives (approved or standing, not paused), `launch`
     /// outside a drive pass is refused with exit 8, nothing started. The

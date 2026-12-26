@@ -970,7 +970,8 @@ fn a_signal_ends_the_wait_for_a_repository_with_nothing_claimed() {
             "{stderr}"
         );
         assert!(
-            stderr.contains("or give the ticket back: relais programme release p t1"),
+            stderr.contains("next: relais programme launch p t1")
+                && stderr.contains("or give the ticket back: relais programme release p t1"),
             "{stderr}"
         );
         assert_no_session(&world, &stderr);
@@ -1078,6 +1079,9 @@ fn an_approval_during_the_wait_starts_nothing() {
     });
     assert_eq!(code, 8, "{stdout}{stderr}");
     assert!(stderr.contains("p is driven by the tick"), "{stderr}");
+    // The tick can take the ticket.
+    let released = format!("released the claim of {DRIVER}");
+    assert!(stderr.contains(&released), "{stderr}");
     assert_no_session(&world, &stderr);
 }
 

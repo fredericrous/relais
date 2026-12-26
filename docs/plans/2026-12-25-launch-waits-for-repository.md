@@ -70,8 +70,9 @@ exits 1 every time and `t2.started` never appears; with nothing forced, 31 of
    (`retry_as_given`). A launch keeps its repository locks while it waits for
    `starts.lock`, so a second one can end this way behind a healthy one, and one
    launch can wait up to 60 s for each of the two.
-3. `SIGINT` and `SIGTERM` end the wait at once, with the existing
-   `interrupted; nothing was claimed` line and exit status. The wait is a helper
+3. `SIGINT` and `SIGTERM` end the wait at once, with an
+   `interrupted; no session was started` line, the retry, how to give the ticket
+   back, and the existing exit status. The wait is a helper
    in `repos.rs` that takes the time left and a notice callback. It only reads
    `interrupt::pending()`; `hold_repositories` owns the deferral, around the
    clone too.
@@ -79,7 +80,9 @@ exits 1 every time and `t2.started` never appears; with nothing forced, 31 of
    read again on every path, not only when a host place is asked for, and `now`
    is read again before the driver's claim is checked. A launch that waited also
    reads the programme again: a pause set meanwhile refuses as `refuse_paused`
-   does, and a ticket closed meanwhile is refused as not open.
+   does, a map approved meanwhile is the tick's and refuses as it does before the
+   wait, the driver's claim released, and a ticket closed meanwhile is refused
+   as not open.
 5. No deadlock. Every launch locks repositories in sorted order and takes
    `starts.lock` after them; `relaunch` lets `starts.lock` go before it
    launches; the drive holds `starts.lock` and only tries a repository. Every
@@ -119,12 +122,12 @@ exits 1 every time and `t2.started` never appears; with nothing forced, 31 of
 | before: 60 worlds, 8 at a time, 3 launches each | refusals | 31 of 180 |
 | the new integration test without the fix | red | before the rebase: red with the wait set to zero, and the `relaunch` kill-switch test red with its re-read off. On the rebased tree, 2026-12-26: all 8 `wait` tests red with the wait set to zero; with the programme not read again, the pause, approval, close and paused cluster tests |
 | `launch --cluster` with the lock held, then let go | the actor starts, recorded `cluster`; paused meanwhile, nothing starts | as expected: exit 0 and `"cluster": true`; exit 8, no session |
-| the rebased tree, 2026-12-26 | the launch, relaunch and repository tests pass, and the clear test | 39, 19 and 33 pass; the clear file's 14 pass, then the clear test 3 times more, 6.9 to 10.5 s; the load figures above are from before the rebase |
+| the rebased tree, 2026-12-26 | the launch, relaunch and repository tests pass, and the clear test | 40, 19 and 33 pass; the clear file's 14 pass, then the clear test 3 times more, 6.9 to 10.5 s; the load figures above are from before the rebase |
 | the same 60 worlds, 8 at a time, after | none refused | 0 of 180 refused |
 | 24 worlds at a time, after | no repository refusal; claim-lock timeouts counted | no repository refusal; 16 of 180 ended on the claim lock's 2 s bound |
 | the clear test 200 times in a row beside a CPU load | 200 pass; time per run no worse than before (7.3 to 8.6 s) | 222 of 222 passed beside a CPU load, host load 18 to 50 at the end of each batch, at most 25.4 s; interleaved on a calmer host: 9.7 s before, 10.1 s after, means of 8 runs each; then 36 of 36 on the test as reviewed, host load 52 |
 | longest launch over the 60 worlds, 8 at a time | well under 60 s | 7.1 s for a world's three claims and launches together |
-| SIGINT and SIGTERM during the wait | exit 130 and 143 at once, nothing claimed | 130 and 143, `nothing was claimed`, with the lock still held |
+| SIGINT and SIGTERM during the wait | exit 130 and 143 at once, nothing claimed | 130 and 143, `no session was started`, the retry and the release line, with the lock still held; 143 and the same lines in the wait for `starts.lock` |
 | kill switch, pause or ticket close during the wait | each refuses, no session starts | exit 3, 8 and 2, no session, no launch record; a pause during the `starts.lock` wait: exit 8, the same |
 | a `relaunch` whose launch ends on a held claim lock | one `next:` line, naming `relaunch`; no session | as expected; red when `relaunch` passes no retry |
 
@@ -159,7 +162,7 @@ Revert the commit: a launch tries once again.
   the signal test failed every time.
 - 2026-12-26: the review of the rebased tree added three behaviours. An approval
   during a wait hands the map to the tick, so the launch is refused as it is
-  before the wait. A launch that ends on a held repository or a signal also says
+  before the wait and gives the driver's claim back. A launch that ends on a held repository or a signal also says
   how to give the ticket back, since the driver still holds it. The interrupt
   line says `no session was started`, not `nothing was claimed`, which read as if
   the ticket were free. decided-by: agent (ADR-0080).

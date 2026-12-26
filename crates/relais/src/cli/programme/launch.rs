@@ -386,7 +386,9 @@ fn take_host_place(
     let asked = host_place::ask(state_dir, &target.store, &target.state.key, target.id)?;
     Ok(match asked {
         host_place::Asked::Place { waited, .. } => Ok(waited),
-        host_place::Asked::Interrupted(signal) => Err(super::drive::signal_outcome(signal)),
+        host_place::Asked::Interrupted(signal) => {
+            Err(interrupted(args, target.id, &target.driver, signal))
+        }
         host_place::Asked::Refused(refused) => {
             let facts = refused.facts(&target.repo, target.slug, target.id);
             Err(say_no_place(args, target, &refused.reason(), &facts)?)
@@ -429,22 +431,43 @@ fn give_back(args: &LaunchArgs<'_>, id: &str, driver: &str) -> String {
     )
 }
 
-/// What a launch says when its repositories could not be held: why, and for
-/// one that may be free soon the retry. A driver still holds the ticket, so it
-/// reads how to give it back; a caller with its own retry gives it back itself.
+/// How to ask again and, for a driver, which still holds the ticket, how to
+/// give it back; a caller with its own retry gives it back itself.
+fn ways_on(args: &LaunchArgs<'_>, id: &str, driver: &str) -> Vec<String> {
+    let mut lines = vec![format!("next: {}", retry_as_given(args, id, driver))];
+    if args.retry.is_none() {
+        lines.push(give_back(args, id, driver));
+    }
+    lines
+}
+
+/// The outcome, once said, of a launch a signal ended in one of its waits.
+fn interrupted(
+    args: &LaunchArgs<'_>,
+    id: &str,
+    driver: &str,
+    signal: greenlift_core::procs::interrupt::Interrupt,
+) -> CliOutcome {
+    eprintln!("relais: {id} not launched: interrupted; no session was started");
+    for line in ways_on(args, id, driver) {
+        eprintln!("{line}");
+    }
+    super::drive::signal_outcome(signal)
+}
+
+/// What a launch says when its repositories could not be held: why, and the
+/// ways on, less the retry when asking again soon would not help.
 fn unmet_lines(
     args: &LaunchArgs<'_>,
     id: &str,
     driver: &str,
     unmet: &super::repos::Unmet,
 ) -> Vec<String> {
-    use super::repos::Unmet;
     let mut lines = vec![format!("relais: {id} not launched: {}", unmet.line())];
-    if matches!(unmet, Unmet::InUse(_) | Unmet::Later(..)) {
-        lines.push(format!("next: {}", retry_as_given(args, id, driver)));
-        if args.retry.is_none() {
-            lines.push(give_back(args, id, driver));
-        }
+    if unmet.may_free_soon() {
+        lines.extend(ways_on(args, id, driver));
+    } else if args.retry.is_none() {
+        lines.push(give_back(args, id, driver));
     }
     lines
 }
@@ -585,6 +608,16 @@ fn launch(args: &LaunchArgs<'_>, cap: HostCap) -> Result<CliOutcome, CliError> {
         if super::tick_driven(&again.map)
             && !greenlift_programme::programme::drive::permitted(slug, id)
         {
+            // Kept, the driver's claim would hold the ticket from the tick.
+            if release_claim(
+                &target.store,
+                &target.state.key,
+                id,
+                &target.driver,
+                now_unix(),
+            ) {
+                eprintln!("relais: released the claim of {}", target.driver);
+            }
             return Ok(super::refuse_tick_driven(slug, &again.state, id, dir));
         }
         if !again.state.open.contains_key(id) {
@@ -705,11 +738,7 @@ fn hold_repositories(
         Cloner::new(state_dir, &programme.root, disk, Asker::Person).bring_back_waiting(&names);
     interrupt::stop_deferring().map_err(interrupts)?;
     if let Some(signal) = interrupt::pending() {
-        eprintln!("relais: {id} not launched: interrupted; no session was started");
-        if args.retry.is_none() {
-            eprintln!("{}", give_back(args, id, &target.driver));
-        }
-        return Ok(Err(super::drive::signal_outcome(signal)));
+        return Ok(Err(interrupted(args, id, &target.driver, signal)));
     }
     match brought {
         Ok(held) => Ok(Ok(held)),
@@ -1178,7 +1207,7 @@ mod tests {
         }
         // Its own line names the clone command.
         let failed = Unmet::Failed(alpha(), "no route".into());
-        assert_eq!(unmet_lines(&args, "t1", "d1", &failed).len(), 1);
+        assert_eq!(unmet_lines(&args, "t1", "d1", &failed)[1..], [back]);
         // The caller gives back the claim it took.
         args.retry = Some("relais programme relaunch p t1");
         let lines = unmet_lines(&args, "t1", "d1", &Unmet::InUse(alpha()));
