@@ -51,7 +51,7 @@ pub(crate) fn driving() -> greenlift::doctor::Driving {
         Ok(found) if found.targets.is_empty() => driving_with_no_map(
             super::super::repos::drives_absent(&state_dir, &root)
                 .map_err(|error| error.to_string()),
-            found.cut.first().map(|cut| &cut.line),
+            found.cut.first().map(|cut| cut.line.as_str()),
         ),
         Ok(_) => Driving::Yes,
         Err(error) => Driving::Unknown(error.to_string()),
@@ -62,13 +62,13 @@ pub(crate) fn driving() -> greenlift::doctor::Driving {
 /// maps still make it `Yes`, and a cut leaves it `Unknown`, never `No`.
 fn driving_with_no_map(
     absent: Result<bool, String>,
-    cut: Option<&String>,
+    cut: Option<&str>,
 ) -> greenlift::doctor::Driving {
     use greenlift::doctor::Driving;
     match (absent, cut) {
         (Ok(true), _) => Driving::Yes,
         (Ok(false), None) => Driving::No,
-        (Ok(false), Some(line)) => Driving::Unknown(line.clone()),
+        (Ok(false), Some(line)) => Driving::Unknown(line.to_string()),
         (Err(error), _) => Driving::Unknown(error),
     }
 }

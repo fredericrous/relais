@@ -3432,6 +3432,40 @@ fn a_repository_whose_listing_is_cut_leaves_the_next_one_driven() {
 }
 
 #[test]
+fn a_round_whose_wall_is_spent_counts_the_repositories_it_never_read() {
+    let world = World::new("order-spent");
+    for name in ["beta", "gamma", "omega"] {
+        let repo = sibling_with_ticket(&world, name, "open");
+        std::fs::write(repo.join("docs/programmes/q/map.md"), MAP).expect("map");
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-q", "-m", "map"]);
+        git(&repo, &["push", "-q", "origin", "main"]);
+    }
+    // alpha, beta and gamma each take their third of the wall; omega is left.
+    hang_an_ordering_read(
+        &world,
+        "*\"/alpha status\"*|*\"/beta status\"*|*\"/gamma status\"*",
+    );
+
+    let out = world
+        .command(&["drive", "--all", "--no-fetch", "--root"])
+        .arg(&world.root)
+        .current_dir(&world.root)
+        .env("GREENLIFT_DRIVE_READS_WALL_SECS", "9")
+        .output()
+        .expect("greenlift runs");
+    let (stdout, stderr) = (text(&out.stdout), text(&out.stderr));
+    assert_eq!(out.status.code(), Some(1), "{stdout}\n{stderr}");
+    assert!(
+        stderr.contains(
+            "greenlift: cannot drive the round: timed out after 9 s of git reads ordering \
+             the round; not read: 1 repository;"
+        ),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn a_named_drive_whose_fetch_the_wall_cuts_fails_once() {
     let world = World::new("reads-wall-fetch");
     // Origin answers after a minute; the wall, 3 s, is under the fetch's

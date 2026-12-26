@@ -273,7 +273,7 @@ pub(super) fn eligible(
             eprintln!("greenlift: bump queue unread, no map ordered first: {error}");
             Vec::new()
         });
-    let mut ordering = Ordering {
+    let mut ordering = RoundReads {
         root,
         state_dir,
         releases,
@@ -287,6 +287,9 @@ pub(super) fn eligible(
         rows: Vec::new(),
     };
     let started = Instant::now();
+    // holds-until: fewer than three repositories overrun their share in one
+    // round; past that, those after them in path order go unread every round,
+    // and the round would need to rotate the one it starts with.
     for (index, repo) in repos.iter().enumerate() {
         let spent = started.elapsed().saturating_sub(ordering.refreshing);
         let Some(share) = wall.share(spent) else {
@@ -305,7 +308,7 @@ pub(super) fn eligible(
             RepoRead::Interrupted => break,
         }
     }
-    let Ordering {
+    let RoundReads {
         mut found,
         mut rows,
         ..
@@ -335,7 +338,7 @@ enum RepoRead {
 
 /// What the ordering of one round reads each repository with, and what it
 /// has found so far.
-struct Ordering<'a> {
+struct RoundReads<'a> {
     root: &'a Path,
     state_dir: &'a Path,
     releases: Option<&'a dyn ReleaseSource>,
@@ -350,7 +353,7 @@ struct Ordering<'a> {
     rows: Vec<EligibleRow>,
 }
 
-impl Ordering<'_> {
+impl RoundReads<'_> {
     /// Lists `repo` and reads its maps through `gate`. A cut is judged after
     /// each step by [`Gate::was_cut`], since the reads swallow errors, and
     /// before what the step read is used or said.
@@ -387,7 +390,7 @@ impl Ordering<'_> {
         for one in listed.found {
             match self.read_map(gate, &one) {
                 RepoRead::Done => {}
-                ended => return ended,
+                ended @ (RepoRead::Cut { .. } | RepoRead::Interrupted) => return ended,
             }
         }
         RepoRead::Done

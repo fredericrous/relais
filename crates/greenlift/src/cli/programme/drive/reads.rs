@@ -89,7 +89,7 @@ impl OrderingWall<'_> {
             "{what}: timed out after {} s of git reads ordering the round; not read: {unread}; \
              set {WALL_ENV} to raise the wall; time it by hand: \
              time env {WALL_ENV}={BY_HAND_SECS} greenlift programme drive --all{root} --dry-run",
-            after.as_secs()
+            after.as_millis().div_ceil(1000)
         );
         CutRead { what, line }
     }
@@ -226,6 +226,24 @@ mod tests {
         assert_eq!(wall.share(secs(250)), Some(secs(50)));
         assert_eq!(wall.share(secs(300)), None);
         assert_eq!(wall.share(secs(400)), None);
+    }
+
+    #[test]
+    fn a_share_under_a_second_is_never_said_as_zero() {
+        let wall = OrderingWall {
+            wall: Duration::from_secs(1),
+            named_root: None,
+        };
+        let cut = wall.cut_read(
+            "alpha".into(),
+            "the rest of alpha",
+            Duration::from_millis(333),
+        );
+        assert!(
+            cut.line.starts_with("alpha: timed out after 1 s "),
+            "{}",
+            cut.line
+        );
     }
 
     #[test]
