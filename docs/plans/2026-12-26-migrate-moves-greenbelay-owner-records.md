@@ -109,7 +109,7 @@ its journal entry.
 
 | State | Fix named |
 |---|---|
-| `ticket/greenlift` exists beside a real `ticket/relais`, and the journal has no `owner-records` entry | move it aside, or remove it if nothing in it is needed (as for the other directories) |
+| `ticket/greenlift` exists beside a real `ticket/relais`, and the journal has no `owner-records` entry | greenbelay may have written it: copy its records into the old one, then a pasteable `mv` that sets it aside |
 | `owner-records` is journalled (done, or stopped mid-move or mid-revert), and a real directory is at `ticket/relais` beside `ticket/greenlift` | copy the records still needed into the new directory, then a pasteable command that sets the old one aside and restores the symlink |
 | `deny-agents` is done for a file, and a relais glob is back in it | the pasteable `git config --file … --fixed-value` command: `--replace-all`, or `--unset-all` when the new value is there |
 | a git config file cannot be read | the error, and to fix the file |
@@ -195,6 +195,13 @@ Each on a scratch copy, never the live home, with `XDG_CONFIG_HOME`,
 ## Implementation review
 
 Round 1 on tree f93e03344917: five approve-with-changes, nothing fixed yet; the
-findings are listed in the [reviews](2026-12-26-migrate-moves-greenbelay-owner-records.reviews.md). Each was answered before round 2 (relais run `run-6638c056708ef-8e9d`, and the Actuals above).
+findings are listed in the [reviews](2026-12-26-migrate-moves-greenbelay-owner-records.reviews.md). Each was answered (relais run `run-6638c056708ef-8e9d`, and the Actuals above).
+
+A second round (implementation review, backend, lang:rust, unix, tui) found: a
+vanished config file marked done; a lossy owners path or glob value; an unclear
+fix for an existing `ticket/greenlift`; a revert that claims a move when nothing
+moved. Each is fixed. A revert with neither directory says "nothing to move
+back" and drops the entry. No test reaches the non-UTF-8 owners path: APFS
+refuses such a name.
 
 <!-- panel: repos=relais,dotfiles reviewers=architect,backend,lang:rust,po,tui,unix,codex body-sha=aa5ac63cfb5d -->

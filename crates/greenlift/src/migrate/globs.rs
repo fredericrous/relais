@@ -178,8 +178,11 @@ fn matching(file: &Path, home: &Path, kind: &[&str], pattern: &str) -> io::Resul
                 .collect();
             // A lossy value matches nothing under `--fixed-value`, so a
             // rewrite of it would add the new one and leave the old.
-            if values.iter().any(|(_, value)| {
-                value.contains(char::REPLACEMENT_CHARACTER) && renamed(value).is_some()
+            if values.iter().any(|(key, value)| {
+                [key, value]
+                    .iter()
+                    .any(|text| text.contains(char::REPLACEMENT_CHARACTER))
+                    && renamed(value).is_some()
             }) {
                 return Err(io::Error::other("a relais glob in it is not UTF-8"));
             }

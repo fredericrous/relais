@@ -494,6 +494,24 @@ fn a_failing_git_config_write_fails_the_step_and_a_rerun_finishes_it() {
     assert_eq!(values(&w, &gitconfig(&w)), [NEW_WORKER]);
 }
 
+fn owner_step(w: &World) -> String {
+    Step::OwnerRecords(w.layout.owners.clone()).name()
+}
+
+#[test]
+fn a_revert_with_nothing_left_to_move_says_so() {
+    let w = world();
+    record(&w, "relais");
+    assert_eq!(w.migrate(Mode::Apply).0, Ended::Done);
+    std::fs::remove_dir_all(ticket(&w).join("greenlift")).expect("gone");
+    let step = owner_step(&w);
+    for (mode, verb) in [(Mode::DryRun, "would revert"), (Mode::Apply, "reverted")] {
+        let (ended, lines) = w.revert(std::slice::from_ref(&step), mode);
+        assert_eq!(ended, Ended::Done, "{:?}", lines.err);
+        assert_eq!(lines.out, [format!("{verb} {step}: nothing to move back")]);
+    }
+}
+
 #[test]
 fn a_config_gone_after_it_was_journalled_fails_the_step() {
     let w = world();

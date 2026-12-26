@@ -131,15 +131,19 @@ pub(super) fn revert(
                 }
             }
         }
+        // A directory step with nothing at the new path has nothing to move
+        // back: it stopped before its move, or what it moved is gone.
+        let what = if dirs(layout, step).is_some_and(|(_, new)| !steps::is_real_dir(&new)) {
+            "nothing to move back".into()
+        } else {
+            describe_revert(layout, step)
+        };
         // Every chosen name is a journalled one.
         let Some(entry) = journal.entry(&name).cloned() else {
             continue;
         };
         if mode == Mode::DryRun {
-            sink.out(&format!(
-                "would revert {name}: {}",
-                describe_revert(layout, step)
-            ));
+            sink.out(&format!("would revert {name}: {what}"));
             if let Step::DenyAgents(file) = step {
                 // An unreadable file was refused above.
                 let current = globs::read(file, &layout.home).unwrap_or_default();
@@ -149,9 +153,6 @@ pub(super) fn revert(
             }
             continue;
         }
-        // A step stopped before its move, or whose directory is already back.
-        let unmoved =
-            dirs(layout, step).is_some_and(|(old, new)| !steps::is_symlink(&old) && !new.exists());
         journal.set(&name, EntryState::RevertIntended, None);
         let result = journal
             .save(&layout.journal)
@@ -163,11 +164,6 @@ pub(super) fn revert(
             });
         match result {
             Ok(lines) => {
-                let what = if unmoved {
-                    "nothing to move back".into()
-                } else {
-                    describe_revert(layout, step)
-                };
                 sink.out(&format!("reverted {name}: {what}"));
                 for line in lines {
                     sink.out(&line);
