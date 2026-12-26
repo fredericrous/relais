@@ -285,7 +285,17 @@ root sessions. Left, low: no test signals the pass during its launches read
 (the listed signal tests hang `for-each-ref`). Tests on the merged tree, before
 these fixes: `greenlift-core`, `greenlift-programme`, the `relais`
 `cli::programme` tests, `programme_drive`, `programme_watch`,
-`programme_launch` and `programme_capacity`, 1597 of 1597 passed.
+`programme_launch` and `programme_capacity`, 1597 of 1597 passed; after them,
+the `relais` `cli::programme` tests, `programme_drive`, `programme_watch` and
+`programme_capacity`, 440 of 440 passed.
+
+Their delta, on tree 721b4b9c2b8: backend, lang:rust and unix approve;
+implementation-review and tui approve-with-changes. Settled: the 440 run above
+is recorded, the `probe` comment is rewrapped, and the signal Rule says the
+watch resumes no root session after a signal that came while it judged claimed
+sessions (a signal during the root resumes is not checked between resumes).
+Left, low: no test signals the pass during its launches read; the root resume
+loop does not check the flag between resumes.
 
 ## Outcome
 

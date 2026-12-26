@@ -188,10 +188,10 @@ pub(crate) trait Relais {
     }
 
     /// The pass's read probe (`capacity`; the launches and the frontier are
-    /// read in process), which writes nothing a kill could leave half done: a signal may end it
-    /// (an `ErrorKind::Interrupted` error), besides [`PROBE_WALL`]. `claim`,
-    /// `launch` and `release` go through [`Relais::run_within`] and always run
-    /// to their end.
+    /// read in process), which writes nothing a kill could leave half done:
+    /// a signal may end it (an `ErrorKind::Interrupted` error), besides
+    /// [`PROBE_WALL`]. `claim`, `launch` and `release` go through
+    /// [`Relais::run_within`] and always run to their end.
     fn probe(&self, args: &[String]) -> std::io::Result<Ran> {
         self.run_within(args, PROBE_WALL)
     }
