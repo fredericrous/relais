@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/jaunty-orbit-a-bumped-ticket-lost-a-freed-host-place-to-anoth
 repos: [relais]
 adrs: []
@@ -11,7 +11,7 @@ plan-id: p-01MAR0394802NWVWF8PZ8NCSVG
 ## Review panel
 
 👉 **Decide:** none — approved by the programme's approval (ticket session, ADR-0080).
-📍 relais · 1 phase · next: Phase 1. Panel: backend, lang:rust, tui, unix (sonnet), codex (0.169.0).
+📍 relais · 1 phase · done. Panel: backend, lang:rust, tui, unix (sonnet), codex (0.169.0).
 **Changed by review:** every exit of a pass is judged; the six-hour streak follows the budget read, not the reason; an unwritable directory journals nothing.
 **Verdicts:** 4 approve-with-changes, then 1 approve and 3 with changes; codex with changes; 7 carried; words 1084 → 1548 (×1.43, findings only); remove 0, merge 0.
 📄 Full reviews: [reviews](2026-12-26-bumped-ticket-says-why-it-waits.reviews.md)
@@ -133,7 +133,7 @@ still goes to the next ticket whose repository can use it.
 
 ## Phases
 
-- [ ] Phase 1 — the store of waits, the pass's judgement, the `bumps` line, the
+- [x] Phase 1 — the store of waits, the pass's judgement, the `bumps` line, the
   page, the tests and the documents:
   `crates/greenlift-programme/src/programme/bumps.rs`,
   `crates/greenlift-programme/src/programme/bumps/waits.rs`,
@@ -194,8 +194,10 @@ Revert the commit. The `waits/` directory is then ignored.
   unreadable wait file have their own words, all `unjudged` in JSON.
 - 2026-12-26: a gap of over 1 hour between two judgements also ends the streak
   (carried finding 4 of the panel): nobody saw the budget refuse in between.
-- 2026-12-26: Phase 1 stays open: its code is written and its rows were observed,
-  the full test suite has not finished on it.
+- 2026-12-26: the full suite ran to its end on the rebased branch: 3668 passed, 6
+  failed, none in this change's code. Five need SIGINT, which the detached run
+  inherited ignored, and pass in the foreground; the sixth,
+  `a_bounded_run_ends_an_orphaned_git_and_names_no_leftover`, passed 9 reruns alone.
 
 ## Implementation review
 
@@ -204,5 +206,6 @@ Delta: backend, unix, tui approve; implementation-review and lang:rust with chan
 Confirming delta: lang:rust approve; implementation-review approve-with-changes, no blocker (42k, 43 s).
 Deliberate: flat `reason` and `detail` (one writer); budget wording (the ticket's own); `NOT_STARTED` compared by constant.
 After the rebase (main moved `AGENTS.md`): one more delta per seat, with that seat's last low finding, the feature file's order, fixed.
+Before landing (rebase, Resolution): four profiles approve; implementation-review with changes, fixed; confirming delta: suite result (this commit), nice-fiddle's test list (deliberate: that ticket's, left to the fold).
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix,codex body-sha=70f811698966 -->
