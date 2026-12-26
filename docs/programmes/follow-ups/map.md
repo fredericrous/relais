@@ -525,6 +525,8 @@ continued on the existing `prog/` branches.
 
 2026-12-26: folded docile-stork (PR #1466, closed; the ticket on origin/main reads closed). Filed late-ranch (drive test with an unwritable waits cache dir) and dark-bridle (a waiting ticket's relaunch on a full host names no place before the wait), both `afk` here, from the carried implementation-review findings. Filed alert-guitar in homelab's follow-ups map (add `waits_on` to fair-donkey once a relais release carrying the field is installed on every driving machine; homelab PR #2555), not here. Nothing in Not yet specified changed.
 
+2026-12-26: folded jaunty-orbit (PR #1470, closed; the ticket on origin/main reads closed). Filed bold-donkey (`a_bounded_run_ends_an_orphaned_git_and_names_no_leftover` is flaky in a full run) here, `afk`. Added the four SIGINT tests the run found to nice-fiddle, which already covers the subject, rather than filing them. The wooden-kite follow-up stays open. Nothing in Not yet specified or Out of scope changed.
+
 ## Not yet specified
 
 None.
