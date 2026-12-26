@@ -261,7 +261,14 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   homelab tick's operator identity, and
   [dark-cliff](dark-cliff-the-primary-prunes-fleet-rows-and-audit-past-1-m.md),
   pruning the rows),
-  [homey-quill](homey-quill-each-tick-claims-a-ticket-on-the-primary-before.md),
+  [homey-quill](homey-quill-each-tick-claims-a-ticket-on-the-primary-before.md)
+  (closed, PR #1491; its leftovers, before any node goes `external`:
+  [fine-armor](fine-armor-a-hand-over-past-its-deadline-writes-no-row.md),
+  [flat-candle](flat-candle-renew-answering-lost-drops-the-lease-it-resumed.md),
+  [frugal-ermine](frugal-ermine-a-failed-release-keeps-the-pass-s-hold.md),
+  [upper-bee](upper-bee-tick-exits-3-only-when-its-watch-succeeded.md),
+  [flat-cradle](flat-cradle-the-pass-summary-names-each-wait-reason.md) and
+  [proper-cocoa](proper-cocoa-placement-builds-each-peer-s-repo-map-once.md)),
   [jade-grouse](jade-grouse-a-lapsed-lease-is-taken-over-and-the-old-session.md),
   [steep-quail](steep-quail-an-ended-session-is-folded-once-by-either-tick.md) and
   [icy-deer](icy-deer-one-kill-switch-and-one-spend-ceiling-for-both-t.md)
