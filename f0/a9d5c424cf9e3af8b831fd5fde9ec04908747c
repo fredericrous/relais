@@ -1,0 +1,20 @@
+greengate-provenance-v1
+commit f0a9d5c424cf9e3af8b831fd5fde9ec04908747c
+tree 3b2102c459bded6f6ee9edde4586662980b0611f
+canon c15759f9634825f426238b62aa7b19860ecb7037
+patch c68dceaf81c0c4eeb8176055a71b981d82f84248
+plan docs/plans/2026-12-25-pass-loads-the-map-once.md 823851c13462bf9d464036747ff8fbcd91a29561b7627776624ef56e58f853b8
+review reviewed b98bcf062e179b697ce92b64bb3a9d877bd4d9d1c3e55d8607f3be5ccc139644
+code-review backend reviewed b98bcf062e179b697ce92b64bb3a9d877bd4d9d1c3e55d8607f3be5ccc139644
+code-review lang:rust reviewed b98bcf062e179b697ce92b64bb3a9d877bd4d9d1c3e55d8607f3be5ccc139644
+code-review tui reviewed b98bcf062e179b697ce92b64bb3a9d877bd4d9d1c3e55d8607f3be5ccc139644
+code-review unix reviewed b98bcf062e179b697ce92b64bb3a9d877bd4d9d1c3e55d8607f3be5ccc139644
+preview not-required
+producer greenbelay 6.38.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAal3IQ+o3pk0LwcdrxdOY+3O5xdr6ITY1mjQuUocEup
+N8pwQEDuQwcmx84siqfoFHwr4d8MITOYZyvAYNK7mqCA==
+-----END SSH SIGNATURE-----
