@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -29,15 +29,16 @@ wall the round prints `timed out after <n> s` on stderr naming what was cut,
 and the maps already read still run. The test forces a slow read with a fake
 git.
 
-## Handoff
+## Resolution
 
-2026-12-26, held. Plan: docs/plans/2026-12-26-round-order-reads-have-a-deadline.md
-(panel done). Implementation committed on this branch: run
-run-6638ebbf3c537-413d ended `budget_exhausted` in verification (3300 s, with
-the check queued for a host slot), so its candidate was applied by hand.
-Checked by hand before the rebase on origin/main: clippy on `greenlift`,
-`programme_drive` (75 passed), `--lib --bins` (all passed); a host
-`drive --all --dry-run` printed no `timed out after` line (stopped in the pass
-walk after ten minutes, so no elapsed time for the ordering is recorded).
-Next: implementation review with the declared profiles (backend, lang:rust),
-Resolution and `status = "closed"`, PR, merge on green.
+gist: the reads that order a drive round share the pass's 300 s wall, a third of it per repository; a cut repository is skipped and named.
+
+They share a deadline: `drive --all` gives each repository the smaller of a third of
+`GREENLIFT_DRIVE_READS_WALL_SECS` and what the round has left. Past it the round does not
+fail: the cut repository (and any never started) is one `cannot drive … timed out after <n> s
+of git reads ordering the round` line, the maps already read still run, and `drive` exits 1.
+decided-by: agent (ADR-0080). Plan: docs/plans/2026-12-26-round-order-reads-have-a-deadline.md.
+Runs: run-6638ebbf3c537-413d (`budget_exhausted`; its candidate applied by hand).
+
+Not covered: the `git remote get-url origin` reads that resolve checkout names have a wall
+each and none in sum.
