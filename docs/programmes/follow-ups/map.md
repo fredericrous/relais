@@ -411,6 +411,7 @@ ticket here until it is resolved or moved into a programme of its own.
   ([creamy-cliff](creamy-cliff-run-the-greenspotter-cli-probe-gate-on-the-f273.md)).
   The live checkout's move is f291, already open.
 - [blue-quartz](blue-quartz-host-slot-record-names-the-check.md) (2026-12-26, closed, #1389): a relais job's host slot row names its check (`clippy`, `setup: make toolchain`, `holdout`) where it read `amont@<hash>`; the hash stays in relais's own labels, and nothing that reads the slot directory needs it. An unnamed command's first plain argument reaching the slot directory is the trade-off the plan's Decision log accepted; a profile avoids it by declaring a `name`. Decided by agent (ADR-0080). No leftovers were filed.
+- [alpine-bakery](alpine-bakery-event-model-runs-count-against-the-host-session.md) (2026-12-24, closed, #1381): event model runs have their own host cap, and `relais slots` shows them as `event runs: N of 5 running`; a test proves a 25-event backlog drains under that cap. Decided by agent (ADR-0080). Filed from its answer: the claim-lock 2 s recurrence ([old-bowl](old-bowl-twenty-parallel-claims-test-fails-under-load-cla.md)), the release, stop lift and live check ([lucid-breeze](lucid-breeze-release-relais-with-event-run-slots-lift-the-sto.md)). The `actor_denials.rs` size warning is the open [obtuse-gull](obtuse-gull-actor-denials-over-size-tree-limit.md), reused, not refiled. Nothing in Not yet specified or Out of scope changed.
 
 ## Handoff
 
