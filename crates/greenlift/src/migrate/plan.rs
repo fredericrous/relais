@@ -73,13 +73,19 @@ pub(super) const GREENLIFT: Owner = Owner {
 /// stopped by `greenlift` with the old directory named, because under brew the
 /// `relais` copy is the greenlift binary and reads the new directory.
 fn stop_command(tool: &str, state: &Path) -> String {
+    tool_command(tool, state, "orchestrator stop")
+}
+
+/// `{tool} {subcommand}`, aimed at `state` when the tool is relais (see
+/// `stop_command`).
+fn tool_command(tool: &str, state: &Path, subcommand: &str) -> String {
     if tool == "relais" {
         format!(
-            "GREENLIFT_STATE_DIR=\"{}\" greenlift orchestrator stop",
+            "GREENLIFT_STATE_DIR=\"{}\" greenlift {subcommand}",
             state.display()
         )
     } else {
-        format!("{tool} orchestrator stop")
+        format!("{tool} {subcommand}")
     }
 }
 
@@ -124,7 +130,8 @@ pub(super) fn at_work(state: &Path, owner: &Owner, retry: &str) -> Vec<Refusal> 
                         if runs.len() > 5 { ", …" } else { "" }
                     ),
                     format!(
-                        "let each end, or settle it with `{tool} resume <run>`, then run `{retry}`"
+                        "let each end, or settle it with `{}`, then run `{retry}`",
+                        tool_command(tool, state, "resume <run>")
                     ),
                 ));
             }
@@ -160,7 +167,16 @@ pub(super) fn at_work(state: &Path, owner: &Owner, retry: &str) -> Vec<Refusal> 
     if steps::socket_answers(&socket) {
         refusals.push(refusal(
             format!("a process answers on {}", socket.display()),
-            format!("stop it with `{tool} coordinator stop`, then run `{retry}`"),
+            if *tool == "relais" {
+                // The `relais` copy is the greenlift binary, which looks for
+                // greenlift's socket, not this one.
+                format!(
+                    "end the process holding it (`lsof {}`), then run `{retry}`",
+                    socket.display()
+                )
+            } else {
+                format!("stop it with `{tool} coordinator stop`, then run `{retry}`")
+            },
         ));
     }
     refusals

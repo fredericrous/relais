@@ -79,7 +79,7 @@ class Greenlift < Formula
     assert_match "doctor", shell_output("#{bin}/greenlift --help")
     # Both names are the same build.
     assert_match version.to_s, shell_output("#{bin}/greenlift --version")
-    assert_match version.to_s, shell_output("#{bin}/relais --version")
+    assert_equal shell_output("#{bin}/greenlift --version"), shell_output("#{bin}/relais --version")
     # And it does a real thing in a real place: `init` writes the policy
     # file, and refuses to write it twice (exit 2, by contract).
     system "git", "init", "-q", "--template=", testpath/"repo"

@@ -412,8 +412,10 @@ jobs:
   publish-tap:
     name: publish to the homebrew tap
     needs: [guard, publish]
+    # A tag only: a dispatch from a branch must never write the tap.
+    if: github.ref_type == 'tag'
     outputs:
-      wrote: ${{ steps.push.outputs.wrote }}
+      current: ${{ steps.order.outputs.current }}
     # Keyed on the ref being a TAG, so a workflow_dispatch against an
     # existing tag can resume this too. The
     # push step's nothing-to-commit path makes that resume a no-op when the
@@ -480,7 +482,6 @@ jobs:
           ruby -c tap/Formula/greenlift.rb
 
       - name: Push
-        id: push
         if: steps.order.outputs.current == 'true'
         run: |
           set -euo pipefail
@@ -488,14 +489,12 @@ jobs:
           git add -A -- Formula
           if git diff --cached --quiet; then
             echo "the tap already carries $VERSION — nothing to publish"
-            echo "wrote=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "chore: greenlift $VERSION"
           git push origin HEAD
-          echo "wrote=true" >> "$GITHUB_OUTPUT"
           echo "### Published to the homebrew tap" >> "$GITHUB_STEP_SUMMARY"
           echo "\`brew install fredericrous/tap/greenlift\` — v$VERSION" >> "$GITHUB_STEP_SUMMARY"
 
@@ -524,7 +523,7 @@ jobs:
   verify-brew:
     name: brew can install what was published
     needs: [guard, publish-tap]
-    if: github.ref_type == 'tag' && needs.publish-tap.outputs.wrote == 'true'
+    if: github.ref_type == 'tag' && needs.publish-tap.outputs.current == 'true'
     # macOS because that is where nearly every brew user of this tool is, and
     # because the bottle-less formula builds from the darwin release asset —
     # the same bytes an actual user downloads.

@@ -14,6 +14,7 @@ mod holdout_visibility;
 mod hook_event_fixtures;
 mod hook_respond;
 mod learning_cycle;
+mod migrate_after_brew;
 mod native_cancel;
 mod native_status;
 mod native_usage;
