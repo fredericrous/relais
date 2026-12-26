@@ -85,20 +85,23 @@ message it asks for, or change what it asks for — `greengate setup`, or
 ## Platforms
 
 macOS is relais's primary platform (decisions ADR-0041, `ci.platform-schedule`).
-A pull request tests macOS. It tests Ubuntu and Windows too when it touches
-platform code (`scripts/ci-platform-touched.sh`) or carries the `full-ci`
-label; otherwise those legs are deferred to the push to main, and the release
-waits for all three (`release.yaml`, `platforms`). Add the `full-ci` label to a
-pull request whose change you suspect behaves differently on Linux or Windows
-without the classifier seeing it.
+Every push to main tests macOS, Ubuntu and Windows, and the release waits for
+all three (`release.yaml`, `platforms`). In project mode `rnd` a pull request
+tests no platform, and the `full-ci` label changes nothing. In `maintenance` a
+pull request tests macOS, and Ubuntu and Windows too when it touches platform
+code (`scripts/ci-platform-touched.sh`) or carries the `full-ci` label; add the
+label when you suspect a change behaves differently on Linux or Windows without
+the classifier seeing it.
 
 ## Tests
 
 Commit and push run no test suite here: `greengate.conf` skips
 `cargo-test` (decisions ADR-0100). Run the tests that cover your change
 while you work, for example `cargo test -p <crate>` or `cargo test <filter>`,
-and `make plugin` after a plugin change. CI runs the full `cargo test` on
-every pull request, and a pull request merges only once that is green. A
+and `make plugin` after a plugin change. A pull request runs no test: it merges
+on `greensummit/push-gate`. CI runs the full `cargo test` on each push to main
+and posts `greensummit/main-tests`, which names each red test; fix a red main
+forward (ADR-0111). A
 relais run's own verification still runs
 `amont run --stamp pre-commit-cargo-test`.
 

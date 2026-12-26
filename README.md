@@ -28,13 +28,20 @@ make check   # toolchain lint test msrv audit
 make build
 ```
 
-CI (`.github/workflows/ci.yaml`) runs the same targets on every push and
-pull request: lint (fmt, clippy `-D warnings`, the module-cycle gate) on
+CI (`.github/workflows/ci.yaml`) runs the same targets on every push to
+main: lint (fmt, clippy `-D warnings`, the module-cycle gate) on
 **Ubuntu**; the test suite on **Ubuntu, macOS and Windows** (the
 coordinator's endpoint and process handling are a different
 implementation on Windows, and the product ships to a macOS workstation).
+A pull request runs none of them while relais is in project mode `rnd`
+(decisions ADR-0111, the `set mode` line of `greengate.conf`): its one job,
+`mode`, verifies the push gate's signed note on the head, checks the ticket
+ids, and posts `greensummit/push-gate`. After the merge, `main-tests` posts
+`greensummit/main-tests` on the commit: green, or each red test with its
+platform and the commit it broke at.
+
 **macOS is relais's primary platform** (decisions ADR-0041,
-`ci.platform-schedule`): a pull request tests macOS, and tests Ubuntu and
+`ci.platform-schedule`): in `maintenance` a pull request tests macOS, and tests Ubuntu and
 Windows only when it touches platform code (`scripts/ci-platform-touched.sh`:
 the workflows, scripts, manifests, toolchain, Makefile, installers, or a
 source file under `cfg(windows|unix|target_os|target_family)`) or carries
@@ -50,8 +57,8 @@ deliberately non-blocking. The release workflow's own audit job *does*
 block. The release does not run the suite again: it publishes only once main's CI
 passed and signed the tagged commit on all three platforms.
 
-A green check on a PR means what a green `make check` means on the
-workstation. Locally, `msrv` fails rather than skipping when the pinned
+A green `greensummit/main-tests` on main means what a green `make check` means
+on the workstation. Locally, `msrv` fails rather than skipping when the pinned
 toolchain is absent (`MSRV_SKIP_OK=1` opts out), and `audit` installs
 `cargo-audit` if it is missing (`AUDIT_SKIP_OK=1` skips instead) — so a
 green `make check` means all four gates really ran.
