@@ -18,6 +18,11 @@ actors: read their cost from each launch's result. A node's last figure stays
 counted while it sleeps. This does not wait for the primary's per-dispatch
 spend counter (broad-poppy), which stays the run-level cap's.
 
+The shared switch's row type is `FleetStop` in
+`crates/relais/src/shared_state/fleet.rs` (svelte-flock); lanky-bay's plan's
+Behaviour section shows the older shape. Convert between `FleetStop` and the
+orchestrator's `Stop` time in one place, not at each call.
+
 ## Look at
 
 - lanky-bay's Resolution (point 5).
