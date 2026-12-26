@@ -11,32 +11,51 @@ features. Greenlift is a working name; package availability has not been checked
 
 ## Install
 
-    curl -fsSL https://raw.githubusercontent.com/fredericrous/relais/main/install/install.sh | sh
+    curl -fsSL https://raw.githubusercontent.com/greenharness/greenlift/main/install/install.sh | sh
 
 Pin a version or move the destination with `GREENLIFT_VERSION` and
 `GREENLIFT_BIN_DIR`. Windows:
-`irm https://raw.githubusercontent.com/fredericrous/relais/main/install/install.ps1 | iex`.
+`irm https://raw.githubusercontent.com/greenharness/greenlift/main/install/install.ps1 | iex`.
 Prebuilt, checksummed binaries for Linux, macOS and Windows are on the
-[releases page](https://github.com/fredericrous/relais/releases); a release
+[releases page](https://github.com/greenharness/greenlift/releases); a release
 is cut by a `v*` tag that matches `Cargo.toml` and has a `CHANGELOG.md`
 section. Or from source: `cargo install --path crates/greenlift`.
 
 ### Coming from relais
 
 Greenlift was called relais. A machine that ran relais moves once, from a
-plain shell with no run, claim or session at work:
+plain shell with no run, claim or session at work. With Homebrew, stop
+first and uninstall relais before installing greenlift (the formulae
+conflict):
 
     relais orchestrator stop
+    brew uninstall relais && brew install fredericrous/tap/greenlift
+
+then, from a plain shell:
+
+    # if relais is already gone: GREENLIFT_STATE_DIR="$HOME/.local/state/relais" greenlift orchestrator stop
     greenlift migrate --dry-run     # the steps, and anything that refuses
     greenlift migrate               # then: greenlift install, restart sessions
 
 `greenlift migrate` moves `~/.config/relais` and `~/.local/state/relais`
 to their greenlift names (a symlink stays at each old path), renames every
 checkout's `refs/relais/*` to `refs/greenlift/*` and sets relais's launchd
-job aside. It journals each step in `~/.local/state/greenlift-migrate.json`,
+job aside. It also moves the greenbelay state that carries the old name:
+
+- `owner-records:<dir>` renames the ticket-owner records
+  `<claude>/greenbelay/owners/ticket/relais` to `.../greenlift`, a symlink
+  left behind (`<claude>` is `$CLAUDE_CONFIG_DIR`, else `~/.claude`);
+- `deny-agents:<file>` rewrites `greenbelay.<rule>.denyAgents` values such
+  as `relais:relais-worker-*` to `greenlift:greenlift-worker-*`, in the
+  global git config files and every file they include.
+
+If an old name comes back later (a directory made again, a glob written
+again by a config manager), `migrate` refuses and `doctor` says so, each
+with the command that fixes it. It journals each step in `~/.local/state/greenlift-migrate.json`,
 so a stopped run is finished by the next one, and `greenlift migrate
 --revert [<step>...]` undoes steps by name (`config-dir`, `state-dir`,
-`socket`, `refs:<path>`, `launchd`), newest first. Exit codes: 0 done or
+`socket`, `refs:<path>`, `launchd`, `owner-records:<dir>`,
+`deny-agents:<file>`), newest first. Exit codes: 0 done or
 nothing to move, 1 a step failed (the next run resumes it), 2 an unknown
 step, 3 refused or locked, with nothing moved. Run it before any other
 greenlift command: one that runs first makes a fresh greenlift directory,

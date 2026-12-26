@@ -3,7 +3,7 @@
     Install the greenlift binary on Windows. Nothing else.
 
 .DESCRIPTION
-    irm https://raw.githubusercontent.com/fredericrous/relais/main/install/install.ps1 | iex
+    irm https://raw.githubusercontent.com/greenharness/greenlift/main/install/install.ps1 | iex
 
     The counterpart to install/install.sh, which is POSIX sh and therefore
     reaches Windows only through Git Bash. This one runs in the PowerShell
@@ -29,7 +29,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
-$Repo = 'fredericrous/relais'
+$Repo = 'greenharness/greenlift'
 if (-not $BinDir)  { $BinDir  = Join-Path $HOME '.local\bin' }
 if (-not $Version) { $Version = 'latest' }
 

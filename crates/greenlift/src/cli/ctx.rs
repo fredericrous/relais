@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use greenlift::shared_state::node::NodeError;
+use greenlift::shared_state::switch::{FleetSwitch, Mirror};
 use greenlift::shared_state::{SharedState, SharedStateError};
 use greenlift_core::contract::TaskContract;
 use greenlift_core::ids::{IdSource, RunId, TaskId};
@@ -13,6 +14,7 @@ use greenlift_core::paths;
 use greenlift_ledger::Ledger;
 use greenlift_policy::backend::Harness;
 use greenlift_policy::policy::{MachineSettings, RepoPolicy};
+use greenlift_programme::programme::orchestrator::{self as orch, Source, Stop};
 use greenlift_routing::route;
 
 use super::outcome::{operational, CliError, CliOutcome};
@@ -119,6 +121,79 @@ pub(crate) fn selected_state() -> greenlift::shared_state::Selection {
     greenlift_core::paths::machine_settings_path()
         .map(|path| greenlift::shared_state::selection_at(&path))
         .unwrap_or_default()
+}
+
+/// The fleet's switch over a state the caller already built, under this
+/// host's name.
+pub(crate) fn fleet_switch(state: Arc<dyn SharedState>) -> FleetSwitch {
+    FleetSwitch::new(state, greenlift_core::procs::host_name())
+}
+
+/// The start gate as one command asks it: the fleet's switch, or the local
+/// stop file alone under `shared_state = "local"`. A primary that did not
+/// answer is remembered, so one command waits for it once.
+pub(crate) struct StartSwitch {
+    /// The sentence of a shared state that could not be built.
+    switch: Result<FleetSwitch, String>,
+    state_dir: PathBuf,
+    mirror: Mirror,
+    unread: std::cell::OnceCell<Stop>,
+}
+
+impl StartSwitch {
+    pub(crate) fn new(
+        shared: Result<&Arc<dyn SharedState>, &CliError>,
+        state_dir: &Path,
+        mirror: Mirror,
+    ) -> Self {
+        Self {
+            switch: shared
+                .map(|state| fleet_switch(Arc::clone(state)))
+                .map_err(ToString::to_string),
+            state_dir: state_dir.to_path_buf(),
+            mirror,
+            unread: std::cell::OnceCell::new(),
+        }
+    }
+
+    /// The gate over a switch a test built, under its own node name.
+    #[cfg(test)]
+    pub(crate) fn over(switch: FleetSwitch, state_dir: &Path, mirror: Mirror) -> Self {
+        Self {
+            switch: Ok(switch),
+            state_dir: state_dir.to_path_buf(),
+            mirror,
+            unread: std::cell::OnceCell::new(),
+        }
+    }
+
+    /// The gate of a single node, which reads `state_dir`'s stop file.
+    #[cfg(test)]
+    pub(crate) fn local(state_dir: &Path) -> Self {
+        let state = Arc::new(greenlift::shared_state::LocalState::new());
+        Self::over(FleetSwitch::new(state, None), state_dir, Mirror::Write)
+    }
+
+    /// The state directory whose files the gate reads and settles.
+    pub(crate) fn state_dir(&self) -> &Path {
+        &self.state_dir
+    }
+
+    /// The stop in force, `None` when a session may start.
+    pub(crate) fn stopped(&self) -> Option<Stop> {
+        if let Some(unread) = self.unread.get() {
+            return Some(unread.clone());
+        }
+        let stop = match &self.switch {
+            Ok(switch) => switch.stopped(&self.state_dir, self.mirror),
+            // Without its state the gate cannot ask: it starts nothing.
+            Err(error) => orch::stopped(&self.state_dir).or_else(|| Some(Stop::unread(error))),
+        };
+        if let Some(unread) = stop.as_ref().filter(|stop| stop.source == Source::Unread) {
+            let _ = self.unread.set(unread.clone()); // set only by an earlier call, which returned above
+        }
+        stop
+    }
 }
 
 /// The shared state the hook's claim passes go through. A hook never fails

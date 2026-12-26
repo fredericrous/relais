@@ -442,7 +442,8 @@ One pass, under the programme's drive lock (a busy lock skips the pass):
   `events.jsonl`; `main_green` when it lifts; `main_red_stuck` past 6 h).
   It files one repair ticket per red through a `main_red` event run, which
   reuses an open ticket or PR that names the job and sha, and files a new
-  one with `greenlift programme new-ticket follow-ups --name "<name>"`. A `HELD wait: main red` event runs again on the first
+  one with `greenlift programme new-ticket follow-ups --name "<name>"`. When git
+  does not say whether one exists, the pass files none and looks again. A `HELD wait: main red` event runs again on the first
   green pass. CI that cannot be read (no `gh`, no auth, not GitHub) fails
   open with one warning. `GREENLIFT_MAIN_RED_GUARD=off`, or `[drive]
   main_red_guard = false` in `machine.toml`, turns the guard off. `greenlift

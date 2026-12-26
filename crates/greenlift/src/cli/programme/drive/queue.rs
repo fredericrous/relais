@@ -7,9 +7,11 @@
 //! walk. The order and the room are
 //! [`greenlift_programme::programme::start_order`]'s.
 
+use crate::cli::ctx::StartSwitch;
+
 use super::super::capacity::warn_unreadable_want;
 use super::super::{now_unix, CliError};
-use super::cause::{Cause, Halt, NOT_STARTED};
+use super::cause::{Cause, Halt, StoppedBy, NOT_STARTED};
 use super::eligible::{cut_by_signal, io_error, Target};
 use super::fleet::Turn;
 use super::start::{AskSeats, Start};
@@ -93,7 +95,7 @@ pub(super) type Prepare<'p, 'a> =
 pub(super) fn drive_maps<'a>(
     targets: &'a [Target],
     reports: &'a mut [Report],
-    state_dir: &Path,
+    switch: &StartSwitch,
     mode: DriveMode,
     prepare: Prepare<'_, 'a>,
 ) -> DrivenMaps {
@@ -130,7 +132,7 @@ pub(super) fn drive_maps<'a>(
         .filter(|(_, in_walk, _)| *in_walk == InWalk::Yes)
         .map(|(index, _, map)| (*index, &mut map.pass))
         .unzip();
-    let walked = start_under_lock(&mut passes, &prepared, state_dir, mode);
+    let walked = start_under_lock(&mut passes, &prepared, switch, mode);
     driven.start_lines = walked
         .lines
         .into_iter()
@@ -206,7 +208,7 @@ fn primary_unread(passes: &mut [&mut Pass<'_>]) -> Walked {
 fn start_under_lock(
     passes: &mut [&mut Pass<'_>],
     prepared: &[ClaimKey],
-    state_dir: &Path,
+    switch: &StartSwitch,
     mode: DriveMode,
 ) -> Walked {
     if passes.is_empty() {
@@ -217,13 +219,14 @@ fn start_under_lock(
         return primary_unread(passes);
     }
     if mode == DriveMode::DryRun {
-        return start_in_order(passes, prepared);
+        return start_in_order(passes, prepared, switch);
     }
+    let state_dir = switch.state_dir();
     let path = orchestrator::dir(state_dir).join("starts.lock");
     let locked = std::fs::create_dir_all(orchestrator::dir(state_dir))
         .and_then(|()| LockFile::try_acquire_private(&path));
     match locked {
-        Ok(Some(_lock)) => start_in_order(passes, prepared),
+        Ok(Some(_lock)) => start_in_order(passes, prepared, switch),
         Ok(None) => {
             eprintln!(
                 "greenlift: another drive is starting tickets; nothing started; run again when it ends"
@@ -278,7 +281,11 @@ struct HostView {
 /// Asks each map's capacity, then starts the ready tickets of them all in
 /// the one order while the host has room. `prepared` are the maps this
 /// drive read: their want records are not outside demand.
-pub(super) fn start_in_order(passes: &mut [&mut Pass<'_>], prepared: &[ClaimKey]) -> Walked {
+pub(super) fn start_in_order(
+    passes: &mut [&mut Pass<'_>],
+    prepared: &[ClaimKey],
+    switch: &StartSwitch,
+) -> Walked {
     let Some(fleet) = passes.first().map(|pass| pass.fleet) else {
         return Walked::default();
     };
@@ -313,7 +320,7 @@ pub(super) fn start_in_order(passes: &mut [&mut Pass<'_>], prepared: &[ClaimKey]
         shared: fleet.shared_host().is_some(),
         peers,
     };
-    let halt = walk.start_tickets(passes);
+    let halt = walk.start_tickets(passes, switch);
     view.room = walk.room;
     for pass in passes.iter_mut() {
         pass.note_walk_end(walk.seats, halt);
@@ -468,7 +475,11 @@ impl Walk {
 
     /// Starts the list's tickets while there is a seat or room; what halted
     /// it.
-    fn start_tickets(&mut self, passes: &mut [&mut Pass<'_>]) -> Option<Halt> {
+    fn start_tickets(
+        &mut self,
+        passes: &mut [&mut Pass<'_>],
+        switch: &StartSwitch,
+    ) -> Option<Halt> {
         for one in candidates(passes, &self.lines) {
             // Under a shared primary every ticket is judged: a full host still
             // leaves tickets to its peers.
@@ -479,8 +490,8 @@ impl Walk {
             if (pass.interrupted)() {
                 return Some(Halt::Interrupted);
             }
-            if orchestrator::stopped(&pass.state_dir).is_some() {
-                return Some(Halt::Stopped);
+            if let Some(stop) = switch.stopped() {
+                return Some(Halt::Stopped(StoppedBy::of(&stop)));
             }
             self.start(pass, &one);
         }
@@ -956,7 +967,8 @@ mod tests {
                 .map(|(map, report)| self.pass(&gate, map, report))
                 .collect();
             let mut borrowed: Vec<&mut Pass<'_>> = passes.iter_mut().collect();
-            let walked = start_under_lock(&mut borrowed, &[], self.state, self.mode);
+            let switch = StartSwitch::local(self.state);
+            let walked = start_under_lock(&mut borrowed, &[], &switch, self.mode);
             drop(passes);
             Seen { reports, walked }
         }
@@ -1219,7 +1231,8 @@ mod tests {
         let gate = Gate::new(1);
         let mut report = Report::default();
         let mut pass = scene.pass(&gate, map("p", MapStatus::Approved, &["t1"]), &mut report);
-        let walked = start_in_order(&mut [&mut pass], &[]);
+        let switch = StartSwitch::local(&pass.state_dir);
+        let walked = start_in_order(&mut [&mut pass], &[], &switch);
         let failure = walked.failures[0].as_ref().expect("fails").to_string();
         assert!(failure.contains("the next one tries again"), "{failure}");
         pass.release_unlaunched();

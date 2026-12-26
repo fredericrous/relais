@@ -36,6 +36,8 @@ use super::super::{
     Ranks, Report, TicketPlace,
 };
 use super::{Fleet, RunBy, Setup};
+use crate::cli::ctx::StartSwitch;
+use greenlift_programme::programme::load::ProgrammeError;
 
 /// Past any ticket lease.
 const LAPSE_SECS: i64 = 2 * 3600;
@@ -80,11 +82,21 @@ impl Greenlift for Calls {
 struct NoCi;
 
 impl main_red::MainCi for NoCi {
-    fn verdict(&self, _: &Path, _: CacheWrites) -> Verdict {
+    fn verdict(&self, _: &Gate, _: &Path, _: CacheWrites) -> Verdict {
         panic!("no map is read")
     }
 
-    fn existing_repair(&self, _: &Path, _: &str, _: &[String]) -> Option<String> {
+    fn existing_repair(
+        &self,
+        _: &Gate,
+        _: &Path,
+        _: &str,
+        _: &[String],
+    ) -> Result<Option<String>, ProgrammeError> {
+        panic!("no map is read")
+    }
+
+    fn repo_key(&self, _: &Gate, _: &Path) -> Result<String, ProgrammeError> {
         panic!("no map is read")
     }
 }
@@ -556,7 +568,8 @@ impl Node {
             pass.cluster = cluster_of(self.tickets);
             pass.disk.repo_dir = self.scene.dir.to_path_buf();
             pass.prepare(&self.scene.dir).expect("prepares");
-            let walked = queue::start_in_order(&mut [pass], &[]);
+            let switch = StartSwitch::local(&pass.state_dir);
+            let walked = queue::start_in_order(&mut [pass], &[], &switch);
             assert!(walked.failures.into_iter().all(|failure| failure.is_none()));
         });
         said(&fleet)
@@ -796,7 +809,8 @@ fn a_dry_run_says_the_ticket_it_leaves_and_claims_nothing() {
     mac.scene.pass(&fleet, &mac, &["t1"], |pass| {
         pass.cluster = cluster_of(&["t1"]);
         pass.read_frontier().expect("reads");
-        queue::start_in_order(&mut [pass], &[]);
+        let switch = StartSwitch::local(&pass.state_dir);
+        queue::start_in_order(&mut [pass], &[], &switch);
         assert!(pass.report.starts.is_empty());
     });
     assert_eq!(said(&fleet), ["greenlift: p left t1 to homelab"]);

@@ -4,6 +4,8 @@
 //! read live in [`greenlift_programme::programme::launch`]; this file holds the claim
 //! steps and what the command prints.
 
+use crate::cli::ctx::StartSwitch;
+use greenlift::shared_state::switch::Mirror;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -267,14 +269,14 @@ fn forget_record(launches: &Path, session: &str) {
 }
 
 /// The kill switch's refusal, said, when it is set.
-fn stopped_refusal(state_dir: &Path) -> Option<CliOutcome> {
-    let stop = greenlift_programme::programme::orchestrator::stopped(state_dir)?;
+fn stopped_refusal(switch: &StartSwitch) -> Option<CliOutcome> {
+    let stop = switch.stopped()?;
     eprintln!(
         "orchestrator stopped ({}): {}",
         stop.source.word(),
         stop.reason
     );
-    eprintln!("lift with: greenlift orchestrator start");
+    eprintln!("{}", stop.hint());
     Some(CliOutcome::Blocked)
 }
 
@@ -553,10 +555,12 @@ fn launch(
     }
     // The kill switch (t23): refused before the claim moves, so the driver
     // still holds the ticket and reports the refusal, and nothing starts.
-    if let Some(refused) = stopped_refusal(&state_dir) {
+    let shared = states();
+    let switch = StartSwitch::new(shared.as_ref(), &state_dir, Mirror::Write);
+    if let Some(refused) = stopped_refusal(&switch) {
         return Ok(refused);
     }
-    let shared = states()?;
+    let shared = shared?;
     let node = node_name(&*shared)?;
     let mut target = Target {
         slug,
@@ -631,7 +635,7 @@ fn launch(
             return Err(not_open(&target.repo, slug, id, &programme_dir));
         }
     }
-    if let Some(refused) = stopped_refusal(&state_dir) {
+    if let Some(refused) = stopped_refusal(&switch) {
         return Ok(refused);
     }
     // Read again: the record and the claim date the start, not the wait.
@@ -1212,6 +1216,22 @@ mod tests {
         assert_eq!(code(Some(session::ReportKind::Done)), 0);
         assert_eq!(code(Some(session::ReportKind::Held)), 10);
         assert_eq!(code(None), 11);
+    }
+
+    #[test]
+    fn a_stop_a_peer_shared_refuses_a_launch_and_is_mirrored() {
+        use greenlift::shared_state::{fake::FakeState, switch::FleetSwitch};
+        use greenlift_programme::programme::orchestrator as orch;
+        let primary = FakeState::new();
+        let of = |name: &str| FleetSwitch::new(Arc::new(primary.clone()), Some(name.into()));
+        let state = greenlift_core::test_support::short_temp_dir("launch-peer-stop");
+        let gate = StartSwitch::over(of("mac"), &state, Mirror::Write);
+        assert_eq!(stopped_refusal(&gate), None);
+        let peer = greenlift_core::test_support::short_temp_dir("launch-peer-stop-peer");
+        let spent = orch::ceiling_stop(2, 1, orch::now_rfc3339(), orch::today());
+        of("homelab").share_stop(&peer, &spent).expect("shared");
+        assert_eq!(stopped_refusal(&gate), Some(CliOutcome::Blocked));
+        assert!(orch::stopped(&state).expect("mirrored").shared);
     }
 
     fn by_hand() -> LaunchArgs<'static> {

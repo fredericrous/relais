@@ -31,6 +31,7 @@ mod error;
 mod fleet;
 mod local;
 pub mod node;
+pub mod switch;
 pub mod tick;
 mod types;
 

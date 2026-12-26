@@ -67,7 +67,7 @@ impl MainCiView {
 /// `<state>/orchestrator/main-ci/<repo_key>.json` and the guard's
 /// `main_red_stuck` marker under the programme's state directory.
 pub(super) fn main_ci_view(gate: &Gate, state_dir: &Path, found: &Found) -> MainCiView {
-    let Ok(repo) = repo_ref_for(&found.repo) else {
+    let Ok(repo) = repo_ref_for(gate, &found.repo) else {
         return MainCiView::Unread;
     };
     let cache_dir = state_dir.join("orchestrator").join("main-ci");

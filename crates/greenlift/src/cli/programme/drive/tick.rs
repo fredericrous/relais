@@ -1,5 +1,8 @@
 //! `drive` and `tick`: the commands that run the passes.
 
+use crate::cli::ctx::StartSwitch;
+use greenlift::shared_state::switch::Mirror;
+
 use super::super::capacity::HostNow;
 use super::super::repos::{Asker, Cloner};
 use super::super::waits::GhReleaseSource;
@@ -229,9 +232,17 @@ pub(crate) fn drive_with(
         },
         failed,
     };
+    let shared = crate::cli::ctx::shared_state();
+    let mirror = if args.dry_run {
+        Mirror::ReadOnly
+    } else {
+        Mirror::Write
+    };
+    let switch = StartSwitch::new(shared.as_ref(), &state_dir, mirror);
     let places = EventPlaces::new(Box::new(HostNow::in_state(&state_dir)));
     let releases = GhReleaseSource::quiet(interrupt_pending);
     let tools = Tools {
+        switch: &switch,
         releases: &releases,
         places: &places,
         gate,
@@ -257,7 +268,7 @@ pub(crate) fn drive_with(
     let driven = drive_maps(
         &targets,
         &mut reports,
-        &state_dir,
+        &switch,
         mode,
         &mut |index, target, report| {
             let gate = &gates[index];

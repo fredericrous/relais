@@ -74,6 +74,31 @@ actor.
 
 ## Handoff
 
+2026-12-26: weary-bay closed (PR #1487, merged as b314dc1d): the four wildcard
+forms flat-oyster left are answered on throwaway actors in the scratch atespace
+`wb-probe`. A deeper name over `https` or `tlsPassthrough` is refused; IPv6
+metadata and loopback literals are refused under `*`, and IPv6 names do not
+resolve on this cluster; other clients are checked like curl; a random label
+under a `*.<domain>` or `*` rule is forwarded upstream as a DNS query, so such a
+rule is a DNS channel out. Full logging was restored and the probe objects
+deleted. Nothing filed here: the `*.<domain>` DNS case is homelab follow-up
+t215 (`t215-validate-actor-egresspolicy-before-apply`, open; reused, not
+extended from this fold), and the untested name path and other ULA addresses
+are homelab follow-up `fond-quiver` (open; reused). elated-bridle closed
+2026-12-26 (the homelab actor templates mount the trust bundle).
+
+2026-12-26: icy-deer closed (PR #1481, merged as 84e941c5): nodes sharing a
+primary have one kill switch and one daily spend ceiling, through
+`FleetSwitch` in `crates/greenlift/src/shared_state/switch.rs`; the sum of the
+nodes' day spends trips it. Nodes on local state behave as in 0.125.0; nothing
+has run against a live primary yet. Filed from its answer:
+[loud-butter](loud-butter-a-shared-start-that-cannot-relock-exits-3.md)
+(a shared `start` that cannot relock exits 3),
+[elfin-magpie](elfin-magpie-a-raised-shared-ceiling-resets-every-node-s-step.md)
+(a raised ceiling resets every node's step),
+[cosmic-spring](cosmic-spring-the-ceiling-mismatch-warning-wraps-at-80.md)
+(wrap the ceiling mismatch warning at 80 columns). All afk, low.
+
 2026-12-26: noble-dingo closed (PR #1476, merged as b18ae50c): `reap --all`
 has a test for each failure, a repository's failed listing (through the real
 binary) and a checkout skipped for too many open files (a unit test, with the
@@ -239,7 +264,8 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   [homey-quill](homey-quill-each-tick-claims-a-ticket-on-the-primary-before.md),
   [jade-grouse](jade-grouse-a-lapsed-lease-is-taken-over-and-the-old-session.md),
   [steep-quail](steep-quail-an-ended-session-is-folded-once-by-either-tick.md) and
-  [icy-deer](icy-deer-one-kill-switch-and-one-spend-ceiling-for-both-t.md)),
+  [icy-deer](icy-deer-one-kill-switch-and-one-spend-ceiling-for-both-t.md)
+  (closed; one switch and one ceiling for nodes sharing a primary)),
   [zigzag-horse](zigzag-horse-homelab-runs-a-tick.md) (the homelab runs its tick),
   [dotted-hound](dotted-hound-laptop-tick-joins-and-leaves.md) (the laptop tick joins and
   leaves across a sleep) and
@@ -253,12 +279,6 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   (closed; the coordinator reads the gateway log),
   [azure-shore](azure-shore-actor-denials-typed-and-loud.md),
   [sylvan-wheel](sylvan-wheel-actor-denials-feature-file.md) (were t63, t65 and t66).
-- Actor egress, probed by flat-oyster (closed 2026-12-23): the wildcard forms
-  and the CA trust are answered. Open follow-ups from it:
-  [elated-bridle](elated-bridle-actor-template-mounts-the-egress-trust-bundle.md)
-  (the homelab actor template mounts the trust bundle) and
-  [weary-bay](weary-bay-probe-the-wildcard-forms-left-untested.md) (the four
-  forms it left untested).
 
 ## Out of scope
 

@@ -590,7 +590,9 @@ pub(crate) enum Command {
     },
     /// Move this machine from relais's names to greenlift's, once: the
     /// config and state directories (a symlink left at each old path), every
-    /// checkout's `refs/relais/*`, a stale socket and relais's launchd job.
+    /// checkout's `refs/relais/*`, a stale socket, relais's launchd job,
+    /// greenbelay's ticket-owner records and the `denyAgents` globs in the
+    /// global git config.
     /// Refuses, moving nothing, while relais may still be at work; each step
     /// is journalled, so a stopped run is finished by the next one.
     /// Exit 0 done or nothing to move, 1 a step failed, 2 an unknown step,
@@ -600,7 +602,8 @@ pub(crate) enum Command {
         #[arg(long)]
         dry_run: bool,
         /// Undo every recorded step, newest first, or only the named ones
-        /// (`config-dir`, `state-dir`, `socket`, `refs:<path>`, `launchd`)
+        /// (`config-dir`, `state-dir`, `socket`, `refs:<path>`, `launchd`,
+        /// `owner-records:<dir>`, `deny-agents:<file>`)
         #[arg(long, num_args = 0.., value_name = "STEP")]
         revert: Option<Vec<String>>,
         /// A checkout whose `refs/relais/*` move too, beside those the
@@ -2618,7 +2621,7 @@ fn migrate_command(request: greenlift::migrate::Request) -> Result<CliOutcome, C
     let home = greenlift_core::paths::home_dir().map_err(|e| CliError::Usage {
         detail: e.to_string(),
     })?;
-    let layout = greenlift::migrate::Layout::under(&home);
+    let layout = greenlift::migrate::Layout::under(&home).with_env(&|name| std::env::var_os(name));
     let ended = greenlift::migrate::run(
         &layout,
         &request,

@@ -95,8 +95,7 @@ greenlift-programme = { path = "../greenlift-programme" }
 libc = "0.2"
 
 [dev-dependencies]
-# The integration tests build `FakeState`, which the crate's own feature
-# exports.
+# The integration tests build FakeState, which the crate's own feature exports.
 greenlift = { path = ".", features = ["conformance"] }
 greenlift-core = { path = "../greenlift-core", features = ["testing"] }
 # The holdout fetch counter `runner::tests::holdouts` reads.

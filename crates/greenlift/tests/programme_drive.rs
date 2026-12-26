@@ -3864,3 +3864,106 @@ fn a_held_on_ticket_starts_once_its_cause_closes_and_a_due_hold_pages_once() {
     );
     assert_eq!(reviews().len(), 1);
 }
+
+/// A `gh` whose `main` fails the same job on its two last runs, with no open
+/// pull request.
+const RED_GH: &str = r#"#!/bin/sh
+case "$1 $2" in
+  "api "*/jobs*)
+    echo '{"jobs":[{"name":"test","status":"completed","conclusion":"failure","run_attempt":1,"steps":[{"status":"completed","conclusion":"failure"}]}]}' ;;
+  "api "*/actions/runs*)
+    printf '{"workflow_runs":['
+    printf '{"id":2,"name":"CI","head_sha":"fedcba9876543210fedcba9876543210fedcba98","run_attempt":1,"status":"completed","conclusion":"failure","created_at":"2026-12-02T00:00:00Z"},'
+    printf '{"id":1,"name":"CI","head_sha":"0123456789abcdef0123456789abcdef01234567","run_attempt":1,"status":"completed","conclusion":"failure","created_at":"2026-12-01T00:00:00Z"}]}\n' ;;
+  "pr list") echo '[]' ;;
+  *) exit 1 ;;
+esac
+"#;
+
+impl World {
+    /// A world whose `origin` reads as GitHub and whose main is red.
+    fn red_main(tag: &str) -> Self {
+        let world = Self::new(tag);
+        git(
+            &world.repo(),
+            &[
+                "remote",
+                "set-url",
+                "origin",
+                "git@github.com:acme/alpha.git",
+            ],
+        );
+        world.script("gh", RED_GH);
+        world
+    }
+
+    /// A `git` on the world's `PATH` that runs `body` when its arguments
+    /// match the shell pattern `pattern`, else the real one.
+    fn git_that(&self, pattern: &str, body: &str) {
+        let real = std::env::split_paths(&std::env::var_os("PATH").expect("PATH"))
+            .map(|dir| dir.join("git"))
+            .find(|git| git.is_file())
+            .expect("git on PATH");
+        self.script(
+            "git",
+            &format!(
+                "#!/bin/sh\ncase \"$*\" in\n{pattern}) {body} ;;\nesac\nexec '{}' \"$@\"\n",
+                real.display()
+            ),
+        );
+    }
+
+    fn repair_marker(&self) -> Option<String> {
+        std::fs::read_to_string(self.state.join("orchestrator/main-ci/acme__alpha.filed")).ok()
+    }
+}
+
+#[test]
+fn a_hung_git_grep_files_no_repair_and_the_next_drive_files_it() {
+    let world = World::red_main("red-hang");
+    world.git_that("*grep\\ -l\\ *", "exec sleep 60");
+    let dir = world.map_dir();
+    let started = Instant::now();
+    let out = world
+        .command(&["drive", "p", "--dir", dir.to_str().expect("utf8")])
+        .env("GREENLIFT_DRIVE_READS_WALL_SECS", "20")
+        .output()
+        .expect("greenlift runs");
+    let stderr = text(&out.stderr);
+    assert!(started.elapsed() < Duration::from_secs(50), "{stderr}");
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("repair not filed"), "{stderr}");
+    assert!(stderr.contains("cut at the main-red check"), "{stderr}");
+    assert_eq!(world.repair_marker(), None, "{stderr}");
+    assert_eq!(world.runs(), "", "{stderr}");
+
+    std::fs::remove_file(world.bin_dir.join("git")).expect("the real git again");
+    let out = world.drive(&[]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let marker = world.repair_marker().expect("a marker");
+    assert!(marker.starts_with("queued 012345678 "), "{marker}");
+    world.wait_for_runs(1);
+    world.wait_for_run_exits(1);
+}
+
+#[test]
+fn a_git_show_that_fails_is_not_read_as_no_repair_ticket() {
+    let world = World::red_main("red-show");
+    let dir = world.repo().join("docs/programmes/follow-ups");
+    std::fs::create_dir_all(&dir).expect("follow-ups");
+    std::fs::write(
+        dir.join("f1.md"),
+        "+++\nstatus = \"open\"\n+++\n# Repair test since 012345678\n",
+    )
+    .expect("follow-up");
+    world.commit("a repair ticket");
+    world.git_that(
+        "*show\\ origin/main:docs/programmes/follow-ups/*",
+        "echo 'fatal: boom' >&2; exit 128",
+    );
+    let out = world.drive(&[]);
+    let stderr = text(&out.stderr);
+    assert!(stderr.contains("repair not filed"), "{stderr}");
+    assert!(stderr.contains("git show origin/main:"), "{stderr}");
+    assert_eq!(world.repair_marker(), None, "{stderr}");
+}
