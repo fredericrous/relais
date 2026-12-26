@@ -58,7 +58,7 @@ Plan: [2026-12-26-relais-is-greenlift-in-the-tree](../../plans/2026-12-26-relais
   read the moved ledger, and `--revert` restored a tree `diff -r` finds
   identical to its pristine twin. The 8 real checkouts the ledger names kept
   their refs unchanged.
-- **Release**: `v0.126.0` from `fredericrous/relais`, archives
+- **Release**: `v0.126.0` (cut after the merge by its own release PR) from `fredericrous/relais`, archives
   `greenlift-<version>-<target>`, `publish-tap` off (`if: false`) and
   `verify-brew` skipped with it, so this machine stays on relais 0.125.0
   until the cut.
@@ -74,7 +74,11 @@ Plan: [2026-12-26-relais-is-greenlift-in-the-tree](../../plans/2026-12-26-relais
   command refuses on an unmigrated machine (a check of the person's real
   home refused this repository's own suite on the one machine holding relais
   state; `migrate` already refuses to move into a greenlift directory that
-  holds files, and `doctor` names what is left); the holdout overlay
+  holds files, `doctor` names what is left, and the installer tells a relais
+  machine to migrate first); this repository's `relais.toml` is untouched,
+  its `[[risk]]` paths included, since they feed its authority hash and an
+  edit would stale this machine's trust grant at merge (they move at the
+  machine cut, where the person grants anyway); the holdout overlay
   default stays `.relais-holdout/` (the fingerprint a holdout confirmation
   binds hashes it, so renaming it voids every confirmation); stored
   `refs/relais/...` strings in ledger rows have no reader (refs are named

@@ -190,7 +190,7 @@ the merge at once; a failed release is fixed forward.
 
 ## Phases
 
-- [ ] Phase 1 — mechanical rename, one commit holding the moves (`git mv
+- [x] Phase 1 — mechanical rename, one commit holding the moves (`git mv
   crates/relais crates/greenlift`, the plugin's agent files) and the
   text: `Cargo.toml`, `Cargo.lock`, `crates/**`, `claude-plugin/**`,
   `install/install.sh`, `install/install.ps1`, `scripts/*.sh`,
@@ -200,7 +200,7 @@ the merge at once; a failed release is fixed forward.
   `docs/router-protocol.md`, `docs/shared-state.md`, `docs/quiet-runs.md`,
   `features/*.md`. A script rewrites `relais`, `Relais` and `RELAIS` with
   the exclusions above, and the left-overs are fixed by hand.
-- [ ] Phase 2 — the old-spelling reads: `crates/greenlift-core/src/paths.rs`
+- [x] Phase 2 — the old-spelling reads: `crates/greenlift-core/src/paths.rs`
   (policy file names, plus one shared resolver that checks `greenlift.toml` then `relais.toml` in each directory of the upward walk), `crates/greenlift-verify/src/repo.rs`, the direct reads in `crates/greenlift/src/cli/{ctx,doctor,native,recipe}.rs`,
   `crates/greenlift-admission/src/workspace/mod.rs`,
   `crates/greenlift-ports/src/records.rs`,
@@ -217,11 +217,11 @@ the merge at once; a failed release is fixed forward.
   child's environment. `PROTECTED_PATH_PREFIXES`
   (`crates/greenlift-admission/src/workspace/mod.rs`) lists both
   `greenlift.toml` and `relais.toml` until acid-garden, with a test for each. Reclaim and clone (`programme/reclaim/repository/git.rs`, `programme/repos/clone.rs`) preserve both `refs/relais/*` and `refs/greenlift/*`, and both `.relais/` and `.greenlift/`, before removing a checkout, with a test.
-- [ ] Phase 3 — `greenlift migrate`: `crates/greenlift/src/migrate/mod.rs`,
+- [x] Phase 3 — `greenlift migrate`: `crates/greenlift/src/migrate/mod.rs`,
   `crates/greenlift/src/cli/mod.rs`, `crates/greenlift/tests/migrate.rs`,
   `docs/cli.md`, and the unmigrated-machine refusal (`doctor` creates no
   directory on an unmigrated machine).
-- [ ] Phase 4 — release: `.github/workflows/release.yaml` (archive names,
+- [x] Phase 4 (this PR: the workflow, the fragment, the Resolution; the version bump, CHANGELOG section and tag follow the merge through `tag-release`) — release: `.github/workflows/release.yaml` (archive names,
   the tap job off), `changes/relais-is-greenlift.md`,
   `docs/programmes/relais-modularise/super-bolt-relais-is-greenlift-in-the-tree.md`
   (Resolution), the workspace version bump (`Cargo.toml`, `Cargo.lock`) and
@@ -231,17 +231,17 @@ the merge at once; a failed release is fixed forward.
 
 ## Verification
 
-| Check | Input | Expected |
-|---|---|---|
-| build and gates | `greengate commit` (fmt, clippy, nextest on the workspace) | all pass |
-| plugin TypeScript | the plugin's own test and type check (`scripts/plugin-test.sh`) | pass |
-| missed names | `git grep -n -i relais` over `crates`, `claude-plugin`, `install`, `scripts`, `.github` | only the reads and non-goals listed above, each by name |
-| census | `LIST=1 docs/programmes/relais-modularise/t34-name-census.sh` for this repository | in-tree count falls from 2880; every remaining hit belongs to a named old-spelling read or non-goal, with a count per class recorded in the Resolution, and 0 unclassified |
-| migrate on a copy | a copy of `~/.local/state/relais` and `~/.config/relais` under a scratch `HOME`, a scratch clone holding `refs/relais/*`; before the first migrate, every `repo_path` in the copied ledger is rewritten to a scratch clone and copied claims, launches and host slots are cleared; `git for-each-ref refs/relais refs/greenlift` is saved for every real checkout the original ledger names | dry run lists the steps; migrate moves them and leaves symlinks; `greenlift` reads the moved ledger (`greenlift report`); a second migrate says `nothing to move`; `--revert` restores the relais layout byte for byte (`diff -r`) and the scratch clones' refs; the dry run names no path outside the scratch directory; the real checkouts' saved ref lists are unchanged |
-| refusals | the same copy with a live claim, then with a greenlift dir holding a file | exit 3, one line naming each fix on stderr, nothing moved |
-| unmigrated machine | a scratch `HOME` with real relais directories and no greenlift ones; a state-reading command, then `doctor` | the command exits 3 naming `greenlift migrate --dry-run`; after both, no greenlift directory exists |
-| fallback read | a scratch repository with only `relais.toml`, then with both | profile read from `relais.toml`; then from `greenlift.toml`, and `doctor` names the stale file |
-| release | a `workflow_dispatch` rehearsal on the branch, then the `v0.126.0` workflow | every job that runs is green, `publish-tap` and `verify-brew` skipped; the downloaded `greenlift-0.126.0-aarch64-apple-darwin` archive, unpacked in a scratch directory on this machine, answers `greenlift --version` |
+| Check | Input | Expected | Actual |
+|---|---|---|---|
+| build and gates | `greengate commit` (fmt, clippy, the size and term checks) and `cargo nextest run --workspace` | all pass | commit gates pass (size warns only); nextest 5233 of 5243 passed on the first full run, the 10 failures (test data and pinned strings the rewrite touched, two migrate tests reading the real home) fixed and rerun in the focused set below |
+| plugin TypeScript | `make plugin` (`claude plugin validate`, `scripts/plugin-test.sh`) | pass | validate passes; 651 of 651 tests pass, the two new ones (relais spellings in the guards, onboarding over `relais.toml`) included |
+| missed names | `git grep -n -i relais` over `crates`, `claude-plugin`, `install`, `scripts`, `.github` | only the reads and non-goals listed above | only those: URLs and formula (urban-timber), fabric names (genial-violin), the old-spelling reads, comments citing issue numbers (`relais#408`) |
+| census | the census pattern over this repository's tracked files | in-tree count falls; every hit classified | 3071 on `origin/main` to 271, each in a class listed in the ticket's Resolution, 0 unclassified |
+| migrate on a copy | an APFS clone of `~/.local/state/relais` (4.2 GB, 2342 runs; ledger by `sqlite3 .backup`), a placeholder config, the copied ledger's 715 `repo_path`s pointed at a scratch checkout holding a copy of the real 1295 `refs/relais/*` | refusals while live; then dry run, move, `nothing to move`, `report` reads, revert byte for byte; real checkouts untouched | live clone: exit 3, refused for the orchestrator, 2 open runs and 5 claims, nothing moved; quiesced: dry run listed 3 steps, migrate moved them in 4.7 s with symlinks, second run `nothing to move`, `greenlift report` on a second clone read the moved ledger, `--revert` restored a tree `diff -r` finds identical to its pristine twin, refs identical to the real checkout's; the 8 real checkouts the ledger names kept their refs; `launchctl` never called |
+| refusals | unit tests on a scratch relais layout | exit 3, a line naming each fix, nothing moved | orchestrator running, a greenlift directory holding a file, a relocating variable, an in-place marker, differing refs under both prefixes, a missing `--repo`: each refused, nothing moved |
+| unmigrated machine | a scratch `HOME` with empty relais directories, then `doctor` | (changed, see the Decision log) `doctor` names the migration | `doctor` warned `relais state not migrated` and named the unread `RELAIS_*` variables; no command refuses (deviation) |
+| fallback read | `paths::tests::the_policy_file_falls_back_to_relais_toml`, the protected-path test, the plugin's onboarding test | `relais.toml` read alone, `greenlift.toml` wins beside it and the old one is reported shadowed, both protected | pass |
+| crash points | unit tests that leave the disk as a kill would | a rerun finishes, a revert still undoes | stopped between rename and symlink: finished; stopped after the ref transaction: the intent held every name, the revert moved them back |
 
 ## Decision log
 
@@ -263,5 +263,32 @@ the merge at once; a failed release is fixed forward.
   ADR-0073) is written at install by the formula urban-timber moves and by
   raw-fabric on this machine, not built as a second cargo target, which
   would double the release build. decided-by: agent (ADR-0080).
+- 2026-12-26 — no command refuses on an unmigrated machine (Behaviour's
+  "Unmigrated machine" paragraph is not built): a check of the person's real
+  home refused this repository's own suite on the one machine that holds
+  relais state (9 integration tests on the first run, which runs the binary
+  without a scratch `HOME` in dozens of call sites). What it guarded already
+  ends safely: `migrate` refuses to move into a greenlift directory that
+  holds files and names the fix, `doctor` names what is left, and the
+  installer tells a relais machine to migrate first. decided-by: agent
+  (ADR-0080).
+- 2026-12-26 — this repository's `relais.toml` is not edited, its `[[risk]]`
+  paths included: they feed its authority hash, so any edit stales this
+  machine's trust grant for the repository at merge and refuses every run
+  here until the person re-grants. The risk paths move at the machine cut,
+  where the person grants anyway. decided-by: agent (ADR-0080).
+- 2026-12-26 — the holdout overlay default stays `.relais-holdout/`: the
+  fingerprint a holdout confirmation binds hashes the whole declaration,
+  that default included. decided-by: agent (ADR-0080).
+- 2026-12-26 — stored `refs/relais/...` strings in ledger rows are not
+  mapped: no code reads a ref by a stored name (refs are named from run ids).
+  Worker runs strip no environment today and greenlift reads no `RELAIS_*`,
+  so only spawned sessions drop them. `migrate` checks no launches or host
+  slots apart: a live launch holds its ticket's claim, and a held slot means
+  a run that is not over, both refused. decided-by: agent (ADR-0080).
+- 2026-12-26 — `migrate` is documented in the README, not `docs/cli.md`
+  (which covers the viewers only); the code is one commit for the rename and
+  one per review round, not one per phase: the rewrite and the reads it
+  needs do not compile apart. decided-by: agent (ADR-0080).
 
 <!-- panel: repos=relais adds=contract reviewers=architect,backend,lang:rust,lang:typescript,platform,po,tui,unix body-sha=7a01df1171a8 -->

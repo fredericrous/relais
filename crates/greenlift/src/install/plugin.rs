@@ -231,8 +231,6 @@ struct Listed {
     enabled: bool,
 }
 
-/// The greenlift plugin's entry in a `plugin list --json` document. When
-/// several scopes list it, an enabled entry is the one that counts.
 /// Whether `claude plugin list --json` holds the plugin relais registered.
 pub fn lists_legacy_plugin(list_json: &str) -> Result<bool, PluginError> {
     let listed: Vec<Listed> =
@@ -240,6 +238,8 @@ pub fn lists_legacy_plugin(list_json: &str) -> Result<bool, PluginError> {
     Ok(listed.iter().any(|entry| entry.id == LEGACY_PLUGIN_ID))
 }
 
+/// The greenlift plugin's entry in a `plugin list --json` document. When
+/// several scopes list it, an enabled entry is the one that counts.
 pub fn parse_installed(list_json: &str) -> Result<Installed, PluginError> {
     let listed: Vec<Listed> =
         serde_json::from_str(list_json).map_err(|e| PluginError::Unreadable(e.to_string()))?;
@@ -473,11 +473,18 @@ pub fn running_binary() -> Option<PathBuf> {
         .filter(|path| path.is_absolute())
 }
 
+/// Whether `claude plugin list` holds the plugin relais registered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LegacyPlugin {
+    Listed,
+    Absent,
+}
+
 /// The steps an install takes: a first one registers and installs, one
 /// over an installed plugin refreshes both. relais's plugin, when listed, is
 /// removed first, with its marketplace.
-fn install_steps(installed: &Installed, legacy: bool) -> Vec<Step> {
-    let legacy = legacy
+fn install_steps(installed: &Installed, legacy: LegacyPlugin) -> Vec<Step> {
+    let legacy = (legacy == LegacyPlugin::Listed)
         .then_some([Step::LegacyUninstall, Step::LegacyMarketplaceRemove])
         .into_iter()
         .flatten();
@@ -562,10 +569,11 @@ pub fn install(mode: Mode, directory: &Path) -> PluginReport {
         Err(e) => return report.failed(e),
     };
     let steps = match claude.listing().and_then(|listing| {
-        Ok(install_steps(
-            &parse_installed(&listing)?,
-            lists_legacy_plugin(&listing)?,
-        ))
+        let legacy = match lists_legacy_plugin(&listing)? {
+            true => LegacyPlugin::Listed,
+            false => LegacyPlugin::Absent,
+        };
+        Ok(install_steps(&parse_installed(&listing)?, legacy))
     }) {
         Ok(steps) => steps,
         Err(e) => return report.failed(e),
@@ -754,7 +762,7 @@ mod tests {
     #[test]
     fn a_first_install_registers_and_installs_and_a_later_one_updates() {
         assert_eq!(
-            install_steps(&Installed::No, false),
+            install_steps(&Installed::No, LegacyPlugin::Absent),
             vec![Step::MarketplaceAdd, Step::Install]
         );
         let installed = Installed::Yes {
@@ -762,7 +770,7 @@ mod tests {
             enabled: false,
         };
         assert_eq!(
-            install_steps(&installed, false),
+            install_steps(&installed, LegacyPlugin::Absent),
             vec![Step::MarketplaceUpdate, Step::Update]
         );
     }
@@ -777,7 +785,7 @@ mod tests {
         assert_eq!(lists_legacy_plugin(list), Ok(true));
         assert_eq!(parse_installed(list), Ok(Installed::No));
         assert_eq!(
-            install_steps(&Installed::No, true),
+            install_steps(&Installed::No, LegacyPlugin::Listed),
             vec![
                 Step::LegacyUninstall,
                 Step::LegacyMarketplaceRemove,

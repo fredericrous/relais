@@ -359,7 +359,7 @@ pub(crate) fn refusal_lines(
             .into_iter()
             .chain(waiting)
             .chain(std::iter::once(format!(
-                "next: re-run greenlift recipe {command} {} after {needs} more valid trials settle",
+                "next: rerun greenlift recipe {command} {} once {needs} more valid trials settle",
                 shell_word(&candidate_path.display().to_string())
             )))
             .collect(),
@@ -823,7 +823,7 @@ tier = "research"
             [
                 "greenlift recipe evaluate: candidate refused:",
                 "held: 15/20 valid (75%), below the 80% floor; needs 5 more valid trials",
-                "next: re-run greenlift recipe evaluate cand.toml after 5 more valid trials settle",
+                "next: rerun greenlift recipe evaluate cand.toml once 5 more valid trials settle",
             ]
         );
         std::fs::remove_dir_all(&dir).ok(); // a temp dir left behind is harmless
@@ -853,7 +853,7 @@ tier = "research"
             [
                 "greenlift recipe evaluate: candidate refused:",
                 "held: 15/20 valid (75%), below the 80% floor; needs 5 more valid trials",
-                "next: re-run greenlift recipe evaluate cand.toml after 5 more valid trials settle",
+                "next: rerun greenlift recipe evaluate cand.toml once 5 more valid trials settle",
             ]
         );
         assert!(lines.iter().all(|line| line.chars().count() <= 80));
@@ -865,7 +865,7 @@ tier = "research"
         );
         assert_eq!(
             quoted[2],
-            "next: re-run greenlift recipe evaluate 'my dir/it'\\''s.toml' after 5 more valid trials settle"
+            "next: rerun greenlift recipe evaluate 'my dir/it'\\''s.toml' once 5 more valid trials settle"
         );
 
         // 11 of 19, floored to 57%, needs 21.

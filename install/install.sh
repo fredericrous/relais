@@ -97,6 +97,12 @@ main() {
 
     t=$(target)
     v=$(resolve_version)
+    # Releases before 0.126.0 shipped as relais, under relais's archive
+    # names: this installer cannot fetch them.
+    case "$v" in
+        0.[0-9].*|0.[0-9][0-9].*|0.1[01][0-9].*|0.12[0-5].*)
+            die "v$v predates the rename and ships as relais: use https://raw.githubusercontent.com/$REPO/v$v/install/install.sh" ;;
+    esac
     name="greenlift-${v}-${t}"
     base="https://github.com/$REPO/releases/download/v${v}"
 
@@ -174,6 +180,17 @@ main() {
         *) warn "$BIN_DIR is not on your PATH — add it, or the /greenlift skill will report the binary as missing" ;;
     esac
 
+    # A machine relais ran on keeps its history under relais's names until
+    # `greenlift migrate` moves it; any other command run first makes a fresh
+    # greenlift directory, which migrate then refuses to move into.
+    if [ -d "$HOME/.local/state/relais" ] && [ ! -L "$HOME/.local/state/relais" ] \
+        && [ ! -e "$HOME/.local/state/greenlift" ]; then
+        printf '  relais ran on this machine. Before any other greenlift command:\n\n'
+        printf '    relais orchestrator stop\n'
+        printf '    greenlift migrate --dry-run           # the steps, and what refuses\n'
+        printf '    greenlift migrate\n\n'
+        return
+    fi
     if [ "$upgrading" -eq 1 ]; then
         printf '  Upgraded. Runs already in the ledger stay readable; a trust grant in\n'
         printf '  machine.toml is bound to the policy, not to the binary, so it holds.\n\n'

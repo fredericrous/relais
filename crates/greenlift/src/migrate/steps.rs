@@ -6,6 +6,9 @@
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
+
+use greenlift_core::procs::Ended;
 
 use super::Layout;
 
@@ -128,32 +131,42 @@ pub(crate) fn socket_answers(_path: &Path) -> bool {
     false
 }
 
-fn git(repo: &Path, args: &[&str], stdin: Option<&str>) -> io::Result<String> {
-    use std::io::Write;
-    let mut command = greenlift_core::git::git_command(repo);
-    command.args(args);
+/// The longest a `git` or `launchctl` call may take: a ref transaction over
+/// a few thousand refs takes about a second.
+const WALL: Duration = Duration::from_secs(120);
+
+/// Run `command` within [`WALL`]; its stdout when it exits 0.
+fn bounded(mut command: Command, what: &str, stdin: Option<&str>) -> io::Result<String> {
     command.stdin(if stdin.is_some() {
         std::process::Stdio::piped()
     } else {
         std::process::Stdio::null()
     });
-    command.stdout(std::process::Stdio::piped());
-    command.stderr(std::process::Stdio::piped());
-    let mut child = command.spawn()?;
-    if let (Some(text), Some(mut pipe)) = (stdin, child.stdin.take()) {
-        pipe.write_all(text.as_bytes())?;
+    let end = greenlift_core::procs::run_with_timeout(
+        command,
+        WALL,
+        stdin.map(|text| text.as_bytes().to_vec()),
+        None,
+    )
+    .map_err(|error| io::Error::other(format!("{what}: {error}")))?;
+    match end.ended {
+        Ended::Exited(0) => Ok(end.stdout),
+        ended => Err(io::Error::other(format!(
+            "{what}: {}: {}",
+            ended.describe(),
+            end.stderr.trim()
+        ))),
     }
-    let output = child.wait_with_output()?;
-    if output.status.success() {
-        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
-    } else {
-        Err(io::Error::other(format!(
-            "git {} in {}: {}",
-            args.join(" "),
-            repo.display(),
-            String::from_utf8_lossy(&output.stderr).trim()
-        )))
-    }
+}
+
+fn git(repo: &Path, args: &[&str], stdin: Option<&str>) -> io::Result<String> {
+    let mut command = greenlift_core::git::git_command(repo);
+    command.args(args);
+    bounded(
+        command,
+        &format!("git {} in {}", args.join(" "), repo.display()),
+        stdin,
+    )
 }
 
 /// The refs under `prefix`, as `(name below the prefix, sha)`.
@@ -182,50 +195,56 @@ pub(crate) fn common_dir(repo: &Path) -> io::Result<PathBuf> {
     Ok(PathBuf::from(text.trim()))
 }
 
-/// Move every ref under `from` to the same name under `to`, in one
-/// transaction: either all move or none does. `only`, when given, limits
-/// the move to those names. Returns the names moved.
-fn move_refs(
-    repo: &Path,
-    from: &str,
-    to: &str,
-    only: Option<&[String]>,
-) -> io::Result<Vec<String>> {
-    let refs: Vec<(String, String)> = refs_under(repo, from)?
-        .into_iter()
-        .filter(|(name, _)| only.is_none_or(|names| names.contains(name)))
-        .collect();
-    if refs.is_empty() {
-        return Ok(Vec::new());
-    }
+/// Move the refs named `names` from under `from` to the same names under
+/// `to`, in one transaction: either all move or none does. A name already
+/// under `to` at the same commit only loses its old ref; one under `to` at
+/// another commit is a refusal the plan made before (it is an error here).
+/// A name no longer under `from` is skipped. Returns the names moved.
+fn move_refs(repo: &Path, from: &str, to: &str, names: &[String]) -> io::Result<Vec<String>> {
+    let sources = refs_under(repo, from)?;
+    let targets = refs_under(repo, to)?;
     let mut script = String::from("start\n");
-    for (name, sha) in &refs {
-        script.push_str(&format!(
-            "create {to}{name} {sha}\ndelete {from}{name} {sha}\n"
-        ));
+    let mut moved = Vec::new();
+    for (name, sha) in sources.iter().filter(|(name, _)| names.contains(name)) {
+        match targets.iter().find(|(other, _)| other == name) {
+            Some((_, at)) if at == sha => {}
+            Some((_, at)) => {
+                return Err(io::Error::other(format!(
+                    "{to}{name} is at {at}, {from}{name} at {sha}, in {}",
+                    repo.display()
+                )))
+            }
+            None => script.push_str(&format!("create {to}{name} {sha}\n")),
+        }
+        script.push_str(&format!("delete {from}{name} {sha}\n"));
+        moved.push(name.clone());
+    }
+    if moved.is_empty() {
+        return Ok(moved);
     }
     script.push_str("commit\n");
     git(repo, &["update-ref", "--stdin"], Some(&script))?;
-    Ok(refs.into_iter().map(|(name, _)| name).collect())
-}
-
-/// The forward refs step. `already` holds the names an interrupted run
-/// recorded; the transaction is atomic, so whatever is still under
-/// `refs/relais/` is what remains to move.
-pub(crate) fn migrate_refs(repo: &Path, already: &[String]) -> io::Result<Vec<String>> {
-    let mut moved = already.to_vec();
-    for name in move_refs(repo, OLD_REFS, NEW_REFS, None)? {
-        if !moved.contains(&name) {
-            moved.push(name);
-        }
-    }
-    moved.sort();
     Ok(moved)
 }
 
+/// The names under `refs/relais/` now: what the refs step records in its
+/// intent, before it moves anything, so a revert after a crash at any point
+/// knows every name the step may have moved.
+pub(crate) fn old_ref_names(repo: &Path) -> io::Result<Vec<String>> {
+    Ok(refs_under(repo, OLD_REFS)?
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect())
+}
+
+/// The forward refs step: the recorded names move.
+pub(crate) fn migrate_refs(repo: &Path, names: &[String]) -> io::Result<()> {
+    move_refs(repo, OLD_REFS, NEW_REFS, names).map(|_| ())
+}
+
 /// The revert of the refs step: the recorded names move back.
-pub(crate) fn revert_refs(repo: &Path, names: &[String]) -> io::Result<Vec<String>> {
-    move_refs(repo, NEW_REFS, OLD_REFS, Some(names))
+pub(crate) fn revert_refs(repo: &Path, names: &[String]) -> io::Result<()> {
+    move_refs(repo, NEW_REFS, OLD_REFS, names).map(|_| ())
 }
 
 /// relais's launchd plist, when present.
@@ -233,53 +252,70 @@ pub(crate) fn old_plist(layout: &Layout) -> Option<PathBuf> {
     Some(layout.plist.clone()).filter(|path| path.is_file())
 }
 
-fn launchctl(layout: &Layout, args: &[String]) -> io::Result<std::process::ExitStatus> {
-    Command::new(&layout.launchctl)
-        .args(args)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
+fn launchctl(layout: &Layout, args: &[String]) -> io::Result<String> {
+    let mut command = Command::new(&layout.launchctl);
+    command.args(args);
+    bounded(command, &format!("launchctl {}", args.join(" ")), None)
+}
+
+/// Whether launchd knows relais's job (`launchctl print` exits 0).
+fn job_loaded(layout: &Layout) -> bool {
+    launchctl(
+        layout,
+        &["print".into(), format!("{}/{OLD_LABEL}", layout.domain)],
+    )
+    .is_ok()
+}
+
+/// Copy `from` to `to` through a temporary file beside it, so a crash never
+/// leaves half a plist that a rerun would trust.
+fn copy_whole(from: &Path, to: &Path) -> io::Result<()> {
+    let staging = to.with_extension(format!("plist.{}.tmp", std::process::id()));
+    std::fs::copy(from, &staging)?;
+    std::fs::rename(&staging, to)
 }
 
 /// Boot relais's job out and set its plist aside. The plist is copied
-/// before anything is removed, so a revert can always put it back. A job
-/// launchd does not know is fine: the plist alone is removed.
+/// before anything is removed, so a revert can always put it back; it is
+/// removed only once launchd no longer knows the job.
 pub(crate) fn remove_launchd(layout: &Layout) -> io::Result<()> {
     if layout.plist.is_file() && !layout.saved_plist.is_file() {
-        std::fs::copy(&layout.plist, &layout.saved_plist)?;
+        copy_whole(&layout.plist, &layout.saved_plist)?;
     }
-    if layout.plist.is_file() {
-        launchctl(
+    if job_loaded(layout) {
+        let booted = launchctl(
             layout,
             &["bootout".into(), format!("{}/{OLD_LABEL}", layout.domain)],
-        )?;
+        );
+        if job_loaded(layout) {
+            return Err(booted.err().unwrap_or_else(|| {
+                io::Error::other(format!("{OLD_LABEL} is still loaded after bootout"))
+            }));
+        }
+    }
+    if layout.plist.is_file() {
         std::fs::remove_file(&layout.plist)?;
     }
     Ok(())
 }
 
-/// Put relais's plist back and bootstrap its job.
+/// Put relais's plist back and bootstrap its job, unless launchd already
+/// knows it (a revert stopped after the bootstrap).
 pub(crate) fn restore_launchd(layout: &Layout) -> io::Result<()> {
     if layout.saved_plist.is_file() {
         if let Some(parent) = layout.plist.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        std::fs::copy(&layout.saved_plist, &layout.plist)?;
-        let status = launchctl(
-            layout,
-            &[
-                "bootstrap".into(),
-                layout.domain.clone(),
-                layout.plist.display().to_string(),
-            ],
-        )?;
-        if !status.success() {
-            return Err(io::Error::other(format!(
-                "launchctl bootstrap {} {} ended {status}",
-                layout.domain,
-                layout.plist.display()
-            )));
+        copy_whole(&layout.saved_plist, &layout.plist)?;
+        if !job_loaded(layout) {
+            launchctl(
+                layout,
+                &[
+                    "bootstrap".into(),
+                    layout.domain.clone(),
+                    layout.plist.display().to_string(),
+                ],
+            )?;
         }
         std::fs::remove_file(&layout.saved_plist)?;
     }

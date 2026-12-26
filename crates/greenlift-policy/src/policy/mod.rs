@@ -370,7 +370,7 @@ keys = ["output.contract"]
     }
 
     fn identity() -> RepoIdentity {
-        RepoIdentity::origin("git@example.invalid:me/greenlift.git")
+        RepoIdentity::origin("git@example.invalid:me/relais.git")
     }
 
     fn grant_for(policy: &RepoPolicy) -> String {
@@ -899,18 +899,15 @@ keys = ["output.contract"]
         );
         // A repository with no origin is still identified, by its
         // common git directory.
-        let no_origin = RepoIdentity::common_dir(std::path::Path::new("/repos/greenlift/.git"));
+        let no_origin = RepoIdentity::common_dir(std::path::Path::new("/repos/relais/.git"));
         assert_ne!(
             grant_key(&repo.authority_hash(), &no_origin),
             grant_key(&repo.authority_hash(), &identity())
         );
-        assert_eq!(no_origin.label(), "/repos/greenlift/.git");
-        assert_eq!(no_origin.to_string(), "/repos/greenlift/.git (no origin)");
-        assert_eq!(identity().label(), "git@example.invalid:me/greenlift.git");
-        assert_eq!(
-            identity().to_string(),
-            "git@example.invalid:me/greenlift.git"
-        );
+        assert_eq!(no_origin.label(), "/repos/relais/.git");
+        assert_eq!(no_origin.to_string(), "/repos/relais/.git (no origin)");
+        assert_eq!(identity().label(), "git@example.invalid:me/relais.git");
+        assert_eq!(identity().to_string(), "git@example.invalid:me/relais.git");
     }
 
     /// The identity's serialized shape is hashed into every grant key,
@@ -922,7 +919,7 @@ keys = ["output.contract"]
     fn the_grant_key_shape_is_pinned() {
         assert_eq!(
             serde_json::to_value(identity()).expect("serializes"),
-            serde_json::json!({ "origin": "git@example.invalid:me/greenlift.git" })
+            serde_json::json!({ "origin": "git@example.invalid:me/relais.git" })
         );
         assert_eq!(
             serde_json::to_value(RepoIdentity::common_dir(std::path::Path::new("/r/.git")))
@@ -986,9 +983,7 @@ keys = ["output.contract"]
             .find(|b| b.code == BlockCode::MissingTrustGrant)
             .expect("blocked on the grant");
         assert!(blocker.detail.contains(&a.grant_key), "{}", blocker.detail);
-        assert!(blocker
-            .detail
-            .contains("git@example.invalid:me/greenlift.git"));
+        assert!(blocker.detail.contains("git@example.invalid:me/relais.git"));
     }
 
     /// P7 and P10 at the machine boundary: a ceiling is a non-negative
@@ -1049,14 +1044,14 @@ keys = ["output.contract"]
         let both = MachineSettings::from_toml_str(&machine_toml(
             "[trust.\"a\"]\ngranted_at = \"2026-09-18\"\nreviewed_by = \"me\"\n\
              [trust.\"b\"]\ngranted_at = \"2026-09-18T10:00:00+02:00\"\nreviewed_by = \"me\"\n\
-             repo = \"git@example.invalid:me/greenlift.git\"\n",
+             repo = \"git@example.invalid:me/relais.git\"\n",
         ))
         .expect("parses");
         assert!(both.trust["a"].granted_at().is_ok());
         assert!(both.trust["b"].granted_at().is_ok());
         assert_eq!(
             both.trust["b"].repo.as_deref(),
-            Some("git@example.invalid:me/greenlift.git")
+            Some("git@example.invalid:me/relais.git")
         );
     }
 

@@ -1185,7 +1185,7 @@ fn a_refusal_line_names_no_survey_command() {
         said(&refused(Refusal::Bare)).as_deref(),
         Some(
             "greenlift: GREENHARNESS_HOST_SLOT=held:9-0 names no live lease (bare); queueing\n  \
-             its holder predates greengate 6.0 or greenlift 0.96"
+             its holder predates greengate 6.0 or relais 0.96"
         )
     );
 }

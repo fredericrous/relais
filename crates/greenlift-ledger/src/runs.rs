@@ -769,6 +769,21 @@ impl Ledger {
         status.map(|s| parse_state(&s)).transpose()
     }
 
+    /// Every repository a run was recorded in, once each, sorted: what
+    /// `greenlift migrate` renames run refs in.
+    pub fn repo_paths(&self) -> Result<Vec<std::path::PathBuf>> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT DISTINCT repo_path FROM runs ORDER BY repo_path")
+            .db()?;
+        let rows = statement
+            .query_map([], |row| row.get::<_, String>(0))
+            .db()?
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .db()?;
+        Ok(rows.into_iter().map(std::path::PathBuf::from).collect())
+    }
+
     /// Every run that has not reached a terminal state, with its state. A
     /// row whose status this binary cannot read is skipped, not fatal: one
     /// bad row must not stop the reap sweep for every other run.

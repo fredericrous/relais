@@ -410,17 +410,17 @@ mod tests {
         assert_eq!(tests.len(), 3);
         assert_eq!(
             tests.get(
-                "greenlift::acceptance::tests::a_bare_string_parses_and_is_mandatory_with_no_evidence"
+                "relais::acceptance::tests::a_bare_string_parses_and_is_mandatory_with_no_evidence"
             ),
             Some(&TestOutcome::Passed)
         );
         assert_eq!(
-            tests.get("greenlift::verify::tests::a_named_check_is_met_when_it_succeeded"),
+            tests.get("relais::verify::tests::a_named_check_is_met_when_it_succeeded"),
             Some(&TestOutcome::Passed),
             "a CDATA child does not disturb the testcase"
         );
         assert_eq!(
-            tests.get("greenlift::verify::tests::a_flaky_test_passes_on_retry"),
+            tests.get("relais::verify::tests::a_flaky_test_passes_on_retry"),
             Some(&TestOutcome::Passed),
             "a flakyFailure is an attempt before a pass"
         );

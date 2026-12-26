@@ -1290,7 +1290,7 @@ mod tests {
             "{after}"
         );
         assert!(!after.contains("relais:begin"), "{after}");
-        std::fs::remove_dir_all(&dir).ok();
+        std::fs::remove_dir_all(&dir).ok(); // scratch dir cleanup; a leftover temp dir is harmless
     }
 
     #[test]

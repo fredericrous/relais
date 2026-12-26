@@ -70,6 +70,12 @@ if ($Version -eq 'latest') {
     }
 }
 $v = $Version -replace '^v', ''
+# Releases before 0.126.0 shipped as relais, under relais's archive names:
+# this installer cannot fetch them.
+$parts = $v.Split('.')
+if ($parts.Count -ge 2 -and [int]$parts[0] -eq 0 -and [int]$parts[1] -lt 126) {
+    Fail "v$v predates the rename and ships as relais: use https://raw.githubusercontent.com/$Repo/v$v/install/install.ps1"
+}
 
 $name = "greenlift-$v-$target"
 $base = "https://github.com/$Repo/releases/download/v$v"

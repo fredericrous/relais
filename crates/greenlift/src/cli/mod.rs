@@ -604,7 +604,7 @@ pub(crate) enum Command {
         revert: Option<Vec<String>>,
         /// A checkout whose `refs/relais/*` move too, beside those the
         /// ledger's runs name (repeatable)
-        #[arg(long = "repo", value_name = "PATH")]
+        #[arg(long = "repo", value_name = "PATH", conflicts_with = "revert")]
         repos: Vec<std::path::PathBuf>,
     },
     /// The orchestrator's kill switch (ticket t23): `stop` halts every
@@ -2558,29 +2558,23 @@ pub(crate) fn main() {
 }
 
 /// The `migrate` command: the CLI's writers around [`greenlift::migrate::run`].
-fn migrate_command(
-    dry_run: bool,
-    revert: Option<Vec<String>>,
-    repos: Vec<std::path::PathBuf>,
-) -> Result<CliOutcome, CliError> {
+fn migrate_command(request: greenlift::migrate::Request) -> Result<CliOutcome, CliError> {
     struct Writers;
     impl greenlift::migrate::Sink for Writers {
         fn out(&mut self, line: &str) {
             ctx::quiet_stdout(format_args!("{line}"), ctx::LineEnd::Newline);
         }
         fn err(&mut self, line: &str) {
-            eprintln!("{line}");
+            use std::io::Write;
+            // A closed stderr has no reader left to tell; the migration
+            // goes on and its exit code still says how it ended.
+            let _ = writeln!(std::io::stderr(), "{line}");
         }
     }
     let home = greenlift_core::paths::home_dir().map_err(|e| CliError::Usage {
         detail: e.to_string(),
     })?;
     let layout = greenlift::migrate::Layout::under(&home);
-    let request = greenlift::migrate::Request {
-        dry_run,
-        revert,
-        repos,
-    };
     let ended = greenlift::migrate::run(
         &layout,
         &request,
@@ -2892,7 +2886,17 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
             dry_run,
             revert,
             repos,
-        } => migrate_command(dry_run, revert, repos),
+        } => migrate_command(greenlift::migrate::Request {
+            mode: if dry_run {
+                greenlift::migrate::Mode::DryRun
+            } else {
+                greenlift::migrate::Mode::Apply
+            },
+            action: match revert {
+                Some(steps) => greenlift::migrate::Action::Revert { steps },
+                None => greenlift::migrate::Action::Migrate { repos },
+            },
+        }),
         Command::Slots {
             once,
             ascii,

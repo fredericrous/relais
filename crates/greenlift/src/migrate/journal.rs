@@ -36,17 +36,28 @@ pub(crate) struct Journal {
 }
 
 impl Journal {
-    /// The journal at `path`; an absent file is an empty journal.
+    /// The journal at `path`; an absent file is an empty journal. A step
+    /// name this binary does not know makes the whole journal unreadable,
+    /// so no later step acts on a guess.
     pub(crate) fn load(path: &Path) -> io::Result<Self> {
-        match std::fs::read_to_string(path) {
-            Ok(text) => serde_json::from_str(&text).map_err(|error| {
-                io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("{}: {error}", path.display()),
-                )
-            }),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(error) => Err(error),
+        let invalid = |why: String| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("{}: {why}", path.display()),
+            )
+        };
+        let journal: Self = match std::fs::read_to_string(path) {
+            Ok(text) => serde_json::from_str(&text).map_err(|error| invalid(error.to_string()))?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(error) => return Err(error),
+        };
+        match journal
+            .entries
+            .iter()
+            .find(|entry| super::Step::parse(&entry.step).is_none())
+        {
+            Some(entry) => Err(invalid(format!("unknown step `{}`", entry.step))),
+            None => Ok(journal),
         }
     }
 
