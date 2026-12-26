@@ -4245,8 +4245,9 @@ mod tests {
         assert_ne!(row, HELD_S1);
         // A failed launch writes nothing, so seed what the pass would leave.
         let seed = |state: &Path| {
-            let text = serde_json::to_string(&released_hold()).expect("serialise");
-            std::fs::write(state.join("events.json"), text).expect("events.json");
+            released_hold()
+                .write(&state.join("events.json"))
+                .expect("events.json");
         };
         let seen = release_pass(
             "release-same-second",

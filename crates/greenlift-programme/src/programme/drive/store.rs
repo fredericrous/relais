@@ -214,8 +214,8 @@ impl Store {
 
     /// Whether a release of `ticket` covers the launch of `session` started
     /// at `launched_at`: it started before the release, or in the release's
-    /// second with an event already held for `session`, so it ended and was
-    /// judged before the release. A launch with no time is an old record, so
+    /// second with an event already held for `session`, so a pass saw it end
+    /// before the release. A launch with no time is an old record, so
     /// it is covered.
     pub fn covers(&self, ticket: &str, launched_at: Option<i64>, session: &str) -> bool {
         self.released.get(ticket).is_some_and(|released| {

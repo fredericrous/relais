@@ -94,12 +94,13 @@ impl Pass<'_> {
             self.listed.insert(row.session.clone());
             // A launch a release does not cover is the ticket's next start:
             // the release has done its work (f280). Every recorded launch
-            // carries its time; only an unrecorded live claim has none.
-            let after_release = row.launched_at.is_some()
+            // carries its time; only an unrecorded live claim has none. With
+            // no release, the removal finds nothing.
+            let uncovered = row.launched_at.is_some()
                 && !self
                     .events
                     .covers(&row.ticket, row.launched_at, &row.session);
-            if after_release {
+            if uncovered {
                 cleared |= self.events.released.remove(&row.ticket).is_some();
             }
             // Only a held or ended launch is released: a `Done` row's fold runs.
