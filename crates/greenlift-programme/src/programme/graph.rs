@@ -616,14 +616,12 @@ impl Layout {
     /// unless that would push a worked ticket out, and it runs on from there.
     pub fn focus(&self, input: &GraphInput, visible: usize) -> Focus {
         let visible = visible.max(1);
-        let spot = |i: usize| self.placed[i].unwrap_or_default();
-        let position = |i: &usize| (spot(*i).column, spot(*i).row);
         let with_state = |want: fn(NodeState) -> bool| {
-            let mut found: Vec<usize> = (0..input.tickets.len())
-                .filter(|&i| self.placed[i].is_some())
-                .filter(|&i| want(input.state_of(&input.tickets[i])))
+            let mut found: Vec<(usize, Placed)> = self
+                .drawn()
+                .filter(|&(i, _)| want(input.state_of(&input.tickets[i])))
                 .collect();
-            found.sort_by_key(position);
+            found.sort_by_key(|&(_, spot)| (spot.column, spot.row));
             found
         };
         let worked = with_state(|s| matches!(s, NodeState::Worked { .. }));
@@ -633,19 +631,19 @@ impl Layout {
             let unlinked = self.unlinked_from.unwrap_or(usize::MAX);
             with_state(|s| matches!(s, NodeState::Ready))
                 .into_iter()
-                .filter(|&i| spot(i).column < unlinked)
+                .filter(|&(_, spot)| spot.column < unlinked)
                 .take(1)
                 .collect()
         } else {
             worked
         };
-        let Some(&anchor) = followed.first() else {
+        let Some(&(anchor, _)) = followed.first() else {
             return Focus {
                 anchor: None,
                 left: 0,
             };
         };
-        let columns: Vec<usize> = followed.iter().map(|&i| spot(i).column).collect();
+        let columns: Vec<usize> = followed.iter().map(|&(_, spot)| spot.column).collect();
         let first = columns[0];
         let last = columns[columns.len() - 1];
         let span = last - first + 1;
@@ -1677,15 +1675,15 @@ mod tests {
 
     #[test]
     fn a_live_graph_is_centred_and_a_printed_one_starts_at_the_top() {
-        let g = chain(3, &[(2, NodeState::Ready)]);
-        let live = frame_scrolled(&g, 120, 30, GlyphSet::Unicode, live_draw(None))
+        let graph = chain(3, &[(2, NodeState::Ready)]);
+        let live = frame_scrolled(&graph, 120, 30, GlyphSet::Unicode, live_draw(None))
             .expect("lays out")
             .frame
             .to_text();
         let first_node = live.lines().position(|l| l.contains("c0")).expect("c0");
         // 30 rows: header, 22 body rows, summary, panel (5) and footer.
         assert_eq!(first_node, 1 + 21 / 2, "{live}");
-        let printed = text(&g, 120, 30, GlyphSet::Unicode);
+        let printed = text(&graph, 120, 30, GlyphSet::Unicode);
         assert_eq!(printed.lines().position(|l| l.contains("c0")), Some(1));
     }
 
@@ -1701,16 +1699,16 @@ mod tests {
                 &[format!("r{n}").as_str()],
             ));
         }
-        let g = input(tickets);
+        let graph = input(tickets);
         let rows = |body: usize| -> Vec<usize> {
-            let laid = layout(&g, body).expect("lays out");
+            let laid = layout(&graph, body).expect("lays out");
             (0..3)
                 .map(|n| laid.placed[2 * n].expect("drawn").row)
                 .collect()
         };
         assert_eq!(rows(9), [0, 2, 4], "a blank row between chains");
         assert_eq!(rows(4), [0, 1, 2], "no room for the gaps: packed");
-        let laid = layout(&g, 2).expect("lays out");
+        let laid = layout(&graph, 2).expect("lays out");
         assert_eq!(laid.columns, 4, "a column of three spills into two");
     }
 
@@ -1718,32 +1716,32 @@ mod tests {
     fn hiding_leaves_far_closed_work_out_and_keeps_columns_adjacent() {
         // c0..c3 far, c4 near, o5 open: hiding draws c4 and o5 only, in
         // columns 0 and 1, with the lane between them.
-        let g = fold_demo();
-        let on = folded(&g, Folding::On).expect("lays out");
+        let graph = fold_demo();
+        let on = folded(&graph, Folding::On).expect("lays out");
         let drawn: Vec<usize> = on.drawn().map(|(i, _)| i).collect();
         assert_eq!(drawn, [4, 5]);
         assert_eq!(on.columns, 2);
         assert_eq!(on.lanes[0].len(), 1);
         assert!(on.marks[4].is_empty(), "a hidden blocker leaves no mark");
-        let off = folded(&g, Folding::Off).expect("lays out");
+        let off = folded(&graph, Folding::Off).expect("lays out");
         assert_eq!(off.drawn().count(), 6);
-        let live = live_text(&g, 120, 20, GlyphSet::Unicode);
+        let live = live_text(&graph, 120, 20, GlyphSet::Unicode);
         assert!(live.contains("✓5 closed (4 hidden)"), "{live}");
         assert!(live.contains("c show closed"), "{live}");
     }
 
     #[test]
     fn a_programme_with_only_far_closed_work_says_so() {
-        let g = input(vec![
+        let graph = input(vec![
             ticket("a", NodeState::Closed, &[]),
             ticket("b", NodeState::Closed, &["a"]),
         ]);
-        let live = live_text(&g, 80, 20, GlyphSet::Unicode);
+        let live = live_text(&graph, 80, 20, GlyphSet::Unicode);
         assert!(
             live.contains("all 2 tickets closed — c shows them"),
             "{live}"
         );
-        let ascii = live_text(&g, 80, 20, GlyphSet::Ascii);
+        let ascii = live_text(&graph, 80, 20, GlyphSet::Ascii);
         assert!(
             ascii.contains("all 2 tickets closed - c shows them"),
             "{ascii}"
@@ -1775,8 +1773,8 @@ mod tests {
         );
     }
 
-    fn nav_of(g: &GraphInput, selected: Option<&str>) -> Nav {
-        frame_scrolled(g, 200, 30, GlyphSet::Unicode, live_draw(selected))
+    fn nav_of(graph: &GraphInput, selected: Option<&str>) -> Nav {
+        frame_scrolled(graph, 200, 30, GlyphSet::Unicode, live_draw(selected))
             .expect("lays out")
             .nav
             .expect("live nav")
@@ -1785,13 +1783,13 @@ mod tests {
     #[test]
     fn the_cursor_moves_over_every_drawn_node() {
         // a feeds b and c (one column), both feed d.
-        let g = input(vec![
+        let graph = input(vec![
             ticket("a", NodeState::Ready, &[]),
             ticket("b", NodeState::Blocked, &["a"]),
             ticket("c", NodeState::Blocked, &["a"]),
             ticket("d", NodeState::Blocked, &["b", "c"]),
         ]);
-        let nav = nav_of(&g, None);
+        let nav = nav_of(&graph, None);
         assert_eq!(nav.selected.as_deref(), Some("a"), "the anchor is selected");
         let step = |from: &str, to| nav.step(Some(from), to);
         assert_eq!(step("a", Move::Right).as_deref(), Some("b"));
@@ -1812,8 +1810,8 @@ mod tests {
 
     #[test]
     fn the_selection_is_reversed_and_the_window_follows_it() {
-        let g = chain(12, &[(0, WORKED)]);
-        let drawn = frame_scrolled(&g, 100, 30, GlyphSet::Unicode, live_draw(Some("c11")))
+        let graph = chain(12, &[(0, WORKED)]);
+        let drawn = frame_scrolled(&graph, 100, 30, GlyphSet::Unicode, live_draw(Some("c11")))
             .expect("lays out");
         let window = drawn.window.expect("window");
         assert_eq!(
@@ -1836,7 +1834,7 @@ mod tests {
         assert_eq!(row[at].style, Style::Selected(Tint::Plain));
         // A selected worked ticket keeps its green.
         let anchor =
-            frame_scrolled(&g, 100, 30, GlyphSet::Unicode, live_draw(None)).expect("lays out");
+            frame_scrolled(&graph, 100, 30, GlyphSet::Unicode, live_draw(None)).expect("lays out");
         // Row 0 is the header, whose working count is green too.
         let row = &anchor.frame.rows[1..]
             .iter()
@@ -1845,19 +1843,19 @@ mod tests {
         let at = row.iter().position(|c| c.ch == '●').expect("glyph");
         assert_eq!(row[at].style, Style::Selected(Tint::Green));
         // A selected id no longer drawn falls back to the anchor.
-        assert_eq!(nav_of(&g, Some("nope")).selected.as_deref(), Some("c0"));
+        assert_eq!(nav_of(&graph, Some("nope")).selected.as_deref(), Some("c0"));
     }
 
     #[test]
     fn with_no_anchor_the_cursor_opens_on_open_work() {
         // Nothing worked or ready: the closed top-left node is passed over.
-        let g = input(vec![
+        let graph = input(vec![
             ticket("a", NodeState::Closed, &[]),
             ticket("b", NodeState::Held, &[]),
             ticket("c", NodeState::Blocked, &["a"]),
         ]);
         // b, unlinked, sits right of the chains; c is the first open node.
-        assert_eq!(nav_of(&g, None).selected.as_deref(), Some("c"));
+        assert_eq!(nav_of(&graph, None).selected.as_deref(), Some("c"));
     }
 
     #[test]
@@ -1867,28 +1865,50 @@ mod tests {
         assert_eq!(style_of(NodeState::Held), Style::Yellow);
         assert_eq!(style_of(NodeState::Blocked), Style::Plain);
         assert_eq!(style_of(NodeState::Closed), Style::Dim);
+        assert_eq!(node_style(NodeState::Closed, Reach::Far), Style::Faint);
         assert_eq!(
-            node_style(NodeState::Closed, Reach::Far, false),
-            Style::Faint
-        );
-        assert_eq!(
-            node_style(NodeState::Held, Reach::Near, true),
+            selected_style(NodeState::Held),
             Style::Selected(Tint::Yellow)
         );
     }
 
     #[test]
+    fn a_short_header_drops_the_hidden_count_before_the_free_hint() {
+        let mut graph = chain(12, &[(0, WORKED), (1, NodeState::Held)]);
+        graph.slug = "agents-many-nodes".to_string();
+        let text = |width| -> String {
+            header(
+                &graph,
+                width,
+                GlyphSet::Unicode,
+                Follow::Free,
+                Surface::Live,
+                30,
+            )
+            .iter()
+            .map(|cell| cell.ch)
+            .collect()
+        };
+        // Room for the free hint, not for `(30 hidden)` too.
+        let narrow = text(84);
+        assert!(narrow.contains("free · f to follow"), "{narrow}");
+        assert!(!narrow.contains("hidden"), "{narrow}");
+        let wide = text(200);
+        assert!(wide.contains("(30 hidden) free · f to follow"), "{wide}");
+    }
+
+    #[test]
     fn the_panel_names_the_ticket_in_full_and_its_links() {
-        let mut g = input(vec![
+        let mut graph = input(vec![
             ticket("t1-base", NodeState::Closed, &[]),
             ticket("t2-other", NodeState::Ready, &[]),
             ticket("t3-the-one", NodeState::Ready, &["t1-base", "t2-other"]),
             ticket("t4-after", NodeState::Blocked, &["t3-the-one"]),
         ]);
-        g.tickets[2].name =
+        graph.tickets[2].name =
             "a name long enough to need two rows of a forty cell pane to be read".to_string();
         for glyphs in [GlyphSet::Unicode, GlyphSet::Ascii] {
-            let rows = panel(&g, Some(2), 40, glyphs);
+            let rows = panel(&graph, Some(2), 40, glyphs);
             assert_eq!(rows.len(), PANEL_ROWS);
             let text: Vec<String> = rows
                 .iter()
@@ -1900,7 +1920,7 @@ mod tests {
                 "{text:?}"
             );
             let name = format!("{} {}", text[2].trim(), text[3].trim());
-            assert_eq!(name, g.tickets[2].name, "{text:?}");
+            assert_eq!(name, graph.tickets[2].name, "{text:?}");
             assert!(
                 text[4].contains("blocked by:") && text[4].contains("blocks: t4"),
                 "{text:?}"
@@ -1915,15 +1935,15 @@ mod tests {
             }
         }
         // A name past two rows is cut, and the panel keeps its height.
-        g.tickets[2].name = "word ".repeat(40);
-        let rows = panel(&g, Some(2), 40, GlyphSet::Unicode);
+        graph.tickets[2].name = "word ".repeat(40);
+        let rows = panel(&graph, Some(2), 40, GlyphSet::Unicode);
         assert_eq!(rows.len(), PANEL_ROWS);
         let second: String = rows[3].iter().map(|c| c.ch).collect();
         assert!(second.ends_with('…'), "{second}");
         // No panel below 16 rows; one at 16.
-        let short = live_text(&g, 80, 15, GlyphSet::Unicode);
+        let short = live_text(&graph, 80, 15, GlyphSet::Unicode);
         assert!(!short.contains("blocked by:"), "{short}");
-        let tall = live_text(&g, 80, 16, GlyphSet::Unicode);
+        let tall = live_text(&graph, 80, 16, GlyphSet::Unicode);
         assert!(tall.contains("blocked by:"), "{tall}");
         assert_eq!(tall.lines().count(), 16, "{tall}");
     }

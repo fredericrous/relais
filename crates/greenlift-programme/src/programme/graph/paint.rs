@@ -203,14 +203,17 @@ pub(super) fn tint_of(state: NodeState) -> Tint {
     }
 }
 
-/// A far ticket (closed or out of scope) is drawn fainter than a near one;
-/// the selected one in reverse video over its state's colour.
-pub(super) fn node_style(state: NodeState, reach: Reach, selected: bool) -> Style {
-    match (selected, reach) {
-        (true, _) => Style::Selected(tint_of(state)),
-        (false, Reach::Far) => Style::Faint,
-        (false, Reach::Near) => style_of(state),
+/// A far ticket (closed or out of scope) is drawn fainter than a near one.
+pub(super) fn node_style(state: NodeState, reach: Reach) -> Style {
+    match reach {
+        Reach::Far => Style::Faint,
+        Reach::Near => style_of(state),
     }
+}
+
+/// The selected ticket: reverse video over its state's colour.
+pub(super) fn selected_style(state: NodeState) -> Style {
+    Style::Selected(tint_of(state))
 }
 
 /// One node `width` cells wide: glyph, short id, the ids of undrawn
@@ -418,11 +421,24 @@ pub(super) fn header(
             Style::Yellow,
         ));
     }
-    let mut closed_text = format!(" {}{closed} closed", glyphs.status(NodeState::Closed));
+    parts.push((
+        format!(" {}{closed} closed", glyphs.status(NodeState::Closed)),
+        Style::Dim,
+    ));
+    let room = width.saturating_sub(KEYS_HINT.len());
     if hidden > 0 {
-        closed_text.push_str(&format!(" ({hidden} hidden)"));
+        // Dropped first when the row is short: the footer's `c` says it.
+        let hidden_text = format!(" ({hidden} hidden)");
+        let free_cells = if follow == Follow::Free {
+            FREE_HINT_CELLS
+        } else {
+            0
+        };
+        let used: usize = parts.iter().map(|(text, _)| text.chars().count()).sum();
+        if used + hidden_text.chars().count() + free_cells <= room {
+            parts.push((hidden_text, Style::Dim));
+        }
     }
-    parts.push((closed_text, Style::Dim));
     if follow == Follow::Free {
         parts.push((
             match glyphs {
@@ -438,7 +454,6 @@ pub(super) fn header(
         .flat_map(|(text, style)| std::iter::repeat_n(*style, text.chars().count()))
         .collect();
     let text: String = parts.iter().map(|(text, _)| text.as_str()).collect();
-    let room = width.saturating_sub(KEYS_HINT.len());
     let mut row: Vec<Cell> = cut(&text, room, glyphs)
         .chars()
         .zip(styles)
@@ -447,6 +462,9 @@ pub(super) fn header(
     row.extend(cells(KEYS_HINT, Style::Dim));
     row
 }
+
+/// The width of the header's free-view hint, ` free · f to follow`.
+const FREE_HINT_CELLS: usize = 19;
 
 /// The states the edge summary names, most urgent first.
 pub(super) const SUMMARY_STATES: [NodeState; 5] = [
@@ -611,7 +629,11 @@ fn links_line(input: &GraphInput, at: usize, width: usize, glyphs: GlyphSet) -> 
             let id = short_id(&other.id);
             match input.state_of(other) {
                 NodeState::Closed => format!("{}{id}", glyphs.status(NodeState::Closed)),
-                _ => id.to_string(),
+                NodeState::Worked { .. }
+                | NodeState::Ready
+                | NodeState::Held
+                | NodeState::Blocked
+                | NodeState::OutOfScope => id.to_string(),
             }
         })
         .collect();
@@ -788,13 +810,6 @@ pub struct Window {
     pub visible: usize,
 }
 
-impl Window {
-    /// The leftmost column a window may start at.
-    pub fn last_left(&self) -> usize {
-        self.columns.saturating_sub(self.visible)
-    }
-}
-
 /// How a frame is drawn beyond its pane: where the window sits, where the
 /// frame is shown, whether far closed tickets are hidden and which ticket
 /// the cursor is on.
@@ -951,7 +966,11 @@ pub fn frame_scrolled(
                         state,
                         &laid.marks[i],
                         glyphs,
-                        node_style(state, reach[i], selected == Some(i)),
+                        if selected == Some(i) {
+                            selected_style(state)
+                        } else {
+                            node_style(state, reach[i])
+                        },
                         node_width,
                     ));
                 }

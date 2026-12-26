@@ -307,9 +307,6 @@ impl<'a> Viewer<'a> {
         match load {
             Ok(fresh) => {
                 let ids = view::worked_ids(&fresh.input);
-                if ids != self.worked {
-                    self.view.worked_changed(self.started.elapsed());
-                }
                 let seen = view::Seen::Loaded {
                     worked: !ids.is_empty(),
                 };
@@ -341,7 +338,7 @@ impl<'a> Viewer<'a> {
         };
         // Someone moving the cursor is reading the map: it stays open.
         let now = self.started.elapsed();
-        if self.closing || !self.idle.due(now) || !self.view.quiet(now) {
+        if self.closing || !view::should_close(&self.idle, &self.view, now) {
             return;
         }
         self.closing = true;
@@ -440,5 +437,49 @@ mod tests {
         assert_eq!(rows.len(), 6);
         let last: String = rows[5].iter().map(|cell| cell.ch).collect();
         assert_eq!(last, "no worked ticket to follow");
+    }
+
+    /// The panel's id rule, `─ <id> ───`, names the drawn selection.
+    fn panel_id(rows: &[Vec<graph::Cell>]) -> Option<String> {
+        rows.iter()
+            .map(|row| row.iter().map(|cell| cell.ch).collect::<String>())
+            .find_map(|line| {
+                let rest = line.strip_prefix("─ ")?;
+                Some(rest.split(' ').next()?.to_string())
+            })
+    }
+
+    #[test]
+    fn an_arrow_moves_the_selection_the_next_frame_draws() {
+        use greenlift_programme::programme::graph::{GraphInput, GraphTicket, NodeState};
+        let ticket = |id: &str, state, blocked_by: &[&str]| GraphTicket {
+            id: id.to_string(),
+            name: format!("name of {id}"),
+            state,
+            blocked_by: blocked_by.iter().map(|b| (*b).to_string()).collect(),
+        };
+        let loaded = Loaded {
+            input: GraphInput {
+                slug: "demo".to_string(),
+                paused: false,
+                tickets: vec![
+                    ticket("a", NodeState::Ready, &[]),
+                    ticket("b", NodeState::Blocked, &["a"]),
+                ],
+            },
+            watched: Vec::new(),
+        };
+        let mut view = View::default();
+        let (rows, window, nav) = compose(Some(&loaded), None, &view, (100, 20), GlyphSet::Unicode);
+        assert_eq!(panel_id(&rows).as_deref(), Some("a"), "the anchor");
+        view.press(
+            Key::Right,
+            Duration::from_secs(1),
+            window,
+            nav.as_ref(),
+            false,
+        );
+        let (rows, _, _) = compose(Some(&loaded), None, &view, (100, 20), GlyphSet::Unicode);
+        assert_eq!(panel_id(&rows).as_deref(), Some("b"), "moved right");
     }
 }

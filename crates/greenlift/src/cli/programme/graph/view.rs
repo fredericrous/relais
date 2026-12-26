@@ -11,11 +11,9 @@ use greenlift_programme::programme::render::{Cell, GlyphSet, Style};
 use crate::cli::tui::Key;
 
 /// Without a key for this long a free view, cursor and all, follows the
-/// worked tickets again: long enough to read the detail panel.
+/// worked tickets again, and the pane may close: long enough to read the
+/// detail panel.
 pub(super) const IDLE_FOLLOW: Duration = Duration::from_secs(300);
-/// A change in the worked tickets does not move a view the person touched
-/// this recently.
-pub(super) const KEY_QUIET: Duration = Duration::from_secs(10);
 /// How long a footer notice stays after a key that could not act.
 pub(super) const NOTICE_FOR: Duration = Duration::from_secs(2);
 
@@ -28,14 +26,19 @@ pub(super) enum Step {
     Interrupt,
 }
 
-/// Whether the window follows the worked tickets or the person moved the
-/// cursor, and which ticket the cursor is on.
+/// Where the cursor is: on the followed ticket, or on one the person chose,
+/// with the left column of the window it keeps in view.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Cursor {
+    Following,
+    Free { left: usize, selected: String },
+}
+
+/// The viewer's state between frames: the cursor, the last key, the key
+/// list, the hiding of far closed work and the footer notice.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct View {
-    /// The left column of a free view; `None` follows.
-    free: Option<usize>,
-    /// The ticket the cursor chose; `None` selects the followed one.
-    selected: Option<String>,
+    cursor: Cursor,
     last_key: Option<Duration>,
     help: bool,
     /// Whether far closed tickets are hidden.
@@ -47,8 +50,7 @@ pub(super) struct View {
 impl Default for View {
     fn default() -> Self {
         Self {
-            free: None,
-            selected: None,
+            cursor: Cursor::Following,
             last_key: None,
             help: false,
             fold: Folding::On,
@@ -58,12 +60,20 @@ impl Default for View {
 }
 
 impl View {
+    /// The left column of a free view; `None` follows.
     pub(super) fn free_left(&self) -> Option<usize> {
-        self.free
+        match &self.cursor {
+            Cursor::Following => None,
+            Cursor::Free { left, .. } => Some(*left),
+        }
     }
 
+    /// The ticket the cursor chose; `None` selects the followed one.
     pub(super) fn selected(&self) -> Option<&str> {
-        self.selected.as_deref()
+        match &self.cursor {
+            Cursor::Following => None,
+            Cursor::Free { selected, .. } => Some(selected),
+        }
     }
 
     pub(super) fn help(&self) -> bool {
@@ -100,38 +110,43 @@ impl View {
         let to = match key {
             Key::Quit => return Step::Quit,
             Key::Interrupt => return Step::Interrupt,
-            Key::Fold => {
-                // Hiding is a display choice: it neither pauses follow nor counts as a key.
-                self.fold = match self.fold {
-                    Folding::On => Folding::Off,
-                    Folding::Off => Folding::On,
-                };
-                return Step::Redraw;
-            }
             Key::Up => Some(Move::Up),
             Key::Down => Some(Move::Down),
             Key::Left => Some(Move::Left),
             Key::Right => Some(Move::Right),
             Key::Home => Some(Move::First),
             Key::End => Some(Move::Last),
-            Key::Help | Key::Follow => None,
+            Key::Fold | Key::Help | Key::Follow => None,
         };
+        // Every key but quit counts: someone pressing `c` reads the map too.
         self.last_key = Some(now);
         match (key, to) {
             (Key::Help, _) => self.help = !self.help,
+            // Hiding is a display choice: it leaves the cursor as it is.
+            (Key::Fold, _) => {
+                self.fold = match self.fold {
+                    Folding::On => Folding::Off,
+                    Folding::Off => Folding::On,
+                }
+            }
             (Key::Follow, _) => {
-                self.free = None;
-                self.selected = None;
+                self.cursor = Cursor::Following;
                 if !worked {
                     self.notice = Some(("no worked ticket to follow", now + NOTICE_FOR));
                 }
             }
             (_, Some(to)) => {
                 if let Some(nav) = nav {
-                    match nav.step(self.selected.as_deref(), to) {
-                        Some(id) => {
-                            self.selected = Some(id);
-                            self.free = Some(self.free.or(window.map(|w| w.left)).unwrap_or(0));
+                    // A following cursor sits on the anchor, even when `f`
+                    // came after the last frame was drawn.
+                    let from = match &self.cursor {
+                        Cursor::Free { selected, .. } => Some(selected.as_str()),
+                        Cursor::Following => nav.anchor.as_deref(),
+                    };
+                    match nav.step(from, to) {
+                        Some(selected) => {
+                            let left = self.free_left().or(window.map(|w| w.left)).unwrap_or(0);
+                            self.cursor = Cursor::Free { left, selected };
                         }
                         None => {
                             self.notice = Some(("no ticket that way", now + NOTICE_FOR));
@@ -147,8 +162,8 @@ impl View {
     /// The window a frame drew: a free view keeps the left column the
     /// frame moved to, so the selection stays in view.
     pub(super) fn drawn(&mut self, window: Window) {
-        if self.free.is_some() {
-            self.free = Some(window.left);
+        if let Cursor::Free { left, .. } = &mut self.cursor {
+            *left = window.left;
         }
     }
 
@@ -160,30 +175,18 @@ impl View {
             self.notice = None;
             changed = true;
         }
-        if (self.free.is_some() || self.selected.is_some()) && self.quiet(now) {
-            self.free = None;
-            self.selected = None;
+        if matches!(self.cursor, Cursor::Free { .. }) && self.quiet(now) {
+            self.cursor = Cursor::Following;
             changed = true;
         }
         changed
     }
+}
 
-    /// The set of worked tickets changed: follow again, unless a key came
-    /// within [`KEY_QUIET`] or the cursor chose a ticket, which only `f` or
-    /// the idle return give up. Returns whether the view changed.
-    pub(super) fn worked_changed(&mut self, now: Duration) -> bool {
-        if self.selected.is_some() {
-            return false;
-        }
-        let quiet = self
-            .last_key
-            .is_none_or(|key| now.saturating_sub(key) >= KEY_QUIET);
-        if self.free.is_some() && quiet {
-            self.free = None;
-            return true;
-        }
-        false
-    }
+/// Whether the pane closes itself at `now`: the programme has been idle for
+/// [`IDLE_CLOSE`] and nobody pressed a key for [`IDLE_FOLLOW`].
+pub(super) fn should_close(idle: &IdleClock, view: &View, now: Duration) -> bool {
+    idle.due(now) && view.quiet(now)
 }
 
 /// The ids of the tickets a live session works.
@@ -264,7 +267,7 @@ pub(super) fn overlay(width: usize, height: usize, glyphs: GlyphSet) -> Vec<Vec<
             Style::Plain,
         ),
         (
-            "c             show or hide closed work far from open tickets".to_string(),
+            "c             show/hide old closed work".to_string(),
             Style::Plain,
         ),
         ("?             close this list".to_string(), Style::Plain),
@@ -436,22 +439,18 @@ mod tests {
     }
 
     #[test]
-    fn a_change_in_the_worked_tickets_keeps_a_chosen_selection() {
+    fn f_then_a_move_before_the_next_frame_steps_from_the_anchor() {
         let mut view = View::default();
-        press(&mut view, Key::Right, 100);
-        assert!(!view.worked_changed(secs(111)), "11 s after a move");
-        assert!(!view.worked_changed(secs(130)));
-        assert_eq!(view.selected(), Some("b"));
-        assert!(view.free_left().is_some());
-    }
-
-    #[test]
-    fn a_change_follows_at_once_when_the_view_was_never_touched_by_a_key() {
-        let mut view = View {
-            free: Some(1),
-            ..View::default()
-        };
-        assert!(view.worked_changed(secs(1)));
+        press(&mut view, Key::End, 1);
+        assert_eq!(view.selected(), Some("d"));
+        // The last frame drew d selected; `f` and Down arrive in one chunk.
+        let mut drawn = nav();
+        drawn.selected = Some("d".to_string());
+        view.press(Key::Follow, secs(2), window(), Some(&drawn), true);
+        view.press(Key::Down, secs(3), window(), Some(&drawn), true);
+        assert_eq!(view.selected(), None, "a has nothing below: no move");
+        view.press(Key::Right, secs(4), window(), Some(&drawn), true);
+        assert_eq!(view.selected(), Some("b"), "right of the anchor a");
     }
 
     #[test]
@@ -461,6 +460,20 @@ mod tests {
         press(&mut view, Key::Down, 10);
         assert!(!view.quiet(secs(200)));
         assert!(view.quiet(secs(310)));
+        // `c` counts as a key too.
+        press(&mut view, Key::Fold, 400);
+        assert!(!view.quiet(secs(600)));
+    }
+
+    #[test]
+    fn the_pane_closes_when_idle_and_quiet_and_not_before() {
+        let mut idle = IdleClock::default();
+        let mut view = View::default();
+        idle.observe(secs(0), Seen::Loaded { worked: false });
+        assert!(!should_close(&idle, &view, secs(100)), "idle 100 s");
+        press(&mut view, Key::Fold, 50);
+        assert!(!should_close(&idle, &view, secs(200)), "a key 150 s ago");
+        assert!(should_close(&idle, &view, secs(350)), "idle and quiet");
     }
 
     #[test]
@@ -497,18 +510,18 @@ mod tests {
     }
 
     #[test]
-    fn c_toggles_hiding_and_leaves_the_view_and_last_key_alone() {
+    fn c_toggles_hiding_and_leaves_the_cursor_alone() {
         let mut view = View::default();
         assert_eq!(view.fold(), Folding::On, "hiding by default");
         press(&mut view, Key::Right, 1);
         let before = view.clone();
         assert_eq!(press(&mut view, Key::Fold, 50), Step::Redraw);
         assert_eq!(view.fold(), Folding::Off);
-        assert_eq!(view.free, before.free);
-        assert_eq!(view.selected, before.selected);
-        assert_eq!(view.last_key, before.last_key);
+        assert_eq!(view.cursor, before.cursor);
+        assert_eq!(view.last_key, Some(secs(50)), "c is a key");
         press(&mut view, Key::Fold, 60);
-        assert_eq!(view, before);
+        assert_eq!(view.fold(), Folding::On);
+        assert_eq!(view.cursor, before.cursor);
     }
 
     #[test]

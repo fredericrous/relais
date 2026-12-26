@@ -100,7 +100,7 @@ fn sgr(style: Style, palette: Palette) -> &'static str {
         Style::Selected(Tint::Cyan) if palette == Palette::Colour => "\x1b[7;36m",
         Style::Selected(Tint::Yellow) if palette == Palette::Colour => "\x1b[7;33m",
         Style::Selected(Tint::Green) => "\x1b[1;7m",
-        Style::Selected(_) => "\x1b[7m",
+        Style::Selected(Tint::Plain | Tint::Cyan | Tint::Yellow) => "\x1b[7m",
         Style::Dim => "\x1b[2m",
         Style::Faint if palette == Palette::Colour => "\x1b[2;90m",
         Style::Faint => "\x1b[2m",
