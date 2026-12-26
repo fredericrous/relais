@@ -519,12 +519,19 @@ continued on the existing `prog/` branches.
 
 2026-12-26: folded timely-barn (PR #1400, ADR-0024). Filed none: woolly-yak (release relais and lift the orchestrator stop) covers the stop lift. Its release is cut from main, which carries this fix, so it must be cut after 2193f470. Nothing in Not yet specified or Out of scope changed.
 
+2026-12-26: folded square-donkey (closed, PR #1383; no change in relais). Its leftovers were none. Its background-rehearsal wait is past this map's Destination (greengate's rehearsal policy) and is marked out of scope; nothing filed. Nothing in Not yet specified changed.
+
 ## Not yet specified
 
 None.
 
 ## Out of scope
 
+- [Cap the greenspotter-cli-probe pre-push wait for a host slot](square-donkey-cap-the-greenspotter-cli-probe-pre-push-wait-for.md):
+  no change in relais. The push path already caps the probe's slot wait at
+  `warnSlotWait`. The 96-minute waits were background rehearsals, which hold no
+  push; shortening them is greengate's rehearsal policy, past this map's
+  Destination.
 - A report-only-new-groups change to the `greenspotter-size-tree` gate
   (ADR-0089's signal, `code.size-signals`). f88 did not take it; greenspotter
   follow-up f06 records it as the person's call.
