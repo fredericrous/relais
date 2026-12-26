@@ -339,5 +339,12 @@ fn plan_dir(layout: &Layout, journal: &Journal, step: Step) -> (Option<Step>, Op
     }
     let in_the_way = (!journalled && (new.exists() || steps::is_symlink(&new)))
         .then(|| leftovers::already_there(&step, &old, &new));
-    (Some(step), again.or(in_the_way))
+    // The step's name carries this directory: a lossy one would name another.
+    let unnamable = matches!(&step, Step::OwnerRecords(dir) if dir.to_str().is_none()).then(|| {
+        refusal(
+            format!("{} is not a UTF-8 path", old.display()),
+            "point `CLAUDE_CONFIG_DIR` at a UTF-8 path",
+        )
+    });
+    (Some(step), unnamable.or(again).or(in_the_way))
 }

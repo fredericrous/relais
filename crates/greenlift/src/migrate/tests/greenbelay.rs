@@ -314,14 +314,14 @@ fn a_greenlift_owner_directory_already_there_is_refused_until_moved_aside() {
         lines
             .err
             .iter()
-            .any(|line| line.contains("greenbelay may have written it")
-                && line.contains("merge its records")
+            .any(|line| line.contains("greenbelay may have written")
+                && line.contains("copy its records into")
                 && !line.contains("remove it")),
         "{:?}",
         lines.err
     );
     assert!(!w.layout.journal.exists() && steps::is_real_dir(&w.layout.old_state));
-    std::fs::rename(ticket(&w).join("greenlift"), ticket(&w).join("aside")).expect("aside");
+    run_printed(&w, &lines.err);
     assert_eq!(w.migrate(Mode::Apply).0, Ended::Done);
 }
 
@@ -492,6 +492,32 @@ fn a_failing_git_config_write_fails_the_step_and_a_rerun_finishes_it() {
     std::fs::remove_file(&lock).expect("unlock");
     assert_eq!(w.migrate(Mode::Apply).0, Ended::Done);
     assert_eq!(values(&w, &gitconfig(&w)), [NEW_WORKER]);
+}
+
+#[test]
+fn a_config_gone_after_it_was_journalled_fails_the_step() {
+    let w = world();
+    let file = gitconfig(&w);
+    config_file(&file, &deny(&[WORKER]));
+    let lock = w.home.join(".gitconfig.lock");
+    std::fs::write(&lock, "").expect("lock");
+    assert_eq!(w.migrate(Mode::Apply).0, Ended::StepFailed);
+    std::fs::remove_file(&lock).expect("unlock");
+    std::fs::remove_file(&file).expect("gone");
+    let (ended, lines) = w.migrate(Mode::Apply);
+    assert_ne!(ended, Ended::Done, "{:?}", lines.out);
+}
+
+#[test]
+fn a_relais_glob_that_is_not_utf8_is_refused_and_left_alone() {
+    let w = world();
+    let file = gitconfig(&w);
+    let mut bytes = deny(&[]).into_bytes();
+    bytes.extend_from_slice(b"\tdenyAgents = relais:relais-\xff*\n");
+    std::fs::write(&file, &bytes).expect("config");
+    let (ended, lines) = w.migrate(Mode::Apply);
+    assert_eq!(ended, Ended::Refused, "{:?}", lines.out);
+    assert_eq!(std::fs::read(&file).expect("read"), bytes);
 }
 
 #[test]

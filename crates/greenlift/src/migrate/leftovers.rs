@@ -83,6 +83,17 @@ fn aside(old: &Path) -> PathBuf {
     candidate
 }
 
+/// The fix for a greenlift records directory made before the migration.
+fn merge_records(old: &Path, new: &Path) -> String {
+    format!(
+        "greenbelay may have written {new}: copy its records into {old}, then run `mv {} {}`",
+        shell_word(&new.display().to_string()),
+        shell_word(&aside(new).display().to_string()),
+        new = new.display(),
+        old = old.display(),
+    )
+}
+
 pub(super) fn both_directories(old: &Path, new: &Path) -> Refusal {
     refusal(
         format!(
@@ -115,10 +126,7 @@ pub(super) fn moved_back(old: &Path, step: &Step) -> Refusal {
 pub(super) fn already_there(step: &Step, old: &Path, new: &Path) -> Refusal {
     let cause = format!("{} already exists beside {}", new.display(), old.display());
     let fix = match step {
-        Step::OwnerRecords(_) => format!(
-            "greenbelay may have written it: merge its records into {}, then move it aside",
-            old.display()
-        ),
+        Step::OwnerRecords(_) => merge_records(old, new),
         Step::ConfigDir
         | Step::StateDir
         | Step::Socket
@@ -271,12 +279,12 @@ pub fn not_ready(layout: &Layout) -> Vec<String> {
                 move_again(&step)
             ));
         } else if pending {
-            let first = if matches!(step, Step::OwnerRecords(_)) {
-                "merge its records into the old one, then move it aside"
-            } else {
-                "move that aside first"
-            };
             lines.push(not_migrated(&if new.exists() {
+                let first = if matches!(step, Step::OwnerRecords(_)) {
+                    merge_records(&old, &new)
+                } else {
+                    "move that aside first".into()
+                };
                 format!(
                     "{} (and {} beside it: {first})",
                     old.display(),

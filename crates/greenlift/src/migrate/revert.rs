@@ -1,7 +1,7 @@
 //! `--revert`: undo the recorded steps, newest first.
 
 use super::journal::{Entry, EntryState, Journal};
-use super::plan::{at_work, GREENLIFT};
+use super::plan::{at_work, dirs, GREENLIFT};
 use super::{
     globs, known_gone, leftovers, refuse, shell_word, steps, Ended, Layout, Mode, Sink, Step,
 };
@@ -149,6 +149,9 @@ pub(super) fn revert(
             }
             continue;
         }
+        // A step stopped before its move, or whose directory is already back.
+        let unmoved =
+            dirs(layout, step).is_some_and(|(old, new)| !steps::is_symlink(&old) && !new.exists());
         journal.set(&name, EntryState::RevertIntended, None);
         let result = journal
             .save(&layout.journal)
@@ -160,10 +163,12 @@ pub(super) fn revert(
             });
         match result {
             Ok(lines) => {
-                sink.out(&format!(
-                    "reverted {name}: {}",
+                let what = if unmoved {
+                    "nothing to move back".into()
+                } else {
                     describe_revert(layout, step)
-                ));
+                };
+                sink.out(&format!("reverted {name}: {what}"));
                 for line in lines {
                     sink.out(&line);
                 }

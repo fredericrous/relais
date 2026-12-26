@@ -169,12 +169,22 @@ fn matching(file: &Path, home: &Path, kind: &[&str], pattern: &str) -> io::Resul
     let args: Vec<&OsStr> = args.into_iter().map(OsStr::new).collect();
     let end = config(file, home, &args)?;
     match end.ended {
-        Ended::Exited(0) => Ok(end
-            .stdout
-            .split('\0')
-            .filter_map(|entry| entry.split_once('\n'))
-            .map(|(key, value)| (key.to_string(), value.to_string()))
-            .collect()),
+        Ended::Exited(0) => {
+            let values: Vec<Value> = end
+                .stdout
+                .split('\0')
+                .filter_map(|entry| entry.split_once('\n'))
+                .map(|(key, value)| (key.to_string(), value.to_string()))
+                .collect();
+            // A lossy value matches nothing under `--fixed-value`, so a
+            // rewrite of it would add the new one and leave the old.
+            if values.iter().any(|(_, value)| {
+                value.contains(char::REPLACEMENT_CHARACTER) && renamed(value).is_some()
+            }) {
+                return Err(io::Error::other("a relais glob in it is not UTF-8"));
+            }
+            Ok(values)
+        }
         // No key matched.
         Ended::Exited(1) => Ok(Vec::new()),
         _ => Err(failed(file, &end)),
@@ -295,7 +305,8 @@ fn replace(
 
 /// Rewrite each recorded value still in `file`.
 pub(super) fn apply(file: &Path, home: &Path, records: &[Glob]) -> io::Result<()> {
-    let mut values = read(file, home)?;
+    // A file gone since it was journalled is not one that was rewritten.
+    let mut values = read_existing(file, home)?;
     for glob in records {
         let Some(new) = renamed(&glob.old) else {
             continue;
