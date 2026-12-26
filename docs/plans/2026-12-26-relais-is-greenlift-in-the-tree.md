@@ -244,6 +244,13 @@ the merge at once; a failed release is fixed forward.
 | focused rerun | `cargo nextest run --workspace` on the migrate, install, policy, report, recipe, plugin-install, repos, launch, plugin-test, transitions, decision-label, paths, doctor, workspace, holdout and fingerprint tests, after the review fixes | pass | 435 of 435, then 115 of 115 for migrate, install and doctor after the Delta's fixes; the full suite runs in CI on the pushed tree |
 | crash points | unit tests that leave the disk as a kill would | a rerun finishes, a revert still undoes | stopped between rename and symlink: finished; stopped after the ref transaction: the intent held every name, the revert moved them back |
 
+## Implementation review
+
+- implementation-review (opus): approve-with-changes ×4 (round 1, Delta, two confirming); fixed the refs-intent crash gap, unbounded commands, swallowed launchctl errors, flag args, vanished worktrees; deliberate: no unmigrated refusal (Decision log). ~530k tokens.
+- backend, lang:rust, unix, tui (sonnet): approve-with-changes, then resolved on the Delta and its confirmation; fixed resume checks, same-sha refs, retry commands, revert wording, closed-pipe writes.
+- platform (sonnet): approve after the confirmation (installer pins, ps1 notice, tap off). architect (sonnet): approve-with-changes, its high finding (refs keyed by worktree path) fixed and confirmed.
+- deliberate: wording, after the Delta: the in-place-marker hint names the common `.git` directory, the `known_gone` comment overstates the unmounted-volume case, `run` prints the journal path twice; rename-only lines the candidates flag (banners, discards, `result` names) predate the branch. All left to a follow-up.
+
 ## Decision log
 
 - 2026-12-26 — this repository keeps its committed `relais.toml` until the
