@@ -1,11 +1,13 @@
 //! The plan's Verification table for bump waits, over the walk and the
 //! pass's finish with a fake greenlift.
 
+use super::super::cause::StoppedBy;
 use super::super::releases::Held;
 use super::super::tests::open_places;
 use super::super::ClusterLauncher;
 use super::super::{queue, Dues, Greenlift, PassBudget, PassCluster, PassDisk, Ran, Ranks, Report};
 use super::*;
+use crate::cli::ctx::StartSwitch;
 use greenlift_core::test_support::{short_temp_dir, TempDir};
 use greenlift_programme::programme::disk_floor;
 use greenlift_programme::programme::drive::{Event, Store};
@@ -237,7 +239,8 @@ impl Scene {
             .map(|(map, report)| self.pass(&gate, map, report))
             .collect();
         let mut borrowed: Vec<&mut Pass<'_>> = passes.iter_mut().collect();
-        let walked = queue::start_in_order(&mut borrowed, &[]);
+        let switch = StartSwitch::local(&self.state);
+        let walked = queue::start_in_order(&mut borrowed, &[], &switch);
         assert!(walked.failures.iter().all(Option::is_none));
         for pass in &mut passes {
             pass.finish(Path::new("")).expect("finish");
@@ -527,7 +530,7 @@ fn every_other_reason_is_recorded_by_its_word() {
         );
     }
     assert_eq!(recorded(&|pass| pass.note_scope_tripped()), Reason::Scope);
-    for halt in [Halt::Stopped, Halt::Interrupted] {
+    for halt in [Halt::Stopped(StoppedBy::Node), Halt::Interrupted] {
         let word = recorded(&|pass| pass.note_walk_end(0, Some(halt)));
         assert_eq!(word, halt.cause().reason);
     }

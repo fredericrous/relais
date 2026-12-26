@@ -19,6 +19,8 @@ use super::{
     claim_io, claim_store, claim_target, now_unix, print_stdout, CliError, CliOutcome, Format,
     Loaded,
 };
+use crate::cli::ctx::StartSwitch;
+use greenlift::shared_state::switch::Mirror;
 use greenlift_programme::programme::session_state;
 
 mod actor;
@@ -341,8 +343,18 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
     }
     // The kill switch (t23): the day's spend is measured and the ceiling
     // tripped before any resume, so a trip this tick holds this tick's resumes.
-    crate::cli::orchestrator::tick_budget(&state_dir, crate::cli::ctx::load_price_table);
-    let stop = greenlift_programme::programme::orchestrator::stopped(&state_dir);
+    let shared = crate::cli::ctx::shared_state();
+    match &shared {
+        Ok(state) => crate::cli::orchestrator::tick_budget(
+            &state_dir,
+            &crate::cli::ctx::fleet_switch(std::sync::Arc::clone(state)),
+            crate::cli::ctx::load_price_table,
+        ),
+        Err(error) => {
+            eprintln!("greenlift: daily spend unread, no budget step this tick: {error}");
+        }
+    }
+    let stop = StartSwitch::new(shared.as_ref(), &state_dir, Mirror::Write).stopped();
     if args.resume {
         skip_summary(&state_dir, &dead_sessions(&listed), stop.as_ref());
     }
@@ -515,9 +527,10 @@ fn skip_summary(
     }
     if let (Some(stop), false) = (stop, held.is_empty()) {
         eprintln!(
-            "skipped {} dead driver(s): orchestrator stopped ({}); lift with: greenlift orchestrator start",
+            "skipped {} dead driver(s): orchestrator stopped ({}); {}",
             held.len(),
-            stop.source.word()
+            stop.source.word(),
+            stop.hint()
         );
     }
     // A marker that cannot be written only repeats the line next tick: say so.

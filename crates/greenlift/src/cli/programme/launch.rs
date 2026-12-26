@@ -4,6 +4,8 @@
 //! read live in [`greenlift_programme::programme::launch`]; this file holds the claim
 //! steps and what the command prints.
 
+use crate::cli::ctx::StartSwitch;
+use greenlift::shared_state::switch::Mirror;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -302,14 +304,14 @@ fn forget_record(launches: &Path, session: &str) {
 }
 
 /// The kill switch's refusal, said, when it is set.
-fn stopped_refusal(state_dir: &Path) -> Option<CliOutcome> {
-    let stop = greenlift_programme::programme::orchestrator::stopped(state_dir)?;
+fn stopped_refusal(switch: &StartSwitch) -> Option<CliOutcome> {
+    let stop = switch.stopped()?;
     eprintln!(
         "orchestrator stopped ({}): {}",
         stop.source.word(),
         stop.reason
     );
-    eprintln!("lift with: greenlift orchestrator start");
+    eprintln!("{}", stop.hint());
     Some(CliOutcome::Blocked)
 }
 
@@ -559,7 +561,9 @@ fn launch(args: &LaunchArgs<'_>, cap: HostCap) -> Result<CliOutcome, CliError> {
     }
     // The kill switch (t23): refused before the claim moves, so the driver
     // still holds the ticket and reports the refusal, and nothing starts.
-    if let Some(refused) = stopped_refusal(&state_dir) {
+    let shared = shared_state();
+    let switch = StartSwitch::new(shared.as_ref(), &state_dir, Mirror::Write);
+    if let Some(refused) = stopped_refusal(&switch) {
         return Ok(refused);
     }
     let mut target = Target {
@@ -574,7 +578,7 @@ fn launch(args: &LaunchArgs<'_>, cap: HostCap) -> Result<CliOutcome, CliError> {
         driver,
         store,
         state,
-        shared: shared_state()?,
+        shared: shared?,
         place,
         claimed_at: None,
         root: programme.repo_dir.clone(),
@@ -642,7 +646,7 @@ fn launch(args: &LaunchArgs<'_>, cap: HostCap) -> Result<CliOutcome, CliError> {
             return Err(not_open(&target.repo, slug, id, &programme_dir));
         }
     }
-    if let Some(refused) = stopped_refusal(&state_dir) {
+    if let Some(refused) = stopped_refusal(&switch) {
         return Ok(refused);
     }
     // Read again: the record and the claim date the start, not the wait.

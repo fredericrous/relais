@@ -111,6 +111,9 @@ pub struct Deployment {
     /// The UTC day's budget on real spend; 0 and unread on notional, whose
     /// figures are [`Deployment::windows`].
     pub budget_micros: i64,
+    /// The budget a billed node's environment states and that parses;
+    /// `None` when it states none, and on notional.
+    pub stated_micros: Option<i64>,
     /// The subscription's limits; `Some` exactly on notional.
     pub windows: Option<Windows>,
     /// A line to print once a day: an environment value that did not parse.
@@ -166,15 +169,20 @@ pub fn deployment(env: &dyn Fn(&str) -> Option<String>) -> Deployment {
             billing,
             inferred,
             budget_micros: 0,
+            stated_micros: None,
             windows: Some(windows),
             warnings,
         };
     }
     let default = DEFAULT_REAL_MICROS;
+    let mut stated_micros = None;
     let budget_micros = match raw {
         None => default,
         Some(text) => match text.trim().parse::<i64>() {
-            Ok(micros) if micros >= 0 => micros,
+            Ok(micros) if micros >= 0 => {
+                stated_micros = Some(micros);
+                micros
+            }
             _ => {
                 warnings.push(format!(
                     "greenlift: warning: {name}=\"{}\" is not a number of micro-USD; using {default} (USD {:.2})",
@@ -189,6 +197,7 @@ pub fn deployment(env: &dyn Fn(&str) -> Option<String>) -> Deployment {
         billing,
         inferred,
         budget_micros,
+        stated_micros,
         windows: None,
         warnings,
     }
@@ -840,11 +849,13 @@ mod tests {
             (LEGACY_BUDGET_ENV, "7"),
         ]));
         assert_eq!(both.budget_micros, 5);
+        assert_eq!(both.stated_micros, Some(5));
         let old = deployment(&env_of(&[(SPEND_ENV, "real"), (LEGACY_BUDGET_ENV, "7")]));
         assert_eq!(old.budget_micros, 7);
         let typo = deployment(&env_of(&[(SPEND_ENV, "real"), (BUDGET_ENV, "25usd")]));
         assert_eq!(typo.budget_micros, DEFAULT_REAL_MICROS);
         assert!(typo.warnings[0].contains(BUDGET_ENV));
+        assert_eq!(typo.stated_micros, None, "a typo states nothing");
     }
 
     #[test]
@@ -880,6 +891,7 @@ mod tests {
                 billing,
                 inferred: true,
                 budget_micros: i64::MAX,
+                stated_micros: None,
                 windows: None,
                 warnings: Vec::new(),
             };
