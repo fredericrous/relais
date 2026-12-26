@@ -394,15 +394,18 @@ pub(super) fn header(
             NodeState::Blocked | NodeState::OutOfScope => {}
         }
     }
-    let mut slug = input.slug.clone();
+    // The state after the name is its own part: a short row cuts the name
+    // and keeps `paused` and `idle`.
+    let mut state = String::new();
     if input.paused {
-        slug.push_str(" paused");
+        state.push_str(" paused");
     }
     if working == 0 && surface == Surface::Live {
-        slug.push_str(" idle");
+        state.push_str(" idle");
     }
     let mut parts: Vec<(String, Style)> = vec![
-        (slug, Style::Bold),
+        (input.slug.clone(), Style::Bold),
+        (state, Style::Bold),
         (
             format!(
                 " {}{working} working",
@@ -822,7 +825,7 @@ pub struct Draw<'a> {
     pub surface: Surface,
     pub fold: Folding,
     /// The ticket the cursor chose; `None`, or one not drawn, falls back to
-    /// the followed ticket, else the first drawn one.
+    /// the followed ticket, else the first open drawn one.
     pub selected: Option<&'a str>,
 }
 

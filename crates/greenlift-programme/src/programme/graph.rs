@@ -1897,9 +1897,9 @@ mod tests {
                 .collect(),
         );
         graph.slug = "agents-many-nodes".to_string();
-        let text = |width| -> String {
+        let text = |graph: &GraphInput, width| -> String {
             header(
-                &graph,
+                graph,
                 width,
                 GlyphSet::Unicode,
                 Follow::Free,
@@ -1910,14 +1910,20 @@ mod tests {
             .map(|cell| cell.ch)
             .collect()
         };
-        let narrow = text(80);
+        let narrow = text(&graph, 80);
         assert!(narrow.contains("free · f to follow ? keys"), "{narrow}");
         assert!(!narrow.contains("hidden"), "{narrow}");
         assert!(narrow.starts_with("agents-many-… ●2 working"), "{narrow}");
         assert_eq!(narrow.chars().count(), 80, "{narrow}");
-        let wide = text(200);
+        let wide = text(&graph, 200);
         assert!(wide.starts_with("agents-many-nodes ●2 working"), "{wide}");
         assert!(wide.contains("(30 hidden) free · f to follow"), "{wide}");
+        // A paused map keeps saying so: only the name is cut.
+        graph.paused = true;
+        let paused = text(&graph, 80);
+        assert!(paused.contains("… paused ●2 working"), "{paused}");
+        assert!(paused.contains("free · f to follow ? keys"), "{paused}");
+        assert_eq!(paused.chars().count(), 80, "{paused}");
     }
 
     #[test]
