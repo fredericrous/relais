@@ -20,8 +20,10 @@
 #
 # The `failing tests rust`, `failing tests js` and `main-tests labels` snippets
 # come from greengate v6.26.0 (templates/ci/github/rust.yaml and js.yaml), and
-# so do the cache pins and keys. They are compared by hand when either side
-# changes, because `greengate ci-snippets` does not read actions.
+# so do the cache pins. They are compared by hand when either side changes,
+# because `greengate ci-snippets` does not read actions. The cache key adds the
+# run attempt to the template's: a cache entry is never overwritten, so without
+# it a re-run that turns a commit green would leave the red list as baseline.
 name: main-tests
 description: One greensummit/main-tests commit status from the test legs of a push to main.
 
@@ -165,7 +167,7 @@ runs:
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: .ci/baseline
-        key: rnd-main-failures-${{ github.sha }}
+        key: rnd-main-failures-${{ github.sha }}-${{ github.run_attempt }}
         restore-keys: rnd-main-failures-
 
     - id: label
@@ -326,7 +328,7 @@ runs:
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: .ci/baseline
-        key: rnd-main-failures-${{ github.sha }}
+        key: rnd-main-failures-${{ github.sha }}-${{ github.run_attempt }}
 
     # Always posted, so main never keeps a stale or missing status.
     - name: greensummit/main-tests
@@ -337,6 +339,7 @@ runs:
         EXTRACT_OUTCOME: ${{ steps.extract.outcome }}
         JOIN_OUTCOME: ${{ steps.join.outcome }}
         LABEL_OUTCOME: ${{ steps.label.outcome }}
+        SAVE_OUTCOME: ${{ steps.save.outcome }} # skipped when there is nothing to save
         RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       run: |
         set -euo pipefail
@@ -348,6 +351,8 @@ runs:
           missing="join $JOIN_OUTCOME"
         elif [ "$LABEL_OUTCOME" != success ]; then
           missing="label $LABEL_OUTCOME"
+        elif [ "$SAVE_OUTCOME" = failure ]; then
+          missing="save $SAVE_OUTCOME"
         fi
         if [ -n "$missing" ]; then
           printf '{"state":"failure","context":"greensummit/main-tests","description":"no status computed (%s)"}' \

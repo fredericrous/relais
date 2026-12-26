@@ -51,7 +51,7 @@ def action_steps():
                 lines.append(line[8:])
             run = "\n".join(lines).rstrip() + "\n"
         steps.append({"id": ident and ident.group(1), "if": condition and condition.group(1),
-                      "coe": "\n      continue-on-error: true\n" in chunk,
+                      "continues_on_error": "\n      continue-on-error: true\n" in chunk,
                       "run": run, "text": chunk})
     return steps
 
@@ -69,10 +69,10 @@ class Workspace(unittest.TestCase):
     def path(self, *parts):
         return os.path.join(self.root, *parts)
 
-    def write(self, name, data):
+    def write(self, name, content):
         os.makedirs(os.path.dirname(self.path(name)), exist_ok=True)
         with open(self.path(name), "wb") as f:
-            f.write(data.encode() if isinstance(data, str) else data)
+            f.write(content.encode() if isinstance(content, str) else content)
 
     def read(self, name):
         with open(self.path(name), "rb") as f:
@@ -86,8 +86,8 @@ class Workspace(unittest.TestCase):
         if failing is not None:
             self.write(f"{directory}/failing.txt", "".join(i + "\n" for i in failing))
         names = {"log": "test.log", "report": "test-report.json"}
-        for key, data in files.items():
-            self.write(f"{directory}/{names[key]}", data)
+        for key, content in files.items():
+            self.write(f"{directory}/{names[key]}", content)
 
     def env(self, **extra):
         env = dict(os.environ, GITHUB_ACTION_PATH=ACTION,
@@ -153,6 +153,13 @@ class JoinRules(Workspace):
         self.leg("rust", "success", "cancelled")
         self.assertEqual(self.join({"rust": "cancelled"}, "rust"),
                          (["rust: no report"], "cancelled"))
+
+    def test_a_result_that_is_not_an_outcome_is_no_report(self):
+        for tests, job in (("success", ""), ("", "success"), ("passed", "success")):
+            with self.subTest(tests=tests, job=job):
+                self.leg("rust", tests, job)
+                self.assertEqual(self.join({"rust": "failure"}, "rust"),
+                                 (["rust: no report"], "cancelled"))
 
     def test_a_leg_missing_from_the_artifacts(self):
         self.leg("rust-linux")
@@ -236,12 +243,20 @@ class JoinRules(Workspace):
                 self.assertFalse(os.path.exists(self.path(".ci/failing.txt")))
 
 
+    def test_no_github_output_is_a_usage_error(self):
+        env = self.env(JOBS='{"rust": {"result": "success"}}', LEGS="rust")
+        del env["GITHUB_OUTPUT"]
+        done = subprocess.run([sys.executable, JOIN], cwd=self.root, env=env,
+                              capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 2, done.stderr)
+
+
 class Post(Workspace):
     def post(self, code="201", **outcomes):
         self.write("bin/curl", FAKE_CURL)
         os.chmod(self.path("bin/curl"), 0o755)
         env = {"EXTRACT_OUTCOME": "success", "JOIN_OUTCOME": "success",
-               "LABEL_OUTCOME": "success", **outcomes}
+               "LABEL_OUTCOME": "success", "SAVE_OUTCOME": "skipped", **outcomes}
         done = self.run_step(
             "post", PATH=self.path("bin") + os.pathsep + os.environ["PATH"],
             FAKE_CODE=code, TOKEN="s3cret", RUN_URL=RUN_URL, GITHUB_SHA=SHA_1,
@@ -270,7 +285,8 @@ class Post(Workspace):
     def test_names_the_first_step_that_did_not_succeed(self):
         cases = [({"EXTRACT_OUTCOME": "skipped", "JOIN_OUTCOME": "skipped"}, "extract skipped"),
                  ({"JOIN_OUTCOME": "failure", "LABEL_OUTCOME": "skipped"}, "join failure"),
-                 ({"LABEL_OUTCOME": "failure"}, "label failure")]
+                 ({"LABEL_OUTCOME": "failure"}, "label failure"),
+                 ({"SAVE_OUTCOME": "failure"}, "save failure")]
         for outcomes, named in cases:
             with self.subTest(named):
                 self.write(".ci/status.json", '{"state":"success"}')
@@ -324,6 +340,28 @@ class Chain(Workspace):
             self.assertIn(f"still failing since {SHA_1[:7]}: {test}", said)
         self.assertTrue(status["description"].startswith(f"red main since {SHA_1[:7]}:"))
 
+    def test_a_crashed_binary_beside_a_named_failure_is_never_the_baseline(self):
+        # cargo's own words for an abort, LF and CRLF.
+        log = ("     Running tests/a.rs (target/debug/deps/a-b3e9)\n"
+               "test named ... FAILED\n\nerror: test failed, to rerun pass `--test a`\n"
+               "     Running tests/b.rs (target/debug/deps/b-473c)\n\nrunning 1 test\n"
+               "error: test failed, to rerun pass `--test b`\n\nCaused by:\n"
+               "  process didn't exit successfully: `/t/b-473c` (signal: 6, SIGABRT)\n")
+        for text in (log, log.replace("\n", "\r\n")):
+            self.leg("rust", "failure", "failure", log=text)
+            self.chain(SHA_1, {"rust": {"result": "failure"}}, "rust")
+            self.assertEqual(self.read(".ci/failing.txt").splitlines(),
+                             ["rust:a::named", "rust:--test b crashed"])
+            self.assertEqual(self.output("save"), "false")
+
+    def test_three_long_ids_leave_a_readable_status(self):
+        tests = [f"{n}_" + "x" * 140 + f"::ends_{n}" for n in ("one", "two", "three")]
+        self.leg("rust", "failure", "failure",
+                 log="".join(f"test {test} ... FAILED\n" for test in tests))
+        _, status = self.chain(SHA_1, {"rust": {"result": "failure"}}, "rust")
+        self.assertLessEqual(len(status["description"].encode()), 140)
+        self.assertRegex(status["description"], r": rust:[0-9a-f]{8}….*::ends_one \+2 more$")
+
     def test_all_green_is_main_green(self):
         self.leg("rust", log="test a::one ... ok\n")
         self.leg("web", report='{"testResults": []}')
@@ -346,7 +384,7 @@ class Shape(unittest.TestCase):
     def test_every_step_before_the_post_continues_on_error_and_the_post_does_not(self):
         self.assertEqual([s["id"] for s in STEPS[:-1]],
                          ["download", "extract", "join", "baseline", "label", "save"])
-        self.assertTrue(all(s["coe"] for s in STEPS[:-1]))
+        self.assertTrue(all(s["continues_on_error"] for s in STEPS[:-1]))
         self.assertNotIn("continue-on-error", STEPS[-1]["text"])
         self.assertEqual(STEPS[-1]["if"], "always()")
 

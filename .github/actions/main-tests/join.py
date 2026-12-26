@@ -12,18 +12,35 @@ Exit 0 when the list was written, 1 on bad input, 2 on wrong usage.
 import hashlib
 import json
 import os
+import re
 import sys
 import tempfile
 from dataclasses import dataclass
+from enum import Enum
 
 LEGS_DIR = os.path.join(".ci", "legs")
 FAILING = os.path.join(".ci", "failing.txt")
 MAX_ID_BYTES = 100
-JOB_RESULTS = ("success", "failure", "cancelled", "skipped")
+# How cargo reports a test binary that died (a signal, an abort, an early exit)
+# rather than ended with failed tests: the tests it still held are not named.
+CRASHED = re.compile(rb"to rerun pass `([^`\r\n]*)`\r?\n\r?\nCaused by:\r?\n"
+                     rb"  process didn't exit successfully: ")
 
 
 class BadInput(Exception):
     pass
+
+
+class Outcome(Enum):
+    """How GitHub says a step or a job ended."""
+
+    SUCCESS = "success"
+    FAILURE = "failure"
+    CANCELLED = "cancelled"
+    SKIPPED = "skipped"
+
+
+OUTCOMES = {outcome.value: outcome for outcome in Outcome}
 
 
 @dataclass(frozen=True)
@@ -36,16 +53,24 @@ class Leg:
 class Result:
     """A leg's `result` file."""
 
-    tests: str
-    job: str
+    tests: Outcome
+    job: Outcome
+
+    @property
+    def finished(self) -> bool:
+        """The tests ran to their end. A leg cancelled part way may still say
+        `tests=failure`, with tests it never reached."""
+        return self.job != Outcome.CANCELLED and self.tests in (Outcome.SUCCESS, Outcome.FAILURE)
 
 
 @dataclass(frozen=True)
 class Report:
-    """What a leg uploaded. `result` is None without a readable result file."""
+    """What a leg uploaded. `result` is None without a readable result file;
+    `crashed` holds cargo's arguments for each test binary that died."""
 
     result: "Result | None"
     failing: "tuple[str, ...]"
+    crashed: "tuple[str, ...]"
 
 
 @dataclass(frozen=True)
@@ -57,7 +82,7 @@ class Line:
     incomplete: bool
 
 
-def parse_jobs(text):
+def parse_jobs(text: str) -> "dict[str, Outcome]":
     try:
         needs = json.loads(text)
     except ValueError as error:
@@ -67,13 +92,13 @@ def parse_jobs(text):
     jobs = {}
     for name, job in needs.items():
         result = job.get("result") if isinstance(job, dict) else None
-        if result not in JOB_RESULTS:
-            raise BadInput(f"JOBS: job {name!r} has no result among {', '.join(JOB_RESULTS)}")
-        jobs[name] = result
+        if result not in OUTCOMES:
+            raise BadInput(f"JOBS: job {name!r} has no result among {', '.join(OUTCOMES)}")
+        jobs[name] = OUTCOMES[result]
     return jobs
 
 
-def parse_legs(text, jobs):
+def parse_legs(text: str, jobs: "dict[str, Outcome]") -> "list[Leg]":
     names = list(dict.fromkeys(text.split()))
     if not names:
         raise BadInput("LEGS names no leg")
@@ -89,29 +114,35 @@ def parse_legs(text, jobs):
     return legs
 
 
-def _text_lines(path):
-    """The file's lines, or none when there is no file. Never fails on bytes
-    that are not UTF-8."""
+def _content(path: str) -> bytes:
+    """The file's bytes, or none when there is no file."""
     try:
         with open(path, "rb") as file:
-            data = file.read()
+            return file.read()
     except FileNotFoundError:
-        return []
-    return [line.rstrip(b"\r").decode("utf-8", "replace") for line in data.split(b"\n")]
+        return b""
 
 
-def read_report(leg):
+def _text_lines(path: str) -> "list[str]":
+    """Never fails on bytes that are not UTF-8."""
+    return [line.rstrip(b"\r").decode("utf-8", "replace") for line in _content(path).split(b"\n")]
+
+
+def read_report(leg: Leg) -> Report:
     directory = os.path.join(LEGS_DIR, f"main-tests-{leg.name}")
     fields = dict(line.split("=", 1) for line in _text_lines(os.path.join(directory, "result"))
                   if "=" in line)
     result = None
-    if "tests" in fields and "job" in fields:
-        result = Result(fields["tests"].strip(), fields["job"].strip())
+    tests, job = (OUTCOMES.get(fields.get(key, "").strip()) for key in ("tests", "job"))
+    if tests and job:
+        result = Result(tests, job)
     failing = _text_lines(os.path.join(directory, "failing.txt"))
-    return Report(result, tuple(dict.fromkeys(line for line in failing if line)))
+    crashed = CRASHED.findall(_content(os.path.join(directory, "test.log")))
+    return Report(result, tuple(dict.fromkeys(line for line in failing if line)),
+                  tuple(dict.fromkeys(target.decode("utf-8", "replace") for target in crashed)))
 
 
-def test_line(leg, test, *, incomplete):
+def failing_line(leg: str, test: str, *, incomplete: bool) -> Line:
     """`<leg>:<test>`, or, past MAX_ID_BYTES, the leg, a hash of the whole id
     and as much of its end as fits, so that two long ids stay distinct."""
     full = f"{leg}:{test}"
@@ -127,29 +158,31 @@ def test_line(leg, test, *, incomplete):
     return Line(full, head + tail.decode(), incomplete)
 
 
-def note(text, *, incomplete):
+def note(text: str, *, incomplete: bool) -> Line:
     return Line(text, text, incomplete)
 
 
-def leg_lines(leg, report):
+def leg_lines(leg: Leg, report: Report) -> "list[Line]":
     result = report.result
-    # A leg cancelled part way may still say `tests=failure`: what it named is
-    # listed, but the tests it never reached are not known.
-    finished = (result is not None and result.job != "cancelled"
-                and result.tests in ("success", "failure"))
-    if report.failing:
-        return [test_line(leg.name, test, incomplete=not finished) for test in report.failing]
-    if finished and result.tests == "failure":
+    finished = result is not None and result.finished
+    named = [failing_line(leg.name, test, incomplete=not finished) for test in report.failing]
+    named += [failing_line(leg.name, f"{target} crashed", incomplete=True)
+              for target in report.crashed]
+    if named:
+        return named
+    if result is None or not finished:
+        return [note(f"{leg.name}: no report", incomplete=True)]
+    if result.tests == Outcome.FAILURE:
         return [note(f"{leg.name}: tests failed, none named", incomplete=True)]
-    if finished:
-        if result.job == "success":
-            return []
-        return [note(f"{leg.name}: a step besides the tests failed", incomplete=False)]
-    return [note(f"{leg.name}: no report", incomplete=True)]
+    if result.job == Outcome.SUCCESS:
+        return []
+    return [note(f"{leg.name}: a step besides the tests failed", incomplete=False)]
 
 
-def join(jobs, legs, reports):
-    """The lines of the list and the outcome of the test run as a whole."""
+def join(jobs: "dict[str, Outcome]", legs: "list[Leg]",
+         reports: "dict[str, Report]") -> "tuple[list[Line], Outcome]":
+    """The lines of the list and the outcome of the test run as a whole:
+    cancelled when the list may lack a failing test."""
     lines = []
     reported = set()
     for leg in legs:
@@ -158,14 +191,14 @@ def join(jobs, legs, reports):
             reported.add(leg.job)
         lines.extend(found)
     for job, result in jobs.items():
-        if result != "success" and job not in reported:
-            lines.append(note(f"{job}: {result}", incomplete=result != "failure"))
+        if result != Outcome.SUCCESS and job not in reported:
+            lines.append(note(f"{job}: {result.value}", incomplete=result != Outcome.FAILURE))
     if any(line.incomplete for line in lines):
-        return lines, "cancelled"
-    return lines, "failure" if lines else "success"
+        return lines, Outcome.CANCELLED
+    return lines, Outcome.FAILURE if lines else Outcome.SUCCESS
 
 
-def write_list(lines):
+def write_list(lines: "list[Line]") -> None:
     directory = os.path.dirname(FAILING)
     os.makedirs(directory, exist_ok=True)
     handle, temporary = tempfile.mkstemp(prefix=".failing.", dir=directory)
@@ -178,30 +211,29 @@ def write_list(lines):
             os.remove(temporary)
 
 
-def append(variable, text):
-    path = os.environ.get(variable)
-    if path:
-        with open(path, "a", encoding="utf-8") as file:
-            file.write(text)
+def append(path: str, text: str) -> None:
+    with open(path, "a", encoding="utf-8") as file:
+        file.write(text)
 
 
-def main(arguments):
-    if arguments or "JOBS" not in os.environ or "LEGS" not in os.environ:
-        print("usage: JOBS=<toJSON(needs)> LEGS='<leg> ...' join.py", file=sys.stderr)
+def main(arguments: "list[str]") -> int:
+    if arguments or not {"JOBS", "LEGS", "GITHUB_OUTPUT"} <= os.environ.keys():
+        print("usage: JOBS=<toJSON(needs)> LEGS='<leg> ...' GITHUB_OUTPUT=<file> join.py", file=sys.stderr)
         return 2
     try:
         jobs = parse_jobs(os.environ["JOBS"])
         legs = parse_legs(os.environ["LEGS"], jobs)
         lines, outcome = join(jobs, legs, {leg.name: read_report(leg) for leg in legs})
         write_list(lines)
-        if lines:
+        summary = os.environ.get("GITHUB_STEP_SUMMARY")
+        if lines and summary:
             listed = "".join(f"    {line.full}\n" for line in lines)
-            append("GITHUB_STEP_SUMMARY", f"Failing ids of the test legs, in full:\n\n{listed}\n")
-        append("GITHUB_OUTPUT", f"outcome={outcome}\n")
+            append(summary, f"Failing ids of the test legs, in full:\n\n{listed}\n")
+        append(os.environ["GITHUB_OUTPUT"], f"outcome={outcome.value}\n")
     except (BadInput, OSError) as error:
         print(f"join.py: {error}", file=sys.stderr)
         return 1
-    print(f"join.py: {len(lines)} id(s), outcome {outcome}", file=sys.stderr)
+    print(f"join.py: {len(lines)} id(s), outcome {outcome.value}", file=sys.stderr)
     return 0
 
 

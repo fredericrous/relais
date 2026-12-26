@@ -8,8 +8,8 @@ name: CI
 # and Windows to main (ADR-0041, `ci.platform-schedule`) unless it touches
 # platform code or carries `full-ci` (`plan` below). Either way the release
 # waits for all three on main (release.yaml, `platforms`). The jobs mirror the
-# Makefile targets one for one; change a flag in one place, change it in
-# the other. The msrv floor, the audit command and the Claude Code version
+# Makefile targets one for one, but for the `--no-fail-fast` that `test` takes
+# in `rnd`; change a flag in one place, change it in the other. The msrv floor, the audit command and the Claude Code version
 # the plugin job installs are READ from the repository (Cargo.toml, the
 # Makefile) rather than restated here.
 
@@ -422,19 +422,21 @@ jobs:
         # pod has no init that does, and four process-group tests need one). A
         # signature skips this step only for the command it signed
         # (`ci.skip-needs-the-same-command`), and never in `rnd`, where this is
-        # the suite's only run. `--no-fail-fast` and the log, without colour,
-        # are what `main-tests` names the red tests from.
+        # the suite's only run. There `--no-fail-fast` and the log, without
+        # colour, are what `main-tests` names the red tests from.
         env:
           CARGO_TERM_COLOR: never
+          MODE: ${{ needs.mode.outputs.mode }}
         run: |
           mkdir -p "$RUNNER_TEMP/main-tests"
-          init=()
+          suite=(cargo test)
+          if [ "$MODE" = rnd ]; then suite+=(--no-fail-fast); fi
           if [ "${{ matrix.platform }}" = x86_64-linux ]; then
             sudo apt-get update
             sudo apt-get install -y --no-install-recommends tini
-            init=(tini -s --)
+            suite=(tini -s -- "${suite[@]}")
           fi
-          ${init[@]+"${init[@]}"} cargo test --no-fail-fast 2>&1 | tee "$RUNNER_TEMP/main-tests/test.log"
+          "${suite[@]}" 2>&1 | tee "$RUNNER_TEMP/main-tests/test.log"
       # The third state a reader must be able to tell apart from "ran" and
       # "deferred": already proven by a signature (`ci.a-deferred-job-says-so`).
       - if: ${{ needs.mode.outputs.mode != 'rnd' && (contains(fromJSON(steps.attest.outputs.gates || '[]'), 'pre-push-cargo-test') || contains(fromJSON(steps.attest.outputs.gates || '[]'), 'pre-push-cargo-test-linux')) }}
@@ -459,6 +461,7 @@ jobs:
         with:
           name: sign-result-${{ matrix.os }}
           path: ${{ runner.temp }}/sign-results/${{ matrix.os }}.json
+          overwrite: true # a re-run of this leg replaces its result
       - name: this leg's report, for main-tests
         if: ${{ always() && needs.mode.outputs.mode == 'rnd' }}
         shell: bash
