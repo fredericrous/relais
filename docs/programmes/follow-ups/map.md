@@ -517,6 +517,8 @@ continued on the existing `prog/` branches.
 
 2026-12-26: folded polite-pebble (PR #1390). Decided the CI-runner question (stay on `cargo test`, decided-by agent, ADR-0080). The `actor_denials.rs` size item is obtuse-gull (open), reused rather than refiled. Nothing in Not yet specified or Out of scope changed.
 
+2026-12-26: folded timely-barn (PR #1400, ADR-0024). Filed none: woolly-yak (release relais and lift the orchestrator stop) covers the stop lift. Its release is cut from main, which carries this fix, so it must be cut after 2193f470. Nothing in Not yet specified or Out of scope changed.
+
 ## Not yet specified
 
 None.
