@@ -9,7 +9,7 @@ repos = ["relais"]
 
 ## Question
 
-Filed from [f207](f207-drive-removes-ended-worktrees.md)'s final answer (PR #1225). `remove_lossless` grew to 101 lines, one over the size check's limit of 100 (the check warns, it does not block). Split it so it is within the limit, behaviour unchanged.
+Filed from [f207](f207-drive-removes-ended-worktrees.md)'s final answer (PR #1225). `remove_lossless` grew to 101 lines, one over the size check's limit of 100 (the check warns, it does not block). It is 102 lines on 2026-12-25 (seen by t68, PR #1415), now in `crates/relais/src/cli/programme/drive/steps.rs`. Split it so it is within the limit, behaviour unchanged.
 
 ## Look at
 
