@@ -211,5 +211,6 @@ Confirming delta: lang:rust approve; implementation-review approve-with-changes,
 Deliberate: flat `reason` and `detail` (one writer); budget wording (the ticket's own); `NOT_STARTED` compared by constant.
 After the rebase (main moved `AGENTS.md`): one more delta per seat, with that seat's last low finding, the feature file's order, fixed.
 Before landing (rebase, Resolution): four profiles approve; implementation-review with changes, fixed; confirming delta: suite result (this commit), nice-fiddle's test list (deliberate: that ticket's, left to the fold).
+After main's `waits_on`: four profiles approve; implementation-review with changes (74k, 64 s), wording and the `bumps` help, fixed.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix,codex body-sha=70f811698966 -->
