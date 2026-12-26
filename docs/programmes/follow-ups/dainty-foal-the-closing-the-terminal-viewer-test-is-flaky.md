@@ -1,0 +1,17 @@
++++
+type = "task"
+mode = "afk"
+status = "open"
+blocked_by = []
+repos = ["relais"]
++++
+# The closing-the-terminal viewer test is flaky
+
+## Question
+
+`closing_the_terminal_ends_the_viewer_within_a_second` failed once on main's ubuntu CI after v0.126.2 and passed on rerun. Find the race and remove it; a longer timeout is not enough.
+
+## Answer looks like
+
+- The cause, or a written account of what was tried.
+- 50 runs in a row pass under load.
