@@ -460,11 +460,11 @@ fn a_ledger_checkout_that_is_gone_is_skipped_and_one_checkout_is_counted_once() 
     let gone = w.home.join("gone");
     let (found, refusals) = checkouts(
         &w.layout.old_state.join(greenlift_core::paths::LEDGER_FILE),
-        &[gone.clone(), w.repo.clone(), w.repo.join(".")],
+        &[gone, w.repo.clone(), w.repo.join(".")],
         &mut lines,
     );
     assert!(refusals.is_empty(), "{refusals:?}");
-    assert_eq!(found, [w.repo.clone()]);
+    assert_eq!(found, std::slice::from_ref(&w.repo));
     assert!(
         lines
             .err
@@ -486,4 +486,102 @@ fn a_missing_repo_argument_is_refused() {
     });
     assert_eq!(ended, Ended::Refused);
     assert!(lines.err[0].contains("--repo"), "{:?}", lines.err);
+}
+
+/// Once the machine is migrated, greenlift's own orchestrator runs on the
+/// moved state: a second migrate has nothing to move and does not read
+/// that as relais at work.
+#[test]
+fn a_second_migrate_beside_a_running_greenlift_has_nothing_to_move() {
+    let w = world();
+    assert_eq!(w.migrate(Mode::Apply).0, Ended::Done);
+    orchestrator::remove_stop(&w.layout.new_state).expect("greenlift orchestrator start");
+    let (ended, lines) = w.migrate(Mode::Apply);
+    assert_eq!(ended, Ended::Done, "{:?}", lines.err);
+    assert_eq!(lines.out, ["nothing to move"]);
+}
+
+/// A migrate stopped after the state directory moved still finds relais at
+/// work through the symlink, and refuses.
+#[test]
+fn a_resumed_migrate_checks_the_moved_state_for_live_work() {
+    let w = world();
+    std::fs::rename(&w.layout.old_state, &w.layout.new_state).expect("rename");
+    let mut journal = Journal::default();
+    journal.set("state-dir", EntryState::Intended, None);
+    journal.save(&w.layout.journal).expect("journal");
+    orchestrator::remove_stop(&w.layout.new_state).expect("relais started again");
+    let (ended, lines) = w.migrate(Mode::Apply);
+    assert_eq!(ended, Ended::Refused);
+    assert!(
+        lines
+            .err
+            .iter()
+            .any(|line| line.contains("`relais orchestrator stop`")),
+        "{:?}",
+        lines.err
+    );
+}
+
+/// A journalled refs step whose checkout was deleted since is forgotten by
+/// a migrate and skipped by a revert, never left unfinished for ever.
+#[test]
+fn a_journalled_checkout_that_vanished_is_forgotten() {
+    let w = world();
+    assert_eq!(w.migrate(Mode::Apply).0, Ended::Done);
+    let gone = Step::Refs(w.home.join("gone")).name();
+    let mut journal = Journal::load(&w.layout.journal).expect("journal");
+    journal.set(
+        &gone,
+        EntryState::Intended,
+        Some(vec!["starts/run-1".into()]),
+    );
+    journal.save(&w.layout.journal).expect("save");
+    let (ended, lines) = w.migrate(Mode::Apply);
+    assert_eq!(ended, Ended::Done, "{:?}", lines.err);
+    assert!(
+        lines.err.iter().any(|line| line.contains("forgot refs:")),
+        "{:?}",
+        lines.err
+    );
+    assert_eq!(not_ready(&w.layout), None);
+
+    let mut journal = Journal::load(&w.layout.journal).expect("journal");
+    journal.set(&gone, EntryState::Done, Some(vec!["starts/run-1".into()]));
+    journal.save(&w.layout.journal).expect("save");
+    let (reverted, lines) = w.revert(&[], Mode::Apply);
+    assert_eq!(reverted, Ended::Done, "{:?}", lines.err);
+    assert!(
+        lines.err.iter().any(|line| line.contains("skipped refs:")),
+        "{:?}",
+        lines.err
+    );
+    assert!(steps::is_real_dir(&w.layout.old_state));
+}
+
+/// A `launchctl` that cannot run is an error, never a "not loaded": the
+/// plist stays and the step fails, to be finished by a rerun.
+#[test]
+fn a_launchctl_that_cannot_run_fails_the_launchd_step() {
+    let mut w = world();
+    w.layout.launchctl = w.home.join("no-such-launchctl");
+    let (ended, lines) = w.migrate(Mode::Apply);
+    assert_eq!(ended, Ended::StepFailed, "{:?}", lines.out);
+    assert!(
+        lines.err.iter().any(|line| line.contains("launchd failed")),
+        "{:?}",
+        lines.err
+    );
+    assert!(
+        w.layout.plist.is_file(),
+        "the plist stays while the job may run"
+    );
+    assert!(not_ready(&w.layout).is_some_and(|why| why.contains("unfinished at launchd")));
+}
+
+#[test]
+fn a_step_name_is_quoted_only_when_the_shell_needs_it() {
+    assert_eq!(shell_word("refs:/tmp/repo"), "refs:/tmp/repo");
+    assert_eq!(shell_word("refs:/tmp/my repo"), "'refs:/tmp/my repo'");
+    assert_eq!(shell_word("refs:/tmp/it's"), "'refs:/tmp/it'\\''s'");
 }

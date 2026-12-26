@@ -266,36 +266,43 @@ fn checkouts(
     (out, refusals)
 }
 
-/// Which tool a state directory belongs to, and the command that retries
-/// once its refusals are fixed.
+/// Which tool a state directory belongs to.
 struct Owner {
     tool: &'static str,
     socket: &'static str,
-    retry: &'static str,
 }
 
 const RELAIS: Owner = Owner {
     tool: "relais",
     socket: steps::OLD_SOCKET,
-    retry: "greenlift migrate",
 };
 
 const GREENLIFT: Owner = Owner {
     tool: "greenlift",
     socket: "greenlift.sock",
-    retry: "greenlift migrate --revert",
 };
+
+/// `text` as one shell word: as it is when it needs no quoting, else in
+/// single quotes, so a suggested command can be pasted as printed.
+fn shell_word(text: &str) -> String {
+    let plain = !text.is_empty()
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_./:=@+,".contains(c));
+    if plain {
+        text.to_string()
+    } else {
+        format!("'{}'", text.replace('\'', "'\\''"))
+    }
+}
 
 /// What may still be at work in a state directory: its orchestrator not
 /// stopped, a run that is not over, a live claim, a socket that answers.
 /// A launch holds its ticket's claim while it lives, and a host slot is
-/// held only by a run that is not over, so both are covered.
-fn at_work(state: &Path, owner: &Owner) -> Vec<Refusal> {
-    let Owner {
-        tool,
-        socket,
-        retry,
-    } = owner;
+/// held only by a run that is not over, so both are covered. `retry` is
+/// the command to run again once a refusal is fixed.
+fn at_work(state: &Path, owner: &Owner, retry: &str) -> Vec<Refusal> {
+    let Owner { tool, socket } = owner;
     let mut refusals = Vec::new();
     if !steps::is_real_dir(state) {
         return refusals;
@@ -409,7 +416,7 @@ fn plan(
     repos: &[PathBuf],
     sink: &mut dyn Sink,
 ) -> (Vec<Step>, Vec<Refusal>) {
-    let mut refusals = at_work(relais_state(layout), &RELAIS);
+    let mut refusals = Vec::new();
     let mut planned = Vec::new();
     for (step, old, new) in [
         (Step::ConfigDir, &layout.old_config, &layout.new_config),
@@ -502,6 +509,13 @@ fn plan(
     {
         planned.push(Step::Launchd);
     }
+    // relais may be at work only where there is something left to move:
+    // on a migrated machine, greenlift's own live state is not relais's.
+    if !planned.is_empty() {
+        let mut live = at_work(relais_state(layout), &RELAIS, "greenlift migrate");
+        live.append(&mut refusals);
+        refusals = live;
+    }
     (planned, refusals)
 }
 
@@ -564,7 +578,7 @@ fn describe_revert(layout: &Layout, step: &Step) -> String {
 /// What the migration leaves to the person, one command a line.
 const AFTER: [&str; 5] = [
     "next, not done by migrate:",
-    "  greenlift install    (rewrites the `relais hook` entries, replaces the relais plugin)",
+    "  greenlift install    (updates the hook entries and the plugin)",
     "  chezmoi apply",
     "  restart every Claude Code session",
     "  greenlift orchestrator start",
@@ -577,6 +591,15 @@ fn migrate(
     mode: Mode,
     sink: &mut dyn Sink,
 ) -> Ended {
+    if mode == Mode::Apply {
+        if let Err(error) = forget_vanished(layout, &mut journal, sink) {
+            sink.err(&format!(
+                "greenlift migrate: {}: {error}",
+                layout.journal.display()
+            ));
+            return Ended::StepFailed;
+        }
+    }
     let (planned, refusals) = plan(layout, &journal, repos, sink);
     if mode == Mode::DryRun {
         for step in &planned {
@@ -621,8 +644,10 @@ fn migrate(
                         finished.join(", ")
                     }
                 ));
+                sink.err("greenlift migrate: resume with `greenlift migrate`, or undo with `greenlift migrate --revert`");
                 sink.err(&format!(
-                    "greenlift migrate: resume with `greenlift migrate`, or undo with `greenlift migrate --revert` (`--revert {name}` for this step alone)"
+                    "greenlift migrate: this step alone: `greenlift migrate --revert {}`",
+                    shell_word(&name)
                 ));
                 return Ended::StepFailed;
             }
@@ -632,6 +657,33 @@ fn migrate(
         sink.out(line);
     }
     Ended::Done
+}
+
+/// Drop the journal's refs steps whose checkout no longer exists: their
+/// refs went with it, so nothing is left to finish or to put back.
+fn forget_vanished(
+    layout: &Layout,
+    journal: &mut Journal,
+    sink: &mut dyn Sink,
+) -> std::io::Result<()> {
+    let gone: Vec<String> = journal
+        .entries
+        .iter()
+        .filter(
+            |entry| matches!(Step::parse(&entry.step), Some(Step::Refs(repo)) if !repo.exists()),
+        )
+        .map(|entry| entry.step.clone())
+        .collect();
+    if gone.is_empty() {
+        return Ok(());
+    }
+    for name in &gone {
+        sink.err(&format!(
+            "greenlift migrate: forgot {name}: the checkout no longer exists, and its refs with it"
+        ));
+        journal.remove(name);
+    }
+    journal.save(&layout.journal)
 }
 
 /// Record a step's intent before it acts. For a refs step the intent holds
@@ -654,7 +706,7 @@ fn intend(layout: &Layout, journal: &mut Journal, step: &Step) -> std::io::Resul
             names.sort();
             Some(names)
         }
-        _ => None,
+        Step::ConfigDir | Step::StateDir | Step::Socket | Step::Launchd => None,
     };
     journal.set(&name, EntryState::Intended, refs.clone());
     journal.save(&layout.journal)?;
@@ -686,7 +738,10 @@ fn unapply(layout: &Layout, step: &Step, refs: &[String]) -> std::io::Result<()>
     }
 }
 
-const REVERT_WARNING: &str = "greenlift migrate: a revert is safe only before greenlift's first run on the moved state: relais 0.125.0 may not read what greenlift wrote since";
+const REVERT_WARNING: [&str; 2] = [
+    "greenlift migrate: a revert is safe only before greenlift's first run on",
+    "  the moved state: relais 0.125.0 may not read what greenlift wrote since",
+];
 
 fn revert(
     layout: &Layout,
@@ -731,13 +786,37 @@ fn revert(
         sink.out("nothing to revert");
         return Ended::Done;
     }
-    let refusals = at_work(&layout.new_state, &GREENLIFT);
+    let retry = std::iter::once("greenlift migrate --revert".to_string())
+        .chain(names.iter().map(|name| shell_word(name)))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let refusals = at_work(&layout.new_state, &GREENLIFT, &retry);
     if !refusals.is_empty() {
         return refuse(&refusals, sink);
     }
-    sink.err(REVERT_WARNING);
+    for line in REVERT_WARNING {
+        sink.err(line);
+    }
     for step in &chosen {
         let name = step.name();
+        if let Step::Refs(repo) = step {
+            if !repo.exists() {
+                sink.err(&format!(
+                    "greenlift migrate: skipped {name}: the checkout no longer exists, and its refs with it"
+                ));
+                if mode == Mode::Apply {
+                    journal.remove(&name);
+                    if let Err(error) = journal.save(&layout.journal) {
+                        sink.err(&format!(
+                            "greenlift migrate: {}: {error}",
+                            layout.journal.display()
+                        ));
+                        return Ended::StepFailed;
+                    }
+                }
+                continue;
+            }
+        }
         if mode == Mode::DryRun {
             sink.out(&format!(
                 "would revert {name}: {}",
@@ -767,7 +846,8 @@ fn revert(
                     "greenlift migrate: --revert {name} failed: {error}"
                 ));
                 sink.err(&format!(
-                    "greenlift migrate: run `greenlift migrate --revert {name}` again to finish it"
+                    "greenlift migrate: run `greenlift migrate --revert {}` again to finish it",
+                    shell_word(&name)
                 ));
                 return Ended::StepFailed;
             }
@@ -796,7 +876,7 @@ pub fn not_ready(layout: &Layout) -> Option<String> {
     match Journal::load(&layout.journal) {
         Err(error) => {
             return Some(format!(
-                "the migration journal cannot be read ({error}): see {}",
+                "the migration journal {} cannot be read ({error}): a newer greenlift may know its steps; move it aside only once you know which ran",
                 layout.journal.display()
             ))
         }

@@ -101,7 +101,7 @@ main() {
     # names: this installer cannot fetch them.
     case "$v" in
         0.[0-9].*|0.[0-9][0-9].*|0.1[01][0-9].*|0.12[0-5].*)
-            die "v$v predates the rename and ships as relais: use https://raw.githubusercontent.com/$REPO/v$v/install/install.sh" ;;
+            die "v$v predates the rename and ships as relais: curl -fsSL https://raw.githubusercontent.com/$REPO/v$v/install/install.sh | RELAIS_VERSION=v$v sh" ;;
     esac
     name="greenlift-${v}-${t}"
     base="https://github.com/$REPO/releases/download/v${v}"

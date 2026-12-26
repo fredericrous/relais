@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use greenlift_core::procs::Ended;
+use greenlift_core::procs::{Captured, Ended};
 
 use super::Layout;
 
@@ -135,8 +135,14 @@ pub(crate) fn socket_answers(_path: &Path) -> bool {
 /// a few thousand refs takes about a second.
 const WALL: Duration = Duration::from_secs(120);
 
-/// Run `command` within [`WALL`]; its stdout when it exits 0.
-fn bounded(mut command: Command, what: &str, stdin: Option<&str>) -> io::Result<String> {
+/// Run `command` within [`WALL`], with everything it wrote. A pipe that
+/// was not read to its end is an error: a short ref list taken for the
+/// whole would leave refs out of the journal.
+fn finished(
+    mut command: Command,
+    what: &str,
+    stdin: Option<&str>,
+) -> io::Result<greenlift_core::procs::ProcessEnd> {
     command.stdin(if stdin.is_some() {
         std::process::Stdio::piped()
     } else {
@@ -149,6 +155,17 @@ fn bounded(mut command: Command, what: &str, stdin: Option<&str>) -> io::Result<
         None,
     )
     .map_err(|error| io::Error::other(format!("{what}: {error}")))?;
+    match &end.captured {
+        Captured::Complete => Ok(end),
+        Captured::Partial { detail } => Err(io::Error::other(format!(
+            "{what}: its output was not read whole ({detail})"
+        ))),
+    }
+}
+
+/// [`finished`], and its stdout only when it exited 0.
+fn bounded(command: Command, what: &str, stdin: Option<&str>) -> io::Result<String> {
+    let end = finished(command, what, stdin)?;
     match end.ended {
         Ended::Exited(0) => Ok(end.stdout),
         ended => Err(io::Error::other(format!(
@@ -258,13 +275,26 @@ fn launchctl(layout: &Layout, args: &[String]) -> io::Result<String> {
     bounded(command, &format!("launchctl {}", args.join(" ")), None)
 }
 
-/// Whether launchd knows relais's job (`launchctl print` exits 0).
-fn job_loaded(layout: &Layout) -> bool {
-    launchctl(
-        layout,
-        &["print".into(), format!("{}/{OLD_LABEL}", layout.domain)],
-    )
-    .is_ok()
+/// Whether launchd knows relais's job: `launchctl print` exits 0 for a job
+/// it knows and non-zero for one it does not. A `launchctl` that cannot be
+/// run, runs out of time or dies is an error, never a "no".
+fn job_loaded(layout: &Layout) -> io::Result<bool> {
+    let args = [
+        "print".to_string(),
+        format!("{}/{OLD_LABEL}", layout.domain),
+    ];
+    let mut command = Command::new(&layout.launchctl);
+    command.args(&args);
+    let end = finished(command, &format!("launchctl {}", args.join(" ")), None)?;
+    match end.ended {
+        Ended::Exited(0) => Ok(true),
+        Ended::Exited(_) => Ok(false),
+        ended => Err(io::Error::other(format!(
+            "launchctl {}: {}",
+            args.join(" "),
+            ended.describe()
+        ))),
+    }
 }
 
 /// Copy `from` to `to` through a temporary file beside it, so a crash never
@@ -282,12 +312,12 @@ pub(crate) fn remove_launchd(layout: &Layout) -> io::Result<()> {
     if layout.plist.is_file() && !layout.saved_plist.is_file() {
         copy_whole(&layout.plist, &layout.saved_plist)?;
     }
-    if job_loaded(layout) {
+    if job_loaded(layout)? {
         let booted = launchctl(
             layout,
             &["bootout".into(), format!("{}/{OLD_LABEL}", layout.domain)],
         );
-        if job_loaded(layout) {
+        if job_loaded(layout)? {
             return Err(booted.err().unwrap_or_else(|| {
                 io::Error::other(format!("{OLD_LABEL} is still loaded after bootout"))
             }));
@@ -307,7 +337,7 @@ pub(crate) fn restore_launchd(layout: &Layout) -> io::Result<()> {
             std::fs::create_dir_all(parent)?;
         }
         copy_whole(&layout.saved_plist, &layout.plist)?;
-        if !job_loaded(layout) {
+        if !job_loaded(layout)? {
             launchctl(
                 layout,
                 &[

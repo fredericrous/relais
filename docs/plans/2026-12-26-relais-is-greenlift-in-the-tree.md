@@ -217,7 +217,7 @@ the merge at once; a failed release is fixed forward.
   child's environment. `PROTECTED_PATH_PREFIXES`
   (`crates/greenlift-admission/src/workspace/mod.rs`) lists both
   `greenlift.toml` and `relais.toml` until acid-garden, with a test for each. Reclaim and clone (`programme/reclaim/repository/git.rs`, `programme/repos/clone.rs`) preserve both `refs/relais/*` and `refs/greenlift/*`, and both `.relais/` and `.greenlift/`, before removing a checkout, with a test.
-- [x] Phase 3 — `greenlift migrate`: `crates/greenlift/src/migrate/mod.rs`,
+- [x] Phase 3 (without the unmigrated-machine refusal, a deviation below) — `greenlift migrate`: `crates/greenlift/src/migrate/mod.rs`,
   `crates/greenlift/src/cli/mod.rs`, `crates/greenlift/tests/migrate.rs`,
   `docs/cli.md`, and the unmigrated-machine refusal (`doctor` creates no
   directory on an unmigrated machine).
@@ -241,6 +241,7 @@ the merge at once; a failed release is fixed forward.
 | refusals | unit tests on a scratch relais layout | exit 3, a line naming each fix, nothing moved | orchestrator running, a greenlift directory holding a file, a relocating variable, an in-place marker, differing refs under both prefixes, a missing `--repo`: each refused, nothing moved |
 | unmigrated machine | a scratch `HOME` with empty relais directories, then `doctor` | (changed, see the Decision log) `doctor` names the migration | `doctor` warned `relais state not migrated` and named the unread `RELAIS_*` variables; no command refuses (deviation) |
 | fallback read | `paths::tests::the_policy_file_falls_back_to_relais_toml`, the protected-path test, the plugin's onboarding test | `relais.toml` read alone, `greenlift.toml` wins beside it and the old one is reported shadowed, both protected | pass |
+| focused rerun | `cargo nextest run --workspace` on the migrate, install, policy, report, recipe, plugin-install, repos, launch, plugin-test, transitions, decision-label, paths, doctor, workspace, holdout and fingerprint tests, after the review fixes | pass | 435 of 435, then 115 of 115 for migrate, install and doctor after the Delta's fixes; the full suite runs in CI on the pushed tree |
 | crash points | unit tests that leave the disk as a kill would | a rerun finishes, a revert still undoes | stopped between rename and symlink: finished; stopped after the ref transaction: the intent held every name, the revert moved them back |
 
 ## Decision log
@@ -276,7 +277,12 @@ the merge at once; a failed release is fixed forward.
   paths included: they feed its authority hash, so any edit stales this
   machine's trust grant for the repository at merge and refuses every run
   here until the person re-grants. The risk paths move at the machine cut,
-  where the person grants anyway. decided-by: agent (ADR-0080).
+  where the person grants anyway. Until then its `[[risk]]` rule names
+  `crates/relais/src/{adapter,coordinator}/**`, which no longer exist, so a
+  change to `crates/greenlift/src/{adapter,coordinator}/` gets neither the
+  `implementation` floor nor `review = "required"`: a gap accepted for the
+  window, and the path edit with the re-grant goes on the cut's checklist.
+  decided-by: agent (ADR-0080).
 - 2026-12-26 — the holdout overlay default stays `.relais-holdout/`: the
   fingerprint a holdout confirmation binds hashes the whole declaration,
   that default included. decided-by: agent (ADR-0080).

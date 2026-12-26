@@ -74,7 +74,7 @@ $v = $Version -replace '^v', ''
 # this installer cannot fetch them.
 $parts = $v.Split('.')
 if ($parts.Count -ge 2 -and [int]$parts[0] -eq 0 -and [int]$parts[1] -lt 126) {
-    Fail "v$v predates the rename and ships as relais: use https://raw.githubusercontent.com/$Repo/v$v/install/install.ps1"
+    Fail "v$v predates the rename and ships as relais: & ([scriptblock]::Create((irm https://raw.githubusercontent.com/$Repo/v$v/install/install.ps1))) -Version v$v"
 }
 
 $name = "greenlift-$v-$target"
@@ -174,7 +174,20 @@ if ($userPath -notlike "*$BinDir*") {
     Write-Host ''
 }
 
-if ($upgrading) {
+# A machine relais ran on keeps its history under relais's names until
+# greenlift migrate moves it; any other command run first makes a fresh
+# greenlift directory, which migrate then refuses to move into.
+$oldState = Join-Path $HOME '.local\state\relais'
+$newState = Join-Path $HOME '.local\state\greenlift'
+$oldItem = Get-Item -LiteralPath $oldState -ErrorAction SilentlyContinue
+if ($oldItem -and -not $oldItem.LinkType -and -not (Test-Path -LiteralPath $newState)) {
+    Write-Host '  relais ran on this machine. Before any other greenlift command:'
+    Write-Host ''
+    Write-Host '    relais orchestrator stop'
+    Write-Host '    greenlift migrate --dry-run           # the steps, and what refuses'
+    Write-Host '    greenlift migrate'
+    Write-Host ''
+} elseif ($upgrading) {
     Write-Host '  Upgraded. Runs already in the ledger stay readable; a trust grant in'
     Write-Host '  machine.toml is bound to the policy, not to the binary, so it holds.'
     Write-Host ''

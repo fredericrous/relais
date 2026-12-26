@@ -2566,9 +2566,7 @@ fn migrate_command(request: greenlift::migrate::Request) -> Result<CliOutcome, C
         }
         fn err(&mut self, line: &str) {
             use std::io::Write;
-            // A closed stderr has no reader left to tell; the migration
-            // goes on and its exit code still says how it ended.
-            let _ = writeln!(std::io::stderr(), "{line}");
+            let _ = writeln!(std::io::stderr(), "{line}"); // a closed stderr has no reader left to tell; the exit code still says how it ended
         }
     }
     let home = greenlift_core::paths::home_dir().map_err(|e| CliError::Usage {
