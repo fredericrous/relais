@@ -8,7 +8,9 @@
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Child, Command, Output, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{PoisonError, RwLock};
 
 use greenharness_slots::{Holder, Lease, Machine, Poll, Sizing, Waiter};
 use greenlift_core::git::git_command;
@@ -21,8 +23,38 @@ const BIN: &str = env!("CARGO_BIN_EXE_relais");
 
 const MAP: &str = "# Demo\n\n## Destination\n\nShip it.\n\n## Notes\n\nNone.\n\n## Decisions so far\n\nNone.\n\n## Not yet specified\n\nNone.\n\n## Out of scope\n\nNone.\n";
 
+/// Held for reading while a test starts a child, for writing while a test
+/// takes a slot.
+///
+/// From its fork to its exec a child holds a copy of every descriptor of this
+/// process. A copy of the slots crate's `admission` flock, made while another
+/// test polls, outlives that poll, and the next poll finds the lock busy.
+static CHILD_STARTS: RwLock<()> = RwLock::new(());
+
+/// Starts `command`. Every child of this file starts here: `spawn` returns
+/// once the child has exec'd, so no copied descriptor outlives the guard.
+#[track_caller]
+fn start(command: &mut Command) -> Child {
+    let _starting = CHILD_STARTS.read().unwrap_or_else(PoisonError::into_inner);
+    match command.spawn() {
+        Ok(child) => child,
+        Err(error) => panic!("{:?} did not start: {error}", command.get_program()),
+    }
+}
+
+/// Runs `command` to its end and captures what it prints.
+#[track_caller]
+fn output(command: &mut Command) -> Output {
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    start(command).wait_with_output().expect("the child ends")
+}
+
 fn git(dir: &Path, args: &[&str]) {
-    let out = git_command(dir)
+    let mut command = git_command(dir);
+    command
         .args([
             "-c",
             "user.name=test",
@@ -33,9 +65,8 @@ fn git(dir: &Path, args: &[&str]) {
             "-c",
             "commit.gpgsign=false",
         ])
-        .args(args)
-        .output()
-        .expect("git runs");
+        .args(args);
+    let out = output(&mut command);
     assert!(
         out.status.success(),
         "git {args:?}: {}",
@@ -119,7 +150,7 @@ impl World {
     }
 
     fn run(&self, args: &[&str]) -> Output {
-        self.command(args).output().expect("relais runs")
+        output(&mut self.command(args))
     }
 
     fn capacity(&self, extra: &[&str]) -> Output {
@@ -166,11 +197,15 @@ impl World {
             started_ms: greenharness_slots::now_ms(),
             jobs: None,
         };
+        let _no_child_starts = CHILD_STARTS.write().unwrap_or_else(PoisonError::into_inner);
         let mut waiter = Waiter::new_in_on(dir, Sizing::Fixed(3), 1, holder, Machine { cores: 6 })
             .expect("join the queue");
         match waiter.poll().expect("poll") {
             Poll::Granted(lease) => lease,
-            Poll::Waiting(queue) => panic!("a fixed sizing with a free slot admits: {queue:?}"),
+            Poll::Waiting(queue) => panic!(
+                "a fixed sizing with a free slot admits: {queue:?} \
+                 (`waiting: 0` means the admission lock was busy: see CHILD_STARTS)"
+            ),
         }
     }
 
@@ -338,16 +373,16 @@ fn shared_host_slots_is_honoured() {
     // No config directory at all (no override, no HOME): the defaults, and
     // a warning that says so rather than silence.
     let dir = world.programme_dir();
-    let out = world
-        .command(&["capacity", "--dir", dir.to_str().expect("utf8"), "--json"])
-        .env_remove("RELAIS_CONFIG_DIR")
-        .env_remove("HOME")
-        // git reads the programme's tickets; without HOME a global config's
-        // `~/…` paths cannot expand, so keep it to the repository's own.
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .output()
-        .expect("relais runs");
+    let out = output(
+        world
+            .command(&["capacity", "--dir", dir.to_str().expect("utf8"), "--json"])
+            .env_remove("RELAIS_CONFIG_DIR")
+            .env_remove("HOME")
+            // git reads the programme's tickets; without HOME a global config's
+            // `~/…` paths cannot expand, so keep it to the repository's own.
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1"),
+    );
     let stderr = text(&out.stderr);
     assert_eq!(out.status.code(), Some(0), "{stderr}");
     let answer: Value =
@@ -427,11 +462,11 @@ fn the_headroom_is_the_environment_else_machine_toml_else_2() {
     assert_eq!(answer["free"], 7, "{answer}");
     let dir = world.programme_dir();
     let ask = |headroom_text: &str| {
-        let out = world
-            .command(&["capacity", "--dir", dir.to_str().expect("utf8"), "--json"])
-            .env("RELAIS_DRIVE_SESSION_HEADROOM", headroom_text)
-            .output()
-            .expect("relais runs");
+        let out = output(
+            world
+                .command(&["capacity", "--dir", dir.to_str().expect("utf8"), "--json"])
+                .env("RELAIS_DRIVE_SESSION_HEADROOM", headroom_text),
+        );
         let answer: Value = serde_json::from_slice(&out.stdout).expect("JSON");
         (answer, text(&out.stderr))
     };
@@ -520,12 +555,9 @@ fn errors_and_json_contract() {
     let (reader, writer) = std::io::pipe().expect("pipe");
     drop(reader);
     let dir = world.programme_dir();
-    let status = world
-        .command(&["capacity", "--dir", dir.to_str().expect("utf8")])
-        .stdout(Stdio::from(writer))
-        .stderr(Stdio::null())
-        .status()
-        .expect("relais runs");
+    let mut command = world.command(&["capacity", "--dir", dir.to_str().expect("utf8")]);
+    command.stdout(Stdio::from(writer)).stderr(Stdio::null());
+    let status = start(&mut command).wait().expect("the child ends");
     assert_eq!(status.code(), Some(0));
 
     // Unreadable claims: exit 1.
@@ -790,11 +822,11 @@ fn a_full_cluster_pool_leaves_the_laptop_slots_free() {
         ],
     );
     let dir = world.programme_dir();
-    let out = world
-        .command(&["capacity", "--json", "--dir", dir.to_str().expect("utf8")])
-        .env("KATE", &kate)
-        .output()
-        .expect("relais runs");
+    let out = output(
+        world
+            .command(&["capacity", "--json", "--dir", dir.to_str().expect("utf8")])
+            .env("KATE", &kate),
+    );
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     let answer: Value = serde_json::from_slice(&out.stdout).expect("json");
     assert_eq!(answer["cluster"]["cap"], 2);
@@ -814,11 +846,11 @@ fn a_full_laptop_leaves_the_cluster_seats_free() {
     );
     let _held: Vec<Lease> = (0..3).map(|n| world.lease(&format!("other-{n}"))).collect();
     let dir = world.programme_dir();
-    let out = world
-        .command(&["capacity", "--json", "--dir", dir.to_str().expect("utf8")])
-        .env("KATE", &kate)
-        .output()
-        .expect("relais runs");
+    let out = output(
+        world
+            .command(&["capacity", "--json", "--dir", dir.to_str().expect("utf8")])
+            .env("KATE", &kate),
+    );
     let answer: Value = serde_json::from_slice(&out.stdout).expect("json");
     // Three laptop slots are held by others; the cluster's seats are counted apart
     // (the answer's `free` also counts the session places, so it is not asserted).
@@ -831,11 +863,11 @@ fn a_cluster_that_cannot_be_listed_has_no_free_seat() {
     let world = World::new("clusterdown");
     cluster_settings(&world, 4);
     let dir = world.programme_dir();
-    let out = world
-        .command(&["capacity", "--json", "--dir", dir.to_str().expect("utf8")])
-        .env("KATE", world.root.join("absent"))
-        .output()
-        .expect("relais runs");
+    let out = output(
+        world
+            .command(&["capacity", "--json", "--dir", dir.to_str().expect("utf8")])
+            .env("KATE", world.root.join("absent")),
+    );
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     let answer: Value = serde_json::from_slice(&out.stdout).expect("json");
     assert_eq!(answer["cluster"]["free"], 0);
@@ -860,11 +892,11 @@ fn a_failing_lister_names_its_last_stderr_line() {
     .expect("stub");
     std::fs::set_permissions(&kate, std::fs::Permissions::from_mode(0o755)).expect("chmod");
     let dir = world.programme_dir();
-    let out = world
-        .command(&["capacity", "--json", "--dir", dir.to_str().expect("utf8")])
-        .env("KATE", &kate)
-        .output()
-        .expect("relais runs");
+    let out = output(
+        world
+            .command(&["capacity", "--json", "--dir", dir.to_str().expect("utf8")])
+            .env("KATE", &kate),
+    );
     let answer: Value = serde_json::from_slice(&out.stdout).expect("json");
     let unread = answer["cluster"]["unread"].as_str().expect("unread");
     assert!(
@@ -922,11 +954,11 @@ fn a_live_cluster_record_takes_a_seat_with_no_actor_listed() {
     world.claim("t2", ACTOR);
     cluster_record(&world, ACTOR, true);
     let dir = world.programme_dir();
-    let out = world
-        .command(&["capacity", "--json", "--dir", dir.to_str().expect("utf8")])
-        .env("KATE", &kate)
-        .output()
-        .expect("relais runs");
+    let out = output(
+        world
+            .command(&["capacity", "--json", "--dir", dir.to_str().expect("utf8")])
+            .env("KATE", &kate),
+    );
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     let answer: Value = serde_json::from_slice(&out.stdout).expect("json");
     assert_eq!(answer["cluster"]["running"], 1, "{answer}");
@@ -942,19 +974,51 @@ fn no_cluster_runs_no_lister_and_prints_no_cluster_object() {
     std::fs::write(&kate, format!("#!/bin/sh\ntouch '{}'\n", ran.display())).expect("stub");
     std::fs::set_permissions(&kate, std::fs::Permissions::from_mode(0o755)).expect("chmod");
     let dir = world.programme_dir();
-    let out = world
-        .command(&[
-            "capacity",
-            "--no-cluster",
-            "--json",
-            "--dir",
-            dir.to_str().expect("utf8"),
-        ])
-        .env("KATE", &kate)
-        .output()
-        .expect("relais runs");
+    let out = output(
+        world
+            .command(&[
+                "capacity",
+                "--no-cluster",
+                "--json",
+                "--dir",
+                dir.to_str().expect("utf8"),
+            ])
+            .env("KATE", &kate),
+    );
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     let answer: Value = serde_json::from_slice(&out.stdout).expect("json");
     assert!(answer.get("cluster").is_none(), "{answer}");
     assert!(!ran.exists());
+}
+
+/// Three leases in a row in one directory, 20 times, while other threads
+/// start children: a copied `admission` lock would fail one of the polls.
+#[test]
+fn slots_are_granted_in_a_row_while_children_start() {
+    let world = World::new("forks");
+    let taken = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        // The threads stop when this closure ends, a panic included.
+        let _stop = StopOnDrop(&taken);
+        for _ in 0..4 {
+            scope.spawn(|| {
+                while !taken.load(Ordering::Relaxed) {
+                    output(&mut Command::new("true"));
+                }
+            });
+        }
+        for round in 0..20 {
+            let dir = world.root.join(format!("slots-{round}"));
+            // `lease_in` panics on a poll that is not granted.
+            let _held: Vec<Lease> = (0..3).map(|_| world.lease_in(&dir, "sess-other")).collect();
+        }
+    });
+}
+
+struct StopOnDrop<'a>(&'a AtomicBool);
+
+impl Drop for StopOnDrop<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
 }
