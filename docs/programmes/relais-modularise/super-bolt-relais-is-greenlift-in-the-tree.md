@@ -21,7 +21,7 @@ Rename relais to greenlift in the tree: binary, crate, env, paths, plugin, MCP i
 
 ## Resolution
 
-gist: relais is greenlift in the tree (binary, crate, `GREENLIFT_*`, `~/.config/greenlift` and `~/.local/state/greenlift`, `refs/greenlift/*`, plugin, `mcp__greenlift__*`, markers); `greenlift migrate` moves a machine once, journalled and reversible by step, and was proved on a clone of this machine's 4.2 GB relais state; `relais.toml` stays the one fallback read; released from `fredericrous/relais` with the tap job off.
+gist: relais is greenlift in the tree (binary, crate, `GREENLIFT_*`, `~/.config/greenlift` and `~/.local/state/greenlift`, `refs/greenlift/*`, plugin, `mcp__greenlift__*`, markers); `greenlift migrate` moves a machine once, journalled and reversible by step, and was proved on a clone of this machine's 4.2 GB relais state; `relais.toml` stays the one fallback read; released as v0.126.1 from `fredericrous/relais` with the tap job off.
 
 decided-by: agent (ADR-0080); reopen: set status = "open" in docs/programmes/relais-modularise/super-bolt-relais-is-greenlift-in-the-tree.md
 
@@ -58,7 +58,7 @@ Plan: [2026-12-26-relais-is-greenlift-in-the-tree](../../plans/2026-12-26-relais
   read the moved ledger, and `--revert` restored a tree `diff -r` finds
   identical to its pristine twin. The 8 real checkouts the ledger names kept
   their refs unchanged.
-- **Release**: `v0.126.0` (cut after the merge by its own release PR) from `fredericrous/relais`, archives
+- **Release**: `v0.126.1` (PR #1459; `v0.126.0` was tagged and never published, its release stopped by a Windows test build the migrate tests broke, fixed forward in #1458) from `fredericrous/relais`, archives
   `greenlift-<version>-<target>`, `publish-tap` off (`if: false`) and
   `verify-brew` skipped with it, so this machine stays on relais 0.125.0
   until the cut.
