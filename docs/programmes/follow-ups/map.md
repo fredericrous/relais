@@ -506,6 +506,8 @@ continued on the existing `prog/` branches.
 2026-12-26: folded alpine-bakery (PR #1381). Filed woolly-yak (release, lift the orchestrator stop, check the event runs row, `afk`). The twenty-parallel-claims flake is genial-kite (closed) and the actor_denials.rs size is obtuse-gull (open); neither refiled. Nothing in Not yet specified or Out of scope changed.
 2026-12-26: folded pearly-dusk (PR #1388). Filed sage-lion (compare a week of cli-probe hold times, `afk`, due 2027-01-01) and, in greenspotter, rustic-beach (stop the build's process group at the limit). Nothing in Not yet specified or Out of scope changed.
 
+2026-12-26: folded murky-guava (PR #1375, closed; no change to the verification profile, decided by agent per ADR-0080). Filed proud-ember (cycle gates share one host slot, `afk`). The main checkout's fast-forward is hidden-chess (open), not refiled. Nothing in Not yet specified or Out of scope changed.
+
 ## Not yet specified
 
 None.
