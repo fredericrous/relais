@@ -521,6 +521,8 @@ continued on the existing `prog/` branches.
 
 2026-12-26: folded square-donkey (closed, PR #1383; no change in relais). Its leftovers were none. Its background-rehearsal wait is past this map's Destination (greengate's rehearsal policy) and is marked out of scope; nothing filed. Nothing in Not yet specified changed.
 
+2026-12-26: folded hollow-pillow (PR #1460, closed). Filed urban-clove (page an expired hold on a paused map), creamy-marble (read a `prog/` branch in another repository), modest-gopher (untested held_on paths), fair-marble (hold-review reason cut at 160), breezy-charm (stranded pass loses the cause's error text) and merry-cave (newtype for the released set), all `afk`. Nothing in Not yet specified or Out of scope changed.
+
 ## Not yet specified
 
 None.
