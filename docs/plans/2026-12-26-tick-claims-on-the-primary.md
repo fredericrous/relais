@@ -146,26 +146,26 @@ Two ticks that share a primary start each ready ticket once. A node on
 ## Verification
 
 - Phase 1: two checkouts at two paths, one with an ssh and one with an https
-  `origin`, claim one ticket on one `FakeState` → the second is held by the first →
+  `origin`, claim one ticket on one `FakeState` → the second is held by the first → pass (`two_checkouts_of_one_repository_claim_one_ticket_under_one_key`)
 - Phase 2: `cargo test -p greenlift --test fleet_claim` (the crate was `relais` when the
   ticket was written) → two ticks start each ready ticket once; the Mac leaves only
   rule 6's tickets; an unreachable tick starts nothing; a lost race in the
-  hand-over starts one session →
+  hand-over starts one session → pass (`fleet_claim`)
 - Phase 3: a peer claims, runs and releases inside the hand-over → nothing is spawned and the
-  peer's row stands →
+  peer's row stands → pass (`a_peer_that_runs_inside_the_hand_over_leaves_nothing_spawned`, in `hold.rs`)
 - Phase 3: a launch that cannot spawn, a `programme release`, and a pause after a claim, each
-  on a `FakeState` → the row has no hold →
+  on a `FakeState` → the row has no hold → pass (`hold.rs` tests)
 - Phase 4: two real passes over one `FakeState` in the drive's own tests (the pass takes the
   state; the test's `Greenlift` runs the real claim, hand-over and release cores) → each ticket is
-  launched once, also when its session ended unfolded between them →
+  launched once, also when its session ended unfolded between them → pass (`the_mac_leaves_a_ticket_to_a_fresh_peer_and_each_is_launched_once`, `a_session_that_ended_unfolded_is_not_started_by_the_peer`)
 - Phase 4: a cluster start fails, then both ticks pass → the row carries the day, the cluster
-  host skips the ticket, the Mac starts it once →
+  host skips the ticket, the Mac starts it once → pass (`a_failed_cluster_start_is_skipped_there_and_taken_by_the_mac_at_once`)
 - Phase 4: one live session, one row nobody holds, one row another holds → renewed, claimed and written with its session,
-  `lease lost`; the claimed session then ends and the peer's pass does not start it →
+  `lease lost`; the claimed session then ends and the peer's pass does not start it → pass (`running_sessions_are_renewed_and_a_lost_lease_is_said_once`, `a_session_that_ended_unfolded_is_not_started_by_the_peer`)
 - Phase 4: a primary down, then one that never answers, two tick passes each → exit 3, nothing
-  started, one line and one `primary_unread` →
+  started, one line and one `primary_unread` → pass (`drive/fleet/tests.rs` outage tests)
 - Phase 4: `programme drive --all --dry-run` of the built binary on this Mac (local
-  state) against 0.125.0's → the same lines and exit status →
+  state) against 0.125.0's → the same lines and exit status → run on one map (`drive fleet-orchestrator --dry-run`, each binary on an empty state dir): same exit status 0 and same lines bar the program name. `--all` was not compared: the two builds keep separate state since the rename, and the new one walked every worktree from cold.
 
 ## Rollback
 

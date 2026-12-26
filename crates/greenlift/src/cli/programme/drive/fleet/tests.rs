@@ -30,13 +30,14 @@ use super::super::super::launch::unspawned_change;
 use super::super::super::{now_unix, CliOutcome, Fetch, Format};
 use super::super::read::tests::Answered;
 use super::super::tests::open_places;
-use super::super::tick::drive_with;
+use super::super::tick::{drive_under, drive_with};
 use super::super::{
     main_red, queue, DriveArgs, Dues, Greenlift, Pass, PassBudget, PassCluster, PassDisk, Ran,
     Ranks, Report, TicketPlace,
 };
 use super::{Fleet, RunBy, Setup};
 use crate::cli::ctx::StartSwitch;
+use greenlift::shared_state::switch::{FleetSwitch, Mirror};
 use greenlift_programme::programme::load::ProgrammeError;
 
 /// Past any ticket lease.
@@ -318,7 +319,10 @@ fn two_ticks_over_an_outage(outage: Outage, tag: &str) {
     }
     assert_eq!(notices.len(), 2, "{notices:?}");
     assert!(notices[0].contains("shared primary unread"), "{notices:?}");
-    assert_eq!(notices[1], "next: greenlift programme holders");
+    assert_eq!(
+        notices[1],
+        "next: check the primary, then greenlift programme holders"
+    );
     assert_eq!(scene.events(), ["primary_unread"]);
 
     drop(guard);
@@ -339,6 +343,76 @@ fn a_primary_that_is_down_is_said_and_recorded_once() {
 #[test]
 fn a_primary_that_never_answers_is_said_and_recorded_once() {
     two_ticks_over_an_outage(Outage::Silent, "silent");
+}
+
+/// The switch reads the same primary as the fleet, and answers unread before
+/// any beat.
+#[test]
+fn a_hand_drive_under_an_unread_primary_is_blocked_and_said() {
+    let scene = Scene::new("hand");
+    scene.fake.set_degraded(Some("no route"));
+    let fleet = scene.fleet("mac", RunBy::Hand);
+    let switch = StartSwitch::over(
+        FleetSwitch::new(Arc::new(scene.fake.clone()), Some("mac".to_string())),
+        &scene.dir,
+        Mirror::Write,
+    );
+    let greenlift = Calls::default();
+    let dir = PathBuf::from("docs/programmes/p");
+    let outcome = drive_under(
+        &DriveArgs {
+            slug: Some("p"),
+            root: None,
+            dir: Some(&dir),
+            fetch: Fetch::LastFetch,
+            dry_run: false,
+            format: Format::Text,
+        },
+        &greenlift,
+        (&greenlift_core::disk::StatvfsProbe, 0),
+        &NoCi,
+        &fleet,
+        &switch,
+    )
+    .expect("the drive ends");
+    assert_eq!(outcome, CliOutcome::Blocked);
+    let notices = said(&fleet);
+    assert!(notices[0].contains("shared primary unread"), "{notices:?}");
+    assert_eq!(
+        notices[1],
+        "next: check the primary, then greenlift programme holders"
+    );
+    assert_eq!(scene.events(), ["primary_unread"]);
+}
+
+/// The session ends between the listing and the renewal: the renewal takes
+/// the hold again, and the next pass gives it back with no claim file left.
+#[test]
+fn a_session_that_ended_before_its_renewal_is_released() {
+    let fake = FakeState::new();
+    let mac = Node::new(&fake, "mac", HostKind::Mac, &["t1"]);
+    mac.scene.launched("t1", "mac", "s1");
+    release_claim(&mac.site(), "t1", "s1", RowChange::Keep, now_unix());
+    let listed = Calls {
+        launches: json!([{"ticket": "t1", "session": "s1", "state": "running"}]).to_string(),
+        ..Calls::default()
+    };
+    let fleet = mac.fleet();
+    mac.scene.pass(&fleet, &listed, &["t1"], |pass| {
+        pass.read_launches().expect("reads");
+    });
+    assert!(mac.scene.row("t1").expect("a row").hold.is_some());
+
+    mac.sessions
+        .borrow_mut()
+        .push(("t1".to_string(), "s1".to_string(), true));
+    let fleet = mac.fleet();
+    mac.scene.pass(&fleet, &mac, &["t1"], |pass| {
+        pass.join_elsewhere();
+        pass.read_launches().expect("reads");
+        assert!(!pass.running.contains("t1"), "no longer held");
+    });
+    assert_eq!(mac.scene.row("t1").expect("a row").hold, None);
 }
 
 #[test]

@@ -12,11 +12,11 @@ use std::time::Duration;
 use greenlift::shared_state::node::{no_shared_key, within, NodeError};
 use greenlift::shared_state::tick::{
     self, Bar, HostKind, PeerSeats, Placement, Release, Renewal, RowChange, StartQuestion,
-    TicketRef,
+    TicketRef, Unstartable,
 };
 use greenlift::shared_state::{
-    FleetRow, Launched, NodeBeat, ResourceId, Selection, Shared, SharedState, SharedStateError,
-    UtcDay,
+    FleetRow, Launched, NodeBeat, Principal, ResourceId, Selection, Shared, SharedState,
+    SharedStateError, UtcDay,
 };
 use greenlift_programme::programme::bumps::waits::Reason;
 use greenlift_programme::programme::claim;
@@ -25,6 +25,7 @@ use greenlift_programme::programme::orchestrator;
 use greenlift_programme::programme::place::{self, StartPlace};
 use serde_json::json;
 
+use super::super::hold::short;
 use super::super::{now_unix, CliError};
 use super::cause::Cause;
 use super::Pass;
@@ -123,19 +124,23 @@ impl Fleet {
         }
         setup.node = super::super::hold::node_name(&*setup.shared)?;
         if setup.host == HostKind::Cluster {
-            // An unreadable machine.toml serves no repository; every command
-            // that needs the file reports it.
-            setup.repos = crate::cli::ctx::machine_of(&*setup.shared)
-                .map(|machine| machine.drive.cluster.into_keys().collect())
-                .unwrap_or_default();
+            // An unreadable machine.toml serves no repository.
+            setup.repos = match crate::cli::ctx::machine_of(&*setup.shared) {
+                Ok(machine) => machine.drive.cluster.into_keys().collect(),
+                Err(error) => {
+                    eprintln!("greenlift: {error}; this node offers no repository to its peers");
+                    Vec::new()
+                }
+            };
             let state_dir = setup.state_dir.clone();
-            setup.seats = Box::new(move || {
-                super::super::claim_store()
-                    .ok()
-                    .and_then(|store| {
-                        super::super::capacity::cluster_seats(&store, &state_dir, now_unix())
-                    })
-                    .map_or(0, |seats| seats.free)
+            // Asked at most once, so the cause is said once.
+            setup.seats = Box::new(move || match super::super::claim_store() {
+                Ok(store) => super::super::capacity::cluster_seats(&store, &state_dir, now_unix())
+                    .map_or(0, |seats| seats.free),
+                Err(error) => {
+                    eprintln!("greenlift: {error}; this node offers no cluster seat");
+                    0
+                }
             });
         }
         let fleet = Self::new(setup);
@@ -169,6 +174,14 @@ impl Fleet {
 
     pub(super) fn is_down(&self) -> bool {
         self.down.borrow().is_some()
+    }
+
+    /// The kill switch could not read the primary: it counts as unread, with
+    /// the stop's reason, without a beat under a stop not yet mirrored.
+    pub(super) fn mark_unread(&self, reason: &str) {
+        if self.is_shared() && !self.is_down() {
+            *self.down.borrow_mut() = Some(reason.to_string());
+        }
     }
 
     /// The reason a pass that reads nothing gives.
@@ -325,7 +338,7 @@ impl Fleet {
                 self.say(format!(
                     "greenlift: shared primary unread: {error}; nothing is started, resumed or folded"
                 ));
-                self.say("next: greenlift programme holders".to_string());
+                self.say("next: check the primary, then greenlift programme holders".to_string());
             }
             if first && !self.setup.dry_run {
                 let at = orchestrator::now_rfc3339();
@@ -367,10 +380,7 @@ pub(super) struct PassRows {
 impl PassRows {
     /// The row as it reads once a failed cluster start is written on it.
     fn note_failed_day(&mut self, id: &str, day: UtcDay) {
-        let row = self.read.iter_mut().find(
-            |row| matches!(&row.resource, ResourceId::Ticket { id: ticket, .. } if ticket == id),
-        );
-        if let Some(row) = row {
+        if let Some(row) = self.row_mut(id) {
             row.hold = None;
             if let Some(written) = row.written.as_mut() {
                 written.record.session = None;
@@ -379,10 +389,25 @@ impl PassRows {
         }
     }
 
+    fn row_mut(&mut self, id: &str) -> Option<&mut FleetRow> {
+        self.read.iter_mut().find(
+            |row| matches!(&row.resource, ResourceId::Ticket { id: ticket, .. } if ticket == id),
+        )
+    }
+
     fn row(&self, id: &str) -> Option<&FleetRow> {
         self.read.iter().find(
             |row| matches!(&row.resource, ResourceId::Ticket { id: ticket, .. } if ticket == id),
         )
+    }
+}
+
+fn unstartable_words(why: Unstartable) -> &'static str {
+    match why {
+        Unstartable::Held => "held on the primary",
+        Unstartable::MacOnly => "runs on the Mac only",
+        Unstartable::FailedToday => "cluster start failed today and the Mac takes it",
+        Unstartable::NoSeat => "no free cluster seat",
     }
 }
 
@@ -400,6 +425,11 @@ impl Pass<'_> {
     pub(super) fn say_barred(&self, id: &str) {
         let slug = self.slug;
         match self.bar_of(id) {
+            Some(Bar::OnNode(launch)) if self.has_live_hold(id) => {
+                let node = launch.node;
+                self.fleet
+                    .say(format!("greenlift: {slug} {id} is running on {node}"));
+            }
             Some(Bar::OnNode(launch)) => {
                 let node = launch.node;
                 self.fleet
@@ -408,12 +438,40 @@ impl Pass<'_> {
                     .say(format!("next: on {node}, greenlift programme drive {slug}"));
             }
             Some(Bar::Held(holder)) => {
+                let holder = short(&holder.id);
                 self.fleet
-                    .say(format!("greenlift: {slug} {id} is held by {}", holder.id));
+                    .say(format!("greenlift: {slug} {id} is held by {holder}"));
                 self.fleet
                     .say("next: greenlift programme holders".to_string());
             }
             None => {}
+        }
+    }
+
+    fn has_live_hold(&self, id: &str) -> bool {
+        self.fleet_rows
+            .row(id)
+            .and_then(|row| row.hold.as_ref())
+            .is_some_and(|hold| hold.expires_at > self.fleet_rows.now)
+    }
+
+    /// Whether the row's hold is `session`'s: a renewal that ran after the
+    /// session ended took it again, and no claim file may be left to name it.
+    pub(super) fn holds_row(&self, id: &str, session: &str) -> bool {
+        self.fleet_rows
+            .row(id)
+            .and_then(|row| row.hold.as_ref())
+            .is_some_and(|hold| hold.holder == Principal::operator(session))
+    }
+
+    /// The pass gave back an ended session's hold: the ticket is no longer
+    /// kept as work under way for it.
+    pub(super) fn note_released(&mut self, id: &str) {
+        if let Some(row) = self.fleet_rows.row_mut(id) {
+            row.hold = None;
+        }
+        if self.bar_of(id).is_none() && self.fleet_rows.elsewhere.remove(id) {
+            self.running.remove(id);
         }
     }
 
@@ -446,10 +504,10 @@ impl Pass<'_> {
                 self.say_barred(id);
                 Turn::Waits(Cause::new(Reason::Other, &format!("{id} is on {node}")))
             }
-            Some(Placement::NotHere) | None => Turn::Waits(Cause::new(
-                Reason::Other,
-                "not startable on this host: held, or no cluster start for it here",
-            )),
+            Some(Placement::NotHere(why)) => {
+                Turn::Waits(Cause::new(Reason::Other, unstartable_words(why)))
+            }
+            None => Turn::Waits(Cause::new(Reason::Other, "today's date unreadable")),
         }
     }
 
@@ -621,7 +679,7 @@ impl Pass<'_> {
                 let slug = self.slug;
                 self.fleet.say(format!(
                     "greenlift: lease lost {slug} {id}: held by {}; two sessions may be on it",
-                    holder.id
+                    short(&holder.id)
                 ));
                 self.fleet
                     .say("next: greenlift programme holders".to_string());

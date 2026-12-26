@@ -472,6 +472,21 @@ fn a_renewal_claims_an_unheld_row_and_says_a_lost_one() {
 }
 
 #[test]
+fn a_renewal_takes_a_row_whose_other_holder_lapsed() {
+    let state = FakeState::new();
+    let t1 = shared("t1");
+    let renewal =
+        |session: &str| renew(&state, &t1, "mac", session, Launched::Tick).expect("answered");
+    assert_eq!(renewal("old"), Renewal::Claimed);
+    state.advance(PAST_THE_HOLD);
+    assert_eq!(renewal("new"), Renewal::Claimed);
+    let taken = row(&state, "t1");
+    assert_eq!(taken.hold.expect("held").holder, Principal::operator("new"));
+    let record = taken.written.expect("written").record;
+    assert_eq!(record.session.as_deref(), Some("new"));
+}
+
+#[test]
 fn a_release_is_bounded_and_clears_a_session_that_never_ran() {
     let fake = FakeState::new();
     let mac = Node::mac("bounded");

@@ -182,8 +182,21 @@ pub enum Placement {
     LeftTo(String),
     /// Another node's session is on the row.
     OnNode(String),
-    /// Not on this host: held, or the cluster host cannot run it.
-    NotHere,
+    /// Not on this host, and why.
+    NotHere(Unstartable),
+}
+
+/// Why this host does not start a ticket no other node is named for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unstartable {
+    /// The row has a live hold.
+    Held,
+    /// The cluster host cannot run it.
+    MacOnly,
+    /// Its cluster start failed today.
+    FailedToday,
+    /// The cluster host has no seat free.
+    NoSeat,
 }
 
 /// Whose ticket this is. Under [`Shared::NodeDecides`] every ticket is this
@@ -202,17 +215,21 @@ pub fn placement<L>(
         .map(|written| &written.record);
     match start_bar(question.row, question.node, question.now) {
         Some(Bar::OnNode(launch)) => return Placement::OnNode(launch.node),
-        Some(Bar::Held(_)) => return Placement::NotHere,
+        Some(Bar::Held(_)) => return Placement::NotHere(Unstartable::Held),
         None => {}
     }
     let failed = question.failed_here
         || record.is_some_and(|record| record.cluster_failed_on == Some(question.today));
     match host {
         HostKind::Cluster => {
-            if question.ticket.eligible() && !failed && question.free_seats > 0 {
-                Placement::Here
+            if !question.ticket.eligible() {
+                Placement::NotHere(Unstartable::MacOnly)
+            } else if failed {
+                Placement::NotHere(Unstartable::FailedToday)
+            } else if question.free_seats == 0 {
+                Placement::NotHere(Unstartable::NoSeat)
             } else {
-                Placement::NotHere
+                Placement::Here
             }
         }
         HostKind::Mac => {
@@ -525,13 +542,6 @@ pub fn renew(
             }
             write_missing(state, &lease, Some(row), node, session, launched)?;
             return Ok(Renewal::Renewed);
-        }
-        if let Some(hold) = &row.hold {
-            if hold.holder != Principal::operator(session) {
-                return Ok(Renewal::Lost {
-                    holder: hold.holder.clone(),
-                });
-            }
         }
     }
     let lease = match state.claim_ticket(&ticket.request(session))? {

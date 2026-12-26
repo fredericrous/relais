@@ -100,8 +100,13 @@ The lines they add, on stderr:
 |---|---|
 | `<slug> left <id> to <node>` | a peer has a cluster seat for the ticket |
 | `<slug> <id> is on <node>` | another node's session worked it; `next: on <node>, greenlift programme drive <slug>` |
+| `<slug> <id> is running on <node>` | another node's session holds it now |
 | `<slug> <id> is held by <session>` | the primary holds it; `next: greenlift programme holders` |
 | `lease lost <slug> <id>: held by <session>; two sessions may be on it` | a running session's row has another holder |
-| `shared primary unread: <error>; nothing is started, resumed or folded` | the primary did not answer; `drive` exits 3 |
+| `shared primary unread: <error>; nothing is started, resumed or folded` | the primary did not answer; `next: check the primary, then greenlift programme holders` |
+
+`<session>` is the first 8 characters of the holder's id. With an unread
+primary `drive` and `tick` exit 3, unless something else already failed. A hand
+`drive` prints the outage line every time; the tick prints it once per outage.
 
 `--dry-run` reads the primary and prints the same lines, and writes nothing.

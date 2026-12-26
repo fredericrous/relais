@@ -491,7 +491,11 @@ impl Walk {
                 return Some(Halt::Interrupted);
             }
             if let Some(stop) = switch.stopped() {
-                return Some(Halt::Stopped(StoppedBy::of(&stop)));
+                let by = StoppedBy::of(&stop);
+                if by == StoppedBy::Unread {
+                    pass.fleet.mark_unread(&stop.reason);
+                }
+                return Some(Halt::Stopped(by));
             }
             self.start(pass, &one);
         }

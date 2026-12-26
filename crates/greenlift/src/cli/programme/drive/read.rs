@@ -117,8 +117,12 @@ impl Pass<'_> {
             // No actor ran: the claim stays until the pass claims the ticket
             // itself (t58).
             let unstarted = row.never_started() && self.open.contains(&row.ticket) && !covered;
-            if row.claim_held && !self.dry_run && !unstarted {
+            let held_on_primary = self.holds_row(&row.ticket, &row.session);
+            if (row.claim_held || held_on_primary) && !self.dry_run && !unstarted {
                 self.release(&row.ticket, &row.session);
+                if held_on_primary {
+                    self.note_released(&row.ticket);
+                }
             }
             // Released: this launch no longer pins its ticket
             // to its event, so the frontier offers it again.

@@ -109,7 +109,10 @@ pub(super) fn prepare<'a>(
     if let Some(stop) = switch.stopped() {
         let by = StoppedBy::of(&stop);
         let why = match by {
-            StoppedBy::Unread => format!("{}; ", stop.reason),
+            StoppedBy::Unread => {
+                fleet.mark_unread(&stop.reason);
+                format!("{}; ", stop.reason)
+            }
             StoppedBy::Node | StoppedBy::Fleet => String::new(),
         };
         report.skipped = Some(format!(

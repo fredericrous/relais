@@ -184,6 +184,25 @@ pub(crate) fn drive_with(
     ci: &dyn MainCi,
     fleet: &Fleet,
 ) -> Result<CliOutcome, CliError> {
+    let shared = crate::cli::ctx::shared_state();
+    let mirror = if args.dry_run {
+        Mirror::ReadOnly
+    } else {
+        Mirror::Write
+    };
+    let switch = StartSwitch::new(shared.as_ref(), fleet.state_dir(), mirror);
+    drive_under(args, greenlift, disk, ci, fleet, &switch)
+}
+
+/// [`drive_with`] under a kill switch already built.
+pub(super) fn drive_under(
+    args: &DriveArgs<'_>,
+    greenlift: &dyn Greenlift,
+    disk: (&dyn greenlift_core::disk::DiskProbe, u64),
+    ci: &dyn MainCi,
+    fleet: &Fleet,
+    switch: &StartSwitch,
+) -> Result<CliOutcome, CliError> {
     // Models are validated before anything starts, so a typo never shows up
     // as a failed detached run nobody reads: a usage error, exit 2.
     let env = |name: &str| std::env::var(name).ok();
@@ -195,54 +214,14 @@ pub(crate) fn drive_with(
         // Before the first removal or clone: neither is cut between two moves.
         interrupt::defer().map_err(io_error)?;
     }
-    let Eligible {
-        targets,
-        problems,
-        skipped,
-        unlisted,
-        notes,
-        awaited: _,
-    } = targets(gate, args, disk)?;
+    let eligible = targets(gate, args, disk)?;
     interrupt::defer().map_err(io_error)?;
-    let mut failed: Vec<String> = unlisted;
-    for problem in problems {
-        eprintln!("greenlift: cannot drive {problem}");
-        failed.push(problem);
-    }
-    if !skipped.is_empty() {
-        eprint!(
-            "{}",
-            greenlift_programme::programme::gitgate::skipped_summary(
-                &skipped,
-                greenlift_programme::programme::gitgate::soft_limit()
-            )
-        );
-        failed.push(format!("{} skipped for too many open files", skipped.len()));
-    }
-    let notes: String = notes.iter().map(|note| format!("{note}\n")).collect();
+    let (targets, mut said) = opened(eligible, args.format);
     let state_dir = fleet.state_dir().to_path_buf();
-    let mut said = Driven {
-        objects: Vec::new(),
-        out: match args.format {
-            Format::Text => notes,
-            Format::Json => {
-                eprint!("{notes}"); // stdout is one document
-                String::new()
-            }
-        },
-        failed,
-    };
-    let shared = crate::cli::ctx::shared_state();
-    let mirror = if args.dry_run {
-        Mirror::ReadOnly
-    } else {
-        Mirror::Write
-    };
-    let switch = StartSwitch::new(shared.as_ref(), &state_dir, mirror);
     let places = EventPlaces::new(Box::new(HostNow::in_state(&state_dir)));
     let releases = GhReleaseSource::quiet(interrupt_pending);
     let tools = Tools {
-        switch: &switch,
+        switch,
         releases: &releases,
         places: &places,
         gate,
@@ -268,7 +247,7 @@ pub(crate) fn drive_with(
     let driven = drive_maps(
         &targets,
         &mut reports,
-        &switch,
+        switch,
         mode,
         &mut |index, target, report| {
             let gate = &gates[index];
@@ -280,9 +259,51 @@ pub(crate) fn drive_with(
     let outcome = finish(args, said.objects, &said.out, &said.failed)?;
     // An unread primary blocks the drive; a signal's outcome still wins.
     Ok(match interrupt::pending() {
-        None if fleet.is_down() => CliOutcome::Blocked,
+        None if fleet.is_down() && outcome == CliOutcome::Accepted => CliOutcome::Blocked,
         _ => outcome,
     })
+}
+
+/// Says what the eligibility read could not drive: the maps to prepare, and
+/// what the drive says so far.
+fn opened(eligible: Eligible, format: Format) -> (Vec<Target>, Driven) {
+    let Eligible {
+        targets,
+        problems,
+        skipped,
+        unlisted,
+        notes,
+        awaited: _,
+    } = eligible;
+    let mut failed: Vec<String> = unlisted;
+    for problem in problems {
+        eprintln!("greenlift: cannot drive {problem}");
+        failed.push(problem);
+    }
+    if !skipped.is_empty() {
+        eprint!(
+            "{}",
+            greenlift_programme::programme::gitgate::skipped_summary(
+                &skipped,
+                greenlift_programme::programme::gitgate::soft_limit()
+            )
+        );
+        failed.push(format!("{} skipped for too many open files", skipped.len()));
+    }
+    let notes: String = notes.iter().map(|note| format!("{note}\n")).collect();
+    let out = match format {
+        Format::Text => notes,
+        Format::Json => {
+            eprint!("{notes}"); // stdout is one document
+            String::new()
+        }
+    };
+    let said = Driven {
+        objects: Vec::new(),
+        out,
+        failed,
+    };
+    (targets, said)
 }
 
 /// What the passes of one drive left: the JSON objects, the text, and the

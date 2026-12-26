@@ -7,7 +7,9 @@ use std::time::Duration;
 
 use greenlift::shared_state::node::{within, NodeError};
 use greenlift::shared_state::tick::{self, Handed, NodeSession, RowChange, TicketRef};
-use greenlift::shared_state::{Launched, LocalState, Selection, SharedState, TicketGrant};
+use greenlift::shared_state::{
+    Launched, LocalState, Selection, SharedState, SharedStateError, TicketGrant,
+};
 use greenlift_programme::programme::claim;
 
 use super::claim_cli::claim_io;
@@ -33,7 +35,7 @@ pub(super) fn node_name(shared: &dyn SharedState) -> Result<String, CliError> {
     .ok_or_else(|| {
         crate::cli::ctx::node_error(
             "claiming the ticket",
-            NodeError::Shared(greenlift::shared_state::SharedStateError::Refused {
+            NodeError::Shared(SharedStateError::Refused {
                 reason: "this host has no usable name to claim under on a shared primary"
                     .to_string(),
             }),
@@ -130,7 +132,12 @@ pub(super) fn take_ticket(
                 Err(crate::cli::ctx::node_error("claiming the ticket", joined))
             }
         },
-        Err(other) => Err(crate::cli::ctx::node_error("claiming the ticket", other)),
+        Err(
+            other @ (NodeError::Shared(_)
+            | NodeError::Lock { .. }
+            | NodeError::Ledger(_)
+            | NodeError::Registry(_)),
+        ) => Err(crate::cli::ctx::node_error("claiming the ticket", other)),
     }
 }
 
@@ -177,17 +184,7 @@ pub(super) fn hand_over_core(
     now: i64,
 ) -> Result<Moved, CliError> {
     if let Some(ticket) = shared_ticket(site, id) {
-        let over = tick::HandOver {
-            ticket: &ticket,
-            node: site.node,
-            driver,
-            session,
-            launched,
-        };
-        let handed = tick::hand_over(&**site.shared, &over).map_err(|error| {
-            super::super::ctx::shared_state_error("handing the ticket over", error)
-        })?;
-        match handed {
+        match hand_over_shared(site, ticket, driver, session, launched)? {
             Handed::NodeDecides | Handed::Written(_) => {}
             Handed::Held { holder, .. } => {
                 return Ok(Moved::NotMoved(NotMoved::HeldBy(short(&holder.id))))
@@ -202,6 +199,45 @@ pub(super) fn hand_over_core(
         drop_shared_hold(site, id, session, RowChange::ClearSession);
     }
     moved
+}
+
+/// How long the hand-over waits for the shared state: it reads, resumes,
+/// releases, claims and writes, as a drive's call does.
+const SHARED_HAND_OVER_DEADLINE: Duration = Duration::from_secs(5);
+
+/// [`tick::hand_over`] under its deadline. With no answer the call may still
+/// take the hold, so it is given back and the row cleared.
+fn hand_over_shared(
+    site: &ClaimSite<'_>,
+    ticket: TicketRef,
+    driver: &str,
+    session: &str,
+    launched: Launched,
+) -> Result<Handed, CliError> {
+    let id = ticket.id.clone();
+    let (node, driver, fresh) = (
+        site.node.to_string(),
+        driver.to_string(),
+        session.to_string(),
+    );
+    let answer = within(site.shared, SHARED_HAND_OVER_DEADLINE, move |state| {
+        let over = tick::HandOver {
+            ticket: &ticket,
+            node: &node,
+            driver: &driver,
+            session: &fresh,
+            launched,
+        };
+        tick::hand_over(state, &over)
+    });
+    answer
+        .unwrap_or_else(|unanswered| {
+            drop_shared_hold(site, &id, session, RowChange::ClearSession);
+            Err(SharedStateError::Unreachable {
+                detail: unanswered.to_string(),
+            })
+        })
+        .map_err(|error| super::super::ctx::shared_state_error("handing the ticket over", error))
 }
 
 /// Moves the driver's claim file to `session`.
@@ -318,8 +354,15 @@ fn give_back_shared(
         Ok(Err(error)) => error.to_string(),
         Err(unanswered) => unanswered.to_string(),
     };
+    // A row that still names the session keeps every other node off it.
+    let stays = match change {
+        RowChange::ClearSession => {
+            ", and the ticket stays with this node until this node starts it again"
+        }
+        RowChange::Keep | RowChange::ClusterFailed(_) => "",
+    };
     Some(format!(
-        "greenlift: warning: could not give back the shared hold of {session} on {} {} {id}: {why}; it ends by itself",
+        "greenlift: warning: could not give back the shared hold of {session} on {} {} {id}: {why}; it ends by itself{stays}",
         site.state.repo, site.state.slug
     ))
 }

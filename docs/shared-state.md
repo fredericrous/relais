@@ -199,19 +199,22 @@ Diagnostics go to stderr, so `--format json` stays one document.
   offers 0 and none. A stopped drive does not beat, and one under the disk floor
   offers 0.
 - **Unread primary.** Each call of the drive has a deadline. An error or a
-  missed deadline makes the drive start, resume and fold nothing, and exit 3;
+  missed deadline, of the kill switch too, makes `drive` and `tick` start,
+  resume and fold nothing, and exit 3 unless something else already failed;
   the tick also skips the watch's resume and the stranded pass. The tick says it
   once per outage and appends `primary_unread` to `events.jsonl`, then
   `primary_read` when the primary answers again. A hand drive and a dry run say
   it every time. Running sessions go on.
 - **Renewal.** A pass resumes the lease of each session it finds running. A row
-  nobody holds is claimed for the session and written. A row another holder has
-  is said, `lease lost <slug> <id>: held by <session>; two sessions may be on
+  nobody holds, or whose hold lapsed, is claimed for the session and written. A
+  row another holder has a live hold on is said, `lease lost <slug> <id>: held by <session>; two sessions may be on
   it` (the tick once per ticket and holder); nothing is killed. A paused map
-  renews nothing.
+  renews nothing. A later pass gives back the hold of an ended session, with or
+  without its claim file.
 - **What may start.** A ticket whose row has a live hold, or names a session
   another node launched (held or not), does not start here. The second is said
-  `<slug> <id> is on <node>`: that session's report is on that node alone.
+  `<slug> <id> is on <node>`, or `is running on <node>` while the hold is live:
+  that session's report is on that node alone.
 - **Whose ticket.** A drive starts on its own host's seats only. macOS is the
   Mac host; any other system is the cluster host.
   - The cluster host starts a ticket in the cluster or not at all: the ticket is
@@ -228,9 +231,12 @@ Diagnostics go to stderr, so `--format json` stays one document.
 - **Hand-over.** `programme launch` releases the driver's lease, claims for the
   session, checks the row again and writes node, session, how it was launched
   and `running`. A peer that claims or ran the ticket in between wins, and
-  nothing is started.
+  nothing is started. A primary that does not answer within 5 s starts nothing,
+  and the session's hold is given back.
 - **Release.** Every path that deletes a claim file gives the lease back. When
-  the primary cannot take it, one warning says the hold ends by itself.
+  the primary cannot take it, one warning says the hold ends by itself; when the
+  row was to stop naming the session, it also says the ticket stays with this
+  node until this node starts it again.
 - **Failed cluster start.** The day is written on the row and its session
   cleared before the lease is released, when the launcher cannot be spawned and
   when no actor started; a later pass writes it if that write failed. The
