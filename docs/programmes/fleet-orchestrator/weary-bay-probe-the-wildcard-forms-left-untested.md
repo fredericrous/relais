@@ -3,7 +3,7 @@ type = "task"
 mode = "afk"
 status = "open"
 blocked_by = []
-repos = ["relais"]
+repos = ["homelab"]
 +++
 # Probe the wildcard forms left untested
 
@@ -23,10 +23,11 @@ Probe each on a throwaway actor, as flat-oyster did, and record the result.
 
 ## Look at
 
-- flat-oyster's Resolution, the "Not tested" line and its probe method: five
-  throwaway actors in a scratch atespace, policies deleted afterwards, no
-  credential injected.
-- `scripts/substrate/probe/` (the probe image).
+- flat-oyster's Resolution, the "Not tested" line and its probe method: four
+  throwaway actors in a scratch atespace, one template with a `systemInfo`
+  volume holding the trust bundles (any client that verifies TLS must be
+  pointed at it for the `https` path), policies deleted afterwards, no credential injected.
+- homelab `scripts/substrate/probe/` (the probe image).
 - The gateway's config for the blocked addresses (`atenet-egress` in
   `ate-system`).
 
@@ -34,5 +35,5 @@ Probe each on a throwaway actor, as flat-oyster did, and record the result.
 
 For each form: the actor's output, the gateway log lines for its SAN in the
 run window, and whether the form is refused, allowed, or logged. Full logging,
-if turned on, is restored before the ticket closes. The probe actors, policies
-and atespace are deleted afterwards. The Resolution names the evidence.
+if turned on, is restored before the ticket closes. The probe actors, policies,
+template and atespace are deleted afterwards. The Resolution names the evidence.
