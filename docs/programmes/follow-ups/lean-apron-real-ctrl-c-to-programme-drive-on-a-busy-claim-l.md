@@ -15,7 +15,7 @@ Send a real Ctrl-C (SIGINT from a terminal) to `relais programme drive` while it
 
 - `crates/relais/src/cli/programme/drive.rs` (`run_within`: the claim runs with no cancel flag)
 - `crates/greenlift-programme/src/programme/claim/store.rs` (`Store::lock`, `lock_within`)
-- `crates/relais/tests/programme_drive.rs`: `a_sigterm_during_a_claim_waits_for_it_then_releases_it` already holds drive's claim child, signals drive, and checks that it waits; start from it with SIGINT and a busy lock (`a_sigint_during_frontier_ends_the_tick_at_once` shows the SIGINT and the 130).
+- `crates/relais/tests/programme_drive.rs`: `a_sigterm_during_a_claim_waits_for_it_then_releases_it` already holds drive's claim child, signals drive, and checks that it waits; start from it with SIGINT and a busy lock (`a_sigint_during_the_pass_s_own_git_read_ends_the_tick_at_once` shows the SIGINT and the 130).
 
 ## Answer looks like
 
