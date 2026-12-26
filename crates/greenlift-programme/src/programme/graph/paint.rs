@@ -1008,21 +1008,10 @@ pub fn frame_scrolled(
         rows.push(line);
     }
     if laid.columns == 0 && hidden > 0 && body_rows > 0 {
-        let out_of_scope = input
-            .tickets
-            .iter()
-            .any(|ticket| input.state_of(ticket) == NodeState::OutOfScope);
-        let closed = if out_of_scope {
-            "closed or out of scope"
-        } else {
-            "closed"
-        };
+        // Hiding takes only closed tickets, so nothing else is left out.
         let text = match input.tickets.len() {
-            1 => format!("the 1 ticket is {closed} {} c shows it", glyphs.none()),
-            count => format!(
-                "all {count} tickets {closed} {} c shows them",
-                glyphs.none()
-            ),
+            1 => format!("the 1 ticket is closed {} c shows it", glyphs.none()),
+            count => format!("all {count} tickets closed {} c shows them", glyphs.none()),
         };
         rows[1] = cells(&cut(&text, width, glyphs), Style::Dim);
     }
