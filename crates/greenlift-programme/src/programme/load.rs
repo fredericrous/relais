@@ -134,11 +134,18 @@ pub struct Programme {
     /// Whether the map has a `## Handoff` heading (SPEC §31), read from the
     /// text this load already holds, so no caller reads the map again.
     pub handoff: bool,
+    /// The commit the programme was read from (`load_at`); `None` for the
+    /// working tree, whose hold dates are read at `HEAD`.
+    pub rev: Option<String>,
     file_problems: Vec<Problem>,
     /// What each distinct `repos` name the tickets write resolves to; filled
     /// on first use, see `Programme::checkouts`.
     checkouts: OnceLock<NameResolution>,
 }
+
+/// `git log -G` for a commit that changed a hold line: `held:`, `held_on` or
+/// `held_until`, indented or not, the keys quoted or not (with `-i -E`).
+const HOLD_LINE_PATTERN: &str = r#"-G^[[:space:]]*"?(held:|held_on|held_until)"#;
 
 impl Programme {
     pub fn load(gate: &Gate, dir: &Path) -> Result<Self, ProgrammeError> {
@@ -275,13 +282,15 @@ impl Programme {
         }
         // `repo` is already a main checkout: every caller passes one.
         let repo_dir = repo.to_path_buf();
-        Ok(Self::assemble(
+        let mut programme = Self::assemble(
             repo.join("docs").join("programmes").join(slug),
             slug.to_string(),
             repo_dir,
             &map_text,
             ticket_texts,
-        ))
+        );
+        programme.rev = Some(commit.as_str().to_string());
+        Ok(programme)
     }
 
     /// Parses a map and its tickets, given as `(id, text)` sorted by id.
@@ -319,6 +328,7 @@ impl Programme {
             unreadable,
             handoff,
             file_problems,
+            rev: None,
             checkouts: OnceLock::new(),
         }
     }
@@ -441,12 +451,101 @@ impl Programme {
                 store.holds(&key, now).ok() // an unreadable claim store marks nothing held
             })
             .unwrap_or_default();
+        let today = chrono::DateTime::from_timestamp(now, 0)
+            .map_or_else(|| chrono::Utc::now().date_naive(), |at| at.date_naive());
         Ok(analysis::standings(
             &self.tickets,
             &self.slug,
             &working,
             &holds,
+            &self.holds(gate, today)?,
         ))
+    }
+
+    /// What each open ticket's hold rests on: whether its `held_on`
+    /// tickets read closed on their origins, and the day of the commit that
+    /// last changed its hold. Runs git only for tickets with a hold. A read
+    /// cut by a signal or the gate's time is an error, never a fact.
+    pub fn holds(
+        &self,
+        gate: &Gate,
+        today: chrono::NaiveDate,
+    ) -> Result<analysis::Holds, ProgrammeError> {
+        let mut facts = BTreeMap::new();
+        for ticket in self
+            .tickets
+            .values()
+            .filter(|ticket| ticket.status == Status::Open && ticket.has_hold())
+            .map(|ticket| {
+                let open = ticket
+                    .held_on
+                    .iter()
+                    .filter_map(|cause| match ticket_closed(gate, &self.root, cause) {
+                        Ok(true) => None,
+                        Ok(false) => Some(analysis::OpenCause {
+                            label: cause.label(),
+                            unreadable: None,
+                        }),
+                        Err(why) => Some(analysis::OpenCause {
+                            label: cause.label(),
+                            unreadable: Some(why),
+                        }),
+                    })
+                    .collect();
+                (ticket, open)
+            })
+        {
+            let (ticket, open) = ticket;
+            let since = match self.hold_day(gate, &ticket.id, today) {
+                Ok(day) => Ok(day),
+                Err(error) if error.is_interrupted() || error.is_out_of_time() => {
+                    return Err(error)
+                }
+                Err(error) => Err(error.to_string()),
+            };
+            facts.insert(ticket.id.clone(), analysis::HoldFacts { open, since });
+        }
+        Ok(analysis::Holds { today, facts })
+    }
+
+    /// The committer day of the newest commit that changed a hold line of
+    /// ticket `id` (any case, indented, a quoted key, as the parser reads
+    /// them), at the commit the programme was read from, else `HEAD`; a
+    /// committed file with no such commit takes its newest commit, and a file
+    /// never committed takes `today`.
+    fn hold_day(
+        &self,
+        gate: &Gate,
+        id: &str,
+        today: chrono::NaiveDate,
+    ) -> Result<chrono::NaiveDate, ProgrammeError> {
+        let rev = self.rev.as_deref().unwrap_or("HEAD");
+        let path = format!("docs/programmes/{}/{id}.md", self.slug);
+        let newest = |pattern: Option<&str>| -> Result<Option<chrono::NaiveDate>, ProgrammeError> {
+            let mut args = vec!["log", "-1", "--format=%ct"];
+            if let Some(pattern) = pattern {
+                args.extend(["-i", "-E", pattern]);
+            }
+            args.extend([rev, "--", path.as_str()]);
+            let printed = git_stdout(gate, &self.repo_dir, &args)?;
+            let printed = printed.trim();
+            if printed.is_empty() {
+                return Ok(None);
+            }
+            printed
+                .parse::<i64>()
+                .ok()
+                .and_then(|secs| chrono::DateTime::from_timestamp(secs, 0))
+                .map(|at| Some(at.date_naive()))
+                .ok_or_else(|| ProgrammeError::Git {
+                    repo: self.repo_dir.clone(),
+                    detail: format!("git log printed `{printed}`, not a time"),
+                })
+        };
+        match newest(Some(HOLD_LINE_PATTERN))? {
+            Some(day) => Ok(day),
+            None => Ok(newest(None)?.unwrap_or(today)),
+        }
     }
 
     /// The newest head of each ticket's `prog/<slug>/<id>` branch, for the
@@ -646,6 +745,7 @@ mod tests {
             unreadable: BTreeSet::new(),
             handoff: false,
             file_problems: Vec::new(),
+            rev: None,
             checkouts: OnceLock::new(),
         };
         let gate = Gate::new(4);
@@ -861,6 +961,7 @@ mod tests {
                 unreadable: BTreeSet::new(),
                 handoff: false,
                 file_problems: Vec::new(),
+                rev: None,
                 checkouts: OnceLock::new(),
             }
         };

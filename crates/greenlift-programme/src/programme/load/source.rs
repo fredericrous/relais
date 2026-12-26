@@ -162,6 +162,36 @@ pub(in crate::programme) fn read_at_origin(
         .map_err(|e| format!("{path} cannot be read on {rev}: {e}"))
 }
 
+/// The commits `origin/<branch>` of `repo` holds that its origin default
+/// ref does not: `None` when there is no such branch, `Err` why it could
+/// not be read (no checkout, no origin default ref, a git failure).
+pub fn unmerged_on_origin(gate: &Gate, repo: &Path, branch: &str) -> Result<Option<u64>, String> {
+    if !repo.is_dir() {
+        return Err(format!("{} is not a checkout", repo.display()));
+    }
+    let base = origin_default(gate, repo)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "it has no origin default ref".to_string())?
+        .name;
+    let tip = format!("refs/remotes/origin/{branch}");
+    let found = answered(git_stdout(
+        gate,
+        repo,
+        &["rev-parse", "--verify", "-q", &format!("{tip}^{{commit}}")],
+    ))
+    .map_err(|e| e.to_string())?;
+    if found.is_none() {
+        return Ok(None);
+    }
+    let printed = git_stdout(gate, repo, &["rev-list", "--count", &tip, "--not", &base])
+        .map_err(|e| e.to_string())?;
+    printed
+        .trim()
+        .parse::<u64>()
+        .map(Some)
+        .map_err(|_| format!("git rev-list printed `{}`", printed.trim()))
+}
+
 /// A repository's project mode, from `set mode <word>` in `greengate.conf`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProjectMode {

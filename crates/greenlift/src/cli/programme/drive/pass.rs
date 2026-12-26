@@ -237,9 +237,10 @@ fn is_open(ticket: &greenlift_programme::programme::model::Ticket) -> bool {
     ticket.status == Status::Open
 }
 
-/// Whether the ticket's `## Handoff` holds it with a `held:` line.
+/// Whether the ticket holds itself: a `held:` line under its `## Handoff`,
+/// or a `held_on` entry (whose closing is the frontier's to judge).
 fn has_handoff_hold(ticket: &greenlift_programme::programme::model::Ticket) -> bool {
-    ticket.handoff_held.is_some()
+    ticket.has_hold()
 }
 
 /// The ids whose branches the pass judges (t53): those of the tickets

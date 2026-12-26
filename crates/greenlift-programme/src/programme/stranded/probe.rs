@@ -326,12 +326,24 @@ impl Repo<'_> {
             (None, Some(None)) => return (Some(false), Some(Vec::new())),
             (None, None) => return (None, None),
         };
-        let open = parse_ticket(id, text)
-            .0
-            .map(|ticket| ticket.status == Status::Open);
+        let parsed = parse_ticket(id, text).0;
+        let open = parsed.as_ref().map(|ticket| ticket.status == Status::Open);
+        // A `held_on` entry holds the branch as a `held:` line does: whether
+        // its ticket has closed is the drive's to judge, not this pass's.
+        let held_on: Vec<String> = parsed
+            .iter()
+            .flat_map(|ticket| &ticket.held_on)
+            .map(|cause| format!("held on {}", cause.label()))
+            .collect();
         let held = at_base.as_ref().map(|at_base| {
             let mut held = handoff_held(text);
-            for reason in at_base.as_deref().map(handoff_held).unwrap_or_default() {
+            for reason in at_base
+                .as_deref()
+                .map(handoff_held)
+                .unwrap_or_default()
+                .into_iter()
+                .chain(held_on)
+            {
                 if !held.contains(&reason) {
                     held.push(reason);
                 }

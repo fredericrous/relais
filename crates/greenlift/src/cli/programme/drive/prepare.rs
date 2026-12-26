@@ -157,6 +157,12 @@ pub(super) fn prepare<'a>(
         Err(error) => return Err(error),
     };
     let repo_dir = loaded.repo_dir.clone();
+    // A drive of every map fetched every repository with a map up front; a
+    // drive of one map fetches its own, and here the repositories its
+    // `held_on` tickets live in, so a cause closed there is read.
+    if args.fetch == super::super::Fetch::Origin {
+        super::super::check::fetch_all(gate, &held_on_dirs(gate, &loaded));
+    }
     if let Some(problem) = loaded.map_lane_problem() {
         let file = programme_dir.join(&problem.file);
         eprintln!("{}:{}: {}", file.display(), problem.line, problem.message);
@@ -168,6 +174,17 @@ pub(super) fn prepare<'a>(
             report.failures += 1;
             eprintln!("greenlift: {slug}: could not record scope_tripwire: {error}");
         }
+    }
+    if !args.dry_run {
+        note_hold_reviews(
+            gate,
+            (&state_dir, &own_dir),
+            target,
+            &state.key.repo_key,
+            &loaded,
+            (&store, now),
+            report,
+        );
     }
     let day = greenlift_programme::programme::orchestrator::today();
     let pass_budget = PassBudget {
@@ -390,6 +407,74 @@ fn guard_tickets(
             ))
         })
         .collect()
+}
+
+/// Pages once each ticket whose hold is due for review (`hold_review` in
+/// `events.jsonl`). A read cut by a signal or the gate's time records
+/// nothing and leaves the marker as it was.
+fn note_hold_reviews(
+    gate: &Gate,
+    (state_dir, own_dir): (&Path, &Path),
+    target: &Target,
+    repo_key: &str,
+    loaded: &greenlift_programme::programme::load::Programme,
+    (store, now): (&greenlift_programme::programme::claim::Store, i64),
+    report: &mut Report,
+) {
+    use greenlift_programme::programme::hold_review;
+    let slug = target.slug.as_str();
+    if !loaded.tickets.values().any(|ticket| ticket.has_hold())
+        && !own_dir.join(hold_review::MARKER).exists()
+    {
+        return;
+    }
+    let standings = match loaded.standings(gate, Some(store), now) {
+        Ok(standings) => standings,
+        Err(error) => {
+            if !(error.is_interrupted() || error.is_out_of_time()) {
+                report.failures += 1;
+                eprintln!("relais: {slug}: hold reviews unread: {error}");
+            }
+            return;
+        }
+    };
+    let dues = hold_review::due(gate, loaded, &standings);
+    if gate.was_cut() || greenlift_core::procs::interrupt::pending().is_some() {
+        return;
+    }
+    let map = hold_review::Map {
+        repo_key,
+        label: &target.label,
+        slug,
+    };
+    if let Err(error) = hold_review::note(state_dir, own_dir, &map, &dues) {
+        report.failures += 1;
+        eprintln!("relais: {slug}: could not record hold_review: {error}");
+    }
+}
+
+/// The checkouts the open tickets' `held_on` entries name, the map's own
+/// left out; a name that resolves to none is skipped (its hold says why).
+pub(super) fn held_on_dirs(gate: &Gate, programme: &Programme) -> Vec<std::path::PathBuf> {
+    let mut dirs: Vec<std::path::PathBuf> = programme
+        .tickets
+        .values()
+        .filter(|ticket| ticket.status == Status::Open)
+        .flat_map(|ticket| &ticket.held_on)
+        .filter_map(|cause| {
+            greenlift_programme::programme::pause::repository_named(
+                gate,
+                &programme.root,
+                &cause.repo,
+            )
+            .ok()
+        })
+        .map(|dir| programme.root.join(dir))
+        .filter(|dir| *dir != programme.repo_dir)
+        .collect();
+    dirs.sort();
+    dirs.dedup();
+    dirs
 }
 
 #[cfg(test)]

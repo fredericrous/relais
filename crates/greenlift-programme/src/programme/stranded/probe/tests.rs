@@ -428,6 +428,23 @@ fn a_fold_branch_is_no_ticket_branch_and_a_base_only_ticket_is_read() {
 }
 
 #[test]
+fn a_held_on_ticket_s_branch_is_held_like_a_held_line() {
+    let world = World::new();
+    world.pushed("prog/p/t", "t.txt");
+    let front = "+++\ntype = \"task\"\nmode = \"afk\"\nstatus = \"open\"\nheld_on = [\"other:p/t1\"]\n+++\n\n# T\n";
+    world.commit(&world.clone, "docs/programmes/p/t.md", front);
+    sh(&world.clone, &["push", "origin", "main"]);
+
+    let probed = gone(&world, &stub(), &["prog/p/t"]);
+    let ticket = of(&probed, "prog/p/t");
+    assert_eq!(
+        ticket.facts.handoff_held,
+        Some(vec!["held on other:p/t1".to_string()])
+    );
+    assert!(matches!(ticket.class, Class::Held(_)), "{:?}", ticket.class);
+}
+
+#[test]
 fn a_forgejo_pr_git_can_merge_does_not_conflict() {
     let world = World::new();
     let head = world.pushed("x", "x.txt");

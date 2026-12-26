@@ -4,7 +4,9 @@
 
 use crate::programme::budget::Overrides;
 
-use super::model::{Lane, MapMetadata, Mode, Pause, Place, Problem, Status, Ticket, TicketType};
+use super::model::{
+    Lane, MapMetadata, Mode, Pause, Place, Problem, Status, Ticket, TicketRef, TicketType,
+};
 use super::sections::prose_lines;
 
 mod map_front;
@@ -220,6 +222,19 @@ fn parse_due(raw_due: &toml::Value) -> Result<chrono::NaiveDate, &'static str> {
 
 const DUE_NOT_A_DATE: &str = "due must be a date as \"YYYY-MM-DD\"";
 
+/// `held_until` read as a quoted `YYYY-MM-DD` naming a real day.
+fn parse_held_until(raw: &toml::Value) -> Result<chrono::NaiveDate, &'static str> {
+    const NOT_A_DATE: &str = "held_until must be a date as \"YYYY-MM-DD\"";
+    match raw {
+        toml::Value::String(text) => chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d")
+            .ok()
+            .filter(|day| day.format("%Y-%m-%d").to_string() == *text)
+            .ok_or(NOT_A_DATE),
+        toml::Value::Datetime(_) => Err("held_until must be a quoted string \"YYYY-MM-DD\""),
+        _ => Err(NOT_A_DATE),
+    }
+}
+
 /// What the map's leading `+++` block says.
 #[derive(Default)]
 struct FrontMatter {
@@ -294,6 +309,8 @@ pub fn parse_ticket(id: &str, text: &str) -> (Option<Ticket>, Vec<Problem>) {
             "repairs_main",
             "lane",
             "place",
+            "held_on",
+            "held_until",
         ]
         .contains(&key.as_str())
         {
@@ -354,6 +371,7 @@ pub fn parse_ticket(id: &str, text: &str) -> (Option<Ticket>, Vec<Problem>) {
     let blocked_by = words("blocked_by");
     let repos = words("repos");
     let serves = words("serves");
+    let held_on = words("held_on");
     let invariant = match table.get("invariant") {
         None => Ok(None),
         Some(toml::Value::String(text)) => Ok(Some(text.clone())),
@@ -381,6 +399,29 @@ pub fn parse_ticket(id: &str, text: &str) -> (Option<Ticket>, Vec<Problem>) {
         .flatten();
     let repos = repos.map_err(|found| problems.push(found)).ok().flatten();
     let serves = serves.map_err(|found| problems.push(found)).ok().flatten();
+    let held_on: Vec<TicketRef> = held_on
+        .map_err(|found| problems.push(found))
+        .ok()
+        .flatten()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|entry| {
+            let parsed = TicketRef::parse(&entry);
+            if parsed.is_none() {
+                problems.push(problem(
+                    &file,
+                    key_line("held_on"),
+                    format!("held_on entry `{entry}` is not a ticket key `<repo>:<slug>/<id>`"),
+                ));
+            }
+            parsed
+        })
+        .collect();
+    let held_until = table.get("held_until").and_then(|raw| {
+        parse_held_until(raw)
+            .map_err(|message| problems.push(problem(&file, key_line("held_until"), message)))
+            .ok()
+    });
     let invariant = invariant
         .map_err(|found| problems.push(found))
         .ok()
@@ -449,6 +490,13 @@ pub fn parse_ticket(id: &str, text: &str) -> (Option<Ticket>, Vec<Problem>) {
         None
     };
     let handoff_held = handoff_held(&body);
+    if table.contains_key("held_until") && handoff_held.is_none() && held_on.is_empty() {
+        problems.push(problem(
+            &file,
+            key_line("held_until"),
+            "held_until without a hold: add a `held:` line under `## Handoff` or `held_on`, or remove it",
+        ));
+    }
     let has_look_at = has_section("## Look at");
     let has_answer_looks_like = has_section("## Answer looks like");
     let (look_at_tmp, has_before_count) = look_at_scan(&lines, &body);
@@ -478,6 +526,10 @@ pub fn parse_ticket(id: &str, text: &str) -> (Option<Ticket>, Vec<Problem>) {
         has_before_count,
         has_resolution,
         handoff_held,
+        held_on_line: key_line("held_on"),
+        held_on,
+        held_until_line: key_line("held_until"),
+        held_until,
         gist,
         status_line: key_line("status"),
         blocked_by_line: key_line("blocked_by"),
@@ -558,6 +610,58 @@ mod tests {
         assert_eq!(
             held("## Handoff\n\nsoon\n\n## Resolution\n\nheld: x\n"),
             None
+        );
+    }
+
+    #[test]
+    fn held_on_and_held_until_are_read_and_their_faults_refused_on_their_lines() {
+        let with = |keys: &str, tail: &str| {
+            let text = format!(
+                "{}{tail}",
+                TICKET.replace("mode = \"afk\"\n", &format!("mode = \"afk\"\n{keys}"))
+            );
+            parse_ticket("B", &text)
+        };
+        let (ticket, problems) = with(
+            "held_on = [\"greengate:follow-ups/f210\"]\nheld_until = \"2026-12-24\"\n",
+            "",
+        );
+        assert_eq!(problems, []);
+        let ticket = ticket.expect("ticket");
+        assert_eq!(
+            ticket.held_on,
+            [TicketRef::parse("greengate:follow-ups/f210").unwrap()]
+        );
+        assert_eq!(
+            ticket.held_until,
+            chrono::NaiveDate::from_ymd_opt(2026, 12, 24)
+        );
+        let lines = |keys: &str, tail: &str| -> Vec<(usize, String)> {
+            with(keys, tail)
+                .1
+                .into_iter()
+                .map(|p| (p.line, p.message))
+                .collect()
+        };
+        assert_eq!(
+            lines("held_on = [\"2026-12-24\"]\n", ""),
+            [(
+                4,
+                "held_on entry `2026-12-24` is not a ticket key `<repo>:<slug>/<id>`".to_string()
+            )]
+        );
+        assert_eq!(
+            lines("held_until = \"soon\"\n", "\n## Handoff\n\nheld: x\n"),
+            [(4, "held_until must be a date as \"YYYY-MM-DD\"".to_string())]
+        );
+        assert_eq!(
+            lines("held_until = \"2026-12-24\"\n", ""),
+            [(4, "held_until without a hold: add a `held:` line under `## Handoff` or `held_on`, or remove it".to_string())]
+        );
+        // A `held:` line is a hold for `held_until`.
+        assert_eq!(
+            lines("held_until = \"2026-12-24\"\n", "\n## Handoff\n\nheld: x\n"),
+            []
         );
     }
 
@@ -918,11 +1022,11 @@ mod tests {
         assert_eq!(problems, []);
         assert_eq!(
             pause.expect("a pause").until,
-            Until::Ticket {
+            Until::Ticket(TicketRef {
                 repo: "homelab".into(),
                 slug: "agents-many-nodes".into(),
                 id: "an-t05".into()
-            }
+            })
         );
         let (doc, _) = parse_map(MAP_BODY);
         assert_eq!(doc.pause, None);

@@ -53,7 +53,7 @@ impl From<&Standing> for StatusView {
             Standing::Frontier => Self::Frontier,
             Standing::Blocked(_) => Self::Blocked,
             Standing::InFlight { .. } => Self::InFlight,
-            Standing::Held(_) => Self::Held,
+            Standing::Held(_) | Standing::Review(_) => Self::Held,
             Standing::Closed => Self::Closed,
             Standing::OutOfScope => Self::OutOfScope,
         }

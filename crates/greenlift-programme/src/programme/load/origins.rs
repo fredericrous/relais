@@ -591,3 +591,38 @@ pub(super) fn lost_to_a_removal(error: &ProgrammeError, checkout: &Path) -> bool
         if cause.kind() == std::io::ErrorKind::NotFound);
     !error.is_out_of_files() && (file_gone || is_removed(checkout))
 }
+
+/// Whether `ticket` reads `status = "closed"` on its repository's origin
+/// default ref; `Err` says why it could not be read, and every caller keeps
+/// what the ticket holds (it fails closed). `root` is the directory whose
+/// children are the repositories.
+pub fn ticket_closed(
+    gate: &Gate,
+    root: &Path,
+    ticket: &super::super::model::TicketRef,
+) -> Result<bool, String> {
+    let super::super::model::TicketRef { repo, slug, id } = ticket;
+    let path = format!("docs/programmes/{slug}/{id}.md");
+    // Never hand git an unresolved directory: it would search the
+    // ancestors and could read another repository's ticket.
+    let dir = checkout_named(gate, root, repo)?;
+    // Removed to make room (t71): the next drive clones it back.
+    if !root.join(&dir).exists() {
+        return Err(format!(
+            "{dir} is not on disk; {}",
+            super::super::repos::clone_command(&root.join(&dir))
+        ));
+    }
+    let looked = if dir == *repo {
+        String::new()
+    } else {
+        format!("in `{dir}`, ")
+    };
+    match super::read_at_origin(gate, &root.join(&dir), &path) {
+        Err(why) => Err(format!("{looked}{why}")),
+        Ok(text) => match super::super::parse::parse_ticket(id, &text).0 {
+            Some(ticket) => Ok(ticket.status == super::super::model::Status::Closed),
+            None => Err(format!("{looked}{path} does not parse")),
+        },
+    }
+}

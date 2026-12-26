@@ -287,11 +287,11 @@ impl Maps {
         let mut holds: Vec<(PathBuf, String)> = Vec::new();
         match map.map.pause.as_ref().map(|pause| &pause.until) {
             Some(Until::Date(day)) if driven && *day > today => own.wake_on(*day),
-            Some(Until::Ticket { repo, .. }) => {
+            Some(Until::Ticket(ticket)) => {
                 let holding = map.paused(on.git_gate, today).is_some();
                 if holding {
                     let label = format!("the pause of {slug} waits on it");
-                    match pause::repository_named(on.git_gate, on.root, repo) {
+                    match pause::repository_named(on.git_gate, on.root, &ticket.repo) {
                         Ok(dir) => holds.push((on.root.join(dir), label.clone())),
                         // The pause fails closed on that name as well.
                         Err(why) => return Err(why),
@@ -362,6 +362,17 @@ impl Maps {
                 holds.push((path.to_path_buf(), why.clone()));
             }
             holds.extend(named.into_iter().map(|dir| (dir, why.clone())));
+            // A `held_on` ticket's repository is read for its closing, as a
+            // pause's ticket is: it stays, or is cloned back.
+            if word == "held" {
+                for cause in &ticket.held_on {
+                    if let Ok(dir) = pause::repository_named(on.git_gate, on.root, &cause.repo) {
+                        let label =
+                            format!("{}/{} is held on {}", map.slug, ticket.id, cause.label());
+                        holds.push((on.root.join(dir), label));
+                    }
+                }
+            }
         }
         Ok(holds)
     }
@@ -377,7 +388,7 @@ fn waits(
 ) -> Option<&'static str> {
     match standing {
         Standing::InFlight { .. } => Some("in flight"),
-        Standing::Held(_) => Some("held"),
+        Standing::Held(_) | Standing::Review(_) => Some("held"),
         Standing::Frontier => {
             (driven && ticket.due.is_none_or(|due| due <= today)).then_some("ready")
         }
