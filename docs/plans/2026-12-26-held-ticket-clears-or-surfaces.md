@@ -197,8 +197,8 @@ purpose; the fix is a leftover.
 | notify: `hold_review` event | one page naming ticket, reason, branch work | `a_hold_review_pages_its_reason_branch_and_file_once_per_repository`: the page text, identity per repository, a 200+ character three-repository branch line kept whole |
 | piloted: `relais programme frontier` on a temp map with each hold | the lines of Behaviour 5 | `/tmp/hp-pilot`, binary of this branch: `b needs a decision: hold past 2026-12-20: relaunch refused by tooling`, `  edit …/b.md: set held_until = "YYYY-MM-DD", remove the hold, or close; push to origin`, `c needs a decision: waits on you: person: run greengate trust`; `show --json` `needs_decision: true`, `review_error: null` |
 | unit: expired hold on a ticket with an unmerged map-repository branch | Review, page names the branch | `a_held_on_that_never_closes_is_reviewed_and_paged_with_its_branch`: Review, `prog/m/h (home: 1 unmerged commit)` |
-| unit: `held_on`-only ticket with a pushed branch | no stranded event | same tests as the row above; a drive pass over a pushed branch not observed |
-| unit: `held_on` repository removed from disk | awaited and cloned back, page branch line `unknown` | `a_held_on_naming_a_missing_repository_holds_and_says_why`: Held, branch line `unknown (…)`; the clone-back not observed (leftover) |
+| unit: `held_on`-only ticket with a pushed branch | no stranded event | `probe::a_held_on_ticket_s_branch_is_held_like_a_held_line` and `drive::a_held_on_branch_is_judged_once_its_cause_closes`; a drive pass over a pushed branch not observed |
+| unit: `held_on` repository removed from disk | awaited and cloned back, page branch line `unknown` | `a_held_on_naming_a_missing_repository_holds_and_says_why`: Held, cause `cannot be read: …`; the branch line `unknown` and the clone-back not observed (leftover) |
 | unit: unrelated edit to a held ticket | review-by date unchanged | as the committer-date row: key 2026-12-08 after the 2026-12-15 edit |
 | git repo: `Held: x`, an indented `held: x` and a quoted `"held_on"` key, committed 8 days ago | Review | `the_hold_date_is_the_last_hold_line_change_however_it_is_written`: an indented `Held:` and a quoted `"held_on"` both Review on 2026-12-16 |
 | `cargo test -p greenlift-programme` and the relais programme tests | green | lib 875 passed; `greenlift` bin `programme` 318 passed; integration bump 5, claims 47, drive 71, graph 8, reclaim 3, repos 33, session 17, stranded 7 passed; clippy `-D warnings` exit 0 |
@@ -223,8 +223,8 @@ the keys. `held_on` and `held_until` join the parser's key list in Phase 1.
   ticket's.
 - 2026-12-26: closed. Carried as leftovers: an expired hold on a paused map
   does not page; `prog/` branches in repositories other than the map's are
-  not read as in flight; the clone-back of a removed `held_on` repository and
-  a drive pass over a released ticket's pushed branch are not observed; the
+  not read as in flight; the clone-back of a removed `held_on` repository, the
+  `unknown` branch line of a removed `repos` checkout, and a drive pass over a released ticket's pushed branch are not observed; the
   page cuts a long reason before its causes.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=6354c489c554 -->
