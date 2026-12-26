@@ -306,7 +306,7 @@ fn load_again(gate: &Gate, programme_dir: &Path) -> Result<Programme, CliError> 
     let located = load::locate(gate, programme_dir).map_err(programme_error)?;
     let resolved = load::resolve(gate, &located).map_err(programme_error)?;
     for note in &resolved.notes {
-        eprintln!("relais: {note}");
+        eprintln!("greenlift: {note}");
     }
     resolved.found.load(gate).map_err(programme_error)
 }

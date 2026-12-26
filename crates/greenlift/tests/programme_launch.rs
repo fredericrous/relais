@@ -1496,8 +1496,8 @@ fn a_signal_during_the_wait_for_the_starts_lock_says_what_is_left() {
     assert_eq!(out.status.code(), Some(143), "{said}");
     for line in [
         "t2 not launched: interrupted; no session was started",
-        "next: relais programme launch p t2",
-        "or give the ticket back: relais programme release p t2",
+        "next: greenlift programme launch p t2",
+        "or give the ticket back: greenlift programme release p t2",
     ] {
         assert!(said.contains(line), "{said}");
     }

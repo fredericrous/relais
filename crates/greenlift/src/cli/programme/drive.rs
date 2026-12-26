@@ -774,7 +774,10 @@ mod tests {
 
     #[test]
     fn a_pass_command_carries_the_passs_proof() {
-        let command = pass_command(std::path::Path::new("greenlift"), &["programme".to_string()]);
+        let command = pass_command(
+            std::path::Path::new("greenlift"),
+            &["programme".to_string()],
+        );
         let proof = command
             .get_envs()
             .find(|(name, _)| *name == greenlift_programme::programme::drive::PASS_ENV)
@@ -3684,7 +3687,8 @@ mod tests {
         let interrupted = || false;
         let mut report = Report::default();
         let gate = greenlift_programme::programme::gitgate::Gate::new(1);
-        let mut pass = release_test_pass(&gate, &greenlift, &interrupted, &mut report, &state, store);
+        let mut pass =
+            release_test_pass(&gate, &greenlift, &interrupted, &mut report, &state, store);
         // `unread` stands for a stranded key kept by a failed branch listing;
         // none of the four made an event this pass.
         pass.listed = ["listed", "closed", "unread"].map(str::to_string).into();
@@ -3908,7 +3912,8 @@ mod tests {
         let interrupted = || false;
         let mut report = Report::default();
         let gate = greenlift_programme::programme::gitgate::Gate::new(1);
-        let mut pass = release_test_pass(&gate, &greenlift, &interrupted, &mut report, &state, store);
+        let mut pass =
+            release_test_pass(&gate, &greenlift, &interrupted, &mut report, &state, store);
         pass.dry_run = matches!(mode, RunMode::DryRun);
         pass.now = 10 * 86_400;
         pass.parked = parked_heads;
@@ -4150,7 +4155,8 @@ mod tests {
         let interrupted = || false;
         let mut report = Report::default();
         let gate = greenlift_programme::programme::gitgate::Gate::new(1);
-        let mut pass = release_test_pass(&gate, &greenlift, &interrupted, &mut report, &state, store);
+        let mut pass =
+            release_test_pass(&gate, &greenlift, &interrupted, &mut report, &state, store);
         pass.open = ["t2"].map(str::to_string).into();
         pass.closed = ["t1"].map(str::to_string).into();
         pass.settle().expect("settle");

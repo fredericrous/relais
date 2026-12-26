@@ -541,12 +541,12 @@ impl Pass<'_> {
 #[cfg(test)]
 pub(super) mod tests {
     use super::super::eligible::io_error;
-    use super::super::{CliError, FrontierRow, MapReads, Relais, PROBE_WALL};
+    use super::super::{CliError, FrontierRow, Greenlift, MapReads, PROBE_WALL};
     use greenlift_programme::programme::drive::LaunchRow;
 
-    /// The reads of a test: a fake [`Relais`] answers each as the command
+    /// The reads of a test: a fake [`Greenlift`] answers each as the command
     /// would print it.
-    pub(in super::super) struct Answered<'a>(pub(in super::super) &'a dyn Relais);
+    pub(in super::super) struct Answered<'a>(pub(in super::super) &'a dyn Greenlift);
 
     impl Answered<'_> {
         fn ask<T: serde::de::DeserializeOwned>(&self, what: &str) -> Result<T, CliError> {

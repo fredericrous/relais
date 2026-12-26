@@ -146,7 +146,10 @@ pub(super) fn ask(
         .and_then(|()| {
             lock_starts(&dir.join("starts.lock"), STARTS_WAIT, &mut || {
                 waited = true;
-                eprintln!("greenlift: {BUSY}; waiting up to {} s", STARTS_WAIT.as_secs());
+                eprintln!(
+                    "greenlift: {BUSY}; waiting up to {} s",
+                    STARTS_WAIT.as_secs()
+                );
             })
         })
         .map_err(|cause| CliError::Operational {

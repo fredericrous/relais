@@ -150,7 +150,10 @@ impl MainCi for GhMainCi {
                 .find(|pr| names_the_red(&format!("{} {}", pr.title, pr.body), &since9, jobs))
                 .map(|pr| format!("#{}", pr.number)),
             Err(reason) => {
-                eprintln!("greenlift: could not list open PRs of {}: {reason}", repo.name);
+                eprintln!(
+                    "greenlift: could not list open PRs of {}: {reason}",
+                    repo.name
+                );
                 None
             }
         }
@@ -366,7 +369,7 @@ mod tests {
     use crate::cli::programme::drive::{
         next_waits,
         tests::{capacity_answer, start_ready},
-        PassBudget, PassDisk, Ran, Ranks, Greenlift, Report, WaitLift,
+        Greenlift, PassBudget, PassDisk, Ran, Ranks, Report, WaitLift,
     };
     use greenlift_programme::programme::drive::Store;
     use greenlift_programme::programme::drive::{Entry, Event, EventKind, RunState};
@@ -554,7 +557,9 @@ mod tests {
                 slug: "p",
                 dry_run,
                 greenlift: &greenlift,
-                reads: Box::new(crate::cli::programme::drive::read::tests::Answered(&greenlift)),
+                reads: Box::new(crate::cli::programme::drive::read::tests::Answered(
+                    &greenlift,
+                )),
                 interrupted: &interrupted,
                 state_dir: state.clone(),
                 own_dir: state.join("own"),
@@ -1051,7 +1056,9 @@ mod tests {
                 slug: "p",
                 dry_run: false,
                 greenlift: &greenlift,
-                reads: Box::new(crate::cli::programme::drive::read::tests::Answered(&greenlift)),
+                reads: Box::new(crate::cli::programme::drive::read::tests::Answered(
+                    &greenlift,
+                )),
                 interrupted: &interrupted,
                 state_dir: state.clone(),
                 own_dir: state.join("own"),

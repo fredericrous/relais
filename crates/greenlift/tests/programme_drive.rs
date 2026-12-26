@@ -1379,7 +1379,12 @@ fn rearm_rerun_refuses_a_live_claim_a_pause_and_an_event_that_is_not_held() {
     let command = "greenlift programme rearm p --rerun --ticket t1";
     // An unknown ticket, and one whose newest event is not held.
     let unknown = world.run(&["rearm", "p", "--rerun", "--ticket", "t9"]);
-    refused(&unknown, 2, "no open ticket", "next: greenlift programme show");
+    refused(
+        &unknown,
+        2,
+        "no open ticket",
+        "next: greenlift programme show",
+    );
     let none = world.run(&["rearm", "p", "--rerun", "--ticket", "t4"]);
     refused(&none, 2, "no event for t4", &format!("next: {command}"));
     edit_store(&world, |store| {

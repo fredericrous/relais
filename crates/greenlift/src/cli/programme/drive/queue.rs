@@ -703,7 +703,7 @@ impl Pass<'_> {
 mod tests {
     use super::super::eligible::io_error;
     use super::super::tests::capacity_answer;
-    use super::super::{Dues, PassBudget, PassCluster, PassDisk, Ran, Ranks, Greenlift};
+    use super::super::{Dues, Greenlift, PassBudget, PassCluster, PassDisk, Ran, Ranks};
     use super::*;
     use greenlift_core::test_support::{short_temp_dir, TempDir};
     use greenlift_programme::programme::drive::Store;

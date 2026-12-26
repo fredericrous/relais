@@ -136,12 +136,12 @@ impl World {
     }
 
     fn command(&self, args: &[&str]) -> Command {
-        let mut command = self.relais();
+        let mut command = self.greenlift();
         command.arg("programme").args(args);
         command
     }
 
-    fn relais(&self) -> Command {
+    fn greenlift(&self) -> Command {
         let mut command = Command::new(BIN);
         for (key, _) in std::env::vars_os() {
             let name = key.to_string_lossy();
@@ -802,7 +802,8 @@ fn a_reap_reads_a_map_only_a_linked_worktree_holds() {
 }
 
 const DRIVER: &str = "0a000000-0000-4000-8000-000000000001";
-const WAITING: &str = "relais: alpha is in use by a removal or another start; waiting up to 60 s";
+const WAITING: &str =
+    "greenlift: alpha is in use by a removal or another start; waiting up to 60 s";
 
 /// `alpha` with the open ticket `t1`, on a map a hand launch may start.
 fn hand_world(tag: &str) -> (World, PathBuf) {
@@ -857,7 +858,7 @@ fn during_the_wait(
             Ok(())
         });
     }
-    let mut child = command.spawn().expect("relais runs");
+    let mut child = command.spawn().expect("greenlift runs");
     let mut stderr = BufReader::new(child.stderr.take().expect("stderr"));
     let mut heard = String::new();
     while !heard.contains(WAITING) {
@@ -881,7 +882,7 @@ fn during_the_wait(
 }
 
 fn assert_no_session(world: &World, stderr: &str) {
-    assert!(!stderr.contains("relais: launching"), "{stderr}");
+    assert!(!stderr.contains("greenlift: launching"), "{stderr}");
     let records =
         std::fs::read_dir(world.base.join("state/launches")).map_or(0, |entries| entries.count());
     assert_eq!(records, 0, "{stderr}");
@@ -977,8 +978,8 @@ fn a_signal_ends_the_wait_for_a_repository_with_nothing_claimed() {
             "{stderr}"
         );
         assert!(
-            stderr.contains("next: relais programme launch p t1")
-                && stderr.contains("or give the ticket back: relais programme release p t1"),
+            stderr.contains("next: greenlift programme launch p t1")
+                && stderr.contains("or give the ticket back: greenlift programme release p t1"),
             "{stderr}"
         );
         assert_no_session(&world, &stderr);
@@ -987,10 +988,10 @@ fn a_signal_ends_the_wait_for_a_repository_with_nothing_claimed() {
 
 fn set_kill_switch(world: &World) {
     let out = world
-        .relais()
+        .greenlift()
         .args(["orchestrator", "stop", "--reason", "test"])
         .output()
-        .expect("relais runs");
+        .expect("greenlift runs");
     let (code, _, stderr) = said(out);
     assert_eq!(code, 0, "{stderr}");
 }
@@ -1052,7 +1053,7 @@ fn a_relaunch_whose_launch_fails_names_itself_as_the_retry() {
         .lines()
         .filter(|line| line.starts_with("next: "))
         .collect();
-    let retry = format!("next: relais programme relaunch p t1 --dir {dir} --session {DRIVER}");
+    let retry = format!("next: greenlift programme relaunch p t1 --dir {dir} --session {DRIVER}");
     assert_eq!(next, [retry.as_str()], "{stderr}");
     assert_no_session(&world, &stderr);
 }

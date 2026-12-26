@@ -207,7 +207,7 @@ impl<'a> Cloner<'a> {
             let turn = hold_waiting(&self.repos, &path, left, &mut |left| {
                 waited = true;
                 eprintln!(
-                    "relais: {name} is in use by a removal or another start; waiting up to {} s",
+                    "greenlift: {name} is in use by a removal or another start; waiting up to {} s",
                     left.as_millis().div_ceil(1000)
                 );
             })

@@ -7,6 +7,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use greenlift::shared_state::SharedState;
 use greenlift_policy::policy::ClusterLauncher;
 use greenlift_programme::programme::claim;
 use greenlift_programme::programme::launch::record::{
@@ -15,7 +16,6 @@ use greenlift_programme::programme::launch::record::{
 use greenlift_programme::programme::launch::{
     self as session, BriefFacts, ClaudeCode, Launch, Launcher, HEARTBEAT, POLL,
 };
-use greenlift::shared_state::SharedState;
 
 use super::super::ctx::out_line;
 use super::super::ctx::shared_state;
