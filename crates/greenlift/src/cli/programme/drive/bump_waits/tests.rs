@@ -1,6 +1,7 @@
 //! The plan's Verification table for bump waits, over the walk and the
 //! pass's finish with a fake greenlift.
 
+use super::super::releases::Held;
 use super::super::tests::open_places;
 use super::super::ClusterLauncher;
 use super::super::{queue, Dues, Greenlift, PassBudget, PassCluster, PassDisk, Ran, Ranks, Report};
@@ -190,6 +191,7 @@ impl Scene {
             status: Some(MapStatus::Approved),
             anchored: false,
             running: BTreeSet::new(),
+            awaiting: BTreeMap::new(),
             evented: BTreeSet::new(),
             listed: BTreeSet::new(),
             parked: Vec::new(),
@@ -552,11 +554,17 @@ fn every_other_reason_is_recorded_by_its_word() {
 }
 
 #[test]
-fn a_blocked_running_or_later_bump_records_nothing() {
+fn a_blocked_running_later_or_release_bound_bump_records_nothing() {
     let scene = Scene::new("quiet");
     scene.judge(&bumped(NONE), |pass| pass.ready.clear());
     scene.judge(&bumped(NONE), |pass| {
         pass.running.insert("b".into());
+    });
+    scene.judge(&bumped(NONE), |pass| {
+        // Main red holds it back too: the release it waits on comes first.
+        let line = "b waits on a release".to_string();
+        pass.awaiting.insert("b".into(), Held::OwnWaits(vec![line]));
+        pass.report.main_red.held_back.push("b".into());
     });
     assert_eq!(scene.wait("b"), None);
     assert_eq!(scene.log(), "");

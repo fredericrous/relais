@@ -148,7 +148,8 @@ impl Pass<'_> {
     }
 
     fn finding(&mut self, id: &str) -> Finding {
-        if self.running.contains(id) {
+        // An unmet `waits_on` is a state of its own, as a blocker is.
+        if self.running.contains(id) || self.awaiting.contains_key(id) {
             return Finding::NotWaiting;
         }
         if self.report.main_red.held_back.iter().any(|held| held == id) {

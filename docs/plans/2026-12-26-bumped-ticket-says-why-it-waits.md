@@ -168,7 +168,7 @@ still goes to the next ticket whose repository can use it.
 | disk under its floor, two open bumps | both stay queued, each recorded `disk_low`; no event | as expected: `a_full_disk_records_every_queued_bump_and_no_event` |
 | two maps of one repository with room for one: the first's launch takes it, then the second's bump is judged | `worktree_budget`, `allows 0`; another repository still starts | as expected: `a_sibling_map_that_takes_the_last_worktree_leaves_the_bump_none` |
 | 5 h refused, then admitted but its launch failed, then refused for 2 h | no `ticket_bump_stuck` | as expected: `a_failed_launch_breaks_the_streak` |
-| each other reason of Behaviour 1 | its word is recorded; a blocked, running or later-due bump records none | as expected: `every_other_reason_is_recorded_by_its_word`, `a_blocked_running_or_later_bump_records_nothing` |
+| each other reason of Behaviour 1 | its word is recorded; a blocked, running or later-due bump records none | as expected: `every_other_reason_is_recorded_by_its_word`, `a_blocked_running_later_or_release_bound_bump_records_nothing` |
 | dry run | the line is printed; the state directory is unchanged | as expected: `a_dry_run_prints_the_line_and_writes_nothing` |
 | an entry unbumped, then bumped again | the new bump's reasons are journalled afresh | as expected: `a_bump_made_again_is_journalled_afresh` |
 | `relais programme bumps`, the real binary on a scratch state: recorded, stale, none, stopped, paused, later due | the `waits:` line of each, 80 columns at most, and its JSON | as expected, with the binary: `bumps_says_why_a_ready_ticket_waits`, `bumps_says_what_stops_the_passes_now_over_a_recorded_wait` |
@@ -194,10 +194,14 @@ Revert the commit. The `waits/` directory is then ignored.
   unreadable wait file have their own words, all `unjudged` in JSON.
 - 2026-12-26: a gap of over 1 hour between two judgements also ends the streak
   (carried finding 4 of the panel): nobody saw the budget refuse in between.
+- 2026-12-26: main gained `waits_on` (docile-stork) before the landing: a bump with
+  an unmet one is `waiting` in `bumps`, so it gets no reason here, as a blocked one.
 - 2026-12-26: the full suite ran to its end on the rebased branch: 3668 passed, 6
   failed, none in this change's code. Five need SIGINT, which the detached run
   inherited ignored, and pass in the foreground; the sixth,
   `a_bounded_run_ends_an_orphaned_git_and_names_no_leftover`, passed 9 reruns alone.
+  After the last rebase, in the foreground: the binary's 565 tests, `programme_bump`,
+  `programme_drive` and greenlift-programme's library, no failure.
 
 ## Implementation review
 
