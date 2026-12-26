@@ -185,5 +185,13 @@ Confirm with a `SELECT` that it is gone.
   decided-by: agent (ADR-0080).
 - 2026-12-26: a pod binding is required, so a token minted by hand without
   `--bound-object-kind Pod` is not an operator. decided-by: agent (ADR-0080).
+- 2026-12-26 (implementation): the Verification line "the minted task token
+  reaches the pod on stdin (`kubectl exec -i`)" is superseded. Every caller of
+  the check, the task included, gets its token as a projected volume of its own
+  throwaway pod (audience `relais-primary`, 600 s, bound to that pod), so no
+  token is minted, held by the Mac or piped through `kubectl`. The token
+  appears only in `wget`'s argv inside that one-container pod, which ends with
+  the run. `kubectl exec -i` was also dropped because it hung without a
+  terminal. decided-by: agent (ADR-0080).
 
 <!-- panel: repos=relais,relais-fabric,homelab adds=contract reviewers=backend,lang:rust,platform,tui,unix,architect,po,codex body-sha=6c3cb5481468 -->
