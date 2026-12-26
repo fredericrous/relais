@@ -20,9 +20,10 @@ const RESCAN_PAUSE: Duration = Duration::from_millis(10);
 const NAMED_PIDS: usize = 5;
 
 /// Ends every process of the session `leader` leads, except the leader: each
-/// is asked once, and killed when still there after [`END_GRACE`]. The caller
-/// has not reaped the leader yet, so its pid, which names the session, cannot
-/// be recycled meanwhile. `None` when nothing is left; else what to report.
+/// one found within [`END_GRACE`] of the start is asked once, and whatever is
+/// there after it is killed. The caller has not reaped the leader yet, so its
+/// pid, which names the session, cannot be recycled meanwhile. `None` when
+/// nothing is left; else what to report.
 pub(super) fn kill_session(leader: u32) -> Option<String> {
     end_session(leader, END_GRACE, SCAN_BUDGET)
 }
@@ -45,11 +46,10 @@ fn end_session(leader: u32, grace: Duration, budget: Duration) -> Option<String>
         }
         let in_grace = started.elapsed() < grace;
         for &pid in &left {
-            // Either way the next scan says whether it is left.
             if !in_grace {
-                let _ = super::kill(pid);
+                let _ = super::kill(pid); // the next scan says whether it is left
             } else if asked.insert(pid) {
-                let _ = super::terminate(pid);
+                let _ = super::terminate(pid); // the next scan says whether it is left
             }
         }
         std::thread::sleep(RESCAN_PAUSE);

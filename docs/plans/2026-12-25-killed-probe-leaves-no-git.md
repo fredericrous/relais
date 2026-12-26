@@ -109,7 +109,7 @@ misses a git whose parent died, and needs a freeze to be free of races).
 | new test: a probe starts a child in a session of its own (as a launch does); the wall is reached | the child is alive (the test then kills it) | pass, macOS |
 | new test: the git's own parent exits before the wall | the orphaned git is not alive, and the error names no leftover: the probe's zombie is not counted | pass, macOS: the error is `timed out after 5 s` alone |
 | new test: a timeout whose group kill was refused | the one-line error ends with the detail, whatever the length of the stderr | pass; reap's detail comes before its stderr |
-| `cargo test -p greenlift-core procs` | passes | 30 pass, macOS |
+| `cargo test -p greenlift-core procs` | passes | 33 pass, macOS |
 | new test: the git's probe is ended on a signal, not at its wall | the git is not alive | pass, macOS: `a_raised_flag_ends_the_git_a_probe_put_in_its_own_group` |
 | new tests: a process that cleans up on SIGTERM; one that ignores it | the first removes its lock file; the second is killed | pass, macOS |
 | `cargo test --workspace` on macOS, load up to 290 | passes | stopped at `programme_drive`: 67 pass, 1 fails (`a_backlog_of_relaunches_stays_under_the_session_cap`, "the model runs did not end", a wait limit); alone it passes, 3 of 3. Every suite before it passes |
