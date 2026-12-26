@@ -267,9 +267,10 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   [azure-shore](azure-shore-actor-denials-typed-and-loud.md),
   [sylvan-wheel](sylvan-wheel-actor-denials-feature-file.md) (were t63, t65 and t66).
 - Actor egress, probed by flat-oyster (closed 2026-12-23): the wildcard forms
-  and the CA trust are answered. Open follow-ups from it:
+  and the CA trust are answered.
   [elated-bridle](elated-bridle-actor-template-mounts-the-egress-trust-bundle.md)
-  (the homelab actor template mounts the trust bundle) and
+  (closed 2026-12-26: the homelab actor templates mount the trust bundle) is
+  done. Open follow-up from it:
   [weary-bay](weary-bay-probe-the-wildcard-forms-left-untested.md) (the four
   forms it left untested).
 
