@@ -74,6 +74,15 @@ actor.
 
 ## Handoff
 
+2026-12-26: good-moon closed (PR #1472; homelab PR 2529, merged as
+204a9bf76): a Role in `ate-system` (`pods` get and list, `pods/log` get)
+bound to `relais/relais-coordinator` lets the coordinator read the egress
+gateway log, byte for byte what the admin reads. The Role covers every pod's
+log in `ate-system`, accepted: no live credential was found there, so a
+secret must never ride in an actor's arguments. The read needs `--tail=-1`.
+Nothing filed: the Loki full-disk leftover is homelab follow-up
+`fabled-ginger-monitor-loki-disk-full`.
+
 2026-12-26: t60 closed (PR #1434): a drive pass reads its launches and
 frontier in process from the map it loaded, and git reads by object id are
 asked once per drive. A `drive --all --dry-run` round over 34 maps went from
@@ -231,7 +240,8 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   an actor is this map's now, so its sandbox and spend are too):
   [broad-poppy](broad-poppy-actor-image-shared-state-primary.md) (an actor's spend reaches
   the shared counter, held on relais-fabric's spend slice; was t48, and lanky-bay
-  builds on it), and the actor denials work: [good-moon](good-moon-coordinator-reads-gateway-log.md),
+  builds on it), and the actor denials work: [good-moon](good-moon-coordinator-reads-gateway-log.md)
+  (closed; the coordinator reads the gateway log),
   [azure-shore](azure-shore-actor-denials-typed-and-loud.md),
   [sylvan-wheel](sylvan-wheel-actor-denials-feature-file.md) (were t63, t65 and t66).
 - Actor egress, probed by flat-oyster (closed 2026-12-23): the wildcard forms
