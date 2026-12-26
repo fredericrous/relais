@@ -739,7 +739,7 @@ impl GroupKill {
         match self {
             Self::NothingLeft => "process group: nothing left to kill".to_string(),
             Self::Killed => "process group: survivors killed".to_string(),
-            Self::Refused { detail } => format!("process group: kill refused ({detail})"),
+            Self::Refused { detail } => format!("kill refused: {detail}"),
         }
     }
 }
@@ -2171,6 +2171,29 @@ mod tests {
             "output before the kill is kept: {}",
             end.stdout
         );
+    }
+
+    #[test]
+    fn what_a_stop_left_running_is_a_refusal_and_a_normal_exit_asks_nothing() {
+        let group_after = |mut command: Command, wall, cancel: bool| {
+            command.stdout(Stdio::null());
+            own_process_group(&mut command);
+            let mut child = command.spawn().expect("spawns");
+            let cancel = AtomicBool::new(cancel);
+            wait_then_kill(&mut child, wall, Some(&cancel), |_| {
+                Some("left".to_string())
+            })
+            .expect("supervised")
+            .group
+        };
+        let long = Duration::from_secs(60);
+        let timed_out = group_after(slow_child(), Duration::from_millis(100), false);
+        assert_eq!(timed_out.refusal(), Some("left"));
+        let cancelled = group_after(slow_child(), long, true);
+        assert_eq!(cancelled.refusal(), Some("left"));
+        let mut quick = Command::new(std::env::current_exe().expect("this test binary"));
+        quick.args(["--list"]);
+        assert_eq!(group_after(quick, long, false).refusal(), None);
     }
 
     #[test]

@@ -2,9 +2,15 @@
 //! process group of its own, so the group kill at its wall misses them; they
 //! stay in the probe's session, which this scans and kills.
 
+use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
-/// How long the scan may go on killing before what is left is reported.
+/// How long a process asked to end gets before it is killed: a git removes
+/// its lock files on SIGTERM, and leaves them behind on SIGKILL.
+const END_GRACE: Duration = Duration::from_millis(500);
+
+/// How long the scan may go on, the grace included, before what is left is
+/// reported.
 const SCAN_BUDGET: Duration = Duration::from_secs(2);
 
 /// How long the killed get to end before the next scan.
@@ -13,12 +19,19 @@ const RESCAN_PAUSE: Duration = Duration::from_millis(10);
 /// How many pids a report of leftovers names before `and N more`.
 const NAMED_PIDS: usize = 5;
 
-/// Kills every process of the session `leader` leads, except the leader, and
-/// scans again until none is left, for at most [`SCAN_BUDGET`]. The caller
+/// Ends every process of the session `leader` leads, except the leader: each
+/// is asked once, and killed when still there after [`END_GRACE`]. The caller
 /// has not reaped the leader yet, so its pid, which names the session, cannot
 /// be recycled meanwhile. `None` when nothing is left; else what to report.
 pub(super) fn kill_session(leader: u32) -> Option<String> {
-    let deadline = Instant::now() + SCAN_BUDGET;
+    end_session(leader, END_GRACE, SCAN_BUDGET)
+}
+
+/// [`kill_session`] with its two times: the scan is repeated until none is
+/// left, for at most `budget`, the `grace` before the kill included.
+fn end_session(leader: u32, grace: Duration, budget: Duration) -> Option<String> {
+    let started = Instant::now();
+    let mut asked = BTreeSet::new();
     loop {
         let left = match members(leader) {
             Ok(left) => left,
@@ -27,11 +40,17 @@ pub(super) fn kill_session(leader: u32) -> Option<String> {
         if left.is_empty() {
             return None;
         }
-        if Instant::now() >= deadline {
+        if started.elapsed() >= budget {
             return Some(leftover_detail(&left));
         }
+        let in_grace = started.elapsed() < grace;
         for &pid in &left {
-            let _ = super::kill(pid); // the next scan says whether it is left
+            // Either way the next scan says whether it is left.
+            if !in_grace {
+                let _ = super::kill(pid);
+            } else if asked.insert(pid) {
+                let _ = super::terminate(pid);
+            }
         }
         std::thread::sleep(RESCAN_PAUSE);
     }
@@ -143,17 +162,32 @@ mod tests {
         );
     }
 
-    #[test]
-    fn neither_the_leader_nor_a_zombie_is_left() {
-        // The leader execs a `sleep`, which never reaps the child that ended.
-        let mut command = std::process::Command::new("/bin/sh");
-        command.args(["-c", "true & echo $!; exec sleep 600"]);
+    /// A session whose leader is the perl program `script`, and the pid the
+    /// leader prints once that child is ready.
+    fn session_with_a_child(script: &str) -> (std::process::Child, u32) {
+        let mut command = std::process::Command::new("perl");
+        command.args(["-e", script]);
         command.stdout(std::process::Stdio::piped());
         let mut leader = crate::procs::own_session(command).spawn().expect("spawns");
         let mut line = String::new();
-        let read = std::io::BufRead::read_line(
+        std::io::BufRead::read_line(
             &mut std::io::BufReader::new(leader.stdout.take().expect("piped")),
             &mut line,
+        )
+        .expect("the child's pid");
+        (leader, line.trim().parse().expect("a pid"))
+    }
+
+    fn end(mut leader: std::process::Child) {
+        let _ = leader.kill(); // ends the fixture
+        let _ = leader.wait(); // reaping only
+    }
+
+    #[test]
+    fn neither_the_leader_nor_a_zombie_is_left() {
+        // Perl reaps no child it does not wait for.
+        let (leader, zombie) = session_with_a_child(
+            "$| = 1; my $pid = fork; exit 0 unless $pid; print \"$pid\\n\"; sleep 600",
         );
         let deadline = Instant::now() + Duration::from_secs(10);
         let mut left = members(leader.id());
@@ -161,9 +195,46 @@ mod tests {
             std::thread::sleep(RESCAN_PAUSE);
             left = members(leader.id());
         }
-        let _ = leader.kill(); // ends the fixture; the assertions are below
-        let _ = leader.wait(); // reaping only
-        read.expect("the zombie's pid");
+        let unreaped = crate::procs::alive(zombie);
+        end(leader);
         assert_eq!(left.expect("listed"), Vec::<u32>::new());
+        assert!(unreaped, "the child was a zombie, not gone");
+    }
+
+    #[test]
+    fn a_process_gets_to_clean_up_before_it_is_killed() {
+        let dir = crate::test_support::short_temp_dir("t69-lock");
+        let lock = dir.join("index.lock");
+        std::fs::write(&lock, "").expect("written");
+        // The child prints its own pid once its handler is set, as a git
+        // that holds a lock file has one.
+        let (leader, _) = session_with_a_child(&format!(
+            "$| = 1; if (!fork) {{ setpgrp(0, 0); $SIG{{TERM}} = sub {{ unlink '{}'; exit }}; \
+             print \"$$\\n\"; sleep 600 }} sleep 600",
+            lock.display()
+        ));
+        // A grace no loaded machine uses up: only the order is under test.
+        let long = Duration::from_secs(60);
+        let left = end_session(leader.id(), long, long);
+        end(leader);
+        assert_eq!(left, None);
+        assert!(!lock.exists(), "it was killed before it could clean up");
+    }
+
+    #[test]
+    fn a_process_that_ignores_the_request_is_killed() {
+        let (leader, child) = session_with_a_child(
+            "$| = 1; if (!fork) { setpgrp(0, 0); $SIG{TERM} = 'IGNORE'; \
+             print \"$$\\n\"; sleep 600 } sleep 600",
+        );
+        let left = end_session(
+            leader.id(),
+            Duration::from_millis(100),
+            Duration::from_secs(60),
+        );
+        let still_there = members(leader.id()).expect("listed").contains(&child);
+        end(leader);
+        assert_eq!(left, None);
+        assert!(!still_there);
     }
 }

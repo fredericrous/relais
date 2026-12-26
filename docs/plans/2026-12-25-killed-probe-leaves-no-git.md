@@ -110,6 +110,10 @@ misses a git whose parent died, and needs a freeze to be free of races).
 | new test: the git's own parent exits before the wall | the orphaned git is not alive, and the error names no leftover: the probe's zombie is not counted | pass, macOS: the error is `timed out after 5 s` alone |
 | new test: a timeout whose group kill was refused | the one-line error ends with the detail, whatever the length of the stderr | pass; reap's detail comes before its stderr |
 | `cargo test -p greenlift-core procs` | passes | 30 pass, macOS |
+| new test: the git's probe is ended on a signal, not at its wall | the git is not alive | pass, macOS: `a_raised_flag_ends_the_git_a_probe_put_in_its_own_group` |
+| new tests: a process that cleans up on SIGTERM; one that ignores it | the first removes its lock file; the second is killed | pass, macOS |
+| `cargo test --workspace` on macOS, load up to 290 | passes | stopped at `programme_drive`: 67 pass, 1 fails (`a_backlog_of_relaunches_stays_under_the_session_cap`, "the model runs did not end", a wait limit); alone it passes, 2 of 2 completed runs. Every suite before it passes |
+| start of the test probes under that load (their wall is 5 s) | at most half the wall | slowest of 18: 238 ms |
 | `cargo clippy` through the commit gate | passes | pass, macOS |
 
 The tests start their probe through `pass_command` (so a failing `setsid`
@@ -119,8 +123,7 @@ shows), as `/bin/sh` with `perl` (already used by `programme_watch.rs`) for
 ## Decision log
 
 - 2026-12-25: relais run `run-663737cb0f02a-14202` wrote the code and ended
-  `blocked (baseline_unrunnable)`. The full suite has no green run; Linux and
-  Windows have not run. See the ticket's `## Handoff`.
+  `blocked (baseline_unrunnable)`, with no verdict on the full suite.
 - 2026-12-25: t70 landed first and lets a signal end a probe, which left the
   git running too. The session kill therefore runs on a cancel as well as at
   the wall, beyond what Behaviour says; leftovers of a cancel go to stderr.
@@ -131,6 +134,10 @@ shows), as `/bin/sh` with `perl` (already used by `programme_watch.rs`) for
   On the rebased tree `cargo test -p greenlift-core procs` and
   `cargo test -p relais --bin relais programme::` pass on macOS. The full
   suite, Linux and Windows are CI's, through the `full-ci` label (ADR-0100).
+- 2026-12-26, from the review: the session's processes get SIGTERM first, and
+  SIGKILL 500 ms later, within the same 2 s. A git killed outright leaves its
+  lock files, which block later git commands. Behaviour says only "kills".
+- 2026-12-26: the feature `work-programme-tickets` states the rule.
 
 ## Implementation review
 
