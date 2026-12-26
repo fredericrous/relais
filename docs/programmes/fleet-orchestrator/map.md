@@ -73,6 +73,25 @@ actor.
 
 ## Handoff
 
+2026-12-26: t60 closed (PR #1434): a drive pass reads its launches and
+frontier in process from the map it loaded, and git reads by object id are
+asked once per drive. A `drive --all --dry-run` round over 34 maps went from
+622 s to 427 s (2582 git calls, from 6149); the 120 s target is not reached.
+Filed from its answer: [elite-wizard](elite-wizard-a-drive-round-takes-under-120-s.md)
+(time the ~300 s outside git and cut the round under 120 s),
+[sober-vessel](sober-vessel-signal-paths-of-a-drive-pass-have-tests.md)
+(tests of the signal paths),
+[huge-pond](huge-pond-the-root-resume-loop-stops-on-a-signal.md) (the root
+resume loop stops on a signal),
+[alpine-ridge](alpine-ridge-a-signal-reads-as-interrupted-in-driven-slugs-an.md)
+(`driven_slugs` and `standing` wording on a signal),
+[lofty-cable](lofty-cable-an-interrupted-programme-wait-prints-a-stopped-l.md)
+(`programme wait` interrupted in its load),
+[nimble-bamboo](nimble-bamboo-origin-project-mode-treats-a-stopped-read-as-unk.md)
+(`origin_project_mode` on a stopped read); in relais follow-ups
+[sienna-saddle](../follow-ups/sienna-saddle-drive-memo-and-naming-cleanups-from-t60.md)
+(memo rule and naming cleanups, low). All afk.
+
 2026-12-26: lemon-cave closed (PR #1387, released as v0.122.0; closing PR
 #1399): `relais programme stranded` finishes a gone session's work before
 the tick starts a ticket; live pass on 2026-12-25 over 7514 branches.
@@ -124,7 +143,7 @@ gate for #1241 and #1248). Open: t19, t47, t51, t56 to t60, t62 to t66.
 previous handoff: t52, t53, t54, t61 (and t55). `relais programme launches`
 shows the ticket sessions' last outcomes.
 
-Closed: t01 to t10, t13, t16, t21, t23, t26 to t46, t48, t49, t50, t52 to t55, t61, t62.
+Closed: t01 to t10, t13, t16, t21, t23, t26 to t46, t48, t49, t50, t52 to t55, t60, t61, t62.
 Dropped (not reused): t11, t12, t14, t15, t17, t18, t20, t22, t24, t25. Once
 installed, the tick drives every approved or standing, unpaused programme;
 a model runs only per event (t27).
@@ -138,12 +157,11 @@ Held, with reasons:
   held on "installed relais is 0.112.0", a stale hold; the next session
   updates that line first.
 - [t51](t51-frontier-no-fetch-hangs-agents-many-nodes.md),
-  [t56](t56-cluster-seats-in-capacity.md),
-  [t60](t60-pass-loads-the-map-once.md): afk, no blocker open, yet not
-  ready. Cause found: each one's last session (51 b318f27c, 56 56427bce,
-  60 d0aaf979) ended with no DONE or HELD line, the result an error, so the
+  [t56](t56-cluster-seats-in-capacity.md): afk, no blocker open, yet not
+  ready. Cause found: each one's last session (51 b318f27c, 56 56427bce;
+  t60's d0aaf979 too, which later closed on a relaunch) ended with no DONE or HELD line, the result an error, so the
   drive treats them as failed attempts. Read one session's transcript
-  (`claude --resume <id>`) for the error, then relaunch; if all three share
+  (`claude --resume <id>`) for the error, then relaunch; if both share
   it, it is one defect to file in follow-ups. (t49 had the same error on
   c35e8e46 and closed on a relaunch; t50 had it on 1b908071 and closed too.)
 - [t57](t57-relais-runs-inside-an-actor.md): hitl. The actor image's relais
@@ -160,11 +178,11 @@ Steps only the person can run:
 - Create the Discord `sessions` webhook, write its URL to
   `~/.config/relais/discord-sessions-webhook` (mode 600), relaunch t19.
 - Give or refuse t57's actor-image grant, then relaunch t57.
-- Look at the three errored sessions above and clear the failed attempts so
+- Look at the two errored sessions above and clear the failed attempts so
   the drive relaunches them.
 
 The programme stays `approved`, not `done`, until t19, t47, t51, t56 to
-t60, t63 to t66 and noble-dingo close.
+t59, t63 to t66, noble-dingo and the tickets filed since close.
 
 Spend: the daily ceiling was lifted by the person on 2026-12-08 and
 2026-12-09; t28 and t34 replace it with a graded budget once installed.
