@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = ["svelte-flock-the-primary-holds-the-fleet-s-shared-rows"]
 repos = ["relais"]
 +++
@@ -32,3 +32,23 @@ orchestrator's `Stop` time in one place, not at each call.
 
 `cargo test -p relais --test fleet_ceiling` passes: two nodes each under the
 ceiling and over it together trip both, and a stop on one node stops the other.
+
+## Resolution
+
+gist: one row on the primary holds the stop, the standing ceiling and the day's lift; `stop.json` mirrors it, and the sum of the nodes' day spends trips it.
+
+- `crates/greenlift/src/shared_state/switch.rs` (`FleetSwitch`) is the one place
+  that reads and swaps the row and converts `FleetStop` and `Stop`. `orchestrator
+  stop` and `start`, the tick's budget step and every start gate (`watch`, `drive`,
+  `launch`, `relaunch`) go through it.
+- `cargo test -p greenlift --test fleet_ceiling` passes (the crate was `relais` when
+  this ticket was written): two nodes under the ceiling and over it together both
+  stop, and a stop on one stops the other.
+- A peer's `start` lifts the shared stop on every node; a node stopped alone
+  stays stopped until its own `start`. decided-by: agent (ADR-0080)
+- `start --ceiling-micros <n> --every-day` sets the standing ceiling. The first
+  billed tick that states a budget fills an empty one. decided-by: agent (ADR-0080)
+- A gate that gets no answer in 3 s starts nothing. What else a tick skips then is
+  homey-quill's and steep-quail's.
+- On `shared_state = "local"` the output is that of 0.125.0.
+- Plan: `docs/plans/2026-12-26-one-switch-and-ceiling.md`.
