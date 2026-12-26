@@ -153,7 +153,7 @@ jobs:
       # names one stem, so two pull requests that each pass cannot merge into a
       # duplicate. It runs here because greensummit/push-gate is the one thing a
       # merging agent reads. Nothing is built (ADR-0111): a released,
-      # checksum-pinned greenlift checks the maps; main's `programmes` job checks
+      # checksum-pinned relais (greenlift's earlier name) checks the maps; main's `programmes` job checks
       # them again with the checkout's own.
       - id: programmes
         if: steps.mode.outputs.full == 'false'
@@ -484,7 +484,7 @@ jobs:
   # must carry an id `greenlift programme new-ticket` reserved: a ref under
   # refs/programmes/ids/<slug>/<pair> that records the file's stem. One ref
   # names one stem, so two PRs that each pass cannot merge into a duplicate.
-  # In `rnd` a pull request runs the same check in `mode`, with a released greenlift.
+  # In `rnd` a pull request runs the same check in `mode`, with a released relais.
   # Full history for the merge-base with origin/main; the id refs fetched
   # explicitly, since checkout fetches only branches and tags.
   programmes:
