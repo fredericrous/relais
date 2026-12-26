@@ -122,8 +122,8 @@ error, not a refusal.
 
 The ticks of several nodes (ADR-0122) share a record on each programme
 ticket and event, each node's beat, each node's spend per day, and one
-control row. No greenlift command calls these methods yet, so one node behaves
-as before. `LocalState` answers `Shared::NodeDecides` (`claim_event`:
+control row. The spend and control rows are in use ([below](#one-switch-and-one-ceiling));
+no greenlift command calls the others yet. `LocalState` answers `Shared::NodeDecides` (`claim_event`:
 `TicketAnswer::NodeDecides`) to every one and keeps nothing. A primary
 stores and fences; which state may follow which is the tick's rule. An
 unreachable primary is `Unreachable` on every call, reads included: nothing
@@ -174,6 +174,37 @@ everywhere.
 **Upgrade every node first.** `greenlift programme holders` prints an event
 hold as kind `event`, which an older greenlift cannot decode: every node runs
 v0.124.0 before the first `claim_event`.
+
+## One switch and one ceiling
+
+Under `external`, `shared_state::switch` makes the control row the one kill switch
+and the one daily ceiling. Under `local` it calls nothing.
+
+- **Mirror.** `stop.json` mirrors the row's stop with `shared: true`, so each reader of
+  the file sees it; `lifted.json` mirrors the row's lift for today. The start gates (`programme
+  watch`, `drive`, `launch`, `relaunch`) read the row and settle the files; a dry run only
+  reads. A stop with `shared` false was made on this node alone, and only this node's
+  `start` lifts it.
+- **Unread.** Each call has 3 s. A gate with no answer starts nothing, says `shared
+  switch unread` and writes no file. Within one drive it is asked once.
+- **No call under the lock.** `orchestrator/lock` is never held across a call, so a
+  person's `stop` does not wait on the network. A file is settled only when it has not changed
+  since before the read.
+- **Swaps.** `stop`, `start` and a trip change their own fields of the row they read, and on a
+  conflict read and judge again, 3 times at most. A `start` never clears a stop newer than the one
+  it read.
+- **Spend.** Each acting watch records its node's day spend, sessions in actors included, and
+  the sum over the nodes is what the budget steps and the trip judge. A node asleep keeps its
+  last figure. When the primary does not answer there is no step and no trip.
+- **The figure in force** is today's lift's ceiling, else the row's standing ceiling, else the
+  node's own budget. `start --ceiling-micros <n> --every-day` sets the standing one. The first
+  billed tick whose environment states a budget fills an empty one; no tick changes it after, and
+  a node whose stated budget differs warns once a day.
+- **Billed or not.** Only a node whose spend is billed trips. A subscription node records
+  its priced spend, which counts in the sum, and obeys the stop: give every node the same
+  `GREENLIFT_ORCHESTRATOR_SPEND`.
+- **The page.** `kill_switch_tripped` is appended before the trip's first swap, so a crash repeats a
+  page and never loses one. A node that only mirrors a stop appends none.
 
 ## Settings writes
 
