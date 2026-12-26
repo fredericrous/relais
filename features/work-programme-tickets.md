@@ -16,6 +16,7 @@ code:
   - crates/relais/src/cli/mod.rs
   - claude-plugin/skills/programme/
   - crates/relais/tests/programme_claims.rs
+  - crates/greenlift-core/src/procs/session_kill.rs
 ---
 # Work the tickets of a programme map
 
@@ -296,6 +297,7 @@ code:
 - A rename never re-points an existing ref and never changes a remote branch or pull request.
 - The git reads a map's drive pass makes in its own process share one wall, 300 s of the time at least one of them runs (`RELAIS_DRIVE_READS_WALL_SECS`, 1 to 86400; a bad value is named on stderr and 300 s is used). A read past it is cut and starts no further git: the pass fails with `programme git reads: timed out after <n> s (cut at <read>)` on stderr and `failed:` in `pass.log`, `drive` exits 1, and the next map runs. A read cut in a later step takes that step's answer for a git failure, except that a cut stranded read makes no event and a cut pass is never drained; the pass fails once it has settled, and its line says the pass ran to its end.
 - A SIGINT or SIGTERM to `programme tick` or `drive` ends at once the pass's own git reads (its launches and frontier are read in its process) and the read probe under way (`capacity`, and the hourly reap's `launches`), and the command exits 130 or 143. A read a signal stopped is never read as git's answer: a map cut while being prepared is `skipped: interrupted`, not failed, a round cut while it lists its maps drives none, and the watch acts on no dead session, and a cut reap is `interrupted` in `reap.log`. A claim, launch or release under way finishes first, and nothing more is started; one still waiting for a busy claim lock gives up once it has waited 2 s.
+- A relais command that a drive pass or a reap ends at its wall or on a signal takes its `git` processes with it: the command and its own process group are killed at once, every other process of its session (each `git` has a group of its own) is asked to end and killed 500 ms later if still there, while a ticket session it launched, which has a session of its own, keeps running. What is still running after 2 s is named by pid on the line that reports the end. On Windows the tree kill does this; on a Unix other than Linux and macOS only the command's process group is killed.
 
 ## Notes
 

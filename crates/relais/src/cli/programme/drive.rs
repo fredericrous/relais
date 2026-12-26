@@ -34,7 +34,7 @@ mod main_red;
 use super::{CliError, Fetch, Format};
 use crate::cli::event_runs::alive;
 use eligible::{pass_log, Dues};
-use greenlift_core::procs::interrupt;
+use greenlift_core::procs::{interrupt, GroupKill};
 pub(crate) use main_red::{GhMainCi, MainCi};
 pub(crate) use tick::{drive_command, driving, signal_outcome, tick_command, TickArgs};
 
@@ -219,31 +219,37 @@ const PROBE_WALL: Duration = Duration::from_secs(300);
 const START_WALL: Duration = Duration::from_secs(300);
 
 /// Runs `command` to its end, to `wall` or to a raised `cancel`, whichever
-/// comes first; the child's process group is killed at the wall or the
-/// cancel (and after a normal exit,
-/// harmless here: no probe leaves a child behind, and a launched session has
-/// its own session and group; a survivor holding a pipe adds at most the 5 s
-/// drain grace). A timeout is an
-/// `ErrorKind::TimedOut` error that carries the stderr the child wrote
-/// before the kill, on one line. A cancel is an `ErrorKind::Interrupted`
-/// error.
+/// comes first, in a session of its own. At the wall or the cancel every
+/// process of that session is killed, the gits a probe started in groups of
+/// their own included; after a normal exit the child's group alone is. A
+/// launched ticket session has its own session and survives both (a survivor
+/// holding a pipe adds at most the 5 s drain grace). A timeout is an
+/// `ErrorKind::TimedOut` error that carries the stderr the child wrote before
+/// the kill, on one line, then what the kill left running, if anything. A
+/// cancel is an `ErrorKind::Interrupted` error.
 fn run_bounded(
     command: Command,
     wall: Duration,
     cancel: Option<&AtomicBool>,
 ) -> std::io::Result<Ran> {
-    use greenlift_core::procs::{run_with_timeout, Ended};
-    let end = run_with_timeout(command, wall, None, cancel).map_err(std::io::Error::other)?;
+    use greenlift_core::procs::{run_session_with_timeout, Ended};
+    let end = run_session_with_timeout(command, wall, cancel).map_err(std::io::Error::other)?;
     let code = match end.ended {
         Ended::Exited(code) => code,
         Ended::Signalled => -1,
         Ended::TimedOut => {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::TimedOut,
-                timed_out_text(wall, &end.stderr),
+                timed_out_text(wall, &end.stderr, &end.group),
             ));
         }
-        Ended::Cancelled => return Err(std::io::ErrorKind::Interrupted.into()),
+        Ended::Cancelled => {
+            // The interrupted pass prints no error, so this is said here.
+            if let Some(detail) = end.group.refusal() {
+                eprintln!("relais: a probe was interrupted; {detail}");
+            }
+            return Err(std::io::ErrorKind::Interrupted.into());
+        }
     };
     // A pipe cut short is said beside the stderr, so an unreadable answer
     // names its cause.
@@ -260,8 +266,9 @@ fn run_bounded(
 
 /// `timed out after <n> s`, then the last three lines of `stderr` joined
 /// with ` | ` and cut to their last 200 characters, so the `drive failed:`
-/// line it ends up in stays one line.
-fn timed_out_text(wall: Duration, stderr: &str) -> String {
+/// line it ends up in stays one line. What the kill left running follows,
+/// after the cut so that it is never lost to it.
+fn timed_out_text(wall: Duration, stderr: &str, group: &GroupKill) -> String {
     let lines: Vec<&str> = stderr
         .lines()
         .map(str::trim)
@@ -271,24 +278,27 @@ fn timed_out_text(wall: Duration, stderr: &str) -> String {
     let skip = tail.chars().count().saturating_sub(200);
     let tail: String = tail.chars().skip(skip).collect();
     let secs = wall.as_secs();
-    if tail.is_empty() {
+    let text = if tail.is_empty() {
         format!("timed out after {secs} s")
     } else {
         format!("timed out after {secs} s ({tail})")
+    };
+    match group.refusal() {
+        Some(detail) => format!("{text}; {detail}"),
+        None => text,
     }
 }
 
 /// One of the pass's own relais commands. It carries the pass's proof of
-/// itself, which `claim` and `launch` require on a map the tick drives.
+/// itself, which `claim` and `launch` require on a map the tick drives. It
+/// sets no process group: [`run_bounded`] starts it in a session, which a
+/// group leader cannot do.
 fn pass_command(exe: &std::path::Path, args: &[String]) -> Command {
     let mut command = Command::new(exe);
     command
         .args(args)
         .env(greenlift_programme::programme::drive::PASS_ENV, "1")
         .stdin(std::process::Stdio::null());
-    // Its own group: a Ctrl-C stops the pass between steps, never a
-    // claim or a launch half way through.
-    greenlift_core::procs::own_process_group(&mut command);
     // A Mac start of the pass runs `claude` here; a cluster start reads its
     // launcher from machine.toml (t58).
     if matches!(args, [group, verb, ..] if group == "programme" && verb == "launch") {
@@ -309,6 +319,9 @@ struct SelfExec;
 impl Relais for SelfExec {
     fn run(&self, args: &[String]) -> std::io::Result<Ran> {
         let mut command = pass_command(&std::env::current_exe()?, args);
+        // Its own group: a Ctrl-C stops the pass between steps, never a
+        // claim or a launch half way through.
+        greenlift_core::procs::own_process_group(&mut command);
         let output = command.output()?;
         Ok(Ran {
             code: output.status.code().unwrap_or(-1),
@@ -3162,15 +3175,164 @@ mod tests {
     #[test]
     fn a_timeout_names_the_last_stderr_lines_on_one_line() {
         let wall = Duration::from_secs(300);
-        assert_eq!(timed_out_text(wall, ""), "timed out after 300 s");
+        let clean = GroupKill::Killed;
+        assert_eq!(timed_out_text(wall, "", &clean), "timed out after 300 s");
         assert_eq!(
-            timed_out_text(wall, "a\nb\n\nc\nd\n"),
+            timed_out_text(wall, "a\nb\n\nc\nd\n", &clean),
             "timed out after 300 s (b | c | d)"
         );
         let long = "x".repeat(500);
-        let text = timed_out_text(wall, &long);
+        let text = timed_out_text(wall, &long, &clean);
         assert!(!text.contains('\n'));
         assert_eq!(text.len(), "timed out after 300 s ()".len() + 200);
+    }
+
+    #[test]
+    fn a_timeout_ends_with_what_the_kill_left_running() {
+        let wall = Duration::from_secs(300);
+        let left = GroupKill::Refused {
+            detail: "still running after the kill: pid 7".to_string(),
+        };
+        assert_eq!(
+            timed_out_text(wall, "", &left),
+            "timed out after 300 s; still running after the kill: pid 7"
+        );
+        let text = timed_out_text(wall, &"x".repeat(500), &left);
+        assert!(
+            text.ends_with("x); still running after the kill: pid 7"),
+            "{text}"
+        );
+    }
+
+    /// A probe at work: `/bin/sh` running `script`, whose `$1` is the file it
+    /// writes the pid of the process under test to. It runs to a wall of
+    /// [`PROBE_TEST_WALL`], and answers the error and that pid.
+    #[cfg(unix)]
+    fn probe_to_its_wall(name: &str, script: &str) -> (String, u32) {
+        let dir = greenlift_core::test_support::short_temp_dir(name);
+        let pid_file = dir.join("pid");
+        let mut command = pass_command(
+            Path::new("/bin/sh"),
+            &["-c".to_string(), script.to_string(), "sh".to_string()],
+        );
+        command.arg(&pid_file).current_dir(&dir);
+        let Err(error) = run_bounded(command, PROBE_TEST_WALL, None) else {
+            panic!("the probe is ended at its wall");
+        };
+        assert_eq!(error.kind(), std::io::ErrorKind::TimedOut, "{error}");
+        assert!(
+            dir.join("pid.up").exists(),
+            "the process was not up before the wall"
+        );
+        let pid = std::fs::read_to_string(&pid_file).expect("the probe wrote a pid");
+        (error.to_string(), pid.trim().parse().expect("a pid"))
+    }
+
+    /// Long enough for `sh`, `perl` and `git` to start on a loaded machine:
+    /// the slowest of 18 starts took 238 ms, at a load of 180 to 290.
+    #[cfg(unix)]
+    const PROBE_TEST_WALL: Duration = Duration::from_secs(5);
+
+    /// A real git in a process group of its own, as a probe starts one.
+    #[cfg(unix)]
+    const GIT_IN_ITS_OWN_GROUP: &str =
+        "perl -e 'setpgrp(0,0); exec @ARGV' git -c 'alias.nap=!sleep 600' nap";
+
+    /// Waits until the group whose pid `$1` holds is up, then says so. Not
+    /// `kill -0`: dash, the `/bin/sh` of Ubuntu, refuses it before `--`.
+    #[cfg(unix)]
+    const GIT_IS_UP: &str =
+        r#"until kill -s 0 -- "-$(cat "$1")" 2>/dev/null; do sleep 0.1; done; echo up > "$1.up""#;
+
+    /// Whether the group `pid` led and `pid` itself are gone, giving whoever
+    /// adopted them time to reap; kills what is not, so a failure leaks none.
+    #[cfg(unix)]
+    fn group_is_gone(pid: u32) -> bool {
+        use greenlift_core::procs::{alive, group_alive, kill_group};
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while alive(pid) || group_alive(pid, None) {
+            if std::time::Instant::now() >= deadline {
+                kill_group(pid);
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        true
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_bounded_run_ends_the_git_a_probe_put_in_its_own_group() {
+        let script = format!("{GIT_IN_ITS_OWN_GROUP} & echo $! > \"$1\"; {GIT_IS_UP}; wait");
+        let (_, git) = probe_to_its_wall("t69-git", &script);
+        assert!(group_is_gone(git), "git {git} outlived its probe");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_raised_flag_ends_the_git_a_probe_put_in_its_own_group() {
+        let dir = greenlift_core::test_support::short_temp_dir("t69-cancel");
+        let pid_file = dir.join("pid");
+        let script = format!("{GIT_IN_ITS_OWN_GROUP} & echo $! > \"$1\"; wait");
+        let mut command = pass_command(
+            Path::new("/bin/sh"),
+            &["-c".to_string(), script, "sh".to_string()],
+        );
+        command.arg(&pid_file).current_dir(&dir);
+        let raised = AtomicBool::new(false);
+        let written = || {
+            std::fs::read_to_string(&pid_file)
+                .ok()
+                .and_then(|text| text.trim().parse::<u32>().ok())
+        };
+        let (ran, git) = std::thread::scope(|scope| {
+            let signal = scope.spawn(|| {
+                // The git leads its group once `perl` has run.
+                let deadline = std::time::Instant::now() + Duration::from_secs(30);
+                let mut git = written();
+                while !git.is_some_and(|pid| greenlift_core::procs::group_alive(pid, None))
+                    && std::time::Instant::now() < deadline
+                {
+                    std::thread::sleep(Duration::from_millis(10));
+                    git = written();
+                }
+                raised.store(true, std::sync::atomic::Ordering::SeqCst);
+                git
+            });
+            let ran = run_bounded(command, Duration::from_secs(60), Some(&raised));
+            (ran, signal.join().expect("the signal thread"))
+        });
+        let Err(error) = ran else {
+            panic!("a raised flag ends the probe");
+        };
+        assert_eq!(error.kind(), std::io::ErrorKind::Interrupted, "{error}");
+        let git = git.expect("the probe wrote a pid");
+        assert!(group_is_gone(git), "git {git} outlived its probe");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_bounded_run_ends_an_orphaned_git_and_names_no_leftover() {
+        // The inner shell is the git's parent, and ends at once.
+        let script = r#"sh -c 'perl -e "setpgrp(0,0); exec @ARGV" git -c "alias.nap=!sleep 600" nap & echo $! > "$1"' sh "$1""#;
+        let script = format!("{script}; {GIT_IS_UP}; exec sleep 600");
+        let (error, git) = probe_to_its_wall("t69-orphan", &script);
+        assert!(group_is_gone(git), "git {git} outlived its probe");
+        assert_eq!(error, "timed out after 5 s");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_bounded_run_leaves_a_child_in_a_session_of_its_own() {
+        use greenlift_core::procs::{alive, kill};
+        // As a launch does; its pipes are closed so none is held.
+        let script = "perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' sleep 600 \
+                      >/dev/null 2>&1 & echo $! > \"$1\"";
+        let script = format!("{script}; {GIT_IS_UP}; wait");
+        let (_, child) = probe_to_its_wall("t69-session", &script);
+        let survived = alive(child);
+        let _ = kill(child); // ends the fixture
+        assert!(survived, "the session of its own was killed");
     }
 
     /// Answers like `Recording`, except that the probe named `what` times
@@ -3203,7 +3365,7 @@ mod tests {
                     .push(format!("{} (timed out)", self.what));
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::TimedOut,
-                    timed_out_text(wall, "still reading"),
+                    timed_out_text(wall, "still reading", &GroupKill::Killed),
                 ));
             }
             self.run(args)

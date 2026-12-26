@@ -24,6 +24,15 @@ Each such branch head then costs one `finish` run, and that run only finds
 the PR already closed. The same could happen to every branch that #1186
 and #1192 refiled.
 
+A second case has the same cause. On 2026-12-26 the skills follow-ups tick
+sent `finish` for
+`prog/follow-ups/loyal-acorn-which-stale-window-the-board-used-for-a-claim-at`
+(head `00704f081`, no PR), with the same reason. The ticket had been closed on
+main on 2026-12-23 by skills PR #157, from another branch
+(`docs/close-loyal-acorn`), which landed this branch's findings with a reworded
+opening. The head's older copy still says `status = "open"`, so the run found
+nothing to do.
+
 ## Look at
 
 In `crates/greenlift-programme/src/programme/stranded`:
@@ -53,3 +62,8 @@ open. That branch then reaches `ClosedUnmerged`.
 Acceptance: a probe test where the head adds an open ticket, the base
 lacks it, and the PR is closed unmerged, classifies as `ClosedUnmerged`.
 A branch whose open ticket is on the base still classes `TicketOpen`.
+
+For the second case: a ticket open at the head but closed on the base is not
+open. Such a branch with no PR must not fall through to `NoPr`, which would
+open a PR for work the base has already replaced. It is only reported. Its
+probe test has the ticket open at the head, closed on the base, and no PR.
