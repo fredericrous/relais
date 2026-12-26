@@ -127,7 +127,7 @@ Two ticks that share a primary start each ready ticket once. A node on
   `crates/greenlift/src/shared_state/node.rs`,
   `crates/greenlift/tests/fleet_claim.rs`, `crates/greenlift/Cargo.toml` (the test
   builds `FakeState` through a dev-dependency on the crate's own `conformance`)
-- [ ] Phase 3 — claim, launch and release: `crates/greenlift/src/cli/programme/take.rs`,
+- [x] Phase 3 — claim, launch and release: `crates/greenlift/src/cli/programme/take.rs`,
   `crates/greenlift/src/cli/programme/launch.rs`,
   `crates/greenlift/src/cli/programme/relaunch.rs`,
   `crates/greenlift/src/cli/programme/launches/wait.rs`,

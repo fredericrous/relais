@@ -1,6 +1,7 @@
 //! `greenlift programme session` and `release`: the session's view of its claims.
 
 use crate::cli::outcome::{CliError, CliOutcome};
+use greenlift::shared_state::tick::RowChange;
 use greenlift_programme::programme::analysis::{self, Counts, Standing};
 use greenlift_programme::programme::claim;
 use greenlift_programme::programme::frontier::order_frontier;
@@ -14,6 +15,7 @@ use super::claim_cli::{
     claim_io, claim_outcome, claim_store, claim_target, dir_argument, dir_name, shell_quote,
     writing_session, Loaded,
 };
+use super::hold::{release_core, release_state, ClaimSite, Sweep};
 use super::{now_unix, print_stdout, programme_error, Fetch, Format};
 
 /// Why the null answer of `programme session` has no programme.
@@ -401,12 +403,21 @@ pub(crate) fn release_command(
         "greenlift programme release {slug} {id}{}",
         dir_argument(dir)
     );
-    let released = store
-        .lock(&state.key, claim::LOCK_WAIT, now)
-        .and_then(|lock| {
-            lock.sweep(&state.closed, now)?;
-            lock.release(id, &session, now)
-        });
+    let (shared, node) = release_state(crate::cli::ctx::shared_state());
+    let site = ClaimSite {
+        shared: &shared,
+        store: &store,
+        state: &state,
+        node: &node,
+    };
+    let released = release_core(
+        &site,
+        id,
+        &session,
+        RowChange::Keep,
+        Sweep::ClosedTickets,
+        now,
+    );
     match released {
         Err(error) => claim_outcome(error, &retry),
         Ok(claim::Released::Released) => {

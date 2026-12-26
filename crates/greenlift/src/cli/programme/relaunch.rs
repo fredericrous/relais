@@ -5,16 +5,19 @@
 //! the session it starts ([`super::host_place`]).
 
 use std::path::Path;
+use std::sync::Arc;
 
+use greenlift::shared_state::tick::RowChange;
 use greenlift_programme::programme::claim;
 use serde_json::json;
 
+use super::hold::{node_name, release_claim, ClaimSite};
 use super::host_place;
-use super::launch::{launch_counted, release_claim};
+use super::launch::{launch_counted, launch_on};
+use super::take::claim_on;
 use super::{
-    claim_command, claim_store, claim_target, dir_argument, launch_command, now_unix, print_stdout,
-    shell_quote, tick_driven, writing_session, CliError, CliOutcome, Format, LaunchArgs, Loaded,
-    Runs,
+    claim_store, claim_target, dir_argument, now_unix, print_stdout, shell_quote, tick_driven,
+    writing_session, CliError, CliOutcome, Format, LaunchArgs, Loaded, Runs,
 };
 
 /// What `relaunch` was asked for.
@@ -126,39 +129,59 @@ pub(crate) fn relaunch_command(args: &RelaunchArgs<'_>) -> Result<CliOutcome, Cl
             }
         }
     };
-    let claimed = claim_command(slug, id, args.dir, Some(&session), claim::Contest::Refuse)?;
+    // One shared state for the claim, the launch and the release.
+    let shared = crate::cli::ctx::shared_state()?;
+    let states = || Ok(Arc::clone(&shared));
+    let claimed = claim_on(
+        &states,
+        slug,
+        id,
+        args.dir,
+        Some(&session),
+        claim::Contest::Refuse,
+    )?;
     // With no place taken here, a refusal that has since lifted leaves
     // `launch` to ask for one itself.
     let launch = if place.is_some() {
         launch_counted
     } else {
-        launch_command
+        launch_on
     };
     drop(place);
     if !matches!(claimed, CliOutcome::Accepted) {
         return Ok(claimed);
     }
-    let launched = launch(&LaunchArgs {
-        slug,
-        id,
-        dir: args.dir,
-        driver: Some(&session),
-        model: None,
-        budget_cap: None,
-        permission_mode: "bypassPermissions",
-        runs: Runs::Here,
-        detach: true,
-        format: Format::Text,
-        // The claim taken here goes back when the launch fails, so `launch`
-        // alone would be refused.
-        retry: Some(&retry_line(args, id)),
-    });
+    let launched = launch(
+        &states,
+        &LaunchArgs {
+            slug,
+            id,
+            dir: args.dir,
+            driver: Some(&session),
+            model: None,
+            budget_cap: None,
+            permission_mode: "bypassPermissions",
+            runs: Runs::Here,
+            detach: true,
+            format: Format::Text,
+            // The claim taken here goes back when the launch fails, so `launch`
+            // alone would be refused.
+            retry: Some(&retry_line(args, id)),
+        },
+    );
     if !matches!(launched, Ok(CliOutcome::Accepted)) {
         // A detached launch that is not accepted started no session. The
         // claim this command took goes back, so the retry, a new session, is
         // not refused as `claimed` (f221).
         if !held_before {
-            release_claim(&store, &state.key, id, &session, now_unix());
+            let node = node_name(&*shared)?;
+            let site = ClaimSite {
+                shared: &shared,
+                store: &store,
+                state,
+                node: &node,
+            };
+            release_claim(&site, id, &session, RowChange::Keep, now_unix());
         }
         let facts = json!({
             "repo": state.repo, "slug": slug, "ticket": id,

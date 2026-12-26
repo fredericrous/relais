@@ -21,6 +21,7 @@ mod drive;
 mod file_inbox;
 mod follow;
 mod graph;
+mod hold;
 mod holders;
 mod host_place;
 mod inbox;
@@ -83,7 +84,6 @@ pub(crate) use next::next_command;
 pub(crate) use render::{frontier_command, show_command};
 pub(crate) use session::{release_command, session_command};
 pub(crate) use take::claim_command;
-use take::take_ticket;
 pub(crate) use watch::{watch_command, WatchArgs};
 
 /// How a command prints what it was asked for.

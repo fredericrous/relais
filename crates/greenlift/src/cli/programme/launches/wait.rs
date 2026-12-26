@@ -1,13 +1,15 @@
 //! `greenlift programme wait`: wait for a launch to end.
 
 use super::super::super::outcome::exit_code;
+use super::super::hold::{release_claim, release_state, ClaimSite};
 use super::super::launch::{
-    print_end, release_claim, settle, still_running, Ending, Transcript, WaitStats, WAIT_VERB,
+    print_end, settle, still_running, Ending, Transcript, WaitStats, WAIT_VERB,
 };
 use super::super::{
     claim_store, claim_target, now_unix, print_stdout, CliError, CliOutcome, Format, Loaded,
 };
 use super::{ended_session, exit_status, observe, Observed, EXIT_SETTLE};
+use greenlift::shared_state::tick::RowChange;
 use greenlift_core::procs::interrupt;
 use greenlift_programme::programme::claim;
 use greenlift_programme::programme::launch::record::{self, LaunchRecord, LaunchState};
@@ -439,6 +441,13 @@ pub(crate) fn wait_command(
     };
     let polls = waiter.polls;
     let record = waiter.record;
+    let (shared, node) = release_state(crate::cli::ctx::shared_state());
+    let site = ClaimSite {
+        shared: &shared,
+        store: &store,
+        state: &state,
+        node: &node,
+    };
     let ending = ended_session(&observed, &session_id);
     let exit = exit_status(
         &launches,
@@ -448,7 +457,7 @@ pub(crate) fn wait_command(
     );
     if let Some(signal) = interrupt::pending() {
         // The session ended: free what it left, as the end path does.
-        if release_claim(&store, &state.key, id, &session_id, now_unix()) {
+        if release_claim(&site, id, &session_id, RowChange::Keep, now_unix()) {
             eprintln!("greenlift: released leftover claim {session_id}");
         }
         return stopped(
@@ -461,7 +470,7 @@ pub(crate) fn wait_command(
         );
     }
     let ending = settle(ending, exit);
-    if release_claim(&store, &state.key, id, &session_id, now_unix()) {
+    if release_claim(&site, id, &session_id, RowChange::Keep, now_unix()) {
         eprintln!("greenlift: released leftover claim {session_id}");
     }
     print_end(

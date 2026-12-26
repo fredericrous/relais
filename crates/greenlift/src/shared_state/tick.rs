@@ -410,14 +410,50 @@ pub fn release(
     let Some(row) = row else {
         return Ok(Release::NotHeld);
     };
-    let Some(lease) = lease_of(state, &row, session)? else {
-        return Ok(Release::NotHeld);
+    let (row, lease) = match lease_of(state, &row, session)? {
+        Some(lease) => (row, lease),
+        None => match lease_to_change(state, ticket, &row, node, session, change)? {
+            Some(claimed) => claimed,
+            None => return Ok(Release::NotHeld),
+        },
     };
     if let Some(record) = changed_record(&row, node, session, change) {
         state.write_fleet_row(&lease, &record)?;
     }
     state.release_ticket(&lease)?;
     Ok(Release::Released)
+}
+
+/// A row nobody holds that still names `node`'s `session` is claimed for it,
+/// so that a change to what it says can be written: a claim whose claim file
+/// could not be written gives its lease back and leaves the row behind.
+fn lease_to_change(
+    state: &dyn SharedState,
+    ticket: &TicketRef,
+    row: &FleetRow,
+    node: &str,
+    session: &str,
+    change: RowChange,
+) -> Result<Option<(FleetRow, LeaseToken)>, SharedStateError> {
+    let names = |row: &FleetRow| {
+        row.hold.is_none()
+            && row.written.as_ref().is_some_and(|written| {
+                written.record.node == node && written.record.session.as_deref() == Some(session)
+            })
+    };
+    if change == RowChange::Keep || !names(row) {
+        return Ok(None);
+    }
+    let TicketAnswer::Granted(lease) = state.claim_ticket(&ticket.request(session))? else {
+        return Ok(None);
+    };
+    Ok(match read_row(state, ticket)? {
+        Shared::Shared(Some(row)) => Some((row, lease)),
+        Shared::Shared(None) | Shared::NodeDecides => {
+            give_back_lease(state, &lease);
+            None
+        }
+    })
 }
 
 /// The record `change` leaves, `None` when it writes nothing.
