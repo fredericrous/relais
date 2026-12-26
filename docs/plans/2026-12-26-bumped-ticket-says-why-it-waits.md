@@ -192,6 +192,8 @@ Revert the commit. The `waits/` directory is then ignored.
 - 2026-12-26: a pause reads `paused until <date>: <reason>`, so the 80-column cut
   keeps the date. A fresh judgement with no reason, a lifted stop and an
   unreadable wait file have their own words, all `unjudged` in JSON.
+- 2026-12-26: a gap of over 1 hour between two judgements also ends the streak
+  (carried finding 4 of the panel): nobody saw the budget refuse in between.
 - 2026-12-26: Phase 1 stays open: its code is written and its rows were observed,
   the full test suite has not finished on it.
 
