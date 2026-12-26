@@ -336,7 +336,7 @@ pub(super) fn fit(width: usize, node: usize) -> usize {
 /// [`PREFERRED_NODE_WIDTH`], but no fewer than [`MIN_LIVE_COLUMNS`] of the
 /// narrow ones. Either way the pane is then shared out, up to
 /// [`MAX_NODE_WIDTH`] a node.
-pub fn columns_and_width(width: usize, columns: usize, surface: Surface) -> (usize, usize) {
+pub(super) fn columns_and_width(width: usize, columns: usize, surface: Surface) -> (usize, usize) {
     let narrow = fit(width, NODE_WIDTH);
     let wanted = match surface {
         Surface::Printed => narrow,
@@ -429,30 +429,41 @@ pub(super) fn header(
         Style::Dim,
     ));
     let room = width.saturating_sub(KEYS_HINT.len());
-    let free_hint = match (follow, glyphs) {
+    let used = |parts: &[(String, Style)]| -> usize {
+        parts.iter().map(|(text, _)| text.chars().count()).sum()
+    };
+    let mut free_hint = match (follow, glyphs) {
         (Follow::Following, _) => "",
         (Follow::Free, GlyphSet::Unicode) => " free · f to follow",
         (Follow::Free, GlyphSet::Ascii) => " free - f to follow",
     };
-    let free_cells = free_hint.chars().count();
-    let used = |parts: &[(String, Style)]| -> usize {
-        parts.iter().map(|(text, _)| text.chars().count()).sum()
-    };
+    // A short row gives up, in order: the hidden count (the footer's `c`
+    // says it), the programme name down to one cell, the long free hint,
+    // then the counts from the last; the name, its state, the working
+    // count and the hint stay.
     if hidden > 0 {
-        // Dropped first when the row is short: the footer's `c` says it.
         let hidden_text = format!(" ({hidden} hidden)");
-        if used(&parts) + hidden_text.chars().count() + free_cells <= room {
+        if used(&parts) + hidden_text.chars().count() + free_hint.chars().count() <= room {
             parts.push((hidden_text, Style::Dim));
         }
     }
+    let over = |parts: &[(String, Style)], hint: &str| {
+        (used(parts) + hint.chars().count()).saturating_sub(room)
+    };
+    let excess = over(&parts, free_hint);
+    if excess > 0 {
+        let name_cells = parts[0].0.chars().count();
+        let keep = name_cells.saturating_sub(excess).max(1);
+        parts[0].0 = cut(&parts[0].0, keep, glyphs);
+    }
+    if follow == Follow::Free && over(&parts, free_hint) > 0 {
+        free_hint = " f follow";
+    }
+    // The name, its state and the working count are the first three parts.
+    while parts.len() > 3 && over(&parts, free_hint) > 0 {
+        parts.pop();
+    }
     if !free_hint.is_empty() {
-        // Then the slug is cut, so the hint says what `f` does.
-        let over = (used(&parts) + free_cells).saturating_sub(room);
-        if over > 0 {
-            let slug_cells = parts[0].0.chars().count();
-            let keep = slug_cells.saturating_sub(over).max(1);
-            parts[0].0 = cut(&parts[0].0, keep, glyphs);
-        }
         parts.push((free_hint.to_string(), Style::Bold));
     }
     let styles: Vec<Style> = parts
@@ -923,8 +934,10 @@ pub fn frame_scrolled(
         None
     };
     let last_left = laid.columns.saturating_sub(visible);
+    // A printed frame cannot scroll: it always opens on the focus.
     let mut first = draw
         .scroll
+        .filter(|_| live)
         .map(|left| left.min(last_left))
         .unwrap_or(focus.left);
     if let Some((column, _)) = selected.and_then(position) {
@@ -952,7 +965,7 @@ pub fn frame_scrolled(
         input,
         width,
         glyphs,
-        if draw.scroll.is_some() {
+        if live && draw.scroll.is_some() {
             Follow::Free
         } else {
             Follow::Following
@@ -995,11 +1008,22 @@ pub fn frame_scrolled(
         rows.push(line);
     }
     if laid.columns == 0 && hidden > 0 && body_rows > 0 {
-        let text = format!(
-            "all {} tickets closed {} c shows them",
-            input.tickets.len(),
-            glyphs.none()
-        );
+        let out_of_scope = input
+            .tickets
+            .iter()
+            .any(|ticket| input.state_of(ticket) == NodeState::OutOfScope);
+        let closed = if out_of_scope {
+            "closed or out of scope"
+        } else {
+            "closed"
+        };
+        let text = match input.tickets.len() {
+            1 => format!("the 1 ticket is {closed} {} c shows it", glyphs.none()),
+            count => format!(
+                "all {count} tickets {closed} {} c shows them",
+                glyphs.none()
+            ),
+        };
         rows[1] = cells(&cut(&text, width, glyphs), Style::Dim);
     }
 

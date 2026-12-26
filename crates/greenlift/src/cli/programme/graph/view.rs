@@ -26,6 +26,15 @@ pub(super) enum Step {
     Interrupt,
 }
 
+/// What a key that does not end the viewer asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Action {
+    Help,
+    Fold,
+    Follow,
+    Move(Move),
+}
+
 /// Where the cursor is: on the followed ticket, or on one the person chose,
 /// with the left column of the window it keeps in view.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -107,35 +116,37 @@ impl View {
         worked: bool,
     ) -> Step {
         self.notice = None;
-        let to = match key {
+        let action = match key {
             Key::Quit => return Step::Quit,
             Key::Interrupt => return Step::Interrupt,
-            Key::Up => Some(Move::Up),
-            Key::Down => Some(Move::Down),
-            Key::Left => Some(Move::Left),
-            Key::Right => Some(Move::Right),
-            Key::Home => Some(Move::First),
-            Key::End => Some(Move::Last),
-            Key::Fold | Key::Help | Key::Follow => None,
+            Key::Up => Action::Move(Move::Up),
+            Key::Down => Action::Move(Move::Down),
+            Key::Left => Action::Move(Move::Left),
+            Key::Right => Action::Move(Move::Right),
+            Key::Home => Action::Move(Move::First),
+            Key::End => Action::Move(Move::Last),
+            Key::Fold => Action::Fold,
+            Key::Help => Action::Help,
+            Key::Follow => Action::Follow,
         };
         // Every key but quit counts: someone pressing `c` reads the map too.
         self.last_key = Some(now);
-        match (key, to) {
-            (Key::Help, _) => self.help = !self.help,
+        match action {
+            Action::Help => self.help = !self.help,
             // Hiding is a display choice: it leaves the cursor as it is.
-            (Key::Fold, _) => {
+            Action::Fold => {
                 self.fold = match self.fold {
                     Folding::On => Folding::Off,
                     Folding::Off => Folding::On,
                 }
             }
-            (Key::Follow, _) => {
+            Action::Follow => {
                 self.cursor = Cursor::Following;
                 if !worked {
                     self.notice = Some(("no worked ticket to follow", now + NOTICE_FOR));
                 }
             }
-            (_, Some(to)) => {
+            Action::Move(to) => {
                 if let Some(nav) = nav {
                     // A following cursor sits on the anchor, even when `f`
                     // came after the last frame was drawn.
@@ -154,7 +165,6 @@ impl View {
                     }
                 }
             }
-            (_, None) => {}
         }
         Step::Redraw
     }

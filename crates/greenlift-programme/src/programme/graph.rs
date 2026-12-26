@@ -18,9 +18,9 @@ pub const NODE_WIDTH: usize = 24;
 /// The live view fits as many columns as this width allows (but never
 /// fewer than [`MIN_LIVE_COLUMNS`] that fit at [`NODE_WIDTH`]), then shares
 /// the pane out over them.
-pub const PREFERRED_NODE_WIDTH: usize = 36;
+const PREFERRED_NODE_WIDTH: usize = 36;
 /// The widest node; past it the right of the pane stays blank.
-pub const MAX_NODE_WIDTH: usize = 64;
+const MAX_NODE_WIDTH: usize = 64;
 const MIN_LIVE_COLUMNS: usize = 3;
 /// Cells between two adjacent columns: a stub, up to [`MAX_LANES`] lanes,
 /// a stub and a blank.
@@ -33,10 +33,10 @@ const FOOTER_MIN_HEIGHT: usize = 8;
 /// The legend line above the footer needs this many rows.
 pub const LEGEND_MIN_HEIGHT: usize = FOOTER_MIN_HEIGHT + 1;
 /// The live detail panel needs a pane this tall.
-pub const PANEL_MIN_HEIGHT: usize = 16;
+const PANEL_MIN_HEIGHT: usize = 16;
 /// The detail panel's rows: a rule, the state line, two name rows and the
 /// links line. Fixed, so moving the cursor never re-lays the graph.
-pub const PANEL_ROWS: usize = 5;
+const PANEL_ROWS: usize = 5;
 /// A closed ticket this many hops or more from open work is far.
 const FAR_DISTANCE: usize = 2;
 const KEYS_HINT: &str = " ? keys";
@@ -1367,7 +1367,10 @@ mod tests {
         assert!(live_text(&g, 100, 12, GlyphSet::Unicode).contains("c show closed"));
         let printed = text(&g, 100, 12, GlyphSet::Unicode);
         assert!(printed.contains("←→ scroll  f follow"), "{printed}");
-        assert!(!printed.contains("c fold"), "a printed frame cannot fold");
+        assert!(
+            !printed.contains("c show closed") && !printed.contains("c hide closed"),
+            "a printed frame cannot hide"
+        );
     }
 
     #[test]
@@ -1924,6 +1927,33 @@ mod tests {
         assert!(paused.contains("… paused ●2 working"), "{paused}");
         assert!(paused.contains("free · f to follow ? keys"), "{paused}");
         assert_eq!(paused.chars().count(), 80, "{paused}");
+    }
+
+    #[test]
+    fn a_forty_column_header_keeps_the_state_and_a_way_to_follow() {
+        let mut graph = chain(12, &[(1, NodeState::Held)]);
+        graph.slug = "a-programme-name-of-thirty-chars".to_string();
+        graph.paused = true;
+        let text = |follow| -> String {
+            header(&graph, 40, GlyphSet::Unicode, follow, Surface::Live, 30)
+                .iter()
+                .map(|cell| cell.ch)
+                .collect()
+        };
+        let following = text(Follow::Following);
+        assert!(following.contains(" paused idle"), "{following}");
+        assert!(following.ends_with("? keys"), "{following}");
+        let free = text(Follow::Free);
+        assert!(free.contains(" paused idle"), "{free}");
+        assert!(free.contains("f follow ? keys"), "{free}");
+        assert!(free.chars().count() <= 40, "{free}");
+    }
+
+    #[test]
+    fn a_map_of_one_closed_ticket_says_so_in_the_singular() {
+        let graph = input(vec![ticket("a", NodeState::Closed, &[])]);
+        let text = live_text(&graph, 80, 20, GlyphSet::Unicode);
+        assert!(text.contains("the 1 ticket is closed"), "{text}");
     }
 
     #[test]
