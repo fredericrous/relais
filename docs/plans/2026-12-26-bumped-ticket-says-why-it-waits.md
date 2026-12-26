@@ -201,6 +201,6 @@ Round 1 (opus; profiles sonnet): 5 approve-with-changes; 2 blocking, 1 high; fix
 Delta: backend, unix, tui approve; implementation-review and lang:rust with changes; the blocking one (a test helper) fixed.
 Confirming delta: lang:rust approve; implementation-review approve-with-changes, no blocker (42k, 43 s).
 Deliberate: flat `reason` and `detail` (one writer); budget wording (the ticket's own); `NOT_STARTED` compared by constant.
-**Open, low:** `features/work-programme-tickets.md:254` says stop, pause and due date show only without a fresh judgement; the code shows them first.
+After the rebase (main moved `AGENTS.md`): one more delta per seat, with that seat's last low finding, the feature file's order, fixed.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix,codex body-sha=70f811698966 -->
