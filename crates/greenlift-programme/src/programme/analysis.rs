@@ -286,8 +286,9 @@ pub fn age_secs(now_unix: i64, last_commit_unix: i64) -> u64 {
 /// `waits_on`. All arrive as values, read by the caller. A branch wins over a
 /// claim, and either wins over blockers, because it is the stronger fact
 /// about the ticket; a hold due for review wins over a branch with no live
-/// claim, so a held branch's rot surfaces. Blockers win over unmet waits, and
-/// those over a hold. `holds` carries what each hold rests on.
+/// claim, so a held branch's rot surfaces. Blockers win over a hold due for
+/// review, that over unmet waits, and those over a hold not yet due. `holds`
+/// carries what each hold rests on.
 pub fn standings(
     tickets: &BTreeMap<String, Ticket>,
     slug: &str,
@@ -325,12 +326,14 @@ pub fn standings(
                             .cloned()
                             .collect();
                         let waiting = unmet_waits(ticket, waits);
-                        match (blockers.is_empty(), waiting.is_empty(), held) {
+                        match (blockers.is_empty(), held, waiting.is_empty()) {
                             (false, _, _) => Standing::Blocked(blockers),
-                            (true, false, _) => Standing::Waiting(waiting),
-                            (true, true, Some((by, true))) => Standing::Review(by),
-                            (true, true, Some((by, false))) => Standing::Held(by),
-                            (true, true, None) => Standing::Frontier,
+                            // A hold due for review asks the person whatever
+                            // the release does: an invalid entry never ships.
+                            (true, Some((by, true)), _) => Standing::Review(by),
+                            (true, _, false) => Standing::Waiting(waiting),
+                            (true, Some((by, false)), true) => Standing::Held(by),
+                            (true, None, true) => Standing::Frontier,
                         }
                     }
                 },
@@ -1670,6 +1673,11 @@ mod tests {
         );
         assert_eq!(unreleased, view(RAW, WaitState::Unmet { latest }, Some(7)));
         assert_eq!((counted.waiting, counted.open), (1, 2));
+
+        // A hold due for review asks the person even while the release waits.
+        let mut person = waiting(&[], "nonsense");
+        person.handoff_held = Some("person: renew the cert".to_string());
+        assert!(matches!(stands(person, None).0, Standing::Review(_)));
 
         let reason = "offline".to_string();
         let unknown = Answer::Unknown {

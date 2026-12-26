@@ -352,11 +352,12 @@ fn say_refresh_hint(standings: &BTreeMap<String, Standing>, dir: &Path) {
             | Standing::OutOfScope => &[],
         })
     };
+    let dir = super::shell_quote(&dir.to_string_lossy());
     if waits().any(|wait| wait.state == WaitState::Invalid) {
-        eprintln!("next: greenlift programme check {}", dir.display());
+        eprintln!("next: greenlift programme check {dir}");
     }
     if waits().any(|wait| wait.state != WaitState::Invalid) {
-        eprintln!("next: greenlift programme waits refresh {}", dir.display());
+        eprintln!("next: greenlift programme waits refresh {dir}");
     }
 }
 

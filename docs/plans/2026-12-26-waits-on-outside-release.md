@@ -20,8 +20,9 @@ plan-id: p-01MAR79N9TC6Y2S8HM7GWNW5Y5
 ```
 ticket                     state dir                 readers, no network
 waits_on = ["github-  -->  programme/waits/   <--  standings():
- release:o/r>=v1.2.3"]     one file per cond:         Blocked > Waiting
-                           state, latest, reason,     > Held > Frontier
+ release:o/r>=v1.2.3"]     one file per cond:         Blocked > Review
+                           state, latest, reason,     > Waiting > Held
+                                                      > Frontier
                            checked_unix
                                ^                     frontier, show,
                                |                     pane, drive
@@ -254,6 +255,7 @@ the final body: approve-with-changes, nothing new.
 
 - Round 1 (tree 70f4…): implementation-review, backend, lang:rust, unix, tui, architect all approve-with-changes; every finding fixed but the text prefix (kept, decided-by: agent).
 - Delta (tree 9deb…): architect approve, the others approve-with-changes; relaunch hint, help exit 8, auth hint, `Option` latest, stderr for cache failures fixed.
+- Rebase onto main's hold review (tree b164…): architect, unix, lang:rust approve; a due review now outranks a wait (decided-by: agent), tested; quoted `next:` dirs; invalid-entry relaunch test.
 - Carried: no drive test with an unwritable cache dir; on a full host a waiting ticket's relaunch says no place first.
 
 <!-- panel: repos=relais adds=cli reviewers=architect,backend,lang:rust,po,tui,unix,codex body-sha=f62c9e71c82c -->

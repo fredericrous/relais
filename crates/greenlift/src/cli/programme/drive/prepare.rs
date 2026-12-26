@@ -454,10 +454,8 @@ fn note_hold_reviews(
     {
         return Ok(());
     }
-    // The same cached answers the pass reads: a waiting ticket is not paged.
-    let waits = greenlift_programme::programme::waits::load(
-        &greenlift_programme::programme::waits::cache_dir(state_dir),
-    );
+    // No answers needed: a hold due for review stands so whatever its waits.
+    let waits = greenlift_programme::programme::waits::Waits::default();
     let standings = match loaded.standings(gate, Some(store), &waits, now) {
         Ok(standings) => standings,
         Err(error) if error.is_interrupted() || error.is_out_of_time() => return Ok(()),

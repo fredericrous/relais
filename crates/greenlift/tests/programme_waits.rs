@@ -441,3 +441,21 @@ fn a_sigterm_during_a_refresh_ends_it_at_once() {
     // A cut read is never cached as an answer.
     assert!(world.cached().is_empty(), "{:?}", world.cached());
 }
+
+#[test]
+fn a_relaunch_of_a_ticket_with_an_invalid_entry_names_check() {
+    let world = World::new("relaunch-bad", "\"github-release:o/r~2.0\"");
+    world.hand_driven();
+    let dir = world.map_dir();
+    let dir = dir.to_str().expect("utf8");
+    let done = world.run(&["relaunch", "p", "t1", "--dir", dir, "--session", "s-hand"]);
+    let said = text(&done.stderr);
+    assert_eq!(done.status.code(), Some(8), "{said}");
+    assert!(
+        said.contains("t1 waits on github-release:o/r~2.0: not a valid condition"),
+        "{said}"
+    );
+    assert!(said.contains("next: greenlift programme check /"), "{said}");
+    assert!(!said.contains("waits refresh"), "{said}");
+    assert_eq!(world.asked(), 0, "{said}");
+}
