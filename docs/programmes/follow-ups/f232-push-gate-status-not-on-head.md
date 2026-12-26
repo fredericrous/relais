@@ -11,6 +11,8 @@ repos = ["relais"]
 
 Filed from [f156](f156-place-zero-on-admission-lock-miss.md)'s final answer (PR #1059). The `greensummit/push-gate` status never posted on PR #1059's head sha (031434048a24029d2c59d5e70d5a3eb01503bb53), so the session judged green from the checks alone and merged. Under `ci.mode-decides-green` a PR is green only when that status is success, and a missing status is never green, so the merge went against the rule. No workflow step visibly posts `greensummit/push-gate`. Which job should post it, and how is a missing gate status made to block the merge?
 
+Seen again in [fleet-orchestrator t70](../fleet-orchestrator/t70-signalled-tick-leaves-at-once.md)'s final answer (PR #1403, 2026-12-25): relais declares `set mode rnd`, but none of its CI workflows posts `greensummit/push-gate`, so its PRs are judged on every check; that one waited about 28 minutes for the macOS job.
+
 ## Look at
 
 - `greentopo rule ci.mode-decides-green`: the rule the merge broke.
