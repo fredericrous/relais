@@ -1,0 +1,9 @@
+# Programme map quick readability fixes — full reviews
+
+- backend (sonnet): r1 approve-with-changes, 7 findings (adds=screen, width floor, cursor ownership, hidden positions, panel height, render.rs phase, measurable check), 67k, 62 s; r2 approve-with-changes (worked_changed, key repeat, check surface), 80k, 26 s; re-binds: approve, approve-with-changes (`--bins`), approve.
+- lang:rust (sonnet): r1 approve-with-changes, 6 findings (column floor, `Option<Placed>`, cursor seam, render.rs phase, panel height, tests), 67k, 69 s; r2 approve-with-changes (key repeat, worked_changed), 73k, 23 s.
+- tui (sonnet): r1 approve-with-changes, 7 findings (width floor, footer cut, selection fallback, panel height, all-closed body, idle return, ASCII test), 56k, 53 s; r2 approve-with-changes (worked_changed, key repeat), 62k, 15 s.
+- unix (sonnet): r1 approve-with-changes, 3 findings (`--once` column count, footer, centring live only), 49k, 50 s; r2 approve-with-changes (worked_changed), 53k, 12 s.
+- game-ux (sonnet): approve-with-changes, 5 findings; accepted one 5-min idle return, idle close waits for keys; carried: no-neighbour notice (`no ticket that way`), keep tickets closed during the run drawn (ids kept in `View`, passed in `Draw`), key repeat (dup). 44k, 37 s.
+- ux-research (sonnet): approve-with-changes, 4 findings; worked_changed (dup); carried: header `✓N closed (M hidden)`, hold the centring offset across reloads, mark closed blocker ids in the panel. Unbacked choices: 36/64 widths, centring, blank-row grouping, panel size, timers, minimap removal. 39k, 45 s.
+- codex: approve-with-changes, 3 findings; #1 Goal claim corrected (Enter overlay rejected as scope); #3 explicit test commands (tests skipped by the `rnd` gate); carried #2: selection keeps the state colour (combined reverse SGR).

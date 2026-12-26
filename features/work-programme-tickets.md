@@ -47,7 +47,7 @@ code:
 ### cli:greenlift programme graph
 
 **Trigger.** A person opens a programme's ticket graph.
-**Outcome.** The tickets are drawn by dependency depth, with the worked ones in view and the tickets that link to nothing in columns of their own after the last depth; the live viewer folds closed work far from open tickets into one row per column, and `--once` draws every ticket.
+**Outcome.** The tickets are drawn by dependency depth in nodes as wide as the pane allows, each child on its blocker's row, with the worked ones in view and the tickets that link to nothing in columns of their own after the last depth; the live viewer hides closed work far from open tickets, centres the graph and has a cursor whose ticket a detail panel names in full, and `--once` draws every ticket.
 
 ### cli:greenlift programme check
 
@@ -358,5 +358,6 @@ After, per Scenario (the source of `depends_on`):
 - `forge-unreachable`: -
 - The graph keeps the leftmost ticket with a live session in view, and every other one that fits beside it.
 - A graph holding both linked and unlinked tickets sets the unlinked ones in trailing columns and, in a frame of 9 rows or more, adds a legend line above the keys; a ready unlinked ticket never draws the window away from the chains.
-- The graph counts, by state, the tickets in the columns hidden on each side, and a minimap row brackets the window among all columns.
+- The graph counts, by state, the tickets in the columns hidden on each side.
+- The live graph keeps the ticket under its cursor in view and, in a pane of 16 rows or more, names it in full in a detail panel with its blockers and the tickets it blocks; a change in the worked tickets never moves a cursor the person placed, and only `f` or five minutes without a key give it up.
 - A herdr programme tab shows the programme's graph while it has a live session, and closes it with the tab.

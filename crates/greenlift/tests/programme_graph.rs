@@ -192,7 +192,7 @@ fn once_draws_every_far_closed_ticket_and_never_folds() {
 }
 
 #[test]
-fn a_live_frame_with_fold_on_shows_the_fold_row() {
+fn a_live_frame_hides_far_closed_work_until_c_shows_it() {
     use greenlift_programme::programme::graph::{
         frame_scrolled, Draw, Folding, GlyphSet, GraphInput, GraphTicket, NodeState, Surface,
     };
@@ -219,14 +219,15 @@ fn a_live_frame_with_fold_on_shows_the_fold_row() {
             scroll: None,
             surface: Surface::Live,
             fold,
+            selected: None,
         };
         frame_scrolled(&input, 200, 14, GlyphSet::Unicode, draw)
             .expect("lays out")
-            .0
+            .frame
             .to_text()
     };
     let folded = live(Folding::On);
-    assert!(folded.contains("✓3 f1‥f3"), "{folded}");
+    assert!(folded.contains("hidden)"), "{folded}");
     assert!(!folded.contains(" f2 "), "{folded}");
     assert!(live(Folding::Off).contains(" f2 "));
 }

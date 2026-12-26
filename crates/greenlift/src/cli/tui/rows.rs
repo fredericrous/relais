@@ -2,11 +2,13 @@
 //! pure parts every full-screen viewer shares. No terminal is touched here.
 
 #[cfg(any(unix, test))]
-use greenlift_programme::programme::render::{Cell, Style};
+use greenlift_programme::programme::render::{Cell, Style, Tint};
 
 #[cfg(any(unix, test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Key {
+    Up,
+    Down,
     Left,
     Right,
     Home,
@@ -33,6 +35,8 @@ pub(crate) fn parse_keys(bytes: &[u8]) -> Vec<Key> {
             0x03 => keys.push(Key::Interrupt),
             b'h' => keys.push(Key::Left),
             b'l' => keys.push(Key::Right),
+            b'k' => keys.push(Key::Up),
+            b'j' => keys.push(Key::Down),
             b'f' => keys.push(Key::Follow),
             b'c' => keys.push(Key::Fold),
             b'?' => keys.push(Key::Help),
@@ -52,6 +56,8 @@ pub(crate) fn parse_keys(bytes: &[u8]) -> Vec<Key> {
                 at += 1;
                 let digits = &bytes[start..at - 1];
                 let key = match (last, digits) {
+                    (b'A', _) => Some(Key::Up),
+                    (b'B', _) => Some(Key::Down),
                     (b'D', _) => Some(Key::Left),
                     (b'C', _) => Some(Key::Right),
                     (b'H', _) => Some(Key::Home),
@@ -87,6 +93,14 @@ fn sgr(style: Style, palette: Palette) -> &'static str {
     match style {
         Style::Plain => "",
         Style::Bold => "\x1b[1m",
+        Style::Green if palette == Palette::Colour => "\x1b[1;32m",
+        Style::Green => "\x1b[1m",
+        // Reverse video keeps the state's colour under the selection.
+        Style::Selected(Tint::Green) if palette == Palette::Colour => "\x1b[1;7;32m",
+        Style::Selected(Tint::Cyan) if palette == Palette::Colour => "\x1b[7;36m",
+        Style::Selected(Tint::Yellow) if palette == Palette::Colour => "\x1b[7;33m",
+        Style::Selected(Tint::Green) => "\x1b[1;7m",
+        Style::Selected(Tint::Plain | Tint::Cyan | Tint::Yellow) => "\x1b[7m",
         Style::Dim => "\x1b[2m",
         Style::Faint if palette == Palette::Colour => "\x1b[2;90m",
         Style::Faint => "\x1b[2m",
@@ -166,6 +180,9 @@ mod tests {
         assert_eq!(parse_keys(b"\x1b[H\x1b[F"), [Key::Home, Key::End]);
         assert_eq!(parse_keys(b"\x1b[1~\x1b[4~"), [Key::Home, Key::End]);
         assert_eq!(parse_keys(b"\x1b[1;5C"), [Key::Right]);
+        assert_eq!(parse_keys(b"\x1b[A\x1b[B"), [Key::Up, Key::Down]);
+        assert_eq!(parse_keys(b"\x1bOA\x1bOB"), [Key::Up, Key::Down]);
+        assert_eq!(parse_keys(b"kj"), [Key::Up, Key::Down]);
         assert_eq!(
             parse_keys(b"hlf?"),
             [Key::Left, Key::Right, Key::Follow, Key::Help]
@@ -192,6 +209,50 @@ mod tests {
         assert_eq!(parse_keys(b"\x1b[?1;2c"), [] as [Key; 0]);
         assert_eq!(parse_keys(b"\x1b[>0;95;0c"), [] as [Key; 0]);
         assert_eq!(parse_keys(b"\x1b[?1;2cq"), [Key::Quit]);
+    }
+
+    #[test]
+    fn green_and_the_selection_keep_their_colour_in_colour_only() {
+        assert_eq!(sgr(Style::Green, Palette::Colour), "\x1b[1;32m");
+        assert_eq!(sgr(Style::Green, Palette::Mono), "\x1b[1m");
+        assert_eq!(sgr(Style::Green, Palette::Unstyled), "");
+        assert_eq!(
+            sgr(Style::Selected(Tint::Green), Palette::Colour),
+            "\x1b[1;7;32m"
+        );
+        assert_eq!(
+            sgr(Style::Selected(Tint::Cyan), Palette::Colour),
+            "\x1b[7;36m"
+        );
+        assert_eq!(
+            sgr(Style::Selected(Tint::Yellow), Palette::Colour),
+            "\x1b[7;33m"
+        );
+        assert_eq!(
+            sgr(Style::Selected(Tint::Plain), Palette::Colour),
+            "\x1b[7m"
+        );
+        assert_eq!(
+            sgr(Style::Selected(Tint::Green), Palette::Mono),
+            "\x1b[1;7m"
+        );
+        assert_eq!(sgr(Style::Selected(Tint::Yellow), Palette::Mono), "\x1b[7m");
+        assert_eq!(sgr(Style::Selected(Tint::Cyan), Palette::Unstyled), "");
+        // A selected cell next to an unselected one resets between them.
+        let row = vec![
+            Cell {
+                ch: 'a',
+                style: Style::Selected(Tint::Green),
+            },
+            Cell {
+                ch: 'b',
+                style: Style::Green,
+            },
+        ];
+        assert_eq!(
+            render_row(&row, Palette::Colour),
+            "\x1b[1;7;32ma\x1b[0m\x1b[1;32mb\x1b[0m"
+        );
     }
 
     #[test]
