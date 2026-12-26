@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 lane = "factory"
 blocked_by = []
 repos = ["relais"]
@@ -63,12 +63,15 @@ Not established here: whether `in flight 4` were all legitimately running (the b
 - The chosen behaviour is tested and the drive docs state what a bumped ticket does when its repository's budget is full.
 - No bumped ticket waits with no recorded reason.
 
-## Handoff
+## Resolution
 
-2026-12-26, stopped before landing. The relais runs run-66380adcb3f7f-9be9 and run-66382232adb06-d9ca both ended `budget_exhausted`. Each spent its wait on the host slots, and the full test suite never ended. No test failed in either.
+gist: a bumped ticket its repository's worktree budget refuses is still skipped, and now says why in `pass.log`, `events.jsonl` and `greenlift programme bumps`, with one page after 6 hours.
 
-- **Done:** the plan `docs/plans/2026-12-26-bumped-ticket-says-why-it-waits.md`, reviewed, and all of its Phase 1 code, in this branch. The code is run-66382232adb06-d9ca's candidate with one change by hand: `Cause` and `Halt` moved to `drive/cause.rs`, because `queue` and `bump_waits` imported each other and `pre-commit-child-cycles-cli` was red. The branch was then rebased over the rename of relais to greenlift, and its own commands and messages renamed with it.
-- **Checked by hand on that tree:** clippy, the CLI module cycles, the drive and bump unit tests, `tests/programme_bump.rs`, and the whole greenlift-programme library.
-- **Not done:** a complete run of the test suite; the Resolution; the pull request. The implementation review's state is in the plan's `## Implementation review`.
-- **Learned, the ticket's last question:** the `in flight 4` of 2026-12-25T16:12:47Z was right. The four were t60, t58, cool-heron and genial-kite. Each session wrote its exit file later that day, at 17:38Z, 23:07Z, 19:16Z and 17:23Z. No `Running` record was stale. The decision is the person's reading 2; ADR-0021's order does not change, so no new ADR.
-- **Next:** let the full suite finish on this branch when the host slots are free, finish what the review section leaves open, if anything, write the Resolution with `status = "closed"`, then land.
+- **Decision:** reading 2, the person's (2026-12-25): the freed place goes to the next ticket whose repository can use it, and the bumped ticket says why it waits. ADR-0021's order does not change, so there is no new ADR.
+- **What says it:** at each pass, `bump waits <id>: worktree budget (relais allows 0)` in the map's `pass.log`; one `ticket_bump_waiting` line per bump and reason in `events.jsonl`; a `waits:` line under the ready row of `greenlift programme bumps` (JSON field `waits`). Every other reason a ready bump does not start has its own word, listed in `features/work-programme-tickets.md`.
+- **The bound:** `decided-by: agent (ADR-0080)`: refused by the budget for 6 hours without a break, a bump writes `ticket_bump_stuck` and is paged once, with `greenlift programme reap --all --dry-run`.
+- **Tests:** `a_refused_bump_says_its_worktree_budget_while_the_factory_ticket_starts` is this ticket's case; the others are in the plan's Verification table.
+- **The `in flight 4` of 2026-12-25T16:12:47Z was right.** The four were t60, t58, cool-heron and genial-kite. Each session wrote its exit file later that day, at 17:38Z, 23:07Z, 19:16Z and 17:23Z. No `Running` record was stale.
+- **Not covered here:** two maps of one repository that read different budgets in one pass, which is [wooden-kite](wooden-kite-a-bumped-ticket-lost-a-freed-place-to-a-lower-ti.md).
+
+Plan: [A bumped ticket says why it waits](../../plans/2026-12-26-bumped-ticket-says-why-it-waits.md).
