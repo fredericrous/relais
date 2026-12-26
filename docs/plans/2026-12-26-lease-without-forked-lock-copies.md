@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/lyric-shore-the-full-laptop-cluster-seats-test-panics-once-i
 repos: [relais]
 adrs: []
@@ -11,7 +11,7 @@ plan-id: p-01MAQSMBBXBCT3YCAB9PS8KFRX
 ## Review panel
 
 👉 **Decide:** none — approved by the programme's approval (ticket session, ADR-0080).
-📍 relais · 1 phase · next: Phase 1. Panel: backend, lang:rust, tui, unix (sonnet), codex.
+📍 relais · 1 phase · done. Panel: backend, lang:rust, tui, unix (sonnet), codex.
 **Changed by review:** the stop guard comes before the threads; the panics explain themselves; the test's time is measured.
 **Verdicts:** 4 approve after round 2, codex approve-with-changes (both applied); 0 carried; words 518 → 690 (×1.33, measurements and codex's high finding).
 📄 Full reviews: [reviews](2026-12-26-lease-without-forked-lock-copies.reviews.md)
@@ -68,7 +68,7 @@ In `crates/relais/tests/programme_capacity.rs`:
 
 ## Phases
 
-- [ ] Phase 1 — the guard, the helpers, the test, and the ticket's Resolution:
+- [x] Phase 1 — the guard, the helpers, the test, and the ticket's Resolution:
   `crates/relais/tests/programme_capacity.rs`,
   `docs/programmes/follow-ups/lyric-shore-the-full-laptop-cluster-seats-test-panics-once-i.md`
 
@@ -102,5 +102,16 @@ Revert the commit; only a test file changes.
 - 2026-12-26: written by hand, not by a relais run: one helper in one test file.
 
 ## Outcome
+
+The cause was the lock miss the ticket named first, not host state: no slot was
+full. The file's tests now start children and take leases in turn. All runs here
+were on macOS (arm64); CI runs the file on Linux and on Intel macOS.
+
+## Implementation review
+
+- implementation-review: approve-with-changes twice; its one finding, this plan left open, is fixed by this commit (88k + 44k tokens, 51 s + 44 s).
+- lang:rust: approve on the Delta; an assertion that could not fail is removed, 50 of 50 runs green again (49k + 13k, 77 s + 6 s).
+- backend: approve, no finding (70k, 93 s).
+- unix: approve, no finding (44k, 23 s).
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=0009fcaeaaff -->
