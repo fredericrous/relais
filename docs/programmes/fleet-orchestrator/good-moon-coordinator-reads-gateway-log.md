@@ -37,9 +37,10 @@ lines).
 
 ## Handoff
 
-held: the Mac's mTLS client certificate for git.daddyshome.fr expired 2026-12-22
-16:22:40 GMT; renewing it needs the person's Authelia login (homelab follow-ups
-t182), and the homelab pull request cannot be opened until then.
+2026-12-26: the hold is lifted. The client certificate has been renewed (it
+expires 2027-03-24) and the Forgejo API answers again. The homelab pull request
+is open: 2529, green on `53c0c652c` but behind main. Start at step 1 of
+**Next** below.
 
 2026-12-23: the grant is decided, built, reviewed and pushed, but its
 homelab pull request cannot be opened. This Mac's client certificate for
