@@ -2088,6 +2088,30 @@ mod tests {
     }
 
     #[test]
+    fn a_node_whose_stated_budget_is_not_the_standing_one_says_so() {
+        let primary = FakeState::new();
+        let stating = |micros| budget::Deployment {
+            budget_micros: micros,
+            stated_micros: Some(micros),
+            ..deployment(budget::Billing::Real)
+        };
+        let figures = |name: &str, micros| {
+            let switch = fleet_of(&primary, name).switch;
+            fleet_figures(&switch, stating(micros), spend_of(0))
+                .expect("read")
+                .0
+        };
+        // The first writer fills the standing ceiling and agrees with it.
+        let first = figures("mac", 25_000_000);
+        assert_eq!(first.budget_micros, 25_000_000);
+        assert!(first.warnings.is_empty(), "{:?}", first.warnings);
+        let second = figures("homelab", 100_000_000);
+        assert_eq!(second.budget_micros, 25_000_000, "both trip at one figure");
+        assert_eq!(second.warnings.len(), 1, "{:?}", second.warnings);
+        assert!(second.warnings[0].contains("--every-day"));
+    }
+
+    #[test]
     fn every_day_on_a_local_state_is_a_usage_error_naming_the_variable() {
         let state = greenlift_core::test_support::short_temp_dir("fleet-every-local");
         let fleet = Fleet::of(Arc::new(greenlift::shared_state::LocalState::new()));
