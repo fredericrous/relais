@@ -8,6 +8,44 @@ missing here.
 
 ## Unreleased
 
+## v0.127.0
+
+A ticket can now be held on another ticket, in any repository under the root, with `held_on = ["<repo>:<slug>/<id>"]`: it becomes ready by itself on the pass after that ticket closes. Every hold now has a review-by day (`held_until`, else 7 days after the hold was committed). Past it, or at once for a `held: person: …` reason, the ticket stands as needing a decision instead of staying held in silence. `frontier` and `show` name the file to edit, and the drive pages it once with its reason and its branch's unmerged work.
+
+A bumped ticket that is ready and does not start now says why: `bump waits <id>: <reason>` in the map's `pass.log`, one `ticket_bump_waiting` line in `events.jsonl` per bump and reason, and a `waits:` line (JSON field `waits`) under its row in `greenlift programme bumps`. One the worktree budget has refused for 6 hours writes `ticket_bump_stuck`, which is paged once with `greenlift programme reap --all --dry-run`. The start order does not change.
+
+The git calls of the main-red check are now time-limited: 30 s each, and 300 s for all of one pass's reads. When git does not say whether a repair ticket exists, that is no longer read as "no repair ticket": the pass says `repair not filed (...)`, keeps the tickets held back and looks again on the next pass. An `origin` that cannot be read still holds nothing back, as with a CI that cannot be read.
+
+Nodes that share a primary (`shared_state = "external"`) now have one kill switch and one daily spend ceiling: `greenlift orchestrator stop` or `start` on one node acts on all of them, and the ceiling is judged on the sum of their day spends. `start --ceiling-micros <n> --every-day` sets the ceiling for every node and day. A node that cannot reach the primary starts nothing and says `shared switch unread`. On `shared_state = "local"` nothing changes.
+
+`greenlift migrate` now also moves the greenbelay state that carries relais's name: the ticket-owner records (`owner-records:<dir>`, a symlink left behind) and the `denyAgents` globs in the global git config and every file it includes (`deny-agents:<file>`). Both revert, an old name that comes back is refused with the command that fixes it, and `doctor` names each leftover. A move that does not end with its symlink now fails instead of passing. The closing list says `chezmoi update`.
+
+Two nodes that share a primary (`shared_state = "external"`) now start each ready ticket once: a ticket is claimed, handed to its session and released on the primary, keyed by the map repository's `origin`; a cluster host starts tickets in the cluster only, and a Mac leaves a ticket to a peer with a free seat (`left <id> to <node>`). A primary that does not answer stops starts, resumes and folds, and `drive` exits 3. A node on `shared_state = "local"`, the default, behaves as before.
+
+The git reads that order a `drive --all` round now have a deadline: each repository is read on its own budget, at most a third of the 300 s wall (`GREENLIFT_DRIVE_READS_WALL_SECS`). Past it the round drives the maps it read, says what it did not read on one `timed out after` line per repository, and exits 1.
+
+The programme map is easier to read. Nodes now share out the pane's width, so names are much less cut, and each ticket sits on its blocker's row, with a blank row between chains. The live map hides closed work far from open tickets (`c` shows it, and the header counts what is hidden), centres the graph, and colours working tickets green. Arrow keys or `hjkl` move a cursor over the tickets; in a pane of 16 rows or more, a panel names the selected ticket in full with its blockers and what it blocks. The cursor stays where you put it until `f` or five minutes without a key. The minimap row is gone.
+
+A `rearm --held` run in the same second the held launch started is no longer lost: when that launch already has an event, the next `drive` pass reads it as ended before the release, keeps the release and starts the ticket.
+
+The worktree budget now charges a ticket the repositories it builds in. A ticket whose `repos` leave out the map's own repository is gated by the budgets of the repositories it names, and a full one says `skipped <id>: worktree budget (<repo> allows 0); see greenlift programme reap --all --dry-run`. Its launch record keeps their claim keys (`charged`), so their in-flight count includes it and the map's does not. A repository with no measured footprint keeps the ticket charged to the map.
+
+The programme drive now judges a repository's worktree budget once per start walk: every map of the repository uses the newest free-space reading and counts its starts in one shared tally, including tickets of other maps charged to that repository, so a bumped ticket is no longer passed over for a lower-tier ticket of the same repository because two maps read different budgets. A budget that refuses a ticket stays closed for the rest of the walk. A map also publishes no more demand than the walk left its repositories room for.
+
+While the API cannot be reached, `drive` and `tick` now start no Mac ticket session and no event run. A connection error trips a host-wide gate; a DNS and TCP probe, on a wait that doubles from 60 s to 600 s, clears it, and the tickets the network cut off then start first within the `salvage` tier. `GREENLIFT_API_PROBE=host:port` names the target and `off` disables the gate. Reinstall the watcher (`greenlift install --watcher --write`) for the launchd tick to see `GREENLIFT_API_PROBE`.
+
+When a run stops on the work budget, the stop line now says what spent it: the time on checks, workers and review, any other work, and the longest check with its number of tries. The `limit_reached` evidence records the same figures in milliseconds under `spent`. A check or a worker that was still queued when the work budget was already spent now says so, and that the wait was not charged to it.
+
+The warning that a node's daily budget differs from the shared ceiling now prints in lines of at most 80 columns, with the command to change it on its own line.
+
+A SIGINT or SIGTERM while a drive pass reads the stranded branches no longer prints lines that look like faults (`stranded work not taken: ...`, `git stopped in ...`). The pass stops there, ends as skipped (`interrupted`), makes no event and prunes no stranded key. The exit code is 130 or 143, as before.
+
+Every `ticket_held` event now says why: a `reason` (one line, known secret shapes redacted) and a `class` (`dirty`, `budget`, `sudo`, `secret`, `physical`, `push-refused`, `rework` or `other`), which the daily digest counts as `holds by class`. A ticket whose third launch ends held or without a report is bounced: you are paged once with all three reasons, and no drive or event run relaunches it (`programme relaunch` exits 8 with `"stopped":"bounced"`) until you run `greenlift programme rearm <programme> --held --ticket <id>`, or `--rerun`, which also forgives the recorded holds.
+
+On a shared primary, raising the ceiling on one node now returns every node that had downshifted to the step its spend earns against the new figure, at its next tick, instead of keeping the cheaper models until 00:00 UTC. On a subscription node only a raise for today counts (not `--every-day`), and the 5-hour window's step still holds. `orchestrator/budget.json` records that figure as `limit_micros`. On `shared_state = "local"` the step moves as before.
+
+The root watch no longer starts a fresh session for a stuck clear-relay whose cleared session is still the person's live, attached one: it reads the `successor` id that clear-relay 0.5.0 logs (`v: 1` lines only), since a `/clear` gives the live process a new id the log does not name (follow-ups sheer-moth). A failure line of a log version it does not read is not relayed, and the tick says so once.
+
 ## v0.126.2
 
 The repository is now `greenharness/greenlift` (GitHub redirects the old URL), the installers and the release pipeline use it, and the Homebrew formula is `greenlift`: `brew install fredericrous/tap/greenlift` installs `greenlift` and a copy named `relais`. The formula conflicts with the old `relais` formula: stop relais (`relais orchestrator stop`), `brew uninstall relais`, `brew install fredericrous/tap/greenlift`, then `greenlift migrate --dry-run`, `greenlift migrate` and `greenlift install`. If relais still holds the state, `GREENLIFT_STATE_DIR="$HOME/.local/state/relais" greenlift orchestrator stop` stops it, and `greenlift migrate` now prints that command. A hook run before `greenlift migrate` no longer creates `~/.local/state/greenlift`, which made `migrate` refuse.
