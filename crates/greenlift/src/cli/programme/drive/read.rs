@@ -146,7 +146,8 @@ impl Pass<'_> {
             }
             // A launch the network cut off makes no event: its ticket
             // starts again once the API answers.
-            let interrupted = self.note_launch_error(row, covered);
+            let cut_off = self.note_launch_error(row);
+            let interrupted = cut_off && !covered && self.restart_interrupted(row);
             if covered || interrupted {
                 continue;
             }

@@ -91,7 +91,7 @@ Decisions (`decided-by: agent (ADR-0080)`):
 7. **Interrupted tickets.** A ticket whose newest Mac launch ended on a
    connection error makes no `ended` event, and `read_stranded` makes none for
    its parked head. It joins `ready` (its branch is resumed) in its own set,
-   ranked `interrupted`, above `salvage`. `events.json` counts each such
+   ranked in `salvage`, first within it. `events.json` counts each such
    session once per ticket; a launch that ends otherwise resets the count. The
    25th in a row makes the `ended` event instead, as t36 does for event runs.
 8. **Event retries** that died of the network wait for the gate instead of the
@@ -151,7 +151,7 @@ Listed after the backend seat's last read; none changes a decision it approved.
 - A pass whose last launch ended on `ENOTFOUND` less than the wait ago starts
   no session and says `api unreachable` in `pass.log` (integration test, probe
   on a closed port).
-- Once the probe answers, the same ticket is launched, tier `interrupted`, and
+- Once the probe answers, the same ticket is launched, tier `salvage`, and
   a second pass over the old record leaves the gate clear (integration test,
   local listener).
 - With a seeded SplitMix64 the wait doubles to 600 s and each draw lies in

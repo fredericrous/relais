@@ -94,8 +94,9 @@ After a ticket session or an event run ends on a connection error, `drive` and
 `tick` start no Mac ticket session and no event run until a probe answers. The
 exit status is unchanged. `--dry-run` reads the gate and neither probes nor
 writes. A ticket cut off this way is started again from the `salvage` tier,
-ahead of the others in it. `drive --json` carries the gate's line in
-`api_held`, `null` while the gate is clear.
+ahead of the others in it. `drive --json` carries in `api_held` the line saying
+why the gate holds this pass; `null` means no hold was reported (the gate is
+clear or off, or the pass ended before reading it).
 
 `GREENLIFT_API_PROBE=host:port` names the probe target, and
 `GREENLIFT_API_PROBE=off` disables the gate. Unset, the target is the proxy of

@@ -131,11 +131,10 @@ fn rng() -> SplitMix64 {
 }
 
 impl Pass<'_> {
-    /// Notes the connection error a Mac launch that is over ended on. True
-    /// when the pass starts its ticket again and makes no event for it. A
-    /// launch that ended otherwise resets its ticket's count; one whose
-    /// result cannot be read leaves it. A `released` launch is the person's.
-    pub(super) fn note_launch_error(&mut self, row: &LaunchRow, released: bool) -> bool {
+    /// Notes the connection error a Mac launch that is over ended on; true
+    /// when it ended on one. A launch that ended otherwise resets its
+    /// ticket's count; one whose result cannot be read leaves it.
+    pub(super) fn note_launch_error(&mut self, row: &LaunchRow) -> bool {
         if !self.api.on() || row.in_cluster() {
             return false;
         }
@@ -152,11 +151,14 @@ impl Pass<'_> {
             }
         };
         self.api.errors.push(error);
-        // A release or an event already made decides the ticket.
-        if released
-            || !self.open.contains(&row.ticket)
-            || self.events.events.contains_key(&row.session)
-        {
+        true
+    }
+
+    /// Counts a cut-off launch no release covers. True when the pass starts
+    /// its ticket again and makes no event for it.
+    pub(super) fn restart_interrupted(&mut self, row: &LaunchRow) -> bool {
+        // An event already made decides the ticket.
+        if !self.open.contains(&row.ticket) || self.events.events.contains_key(&row.session) {
             return false;
         }
         let before = self.events.interrupted.get(&row.ticket).cloned();
@@ -239,6 +241,9 @@ impl Pass<'_> {
                     gate.dir().display()
                 );
                 self.report.api_held = Some(line.clone());
+                if let Err(error) = pass_log(&self.own_dir, &line) {
+                    self.warn(format!("could not write pass.log: {error}"));
+                }
                 self.warn(line);
             }
         }

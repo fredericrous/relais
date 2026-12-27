@@ -4284,11 +4284,22 @@ fn a_cut_off_launch_that_ends_otherwise_resets_the_count() {
     let session = store["interrupted"]["t1"]["session"]
         .as_str()
         .expect("session");
-    let result = world.state.join("launches").join(format!("{session}.json"));
-    std::fs::write(result, r#"{"is_error":false,"result":"DONE 1"}"#).expect("result");
+    let result_path = world.state.join("launches").join(format!("{session}.json"));
+    std::fs::write(result_path, r#"{"is_error":false,"result":"DONE 1"}"#).expect("result");
     world.gated(&down, &[]);
     assert!(store_of(&state_dir)["interrupted"]["t1"].is_null());
     assert_eq!(store_of(&state_dir)["interrupted"]["t2"]["count"], 1);
+}
+
+#[test]
+fn a_gate_that_cannot_be_locked_starts_nothing_and_says_so() {
+    let world = World::new("gatelock");
+    std::fs::create_dir_all(world.state.join("orchestrator/outage.lock")).expect("lock dir");
+    let out = world.gated(&closed_port(), &["--json"]);
+    let said = text(&out.stdout);
+    assert!(said.contains("starting nothing this pass"), "{said}");
+    assert_eq!(started_tiers(&out), [], "{said}");
+    assert!(world.pass_log().contains("starting nothing this pass"));
 }
 
 #[test]
