@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -33,3 +33,11 @@ whether its session ran on the cloned checkout; or, while none has started,
 the date checked and "none yet".
 
 ## Resolution
+
+gist: none yet on 2026-12-27; no ticket of `CLIProxyAPI` or `Cli-Proxy-API-Management-Center` has started since the clone back.
+
+- Checked 2026-12-27 at about 11:50Z: `git grep '^repos *=' origin/main -- docs/programmes` in each of the 19 checkouts under `~/Developer/Perso` with a map, with no match for either repository.
+- `events.jsonl`: one line names `CLIProxyAPI`, a `ticket_held` of homelab-offload `t24-litellm-live-test` on 2026-12-13, whose title names the homelab CLIProxyAPI service. That line comes before the removal and is not a ticket of the repository.
+- `reclaimed.jsonl`: only the 2026-12-23 `intent` and `done` lines of the two removals.
+- `relais programme repos`: `CLIProxyAPI` present, `Cli-Proxy-API-Management-Center` removed.
+- Recorded in [t71](t71-repositories-cloned-on-demand.md)'s Resolution.
