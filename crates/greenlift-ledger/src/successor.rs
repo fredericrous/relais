@@ -139,8 +139,12 @@ pub const REFUSAL_BACKOFF_CEILING_SECONDS: i64 = 600;
 
 /// The wait after the `count`th refusal: 60 s, doubling, capped at 10 min.
 pub fn refusal_backoff_seconds(count: u32) -> i64 {
-    let doublings = count.saturating_sub(1).min(16);
-    (REFUSAL_BACKOFF_SECONDS << doublings).min(REFUSAL_BACKOFF_CEILING_SECONDS)
+    let wait = greenlift_core::backoff::doubling(
+        REFUSAL_BACKOFF_SECONDS.unsigned_abs(),
+        REFUSAL_BACKOFF_CEILING_SECONDS.unsigned_abs(),
+        count,
+    );
+    i64::try_from(wait).unwrap_or(REFUSAL_BACKOFF_CEILING_SECONDS)
 }
 
 impl SuccessorIntent {

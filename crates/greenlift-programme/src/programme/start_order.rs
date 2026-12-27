@@ -11,6 +11,8 @@ use super::capacity::Priority;
 /// bumped tickets keep the order of their bumps (Unix milliseconds).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Tier {
+    /// A ticket the network cut off, started again.
+    Interrupted,
     /// Work already begun on a branch, resumed.
     Salvage,
     Bumped(u64),
@@ -25,6 +27,7 @@ impl Tier {
     /// The tier as `drive` prints it.
     pub fn word(self) -> &'static str {
         match self {
+            Self::Interrupted => "interrupted",
             Self::Salvage => "salvage",
             Self::Bumped(_) => "bumped",
             Self::Factory => "factory",
@@ -39,6 +42,8 @@ impl Tier {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReadyFacts {
     pub map: Priority,
+    /// Its last session was cut off by the network.
+    pub interrupted: bool,
     /// The pass resumes it from its branch.
     pub resumed: bool,
     pub bumped_at_ms: Option<u64>,
@@ -49,7 +54,9 @@ pub struct ReadyFacts {
 
 impl ReadyFacts {
     pub fn tier(&self) -> Tier {
-        if self.resumed {
+        if self.interrupted {
+            Tier::Interrupted
+        } else if self.resumed {
             Tier::Salvage
         } else if let Some(at_ms) = self.bumped_at_ms {
             Tier::Bumped(at_ms)
@@ -133,6 +140,7 @@ mod tests {
     fn facts(map: Priority) -> ReadyFacts {
         ReadyFacts {
             map,
+            interrupted: false,
             resumed: false,
             bumped_at_ms: None,
             factory: false,
@@ -185,6 +193,11 @@ mod tests {
             ..bumped
         };
         assert_eq!(resumed.tier(), Tier::Salvage);
+        let interrupted = ReadyFacts {
+            interrupted: true,
+            ..resumed
+        };
+        assert_eq!(interrupted.tier(), Tier::Interrupted);
     }
 
     #[test]
@@ -196,10 +209,12 @@ mod tests {
             candidate("bumped-late", 0, Tier::Bumped(9)),
             candidate("bumped-early", 3, Tier::Bumped(4)),
             candidate("salvage", 4, Tier::Salvage),
+            candidate("interrupted", 5, Tier::Interrupted),
         ]);
         assert_eq!(
             ordered,
             [
+                "interrupted",
                 "salvage",
                 "bumped-early",
                 "bumped-late",

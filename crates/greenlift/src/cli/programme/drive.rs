@@ -39,6 +39,7 @@ use greenlift_core::procs::{interrupt, GroupKill};
 pub(crate) use main_red::{GhMainCi, MainCi};
 pub(crate) use tick::{drive_command, driving, signal_outcome, tick_command, TickArgs};
 
+mod api;
 mod bump_waits;
 mod cause;
 mod eligible;
@@ -372,6 +373,8 @@ struct Report {
     /// Which of `lines` the walk's own output already prints.
     walked: std::ops::Range<usize>,
     waiting: Option<Waiting>,
+    /// Why the API gate starts nothing.
+    api_held: Option<String>,
     /// The tickets said to wait on an outside release.
     on_release: BTreeSet<String>,
     /// The line that says which event runs got no host place, and why.
@@ -407,7 +410,24 @@ impl Report {
             0 => String::new(),
             count => format!("; {count} waiting on an outside release"),
         };
-        format!("{}{on_release}", self.pass_summary())
+        format!("{}{on_release}", self.gated_summary())
+    }
+
+    /// The pass summary; while the API gate holds, a pass that did nothing
+    /// says why in place of `nothing to start`.
+    fn gated_summary(&self) -> String {
+        let Some(held) = &self.api_held else {
+            return self.pass_summary();
+        };
+        let acted = self.launched + self.events + self.held + self.failures > 0;
+        if self.skipped.is_some() {
+            self.pass_summary()
+        } else if acted {
+            format!("{}; {held}", self.pass_summary())
+        } else {
+            let waiting = self.waiting_suffix();
+            format!("idle: {held}{waiting}")
+        }
     }
 
     fn pass_summary(&self) -> String {
@@ -645,6 +665,8 @@ struct Pass<'a> {
     main_red: Option<main_red::Guard<'a>>,
     /// What the pass knows of cluster starts (t58).
     cluster: PassCluster,
+    /// The API gate as this pass uses it.
+    api: api::PassApi,
     /// The command's hold on the shared primary.
     fleet: &'a fleet::Fleet,
     fleet_rows: fleet::PassRows,
@@ -656,6 +678,8 @@ struct Pass<'a> {
 struct Ranks {
     /// The ready tickets the pass resumes from their branch.
     resumed: BTreeSet<String>,
+    /// The ready tickets whose last session the network cut off.
+    interrupted: BTreeSet<String>,
     /// The queued bumps of open tickets, by Unix milliseconds of arrival.
     bumped: BTreeMap<String, u64>,
     /// The open tickets in the factory lane.
@@ -1251,6 +1275,7 @@ mod tests {
             budget: PassBudget::default(),
             main_red: None,
             cluster: Default::default(),
+            api: Default::default(),
             fleet: local_fleet(),
             fleet_rows: Default::default(),
             report: &mut report,
@@ -1346,6 +1371,7 @@ mod tests {
             budget: PassBudget::default(),
             main_red: None,
             cluster: Default::default(),
+            api: Default::default(),
             fleet: local_fleet(),
             fleet_rows: Default::default(),
             report,
@@ -1455,6 +1481,7 @@ mod tests {
             budget: PassBudget::default(),
             main_red: None,
             cluster: Default::default(),
+            api: Default::default(),
             fleet: local_fleet(),
             fleet_rows: Default::default(),
             report: &mut report,
@@ -1830,6 +1857,7 @@ mod tests {
             budget: PassBudget::default(),
             main_red: None,
             cluster: Default::default(),
+            api: Default::default(),
             fleet: local_fleet(),
             fleet_rows: Default::default(),
             report: &mut report,
@@ -1989,6 +2017,7 @@ mod tests {
             budget: PassBudget::default(),
             main_red: None,
             cluster: Default::default(),
+            api: Default::default(),
             fleet: local_fleet(),
             fleet_rows: Default::default(),
             report: &mut report,
@@ -2155,6 +2184,7 @@ mod tests {
             budget: PassBudget::default(),
             main_red: None,
             cluster: Default::default(),
+            api: Default::default(),
             fleet: local_fleet(),
             fleet_rows: Default::default(),
             report: &mut report,
@@ -2339,6 +2369,7 @@ mod tests {
             },
             main_red: None,
             cluster: Default::default(),
+            api: Default::default(),
             fleet: local_fleet(),
             fleet_rows: Default::default(),
             report: &mut report,
@@ -2440,6 +2471,7 @@ mod tests {
             },
             main_red: None,
             cluster: Default::default(),
+            api: Default::default(),
             fleet: local_fleet(),
             fleet_rows: Default::default(),
             report: &mut report,
@@ -2603,6 +2635,7 @@ mod tests {
             budget: PassBudget::default(),
             main_red: None,
             cluster: Default::default(),
+            api: Default::default(),
             fleet: local_fleet(),
             fleet_rows: Default::default(),
             report: &mut report,
@@ -2719,6 +2752,7 @@ mod tests {
             budget: PassBudget::default(),
             main_red: None,
             cluster: Default::default(),
+            api: Default::default(),
             fleet: local_fleet(),
             fleet_rows: Default::default(),
             report: &mut report,
@@ -2930,6 +2964,7 @@ mod tests {
             },
             main_red: None,
             cluster: Default::default(),
+            api: Default::default(),
             fleet: local_fleet(),
             fleet_rows: Default::default(),
             report: &mut report,
@@ -3176,6 +3211,7 @@ mod tests {
             budget: PassBudget::default(),
             main_red: None,
             cluster: Default::default(),
+            api: Default::default(),
             fleet: local_fleet(),
             fleet_rows: Default::default(),
             report: &mut report,
@@ -3811,6 +3847,7 @@ mod tests {
         let releases = GhReleaseSource::quiet(interrupt_pending);
         let ci = GhMainCi::in_state(scratch, interrupt_pending);
         let tools = Tools {
+            probe: &greenlift_programme::programme::outage::Target::Off,
             gate: &gate,
             args: DriveArgs {
                 slug: None,
@@ -4276,6 +4313,7 @@ mod tests {
             budget: PassBudget::default(),
             main_red: None,
             cluster: Default::default(),
+            api: Default::default(),
             fleet: local_fleet(),
             fleet_rows: Default::default(),
             report,

@@ -144,7 +144,10 @@ impl Pass<'_> {
                     at: ended_at,
                 });
             }
-            if covered {
+            // A launch the network cut off makes no event: its ticket
+            // starts again once the API answers.
+            let interrupted = self.note_launch_error(row, covered);
+            if covered || interrupted {
                 continue;
             }
             if unstarted {
@@ -168,7 +171,7 @@ impl Pass<'_> {
             }
         }
         self.ship_fork_prs(fork_prs);
-        if cleared && !self.dry_run {
+        if (cleared || self.api.counted) && !self.dry_run {
             if let Err(error) = self.events.write(&self.store_path) {
                 self.warn(format!("could not write events.json: {error}"));
             }
@@ -250,6 +253,7 @@ impl Pass<'_> {
             let key = drive::stranded_key(&head.ticket, &head.tip);
             self.listed.insert(key.clone());
             if self.running.contains(&head.ticket)
+                || self.api.interrupted.contains(&head.ticket)
                 || self.evented.contains(&head.ticket)
                 || self.budget.relaunch.contains(&head.ticket)
             {
@@ -405,6 +409,7 @@ impl Pass<'_> {
                 self.ready.push(id);
             }
         }
+        self.ready_interrupted();
         self.ranks.bumped = self.queued_bumps();
         for row in rows {
             let due_later = match row.due.as_deref().map(parse_due) {

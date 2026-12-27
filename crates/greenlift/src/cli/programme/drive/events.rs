@@ -29,6 +29,10 @@ impl Pass<'_> {
     /// pass with any starts no ready ticket. Of the `finish` events only the
     /// one a map may run counts, and none while one is live.
     pub(super) fn reserve_event_runs(&mut self) -> usize {
+        // No event run starts while the API gate holds, so none takes a place.
+        if self.api_holds() {
+            return 0;
+        }
         let mut events: Vec<&Event> = self
             .pending
             .iter()
@@ -59,9 +63,11 @@ impl Pass<'_> {
                 continue;
             }
             let previous = self.events.events.get(&event.key);
-            let env_cause =
-                decision == Decision::Retry && self.last_run_cause(&event.key).is_some();
-            let backing_off = env_cause
+            let cause = (decision == Decision::Retry)
+                .then(|| self.last_run_cause(&event.key))
+                .flatten();
+            let env_cause = cause.is_some();
+            let backing_off = cause.is_some_and(|cause| !self.gate_waits_for(cause))
                 && previous
                     .is_some_and(|entry| self.now - entry.started_at < drive::NETWORK_BACKOFF_SECS);
             let over_day = in_day + added >= event.kind.runs_per_day();
@@ -176,6 +182,8 @@ impl Pass<'_> {
         let mut finish_taken = self.finish_live();
         let mut events = std::mem::take(&mut self.pending);
         events.sort_by_key(|event| event.kind.priority());
+        let api_held = self.api_holds();
+        let mut network_held = false;
         for event in events {
             if (self.interrupted)() {
                 break;
@@ -184,6 +192,11 @@ impl Pass<'_> {
             let decision = self.decide(&event.key);
             if decision == Decision::Skip {
                 self.say_given_up(&event.key);
+                continue;
+            }
+            if api_held {
+                network_held |= decision == Decision::Retry
+                    && self.last_run_cause(&event.key) == Some(EnvCause::Network);
                 continue;
             }
             if decision == Decision::Retry && self.network_backoff(&event.key) {
@@ -258,6 +271,12 @@ impl Pass<'_> {
                 }
                 finish_taken |= event.kind == EventKind::Finish;
             }
+        }
+        if network_held {
+            self.report.say(format!(
+                "{}; retrying once the API answers, attempts kept",
+                EnvCause::Network.said()
+            ));
         }
         if let Some((count, why)) = held_back {
             self.say_held_back(count, why);
@@ -347,6 +366,9 @@ impl Pass<'_> {
         let Some(cause) = self.last_run_cause(key) else {
             return false;
         };
+        if self.gate_waits_for(cause) {
+            return false;
+        }
         let Some(started_at) = self.events.events.get(key).map(|entry| entry.started_at) else {
             return false;
         };

@@ -74,3 +74,22 @@ session ended on `ENOTFOUND` less than N s ago starts no session and says so
 in its pass log; a ticket whose session ended on a connection error is
 started again first at the next pass once the API answers.; the wait between
 probes grows to its cap and is jittered (a test with a seeded random source).
+
+## Handoff
+
+2026-12-27, held: relais run `run-66392f999fc09-a7ee` ended `budget_exhausted`.
+
+- The plan is `docs/plans/2026-12-27-tick-waits-for-api.md`; its panel passed.
+- The implementation is committed on this branch: the run's `candidate-1.patch`, unchanged.
+- The worker finished; the run's wall budget ran out during its
+  `pre-commit-cargo-test` check, so relais accepted nothing.
+- Checked by hand on this Mac and passing: `cargo clippy --workspace
+  --all-targets -D warnings`, `cargo fmt --check`, the tests of
+  greenlift-core, greenlift-ledger and greenlift-programme, every
+  `programme_*` test of greenlift, its `programme` bin tests and `install` lib
+  tests; a `--dry-run` with a tripped gate left `outage.json` unchanged.
+- Not done: the full workspace test, the implementation review with the
+  declared profiles (backend, lang:rust, unix, tui), the pull request, the
+  merge and this ticket's Resolution.
+- Next: check the candidate against the plan's "Carried into implementation"
+  list, run the reviews, then land.

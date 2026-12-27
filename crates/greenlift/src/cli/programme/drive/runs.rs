@@ -299,7 +299,11 @@ impl Pass<'_> {
         self.events
             .released
             .retain(|ticket, _| !closed.contains(ticket));
-        self.events.released.len() != before
+        let cut_off = self.events.interrupted.len();
+        self.events
+            .interrupted
+            .retain(|ticket, _| !closed.contains(ticket));
+        self.events.released.len() != before || self.events.interrupted.len() != cut_off
     }
 
     /// Drops what the cluster starts remember of closed tickets and of

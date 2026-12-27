@@ -5,6 +5,7 @@
 //! reach it, and none of that surface is stable for outside callers.
 
 pub mod acceptance;
+pub mod backoff;
 pub mod contract;
 pub mod disk;
 pub mod fsclone;

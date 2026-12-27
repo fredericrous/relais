@@ -245,7 +245,9 @@ pub(super) fn drive_under(
     let state_dir = fleet.state_dir().to_path_buf();
     let places = EventPlaces::new(Box::new(HostNow::in_state(&state_dir)));
     let releases = GhReleaseSource::quiet(interrupt_pending);
+    let probe = super::api::probe_target();
     let tools = Tools {
+        probe: &probe,
         switch,
         releases: &releases,
         places: &places,
