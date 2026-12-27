@@ -189,6 +189,15 @@ more than a day old can start that DONE ticket again. This risk is accepted.
   review; it narrows what the Behaviour says about audit. decided-by: agent (ADR-0080).
 - 2026-12-27: an-t152 rolled out `+fabric.4` first (homelab #2599), so homelab #2602
   carries `+fabric.5` alone and a revert returns to `main-1e302c6`.
+- 2026-12-27: the decisions pack was one commit behind in relais and in homelab; its
+  refresh rides both branches (`guidance.generated-block-rides-the-change`).
+
+## Stock option
+
+None. Postgres has no size-triggered retention: partitions drop whole ranges of time,
+which would take a live ticket's rows, and a scheduled SQL job (`pg_cron`) would hold
+the `DONE` and shared-resource conditions outside the code that writes the rows, and
+needs an extension. The prune is one file, called where the size matters.
 
 ## Verification results
 

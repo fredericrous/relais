@@ -179,7 +179,8 @@ everywhere.
 **A primary may drop a finished ticket's record.** Once a programme's leases,
 records and their audit pass 1 MB, a `fleet_rows` read first drops the record of
 each ticket that has been `Folded` for a day, has no live hold, and whose
-`report` starts with the word `DONE`, with the audit behind it. The ticket stays
+`report` starts with the word `DONE`, with its older audit (the newest row
+stays, and all of it when an event or a seat shares the resource). The ticket stays
 in the answer with `written: None`, like a row claimed and not written, and its
 lease is untouched, so `resume` answers as before. An event's record is never
 dropped: its `Folded` is the only mark that the event was judged. The tick that

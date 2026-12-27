@@ -35,8 +35,8 @@ gist: past 1 MB, a `fleet_rows` read first drops records folded `DONE` a day ago
 
 decided-by: agent (ADR-0080); reopen: set status = "open" in this file.
 
-- **What goes.** When a programme's records and audit pass 1,000,000 bytes, the
-  read drops each ticket record folded for a day or more whose report starts with
+- **What goes.** When a programme's leases, records and their audit pass 1,000,000
+  bytes, the read drops each ticket record folded for a day or more whose report starts with
   `DONE` and whose lease is released or lapsed, and its audit except the newest row.
 - **What stays.** Every `lease` row, open, held and `HELD` tickets, event records, and
   the audit of a resource that an event or a seat also uses. `resume` reads the lease
