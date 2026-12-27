@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/fine-armor-a-hand-over-past-its-deadline-writes-no-row
 repos: [relais]
 adrs: [ADR-0122]
@@ -85,7 +85,7 @@ hand-over leaves no row naming that session, and the drive pass says what happen
 
 ## Phases
 
-- [ ] Phase 1: `crates/greenlift/src/shared_state/tick.rs` (`Abandon`, the three
+- [x] Phase 1: `crates/greenlift/src/shared_state/tick.rs` (`Abandon`, the three
   checks, `withdraw`), `crates/greenlift/src/cli/programme/hold.rs`
   (`hand_over_shared` takes its deadline and returns the warning beside the error, which
   `hand_over_core` prints, so a test reads the line),
@@ -128,6 +128,8 @@ way to cancel a thread blocked on a call, hence the flag.
 
 ## Decision log
 
+- 2026-12-27: `features/work-programme-tickets.md` gets a rule for the abandoned hand-over, found by
+  the review and not listed in Phase 1. decided-by: agent (ADR-0080).
 - 2026-12-27: withdraw with a fresh claim, not with the existing
   `release(ClearSession)`. That one clears the row before it releases, under the same
   epoch as the late write, which can land in between. decided-by: agent (ADR-0080).
@@ -155,11 +157,15 @@ Observed on 2026-12-27, on the tree of the commit `fix(programme): say a hold th
   candidate was applied by hand and then changed by the review.
 - The tests use a 500 ms deadline, not the 100 ms Verification names, for a loaded host.
   The fake also has a hook before the next resume, carried from the plan review.
+- Rebased on `aab9cb9c15` (2026-12-27): `hold::tests` 21 passed, `--test fleet_claim` 13 passed, clippy
+  exit 0. The full suite was not run again on this base; only documentation changed after these checks.
 
 ## Implementation review
 
 - implementation-review: approve-with-changes, 5 findings, then 1 at the Delta, all fixed (169k tokens, 134 s).
 - backend: approve-with-changes; `deliberate`: the `eprintln!` in `hand_over_core` has no test, the line itself has (59k, 108 s).
 - lang:rust: approve-with-changes; one fixed, no `Handed::Abandoned` with the reason in its doc (64k, 62 s).
+- Rebased tree: backend and lang:rust approve (45k, 125 s; 29k, 112 s); implementation-review approve-with-changes, Resolution wording fixed (43k, 72 s).
+- Confirming Delta: approve-with-changes (35k, 33 s); `deliberate`: "before each change it makes" skips the driver's lease resume; Behaviour above lists the exact checks.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=c96e93383d66 -->
