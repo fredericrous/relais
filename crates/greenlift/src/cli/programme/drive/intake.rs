@@ -46,11 +46,14 @@ impl Pass<'_> {
         let standing = self.standing();
         self.gate.note_cut_at("the stranded entries");
         standing.unwrap_or_else(|unread| {
-            // A cut fails the pass at its end, which says it once.
+            // A cut fails the pass at its end, which says it once; a signal
+            // ends the pass as interrupted, which says that once.
             if let Unread::Failed(error) = unread {
-                let line = format!("stranded work not taken: {error}");
-                eprintln!("greenlift: {}: {line}", self.slug);
-                self.report.say(line);
+                if !(self.interrupted)() {
+                    let line = format!("stranded work not taken: {error}");
+                    eprintln!("greenlift: {}: {line}", self.slug);
+                    self.report.say(line);
+                }
             }
             let kept = self
                 .events
@@ -83,7 +86,7 @@ impl Pass<'_> {
         let Some(repository) = ledger.repos.get(&repo) else {
             return Ok(Stranded::default());
         };
-        let tips = intake::branch_tips(&reap::Real, &checkout).map_err(Unread::Failed)?;
+        let tips = intake::branch_tips(&reap::RealProbes, &checkout).map_err(Unread::Failed)?;
         let entries = intake::standing(repository, &tips);
         let fresh = repository
             .last_success
@@ -138,7 +141,15 @@ impl Pass<'_> {
         }
         let driven = OnceCell::new();
         for one in &stranded.entries {
-            if one.step != Step::NeedSession || !self.finishes(&one.branch, &driven) {
+            if (self.interrupted)() {
+                return;
+            }
+            let finishes = one.step == Step::NeedSession && self.finishes(&one.branch, &driven);
+            // The signal may have stopped the listing `finishes` read.
+            if (self.interrupted)() {
+                return;
+            }
+            if !finishes {
                 continue;
             }
             let event = Event {
@@ -189,7 +200,7 @@ impl Pass<'_> {
             Ok(listed) => listed,
             Err(error) => {
                 self.gate.note_cut_at("the driven maps");
-                if !error.is_out_of_time() {
+                if !error.is_out_of_time() && !error.is_interrupted() {
                     eprintln!("greenlift: {}: {error}", self.slug);
                 }
                 return None;
@@ -201,7 +212,7 @@ impl Pass<'_> {
         let extra = listed.notes.len() + listed.out_of_files.len() > listed.unreadable.len();
         if extra {
             self.gate.note_cut_at("the driven maps");
-            if !self.gate.was_cut() {
+            if !self.gate.was_cut() && !(self.interrupted)() {
                 for note in &listed.notes {
                     eprintln!("greenlift: {}: {note}", self.slug);
                 }

@@ -1,0 +1,1 @@
+A SIGINT or SIGTERM while a drive pass reads the stranded branches no longer prints lines that look like faults (`stranded work not taken: ...`, `git stopped in ...`). The pass stops there, ends as skipped (`interrupted`), makes no event and prunes no stranded key. The exit code is 130 or 143, as before.

@@ -2960,7 +2960,9 @@ fn a_wait_worded_otherwise_keeps_the_ordinary_backoff() {
 /// A `git` that hangs, 60 s at most, until the file `let-go`: when its
 /// parent's arguments match the shell pattern `FAKE_HANG`, or when its own
 /// match `FAKE_HANG_SELF` while a file matches the glob `FAKE_HANG_LOCKS`.
-/// It logs every parent's arguments, and writes its pid before it hangs.
+/// It logs every parent's arguments, and writes its pid before it hangs. A git
+/// whose arguments match the pattern in the file `mark` leaves the file
+/// `marked`, after that choice: a later git can hang on it.
 const HANGING_GIT: &str = r#"#!/bin/sh
 args=$(ps -ww -o args= -p "$PPID")
 printf '%s\n' "$args" >> "$FAKE_DIR/parents"
@@ -2974,6 +2976,11 @@ if [ -n "$FAKE_HANG_SELF" ]; then
       for lock in $FAKE_HANG_LOCKS; do
         [ -e "$lock" ] && hang=1
       done ;;
+  esac
+fi
+if [ -f "$FAKE_DIR/mark" ]; then
+  case "$*" in
+    $(cat "$FAKE_DIR/mark")) : > "$FAKE_DIR/marked" ;;
   esac
 fi
 case "$hang" in
@@ -3210,6 +3217,110 @@ fn a_sigint_during_the_pass_s_own_git_read_ends_the_tick_at_once() {
 #[test]
 fn a_sigterm_during_capacity_ends_the_tick_at_once() {
     a_signalled_tick_leaves(Hung::Probe("capacity"), libc::SIGTERM, 143);
+}
+
+/// Which of a `follow-ups` pass's stranded reads hangs.
+#[derive(Clone, Copy)]
+enum StrandedRead {
+    /// The branch tips `standing` reads.
+    Standing,
+    /// The listing of the driven maps.
+    DrivenSlugs,
+}
+
+/// `programme drive follow-ups` signalled while its `hung` read hangs, with
+/// a branch of another map that needs a session: without it `standing` runs
+/// no git and the driven maps are never listed.
+fn a_signalled_drive_reads_as_interrupted(hung: StrandedRead, signal: libc::c_int, code: i32) {
+    use greenlift_programme::programme::stranded::ledger::{Judged, Ledger};
+    use greenlift_programme::programme::stranded::Class;
+    let name = match hung {
+        StrandedRead::Standing => "standing",
+        StrandedRead::DrivenSlugs => "driven",
+    };
+    let world = World::new(&format!("sig-{name}-{signal}"));
+    world.set_maps(&[("follow-ups", APPROVED, &[]), ("p", APPROVED, &[])]);
+    let branch = "prog/gone/t9";
+    git(&world.repo(), &["branch", branch]);
+    let head = git_command(&world.repo())
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .expect("git runs");
+    let mut ledger = Ledger::default();
+    ledger.repository("alpha").replace_branches(
+        vec![Judged {
+            branch: branch.to_string(),
+            class: Class::Unreviewed,
+            head: text(&head.stdout).trim().to_string(),
+            pr: None,
+        }],
+        1,
+    );
+    std::fs::create_dir_all(world.state.join("orchestrator")).expect("orchestrator");
+    ledger
+        .store(&world.state.join("orchestrator/stranded.json"))
+        .expect("ledger");
+    let tips = "*for-each-ref*objectname* refs/heads/ refs/remotes/origin/";
+    let marked = world.out.join("marked").display().to_string();
+    let always = world.repo().join(".git/HEAD").display().to_string();
+    let own = match hung {
+        StrandedRead::Standing => (tips, always.as_str()),
+        StrandedRead::DrivenSlugs => {
+            std::fs::write(world.out.join("mark"), tips).expect("mark");
+            ("*", marked.as_str())
+        }
+    };
+    let dir = world.repo().join("docs/programmes/follow-ups");
+    let mut held = world.held_on(
+        &["drive", "follow-ups", "--dir", dir.to_str().expect("utf8")],
+        "",
+        Some(own),
+        &world.root.join("no-sweep.py"),
+    );
+    held.signal(signal);
+    assert_eq!(held.exit_code(Duration::from_secs(10)), Some(code));
+    let [stdout, stderr] = ["stdout", "stderr"]
+        .map(|name| std::fs::read_to_string(world.out.join(name)).expect("output"));
+    let interrupted: Vec<&str> = stderr
+        .lines()
+        .filter(|line| line.contains("interrupted"))
+        .collect();
+    // The pass says it once; the last line is the process's own, on any
+    // signal.
+    assert_eq!(
+        interrupted,
+        [
+            "skipped: interrupted",
+            "greenlift: interrupted; nothing more was started"
+        ],
+        "{stderr}"
+    );
+    assert!(!stderr.contains("stranded work not taken"), "{stderr}");
+    assert!(stdout.contains("idle: interrupted"), "{stdout}");
+    assert!(!stdout.contains("nothing to start"), "{stdout}");
+    assert!(!stdout.contains("stranded:"), "{stdout}");
+    let log = world.pass_logs();
+    assert!(log.contains("skipped: interrupted"), "{log}");
+}
+
+#[test]
+fn a_sigterm_during_the_branch_tips_reads_as_interrupted() {
+    a_signalled_drive_reads_as_interrupted(StrandedRead::Standing, libc::SIGTERM, 143);
+}
+
+#[test]
+fn a_sigint_during_the_branch_tips_reads_as_interrupted() {
+    a_signalled_drive_reads_as_interrupted(StrandedRead::Standing, libc::SIGINT, 130);
+}
+
+#[test]
+fn a_sigterm_during_the_driven_maps_listing_reads_as_interrupted() {
+    a_signalled_drive_reads_as_interrupted(StrandedRead::DrivenSlugs, libc::SIGTERM, 143);
+}
+
+#[test]
+fn a_sigint_during_the_driven_maps_listing_reads_as_interrupted() {
+    a_signalled_drive_reads_as_interrupted(StrandedRead::DrivenSlugs, libc::SIGINT, 130);
 }
 
 #[test]
