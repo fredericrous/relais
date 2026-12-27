@@ -204,3 +204,9 @@ Confirm with a `SELECT` that it is gone.
   decided-by: agent (ADR-0080).
 
 <!-- panel: repos=relais,relais-fabric,homelab adds=contract reviewers=backend,lang:rust,platform,tui,unix,architect,po,codex body-sha=6c3cb5481468 -->
+
+## Observed after the rollout (2026-12-27)
+
+- Primary pod `relais-primary-556b4646b5-42rwx` 2/2 Running, 0 restarts, image `main-800ec77`; the seed Job Completed; `SELECT subject FROM operator` lists the Mac's `CN=…` row and `system:serviceaccount:relais:relais-tick`.
+- Audit rows of the live run: the four tick calls carry caller `operator:system:serviceaccount:relais:relais-tick` (`recorded`, `read`, `conflict`); the four task calls `task:tick-identity-check-<run>` with `forbidden`; the four other-ServiceAccount calls caller `?`, op `auth`, `unauthenticated`; the Mac `operator:CN=…` `read`.
+- No pod named `tick-identity-check*` remains in any namespace.
