@@ -81,32 +81,44 @@ cheaper models until 00:00 UTC.
 
 ## Phases
 
-- [ ] Phase 1 — the record, the raise, the two-node tests and the docs:
+- [x] Phase 1 — the record, the raise, the two-node tests and the docs:
   `crates/greenlift-programme/src/programme/budget.rs`,
   `crates/greenlift/src/cli/orchestrator.rs`, `docs/SPEC.md`, `docs/shared-state.md`,
-  `changes/raised-ceiling-resets-steps.md`
+  `features/work-programme-tickets.md`, `changes/raised-ceiling-resets-steps.md`
 
 ## Verification
 
 - Through `tick_fleet`, so the lift mirror and `fleet_figures` run. Two billed nodes over one `FakeState`: homelab ticks at 90 of 100 (`downshift`), mac runs
   `start` with 1000 for today, homelab ticks again → `normal`, no new event line.
+  → normal, figure 1000, events unchanged, `budget step: downshift -> normal (USD 90.00 of 1000.00, was 100.00)` once (`a_ceiling_a_peer_raised_for_today_…`).
 - The same with `--every-day` → `normal`.
+  → normal, figure 1000 (`a_standing_ceiling_a_peer_raised_lifts_the_step`).
 - Between the peer's raise and homelab's next tick, run plain `start` on
   homelab: its old step and `limit_micros` remain unchanged; the tick still
   detects the raise and reaches `normal`.
+  → record unchanged, then normal (`a_plain_start_leaves_a_pending_raise_for_the_tick`).
 - A raise to a figure the spend still fills to 90% → stays `downshift`, no new event line.
+  → downshift, figure 101, events unchanged (`a_raise_the_spend_still_fills_keeps_the_downshift`).
 - After the raise, more spend at the new figure → the step rises again, one event per step.
+  → at 860 of 1000: `warn`, `downshift`, not repeated by a second tick.
 - `limit_micros` in `budget.json` equals the figure judged after `start`, after the raising
   tick and after an ordinary tick (billed and subscription).
+  → equal in each test above and below.
 - A subscription node with a raised lift → the day's step falls with one `budget_lift`;
   a window step above it holds.
+  → one `new ceiling for today: downshift -> normal`; under a window step the day's step is normal, the step `downshift_all`, no lift event (`a_window_step_holds_over_a_raised_lift`).
 - A subscription node downshifted by its week's pace, with no earlier lift, then a lift above that
   share → the day's step falls.
+  → normal, one lift event (`a_first_lift_above_the_weeks_share_lowers_the_day_step`).
 - Local state, a second tick with a higher budget → the step stays.
+  → downshift (`a_nodes_own_higher_budget_never_lowers_the_step`).
 - Shared state with no standing ceiling, a second tick with a higher budget → the step stays.
+  → downshift (same test).
 - A record without `limit_micros` → no reset at the first tick, and the figure is recorded.
+  → downshift, figure recorded (`a_record_without_a_figure_is_not_reset_and_gets_one`).
 - `cargo test -p greenlift-programme budget`, `cargo test -p greenlift orchestrator`,
   `cargo test -p greenlift --test fleet_ceiling`, clippy → pass.
+  → 46, 49 and 24 passed; clippy clean at the commit gate.
 
 ## Rollback
 
@@ -119,5 +131,6 @@ Revert the pull request. An older binary ignores the new field.
   row and the deployed primary do not change. decided-by: agent (ADR-0080)
 - 2026-12-27 — shared primary only: on local state the figure comes from the environment, which
   differs between a hand-run tick and the launchd one. decided-by: agent (ADR-0080)
+- 2026-12-27 — the branch also carries the fleet pack's refresh, in its own commit.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=7f379a533935 -->

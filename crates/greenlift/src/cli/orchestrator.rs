@@ -610,7 +610,9 @@ fn without_day_step(stored: budget::Stored, day: &str) -> budget::Stored {
             day_step: Some(budget::Step::Normal),
             ..state
         }),
-        other => other,
+        other @ (budget::Stored::Read(_)
+        | budget::Stored::Absent
+        | budget::Stored::Unreadable(_)) => other,
     }
 }
 
@@ -1220,7 +1222,7 @@ fn tick_measured(
             if let Err(error) =
                 step_notional(state_dir, deployment, windows, spend, ceiling, now, stored)
             {
-                eprintln!("greenlift: could not write budget.json: {error}");
+                eprintln!("greenlift: could not write budget.json: {error}; the step is not saved, the next tick tries again");
             }
             return None;
         }
@@ -1986,6 +1988,7 @@ mod tests {
         );
         assert_eq!(record.step, budget::Step::Downshift);
         assert_eq!(record.days.get(&day), Some(&40_000_000), "the day is kept");
+        assert_eq!(record.limit_micros, Some(500_000_000));
     }
 
     #[test]
