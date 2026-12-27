@@ -124,6 +124,13 @@ has run against a live primary yet. Filed from its answer:
 [cosmic-spring](cosmic-spring-the-ceiling-mismatch-warning-wraps-at-80.md)
 (wrap the ceiling mismatch warning at 80 columns). All afk, low.
 
+2026-12-27: elfin-magpie closed (PR #1538, merged as 87917a1e): a raised shared
+ceiling makes every node measure its step again at its next tick. Filed from
+its leftovers: [fabled-anvil](fabled-anvil-orchestrator-start-help-says-a-raise-resets-the.md)
+(the `start --help` text on the reset), [tonal-pier](tonal-pier-a-node-lowering-its-ceiling-mid-tick-can-run-a-w.md)
+(a node lowering its ceiling mid-tick, low) and [grown-hill](grown-hill-the-full-suite-on-main-after-the-raised-ceiling.md)
+(the full suite on main at 87917a1e, which did not finish before the merge). All afk.
+
 2026-12-26: noble-dingo closed (PR #1476, merged as b18ae50c): `reap --all`
 has a test for each failure, a repository's failed listing (through the real
 binary) and a checkout skipped for too many open files (a unit test, with the
