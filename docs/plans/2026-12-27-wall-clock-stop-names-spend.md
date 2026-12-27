@@ -125,3 +125,10 @@ Carried into implementation:
   parsing, tree scans and settlement are `other` (codex).
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=699ea37b20f2 -->
+
+## Implementation review
+- implementation-review (opus): approve-with-changes; open: banner `runner/tests/budgets.rs:1385`, rename `d` `machine.rs:1088`; 102k, 60 s.
+- backend (sonnet): approve-with-changes; open: gated launch untested, child-run list omits earlier packages; 74k, 79 s.
+- lang:rust (sonnet): approve-with-changes; open: take `mark()` after `lock()` in `spending`/`work_spend`/drop; 72k, 47 s.
+- unix (sonnet): approve; 70k, 26 s.
+- None fixed: the ticket is held, so these are the next session's first edits, before the PR.
