@@ -300,7 +300,8 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   [oaten-fort](oaten-fort-prune-wording-in-the-test-comment-and-shared-sta.md))),
   [homey-quill](homey-quill-each-tick-claims-a-ticket-on-the-primary-before.md)
   (closed, PR #1491; its leftovers, before any node goes `external`:
-  [fine-armor](fine-armor-a-hand-over-past-its-deadline-writes-no-row.md),
+  [glassy-silo](glassy-silo-a-same-holder-second-claim-raises-the-epoch-on-a.md),
+  the real-primary check fine-armor (closed, PR #1543) left,
   [flat-candle](flat-candle-renew-answering-lost-drops-the-lease-it-resumed.md),
   [frugal-ermine](frugal-ermine-a-failed-release-keeps-the-pass-s-hold.md),
   [upper-bee](upper-bee-tick-exits-3-only-when-its-watch-succeeded.md),
@@ -323,6 +324,11 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   (closed; the coordinator reads the gateway log),
   [azure-shore](azure-shore-actor-denials-typed-and-loud.md),
   [sylvan-wheel](sylvan-wheel-actor-denials-feature-file.md) (were t63, t65 and t66).
+- Left by the fold of [fine-armor](fine-armor-a-hand-over-past-its-deadline-writes-no-row.md)
+  (closed, PR #1543): [solar-turtle](solar-turtle-shared-state-tick-rs-and-fake-rs-get-an-owning-f.md)
+  (the shared-state files get an owning feature file) and
+  [bare-tent](bare-tent-the-late-hand-over-s-resolution-wording-a-review.md)
+  (one implementation-review wording point, kept on purpose).
 
 ## Out of scope
 
@@ -333,3 +339,7 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
 - Removing the old relais 0.115.0 Homebrew keg on this Mac: a host chore, not a
   tick job. Filed as relais follow-up
   [rainy-magpie](../follow-ups/rainy-magpie-brew-cleanup-old-relais.md).
+- Repository housekeeping after PR #1543: the greenlift full-suite check on
+  main and removing the finished fine-armor worktree are not drive work. Filed
+  as relais follow-ups [legal-pearl](../follow-ups/legal-pearl-the-full-suite-on-main-after-1543-is-green-or-na.md)
+  and [tame-ribbon](../follow-ups/tame-ribbon-remove-the-fine-armor-worktree-once-its-session.md).
