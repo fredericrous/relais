@@ -157,6 +157,14 @@ suites 922 and 413 passed, 0 failed).
   needles, one page per day for judged holds, whole reason on both pages,
   demand 0 after the last ready ticket is bounced, handoff line.
 
+## Implementation review
+
+- implementation-review: approve-with-changes, 3 rounds; findings fixed but two, below. ~339k tokens.
+- backend: approve-with-changes; fixed; one deliberate, below. lang:rust: approve.
+- tui: approve. unix: approve. Profiles ~480k tokens.
+- not fixed after the confirming Delta: the already-judged test cannot fail (t1 stays `DONE`); `ship.rs` guard untested.
+- not fixed after the confirming Delta: the feature rule omits the size-handoff exemption.
+
 ## Outcome
 
 Both phases landed in one commit. relais run `run-66398488c59f3-8019` wrote
