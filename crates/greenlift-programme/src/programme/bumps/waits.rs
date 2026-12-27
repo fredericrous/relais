@@ -44,15 +44,15 @@ pub enum Reason {
 
 /// What one pass observed of the worktree budget for a bump, apart from the
 /// reason it gave.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Observed {
     /// The pass did not read the budget: the streak is neither broken nor
     /// paged.
     Unread,
     /// The budget would admit the ticket.
     Room,
-    /// The budget refuses it, with `left` places.
-    Refused { left: usize },
+    /// The budget of the repository `repo` refuses it, with `left` places.
+    Refused { repo: String, left: usize },
 }
 
 /// A reason and its words, at most [`TEXT_MAX`] characters.
@@ -123,10 +123,12 @@ pub struct Judgement {
     pub stuck: Option<Stuck>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Stuck {
     /// How long the budget has refused the bump.
     pub waited_ms: u64,
+    /// The repository whose budget refuses it.
+    pub repo: String,
     pub left: usize,
 }
 
@@ -176,10 +178,11 @@ pub fn judged(
     let waiting = (cause.reason != Reason::DiskLow && wait.journalled.insert(cause.reason))
         .then(|| cause.clone());
     let stuck = match (budget, wait.refused_since_ms) {
-        (Observed::Refused { left }, Some(since)) if !wait.paged => {
+        (Observed::Refused { repo, left }, Some(since)) if !wait.paged => {
             let waited_ms = now_ms.saturating_sub(since);
             (waited_ms >= STUCK_MS).then_some(Stuck {
                 waited_ms,
+                repo: repo.clone(),
                 left: *left,
             })
         }
@@ -290,7 +293,13 @@ mod tests {
         }
     }
 
-    const REFUSED: Observed = Observed::Refused { left: 0 };
+    fn refused_by_the_budget() -> Finding {
+        let budget = Observed::Refused {
+            repo: "r".into(),
+            left: 0,
+        };
+        waits(Reason::WorktreeBudget, budget)
+    }
 
     /// Judges `steps` in order, one `(hour, finding)` each, and gives the
     /// hours that paged and the reasons journalled.
@@ -319,14 +328,10 @@ mod tests {
 
     #[test]
     fn a_streak_of_six_hours_pages_once_through_passes_that_read_no_budget() {
-        let mut steps = every_half_hour(0, 40, &waits(Reason::WorktreeBudget, REFUSED));
+        let mut steps = every_half_hour(0, 40, &refused_by_the_budget());
         steps.push((45, waits(Reason::EventRuns, Observed::Unread)));
         steps.push((50, waits(Reason::StartsBusy, Observed::Unread)));
-        steps.extend(every_half_hour(
-            55,
-            70,
-            &waits(Reason::WorktreeBudget, REFUSED),
-        ));
+        steps.extend(every_half_hour(55, 70, &refused_by_the_budget()));
         let (paged, journalled) = replay(&steps);
         assert_eq!(paged, [60]);
         assert_eq!(
@@ -341,7 +346,7 @@ mod tests {
 
     #[test]
     fn room_a_bump_not_waiting_and_a_gap_each_end_the_streak() {
-        let refused = waits(Reason::WorktreeBudget, REFUSED);
+        let refused = refused_by_the_budget();
         for broken in [
             waits(Reason::HostFull, Observed::Room),
             waits(Reason::StartFailed, Observed::Room),
@@ -361,7 +366,7 @@ mod tests {
 
     #[test]
     fn another_arrival_starts_afresh_and_a_full_disk_is_never_journalled() {
-        let finding = waits(Reason::WorktreeBudget, REFUSED);
+        let finding = refused_by_the_budget();
         let first = judged(None, "r:p/a", 7, &finding, 0).expect("first");
         let again = judged(Some(&first.wait), "r:p/a", 7, &finding, 1).expect("again");
         assert_eq!(again.waiting, None);

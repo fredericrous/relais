@@ -291,14 +291,67 @@ pub fn allowed(free: u64, floor: u64, footprint: u64, in_flight: usize) -> Optio
     )
 }
 
-/// The running launches of every map of the repository `repo_key`: the
-/// newest record per (programme, ticket) that reads `Running`. A cluster
-/// launch takes no worktree here and is left out.
+/// A repository a ticket names, whose own budget gates it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Named {
+    /// The checkout's directory name.
+    pub name: String,
+    pub repo_key: String,
+}
+
+/// Whose budget a ticket's worktree is charged to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Charge {
+    /// The map's own repository.
+    Own,
+    /// The repositories the ticket names, the map's own not among them.
+    Elsewhere(Vec<Named>),
+}
+
+impl Charge {
+    /// `repos` are the checkouts a ticket writes, `None` when it writes none;
+    /// `own` is the map's. `key_of` gives a checkout's claim key, `None` when
+    /// its budget is off: the ticket is then charged to the map, so it is
+    /// never less bounded than a ticket of the map.
+    pub fn of(
+        repos: Option<&[String]>,
+        own: &str,
+        mut key_of: impl FnMut(&str) -> Option<String>,
+    ) -> Self {
+        let Some(repos) =
+            repos.filter(|repos| !repos.is_empty() && !repos.iter().any(|name| name == own))
+        else {
+            return Self::Own;
+        };
+        repos
+            .iter()
+            .map(|name| {
+                key_of(name).map(|repo_key| Named {
+                    name: name.clone(),
+                    repo_key,
+                })
+            })
+            .collect::<Option<Vec<_>>>()
+            .map_or(Self::Own, Self::Elsewhere)
+    }
+
+    /// What a launch record keeps: empty for [`Charge::Own`].
+    pub fn keys(&self) -> Vec<String> {
+        match self {
+            Self::Own => Vec::new(),
+            Self::Elsewhere(named) => named.iter().map(|one| one.repo_key.clone()).collect(),
+        }
+    }
+}
+
+/// The running launches charged to the repository `repo_key`, of every map:
+/// the newest record per (repository, programme, ticket) that reads
+/// `Running`. A cluster launch takes no worktree here and is left out.
 pub fn in_flight(launches: &Path, repo_key: &str, now: i64) -> io::Result<usize> {
-    let found = record::read_repository(launches, repo_key)?;
-    let mut newest: BTreeMap<(String, String), record::LaunchRecord> = BTreeMap::new();
+    let found = record::read_all(launches)?;
+    let mut newest: BTreeMap<(String, String, String), record::LaunchRecord> = BTreeMap::new();
     for one in found.records.into_iter().filter(|one| !one.cluster) {
-        let key = (one.slug.clone(), one.ticket.clone());
+        let key = (one.repo_key.clone(), one.slug.clone(), one.ticket.clone());
         match newest.get(&key) {
             Some(kept) if kept.launched_at >= one.launched_at => {}
             _ => {
@@ -307,7 +360,7 @@ pub fn in_flight(launches: &Path, repo_key: &str, now: i64) -> io::Result<usize>
         }
     }
     let mut running = 0;
-    for one in newest.values() {
+    for one in newest.values().filter(|one| one.is_charged_to(repo_key)) {
         let live = record::liveness(one, now, false, None);
         let result = record::read_result_file(launches, &one.session)?;
         if record::judge(one, live, result.as_deref()) == record::LaunchState::Running {
@@ -353,10 +406,17 @@ impl Budget {
         })
     }
 
-    /// The line a capped pass prints.
-    pub fn line(&self, starting: usize, ready: usize) -> String {
+    /// The line a capped pass prints. `starting` and `ready` count the
+    /// tickets charged to this repository; with `elsewhere` ready ones charged
+    /// to others, the line says which it counts.
+    pub fn line(&self, starting: usize, ready: usize, elsewhere: usize) -> String {
+        let counted = if elsewhere > 0 {
+            format!(" in {}", self.repo)
+        } else {
+            String::new()
+        };
         format!(
-            "worktree budget: {} allows {} more (free {}, floor {}, footprint {}, in flight {}); starting {starting} of {ready} ready; see 'greenlift programme reap --all --dry-run'",
+            "worktree budget: {} allows {} more (free {}, floor {}, footprint {}, in flight {}); starting {starting} of {ready} ready{counted}; see 'greenlift programme reap --all --dry-run'",
             self.repo,
             self.allowed,
             human(self.free),
@@ -539,7 +599,7 @@ mod tests {
     fn the_capped_line_names_the_numbers_and_the_next_command() {
         let budget = Budget::of("happier", "k", 27 * GB, 20 * GIB, Some(7 * GB), 0).expect("on");
         assert_eq!(
-            budget.line(0, 7),
+            budget.line(0, 7, 0),
             "worktree budget: happier allows 0 more (free 25.1 GiB, floor 20.0 GiB, footprint 6.5 GiB, in flight 0); starting 0 of 7 ready; see 'greenlift programme reap --all --dry-run'"
         );
     }
@@ -589,6 +649,7 @@ mod tests {
             heartbeat: None,
             claimed_at: None,
             cluster: false,
+            charged: Vec::new(),
         }
     }
 
@@ -659,5 +720,63 @@ mod tests {
         actor.cluster = true;
         record::write(launches, &actor).expect("write");
         assert_eq!(in_flight(launches, "k", now).expect("read"), 1);
+    }
+
+    #[test]
+    fn a_charged_launch_counts_for_the_named_repositories_and_not_its_maps() {
+        let dir = greenlift_core::test_support::short_temp_dir("footprints");
+        let launches: &Path = &dir;
+        let me = std::process::id();
+        let now = chrono::Utc::now().timestamp();
+        let mut charged = launch(
+            "a",
+            "t1",
+            "0a000000-0000-4000-8000-0000000000c1",
+            Some(me),
+            now,
+        );
+        charged.charged = vec!["b".into()];
+        record::write(launches, &charged).expect("write");
+        assert_eq!(in_flight(launches, "b", now).expect("read"), 1);
+        assert_eq!(in_flight(launches, "k", now).expect("read"), 0);
+        // The same slug and ticket of a map of another repository is another
+        // launch, and one with no `charged` counts under its own.
+        let other = launch(
+            "a",
+            "t1",
+            "0a000000-0000-4000-8000-0000000000c2",
+            Some(me),
+            now + 1,
+        );
+        let mut other = other;
+        other.repo_key = "other".into();
+        record::write(launches, &other).expect("write");
+        assert_eq!(in_flight(launches, "b", now).expect("read"), 1);
+        assert_eq!(in_flight(launches, "other", now).expect("read"), 1);
+        // A newer launch of the ticket supersedes the charged one.
+        let newer = launch(
+            "a",
+            "t1",
+            "0a000000-0000-4000-8000-0000000000c3",
+            Some(me),
+            now + 2,
+        );
+        record::write(launches, &newer).expect("write");
+        assert_eq!(in_flight(launches, "b", now).expect("read"), 0);
+        assert_eq!(in_flight(launches, "k", now).expect("read"), 1);
+    }
+
+    #[test]
+    fn a_ticket_is_charged_elsewhere_only_when_every_named_budget_is_read() {
+        let key = |name: &str| (name != "off").then(|| format!("key-{name}"));
+        let of = |repos: &[&str]| {
+            let repos: Vec<String> = repos.iter().map(|name| name.to_string()).collect();
+            Charge::of(Some(&repos), "own", key).keys()
+        };
+        assert_eq!(of(&["b", "c"]), ["key-b", "key-c"]);
+        assert_eq!(of(&["b", "own"]), Vec::<String>::new());
+        assert_eq!(of(&["b", "off"]), Vec::<String>::new());
+        assert_eq!(of(&[]), Vec::<String>::new());
+        assert_eq!(Charge::of(None, "own", key), Charge::Own);
     }
 }

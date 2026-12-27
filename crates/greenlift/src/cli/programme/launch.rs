@@ -163,6 +163,9 @@ struct Target<'a> {
     /// The driver's claim's last refresh, read from the claim
     /// `drivers_claim` found (f109).
     claimed_at: Option<i64>,
+    /// The claim keys of the repositories the launch is charged to, empty for
+    /// the map's own.
+    charged: Vec<String>,
     /// The repository's main checkout, never the session's worktree.
     root: std::path::PathBuf,
 }
@@ -237,6 +240,7 @@ impl Target<'_> {
             heartbeat: None,
             claimed_at: self.claimed_at,
             cluster: self.place.cluster().is_some(),
+            charged: self.charged.clone(),
         }
     }
 }
@@ -578,6 +582,7 @@ fn launch(
         node,
         place,
         claimed_at: None,
+        charged: Vec::new(),
         root: programme.repo_dir.clone(),
     };
     // Held until the claim moves, so no removal starts in between. A pass has
@@ -638,6 +643,8 @@ fn launch(
     if let Some(refused) = stopped_refusal(&switch) {
         return Ok(refused);
     }
+    // After the repositories are held, so a removed one is back.
+    target.charged = charged_keys(gate, &programme, &target.repo, id, &state_dir)?;
     // Read again: the record and the claim date the start, not the wait.
     let now = now_unix();
     let session_id = session::new_session_id().map_err(|cause| CliError::Operational {
@@ -707,6 +714,74 @@ fn launch(
         },
         now,
     )
+}
+
+/// What the launch record of `id` keeps as charged: the keys the drive's
+/// gate would charge. `repo` is the map's repository.
+fn charged_keys(
+    gate: &greenlift_programme::programme::gitgate::Gate,
+    programme: &greenlift_programme::programme::load::Programme,
+    repo: &str,
+    id: &str,
+    state_dir: &Path,
+) -> Result<Vec<String>, CliError> {
+    let Some(ticket) = programme
+        .tickets
+        .get(id)
+        .filter(|ticket| ticket.repos.is_some())
+    else {
+        return Ok(Vec::new());
+    };
+    let own = programme.default_repo();
+    let names: Vec<String> = programme
+        .repos_of(gate, ticket)
+        .map_err(programme_error)?
+        .into_iter()
+        .map(|name| if name == own { repo.to_string() } else { name })
+        .collect();
+    Ok(keys_charged(gate, &programme.root, &names, repo, state_dir))
+}
+
+/// The claim keys a launch of a ticket naming the checkouts `names` under
+/// `root` is charged to; empty when it is the map's (`repo`) own. A
+/// repository whose budget could not be read is said, and leaves the launch
+/// charged to the map.
+fn keys_charged(
+    gate: &greenlift_programme::programme::gitgate::Gate,
+    root: &Path,
+    names: &[String],
+    repo: &str,
+    state_dir: &Path,
+) -> Vec<String> {
+    use greenlift_programme::programme::worktree_budget::{Charge, Footprints};
+    let footprints = Footprints::read(state_dir);
+    let charge = Charge::of(Some(names), repo, |name| {
+        budget_key(gate, root, &footprints, name).unwrap_or_else(|error| {
+            eprintln!("greenlift: {error}; this launch is charged to {repo}");
+            None
+        })
+    });
+    charge.keys()
+}
+
+/// The claim key of the checkout `<root>/<name>`, `Ok(None)` when its budget
+/// is off: no git checkout or no measured footprint. `Err` says a git directory
+/// that could not be read.
+pub(super) fn budget_key(
+    gate: &greenlift_programme::programme::gitgate::Gate,
+    root: &Path,
+    footprints: &greenlift_programme::programme::worktree_budget::Footprints,
+    name: &str,
+) -> Result<Option<String>, String> {
+    let dir = root.join(name);
+    // A directory that is no git checkout has no budget, as a missing one.
+    if !dir.join(".git").exists() {
+        return Ok(None);
+    }
+    let common = greenlift_programme::programme::load::git_common_dir(gate, &dir)
+        .map_err(|error| format!("worktree budget of {name} unread: {error}"))?;
+    let repo_key = claim::repo_key(&common);
+    Ok(footprints.footprint(&repo_key).map(|_| repo_key))
 }
 
 /// The refusal of a ticket the map does not hold open.
@@ -1194,6 +1269,38 @@ pub(super) fn warn_no_live_heartbeat(error: &dyn std::fmt::Display) {
 #[cfg(test)]
 mod tests {
     use super::transcript::wait_outcome;
+
+    #[test]
+    fn a_launch_naming_only_another_measured_repository_records_its_key() {
+        use greenlift_programme::programme::worktree_budget;
+        let state = greenlift_core::test_support::short_temp_dir("charged-keys");
+        let root = state.join("root");
+        let dir = root.join("b");
+        std::fs::create_dir_all(&dir).expect("dir");
+        let made = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&dir)
+            .status()
+            .expect("git");
+        assert!(made.success());
+        let gate = greenlift_programme::programme::gitgate::Gate::new(1);
+        let common = greenlift_programme::programme::load::git_common_dir(&gate, &dir);
+        let key = greenlift_programme::programme::claim::repo_key(&common.expect("common dir"));
+        let names = |list: &[&str]| list.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        // No footprint yet: the budget of b is off, the launch is the map's.
+        assert!(super::keys_charged(&gate, &root, &names(&["b"]), "own", &state).is_empty());
+        let measure = worktree_budget::NewMeasure {
+            source: worktree_budget::MeasureSource::Reap("prog/b/old".into()),
+            bytes: 33_000_000,
+        };
+        worktree_budget::record(&state, &key, &[measure], 1).expect("seed");
+        assert_eq!(
+            super::keys_charged(&gate, &root, &names(&["b"]), "own", &state),
+            [key]
+        );
+        // Naming the map's own repository too keeps it the map's.
+        assert!(super::keys_charged(&gate, &root, &names(&["b", "own"]), "own", &state).is_empty());
+    }
     use super::viewer::{
         open_resumed_viewer_with, open_viewer_with, resumed_label, ResumedRole, ResumedView,
         RESUMED_TAB,
@@ -1756,6 +1863,7 @@ mod tests {
             heartbeat: None,
             claimed_at: None,
             cluster: false,
+            charged: Vec::new(),
         }
     }
 

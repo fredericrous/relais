@@ -248,6 +248,8 @@ pub(super) fn prepare<'a>(
         repo_dir: repo_dir.clone(),
         free,
         floor,
+        root: loaded.root.clone(),
+        ..PassDisk::default()
     };
     let (parked, kept_stranded) = read_parked(gate, slug, &loaded, &events, &own_dir.join("runs"));
     reads::check_after(gate, "the branch heads", slug, &dir_text(&programme_dir))?;

@@ -99,6 +99,7 @@ impl Host {
             heartbeat: None,
             claimed_at: None,
             cluster: false,
+            charged: Vec::new(),
         };
         record::write(&record::launches_dir(&self.state), &one).expect("record");
     }
@@ -220,6 +221,7 @@ impl Scene {
                 repo_dir: PathBuf::new(),
                 free: map.disk,
                 floor: FLOOR,
+                ..PassDisk::default()
             },
             ended: Vec::new(),
             budget: PassBudget::default(),
@@ -656,4 +658,47 @@ fn a_failed_append_warns_keeps_no_wait_and_the_next_pass_appends_once() {
     scene.judge(&bumped(NONE), |_| {});
     assert_eq!(scene.kinds("ticket_bump_waiting").len(), 1);
     assert!(scene.wait("b").is_some());
+}
+
+/// Judges `b`, which names the full repository `other` alone, every half hour
+/// for six: the map's own budget has room.
+#[test]
+fn a_bump_charged_elsewhere_says_and_pages_the_full_repository() {
+    let mut scene = Scene::new("elsewhere");
+    let other = scene.state.join("root/other");
+    std::fs::create_dir_all(&other).expect("dir");
+    let made = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(&other)
+        .status()
+        .expect("git");
+    assert!(made.success());
+    let common = greenlift_programme::programme::load::git_common_dir(&Gate::new(1), &other);
+    let key = greenlift_programme::programme::claim::repo_key(&common.expect("common dir"));
+    let measure = NewMeasure {
+        source: MeasureSource::Reap("prog/p/old".into()),
+        bytes: 1 << 50,
+    };
+    worktree_budget::record(&scene.state, &key, &[measure], 1).expect("footprint");
+    let root = scene.state.join("root");
+    for _ in 0..13 {
+        scene.judge(&bumped(PLENTY), |pass| {
+            pass.disk.root = root.clone();
+            let named = super::super::TicketPlace {
+                place: None,
+                repos: Some(vec!["other".into()]),
+            };
+            pass.cluster.tickets.insert("b".into(), named);
+            // The map's own refusal is not this ticket's wait.
+            pass.wait_for(Cause::new(Reason::WorktreeBudget, "worktree budget full"));
+        });
+        scene.now += 1800;
+    }
+    assert_eq!(
+        scene.wait("b").expect("wait").detail,
+        "worktree budget (other allows 0)"
+    );
+    let stuck = scene.kinds("ticket_bump_stuck");
+    assert_eq!(stuck.len(), 1);
+    assert_eq!(stuck[0]["detail"], "worktree budget (other allows 0)");
 }

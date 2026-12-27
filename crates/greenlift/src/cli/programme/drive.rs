@@ -701,6 +701,13 @@ struct PassDisk {
     /// `None` when it could not be read (the budget is then off).
     free: Option<u64>,
     floor: u64,
+    /// The directory of the checkouts a ticket names.
+    root: PathBuf,
+    /// The claim key of each checkout asked about, `None` when its budget is
+    /// off.
+    keys: BTreeMap<String, Option<String>>,
+    /// The pass's starts on the Mac charged to the map's own repository.
+    own_launched: usize,
 }
 
 /// What one pass knows of the cluster (t58).
@@ -1384,6 +1391,15 @@ mod tests {
     /// `free` bytes free over a 20 GiB floor, in `state`: the calls made and
     /// the report lines.
     fn footprint_pass(state: &Path, free: u64) -> (Vec<Vec<String>>, Vec<String>) {
+        footprint_pass_over(state, free, |_| {})
+    }
+
+    /// [`footprint_pass`] over the pass as `set` leaves it.
+    fn footprint_pass_over(
+        state: &Path,
+        free: u64,
+        set: impl FnOnce(&mut Pass<'_>),
+    ) -> (Vec<Vec<String>>, Vec<String>) {
         let greenlift = Budgeted(RefCell::new(Vec::new()));
         let interrupted = || false;
         let mut report = Report::default();
@@ -1429,6 +1445,7 @@ mod tests {
                 repo_dir: PathBuf::new(),
                 free: Some(free),
                 floor: 20 * GIB,
+                ..PassDisk::default()
             },
             ended: Vec::new(),
             budget: PassBudget::default(),
@@ -1438,6 +1455,7 @@ mod tests {
             fleet_rows: Default::default(),
             report: &mut report,
         };
+        set(&mut pass);
         start_ready(&mut pass).expect("the pass runs");
         drop(pass);
         let calls = greenlift.0.into_inner();
@@ -1522,6 +1540,142 @@ mod tests {
         assert!(!state.join("own/worktree_budget").exists());
     }
 
+    /// A git checkout `b` under `state`, with a measure of `bytes`: its claim
+    /// key.
+    fn checkout_b(state: &Path, bytes: u64) -> String {
+        let dir = state.join("root/b");
+        std::fs::create_dir_all(&dir).expect("dir");
+        let made = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&dir)
+            .status()
+            .expect("git");
+        assert!(made.success());
+        let gate = greenlift_programme::programme::gitgate::Gate::new(1);
+        let common = greenlift_programme::programme::load::git_common_dir(&gate, &dir);
+        let key = greenlift_programme::programme::claim::repo_key(&common.expect("common dir"));
+        let measure = worktree_budget::NewMeasure {
+            source: worktree_budget::MeasureSource::Reap("prog/b/old".into()),
+            bytes,
+        };
+        worktree_budget::record(state, &key, &[measure], 1).expect("seed");
+        key
+    }
+
+    /// Two tickets of the map and `x01`, which names `b` alone.
+    fn with_a_ticket_of_b(pass: &mut Pass<'_>) {
+        pass.ready = ["f01", "f02", "x01"].map(String::from).into();
+        pass.disk.root = pass.state_dir.join("root");
+        let named = TicketPlace {
+            place: None,
+            repos: Some(vec!["b".into()]),
+        };
+        pass.cluster.tickets.insert("x01".into(), named);
+    }
+
+    #[test]
+    fn a_ticket_of_another_repository_starts_though_the_maps_budget_is_full() {
+        let state = greenlift_core::test_support::short_temp_dir("elsewhere-room");
+        worktree_budget::record(&state, "k", &[seed("prog/p/old")], 1).expect("seed");
+        checkout_b(&state, 33_000_000);
+        let (calls, lines) = footprint_pass_over(&state, 27 * GB, with_a_ticket_of_b);
+        let claimed: Vec<&str> = calls
+            .iter()
+            .filter(|call| call[1] == "claim")
+            .map(|call| call[3].as_str())
+            .collect();
+        assert_eq!(claimed, ["x01"]);
+        assert_eq!(capacity_ready(&calls).as_deref(), Some("1"));
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.starts_with("worktree budget: happier allows 0")
+                    && line.contains("starting 0 of 2 ready in happier;")),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn a_ticket_of_a_full_repository_waits_and_says_which() {
+        let state = greenlift_core::test_support::short_temp_dir("elsewhere-full");
+        worktree_budget::record(&state, "k", &[seed("prog/p/old")], 1).expect("seed");
+        checkout_b(&state, 7 * GB);
+        let (calls, lines) = footprint_pass_over(&state, 27 * GB, with_a_ticket_of_b);
+        assert_eq!(claims(&calls), 0, "{calls:?}");
+        assert_eq!(capacity_ready(&calls).as_deref(), Some("0"));
+        assert!(
+            lines.iter().any(|line| line
+                == "skipped x01: worktree budget (b allows 0); see greenlift programme reap --all --dry-run"),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn the_walk_starts_no_more_tickets_of_a_repository_than_its_budget_allows() {
+        // b's 4 GB footprint fits once in the 5.5 GB over the floor; the
+        // launches write no record, so only the walk's own count stops x02.
+        let state = greenlift_core::test_support::short_temp_dir("elsewhere-twice");
+        worktree_budget::record(&state, "k", &[seed("prog/p/old")], 1).expect("seed");
+        checkout_b(&state, 4 * GB);
+        let (calls, lines) = footprint_pass_over(&state, 27 * GB, |pass| {
+            with_a_ticket_of_b(pass);
+            pass.ready.push("x02".into());
+            let named = TicketPlace {
+                place: None,
+                repos: Some(vec!["b".into()]),
+            };
+            pass.cluster.tickets.insert("x02".into(), named);
+        });
+        let claimed: Vec<&str> = calls
+            .iter()
+            .filter(|call| call[1] == "claim")
+            .map(|call| call[3].as_str())
+            .collect();
+        assert_eq!(claimed, ["x01"]);
+        assert_eq!(capacity_ready(&calls).as_deref(), Some("1"), "b admits one");
+        assert!(
+            lines.iter().any(|line| line
+                == "skipped x02: worktree budget (b allows 0); see greenlift programme reap --all --dry-run"),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn a_running_launch_charged_elsewhere_leaves_the_map_its_room() {
+        let state = greenlift_core::test_support::short_temp_dir("elsewhere-running");
+        worktree_budget::record(&state, "k", &[seed("prog/p/old")], 1).expect("seed");
+        let key = checkout_b(&state, 33_000_000);
+        let now = chrono::Utc::now().timestamp();
+        let running = record::LaunchRecord {
+            version: record::RECORD_VERSION,
+            repo: "happier".into(),
+            repo_key: "k".into(),
+            slug: "other-map".into(),
+            ticket: "t1".into(),
+            session: "0a000000-0000-4000-8000-0000000000f3".into(),
+            driver: "d".into(),
+            pid: Some(std::process::id()),
+            started: None,
+            launcher_pid: None,
+            launched_at: now,
+            actor: false,
+            resume: None,
+            heartbeat: None,
+            claimed_at: None,
+            cluster: false,
+            charged: vec![key.clone()],
+        };
+        record::write(&record::launches_dir(&state), &running).expect("record");
+        // 30 GB - 21.47 GB holds one 7 GB worktree.
+        let (calls, _) = footprint_pass(&state, 30 * GB);
+        assert_eq!(claims(&calls), 1, "{calls:?}");
+        let launches = record::launches_dir(&state);
+        assert_eq!(
+            worktree_budget::in_flight(&launches, &key, now).expect("read"),
+            1
+        );
+    }
+
     #[test]
     fn a_session_in_flight_in_another_map_reserves_its_footprint() {
         let state = greenlift_core::test_support::short_temp_dir("f200-inflight");
@@ -1543,6 +1697,7 @@ mod tests {
             heartbeat: None,
             claimed_at: None,
             cluster: false,
+            charged: Vec::new(),
         };
         record::write(&record::launches_dir(&state), &running).expect("record");
         // 45 GB - 21.47 GB = 23.5 GB holds 3; one is in flight.
@@ -1661,6 +1816,7 @@ mod tests {
                 repo_dir: repo.clone(),
                 free: Some(GB),
                 floor: 0,
+                ..PassDisk::default()
             },
             ended: vec![EndedSession {
                 ticket: "f05".into(),
@@ -1819,6 +1975,7 @@ mod tests {
                 repo_dir: repo.clone(),
                 free: Some(GB),
                 floor: 0,
+                ..PassDisk::default()
             },
             ended: vec![EndedSession {
                 ticket: "f05".into(),
@@ -1977,6 +2134,7 @@ mod tests {
                 repo_dir: repo.clone(),
                 free: Some(GB),
                 floor: 0,
+                ..PassDisk::default()
             },
             ended: vec![
                 EndedSession {
@@ -4601,6 +4759,7 @@ mod tests {
                 heartbeat: None,
                 claimed_at: None,
                 cluster,
+                charged: Vec::new(),
             };
             record::write(&reads.launches, &launch).expect("record");
         }

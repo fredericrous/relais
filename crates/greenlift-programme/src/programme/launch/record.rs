@@ -70,6 +70,23 @@ pub struct LaunchRecord {
     /// cluster; `actor` alone is also a local `GREENLIFT_LAUNCHER`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cluster: bool,
+    /// The claim keys of the repositories whose worktree budget this launch
+    /// is charged to, when its ticket leaves the map's own repository out.
+    /// Empty: `repo_key`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub charged: Vec<String>,
+}
+
+impl LaunchRecord {
+    /// Whether the launch's worktree counts against the repository
+    /// `repo_key`.
+    pub fn is_charged_to(&self, repo_key: &str) -> bool {
+        if self.charged.is_empty() {
+            self.repo_key == repo_key
+        } else {
+            self.charged.iter().any(|key| key == repo_key)
+        }
+    }
 }
 
 /// The exit status a cluster launcher ends with when its setup failed before
@@ -371,6 +388,12 @@ pub fn read_programme(
     read_matching(launches, &|record| {
         record.repo_key == repo_key && record.slug == slug
     })
+}
+
+/// Every record under `launches`, of any repository, read and skipped as
+/// [`read_programme`] does.
+pub fn read_all(launches: &Path) -> io::Result<ProgrammeLaunches> {
+    read_matching(launches, &|_| true)
 }
 
 /// Every record under `launches` of the repository `repo_key`, whatever its
@@ -690,6 +713,7 @@ mod tests {
             heartbeat: None,
             claimed_at: None,
             cluster: false,
+            charged: Vec::new(),
         }
     }
 

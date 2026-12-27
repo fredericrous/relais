@@ -929,6 +929,7 @@ fn cluster_record(world: &World, session: &str, cluster: bool) {
             heartbeat: None,
             claimed_at: None,
             cluster,
+            charged: Vec::new(),
         },
     )
     .expect("record");
