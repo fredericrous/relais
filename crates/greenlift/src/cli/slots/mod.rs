@@ -13,14 +13,14 @@ use std::path::Path;
 use greenharness_slots::{Holder, JobState, Machine, Sizing};
 use greenlift_programme::programme::capacity::{self, LoadGate, LoadShut};
 use greenlift_programme::programme::claim;
-use greenlift_programme::programme::render::{Cell, GlyphSet};
+use greenlift_view::cells::{Cell, GlyphSet};
+use greenlift_view::tui::{dimension, glyph_set, interactive_terminal, measured_terminal_size};
 
 use super::event_runs::{read_event_runs, uncounted_warnings};
 use super::host_slots::{
     cluster_sessions, resolve_host_pool, session_headroom, slot_cap, slot_settings, NoSlots,
 };
 use super::stdout::print_stdout;
-use super::tui::{dimension, glyph_set, interactive_terminal, measured_terminal_size};
 use super::{CliError, CliOutcome};
 
 #[cfg(unix)]

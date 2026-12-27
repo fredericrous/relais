@@ -377,11 +377,13 @@ dependencies = [
  "greenlift-admission",
  "greenlift-core",
  "greenlift-ledger",
+ "greenlift-map",
  "greenlift-policy",
  "greenlift-programme",
  "greenlift-report",
  "greenlift-routing",
  "greenlift-verify",
+ "greenlift-view",
  "libc",
  "proptest",
  "rusqlite",
@@ -432,6 +434,13 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "greenlift-map"
+version = "0.126.2"
+dependencies = [
+ "greenlift-view",
 ]
 
 [[package]]
@@ -518,6 +527,14 @@ dependencies = [
  "serde",
  "serde_json",
  "toml",
+]
+
+[[package]]
+name = "greenlift-view"
+version = "0.126.2"
+dependencies = [
+ "greenlift-core",
+ "greenlift-programme",
 ]
 
 [[package]]

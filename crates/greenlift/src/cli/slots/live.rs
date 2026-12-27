@@ -1,6 +1,6 @@
 //! The full-screen loop of `greenlift slots`: read the pools every second,
 //! repaint what changed, keep the last good frame marked stale while a read
-//! fails. The terminal is the shared shell's ([`crate::cli::tui::shell`]).
+//! fails. The terminal is the shared shell's ([`greenlift_view::tui::shell`]).
 
 use std::io::Write;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -8,7 +8,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use greenlift_core::procs::terminal;
-use greenlift_programme::programme::render::GlyphSet;
+use greenlift_view::cells::GlyphSet;
+use greenlift_view::tui::shell::{self, Exit, KeyRead, Screen, Typed};
+use greenlift_view::tui::{Key, Palette};
 
 use super::outside::{self, Process};
 use super::view::{self, Context, EventRunsView, PoolView, Surface, TicketSessionsView};
@@ -16,8 +18,6 @@ use super::{
     event_runs, now_ms, outside_count, read_pools, stamp, ticket_sessions, PoolSource,
     SlotsReadError,
 };
-use crate::cli::tui::shell::{self, Exit, KeyRead, Screen, Typed};
-use crate::cli::tui::{Key, Palette};
 use crate::cli::{CliError, CliOutcome};
 
 const REFRESH_EVERY: Duration = Duration::from_secs(1);
@@ -173,7 +173,7 @@ impl Viewer<'_> {
         None
     }
 
-    fn rows(&self, size: (usize, usize)) -> Vec<Vec<greenlift_programme::programme::render::Cell>> {
+    fn rows(&self, size: (usize, usize)) -> Vec<Vec<greenlift_view::cells::Cell>> {
         if self.help {
             return view::overlay(size);
         }
@@ -406,7 +406,7 @@ mod tests {
             viewer
                 .rows((80, 24))
                 .iter()
-                .map(|row| crate::cli::tui::rows::render_row(row, viewer.palette))
+                .map(|row| greenlift_view::tui::rows::render_row(row, viewer.palette))
                 .collect::<String>()
         };
         let coloured = painted(&|_| None);

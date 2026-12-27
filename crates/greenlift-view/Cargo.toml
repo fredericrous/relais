@@ -1,0 +1,19 @@
+[package]
+name = "greenlift-view"
+description = "What greenlift's programme views share: cells, the ticket model and its loader, the terminal shell and loop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+# Terminal system calls and the state directory the launch records sit in.
+greenlift-core = { path = "../greenlift-core" }
+# The maps, standings, claims and launch records the loader reads.
+greenlift-programme = { path = "../greenlift-programme" }
+
+[lints]
+workspace = true

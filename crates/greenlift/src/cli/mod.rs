@@ -32,7 +32,6 @@ pub(crate) mod slots;
 pub(crate) mod status;
 pub(crate) mod stdout;
 pub(crate) mod trust;
-pub(crate) mod tui;
 pub(crate) mod wait;
 
 use std::path::PathBuf;

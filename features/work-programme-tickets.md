@@ -2,6 +2,8 @@
 id: work-programme-tickets
 code:
   - crates/greenlift-programme/src/programme/
+  - crates/greenlift-view/src/
+  - crates/greenlift-map/src/
   - crates/greenlift/src/cli/programme.rs
   - crates/greenlift/src/cli/programme/
   - crates/greenlift/src/cli/outcome.rs

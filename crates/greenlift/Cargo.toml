@@ -88,6 +88,10 @@ greenlift-verify = { path = "../greenlift-verify" }
 greenlift-report = { path = "../greenlift-report" }
 # Programme maps (programme), cut out of this crate by relais-modularise t33.
 greenlift-programme = { path = "../greenlift-programme" }
+# What every programme view shares (cells, ticket model, loader, terminal
+# shell and loop), and the map view on top of it.
+greenlift-view = { path = "../greenlift-view" }
+greenlift-map = { path = "../greenlift-map" }
 
 
 [target.'cfg(unix)'.dev-dependencies]
