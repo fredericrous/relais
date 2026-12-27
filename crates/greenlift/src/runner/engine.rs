@@ -9,8 +9,8 @@ use super::{
     Budget, BudgetClock, BudgetLimits, Budgets, Candidate, CostKind, Duration, EffectiveAuthority,
     Event, Events, EvidenceKind, Exhausted, Finish, Gate, Instant, KeptCandidate, Limit, Next,
     Observation, Ordering, PackageId, PackageRole, PathBuf, Phase, Reason, Refusal, Request,
-    RunConfig, RunEngine, RunError, RunId, RunOutcome, State, Summary, Terminal, Transition,
-    UsagePhase, WorkBound, ADMISSION_POLL,
+    RunConfig, RunEngine, RunError, RunId, RunOutcome, SpendScope, State, Summary, Terminal,
+    Transition, UsagePhase, WorkBound, ADMISSION_POLL,
 };
 
 impl<'a> RunEngine<'a> {
@@ -1292,9 +1292,19 @@ impl<'a> RunEngine<'a> {
                     suspended_ms: inherited,
                 } => {
                     let suspended_ms = inherited.saturating_add(self.budgets.suspended_ms());
+                    let spent = self.budgets.work_spend();
+                    let scope = if self.parent.is_some() {
+                        SpendScope::Package
+                    } else {
+                        SpendScope::Run
+                    };
                     self.stop(
                         budget,
-                        Observation::LimitReached(Limit::WallClock { suspended_ms }),
+                        Observation::LimitReached(Limit::WallClock {
+                            suspended_ms,
+                            spent,
+                            scope,
+                        }),
                     )
                 }
             },

@@ -16,6 +16,7 @@
 //! ([`BudgetClock`]); the runner hands it the ledger's, so a test that
 //! scripts the ledger's clock scripts the budgets too.
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -152,6 +153,96 @@ struct Spent {
     /// Of the sleep since work began, what fell inside a charged wait or a
     /// base run: already outside the work budget.
     gap_in_waits: i64,
+    /// What the work was spent on: reporting only, no budget reads it.
+    ledger: SpendLedger,
+}
+
+/// What a stretch of work is spent on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Spender {
+    Worker,
+    Review,
+    /// One try of a check; `None` for a check that is never named (a
+    /// holdout).
+    Check(Option<NamedCheck>),
+}
+
+/// A check the spend can name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamedCheck {
+    /// The command's identity, which sums its tries.
+    pub label: String,
+    /// The command as a person reads it, on one line and already cut.
+    pub command: String,
+}
+
+/// Where the work went, in awake time. Spenders that overlap are counted
+/// once, to the first one open.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WorkSpend {
+    pub checks: Duration,
+    pub workers: Duration,
+    pub review: Duration,
+    /// Work in no part: setup, package child runs, runner overhead.
+    pub other: Duration,
+    pub longest_check: Option<LongestCheck>,
+}
+
+/// The named check with the most awake time over its tries, each try
+/// counted by its own time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LongestCheck {
+    pub command: String,
+    pub time: Duration,
+    pub tries: u32,
+}
+
+#[derive(Debug, Default)]
+struct SpendLedger {
+    /// The spenders running now, in the order they opened: the first one
+    /// owns the time.
+    open: Vec<(u64, Part)>,
+    /// Up to where the time of the open spenders is counted.
+    since: Option<Mark>,
+    next_id: u64,
+    checks: i64,
+    workers: i64,
+    review: i64,
+    named: BTreeMap<String, NamedTotal>,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Part {
+    Checks,
+    Workers,
+    Review,
+}
+
+#[derive(Debug)]
+struct NamedTotal {
+    command: String,
+    millis: i64,
+    tries: u32,
+}
+
+impl SpendLedger {
+    /// Count the time up to `now` for the first spender open.
+    fn settle(&mut self, now: Mark) {
+        if let (Some(&(_, part)), Some(since)) = (self.open.first(), self.since) {
+            let elapsed = awake_between(since, now);
+            match part {
+                Part::Checks => self.checks += elapsed,
+                Part::Workers => self.workers += elapsed,
+                Part::Review => self.review += elapsed,
+            }
+        }
+        self.since = Some(now);
+    }
+}
+
+/// Milliseconds from `from` to `to`, less the host sleep between them.
+fn awake_between(from: Mark, to: Mark) -> i64 {
+    (to.at - from.at - (to.gap - from.gap).max(0)).max(0)
 }
 
 /// A moment on both scales: the budget clock's reading and the host-sleep
@@ -212,6 +303,7 @@ impl Budgets {
                 base_in_work: 0,
                 work_extension: 0,
                 gap_in_waits: 0,
+                ledger: SpendLedger::default(),
             })),
             draws: Draws::WorkAndTotal,
         }
@@ -386,6 +478,66 @@ impl Budgets {
         spent.work_extension = spent.work_extension.saturating_add(millis);
     }
 
+    /// Time `spender` until the guard drops. Take it once the slot or lease
+    /// is granted, so no wait is inside it: the guard reads its own awake
+    /// time, which another thread's wait cannot shrink. Nothing is recorded
+    /// before work begins, or on a view that draws on the total alone.
+    #[must_use = "dropping the guard ends the spender's timing"]
+    pub fn spending(&self, spender: Spender) -> Spending {
+        let mut spent = self.lock();
+        // Read under the lock, so the ledger's marks never go backwards
+        // between two spenders.
+        let from = self.mark();
+        if spent.work_started.is_none() || self.draws == Draws::TotalOnly {
+            return Spending {
+                budgets: self.clone(),
+                open: None,
+            };
+        }
+        let part = match spender {
+            Spender::Worker => Part::Workers,
+            Spender::Review => Part::Review,
+            Spender::Check(_) => Part::Checks,
+        };
+        let ledger = &mut spent.ledger;
+        ledger.settle(from);
+        let id = ledger.next_id;
+        ledger.next_id += 1;
+        ledger.open.push((id, part));
+        Spending {
+            budgets: self.clone(),
+            open: Some(OpenSpend { id, from, spender }),
+        }
+    }
+
+    /// What the work has gone on so far.
+    pub fn work_spend(&self) -> WorkSpend {
+        let mut spent = self.lock();
+        let now = self.mark();
+        let Some(started) = spent.work_started else {
+            return WorkSpend::default();
+        };
+        let worked = Self::awake_worked(&spent, started, now);
+        spent.ledger.settle(now);
+        let ledger = &spent.ledger;
+        let parts = ledger.checks + ledger.workers + ledger.review;
+        WorkSpend {
+            checks: from_millis(ledger.checks),
+            workers: from_millis(ledger.workers),
+            review: from_millis(ledger.review),
+            other: from_millis(worked - parts),
+            longest_check: ledger
+                .named
+                .values()
+                .max_by_key(|check| check.millis)
+                .map(|check| LongestCheck {
+                    command: check.command.clone(),
+                    time: from_millis(check.millis),
+                    tries: check.tries,
+                }),
+        }
+    }
+
     /// Start an on-demand base run (ADR-0013): the guard's view of the
     /// same account clips its commands by what is left of the total only,
     /// and never names `work` spent (ADR-0010). When the guard drops, the
@@ -522,6 +674,42 @@ impl Budgets {
         spent.work_started.map_or(Duration::ZERO, |started| {
             from_millis(Self::awake_worked(&spent, started, now))
         })
+    }
+}
+
+/// A spender being timed. Created by [`Budgets::spending`].
+#[must_use = "dropping the guard ends the spender's timing"]
+pub struct Spending {
+    budgets: Budgets,
+    /// `None` when nothing is recorded.
+    open: Option<OpenSpend>,
+}
+
+struct OpenSpend {
+    id: u64,
+    from: Mark,
+    spender: Spender,
+}
+
+impl Drop for Spending {
+    fn drop(&mut self) {
+        let Some(OpenSpend { id, from, spender }) = self.open.take() else {
+            return;
+        };
+        let mut spent = self.budgets.lock();
+        let now = self.budgets.mark();
+        let ledger = &mut spent.ledger;
+        ledger.settle(now);
+        ledger.open.retain(|(open, _)| *open != id);
+        if let Spender::Check(Some(check)) = spender {
+            let total = ledger.named.entry(check.label).or_insert(NamedTotal {
+                command: check.command,
+                millis: 0,
+                tries: 0,
+            });
+            total.millis += awake_between(from, now);
+            total.tries += 1;
+        }
     }
 }
 
@@ -1257,6 +1445,121 @@ mod tests {
             Some(Exhausted::AdmissionWait),
             "the host-slot overrun left the budget one millisecond short, and the coordinator spends it"
         );
+    }
+
+    fn check(label: &str) -> Spender {
+        Spender::Check(Some(NamedCheck {
+            label: label.to_string(),
+            command: format!("run {label}"),
+        }))
+    }
+
+    const fn secs(seconds: u64) -> Duration {
+        Duration::from_secs(seconds)
+    }
+
+    #[test]
+    fn a_spender_after_a_slot_wait_holds_only_its_awake_work() {
+        let clock = SleepingClock::new();
+        let budgets = Budgets::start(clock.clone(), limits(10_000, 500, 500, 30_000));
+        budgets.begin_work();
+        {
+            let mut wait = budgets.moving_wait();
+            clock.advance(200);
+            wait.tick();
+        }
+        {
+            let _spending = budgets.spending(check("a"));
+            clock.advance(60);
+            clock.sleep(900);
+        }
+        let spend = budgets.work_spend();
+        assert_eq!(spend.checks, secs(60));
+        assert_eq!(spend.other, Duration::ZERO);
+        assert_eq!(spend.longest_check.expect("named").time, secs(60));
+    }
+
+    #[test]
+    fn another_threads_wait_leaves_a_spender_unchanged_and_floors_other() {
+        let clock = ManualClock::new();
+        let budgets = Budgets::start(clock.clone(), limits(10_000, 5000, 500, 30_000));
+        budgets.begin_work();
+        {
+            let _spending = budgets.spending(Spender::Worker);
+            let mut wait = budgets.wait(WaitKind::Admission);
+            clock.advance(100);
+            wait.tick();
+        }
+        let spend = budgets.work_spend();
+        assert_eq!(spend.workers, secs(100));
+        assert_eq!(spend.other, Duration::ZERO, "parts exceed the work charged");
+    }
+
+    #[test]
+    fn overlapping_spenders_record_the_union_once() {
+        let clock = ManualClock::new();
+        let budgets = Budgets::start(clock.clone(), limits(10_000, 500, 500, 30_000));
+        budgets.begin_work();
+        {
+            let _first = budgets.spending(check("a"));
+            let _second = budgets.spending(check("b"));
+            clock.advance(600);
+        }
+        let spend = budgets.work_spend();
+        assert_eq!(spend.checks, secs(600));
+    }
+
+    #[test]
+    fn the_time_passes_to_the_next_open_spender_and_each_try_ranks_by_its_own() {
+        let clock = ManualClock::new();
+        let budgets = Budgets::start(clock.clone(), limits(10_000, 500, 500, 30_000));
+        budgets.begin_work();
+        let first = budgets.spending(Spender::Worker);
+        clock.advance(10);
+        let second = budgets.spending(check("b"));
+        clock.advance(20);
+        drop(first);
+        clock.advance(5);
+        drop(second);
+        {
+            let _again = budgets.spending(check("b"));
+            clock.advance(15);
+        }
+        {
+            let _review = budgets.spending(Spender::Review);
+            clock.advance(3);
+        }
+        clock.advance(7);
+        let spend = budgets.work_spend();
+        assert_eq!(spend.workers, secs(30));
+        assert_eq!(spend.checks, secs(20));
+        assert_eq!(spend.review, secs(3));
+        assert_eq!(spend.other, secs(7));
+        assert_eq!(
+            spend.longest_check,
+            Some(LongestCheck {
+                command: "run b".to_string(),
+                time: secs(40),
+                tries: 2,
+            })
+        );
+    }
+
+    #[test]
+    fn nothing_is_recorded_before_work_begins_or_on_a_total_only_view() {
+        let clock = ManualClock::new();
+        let budgets = Budgets::start(clock.clone(), limits(10_000, 500, 500, 30_000));
+        {
+            let _early = budgets.spending(check("a"));
+            clock.advance(10);
+        }
+        budgets.begin_work();
+        {
+            let base = budgets.base_run();
+            let _baseline = base.budgets().spending(check("a"));
+            clock.advance(10);
+        }
+        assert_eq!(budgets.work_spend(), WorkSpend::default());
     }
 
     #[test]

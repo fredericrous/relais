@@ -484,8 +484,8 @@ fn a_package_run_out_of_the_roots_work_budget_is_the_arms_work_stop() {
             &outcome.terminal,
             Terminal::BudgetExhausted {
                 cause: BudgetCause::Work { suspended_ms: 0 },
-                ..
-            }
+                detail,
+            } if detail.contains("spent by this package: ")
         ),
         "{outcome:?}"
     );
@@ -648,6 +648,8 @@ struct LateGrantGate {
     inner: greenlift_admission::admission::LocalGate,
     skew: Arc<std::sync::atomic::AtomicI64>,
     jump_seconds: i64,
+    /// The model-work request (from 0) at which the clock jumps.
+    jump_on: usize,
     model_work_requests: std::sync::atomic::AtomicUsize,
 }
 
@@ -657,12 +659,12 @@ impl Gate for LateGrantGate {
     }
     fn admit(&self, request: &DispatchRequest) -> Result<Decision, GateError> {
         if request.resource == ResourceClass::ModelWork {
-            match self.model_work_requests.fetch_add(1, Ordering::SeqCst) {
-                0 => return Ok(Decision::Queued { position: 1 }),
-                1 => {
-                    self.skew.fetch_add(self.jump_seconds, Ordering::SeqCst);
-                }
-                _ => {}
+            let nth = self.model_work_requests.fetch_add(1, Ordering::SeqCst);
+            if nth == self.jump_on {
+                self.skew.fetch_add(self.jump_seconds, Ordering::SeqCst);
+            }
+            if nth == 0 {
+                return Ok(Decision::Queued { position: 1 });
             }
         }
         self.inner.admit(request)
@@ -757,6 +759,7 @@ fn a_queued_worker_is_launched_with_no_more_than_the_total_has_left() {
         ),
         skew: Arc::clone(&skew),
         jump_seconds: 80,
+        jump_on: 1,
         model_work_requests: std::sync::atomic::AtomicUsize::new(0),
     };
     let (backend, walls) = skewing_worker(skew, vec![0], 1);
@@ -862,6 +865,7 @@ fn a_spent_admission_wait_blocks_the_repair_even_though_the_total_covers_its_flo
         ),
         skew: Arc::clone(&skew),
         jump_seconds: 100,
+        jump_on: 1,
         model_work_requests: std::sync::atomic::AtomicUsize::new(0),
     };
     let (backend, walls) = skewing_worker(skew, vec![0], 99);
@@ -1376,4 +1380,203 @@ fn a_change_out_of_budget_names_no_report() {
         panic!("expected budget_exhausted, got {outcome:?}");
     };
     assert!(!detail.contains("report is kept"), "{detail}");
+}
+
+/// A clock that moves `per_line` seconds for each line of `log`: a check
+/// that appends one line takes that long on it.
+struct LineClock {
+    skew: Arc<std::sync::atomic::AtomicI64>,
+    log: PathBuf,
+    per_line: i64,
+}
+
+impl greenlift_ledger::Clock for LineClock {
+    fn now_rfc3339(&self) -> String {
+        let lines = std::fs::read_to_string(&self.log).map_or(0, |text| text.lines().count());
+        let base = chrono::DateTime::parse_from_rfc3339("2026-09-20T12:00:00+00:00")
+            .expect("a fixed instant");
+        let seconds = self.skew.load(Ordering::SeqCst)
+            + i64::try_from(lines).expect("few lines") * self.per_line;
+        (base + chrono::Duration::seconds(seconds)).to_rfc3339()
+    }
+}
+
+/// The `limit_reached` evidence of a run that ended on the work budget.
+fn work_stop_evidence(fixture: &Fixture, outcome: &RunOutcome) -> serde_json::Value {
+    fixture
+        .ledger
+        .transitions(&outcome.run_id)
+        .expect("transitions")
+        .into_iter()
+        .find(|t| t.reason == Reason::LimitReached.as_str())
+        .and_then(|t| t.detail)
+        .unwrap_or_else(|| panic!("no limit_reached: {outcome:?}"))
+}
+
+#[test]
+fn a_work_stop_names_the_checks_the_workers_and_the_longest_check_on_one_line() {
+    let skew = Arc::new(std::sync::atomic::AtomicI64::new(0));
+    let dir = greenlift_core::test_support::temp_dir("spend-check");
+    let log = dir.join("runs");
+    let fixture = Fixture::with_clock(Box::new(LineClock {
+        skew: Arc::clone(&skew),
+        log: log.clone(),
+        per_line: 120,
+    }));
+    // The baseline runs the check once before work begins; the candidate's
+    // run is the one that counts.
+    let check = CommandSpec {
+        argv: vec![
+            "sh".into(),
+            "-c".into(),
+            format!(
+                "echo x >> '{}'\ntest ! -f src/try.txt # {}",
+                log.display(),
+                "padding ".repeat(10)
+            ),
+        ],
+        ..main_gone_check()
+    };
+    // A setup step takes 120 s too: it is work, and no check.
+    let setup = CommandSpec {
+        argv: vec![
+            "sh".into(),
+            "-c".into(),
+            format!("echo x >> '{}'", log.display()),
+        ],
+        ..main_gone_check()
+    };
+    let mut repo = fixture.repo_policy_with_setup(vec![setup], vec![check], 3);
+    // Two setup steps, the worker and the check: 420 s.
+    repo.execution.max_wall_seconds = 400;
+    repo.execution.min_repair_seconds = 0;
+    let backend = MockBackend::new(move |spec| {
+        skew.fetch_add(60, Ordering::SeqCst);
+        std::fs::write(spec.work_dir.join("src/try.txt"), "try\n")
+            .expect("the worker writes the file its check fails on");
+        MockOutcome {
+            result_text: Some("DONE".into()),
+            exit_code: Some(0),
+            usage: Some(usage(100)),
+            ..Default::default()
+        }
+    });
+    let outcome = fixture.execute(&fixture.contract(Review::Off), &repo, &backend);
+    let Terminal::BudgetExhausted { detail, .. } = &outcome.terminal else {
+        panic!("{outcome:?}");
+    };
+    assert!(
+        detail.contains(
+            "checks 2 min, workers 1 min, review 0 min, other 4 min; longest check `sh -c echo"
+        ),
+        "{detail}"
+    );
+    assert!(!detail.contains('\n'), "{detail}");
+    let spent = &work_stop_evidence(&fixture, &outcome)["spent"];
+    assert_eq!(spent["checks_ms"], 120_000, "{spent}");
+    assert_eq!(spent["workers_ms"], 60_000, "{spent}");
+    assert_eq!(spent["other_ms"], 240_000, "{spent}");
+    let command = spent["longest_check"]["command"]
+        .as_str()
+        .expect("a command");
+    assert_eq!(command.chars().count(), 60, "{command}");
+    assert!(command.ends_with('\u{2026}'), "{command}");
+}
+
+#[test]
+fn a_work_stop_counts_the_reviewers_time_under_review() {
+    let (fixture, skew) = skewed_fixture();
+    let mut repo = floored_repo(&fixture);
+    repo.execution.min_repair_seconds = 0;
+    let backend = MockBackend::new(move |spec| {
+        let text = if spec.prompt.contains("semantic reviewer") {
+            skew.fetch_add(180, Ordering::SeqCst);
+            "FINDINGS:\n1. [low] src/lib.rs:1 stale comment. Fix.\n"
+        } else {
+            std::fs::remove_file(spec.work_dir.join("src/main.rs"))
+                .expect("the worker removes the file its check fails on");
+            "DONE"
+        };
+        MockOutcome {
+            result_text: Some(text.into()),
+            exit_code: Some(0),
+            usage: Some(usage(100)),
+            ..Default::default()
+        }
+    });
+    let outcome = fixture.execute(&fixture.contract(Review::Required), &repo, &backend);
+    let spent = &work_stop_evidence(&fixture, &outcome)["spent"];
+    assert_eq!(spent["review_ms"], 180_000, "{spent} {outcome:?}");
+}
+
+#[test]
+fn a_work_stop_counts_a_gated_workers_time_under_workers() {
+    let (fixture, skew) = skewed_fixture();
+    let mut repo = floored_repo(&fixture);
+    repo.execution.min_repair_seconds = 0;
+    let machine = fixture.machine_for(&repo);
+    let gate = greenlift_admission::admission::LocalGate::new(
+        ConcurrencyLimits::default(),
+        greenlift_ledger::now_rfc3339,
+    );
+    let backend = MockBackend::new(move |spec| {
+        skew.fetch_add(180, Ordering::SeqCst);
+        std::fs::remove_file(spec.work_dir.join("src/main.rs"))
+            .expect("the worker removes the file its check fails on");
+        MockOutcome {
+            result_text: Some("DONE".into()),
+            exit_code: Some(0),
+            usage: Some(usage(100)),
+            ..Default::default()
+        }
+    });
+    let outcome = fixture.execute_managed(
+        &fixture.contract(Review::Off),
+        &repo,
+        &machine,
+        &backend,
+        &gate,
+    );
+    let spent = &work_stop_evidence(&fixture, &outcome)["spent"];
+    assert_eq!(spent["workers_ms"], 180_000, "{spent} {outcome:?}");
+}
+
+#[test]
+fn a_worker_queued_with_the_work_budget_spent_says_so() {
+    let (fixture, skew) = skewed_fixture();
+    let repo = floored_repo(&fixture);
+    let machine = fixture.machine_for(&repo);
+    let gate = LateGrantGate {
+        inner: greenlift_admission::admission::LocalGate::new(
+            ConcurrencyLimits::default(),
+            greenlift_ledger::now_rfc3339,
+        ),
+        skew: Arc::clone(&skew),
+        jump_seconds: 200,
+        jump_on: 0,
+        model_work_requests: std::sync::atomic::AtomicUsize::new(0),
+    };
+    let (backend, walls) = skewing_worker(skew, vec![0], 1);
+    let outcome = fixture.execute_managed(
+        &fixture.contract(Review::Off),
+        &repo,
+        &machine,
+        &backend,
+        &gate,
+    );
+    assert!(walls.lock().unwrap().is_empty(), "{outcome:?}");
+    let events = std::fs::read_to_string(
+        fixture
+            .artifacts
+            .join(outcome.run_id.as_str())
+            .join("events.jsonl"),
+    )
+    .expect("events");
+    assert!(
+        events.contains(
+            "the work budget is already spent (this wait is not charged to it); still queued \
+             for model_work at position 1"
+        ),
+        "{events}"
+    );
 }

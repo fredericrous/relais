@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 lane = "factory"
 blocked_by = []
 repos = ["relais"]
@@ -64,3 +64,21 @@ wait time, read from the run's events and the ledger. If a wait was charged to
 host-slot line past its `work` limit does not stop on `wall_clock`. If not
 (reading 2), the `wall_clock` stop detail names what spent the work, with a
 test.
+
+## Resolution
+
+gist: no host-slot wait was charged to `work`; checks spent it, and the work-budget stop now names what did
+
+Reading 2 of the question. Measured from both held runs' events:
+
+| run | workers | checks | of which `pre-commit-cargo-test` (two tries) | setup, other | excluded waits |
+| --- | --- | --- | --- | --- | --- |
+| run-66380adcb3f7f-9be9 | 0 s | 3589 s | 3462 s (1802 timed out, 1660 cut) | 11 s | about 2165 s |
+| run-66382232adb06-d9ca | 244 s | 3338 s | 3163 s (1803 timed out, 1360 cut) | 18 s | about 2360 s |
+
+`still queued for host_slot` came after: the next command joined the line with
+no work left. Charging is unchanged. The `wall_clock` stop detail and the
+`limit_reached` evidence now name what spent the work (a package run's parts
+read "spent by this package"), and a queue line reached with the budget spent
+says the wait was not charged to it.
+Plan: `docs/plans/2026-12-27-wall-clock-stop-names-spend.md`.

@@ -12,10 +12,11 @@
 //! runner's own tests are free to be about IO.
 
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 
 use greenlift_admission::workspace::OutOfScope;
 use greenlift_core::lifecycle::{Reason, State, UsagePhase};
-use greenlift_policy::policy::{BlockCode, Tier};
+use greenlift_policy::policy::{BlockCode, Tier, WorkSpend};
 use greenlift_routing::route::{BudgetCause, RungIndex, SUSPEND_THRESHOLD_MS};
 
 /// What kind of attempt is being dispatched (SPEC §9: initial, one
@@ -195,6 +196,30 @@ impl Budget {
     }
 }
 
+/// Whose work a spend lists. A package's list leaves out what earlier
+/// packages took from the root's budget.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpendScope {
+    Run,
+    Package,
+}
+
+impl SpendScope {
+    fn spender(self) -> &'static str {
+        match self {
+            Self::Run => "the run",
+            Self::Package => "this package",
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Run => "run",
+            Self::Package => "package",
+        }
+    }
+}
+
 /// Which ceiling a run hit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Limit {
@@ -206,6 +231,10 @@ pub enum Limit {
     /// charged to `total` only); `suspended_ms` is the host's sleep beside it.
     WallClock {
         suspended_ms: u64,
+        /// What the work budget went on.
+        spent: WorkSpend,
+        /// Whose work `spent` lists.
+        scope: SpendScope,
     },
     Spend {
         spent: String,
@@ -239,7 +268,7 @@ impl Limit {
     pub fn cause(&self) -> BudgetCause {
         match self {
             Self::Attempts { .. } => BudgetCause::Attempts,
-            Self::WallClock { suspended_ms } => BudgetCause::Work {
+            Self::WallClock { suspended_ms, .. } => BudgetCause::Work {
                 suspended_ms: *suspended_ms,
             },
             Self::Spend { .. } => BudgetCause::Spend,
@@ -920,9 +949,18 @@ pub fn decide(budget: &Budget, observation: Observation) -> Decision {
                     format!("attempt ceiling reached ({max}) with failures: {last_failures:?}"),
                     serde_json::json!({ "limit": "attempts", "max": max }),
                 ),
-                Limit::WallClock { suspended_ms } => (
-                    work_budget_detail(*suspended_ms),
-                    serde_json::json!({ "limit": "wall_clock", "suspended_ms": suspended_ms }),
+                Limit::WallClock {
+                    suspended_ms,
+                    spent,
+                    scope,
+                } => (
+                    work_budget_detail(*suspended_ms, spent, *scope),
+                    serde_json::json!({
+                        "limit": "wall_clock",
+                        "suspended_ms": suspended_ms,
+                        "spent": spend_evidence(spent),
+                        "spent_by": scope.name(),
+                    }),
                 ),
                 // Both rendered amounts name themselves ("$0.02 per run",
                 // "$0.03 today"): there is more than one spending
@@ -975,20 +1013,69 @@ pub fn decide(budget: &Budget, observation: Observation) -> Decision {
     }
 }
 
-/// The work budget's stop line: it names the cause only, never a trial
-/// outcome, which is known at settle. Durations are whole minutes.
-fn work_budget_detail(suspended_ms: u64) -> String {
+/// The work budget's stop line: it names the cause and what the budget
+/// went on, never a trial outcome, which is known at settle. Durations are
+/// whole minutes.
+fn work_budget_detail(suspended_ms: u64, spent: &WorkSpend, scope: SpendScope) -> String {
+    let spender = scope.spender();
+    let spent = spend_list(spent);
     if suspended_ms >= SUSPEND_THRESHOLD_MS {
         format!(
-            "the work budget is exhausted (host suspended {} min); \
+            "the work budget is exhausted (host suspended {} min; spent by {spender}: {spent}); \
              keep the host awake and run it again",
             suspended_ms / 60_000
         )
     } else {
-        "the work budget is exhausted (spent by the run); raise \
-         `limits.wall_seconds` or the repository's `max_wall_seconds`"
-            .to_string()
+        format!(
+            "the work budget is exhausted (spent by {spender}: {spent}); raise \
+             `limits.wall_seconds` or the repository's `max_wall_seconds`"
+        )
     }
+}
+
+/// `checks N min, workers N min, review N min`, then `other` from 1 min and
+/// the longest named check.
+fn spend_list(spent: &WorkSpend) -> String {
+    let minutes = |time: Duration| time.as_secs() / 60;
+    let mut list = format!(
+        "checks {} min, workers {} min, review {} min",
+        minutes(spent.checks),
+        minutes(spent.workers),
+        minutes(spent.review)
+    );
+    if minutes(spent.other) >= 1 {
+        list.push_str(&format!(", other {} min", minutes(spent.other)));
+    }
+    if let Some(longest) = &spent.longest_check {
+        list.push_str(&format!(
+            "; longest check `{}` {} min",
+            longest.command,
+            minutes(longest.time)
+        ));
+        if longest.tries > 1 {
+            list.push_str(&format!(" in {} tries", longest.tries));
+        }
+    }
+    list
+}
+
+/// The spend as the `limit_reached` evidence records it, in milliseconds.
+fn spend_evidence(spent: &WorkSpend) -> serde_json::Value {
+    let millis = |time: Duration| u64::try_from(time.as_millis()).unwrap_or(u64::MAX);
+    let mut evidence = serde_json::json!({
+        "checks_ms": millis(spent.checks),
+        "workers_ms": millis(spent.workers),
+        "review_ms": millis(spent.review),
+        "other_ms": millis(spent.other),
+    });
+    if let Some(longest) = &spent.longest_check {
+        evidence["longest_check"] = serde_json::json!({
+            "command": longest.command,
+            "ms": millis(longest.time),
+            "tries": longest.tries,
+        });
+    }
+    evidence
 }
 
 /// The total budget's stop line; a long host sleep, which only `total`
@@ -1012,6 +1099,66 @@ mod tests {
     /// repair moved one rung down the ladder.
     fn rung_after(repairs_used: u32) -> RungIndex {
         (0..repairs_used).fold(RungIndex::INITIAL, |rung, _| rung.next())
+    }
+
+    #[test]
+    fn a_work_stop_names_what_spent_it_and_records_it_in_milliseconds() {
+        let spent = WorkSpend {
+            checks: Duration::from_millis(56 * 60_000 + 30_000),
+            workers: Duration::from_secs(4 * 60),
+            review: Duration::from_secs(59),
+            other: Duration::from_secs(2 * 60),
+            longest_check: Some(greenlift_policy::policy::LongestCheck {
+                command: "amont run".into(),
+                time: Duration::from_secs(52 * 60),
+                tries: 2,
+            }),
+        };
+        let decision = decide(
+            &budget(0, None),
+            Observation::LimitReached(Limit::WallClock {
+                suspended_ms: 0,
+                spent,
+                scope: SpendScope::Run,
+            }),
+        );
+        let Next::Stop(Terminal::BudgetExhausted { detail, .. }) = decision.next else {
+            panic!("{:?}", decision.next);
+        };
+        assert_eq!(
+            detail,
+            "the work budget is exhausted (spent by the run: checks 56 min, workers 4 min, \
+             review 0 min, other 2 min; longest check `amont run` 52 min in 2 tries); raise \
+             `limits.wall_seconds` or the repository's `max_wall_seconds`"
+        );
+        assert_eq!(decision.detail["spent_by"], "run");
+        assert_eq!(
+            decision.detail["spent"],
+            serde_json::json!({
+                "checks_ms": 3_390_000,
+                "workers_ms": 240_000,
+                "review_ms": 59_000,
+                "other_ms": 120_000,
+                "longest_check": { "command": "amont run", "ms": 3_120_000, "tries": 2 },
+            })
+        );
+    }
+
+    #[test]
+    fn one_try_and_under_a_minute_of_other_are_not_said() {
+        let list = spend_list(&WorkSpend {
+            other: Duration::from_secs(59),
+            longest_check: Some(greenlift_policy::policy::LongestCheck {
+                command: "make".into(),
+                time: Duration::from_secs(60),
+                tries: 1,
+            }),
+            ..WorkSpend::default()
+        });
+        assert_eq!(
+            list,
+            "checks 0 min, workers 0 min, review 0 min; longest check `make` 1 min"
+        );
     }
 
     #[test]
@@ -1374,23 +1521,31 @@ mod tests {
                 None,
             ),
             (
-                Limit::WallClock { suspended_ms: 0 },
+                Limit::WallClock {
+                    suspended_ms: 0,
+                    spent: WorkSpend::default(),
+                    scope: SpendScope::Run,
+                },
                 BudgetCause::Work { suspended_ms: 0 },
                 Some(
-                    "the work budget is exhausted (spent by the run); raise \
-                     `limits.wall_seconds` or the repository's `max_wall_seconds`",
+                    "the work budget is exhausted (spent by the run: checks 0 min, workers \
+                     0 min, review 0 min); raise `limits.wall_seconds` or the repository's \
+                     `max_wall_seconds`",
                 ),
             ),
             (
                 Limit::WallClock {
                     suspended_ms: 38 * 60_000 + 5_000,
+                    spent: WorkSpend::default(),
+                    scope: SpendScope::Run,
                 },
                 BudgetCause::Work {
                     suspended_ms: 38 * 60_000 + 5_000,
                 },
                 Some(
-                    "the work budget is exhausted (host suspended 38 min); \
-                     keep the host awake and run it again",
+                    "the work budget is exhausted (host suspended 38 min; spent by the run: \
+                     checks 0 min, workers 0 min, review 0 min); keep the host awake and run \
+                     it again",
                 ),
             ),
             (
@@ -1452,7 +1607,11 @@ mod tests {
                 max: 3,
                 last_failures: vec![],
             },
-            Limit::WallClock { suspended_ms: 7 },
+            Limit::WallClock {
+                suspended_ms: 7,
+                spent: WorkSpend::default(),
+                scope: SpendScope::Run,
+            },
             Limit::Spend {
                 spent: "$1".into(),
                 ceiling: "$1".into(),
