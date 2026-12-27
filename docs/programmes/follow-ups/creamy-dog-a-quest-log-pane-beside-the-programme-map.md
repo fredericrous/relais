@@ -21,17 +21,18 @@ view crate from [grey-grouse](grey-grouse-programme-views-share-one-view-crate.m
 never on the map. herdr shows it in a pane beside the map, so the person can
 see both at once.
 
-The ticket's plan settles, with the person:
+Decided by the person on 2026-12-27 (the plan carries these, no question left):
 
-1. **What it lists.** Proposed: working (with the session's age), ready, and
-   held with its reason class and text from
-   [quaint-candle](quaint-candle-a-held-ticket-names-its-reason-and-stops-bouncin.md).
-   Open: whether it shows due tickets (and their date) and tickets closed recently.
-2. **Command name and crate name.** For example `relais programme quests`
-   in `greenlift-questlog`.
-3. **herdr.** Does the programme tab open the quest log pane next to the map
-   automatically (beside `MAP_COMMAND` in
-   `crates/greenlift-programme/src/programme/herdr.rs`), or only when asked?
+1. **What it lists:** working (with the session's age), ready, held with its
+   reason class and text from
+   [quaint-candle](quaint-candle-a-held-ticket-names-its-reason-and-stops-bouncin.md),
+   due tickets with their date, and tickets closed recently. The plan picks the
+   "recently" window (proposed: the last 24 hours) and the section order.
+2. **Names:** the command is `relais programme quests`, the crate
+   `greenlift-questlog`.
+3. **herdr:** the programme tab opens the quest log pane automatically, next
+   to the map (beside `MAP_COMMAND` in
+   `crates/greenlift-programme/src/programme/herdr.rs`).
 
 ## Look at
 
