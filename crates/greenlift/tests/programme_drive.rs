@@ -3582,14 +3582,18 @@ fn a_round_whose_wall_is_spent_counts_the_repositories_it_never_read() {
         .expect("greenlift runs");
     let (stdout, stderr) = (text(&out.stdout), text(&out.stderr));
     assert_eq!(out.status.code(), Some(1), "{stdout}\n{stderr}");
-    // A loaded host may leave more than omega.
-    assert!(
-        stderr.contains(
+    let (_, unread) = stderr
+        .split_once(
             "greenlift: cannot drive the round: timed out after 9 s of git reads ordering \
-             the round; not read: "
-        ),
-        "{stderr}"
-    );
+             the round; not read: ",
+        )
+        .unwrap_or_else(|| panic!("no line for the round: {stderr}"));
+    let count = unread
+        .split(' ')
+        .next()
+        .and_then(|count| count.parse::<usize>().ok());
+    // A loaded host may leave more than omega.
+    assert!(count.is_some_and(|count| count >= 1), "{stderr}");
     assert!(!stdout.contains("omega/q:"), "{stdout}");
 }
 
@@ -4219,6 +4223,48 @@ fn a_git_show_that_fails_is_not_read_as_no_repair_ticket() {
     assert!(stderr.contains("repair not filed"), "{stderr}");
     assert!(stderr.contains("git show origin/main:"), "{stderr}");
     assert_eq!(world.repair_marker(), None, "{stderr}");
+}
+
+#[test]
+fn a_round_reads_the_main_ci_of_two_repositories_at_once() {
+    let world = World::new("ci-ahead");
+    let beta = sibling_with_ticket(&world, "beta", "open");
+    std::fs::write(beta.join("docs/programmes/q/map.md"), MAP).expect("map");
+    git(&beta, &["add", "."]);
+    git(&beta, &["commit", "-q", "-m", "map"]);
+    git(&beta, &["push", "-q", "origin", "main"]);
+    for (repo, name) in [(world.repo(), "alpha"), (beta, "beta")] {
+        let url = format!("git@github.com:acme/{name}.git");
+        git(&repo, &["remote", "set-url", "origin", &url]);
+    }
+    // Each read answers once the other has started, and says when it was alone.
+    world.script(
+        "gh",
+        &format!(
+            "#!/bin/sh\ncd '{}' || exit 1\n\
+             case \"$2\" in\n\
+             */alpha/*) me=alpha other=beta ;;\n\
+             */beta/*) me=beta other=alpha ;;\n\
+             *) exit 1 ;;\nesac\n\
+             touch \"in-$me\"\ntries=0\n\
+             while [ ! -e \"in-$other\" ]; do\n\
+             tries=$((tries + 1))\n\
+             [ $tries -gt 250 ] && {{ touch alone; exit 1; }}\n\
+             sleep 0.02\ndone\n\
+             echo '{{\"workflow_runs\":[]}}'\n",
+            world.out.display()
+        ),
+    );
+    let out = world
+        .command(&["drive", "--all", "--dry-run", "--no-fetch", "--root"])
+        .arg(&world.root)
+        .output()
+        .expect("greenlift runs");
+    let stderr = text(&out.stderr);
+    for name in ["in-alpha", "in-beta"] {
+        assert!(world.out.join(name).exists(), "{name}: {stderr}");
+    }
+    assert!(!world.out.join("alone").exists(), "{stderr}");
 }
 
 /// A probe target nothing answers on.

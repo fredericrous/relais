@@ -12,7 +12,7 @@ use crate::cli::ctx::StartSwitch;
 use super::super::capacity::warn_unreadable_want;
 use super::super::{now_unix, CliError};
 use super::cause::{Cause, Halt, StoppedBy, NOT_STARTED};
-use super::eligible::{cut_by_signal, io_error, Target};
+use super::eligible::{cut_by_signal, io_error, CutBySignal, Target};
 use super::fleet::Turn;
 use super::start::{AskSeats, Start};
 use super::steps::answer_of;
@@ -382,31 +382,46 @@ fn ask_maps(passes: &mut [&mut Pass<'_>]) -> Vec<MapLine> {
             listed = answer.is_ok();
             line.land(answer);
         }
-        ask_together(passes, &mut lines, &left);
+        let maps: Vec<(usize, usize)> = left
+            .iter()
+            .map(|&map| (map, lines[map].admissible))
+            .collect();
+        for (map, answer) in ask_together(passes, &maps) {
+            lines[map].land(answer);
+        }
     }
     lines
 }
 
-/// Asks the maps at `places` at once, none of them for the seats.
-fn ask_together(passes: &[&mut Pass<'_>], lines: &mut [MapLine], places: &[usize]) {
+/// What each of `maps` answers, asked at once and none of them for the seats.
+/// `maps` holds each one's place and what it could admit; a map unasked at a
+/// signal answers that it was cut.
+fn ask_together(
+    passes: &[&mut Pass<'_>],
+    maps: &[(usize, usize)],
+) -> Vec<(usize, Result<CapacityAnswer, CliError>)> {
+    let mut answers = Vec::new();
     let mut asked = Vec::new();
     let mut commands = Vec::new();
-    for &map in places {
+    for &(map, admissible) in maps {
         if (passes[map].interrupted)() {
-            lines[map].over = Some(Halt::Interrupted.cause());
+            answers.push((map, Err(io_error(CutBySignal))));
         } else {
             asked.push(map);
-            commands.push(passes[map].capacity_probe(lines[map].admissible, AskSeats::Skip));
+            commands.push(passes[map].capacity_probe(admissible, AskSeats::Skip));
         }
     }
     // Every pass of a drive runs its commands through the same `Greenlift`.
-    let Some(&first) = asked.first() else {
-        return;
-    };
-    let ran = passes[first].greenlift.probe_all(&commands);
-    for ((map, args), ran) in asked.into_iter().zip(&commands).zip(ran) {
-        lines[map].land(answer_of(args, ran));
+    if let Some(&first) = asked.first() {
+        let ran = passes[first].greenlift.probe_all(&commands);
+        let read = commands.iter().zip(ran);
+        answers.extend(
+            asked
+                .into_iter()
+                .zip(read.map(|(args, ran)| answer_of(args, ran))),
+        );
     }
+    answers
 }
 
 impl MapLine {

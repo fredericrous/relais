@@ -50,8 +50,8 @@ impl Slots {
         self.held.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// A slot, held until it drops. The wait ends because every holder's
-    /// child is killed at its timeout.
+    /// A slot, held until it drops. Every holder's child is killed at its
+    /// timeout; one that exited leaves its slot once its pipes close.
     fn take(&self) -> Slot<'_> {
         let mut held = self.held();
         while *held >= self.limit {

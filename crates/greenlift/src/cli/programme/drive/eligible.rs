@@ -169,9 +169,21 @@ pub(super) struct Target {
     pub(super) dir: PathBuf,
 }
 
-/// Whether a map has an overdue ready ticket, the arrival of its oldest
-/// ready bumped one (f205), and whether it has a ready ticket a pass may
-/// start. Standings that cannot be read order it last and start nothing.
+/// What places a map in the round.
+#[derive(Default)]
+struct MapOrder {
+    /// It has an overdue ready ticket.
+    overdue: bool,
+    /// The arrival of its oldest ready bumped ticket (f205).
+    bumped_at: Option<u64>,
+    /// It has a ready ticket a pass may start.
+    startable: bool,
+    /// The stderr line of standings that could not be read.
+    unread: Option<String>,
+}
+
+/// The order of `programme`. Standings that cannot be read order it last and
+/// start nothing.
 fn map_order(
     gate: &greenlift_programme::programme::gitgate::Gate,
     programme: &greenlift_programme::programme::load::Programme,
@@ -179,8 +191,7 @@ fn map_order(
     (repo_name, slug): (&str, &str),
     queue: &[greenlift_programme::programme::bumps::Entry],
     (now, today): (i64, chrono::NaiveDate),
-    lines: &mut Vec<String>,
-) -> (bool, Option<u64>, bool) {
+) -> MapOrder {
     match programme.standings(gate, Some(store), waits, now) {
         Ok(standings) => {
             let ready = |id: &str| {
@@ -209,18 +220,23 @@ fn map_order(
                 })
                 .map(|entry| entry.at_ms)
                 .min();
-            let startable_any = programme.tickets.keys().any(|id| startable(id));
-            (overdue, bumped_at, startable_any)
+            MapOrder {
+                overdue,
+                bumped_at,
+                startable: programme.tickets.keys().any(|id| startable(id)),
+                unread: None,
+            }
         }
         Err(error) => {
             // A signal stopped the read, or its budget did, which the caller
             // says: neither is the map's standings being unreadable.
-            if !error.is_interrupted() && !gate.was_cut() {
-                lines.push(format!(
-                    "greenlift: {slug}: standings unread, ordered as not overdue: {error}"
-                ));
+            let is_its_own = !error.is_interrupted() && !gate.was_cut();
+            MapOrder {
+                unread: is_its_own.then(|| {
+                    format!("greenlift: {slug}: standings unread, ordered as not overdue: {error}")
+                }),
+                ..MapOrder::default()
             }
-            (false, None, false)
         }
     }
 }
@@ -300,8 +316,8 @@ pub(super) fn eligible(
     };
     let clock = RoundClock::new(&Instant::now);
     let signalled = || greenlift_core::procs::interrupt::pending().is_some();
-    let mut read = side_by_side(&repos, wall, &clock, &signalled, |repo, share, into| {
-        ordering.read_repository(&clock, &gate.budgeted(share), repo, into)
+    let mut read = side_by_side(&repos, wall, &clock, &signalled, |repo, share| {
+        ordering.read_repository(&clock, &gate.budgeted(share), repo)
     });
     for line in &read.lines {
         eprintln!("{line}");
@@ -347,7 +363,7 @@ fn side_by_side(
     wall: OrderingWall<'_>,
     clock: &RoundClock<'_>,
     signalled: &(dyn Fn() -> bool + Sync),
-    read: impl Fn(&Path, Duration, &mut RepoFound) -> RepoRead + Sync,
+    read: impl Fn(&Path, Duration) -> (RepoFound, RepoRead) + Sync,
 ) -> RepoFound {
     let stopped = AtomicBool::new(false);
     // holds-until: fewer than 24 repositories, three on each of the 8 threads,
@@ -361,8 +377,8 @@ fn side_by_side(
         let Some(share) = wall.share(clock.spent()) else {
             return Turn::Unstarted;
         };
-        let mut one = Box::<RepoFound>::default();
-        match read(repo, share, &mut one) {
+        let (mut one, ended) = read(repo, share);
+        match ended {
             RepoRead::Done => {}
             RepoRead::Cut { what } => {
                 let rest = format!("the rest of {}", repository_name(repo));
@@ -370,7 +386,7 @@ fn side_by_side(
             }
             RepoRead::Interrupted => stopped.store(true, Ordering::SeqCst),
         }
-        Turn::Read(one)
+        Turn::Read(Box::new(one))
     });
     let mut all = RepoFound::default();
     let mut unstarted = 0;
@@ -483,16 +499,15 @@ impl RoundReads<'_> {
         clock: &RoundClock<'_>,
         gate: &Gate,
         repo: &Path,
-        into: &mut RepoFound,
-    ) -> RepoRead {
+    ) -> (RepoFound, RepoRead) {
+        let mut into = RepoFound::default();
         let listed = load::programmes_of(gate, repo);
         if matches!(&listed, Err(error) if error.is_interrupted()) {
-            return RepoRead::Interrupted;
+            return (into, RepoRead::Interrupted);
         }
         if gate.was_cut() {
-            return RepoRead::Cut {
-                what: repository_name(repo),
-            };
+            let what = repository_name(repo);
+            return (into, RepoRead::Cut { what });
         }
         let listed = match listed {
             Ok(listed) => listed,
@@ -500,7 +515,7 @@ impl RoundReads<'_> {
                 into.found
                     .problems
                     .push(format!("{}: {error}", repo.display()));
-                return RepoRead::Done;
+                return (into, RepoRead::Done);
             }
         };
         if !listed.unreadable.is_empty() {
@@ -515,36 +530,34 @@ impl RoundReads<'_> {
         // prints one summary for them all.
         into.found.skipped.extend(listed.out_of_files);
         for one in listed.found {
-            match self.read_map(clock, gate, &one, into) {
+            let (map, ended) = self.read_map(clock, gate, &one);
+            into.append(map);
+            match ended {
                 RepoRead::Done => {}
-                ended @ (RepoRead::Cut { .. } | RepoRead::Interrupted) => return ended,
+                RepoRead::Cut { .. } | RepoRead::Interrupted => return (into, ended),
             }
         }
-        RepoRead::Done
+        (into, RepoRead::Done)
     }
 
-    /// The answers to order `programme` by, its stale ones read first.
+    /// The answers to order `programme` by, its stale ones read first, and the
+    /// stderr lines that read has to say.
     fn answers(
         &self,
         clock: &RoundClock<'_>,
         programme: &load::Programme,
-        lines: &mut Vec<String>,
-    ) -> Arc<Waits> {
+    ) -> (Arc<Waits>, Vec<String>) {
         let Some(releases) = self.releases.as_ref().filter(|_| has_waits(programme)) else {
-            return Arc::clone(&self.cached);
+            return (Arc::clone(&self.cached), Vec::new());
         };
         let mut releases = locked(releases);
-        clock.refreshing(|| {
+        let lines = clock.refreshing(|| {
             let source: &dyn ReleaseSource = &*releases.source;
-            lines.extend(releases::refresh_stale(
-                [programme],
-                self.state_dir,
-                source,
-                self.now,
-            ));
+            let lines = releases::refresh_stale([programme], self.state_dir, source, self.now);
             releases.answers = Arc::new(waits::load(&waits::cache_dir(self.state_dir)));
+            lines
         });
-        Arc::clone(&releases.answers)
+        (Arc::clone(&releases.answers), lines)
     }
 
     /// Reads one map and, when it is driven, gives it its row.
@@ -553,18 +566,18 @@ impl RoundReads<'_> {
         clock: &RoundClock<'_>,
         gate: &Gate,
         one: &load::Found,
-        into: &mut RepoFound,
-    ) -> RepoRead {
+    ) -> (RepoFound, RepoRead) {
+        let mut into = RepoFound::default();
         let repo_name = repository_name(&one.repo);
         let cut = || RepoRead::Cut {
             what: format!("{repo_name}/{}", one.slug),
         };
         let loaded = one.load_or_main(gate);
         if matches!(&loaded, Err(error) if error.is_interrupted()) {
-            return RepoRead::Interrupted;
+            return (into, RepoRead::Interrupted);
         }
         if gate.was_cut() {
-            return cut();
+            return (into, cut());
         }
         let programme = match loaded {
             Ok((programme, notes)) => {
@@ -576,31 +589,37 @@ impl RoundReads<'_> {
                 into.found
                     .problems
                     .push(format!("{}: {error}", one.dir().display()));
-                return RepoRead::Done;
+                return (into, RepoRead::Done);
             }
         };
         let Some(status) = programme.map.status() else {
-            return RepoRead::Done;
+            return (into, RepoRead::Done);
         };
         if !matches!(status, MapStatus::Approved | MapStatus::Standing) {
-            return RepoRead::Done;
+            return (into, RepoRead::Done);
         }
         let awaited = awaited_by(gate, self.root, &programme);
         if gate.was_cut() {
-            return cut();
+            return (into, cut());
         }
-        let answers = self.answers(clock, &programme, &mut into.lines);
-        let (overdue, bumped_at, startable) = map_order(
+        let (answers, said) = self.answers(clock, &programme);
+        into.lines.extend(said);
+        let MapOrder {
+            overdue,
+            bumped_at,
+            startable,
+            unread,
+        } = map_order(
             gate,
             &programme,
             (&self.store, &answers),
             (&repo_name, &one.slug),
             &self.queue,
             (self.now, self.today),
-            &mut into.lines,
         );
+        into.lines.extend(unread);
         if gate.was_cut() {
-            return cut();
+            return (into, cut());
         }
         into.found.awaited.extend(awaited);
         if startable {
@@ -625,7 +644,7 @@ impl RoundReads<'_> {
                 dir: one.main_dir(),
             },
         ));
-        RepoRead::Done
+        (into, RepoRead::Done)
     }
 }
 

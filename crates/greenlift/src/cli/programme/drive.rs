@@ -4000,9 +4000,9 @@ mod tests {
     }
 
     /// A `sh` that marks itself in `dir`, notes how many marks there are,
-    /// holds until `until` holds, then says `n`.
+    /// holds until `until` holds, then says `place`.
     #[cfg(unix)]
-    fn marked(dir: &Path, n: usize, until: &str) -> Command {
+    fn marked(dir: &Path, place: usize, until: &str) -> Command {
         let script = format!(
             "cd \"$1\" || exit 1\ntouch in-$2\nls | grep -c '^in-' >> seen\ntries=0\n\
              until {until}; do tries=$((tries + 1)); [ $tries -gt 2000 ] && exit 1; sleep 0.01; done\n\
@@ -4012,7 +4012,7 @@ mod tests {
         command
             .args(["-c", &script, "sh"])
             .arg(dir)
-            .arg(n.to_string());
+            .arg(place.to_string());
         command
     }
 

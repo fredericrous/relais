@@ -265,7 +265,12 @@ pub(super) fn drive_under(
         disk_floor: disk.1,
         fleet,
     };
-    read_main_ci_ahead((ci, gate), &ready_repos, &env, switch, args.dry_run);
+    let writes = if args.dry_run {
+        CacheWrites::ReadOnly
+    } else {
+        CacheWrites::Write
+    };
+    read_main_ci_ahead((ci, gate), &ready_repos, &env, switch, writes);
     let mode = if args.dry_run {
         DriveMode::DryRun
     } else {
@@ -302,7 +307,7 @@ fn read_main_ci_ahead(
     repo_dirs: &[PathBuf],
     env: &dyn Fn(&str) -> Option<String>,
     switch: &StartSwitch,
-    dry_run: bool,
+    writes: CacheWrites,
 ) {
     if repo_dirs.is_empty() {
         return;
@@ -314,11 +319,6 @@ fn read_main_ci_ahead(
     if !guard_setting(env, machine).on || switch.stopped().is_some() {
         return;
     }
-    let writes = if dry_run {
-        CacheWrites::ReadOnly
-    } else {
-        CacheWrites::Write
-    };
     ci.read_ahead(gate, repo_dirs, writes);
 }
 

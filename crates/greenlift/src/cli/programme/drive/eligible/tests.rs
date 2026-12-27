@@ -39,8 +39,11 @@ fn repos(count: usize) -> Vec<PathBuf> {
         .collect()
 }
 
-fn say(repo: &Path, into: &mut RepoFound) {
-    into.found.problems.push(repository_name(repo));
+/// A repository read whose one problem is its name.
+fn named(repo: &Path) -> RepoFound {
+    let mut found = RepoFound::default();
+    found.found.problems.push(repository_name(repo));
+    found
 }
 
 #[test]
@@ -52,10 +55,9 @@ fn two_repositories_are_in_flight_together() {
         WALL,
         &RoundClock::new(&now),
         &|| false,
-        |repo, _, into| {
+        |repo, _| {
             both.wait();
-            say(repo, into);
-            RepoRead::Done
+            (named(repo), RepoRead::Done)
         },
     );
     assert_eq!(all.found.problems, ["00", "01"]);
@@ -70,7 +72,7 @@ fn what_is_found_is_in_path_order_whichever_read_ends_first() {
         WALL,
         &RoundClock::new(&now),
         &|| false,
-        |repo, _, into| {
+        |repo, _| {
             let name = repository_name(repo);
             // The last in path order ends first.
             let turn = 2 - name.parse::<usize>().expect("a number");
@@ -79,7 +81,7 @@ fn what_is_found_is_in_path_order_whichever_read_ends_first() {
                 assert!(Instant::now() < deadline, "not read side by side");
                 std::thread::yield_now();
             }
-            say(repo, into);
+            let mut into = named(repo);
             into.lines.push(name.clone());
             into.rows.push((
                 (true, 0),
@@ -93,7 +95,7 @@ fn what_is_found_is_in_path_order_whichever_read_ends_first() {
                 },
             ));
             ended.fetch_add(1, Ordering::SeqCst);
-            RepoRead::Cut { what: name }
+            (into, RepoRead::Cut { what: name })
         },
     );
     let order = ["00", "01", "02"];
@@ -115,13 +117,12 @@ fn a_spent_wall_counts_every_repository_not_started() {
         WALL,
         &RoundClock::new(&now),
         &|| false,
-        |repo, _, into| {
+        |repo, _| {
             if eight.wait().is_leader() {
                 time.pass(10);
             }
             eight.wait();
-            say(repo, into);
-            RepoRead::Done
+            (named(repo), RepoRead::Done)
         },
     );
     assert_eq!(all.found.problems.len(), 8);
@@ -134,15 +135,14 @@ fn a_refresh_longer_than_the_wall_leaves_none_unstarted() {
     let now = || time.now();
     let clock = RoundClock::new(&now);
     let refreshed = AtomicBool::new(false);
-    let all = side_by_side(&repos(20), WALL, &clock, &|| false, |repo, _, into| {
+    let all = side_by_side(&repos(20), WALL, &clock, &|| false, |repo, _| {
         if !refreshed.swap(true, Ordering::SeqCst) {
             clock.refreshing(|| {
                 time.pass(60);
                 assert_eq!(clock.spent(), Duration::ZERO, "one still running");
             });
         }
-        say(repo, into);
-        RepoRead::Done
+        (named(repo), RepoRead::Done)
     });
     assert_eq!(all.found.problems.len(), 20);
     assert_eq!(all.found.cut, []);
@@ -159,13 +159,12 @@ fn a_signal_starts_no_further_repository_and_what_was_read_is_kept() {
         WALL,
         &RoundClock::new(&now),
         &|| signal.load(Ordering::SeqCst),
-        |repo, _, into| {
+        |repo, _| {
             if eight.wait().is_leader() {
                 signal.store(true, Ordering::SeqCst);
             }
             eight.wait();
-            say(repo, into);
-            RepoRead::Done
+            (named(repo), RepoRead::Done)
         },
     );
     assert_eq!(all.found.problems.len(), 8);
@@ -182,11 +181,10 @@ fn an_interrupted_read_starts_no_further_repository() {
         WALL,
         &RoundClock::new(&now),
         &|| false,
-        |repo, _, into| {
+        |repo, _| {
             started.fetch_add(1, Ordering::SeqCst);
             eight.wait();
-            say(repo, into);
-            RepoRead::Interrupted
+            (named(repo), RepoRead::Interrupted)
         },
     );
     assert_eq!(started.load(Ordering::SeqCst), 8);

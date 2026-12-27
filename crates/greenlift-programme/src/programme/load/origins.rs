@@ -108,7 +108,7 @@ pub(super) fn read_origins(gate: &Gate, root: &Path) -> Result<Origins, Programm
             }
             // No remote of that name.
             Ended::Exited(2) => {}
-            _ => {
+            Ended::Exited(_) | Ended::TimedOut | Ended::Cancelled | Ended::Signalled => {
                 let why = telling_line(&output.stderr).unwrap_or_else(|| output.ended.describe());
                 let git_dir = shell_quote(&checkout.join(".git").display().to_string());
                 origins.unread.push(format!(

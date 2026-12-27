@@ -6,7 +6,7 @@
 //! fake `Greenlift`. Every wait of the real reader is bounded in `ci_gh.rs`.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::SystemTime;
@@ -198,12 +198,13 @@ impl MainCi for GhMainCi {
 
     fn read_ahead(&self, gate: &Gate, repo_dirs: &[PathBuf], writes: CacheWrites) {
         // A directory git cannot name is left to `verdict`, which says why.
-        let repos: BTreeMap<String, RepoRef> =
-            par_map(repo_dirs, |dir| self.repo_of(gate, dir).ok())
-                .into_iter()
-                .flatten()
-                .map(|repo| (repo_key(&repo), repo))
-                .collect();
+        // Several maps of one repository name its directory once.
+        let dirs: Vec<&PathBuf> = BTreeSet::from_iter(repo_dirs).into_iter().collect();
+        let repos: BTreeMap<String, RepoRef> = par_map(&dirs, |dir| self.repo_of(gate, dir).ok())
+            .into_iter()
+            .flatten()
+            .map(|repo| (repo_key(&repo), repo))
+            .collect();
         let repos: Vec<RepoRef> = repos.into_values().collect();
         par_map(&repos, |repo| self.verdict_of(repo, writes));
     }
@@ -479,6 +480,9 @@ mod tests {
         verdicts: RefCell<BTreeMap<String, Verdict>>,
         repair: RefCell<Option<String>>,
         reads: RefCell<Vec<(String, CacheWrites)>>,
+        /// The repositories of each read ahead, and how many verdicts had been
+        /// read before it.
+        ahead: RefCell<Vec<(Vec<String>, usize)>>,
         repair_asks: Cell<usize>,
         /// What git says instead of answering the repair look-up.
         repair_error: Cell<Option<&'static str>>,
@@ -508,6 +512,7 @@ mod tests {
                 verdicts: RefCell::new(BTreeMap::from([("alpha".to_string(), alpha)])),
                 repair: RefCell::new(None),
                 reads: RefCell::new(Vec::new()),
+                ahead: RefCell::new(Vec::new()),
                 repair_asks: Cell::new(0),
                 repair_error: Cell::new(None),
                 key_error: Cell::new(None),
@@ -522,6 +527,15 @@ mod tests {
     }
 
     impl MainCi for FakeCi {
+        fn read_ahead(&self, _: &Gate, repo_dirs: &[PathBuf], _: CacheWrites) {
+            let names = repo_dirs
+                .iter()
+                .map(|dir| dir.file_name().unwrap().to_string_lossy().into_owned());
+            self.ahead
+                .borrow_mut()
+                .push((names.collect(), self.reads.borrow().len()));
+        }
+
         fn verdict(&self, _: &Gate, repo_dir: &Path, writes: CacheWrites) -> Verdict {
             if self.signal_in.get() == Some(SignalIn::Verdict) {
                 self.signalled.set(true);
@@ -866,6 +880,15 @@ mod tests {
     }
 
     #[test]
+    fn a_pass_reads_its_repositories_ahead_of_the_first_verdict() {
+        let mut harness = Harness::new("mr-ahead", Verdict::Green);
+        harness.pass(&["t1", "t2", "t5"], false, 0);
+        let both = vec!["alpha".to_string(), "beta".to_string()];
+        assert_eq!(*harness.ci.ahead.borrow(), [(both, 0)]);
+        assert_eq!(harness.ci.reads.borrow().len(), 2);
+    }
+
+    #[test]
     fn the_guard_off_reads_nothing_and_launches_onto_red() {
         let mut harness = Harness::new("mr-off", red(&[JOB]));
         harness.env = Some("off");
@@ -873,6 +896,7 @@ mod tests {
         harness.pass(&["t1", "t2"], false, 1);
         assert_eq!(done.ready, ["t1", "t2"]);
         assert!(harness.ci.reads.borrow().is_empty());
+        assert!(harness.ci.ahead.borrow().is_empty());
         assert!(harness.jsonl().is_empty());
         let log = harness.pass_log();
         assert_eq!(log.matches("main-red guard off (env)").count(), 1, "{log}");
