@@ -161,6 +161,13 @@ suites 858 and 392 passed, 0 failed, on the rebased tree).
   needles, one page per day for judged holds, whole reason on both pages,
   demand 0 after the last ready ticket is bounced, handoff line.
 
+## Implementation review
+
+- implementation-review: approve on the pushed tree, after two round-1 passes and their deltas; findings fixed. ~900k tokens.
+- backend: approve. lang:rust: approve. unix: approve. tui: approve, two lows left deliberate. ~900k tokens.
+- deliberate: `rearm --held` on a released ticket with no holds keeps its old wording; the `next:` line precedes its error.
+- deliberate: the digest names a bounced ticket without the command (the page has it); the store-read error is flattened.
+
 ## Outcome
 
 Both phases landed in one commit. relais run `run-66398488c59f3-8019` wrote
