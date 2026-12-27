@@ -569,7 +569,7 @@ fn reset_notional(
     limit: i64,
     now: chrono::DateTime<chrono::Utc>,
 ) -> std::io::Result<()> {
-    let mut stored = budget::read_state(state_dir);
+    let stored = budget::read_state(state_dir);
     // Spend unread: the recorded day total, and no window figure, so the
     // stored window step holds rather than reading as zero.
     let spend = spend.cloned().unwrap_or_else(|| Spend {
@@ -584,7 +584,7 @@ fn reset_notional(
         estimate_micros: 0,
         window_micros: None,
     });
-    measure_day_afresh(&mut stored, day);
+    let stored = without_day_step(stored, day);
     let notional = step_notional(
         state_dir,
         deployment,
@@ -602,13 +602,15 @@ fn reset_notional(
     Ok(())
 }
 
-/// Forgets `day`'s week part, so the next measure sets it against the new
-/// figure and can lower it.
-fn measure_day_afresh(stored: &mut budget::Stored, day: &str) {
-    if let budget::Stored::Read(state) = stored {
-        if state.day == day {
-            state.day_step = Some(budget::Step::Normal);
-        }
+/// The record without `day`'s week part, so the next measure sets it against
+/// the new figure and can lower it.
+fn without_day_step(stored: budget::Stored, day: &str) -> budget::Stored {
+    match stored {
+        budget::Stored::Read(state) if state.day == day => budget::Stored::Read(budget::State {
+            day_step: Some(budget::Step::Normal),
+            ..state
+        }),
+        other => other,
     }
 }
 
@@ -1205,15 +1207,15 @@ fn tick_measured(
             }
         });
         if let Some(windows) = deployment.windows {
-            let mut stored = budget::read_state(state_dir);
+            let stored = budget::read_state(state_dir);
             let raised =
                 lifted.filter(|lift| budget::raised_from(&stored, &spend.day, *lift).is_some());
-            let ceiling = match raised {
-                Some(lift) => {
-                    measure_day_afresh(&mut stored, &spend.day);
-                    Ceiling::Reset(lift.micros())
-                }
-                None => ceiling.into(),
+            let (stored, ceiling) = match raised {
+                Some(lift) => (
+                    without_day_step(stored, &spend.day),
+                    Ceiling::Reset(lift.micros()),
+                ),
+                None => (stored, ceiling.into()),
             };
             if let Err(error) =
                 step_notional(state_dir, deployment, windows, spend, ceiling, now, stored)
@@ -1340,7 +1342,7 @@ fn step_budget(
         ..budget::State::default()
     };
     if let Err(error) = budget::write_state(state_dir, &state) {
-        eprintln!("greenlift: could not write budget.json: {error}");
+        eprintln!("greenlift: could not write budget.json: {error}; the step is not saved, the next tick tries again");
     }
 }
 
@@ -1360,7 +1362,8 @@ enum Ceiling {
     Pace,
     /// A lift's ceiling replaces the share.
     Lift(i64),
-    /// A person's new ceiling, set now: a fall is that figure's.
+    /// A new ceiling, from `start` here or a peer's raise: a fall is that
+    /// figure's.
     Reset(i64),
 }
 
@@ -1570,7 +1573,7 @@ mod tests {
             &switch,
             &deployment(budget::Billing::Notional),
             &spend,
-            budget::Figure::Own(0),
+            budget::Figure::Own(deployment(budget::Billing::Notional).budget_micros),
             now,
         );
     }
@@ -2450,6 +2453,24 @@ mod tests {
         assert_eq!(record_of(&homelab), before);
         fleet_tick(&homelab, &switch, &billed, 90_000_000);
         assert_eq!(record_of(&homelab).step, budget::Step::Normal);
+    }
+
+    #[test]
+    fn a_subscription_start_for_every_day_leaves_the_record() {
+        let primary = FakeState::new();
+        let homelab = greenlift_core::test_support::short_temp_dir("fleet-reset-sub-every");
+        let subscription = subscription_of_100();
+        fleet_tick(
+            &homelab,
+            &fleet_of(&primary, "homelab"),
+            &subscription,
+            90_000_000,
+        );
+        let before = record_of(&homelab);
+        let own = fleet_of(&primary, "homelab");
+        let every_day = NewCeiling::EveryDay(1_000_000_000);
+        start_with(&homelab, own, every_day, &subscription, 90_000_000).expect("start");
+        assert_eq!(record_of(&homelab), before);
     }
 
     #[test]
