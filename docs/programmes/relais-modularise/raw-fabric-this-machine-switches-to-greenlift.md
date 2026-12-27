@@ -37,3 +37,59 @@ Before the commands above: copy the state and config directories (`~/.local/stat
 ## Runbook from urban-timber
 
 The tap formula `greenlift` (from `packaging/homebrew/greenlift.rb`) is published by the release and conflicts with `relais`, so `brew uninstall relais` comes before `brew install`, and `relais orchestrator stop` before both. It installs `greenlift` and a copy named `relais`. The tap writes no `formula_renames.json` entry and keeps `Formula/relais.rb`, so no machine switches early. After `greenlift migrate`, in `fredericrous/homebrew-tap`: add `"relais": "greenlift"` to `formula_renames.json`, remove `Formula/relais.rb`, and check that `brew update && brew upgrade` takes an installed relais to greenlift on seeded state. Until then `brew install fredericrous/tap/greenlift` on another machine with relais installed refuses, naming the conflict.
+
+## Checked on this machine, 2026-12-27
+
+This section replaces the command block and both runbooks above where they differ.
+Nothing was switched.
+
+**Not ready yet.** Three things make the charted commands fail:
+
+1. The dotfiles template still writes relais. `dot_claude/settings.json.tmpl` on
+   dotfiles `origin/main` writes seven `/usr/local/bin/relais hook` entries,
+   `relais@relais-local` and the `relais-local` marketplace path, so
+   `chezmoi apply` writes them back after `greenlift install`. Its
+   `private_dot_config/git/config.tmpl` already follows the machine (`lstat` of
+   `~/.local/state/relais`); the settings template needs the same switch.
+2. The live chezmoi checkout is behind and on a side branch
+   ([weary-stork](../follow-ups/weary-stork-bring-live-chezmoi-checkout-to-main.md),
+   open). A full apply from it would also delete live configuration
+   ([nutmeg-vessel](../follow-ups/nutmeg-vessel-reconcile-dotfiles-source-with-live-machine-conf.md),
+   open). Do not run `chezmoi apply` until both and point 1 are closed.
+3. `~/.local/state/greenlift` already exists (`drive/` locks and a
+   `ledger.sqlite` written 2026-12-26 22:40; the writer was not identified).
+   `greenlift migrate` refuses while it does.
+
+Then, from a plain shell with every Claude Code session closed:
+
+```bash
+relais orchestrator stop
+relais slots          # repeat until ticket sessions and event runs both read 0
+brew update           # the local tap predates Formula/greenlift.rb
+cp -a ~/.local/state/relais ~/relais-state.bak && cp -a ~/.config/relais ~/relais-config.bak
+brew uninstall fredericrous/tap/relais && brew install fredericrous/tap/greenlift
+mv ~/.local/state/greenlift ~/greenlift-stray.bak   # only if it exists
+greenlift migrate --dry-run
+greenlift migrate
+greenlift install --claude --hooks --user           # preview
+greenlift install --claude --hooks --user --write   # without flags it installs nothing for the user
+chezmoi diff          # read it, then:
+chezmoi apply
+grep -c 'relais hook' ~/.claude/settings.json       # must print 0
+greenlift orchestrator start
+greenlift doctor
+```
+
+No sudo is needed: `/usr/local/bin/relais` is a Homebrew symlink. The state
+directory is 1.8 GB, with 54 GB free. grh 0.16.21 and its sweep and retro
+copies are already in place.
+
+After the switch, in this order:
+
+- `greenlift trust show`, and `greenlift trust grant` if it asks. Then move the
+  `[[risk]]` paths in `relais.toml` from `crates/relais/src/{adapter,coordinator}/**`,
+  which no longer exist, to `crates/greenlift/src/{adapter,coordinator}/**`.
+  Until then those directories get no required review.
+- In `fredericrous/homebrew-tap`: add `"relais": "greenlift"` to
+  `formula_renames.json`, remove `Formula/relais.rb`, and check that
+  `brew update && brew upgrade` takes a seeded relais install to greenlift.
