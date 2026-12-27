@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/elite-wizard-a-drive-round-takes-under-120-s
 repos: [relais]
 adrs: []
@@ -11,7 +11,7 @@ plan-id: p-01MAW24S9TYM393SXPV9XV0F6G
 ## Review panel
 
 👉 **Decide:** none — approved by the programme's approval (ticket session, ADR-0080).
-📍 relais · 7 phases · next: Phase 6. Panel: backend, lang:rust, tui, unix (sonnet), then again on the amendment.
+📍 relais · 7 phases · next: none, all done. Panel: backend, lang:rust, tui, unix (sonnet), then again on the amendment.
 **Changed by review:** cut reads are never cached; budgeted gates share permits but keep their own clock; a disputed free-place count is asked again alone.
 **Verdicts:** first body approved; each amendment: 4 approve-with-changes, then approvals, backend last with low findings carried; 7 carried, 3 rejected; words 907 → 2500 (three phases added, each after a measure over the target).
 📄 Full reviews: [reviews](2026-12-27-drive-round-under-two-minutes.reviews.md)
@@ -164,30 +164,30 @@ in all; the main thread sleeps in a poll loop 81 % of the time.
 
 ## Phases
 
-- [ ] Phase 1 — main CI remembered and read several at once:
+- [x] Phase 1 — main CI remembered and read several at once:
   `crates/greenlift/src/cli/programme/drive/main_red.rs`,
   `crates/greenlift/src/cli/programme/drive/main_red/guard.rs`,
   `crates/greenlift/src/cli/programme/drive/eligible.rs`,
   `crates/greenlift/src/cli/programme/drive/tick.rs`,
   `crates/greenlift-programme/src/programme/main_ci.rs`
-- [ ] Phase 2 — a child's end wakes its waiter:
+- [x] Phase 2 — a child's end wakes its waiter:
   `crates/greenlift-core/src/procs.rs`
-- [ ] Phase 3 — fewer git reads:
+- [x] Phase 3 — fewer git reads:
   `crates/greenlift-programme/src/programme/load/source.rs`,
   `crates/greenlift-programme/src/programme/load/git.rs`,
   `crates/greenlift-programme/src/programme/load.rs`,
   `crates/greenlift-programme/src/programme/gitgate.rs`
-- [ ] Phase 4 — the ordering reads repositories side by side (amendment):
+- [x] Phase 4 — the ordering reads repositories side by side (amendment):
   `crates/greenlift/src/cli/programme/drive/eligible.rs`,
   `crates/greenlift-programme/src/programme/gitgate.rs`,
   `crates/greenlift-programme/src/programme/par.rs`
-- [ ] Phase 5 — capacity children at once, a repository's name once (amendment):
+- [x] Phase 5 — capacity children at once, a repository's name once (amendment):
   `crates/greenlift/src/cli/programme/drive.rs`,
   `crates/greenlift/src/cli/programme/drive/queue.rs`,
   `crates/greenlift/src/cli/programme/drive/start.rs`,
   `crates/greenlift/src/cli/programme/drive/steps.rs`,
   `crates/greenlift/src/cli/programme/drive/main_red.rs`
-- [ ] Phase 6 — independent reads together (second amendment):
+- [x] Phase 6 — independent reads together (second amendment):
   `crates/greenlift-programme/src/programme/main_ci.rs`,
   `crates/greenlift/src/cli/programme/ci_gh.rs`,
   `crates/greenlift/src/cli/programme/drive/main_red.rs`,
@@ -198,7 +198,7 @@ in all; the main thread sleeps in a poll loop 81 % of the time.
   `crates/greenlift-programme/src/programme/par.rs`; the `holds-until` note on
   serial origin reads goes, and the tests' out-of-files switch moves from a
   thread-local to the `Gate`, where worker threads see it
-- [ ] Phase 7 — measure, release note and Resolution:
+- [x] Phase 7 — measure, release note and Resolution:
   `changes/drive-round-under-two-minutes.md`,
   `docs/programmes/fleet-orchestrator/elite-wizard-a-drive-round-takes-under-120-s.md`
 
@@ -228,19 +228,26 @@ in all; the main thread sleeps in a poll loop 81 % of the time.
   probes running (1 today), and up to 16 `gh` reads with no timeout left to end
   them; accepted, as they write only by rename or not at all.
 
+- 2026-12-27 — two end-to-end tests stated the serial order and changed with it: a
+  spent wall now takes 24 hung repositories, three for each of the 8 threads, to
+  leave one unread; and at a SIGTERM during the capacity ask, the second map's
+  probe may have started, since both are asked together.
+- 2026-12-27 — the test-only spawn probe lives in `gitgate.rs`'s trailing tests
+  module, because the module gates read what follows the first test item as tests.
+
 ## Verification
 
 - Phase 1: unit tests with a counting `gh` shim: two passes on one repository
   ask once on a dry run; an interrupted read is asked again and leaves the
   cache file byte-identical; a file hit expires at its file's own time; two
-  repositories are in flight together → (pending)
+  repositories are in flight together → 652 unit tests of the `greenlift` binary pass, `main_red/read_tests.rs` included; `a_round_reads_the_main_ci_of_two_repositories_at_once` passes through the binary
 - Phase 2: the poll's first tick and cap are parameters of the wait; with both
   at 30 s a child that exits after 10 ms returns in under 10 s; one that closes
   its pipes and sleeps is killed at the wall after a bounded number of polls;
-  and the existing `procs` tests → (pending)
+  and the existing `procs` tests → relais run `run-6639f592a6b6c-16fde` accepted, its suite included
 - Phase 3: `Gate::spawned` counts: one call for the default branch, one for a
   common directory asked through a gate and its budgeted gate, one for a hold day asked twice; dangling,
-  absent and non-symbolic `origin/HEAD`, and a ref naming a missing object → (pending)
+  absent and non-symbolic `origin/HEAD`, and a ref naming a missing object → relais run `run-6639f599d2bf5-40ff` accepted, its suite included
 - Phase 4: with a counting reader, two repositories are in flight together; the
   targets, problems and cuts come in path order whichever read ends first; a
   spent wall counts every repository not started; a refresh longer than the
@@ -249,14 +256,14 @@ in all; the main thread sleeps in a poll loop 81 % of the time.
   together than the limit, and a retry on one waits for the others'; a gate's
   busy time stops when its own last process ends while another gate's still
   runs; the
-  existing ordering tests → (pending)
+  existing ordering tests → 652 unit tests pass, `eligible/tests.rs` included; `programme_drive` passes, 91 tests
 - Phase 5: a fake that records its probes: ticket maps are all answered before
   a standing one is asked, the seats are listed once, answers land on their own
   map, answers that disagree on `free` are settled by one ask made alone; the
   helper behind the real `probe_all`, given plain `Command`s, runs two together
   and never more than 4; after a signal no further probe starts and unasked
   maps read as interrupted; a second ask of a directory's name starts no git,
-  one after an error does → (pending)
+  one after an error does → 652 unit tests pass, the `queue.rs` and `drive.rs` probes tests included
 - Phase 6: with counting shims, two job reads of one repository are in flight
   together, never more than 16 over two repositories, and none starts after a
   signal, one that waited for a slot included; a red run still walks back and
@@ -265,12 +272,20 @@ in all; the main thread sleeps in a poll loop 81 % of the time.
   included; two origin reads are in flight together, origins and unread lines
   come in path order and the first failing path's error is returned; `resolve`
   has origin's view and `status` in flight together, starts `HEAD` only after
-  `status` ends, gives the same choice, and origin's error first → (pending)
+  `status` ends, gives the same choice, and origin's error first → the whole workspace suite on the final tree: 5622 tests pass; 5 Ctrl-C tests failed because the background shell ignored SIGINT, and pass with it restored
 - Phase 7: the round, before and after back to back on one copy of the state
   directory with release binaries, its `orchestrator/main-ci` emptied before
   each run, load stated: under 120 s at a mean load of 10 or less (a run above that is
   reported, and repeated for the verdict), the same stdout and stderr lines in the
   same order but for ids and times, the profile outside git, and the time to the first
-  pass line → (pending)
+  pass line → 88 s at a mean load of 8.8 and 83 s at 7.2, against 375 s at 10.0 and 419 s at 15.8 before; 128 stdout lines in the same order, differing only in pids and minutes, and the same stderr; the profile is in the ticket. Lines print once the round ends, so the first pass line comes with the last
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes, then on the delta the same with one finding left, this closing record. Six findings fixed.
+- backend (sonnet): approve-with-changes, then approve; tests added for both reads ahead.
+- lang:rust (sonnet): approve-with-changes, then approve; directories asked once.
+- unix (sonnet): approve.
+- 252k, 141k, 127k and 88k tokens in round 1; 92k, 39k and 42k on the delta.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=4e253c1b7bb2 -->
