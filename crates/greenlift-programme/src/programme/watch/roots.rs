@@ -157,11 +157,21 @@ pub struct StuckRelay {
     /// The `next:` line it could not submit.
     pub prompt: String,
     pub cwd: Option<String>,
+    /// The session the relay's `/clear` left the same process under, when
+    /// the failure came after the clear: a log names its arming id, which a
+    /// live process no longer carries once cleared.
+    pub successor: Option<String>,
 }
+
+/// The clear-relay log format whose `successor` this reader knows
+/// (greenbelay `docs/rules.md`, ADR-0088): a line of another version, or
+/// with none, is read as before and its `successor` ignored.
+const RELAY_LOG_VERSION: u64 = 1;
 
 /// The stuck relay a clear-relay log shows: its last event is a `failure`
 /// that carries a prompt. A later `arm`, `clear`, `submit` or `disarm`
-/// means the relay moved on. Lines that do not parse are skipped.
+/// (`moved-on` included) means the relay moved on. Lines that do not parse
+/// are skipped.
 pub fn stuck(log: &str) -> Option<StuckRelay> {
     let last = log
         .lines()
@@ -186,6 +196,14 @@ pub fn stuck(log: &str) -> Option<StuckRelay> {
         cwd: last
             .get("cwd")
             .and_then(serde_json::Value::as_str)
+            .map(str::to_string),
+        successor: last
+            .get("v")
+            .and_then(serde_json::Value::as_u64)
+            .filter(|version| *version == RELAY_LOG_VERSION)
+            .and_then(|_| last.get("successor"))
+            .and_then(serde_json::Value::as_str)
+            .filter(|successor| super::is_uuid(successor))
             .map(str::to_string),
     })
 }
@@ -497,7 +515,8 @@ mod tests {
             Some(StuckRelay {
                 time_ms: 2,
                 prompt: "do x".into(),
-                cwd: Some("/w".into())
+                cwd: Some("/w".into()),
+                successor: None,
             })
         );
         assert_eq!(stuck(&format!("{arm}\n{failure}\n{arm}\n")), None);
@@ -513,6 +532,43 @@ mod tests {
         let no_prompt = r#"{"event":"failure","time":2}"#;
         assert_eq!(stuck(no_prompt), None);
         assert_eq!(stuck(""), None);
+    }
+
+    #[test]
+    fn a_failure_names_its_successor_only_at_the_log_version_and_as_a_uuid() {
+        const NEXT: &str = "0459698b-7a7e-4b36-b465-3056b087efd4";
+        let failure = |extra: &str| {
+            format!(
+                r#"{{"event":"failure","failure":{{"kind":"threw"}},"prompt":"/loop x","time":2{extra}}}"#
+            )
+        };
+        let successor = |line: String| stuck(&line).and_then(|relay| relay.successor);
+        assert_eq!(
+            successor(failure(&format!(r#","v":1,"successor":"{NEXT}""#))).as_deref(),
+            Some(NEXT)
+        );
+        assert_eq!(
+            successor(failure(&format!(r#","successor":"{NEXT}""#))),
+            None,
+            "no version"
+        );
+        assert_eq!(
+            successor(failure(&format!(r#","v":2,"successor":"{NEXT}""#))),
+            None,
+            "unknown version"
+        );
+        assert_eq!(
+            successor(failure(r#","v":1,"successor":"s2""#)),
+            None,
+            "not a uuid"
+        );
+        assert_eq!(successor(failure(r#","v":1"#)), None, "before the clear");
+        let settled = format!(
+            "{}\n{}\n",
+            failure(&format!(r#","v":1,"successor":"{NEXT}""#)),
+            r#"{"v":1,"event":"disarm","cause":"moved-on","time":3}"#
+        );
+        assert_eq!(stuck(&settled), None, "a moved-on disarm settles it");
     }
 
     #[test]

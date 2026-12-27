@@ -1,0 +1,1 @@
+The root watch no longer starts a fresh session for a stuck clear-relay whose cleared session is still the person's live, attached one: it reads the `successor` id that clear-relay 0.5.0 logs (`v: 1` lines only), since a `/clear` gives the live process a new id the log does not name (follow-ups sheer-moth).

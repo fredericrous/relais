@@ -1115,6 +1115,43 @@ impl World {
         .expect("relay log");
     }
 
+    /// A clear-relay log whose cycle failed after its `/clear`, naming the
+    /// session the clear left the process under.
+    fn stuck_relay_after_clear(&self, session: &str, prompt: &str, successor: &str) {
+        let dir = self.root.join("xdg/greenbelay/clear-relay");
+        std::fs::create_dir_all(&dir).expect("relay dir");
+        let ms = now() * 1000;
+        let arm =
+            serde_json::json!({"v": 1, "event": "arm", "session": session, "time": ms - 10_000});
+        let clear = serde_json::json!({
+            "v": 1, "event": "clear", "successor": successor, "session": session, "time": ms - 5_000,
+        });
+        let failure = serde_json::json!({
+            "v": 1, "event": "failure", "failure": {"kind": "threw"}, "prompt": prompt,
+            "successor": successor, "session": session, "cwd": self.root.join("alpha"), "time": ms,
+        });
+        std::fs::write(
+            dir.join(format!("{session}.jsonl")),
+            format!("{arm}\n{clear}\n{failure}\n"),
+        )
+        .expect("relay log");
+    }
+
+    /// A live process, this test's own, registered as the person's
+    /// interactive session `session`.
+    fn register_live_cli(&self, session: &str) {
+        let pid = std::process::id();
+        let doc = serde_json::json!({
+            "pid": pid, "sessionId": session, "peerProtocol": 1, "startedAt": 1,
+            "cwd": self.root.join("alpha"), "entrypoint": "cli", "kind": "interactive",
+        });
+        std::fs::write(
+            self.config.join("sessions").join(format!("{pid}.json")),
+            doc.to_string(),
+        )
+        .expect("register");
+    }
+
     fn roots_json(&self) -> Vec<Value> {
         let text =
             std::fs::read_to_string(self.watch_dir().join("roots.json")).expect("roots.json");
@@ -1223,6 +1260,30 @@ fn a_stuck_relay_starts_one_fresh_session_and_a_drive_line_none() {
     let store =
         std::fs::read_to_string(world.state.join("drive/_roots/events.json")).expect("root store");
     assert!(store.contains(&format!("relay:{relay}:")), "{store}");
+}
+
+#[test]
+fn a_stuck_relay_whose_successor_is_the_persons_live_session_starts_nothing() {
+    let world = World::new("root-relay-successor");
+    let cleared = &session_id("root-relay-cleared");
+    let successor = &session_id("root-relay-successor-live");
+    let orphan = &session_id("root-relay-orphan");
+    let gone = &session_id("root-relay-successor-gone");
+    world.stuck_relay_after_clear(cleared, "/loop babysit", successor);
+    world.stuck_relay_after_clear(orphan, "/loop babysit", gone);
+    world.register_live_cli(successor);
+
+    let (out, _) = world.watch_all(&["--end-dead", "--resume"], None);
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(!stderr.contains(&format!("relay {cleared}")), "{stderr}");
+    assert!(
+        stderr.contains(&format!("relayed {orphan}: fresh session ")),
+        "a successor nowhere live still relays: {stderr}"
+    );
+    let runs = world.fake_runs(1);
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    assert_eq!(runs[0][2], "/loop babysit");
 }
 
 #[test]
