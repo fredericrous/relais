@@ -27,9 +27,10 @@ use greenlift_programme::programme::orchestrator;
 use greenlift_programme::programme::place::{self, StartPlace};
 use greenlift_programme::programme::start_order::{self, Candidate, ReadyFacts, Room};
 use greenlift_programme::programme::wants::Wants;
-use greenlift_programme::programme::worktree_budget::Budget;
+use greenlift_programme::programme::worktree_budget::{Budget, Charge, Named};
 use serde_json::json;
 use std::any::Any;
+use std::collections::BTreeMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 
@@ -317,6 +318,7 @@ pub(super) fn start_in_order(
         cluster_starts: 0,
         shut: view.load.shut().is_some(),
         said: Vec::new(),
+        elsewhere: BTreeMap::new(),
         shared: fleet.shared_host().is_some(),
         peers,
     };
@@ -462,10 +464,21 @@ struct Walk {
     shut: bool,
     /// The start lines, each with its map's place.
     said: Vec<(usize, String)>,
+    /// By claim key, the repositories that tickets of another repository's
+    /// map were charged to.
+    elsewhere: BTreeMap<String, Taken>,
     /// The command runs under a shared primary.
     shared: bool,
     /// The fresh peers' seats, consumed as tickets are left to them.
     peers: PeerSeats,
+}
+
+/// One named repository's budget over the walk.
+struct Taken {
+    /// What it allowed when the walk first read it.
+    first: usize,
+    /// The walk's starts charged to it.
+    started: usize,
 }
 
 impl Walk {
@@ -508,29 +521,39 @@ impl Walk {
         let place = match pass.turn_of(&one.id, self.seats, &mut self.peers) {
             Turn::Start(place) => place,
             Turn::Waits(cause) => {
-                let kept = &mut self.lines[one.map].kept_back;
-                let count = kept.as_ref().map_or(0, |(count, _)| *count);
-                *kept = Some((count.saturating_add(1), cause));
+                self.keep_back(one.map, cause);
                 return;
             }
         };
         if self.lines[one.map].over.is_some() {
             return;
         }
+        let mut charged = Vec::new();
         if place == StartPlace::Mac {
             if self.mac_full() || !self.room.admits(one) {
                 return;
             }
-            let line = &mut self.lines[one.map];
-            if line.mac_over.is_some() {
-                return;
-            }
-            if !pass.has_worktree_room(line.budget.as_ref()) {
-                line.mac_over = Some(Cause::new(
-                    Reason::WorktreeBudget,
-                    "worktree budget full; see greenlift programme reap --all --dry-run",
-                ));
-                return;
+            match pass.charged(&one.id) {
+                Charge::Own => {
+                    let line = &mut self.lines[one.map];
+                    if line.mac_over.is_some() {
+                        return;
+                    }
+                    if !pass.has_worktree_room(line.budget.as_ref()) {
+                        line.mac_over = Some(Cause::new(
+                            Reason::WorktreeBudget,
+                            "worktree budget full; see greenlift programme reap --all --dry-run",
+                        ));
+                        return;
+                    }
+                }
+                Charge::Elsewhere(named) => {
+                    if let Some(full) = self.full_of(pass, &named) {
+                        self.hold_for(pass, one, &full);
+                        return;
+                    }
+                    charged = named;
+                }
             }
         }
         let before = pass.report.lines.len();
@@ -539,7 +562,15 @@ impl Walk {
             .launched
             .saturating_add(self.cluster_starts)
             .saturating_add(1);
-        match pass.start_candidate(one, &self.room, place, order) {
+        let started = pass.start_candidate(one, &self.room, place, order);
+        if matches!(started, Ok(Start::Launched | Start::Unconfirmed)) {
+            for named in &charged {
+                if let Some(taken) = self.elsewhere.get_mut(&named.repo_key) {
+                    taken.started += 1;
+                }
+            }
+        }
+        match started {
             Ok(Start::Launched) => self.take(place),
             // It took no place: the next ticket gets its turn.
             Ok(Start::Skipped | Start::Unstarted) => {}
@@ -567,6 +598,40 @@ impl Walk {
         let new = pass.report.walked(before);
         self.said
             .extend(new.into_iter().map(|text| (one.map, text)));
+    }
+
+    /// The first of `named` with no worktree left for this walk.
+    fn full_of(&mut self, pass: &mut Pass<'_>, named: &[Named]) -> Option<String> {
+        named.iter().find_map(|one| {
+            let budget = pass.budget_of(&one.name)?;
+            let taken = self.elsewhere.entry(one.repo_key.clone()).or_insert(Taken {
+                first: budget.allowed,
+                started: 0,
+            });
+            (taken.started >= taken.first || budget.allowed == 0).then(|| one.name.clone())
+        })
+    }
+
+    /// Keeps one ticket back for the budget of `full`. The map says one wait
+    /// cause, so each such ticket gets its own line.
+    fn hold_for(&mut self, pass: &mut Pass<'_>, one: &Candidate, full: &str) {
+        let text = format!("worktree budget ({full} allows 0)");
+        self.keep_back(one.map, Cause::new(Reason::WorktreeBudget, &text));
+        let before = pass.report.lines.len();
+        pass.report.say(format!(
+            "skipped {}: {text}; see greenlift programme reap --all --dry-run",
+            one.id
+        ));
+        let new = pass.report.walked(before);
+        self.said
+            .extend(new.into_iter().map(|line| (one.map, line)));
+    }
+
+    /// Counts one more ready ticket of the map kept from this host.
+    fn keep_back(&mut self, map: usize, cause: Cause) {
+        let kept = &mut self.lines[map].kept_back;
+        let count = kept.as_ref().map_or(0, |(count, _)| *count);
+        *kept = Some((count.saturating_add(1), cause));
     }
 
     fn take(&mut self, place: StartPlace) {
@@ -640,9 +705,7 @@ impl Pass<'_> {
         let budget = self.worktree_budget();
         // A map the budget holds back publishes only the demand it can run,
         // so standing maps do not yield places to it (ADR-0021).
-        let admissible = budget.as_ref().map_or(self.ready.len(), |budget| {
-            budget.allowed.min(self.ready.len())
-        });
+        let admissible = self.admissible(budget.as_ref());
         self.note_first_budget(budget.as_ref());
         MapLine {
             answer: None,
@@ -653,6 +716,26 @@ impl Pass<'_> {
             kept_back: None,
             failure: None,
         }
+    }
+
+    /// The ready tickets the worktree budgets admit: the map's own up to what
+    /// its budget allows, and those charged elsewhere whose repositories all
+    /// have room.
+    fn admissible(&mut self, budget: Option<&Budget>) -> usize {
+        let (mut own, mut elsewhere) = (0, 0);
+        for id in self.ready.clone() {
+            match self.charged(&id) {
+                Charge::Own => own += 1,
+                Charge::Elsewhere(named) => {
+                    let room = named.iter().all(|one| {
+                        self.budget_of(&one.name)
+                            .is_none_or(|budget| budget.allowed > 0)
+                    });
+                    elsewhere += usize::from(room);
+                }
+            }
+        }
+        budget.map_or(own, |budget| budget.allowed.min(own)) + elsewhere
     }
 
     /// A cluster start of the ticket failed today, as this node or its row

@@ -163,6 +163,9 @@ struct Target<'a> {
     /// The driver's claim's last refresh, read from the claim
     /// `drivers_claim` found (f109).
     claimed_at: Option<i64>,
+    /// The claim keys of the repositories the launch is charged to, empty for
+    /// the map's own.
+    charged: Vec<String>,
     /// The repository's main checkout, never the session's worktree.
     root: std::path::PathBuf,
 }
@@ -237,6 +240,7 @@ impl Target<'_> {
             heartbeat: None,
             claimed_at: self.claimed_at,
             cluster: self.place.cluster().is_some(),
+            charged: self.charged.clone(),
         }
     }
 }
@@ -578,6 +582,7 @@ fn launch(
         node,
         place,
         claimed_at: None,
+        charged: Vec::new(),
         root: programme.repo_dir.clone(),
     };
     // Held until the claim moves, so no removal starts in between. A pass has
@@ -638,6 +643,8 @@ fn launch(
     if let Some(refused) = stopped_refusal(&switch) {
         return Ok(refused);
     }
+    // After the repositories are held, so a removed one is back.
+    target.charged = charged_keys(gate, &programme, &target.repo, id, &state_dir)?;
     // Read again: the record and the claim date the start, not the wait.
     let now = now_unix();
     let session_id = session::new_session_id().map_err(|cause| CliError::Operational {
@@ -707,6 +714,55 @@ fn launch(
         },
         now,
     )
+}
+
+/// What the launch record of `id` keeps as charged: the keys the drive's
+/// gate would charge. `repo` is the map's repository.
+fn charged_keys(
+    gate: &greenlift_programme::programme::gitgate::Gate,
+    programme: &greenlift_programme::programme::load::Programme,
+    repo: &str,
+    id: &str,
+    state_dir: &Path,
+) -> Result<Vec<String>, CliError> {
+    use greenlift_programme::programme::worktree_budget::{Charge, Footprints};
+    let Some(ticket) = programme
+        .tickets
+        .get(id)
+        .filter(|ticket| ticket.repos.is_some())
+    else {
+        return Ok(Vec::new());
+    };
+    let own = programme.default_repo();
+    let names: Vec<String> = programme
+        .repos_of(gate, ticket)
+        .map_err(programme_error)?
+        .into_iter()
+        .map(|name| if name == own { repo.to_string() } else { name })
+        .collect();
+    let footprints = Footprints::read(state_dir);
+    let charge = Charge::of(Some(&names), repo, |name| {
+        budget_key(gate, &programme.root, &footprints, name)
+    });
+    Ok(charge.keys())
+}
+
+/// The claim key of the checkout `<root>/<name>`, `None` when its budget is
+/// off: no checkout, no git directory or no measured footprint.
+pub(super) fn budget_key(
+    gate: &greenlift_programme::programme::gitgate::Gate,
+    root: &Path,
+    footprints: &greenlift_programme::programme::worktree_budget::Footprints,
+    name: &str,
+) -> Option<String> {
+    let dir = root.join(name);
+    if !dir.is_dir() {
+        return None;
+    }
+    let common = greenlift_programme::programme::load::git_common_dir(gate, &dir).ok()?;
+    let repo_key = claim::repo_key(&common);
+    footprints.footprint(&repo_key)?;
+    Some(repo_key)
 }
 
 /// The refusal of a ticket the map does not hold open.
@@ -1756,6 +1812,7 @@ mod tests {
             heartbeat: None,
             claimed_at: None,
             cluster: false,
+            charged: Vec::new(),
         }
     }
 

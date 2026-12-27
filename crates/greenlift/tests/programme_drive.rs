@@ -2411,6 +2411,7 @@ fn seed_ended_sessions(world: &World, slugs: &[&str], count: usize) -> Vec<Strin
                     heartbeat: None,
                     claimed_at: None,
                     cluster: false,
+                    charged: Vec::new(),
                 },
             )
             .expect("launch record");
@@ -2873,6 +2874,7 @@ fn a_launch_after_the_refused_run_clears_its_release() {
             heartbeat: None,
             claimed_at: None,
             cluster: false,
+            charged: Vec::new(),
         },
     )
     .expect("launch record");

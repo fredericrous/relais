@@ -12,7 +12,7 @@ use greenlift_programme::programme::bumps::{Bumps, Entry, TicketRef};
 use greenlift_programme::programme::drive::{Decision, EventKind};
 use greenlift_programme::programme::orchestrator;
 use greenlift_programme::programme::place::StartPlace;
-use greenlift_programme::programme::worktree_budget::Budget;
+use greenlift_programme::programme::worktree_budget::{Budget, Charge, Named};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
@@ -67,6 +67,10 @@ fn waits_for(reason: Reason, text: &str, budget: Observed) -> Finding {
         cause: waits::Cause::new(reason, text),
         budget,
     }
+}
+
+fn budget_text(repo: &str, left: usize) -> String {
+    format!("worktree budget ({repo} allows {left})")
 }
 
 impl Pass<'_> {
@@ -202,7 +206,14 @@ impl Pass<'_> {
             return waits_for(Reason::StartFailed, text, budget);
         }
         let budget = self.observe_budget(id);
-        let map = self.report.observed.map.clone();
+        let elsewhere = matches!(self.charged(id), Charge::Elsewhere(_));
+        // The map's budget refusal says nothing of a ticket charged elsewhere.
+        let map = self
+            .report
+            .observed
+            .map
+            .clone()
+            .filter(|cause| !(elsewhere && cause.reason == Reason::WorktreeBudget));
         // A sibling's failed launch, then a walk cut short, whatever else the
         // map's summary says.
         let cut = self
@@ -217,8 +228,8 @@ impl Pass<'_> {
         if let Some(cause) = failed.or(cut.as_ref()) {
             return waits_for(cause.reason, &waiting_text(cause), budget);
         }
-        if let Observed::Refused { left } = budget {
-            let text = self.budget_text(left);
+        if let Observed::Refused { repo, left } = &budget {
+            let text = budget_text(repo, *left);
             return waits_for(Reason::WorktreeBudget, &text, budget);
         }
         match map {
@@ -231,12 +242,8 @@ impl Pass<'_> {
         }
     }
 
-    fn budget_text(&self, left: usize) -> String {
-        format!("worktree budget ({} allows {left})", self.repo)
-    }
-
-    /// What admission would find now: the budget read again, less this map's
-    /// own starts.
+    /// What admission would find now: the budget the ticket is charged to,
+    /// read again.
     fn observe_budget(&mut self, id: &str) -> Observed {
         // With the seats not counted, one may be free: a ticket that could take
         // it is not known to wait on the Mac's budget.
@@ -244,10 +251,18 @@ impl Pass<'_> {
         if self.place_of_start(id, seats) == StartPlace::Cluster {
             return Observed::Unread;
         }
+        match self.charged(id) {
+            Charge::Own => self.observe_own_budget(),
+            Charge::Elsewhere(named) => self.observe_named_budgets(&named),
+        }
+    }
+
+    /// The map's budget, less this map's own starts.
+    fn observe_own_budget(&mut self) -> Observed {
         let Some(budget) = self.worktree_budget() else {
             return Observed::Unread;
         };
-        let started = self.mac_launched();
+        let started = self.disk.own_launched;
         let left = self
             .report
             .observed
@@ -256,10 +271,31 @@ impl Pass<'_> {
                 budget.allowed.min(first.saturating_sub(started))
             });
         if left == 0 {
-            Observed::Refused { left }
+            Observed::Refused {
+                repo: budget.repo,
+                left,
+            }
         } else {
             Observed::Room
         }
+    }
+
+    /// The first full one of the repositories a ticket is charged to.
+    fn observe_named_budgets(&mut self, named: &[Named]) -> Observed {
+        let mut seen = Observed::Unread;
+        for one in named {
+            match self.budget_of(&one.name) {
+                Some(budget) if budget.allowed == 0 => {
+                    return Observed::Refused {
+                        repo: budget.repo,
+                        left: 0,
+                    };
+                }
+                Some(_) => seen = Observed::Room,
+                None => {}
+            }
+        }
+        seen
     }
 
     /// Says the wait and keeps it. The file is written beside its name, the
@@ -325,7 +361,7 @@ impl Pass<'_> {
         WaitEvent {
             kind: "ticket_bump_stuck",
             facts: vec![
-                ("detail", self.budget_text(stuck.left).into()),
+                ("detail", budget_text(&stuck.repo, stuck.left).into()),
                 ("at_ms", entry.at_ms.into()),
                 ("waited_ms", stuck.waited_ms.into()),
             ],

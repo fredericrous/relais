@@ -16,7 +16,7 @@ use greenlift_programme::programme::model::MapStatus;
 use greenlift_programme::programme::place::StartPlace;
 use greenlift_programme::programme::repos::Held;
 use greenlift_programme::programme::start_order::{Candidate, Room};
-use greenlift_programme::programme::worktree_budget;
+use greenlift_programme::programme::worktree_budget::{self, Charge};
 
 /// How a start's line ends.
 fn in_the_cluster(place: StartPlace) -> &'static str {
@@ -92,6 +92,10 @@ impl Pass<'_> {
         if started == Start::Launched && place == StartPlace::Cluster {
             self.cluster.launched += 1;
             self.fleet.note_cluster_start();
+        }
+        if started == Start::Launched && place == StartPlace::Mac && self.charged(id) == Charge::Own
+        {
+            self.disk.own_launched += 1;
         }
         if started == Start::Launched {
             self.report.starts.push(Started {
@@ -177,22 +181,43 @@ impl Pass<'_> {
         self.ask(&["programme", "capacity"], &tail)
     }
 
-    /// Whether the worktree budget still admits a start. `at_first` is the
+    /// Whose budget the ticket is charged to; one the pass has no entry for is
+    /// the map's.
+    pub(super) fn charged(&mut self, id: &str) -> Charge {
+        let Some(repos) = self
+            .cluster
+            .tickets
+            .get(id)
+            .and_then(|ticket| ticket.repos.clone())
+        else {
+            return Charge::Own;
+        };
+        let own = self.repo.clone();
+        Charge::of(Some(&repos), &own, |name| self.key_of(name))
+    }
+
+    /// The claim key of the checkout `name`, asked once a pass.
+    fn key_of(&mut self, name: &str) -> Option<String> {
+        if let Some(known) = self.disk.keys.get(name) {
+            return known.clone();
+        }
+        let footprints = worktree_budget::Footprints::read(&self.state_dir);
+        let key = super::super::launch::budget_key(self.gate, &self.disk.root, &footprints, name);
+        self.disk.keys.insert(name.to_string(), key.clone());
+        key
+    }
+
+    /// Whether the map's worktree budget still admits a start. `at_first` is the
     /// budget the walk opened with; it is read again, since another map of
     /// the repository may have started tickets since.
     pub(super) fn has_worktree_room(&mut self, at_first: Option<&worktree_budget::Budget>) -> bool {
         let Some(at_first) = at_first else {
             return true;
         };
-        self.mac_launched() < at_first.allowed
+        self.disk.own_launched < at_first.allowed
             && self
                 .worktree_budget()
                 .is_none_or(|budget| budget.allowed > 0)
-    }
-
-    /// The pass's starts that took a place of the Mac.
-    pub(super) fn mac_launched(&self) -> usize {
-        self.report.launched.saturating_sub(self.cluster.launched)
     }
 
     /// Records the map's remaining unclaimed ready count as demand. An
@@ -244,15 +269,27 @@ impl Pass<'_> {
         }
     }
 
-    /// The repository's worktree budget for this pass (f200), `None` when it
-    /// is off: no footprint recorded, free space unread, or the running
+    /// The map repository's worktree budget for this pass (f200), `None` when
+    /// it is off: no footprint recorded, free space unread, or the running
     /// launches unreadable (said once).
     pub(super) fn worktree_budget(&mut self) -> Option<worktree_budget::Budget> {
         let repo_key = self.disk.repo_key.clone()?;
+        let repo = self.repo.clone();
+        self.budget_for(&repo, &repo_key)
+    }
+
+    /// The budget of the checkout `name` a ticket names, `None` when it is
+    /// off.
+    pub(super) fn budget_of(&mut self, name: &str) -> Option<worktree_budget::Budget> {
+        let repo_key = self.key_of(name)?;
+        self.budget_for(name, &repo_key)
+    }
+
+    fn budget_for(&mut self, repo: &str, repo_key: &str) -> Option<worktree_budget::Budget> {
         let free = self.disk.free?;
-        let footprint = worktree_budget::Footprints::read(&self.state_dir).footprint(&repo_key)?;
+        let footprint = worktree_budget::Footprints::read(&self.state_dir).footprint(repo_key)?;
         let launches = record::launches_dir(&self.state_dir);
-        let in_flight = match worktree_budget::in_flight(&launches, &repo_key, self.now) {
+        let in_flight = match worktree_budget::in_flight(&launches, repo_key, self.now) {
             Ok(count) => count,
             Err(error) => {
                 self.warn(format!(
@@ -263,8 +300,8 @@ impl Pass<'_> {
             }
         };
         worktree_budget::Budget::of(
-            &self.repo,
-            &repo_key,
+            repo,
+            repo_key,
             free,
             self.disk.floor,
             Some(footprint),
@@ -274,12 +311,19 @@ impl Pass<'_> {
 
     /// Says a pass the budget caps, and pages it once per episode: capped is
     /// the budget starting fewer than the ready tickets the host would take.
+    /// Only the tickets charged to the map's repository count.
     pub(super) fn note_budget(&mut self, budget: Option<&worktree_budget::Budget>, host: u32) {
-        let ready = self.ready.len();
+        let mut ready = 0;
+        for id in self.ready.clone() {
+            if self.charged(&id) == Charge::Own {
+                ready += 1;
+            }
+        }
+        let elsewhere = self.ready.len() - ready;
         let takes = ready.min(usize::try_from(host).unwrap_or(usize::MAX));
         let capped = budget.filter(|budget| budget.allowed < takes);
         if let Some(budget) = capped {
-            let line = budget.line(self.mac_launched(), ready);
+            let line = budget.line(self.disk.own_launched, ready, elsewhere);
             if !self.dry_run {
                 eprintln!("greenlift: {}: {line}", self.slug);
                 if let Err(error) = pass_log(&self.own_dir, &line) {
