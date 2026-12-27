@@ -24,7 +24,7 @@ now   A reads free 49.3 GiB --+     A: allowed 0 -> bumped refused
       B reads free 59.5 GiB --+     B: allowed 2 -> lower tier starts
 
 after A reads free 49.3 GiB --+--> newest reading per repo_key
-      B reads free 59.5 GiB --+    ledger[repo_key] {first, started}
+      B reads free 59.5 GiB --+    ledger[repo_key] {limit, started}
                                    A and B: allowed 2, bumped first
 ```
 
@@ -57,6 +57,8 @@ budgets in one walk.
   `crates/greenlift/src/cli/programme/drive/queue.rs`,
   `crates/greenlift/src/cli/programme/drive/start.rs`,
   `crates/greenlift/src/cli/programme/drive/bump_waits.rs`,
+  `crates/greenlift/src/cli/programme/drive.rs`,
+  `features/work-programme-tickets.md`,
   `changes/one-budget-per-walk.md`.
 
   `note_walk_end` also hands each pass what the ledger has left for its key,
@@ -71,7 +73,7 @@ budgets in one walk.
   asking map's reading (no unrelated volume's), and the ledger seeds it once. It was read after every earlier map's prepare,
   reaps included.
 
-  `Walk` keeps one ledger, `repo_key -> Taken { first, started }`, for the
+  `Walk` keeps one ledger, `repo_key -> Taken { limit, started }`, for the
   map's own charge and for `Charge::Elsewhere` alike. It replaces the
   `elsewhere` map and the own-charge test `own_launched < at_first.allowed`.
   The slot is seeded at the walk's first read of that key; every launched or
@@ -79,7 +81,7 @@ budgets in one walk.
   counts on none.
 
   A budget refusal is final for the walk: the slot is closed
-  (`first = started`), so a session ending between two candidates (`in_flight`
+  (`limit = started`), so a session ending between two candidates (`in_flight`
   falls; `free` is fixed at prepare) cannot let a lower tier of the repository
   start after a higher one was refused. A unit test of the ledger covers it:
   seeded at `allowed` 2 with one start, refused at `allowed` 0, still refused when the next read allows 2. The
@@ -130,7 +132,8 @@ budgets in one walk.
 | 8 new `queue.rs` tests, `share_readings` and the slot close removed | newest reading x2 and closed slot x2 fail |
 | same, the ledger's `start` count removed | count-together, charged-elsewhere, dry-run bump and sibling demand fail |
 | same, the per-key reading removed from `budget_for` | newest reading x2 and charged-elsewhere fail |
-| `cargo test -p greenlift programme::drive` | 209 passed |
+| mixed-charge demand test, started tickets counted again | fails |
+| `cargo test -p greenlift programme::drive` | 210 passed |
 | clippy `-D warnings`, `cargo fmt --check` | clean |
 | built `greenlift programme drive --all --dry-run` | exit 0; no capped map, so equal budget lines not exercised |
 | relais run `run-663946b7d7a46-8964` | accepted, full suite |
