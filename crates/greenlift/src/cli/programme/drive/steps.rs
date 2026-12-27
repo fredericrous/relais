@@ -39,11 +39,7 @@ impl Pass<'_> {
         self.write_unwritten_days();
         self.push_ended_branches();
         self.read_stranded();
-        if (self.interrupted)() {
-            // A budget cut still fails the pass, with its own line.
-            reads::check(self.gate, self.slug, &self.dir_arg)?;
-            return Err(io_error(CutBySignal));
-        }
+        self.stop_if_signalled()?;
         self.drop_idle_reruns();
         self.open_api_gate();
         self.reap_closed(repo_dir);
@@ -82,6 +78,16 @@ impl Pass<'_> {
             self.wait_for(Cause::new(Reason::EventRuns, &line));
         }
         Ok(Next::Finish)
+    }
+
+    /// Ends the pass as interrupted when a signal is pending. A budget cut
+    /// still fails it, with its own line.
+    fn stop_if_signalled(&self) -> Result<(), CliError> {
+        if (self.interrupted)() {
+            reads::check(self.gate, self.slug, &self.dir_arg)?;
+            return Err(io_error(CutBySignal));
+        }
+        Ok(())
     }
 
     /// Ends the map's pass with nothing left to finish, so a cut is judged
