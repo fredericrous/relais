@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/dark-cliff-the-primary-prunes-fleet-rows-and-audit-past-1-m
 repos: [relais, relais-fabric, homelab]
 adrs: [ADR-0122]
@@ -219,5 +219,11 @@ Observed on 2026-12-27.
 No live prune has happened: the live primary holds no fleet row yet, so the drop itself
 is proven on the test Postgres only. The read was sent with the address pinned
 (`curl --resolve`): the Mac's system resolver does not find the name, `dig` does.
+
+## Implementation review
+
+- relais: approve after a delta; 4 findings fixed (146k tokens, 77 s). `deliberate: wording, after the Delta`: shared-state names an event or a seat, not an intent.
+- relais-fabric: approve after its deltas; backend and lang:rust approve. `deliberate: wording`: one test comment.
+- homelab: approve-with-changes, 3 findings in the plan text, fixed; platform approve (132k tokens, 61 s).
 
 <!-- panel: repos=relais,relais-fabric,homelab adds=contract reviewers=architect,backend,lang:rust,platform,po,tui,unix body-sha=0169e288e552 -->
