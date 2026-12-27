@@ -103,7 +103,7 @@ hold history.
 
 ## Phases
 
-- [ ] Phase 1 — reason and class on `ticket_held`, digest count:
+- [x] Phase 1 — reason and class on `ticket_held`, digest count:
   `crates/greenlift-programme/src/programme/drive/holds.rs`,
   `crates/greenlift-programme/src/programme/drive.rs`,
   `crates/greenlift-programme/src/programme/drive/store.rs`,
@@ -111,7 +111,7 @@ hold history.
   `crates/greenlift/src/cli/programme/drive/runs.rs`,
   `crates/greenlift/src/cli/programme/drive/steps.rs`,
   `crates/greenlift-programme/src/programme/notify.rs`
-- [ ] Phase 2 — the cap, its page, the refusal and the forgiving:
+- [x] Phase 2 — the cap, its page, the refusal and the forgiving:
   `crates/greenlift/src/cli/programme/drive/start.rs`,
   `crates/greenlift/src/cli/programme/launch.rs`,
   `crates/greenlift/src/cli/programme/relaunch.rs`,
@@ -134,18 +134,28 @@ hold history.
 
 - Phase 1: a drive pass over a session that reports `HELD needs a secret
   token=ghp_…` → the appended `ticket_held` has `class: "secret"` and the token
-  redacted; the digest text counts it → pending
+  redacted; the digest text counts it → covered by tests; `programme::` unit tests and `programme_drive` (84) pass
 - Phase 2: three held launches of one ticket → one `ticket_bounced` with three
   reasons, `programme relaunch` exits 8, the walk starts nothing;
-  `rearm --held` then lets it start → pending
-- A `HELD wait:` report and a `held_on` ticket add no counted hold → pending
+  `rearm --held` then lets it start → covered by tests; `programme::` unit tests and `programme_drive` (84) pass
+- A `HELD wait:` report and a `held_on` ticket add no counted hold → covered by tests; `programme::` unit tests and `programme_drive` (84) pass
 - A failed `ticket_bounced` append still blocks relaunch and pages once on the
   next pass; `--rerun` and `rearm --held` on an already released ticket
-  forgive; the host-place release does not → pending
+  forgive; the host-place release does not → covered by tests; `programme::` unit tests and `programme_drive` (84) pass
 - Unit: each reason fallback and class needle; the dirty line has `reason` and
-  `class`; two judged holds on one day share a page identity → pending
+  `class`; two judged holds on one day share a page identity → covered by tests; `programme::` unit tests and `programme_drive` (84) pass
 
 ## Outcome
+
+Both phases landed in one commit. relais run `run-66398488c59f3-8019` wrote
+it and stopped `budget_exhausted` while its test gate queued; the candidate
+was applied by hand and checked: 922 + 84 + 407 tests, 0 failed.
+
+- deliberate: demand reads 0 only when dropping bounced tickets empties the
+  ready list; a map held back for another reason keeps its record, as for any
+  evented ticket.
+- deliberate: a `programme launch` refused for a bounce leaves the caller's
+  claim in place.
 
 ## Full reviews (reference)
 

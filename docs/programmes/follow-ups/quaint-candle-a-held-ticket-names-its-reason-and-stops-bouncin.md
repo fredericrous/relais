@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -57,3 +57,21 @@ Two changes:
 A merged relais PR in which every new `ticket_held` has a reason and a class,
 the Nth hold pages `ticket_bounced` and is not relaunched automatically, with a
 test for each, and the digest line counting holds by class.
+
+## Resolution
+
+gist: every `ticket_held` carries a scrubbed `reason` and a `class` the digest counts, and a ticket's third counted hold pages `ticket_bounced` once and is not relaunched until `rearm --held` or `--rerun`.
+
+decided-by: agent (ADR-0080); reopen: set status = "open" in docs/programmes/follow-ups/quaint-candle-a-held-ticket-names-its-reason-and-stops-bouncin.md
+
+Plan: `docs/plans/2026-12-27-held-ticket-names-its-reason.md`.
+
+- Holds are counted per launch in the programme's `events.json`, not by
+  reading `events.jsonl`: the log is shared between repositories and its old
+  lines carry no repository key.
+- Not counted: stranded branches, the dirty-worktree line, a session's own
+  `HELD wait:`, and a ticket with `held_on`.
+- t45's re-runs of a judgement run are exempt: they are no new hold. A session
+  one of them relaunches, which then ends held, counts.
+- The hollow-pillow link is `held_on` itself: no second reason field was
+  needed on the ticket, the reason rides the event.
