@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 lane = "factory"
 blocked_by = []
 repos = ["relais"]
@@ -65,15 +65,20 @@ host-slot line past its `work` limit does not stop on `wall_clock`. If not
 (reading 2), the `wall_clock` stop detail names what spent the work, with a
 test.
 
-## Handoff
+## Resolution
 
-2026-12-27, held: `run-66394514d3280-7f43` ended `budget_exhausted` (`wall_clock`)
-just after its last check. Every check in it, `pre-commit-cargo-test` included,
-exited 0 on the candidate (about 1750 s of the 3600 s was the worker).
+gist: no host-slot wait was charged to `work`; checks spent it, and the work-budget stop now names what did
 
-- Measured: reading 2 of the question. No host-slot wait was charged to `work`;
-  the split of both held runs is in
-  `docs/plans/2026-12-27-wall-clock-stop-names-spend.md`.
-- On this branch: the plan (panel done) and the run's candidate (Phases 1 and 2).
-- Left: implementation review, the plan's phase boxes and verification record,
-  this ticket's Resolution (Phase 3), PR and merge.
+Reading 2 of the question. Measured from both held runs' events:
+
+| run | workers | checks | of which `pre-commit-cargo-test` (two tries) | setup, other | excluded waits |
+| --- | --- | --- | --- | --- | --- |
+| run-66380adcb3f7f-9be9 | 0 s | 3589 s | 3462 s (1802 timed out, 1660 cut) | 11 s | about 2165 s |
+| run-66382232adb06-d9ca | 244 s | 3338 s | 3163 s (1803 timed out, 1360 cut) | 18 s | about 2360 s |
+
+`still queued for host_slot` came after: the next command joined the line with
+no work left. Charging is unchanged. The `wall_clock` stop detail and the
+`limit_reached` evidence now name what spent the work (a package run's parts
+read "spent by this package"), and a queue line reached with the budget spent
+says the wait was not charged to it.
+Plan: `docs/plans/2026-12-27-wall-clock-stop-names-spend.md`.

@@ -77,7 +77,7 @@ No change to any budget's charging, limits, check timeouts or retries, or the
   today's text.
 
 ## Phases
-- [ ] Phase 1 — `Budgets` records time per spender: a drop guard timing its own
+- [x] Phase 1 — `Budgets` records time per spender: a drop guard timing its own
   awake elapsed (clock less host sleep), started after the slot or lease grant
   so no wait is inside it and another thread's wait cannot shrink it; nothing
   before work begins or on a total-only view:
@@ -85,7 +85,7 @@ No change to any budget's charging, limits, check timeouts or retries, or the
   not for `CheckRole::Setup`, in `crates/greenlift-verify/src/verify/run.rs`
   (holdouts unnamed, `crates/greenlift/src/runner/holdouts.rs`), and around
   each worker and reviewer launch in `crates/greenlift/src/runner/launch.rs`.
-- [ ] Phase 2 — the stop detail and evidence name the spend, the queue lines say
+- [x] Phase 2 — the stop detail and evidence name the spend, the queue lines say
   the budget was already spent, each with a test:
   `crates/greenlift/src/runner/machine.rs`,
   `crates/greenlift/src/runner/engine.rs`,
@@ -93,7 +93,7 @@ No change to any budget's charging, limits, check timeouts or retries, or the
   `crates/greenlift-verify/src/verify/heavy.rs`,
   `crates/greenlift-verify/src/verify/heavy/tests.rs`,
   `changes/wall-clock-stop-names-spend.md`.
-- [ ] Phase 3 — the ticket's Resolution with the measured split:
+- [x] Phase 3 — the ticket's Resolution with the measured split:
   `docs/programmes/follow-ups/wooden-sled-a-host-slot-wait-still-spends-the-run-s-wall-clo.md`.
 
 ## Decision log
@@ -131,4 +131,4 @@ Carried into implementation:
 - backend (sonnet): approve-with-changes; open: gated launch untested, child-run list omits earlier packages; 74k, 79 s.
 - lang:rust (sonnet): approve-with-changes; open: take `mark()` after `lock()` in `spending`/`work_spend`/drop; 72k, 47 s.
 - unix (sonnet): approve; 70k, 26 s.
-- None fixed: the ticket is held, so these are the next session's first edits, before the PR.
+- Fixed by the next session: the banner and the `d` name, `mark()` read under the lock, a gated-launch test, and a package run's stop reads "spent by this package" (its parts do not list earlier packages' time).
