@@ -1270,20 +1270,20 @@ fn a_stuck_relay_whose_successor_is_the_persons_live_session_starts_nothing() {
     let orphan = &session_id("root-relay-orphan");
     let gone = &session_id("root-relay-successor-gone");
     world.stuck_relay_after_clear(cleared, "/loop babysit", successor);
-    world.stuck_relay_after_clear(orphan, "/loop babysit", gone);
+    world.stuck_relay_after_clear(orphan, "/loop orphan", gone);
     world.register_live_cli(successor);
 
     let (out, _) = world.watch_all(&["--end-dead", "--resume"], None);
     let stderr = text(&out.stderr);
     assert_eq!(out.status.code(), Some(0), "{stderr}");
-    assert!(!stderr.contains(&format!("relay {cleared}")), "{stderr}");
+    assert!(!stderr.contains(cleared.as_str()), "{stderr}");
     assert!(
         stderr.contains(&format!("relayed {orphan}: fresh session ")),
         "a successor nowhere live still relays: {stderr}"
     );
     let runs = world.fake_runs(1);
     assert_eq!(runs.len(), 1, "{runs:?}");
-    assert_eq!(runs[0][2], "/loop babysit");
+    assert_eq!(runs[0][2], "/loop orphan", "the one run is the orphan's");
 }
 
 #[test]

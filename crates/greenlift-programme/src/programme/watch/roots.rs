@@ -164,8 +164,8 @@ pub struct StuckRelay {
 }
 
 /// The clear-relay log format whose `successor` this reader knows
-/// (greenbelay `docs/rules.md`, ADR-0088): a line of another version, or
-/// with none, is read as before and its `successor` ignored.
+/// (greenbelay `docs/rules.md`, ADR-0088): a line with no version is read as
+/// before, with no `successor`; a line of another version relays nothing.
 const RELAY_LOG_VERSION: u64 = 1;
 
 /// The stuck relay a clear-relay log shows: its last event is a `failure`
@@ -186,6 +186,14 @@ pub fn stuck(log: &str) -> Option<StuckRelay> {
     if last.get("event")?.as_str()? != "failure" {
         return None;
     }
+    // A line with no version predates the format and is read as before; one
+    // of a version this reader does not know may mean what it cannot read, so
+    // it relays nothing rather than risk a duplicate of a live session.
+    let versioned = match last.get("v") {
+        None => false,
+        Some(version) if version.as_u64() == Some(RELAY_LOG_VERSION) => true,
+        Some(_) => return None,
+    };
     Some(StuckRelay {
         time_ms: last.get("time")?.as_i64()?,
         prompt: last
@@ -198,10 +206,8 @@ pub fn stuck(log: &str) -> Option<StuckRelay> {
             .and_then(serde_json::Value::as_str)
             .map(str::to_string),
         successor: last
-            .get("v")
-            .and_then(serde_json::Value::as_u64)
-            .filter(|version| *version == RELAY_LOG_VERSION)
-            .and_then(|_| last.get("successor"))
+            .get("successor")
+            .filter(|_| versioned)
             .and_then(serde_json::Value::as_str)
             .filter(|successor| super::is_uuid(successor))
             .map(str::to_string),
@@ -553,9 +559,13 @@ mod tests {
             "no version"
         );
         assert_eq!(
-            successor(failure(&format!(r#","v":2,"successor":"{NEXT}""#))),
+            stuck(&failure(&format!(r#","v":2,"successor":"{NEXT}""#))),
             None,
-            "unknown version"
+            "an unknown version relays nothing"
+        );
+        assert!(
+            stuck(&failure("")).is_some(),
+            "a line with no version is read as before"
         );
         assert_eq!(
             successor(failure(r#","v":1,"successor":"s2""#)),
