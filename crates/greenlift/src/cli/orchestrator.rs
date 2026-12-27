@@ -550,6 +550,7 @@ fn reset_step(
             day: day.to_string(),
             step: after,
             warned,
+            limit_micros: Some(limit),
             ..budget::State::default()
         },
     )
@@ -583,12 +584,7 @@ fn reset_notional(
         estimate_micros: 0,
         window_micros: None,
     });
-    if let budget::Stored::Read(state) = &mut stored {
-        if state.day == day {
-            // The week's part is measured afresh against the new figure.
-            state.day_step = Some(budget::Step::Normal);
-        }
-    }
+    measure_day_afresh(&mut stored, day);
     let notional = step_notional(
         state_dir,
         deployment,
@@ -604,6 +600,16 @@ fn reset_notional(
         }
     }
     Ok(())
+}
+
+/// Forgets `day`'s week part, so the next measure sets it against the new
+/// figure and can lower it.
+fn measure_day_afresh(stored: &mut budget::Stored, day: &str) {
+    if let budget::Stored::Read(state) = stored {
+        if state.day == day {
+            state.day_step = Some(budget::Step::Normal);
+        }
+    }
 }
 
 /// What `start --ceiling-micros` says when the 5-hour window still holds a
@@ -1112,7 +1118,9 @@ fn tick_fleet(
         }
     }
     match fleet_figures(switch, deployment, spend) {
-        Ok((deployment, spend)) => tick_measured(state_dir, switch, &deployment, &spend, now),
+        Ok((deployment, spend, budget)) => {
+            tick_measured(state_dir, switch, &deployment, &spend, budget, now)
+        }
         Err(error) => {
             eprintln!("greenlift: fleet spend unread, no budget step this tick: {error}");
             None
@@ -1122,15 +1130,17 @@ fn tick_fleet(
 
 /// The deployment and spend the steps and the trip judge: on a shared
 /// primary the day's sum replaces this node's spend, and the standing
-/// ceiling a billed node's daily budget.
+/// ceiling a billed node's daily budget. The last answer is that budget, and
+/// whether the row or this node holds it.
 fn fleet_figures(
     switch: &FleetSwitch,
     deployment: budget::Deployment,
     spend: Spend,
-) -> Result<(budget::Deployment, Spend), SwitchError> {
+) -> Result<(budget::Deployment, Spend, budget::Figure), SwitchError> {
     let own = MicroUsd::from_micros(spend.spend_micros);
+    let stated = budget::Figure::Own(deployment.budget_micros);
     let Shared::Shared(nodes) = switch.day_spend(&spend.day, own)? else {
-        return Ok((deployment, spend));
+        return Ok((deployment, spend, stated));
     };
     let spend = Spend {
         spend_micros: nodes.sum.to_micros(),
@@ -1138,10 +1148,10 @@ fn fleet_figures(
     };
     // A subscription node keeps its week's pace.
     if deployment.windows.is_some() {
-        return Ok((deployment, spend));
+        return Ok((deployment, spend, stated));
     }
     let Shared::Shared(Some(standing)) = switch.ceiling(deployment.stated_micros)? else {
-        return Ok((deployment, spend));
+        return Ok((deployment, spend, stated));
     };
     let mut warnings = deployment.warnings.clone();
     if let Some(stated) = deployment
@@ -1162,17 +1172,18 @@ fn fleet_figures(
         warnings,
         ..deployment
     };
-    Ok((deployment, spend))
+    Ok((deployment, spend, budget::Figure::Row(standing)))
 }
 
 /// The tick's budget work once the figures are in hand: under the lock, the
-/// day's step against the figure in force (a lift's, else the budget); then,
-/// the lock released, on real spend the trip.
+/// day's step against the figure in force (a lift's, else `budget`, or the
+/// week's pace); then, the lock released, on real spend the trip.
 fn tick_measured(
     state_dir: &Path,
     switch: &FleetSwitch,
     deployment: &budget::Deployment,
     spend: &Spend,
+    budget: budget::Figure,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Option<Stop> {
     {
@@ -1185,23 +1196,33 @@ fn tick_measured(
         };
         let lift = orch::read_lift(state_dir, &spend.day);
         let ceiling = lift.as_ref().and_then(|lift| lift.ceiling_micros);
+        // A shared node's lift mirrors the row's.
+        let lifted = ceiling.map(|micros| {
+            if switch.is_shared() {
+                budget::Figure::Row(micros)
+            } else {
+                budget::Figure::Own(micros)
+            }
+        });
         if let Some(windows) = deployment.windows {
-            let stored = budget::read_state(state_dir);
-            if let Err(error) = step_notional(
-                state_dir,
-                deployment,
-                windows,
-                spend,
-                ceiling.into(),
-                now,
-                stored,
-            ) {
+            let mut stored = budget::read_state(state_dir);
+            let raised =
+                lifted.filter(|lift| budget::raised_from(&stored, &spend.day, *lift).is_some());
+            let ceiling = match raised {
+                Some(lift) => {
+                    measure_day_afresh(&mut stored, &spend.day);
+                    Ceiling::Reset(lift.micros())
+                }
+                None => ceiling.into(),
+            };
+            if let Err(error) =
+                step_notional(state_dir, deployment, windows, spend, ceiling, now, stored)
+            {
                 eprintln!("greenlift: could not write budget.json: {error}");
             }
             return None;
         }
-        let limit = ceiling.unwrap_or(deployment.budget_micros);
-        step_budget(state_dir, deployment, spend, limit);
+        step_budget(state_dir, deployment, spend, lifted.unwrap_or(budget));
     }
     match deployment.billing {
         budget::Billing::Real => trip(state_dir, switch, spend, deployment.budget_micros),
@@ -1254,13 +1275,33 @@ fn trip(state_dir: &Path, switch: &FleetSwitch, spend: &Spend, limit: i64) -> Op
 
 /// Moves the day's step and writes its events, the event first: a crash
 /// between the two repeats one line and never loses one, and a failed
-/// append keeps the step below it so the next tick enters it again. The
+/// append keeps the step below it so the next tick enters it again. A
+/// `figure` a peer raised measures the step afresh, so it can fall. The
 /// caller holds the lock.
-fn step_budget(state_dir: &Path, deployment: &budget::Deployment, spend: &Spend, limit: i64) {
+fn step_budget(
+    state_dir: &Path,
+    deployment: &budget::Deployment,
+    spend: &Spend,
+    figure: budget::Figure,
+) {
     let stored = budget::read_state(state_dir);
     let warned = daily_warnings(state_dir, &stored, deployment, spend);
+    let limit = figure.micros();
     let measured = budget::step_for(spend.spend_micros, limit);
     let (mut step, entered) = budget::advance(&stored, &spend.day, measured);
+    if let Some(was) = budget::raised_from(&stored, &spend.day, figure) {
+        if measured < step {
+            eprintln!(
+                "budget step: {} -> {} (USD {:.2} of {:.2}, was {:.2})",
+                step.word(),
+                measured.word(),
+                orch::usd(spend.spend_micros),
+                orch::usd(limit),
+                orch::usd(was)
+            );
+        }
+        step = measured;
+    }
     let in_force = budget::Deployment {
         budget_micros: limit,
         ..deployment.clone()
@@ -1295,6 +1336,7 @@ fn step_budget(state_dir: &Path, deployment: &budget::Deployment, spend: &Spend,
         day: spend.day.clone(),
         step,
         warned,
+        limit_micros: Some(limit),
         ..budget::State::default()
     };
     if let Err(error) = budget::write_state(state_dir, &state) {
@@ -1424,6 +1466,7 @@ fn step_notional(
         days: budget::record_day(&days, today, spend.spend_micros),
         window_paged: notional.window_paged.clone(),
         lifted: notional.lifted.clone(),
+        limit_micros: Some(share),
     };
     budget::write_state(state_dir, &state)?;
     Ok(notional)
@@ -1527,6 +1570,7 @@ mod tests {
             &switch,
             &deployment(budget::Billing::Notional),
             &spend,
+            budget::Figure::Own(0),
             now,
         );
     }
@@ -1547,6 +1591,7 @@ mod tests {
             &local_switch(),
             deployment,
             &spend_of(micros),
+            budget::Figure::Own(deployment.budget_micros),
             chrono::Utc::now(),
         );
     }
@@ -1914,7 +1959,14 @@ mod tests {
             at: now.to_rfc3339(),
             ..spend_of(0)
         };
-        tick_measured(&state, &local_switch(), &local, &spend, now);
+        tick_measured(
+            &state,
+            &local_switch(),
+            &local,
+            &spend,
+            budget::Figure::Own(local.budget_micros),
+            now,
+        );
         assert_eq!(
             budget::current_step(&state, &day, now),
             budget::Step::Downshift
@@ -2278,5 +2330,248 @@ mod tests {
             budget::Step::Normal
         );
         assert!(orch::stopped(&state).is_none());
+    }
+
+    fn record_of(state: &Path) -> budget::State {
+        match budget::read_state(state) {
+            budget::Stored::Read(record) => record,
+            other => panic!("no record: {other:?}"),
+        }
+    }
+
+    fn step_and_limit(state: &Path) -> (budget::Step, Option<i64>) {
+        let record = record_of(state);
+        (record.step, record.limit_micros)
+    }
+
+    /// One `tick_fleet` at `spent`, with no window spend.
+    fn fleet_tick(state: &Path, switch: &FleetSwitch, deployment: &budget::Deployment, spent: i64) {
+        tick_fleet(
+            state,
+            switch,
+            deployment.clone(),
+            spend_of(spent),
+            chrono::Utc::now(),
+        );
+    }
+
+    /// `mac`, billed and with nothing spent, sets a figure.
+    fn peer_sets(primary: &FakeState, ceiling: NewCeiling) {
+        let mac = greenlift_core::test_support::short_temp_dir("fleet-peer-sets");
+        let billed = deployment(budget::Billing::Real);
+        start_with(&mac, fleet_of(primary, "mac"), ceiling, &billed, 0).expect("start");
+        assert_eq!(
+            record_of(&mac).limit_micros,
+            match ceiling {
+                NewCeiling::Keep => None,
+                NewCeiling::Today(limit) | NewCeiling::EveryDay(limit) => Some(limit),
+            }
+        );
+    }
+
+    /// A subscription whose share today is USD 100 with nothing spent before.
+    fn subscription_of_100() -> budget::Deployment {
+        let today = chrono::Utc::now().date_naive();
+        let days_left = budget::week_pace(&Default::default(), today, 0).days_left;
+        budget::Deployment {
+            windows: Some(budget::Windows {
+                window_micros: 100_000_000,
+                week_micros: 100_000_000 * days_left,
+            }),
+            ..deployment(budget::Billing::Notional)
+        }
+    }
+
+    fn lifts(state: &Path) -> Vec<serde_json::Value> {
+        events(state)
+            .into_iter()
+            .filter(|line| line["kind"] == "budget_lift")
+            .map(|line| line["message"].clone())
+            .collect()
+    }
+
+    #[test]
+    fn a_ceiling_a_peer_raised_for_today_returns_a_downshifted_node_to_its_full_step() {
+        let primary = FakeState::new();
+        let homelab = greenlift_core::test_support::short_temp_dir("fleet-reset-today");
+        let switch = fleet_of(&primary, "homelab");
+        let billed = deployment(budget::Billing::Real);
+        fleet_tick(&homelab, &switch, &billed, 90_000_000);
+        assert_eq!(
+            step_and_limit(&homelab),
+            (budget::Step::Downshift, Some(100_000_000))
+        );
+        let before = events(&homelab);
+        peer_sets(&primary, NewCeiling::Today(1_000_000_000));
+        let raised = (budget::Step::Normal, Some(1_000_000_000));
+        fleet_tick(&homelab, &switch, &billed, 90_000_000);
+        assert_eq!(step_and_limit(&homelab), raised);
+        fleet_tick(&homelab, &switch, &billed, 90_000_000);
+        assert_eq!(step_and_limit(&homelab), raised);
+        assert_eq!(events(&homelab), before, "a fall pages nothing");
+
+        // More spend at the new figure enters each step again, once.
+        fleet_tick(&homelab, &switch, &billed, 860_000_000);
+        fleet_tick(&homelab, &switch, &billed, 860_000_000);
+        let entered: Vec<_> = events(&homelab)[before.len()..]
+            .iter()
+            .map(|line| line["step"].clone())
+            .collect();
+        assert_eq!(entered, ["warn", "downshift"]);
+    }
+
+    #[test]
+    fn a_standing_ceiling_a_peer_raised_lifts_the_step() {
+        let primary = FakeState::new();
+        let homelab = greenlift_core::test_support::short_temp_dir("fleet-reset-every");
+        let switch = fleet_of(&primary, "homelab");
+        let billed = deployment(budget::Billing::Real);
+        fleet_tick(&homelab, &switch, &billed, 90_000_000);
+        assert_eq!(record_of(&homelab).step, budget::Step::Downshift);
+        peer_sets(&primary, NewCeiling::EveryDay(1_000_000_000));
+        fleet_tick(&homelab, &switch, &billed, 90_000_000);
+        assert_eq!(
+            step_and_limit(&homelab),
+            (budget::Step::Normal, Some(1_000_000_000))
+        );
+    }
+
+    #[test]
+    fn a_plain_start_leaves_a_pending_raise_for_the_tick() {
+        let primary = FakeState::new();
+        let homelab = greenlift_core::test_support::short_temp_dir("fleet-reset-plain");
+        let switch = fleet_of(&primary, "homelab");
+        let billed = deployment(budget::Billing::Real);
+        fleet_tick(&homelab, &switch, &billed, 90_000_000);
+        peer_sets(&primary, NewCeiling::Today(1_000_000_000));
+        let before = record_of(&homelab);
+        let own = fleet_of(&primary, "homelab");
+        start_with(&homelab, own, NewCeiling::Keep, &billed, 90_000_000).expect("start");
+        assert_eq!(record_of(&homelab), before);
+        fleet_tick(&homelab, &switch, &billed, 90_000_000);
+        assert_eq!(record_of(&homelab).step, budget::Step::Normal);
+    }
+
+    #[test]
+    fn a_raise_the_spend_still_fills_keeps_the_downshift() {
+        let primary = FakeState::new();
+        let homelab = greenlift_core::test_support::short_temp_dir("fleet-reset-filled");
+        let switch = fleet_of(&primary, "homelab");
+        let billed = deployment(budget::Billing::Real);
+        fleet_tick(&homelab, &switch, &billed, 90_000_000);
+        let before = events(&homelab);
+        peer_sets(&primary, NewCeiling::Today(101_000_000));
+        fleet_tick(&homelab, &switch, &billed, 90_000_000);
+        assert_eq!(
+            step_and_limit(&homelab),
+            (budget::Step::Downshift, Some(101_000_000))
+        );
+        assert_eq!(events(&homelab), before);
+    }
+
+    #[test]
+    fn a_raised_lift_lowers_a_subscription_nodes_day_step() {
+        let primary = FakeState::new();
+        let homelab = greenlift_core::test_support::short_temp_dir("fleet-reset-sub");
+        let switch = fleet_of(&primary, "homelab");
+        let subscription = subscription_of_100();
+        peer_sets(&primary, NewCeiling::Today(100_000_000));
+        fleet_tick(&homelab, &switch, &subscription, 90_000_000);
+        assert_eq!(
+            step_and_limit(&homelab),
+            (budget::Step::Downshift, Some(100_000_000))
+        );
+        peer_sets(&primary, NewCeiling::Today(1_000_000_000));
+        let raised = (budget::Step::Normal, Some(1_000_000_000));
+        fleet_tick(&homelab, &switch, &subscription, 90_000_000);
+        assert_eq!(step_and_limit(&homelab), raised);
+        fleet_tick(&homelab, &switch, &subscription, 90_000_000);
+        assert_eq!(step_and_limit(&homelab), raised);
+        assert_eq!(
+            lifts(&homelab),
+            ["new ceiling for today: downshift -> normal"]
+        );
+    }
+
+    #[test]
+    fn a_first_lift_above_the_weeks_share_lowers_the_day_step() {
+        let primary = FakeState::new();
+        let homelab = greenlift_core::test_support::short_temp_dir("fleet-reset-pace");
+        let switch = fleet_of(&primary, "homelab");
+        let subscription = subscription_of_100();
+        fleet_tick(&homelab, &switch, &subscription, 90_000_000);
+        assert_eq!(
+            step_and_limit(&homelab),
+            (budget::Step::Downshift, Some(100_000_000))
+        );
+        peer_sets(&primary, NewCeiling::Today(1_000_000_000));
+        fleet_tick(&homelab, &switch, &subscription, 90_000_000);
+        assert_eq!(record_of(&homelab).step, budget::Step::Normal);
+        assert_eq!(lifts(&homelab).len(), 1);
+    }
+
+    #[test]
+    fn a_window_step_holds_over_a_raised_lift() {
+        let primary = FakeState::new();
+        let homelab = greenlift_core::test_support::short_temp_dir("fleet-reset-window");
+        let switch = fleet_of(&primary, "homelab");
+        let subscription = subscription_of_100();
+        let tick = || {
+            let spend = Spend {
+                window_micros: Some(96_000_000),
+                ..spend_of(90_000_000)
+            };
+            let now = chrono::Utc::now();
+            tick_fleet(&homelab, &switch, subscription.clone(), spend, now);
+        };
+        tick();
+        peer_sets(&primary, NewCeiling::Today(1_000_000_000));
+        tick();
+        let record = record_of(&homelab);
+        assert_eq!(record.step, budget::Step::DownshiftAll);
+        assert_eq!(record.day_step, Some(budget::Step::Normal));
+        assert!(lifts(&homelab).is_empty());
+    }
+
+    #[test]
+    fn a_nodes_own_higher_budget_never_lowers_the_step() {
+        let billed = deployment(budget::Billing::Real);
+        let richer = budget::Deployment {
+            budget_micros: 1_000_000_000,
+            ..billed.clone()
+        };
+        // Local state, then a shared one with no standing ceiling.
+        let primary = FakeState::new();
+        for switch in [local_switch(), fleet_of(&primary, "homelab")] {
+            let state = greenlift_core::test_support::short_temp_dir("fleet-reset-own");
+            fleet_tick(&state, &switch, &billed, 90_000_000);
+            fleet_tick(&state, &switch, &richer, 90_000_000);
+            assert_eq!(
+                step_and_limit(&state),
+                (budget::Step::Downshift, Some(1_000_000_000))
+            );
+        }
+    }
+
+    #[test]
+    fn a_record_without_a_figure_is_not_reset_and_gets_one() {
+        let primary = FakeState::new();
+        let state = greenlift_core::test_support::short_temp_dir("fleet-reset-old");
+        let switch = fleet_of(&primary, "homelab");
+        switch
+            .ceiling(Some(1_000_000_000))
+            .expect("a standing ceiling");
+        let old = budget::State {
+            day: orch::today(),
+            step: budget::Step::Downshift,
+            ..budget::State::default()
+        };
+        budget::write_state(&state, &old).expect("write");
+        let billed = deployment(budget::Billing::Real);
+        fleet_tick(&state, &switch, &billed, 90_000_000);
+        assert_eq!(
+            step_and_limit(&state),
+            (budget::Step::Downshift, Some(1_000_000_000))
+        );
     }
 }

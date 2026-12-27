@@ -1,0 +1,1 @@
+On a shared primary, raising the ceiling on one node now returns every node that had downshifted to the step its spend earns against the new figure, at its next tick, instead of keeping the cheaper models until 00:00 UTC. `orchestrator/budget.json` records that figure as `limit_micros`. On `shared_state = "local"` the step moves as before.

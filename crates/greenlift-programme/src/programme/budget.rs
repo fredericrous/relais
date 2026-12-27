@@ -358,6 +358,40 @@ pub struct State {
     /// The last `budget_lift`, so a sum hovering at a threshold lifts once.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lifted: Option<Lifted>,
+    /// The figure the day's step was last judged against, in micro-USD;
+    /// absent (an older record) is not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit_micros: Option<i64>,
+}
+
+/// The figure a day's step is judged against, in micro-USD, and whose it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Figure {
+    /// The shared control row's: today's lift, or the standing ceiling.
+    Row(i64),
+    /// This node's own: its environment, its local files or its week's pace.
+    Own(i64),
+}
+
+impl Figure {
+    pub fn micros(self) -> i64 {
+        match self {
+            Self::Row(micros) | Self::Own(micros) => micros,
+        }
+    }
+}
+
+/// The recorded figure that `figure` raises: the row's, above the one `day`'s
+/// step was judged against. A node's own figure is never a raise, nor is
+/// anything over a record that is unreadable, another day's or without one.
+pub fn raised_from(stored: &Stored, day: &str, figure: Figure) -> Option<i64> {
+    let Figure::Row(now) = figure else {
+        return None;
+    };
+    match stored {
+        Stored::Read(state) if state.day == day => state.limit_micros.filter(|was| now > *was),
+        Stored::Read(_) | Stored::Absent | Stored::Unreadable(_) => None,
+    }
 }
 
 fn is_normal(step: &Step) -> bool {
@@ -752,6 +786,28 @@ mod tests {
     }
 
     #[test]
+    fn only_a_row_figure_above_the_same_days_record_is_a_raise() {
+        let record = |limit_micros| {
+            Stored::Read(State {
+                day: "2026-12-08".into(),
+                limit_micros,
+                ..State::default()
+            })
+        };
+        let stored = record(Some(100));
+        let raised = |stored: &Stored, figure| raised_from(stored, "2026-12-08", figure);
+        assert_eq!(raised(&stored, Figure::Row(101)), Some(100));
+        assert_eq!(raised(&stored, Figure::Row(100)), None);
+        assert_eq!(raised(&stored, Figure::Row(99)), None);
+        assert_eq!(raised(&stored, Figure::Own(101)), None);
+        assert_eq!(raised_from(&stored, "2026-12-09", Figure::Row(101)), None);
+        assert_eq!(raised(&record(None), Figure::Row(101)), None);
+        assert_eq!(raised(&Stored::Absent, Figure::Row(101)), None);
+        let torn = Stored::Unreadable("eof".into());
+        assert_eq!(raised(&torn, Figure::Row(101)), None);
+    }
+
+    #[test]
     fn a_torn_record_neither_resets_nor_pages() {
         let torn = Stored::Unreadable("eof".into());
         assert_eq!(advance(&torn, "d", Step::Warn), (Step::Downshift, vec![]));
@@ -945,6 +1001,7 @@ mod tests {
                 Stored::Absent | Stored::Unreadable(_) => BTreeMap::new(),
             },
             warned: None,
+            limit_micros: None,
         })
     }
 
