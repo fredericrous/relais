@@ -1272,6 +1272,18 @@ fn a_stuck_relay_whose_successor_is_the_persons_live_session_starts_nothing() {
     world.stuck_relay_after_clear(cleared, "/loop babysit", successor);
     world.stuck_relay_after_clear(orphan, "/loop orphan", gone);
     world.register_live_cli(successor);
+    let newer = &session_id("root-relay-newer-format");
+    let failure = serde_json::json!({
+        "v": 2, "event": "failure", "failure": {"kind": "threw"}, "prompt": "/loop newer",
+        "session": newer, "time": now() * 1000,
+    });
+    std::fs::write(
+        world
+            .root
+            .join(format!("xdg/greenbelay/clear-relay/{newer}.jsonl")),
+        format!("{failure}\n"),
+    )
+    .expect("relay log");
 
     let (out, _) = world.watch_all(&["--end-dead", "--resume"], None);
     let stderr = text(&out.stderr);
@@ -1284,6 +1296,12 @@ fn a_stuck_relay_whose_successor_is_the_persons_live_session_starts_nothing() {
     let runs = world.fake_runs(1);
     assert_eq!(runs.len(), 1, "{runs:?}");
     assert_eq!(runs[0][2], "/loop orphan", "the one run is the orphan's");
+    assert!(
+        stderr.contains(&format!(
+            "skipped relay {newer}: its clear-relay log is version 2"
+        )),
+        "{stderr}"
+    );
 }
 
 #[test]

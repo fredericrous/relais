@@ -341,6 +341,7 @@ fn stuck_relays(pass: &RootTick<'_>, judged: &[Judged]) -> Vec<Relay> {
         }
     };
     let since = pass.now - roots::RELAY_WINDOW_SECS;
+    let mut unreadable = Vec::new();
     let mut found: Vec<Relay> = entries
         .flatten()
         .filter_map(|entry| {
@@ -362,7 +363,14 @@ fn stuck_relays(pass: &RootTick<'_>, judged: &[Judged]) -> Vec<Relay> {
                 return None;
             }
             // A log being written may not read whole: the next tick reads it.
-            let stuck = roots::stuck(&std::fs::read_to_string(&path).ok()?)?;
+            let log = std::fs::read_to_string(&path).ok()?;
+            if let Some(version) = roots::unknown_version(&log) {
+                unreadable.push(format!(
+                    "skipped relay {session}: its clear-relay log is version {version}, which this greenlift does not read"
+                ));
+                return None;
+            }
+            let stuck = roots::stuck(&log)?;
             (stuck.time_ms / 1000 >= since).then_some(Relay { session, stuck })
         })
         // A /clear gives the live process a new id: the log names the old one,
@@ -376,6 +384,7 @@ fn stuck_relays(pass: &RootTick<'_>, judged: &[Judged]) -> Vec<Relay> {
                     .is_some_and(|successor| left_to_the_person(pass, judged, successor))
         })
         .collect();
+    say_once(pass.state_dir, "relay-version.txt", &unreadable, "");
     found.sort_by_key(|relay| relay.stuck.time_ms);
     found
 }

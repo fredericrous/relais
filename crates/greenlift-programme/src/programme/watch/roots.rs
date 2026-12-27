@@ -173,16 +173,7 @@ const RELAY_LOG_VERSION: u64 = 1;
 /// (`moved-on` included) means the relay moved on. Lines that do not parse
 /// are skipped.
 pub fn stuck(log: &str) -> Option<StuckRelay> {
-    let last = log
-        .lines()
-        .rev()
-        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-        .find(|event| {
-            event
-                .get("event")
-                .and_then(serde_json::Value::as_str)
-                .is_some()
-        })?;
+    let last = last_event(log)?;
     if last.get("event")?.as_str()? != "failure" {
         return None;
     }
@@ -212,6 +203,31 @@ pub fn stuck(log: &str) -> Option<StuckRelay> {
             .filter(|successor| super::is_uuid(successor))
             .map(str::to_string),
     })
+}
+
+/// The last line of a clear-relay log that names an event.
+fn last_event(log: &str) -> Option<serde_json::Value> {
+    log.lines()
+        .rev()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .find(|event| {
+            event
+                .get("event")
+                .and_then(serde_json::Value::as_str)
+                .is_some()
+        })
+}
+
+/// The version a clear-relay log's last `failure` line carries when this
+/// reader does not know it: [`stuck`] relays nothing for it, and the caller
+/// says so, so a format bump on the writer's side is never silent.
+pub fn unknown_version(log: &str) -> Option<String> {
+    let last = last_event(log)?;
+    if last.get("event")?.as_str()? != "failure" {
+        return None;
+    }
+    let version = last.get("v")?;
+    (version.as_u64() != Some(RELAY_LOG_VERSION)).then(|| version.to_string())
 }
 
 /// Whether a `next:` line resumes a programme's drive
@@ -567,6 +583,9 @@ mod tests {
             stuck(&failure("")).is_some(),
             "a line with no version is read as before"
         );
+        assert_eq!(unknown_version(&failure(r#","v":2"#)).as_deref(), Some("2"));
+        assert_eq!(unknown_version(&failure(r#","v":1"#)), None);
+        assert_eq!(unknown_version(&failure("")), None, "no version");
         assert_eq!(
             successor(failure(r#","v":1,"successor":"s2""#)),
             None,
