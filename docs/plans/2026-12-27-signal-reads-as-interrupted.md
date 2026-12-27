@@ -138,6 +138,9 @@ Verification where they differ:
   `run-663973466ae23-61b9` failed on one test this diff does not touch,
   `closing_the_terminal_ends_the_viewer_within_a_second`, which passed when
   run alone afterwards. The ticket is held for that run state.
+- The integration test's `events.json` assertion (line "pending-events
+  assert added" below) could not fail and was removed; the unit test covers
+  the kept key and the missing event.
 - Relaunched session, after a rebase onto main: `cargo test -p greenlift
   --bin greenlift cli::programme::drive` and `--test programme_drive` pass.
 
