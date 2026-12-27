@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -28,18 +28,17 @@ Filed by the fold of icy-deer (PR #1481), from its leftovers.
 A test with two nodes: one downshifts, the other raises the ceiling, and the
 first node's next pass runs at its full step.
 
-## Handoff
+## Resolution
 
-2026-12-27, held: the code is complete, no relais run of it ended accepted.
+gist: `budget.json` records the figure the day's step was judged against; a higher figure read from the shared row makes the node measure its step again at its next tick.
 
-- Done: plan, implementation, two-node tests and docs are committed on this branch; every review seat
-  approves the tree. Plan: `docs/plans/2026-12-27-raised-ceiling-resets-steps.md`.
-- `run-6639c6202f098-84d9` ended `budget_exhausted`. Attempt 1 went red only on
-  `closing_the_terminal_ends_the_viewer_within_a_second`, the flake dainty-foal (follow-ups) holds.
-  Attempt 2 ran out of its work budget inside the full `cargo test`, with no failed test.
-- `run-6639da69f6325-cfa1` (a `verify` of that candidate) hit the check's 30 min limit in the same suite, with no
-  failed test, and was cancelled while it queued for a second try.
-- Observed by hand on the final code: `cli::orchestrator` 49 passed, clippy clean. Before the review
-  fixes: `greenlift-programme budget` 46, `fleet_ceiling` 24 passed.
-- Next: rebase, set the plan to `status: done`, replace this section with the Resolution and
-  `status = "closed"`, land, merge on green. No code is left to write.
+- `budget::raised_from` (`crates/greenlift-programme/src/programme/budget.rs`) tells a raise: a figure from the
+  shared row, above the one recorded the same day. A node's own figure (environment, local files, week's pace)
+  is never a raise. `step_budget` and `tick_measured` (`crates/greenlift/src/cli/orchestrator.rs`) act on it.
+- The step falls only as far as the spend earns against the new figure. On a subscription node only a raise for
+  today counts, and the 5-hour window's step still holds.
+- The two-node test is `a_ceiling_a_peer_raised_for_today_returns_a_downshifted_node_to_its_full_step`.
+- Plan: `docs/plans/2026-12-27-raised-ceiling-resets-steps.md`.
+- No relais run of it ended accepted: `run-6639c6202f098-84d9` ran out of budget and the `verify` run
+  `run-6639da69f6325-cfa1` was cancelled after the full suite hit its 30 min limit, neither on a test of this change.
+  The focused suites pass on the rebased code; the full suite runs on the merge to main.

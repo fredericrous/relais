@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/elfin-magpie-a-raised-shared-ceiling-resets-every-node-s-step
 repos: [relais]
 adrs: []
@@ -131,7 +131,6 @@ Revert the pull request. An older binary ignores the new field.
   row and the deployed primary do not change. decided-by: agent (ADR-0080)
 - 2026-12-27 — shared primary only: on local state the figure comes from the environment, which
   differs between a hand-run tick and the launchd one. decided-by: agent (ADR-0080)
-- 2026-12-27 — the branch also carries the fleet pack's refresh, in its own commit.
 
 ## Implementation review
 
