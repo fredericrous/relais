@@ -1,0 +1,16 @@
+greengate-provenance-v1
+commit 3ccd8e2bb1865e2304a3663c65c6855f48e6f005
+tree d00af4728d5ca9d3db286a16869f52e7e2eadc7d
+canon b22f0a6cd2ad8da0a59421a20b1c44f65a4740a2
+patch 21d4e59ff87debc0ab27f2a1b426153d50cb8928
+plan docs/plans/2026-12-26-homelab-tick-operator-identity.md a3bd3b186f15c3bcbc523a5cb0b7c514f5fc851925fb186f2f789e6746699efd
+review by-patch 8b0428e287055ea4ce5e3d07a924e68ccc5609c8e01560a802a13e4a02f0cbee
+preview not-required
+producer greenbelay 6.38.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAsLPCpu1W4hDIYkR/mWy8Okivzqg6GwuxWbI0siEMiy
+PRObt8gQoS6SX3h0VSOJYhY/tHqod9g8fJ8SJVcko8Cg==
+-----END SSH SIGNATURE-----
