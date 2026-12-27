@@ -529,6 +529,8 @@ continued on the existing `prog/` branches.
 
 2026-12-26: folded dandy-coyote (PR #1498, closed; the ticket on origin/main reads closed). Its Windows failure was the `next: git -C` quoting in `fleet_claim`, fixed by the test; the lint job was already green. Filed spotty-buckle (quote the `next:` line for cmd.exe on Windows, `afk`), fit-frost (reuse `checkout_of` in the fleet_claim test setup, `afk`) and faint-flurry (`a_process_gets_to_clean_up_before_it_is_killed` flakes on Ubuntu, `afk`). The released-parked due-date flake is hushy-mural (open), reused with its new occurrence rather than refiled. Nothing in Not yet specified or Out of scope changed.
 
+2026-12-27: folded upper-locket (PR #1512, closed; the ticket on origin/main reads closed). The red run was the released-parked due-date flake, fixed by #1508; filed none. Closed hushy-mural against #1508 (cause, fix and 50 passing runs in its plan). Nothing in Not yet specified or Out of scope changed.
+
 ## Not yet specified
 
 None.
