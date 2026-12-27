@@ -29,7 +29,7 @@ use crate::tui::{dimension, glyph_set, interactive_terminal, measured_terminal_s
 #[cfg(unix)]
 use crate::tui::{Key, Palette};
 
-pub const DEFAULT_WIDTH: usize = 80;
+const DEFAULT_WIDTH: usize = 80;
 pub const DEFAULT_HEIGHT: usize = 24;
 
 /// What a key asks of the loop.
@@ -45,13 +45,16 @@ pub enum Step {
 /// One view of a programme's tickets: what it draws, and the state its keys
 /// move. Times are durations since the viewer started.
 pub trait Pane {
+    /// Why the view cannot draw its tickets.
+    type Error: std::fmt::Display;
+
     /// The frame `--once` prints, or why the tickets cannot be drawn.
     fn once(
         &self,
         input: &GraphInput,
         size: (usize, usize),
         glyphs: GlyphSet,
-    ) -> Result<Frame, String>;
+    ) -> Result<Frame, Self::Error>;
 
     /// One key at `now`; `worked` says whether a ticket is worked.
     #[cfg(unix)]
@@ -76,7 +79,7 @@ pub trait Pane {
         input: &GraphInput,
         size: (usize, usize),
         glyphs: GlyphSet,
-    ) -> Result<Vec<Vec<Cell>>, String>;
+    ) -> Result<Vec<Vec<Cell>>, Self::Error>;
 
     /// Whether what is shown takes the place of the graph (the key list): no
     /// failure header goes over it.
@@ -260,7 +263,7 @@ fn compose_screen<P: Pane>(
         return failure_screen(cause, width, height);
     };
     match pane.compose(&loaded.input, size, glyphs) {
-        Err(cause) => failure_screen(&cause, width, height),
+        Err(cause) => failure_screen(&cause.to_string(), width, height),
         Ok(mut rows) => {
             if let (Some(problem), false) = (problem, pane.covers_header()) {
                 if let Some(first) = rows.first_mut() {
@@ -275,7 +278,7 @@ fn compose_screen<P: Pane>(
 
 /// How long a view shows no worked ticket before it closes its own pane.
 #[cfg(unix)]
-pub const IDLE_CLOSE: Duration = Duration::from_secs(120);
+const IDLE_CLOSE: Duration = Duration::from_secs(120);
 
 /// What a load told the idle clock.
 #[cfg(unix)]
@@ -337,7 +340,7 @@ fn plain_row(text: &str, width: usize, style: Style) -> Vec<Cell> {
 
 /// The screen when no load has ever worked: the cause, line by line.
 #[cfg(unix)]
-pub fn failure_screen(cause: &str, width: usize, height: usize) -> Vec<Vec<Cell>> {
+fn failure_screen(cause: &str, width: usize, height: usize) -> Vec<Vec<Cell>> {
     let body = height.saturating_sub(2);
     let mut lines: Vec<&str> = cause.lines().take(body).collect();
     if height >= 2 {
@@ -355,7 +358,7 @@ pub fn failure_screen(cause: &str, width: usize, height: usize) -> Vec<Vec<Cell>
 /// Puts `text` on the screen's last row: the rows are padded to `height`
 /// first, so a short frame or the key list keeps all its own lines.
 #[cfg(unix)]
-pub fn put_notice(rows: &mut Vec<Vec<Cell>>, text: &str, width: usize, height: usize) {
+fn put_notice(rows: &mut Vec<Vec<Cell>>, text: &str, width: usize, height: usize) {
     if height == 0 {
         return;
     }
@@ -540,13 +543,13 @@ impl<'a, P: Pane> Viewer<'a, P> {
     /// Asks herdr to close this pane, once, when the programme has had no
     /// live session for `IDLE_CLOSE`. The detached helper outlives the pane's
     /// hangup. A spawn that fails leaves the pane open and shows its cause in
-    /// the header; it is not retried. A ticket opened while the map is
-    /// closing gets no map until its tab is reopened.
+    /// the header; it is not retried. A ticket opened while the pane is
+    /// closing gets no view until its tab is reopened.
     fn close_when_idle(&mut self) {
         let Some(close) = &self.settings.close else {
             return;
         };
-        // Someone moving the cursor is reading the map: it stays open.
+        // Someone moving the cursor is reading the view: it stays open.
         let now = self.started.elapsed();
         if self.closing || !should_close(&self.idle, self.pane, now) {
             return;

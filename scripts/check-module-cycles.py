@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Architecture gates over `crates/greenlift/src`, `crates/greenlift-report/src`, `crates/greenlift-programme/src`, `crates/greenlift-verify/src`, `crates/greenlift-routing/src`, `crates/greenlift-ledger/src`,
+"""Architecture gates over `crates/greenlift/src`, `crates/greenlift-report/src`, `crates/greenlift-programme/src`, `crates/greenlift-view/src`, `crates/greenlift-map/src`, `crates/greenlift-verify/src`, `crates/greenlift-routing/src`, `crates/greenlift-ledger/src`,
 `crates/greenlift-admission/src`,
 `crates/greenlift-policy/src`, `crates/greenlift-ports/src` and `crates/greenlift-core/src`, run by
 `make lint` and CI.

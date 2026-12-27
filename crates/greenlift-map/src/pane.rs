@@ -10,7 +10,7 @@ use greenlift_view::run::Step;
 #[cfg(unix)]
 use greenlift_view::tui::Key;
 
-use crate::{frame, Frame, GlyphSet, GraphInput};
+use crate::{frame, Frame, GlyphSet, GraphInput, LayoutError};
 #[cfg(unix)]
 use crate::{frame_scrolled, Cell, Draw, Nav, Surface, Window};
 
@@ -34,13 +34,15 @@ pub struct MapPane {
 }
 
 impl Pane for MapPane {
+    type Error = LayoutError;
+
     fn once(
         &self,
         input: &GraphInput,
         size: (usize, usize),
         glyphs: GlyphSet,
-    ) -> Result<Frame, String> {
-        frame(input, size.0, size.1, glyphs).map_err(|cycle| cycle.to_string())
+    ) -> Result<Frame, LayoutError> {
+        frame(input, size.0, size.1, glyphs)
     }
 
     #[cfg(unix)]
@@ -72,7 +74,7 @@ impl Pane for MapPane {
         input: &GraphInput,
         size: (usize, usize),
         glyphs: GlyphSet,
-    ) -> Result<Vec<Vec<Cell>>, String> {
+    ) -> Result<Vec<Vec<Cell>>, LayoutError> {
         let (width, height) = size;
         let drawn = frame_scrolled(
             input,
@@ -85,8 +87,7 @@ impl Pane for MapPane {
                 fold: self.view.fold(),
                 selected: self.view.selected(),
             },
-        )
-        .map_err(|cycle| cycle.to_string())?;
+        )?;
         let rows = if self.view.help() {
             cursor::overlay(width, height, glyphs)
         } else {
@@ -112,7 +113,7 @@ impl Pane for MapPane {
 #[cfg(test)]
 mod tests {
     use greenlift_view::load::Loaded;
-    use greenlift_view::run::{compose, should_close, IdleClock, Seen};
+    use greenlift_view::run::{compose, should_close, IdleClock, Problem, Seen};
 
     use super::*;
     use crate::{GraphTicket, NodeState};
@@ -163,6 +164,42 @@ mod tests {
         pane.press(Key::Right, Duration::from_secs(1), false);
         let rows = compose(Some(&loaded), None, &mut pane, (100, 20), GlyphSet::Unicode);
         assert_eq!(panel_id(&rows).as_deref(), Some("b"), "moved right");
+    }
+
+    #[test]
+    fn a_failed_refresh_heads_the_graph_but_not_the_key_list() {
+        let loaded = Loaded {
+            input: GraphInput {
+                slug: "demo".to_string(),
+                paused: false,
+                tickets: Vec::new(),
+            },
+            watched: Vec::new(),
+        };
+        let problem = Problem::Load("boom".to_string());
+        let lines = |pane: &mut MapPane, height| -> Vec<String> {
+            compose(
+                Some(&loaded),
+                Some(&problem),
+                pane,
+                (60, height),
+                GlyphSet::Unicode,
+            )
+            .iter()
+            .map(|row| row.iter().map(|cell| cell.ch).collect())
+            .collect()
+        };
+        let header = "refresh failed (retrying): boom";
+        let mut pane = MapPane::default();
+        assert!(lines(&mut pane, 20)[0].starts_with(header));
+        pane.press(Key::Follow, Duration::from_secs(1), false);
+        assert!(
+            lines(&mut pane, 1)[0].starts_with(header),
+            "over the notice"
+        );
+        pane.press(Key::Help, Duration::from_secs(2), false);
+        let keys = lines(&mut pane, 20);
+        assert!(keys.iter().all(|line| !line.starts_with(header)));
     }
 
     #[test]
