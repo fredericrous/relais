@@ -2,6 +2,7 @@
 
 use super::super::CliError;
 use super::eligible::{parse_due, pass_log};
+use super::holds;
 use super::main_red;
 use super::ship::from_an_actor;
 use super::{
@@ -168,6 +169,26 @@ impl Pass<'_> {
                 } else {
                     event
                 };
+                // An entry with no record was judged before holds were
+                // counted: its launch is history, not a new hold.
+                if matches!(event.kind, EventKind::Held | EventKind::Ended)
+                    && !self.events.events.contains_key(&event.key)
+                {
+                    let said = row.report.as_ref().map(|report| report.text.as_str());
+                    let detail = row.report.as_ref().map(|report| &report.text);
+                    let detail = detail.or(row.reason.as_ref()).map_or("", String::as_str);
+                    // A size handoff ends a session with no report: the
+                    // work goes on, so it is no hold.
+                    if self
+                        .answer_of(&event)
+                        .as_deref()
+                        .is_some_and(holds::handed_off)
+                    {
+                        self.note_uncounted(&row.ticket, &event.key, detail);
+                    } else {
+                        self.note_hold(&row.ticket, &event.key, said, detail);
+                    }
+                }
                 self.offer(&row.ticket, event);
             }
         }
@@ -275,6 +296,7 @@ impl Pass<'_> {
             let Some(event) = self.parked_event(head, &standing) else {
                 continue;
             };
+            self.note_uncounted(&head.ticket, &event.key, &event.detail);
             // Whatever the answer, the ticket is the event's, not the frontier's.
             self.evented.insert(head.ticket.clone());
             if self.decide(&event.key) == Decision::Skip {

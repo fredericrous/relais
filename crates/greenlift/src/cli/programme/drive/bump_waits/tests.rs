@@ -195,6 +195,7 @@ impl Scene {
             anchored: false,
             running: BTreeSet::new(),
             awaiting: BTreeMap::new(),
+            held_on: Default::default(),
             evented: BTreeSet::new(),
             listed: BTreeSet::new(),
             parked: Vec::new(),

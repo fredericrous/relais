@@ -5,10 +5,12 @@
 //!
 //! `--json` prints one envelope: `{"dry_run": bool, "programmes":
 //! [{"programme", "rearmed": [{"event", "ticket"}]}], "skipped":
-//! [{"programme", "reason"}]}`.
+//! [{"programme", "reason"}]}`. `--held` and `--rerun` add `"forgiven": N`
+//! to their programme: the recorded holds they forgave.
 
 use std::path::Path;
 
+use greenlift_programme::programme::claim;
 use greenlift_programme::programme::drive::{self, RearmFilter, Rerun, RerunRefusal, Store};
 use serde_json::{json, Value};
 
@@ -281,6 +283,89 @@ fn one_store<'a>(
     }
 }
 
+/// How `rearm` names the programme: its slug, or its state directory's name
+/// when several repositories have a map of that slug.
+fn programme_argument(state_dir: &Path, repo_key: &str, slug: &str) -> String {
+    let dir = drive::programme_dir(state_dir, repo_key, slug);
+    let full = || {
+        dir.file_name().map_or_else(
+            || slug.to_string(),
+            |name| name.to_string_lossy().into_owned(),
+        )
+    };
+    match stores(&drive::dir(state_dir), Some(slug)) {
+        Ok(found) if found.len() > 1 => full(),
+        Ok(_) => slug.to_string(),
+        // Whether the slug is shared is unknown: the full name is never ambiguous.
+        Err(error) => {
+            eprintln!("greenlift: {slug}: could not list the programmes: {error}");
+            full()
+        }
+    }
+}
+
+/// The command that lets a bounced ticket start again.
+pub(super) fn held_command(state_dir: &Path, repo_key: &str, slug: &str, id: &str) -> String {
+    format!(
+        "greenlift programme rearm {} --held --ticket {id}",
+        programme_argument(state_dir, repo_key, slug)
+    )
+}
+
+/// The refusal of an automatic launch of a bounced ticket, said: exit 8 and
+/// one JSON line. A store that cannot be read is an error, so nothing starts.
+pub(super) fn refuse_bounced(
+    state_dir: &Path,
+    key: &claim::ClaimKey,
+    repo: &str,
+    slug: &str,
+    id: &str,
+) -> Result<Option<CliOutcome>, CliError> {
+    let path = drive::programme_dir(state_dir, &key.repo_key, slug).join("events.json");
+    let store = Store::read(&path).map_err(|error| {
+        eprintln!(
+            "next: repair {} and retry; deleting it loses the recorded holds",
+            path.display()
+        );
+        CliError::Operational {
+            operation: "programme: reading the recorded holds",
+            cause: Box::new(std::io::Error::other(format!(
+                "{}: {error}",
+                path.display()
+            ))),
+        }
+    })?;
+    if !store.bounced(id) {
+        return Ok(None);
+    }
+    let last = store
+        .holds
+        .get(id)
+        .and_then(|holds| holds.counted().last())
+        .map_or("", |record| record.reason.as_str());
+    eprintln!(
+        "greenlift: {repo} {slug} {id}: bounced after {} holds: {last}",
+        store.counted_holds(id)
+    );
+    eprintln!("next: {}", held_command(state_dir, &key.repo_key, slug, id));
+    let facts = json!({"repo": repo, "slug": slug, "ticket": id, "stopped": "bounced"});
+    print_stdout(&format!("{facts}\n"))?;
+    Ok(Some(CliOutcome::NeedsDecision))
+}
+
+/// What the text says of the holds forgiven, empty for none.
+fn forgiven_note(count: usize, mode: Mode) -> String {
+    let verb = match mode {
+        Mode::Preview => "would forgive",
+        Mode::Apply => "forgave",
+    };
+    match count {
+        0 => String::new(),
+        1 => format!("; {verb} 1 hold"),
+        more => format!("; {verb} {more} holds"),
+    }
+}
+
 /// Where a release leaves its ticket, as `--json` spells it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Released {
@@ -289,7 +374,7 @@ enum Released {
     /// A judgement run of the ticket is still under way; the ticket starts
     /// after it ends.
     AfterRun,
-    /// It was already released; nothing was written.
+    /// It was already released; only recorded holds, if any, are forgiven.
     Already,
 }
 
@@ -343,7 +428,8 @@ fn release_command(args: &RearmArgs<'_>) -> Result<CliOutcome, CliError> {
     };
     let path = dir.join("events.json");
     let mut store = Store::read(&path).map_err(io_error)?;
-    if !store.holds_ticket(ticket) {
+    // A pruned event entry leaves the holds, which a release forgives.
+    if !store.holds_ticket(ticket) && !store.holds.contains_key(ticket) {
         eprintln!("greenlift: refused: no held or ended event for {ticket} in {slug}");
         eprintln!("nothing released");
         let known = store.held_tickets();
@@ -362,8 +448,10 @@ fn release_command(args: &RearmArgs<'_>) -> Result<CliOutcome, CliError> {
     } else {
         Released::NextPass
     };
-    if state != Released::Already && !args.dry_run {
+    let forgiven = store.counted_holds(ticket);
+    if !args.dry_run && (state != Released::Already || forgiven > 0) {
         store.release(ticket, chrono::Utc::now().timestamp());
+        store.forgive(ticket);
         store.write(&path).map_err(io_error)?;
     }
     let line = match (state, args.dry_run) {
@@ -376,12 +464,25 @@ fn release_command(args: &RearmArgs<'_>) -> Result<CliOutcome, CliError> {
             "{name}: released {ticket}; a judgement run is still under way, it starts after that run ends and once it is due"
         ),
     };
+    let mode = if args.dry_run {
+        Mode::Preview
+    } else {
+        Mode::Apply
+    };
+    let line = format!("{line}{}", forgiven_note(forgiven, mode));
+    // An already released ticket says nothing else of when it starts.
+    let line = if state == Released::Already && forgiven > 0 && !args.dry_run {
+        format!("{line}; the next drive pass can start it once it is due")
+    } else {
+        line
+    };
     match args.format {
         Format::Json => {
             let envelope = json!({
                 "dry_run": args.dry_run,
                 "programmes": [{
                     "programme": name,
+                    "forgiven": forgiven,
                     "rearmed": [],
                     "released": [{"ticket": ticket, "state": state.key()}],
                 }],
@@ -391,7 +492,10 @@ fn release_command(args: &RearmArgs<'_>) -> Result<CliOutcome, CliError> {
         }
         Format::Text => {
             print_stdout(&format!("{line}\n"))?;
-            if args.dry_run && state != Released::Already {
+            let writes = state != Released::Already || forgiven > 0;
+            if args.dry_run && state == Released::Already && writes {
+                eprintln!("run without --dry-run to apply");
+            } else if args.dry_run && writes {
                 eprintln!("would release 1 ticket; run without --dry-run to apply");
                 eprintln!("a dry run takes no lock: the list may be stale while a drive pass runs");
             } else if state != Released::Already {
@@ -408,13 +512,16 @@ fn print_rerun(
     dry_run: bool,
     name: &str,
     rearmed: Option<(&str, &str)>,
+    forgiven: usize,
     skipped: &[Value],
 ) -> Result<(), CliError> {
-    let programmes: Vec<Value> = rearmed
+    let events: Vec<Value> = rearmed
         .iter()
-        .map(|(key, ticket)| {
-            json!({"programme": name, "rearmed": [{"event": key, "ticket": ticket}]})
-        })
+        .map(|(key, ticket)| json!({"event": key, "ticket": ticket}))
+        .collect();
+    let programmes: Vec<Value> = (!events.is_empty() || forgiven > 0)
+        .then(|| json!({"programme": name, "rearmed": events, "forgiven": forgiven}))
+        .into_iter()
         .collect();
     let envelope = json!({
         "dry_run": dry_run,
@@ -486,7 +593,7 @@ fn rerun_command(args: &RearmArgs<'_>) -> Result<CliOutcome, CliError> {
             );
             if args.format == Format::Json {
                 let busy = [json!({"programme": name, "reason": "busy"})];
-                print_rerun(false, &name, None, &busy)?;
+                print_rerun(false, &name, None, 0, &busy)?;
             }
             return Ok(CliOutcome::OperationalFailure);
         };
@@ -503,17 +610,22 @@ fn rerun_command(args: &RearmArgs<'_>) -> Result<CliOutcome, CliError> {
         return Ok(CliOutcome::Blocked);
     }
     let mut store = Store::read(&path).map_err(io_error)?;
+    let forgiven = store.counted_holds(ticket);
     let found = match store.rerun(ticket) {
-        Ok(found) => found,
+        Ok(found) => Some(found),
+        // No event to judge again, but holds to forgive: a pruned entry, or
+        // a ticket already released.
+        Err(RerunRefusal::Released | RerunRefusal::NoEvent) if forgiven > 0 => None,
         Err(refusal) => {
             refuse_rerun(&store, slug, args.dir, ticket, refusal, &again);
             return Ok(CliOutcome::InvalidInput);
         }
     };
-    if matches!(found, Rerun::Marked(_)) && !args.dry_run {
+    if !args.dry_run && (matches!(found, Some(Rerun::Marked(_))) || forgiven > 0) {
+        store.forgive(ticket);
         store.write(&path).map_err(io_error)?;
     }
-    report_rerun(args, &name, ticket, &found)?;
+    report_rerun(args, &name, ticket, found.as_ref(), forgiven)?;
     Ok(CliOutcome::Accepted)
 }
 
@@ -522,22 +634,42 @@ fn report_rerun(
     args: &RearmArgs<'_>,
     name: &str,
     ticket: &str,
-    found: &Rerun,
+    found: Option<&Rerun>,
+    forgiven: usize,
 ) -> Result<(), CliError> {
     let (key, line) = match found {
-        Rerun::Already(key) => (None, format!("already re-armed {key} ({ticket})")),
-        Rerun::Marked(key) if args.dry_run => (Some(key), format!("would re-arm {key} ({ticket})")),
-        Rerun::Marked(key) => (
+        None => {
+            let when = if args.dry_run {
+                "once applied, the next drive pass can start it"
+            } else {
+                "the next drive pass can start it once it is due"
+            };
+            (
+                None,
+                format!("no held run to judge again ({ticket}); {when}"),
+            )
+        }
+        Some(Rerun::Already(key)) => (None, format!("already re-armed {key} ({ticket})")),
+        Some(Rerun::Marked(key)) if args.dry_run => {
+            (Some(key), format!("would re-arm {key} ({ticket})"))
+        }
+        Some(Rerun::Marked(key)) => (
             Some(key),
             format!(
                 "re-armed {key} ({ticket}); the next drive pass with a free run judges it again"
             ),
         ),
     };
+    let mode = if args.dry_run {
+        Mode::Preview
+    } else {
+        Mode::Apply
+    };
+    let line = format!("{line}{}", forgiven_note(forgiven, mode));
     match args.format {
         Format::Json => {
             let rearmed = key.map(|key| (key.as_str(), ticket));
-            print_rerun(args.dry_run, name, rearmed, &[])
+            print_rerun(args.dry_run, name, rearmed, forgiven, &[])
         }
         Format::Text => {
             print_stdout(&format!("{name}: {line}\n"))?;

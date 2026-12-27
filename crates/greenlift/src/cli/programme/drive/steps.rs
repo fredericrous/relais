@@ -4,12 +4,13 @@ use super::super::drift;
 use super::super::{now_unix, CliError};
 use super::cause::Cause;
 use super::eligible::{io_error, CutBySignal};
+use super::holds;
 use super::pass::{command, first_line};
 use super::reads;
 use super::{alive, event_run_busy, give_back_candidates, run_ended, Pass, Ran, START_WALL};
 use greenlift_programme::programme::bumps::waits::Reason;
 use greenlift_programme::programme::claim;
-use greenlift_programme::programme::drive::RunState;
+use greenlift_programme::programme::drive::{ReasonClass, RunState};
 use greenlift_programme::programme::reap::{self, give_back, push};
 use greenlift_programme::programme::worktree_budget;
 use greenlift_programme::programme::Effects;
@@ -40,6 +41,7 @@ impl Pass<'_> {
         self.push_ended_branches();
         self.read_stranded();
         self.stop_if_signalled()?;
+        self.page_bounced();
         self.drop_idle_reruns();
         self.open_api_gate();
         self.reap_closed(repo_dir);
@@ -52,6 +54,7 @@ impl Pass<'_> {
             return self.leave(low.line());
         }
         self.read_frontier()?;
+        self.drop_bounced();
         self.drop_barred();
         self.guard_main_red();
         self.note_ready_since();
@@ -283,7 +286,7 @@ impl Pass<'_> {
     /// f209: an ended launch left real edits in its worktree. The ticket is
     /// held (`ticket_held`, which the notifier pages) once per session, and
     /// the worktree stays.
-    fn hold_dirty(&mut self, entry: &reap::Entry) {
+    pub(super) fn hold_dirty(&mut self, entry: &reap::Entry) {
         let reap::Verdict::Dirty(files) = entry.verdict else {
             return;
         };
@@ -303,11 +306,11 @@ impl Pass<'_> {
         if self.dry_run || marker.exists() {
             return;
         }
-        let reason = format!(
+        let reason = holds::scrub(&format!(
             "HELD dirty worktree {}: {files} files",
             entry.path.display()
-        );
-        let line = json!({
+        ));
+        let mut line = json!({
             "at": greenlift_programme::programme::orchestrator::now_rfc3339(),
             "kind": "ticket_held",
             "programme": self.slug,
@@ -315,7 +318,11 @@ impl Pass<'_> {
             "title": self.titles.get(ticket),
             "event": session,
             "reason": reason,
+            "class": ReasonClass::Dirty.word(),
         });
+        if self.events.bounced(ticket) {
+            line["bounced"] = true.into();
+        }
         match greenlift_programme::programme::orchestrator::append_json(&self.state_dir, &line) {
             Ok(()) => {
                 self.report.held += 1;

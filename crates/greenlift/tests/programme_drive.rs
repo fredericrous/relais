@@ -4464,3 +4464,272 @@ fn the_twenty_fifth_cut_off_session_gets_an_ended_event() {
     world.wait_for_runs(1);
     assert!(world.runs().contains("ended"), "{}", world.runs());
 }
+
+fn held_events(world: &World, kind: &str) -> Vec<Value> {
+    std::fs::read_to_string(world.state.join("orchestrator/events.jsonl"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|event| event["kind"] == kind)
+        .collect()
+}
+
+fn counted_hold(event: &str) -> Value {
+    serde_json::json!({"event": event, "reason": "HELD needs sudo", "own": true,
+        "at": 1000, "counts": true})
+}
+
+/// The session of the launch whose result says `said`.
+fn launch_saying(world: &World, said: &str) -> String {
+    std::fs::read_dir(world.state.join("launches"))
+        .expect("launches")
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|x| x == "json"))
+        .find(|path| std::fs::read_to_string(path).is_ok_and(|text| text.contains(said)))
+        .and_then(|path| Some(path.file_stem()?.to_string_lossy().into_owned()))
+        .expect("the launch's result")
+}
+
+fn rewrite_report(world: &World, session: &str, from: &str, to: &str) {
+    let path = world.state.join("launches").join(format!("{session}.json"));
+    let said = std::fs::read_to_string(&path).expect("result");
+    std::fs::write(&path, said.replace(from, to)).expect("result");
+}
+
+/// One pass whose model runs answer `HELD person: a secret`.
+fn held_pass(world: &World) {
+    let dir = world.map_dir();
+    let out = world
+        .command(&["drive", "p", "--dir", dir.to_str().expect("utf8")])
+        .env("FAKE_HELD_RUNS", "1")
+        .output()
+        .expect("greenlift runs");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+}
+
+#[test]
+fn a_held_ticket_names_its_scrubbed_reason_and_the_third_hold_bounces_it() {
+    let world = World::new("hold-reason");
+    assert!(world.drive(&[]).status.success());
+    world.wait_for_results(3);
+    let t3 = launch_saying(&world, "HELD needs a secret");
+    let token = format!("ghp_{}", "a1".repeat(12));
+    rewrite_report(
+        &world,
+        &t3,
+        "HELD needs a secret",
+        &format!("HELD needs a secret token={token}"),
+    );
+    // Two earlier holds of t3: this launch is the third.
+    edit_store(&world, |store| {
+        store["holds"]["t3"] = serde_json::json!({
+            "records": [counted_hold("a"), counted_hold("b")]
+        });
+    });
+    held_pass(&world);
+    world.wait_for_run_exits(2);
+    held_pass(&world);
+    held_pass(&world);
+
+    let bounced = held_events(&world, "ticket_bounced");
+    assert_eq!(bounced.len(), 1, "{bounced:?}");
+    assert_eq!(bounced[0]["holds"].as_array().map(Vec::len), Some(3));
+    assert_eq!(bounced[0]["event"], t3.as_str());
+    assert_eq!(
+        bounced[0]["rearm"],
+        "greenlift programme rearm p --held --ticket t3"
+    );
+    let held = held_events(&world, "ticket_held");
+    let line = held
+        .iter()
+        .find(|event| event["ticket"] == "t3")
+        .expect("t3 held");
+    assert_eq!(line["class"], "secret", "{line}");
+    assert_eq!(line["bounced"], true, "{line}");
+    let reason = line["reason"].as_str().expect("reason");
+    assert!(reason.starts_with("HELD needs a secret token="), "{reason}");
+    assert!(!format!("{held:?}{bounced:?}").contains(&token));
+}
+
+#[test]
+fn a_waiting_report_and_a_held_on_ticket_add_no_counted_hold() {
+    let world = World::new("hold-exempt");
+    assert!(world.drive(&[]).status.success());
+    world.wait_for_results(3);
+    let t3 = launch_saying(&world, "HELD needs a secret");
+    rewrite_report(&world, &t3, "HELD needs a secret", "HELD wait: CI pending");
+    let t2 = ticket("open", "", "Two").replace("+++\n#", "held_on = [\"alpha:p/t4\"]\n+++\n#");
+    std::fs::write(world.map_dir().join("t2.md"), t2).expect("ticket");
+    git(&world.repo(), &["commit", "-qam", "hold t2"]);
+    git(&world.repo(), &["push", "-q", "origin", "main"]);
+    held_pass(&world);
+    let state_dir = t1_launch(&world).1;
+    let store = store_of(&state_dir);
+    for ticket in ["t2", "t3"] {
+        let records = store["holds"][ticket]["records"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{ticket}: {store}"));
+        assert_eq!(records.len(), 1, "{ticket}: {store}");
+        assert_eq!(records[0]["counts"], false, "{ticket}: {store}");
+    }
+}
+
+#[test]
+fn a_hold_whose_named_cause_has_closed_counts() {
+    let world = World::new("hold-lifted");
+    assert!(world.drive(&[]).status.success());
+    world.wait_for_results(3);
+    let cause = ticket("closed", "", "Cause");
+    std::fs::write(world.map_dir().join("t9.md"), cause).expect("cause");
+    let t3 = ticket("open", "", "Three").replace("+++\n#", "held_on = [\"alpha:p/t9\"]\n+++\n#");
+    std::fs::write(world.map_dir().join("t3.md"), t3).expect("ticket");
+    git(&world.repo(), &["add", "-A"]);
+    git(&world.repo(), &["commit", "-qm", "lifted hold"]);
+    git(&world.repo(), &["push", "-q", "origin", "main"]);
+    held_pass(&world);
+    let store = store_of(&t1_launch(&world).1);
+    assert_eq!(
+        store["holds"]["t3"]["records"][0]["counts"], true,
+        "{store}"
+    );
+}
+
+#[test]
+fn a_size_handoff_counts_no_hold_and_a_launch_judged_before_records_none() {
+    let world = World::new("hold-handoff");
+    assert!(world.drive(&[]).status.success());
+    world.wait_for_results(3);
+    let t3 = launch_saying(&world, "HELD needs a secret");
+    rewrite_report(
+        &world,
+        &t3,
+        "HELD needs a secret",
+        "mid-phase\\nsafe to /clear; next: `resume`",
+    );
+    let (t1, state_dir) = t1_launch(&world);
+    // t1's launch ended held, has its event already, and no hold record.
+    rewrite_report(&world, &t1, "DONE 11", "HELD needs sudo");
+    edit_store(&world, |store| {
+        store["events"][&t1] = serde_json::json!({
+            "session": "00000000-0000-4000-8000-0000000000ef", "state": "started",
+            "kind": "held", "ticket": "t1", "started_at": 1000, "pid": null,
+            "process_start": null, "emitted": true
+        });
+    });
+    held_pass(&world);
+    let store = store_of(&state_dir);
+    assert_eq!(
+        store["holds"]["t3"]["records"][0]["counts"], false,
+        "{store}"
+    );
+    assert!(store["holds"]["t1"].is_null(), "{store}");
+}
+
+#[test]
+fn a_bounced_ticket_starts_nothing_until_rearmed_and_its_failed_page_is_retried() {
+    let world = World::new("bounced");
+    let dir = world.map_dir();
+    let dir = dir.to_str().expect("utf8");
+    assert!(world.drive(&[]).status.success());
+    world.wait_for_results(3);
+    let (t1, state_dir) = t1_launch(&world);
+    // A held launch: a release covers it, so the walk may start t1 again.
+    rewrite_report(&world, &t1, "DONE 11", "HELD needs sudo");
+    // The append of `ticket_bounced` fails: the log's path is a directory.
+    let log = world.state.join("orchestrator/events.jsonl");
+    if log.exists() {
+        std::fs::remove_file(&log).expect("old log");
+    }
+    std::fs::create_dir_all(&log).expect("blocked log");
+    edit_store(&world, |store| {
+        store["holds"]["t1"] = serde_json::json!({
+            "records": [counted_hold("a"), counted_hold("b"), counted_hold("c")]
+        });
+        // Released, so only the bounce keeps it from the walk.
+        store["released"]["t1"] = 4_000_000_000_i64.into();
+    });
+    let pass = world.drive(&[]);
+    assert!(
+        !text(&pass.stdout).contains("launched t1"),
+        "{}",
+        text(&pass.stdout)
+    );
+    let relaunch = ["relaunch", "p", "t1", "--dir", dir, "--session", "s"];
+    let refused = world.run(&relaunch);
+    assert_eq!(refused.status.code(), Some(8), "{}", text(&refused.stderr));
+    let facts: Value = serde_json::from_str(&text(&refused.stdout)).expect("one json line");
+    assert_eq!(facts["stopped"], "bounced");
+    assert!(
+        text(&refused.stderr).contains("next: greenlift programme rearm p --held --ticket t1"),
+        "{}",
+        text(&refused.stderr)
+    );
+    let claim = |session: &str| {
+        world
+            .command(&["claim", "p", "t1", "--dir", dir])
+            .env("CLAUDE_CODE_SESSION_ID", session)
+            .env("GREENLIFT_DRIVE_PASS", "1")
+            .output()
+            .expect("greenlift runs")
+    };
+    let held = claim("s");
+    assert!(held.status.success(), "{}", text(&held.stderr));
+    let launch = world
+        .command(&["launch", "p", "t1", "--dir", dir, "--driver", "s"])
+        .env("GREENLIFT_DRIVE_PASS", "1")
+        .output()
+        .expect("greenlift runs");
+    assert_eq!(launch.status.code(), Some(8), "{}", text(&launch.stderr));
+    // The refusal gave the claim back: another session can take the ticket.
+    let free = claim("other");
+    assert!(free.status.success(), "{}", text(&free.stderr));
+    let released = world.run(&["release", "p", "t1", "--session", "other"]);
+    assert!(released.status.success(), "{}", text(&released.stderr));
+
+    std::fs::remove_dir(&log).expect("unblock");
+    let pass = world.drive(&[]);
+    assert!(
+        text(&pass.stdout).contains("t1 bounced (held 3 times); next: greenlift programme rearm p"),
+        "{}",
+        text(&pass.stdout)
+    );
+    world.drive(&[]);
+    assert_eq!(held_events(&world, "ticket_bounced").len(), 1);
+
+    let store_path = state_dir.join("events.json");
+    let good = std::fs::read_to_string(&store_path).expect("store");
+    std::fs::write(&store_path, "{").expect("break");
+    let unread = world.run(&relaunch);
+    assert_eq!(unread.status.code(), Some(1), "{}", text(&unread.stderr));
+    std::fs::write(&store_path, good).expect("mend");
+
+    let done = world.run(&["rearm", "p", "--held", "--ticket", "t1"]);
+    assert!(
+        text(&done.stdout).contains("forgave 3 holds"),
+        "{}{}",
+        text(&done.stdout),
+        text(&done.stderr)
+    );
+    assert_eq!(store_of(&state_dir)["holds"]["t1"]["paged"], false);
+    // Bounced again while released: `--rerun` still forgives.
+    edit_store(&world, |store| {
+        for record in store["holds"]["t1"]["records"]
+            .as_array_mut()
+            .expect("records")
+        {
+            record["counts"] = true.into();
+        }
+    });
+    let rerun = world.run(&["rearm", "p", "--rerun", "--ticket", "t1", "--json"]);
+    assert!(rerun.status.success(), "{}", text(&rerun.stderr));
+    let envelope: Value = serde_json::from_str(&text(&rerun.stdout)).expect("json");
+    assert_eq!(envelope["programmes"][0]["forgiven"], 3, "{envelope}");
+    let pass = world.drive(&[]);
+    assert!(
+        text(&pass.stdout).contains("launched t1"),
+        "{}{}",
+        text(&pass.stdout),
+        text(&pass.stderr)
+    );
+}

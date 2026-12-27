@@ -1,5 +1,6 @@
 use super::{
-    Entry, EventKind, RearmFilter, Rerun, RerunRefusal, RunSeen, RunState, STRANDED_PREFIX,
+    Entry, EventKind, RearmFilter, Rerun, RerunRefusal, RunSeen, RunState, TicketHolds,
+    STRANDED_PREFIX,
 };
 use greenlift_core::fsutil::write_atomic_with_mode;
 use serde::{Deserialize, Serialize};
@@ -30,6 +31,12 @@ pub struct Store {
     /// older greenlift that rewrites the store drops it.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub interrupted: BTreeMap<String, Interrupted>,
+    /// Each ticket's recorded holds. An older greenlift that rewrites the
+    /// store drops them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    // holds-until: one host drives a map; a second tick needs the counts on
+    // the shared primary.
+    pub holds: BTreeMap<String, TicketHolds>,
 }
 
 /// How many launches of one ticket in a row may end on a connection error

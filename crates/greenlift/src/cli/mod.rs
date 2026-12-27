@@ -982,6 +982,10 @@ pub(crate) enum ProgrammeCommand {
     /// `next:` retry on stderr, and prints one JSON line whose `stopped` is
     /// `host_full` (the cap is taken), `load_high` (the load is over its
     /// limit) or `starts_busy` (the wait ran out).
+    ///
+    /// A ticket held three times is bounced: exit 8, one JSON line whose
+    /// `stopped` is `bounced`, and the `rearm` command that lifts it on
+    /// stderr. An unreadable `events.json` exits 1 and starts nothing.
     Relaunch {
         /// The programme's slug (or a path ending docs/programmes/<slug>)
         #[arg(value_parser = programme_slug)]
@@ -1035,6 +1039,12 @@ pub(crate) enum ProgrammeCommand {
     /// outside a drive pass is refused with exit 8, nothing started. The
     /// drive pass sets `GREENLIFT_DRIVE_PASS=1`, or an event run's `GREENLIFT_DRIVE_GRANT=<slug>/<id>`
     /// for its ticket; set `pause` in map.md to drive by hand.
+    ///
+    /// A drive pass or an event run never launches a bounced ticket (held 3
+    /// times): exit 8, the claim given back, and a `next:` line naming the
+    /// `rearm --held` that lets it start again. That refusal prints one JSON
+    /// line on stdout (`"stopped":"bounced"`) with or without `--json`; an
+    /// unreadable `events.json` exits 1.
     Launch {
         /// The programme's slug (or a path ending docs/programmes/<slug>)
         #[arg(value_parser = programme_slug)]
@@ -1360,15 +1370,17 @@ pub(crate) enum ProgrammeCommand {
     /// tick drives: the launches that ended before the release no longer
     /// keep it from the frontier, so the next drive pass starts it once it
     /// is due (on its branch when one exists). It re-arms no given-up event. Exit 2 when no
-    /// event names the ticket, listing the ones that do.
+    /// event names the ticket and it has no recorded hold, listing the ones
+    /// that do. It also forgives the ticket's recorded holds, as `--rerun`
+    /// does, which lets a bounced ticket (held 3 times) start again; with
+    /// holds to forgive, `--rerun` exits 0 even with no event to judge.
     ///
-    /// `--rerun --ticket <id>` has a held event judged again instead: the
-    /// next drive pass with a free run starts one more model run, which
-    /// relaunches, closes or holds the ticket. Refused, with nothing
-    /// written: exit 8 on a paused map, 3 when a live session holds the
-    /// ticket, 2 when the id is not an open ticket, is released or has no
-    /// held event, 24 when a word pair names no ticket or more than one, 1
-    /// while a drive pass holds the lock (try again).
+    /// `--rerun --ticket <id>` has a held event judged again instead: the next drive pass with
+    /// a free run starts one more model run, which relaunches, closes or holds the ticket.
+    /// Refused, with nothing written: exit 8 on a paused map, 3 when a live session holds the
+    /// ticket, 2 when the id is not an open ticket, or (with no hold to forgive) is released or
+    /// has no held event, 24 when a word pair names no ticket or more than one, 1 while a drive
+    /// pass holds the lock (try again).
     Rearm {
         /// The programme's slug (or `--all`)
         #[arg(required_unless_present = "all", value_parser = programme_slug)]

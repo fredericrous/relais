@@ -405,12 +405,21 @@ One pass, under the programme's drive lock (a busy lock skips the pass):
   of it is at work; that launch clears the release. To have the hold judged again
   instead, `greenlift programme rearm <slug> --rerun --ticket <id>`: the next
   pass runs one more model run for the held event, which relaunches, closes
-  or holds the ticket. A hand `claim`, `launch` or
+  or holds the ticket. Each held or report-less launch is recorded with its
+  reason, and a ticket's third such hold bounces it: the person is paged once
+  (`BOUNCED <slug>/<id>`, one line per hold), and the walk, `relaunch`, and a
+  `launch` by a pass or an event run refuse it (exit 8, `"stopped":"bounced"`)
+  until `rearm --held` or `--rerun` forgives the holds and the count restarts.
+  An event run that meets the refusal ends `HELD person: bounced` and never
+  rearms. A `HELD wait:` report, a ticket held on an open `held_on` cause, a
+  size handoff, a stranded branch and a dirty worktree do not count. A hand
+  `claim`, `launch` or
   `relaunch` there exits 8 and names this command. On a hand-driven map (no
   front matter), `greenlift programme relaunch <slug> <id>` claims it and
   launches it detached; it never steals, and prints JSON facts when a live
   session holds the ticket or it is not open. A ticket still held after its
-  run is appended as `ticket_held` to
+  run is appended as `ticket_held`, with a `reason` (scrubbed of known secret
+  shapes) and a `class` the digest counts, to
   `<state>/orchestrator/events.jsonl`, the file the notifier reads to page
   the person;
 - on a map with a `## Goal anchor`, the fold judges the closed ticket against

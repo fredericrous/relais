@@ -291,11 +291,19 @@ impl Pass<'_> {
         self.shipped_event(row, outcome);
     }
 
-    fn shipped_event(&mut self, row: &LaunchRow, outcome: ShipOutcome) {
+    pub(super) fn shipped_event(&mut self, row: &LaunchRow, outcome: ShipOutcome) {
         let (kind, detail) = match outcome {
             ShipOutcome::Merged(url) => (EventKind::Done, format!("DONE {url}")),
             ShipOutcome::Refused(detail) => (EventKind::Held, detail),
         };
+        // The pass's refusal is the reason, not the session's hand-off line.
+        // A refusal judged before holds were counted is history (see read.rs).
+        if kind == EventKind::Held
+            && self.open.contains(&row.ticket)
+            && !self.events.events.contains_key(&row.session)
+        {
+            self.note_hold(&row.ticket, &row.session, None, &detail);
+        }
         let event = Event {
             key: row.session.clone(),
             kind,

@@ -10,6 +10,7 @@
 //! text), the state record, the digest's due day and its text. Files, the
 //! webhook and curl live in the CLI (`cli/programme/notify.rs`).
 
+use super::drive::{ReasonClass, HOLD_CAP};
 use std::collections::BTreeMap;
 
 use chrono::{DateTime, Days, NaiveDate, Utc};
@@ -184,6 +185,7 @@ pub fn page_of(event: &Value, now: DateTime<Utc>) -> Option<Page> {
     let field = |name: &str| event.get(name).and_then(Value::as_str).map(clean);
     let (identity, text) = match kind {
         "ticket_held" => held_page(event, &day)?,
+        "ticket_bounced" => bounced_page(event)?,
         // A hold past its review-by day, or one waiting on the person: one
         // page per ticket and key, whatever the day.
         "hold_review" => hold_review_page(event)?,
@@ -414,6 +416,10 @@ pub struct DigestInput {
     pub closed: Vec<String>,
     /// From `ticket_held` lines.
     pub held: Vec<String>,
+    /// The `ticket_held` lines of the day, by their reason's class.
+    pub holds_by_class: BTreeMap<String, usize>,
+    /// The tickets bounced now, from the programmes' `events.json`.
+    pub bounced: Vec<String>,
     /// From `session_given_up` lines.
     pub given_up: Vec<String>,
     /// From `drift_contradicts` lines: maps paused, or held, by a drift.
@@ -456,7 +462,28 @@ pub fn digest_text(input: &DigestInput) -> String {
     };
     section(&mut text, "started", &input.started);
     section(&mut text, "closed", &input.closed);
-    section(&mut text, "held", &input.held);
+    // The bounced ones wait on the person: first, so the cut never hides them.
+    let held: Vec<String> = input
+        .bounced
+        .iter()
+        .map(|ticket| format!("{ticket} bounced"))
+        .chain(
+            input
+                .held
+                .iter()
+                .filter(|ticket| !input.bounced.contains(ticket))
+                .cloned(),
+        )
+        .collect();
+    section(&mut text, "held", &held);
+    if !input.holds_by_class.is_empty() {
+        let classes: Vec<String> = input
+            .holds_by_class
+            .iter()
+            .map(|(class, count)| format!("{class} {count}"))
+            .collect();
+        text.push_str(&format!("holds by class: {}\n", classes.join(", ")));
+    }
     section(&mut text, "given up", &input.given_up);
     for (name, items) in [("drift", &input.drift), ("unchecked", &input.unchecked)] {
         if !items.is_empty() {
@@ -505,7 +532,14 @@ impl DigestInput {
                 (_, None) => field("session").unwrap_or_else(|| "?".into()),
             };
             match event.get("kind").and_then(Value::as_str) {
-                Some("ticket_held") => self.held.push(named()),
+                Some("ticket_held") => {
+                    self.held.push(named());
+                    if let Some(class) = field("class") {
+                        *self.holds_by_class.entry(class).or_default() += 1;
+                    }
+                }
+                // Listed from the programmes' state, under `held`.
+                Some("ticket_bounced") => {}
                 Some("hold_review") => self.held.push(format!(
                     "{}/{} needs a decision on its hold",
                     field("programme_label")
@@ -598,28 +632,70 @@ const PAGE_LINE_MAX: usize = 160;
 /// A drift line in the digest.
 const DIGEST_LINE_MAX: usize = 80;
 
-/// The page of a `ticket_held` line: its own reason (a dirty worktree) or the
-/// model run's.
+/// The page of a `ticket_held` line: its reason, whole, or the model run's
+/// silence. A bounced ticket pages nothing here: `ticket_bounced` did.
 fn held_page(event: &Value, day: &str) -> Option<(String, String)> {
     let event_field = |name: &str| event.get(name).and_then(Value::as_str).map(clean);
+    if event.get("bounced").and_then(Value::as_bool) == Some(true) {
+        return None;
+    }
     let programme = event_field("programme")?;
     let ticket = event_field("ticket")?;
     let title = event_field("title").unwrap_or_else(|| ticket.clone());
-    let reason = event_field("reason");
-    let why = reason
-        .clone()
-        .unwrap_or_else(|| "Its model run could not settle it.".into());
+    let why = event
+        .get("reason")
+        .and_then(Value::as_str)
+        .map_or_else(|| "Its model run could not settle it.".into(), whole);
     let mut text = format!("HELD {programme}/{ticket} - {title}\n{why}");
     if let Some(event) = event_field("event") {
         text.push_str(&format!("\nclaude --resume {event}"));
     }
-    // A hold with its own reason (a dirty worktree) is not the day's
-    // model-run hold: it keeps its own page.
-    let identity = match reason {
-        Some(reason) => format!("ticket_held {programme}/{ticket} {day} {reason}"),
-        None => format!("ticket_held {programme}/{ticket} {day}"),
+    // A dirty worktree is not the day's model-run hold: it keeps its own
+    // page, as a line written before the classes does.
+    let class = event_field("class");
+    let identity = match event_field("reason") {
+        Some(reason)
+            if class
+                .as_deref()
+                .is_none_or(|class| class == ReasonClass::Dirty.word()) =>
+        {
+            format!("ticket_held {programme}/{ticket} {day} {reason}")
+        }
+        _ => format!("ticket_held {programme}/{ticket} {day}"),
     };
     Some((identity, text))
+}
+
+/// The page of a `ticket_bounced` line: every counted hold, then the command
+/// that lifts it, alone on the last line and never cut.
+fn bounced_page(event: &Value) -> Option<(String, String)> {
+    let field = |name: &str| event.get(name).and_then(Value::as_str).map(clean);
+    let programme = field("programme")?;
+    let ticket = field("ticket")?;
+    let key = field("event")?;
+    let repo_key = field("repo_key").unwrap_or_default();
+    let rearm = whole(event.get("rearm")?.as_str()?);
+    let mut said = format!("BOUNCED {programme}/{ticket}");
+    let holds = event.get("holds").and_then(Value::as_array);
+    for (at, hold) in holds.into_iter().flatten().enumerate() {
+        let part = |name: &str| hold.get(name).and_then(Value::as_str).map(whole);
+        said.push_str(&format!(
+            "\n{}. {} [{}] {}",
+            at + 1,
+            part("at").unwrap_or_default(),
+            part("class").unwrap_or_else(|| "other".into()),
+            part("reason").unwrap_or_default()
+        ));
+    }
+    let stopped = format!("Held {HOLD_CAP} times, so it will not start again. To let it start:");
+    let room = MAX_CONTENT.saturating_sub(stopped.len() + rearm.chars().count() + 2);
+    let text = format!("{}\n{stopped}\n{rearm}", cut(&said, room));
+    Some((format!("ticket_bounced {repo_key} {ticket} {key}"), text))
+}
+
+/// A field read whole, with no control character.
+fn whole(text: &str) -> String {
+    text.chars().filter(|c| !c.is_control()).collect()
 }
 
 /// The page of a `hold_review` line: the hold's reason, its date, what its
@@ -989,6 +1065,63 @@ add a pause to docs/programmes/p/map.md, then remove it\nclaude --resume r1"
             page.text,
             "HELD p/t1 - A title\nIts model run could not settle it.\nclaude --resume s-1"
         );
+    }
+
+    #[test]
+    fn a_classed_hold_keeps_its_day_s_page_and_shows_its_reason_whole() {
+        let classed = |at: &str, reason: &str, class: &str| {
+            let mut event = held(at, "t1", "s-1");
+            event["reason"] = json!(reason);
+            event["class"] = json!(class);
+            page_of(&event, now()).expect("page")
+        };
+        let long = format!("HELD secret {}END", "x".repeat(250));
+        let first = classed("2026-12-08T10:00:00+00:00", &long, "secret");
+        assert!(first.text.contains(&long), "{}", first.text);
+        let second = classed("2026-12-08T11:00:00+00:00", "HELD sudo", "sudo");
+        assert_eq!(first.identity, "ticket_held p/t1 2026-12-08");
+        assert_eq!(first.identity, second.identity);
+        let dirty = classed(
+            "2026-12-08T11:00:00+00:00",
+            "HELD dirty worktree /w",
+            "dirty",
+        );
+        assert_ne!(dirty.identity, first.identity);
+        let mut bounced = held("2026-12-08T11:00:00+00:00", "t1", "s-1");
+        bounced["bounced"] = json!(true);
+        assert_eq!(page_of(&bounced, now()), None);
+    }
+
+    #[test]
+    fn a_bounce_pages_every_hold_then_the_command_and_is_listed_as_bounced() {
+        let bounce = |key: &str| {
+            let hold = |reason: &str| json!({"at": "2026-12-08T09:00:00Z", "class": "other", "reason": reason});
+            let long = format!("{}END", "y".repeat(290));
+            json!({"at": "2026-12-08T10:00:00+00:00", "kind": "ticket_bounced",
+                "programme": "p", "repo_key": "k", "ticket": "t1", "event": key,
+                "holds": [hold("one"), hold(&long), hold("three")],
+                "rearm": "greenlift programme rearm p --held --ticket t1"})
+        };
+        let page = page_of(&bounce("c"), now()).expect("page");
+        assert!(page.text.starts_with("BOUNCED p/t1\n1. "), "{}", page.text);
+        assert!(page.text.contains("yEND\n3. "), "{}", page.text);
+        assert!(page
+            .text
+            .ends_with("\ngreenlift programme rearm p --held --ticket t1"));
+        let again = page_of(&bounce("f"), now()).expect("page");
+        assert_ne!(page.identity, again.identity);
+        let mut digest = DigestInput {
+            day: "2026-12-08".into(),
+            bounced: vec!["p/t1".into()],
+            ..DigestInput::default()
+        };
+        let mut line = held("2026-12-08T10:00:00+00:00", "t1", "s-1");
+        line["class"] = json!("secret");
+        digest.add_events(&[bounce("c"), line]);
+        let text = digest_text(&digest);
+        assert!(text.contains("held (1): p/t1 bounced\n"), "{text}");
+        assert!(text.contains("holds by class: secret 1\n"), "{text}");
+        assert!(digest.other.is_empty());
     }
 
     #[test]
