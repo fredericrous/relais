@@ -4,12 +4,13 @@ use super::super::CliError;
 use super::eligible::spawn_failure_cause;
 use super::eligible::{io_error, pass_log};
 use super::events::Preview;
+use super::holds;
 use super::main_red;
 use super::pass::{next_attempt, RetryCost};
 use super::{alive, event_grant, hold_class_of, next_waits, retained, Pass, WaitLift};
 use greenlift_programme::programme::budget;
 use greenlift_programme::programme::drive::{
-    self, Decision, Entry, Event, EventKind, LaunchRow, RunState,
+    self, Decision, Entry, Event, EventKind, LaunchRow, ReasonClass, RunState, TicketHolds,
 };
 use greenlift_programme::programme::launch::record;
 use greenlift_programme::programme::launch::{self as session, Launch, Launcher};
@@ -206,6 +207,7 @@ impl Pass<'_> {
             .filter(|(_, entry)| self.main_red_wait(entry) == Some(main_red::RedState::Red))
             .map(|(key, _)| key.clone())
             .collect();
+        let ticket_holds = &self.events.holds;
         for (key, entry) in &mut self.events.events {
             if alive(entry) {
                 if now - entry.started_at > drive::STALE_SECS && !entry.stale_said {
@@ -240,7 +242,10 @@ impl Pass<'_> {
                 // worktree (a lower bound: the ref is as last fetched).
                 let pushed =
                     give_back::pushed(&reap::Real, &self.disk.repo_dir, self.slug, &ticket);
-                let line = json!({
+                let holds_of = ticket_holds.get(&ticket);
+                let reason =
+                    holds::reason_of(holds_of.and_then(|held| held.record(key)), entry, &runs_dir);
+                let mut line = json!({
                     "at": greenlift_programme::programme::orchestrator::now_rfc3339(),
                     "kind": "ticket_held",
                     "programme": self.slug,
@@ -248,7 +253,12 @@ impl Pass<'_> {
                     "title": self.titles.get(&ticket),
                     "event": key,
                     "pushed": pushed.as_ref().map(|(on_origin, _)| *on_origin),
+                    "class": ReasonClass::of(&reason).word(),
+                    "reason": reason,
                 });
+                if holds_of.is_some_and(TicketHolds::bounced) {
+                    line["bounced"] = true.into();
+                }
                 if let Some((false, worktree)) = &pushed {
                     unpushed.push(format!(
                         "held, unpushed: {ticket}; run 'git -C {} push origin prog/{}/{ticket}'",
@@ -299,11 +309,17 @@ impl Pass<'_> {
         self.events
             .released
             .retain(|ticket, _| !closed.contains(ticket));
+        let held = self.events.holds.len();
+        self.events
+            .holds
+            .retain(|ticket, _| !closed.contains(ticket));
         let cut_off = self.events.interrupted.len();
         self.events
             .interrupted
             .retain(|ticket, _| !closed.contains(ticket));
-        self.events.released.len() != before || self.events.interrupted.len() != cut_off
+        self.events.released.len() != before
+            || self.events.interrupted.len() != cut_off
+            || self.events.holds.len() != held
     }
 
     /// Drops what the cluster starts remember of closed tickets and of

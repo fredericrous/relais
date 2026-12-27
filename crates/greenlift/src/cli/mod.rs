@@ -982,6 +982,10 @@ pub(crate) enum ProgrammeCommand {
     /// `next:` retry on stderr, and prints one JSON line whose `stopped` is
     /// `host_full` (the cap is taken), `load_high` (the load is over its
     /// limit) or `starts_busy` (the wait ran out).
+    ///
+    /// A ticket held three times is bounced: exit 8, one JSON line whose
+    /// `stopped` is `bounced`, and the `rearm` command that lifts it on
+    /// stderr. An unreadable `events.json` exits 1 and starts nothing.
     Relaunch {
         /// The programme's slug (or a path ending docs/programmes/<slug>)
         #[arg(value_parser = programme_slug)]
@@ -1360,7 +1364,8 @@ pub(crate) enum ProgrammeCommand {
     /// tick drives: the launches that ended before the release no longer
     /// keep it from the frontier, so the next drive pass starts it once it
     /// is due (on its branch when one exists). It re-arms no given-up event. Exit 2 when no
-    /// event names the ticket, listing the ones that do.
+    /// event names the ticket, listing the ones that do. It also forgives
+    /// the ticket's recorded holds, as `--rerun` does.
     ///
     /// `--rerun --ticket <id>` has a held event judged again instead: the
     /// next drive pass with a free run starts one more model run, which

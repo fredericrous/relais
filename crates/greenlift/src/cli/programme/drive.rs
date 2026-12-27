@@ -45,6 +45,7 @@ mod cause;
 mod eligible;
 mod events;
 mod fleet;
+mod holds;
 mod in_process;
 mod intake;
 mod pass;
@@ -648,6 +649,8 @@ struct Pass<'a> {
     /// The open tickets an unmet `waits_on` condition holds, each with the
     /// lines that say so.
     awaiting: BTreeMap<String, releases::Held>,
+    /// The open tickets with a `held_on` entry: their holds do not count.
+    held_on: BTreeSet<String>,
     /// The launch records that are over: session, ticket, launch time.
     over: Vec<(String, String, i64)>,
     /// Those of them that reported `DONE`.
@@ -1266,6 +1269,7 @@ mod tests {
             ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
             awaiting: BTreeMap::new(),
+            held_on: Default::default(),
             over: Vec::new(),
             done: BTreeSet::new(),
             launched: 0,
@@ -1362,6 +1366,7 @@ mod tests {
             ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
             awaiting: BTreeMap::new(),
+            held_on: Default::default(),
             over: Vec::new(),
             done: BTreeSet::new(),
             launched: 0,
@@ -1466,6 +1471,7 @@ mod tests {
             ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
             awaiting: BTreeMap::new(),
+            held_on: Default::default(),
             over: Vec::new(),
             done: BTreeSet::new(),
             launched: 0,
@@ -1838,6 +1844,7 @@ mod tests {
             ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
             awaiting: BTreeMap::new(),
+            held_on: Default::default(),
             over: Vec::new(),
             done: BTreeSet::new(),
             launched: 0,
@@ -1998,6 +2005,7 @@ mod tests {
             ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
             awaiting: BTreeMap::new(),
+            held_on: Default::default(),
             over: Vec::new(),
             done: BTreeSet::new(),
             launched: 0,
@@ -2158,6 +2166,7 @@ mod tests {
             ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
             awaiting: BTreeMap::new(),
+            held_on: Default::default(),
             over: Vec::new(),
             done: BTreeSet::new(),
             launched: 0,
@@ -2354,6 +2363,7 @@ mod tests {
             ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
             awaiting: BTreeMap::new(),
+            held_on: Default::default(),
             over: Vec::new(),
             done: BTreeSet::new(),
             launched: 0,
@@ -2459,6 +2469,7 @@ mod tests {
             ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
             awaiting: BTreeMap::new(),
+            held_on: Default::default(),
             over,
             done: BTreeSet::new(),
             launched: 0,
@@ -2626,6 +2637,7 @@ mod tests {
             ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
             awaiting: BTreeMap::new(),
+            held_on: Default::default(),
             over: Vec::new(),
             done: BTreeSet::new(),
             launched: 0,
@@ -2743,6 +2755,7 @@ mod tests {
             ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
             awaiting: BTreeMap::new(),
+            held_on: Default::default(),
             over: Vec::new(),
             done: BTreeSet::new(),
             launched: 0,
@@ -2949,6 +2962,7 @@ mod tests {
             ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
             awaiting: BTreeMap::new(),
+            held_on: Default::default(),
             over: Vec::new(),
             done: BTreeSet::new(),
             launched: 0,
@@ -3202,6 +3216,7 @@ mod tests {
             ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
             awaiting: BTreeMap::new(),
+            held_on: Default::default(),
             over: Vec::new(),
             done: BTreeSet::new(),
             launched: 0,
@@ -3704,6 +3719,64 @@ mod tests {
             "{error}"
         );
         assert_eq!(*greenlift.calls.borrow(), ["capacity (timed out)"]);
+    }
+
+    #[test]
+    fn a_bounced_ticket_leaves_the_ready_list_and_its_demand_and_its_dirty_hold_says_so() {
+        let greenlift = Recording {
+            launches: "[]".to_string(),
+            calls: RefCell::new(Vec::new()),
+        };
+        let state = greenlift_core::test_support::short_temp_dir("bounce-demand");
+        let mut report = Report::default();
+        on_pass(
+            &greenlift,
+            PassMode::Live,
+            (state.join("own"), state.to_path_buf()),
+            &mut report,
+            |pass: &mut Pass<'_>| {
+                for event in ["a", "b", "c"] {
+                    let record = drive::HoldRecord {
+                        event: event.into(),
+                        reason: "HELD x".into(),
+                        own: true,
+                        at: 1,
+                        counts: true,
+                    };
+                    pass.events.record_hold("t1", record);
+                }
+                pass.open.insert("t1".into());
+                pass.ready = vec!["t1".into()];
+                pass.drop_bounced();
+                assert!(pass.ready.is_empty());
+                pass.ended.push(EndedSession {
+                    ticket: "t1".into(),
+                    session: "s1".into(),
+                    at: 1,
+                });
+                let slug = pass.slug;
+                pass.hold_dirty(&greenlift_programme::programme::reap::Entry {
+                    branch: format!("prog/{slug}/t1"),
+                    path: PathBuf::from("/w"),
+                    verdict: greenlift_programme::programme::reap::Verdict::Dirty(2),
+                });
+                Ok(())
+            },
+        )
+        .expect("the pass");
+        let calls = greenlift.calls.borrow();
+        let demand = calls.iter().any(|call| {
+            call.iter()
+                .collect::<Vec<_>>()
+                .windows(2)
+                .any(|pair| pair[0] == "--ready" && pair[1] == "0")
+        });
+        assert!(demand, "{calls:?}");
+        let log = std::fs::read_to_string(state.join("orchestrator/events.jsonl")).expect("log");
+        let line: serde_json::Value = serde_json::from_str(log.trim()).expect("one line");
+        assert_eq!(line["reason"], "HELD dirty worktree /w: 2 files");
+        assert_eq!(line["class"], "dirty");
+        assert_eq!(line["bounced"], true);
     }
 
     #[test]
@@ -4304,6 +4377,7 @@ mod tests {
             ranks: Ranks::default(),
             unlaunched: BTreeSet::new(),
             awaiting: BTreeMap::new(),
+            held_on: Default::default(),
             over: Vec::new(),
             done: BTreeSet::new(),
             launched: 0,

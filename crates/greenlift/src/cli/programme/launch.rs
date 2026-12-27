@@ -505,6 +505,16 @@ fn launch(
     if !state.open.contains_key(id) {
         return Err(not_open(&state.repo, slug, id, &programme_dir));
     }
+    // Before any claim or host place: a drive or an event run never
+    // relaunches a bounced ticket. A launch by hand is the person's.
+    if greenlift_programme::programme::drive::permitted(slug, id) {
+        let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
+        if let Some(refused) =
+            super::rearm::refuse_bounced(&state_dir, &state.key, &state.repo, slug, id)?
+        {
+            return Ok(refused);
+        }
+    }
     let place = SessionPlace::of(args.runs, &state.repo)?;
     // A pause stops new work (fleet-orchestrator t30): read before the kill
     // switch and before the claim moves, so nothing starts and no claim is

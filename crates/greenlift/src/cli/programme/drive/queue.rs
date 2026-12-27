@@ -1211,6 +1211,7 @@ mod tests {
                 ranks: map.ranks,
                 unlaunched: BTreeSet::new(),
                 awaiting: std::collections::BTreeMap::new(),
+                held_on: Default::default(),
                 over: Vec::new(),
                 done: BTreeSet::new(),
                 launched: 0,

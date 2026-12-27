@@ -19,12 +19,14 @@ use super::load::{BranchPlan, RefHead};
 mod brief;
 mod event_places;
 mod fork_pr;
+mod holds;
 mod rerun;
 mod store;
 
 pub use brief::*;
 pub use event_places::*;
 pub use fork_pr::*;
+pub use holds::*;
 pub use rerun::*;
 pub use store::*;
 

@@ -168,6 +168,12 @@ impl Pass<'_> {
                 } else {
                     event
                 };
+                if matches!(event.kind, EventKind::Held | EventKind::Ended) {
+                    let said = row.report.as_ref().map(|report| report.text.as_str());
+                    let detail = row.report.as_ref().map(|report| &report.text);
+                    let detail = detail.or(row.reason.as_ref()).map_or("", String::as_str);
+                    self.note_hold(&row.ticket, &event.key, said, detail);
+                }
                 self.offer(&row.ticket, event);
             }
         }
@@ -275,6 +281,7 @@ impl Pass<'_> {
             let Some(event) = self.parked_event(head, &standing) else {
                 continue;
             };
+            self.note_stranded(&head.ticket, &event.key, &event.detail);
             // Whatever the answer, the ticket is the event's, not the frontier's.
             self.evented.insert(head.ticket.clone());
             if self.decide(&event.key) == Decision::Skip {

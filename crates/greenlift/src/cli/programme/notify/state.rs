@@ -58,6 +58,7 @@ pub(super) fn gather_digest(
     input.add_events(&lines);
     let (started, closed) = drive_lines(state_dir, &day_text);
     input.started = started;
+    input.bounced = bounced_now(state_dir);
     input.closed = closed;
     let actions = greenlift_programme::programme::watch::resume::log_path(
         &greenlift_programme::programme::watch::resume::watch_dir(state_dir),
@@ -100,6 +101,33 @@ fn drive_lines(state_dir: &Path, day: &str) -> (Vec<String>, Vec<String>) {
         }
     }
     (started, closed)
+}
+
+/// The tickets bounced now, as `slug/ticket`, from every programme's store.
+fn bounced_now(state_dir: &Path) -> Vec<String> {
+    let drive_dir = greenlift_programme::programme::drive::dir(state_dir);
+    let Ok(entries) = std::fs::read_dir(drive_dir) else {
+        return Vec::new();
+    };
+    let mut bounced = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path().join("events.json");
+        if !path.is_file() {
+            continue;
+        }
+        let stem = entry.file_name().to_string_lossy().into_owned();
+        match greenlift_programme::programme::drive::Store::read(&path) {
+            Ok(store) => bounced.extend(
+                store
+                    .bounced_tickets()
+                    .into_iter()
+                    .map(|ticket| format!("{}/{ticket}", rules::slug_of_stem(&stem))),
+            ),
+            Err(error) => eprintln!("notify: {}: {error}", path.display()),
+        }
+    }
+    bounced.sort();
+    bounced
 }
 
 /// The clear-relay's `submit` lines of `day`, from greenbelay's logs.

@@ -15,6 +15,7 @@ use serde_json::json;
 use super::hold::{node_name, release_claim, ClaimSite};
 use super::host_place;
 use super::launch::{launch_counted, launch_on};
+use super::rearm;
 use super::take::claim_on;
 use super::{
     claim_store, claim_target, dir_argument, now_unix, print_stdout, shell_quote, tick_driven,
@@ -111,6 +112,9 @@ pub(crate) fn relaunch_command(args: &RelaunchArgs<'_>) -> Result<CliOutcome, Cl
         return stop(&facts);
     }
     let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
+    if let Some(refused) = rearm::refuse_bounced(&state_dir, &state.key, &state.repo, slug, id)? {
+        return Ok(refused);
+    }
     // Held until the claim below is written, so the claims never pass the cap.
     let shared = crate::cli::ctx::shared_state();
     let switch = StartSwitch::new(shared.as_ref(), &state_dir, Mirror::Write);

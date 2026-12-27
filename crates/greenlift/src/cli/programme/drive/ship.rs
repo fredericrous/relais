@@ -296,6 +296,10 @@ impl Pass<'_> {
             ShipOutcome::Merged(url) => (EventKind::Done, format!("DONE {url}")),
             ShipOutcome::Refused(detail) => (EventKind::Held, detail),
         };
+        // The pass's refusal is the reason, not the session's hand-off line.
+        if kind == EventKind::Held && self.open.contains(&row.ticket) {
+            self.note_hold(&row.ticket, &row.session, None, &detail);
+        }
         let event = Event {
             key: row.session.clone(),
             kind,
