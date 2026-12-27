@@ -169,3 +169,8 @@ deliberate, then runs the delta.
 - backend, lang:rust: set `api_held` when `note`/`resolve` fails and name the gate directory (`api.rs:198`); a busy `note` must hold; test that another ending resets the count; `Gate::read` gives a false `Busy` between two readers.
 - lang:rust: `let Target::At` in place of `Target::Off => Answered`; rename `outage::Error`; make `Outage` private; drop the set clone (`api.rs:155`).
 - unix: add `api_held` to `--json`; document the target precedence in `docs/cli.md`.
+
+The ticket's `## Handoff` predates this round: the review is run, its fixes are not.
+Before landing, rebase on `origin/main`: it is 10 commits ahead and changed six of
+the same files (`drive.rs`, `drive/prepare.rs`, `drive/queue.rs`,
+`drive/bump_waits/tests.rs`, `programme_drive.rs`, the programme skill).
