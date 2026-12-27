@@ -1,0 +1,19 @@
+greengate-provenance-v1
+commit 20d02dbff96b8f1aa782dc3083757cc3ad28acaf
+tree a8dfbc51fcafbe84cd84256c85ca3a75ddf8cbb1
+canon 1271c9db84e8245625024c6925d56f24818be859
+patch 98efa253e970bf15fb431c173610c48b5a7e94b1
+plan docs/plans/2026-12-27-wall-clock-stop-names-spend.md aaa0ae3cc267bdee6a54eee93a00491d95950d8613062f680514ee1e46c3f8c8
+review reviewed 1e5527b1dee864870908d00da90fc422f0a83fe74e254c66c04566fda440cc10
+code-review backend reviewed 1e5527b1dee864870908d00da90fc422f0a83fe74e254c66c04566fda440cc10
+code-review lang:rust reviewed 1e5527b1dee864870908d00da90fc422f0a83fe74e254c66c04566fda440cc10
+code-review unix reviewed 1e5527b1dee864870908d00da90fc422f0a83fe74e254c66c04566fda440cc10
+preview not-required
+producer greenbelay 6.38.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAFdiRn9KTgK0hiAzSuLKLjz1S2mg/7RqxO/kJOJzWaL
+D5pwE6NNdwfDZMSdrE3gKf1i1DCMFFz9kSrOKBUuMeCg==
+-----END SSH SIGNATURE-----
