@@ -504,9 +504,9 @@ fn a_pending_signal_makes_no_event_and_keeps_the_head_listed() {
 
 /// The finish events of `follow-ups` over a branch of an undriven map, then
 /// one of its own whose failed runs are not yet reported: the pager's log,
-/// and whether that report was recorded. `signalled` answers each interrupt
-/// check, given how many came before it.
-fn given_up_after_a_listing(name: &str, signalled: impl Fn(u32) -> bool) -> (String, bool) {
+/// whether that report was recorded, and how many events are pending.
+/// `signalled` answers each interrupt check, given how many came before it.
+fn given_up_after_a_listing(name: &str, signalled: impl Fn(u32) -> bool) -> (String, bool, usize) {
     let world = World::new(name);
     let own = "prog/follow-ups/t9";
     // The first one seen longest: it is decided first.
@@ -541,16 +541,20 @@ fn given_up_after_a_listing(name: &str, signalled: impl Fn(u32) -> bool) -> (Str
     pass.add_finish_events(&standing);
     let pager = std::fs::read_to_string(orchestrator::dir(&world.state).join("events.jsonl"))
         .unwrap_or_default();
-    (pager, pass.events.events[&key].failed_said)
+    let said = pass.events.events[&key].failed_said;
+    (pager, said, pass.pending.len())
 }
 
 #[test]
 fn a_signal_during_the_driven_listing_reports_no_later_finish_failure() {
-    let (pager, said) = given_up_after_a_listing("intake-signal-finish", |before| before > 0);
+    let (pager, said, pending) =
+        given_up_after_a_listing("intake-signal-finish", |before| before > 0);
+    assert_eq!(pending, 0, "no event from the branch whose listing was cut");
     assert!(!pager.contains("session_given_up"), "{pager}");
     assert!(!said);
     // Without the signal the same pass does report it.
-    let (pager, said) = given_up_after_a_listing("intake-finish-said", |_| false);
+    let (pager, said, pending) = given_up_after_a_listing("intake-finish-said", |_| false);
+    assert_eq!(pending, 1);
     assert!(pager.contains("session_given_up"), "{pager}");
     assert!(said);
 }
