@@ -2,16 +2,14 @@
 //! cells. It knows nothing of the slot directory, the clock or the terminal:
 //! the time is an explicit `now_ms`, and the programme's demand is not here.
 //!
-//! The render types (`Cell`, `Style`, `GlyphSet`, `cut`) live in the
-//! programme crate, which `programme graph` also draws with: moving them to
-//! a neutral crate would touch every importer of both viewers, so this
-//! module borrows them for now.
+//! The render types (`Cell`, `Style`, `GlyphSet`, `cut`) are
+//! `greenlift-view`'s, which the programme views draw with too.
 //!
 //! Width is counted in `char`s, one cell each: the workspace has no
 //! `unicode-width`, so a wide glyph (CJK, emoji) is unsupported and may
 //! push a row past the pane.
 
-use greenlift_programme::programme::render::{blank, cells, cut, Cell, GlyphSet, Style};
+use greenlift_view::cells::{blank, cells, cut, Cell, GlyphSet, Style};
 
 /// Narrower than this the view says the terminal is too small.
 pub(crate) const MIN_WIDTH: usize = 40;

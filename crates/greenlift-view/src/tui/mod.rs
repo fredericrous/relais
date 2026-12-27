@@ -4,10 +4,10 @@
 //! it shows and loads; nothing here knows a programme or a slot.
 
 mod env;
-pub(crate) mod rows;
+pub mod rows;
 #[cfg(unix)]
-pub(crate) mod shell;
+pub mod shell;
 
-pub(crate) use env::{dimension, glyph_set, interactive_terminal, measured_terminal_size};
+pub use env::{dimension, glyph_set, interactive_terminal, measured_terminal_size};
 #[cfg(unix)]
-pub(crate) use rows::{Key, Palette};
+pub use rows::{Key, Palette};

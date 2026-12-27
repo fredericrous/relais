@@ -6,8 +6,8 @@
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::Once;
 
+use crate::cells::Cell;
 use greenlift_core::procs::terminal::{self, Input};
-use greenlift_programme::programme::render::Cell;
 
 use super::rows::{diff, parse_keys, render_row, Key, Palette};
 
@@ -27,7 +27,7 @@ static PANIC_HOOK: Once = Once::new();
 
 /// How the viewer ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Exit {
+pub enum Exit {
     /// `q`, or the terminal's input ended: exit 0.
     Done,
     /// `q` while no load ever succeeded: exit 1, the load's failure.
@@ -38,7 +38,7 @@ pub(crate) enum Exit {
 }
 
 impl Exit {
-    pub(crate) fn code(self) -> i32 {
+    pub fn code(self) -> i32 {
         match self {
             Self::Done => 0,
             Self::NothingLoaded => 1,
@@ -49,7 +49,7 @@ impl Exit {
 
 /// How the viewer ends once its terminal is gone (a write failed, or input
 /// ended): as the signal that interrupted it, when one did, else exit 0.
-pub(crate) fn mark_terminal_gone() -> Exit {
+pub fn mark_terminal_gone() -> Exit {
     GONE.store(true, Ordering::SeqCst);
     match SIGNAL.load(Ordering::SeqCst) {
         0 => Exit::Done,
@@ -61,7 +61,7 @@ extern "C" fn record_signal(number: i32) {
     SIGNAL.store(number, Ordering::SeqCst);
 }
 
-pub(crate) fn stopping() -> bool {
+pub fn stopping() -> bool {
     SIGNAL.load(Ordering::SeqCst) != 0
 }
 
@@ -118,19 +118,19 @@ impl Drop for Guard {
 }
 
 /// Whether the terminal is gone: nothing is written to it any more.
-pub(crate) fn terminal_gone() -> bool {
+pub fn terminal_gone() -> bool {
     GONE.load(Ordering::SeqCst)
 }
 
 /// What was typed: the keys it parses to, and the bytes themselves, for a
 /// viewer that tells the keys it does not know.
-pub(crate) struct Typed {
+pub struct Typed {
     pub keys: Vec<Key>,
     pub bytes: Vec<u8>,
 }
 
 /// What waiting on the keyboard found.
-pub(crate) enum KeyRead {
+pub enum KeyRead {
     /// Nothing typed, or a signal interrupted the wait.
     Quiet,
     Keys(Typed),
@@ -139,7 +139,7 @@ pub(crate) enum KeyRead {
 }
 
 /// Waits up to a quarter second for keys.
-pub(crate) fn read_keys() -> KeyRead {
+pub fn read_keys() -> KeyRead {
     match terminal::wait_input(INPUT_WAIT_MS) {
         Input::Idle | Input::Interrupted => KeyRead::Quiet,
         Input::Ended => KeyRead::Ended(mark_terminal_gone()),
@@ -152,7 +152,7 @@ pub(crate) fn read_keys() -> KeyRead {
 
 /// The exit a stop signal asks for, once one arrived; a hangup also means
 /// the terminal is gone.
-pub(crate) fn signal_exit() -> Option<Exit> {
+pub fn signal_exit() -> Option<Exit> {
     match SIGNAL.load(Ordering::SeqCst) {
         0 => None,
         signal => {
@@ -167,7 +167,7 @@ pub(crate) fn signal_exit() -> Option<Exit> {
 /// Runs `body` with the terminal in the viewer's state: stop signals
 /// recorded, raw mode, the alternate screen. The terminal is put back when
 /// `body` returns, or panics.
-pub(crate) fn full_screen<T>(body: impl FnOnce() -> T) -> std::io::Result<T> {
+pub fn full_screen<T>(body: impl FnOnce() -> T) -> std::io::Result<T> {
     terminal::on_stop_signals(record_signal)?;
     let guard = Guard::enter()?;
     let body_output = body();
@@ -177,7 +177,7 @@ pub(crate) fn full_screen<T>(body: impl FnOnce() -> T) -> std::io::Result<T> {
 
 /// What is on the screen: its size and the rows last written.
 #[derive(Default)]
-pub(crate) struct Screen {
+pub struct Screen {
     size: (usize, usize),
     drawn: Vec<String>,
 }
@@ -185,7 +185,7 @@ pub(crate) struct Screen {
 impl Screen {
     /// The size now, the terminal's own else `fallback`. A change clears the
     /// screen; `Ok(true)` says the caller must paint again.
-    pub(crate) fn resize(&mut self, fallback: (usize, usize)) -> Result<bool, Exit> {
+    pub fn resize(&mut self, fallback: (usize, usize)) -> Result<bool, Exit> {
         let current = terminal::size().unwrap_or(fallback);
         if current == self.size {
             return Ok(false);
@@ -196,12 +196,12 @@ impl Screen {
         Ok(true)
     }
 
-    pub(crate) fn size(&self) -> (usize, usize) {
+    pub fn size(&self) -> (usize, usize) {
         self.size
     }
 
     /// Writes only the rows that differ from the last paint.
-    pub(crate) fn paint(&mut self, rows: &[Vec<Cell>], palette: Palette) -> Result<(), Exit> {
+    pub fn paint(&mut self, rows: &[Vec<Cell>], palette: Palette) -> Result<(), Exit> {
         let next: Vec<String> = rows.iter().map(|row| render_row(row, palette)).collect();
         let bytes = diff(&self.drawn, &next);
         self.drawn = next;

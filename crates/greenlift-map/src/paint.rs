@@ -1,22 +1,55 @@
 use std::collections::BTreeSet;
 
-use super::super::frontier::format_age;
-use super::super::render::{blank, cells, cut};
-use super::super::render::{Cell, Frame, GlyphSet, Style, Tint};
 use super::{
     has_split, layout_folded, reach_of, short_id, Folding, GraphInput, GraphTicket, Lane, Layout,
     LayoutError, NodeState, Placed, Reach, FOOTER_MIN_HEIGHT, GUTTER_WIDTH, KEYS_HINT,
     LEGEND_MIN_HEIGHT, MARKS_SHOWN, MAX_NODE_WIDTH, MIN_HEIGHT, MIN_LIVE_COLUMNS, MIN_WIDTH,
     NODE_WIDTH, PANEL_MIN_HEIGHT, PANEL_ROWS, PREFERRED_NODE_WIDTH,
 };
+use greenlift_view::cells::{blank, cells, cut, Cell, Frame, GlyphSet, Style, Tint};
+use greenlift_view::format_age;
 
 pub(super) const UP: u8 = 1;
 pub(super) const DOWN: u8 = 2;
 pub(super) const LEFT: u8 = 4;
 pub(super) const RIGHT: u8 = 8;
 
-impl GlyphSet {
-    pub(super) fn status(self, state: NodeState) -> char {
+/// The glyphs only the map draws with.
+pub(crate) trait MapGlyphs {
+    fn status(self, state: NodeState) -> char;
+
+    /// Also the mark of an edge that is not drawn.
+    fn left(self) -> char;
+
+    /// The scroll glyph at the left edge summary.
+    fn scroll_left(self) -> &'static str;
+
+    fn scroll_right(self) -> &'static str;
+
+    fn edge(self, mask: u8) -> char;
+
+    /// The legend line of a graph with an unlinked group, cut to `width` in
+    /// whole items: what the columns, the lines and the marks mean, then the
+    /// state glyphs. The glyph list is dropped first.
+    fn legend(self, width: usize) -> String;
+
+    /// The footer's keys, cut in whole hints: `Home End`, then `f follow`,
+    /// then the `c` hint, then the moves go first; `? keys  q quit` stay.
+    /// A printed frame names no cursor and no `c`.
+    fn footer(self, surface: Surface, folding: Folding, width: usize) -> String;
+
+    /// A rule's line glyph.
+    fn rule(self) -> char;
+
+    /// What separates the parts of one line: ` · `.
+    fn dot(self) -> &'static str;
+
+    /// What stands for an empty list.
+    fn none(self) -> &'static str;
+}
+
+impl MapGlyphs for GlyphSet {
+    fn status(self, state: NodeState) -> char {
         match (self, state) {
             (Self::Unicode, NodeState::Worked { .. }) => '●',
             (Self::Unicode, NodeState::Ready) => '◆',
@@ -33,30 +66,28 @@ impl GlyphSet {
         }
     }
 
-    /// Also the mark of an edge that is not drawn.
-    pub(super) fn left(self) -> char {
+    fn left(self) -> char {
         match self {
             Self::Unicode => '◂',
             Self::Ascii => '<',
         }
     }
 
-    /// The scroll glyph at the left edge summary.
-    pub(super) fn scroll_left(self) -> &'static str {
+    fn scroll_left(self) -> &'static str {
         match self {
             Self::Unicode => "‹",
             Self::Ascii => "<<",
         }
     }
 
-    pub(super) fn scroll_right(self) -> &'static str {
+    fn scroll_right(self) -> &'static str {
         match self {
             Self::Unicode => "›",
             Self::Ascii => ">>",
         }
     }
 
-    pub(super) fn edge(self, mask: u8) -> char {
+    fn edge(self, mask: u8) -> char {
         let vertical = mask & (UP | DOWN) != 0;
         let horizontal = mask & (LEFT | RIGHT) != 0;
         match (self, vertical, horizontal) {
@@ -80,10 +111,7 @@ impl GlyphSet {
         }
     }
 
-    /// The legend line of a graph with an unlinked group, cut to `width` in
-    /// whole items: what the columns, the lines and the marks mean, then the
-    /// state glyphs. The glyph list is dropped first.
-    pub(super) fn legend(self, width: usize) -> String {
+    fn legend(self, width: usize) -> String {
         let mut items = vec![
             "cols=depth".to_string(),
             "unlinked=right".to_string(),
@@ -111,10 +139,7 @@ impl GlyphSet {
         }
     }
 
-    /// The footer's keys, cut in whole hints: `Home End`, then `f follow`,
-    /// then the `c` hint, then the moves go first; `? keys  q quit` stay.
-    /// A printed frame names no cursor and no `c`.
-    pub(super) fn footer(self, surface: Surface, folding: Folding, width: usize) -> String {
+    fn footer(self, surface: Surface, folding: Folding, width: usize) -> String {
         let items: Vec<&str> = match (self, surface) {
             (Self::Unicode, Surface::Printed) => vec!["←→ scroll", "f follow", "q quit"],
             (Self::Ascii, Surface::Printed) => vec!["<> scroll", "f follow", "q quit"],
@@ -158,7 +183,6 @@ impl GlyphSet {
         }
     }
 
-    /// A rule's line glyph.
     fn rule(self) -> char {
         match self {
             Self::Unicode => '─',
@@ -166,7 +190,6 @@ impl GlyphSet {
         }
     }
 
-    /// What separates the parts of one line: ` · `.
     fn dot(self) -> &'static str {
         match self {
             Self::Unicode => " · ",
@@ -174,7 +197,6 @@ impl GlyphSet {
         }
     }
 
-    /// What stands for an empty list.
     fn none(self) -> &'static str {
         match self {
             Self::Unicode => "—",

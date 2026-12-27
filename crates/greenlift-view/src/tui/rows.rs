@@ -2,11 +2,11 @@
 //! pure parts every full-screen viewer shares. No terminal is touched here.
 
 #[cfg(any(unix, test))]
-use greenlift_programme::programme::render::{Cell, Style, Tint};
+use crate::cells::{Cell, Style, Tint};
 
 #[cfg(any(unix, test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Key {
+pub enum Key {
     Up,
     Down,
     Left,
@@ -24,7 +24,7 @@ pub(crate) enum Key {
 /// The keys in a chunk of input bytes. Unknown bytes and a lone escape are
 /// skipped; a sequence cut by the end of the chunk is dropped.
 #[cfg(any(unix, test))]
-pub(crate) fn parse_keys(bytes: &[u8]) -> Vec<Key> {
+pub fn parse_keys(bytes: &[u8]) -> Vec<Key> {
     let mut keys = Vec::new();
     let mut at = 0;
     while at < bytes.len() {
@@ -79,7 +79,7 @@ pub(crate) fn parse_keys(bytes: &[u8]) -> Vec<Key> {
 /// sends no escape at all (what `greenlift slots` draws under `NO_COLOR`).
 #[cfg(any(unix, test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Palette {
+pub enum Palette {
     Colour,
     Mono,
     Unstyled,
@@ -112,7 +112,7 @@ fn sgr(style: Style, palette: Palette) -> &'static str {
 
 /// One row as text with SGR escapes, trailing plain blanks dropped.
 #[cfg(any(unix, test))]
-pub(crate) fn render_row(row: &[Cell], palette: Palette) -> String {
+pub fn render_row(row: &[Cell], palette: Palette) -> String {
     let end = row
         .iter()
         .rposition(|cell| cell.ch != ' ')
@@ -153,7 +153,7 @@ pub(crate) fn render_row(row: &[Cell], palette: Palette) -> String {
 /// leaves the cursor on its last cell, and a clear to the end of the line
 /// from there erases that cell.
 #[cfg(any(unix, test))]
-pub(crate) fn diff(previous: &[String], next: &[String]) -> String {
+pub fn diff(previous: &[String], next: &[String]) -> String {
     let mut out = String::new();
     for row in 0..previous.len().max(next.len()) {
         let before = previous.get(row).map(String::as_str);

@@ -1,14 +1,14 @@
-//! The interactive viewer's pure parts: the follow/free state machine, the
-//! key-list overlay and the load-failure screens. No terminal and no clock are touched here: time is an
-//! explicit `Duration` since the viewer started.
+//! The map's cursor: the follow/free state machine, the hiding of far closed
+//! work and the key-list overlay. No terminal and no clock are touched here:
+//! time is an explicit `Duration` since the viewer started.
 
-use std::collections::BTreeSet;
 use std::time::Duration;
 
-use greenlift_programme::programme::graph::{Folding, GraphInput, Move, Nav, NodeState, Window};
-use greenlift_programme::programme::render::{Cell, GlyphSet, Style};
+use greenlift_view::cells::{Cell, GlyphSet, Style};
+use greenlift_view::run::Step;
+use greenlift_view::tui::Key;
 
-use crate::cli::tui::Key;
+use crate::{Folding, Move, Nav, Window};
 
 /// Without a key for this long a free view, cursor and all, follows the
 /// worked tickets again, and the pane may close: long enough to read the
@@ -16,15 +16,6 @@ use crate::cli::tui::Key;
 pub(super) const IDLE_FOLLOW: Duration = Duration::from_secs(300);
 /// How long a footer notice stays after a key that could not act.
 pub(super) const NOTICE_FOR: Duration = Duration::from_secs(2);
-
-/// What a key asks of the loop.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Step {
-    Redraw,
-    Quit,
-    /// Ctrl-C: the viewer ends as a SIGINT would end it.
-    Interrupt,
-}
 
 /// What a key that does not end the viewer asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -193,65 +184,6 @@ impl View {
     }
 }
 
-/// Whether the pane closes itself at `now`: the programme has been idle for
-/// [`IDLE_CLOSE`] and nobody pressed a key for [`IDLE_FOLLOW`].
-pub(super) fn should_close(idle: &IdleClock, view: &View, now: Duration) -> bool {
-    idle.due(now) && view.quiet(now)
-}
-
-/// The ids of the tickets a live session works.
-pub(super) fn worked_ids(input: &GraphInput) -> BTreeSet<String> {
-    input
-        .tickets
-        .iter()
-        .filter(|ticket| matches!(input.state_of(ticket), NodeState::Worked { .. }))
-        .map(|ticket| ticket.id.clone())
-        .collect()
-}
-
-/// How long a map shows no worked ticket before it closes its own pane.
-pub(super) const IDLE_CLOSE: Duration = Duration::from_secs(120);
-
-/// What a load told the idle clock.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Seen {
-    /// A load that failed says nothing of the sessions.
-    LoadFailed,
-    /// A load that succeeded, and whether any ticket is worked.
-    Loaded { worked: bool },
-}
-
-/// The time the programme has had no live session, as `IDLE_CLOSE` counts
-/// it: it starts at the first successful load that finds none, and any
-/// worked ticket or failed load puts it back.
-#[derive(Debug, Default)]
-pub(super) struct IdleClock {
-    since: Option<Duration>,
-}
-
-impl IdleClock {
-    /// Records what a load saw at `now`, a time on the viewer's own clock;
-    /// true once the programme has been idle for `IDLE_CLOSE`.
-    pub(super) fn observe(&mut self, now: Duration, seen: Seen) -> bool {
-        match seen {
-            Seen::Loaded { worked: false } => {
-                let since = *self.since.get_or_insert(now);
-                now.saturating_sub(since) >= IDLE_CLOSE
-            }
-            Seen::LoadFailed | Seen::Loaded { worked: true } => {
-                self.since = None;
-                false
-            }
-        }
-    }
-
-    /// Whether the clock has run `IDLE_CLOSE` by `now`, without a new load.
-    pub(super) fn due(&self, now: Duration) -> bool {
-        self.since
-            .is_some_and(|since| now.saturating_sub(since) >= IDLE_CLOSE)
-    }
-}
-
 fn plain_row(text: &str, width: usize, style: Style) -> Vec<Cell> {
     text.chars()
         .take(width)
@@ -294,65 +226,13 @@ pub(super) fn overlay(width: usize, height: usize, glyphs: GlyphSet) -> Vec<Vec<
         .collect()
 }
 
-/// The screen when no load has ever worked: the cause, line by line.
-pub(super) fn failure_screen(cause: &str, width: usize, height: usize) -> Vec<Vec<Cell>> {
-    let body = height.saturating_sub(2);
-    let mut lines: Vec<&str> = cause.lines().take(body).collect();
-    if height >= 2 {
-        lines.push("");
-    }
-    if height >= 1 {
-        lines.push("q quits");
-    }
-    lines
-        .into_iter()
-        .map(|line| plain_row(line, width, Style::Plain))
-        .collect()
-}
-
-/// Puts `text` on the screen's last row: the rows are padded to `height`
-/// first, so a short frame or the key list keeps all its own lines.
-pub(super) fn put_notice(rows: &mut Vec<Vec<Cell>>, text: &str, width: usize, height: usize) {
-    if height == 0 {
-        return;
-    }
-    rows.resize(height, Vec::new());
-    rows[height - 1] = plain_row(text, width, Style::Bold);
-}
-
-/// A one-line header over the last good frame: the first line of `message`.
-pub(super) fn failure_header(message: &str, width: usize) -> Vec<Cell> {
-    let first = message.lines().next().unwrap_or_default();
-    plain_row(first, width, Style::Yellow)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cli::tui::rows::parse_keys;
-    use greenlift_programme::programme::graph::NavNode;
+    use crate::NavNode;
+    use greenlift_view::tui::rows::parse_keys;
 
     const SECOND: Duration = Duration::from_secs(1);
-
-    #[test]
-    fn the_idle_clock_starts_at_the_first_load_that_finds_no_session() {
-        let mut clock = IdleClock::default();
-        assert!(!clock.due(Duration::from_secs(500)), "no load yet");
-        assert!(!clock.observe(Duration::from_secs(10), Seen::Loaded { worked: false }));
-        assert!(!clock.due(Duration::from_secs(129)));
-        assert!(clock.due(Duration::from_secs(130)));
-        assert!(clock.observe(Duration::from_secs(131), Seen::Loaded { worked: false }));
-    }
-
-    #[test]
-    fn a_failed_load_or_a_worked_ticket_puts_the_idle_clock_back() {
-        let mut clock = IdleClock::default();
-        clock.observe(Duration::from_secs(0), Seen::Loaded { worked: false });
-        assert!(!clock.observe(Duration::from_secs(100), Seen::LoadFailed));
-        assert!(!clock.observe(Duration::from_secs(200), Seen::Loaded { worked: false }));
-        assert!(!clock.observe(Duration::from_secs(300), Seen::Loaded { worked: true }));
-        assert!(!clock.due(Duration::from_secs(1000)));
-    }
 
     fn secs(n: u64) -> Duration {
         SECOND * u32::try_from(n).expect("small")
@@ -476,17 +356,6 @@ mod tests {
     }
 
     #[test]
-    fn the_pane_closes_when_idle_and_quiet_and_not_before() {
-        let mut idle = IdleClock::default();
-        let mut view = View::default();
-        idle.observe(secs(0), Seen::Loaded { worked: false });
-        assert!(!should_close(&idle, &view, secs(100)), "idle 100 s");
-        press(&mut view, Key::Fold, 50);
-        assert!(!should_close(&idle, &view, secs(200)), "a key 150 s ago");
-        assert!(should_close(&idle, &view, secs(350)), "idle and quiet");
-    }
-
-    #[test]
     fn the_question_mark_toggles_the_key_list() {
         let mut view = View::default();
         assert!(!view.help());
@@ -564,16 +433,5 @@ mod tests {
         assert_eq!(view.notice(), Some("no worked ticket to follow"));
         view.press(Key::Follow, secs(2), window(), None, true);
         assert_eq!(view.notice(), None);
-    }
-
-    #[test]
-    fn the_notice_takes_the_screens_last_row_and_no_other() {
-        let mut rows = overlay(40, 8, GlyphSet::Unicode);
-        let kept = rows.clone();
-        put_notice(&mut rows, "no ticket that way", 40, 12);
-        assert_eq!(rows.len(), 12);
-        assert_eq!(rows[..8], kept[..], "the key list keeps its lines");
-        let last: String = rows[11].iter().map(|cell| cell.ch).collect();
-        assert_eq!(last, "no ticket that way");
     }
 }

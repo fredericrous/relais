@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -48,3 +48,17 @@ ticket view model, the loader and the terminal loop into it. `programme graph`
 uses the crate with no change in behaviour (golden frames and the
 `greenlift-programme` tests pass), and `cargo tree` shows no edge between the
 map and the quest log.
+
+## Resolution
+
+gist: programme views share `greenlift-view`; the map is its own crate, `greenlift-map`
+
+- `greenlift-view` holds the cells, the ticket model (with an empty `hold`
+  field for quaint-candle), the loader, the terminal shell and the loop, behind
+  a `Pane` trait. `greenlift-map` holds the layout, the painter and the cursor.
+  A quest log depends on `greenlift-view` alone.
+- `greenlift-view` sits on `greenlift-core` and `greenlift-programme`, not core
+  alone as "Look at" asked: the loader reads what lives in
+  `greenlift-programme`. decided-by: agent (ADR-0080).
+- Behaviour unchanged: `programme graph` golden frames and tty tests pass, and
+  base and new builds print the same `--once` output.

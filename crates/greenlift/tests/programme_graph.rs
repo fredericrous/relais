@@ -193,7 +193,7 @@ fn once_draws_every_far_closed_ticket_and_never_folds() {
 
 #[test]
 fn a_live_frame_hides_far_closed_work_until_c_shows_it() {
-    use greenlift_programme::programme::graph::{
+    use greenlift_map::{
         frame_scrolled, Draw, Folding, GlyphSet, GraphInput, GraphTicket, NodeState, Surface,
     };
     let tickets = FAR_TICKETS
@@ -207,6 +207,7 @@ fn a_live_frame_hides_far_closed_work_until_c_shows_it() {
                 NodeState::Closed
             },
             blocked_by: blockers.iter().map(|b| (*b).to_string()).collect(),
+            hold: None,
         })
         .collect();
     let input = GraphInput {

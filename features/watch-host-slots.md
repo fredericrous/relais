@@ -4,7 +4,7 @@ code:
   - crates/greenlift/src/cli/event_runs.rs
   - crates/greenlift/src/cli/host_slots.rs
   - crates/greenlift/src/cli/slots/
-  - crates/greenlift/src/cli/tui/
+  - crates/greenlift-view/src/tui/
   - crates/greenlift/src/cli/stdout.rs
   - crates/greenlift/src/cli/outcome.rs:Sighup
   - crates/greenlift/tests/slots_once.rs
@@ -33,7 +33,7 @@ code:
 
 ## Notes
 
-The full-screen shell in `cli/tui/` is shared with `greenlift programme graph`, which keeps its output unchanged.
+The full-screen shell in `crates/greenlift-view/src/tui/` is shared with `greenlift programme graph`, which keeps its output unchanged.
 
 After, per Scenario (the source of `depends_on`):
 

@@ -1,0 +1,17 @@
+[package]
+name = "greenlift-map"
+description = "The programme map view: greenlift's ticket graph, laid out, painted and browsed"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+# The cells, ticket model, terminal shell and loop every view shares.
+greenlift-view = { path = "../greenlift-view" }
+
+[lints]
+workspace = true

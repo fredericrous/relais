@@ -6,11 +6,14 @@
 
 use std::collections::BTreeMap;
 
-pub use super::render::{Cell, Frame, GlyphSet, Style, Tint};
+pub use greenlift_view::cells::{Cell, Frame, GlyphSet, Style, Tint};
+pub use greenlift_view::model::{GraphInput, GraphTicket, Hold, NodeState};
 
 mod paint;
+mod pane;
 
 pub use paint::*;
+pub use pane::MapPane;
 
 /// The narrowest node, in cells, the last always blank. A printed frame
 /// fits as many columns as this width allows, as it always did.
@@ -42,48 +45,6 @@ const FAR_DISTANCE: usize = 2;
 const KEYS_HINT: &str = " ? keys";
 /// The undrawn blockers named at the head of a node; more are counted.
 const MARKS_SHOWN: usize = 2;
-
-/// What a ticket is doing, as the map draws it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NodeState {
-    /// A live session works it, launched this many seconds ago.
-    Worked {
-        age_secs: u64,
-    },
-    /// Open, unblocked and unheld.
-    Ready,
-    /// Held by a branch or a claim with no live session, or by a handoff.
-    Held,
-    Blocked,
-    Closed,
-    OutOfScope,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GraphTicket {
-    pub id: String,
-    pub name: String,
-    pub state: NodeState,
-    pub blocked_by: Vec<String>,
-}
-
-/// One programme's tickets, in id order.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GraphInput {
-    pub slug: String,
-    /// A paused programme draws no ticket as ready.
-    pub paused: bool,
-    pub tickets: Vec<GraphTicket>,
-}
-
-impl GraphInput {
-    pub fn state_of(&self, ticket: &GraphTicket) -> NodeState {
-        match (ticket.state, self.paused) {
-            (NodeState::Ready, true) => NodeState::Blocked,
-            (state, _) => state,
-        }
-    }
-}
 
 /// Why a graph cannot be laid out.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -727,6 +688,7 @@ mod tests {
             name: format!("name of {id}"),
             state,
             blocked_by: blocked_by.iter().map(|b| (*b).to_string()).collect(),
+            hold: None,
         }
     }
 
@@ -1133,6 +1095,7 @@ mod tests {
                     name: format!("name of c{i}"),
                     state: NodeState::Closed,
                     blocked_by: blockers,
+                    hold: None,
                 }
             })
             .collect();
