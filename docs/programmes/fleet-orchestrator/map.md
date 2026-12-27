@@ -74,6 +74,15 @@ actor.
 
 ## Handoff
 
+2026-12-27: cosmic-spring closed (PR #1526, merged as d16e0c36): the ceiling
+mismatch warning prints as four lines of at most 80 columns, with
+`greenlift orchestrator start` alone on its line; a test at the widest figures
+fails on the old one-line text. Filed from its leftovers, in the relais
+follow-ups map: [nutty-bull](../follow-ups/nutty-bull-the-ceiling-warning-test-has-two-similar-closure.md)
+(afk; two similar closures in that test) and
+[plumed-paddle](../follow-ups/plumed-paddle-check-the-ceiling-warning-on-a-real-terminal.md)
+(afk; the warning seen on a real terminal, not run by the ticket).
+
 2026-12-26: weary-bay closed (PR #1487, merged as b314dc1d): the four wildcard
 forms flat-oyster left are answered on throwaway actors in the scratch atespace
 `wb-probe`. A deeper name over `https` or `tlsPassthrough` is refused; IPv6
