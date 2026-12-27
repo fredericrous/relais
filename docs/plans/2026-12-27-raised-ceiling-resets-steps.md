@@ -118,7 +118,7 @@ cheaper models until 00:00 UTC.
   → downshift, figure recorded (`a_record_without_a_figure_is_not_reset_and_gets_one`).
 - `cargo test -p greenlift-programme budget`, `cargo test -p greenlift orchestrator`,
   `cargo test -p greenlift --test fleet_ceiling`, clippy → pass.
-  → 46, 49 and 24 passed; clippy clean at the commit gate.
+  → 46, 49 and 24 passed on the final code, after the rebase; clippy clean at the commit gate. No full suite finished (see the ticket).
 
 ## Rollback
 
