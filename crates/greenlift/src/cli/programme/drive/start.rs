@@ -277,7 +277,8 @@ impl Pass<'_> {
     }
 
     fn budget_for(&mut self, repo: &str, repo_key: &str) -> Option<worktree_budget::Budget> {
-        // A repository with no map in the walk has only this map's reading.
+        // holds-until: free space is read per named checkout. A repository with
+        // no map in the walk has only this map's reading.
         let free = self
             .disk
             .walk_free

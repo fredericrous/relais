@@ -338,7 +338,7 @@ pub(super) fn start_in_order(
         lines: walk.said,
     };
     for (pass, line) in passes.iter_mut().zip(walk.lines) {
-        pass.close_line(&line, &view, halt);
+        pass.close_line(&line, &view, halt, &left);
         walked.failures.push(line.failure);
     }
     walked
@@ -498,9 +498,9 @@ struct Ledger(BTreeMap<String, Taken>);
 
 /// One repository's budget over the walk.
 struct Taken {
-    /// What it allowed when the walk first read it; after a refusal, what had
-    /// started by then.
-    first: usize,
+    /// The starts the walk may make: what the budget allowed when first read,
+    /// lowered to `started` by a refusal.
+    limit: usize,
     /// The walk's starts on the Mac charged to it.
     started: usize,
 }
@@ -508,7 +508,7 @@ struct Taken {
 impl Ledger {
     fn seed(&mut self, budget: &Budget) -> &mut Taken {
         self.0.entry(budget.repo_key.clone()).or_insert(Taken {
-            first: budget.allowed,
+            limit: budget.allowed,
             started: 0,
         })
     }
@@ -519,9 +519,9 @@ impl Ledger {
     /// was refused.
     fn admits(&mut self, now: &Budget) -> bool {
         let taken = self.seed(now);
-        let admits = taken.started < taken.first && now.allowed > 0;
+        let admits = taken.started < taken.limit && now.allowed > 0;
         if !admits {
-            taken.first = taken.started;
+            taken.limit = taken.started;
         }
         admits
     }
@@ -536,7 +536,7 @@ impl Ledger {
     fn left(&self) -> BTreeMap<String, usize> {
         self.0
             .iter()
-            .map(|(key, taken)| (key.clone(), taken.first.saturating_sub(taken.started)))
+            .map(|(key, taken)| (key.clone(), taken.limit.saturating_sub(taken.started)))
             .collect()
     }
 }
@@ -880,7 +880,13 @@ impl Pass<'_> {
 
     /// Says what the walk left of this map: the budget's episode, the
     /// capacity line, the demand still waiting and why its tickets wait.
-    fn close_line(&mut self, line: &MapLine, view: &HostView, halt: Option<Halt>) {
+    fn close_line(
+        &mut self,
+        line: &MapLine,
+        view: &HostView,
+        halt: Option<Halt>,
+        left: &BTreeMap<String, usize>,
+    ) {
         if let Some(answer) = &line.answer {
             self.note_budget(line.budget.as_ref(), view.host.free);
             if !self.dry_run {
@@ -896,11 +902,12 @@ impl Pass<'_> {
             let started_here = self.launched.saturating_sub(self.cluster.launched);
             let on_the_mac = line.admissible.saturating_sub(started_here);
             let unstarted = self.ready.len().saturating_sub(self.launched);
-            self.record_demand(on_the_mac.min(unstarted));
+            // A sibling map may have used the rest of the budget.
+            let still = self.admissible(line.budget.as_ref(), left);
+            self.record_demand(on_the_mac.min(unstarted).min(still));
         } else if line.answer.is_some() && !self.dry_run && self.priority() == Priority::Ticket {
             // The demand it published may be more than the walk left room for.
-            let left = self.report.observed.ledger_left.clone();
-            let still = self.admissible(line.budget.as_ref(), &left);
+            let still = self.admissible(line.budget.as_ref(), left);
             if still < line.admissible {
                 self.record_demand(still);
             }
@@ -1825,13 +1832,39 @@ mod tests {
         let host = FakeHost::new(capacity_answer(2));
         live(&state, &host).walk(vec![
             Map {
-                disk: Some(("j", ONE)),
+                disk: Some(("j", NONE)),
                 names: &["shared"],
                 ..map("p", MapStatus::Approved, &["t1"])
             },
             of_k("q", ONE, &["t2"]),
         ]);
         assert_eq!(*host.launched.borrow(), ["t1"]);
+    }
+
+    #[test]
+    fn a_map_that_started_one_publishes_no_demand_a_sibling_used_up() {
+        let state = budgeted("demand");
+        let host = FakeHost::new(capacity_answer(3));
+        live(&state, &host).walk(vec![
+            Map {
+                ranks: bumped_at(&[("t1", 1), ("t3", 3)]),
+                ..of_k("p", TWO, &["t1", "t3"])
+            },
+            Map {
+                ranks: bumped_at(&[("t2", 2)]),
+                ..of_k("q", TWO, &["t2"])
+            },
+        ]);
+        assert_eq!(*host.launched.borrow(), ["t1", "t2"]);
+        let asked = host.demand.borrow();
+        let last_of_p = asked
+            .iter()
+            .rfind(|args| args.windows(2).any(|pair| pair == ["--dir", "p"]))
+            .expect("asked");
+        assert!(
+            last_of_p.windows(2).any(|pair| pair == ["--ready", "0"]),
+            "{last_of_p:?}"
+        );
     }
 
     /// A running launch of another repository's map, charged to `k`.
