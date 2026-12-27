@@ -172,7 +172,7 @@ Results, 2026-12-27, after the review fixes:
 - The four gate tests of `programme_drive` (tripped then answered, dead event
   run, 25th session, count reset): pass, as does
   `a_gate_that_cannot_be_locked_starts_nothing_and_says_so`; the full suite
-  was run again after the rebase on 7f733abaae: exit 0.
+  and clippy were run again after the rebase on 8743f66700: both exit 0.
 - Piloted `drive follow-ups --dry-run` with a scratch `HOME` holding a tripped
   `outage.json` and a closed probe port: `api unreachable since …; probe due`,
   nothing started, the file's sha unchanged, no lock file made.
