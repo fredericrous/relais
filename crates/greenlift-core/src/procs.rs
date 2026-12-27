@@ -7,11 +7,13 @@
 //! `getppid(2)` and process groups; Windows spells them process handles
 //! and a Toolhelp snapshot. Nothing above this module spells them at all.
 
+use std::convert::Infallible;
 use std::io;
 use std::io::Write;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -986,7 +988,15 @@ pub fn run_with_timeout(
     cancel: Option<&AtomicBool>,
 ) -> Result<ProcessEnd, RunError> {
     own_process_group(&mut command);
-    run_prepared(command, wall_timeout, stdin_bytes, cancel, |_| None)
+    run_prepared(
+        command,
+        wall_timeout,
+        stdin_bytes,
+        cancel,
+        |_| None,
+        Pace::DEFAULT,
+    )
+    .map(|(end, _polls)| end)
 }
 
 /// [`run_with_timeout`] for a command whose own children start process groups
@@ -1011,7 +1021,9 @@ pub fn run_session_with_timeout(
         None,
         cancel,
         kill_session,
+        Pace::DEFAULT,
     )
+    .map(|(end, _polls)| end)
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -1023,14 +1035,16 @@ fn kill_session(_leader: u32) -> Option<String> {
 }
 
 /// The body of both runs: `command` already has its group or session.
-/// `when_stopped` runs on a timeout or a cancel, as in [`wait_then_kill`].
+/// `when_stopped` runs on a timeout or a cancel, and `pace` times the wait,
+/// as in [`wait_then_kill`]; the count beside the end is its polls.
 fn run_prepared(
     mut command: Command,
     wall_timeout: Duration,
     stdin_bytes: Option<Vec<u8>>,
     cancel: Option<&AtomicBool>,
     when_stopped: fn(u32) -> Option<String>,
-) -> Result<ProcessEnd, RunError> {
+    pace: Pace,
+) -> Result<(ProcessEnd, u32), RunError> {
     command.stdin(
         stdin_bytes
             .as_ref()
@@ -1052,11 +1066,29 @@ fn run_prepared(
         done
     });
 
-    let stdout = drain(child.stdout.take().expect("stdout piped"), "stdout");
-    let stderr = drain(child.stderr.take().expect("stderr piped"), "stderr");
+    // Each reader holds a sender of the wake channel until its pipe ends, so
+    // the channel disconnects when both have.
+    let (reading, output_ended) = std::sync::mpsc::channel();
+    let stdout = drain(
+        child.stdout.take().expect("stdout piped"),
+        "stdout",
+        reading.clone(),
+    );
+    let stderr = drain(
+        child.stderr.take().expect("stderr piped"),
+        "stderr",
+        reading,
+    );
 
-    let supervised =
-        wait_then_kill(&mut child, wall_timeout, cancel, when_stopped).map_err(RunError::Wait)?;
+    let (supervised, polls) = wait_then_kill(
+        &mut child,
+        wall_timeout,
+        cancel,
+        when_stopped,
+        Some(output_ended),
+        pace,
+    )
+    .map_err(RunError::Wait)?;
     // The group is already dead (`wait_then_kill` kills it before reaping),
     // so a pipe still open is held by a survivor: give it the grace, then
     // take what was read.
@@ -1073,13 +1105,14 @@ fn run_prepared(
     if let Some(done) = prompt {
         prompt_delivered(done, supervised.ended)?;
     }
-    Ok(ProcessEnd {
+    let end = ProcessEnd {
         ended: supervised.ended,
         stdout: String::from_utf8_lossy(&stdout.bytes).into_owned(),
         stderr: String::from_utf8_lossy(&stderr.bytes).into_owned(),
         group: supervised.group,
         captured,
-    })
+    };
+    Ok((end, polls))
 }
 
 /// Did the whole prompt reach the process? A write that failed or never
@@ -1124,7 +1157,13 @@ struct Drained {
     captured: Captured,
 }
 
-fn drain(pipe: impl std::io::Read + Send + 'static, name: &'static str) -> Draining {
+/// Drain `pipe` on a thread of its own. `reading` is never sent on: it is
+/// dropped when the pipe is done with, which is the signal.
+fn drain(
+    pipe: impl std::io::Read + Send + 'static,
+    name: &'static str,
+    reading: Sender<Infallible>,
+) -> Draining {
     let bytes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let into = std::sync::Arc::clone(&bytes);
     let (sent, done) = std::sync::mpsc::channel();
@@ -1133,6 +1172,7 @@ fn drain(pipe: impl std::io::Read + Send + 'static, name: &'static str) -> Drain
         // Nobody to tell is nobody to tell: the run already gave this
         // pipe up as partial and recorded it.
         let _ = sent.send(read);
+        drop(reading);
     });
     Draining { name, bytes, done }
 }
@@ -1175,6 +1215,24 @@ pub struct Supervised {
     pub group: GroupKill,
 }
 
+/// How often a waited-on child is polled: from `first_tick`, doubling to
+/// `cap`.
+#[derive(Debug, Clone, Copy)]
+struct Pace {
+    first_tick: Duration,
+    cap: Duration,
+}
+
+impl Pace {
+    /// A short git call (about 30 ms) is reaped within a few ms of its exit,
+    /// which the session-start hook's dozens of calls add up, while a long
+    /// check still costs one wakeup per 20 ms.
+    const DEFAULT: Self = Self {
+        first_tick: Duration::from_millis(1),
+        cap: Duration::from_millis(20),
+    };
+}
+
 /// Wait for a child under a wall clock and an optional cancel flag, then
 /// kill its WHOLE process group — on every path, including a clean exit.
 /// The one loop every subprocess in greenlift waits in.
@@ -1193,18 +1251,25 @@ pub fn wait_for_exit(
     wall_timeout: Duration,
     cancel: Option<&AtomicBool>,
 ) -> std::io::Result<Supervised> {
-    wait_then_kill(child, wall_timeout, cancel, |_| None)
+    wait_then_kill(child, wall_timeout, cancel, |_| None, None, Pace::DEFAULT)
+        .map(|(supervised, _polls)| supervised)
 }
 
 /// The body of [`wait_for_exit`]. On a timeout or a cancel `when_stopped` is
 /// given the child's pid after the group kill and before the child is reaped; what it answers
 /// is why something may still be running.
+///
+/// `output_ended` disconnects when the child's pipes have both ended, which
+/// is usually the child exiting: the wait then checks it at once and starts
+/// over from the first tick. The number returned counts the polls.
 fn wait_then_kill(
     child: &mut std::process::Child,
     wall_timeout: Duration,
     cancel: Option<&AtomicBool>,
     when_stopped: fn(u32) -> Option<String>,
-) -> std::io::Result<Supervised> {
+    mut output_ended: Option<Receiver<Infallible>>,
+    pace: Pace,
+) -> std::io::Result<(Supervised, u32)> {
     enum Stopped {
         OnItsOwn,
         Cancelled,
@@ -1212,12 +1277,10 @@ fn wait_then_kill(
     }
     let started = Instant::now();
     let mut reaped = None;
-    // The poll starts at 1 ms and doubles to 20 ms: a short git call (about
-    // 30 ms) is reaped within a few ms of its exit, which the session-start
-    // hook's dozens of calls add up, while a long check still costs one
-    // wakeup per 20 ms.
-    let mut tick = Duration::from_millis(1);
+    let mut tick = pace.first_tick;
+    let mut polls: u32 = 0;
     let stopped = loop {
+        polls = polls.saturating_add(1);
         if let Some(status) = child.try_wait()? {
             reaped = Some(status);
             break Stopped::OnItsOwn;
@@ -1228,8 +1291,19 @@ fn wait_then_kill(
         if started.elapsed() >= wall_timeout {
             break Stopped::TimedOut;
         }
-        std::thread::sleep(tick);
-        tick = (tick * 2).min(Duration::from_millis(20));
+        match output_ended.as_ref().map(|wake| wake.recv_timeout(tick)) {
+            Some(Ok(never)) => match never {},
+            Some(Err(RecvTimeoutError::Disconnected)) => {
+                // Dropped here: a disconnected channel answers at once, and
+                // waiting on it again would spin.
+                output_ended = None;
+                tick = pace.first_tick;
+                continue;
+            }
+            Some(Err(RecvTimeoutError::Timeout)) => {}
+            None => std::thread::sleep(tick),
+        }
+        tick = (tick * 2).min(pace.cap);
     };
     let mut group = kill_group(child.id());
     if matches!(stopped, Stopped::TimedOut | Stopped::Cancelled) {
@@ -1257,7 +1331,7 @@ fn wait_then_kill(
             None => Ended::Signalled,
         },
     };
-    Ok(Supervised { ended, group })
+    Ok((Supervised { ended, group }, polls))
 }
 
 /// Read a pipe to end of file, appending as it goes so a caller that
@@ -2180,11 +2254,11 @@ mod tests {
             own_process_group(&mut command);
             let mut child = command.spawn().expect("spawns");
             let cancel = AtomicBool::new(cancel);
-            wait_then_kill(&mut child, wall, Some(&cancel), |_| {
-                Some("left".to_string())
-            })
-            .expect("supervised")
-            .group
+            let left = |_| Some("left".to_string());
+            wait_then_kill(&mut child, wall, Some(&cancel), left, None, Pace::DEFAULT)
+                .expect("supervised")
+                .0
+                .group
         };
         let long = Duration::from_secs(60);
         let timed_out = group_after(slow_child(), Duration::from_millis(100), false);
@@ -2214,6 +2288,84 @@ mod tests {
             "a cancelled run has no terminal result"
         );
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    /// A poll so slow that only the wake can end a wait in time.
+    #[cfg(unix)]
+    const SLOW: Pace = Pace {
+        first_tick: Duration::from_secs(30),
+        cap: Duration::from_secs(30),
+    };
+
+    #[cfg(unix)]
+    fn paced(
+        script: &str,
+        wall: Duration,
+        cancel: Option<&AtomicBool>,
+        pace: Pace,
+    ) -> (ProcessEnd, u32) {
+        let mut command = Command::new("sh");
+        command.args(["-c", script]);
+        own_process_group(&mut command);
+        run_prepared(command, wall, None, cancel, |_| None, pace).expect("runs")
+    }
+
+    /// The child exits after about 10 ms. A grandchild holds the pipes a
+    /// little longer, so the child is reapable when they end: a child's own
+    /// pipes close just before it can be reaped, and a check that fell in
+    /// between would sleep the 30 s tick.
+    #[cfg(unix)]
+    #[test]
+    fn the_end_of_output_wakes_the_wait_before_the_next_poll() {
+        let started = Instant::now();
+        let (end, _) = paced(
+            "sleep 0.5 & sleep 0.01; exit 0",
+            Duration::from_secs(120),
+            None,
+            SLOW,
+        );
+        assert_eq!(end.ended, Ended::Exited(0));
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "woken, not polled: {:?}",
+            started.elapsed()
+        );
+    }
+
+    /// 1 + 2 + 4 + 8 + 16 ms and then 20 ms a poll fits about twenty polls
+    /// in 300 ms, fewer on a loaded host; a spin on the disconnected channel
+    /// would make many thousands.
+    #[cfg(unix)]
+    #[test]
+    fn a_child_that_closed_its_pipes_is_polled_without_spinning_to_the_wall() {
+        let (end, polls) = paced(
+            "exec >&- 2>&-; exec sleep 30",
+            Duration::from_millis(300),
+            None,
+            Pace::DEFAULT,
+        );
+        assert_eq!(end.ended, Ended::TimedOut);
+        assert!(polls <= 30, "{polls} polls");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_cancel_ends_a_child_that_holds_its_pipes_open() {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&cancel);
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            flag.store(true, Ordering::SeqCst);
+        });
+        let started = Instant::now();
+        let (end, _) = paced(
+            "exec sleep 30",
+            Duration::from_secs(60),
+            Some(&cancel),
+            Pace::DEFAULT,
+        );
+        assert_eq!(end.ended, Ended::Cancelled);
+        assert!(started.elapsed() < Duration::from_secs(10));
     }
 
     /// V1: a child that backgrounds something and exits leaves a
