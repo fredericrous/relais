@@ -531,6 +531,8 @@ continued on the existing `prog/` branches.
 
 2026-12-27: folded upper-locket (PR #1512, closed; the ticket on origin/main reads closed). The red run was the released-parked due-date flake, fixed by #1508; filed none. Closed hushy-mural against #1508 (cause, fix and 50 passing runs in its plan). Nothing in Not yet specified or Out of scope changed.
 
+2026-12-27: folded wooden-kite (PR #1517, closed; the ticket on origin/main reads closed). Filed magic-slate (an unconfirmed launch counts as demand until the next pass when a ticket is charged to a full repository, `afk`). Nothing in Not yet specified or Out of scope changed.
+
 ## Not yet specified
 
 None.
