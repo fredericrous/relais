@@ -196,7 +196,6 @@ impl Budget {
     }
 }
 
-/// Which ceiling a run hit.
 /// Whose work a spend lists. A package's list leaves out what earlier
 /// packages took from the root's budget.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -221,6 +220,7 @@ impl SpendScope {
     }
 }
 
+/// Which ceiling a run hit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Limit {
     Attempts {
