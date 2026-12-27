@@ -429,7 +429,13 @@ One pass, under the programme's drive lock (a busy lock skips the pass):
   is measured when its session ends, and again at its reap. The footprint
   is the largest of the last 5 sizes. A pass then starts at most
   `(free - floor) / footprint - in flight` of that repository's tickets,
-  counted over every map of the repository. A capped pass prints
+  counted over every map of the repository. A ticket is charged to the
+  repositories it builds in: one whose `repos` leave out the map's own
+  repository is gated by the budgets of those it names, not the map's, and
+  its launch record keeps their keys (`charged`) so their in-flight counts
+  it. A full one holds that ticket alone and says `skipped <id>: worktree
+  budget (<repo> allows 0)`; a named repository with no footprint leaves the
+  ticket charged to the map. A capped pass prints
   `worktree budget: …` and appends one `worktree_budget` event per
   episode. A held ticket keeps its worktree. A day after its session ended,
   if its branch is on origin and its tree is clean, the pass gives back its

@@ -719,19 +719,33 @@ impl Pass<'_> {
     }
 
     /// The ready tickets the worktree budgets admit: the map's own up to what
-    /// its budget allows, and those charged elsewhere whose repositories all
-    /// have room.
+    /// its budget allows, and those charged elsewhere while every repository
+    /// they name has room left, each counted against it.
     fn admissible(&mut self, budget: Option<&Budget>) -> usize {
         let (mut own, mut elsewhere) = (0, 0);
+        // The room left per named repository; `None` when its budget is off.
+        let mut left: BTreeMap<String, Option<usize>> = BTreeMap::new();
         for id in self.ready.clone() {
             match self.charged(&id) {
                 Charge::Own => own += 1,
                 Charge::Elsewhere(named) => {
-                    let room = named.iter().all(|one| {
-                        self.budget_of(&one.name)
-                            .is_none_or(|budget| budget.allowed > 0)
-                    });
-                    elsewhere += usize::from(room);
+                    for one in &named {
+                        if !left.contains_key(&one.name) {
+                            let room = self.budget_of(&one.name).map(|budget| budget.allowed);
+                            left.insert(one.name.clone(), room);
+                        }
+                    }
+                    let room = named
+                        .iter()
+                        .all(|one| left[&one.name].is_none_or(|room| room > 0));
+                    if room {
+                        elsewhere += 1;
+                        for one in &named {
+                            if let Some(Some(room)) = left.get_mut(&one.name) {
+                                *room -= 1;
+                            }
+                        }
+                    }
                 }
             }
         }

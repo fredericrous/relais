@@ -202,7 +202,11 @@ impl Pass<'_> {
             return known.clone();
         }
         let footprints = worktree_budget::Footprints::read(&self.state_dir);
-        let key = super::super::launch::budget_key(self.gate, &self.disk.root, &footprints, name);
+        let key = super::super::launch::budget_key(self.gate, &self.disk.root, &footprints, name)
+            .unwrap_or_else(|error| {
+                self.warn(format!("{error}; its tickets are charged to {}", self.repo));
+                None
+            });
         self.disk.keys.insert(name.to_string(), key.clone());
         key
     }

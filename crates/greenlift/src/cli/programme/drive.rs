@@ -1611,6 +1611,36 @@ mod tests {
     }
 
     #[test]
+    fn the_walk_starts_no_more_tickets_of_a_repository_than_its_budget_allows() {
+        // b's 4 GB footprint fits once in the 5.5 GB over the floor; the
+        // launches write no record, so only the walk's own count stops x02.
+        let state = greenlift_core::test_support::short_temp_dir("elsewhere-twice");
+        worktree_budget::record(&state, "k", &[seed("prog/p/old")], 1).expect("seed");
+        checkout_b(&state, 4 * GB);
+        let (calls, lines) = footprint_pass_over(&state, 27 * GB, |pass| {
+            with_a_ticket_of_b(pass);
+            pass.ready.push("x02".into());
+            let named = TicketPlace {
+                place: None,
+                repos: Some(vec!["b".into()]),
+            };
+            pass.cluster.tickets.insert("x02".into(), named);
+        });
+        let claimed: Vec<&str> = calls
+            .iter()
+            .filter(|call| call[1] == "claim")
+            .map(|call| call[3].as_str())
+            .collect();
+        assert_eq!(claimed, ["x01"]);
+        assert_eq!(capacity_ready(&calls).as_deref(), Some("1"), "b admits one");
+        assert!(
+            lines.iter().any(|line| line
+                == "skipped x02: worktree budget (b allows 0); see greenlift programme reap --all --dry-run"),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
     fn a_running_launch_charged_elsewhere_leaves_the_map_its_room() {
         let state = greenlift_core::test_support::short_temp_dir("elsewhere-running");
         worktree_budget::record(&state, "k", &[seed("prog/p/old")], 1).expect("seed");
