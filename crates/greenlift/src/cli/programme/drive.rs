@@ -13,7 +13,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use greenlift_policy::policy::ClusterLauncher;
@@ -202,6 +203,52 @@ pub(crate) trait Greenlift {
     fn probe(&self, args: &[String]) -> std::io::Result<Ran> {
         self.run_within(args, PROBE_WALL)
     }
+
+    /// Several [`Greenlift::probe`]s, answered in the asked order; here one
+    /// after another.
+    fn probe_all(&self, commands: &[Vec<String>]) -> Vec<std::io::Result<Ran>> {
+        commands.iter().map(|args| self.probe(args)).collect()
+    }
+}
+
+/// How many probes of [`Greenlift::probe_all`] run at once: each is a whole
+/// greenlift, and the round runs while tickets build.
+const PROBES_AT_ONCE: usize = 4;
+
+/// [`run_bounded`] over `commands`, at most [`PROBES_AT_ONCE`] running, the
+/// answers in the asked order. Once `cancel` is raised no further child starts,
+/// and its answer is an `ErrorKind::Interrupted` error.
+fn run_all_bounded(
+    commands: Vec<Command>,
+    wall: Duration,
+    cancel: &AtomicBool,
+) -> Vec<std::io::Result<Ran>> {
+    let threads = PROBES_AT_ONCE.min(commands.len());
+    let queue = Mutex::new(commands.into_iter().enumerate());
+    let done = Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| loop {
+                // Nothing under either lock can panic half way through.
+                let Some((place, command)) =
+                    queue.lock().unwrap_or_else(PoisonError::into_inner).next()
+                else {
+                    break;
+                };
+                let ran = if cancel.load(Ordering::SeqCst) {
+                    Err(std::io::ErrorKind::Interrupted.into())
+                } else {
+                    run_bounded(command, wall, Some(cancel))
+                };
+                done.lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push((place, ran));
+            });
+        }
+    });
+    let mut done = done.into_inner().unwrap_or_else(PoisonError::into_inner);
+    done.sort_by_key(|(place, _)| *place);
+    done.into_iter().map(|(_, ran)| ran).collect()
 }
 
 /// The two reads of a map's state a pass makes: the real one reads them in
@@ -350,6 +397,18 @@ impl Greenlift for SelfExec {
             PROBE_WALL,
             Some(interrupt::flag()),
         )
+    }
+
+    fn probe_all(&self, commands: &[Vec<String>]) -> Vec<std::io::Result<Ran>> {
+        let exe = match std::env::current_exe() {
+            Ok(exe) => exe,
+            Err(error) => {
+                let said = |_| Err(std::io::Error::new(error.kind(), error.to_string()));
+                return commands.iter().map(said).collect();
+            }
+        };
+        let commands = commands.iter().map(|args| pass_command(&exe, args));
+        run_all_bounded(commands.collect(), PROBE_WALL, interrupt::flag())
     }
 }
 
@@ -3938,6 +3997,75 @@ mod tests {
         };
         assert_eq!(error.kind(), std::io::ErrorKind::Interrupted);
         assert!(started.elapsed() < Duration::from_secs(60));
+    }
+
+    /// A `sh` that marks itself in `dir`, notes how many marks there are,
+    /// holds until `until` holds, then says `n`.
+    #[cfg(unix)]
+    fn marked(dir: &Path, n: usize, until: &str) -> Command {
+        let script = format!(
+            "cd \"$1\" || exit 1\ntouch in-$2\nls | grep -c '^in-' >> seen\ntries=0\n\
+             until {until}; do tries=$((tries + 1)); [ $tries -gt 2000 ] && exit 1; sleep 0.01; done\n\
+             rm in-$2\necho $2"
+        );
+        let mut command = Command::new("sh");
+        command
+            .args(["-c", &script, "sh"])
+            .arg(dir)
+            .arg(n.to_string());
+        command
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bounded_probes_run_two_together_never_five_and_answer_in_order() {
+        let dir = greenlift_core::test_support::short_temp_dir("probes-at-once");
+        // Each holds until two have been seen at once; the `sleep` then leaves
+        // the others time to start, were they let.
+        let until = "grep -qv '^1$' seen && sleep 0.2";
+        let commands = (0..9).map(|n| marked(&dir, n, until)).collect();
+        let ran = run_all_bounded(commands, Duration::from_secs(60), &AtomicBool::new(false));
+        let said: Vec<String> = ran
+            .into_iter()
+            .map(|ran| ran.expect("ran").stdout.trim().to_string())
+            .collect();
+        assert_eq!(said, (0..9).map(|n| n.to_string()).collect::<Vec<_>>());
+        let seen = std::fs::read_to_string(dir.join("seen")).expect("seen");
+        let most = seen
+            .lines()
+            .map(|line| line.trim().parse::<usize>().expect("count"))
+            .max();
+        assert!(
+            most.is_some_and(|most| (2..=PROBES_AT_ONCE).contains(&most)),
+            "{seen}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_raised_flag_starts_no_further_probe() {
+        let dir = greenlift_core::test_support::short_temp_dir("probes-cancel");
+        let cancel = AtomicBool::new(false);
+        // Every started child holds until the cancel kills it.
+        let commands = (0..6).map(|n| marked(&dir, n, "false")).collect();
+        let started_so_far =
+            || std::fs::read_to_string(dir.join("seen")).map_or(0, |seen| seen.lines().count());
+        let ran = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let waited = std::time::Instant::now();
+                while started_so_far() < PROBES_AT_ONCE && waited.elapsed().as_secs() < 30 {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                cancel.store(true, Ordering::SeqCst);
+            });
+            run_all_bounded(commands, Duration::from_secs(60), &cancel)
+        });
+        assert_eq!(ran.len(), 6);
+        for one in ran {
+            let kind = one.map(|_| ()).map_err(|error| error.kind());
+            assert_eq!(kind, Err(std::io::ErrorKind::Interrupted));
+        }
+        assert_eq!(started_so_far(), PROBES_AT_ONCE);
     }
 
     /// A greenlift no drive under a stop may reach.

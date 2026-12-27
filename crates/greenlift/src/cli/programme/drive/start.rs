@@ -5,6 +5,7 @@ use super::super::repos::{Asker, Cloner};
 use super::super::CliError;
 use super::eligible::{capacity_line, io_error, pass_log};
 use super::pass::{command, first_line};
+use super::steps::answer_of;
 use super::{alive, CapacityAnswer, Pass, Ran, Started, START_WALL};
 use greenlift_core::disk::DiskProbe;
 use greenlift_programme::programme::budget;
@@ -170,15 +171,35 @@ impl Pass<'_> {
         admissible: usize,
         seats: AskSeats,
     ) -> Result<CapacityAnswer, CliError> {
-        let count = admissible.to_string();
+        self.ask(&self.capacity_probe(admissible, seats))
+    }
+
+    /// The command [`Pass::ask_capacity`] runs.
+    pub(super) fn capacity_probe(&self, admissible: usize, seats: AskSeats) -> Vec<String> {
+        let records = !self.dry_run && self.priority() == Priority::Ticket;
+        self.capacity_args(records.then_some(admissible), seats)
+    }
+
+    /// The host as `programme capacity` reads it with no demand recorded and
+    /// no seats listed.
+    pub(super) fn ask_host(&self) -> Result<CapacityAnswer, CliError> {
+        self.ask(&self.capacity_args(None, AskSeats::Skip))
+    }
+
+    fn capacity_args(&self, demand: Option<usize>, seats: AskSeats) -> Vec<String> {
+        let count = demand.map(|demand| demand.to_string());
         let mut tail = vec!["--dir", &self.dir_arg, "--json"];
         if seats == AskSeats::Skip {
             tail.push("--no-cluster");
         }
-        if !self.dry_run && self.priority() == Priority::Ticket {
-            tail.extend(["--ready", &count]);
+        if let Some(count) = &count {
+            tail.extend(["--ready", count]);
         }
-        self.ask(&["programme", "capacity"], &tail)
+        command(&["programme", "capacity"], &tail)
+    }
+
+    fn ask(&self, args: &[String]) -> Result<CapacityAnswer, CliError> {
+        answer_of(args, self.greenlift.probe(args))
     }
 
     /// Whose budget the ticket is charged to; one the pass has no entry for is

@@ -71,6 +71,8 @@ pub(crate) struct GhMainCi {
     clock: Box<dyn Fn() -> SystemTime + Send + Sync>,
     /// Each repository's verdict and when `gh` gave it, by [`repo_key`].
     remembered: Mutex<BTreeMap<String, (Verdict, u64)>>,
+    /// The repository git named for each directory; never an error.
+    named: Mutex<BTreeMap<PathBuf, RepoRef>>,
 }
 
 impl GhMainCi {
@@ -84,6 +86,7 @@ impl GhMainCi {
             cache_dir: state_dir.join("orchestrator").join("main-ci"),
             clock: Box::new(SystemTime::now),
             remembered: Mutex::default(),
+            named: Mutex::default(),
         }
     }
 
@@ -92,6 +95,18 @@ impl GhMainCi {
         self.remembered
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// [`repo_ref_for`], asked once per directory.
+    fn repo_of(&self, gate: &Gate, repo_dir: &Path) -> Result<RepoRef, RepoRefError> {
+        // An insert is the only write, so a poisoned map is still whole.
+        let named = || self.named.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(repo) = named().get(repo_dir) {
+            return Ok(repo.clone());
+        }
+        let repo = repo_ref_for(gate, repo_dir)?;
+        named().insert(repo_dir.to_path_buf(), repo.clone());
+        Ok(repo)
     }
 
     /// The verdict of `repo`, remembered until [`CACHE_TTL`] after it was
@@ -175,7 +190,7 @@ fn open_follow_up(
 
 impl MainCi for GhMainCi {
     fn verdict(&self, gate: &Gate, repo_dir: &Path, writes: CacheWrites) -> Verdict {
-        match repo_ref_for(gate, repo_dir) {
+        match self.repo_of(gate, repo_dir) {
             Err(reason) => Verdict::Unknown(reason.to_string()),
             Ok(repo) => self.verdict_of(&repo, writes),
         }
@@ -184,7 +199,7 @@ impl MainCi for GhMainCi {
     fn read_ahead(&self, gate: &Gate, repo_dirs: &[PathBuf], writes: CacheWrites) {
         // A directory git cannot name is left to `verdict`, which says why.
         let repos: BTreeMap<String, RepoRef> =
-            par_map(repo_dirs, |dir| repo_ref_for(gate, dir).ok())
+            par_map(repo_dirs, |dir| self.repo_of(gate, dir).ok())
                 .into_iter()
                 .flatten()
                 .map(|repo| (repo_key(&repo), repo))
@@ -200,7 +215,7 @@ impl MainCi for GhMainCi {
         since: &str,
         jobs: &[String],
     ) -> Result<Option<String>, ProgrammeError> {
-        let repo = match repo_ref_for(gate, repo_dir) {
+        let repo = match self.repo_of(gate, repo_dir) {
             Ok(repo) => repo,
             Err(RepoRefError::NotGitHub(_)) => return Ok(None),
             Err(RepoRefError::Git(error)) => return Err(error),
@@ -225,7 +240,7 @@ impl MainCi for GhMainCi {
     }
 
     fn repo_key(&self, gate: &Gate, repo_dir: &Path) -> Result<String, ProgrammeError> {
-        match repo_ref_for(gate, repo_dir) {
+        match self.repo_of(gate, repo_dir) {
             Ok(repo) => Ok(repo_key(&repo)),
             Err(RepoRefError::NotGitHub(_)) => Ok(repo_dir
                 .file_name()

@@ -171,3 +171,35 @@ fn two_repositories_are_read_at_once_and_each_once() {
     }
     assert_eq!(asked(&dir), 2);
 }
+
+#[test]
+fn a_directorys_name_is_asked_once_and_an_error_again() {
+    let dir = scratch("named");
+    let repo = checkout(&dir, "r", "r");
+    let ci = reader(&dir, shim(&dir, NO_RUNS), || false);
+    let gate = Gate::new(1);
+    let git = |args: &[&str]| {
+        let status = Command::new("git")
+            .arg("-C")
+            .arg(&repo)
+            .args(args)
+            .status()
+            .unwrap();
+        assert!(status.success(), "{args:?}");
+    };
+
+    // No origin: an error, so the next ask starts git again and finds one.
+    git(&["remote", "remove", "origin"]);
+    assert_eq!(ci.repo_key(&gate, &repo).unwrap(), "r");
+    git(&["remote", "add", "origin", "git@github.com:o/first.git"]);
+    let named = ci.repo_key(&gate, &repo).unwrap();
+    assert_eq!(named, "o__first");
+
+    // A git started now would read the other remote.
+    git(&["remote", "set-url", "origin", "git@github.com:o/second.git"]);
+    assert_eq!(ci.repo_key(&gate, &repo).unwrap(), named);
+    let verdict = ci.verdict(&gate, &repo, CacheWrites::ReadOnly);
+    assert_eq!(verdict, no_completed_run());
+    let log = std::fs::read_to_string(dir.join("log")).unwrap();
+    assert!(log.starts_with("repos/o/first/"), "{log}");
+}

@@ -15,6 +15,7 @@ use super::cause::{Cause, Halt, StoppedBy, NOT_STARTED};
 use super::eligible::{cut_by_signal, io_error, Target};
 use super::fleet::Turn;
 use super::start::{AskSeats, Start};
+use super::steps::answer_of;
 use super::{main_red, CapacityAnswer, Pass, Report, Waiting};
 use greenlift::shared_state::tick::{HostKind, PeerSeats};
 use greenlift_core::procs::{interrupt, LockFile};
@@ -364,42 +365,92 @@ fn ask_maps(passes: &mut [&mut Pass<'_>]) -> Vec<MapLine> {
     // The seats are listed once a drive: `kubectl-ate` is not free.
     let mut listed = false;
     for asked in [Priority::Ticket, Priority::Standing] {
-        for (pass, line) in passes.iter_mut().zip(&mut lines) {
-            if pass.priority() != asked || (pass.interrupted)() {
+        let mut left: Vec<usize> = (0..passes.len())
+            .filter(|&map| passes[map].priority() == asked)
+            .collect();
+        while !listed {
+            let Some(next) = left.iter().position(|&map| passes[map].wants_a_seat()) else {
+                break;
+            };
+            let map = left.remove(next);
+            let (pass, line) = (&passes[map], &mut lines[map]);
+            if (pass.interrupted)() {
+                line.over = Some(Halt::Interrupted.cause());
                 continue;
             }
-            let seats = if !listed && pass.wants_a_seat() {
-                AskSeats::List
-            } else {
-                AskSeats::Skip
-            };
-            match pass.ask_capacity(line.admissible, seats) {
-                Ok(answer) => {
-                    if let Some(cluster) = &answer.cluster {
-                        listed = true;
-                        if let Some(why) = &cluster.unread {
-                            eprintln!(
-                                "greenlift: cluster seats unread: {why}; eligible tickets go to the \
-                                 Mac"
-                            );
-                        }
-                    }
-                    line.answer = Some(answer);
-                }
-                Err(error) if cut_by_signal(&error) => {
-                    line.over = Some(Halt::Interrupted.cause());
-                }
-                Err(error) => {
-                    line.failure = Some(error);
-                    line.over = Some(Cause::new(Reason::CapacityUnread, "a start failed"));
-                }
-            }
+            let answer = pass.ask_capacity(line.admissible, AskSeats::List);
+            listed = answer.is_ok();
+            line.land(answer);
         }
+        ask_together(passes, &mut lines, &left);
     }
     lines
 }
 
-/// The host as the last answer gave it; `None` when no map was answered.
+/// Asks the maps at `places` at once, none of them for the seats.
+fn ask_together(passes: &[&mut Pass<'_>], lines: &mut [MapLine], places: &[usize]) {
+    let mut asked = Vec::new();
+    let mut commands = Vec::new();
+    for &map in places {
+        if (passes[map].interrupted)() {
+            lines[map].over = Some(Halt::Interrupted.cause());
+        } else {
+            asked.push(map);
+            commands.push(passes[map].capacity_probe(lines[map].admissible, AskSeats::Skip));
+        }
+    }
+    // Every pass of a drive runs its commands through the same `Greenlift`.
+    let Some(&first) = asked.first() else {
+        return;
+    };
+    let ran = passes[first].greenlift.probe_all(&commands);
+    for ((map, args), ran) in asked.into_iter().zip(&commands).zip(ran) {
+        lines[map].land(answer_of(args, ran));
+    }
+}
+
+impl MapLine {
+    /// Takes the map's capacity answer, or why it has none.
+    fn land(&mut self, answer: Result<CapacityAnswer, CliError>) {
+        match answer {
+            Ok(answer) => {
+                let unread = answer
+                    .cluster
+                    .as_ref()
+                    .and_then(|seats| seats.unread.as_ref());
+                if let Some(why) = unread {
+                    eprintln!(
+                        "greenlift: cluster seats unread: {why}; eligible tickets go to the Mac"
+                    );
+                }
+                self.answer = Some(answer);
+            }
+            Err(error) if cut_by_signal(&error) => {
+                self.over = Some(Halt::Interrupted.cause());
+            }
+            Err(error) => {
+                self.failure = Some(error);
+                self.over = Some(Cause::new(Reason::CapacityUnread, "a start failed"));
+            }
+        }
+    }
+}
+
+/// The host count of one map asked with no other probe running: probes run
+/// side by side can read too few free places. `None` when that ask fails.
+fn host_asked_alone(passes: &[&mut Pass<'_>], lines: &[MapLine]) -> Option<Host> {
+    let (pass, _) = passes
+        .iter()
+        .zip(lines)
+        .find(|(_, line)| line.answer.is_some())?;
+    if (pass.interrupted)() {
+        return None;
+    }
+    // The caller falls back to the smallest count, so a failure loses nothing.
+    pass.ask_host().ok().map(|answer| answer.host)
+}
+
+/// The host as the answers gave it; `None` when no map was answered.
 fn host_view(
     passes: &mut [&mut Pass<'_>],
     lines: &[MapLine],
@@ -409,7 +460,11 @@ fn host_view(
     // The standing maps were asked last, but they may sit anywhere here:
     // the smallest count is the safe reading of answers a moment apart.
     let last = answers().min_by_key(|answer| answer.host.free)?;
-    let host = last.host;
+    let agreed = answers().all(|answer| answer.host.free == last.host.free);
+    let host = (!agreed)
+        .then(|| host_asked_alone(passes, lines))
+        .flatten()
+        .unwrap_or(last.host);
     let load = answers()
         .map(CapacityAnswer::gate)
         .find(|gate| gate.shut().is_some())
@@ -987,6 +1042,10 @@ mod tests {
     use std::cell::{Cell, RefCell};
     use std::collections::{BTreeMap, BTreeSet};
 
+    /// A capacity probe: the map, its place in a `probe_all` (`None` when made
+    /// alone) and its command.
+    type Probe = (String, Option<usize>, Vec<String>);
+
     /// The host every map asks, and what its commands did.
     struct FakeHost {
         answer: RefCell<String>,
@@ -1009,6 +1068,11 @@ mod tests {
         in_cluster: RefCell<Vec<String>>,
         /// The ticket whose cluster launcher cannot be spawned.
         unspawnable: Option<&'static str>,
+        /// The capacity probes, in the order made.
+        probes: RefCell<Vec<Probe>>,
+        /// What a map's probes answer in place of `answer`, one after another;
+        /// the last one stays.
+        answers: RefCell<BTreeMap<&'static str, Vec<String>>>,
     }
 
     impl FakeHost {
@@ -1026,11 +1090,52 @@ mod tests {
                 cut: None,
                 in_cluster: RefCell::new(Vec::new()),
                 unspawnable: None,
+                probes: RefCell::new(Vec::new()),
+                answers: RefCell::new(BTreeMap::new()),
             }
         }
     }
 
+    impl FakeHost {
+        fn probed(&self, args: &[String], place: Option<usize>) -> std::io::Result<Ran> {
+            let slug = args[3].clone();
+            self.probes
+                .borrow_mut()
+                .push((slug.clone(), place, args.to_vec()));
+            let mut ran = self.run_within(args, std::time::Duration::MAX)?;
+            if let Some(answers) = self.answers.borrow_mut().get_mut(slug.as_str()) {
+                ran.stdout = if answers.len() > 1 {
+                    answers.remove(0)
+                } else {
+                    answers[0].clone()
+                };
+            }
+            Ok(ran)
+        }
+
+        /// The maps probed and each one's place in its `probe_all`.
+        fn order(&self) -> Vec<(String, Option<usize>)> {
+            let probes = self.probes.borrow();
+            probes
+                .iter()
+                .map(|(slug, place, _)| (slug.clone(), *place))
+                .collect()
+        }
+    }
+
     impl Greenlift for FakeHost {
+        fn probe(&self, args: &[String]) -> std::io::Result<Ran> {
+            self.probed(args, None)
+        }
+
+        fn probe_all(&self, commands: &[Vec<String>]) -> Vec<std::io::Result<Ran>> {
+            commands
+                .iter()
+                .enumerate()
+                .map(|(place, args)| self.probed(args, Some(place)))
+                .collect()
+        }
+
         fn run(&self, args: &[String]) -> std::io::Result<Ran> {
             let mut code = 0;
             let mut stdout = String::new();
@@ -1255,6 +1360,124 @@ mod tests {
             .lines()
             .map(|line| serde_json::from_str(line).expect("json"))
             .collect()
+    }
+
+    fn answer_with(free: u32, host_free: u32, seats: Option<u32>) -> String {
+        let mut answer: serde_json::Value =
+            serde_json::from_str(&capacity_answer(free)).expect("json");
+        answer["host"]["free"] = json!(host_free);
+        if let Some(seats) = seats {
+            answer["cluster"] = json!({"free": seats});
+        }
+        answer.to_string()
+    }
+
+    /// Asks the maps' capacity alone: their lines, and the host's free places
+    /// as the walk would use them.
+    fn asked(
+        host: &FakeHost,
+        interrupted: &dyn Fn() -> bool,
+        maps: Vec<Map>,
+    ) -> (Vec<MapLine>, Option<u32>) {
+        let state = state("asked");
+        let scene = Scene {
+            state: &state,
+            host,
+            interrupted,
+            mode: DriveMode::Live,
+        };
+        let gate = Gate::new(1);
+        let mut reports: Vec<Report> = maps.iter().map(|_| Report::default()).collect();
+        let mut passes: Vec<Pass<'_>> = maps
+            .into_iter()
+            .zip(&mut reports)
+            .map(|(map, report)| scene.pass(&gate, map, report))
+            .collect();
+        let mut borrowed: Vec<&mut Pass<'_>> = passes.iter_mut().collect();
+        let lines = ask_maps(&mut borrowed);
+        let free = host_view(&mut borrowed, &lines, &[]).map(|view| view.host.free);
+        (lines, free)
+    }
+
+    fn four_maps() -> Vec<Map> {
+        vec![
+            map("upkeep", MapStatus::Standing, &["s1"]),
+            eligible("a", &["a1"]),
+            map("b", MapStatus::Approved, &["b1"]),
+            eligible("c", &["c1"]),
+        ]
+    }
+
+    #[test]
+    fn ticket_maps_are_answered_first_and_the_seats_listed_once() {
+        for seats in [Some(3), None] {
+            let host = FakeHost::new(answer_with(5, 5, None));
+            host.answers
+                .borrow_mut()
+                .insert("a", vec![answer_with(5, 5, seats)]);
+            host.answers
+                .borrow_mut()
+                .insert("b", vec![answer_with(2, 5, None)]);
+            let (lines, free) = asked(&host, &|| false, four_maps());
+            let expected = [
+                ("a", None),
+                ("b", Some(0)),
+                ("c", Some(1)),
+                ("upkeep", Some(0)),
+            ];
+            assert_eq!(
+                host.order(),
+                expected.map(|(slug, place)| (slug.to_string(), place))
+            );
+            let listed: Vec<String> = host
+                .probes
+                .borrow()
+                .iter()
+                .filter(|(_, _, args)| !args.iter().any(|arg| arg == "--no-cluster"))
+                .map(|(slug, _, _)| slug.clone())
+                .collect();
+            assert_eq!(listed, ["a"]);
+            let maps_free: Vec<Option<u32>> = lines
+                .iter()
+                .map(|line| line.answer.as_ref().map(|answer| answer.free))
+                .collect();
+            assert_eq!(maps_free, [Some(5), Some(5), Some(2), Some(5)]);
+            assert_eq!(free, Some(5), "they agree: no further ask");
+        }
+    }
+
+    #[test]
+    fn answers_that_disagree_on_the_host_are_settled_by_one_ask_alone() {
+        let host = FakeHost::new(answer_with(5, 4, None));
+        host.answers.borrow_mut().insert(
+            "upkeep",
+            vec![answer_with(5, 4, None), answer_with(5, 3, None)],
+        );
+        host.answers
+            .borrow_mut()
+            .insert("b", vec![answer_with(5, 1, None)]);
+        let (_, free) = asked(&host, &|| false, four_maps());
+        assert_eq!(free, Some(3));
+        let probes = host.probes.borrow();
+        assert_eq!(probes.len(), 5);
+        let (slug, place, args) = &probes[4];
+        assert_eq!((slug.as_str(), *place), ("upkeep", None));
+        assert!(args.iter().any(|arg| arg == "--no-cluster"), "{args:?}");
+        assert!(!args.iter().any(|arg| arg == "--ready"), "{args:?}");
+    }
+
+    #[test]
+    fn a_map_unasked_at_a_signal_reads_as_interrupted() {
+        let host = FakeHost::new(capacity_answer(5));
+        let signalled = || !host.probes.borrow().is_empty();
+        let (lines, free) = asked(&host, &signalled, four_maps());
+        assert_eq!(host.order(), [("a".to_string(), None)]);
+        assert_eq!(free, Some(5));
+        for (place, line) in lines.iter().enumerate().filter(|(place, _)| *place != 1) {
+            assert!(line.answer.is_none() && line.failure.is_none(), "{place}");
+            let said = line.over.as_ref().map(|cause| cause.said.clone());
+            assert_eq!(said, Some(Halt::Interrupted.cause().said), "{place}");
+        }
     }
 
     /// A map of every tier but the approved one, and an approved map.
