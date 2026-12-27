@@ -723,25 +723,25 @@ impl Pass<'_> {
     /// they name has room left, each counted against it.
     fn admissible(&mut self, budget: Option<&Budget>) -> usize {
         let (mut own, mut elsewhere) = (0, 0);
-        // The room left per named repository; `None` when its budget is off.
+        // The room left per named repository key; `None` when its budget is off.
         let mut left: BTreeMap<String, Option<usize>> = BTreeMap::new();
         for id in self.ready.clone() {
             match self.charged(&id) {
                 Charge::Own => own += 1,
                 Charge::Elsewhere(named) => {
                     for one in &named {
-                        if !left.contains_key(&one.name) {
+                        if !left.contains_key(&one.repo_key) {
                             let room = self.budget_of(&one.name).map(|budget| budget.allowed);
-                            left.insert(one.name.clone(), room);
+                            left.insert(one.repo_key.clone(), room);
                         }
                     }
                     let room = named
                         .iter()
-                        .all(|one| left[&one.name].is_none_or(|room| room > 0));
+                        .all(|one| left[&one.repo_key].is_none_or(|room| room > 0));
                     if room {
                         elsewhere += 1;
                         for one in &named {
-                            if let Some(Some(room)) = left.get_mut(&one.name) {
+                            if let Some(Some(room)) = left.get_mut(&one.repo_key) {
                                 *room -= 1;
                             }
                         }

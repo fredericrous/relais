@@ -765,7 +765,7 @@ fn keys_charged(
 }
 
 /// The claim key of the checkout `<root>/<name>`, `Ok(None)` when its budget
-/// is off: no checkout or no measured footprint. `Err` says a git directory
+/// is off: no git checkout or no measured footprint. `Err` says a git directory
 /// that could not be read.
 pub(super) fn budget_key(
     gate: &greenlift_programme::programme::gitgate::Gate,
@@ -774,7 +774,8 @@ pub(super) fn budget_key(
     name: &str,
 ) -> Result<Option<String>, String> {
     let dir = root.join(name);
-    if !dir.is_dir() {
+    // A directory that is no git checkout has no budget, as a missing one.
+    if !dir.join(".git").exists() {
         return Ok(None);
     }
     let common = greenlift_programme::programme::load::git_common_dir(gate, &dir)
