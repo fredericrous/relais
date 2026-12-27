@@ -24,6 +24,12 @@ relais releases.
 - homelab `scripts/substrate/ticket-launch/`, `apps/kubeopencode/` (egress
   templates), the `cliproxy` namespace.
 - homelab-offload t05 (the `relais` namespace quota) and t09 (the floor).
+- [tough-jar](tough-jar-the-homelab-tick-has-an-operator-identity-on-the.md)'s
+  Resolution (the tick's operator identity): mount a projected token with
+  audience `relais-primary`, `expirationSeconds: 86400`; set
+  `RELAIS_PRIMARY_URL` and `RELAIS_PRIMARY_TOKEN_FILE`; the tick runs one
+  relais process per pass (the client reads the token file only at start); and
+  the token is exposed to the tick's `claude -p` children unless restricted.
 
 ## Answer looks like
 
