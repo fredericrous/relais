@@ -92,21 +92,22 @@ impl Pass<'_> {
         let mut fork_prs = Vec::new();
         for row in &rows {
             self.listed.insert(row.session.clone());
-            // A launch at or after a release is the ticket's next start: the
-            // release has done its work (f280). Every recorded launch carries
-            // its time; only an unrecorded live claim has none.
-            let after_release = self
-                .events
-                .released
-                .get(&row.ticket)
-                .is_some_and(|released| row.launched_at.is_some_and(|at| at >= *released));
-            if after_release {
-                self.events.released.remove(&row.ticket);
-                cleared = true;
+            // A launch a release does not cover is the ticket's next start:
+            // the release has done its work (f280). Every recorded launch
+            // carries its time; only an unrecorded live claim has none. With
+            // no release, the removal finds nothing.
+            let uncovered = row.launched_at.is_some()
+                && !self
+                    .events
+                    .covers(&row.ticket, row.launched_at, &row.session);
+            if uncovered {
+                cleared |= self.events.released.remove(&row.ticket).is_some();
             }
             // Only a held or ended launch is released: a `Done` row's fold runs.
             let covered = matches!(row.state, drive::RowState::Held | drive::RowState::Ended)
-                && self.events.covers(&row.ticket, row.launched_at);
+                && self
+                    .events
+                    .covers(&row.ticket, row.launched_at, &row.session);
             if row.state == drive::RowState::Running {
                 self.renew_lease(&row.ticket, &row.session);
             }
