@@ -132,4 +132,15 @@ way to cancel a thread blocked on a call, hence the flag.
   `release(ClearSession)`. That one clears the row before it releases, under the same
   epoch as the late write, which can land in between. decided-by: agent (ADR-0080).
 
+## Verification results
+
+Observed on 2026-12-27, on `bb426519d4`:
+
+- The 21 tests of `hold.rs` and the two hand-over tests of `fleet_claim.rs` pass.
+- Seven guards removed one at a time (the three checks, the withdrawal's claim, its clear,
+  its `LeaseLost` rule, the late lease's give-back): each fails at least one test.
+- The full suite has not passed on this tree. relais run `run-6639ed0f59560-824a` ended
+  `budget_exhausted` while it ran, on a loaded host. The output read shows no failing test.
+- After that run the tests' deadline went from 100 ms to 500 ms, by hand.
+
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=c96e93383d66 -->
