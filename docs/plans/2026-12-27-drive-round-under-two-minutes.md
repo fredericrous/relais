@@ -11,9 +11,9 @@ plan-id: p-01MAW24S9TYM393SXPV9XV0F6G
 ## Review panel
 
 👉 **Decide:** none — approved by the programme's approval (ticket session, ADR-0080).
-📍 relais · 4 phases · next: Phase 1. Panel: backend, lang:rust, tui, unix (sonnet).
-**Changed by review:** a signal-cut read is never cached; the wait never spins; further cuts need a reviewed amendment.
-**Verdicts:** 4 approve-with-changes, then 2 approve and 2 approve-with-changes, final backend approve; 1 carried; words 907 → 1197 (×1.32: every addition fixes a finding, none is a phase); remove 0, merge 0.
+📍 relais · 6 phases · next: Phase 4. Panel: backend, lang:rust, tui, unix (sonnet), then again on the amendment.
+**Changed by review:** cut reads are never cached; budgeted gates share permits but keep their own clock; a disputed free-place count is asked again alone.
+**Verdicts:** first body approved; amendment: 4 approve-with-changes, then tui and unix approve, backend and lang:rust approve-with-changes, final backend approve; 5 carried, 3 rejected; words 907 → 2034 (two phases added because 131 s was measured after the first three).
 📄 Full reviews: [reviews](2026-12-27-drive-round-under-two-minutes.reviews.md)
 
 ## Picture
@@ -31,13 +31,16 @@ after   main CI              read once per repository, several at once
         git reads            default branch in one call; common dir and
                              hold days remembered for the round
         git, capacity        exit noticed when output closes (not gh)
+        ordering             up to 8 repositories side by side
+        capacity children    up to 4 at once, ticket maps first
+        repository name      asked once per directory
 ```
 
 Where a round's time goes (measured 2026-12-27), and what each cut changes.
 Expected: main CI 69 s to under 10 s (28 distinct calls of about 0.8 s, several
 at once); the poll's lag about 20 s less (8 ms on each of 2700 children); git
-reads 15 s less. That is about 121 s, over Phase 4's 100 s mark, so one more
-cut is likely; it comes as an amendment.
+reads 15 s less. Measured after those cuts: 131 s at load 7, so the last two
+lines were added by amendment.
 
 ## Goal
 
@@ -92,6 +95,46 @@ in all; the main thread sleeps in a poll loop 81 % of the time.
   descriptors, out of time or interrupted is still an error. Refnames are matched
   exactly; when the call fails for another reason (a ref naming a missing
   object), the reads of today are made instead.
+- **The ordering reads repositories side by side** (amendment). `eligible`
+  reads up to 8 repositories at once, handed out in path order; one thread does
+  all of a repository's reads, in today's order. Its budget is set when its
+  first read starts, by today's rule: a third of the round's wall or what is
+  left of it, whichever is smaller. As today the budget counts git's busy time,
+  so a started repository can end after the wall by the time it spent outside
+  git. Once the wall is spent no repository is started, and the `never read`
+  line counts those not started. Stale `waits_on` answers are refreshed by one
+  thread at a time, the source and the answers behind one lock
+  (`dyn ReleaseSource + Send`), so two maps that wait on one release ask it
+  once; time in which a refresh runs, one still running included, stays out of
+  the wall. Everything found (targets, problems, cuts, skipped, awaited and ready
+  repositories, stderr lines) is collected per repository and said in path order
+  once the threads are joined, so output never depends on which read ended
+  first. A signal starts no further repository, and what was collected by then
+  is still said.
+- **Budgeted gates share the open files** (amendment). Today a budgeted gate has
+  permits of its own, so 8 could start 8 times the gits the limit allows.
+  `Gate::budgeted` now shares the permits (the running and draining counts and
+  their condvar) with the gate it is made from; busy time and the cut stay per
+  gate, and each gate also counts its own running processes, which alone starts
+  and stops its busy clock. One repository alone can still use the whole limit, and the retry after
+  too many open files still runs alone.
+- **Capacity children of one priority run at once** (amendment).
+  `Greenlift::probe_all` runs several probes and gives their answers in the
+  asked order: the default is one after another, the real one runs at most 4 at
+  once, each with today's wall and cancel. `ask_maps` still asks every ticket
+  map before any standing one. The seats are still listed once: in each
+  priority the maps that want a seat are asked one at a time until one answers
+  (with or without seats: none are listed when `cluster_seats` is unset), then
+  the others together, with `--no-cluster`. A child that finds the slot admission
+  lock busy counts holders without probing them, which can only report too few
+  free places; so when the answers disagree on `free`, one map is asked again
+  alone, without `--ready`, and its host count is the one used. A map not yet
+  asked when a signal comes is not started; its answer is an
+  `ErrorKind::Interrupted` error, so its line halts as interrupted.
+- **A repository's name is asked once a round** (amendment). `GhMainCi`
+  remembers the GitHub name and default branch it read for a directory; an
+  error is never remembered. It lives for one command, so a changed remote is
+  read by the next tick.
 - **What cannot change in a round is asked once.** The gate remembers a
   directory's git common directory, answered only while the directory exists, in
   a map of its own that `Gate::budgeted` shares by `Arc`;
@@ -113,16 +156,19 @@ in all; the main thread sleeps in a poll loop 81 % of the time.
   `crates/greenlift-programme/src/programme/load/git.rs`,
   `crates/greenlift-programme/src/programme/load.rs`,
   `crates/greenlift-programme/src/programme/gitgate.rs`
-- [ ] Phase 4 — measure, release note and Resolution:
+- [ ] Phase 4 — the ordering reads repositories side by side (amendment):
+  `crates/greenlift/src/cli/programme/drive/eligible.rs`,
+  `crates/greenlift-programme/src/programme/gitgate.rs`,
+  `crates/greenlift-programme/src/programme/par.rs`
+- [ ] Phase 5 — capacity children at once, a repository's name once (amendment):
+  `crates/greenlift/src/cli/programme/drive.rs`,
+  `crates/greenlift/src/cli/programme/drive/queue.rs`,
+  `crates/greenlift/src/cli/programme/drive/start.rs`,
+  `crates/greenlift/src/cli/programme/drive/steps.rs`,
+  `crates/greenlift/src/cli/programme/drive/main_red.rs`
+- [ ] Phase 6 — measure, release note and Resolution:
   `changes/drive-round-under-two-minutes.md`,
-  `docs/programmes/fleet-orchestrator/elite-wizard-a-drive-round-takes-under-120-s.md`.
-  Above 100 s (a margin for load), this plan is amended and reviewed again
-  before any further cut, each with its Behaviour line, its files and a test.
-  Candidates, in this order: the ordering reads repositories several at once
-  (`eligible.rs`; how the ordering's wall is shared must be stated); the
-  capacity children of one priority run at once
-  (`crates/greenlift/src/cli/programme/drive/queue.rs`; the seats must still be
-  listed once, and ticket maps answered before standing ones).
+  `docs/programmes/fleet-orchestrator/elite-wizard-a-drive-round-takes-under-120-s.md`
 
 ## Decision log
 
@@ -133,6 +179,16 @@ in all; the main thread sleeps in a poll loop 81 % of the time.
   overstates the live gain there, and the Resolution says so. A live round needs
   the release: its time is read from `pass.log` after it, a dated ticket the
   fold files.
+- 2026-12-27 — amended after Phases 1 to 3 were measured, back to back on one
+  state copy: 375 s before (load 10.0 mean), 174 s after (load 9.4); with the
+  timing shim, 131 s at load 7.0. Of those 131 s: ordering 34 s, one repository
+  after another; capacity children 16 s, 16 of about 1 s; main CI 14 s, every
+  call now distinct; 233 calls ask a repository's name again, about 5 s.
+  Expected after the amendment: about 90 s at load 7.
+- 2026-12-27 — 4 capacity children at once, not 8: each is a whole greenlift that
+  reads its map with its own gate, and the round runs while tickets build. A
+  second signal of the same kind kills the drive and can leave up to 4 read
+  probes running (1 today); accepted, as they write only by rename.
 
 ## Verification
 
@@ -147,10 +203,27 @@ in all; the main thread sleeps in a poll loop 81 % of the time.
 - Phase 3: `Gate::spawned` counts: one call for the default branch, one for a
   common directory asked through a gate and its budgeted gate, one for a hold day asked twice; dangling,
   absent and non-symbolic `origin/HEAD`, and a ref naming a missing object → (pending)
-- Phase 4: the round, before and after back to back on one copy of the state
+- Phase 4: with a counting reader, two repositories are in flight together; the
+  targets, problems and cuts come in path order whichever read ends first; a
+  spent wall counts every repository not started; a refresh longer than the
+  wall leaves none unstarted; two maps waiting on one release ask it once; a
+  signal starts no further repository; 8 budgeted gates never hold more permits
+  together than the limit, and a retry on one waits for the others'; a gate's
+  busy time stops when its own last process ends while another gate's still
+  runs; the
+  existing ordering tests → (pending)
+- Phase 5: a fake that records its probes: ticket maps are all answered before
+  a standing one is asked, the seats are listed once, answers land on their own
+  map, answers that disagree on `free` are settled by one ask made alone; the
+  helper behind the real `probe_all`, given plain `Command`s, runs two together
+  and never more than 4; after a signal no further probe starts and unasked
+  maps read as interrupted; a second ask of a directory's name starts no git,
+  one after an error does → (pending)
+- Phase 6: the round, before and after back to back on one copy of the state
   directory with release binaries, its `orchestrator/main-ci` emptied before
-  each run, load stated: under 120 s, the same stdout and stderr lines in the
+  each run, load stated: under 120 s at a mean load of 10 or less (a run above that is
+  reported, and repeated for the verdict), the same stdout and stderr lines in the
   same order but for ids and times, the profile outside git, and the time to the first
   pass line → (pending)
 
-<!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=ce7b94371ecc -->
+<!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=46526c56544a -->
