@@ -4608,7 +4608,8 @@ fn a_size_handoff_counts_no_hold_and_a_launch_judged_before_records_none() {
         "mid-phase\\nsafe to /clear; next: `resume`",
     );
     let (t1, state_dir) = t1_launch(&world);
-    // t1's launch already has its event, and no hold record.
+    // t1's launch ended held, has its event already, and no hold record.
+    rewrite_report(&world, &t1, "DONE 11", "HELD needs sudo");
     edit_store(&world, |store| {
         store["events"][&t1] = serde_json::json!({
             "session": "00000000-0000-4000-8000-0000000000ef", "state": "started",

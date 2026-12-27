@@ -291,7 +291,7 @@ impl Pass<'_> {
         self.shipped_event(row, outcome);
     }
 
-    fn shipped_event(&mut self, row: &LaunchRow, outcome: ShipOutcome) {
+    pub(super) fn shipped_event(&mut self, row: &LaunchRow, outcome: ShipOutcome) {
         let (kind, detail) = match outcome {
             ShipOutcome::Merged(url) => (EventKind::Done, format!("DONE {url}")),
             ShipOutcome::Refused(detail) => (EventKind::Held, detail),

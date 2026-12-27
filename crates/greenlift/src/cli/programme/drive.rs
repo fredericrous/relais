@@ -3780,6 +3780,50 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_ship_judged_before_records_no_hold() {
+        let greenlift = Recording {
+            launches: "[]".to_string(),
+            calls: RefCell::new(Vec::new()),
+        };
+        let state = greenlift_core::test_support::short_temp_dir("ship-judged");
+        let mut report = Report::default();
+        on_pass(
+            &greenlift,
+            PassMode::Live,
+            (state.join("own"), state.to_path_buf()),
+            &mut report,
+            |pass: &mut Pass<'_>| {
+                let row = |session: &str, ticket: &str| {
+                    greenlift_programme::programme::drive::LaunchRow {
+                        ticket: ticket.into(),
+                        session: session.into(),
+                        state: drive::RowState::Held,
+                        report: None,
+                        reason: None,
+                        claim_held: false,
+                        launched_at: None,
+                        cluster: Some(true),
+                        unstarted: None,
+                    }
+                };
+                let judged = Entry::pending("r".into(), EventKind::Held, Some("t1".into()), 1);
+                pass.events.events.insert("old".into(), judged);
+                pass.open.extend(["t1".to_string(), "t2".to_string()]);
+                for (session, ticket) in [("old", "t1"), ("new", "t2")] {
+                    let refused = greenlift_programme::programme::drive::ShipOutcome::Refused(
+                        "HELD fork-pr: no".into(),
+                    );
+                    pass.shipped_event(&row(session, ticket), refused);
+                }
+                assert!(!pass.events.holds.contains_key("t1"));
+                assert_eq!(pass.events.counted_holds("t2"), 1);
+                Ok(())
+            },
+        )
+        .expect("the pass");
+    }
+
+    #[test]
     fn a_timed_out_demand_record_only_warns() {
         let greenlift = TimesOut {
             what: "capacity",
