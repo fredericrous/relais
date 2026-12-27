@@ -989,16 +989,21 @@ pub fn decide(budget: &Budget, observation: Observation) -> Decision {
 /// went on, never a trial outcome, which is known at settle. Durations are
 /// whole minutes.
 fn work_budget_detail(suspended_ms: u64, spent: &WorkSpend) -> String {
+    let spender = if spent.package_only {
+        "this package"
+    } else {
+        "the run"
+    };
     let spent = spend_list(spent);
     if suspended_ms >= SUSPEND_THRESHOLD_MS {
         format!(
-            "the work budget is exhausted (host suspended {} min; spent by the run: {spent}); \
+            "the work budget is exhausted (host suspended {} min; spent by {spender}: {spent}); \
              keep the host awake and run it again",
             suspended_ms / 60_000
         )
     } else {
         format!(
-            "the work budget is exhausted (spent by the run: {spent}); raise \
+            "the work budget is exhausted (spent by {spender}: {spent}); raise \
              `limits.wall_seconds` or the repository's `max_wall_seconds`"
         )
     }
@@ -1084,16 +1089,17 @@ mod tests {
                 time: Duration::from_secs(52 * 60),
                 tries: 2,
             }),
+            package_only: false,
         };
-        let d = decide(
+        let decision = decide(
             &budget(0, None),
             Observation::LimitReached(Limit::WallClock {
                 suspended_ms: 0,
                 spent,
             }),
         );
-        let Next::Stop(Terminal::BudgetExhausted { detail, .. }) = d.next else {
-            panic!("{:?}", d.next);
+        let Next::Stop(Terminal::BudgetExhausted { detail, .. }) = decision.next else {
+            panic!("{:?}", decision.next);
         };
         assert_eq!(
             detail,
@@ -1102,7 +1108,7 @@ mod tests {
              `limits.wall_seconds` or the repository's `max_wall_seconds`"
         );
         assert_eq!(
-            d.detail["spent"],
+            decision.detail["spent"],
             serde_json::json!({
                 "checks_ms": 3_390_000,
                 "workers_ms": 240_000,

@@ -484,8 +484,8 @@ fn a_package_run_out_of_the_roots_work_budget_is_the_arms_work_stop() {
             &outcome.terminal,
             Terminal::BudgetExhausted {
                 cause: BudgetCause::Work { suspended_ms: 0 },
-                ..
-            }
+                detail,
+            } if detail.contains("spent by this package: ")
         ),
         "{outcome:?}"
     );
@@ -1382,8 +1382,6 @@ fn a_change_out_of_budget_names_no_report() {
     assert!(!detail.contains("report is kept"), "{detail}");
 }
 
-// -- what the work budget went on -------------------------------------------
-
 /// A clock that moves `per_line` seconds for each line of `log`: a check
 /// that appends one line takes that long on it.
 struct LineClock {
@@ -1497,6 +1495,38 @@ fn a_work_stop_counts_the_reviewers_time_under_review() {
     let outcome = fixture.execute(&fixture.contract(Review::Required), &repo, &backend);
     let spent = &work_stop_evidence(&fixture, &outcome)["spent"];
     assert_eq!(spent["review_ms"], 180_000, "{spent} {outcome:?}");
+}
+
+#[test]
+fn a_work_stop_counts_a_gated_workers_time_under_workers() {
+    let (fixture, skew) = skewed_fixture();
+    let mut repo = floored_repo(&fixture);
+    repo.execution.min_repair_seconds = 0;
+    let machine = fixture.machine_for(&repo);
+    let gate = greenlift_admission::admission::LocalGate::new(
+        ConcurrencyLimits::default(),
+        greenlift_ledger::now_rfc3339,
+    );
+    let backend = MockBackend::new(move |spec| {
+        skew.fetch_add(180, Ordering::SeqCst);
+        std::fs::remove_file(spec.work_dir.join("src/main.rs"))
+            .expect("the worker removes the file its check fails on");
+        MockOutcome {
+            result_text: Some("DONE".into()),
+            exit_code: Some(0),
+            usage: Some(usage(100)),
+            ..Default::default()
+        }
+    });
+    let outcome = fixture.execute_managed(
+        &fixture.contract(Review::Off),
+        &repo,
+        &machine,
+        &backend,
+        &gate,
+    );
+    let spent = &work_stop_evidence(&fixture, &outcome)["spent"];
+    assert_eq!(spent["workers_ms"], 180_000, "{spent} {outcome:?}");
 }
 
 #[test]

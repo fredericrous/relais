@@ -186,6 +186,9 @@ pub struct WorkSpend {
     /// Work in no part: setup, package child runs, runner overhead.
     pub other: Duration,
     pub longest_check: Option<LongestCheck>,
+    /// The parts are one package's: earlier packages spent the root's
+    /// budget too and are not among them.
+    pub package_only: bool,
 }
 
 /// The named check with the most awake time over its tries, each try
@@ -484,8 +487,10 @@ impl Budgets {
     /// before work begins, or on a view that draws on the total alone.
     #[must_use = "dropping the guard ends the spender's timing"]
     pub fn spending(&self, spender: Spender) -> Spending {
-        let from = self.mark();
         let mut spent = self.lock();
+        // Read under the lock, so the ledger's marks never go backwards
+        // between two spenders.
+        let from = self.mark();
         if spent.work_started.is_none() || self.draws == Draws::TotalOnly {
             return Spending {
                 budgets: self.clone(),
@@ -510,8 +515,8 @@ impl Budgets {
 
     /// What the work has gone on so far.
     pub fn work_spend(&self) -> WorkSpend {
-        let now = self.mark();
         let mut spent = self.lock();
+        let now = self.mark();
         let Some(started) = spent.work_started else {
             return WorkSpend::default();
         };
@@ -524,6 +529,7 @@ impl Budgets {
             workers: from_millis(ledger.workers),
             review: from_millis(ledger.review),
             other: from_millis(worked - parts),
+            package_only: false,
             longest_check: ledger
                 .named
                 .values()
@@ -694,8 +700,8 @@ impl Drop for Spending {
         let Some(OpenSpend { id, from, spender }) = self.open.take() else {
             return;
         };
-        let now = self.budgets.mark();
         let mut spent = self.budgets.lock();
+        let now = self.budgets.mark();
         let ledger = &mut spent.ledger;
         ledger.settle(now);
         ledger.open.retain(|(open, _)| *open != id);
