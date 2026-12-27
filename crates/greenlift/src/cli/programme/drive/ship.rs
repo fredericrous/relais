@@ -297,7 +297,11 @@ impl Pass<'_> {
             ShipOutcome::Refused(detail) => (EventKind::Held, detail),
         };
         // The pass's refusal is the reason, not the session's hand-off line.
-        if kind == EventKind::Held && self.open.contains(&row.ticket) {
+        // A refusal judged before holds were counted is history (see read.rs).
+        if kind == EventKind::Held
+            && self.open.contains(&row.ticket)
+            && !self.events.events.contains_key(&row.session)
+        {
             self.note_hold(&row.ticket, &row.session, None, &detail);
         }
         let event = Event {

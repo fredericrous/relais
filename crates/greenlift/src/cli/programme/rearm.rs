@@ -481,7 +481,9 @@ fn release_command(args: &RearmArgs<'_>) -> Result<CliOutcome, CliError> {
         Format::Text => {
             print_stdout(&format!("{line}\n"))?;
             let writes = state != Released::Already || forgiven > 0;
-            if args.dry_run && writes {
+            if args.dry_run && state == Released::Already && writes {
+                eprintln!("run without --dry-run to apply");
+            } else if args.dry_run && writes {
                 eprintln!("would release 1 ticket; run without --dry-run to apply");
                 eprintln!("a dry run takes no lock: the list may be stale while a drive pass runs");
             } else if state != Released::Already {

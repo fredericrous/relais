@@ -136,8 +136,8 @@ hold history.
 
 ## Verification
 
-Observed 2026-12-27 on the built binary (`programme_drive`, 85 passed; unit
-suites 922 and 411 passed, 0 failed).
+Observed 2026-12-27 on the built binary (`programme_drive`, 90 passed after the rebase; unit
+suites 922 and 413 passed, 0 failed).
 
 - Phase 1: a pass over a session reporting `HELD needs a secret token=ghp_…`
   → `ticket_held` with `class: "secret"`, `bounced: true`, a `reason` starting
@@ -166,8 +166,7 @@ was applied by hand and checked: 922 + 84 + 407 tests, 0 failed.
 - deliberate: demand reads 0 only when dropping bounced tickets empties the
   ready list; a map held back for another reason keeps its record, as for any
   evented ticket.
-- deliberate: a `programme launch` refused for a bounce leaves the caller's
-  claim in place.
+- A `programme launch` refused for a bounce gives the driver's claim back.
 
 ## Full reviews (reference)
 

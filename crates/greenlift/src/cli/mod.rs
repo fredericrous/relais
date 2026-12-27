@@ -1373,13 +1373,12 @@ pub(crate) enum ProgrammeCommand {
     /// does, which lets a bounced ticket (held 3 times) start again; with
     /// holds to forgive, `--rerun` exits 0 even with no event to judge.
     ///
-    /// `--rerun --ticket <id>` has a held event judged again instead: the
-    /// next drive pass with a free run starts one more model run, which
-    /// relaunches, closes or holds the ticket. Refused, with nothing
-    /// written: exit 8 on a paused map, 3 when a live session holds the
-    /// ticket, 2 when the id is not an open ticket, is released or has no
-    /// held event, 24 when a word pair names no ticket or more than one, 1
-    /// while a drive pass holds the lock (try again).
+    /// `--rerun --ticket <id>` has a held event judged again instead: the next drive pass with
+    /// a free run starts one more model run, which relaunches, closes or holds the ticket.
+    /// Refused, with nothing written: exit 8 on a paused map, 3 when a live session holds the
+    /// ticket, 2 when the id is not an open ticket, or (with no hold to forgive) is released or
+    /// has no held event, 24 when a word pair names no ticket or more than one, 1 while a drive
+    /// pass holds the lock (try again).
     Rearm {
         /// The programme's slug (or `--all`)
         #[arg(required_unless_present = "all", value_parser = programme_slug)]

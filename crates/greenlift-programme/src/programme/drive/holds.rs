@@ -87,7 +87,7 @@ pub fn held_line(answer: &str) -> Option<&str> {
 pub struct HoldRecord {
     /// The event's key, so a launch is recorded once.
     pub event: String,
-    /// One scrubbed line; empty when nothing gave a reason.
+    /// One scrubbed line; [`NO_REASON`] when nothing gave one.
     pub reason: String,
     /// The reason is the ticket session's own `HELD` line.
     #[serde(default)]

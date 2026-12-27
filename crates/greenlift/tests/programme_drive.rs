@@ -4596,6 +4596,36 @@ fn a_hold_whose_named_cause_has_closed_counts() {
 }
 
 #[test]
+fn a_size_handoff_counts_no_hold_and_a_launch_judged_before_records_none() {
+    let world = World::new("hold-handoff");
+    assert!(world.drive(&[]).status.success());
+    world.wait_for_results(3);
+    let t3 = launch_saying(&world, "HELD needs a secret");
+    rewrite_report(
+        &world,
+        &t3,
+        "HELD needs a secret",
+        "mid-phase\\nsafe to /clear; next: `resume`",
+    );
+    let (t1, state_dir) = t1_launch(&world);
+    // t1's launch already has its event, and no hold record.
+    edit_store(&world, |store| {
+        store["events"][&t1] = serde_json::json!({
+            "session": "00000000-0000-4000-8000-0000000000ef", "state": "started",
+            "kind": "held", "ticket": "t1", "started_at": 1000, "pid": null,
+            "process_start": null, "emitted": true
+        });
+    });
+    held_pass(&world);
+    let store = store_of(&state_dir);
+    assert_eq!(
+        store["holds"]["t3"]["records"][0]["counts"], false,
+        "{store}"
+    );
+    assert!(store["holds"]["t1"].is_null(), "{store}");
+}
+
+#[test]
 fn a_bounced_ticket_starts_nothing_until_rearmed_and_its_failed_page_is_retried() {
     let world = World::new("bounced");
     let dir = world.map_dir();
@@ -4634,12 +4664,27 @@ fn a_bounced_ticket_starts_nothing_until_rearmed_and_its_failed_page_is_retried(
         "{}",
         text(&refused.stderr)
     );
+    let claim = |session: &str| {
+        world
+            .command(&["claim", "p", "t1", "--dir", dir])
+            .env("CLAUDE_CODE_SESSION_ID", session)
+            .env("GREENLIFT_DRIVE_PASS", "1")
+            .output()
+            .expect("greenlift runs")
+    };
+    let held = claim("s");
+    assert!(held.status.success(), "{}", text(&held.stderr));
     let launch = world
         .command(&["launch", "p", "t1", "--dir", dir, "--driver", "s"])
         .env("GREENLIFT_DRIVE_PASS", "1")
         .output()
         .expect("greenlift runs");
     assert_eq!(launch.status.code(), Some(8), "{}", text(&launch.stderr));
+    // The refusal gave the claim back: another session can take the ticket.
+    let free = claim("other");
+    assert!(free.status.success(), "{}", text(&free.stderr));
+    let released = world.run(&["release", "p", "t1", "--session", "other"]);
+    assert!(released.status.success(), "{}", text(&released.stderr));
 
     std::fs::remove_dir(&log).expect("unblock");
     let pass = world.drive(&[]);
