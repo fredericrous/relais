@@ -1149,7 +1149,10 @@ fn fleet_figures(
         .filter(|stated| *stated != standing)
     {
         warnings.push(format!(
-            "greenlift: warning: this node's daily budget USD {:.2} is not the USD {:.2} every node holds to; change it with: greenlift orchestrator start --ceiling-micros <micro-USD> --every-day (it also lifts a stop)",
+            "greenlift: warning: this node's daily budget USD {:.2} is not the\n  \
+             USD {:.2} every node holds to; change it with:\n    \
+             greenlift orchestrator start --ceiling-micros <micro-USD> --every-day\n  \
+             (it also lifts a stop)",
             orch::usd(stated),
             orch::usd(standing)
         ));
@@ -2154,6 +2157,29 @@ mod tests {
         assert_eq!(second.budget_micros, 25_000_000, "both trip at one figure");
         assert_eq!(second.warnings.len(), 1, "{:?}", second.warnings);
         assert!(second.warnings[0].contains("--every-day"));
+
+        // The widest figures there are still wrap at 80 columns.
+        let primary = FakeState::new();
+        let widest = |name: &str, micros| {
+            let switch = fleet_of(&primary, name);
+            fleet_figures(&switch, stating(micros), spend_of(0))
+                .expect("read")
+                .0
+        };
+        widest("mac", i64::MAX);
+        let warned = widest("homelab", i64::MAX - 1_000_000).warnings;
+        assert_eq!(warned.len(), 1, "{warned:?}");
+        assert!(
+            warned[0].lines().all(|line| line.chars().count() <= 80),
+            "{}",
+            warned[0]
+        );
+        assert!(
+            warned[0].lines().any(|line| line
+                == "    greenlift orchestrator start --ceiling-micros <micro-USD> --every-day"),
+            "{}",
+            warned[0]
+        );
     }
 
     #[test]

@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -22,3 +22,13 @@ Filed by the fold of icy-deer (PR #1481), from its leftovers.
 ## Answer looks like
 
 The warning prints in lines of at most 80 columns, with a test.
+
+## Resolution
+
+gist: the ceiling mismatch warning prints as four lines of at most 80 columns
+
+`fleet_figures` breaks the warning at fixed points, with the
+`greenlift orchestrator start` command alone on its line. A test with the
+widest figures (`i64::MAX` micro-USD) holds every line to 80 columns and fails
+on the old one-line text. Plan:
+`docs/plans/2026-12-27-ceiling-warning-wraps-at-80.md`.
