@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -25,18 +25,20 @@ Filed by the fold of homey-quill (PR #1491), from its leftovers (second implemen
 A test where the hand-over's deadline passes before the row write: no row
 names the unstarted session, and the pass prints a warning.
 
-## Handoff
+## Resolution
 
-2026-12-27, held: relais run `run-6639ed0f59560-824a` ended `budget_exhausted`.
+gist: A hand-over past its deadline leaves no row naming the unstarted session, and the launch prints one `was abandoned` warning.
 
-- **Where.** Branch `prog/fleet-orchestrator/fine-armor-a-hand-over-past-its-deadline-writes-no-row`,
-  plan [2026-12-27-late-hand-over-writes-nothing](../../plans/2026-12-27-late-hand-over-writes-nothing.md)
-  (reviewed, landed). Phase 1's code, tests, `docs/shared-state.md` and release note are
-  committed there, and the implementation review ran.
-- **Why held.** The run's work budget ended during its full `cargo test`, on a loaded host,
-  and a run that is not accepted holds its ticket. The suite was then run by hand: 5576
-  passed, 1 failed, a timing test of `greenlift-verify` that this branch does not touch and
-  that passes alone (the plan's Verification results). Clippy passes.
-- **Next.** The Resolution with `status = "closed"` and a `gist:` line in place of this
-  section, the plan's closing commit, `amont land`, the pull request and its merge. No design
-  question is open.
+The launch that stops waiting raises a flag the call reads before each step, then withdraws:
+it claims the ticket again for the same session, which raises the epoch and makes a write
+already sent stale, clears the row if it names the session, and releases. When the primary
+answers neither call, the warning says the row may still name the session until this node
+starts the ticket again.
+
+- Code: `Abandon` and `withdraw` in `crates/greenlift/src/shared_state/tick.rs`,
+  `hand_over_shared` in `crates/greenlift/src/cli/programme/hold.rs`.
+- Tests: the `abandoned_…` tests of `hold.rs` block the call at each step, before the row write included.
+- Plan: [2026-12-27-late-hand-over-writes-nothing](../../plans/2026-12-27-late-hand-over-writes-nothing.md).
+
+decided-by: agent (ADR-0080): withdraw with a fresh claim, not with a clear under the late write's own epoch;
+reopen: set status = "open" in docs/programmes/fleet-orchestrator/fine-armor-a-hand-over-past-its-deadline-writes-no-row.md.
