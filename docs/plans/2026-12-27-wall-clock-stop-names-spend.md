@@ -113,6 +113,8 @@ No change to any budget's charging, limits, check timeouts or retries, or the
 Implemented as planned, plus one wording added at review: a package run's stop
 reads "spent by this package", and the evidence carries `spent_by` (`run` or
 `package`), because a package's list leaves out what earlier packages took.
+SPEC §9 documents `spent` and `spent_by`. `cargo test` for `greenlift-policy`,
+`greenlift-verify` and `greenlift` `budgets` passed; the push gate runs the suite.
 
 Observed on 2026-12-27, on the scripted-clock runs of the real engine:
 
@@ -141,8 +143,8 @@ Carried into implementation:
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=699ea37b20f2 -->
 
 ## Implementation review
-- implementation-review (opus): approve-with-changes; open: banner `runner/tests/budgets.rs:1385`, rename `d` `machine.rs:1088`; 102k, 60 s.
-- backend (sonnet): approve-with-changes; open: gated launch untested, child-run list omits earlier packages; 74k, 79 s.
-- lang:rust (sonnet): approve-with-changes; open: take `mark()` after `lock()` in `spending`/`work_spend`/drop; 72k, 47 s.
-- unix (sonnet): approve; 70k, 26 s.
-- Fixed by the next session: the banner and the `d` name, `mark()` read under the lock, a gated-launch test, and a package run's stop reads "spent by this package" (its parts do not list earlier packages' time).
+- implementation-review (opus): approve after two Deltas; fixed: results, `spent_by`, SPEC, setup under `other`; 123k+55k+67k, 149 s.
+- backend (sonnet): approve; fixed: gated-worker and queued-check tests, doc comment; 100k+40k+32k, 156 s.
+- lang:rust (sonnet): approve; fixed: `mark()` under lock, `SpendScope` enum, doc comment; 74k+26k+36k, 61 s.
+- unix (sonnet): approve; deliberate: check argv shows in the stop line, `check_started` already records it in full; 53k, 22 s.
+- deliberate: no feature file owns the budget account (drift note), outside this ticket.
