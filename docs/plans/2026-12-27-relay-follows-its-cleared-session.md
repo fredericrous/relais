@@ -1,7 +1,7 @@
 ---
 canonical: greenbelay:docs/plans/2026-12-27-relay-follows-its-cleared-session.md
 phases: [2]
-status: active
+status: done
 ---
 Part of [A relay follows its cleared session](https://github.com/greenharness/greenbelay/blob/main/docs/plans/2026-12-27-relay-follows-its-cleared-session.md).
 
