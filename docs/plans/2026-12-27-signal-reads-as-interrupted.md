@@ -112,10 +112,9 @@ gate's cut (budget) keeps its own line. No change to exit codes.
 - `make check` as the commit gate.
 
 ## Implementation review
-- implementation-review: approve-with-changes; plan closed, verification reworded, pending-events assert added. 116k, 88 s.
-- backend: approve-with-changes; #1 fixed; deliberate: #2, the frontier read already cuts, early stop only saves work. 78k, 60 s.
-- lang:rust, unix, tui: approve. 65k/77k/58k, 79/71/54 s.
-- Delta on the test commit: implementation-review approve-with-changes (gate result recorded below); backend approve. 35k/30k, 32/34 s.
+- implementation-review: approve after two Deltas; poll-count assert replaced, mutant fails it. Pending-events assert added, later dropped. ≈330k, 225 s.
+- backend: approve; vacuous `events.json` assert removed; deliberate: the frontier read already cuts. 92k, 68 s.
+- lang:rust: approve; count assert replaced. unix: approve. tui: approve; changelog reworded.
 - deliberate: no unit case for the reordered `stranded:` count, it would count interrupt polls.
 
 ## Outcome
@@ -139,7 +138,7 @@ Verification where they differ:
   `closing_the_terminal_ends_the_viewer_within_a_second`, which passed when
   run alone afterwards. The ticket is held for that run state.
 - The integration test's `events.json` assertion (line "pending-events
-  assert added" below) could not fail and was removed; the unit test covers
+  assert added" above, under Implementation review) could not fail and was removed; the unit test covers
   the kept key and the missing event.
 - Relaunched session, after a rebase onto main: `cargo test -p greenlift
   --bin greenlift cli::programme::drive` and `--test programme_drive` pass.
