@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "done"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -40,3 +40,9 @@ has one; `left_to_the_person` is asked for the successor too, and either one
 left to the person starts nothing. A test in `programme_watch.rs` shows a
 stuck relay whose successor is live and attached starts no session; one with no
 successor behaves as before.
+
+## Resolution
+
+gist: the stuck-relay fallback asks the cleared session's successor too; a live, attached successor starts nothing (greenlift#1540, merge `045c64c`, released in v0.127.0).
+
+decided-by: agent (plan relay-follows-its-cleared-session); reopen: set status = "open" in docs/programmes/follow-ups/sheer-moth-a-stuck-relay-of-a-cleared-live-session-starts-n.md
