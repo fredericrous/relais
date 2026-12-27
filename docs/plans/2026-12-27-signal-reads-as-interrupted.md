@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/alpine-ridge-a-signal-reads-as-interrupted-in-driven-slugs-an
 repos: [relais]
 adrs: []
@@ -57,7 +57,7 @@ gate's cut (budget) keeps its own line. No change to exit codes.
 - A real read failure with no signal pending is said as before.
 
 ## Phases
-- [ ] Phase 1 — quiet the two reads and end the pass as interrupted:
+- [x] Phase 1 — quiet the two reads and end the pass as interrupted:
   `crates/greenlift/src/cli/programme/drive/intake.rs`,
   `crates/greenlift/src/cli/programme/drive/read.rs`,
   `crates/greenlift/src/cli/programme/drive/steps.rs`,
@@ -111,7 +111,29 @@ gate's cut (budget) keeps its own line. No change to exit codes.
   `read.rs` change.
 - `make check` as the commit gate.
 
+## Implementation review
+- implementation-review: approve-with-changes; plan closed, verification reworded, pending-events assert added. 116k, 88 s.
+- backend: approve-with-changes; #1 fixed; deliberate: #2, the frontier read already cuts, early stop only saves work. 78k, 60 s.
+- lang:rust, unix, tui: approve. 65k/77k/58k, 79/71/54 s.
+- deliberate: no unit case for the reordered `stranded:` count, it would count interrupt polls.
+
 ## Outcome
+Implemented, 2026-12-27. Observed, superseding the wording under
+Verification where they differ:
+- Four signal tests (branch tips and driven-maps listing, SIGINT and
+  SIGTERM): pass. On the unchanged source all four fail, still running 10 s
+  after the signal. stderr names the interruption twice, `skipped:
+  interrupted` and the existing `greenlift: interrupted; nothing more was
+  started`.
+- `drive/intake/tests.rs`: the signal unit test and the finish-loop
+  regression pass; both fail on the unchanged source.
+- `cargo test -p greenlift --bin greenlift cli::programme::drive`, clippy
+  and fmt: pass.
+- Relais: the worker run `run-6639707080ec5-f230` was cancelled for a small
+  scope overflow (the changelog fragment). Its verify successor
+  `run-663973466ae23-61b9` failed on one test this diff does not touch,
+  `closing_the_terminal_ends_the_viewer_within_a_second`, which passed when
+  run alone afterwards. The ticket is held for that run state.
 
 ## Full reviews (reference)
 Round 1, all approve-with-changes: backend (2 findings, 77k, 80 s), lang:rust
