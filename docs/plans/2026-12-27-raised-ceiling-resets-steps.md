@@ -133,4 +133,11 @@ Revert the pull request. An older binary ignores the new field.
   differs between a hand-run tick and the launchd one. decided-by: agent (ADR-0080)
 - 2026-12-27 — the branch also carries the fleet pack's refresh, in its own commit.
 
+## Implementation review
+
+- implementation-review: approve on the third round; 8 findings fixed (two blocking: an output parameter, a catch-all match arm).
+- backend: approve on the delta; 1 low `deliberate:` a tick racing this node's own lowering `--every-day` corrects itself at the next tick.
+- lang:rust: approve on the delta; 2 low fixed. unix: approve.
+- tui: approve on the third round; 3 fixed; `start --help` unchanged, `deliberate:` outside the ticket.
+
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=7f379a533935 -->
