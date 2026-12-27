@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/wooden-kite-a-bumped-ticket-lost-a-freed-place-to-a-lower-ti
 repos: [relais]
 adrs: []
@@ -11,7 +11,7 @@ plan-id: p-01MATMKGGFPZGYXDD42PPQ6RTJ
 ## Review panel
 
 👉 **Decide:** none — approved by the programme's approval (ticket session, ADR-0080).
-📍 relais · 1 phase · next: Phase 1. Panel: backend, lang:rust, tui, unix (sonnet), codex (0.169.0).
+📍 relais · 1 phase · done. Panel: backend, lang:rust, tui, unix (sonnet), codex (0.169.0).
 **Changed by review:** reading chosen by the budgeted key; bump waits judge the ledger; closed-slot tests really close it.
 **Verdicts:** 4 approve-with-changes, then backend approve, lang:rust and codex with changes; 8 carried; words 619 → ~850 (×1.37, findings only); remove 0, merge 0.
 📄 Full reviews: [reviews](2026-12-27-one-budget-per-walk.reviews.md)
@@ -85,6 +85,9 @@ budgets in one walk.
   seeded at `allowed` 2 with one start, refused at `allowed` 0, still refused when the next read allows 2. The
   existing re-read (`allowed == 0`) stays, for starts made outside the walk.
 
+  `close_line` records each approved map's demand within what the walk left
+  of its repositories, whether or not the map started a ticket.
+
   Tests in `queue.rs`, two maps of one `repo_key`, a seeded footprint: the
   first map read too little free space and the second enough for one, a
   bumped ticket in the first, a plain one in the second, one free place: the
@@ -124,10 +127,18 @@ budgets in one walk.
 
 | check | observed |
 |---|---|
-| new `queue.rs` tests, with `share_readings` and the slot close removed | 4 fail (newest reading x2, closed slot x2); 26 pass |
-| `cargo test -p greenlift programme::drive` | 208 passed |
+| 8 new `queue.rs` tests, `share_readings` and the slot close removed | newest reading x2 and closed slot x2 fail |
+| same, the ledger's `start` count removed | count-together, charged-elsewhere, dry-run bump and sibling demand fail |
+| same, the per-key reading removed from `budget_for` | newest reading x2 and charged-elsewhere fail |
+| `cargo test -p greenlift programme::drive` | 209 passed |
 | clippy `-D warnings`, `cargo fmt --check` | clean |
 | built `greenlift programme drive --all --dry-run` | exit 0; no capped map, so equal budget lines not exercised |
 | relais run `run-663946b7d7a46-8964` | accepted, full suite |
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes; all 4 fixed: test failure evidence, sibling demand, plan phase, status. 106k, 56 s.
+- backend (sonnet): approve-with-changes; all 3 fixed: sibling demand, per-key reading test, `holds-until` note. 85k, 75 s.
+- lang:rust (sonnet): approve-with-changes; all 3 fixed: field doc, `left` passed to `close_line`, `limit`. 63k, 32 s.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=ac8f7c749df3 -->
