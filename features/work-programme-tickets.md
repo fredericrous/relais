@@ -293,6 +293,7 @@ code:
 - The daily budget is graded: at 70% a warning is logged, at 85% new ticket sessions start on a cheaper model with a capped escalation, at 95% the driver and event runs move to the cheaper model too, and at 100% the orchestrator stops only when the spend is billed.
 - Where nodes share a primary, `greenlift orchestrator stop` on one stops them all, `start` on one starts them all, and the daily ceiling is judged on their summed spend; a node that cannot reach the primary starts nothing.
 - On notional spend (a subscription), the step in force is the higher of a rolling 5-hour window, which falls as spend rolls off, and the week's pace, which only rises within a day.
+- Where nodes share a primary, a daily ceiling raised on one node lets every node that had downshifted fall back, at its next tick, to the step its spend earns against the new figure; on notional spend only a raise for today counts, and the 5-hour window's step still holds.
 - A ticket or map with `model_floor = "opus"` or `budget_downshift = "never"` keeps its sessions off the cheaper model a budget step would move them to, and each step held back is logged.
 - A ticket session stopped by the budget cap is held, and relaunched once after the next UTC midnight.
 - A closed ticket's `prog/<slug>/<id>` worktree is removed only when its tree is clean, its HEAD (or its squash-merged content) is on `origin/<base>`, no process has its working directory inside it and the fetch answered; a probe that cannot answer keeps it, and `--force` is never used.

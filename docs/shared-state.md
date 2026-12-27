@@ -283,6 +283,10 @@ and the one daily ceiling. Under `local` it calls nothing.
   node's own budget. `start --ceiling-micros <n> --every-day` sets the standing one. The first
   billed tick whose environment states a budget fills an empty one; no tick changes it after, and
   a node whose stated budget differs warns once a day.
+- **A raised figure.** A node records the figure its day's step was judged against. When the
+  row's figure is above it (today's lift, else the standing ceiling; on subscription spend the
+  lift only), the node's next tick measures the step again, so one node's raise lifts every
+  node's downshift. A figure from a node's own environment never counts as a raise.
 - **Billed or not.** Only a node whose spend is billed trips. A subscription node records
   its priced spend, which counts in the sum, and obeys the stop: give every node the same
   `GREENLIFT_ORCHESTRATOR_SPEND`.
