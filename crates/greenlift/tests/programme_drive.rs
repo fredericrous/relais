@@ -77,6 +77,11 @@ case "$brief" in
     printf '{"type":"result","is_error":false,"session_id":"%s","result":"done\\nDONE none"}\n' "$sid"
     ;;
   *"Do ticket "*)
+    # With `FAKE_TICKET_NET` a ticket session never reaches the API.
+    if [ -n "$FAKE_TICKET_NET" ]; then
+      printf '{"type":"result","is_error":true,"session_id":"%s","result":"API Error: getaddrinfo ENOTFOUND api.anthropic.com"}\n' "$sid"
+      exit 1
+    fi
     # With `FAKE_TICKETS` set a ticket session runs until the test ends it.
     if [ -n "$FAKE_TICKETS" ]; then
       tries=0
@@ -213,6 +218,8 @@ impl World {
         }
         // Never the person's herdr: a test launch opened viewer panes in it.
         command.env("GREENLIFT_HERDR", "off");
+        // Never the real API: the gate is on only in the tests that set it.
+        command.env("GREENLIFT_API_PROBE", "off");
         // Never the person's cluster: a world lists its own fake's actors.
         command.env_remove("KATE");
         // A world whose origin reads as GitHub never reaches it.
@@ -4093,4 +4100,256 @@ fn a_git_show_that_fails_is_not_read_as_no_repair_ticket() {
     assert!(stderr.contains("repair not filed"), "{stderr}");
     assert!(stderr.contains("git show origin/main:"), "{stderr}");
     assert_eq!(world.repair_marker(), None, "{stderr}");
+}
+
+/// A probe target nothing answers on.
+fn closed_port() -> String {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    listener.local_addr().expect("address").to_string()
+}
+
+impl World {
+    /// One pass with the API gate probing `target`.
+    fn gated(&self, target: &str, extra: &[&str]) -> Output {
+        let dir = self.map_dir();
+        let mut command = self.command(&["drive", "p", "--dir", dir.to_str().expect("utf8")]);
+        command.args(extra).env("GREENLIFT_API_PROBE", target);
+        command.output().expect("greenlift runs")
+    }
+
+    /// The one programme's `pass.log`.
+    fn pass_log(&self) -> String {
+        std::fs::read_dir(self.state.join("drive"))
+            .expect("drive dir")
+            .flatten()
+            .find_map(|entry| std::fs::read_to_string(entry.path().join("pass.log")).ok())
+            .expect("a pass.log")
+    }
+
+    fn outage_file(&self) -> PathBuf {
+        self.state.join("orchestrator/outage.json")
+    }
+
+    /// Ends the gate's wait, so the next pass probes.
+    fn end_the_wait(&self) {
+        let text = std::fs::read_to_string(self.outage_file()).expect("outage.json");
+        let mut outage: Value = serde_json::from_str(&text).expect("json");
+        outage["tripped"]["retry_at_ms"] = serde_json::json!(0);
+        std::fs::write(self.outage_file(), outage.to_string()).expect("outage.json");
+    }
+
+    /// Puts every launch two days back, so a parked head reads as idle.
+    fn age_launches(&self) {
+        for entry in std::fs::read_dir(self.state.join("launches"))
+            .expect("launches")
+            .flatten()
+        {
+            let path = entry.path();
+            if !path.to_string_lossy().ends_with(".launch.json") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).expect("record");
+            let mut record: Value = serde_json::from_str(&text).expect("json");
+            let at = record["launched_at"].as_i64().expect("launched_at");
+            record["launched_at"] = serde_json::json!(at - 2 * 24 * 3600);
+            std::fs::write(&path, record.to_string()).expect("record");
+        }
+    }
+
+    /// Ticket sessions of a first pass that all fail to reach the API.
+    fn cut_off(&self) {
+        let dir = self.map_dir();
+        let mut command = self.command(&["drive", "p", "--dir", dir.to_str().expect("utf8")]);
+        command.env("FAKE_TICKET_NET", "1");
+        assert!(command.output().expect("runs").status.success());
+        self.wait_for_results(3);
+    }
+
+    /// Commits `text` as ticket `id` and pushes it.
+    fn rewrite_ticket(&self, id: &str, text: &str) {
+        std::fs::write(self.map_dir().join(format!("{id}.md")), text).expect("ticket");
+        git(&self.repo(), &["commit", "-q", "-am", "rewrite"]);
+        git(&self.repo(), &["push", "-q", "origin", "main"]);
+    }
+}
+
+fn started_tiers(out: &Output) -> Vec<(String, String)> {
+    let report: Value = serde_json::from_slice(&out.stdout).expect("json");
+    let mut found = Vec::new();
+    let mut walk = vec![&report];
+    while let Some(node) = walk.pop() {
+        match node {
+            Value::Object(map) => {
+                if let (Some(id), Some(tier)) = (map.get("id"), map.get("tier")) {
+                    found.push((
+                        id.as_str().expect("id").to_string(),
+                        tier.as_str().expect("tier").to_string(),
+                    ));
+                }
+                walk.extend(map.values());
+            }
+            Value::Array(items) => walk.extend(items),
+            _ => {}
+        }
+    }
+    found.sort();
+    found
+}
+
+#[test]
+fn a_tripped_gate_starts_nothing_and_the_answered_probe_restarts_the_cut_off_tickets() {
+    let world = World::new("gate");
+    world.cut_off();
+    // t1 also stands parked on its branch, idle for long.
+    let parked = Command::new("git")
+        .current_dir(world.repo())
+        .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+        .args(["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "parked"])
+        .env("GIT_COMMITTER_DATE", "2020-01-01T00:00:00Z")
+        .output()
+        .expect("git runs");
+    git(
+        &world.repo(),
+        &["branch", "prog/p/t1", text(&parked.stdout).trim()],
+    );
+    world.age_launches();
+    let down = closed_port();
+
+    let held = world.gated(&down, &[]);
+    let said = text(&held.stdout);
+    assert!(held.status.success(), "{}", text(&held.stderr));
+    assert!(said.contains("api unreachable since"), "{said}");
+    assert!(said.contains("ENOTFOUND (0 failed probes)"), "{said}");
+    assert!(!said.contains("nothing to start"), "{said}");
+    assert_eq!(world.runs(), "", "no event run");
+    let again = text(&world.gated(&down, &[]).stdout);
+    assert!(again.contains("api unreachable since"), "{again}");
+    let events =
+        std::fs::read_to_string(world.state.join("orchestrator/events.jsonl")).unwrap_or_default();
+    assert_eq!(events.matches("\"network_down\"").count(), 1, "{events}");
+    assert!(!events.contains("stranded"), "{events}");
+
+    let log = world.pass_log();
+    assert!(log.contains("api unreachable since"), "{log}");
+    let before = std::fs::read_to_string(world.outage_file()).expect("outage.json");
+    let dry = text(&world.gated(&down, &["--dry-run"]).stdout);
+    assert!(dry.contains("api unreachable since"), "{dry}");
+    world.end_the_wait();
+    let due = std::fs::read_to_string(world.outage_file()).expect("outage.json");
+    let dry = text(&world.gated(&down, &["--dry-run"]).stdout);
+    assert!(dry.contains("probe due"), "{dry}");
+    assert_eq!(
+        std::fs::read_to_string(world.outage_file()).expect("outage.json"),
+        due
+    );
+    assert_ne!(before, due);
+    assert_eq!(world.pass_log(), log, "a dry run writes no pass.log line");
+
+    // t2 is put off, so its cut-off record stays to be read again.
+    let later = ticket("open", "", "Two").replacen("+++\n", "+++\ndue = \"2099-01-01\"\n", 1);
+    world.rewrite_ticket("t2", &later);
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let up = listener.local_addr().expect("address").to_string();
+    let answered = world.gated(&up, &["--json"]);
+    assert!(answered.status.success(), "{}", text(&answered.stderr));
+    let tier = |id: &str| (id.to_string(), "salvage".to_string());
+    assert_eq!(
+        started_tiers(&answered),
+        [tier("t1"), tier("t3")],
+        "{}",
+        text(&answered.stdout)
+    );
+    world.wait_for_results(5);
+    let clear = text(&world.gated(&up, &[]).stdout);
+    assert!(!clear.contains("api unreachable"), "{clear}");
+    let outage = std::fs::read_to_string(world.outage_file()).expect("outage.json");
+    let outage: Value = serde_json::from_str(&outage).expect("json");
+    assert!(outage["tripped"].is_null(), "{outage}");
+}
+
+#[test]
+fn a_cut_off_launch_that_ends_otherwise_resets_the_count() {
+    let world = World::new("gatereset");
+    world.cut_off();
+    let down = closed_port();
+    world.gated(&down, &[]);
+    let state_dir = std::fs::read_dir(world.state.join("drive"))
+        .expect("drive dir")
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| path.join("events.json").exists())
+        .expect("a store");
+    let store = store_of(&state_dir);
+    assert_eq!(store["interrupted"]["t1"]["count"], 1);
+    let session = store["interrupted"]["t1"]["session"]
+        .as_str()
+        .expect("session");
+    let result_path = world.state.join("launches").join(format!("{session}.json"));
+    std::fs::write(result_path, r#"{"is_error":false,"result":"DONE 1"}"#).expect("result");
+    world.gated(&down, &[]);
+    assert!(store_of(&state_dir)["interrupted"]["t1"].is_null());
+    assert_eq!(store_of(&state_dir)["interrupted"]["t2"]["count"], 1);
+}
+
+#[test]
+fn a_gate_that_cannot_be_locked_starts_nothing_and_says_so() {
+    let world = World::new("gatelock");
+    std::fs::create_dir_all(world.state.join("orchestrator/outage.lock")).expect("lock dir");
+    let out = world.gated(&closed_port(), &["--json"]);
+    let said = text(&out.stdout);
+    assert!(said.contains("starting nothing this pass"), "{said}");
+    assert_eq!(started_tiers(&out), [], "{said}");
+    assert!(world.pass_log().contains("starting nothing this pass"));
+}
+
+#[test]
+fn a_dead_event_run_waits_for_the_probe_and_retries_in_the_pass_that_answers() {
+    let world = World::new("gaterun");
+    assert!(world.drive(&[]).status.success());
+    world.wait_for_results(3);
+    let (t1, state_dir) = net_dead_t1(&world, 2, 0);
+
+    let held = text(&world.gated(&closed_port(), &[]).stdout);
+    assert!(
+        held.contains("retrying once the API answers, attempts kept"),
+        "{held}"
+    );
+    assert!(!held.contains("starting another"), "{held}");
+    assert_eq!(world.runs(), "", "no event run");
+
+    world.end_the_wait();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let up = listener.local_addr().expect("address").to_string();
+    let answered = text(&world.gated(&up, &[]).stdout);
+    assert!(answered.contains("api reachable again"), "{answered}");
+    assert!(answered.contains("starting another"), "{answered}");
+    assert_eq!(store_of(&state_dir)["events"][&t1]["attempts"], 2);
+}
+
+#[test]
+fn the_twenty_fifth_cut_off_session_gets_an_ended_event() {
+    let world = World::new("gate25");
+    world.cut_off();
+    edit_store(&world, |store| {
+        store["interrupted"] = serde_json::json!({"t1": {"session": "earlier", "count": 24}});
+    });
+    world.gated(&closed_port(), &[]);
+    let state_dir = std::fs::read_dir(world.state.join("drive"))
+        .expect("drive dir")
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| path.join("events.json").exists())
+        .expect("a store");
+    assert_eq!(store_of(&state_dir)["interrupted"]["t1"]["count"], 25);
+    world.end_the_wait();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let up = listener.local_addr().expect("address").to_string();
+    let answered = world.gated(&up, &["--json"]);
+    let ids: Vec<String> = started_tiers(&answered)
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    assert!(!ids.contains(&"t1".to_string()), "{ids:?}");
+    world.wait_for_runs(1);
+    assert!(world.runs().contains("ended"), "{}", world.runs());
 }

@@ -323,7 +323,8 @@ One pass, under the programme's drive lock (a busy lock skips the pass):
   unreviewed work becomes an `ended` or `finish` event, taken before a new
   ticket starts;
 - it reads the frontier and `greenlift programme capacity`, and `--all` puts
-  every map's ready tickets in one order: resumed from a branch, bumped,
+  every map's ready tickets in one order: resumed from a branch
+  (a ticket the network cut off first among them), bumped,
   factory lane, approved map, standing map. It claims the first ones the host
   has places for (slot cap + 2, counted over every map; none while the load
   is over its limit) and starts each with `greenlift programme launch --detach`. A pass
@@ -338,6 +339,23 @@ One pass, under the programme's drive lock (a busy lock skips the pass):
   A ticket session is never a subagent: it outlives the pass and has
   its own working directory. The panel and the implementation review still
   run on every ticket; their recorded verdicts are the audit record;
+- while the API cannot be reached it starts no Mac ticket session and no event
+  run. A ticket session or event run that ends on a connection error
+  (`ENOTFOUND`, `ECONNREFUSED` and their kin) trips a host-wide gate in
+  `<state>/orchestrator/outage.json`; only a probe (a DNS lookup and a TCP
+  connect, 10 s) clears it, so a pass with no such error makes no network call.
+  The probe waits 60 s, doubling to 600 s, jittered. The pass says `api
+  unreachable since <t>: <host:port> <cause> (<n> failed probes)`, the notifier
+  pages `NETWORK DOWN` once a day, and the pass that clears it says `api
+  reachable again`. A cut-off ticket makes no `ended` event: it starts first,
+  on its branch, once the probe answers; the 25th such session in a row makes
+  the event. Event runs that died of the network wait for the gate and spend no
+  attempt. The probe target is `GREENLIFT_API_PROBE` (`host:port`), else the
+  proxy of `HTTPS_PROXY`, else `ANTHROPIC_BASE_URL` (both as Claude Code's
+  `settings.json` and then the environment give them), else
+  `api.anthropic.com:443`. `GREENLIFT_API_PROBE=off` disables the gate. A
+  launchd tick reads the variable only after `greenlift install --watcher
+  --write`. Cluster starts and hand `launch` and `relaunch` are not gated;
 - every start on the Mac asks the host cap (ADR-0024): this walk, `greenlift programme
   relaunch` and a hand `greenlift programme launch` count the same live claims and
   read the same load gate. With no place the two commands start nothing, exit 3

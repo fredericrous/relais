@@ -39,6 +39,8 @@ impl Tier {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReadyFacts {
     pub map: Priority,
+    /// Its last session was cut off by the network.
+    pub interrupted: bool,
     /// The pass resumes it from its branch.
     pub resumed: bool,
     pub bumped_at_ms: Option<u64>,
@@ -49,7 +51,7 @@ pub struct ReadyFacts {
 
 impl ReadyFacts {
     pub fn tier(&self) -> Tier {
-        if self.resumed {
+        if self.interrupted || self.resumed {
             Tier::Salvage
         } else if let Some(at_ms) = self.bumped_at_ms {
             Tier::Bumped(at_ms)
@@ -71,18 +73,21 @@ pub struct Candidate {
     pub id: String,
     pub priority: Priority,
     pub tier: Tier,
+    /// Its last session was cut off by the network: first within its tier.
+    pub interrupted: bool,
     pub due: Option<NaiveDate>,
     /// Unix seconds since which the ticket has been ready.
     pub ready_since: i64,
 }
 
-/// Orders the host's ready tickets: by tier, then dated ones first and
-/// soonest first, then the ticket ready longest, then the maps' order. Two
+/// Orders the host's ready tickets: by tier, then the ones the network cut
+/// off, then dated ones first and soonest first, then the ticket ready longest, then the maps' order. Two
 /// tickets still equal keep their map's own order.
 pub fn sort(candidates: &mut [Candidate]) {
     candidates.sort_by_key(|one| {
         (
             one.tier,
+            !one.interrupted,
             one.due.is_none(),
             one.due,
             one.ready_since,
@@ -133,6 +138,7 @@ mod tests {
     fn facts(map: Priority) -> ReadyFacts {
         ReadyFacts {
             map,
+            interrupted: false,
             resumed: false,
             bumped_at_ms: None,
             factory: false,
@@ -146,6 +152,7 @@ mod tests {
 
     fn candidate(id: &str, map: usize, tier: Tier) -> Candidate {
         Candidate {
+            interrupted: false,
             map,
             id: id.to_string(),
             priority: Priority::Ticket,
@@ -185,6 +192,11 @@ mod tests {
             ..bumped
         };
         assert_eq!(resumed.tier(), Tier::Salvage);
+        let interrupted = ReadyFacts {
+            interrupted: true,
+            ..resumed
+        };
+        assert_eq!(interrupted.tier(), Tier::Salvage);
     }
 
     #[test]
@@ -196,10 +208,15 @@ mod tests {
             candidate("bumped-late", 0, Tier::Bumped(9)),
             candidate("bumped-early", 3, Tier::Bumped(4)),
             candidate("salvage", 4, Tier::Salvage),
+            Candidate {
+                interrupted: true,
+                ..candidate("interrupted", 5, Tier::Salvage)
+            },
         ]);
         assert_eq!(
             ordered,
             [
+                "interrupted",
                 "salvage",
                 "bumped-early",
                 "bumped-late",

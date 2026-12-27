@@ -250,6 +250,7 @@ impl Scene {
             budget: PassBudget::default(),
             main_red: None,
             cluster: Default::default(),
+            api: Default::default(),
             fleet,
             fleet_rows: rows,
             report: &mut report,

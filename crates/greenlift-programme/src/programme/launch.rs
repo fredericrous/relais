@@ -344,11 +344,14 @@ pub fn read_result(bytes: &[u8], session: &str) -> SessionResult {
 /// about the network, so the drive does not count it as an attempt.
 // holds-until: 2027-06-01 — Claude Code reports a typed network error; the free-run ceiling (NETWORK_RETRIES_MAX) bounds a false match
 pub fn network_down(bytes: &[u8]) -> bool {
-    let Some(object) = result_object(&String::from_utf8_lossy(bytes)) else {
-        return false;
-    };
+    network_cause(bytes).is_some()
+}
+
+/// The connection error [`network_down`] found, by name.
+pub fn network_cause(bytes: &[u8]) -> Option<&'static str> {
+    let object = result_object(&String::from_utf8_lossy(bytes))?;
     if object.get("is_error").and_then(Value::as_bool) != Some(true) {
-        return false;
+        return None;
     }
     let text = object.get("result").and_then(Value::as_str).unwrap_or("");
     [
@@ -359,8 +362,8 @@ pub fn network_down(bytes: &[u8]) -> bool {
         "EHOSTUNREACH",
         "Connection refused",
     ]
-    .iter()
-    .any(|needle| text.contains(needle))
+    .into_iter()
+    .find(|needle| text.contains(needle))
 }
 
 /// Whether `bytes` name a full disk (`ENOSPC`): a run that died writing is the

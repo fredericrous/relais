@@ -26,6 +26,31 @@ pub struct Store {
     /// greenlift that rewrites the store drops it.
     #[serde(default, skip_serializing_if = "ClusterMemo::is_empty")]
     pub cluster: ClusterMemo,
+    /// Each ticket's launches that ended on a connection error, in a row. An
+    /// older greenlift that rewrites the store drops it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub interrupted: BTreeMap<String, Interrupted>,
+}
+
+/// How many launches of one ticket in a row may end on a connection error
+/// before one of them is judged by an `ended` event.
+pub const INTERRUPTED_MAX: u32 = 25;
+
+/// A ticket's run of launches cut off by the network.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Interrupted {
+    /// The last one counted.
+    pub session: String,
+    pub count: u32,
+}
+
+/// What a pass does with a launch that ended on a connection error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Interruption {
+    /// Start the ticket again, with no event.
+    Relaunch,
+    /// Too many in a row: an `ended` event judges it.
+    Judge,
 }
 
 /// The cluster starts' memory in a programme's store. An entry leaves with
@@ -145,6 +170,26 @@ pub fn budget_hold(
 }
 
 impl Store {
+    /// Counts `session`, once, as a launch of `ticket` cut off by the network.
+    pub fn interrupt(&mut self, ticket: &str, session: &str) -> Interruption {
+        let run = self
+            .interrupted
+            .entry(ticket.to_string())
+            .or_insert_with(|| Interrupted {
+                session: String::new(),
+                count: 0,
+            });
+        if run.session != session {
+            run.session = session.to_string();
+            run.count = run.count.saturating_add(1);
+        }
+        if run.count < INTERRUPTED_MAX {
+            Interruption::Relaunch
+        } else {
+            Interruption::Judge
+        }
+    }
+
     /// Records that `ticket` was released at `now`, by the person or for a
     /// refused host place; false when it was already released (the earlier
     /// release stands).
@@ -344,4 +389,26 @@ pub fn dir(state_dir: &Path) -> PathBuf {
 /// keeps it apart from any `<repo key>-<slug>` stem.
 pub fn roots_dir(state_dir: &Path) -> PathBuf {
     dir(state_dir).join("_roots")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_twenty_fifth_interrupted_session_in_a_row_is_judged() {
+        let mut store = Store::default();
+        for n in 1..25 {
+            let session = format!("s{n}");
+            assert_eq!(store.interrupt("t1", &session), Interruption::Relaunch);
+            assert_eq!(
+                store.interrupt("t1", &session),
+                Interruption::Relaunch,
+                "read again, counted once"
+            );
+        }
+        assert_eq!(store.interrupt("t1", "s25"), Interruption::Judge);
+        store.interrupted.remove("t1");
+        assert_eq!(store.interrupt("t1", "s26"), Interruption::Relaunch);
+    }
 }

@@ -5,6 +5,7 @@ use crate::cli::ctx::StartSwitch;
 
 use super::super::{checkout_of, claim_target_read, now_unix, programme_error};
 use super::super::{CliError, Loaded};
+use super::api::PassApi;
 use super::cause::{Halt, StoppedBy};
 use super::eligible::{cut_by_signal, io_error, map_file, ticket_overrides, Dues, Target};
 use super::fleet::Fleet;
@@ -47,6 +48,8 @@ pub(super) struct Tools<'a> {
     pub(super) releases: &'a dyn ReleaseSource,
     /// The kill switch every start of the drive asks.
     pub(super) switch: &'a StartSwitch,
+    /// What the API gate probes.
+    pub(super) probe: &'a greenlift_programme::programme::outage::Target,
 }
 
 fn process_env(name: &str) -> Option<String> {
@@ -103,6 +106,7 @@ pub(super) fn prepare<'a>(
         fleet,
         releases: release_source,
         switch,
+        probe: api_target,
     } = *tools;
     let (slug, dir) = (target.slug.as_str(), target.dir.as_path());
     let state_dir = fleet.state_dir().to_path_buf();
@@ -337,6 +341,7 @@ pub(super) fn prepare<'a>(
         budget: pass_budget,
         main_red: Some(guard),
         cluster,
+        api: PassApi::new(api_target.clone()),
         fleet,
         fleet_rows,
         report,

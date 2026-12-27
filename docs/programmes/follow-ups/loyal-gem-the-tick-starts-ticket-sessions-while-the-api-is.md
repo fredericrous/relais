@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 lane = "factory"
 blocked_by = []
 repos = ["relais"]
@@ -74,3 +74,25 @@ session ended on `ENOTFOUND` less than N s ago starts no session and says so
 in its pass log; a ticket whose session ended on a connection error is
 started again first at the next pass once the API answers.; the wait between
 probes grows to its cap and is jittered (a test with a seeded random source).
+
+## Resolution
+
+gist: the tick starts nothing while the API cannot be reached, probes with a
+doubling jittered wait, and then starts the cut-off tickets first.
+
+1. **Starts during an outage.** A launch or event run that ended on a
+   connection error trips a host-wide gate (`orchestrator/outage.json`). While
+   it holds, no Mac ticket session and no local event run starts, and
+   `pass.log` says `api unreachable since …`. With no error on record a pass
+   makes no network call.
+2. **Interrupted tickets.** Yes: a ticket whose newest Mac launch ended on a
+   connection error makes no `ended` event. It is ready again in the `salvage`
+   tier, first within it (ADR-0021 keeps its tiers). The 25th such launch in a
+   row is judged by an `ended` event.
+3. **Backoff.** `greenlift_core::backoff` holds the doubling and the jitter,
+   used by the gate (60 s to 600 s) and by refused successor launches. Event
+   retries that died of the network wait for the gate instead of the fixed
+   600 s.
+
+`decided-by: agent (ADR-0080)`; reopen: set status = "open" in this file.
+Plan and reviews: `docs/plans/2026-12-27-tick-waits-for-api.md`.

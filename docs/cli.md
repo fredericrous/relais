@@ -88,6 +88,24 @@ A tab or pane of that space that the tick did not make is never touched.
 Exit codes: 0 done, 1 the slots could not be read, 2 usage, 128+n when a
 signal ended it (130 for Ctrl-C).
 
+## greenlift programme drive and tick while the API is unreachable
+
+After a ticket session or an event run ends on a connection error, `drive` and
+`tick` start no Mac ticket session and no event run until a probe answers. The
+exit status is unchanged. `--dry-run` reads the gate and neither probes nor
+writes. A ticket cut off this way is started again from the `salvage` tier,
+ahead of the others in it. `drive --json` carries in `api_held` the line saying
+why the gate holds this pass; `null` means no hold was reported (the gate is
+clear or off, or the pass ended before reading it).
+
+`GREENLIFT_API_PROBE=host:port` names the probe target, and
+`GREENLIFT_API_PROBE=off` disables the gate. Unset, the target is the proxy of
+`HTTPS_PROXY` or `https_proxy`, else `ANTHROPIC_BASE_URL`, else
+`api.anthropic.com:443`. The proxy and the base URL are read from the `env` of
+Claude Code's `settings.json` first, then from the environment. A
+launchd tick reads the variable only after `greenlift install --watcher
+--write`.
+
 ## greenlift programme drive and tick under a shared primary
 
 With `shared_state = "local"`, the default, nothing here applies. With a shared

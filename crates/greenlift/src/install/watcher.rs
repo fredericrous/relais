@@ -27,11 +27,12 @@ pub const INTERVAL_SECS: u32 = 60;
 
 /// The variables the job keeps from the install's environment, when set,
 /// after `PATH`: launchd starts a job with almost none of them.
-pub const KEPT_ENV: [&str; 4] = [
+pub const KEPT_ENV: [&str; 5] = [
     "GREENLIFT_STATE_DIR",
     "CLAUDE_CONFIG_DIR",
     "GREENLIFT_LAUNCHER",
     "GREENLIFT_PROGRAMME_ROOT",
+    greenlift_programme::programme::outage::PROBE_ENV,
 ];
 
 /// The tick mode the `machine.toml` at `path` states: the default when the

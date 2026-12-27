@@ -590,6 +590,10 @@ impl Walk {
         }
         let mut charged = Vec::new();
         if place == StartPlace::Mac {
+            if pass.api_holds() {
+                self.lines[one.map].mac_over = Some(Cause::new(Reason::Other, "api unreachable"));
+                return;
+            }
             if self.mac_full() || !self.room.admits(one) {
                 return;
             }
@@ -867,6 +871,7 @@ impl Pass<'_> {
             && self.main_red_state(Some(id)) == main_red::RedState::Red;
         let facts = ReadyFacts {
             map: self.priority(),
+            interrupted: self.ranks.interrupted.contains(id),
             resumed: self.ranks.resumed.contains(id),
             bumped_at_ms: self.ranks.bumped.get(id).copied(),
             factory: self.ranks.factory.contains(id) || repairs_red_main,
@@ -877,6 +882,7 @@ impl Pass<'_> {
             id: id.to_string(),
             priority: facts.map,
             tier: facts.tier(),
+            interrupted: facts.interrupted,
             due: facts.due,
             ready_since: self.ranks.ready_since.get(id).copied().unwrap_or(self.now),
         }
@@ -1221,6 +1227,7 @@ mod tests {
                 budget: PassBudget::default(),
                 main_red: None,
                 cluster,
+                api: Default::default(),
                 fleet: local_fleet(),
                 fleet_rows: Default::default(),
                 report,
@@ -1256,6 +1263,7 @@ mod tests {
             bumped: [("bumped".to_string(), 7)].into(),
             factory: ids(&["factory"]),
             ready_since: BTreeMap::new(),
+            interrupted: BTreeSet::new(),
         };
         vec![
             Map {

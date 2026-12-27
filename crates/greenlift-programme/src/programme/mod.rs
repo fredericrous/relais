@@ -29,6 +29,7 @@ pub mod merge_driver;
 pub mod model;
 pub mod notify;
 pub mod orchestrator;
+pub mod outage;
 pub mod owner_record;
 pub mod par;
 pub mod parse;
