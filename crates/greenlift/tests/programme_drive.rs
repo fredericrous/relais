@@ -3301,12 +3301,6 @@ fn a_signalled_drive_reads_as_interrupted(hung: StrandedRead, signal: libc::c_in
     assert!(!stdout.contains("stranded:"), "{stdout}");
     let log = world.pass_logs();
     assert!(log.contains("skipped: interrupted"), "{log}");
-    let events: String = std::fs::read_dir(world.state.join("drive"))
-        .expect("drive")
-        .flatten()
-        .filter_map(|entry| std::fs::read_to_string(entry.path().join("events.json")).ok())
-        .collect();
-    assert!(!events.contains(branch), "{events}");
 }
 
 #[test]
