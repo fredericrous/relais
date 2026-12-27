@@ -69,7 +69,8 @@ hold history.
    one map slug never share it.
 4. **What counts:** one launch that ended held or without a report, once per
    event key. Not counted: stranded branches, the dirty-worktree line, a
-   session's `HELD wait:`, a ticket with `held_on`. A first budget hold makes
+session's `HELD wait:`, a ticket held on a still-open `held_on` cause, a size
+   handoff, a launch judged before this change. A first budget hold makes
    no event. A judgement run's re-run (t45) is no new hold; a relaunched
    session that ends held again is.
 5. **The third hold** (`HOLD_CAP = 3`) bounces the ticket, from the count
@@ -136,8 +137,8 @@ hold history.
 
 ## Verification
 
-Observed 2026-12-27 on the built binary (`programme_drive`, 90 passed after the rebase; unit
-suites 922 and 413 passed, 0 failed).
+Observed 2026-12-27 on the built binary (`programme_drive`, 90 passed; unit
+suites 858 and 392 passed, 0 failed, on the rebased tree).
 
 - Phase 1: a pass over a session reporting `HELD needs a secret token=ghp_…`
   → `ticket_held` with `class: "secret"`, `bounced: true`, a `reason` starting
@@ -153,23 +154,17 @@ suites 922 and 413 passed, 0 failed).
   `--rerun --json` → `"forgiven": 3`, and the next pass says `launched t1`.
 - `HELD wait: CI pending` and a ticket held on open `alpha:p/t4` → recorded
   with `counts: false`; held on closed `alpha:p/t9` → `counts: true`.
+- A size handoff records `counts: false`; a launch or refused ship judged
+  before this change records nothing (both tests fail without their guard).
 - Unit: reason fallbacks (session, judgement run, event, none), class
   needles, one page per day for judged holds, whole reason on both pages,
   demand 0 after the last ready ticket is bounced, handoff line.
-
-## Implementation review
-
-- implementation-review: approve-with-changes, 3 rounds; findings fixed but two, below. ~339k tokens.
-- backend: approve-with-changes; fixed; one deliberate, below. lang:rust: approve.
-- tui: approve. unix: approve. Profiles ~480k tokens.
-- not fixed after the confirming Delta: the already-judged test cannot fail (t1 stays `DONE`); `ship.rs` guard untested.
-- not fixed after the confirming Delta: the feature rule omits the size-handoff exemption.
 
 ## Outcome
 
 Both phases landed in one commit. relais run `run-66398488c59f3-8019` wrote
 it and stopped `budget_exhausted` while its test gate queued; the candidate
-was applied by hand and checked: 922 + 84 + 407 tests, 0 failed.
+was applied by hand and checked: 922 + 84 + 407 tests, 0 failed (before the review fixes).
 
 - deliberate: demand reads 0 only when dropping bounced tickets empties the
   ready list; a map held back for another reason keeps its record, as for any

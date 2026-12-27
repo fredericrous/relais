@@ -1042,7 +1042,9 @@ pub(crate) enum ProgrammeCommand {
     ///
     /// A drive pass or an event run never launches a bounced ticket (held 3
     /// times): exit 8, the claim given back, and a `next:` line naming the
-    /// `rearm --held` that lets it start again.
+    /// `rearm --held` that lets it start again. That refusal prints one JSON
+    /// line on stdout (`"stopped":"bounced"`) with or without `--json`; an
+    /// unreadable `events.json` exits 1.
     Launch {
         /// The programme's slug (or a path ending docs/programmes/<slug>)
         #[arg(value_parser = programme_slug)]

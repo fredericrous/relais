@@ -10,7 +10,7 @@
 //! text), the state record, the digest's due day and its text. Files, the
 //! webhook and curl live in the CLI (`cli/programme/notify.rs`).
 
-use super::drive::ReasonClass;
+use super::drive::{ReasonClass, HOLD_CAP};
 use std::collections::BTreeMap;
 
 use chrono::{DateTime, Days, NaiveDate, Utc};
@@ -687,7 +687,7 @@ fn bounced_page(event: &Value) -> Option<(String, String)> {
             part("reason").unwrap_or_default()
         ));
     }
-    let stopped = "Held 3 times, so it will not start again. To let it start:";
+    let stopped = format!("Held {HOLD_CAP} times, so it will not start again. To let it start:");
     let room = MAX_CONTENT.saturating_sub(stopped.len() + rearm.chars().count() + 2);
     let text = format!("{}\n{stopped}\n{rearm}", cut(&said, room));
     Some((format!("ticket_bounced {repo_key} {ticket} {key}"), text))

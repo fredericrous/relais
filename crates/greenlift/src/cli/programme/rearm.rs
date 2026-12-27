@@ -322,12 +322,18 @@ pub(super) fn refuse_bounced(
     id: &str,
 ) -> Result<Option<CliOutcome>, CliError> {
     let path = drive::programme_dir(state_dir, &key.repo_key, slug).join("events.json");
-    let store = Store::read(&path).map_err(|error| CliError::Operational {
-        operation: "programme: reading the recorded holds",
-        cause: Box::new(std::io::Error::other(format!(
-            "{}: {error}",
+    let store = Store::read(&path).map_err(|error| {
+        eprintln!(
+            "next: repair {} and retry; deleting it loses the recorded holds",
             path.display()
-        ))),
+        );
+        CliError::Operational {
+            operation: "programme: reading the recorded holds",
+            cause: Box::new(std::io::Error::other(format!(
+                "{}: {error}",
+                path.display()
+            ))),
+        }
     })?;
     if !store.bounced(id) {
         return Ok(None);
@@ -368,7 +374,7 @@ enum Released {
     /// A judgement run of the ticket is still under way; the ticket starts
     /// after it ends.
     AfterRun,
-    /// It was already released; nothing was written.
+    /// It was already released; only recorded holds, if any, are forgiven.
     Already,
 }
 
@@ -464,6 +470,12 @@ fn release_command(args: &RearmArgs<'_>) -> Result<CliOutcome, CliError> {
         Mode::Apply
     };
     let line = format!("{line}{}", forgiven_note(forgiven, mode));
+    // An already released ticket says nothing else of when it starts.
+    let line = if state == Released::Already && forgiven > 0 && !args.dry_run {
+        format!("{line}; the next drive pass can start it once it is due")
+    } else {
+        line
+    };
     match args.format {
         Format::Json => {
             let envelope = json!({
@@ -626,12 +638,17 @@ fn report_rerun(
     forgiven: usize,
 ) -> Result<(), CliError> {
     let (key, line) = match found {
-        None => (
-            None,
-            format!(
-                "no held run to judge again ({ticket}); the next drive pass can start it once it is due"
-            ),
-        ),
+        None => {
+            let when = if args.dry_run {
+                "once applied, the next drive pass can start it"
+            } else {
+                "the next drive pass can start it once it is due"
+            };
+            (
+                None,
+                format!("no held run to judge again ({ticket}); {when}"),
+            )
+        }
         Some(Rerun::Already(key)) => (None, format!("already re-armed {key} ({ticket})")),
         Some(Rerun::Marked(key)) if args.dry_run => {
             (Some(key), format!("would re-arm {key} ({ticket})"))

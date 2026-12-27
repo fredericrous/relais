@@ -21,12 +21,13 @@ pub(super) fn scrub(text: &str) -> String {
 
 /// Whether the session's last answer is a size handoff's clear line.
 pub(super) fn handed_off(answer: &str) -> bool {
-    answer
-        .lines()
-        .rev()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .is_some_and(|line| line.starts_with("safe to /clear"))
+    drive::held_line(answer).is_none()
+        && answer
+            .lines()
+            .rev()
+            .map(|line| line.trim().trim_matches(|c| c == '`' || c == '*'))
+            .find(|line| !line.is_empty())
+            .is_some_and(|line| line.starts_with("safe to /clear; next:"))
 }
 
 /// The reason of a `ticket_held` line: the ticket session's `HELD` line, else
@@ -196,7 +197,11 @@ mod tests {
         assert!(handed_off(
             "done for now\nsafe to /clear; next: `resume x`\n"
         ));
+        assert!(handed_off("**safe to /clear; next: `x`**"));
+        assert!(handed_off("`safe to /clear; next: resume`"));
         assert!(!handed_off("safe to /clear; next: `x`\nHELD needs sudo"));
+        assert!(!handed_off("HELD needs sudo\nsafe to /clear; next: `x`"));
+        assert!(!handed_off("safe to /clear; parked: nothing due"));
     }
 
     #[test]
@@ -221,6 +226,8 @@ mod tests {
         std::fs::write(record::result_path(&runs, "s"), answer.to_string()).expect("answer");
         let judged = reason_of(Some(&record(false)), &entry, &runs);
         assert_eq!(judged, "HELD person: sudo");
+        let own = reason_of(Some(&record(true)), &entry, &runs);
+        assert_eq!(own, "said by the event");
         std::fs::remove_dir_all(&runs).expect("cleanup");
     }
 }
