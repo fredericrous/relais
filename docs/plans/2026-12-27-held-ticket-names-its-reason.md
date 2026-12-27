@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/quaint-candle-a-held-ticket-names-its-reason-and-stops-bouncin
 repos: [relais]
 adrs: []
@@ -127,23 +127,35 @@ hold history.
 - 2026-12-27 — holds are counted in `events.json`, not by reading
   `events.jsonl`: the log is shared by repositories and its old lines carry no
   repository key. decided-by: agent (ADR-0080).
+- 2026-12-27 — after code review: a launch whose event an older binary already
+  judged does not count (no bounce on upgrade); a size handoff (last answer
+  line `safe to /clear`) does not count; a hold whose `held_on` causes have
+  all closed does. decided-by: agent (ADR-0080).
 - 2026-12-27 — t45 re-runs are exempt (Behaviour 3). decided-by: agent
   (ADR-0080).
 
 ## Verification
 
-- Phase 1: a drive pass over a session that reports `HELD needs a secret
-  token=ghp_…` → the appended `ticket_held` has `class: "secret"` and the token
-  redacted; the digest text counts it → covered by tests; `programme::` unit tests and `programme_drive` (84) pass
-- Phase 2: three held launches of one ticket → one `ticket_bounced` with three
-  reasons, `programme relaunch` exits 8, the walk starts nothing;
-  `rearm --held` then lets it start → covered by tests; `programme::` unit tests and `programme_drive` (84) pass
-- A `HELD wait:` report and a `held_on` ticket add no counted hold → covered by tests; `programme::` unit tests and `programme_drive` (84) pass
-- A failed `ticket_bounced` append still blocks relaunch and pages once on the
-  next pass; `--rerun` and `rearm --held` on an already released ticket
-  forgive; the host-place release does not → covered by tests; `programme::` unit tests and `programme_drive` (84) pass
-- Unit: each reason fallback and class needle; the dirty line has `reason` and
-  `class`; two judged holds on one day share a page identity → covered by tests; `programme::` unit tests and `programme_drive` (84) pass
+Observed 2026-12-27 on the built binary (`programme_drive`, 85 passed; unit
+suites 922 and 411 passed, 0 failed).
+
+- Phase 1: a pass over a session reporting `HELD needs a secret token=ghp_…`
+  → `ticket_held` with `class: "secret"`, `bounced: true`, a `reason` starting
+  `HELD needs a secret token=` and the token absent from every line.
+- Phase 2: a third hold → one `ticket_bounced` with 3 holds and `rearm:
+  greenlift programme rearm p --held --ticket t3`; still one after two more
+  passes.
+- Bounced t1, `events.jsonl` unwritable → no launch; `relaunch` exit 8 with
+  `"stopped":"bounced"` and the `next:` line; `launch` under a pass exit 8;
+  once writable, one `ticket_bounced` and `t1 bounced (held 3 times); next: …`.
+- A broken `events.json` → `relaunch` exit 1.
+- `rearm --held` on the released ticket → `forgave 3 holds`, `paged: false`;
+  `--rerun --json` → `"forgiven": 3`, and the next pass says `launched t1`.
+- `HELD wait: CI pending` and a ticket held on open `alpha:p/t4` → recorded
+  with `counts: false`; held on closed `alpha:p/t9` → `counts: true`.
+- Unit: reason fallbacks (session, judgement run, event, none), class
+  needles, one page per day for judged holds, whole reason on both pages,
+  demand 0 after the last ready ticket is bounced, handoff line.
 
 ## Outcome
 

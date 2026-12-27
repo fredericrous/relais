@@ -10,6 +10,7 @@
 //! text), the state record, the digest's due day and its text. Files, the
 //! webhook and curl live in the CLI (`cli/programme/notify.rs`).
 
+use super::drive::ReasonClass;
 use std::collections::BTreeMap;
 
 use chrono::{DateTime, Days, NaiveDate, Utc};
@@ -461,12 +462,18 @@ pub fn digest_text(input: &DigestInput) -> String {
     };
     section(&mut text, "started", &input.started);
     section(&mut text, "closed", &input.closed);
+    // The bounced ones wait on the person: first, so the cut never hides them.
     let held: Vec<String> = input
-        .held
+        .bounced
         .iter()
-        .filter(|item| !input.bounced.contains(item))
-        .cloned()
-        .chain(input.bounced.iter().map(|item| format!("{item} bounced")))
+        .map(|ticket| format!("{ticket} bounced"))
+        .chain(
+            input
+                .held
+                .iter()
+                .filter(|ticket| !input.bounced.contains(ticket))
+                .cloned(),
+        )
         .collect();
     section(&mut text, "held", &held);
     if !input.holds_by_class.is_empty() {
@@ -647,7 +654,11 @@ fn held_page(event: &Value, day: &str) -> Option<(String, String)> {
     // page, as a line written before the classes does.
     let class = event_field("class");
     let identity = match event_field("reason") {
-        Some(reason) if class.as_deref().is_none_or(|class| class == "dirty") => {
+        Some(reason)
+            if class
+                .as_deref()
+                .is_none_or(|class| class == ReasonClass::Dirty.word()) =>
+        {
             format!("ticket_held {programme}/{ticket} {day} {reason}")
         }
         _ => format!("ticket_held {programme}/{ticket} {day}"),
@@ -676,8 +687,9 @@ fn bounced_page(event: &Value) -> Option<(String, String)> {
             part("reason").unwrap_or_default()
         ));
     }
-    let room = MAX_CONTENT.saturating_sub(rearm.chars().count() + 1);
-    let text = format!("{}\n{rearm}", cut(&said, room));
+    let stopped = "Held 3 times, so it will not start again. To let it start:";
+    let room = MAX_CONTENT.saturating_sub(stopped.len() + rearm.chars().count() + 2);
+    let text = format!("{}\n{stopped}\n{rearm}", cut(&said, room));
     Some((format!("ticket_bounced {repo_key} {ticket} {key}"), text))
 }
 

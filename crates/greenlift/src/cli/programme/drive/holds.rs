@@ -19,6 +19,16 @@ pub(super) fn scrub(text: &str) -> String {
     redact(&plain).0.chars().take(REASON_MAX).collect()
 }
 
+/// Whether the session's last answer is a size handoff's clear line.
+pub(super) fn handed_off(answer: &str) -> bool {
+    answer
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .is_some_and(|line| line.starts_with("safe to /clear"))
+}
+
 /// The reason of a `ticket_held` line: the ticket session's `HELD` line, else
 /// the judgement run's last one, else what the event said.
 pub(super) fn reason_of(record: Option<&HoldRecord>, entry: &Entry, runs_dir: &Path) -> String {
@@ -32,11 +42,12 @@ pub(super) fn reason_of(record: Option<&HoldRecord>, entry: &Entry, runs_dir: &P
         .unwrap_or_else(|| NO_REASON.to_string())
 }
 
-/// Whether a hold is a launch's end, which may count, or a stranded branch's.
+/// Whether a hold may count: a launch's end may, a stranded branch and a size
+/// handoff never do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum HoldSource {
     Launch,
-    Stranded,
+    Uncounted,
 }
 
 impl Pass<'_> {
@@ -46,9 +57,10 @@ impl Pass<'_> {
         self.record_reason(ticket, key, said, detail, HoldSource::Launch);
     }
 
-    /// Records a stranded branch's reason, which never counts.
-    pub(super) fn note_stranded(&mut self, ticket: &str, key: &str, detail: &str) {
-        self.record_reason(ticket, key, None, detail, HoldSource::Stranded);
+    /// Records the reason of a stranded branch or a size handoff, which never
+    /// counts.
+    pub(super) fn note_uncounted(&mut self, ticket: &str, key: &str, detail: &str) {
+        self.record_reason(ticket, key, None, detail, HoldSource::Uncounted);
     }
 
     fn record_reason(
@@ -63,7 +75,9 @@ impl Pass<'_> {
         let waits = said.and_then(drive::hold_class) == Some(HoldClass::Wait);
         let record = HoldRecord {
             event: key.to_string(),
-            reason: scrub(own.unwrap_or(detail)),
+            reason: Some(scrub(own.unwrap_or(detail)))
+                .filter(|reason| !reason.is_empty())
+                .unwrap_or_else(|| NO_REASON.to_string()),
             own: own.is_some(),
             at: self.now,
             counts: source == HoldSource::Launch && !waits && !self.held_on.contains(ticket),
@@ -142,8 +156,10 @@ impl Pass<'_> {
         for ticket in &bounced {
             self.ready.retain(|id| id != ticket);
             let command = self.rearm_command(ticket);
-            self.report
-                .say(format!("{ticket} bounced; next: {command}"));
+            let holds = self.events.counted_holds(ticket);
+            self.report.say(format!(
+                "{ticket} bounced (held {holds} times); next: {command}"
+            ));
         }
         if !bounced.is_empty()
             && self.ready.is_empty()
@@ -162,6 +178,7 @@ impl Pass<'_> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::record;
     use super::*;
 
     #[test]
@@ -172,5 +189,38 @@ mod tests {
         assert!(said.starts_with("HELD needs a secret token="), "{said}");
         let long = scrub(&"é ".repeat(400));
         assert_eq!(long.chars().count(), REASON_MAX);
+    }
+
+    #[test]
+    fn only_a_closing_clear_line_is_a_handoff() {
+        assert!(handed_off(
+            "done for now\nsafe to /clear; next: `resume x`\n"
+        ));
+        assert!(!handed_off("safe to /clear; next: `x`\nHELD needs sudo"));
+    }
+
+    #[test]
+    fn a_reason_falls_back_from_the_session_to_the_judgement_run_to_the_event() {
+        let runs = std::env::temp_dir().join(format!("greenlift-reason-{}", std::process::id()));
+        std::fs::create_dir_all(&runs).expect("runs");
+        let record = |own| HoldRecord {
+            event: "e".into(),
+            reason: "said by the event".into(),
+            own,
+            at: 1,
+            counts: true,
+        };
+        let entry = Entry::pending("s".into(), drive::EventKind::Held, None, 1);
+        let own = reason_of(Some(&record(true)), &entry, &runs);
+        assert_eq!(own, "said by the event");
+        let detail = reason_of(Some(&record(false)), &entry, &runs);
+        assert_eq!(detail, "said by the event");
+        assert_eq!(reason_of(None, &entry, &runs), NO_REASON);
+        let answer = json!({"type": "result", "subtype": "success", "is_error": false,
+            "session_id": "s", "result": "read it\nHELD person: sudo"});
+        std::fs::write(record::result_path(&runs, "s"), answer.to_string()).expect("answer");
+        let judged = reason_of(Some(&record(false)), &entry, &runs);
+        assert_eq!(judged, "HELD person: sudo");
+        std::fs::remove_dir_all(&runs).expect("cleanup");
     }
 }

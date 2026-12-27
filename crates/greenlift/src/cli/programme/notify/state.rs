@@ -106,11 +106,24 @@ fn drive_lines(state_dir: &Path, day: &str) -> (Vec<String>, Vec<String>) {
 /// The tickets bounced now, as `slug/ticket`, from every programme's store.
 fn bounced_now(state_dir: &Path) -> Vec<String> {
     let drive_dir = greenlift_programme::programme::drive::dir(state_dir);
-    let Ok(entries) = std::fs::read_dir(drive_dir) else {
-        return Vec::new();
+    let entries = match std::fs::read_dir(&drive_dir) {
+        Ok(entries) => entries,
+        Err(error) => {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("notify: {}: {error}", drive_dir.display());
+            }
+            return Vec::new();
+        }
     };
     let mut bounced = Vec::new();
-    for entry in entries.flatten() {
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                eprintln!("notify: {}: {error}", drive_dir.display());
+                continue;
+            }
+        };
         let path = entry.path().join("events.json");
         if !path.is_file() {
             continue;

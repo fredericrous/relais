@@ -332,12 +332,20 @@ pub(super) fn prepare<'a>(
         },
         unlaunched: BTreeSet::new(),
         awaiting,
-        held_on: loaded
-            .tickets
-            .iter()
-            .filter(|(id, ticket)| state.open.contains_key(*id) && !ticket.held_on.is_empty())
-            .map(|(id, _)| id.clone())
-            .collect(),
+        // A hold whose causes have all closed counts like any other.
+        held_on: {
+            let lifted = loaded.released_holds(gate);
+            loaded
+                .tickets
+                .iter()
+                .filter(|(id, ticket)| {
+                    state.open.contains_key(*id)
+                        && !ticket.held_on.is_empty()
+                        && !lifted.contains(*id)
+                })
+                .map(|(id, _)| id.clone())
+                .collect()
+        },
         over: Vec::new(),
         done: BTreeSet::new(),
         launched: 0,

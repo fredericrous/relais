@@ -4576,6 +4576,26 @@ fn a_waiting_report_and_a_held_on_ticket_add_no_counted_hold() {
 }
 
 #[test]
+fn a_hold_whose_named_cause_has_closed_counts() {
+    let world = World::new("hold-lifted");
+    assert!(world.drive(&[]).status.success());
+    world.wait_for_results(3);
+    let cause = ticket("closed", "", "Cause");
+    std::fs::write(world.map_dir().join("t9.md"), cause).expect("cause");
+    let t3 = ticket("open", "", "Three").replace("+++\n#", "held_on = [\"alpha:p/t9\"]\n+++\n#");
+    std::fs::write(world.map_dir().join("t3.md"), t3).expect("ticket");
+    git(&world.repo(), &["add", "-A"]);
+    git(&world.repo(), &["commit", "-qm", "lifted hold"]);
+    git(&world.repo(), &["push", "-q", "origin", "main"]);
+    held_pass(&world);
+    let store = store_of(&t1_launch(&world).1);
+    assert_eq!(
+        store["holds"]["t3"]["records"][0]["counts"], true,
+        "{store}"
+    );
+}
+
+#[test]
 fn a_bounced_ticket_starts_nothing_until_rearmed_and_its_failed_page_is_retried() {
     let world = World::new("bounced");
     let dir = world.map_dir();
@@ -4587,7 +4607,9 @@ fn a_bounced_ticket_starts_nothing_until_rearmed_and_its_failed_page_is_retried(
     rewrite_report(&world, &t1, "DONE 11", "HELD needs sudo");
     // The append of `ticket_bounced` fails: the log's path is a directory.
     let log = world.state.join("orchestrator/events.jsonl");
-    std::fs::remove_file(&log).ok();
+    if log.exists() {
+        std::fs::remove_file(&log).expect("old log");
+    }
     std::fs::create_dir_all(&log).expect("blocked log");
     edit_store(&world, |store| {
         store["holds"]["t1"] = serde_json::json!({
@@ -4622,7 +4644,7 @@ fn a_bounced_ticket_starts_nothing_until_rearmed_and_its_failed_page_is_retried(
     std::fs::remove_dir(&log).expect("unblock");
     let pass = world.drive(&[]);
     assert!(
-        text(&pass.stdout).contains("t1 bounced; next: greenlift programme rearm p"),
+        text(&pass.stdout).contains("t1 bounced (held 3 times); next: greenlift programme rearm p"),
         "{}",
         text(&pass.stdout)
     );

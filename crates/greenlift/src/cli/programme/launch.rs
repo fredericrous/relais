@@ -512,6 +512,15 @@ fn launch(
         if let Some(refused) =
             super::rearm::refuse_bounced(&state_dir, &state.key, &state.repo, slug, id)?
         {
+            // No session will run under the driver's claim: give it back.
+            let (shared, node) = release_state(states());
+            let site = ClaimSite {
+                shared: &shared,
+                store: &store,
+                state: &state,
+                node: &node,
+            };
+            release_claim(&site, id, &driver, RowChange::Keep, now);
             return Ok(refused);
         }
     }

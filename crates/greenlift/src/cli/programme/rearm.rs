@@ -287,12 +287,20 @@ fn one_store<'a>(
 /// when several repositories have a map of that slug.
 fn programme_argument(state_dir: &Path, repo_key: &str, slug: &str) -> String {
     let dir = drive::programme_dir(state_dir, repo_key, slug);
-    match stores(&drive::dir(state_dir), Some(slug)) {
-        Ok(found) if found.len() > 1 => dir.file_name().map_or_else(
+    let full = || {
+        dir.file_name().map_or_else(
             || slug.to_string(),
             |name| name.to_string_lossy().into_owned(),
-        ),
-        _ => slug.to_string(),
+        )
+    };
+    match stores(&drive::dir(state_dir), Some(slug)) {
+        Ok(found) if found.len() > 1 => full(),
+        Ok(_) => slug.to_string(),
+        // Whether the slug is shared is unknown: the full name is never ambiguous.
+        Err(error) => {
+            eprintln!("greenlift: {slug}: could not list the programmes: {error}");
+            full()
+        }
     }
 }
 
@@ -315,8 +323,11 @@ pub(super) fn refuse_bounced(
 ) -> Result<Option<CliOutcome>, CliError> {
     let path = drive::programme_dir(state_dir, &key.repo_key, slug).join("events.json");
     let store = Store::read(&path).map_err(|error| CliError::Operational {
-        operation: "programme launch: events.json",
-        cause: Box::new(error),
+        operation: "programme: reading the recorded holds",
+        cause: Box::new(std::io::Error::other(format!(
+            "{}: {error}",
+            path.display()
+        ))),
     })?;
     if !store.bounced(id) {
         return Ok(None);
@@ -337,8 +348,11 @@ pub(super) fn refuse_bounced(
 }
 
 /// What the text says of the holds forgiven, empty for none.
-fn forgiven_note(count: usize, dry_run: bool) -> String {
-    let verb = if dry_run { "would forgive" } else { "forgave" };
+fn forgiven_note(count: usize, mode: Mode) -> String {
+    let verb = match mode {
+        Mode::Preview => "would forgive",
+        Mode::Apply => "forgave",
+    };
     match count {
         0 => String::new(),
         1 => format!("; {verb} 1 hold"),
@@ -444,7 +458,12 @@ fn release_command(args: &RearmArgs<'_>) -> Result<CliOutcome, CliError> {
             "{name}: released {ticket}; a judgement run is still under way, it starts after that run ends and once it is due"
         ),
     };
-    let line = format!("{line}{}", forgiven_note(forgiven, args.dry_run));
+    let mode = if args.dry_run {
+        Mode::Preview
+    } else {
+        Mode::Apply
+    };
+    let line = format!("{line}{}", forgiven_note(forgiven, mode));
     match args.format {
         Format::Json => {
             let envelope = json!({
@@ -461,7 +480,8 @@ fn release_command(args: &RearmArgs<'_>) -> Result<CliOutcome, CliError> {
         }
         Format::Text => {
             print_stdout(&format!("{line}\n"))?;
-            if args.dry_run && state != Released::Already {
+            let writes = state != Released::Already || forgiven > 0;
+            if args.dry_run && writes {
                 eprintln!("would release 1 ticket; run without --dry-run to apply");
                 eprintln!("a dry run takes no lock: the list may be stale while a drive pass runs");
             } else if state != Released::Already {
@@ -604,7 +624,12 @@ fn report_rerun(
     forgiven: usize,
 ) -> Result<(), CliError> {
     let (key, line) = match found {
-        None => (None, format!("no event to judge again ({ticket})")),
+        None => (
+            None,
+            format!(
+                "no held run to judge again ({ticket}); the next drive pass can start it once it is due"
+            ),
+        ),
         Some(Rerun::Already(key)) => (None, format!("already re-armed {key} ({ticket})")),
         Some(Rerun::Marked(key)) if args.dry_run => {
             (Some(key), format!("would re-arm {key} ({ticket})"))
@@ -616,7 +641,12 @@ fn report_rerun(
             ),
         ),
     };
-    let line = format!("{line}{}", forgiven_note(forgiven, args.dry_run));
+    let mode = if args.dry_run {
+        Mode::Preview
+    } else {
+        Mode::Apply
+    };
+    let line = format!("{line}{}", forgiven_note(forgiven, mode));
     match args.format {
         Format::Json => {
             let rearmed = key.map(|key| (key.as_str(), ticket));

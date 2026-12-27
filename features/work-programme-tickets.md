@@ -279,6 +279,9 @@ code:
 - `rearm` refuses a slug that names no programme, or more than one.
 - A ticket released with `rearm --held` is started by the next pass that finds it due and no judgement run of it at work, from the frontier or on its parked branch, at most once per release: one whose `due` is later keeps its release until that date, the launches that ended before the release no longer keep it out, a `DONE` launch is still folded, the release is cleared once a launch of the ticket started (a failed launch keeps it), and a closed ticket's release is dropped.
 - A held event re-armed with `rearm --rerun` gets one more judgement run from the next pass with a free run, and is held again if that run ends held; a `held:` Handoff the first run wrote does not keep a stranded event from it; a mark whose event is no longer listed, or whose ticket is not open, is dropped and the pass says so.
+- Every `ticket_held` line carries a one-line reason with known secret shapes replaced, and a class the digest counts.
+- A ticket whose launches ended held or without a report 3 times is bounced: a drive pass or event run starts nothing for it (`relaunch` and `launch` exit 8), and one `ticket_bounced` page per bounce lists the holds and the command that lifts it. A `HELD wait:` report and a ticket held on an open `held_on` cause do not count.
+- `rearm --held` or `--rerun` forgives a ticket's recorded holds, so the count restarts and a later bounce pages again.
 - A `relaunch` that claimed its ticket and could not launch it gives that claim back and prints `launch_failed`; the event run that asked ends `HELD wait` and is run again by the tick.
 - A background session with no ticket that died mid-turn is resumed at once, after 1 minute and after 5 minutes, then given up once with a command to resume it by hand.
 - A resume that exits non-zero is logged as failed once, by a later tick, with the command to resume it by hand; a driver closed by SIGTERM or SIGHUP is not resumed.

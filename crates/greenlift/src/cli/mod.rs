@@ -1039,6 +1039,10 @@ pub(crate) enum ProgrammeCommand {
     /// outside a drive pass is refused with exit 8, nothing started. The
     /// drive pass sets `GREENLIFT_DRIVE_PASS=1`, or an event run's `GREENLIFT_DRIVE_GRANT=<slug>/<id>`
     /// for its ticket; set `pause` in map.md to drive by hand.
+    ///
+    /// A drive pass or an event run never launches a bounced ticket (held 3
+    /// times): exit 8, the claim given back, and a `next:` line naming the
+    /// `rearm --held` that lets it start again.
     Launch {
         /// The programme's slug (or a path ending docs/programmes/<slug>)
         #[arg(value_parser = programme_slug)]
@@ -1364,8 +1368,10 @@ pub(crate) enum ProgrammeCommand {
     /// tick drives: the launches that ended before the release no longer
     /// keep it from the frontier, so the next drive pass starts it once it
     /// is due (on its branch when one exists). It re-arms no given-up event. Exit 2 when no
-    /// event names the ticket, listing the ones that do. It also forgives
-    /// the ticket's recorded holds, as `--rerun` does.
+    /// event names the ticket and it has no recorded hold, listing the ones
+    /// that do. It also forgives the ticket's recorded holds, as `--rerun`
+    /// does, which lets a bounced ticket (held 3 times) start again; with
+    /// holds to forgive, `--rerun` exits 0 even with no event to judge.
     ///
     /// `--rerun --ticket <id>` has a held event judged again instead: the
     /// next drive pass with a free run starts one more model run, which

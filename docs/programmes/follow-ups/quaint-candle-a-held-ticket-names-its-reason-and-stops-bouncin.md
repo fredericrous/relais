@@ -70,7 +70,8 @@ Plan: `docs/plans/2026-12-27-held-ticket-names-its-reason.md`.
   reading `events.jsonl`: the log is shared between repositories and its old
   lines carry no repository key.
 - Not counted: stranded branches, the dirty-worktree line, a session's own
-  `HELD wait:`, and a ticket with `held_on`.
+  `HELD wait:`, a ticket held on a still-open `held_on` cause, a size handoff,
+  and a launch judged before this change.
 - t45's re-runs of a judgement run are exempt: they are no new hold. A session
   one of them relaunches, which then ends held, counts.
 - The hollow-pillow link is `held_on` itself: no second reason field was
