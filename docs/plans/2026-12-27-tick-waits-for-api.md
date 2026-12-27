@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/loyal-gem-the-tick-starts-ticket-sessions-while-the-api-is
 repos: [relais]
 adrs: []
@@ -130,7 +130,8 @@ Decisions (`decided-by: agent (ADR-0080)`):
   `salvage` (`decided-by: agent (ADR-0080)`).
 - 2026-12-27 — files changed beyond the phases' lists: `launch.rs`,
   `drive/api.rs` (new), `drive/prepare.rs`, `drive/main_red.rs`,
-  `drive/tick.rs`, the `drive` tests' constructors, `docs/cli.md`.
+  `drive/tick.rs`, the `drive` tests' constructors, `docs/cli.md`,
+  `features/work-programme-tickets.md`.
 - 2026-12-27 — `Gate::read` removed: every reader peeks, so two readers never
   read each other as busy; a probe under way still reads as tripped.
 
@@ -169,7 +170,9 @@ Results, 2026-12-27, after the review fixes:
 - `cargo clippy --workspace --all-targets -D warnings`: clean.
 - `cargo test --workspace --no-fail-fast`: exit 0.
 - The four gate tests of `programme_drive` (tripped then answered, dead event
-  run, 25th session, count reset): pass.
+  run, 25th session, count reset): pass, as does
+  `a_gate_that_cannot_be_locked_starts_nothing_and_says_so`; the full suite
+  was run again after the rebase on 7f733abaae: exit 0.
 - Piloted `drive follow-ups --dry-run` with a scratch `HOME` holding a tripped
   `outage.json` and a closed probe port: `api unreachable since …; probe due`,
   nothing started, the file's sha unchanged, no lock file made.
@@ -178,11 +181,7 @@ Results, 2026-12-27, after the review fixes:
 
 ## Implementation review
 
-Round 1 on tree `330fab393c33`, five reviewers, all `approve-with-changes`;
-every finding below is fixed (the tier one by ranking inside `salvage`).
-
-- implementation-review: the `interrupted` tier above `salvage` contradicts `programme.start-order` (ADR-0021). Recommended: rank it inside salvage, sorted first, so no record changes.
-- implementation-review: warn on a result file read error other than `NotFound` and keep the count (`api.rs:104-131`); put the discard reason on `outage.rs:411`; split `covered: bool` (`api.rs:124`); rename `value` to `node` (`programme_drive.rs:4169`); assert the `pass.log` line and the unchanged bytes after a dry run; record Verification results, list the changed files in the phases.
-- backend, lang:rust: set `api_held` when `note`/`resolve` fails and name the gate directory (`api.rs:198`); a busy `note` must hold; test that another ending resets the count; `Gate::read` gives a false `Busy` between two readers.
-- lang:rust: `let Target::At` in place of `Target::Off => Answered`; rename `outage::Error`; make `Outage` private; drop the set clone (`api.rs:155`).
-- unix: add `api_held` to `--json`; document the target precedence in `docs/cli.md`.
+- implementation-review: approve-with-changes ×3 rounds, all code fixed; its last (plan record trailing) corrected here; 87k, 54s.
+- backend: approve; the gate-failure test answers its Delta finding; 48k, 20s.
+- lang:rust: approve at round 2, none open; 57k, 42s.
+- unix: approve; an unlockable gate may print its line twice, `deliberate: cosmetic, after the Delta`; 46k, 24s.
