@@ -533,6 +533,8 @@ continued on the existing `prog/` branches.
 
 2026-12-27: folded wooden-kite (PR #1517, closed; the ticket on origin/main reads closed). Filed magic-slate (an unconfirmed launch counts as demand until the next pass when a ticket is charged to a full repository, `afk`). Nothing in Not yet specified or Out of scope changed.
 
+2026-12-27: folded loyal-gem (PR #1519, closed; the ticket on origin/main reads closed). Filed bubbly-mango (feature entry for the backoff and successor files), clever-silo (an unreadable API gate holds every Mac start without paging and blames the API) and mint-wolf (a map held by the API gate still publishes demand), all `afk`. Nothing in Not yet specified or Out of scope changed.
+
 ## Not yet specified
 
 None.
