@@ -2,7 +2,7 @@
 type = "task"
 mode = "hitl"
 status = "open"
-blocked_by = ["urban-timber-repository-and-formula-move-to-greenlift", "hasty-alder-grh-releases-the-catalog-marker", "windy-kelp-skills-release-and-grh-pin-bump", "solid-amulet-chezmoi-applies-the-sweep-tool"]
+blocked_by = ["direct-ibis-dotfiles-settings-template-picks-relais-or-green", "deep-prism-find-what-writes-greenlift-state-before-the-migr", "urban-timber-repository-and-formula-move-to-greenlift", "hasty-alder-grh-releases-the-catalog-marker", "windy-kelp-skills-release-and-grh-pin-bump", "solid-amulet-chezmoi-applies-the-sweep-tool"]
 repos = ["chezmoi", "homebrew-tap"]
 +++
 # This machine switches to greenlift
@@ -93,3 +93,7 @@ After the switch, in this order:
 - In `fredericrous/homebrew-tap`: add `"relais": "greenlift"` to
   `formula_renames.json`, remove `Formula/relais.rb`, and check that
   `brew update && brew upgrade` takes a seeded relais install to greenlift.
+
+## Handoff
+
+held: the switch runs from a plain shell with every Claude Code session closed and no live claim, and the trust grant is the person's to give (no sudo). It waits first on [direct-ibis](direct-ibis-dotfiles-settings-template-picks-relais-or-green.md) (the dotfiles settings template), [deep-prism](deep-prism-find-what-writes-greenlift-state-before-the-migr.md) (the stray greenlift state), and follow-ups [weary-stork](../follow-ups/weary-stork-bring-live-chezmoi-checkout-to-main.md) and [nutmeg-vessel](../follow-ups/nutmeg-vessel-reconcile-dotfiles-source-with-live-machine-conf.md). The commands are in "Checked on this machine, 2026-12-27" above.
