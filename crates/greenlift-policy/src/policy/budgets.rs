@@ -186,9 +186,6 @@ pub struct WorkSpend {
     /// Work in no part: setup, package child runs, runner overhead.
     pub other: Duration,
     pub longest_check: Option<LongestCheck>,
-    /// The parts are one package's: earlier packages spent the root's
-    /// budget too and are not among them.
-    pub package_only: bool,
 }
 
 /// The named check with the most awake time over its tries, each try
@@ -529,7 +526,6 @@ impl Budgets {
             workers: from_millis(ledger.workers),
             review: from_millis(ledger.review),
             other: from_millis(worked - parts),
-            package_only: false,
             longest_check: ledger
                 .named
                 .values()

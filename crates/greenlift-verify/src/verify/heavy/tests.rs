@@ -810,6 +810,40 @@ fn queued_time_is_charged_to_the_admission_wait_and_the_total_not_to_work() {
 }
 
 #[test]
+fn a_checks_queue_time_is_not_counted_as_check_time() {
+    let dir = temp_dir("spend-after-queue");
+    let gate = Arc::new(Recording::queueing(gate_with(1)));
+    register(&gate.inner, "run-s");
+
+    let clock = ManualClock::new();
+    let budgets = budgets_on(&clock, 1800);
+    budgets.begin_work();
+    let mut queued = admission(gate.as_ref(), "run-s", 1, 4);
+    queued.budgets = budgets.clone();
+    queued.poll = Duration::from_secs(10);
+    let granting = Arc::clone(&gate);
+    queued.sleeper = Advancing::then(&clock, move |number| {
+        if number == 3 {
+            granting.queueing.store(false, Ordering::SeqCst);
+        }
+    });
+    run_observed_within(ObservedRun {
+        dir: &dir,
+        spec: &sh("echo ran > ran"),
+        logs_dir: &dir.join("logs"),
+        label: "cmd0",
+        log_stem: "x-cmd0",
+        events: &Events::silent(),
+        cancel: None,
+        admission: &queued,
+        role: CheckRole::Check,
+    })
+    .expect("granted after the wait");
+    assert!(budgets.waited(WaitKind::Admission) >= Duration::from_secs(30));
+    assert_eq!(budgets.work_spend().checks, Duration::ZERO);
+}
+
+#[test]
 fn a_check_queued_with_the_work_budget_spent_says_the_wait_was_not_charged_to_it() {
     let dir = temp_dir("work-spent");
     let gate = Recording::queueing(gate_with(1));

@@ -197,6 +197,30 @@ impl Budget {
 }
 
 /// Which ceiling a run hit.
+/// Whose work a spend lists. A package's list leaves out what earlier
+/// packages took from the root's budget.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpendScope {
+    Run,
+    Package,
+}
+
+impl SpendScope {
+    fn spender(self) -> &'static str {
+        match self {
+            Self::Run => "the run",
+            Self::Package => "this package",
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Run => "run",
+            Self::Package => "package",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Limit {
     Attempts {
@@ -209,6 +233,8 @@ pub enum Limit {
         suspended_ms: u64,
         /// What the work budget went on.
         spent: WorkSpend,
+        /// Whose work `spent` lists.
+        scope: SpendScope,
     },
     Spend {
         spent: String,
@@ -926,12 +952,14 @@ pub fn decide(budget: &Budget, observation: Observation) -> Decision {
                 Limit::WallClock {
                     suspended_ms,
                     spent,
+                    scope,
                 } => (
-                    work_budget_detail(*suspended_ms, spent),
+                    work_budget_detail(*suspended_ms, spent, *scope),
                     serde_json::json!({
                         "limit": "wall_clock",
                         "suspended_ms": suspended_ms,
                         "spent": spend_evidence(spent),
+                        "spent_by": scope.name(),
                     }),
                 ),
                 // Both rendered amounts name themselves ("$0.02 per run",
@@ -988,12 +1016,8 @@ pub fn decide(budget: &Budget, observation: Observation) -> Decision {
 /// The work budget's stop line: it names the cause and what the budget
 /// went on, never a trial outcome, which is known at settle. Durations are
 /// whole minutes.
-fn work_budget_detail(suspended_ms: u64, spent: &WorkSpend) -> String {
-    let spender = if spent.package_only {
-        "this package"
-    } else {
-        "the run"
-    };
+fn work_budget_detail(suspended_ms: u64, spent: &WorkSpend, scope: SpendScope) -> String {
+    let spender = scope.spender();
     let spent = spend_list(spent);
     if suspended_ms >= SUSPEND_THRESHOLD_MS {
         format!(
@@ -1089,13 +1113,13 @@ mod tests {
                 time: Duration::from_secs(52 * 60),
                 tries: 2,
             }),
-            package_only: false,
         };
         let decision = decide(
             &budget(0, None),
             Observation::LimitReached(Limit::WallClock {
                 suspended_ms: 0,
                 spent,
+                scope: SpendScope::Run,
             }),
         );
         let Next::Stop(Terminal::BudgetExhausted { detail, .. }) = decision.next else {
@@ -1107,6 +1131,7 @@ mod tests {
              review 0 min, other 2 min; longest check `amont run` 52 min in 2 tries); raise \
              `limits.wall_seconds` or the repository's `max_wall_seconds`"
         );
+        assert_eq!(decision.detail["spent_by"], "run");
         assert_eq!(
             decision.detail["spent"],
             serde_json::json!({
@@ -1499,6 +1524,7 @@ mod tests {
                 Limit::WallClock {
                     suspended_ms: 0,
                     spent: WorkSpend::default(),
+                    scope: SpendScope::Run,
                 },
                 BudgetCause::Work { suspended_ms: 0 },
                 Some(
@@ -1511,6 +1537,7 @@ mod tests {
                 Limit::WallClock {
                     suspended_ms: 38 * 60_000 + 5_000,
                     spent: WorkSpend::default(),
+                    scope: SpendScope::Run,
                 },
                 BudgetCause::Work {
                     suspended_ms: 38 * 60_000 + 5_000,
@@ -1583,6 +1610,7 @@ mod tests {
             Limit::WallClock {
                 suspended_ms: 7,
                 spent: WorkSpend::default(),
+                scope: SpendScope::Run,
             },
             Limit::Spend {
                 spent: "$1".into(),

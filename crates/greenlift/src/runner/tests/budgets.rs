@@ -1425,21 +1425,30 @@ fn a_work_stop_names_the_checks_the_workers_and_the_longest_check_on_one_line() 
     }));
     // The baseline runs the check once before work begins; the candidate's
     // run is the one that counts.
-    let mut repo = floored_repo_checking(
-        &fixture,
-        CommandSpec {
-            argv: vec![
-                "sh".into(),
-                "-c".into(),
-                format!(
-                    "echo x >> '{}'\ntest ! -f src/try.txt # {}",
-                    log.display(),
-                    "padding ".repeat(10)
-                ),
-            ],
-            ..main_gone_check()
-        },
-    );
+    let check = CommandSpec {
+        argv: vec![
+            "sh".into(),
+            "-c".into(),
+            format!(
+                "echo x >> '{}'\ntest ! -f src/try.txt # {}",
+                log.display(),
+                "padding ".repeat(10)
+            ),
+        ],
+        ..main_gone_check()
+    };
+    // A setup step takes 120 s too: it is work, and no check.
+    let setup = CommandSpec {
+        argv: vec![
+            "sh".into(),
+            "-c".into(),
+            format!("echo x >> '{}'", log.display()),
+        ],
+        ..main_gone_check()
+    };
+    let mut repo = fixture.repo_policy_with_setup(vec![setup], vec![check], 3);
+    // Two setup steps, the worker and the check: 420 s.
+    repo.execution.max_wall_seconds = 400;
     repo.execution.min_repair_seconds = 0;
     let backend = MockBackend::new(move |spec| {
         skew.fetch_add(60, Ordering::SeqCst);
@@ -1457,13 +1466,16 @@ fn a_work_stop_names_the_checks_the_workers_and_the_longest_check_on_one_line() 
         panic!("{outcome:?}");
     };
     assert!(
-        detail.contains("checks 2 min, workers 1 min, review 0 min; longest check `sh -c echo"),
+        detail.contains(
+            "checks 2 min, workers 1 min, review 0 min, other 4 min; longest check `sh -c echo"
+        ),
         "{detail}"
     );
     assert!(!detail.contains('\n'), "{detail}");
     let spent = &work_stop_evidence(&fixture, &outcome)["spent"];
     assert_eq!(spent["checks_ms"], 120_000, "{spent}");
     assert_eq!(spent["workers_ms"], 60_000, "{spent}");
+    assert_eq!(spent["other_ms"], 240_000, "{spent}");
     let command = spent["longest_check"]["command"]
         .as_str()
         .expect("a command");

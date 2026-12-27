@@ -91,7 +91,7 @@ pub use launch::SETTLE_RETRY_PAUSE;
 use machine::kept_sentence;
 pub use machine::{
     decide, AttemptKind, Budget, FloorKind, HoldoutStop, KeptCandidate, Limit, Next, Observation,
-    OverBudget, Terminal, WorktreeEnd,
+    OverBudget, SpendScope, Terminal, WorktreeEnd,
 };
 use prompt::{build_prompt, build_review_repair_prompt, conflict_block, RepairFailure};
 pub(crate) use prompt::{data_block, data_list_block, relevant_block};
