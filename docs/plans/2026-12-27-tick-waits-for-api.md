@@ -157,3 +157,15 @@ Listed after the backend seat's last read; none changes a decision it approved.
   repository, with `outage.json` unchanged by it.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix,codex body-sha=3d22f5b5ed8e -->
+
+## Implementation review
+
+Round 1 on tree `330fab393c33`, five reviewers, all `approve-with-changes`. None
+of the findings is fixed yet; the next session fixes them or names each
+deliberate, then runs the delta.
+
+- implementation-review: the `interrupted` tier above `salvage` contradicts `programme.start-order` (ADR-0021). Recommended: rank it inside salvage, sorted first, so no record changes.
+- implementation-review: warn on a result file read error other than `NotFound` and keep the count (`api.rs:104-131`); put the discard reason on `outage.rs:411`; split `covered: bool` (`api.rs:124`); rename `value` to `node` (`programme_drive.rs:4169`); assert the `pass.log` line and the unchanged bytes after a dry run; record Verification results, list the changed files in the phases.
+- backend, lang:rust: set `api_held` when `note`/`resolve` fails and name the gate directory (`api.rs:198`); a busy `note` must hold; test that another ending resets the count; `Gate::read` gives a false `Busy` between two readers.
+- lang:rust: `let Target::At` in place of `Target::Off => Answered`; rename `outage::Error`; make `Outage` private; drop the set clone (`api.rs:155`).
+- unix: add `api_held` to `--json`; document the target precedence in `docs/cli.md`.
