@@ -187,6 +187,11 @@ met: the build time after a one-line edit, and the size of the largest file.
   (bring the live chezmoi checkout to `main`). Both run before raw-fabric.
   Its `blocked_by` names only tickets on this map, so the order is held in
   those two tickets and here, not in raw-fabric's `blocked_by`.
+- raw-fabric held again (2026-12-27): its runbook is checked on this machine. Filed
+  from it, both in its `blocked_by`: [direct-ibis](direct-ibis-dotfiles-settings-template-picks-relais-or-green.md)
+  (the dotfiles settings template still writes `relais hook`) and
+  [deep-prism](deep-prism-find-what-writes-greenlift-state-before-the-migr.md)
+  (something writes `~/.local/state/greenlift` before the migration).
 - windy-kelp is closed (PR #1355): skills 0.39.0 is released with #168, and grh
   0.16.21 pins it for both the skills tarball and `retro-weekly`.
 - Folded from [fluent-coyote](fluent-coyote-this-machine-s-grh-upgrades-to-0-16-21-and-reins.md)
