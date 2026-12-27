@@ -34,8 +34,8 @@ pub struct Store {
     /// Each ticket's recorded holds. An older greenlift that rewrites the
     /// store drops them.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    // Counted per host: one host drives a map. A second tick would need the
-    // counts on the shared primary.
+    // holds-until: one host drives a map; a second tick needs the counts on
+    // the shared primary.
     pub holds: BTreeMap<String, TicketHolds>,
 }
 

@@ -10,6 +10,7 @@ plan-id: p-01MAV4KQ5MFVZTJ02NXYMYPQM2
 
 ## Review panel
 
+📄 Full reviews: [sidecar](2026-12-27-held-ticket-names-its-reason.reviews.md)
 👉 **Decide:** none (agent ticket; approve if counting holds in events.json is right).
 **Changed by review:** append-proof cap; forgiving on released tickets; demand count.
 📍 relais · 2 phases · 1 merge candidate · 954 words · next: implement through relais. Panel: backend (sonnet-5-6).
@@ -89,7 +90,7 @@ session's `HELD wait:`, a ticket held on a still-open `held_on` cause, a size
    `next: greenlift programme rearm <programme> --held --ticket <id>`, where
    `<programme>` is unambiguous for a shared slug. An unreadable
    `events.json` exits 1 and starts nothing. The walk starts none and says
-   `<id> bounced; next: <that command>` each pass. A bounced ticket leaves the ready list before demand is counted and published, and demand is refreshed when it was the last ready one. The judgement run still
+   `<id> bounced (held N times); next: <that command>` each pass. A bounced ticket leaves the ready list before demand is counted and published, and demand is refreshed when it was the last ready one. The judgement run still
    runs, so it can close finished work; its brief says to end
    `HELD person: bounced` on the refusal and never to rearm.
 7. **The hand relaunch.** `rearm --held` or `--rerun` forgives the ticket's
@@ -130,9 +131,9 @@ session's `HELD wait:`, a ticket held on a still-open `held_on` cause, a size
   repository key. decided-by: agent (ADR-0080).
 - 2026-12-27 — after code review: a launch whose event an older binary already
   judged does not count (no bounce on upgrade); a size handoff (last answer
-  line `safe to /clear`) does not count; a hold whose `held_on` causes have
+  line `safe to /clear; next: …`, no `HELD` line) does not count; a hold whose `held_on` causes have
   all closed does. decided-by: agent (ADR-0080).
-- 2026-12-27 — t45 re-runs are exempt (Behaviour 3). decided-by: agent
+- 2026-12-27 — t45 re-runs are exempt (Behaviour 4). decided-by: agent
   (ADR-0080).
 
 ## Verification
@@ -170,32 +171,5 @@ was applied by hand and checked: 922 + 84 + 407 tests, 0 failed (before the revi
   ready list; a map held back for another reason keeps its record, as for any
   evented ticket.
 - A `programme launch` refused for a bounce gives the driver's claim back.
-
-## Full reviews (reference)
-
-Round 1: backend, lang:rust, tui, unix, all approve-with-changes; findings
-applied. Round 2: all resolved bar one low; new medium and low findings are
-carried into implementation. Codex: one high applied, one medium carried
-(a cluster `fork-pr` refusal offered from `ship.rs` must count too). Backend
-delta: approve-with-changes, three medium carried.
-
-Carried into implementation:
-
-- A `done`, `finish` or older entry with no reason reads `no reason reported`.
-- Page identity of `ticket_bounced`: repository key, ticket, third hold's key.
-- Forgiving clears the `paged` mark, so a later bounce pages again.
-- A `ticket_held` with `reason` and no `class` keeps its old page identity.
-- The digest lists bounced tickets from current `events.json` state until
-  rearm or close (`notify/notifier.rs`).
-- `--json` of `rearm --held` and `--rerun` carries `"forgiven": N`.
-- Also touched: `read.rs`, `holds.rs`, `store.rs`, `notify.rs`, `queue.rs`,
-  `ship.rs`. t45 is Behaviour 4.
-- The bounced ticket leaves `ready` right after `read_frontier`; a live ticket
-  map that will not start this pass records demand 0; the `bounced` line comes
-  from the hold records.
-- Tests: whole reason on both pages; 300 cut on a multi-byte boundary; two
-  bounces in a day page twice; `programme launch` under a pass refuses; an
-  unreadable `events.json` exits 1; demand reads 0 after a bounce.
-
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=a382047ee0d8 -->
