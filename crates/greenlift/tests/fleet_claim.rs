@@ -11,7 +11,7 @@ use std::time::Duration;
 use greenlift::shared_state::fake::FakeState;
 use greenlift::shared_state::node::{claim_ticket, within};
 use greenlift::shared_state::tick::{
-    hand_over, placement, read_row, release, renew, HandOver, Handed, HostKind, PeerSeats,
+    hand_over, placement, read_row, release, renew, Abandon, HandOver, Handed, HostKind, PeerSeats,
     Placement, Release, Renewal, RowChange, StartQuestion, TicketRef,
 };
 use greenlift::shared_state::{
@@ -163,6 +163,7 @@ impl Node {
                     driver: &driver,
                     session: &session,
                     launched: Launched::Tick,
+                    abandon: &Abandon::default(),
                 },
             )?;
             if matches!(handed, Handed::Written(_)) {
@@ -399,6 +400,7 @@ fn a_peer_that_runs_inside_the_hand_over_leaves_nothing_spawned() {
             driver: "driver-mac",
             session: "mac-t1",
             launched: Launched::Hand,
+            abandon: &Abandon::default(),
         },
     )
     .expect("answered");
@@ -529,6 +531,7 @@ fn under_a_local_state_every_rule_changes_nothing() {
         driver: "d",
         session: "s",
         launched: Launched::Tick,
+        abandon: &Abandon::default(),
     };
     assert_eq!(
         hand_over(&state, &over).expect("hand-over"),

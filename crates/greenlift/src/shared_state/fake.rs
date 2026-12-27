@@ -90,6 +90,14 @@ pub(super) struct Inner {
     releases_fail: Option<String>,
     /// Run once, after the next ticket release (a test knob).
     after_release: Option<Interposed>,
+    /// Each run once, outside the lock (test knobs): before the next resume,
+    /// ticket release, ticket claim and fleet write, and after the next
+    /// fleet write.
+    before_resume: Option<Interposed>,
+    before_release: Option<Interposed>,
+    before_claim: Option<Interposed>,
+    before_fleet_write: Option<Interposed>,
+    after_fleet_write: Option<Interposed>,
     /// When set, every settle is refused with this reason (a test knob).
     settles_refused: Option<String>,
     /// When set, every settle fails with a compare-and-set conflict: an
@@ -187,6 +195,41 @@ impl FakeState {
     /// a test puts another node's work between two calls of one caller.
     pub fn after_next_release(&self, between: impl FnOnce(&FakeState) + Send + 'static) {
         self.lock().after_release = Some(Interposed(Box::new(between)));
+    }
+
+    /// Run `hook` once, before the next resume is judged.
+    pub fn before_next_resume(&self, hook: impl FnOnce(&FakeState) + Send + 'static) {
+        self.lock().before_resume = Some(Interposed(Box::new(hook)));
+    }
+
+    /// Run `hook` once, before the next ticket release is judged.
+    pub fn before_next_release(&self, hook: impl FnOnce(&FakeState) + Send + 'static) {
+        self.lock().before_release = Some(Interposed(Box::new(hook)));
+    }
+
+    /// Run `hook` once, before the next ticket claim is judged.
+    pub fn before_next_claim(&self, hook: impl FnOnce(&FakeState) + Send + 'static) {
+        self.lock().before_claim = Some(Interposed(Box::new(hook)));
+    }
+
+    /// Run `hook` once, before the next fleet write is judged.
+    pub fn before_next_fleet_write(&self, hook: impl FnOnce(&FakeState) + Send + 'static) {
+        self.lock().before_fleet_write = Some(Interposed(Box::new(hook)));
+    }
+
+    /// Run `hook` once, after the next fleet write and before its caller
+    /// hears the answer.
+    pub fn after_next_fleet_write(&self, hook: impl FnOnce(&FakeState) + Send + 'static) {
+        self.lock().after_fleet_write = Some(Interposed(Box::new(hook)));
+    }
+
+    /// Run the hook `take` removes, with the lock let go.
+    fn interpose(&self, take: impl FnOnce(&mut Inner) -> Option<Interposed>) {
+        // Taken out first: the hook calls back into the fake.
+        let hook = take(&mut self.lock());
+        if let Some(Interposed(hook)) = hook {
+            hook(self);
+        }
     }
 
     /// Make the session-wide renew and release, `holds()`, and the fleet's
@@ -549,6 +592,7 @@ impl SharedState for FakeState {
     }
 
     fn claim_ticket(&self, request: &TicketRequest) -> Result<TicketAnswer, SharedStateError> {
+        self.interpose(|inner| inner.before_claim.take());
         Ok(
             match self.try_acquire(request.resource(), &request.holder, TICKET_TTL_SECS)? {
                 Ok(lease) => TicketAnswer::Granted(lease),
@@ -592,17 +636,19 @@ impl SharedState for FakeState {
     }
 
     fn release_ticket(&self, lease: &LeaseToken) -> Result<(), SharedStateError> {
+        self.interpose(|inner| inner.before_release.take());
         self.may_release()?;
-        self.fence(lease)?;
-        if let Some(row) = self.lock().rows.get_mut(&lease.resource) {
-            row.holder = None;
-            row.expires_at = 0;
+        let now = self.now();
+        {
+            // One lock across the fence and the clear.
+            let mut inner = self.lock();
+            inner.fence(lease, now)?;
+            if let Some(row) = inner.rows.get_mut(&lease.resource) {
+                row.holder = None;
+                row.expires_at = 0;
+            }
         }
-        // Taken out first: the hook calls back into the fake.
-        let between = self.lock().after_release.take();
-        if let Some(Interposed(between)) = between {
-            between(self);
-        }
+        self.interpose(|inner| inner.after_release.take());
         Ok(())
     }
 
@@ -752,6 +798,7 @@ impl SharedState for FakeState {
     }
 
     fn resume(&self, lease: &LeaseToken) -> Result<Shared<LeaseToken>, SharedStateError> {
+        self.interpose(|inner| inner.before_resume.take());
         self.resume_hold(lease)
     }
 
@@ -764,7 +811,10 @@ impl SharedState for FakeState {
         lease: &LeaseToken,
         record: &FleetRecord,
     ) -> Result<Shared<()>, SharedStateError> {
-        self.write_record(lease, record)
+        self.interpose(|inner| inner.before_fleet_write.take());
+        let written = self.write_record(lease, record);
+        self.interpose(|inner| inner.after_fleet_write.take());
+        written
     }
 
     fn fleet_rows(
