@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/cosmic-spring-the-ceiling-mismatch-warning-wraps-at-80
 repos: [relais]
 adrs: []
@@ -37,7 +37,7 @@ command that fixes it.
 
 ## Phases
 
-- [ ] Phase 1: break the line in `crates/greenlift/src/cli/orchestrator.rs`
+- [x] Phase 1: break the line in `crates/greenlift/src/cli/orchestrator.rs`
 
 There, `fleet_figures` builds the
 warning as one literal of more than 150 characters. Put fixed line breaks in
@@ -76,8 +76,18 @@ Wrapping any other warning or output line.
 
 - `cargo test -p greenlift a_node_whose_stated_budget` reports 1 test passed,
   and the new assertion fails on the old one-line literal.
+  Observed, with figures of `i64::MAX` and `i64::MAX - 1_000_000` micro-USD:
+  1 passed, 640 filtered out. With the one-line literal put back, the same test
+  panicked at `orchestrator.rs:2170` (exit 101).
 - A piloted run is not possible without a shared primary; the test calls
   `fleet_figures` with a fake primary, which builds the printed string.
+  Observed: no piloted run, as expected.
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes; plan record fixed; `deliberate:` two short test closures keep each primary visible; 90k, 37 s.
+- backend (sonnet): approve; 50k, 22 s. unix (sonnet): approve; 44k, 18 s.
+- lang:rust (sonnet): approve-with-changes; `deliberate:` same closure finding; 47k, 22 s.
 
 ## Full reviews (reference)
 
