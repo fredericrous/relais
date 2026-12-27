@@ -186,6 +186,10 @@ pub(crate) fn run_timed(
 }
 
 impl CiSource for GhCiSource {
+    fn interrupted(&self) -> bool {
+        (self.interrupted)()
+    }
+
     fn completed_runs(&self, repo: &RepoRef) -> Result<Vec<WorkflowRun>, String> {
         let path = format!(
             "repos/{}/{}/actions/runs?branch={}&event=push&status=completed&per_page=20",

@@ -188,6 +188,11 @@ pub trait CiSource {
     fn completed_runs(&self, repo: &RepoRef) -> Result<Vec<WorkflowRun>, String>;
     fn jobs(&self, repo: &RepoRef, run_id: u64) -> Result<Vec<Job>, String>;
     fn open_prs(&self, repo: &RepoRef) -> Result<Vec<OpenPr>, String>;
+    /// Whether a signal asks the process to stop, so that a read which failed
+    /// was cut and says nothing about the repository.
+    fn interrupted(&self) -> bool {
+        false
+    }
 }
 
 #[derive(Deserialize)]
@@ -550,12 +555,21 @@ fn fetch_verdict(
     Ok(judge(&judged))
 }
 
+/// A verdict and when it was read from the source.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerdictRead {
+    pub verdict: Verdict,
+    /// Seconds since the epoch; a cache hit keeps its file's own time. `None`
+    /// when a signal cut the read: it is not to be remembered.
+    pub read_at_secs: Option<u64>,
+}
+
 /// Main's verdict for `repo`, from `<cache_dir>/<repo_key>.json` while it is
 /// younger than [`CACHE_TTL`], else read through `source` and cached. Any
 /// source failure is `Unknown`, which is cached for the TTL like any verdict.
 /// With [`CacheWrites::ReadOnly`] nothing under `cache_dir` is created or
 /// changed. The last red's `since` and jobs survive `Unknown` reads and are
-/// forgotten on green or suspect.
+/// forgotten on green or suspect. A read cut by a signal writes no verdict.
 pub fn read_verdict(
     source: &dyn CiSource,
     repo: &RepoRef,
@@ -563,20 +577,42 @@ pub fn read_verdict(
     now: SystemTime,
     writes: CacheWrites,
 ) -> Verdict {
+    read_verdict_at(source, repo, cache_dir, now, writes).verdict
+}
+
+/// [`read_verdict`], with the time the verdict was read.
+pub fn read_verdict_at(
+    source: &dyn CiSource,
+    repo: &RepoRef,
+    cache_dir: &Path,
+    now: SystemTime,
+    writes: CacheWrites,
+) -> VerdictRead {
     let cache_path = cache_dir.join(format!("{}.json", repo_key(repo)));
     let previous = read_cache(&cache_path);
     if let Some(file) = &previous {
         let now_secs = epoch_secs(now);
         if file.read_at_secs <= now_secs && now_secs - file.read_at_secs < CACHE_TTL.as_secs() {
-            return file.verdict.clone().into();
+            return VerdictRead {
+                verdict: file.verdict.clone().into(),
+                read_at_secs: Some(file.read_at_secs),
+            };
         }
     }
     if writes == CacheWrites::Write {
         remove_stale_temps(cache_dir, now);
         remove_stale_temps(&cache_dir.join("jobs"), now);
     }
-    let mut verdict =
-        fetch_verdict(source, repo, cache_dir, writes).unwrap_or_else(Verdict::Unknown);
+    let fetched = fetch_verdict(source, repo, cache_dir, writes);
+    if let Err(reason) = &fetched {
+        if source.interrupted() {
+            return VerdictRead {
+                verdict: Verdict::Unknown(reason.clone()),
+                read_at_secs: None,
+            };
+        }
+    }
+    let mut verdict = fetched.unwrap_or_else(Verdict::Unknown);
     let remembered = previous.as_ref().and_then(CacheFile::remembered_red);
     if let (Verdict::Red { since, jobs }, Some(last)) = (&mut verdict, &remembered) {
         if jobs.iter().any(|name| last.jobs.contains(name)) {
@@ -599,7 +635,10 @@ pub fn read_verdict(
             warn_cache_unwritable(&cache_path, &error);
         }
     }
-    verdict
+    VerdictRead {
+        verdict,
+        read_at_secs: Some(epoch_secs(now)),
+    }
 }
 
 #[cfg(test)]

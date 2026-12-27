@@ -21,6 +21,7 @@ use greenlift_core::procs::interrupt::{self, Interrupt};
 use greenlift_programme::programme::drive::{self, EventKind, EventPlaces};
 use greenlift_programme::programme::heartbeat;
 use greenlift_programme::programme::load;
+use greenlift_programme::programme::main_ci::{guard_setting, CacheWrites};
 use greenlift_programme::programme::sweep_spawn::Cadence;
 use greenlift_programme::programme::waits::ReleaseSource;
 use greenlift_programme::programme::Effects;
@@ -239,8 +240,9 @@ pub(super) fn drive_under(
     }
     // One wall for the round's ordering and for each map's pass.
     let wall = reads::wall_or_default();
-    let eligible = targets(gate, args, disk, wall)?;
+    let mut eligible = targets(gate, args, disk, wall)?;
     interrupt::defer().map_err(io_error)?;
+    let ready_repos = std::mem::take(&mut eligible.ready_repos);
     let (targets, mut said) = opened(eligible, args.format);
     let state_dir = fleet.state_dir().to_path_buf();
     let places = EventPlaces::new(Box::new(HostNow::in_state(&state_dir)));
@@ -262,6 +264,7 @@ pub(super) fn drive_under(
         disk_floor: disk.1,
         fleet,
     };
+    read_main_ci_ahead((ci, gate), &ready_repos, &env, switch, args.dry_run);
     let mode = if args.dry_run {
         DriveMode::DryRun
     } else {
@@ -290,6 +293,34 @@ pub(super) fn drive_under(
     })
 }
 
+/// Reads main's CI of the repositories about to be driven, several at once,
+/// so that the passes find it read. Nothing is read when the main-red guard
+/// is off or the kill switch stops every start.
+fn read_main_ci_ahead(
+    (ci, gate): (&dyn MainCi, &greenlift_programme::programme::gitgate::Gate),
+    repo_dirs: &[PathBuf],
+    env: &dyn Fn(&str) -> Option<String>,
+    switch: &StartSwitch,
+    dry_run: bool,
+) {
+    if repo_dirs.is_empty() {
+        return;
+    }
+    // An unreadable machine.toml leaves the guard to its default, as a pass does.
+    let machine = crate::cli::ctx::load_machine()
+        .ok()
+        .and_then(|machine| machine.drive.main_red_guard);
+    if !guard_setting(env, machine).on || switch.stopped().is_some() {
+        return;
+    }
+    let writes = if dry_run {
+        CacheWrites::ReadOnly
+    } else {
+        CacheWrites::Write
+    };
+    ci.read_ahead(gate, repo_dirs, writes);
+}
+
 /// Says what the eligibility read could not drive: the maps to prepare, and
 /// what the drive says so far.
 fn opened(eligible: Eligible, format: Format) -> (Vec<Target>, Driven) {
@@ -301,6 +332,7 @@ fn opened(eligible: Eligible, format: Format) -> (Vec<Target>, Driven) {
         unlisted,
         notes,
         awaited: _,
+        ready_repos: _,
     } = eligible;
     let mut failed: Vec<String> = unlisted;
     for CutRead { what, line } in cut {

@@ -166,8 +166,9 @@ pub(super) struct Target {
     pub(super) dir: PathBuf,
 }
 
-/// Whether a map has an overdue ready ticket, and the arrival of its oldest
-/// ready bumped one (f205). Standings that cannot be read order it last.
+/// Whether a map has an overdue ready ticket, the arrival of its oldest
+/// ready bumped one (f205), and whether it has a ready ticket a pass may
+/// start. Standings that cannot be read order it last and start nothing.
 fn map_order(
     gate: &greenlift_programme::programme::gitgate::Gate,
     programme: &greenlift_programme::programme::load::Programme,
@@ -175,7 +176,7 @@ fn map_order(
     (repo_name, slug): (&str, &str),
     queue: &[greenlift_programme::programme::bumps::Entry],
     (now, today): (i64, chrono::NaiveDate),
-) -> (bool, Option<u64>) {
+) -> (bool, Option<u64>, bool) {
     match programme.standings(gate, Some(store), waits, now) {
         Ok(standings) => {
             let ready = |id: &str| {
@@ -204,7 +205,8 @@ fn map_order(
                 })
                 .map(|entry| entry.at_ms)
                 .min();
-            (overdue, bumped_at)
+            let startable_any = programme.tickets.keys().any(|id| startable(id));
+            (overdue, bumped_at, startable_any)
         }
         Err(error) => {
             // A signal stopped the read, or its budget did, which the caller
@@ -212,7 +214,7 @@ fn map_order(
             if !error.is_interrupted() && !gate.was_cut() {
                 eprintln!("greenlift: {slug}: standings unread, ordered as not overdue: {error}");
             }
-            (false, None)
+            (false, None, false)
         }
     }
 }
@@ -441,7 +443,7 @@ impl RoundReads<'_> {
             self.waits = waits::load(&waits::cache_dir(self.state_dir));
             self.refreshing += asked.elapsed();
         }
-        let (overdue, bumped_at) = map_order(
+        let (overdue, bumped_at, startable) = map_order(
             gate,
             &programme,
             (&self.store, &self.waits),
@@ -453,6 +455,9 @@ impl RoundReads<'_> {
             return cut();
         }
         self.found.awaited.extend(awaited);
+        if startable {
+            self.found.ready_repos.push(one.repo.clone());
+        }
         let log = drive::programme_dir(self.state_dir, &claim::repo_key(&one.repo), &one.slug)
             .join("pass.log");
         let idle = std::fs::metadata(log)
@@ -510,6 +515,9 @@ pub(super) struct Eligible {
     pub(super) unlisted: Vec<String>,
     /// What a dry run would do before the passes.
     pub(super) notes: Vec<String>,
+    /// The repositories holding a driven map with a ticket a pass may start,
+    /// one entry per such map.
+    pub(super) ready_repos: Vec<PathBuf>,
 }
 
 /// The root `drive --all` reads: `GREENLIFT_PROGRAMME_ROOT`, else the default.
