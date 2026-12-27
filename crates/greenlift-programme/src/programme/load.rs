@@ -583,7 +583,8 @@ impl Programme {
     /// ticket `id` (any case, indented, a quoted key, as the parser reads
     /// them), at the commit the programme was read from, else `HEAD`; a
     /// committed file with no such commit takes its newest commit, and a file
-    /// never committed takes `today`.
+    /// never committed takes `today`. A read at a commit id cannot change,
+    /// so the gate remembers it; `HEAD` is asked every time.
     fn hold_day(
         &self,
         gate: &Gate,
@@ -591,6 +592,7 @@ impl Programme {
         today: chrono::NaiveDate,
     ) -> Result<chrono::NaiveDate, ProgrammeError> {
         let rev = self.rev.as_deref().unwrap_or("HEAD");
+        let commit = self.rev.as_deref().and_then(ObjectId::parse);
         let path = format!("docs/programmes/{}/{id}.md", self.slug);
         let newest = |pattern: Option<&str>| -> Result<Option<chrono::NaiveDate>, ProgrammeError> {
             let mut args = vec!["log", "-1", "--format=%ct"];
@@ -598,7 +600,10 @@ impl Programme {
                 args.extend(["-i", "-E", pattern]);
             }
             args.extend([rev, "--", path.as_str()]);
-            let printed = git_stdout(gate, &self.repo_dir, &args)?;
+            let printed = match &commit {
+                Some(commit) => git_objects(gate, &self.repo_dir, &[commit], &args, None)?,
+                None => git_stdout(gate, &self.repo_dir, &args)?,
+            };
             let printed = printed.trim();
             if printed.is_empty() {
                 return Ok(None);
@@ -706,8 +711,11 @@ mod tests {
     }
 
     use super::*;
+    use crate::programme::gitgate::tests::{OnSpawn, Running};
     #[cfg(unix)]
     use greenlift_core::procs::RunError;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::Arc;
 
     #[test]
     fn a_bare_pair_resolves_to_the_one_stem_it_starts_and_a_full_stem_is_kept() {
@@ -862,17 +870,11 @@ mod tests {
         assert!(!has_handoff("## Handoffs\n### Handoff\n"));
     }
 
-    std::thread_local! {
-        /// Set on a thread, every git call on it fails as out of file
-        /// descriptors, without starting git.
-        pub(super) static OUT_OF_FILES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    }
-
-    /// `work` with every git call on this thread out of file descriptors.
-    fn out_of_files<T>(work: impl FnOnce() -> T) -> T {
-        OUT_OF_FILES.with(|on| on.set(true));
+    /// `work` with every git call on `gate` out of file descriptors.
+    fn out_of_files<T>(gate: &Gate, work: impl FnOnce() -> T) -> T {
+        gate.out_of_files.store(true, Ordering::SeqCst);
         let done = work();
-        OUT_OF_FILES.with(|on| on.set(false));
+        gate.out_of_files.store(false, Ordering::SeqCst);
         done
     }
 
@@ -1070,7 +1072,7 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         // A name with its own checkout starts no git at all.
-        assert!(out_of_files(|| programme("new-name").problems(&gate)).is_ok());
+        assert!(out_of_files(&gate, || programme("new-name").problems(&gate)).is_ok());
         let found = lines("old-name");
         assert!(
             !found.iter().any(|m| m.contains("origin")),
@@ -1084,12 +1086,12 @@ mod tests {
             "{found:?}"
         );
         let ghost = programme("ghost");
-        let failed = out_of_files(|| ghost.repos_of(&gate, &ghost.tickets["t01"]));
+        let failed = out_of_files(&gate, || ghost.repos_of(&gate, &ghost.tickets["t01"]));
         assert!(
             matches!(&failed, Err(error) if error.is_out_of_files()),
             "the written name is never handed out as a directory: {failed:?}"
         );
-        let failed = out_of_files(|| programme("ghost").problems(&gate));
+        let failed = out_of_files(&gate, || programme("ghost").problems(&gate));
         assert!(
             matches!(&failed, Err(error) if error.is_out_of_files()),
             "{failed:?}"
@@ -1216,7 +1218,7 @@ mod tests {
     fn out_of_files_is_never_read_as_no_ref_an_unborn_head_or_no_programmes() {
         let repo = committed_repo("load-oof");
         let gate = Gate::new(4);
-        out_of_files(|| {
+        out_of_files(&gate, || {
             assert!(origin_default(&gate, &repo)
                 .expect_err("no answer")
                 .is_out_of_files());
@@ -1286,6 +1288,151 @@ mod tests {
             matches!(failure.kind, FetchFailureKind::Git(_)),
             "{failure}"
         );
+    }
+
+    #[test]
+    fn the_default_branch_is_asked_in_one_git_call() {
+        let repo = committed_repo("load-default-one-call");
+        publish(&repo);
+        git(
+            &repo,
+            &[
+                "symbolic-ref",
+                "refs/remotes/origin/HEAD",
+                "refs/remotes/origin/main",
+            ],
+        );
+        let gate = Gate::new(4);
+        let branch = origin_default(&gate, &repo)
+            .expect("answered")
+            .expect("a default branch");
+        assert_eq!(branch.name, "origin/main");
+        assert_eq!(branch.id.as_str(), printed(&repo, &["rev-parse", "HEAD"]));
+        assert_eq!(gate.spawned(&["for-each-ref"]), 1);
+        assert_eq!(gate.spawned(&["symbolic-ref"]), 0);
+        assert_eq!(gate.spawned(&["rev-parse"]), 0);
+    }
+
+    /// `origin_default`'s name and commit, read through a fresh gate.
+    fn default_of(repo: &Path) -> Option<(String, String)> {
+        origin_default(&Gate::new(4), repo)
+            .expect("answered")
+            .map(|branch| (branch.name, branch.id.as_str().to_string()))
+    }
+
+    #[test]
+    fn origin_head_counts_only_as_a_symbolic_ref_to_a_commit() {
+        const HEAD_REF: &str = "refs/remotes/origin/HEAD";
+        let repo = committed_repo("load-default-head");
+        publish(&repo);
+        let first = printed(&repo, &["rev-parse", "HEAD"]);
+        git(&repo, &["commit", "-q", "--allow-empty", "-m", "second"]);
+        let second = printed(&repo, &["rev-parse", "HEAD"]);
+        let main = Some(("origin/main".to_string(), first));
+
+        assert_eq!(default_of(&repo), main, "absent");
+        git(&repo, &["update-ref", HEAD_REF, &second]);
+        assert_eq!(default_of(&repo), main, "not symbolic");
+        git(&repo, &["update-ref", "--no-deref", "-d", HEAD_REF]);
+        git(
+            &repo,
+            &["symbolic-ref", HEAD_REF, "refs/remotes/origin/gone"],
+        );
+        assert_eq!(default_of(&repo), main, "dangling");
+        git(&repo, &["update-ref", "refs/remotes/origin/trunk", &second]);
+        git(
+            &repo,
+            &["symbolic-ref", HEAD_REF, "refs/remotes/origin/trunk"],
+        );
+        assert_eq!(
+            default_of(&repo),
+            Some(("origin/trunk".to_string(), second)),
+            "a default branch other than main"
+        );
+    }
+
+    #[test]
+    fn a_ref_under_origin_main_is_not_origin_main() {
+        let repo = committed_repo("load-default-under");
+        git(
+            &repo,
+            &["update-ref", "refs/remotes/origin/main/topic", "HEAD"],
+        );
+        assert_eq!(default_of(&repo), None);
+    }
+
+    #[test]
+    fn an_origin_main_that_is_a_tag_is_read_at_its_commit() {
+        let repo = committed_repo("load-default-tag");
+        git(&repo, &["tag", "-a", "-m", "v", "v1"]);
+        let tag = printed(&repo, &["rev-parse", "refs/tags/v1"]);
+        std::fs::create_dir_all(repo.join(".git/refs/remotes/origin")).expect("dir");
+        std::fs::write(repo.join(".git/refs/remotes/origin/main"), tag).expect("ref");
+        let commit = printed(&repo, &["rev-parse", "HEAD"]);
+        assert_eq!(default_of(&repo), Some(("origin/main".to_string(), commit)));
+    }
+
+    #[test]
+    fn a_ref_naming_a_missing_object_does_not_hide_the_default_branch() {
+        let repo = committed_repo("load-default-missing");
+        git(&repo, &["update-ref", "refs/remotes/origin/trunk", "HEAD"]);
+        git(
+            &repo,
+            &[
+                "symbolic-ref",
+                "refs/remotes/origin/HEAD",
+                "refs/remotes/origin/trunk",
+            ],
+        );
+        std::fs::write(
+            repo.join(".git/refs/remotes/origin/main"),
+            format!("{}\n", "1".repeat(40)),
+        )
+        .expect("a broken ref");
+        let gate = Gate::new(4);
+        let branch = origin_default(&gate, &repo)
+            .expect("answered")
+            .expect("a default branch");
+        assert_eq!(branch.name, "origin/trunk");
+        assert_eq!(gate.spawned(&["symbolic-ref"]), 1, "read one at a time");
+    }
+
+    #[test]
+    fn a_common_directory_is_asked_once_and_not_answered_once_gone() {
+        let repo = committed_repo("load-common-once");
+        let outside = greenlift_core::test_support::short_temp_dir("load-common-gone");
+        let dir = outside.join("linked");
+        git(
+            &repo,
+            &["worktree", "add", "-q", "--detach", &dir.to_string_lossy()],
+        );
+        let gate = Gate::new(4);
+        let first = git_common_dir(&gate, &dir).expect("common dir");
+        let budgeted = gate.budgeted(Duration::from_secs(30));
+        assert_eq!(git_common_dir(&budgeted, &dir).expect("again"), first);
+        assert_eq!(gate.spawned(&["rev-parse"]), 1);
+        assert_eq!(budgeted.spawned(&[]), 0);
+        std::fs::remove_dir_all(&dir).expect("remove");
+        assert!(git_common_dir(&gate, &dir).is_err());
+    }
+
+    #[test]
+    fn a_hold_day_at_a_commit_id_is_logged_once() {
+        let repo = committed_repo("load-hold-once");
+        commit_file(&repo, "docs/programmes/p/map.md", "# P\n", "map");
+        let held = ticket_text("First").replace(
+            "blocked_by = []\n",
+            "blocked_by = []\nheld_until = \"2999-01-01\"\n",
+        );
+        commit_file(&repo, TICKET_FILE, &held, "ticket");
+        let gate = Gate::new(4);
+        let programme = Programme::load_at(&gate, &repo, "p", "HEAD").expect("loaded");
+        let today = chrono::NaiveDate::from_ymd_opt(2000, 1, 1).expect("a day");
+        let day = || programme.hold_day(&gate, "t1", today).expect("a day");
+        let first = day();
+        assert_ne!(first, today, "the commit's day");
+        assert_eq!(day(), first);
+        assert_eq!(gate.spawned(&["log"]), 1);
     }
 
     #[test]
@@ -1832,6 +1979,171 @@ mod tests {
         assert_eq!(
             batch_contents(printed),
             [Some("abc".to_string()), None, Some(String::new())]
+        );
+    }
+
+    /// A gate of `limit` whose git processes `probe` sees start.
+    fn probed(
+        limit: usize,
+        probe: impl Fn(&Path, &[&str]) -> Result<Running, RunError> + Send + Sync + 'static,
+    ) -> Gate {
+        let mut gate = Gate::new(limit);
+        gate.on_spawn = Some(OnSpawn(Arc::new(probe)));
+        gate
+    }
+
+    /// Waits up to 30 s for `done`.
+    fn wait_until(done: impl Fn() -> bool) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !done() {
+            assert!(std::time::Instant::now() < deadline, "never happened");
+            std::thread::yield_now();
+        }
+    }
+
+    #[test]
+    fn two_origins_are_read_together_and_reported_in_path_order() {
+        let root = greenlift_core::test_support::short_temp_dir("origins-together");
+        for name in ["a", "c"] {
+            checkout_at(&root, name, Some(&format!("git@host:o/{name}-origin.git")));
+        }
+        for name in ["b", "d"] {
+            append_config(&checkout_at(&root, name, None), "[oops\n");
+        }
+        let started = AtomicUsize::new(0);
+        // `a` answers last: it waits until the three others have started.
+        let gate = probed(4, move |repo, _| {
+            started.fetch_add(1, Ordering::SeqCst);
+            if repo.ends_with("a") {
+                wait_until(|| started.load(Ordering::SeqCst) == 4);
+            }
+            Ok(None)
+        });
+        let origins = read_origins(&gate, &root).expect("origins");
+        let dirs: Vec<&str> = origins.found.iter().map(|(dir, _)| dir.as_str()).collect();
+        assert_eq!(dirs, ["a", "c"]);
+        assert_eq!(origins.unread.len(), 2, "{:?}", origins.unread);
+        for (line, name) in origins.unread.iter().zip(["b", "d"]) {
+            let path = root.join(name).display().to_string();
+            let start = format!("could not read the origin of {path}:");
+            assert!(line.starts_with(&start), "{line}");
+        }
+    }
+
+    #[test]
+    fn the_first_failing_paths_origin_error_is_returned() {
+        let root = greenlift_core::test_support::short_temp_dir("origins-error");
+        for name in ["a", "b", "c"] {
+            checkout_at(&root, name, None);
+        }
+        let later_failed = AtomicBool::new(false);
+        // `c` fails before `b` does.
+        let gate = probed(4, move |repo, _| {
+            if repo.ends_with("b") {
+                wait_until(|| later_failed.load(Ordering::SeqCst));
+            } else if repo.ends_with("c") {
+                later_failed.store(true, Ordering::SeqCst);
+            } else {
+                return Ok(None);
+            }
+            Err(RunError::Spawn(std::io::ErrorKind::NotFound.into()))
+        });
+        let error = read_origins(&gate, &root).map(drop).expect_err("fails");
+        assert!(
+            matches!(&error, ProgrammeError::Git { repo, .. } if repo.ends_with("b")),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn no_further_checkout_is_taken_once_an_origin_error_is_back() {
+        let root = greenlift_core::test_support::short_temp_dir("origins-stop");
+        for n in 10..30 {
+            std::fs::create_dir_all(root.join(format!("r{n}/.git"))).expect("dir");
+        }
+        let gate = probed(16, |_, _| {
+            Err(RunError::Spawn(std::io::ErrorKind::NotFound.into()))
+        });
+        let error = read_origins(&gate, &root).map(drop).expect_err("fails");
+        assert!(
+            matches!(&error, ProgrammeError::Git { repo, .. } if repo.ends_with("r10")),
+            "{error}"
+        );
+        // One read for each of the 8 threads at most.
+        let started = gate.spawned(&["--git-dir=.git"]);
+        assert!((1..=8).contains(&started), "{started}");
+    }
+
+    /// Says that a `status` ended, when dropped.
+    struct StatusEnd(Arc<AtomicBool>);
+
+    impl Drop for StatusEnd {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    fn located(repo: &Path, checkout: &Path) -> Located {
+        Located {
+            checkout: checkout.to_path_buf(),
+            repo: repo.to_path_buf(),
+            slug: "p".into(),
+            dir: checkout.join("docs/programmes/p"),
+        }
+    }
+
+    #[test]
+    fn resolve_reads_origin_and_status_together_and_head_after_status() {
+        let repo = published_programme("resolve-together");
+        let origin_started = AtomicBool::new(false);
+        let status_started = AtomicBool::new(false);
+        let status_ended = Arc::new(AtomicBool::new(false));
+        let head_early = Arc::new(AtomicBool::new(false));
+        let early = Arc::clone(&head_early);
+        let gate = probed(4, move |_, args| match args.first() {
+            Some(&"for-each-ref") => {
+                origin_started.store(true, Ordering::SeqCst);
+                wait_until(|| status_started.load(Ordering::SeqCst));
+                Ok(None)
+            }
+            Some(&"status") => {
+                status_started.store(true, Ordering::SeqCst);
+                wait_until(|| origin_started.load(Ordering::SeqCst));
+                let end = StatusEnd(Arc::clone(&status_ended));
+                Ok(Some(Box::new(end) as Box<dyn std::any::Any>))
+            }
+            Some(&"rev-parse") if args.last() == Some(&"HEAD") => {
+                if !status_ended.load(Ordering::SeqCst) {
+                    early.store(true, Ordering::SeqCst);
+                }
+                Ok(None)
+            }
+            _ => Ok(None),
+        });
+        let resolved = resolve(&gate, &located(&repo, &repo)).expect("resolved");
+        assert_eq!(
+            resolved.found.source,
+            Source::Ref("origin/main".to_string())
+        );
+        assert!(resolved.notes.is_empty() && resolved.set_aside.is_none());
+        assert_eq!(gate.spawned(&["rev-parse", "-q", "--verify", "HEAD"]), 1);
+        assert!(!head_early.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn resolve_says_origins_error_before_the_checkouts() {
+        let repo = published_programme("resolve-error");
+        let linked = greenlift_core::test_support::short_temp_dir("resolve-error-linked");
+        let checkout = linked.join("tree");
+        let path = checkout.to_str().expect("utf-8");
+        git(&repo, &["worktree", "add", "-q", path, "prog/p/t2"]);
+        let gate = Gate::new(4);
+        let failed = out_of_files(&gate, || {
+            resolve(&gate, &located(&repo, &checkout)).map(drop)
+        });
+        assert!(
+            matches!(&failed, Err(ProgrammeError::OutOfFiles { repo: at, .. }) if *at == *repo),
+            "{failed:?}"
         );
     }
 }

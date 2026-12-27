@@ -174,6 +174,8 @@ impl Pass<'_> {
                 }
             }
         }
+        let dirs: Vec<PathBuf> = repos.iter().map(|repo| guard.root.join(repo)).collect();
+        guard.ci.read_ahead(self.gate, &dirs, self.cache_writes());
         let mut red: BTreeSet<String> = BTreeSet::new();
         for repo in &repos {
             let dir = guard.root.join(repo);

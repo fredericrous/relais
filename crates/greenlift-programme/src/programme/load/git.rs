@@ -171,7 +171,7 @@ pub(super) fn git_stdout(
 ) -> Result<String, ProgrammeError> {
     run_git(gate, repo, |wall| {
         #[cfg(test)]
-        gate.note_spawn(args);
+        let _running = gate.note_spawn(repo, args)?;
         let mut command = greenlift_core::git::git_command(repo);
         command.args(args);
         greenlift_core::procs::run_with_timeout(command, wall, None, cancel())
@@ -207,7 +207,7 @@ fn git_ended_with(
     let command = one_line(&format!("git {}", args.join(" ")));
     let end = run_git_ended(gate, repo, |wall| {
         #[cfg(test)]
-        gate.note_spawn(args);
+        let _running = gate.note_spawn(repo, args)?;
         let mut git = greenlift_core::git::git_command(repo);
         git.args(args);
         greenlift_core::procs::run_with_timeout(git, wall, None, cancel())
@@ -333,7 +333,7 @@ pub(super) fn git_objects(
         None => {
             let output = run_git_ended(gate, repo, |wall| {
                 #[cfg(test)]
-                gate.note_spawn(args);
+                let _running = gate.note_spawn(repo, args)?;
                 let mut command = greenlift_core::git::git_command(repo);
                 command.args(args);
                 let input = key.stdin.as_ref().map(|s| s.as_bytes().to_vec());
@@ -361,7 +361,7 @@ pub(super) fn git_stdout_with_input(
     let input = input.into_bytes();
     run_git(gate, repo, |wall| {
         #[cfg(test)]
-        gate.note_spawn(args);
+        let _running = gate.note_spawn(repo, args)?;
         let mut command = greenlift_core::git::git_command(repo);
         command.args(args);
         greenlift_core::procs::run_with_timeout(command, wall, Some(input.clone()), cancel())
@@ -436,7 +436,7 @@ pub(super) fn run_git_ended(
     mut run: impl FnMut(Duration) -> Result<ProcessEnd, RunError>,
 ) -> Result<ProcessEnd, ProgrammeError> {
     #[cfg(test)]
-    if super::tests::OUT_OF_FILES.with(std::cell::Cell::get) {
+    if gate.out_of_files.load(std::sync::atomic::Ordering::SeqCst) {
         return Err(ProgrammeError::OutOfFiles {
             repo: repo.to_path_buf(),
             command: None,
@@ -526,14 +526,20 @@ pub(super) fn run_failed(repo: &Path, error: &RunError) -> ProgrammeError {
 }
 
 /// The absolute git common directory of the repository `dir` belongs to,
-/// which a linked worktree shares with its main checkout.
+/// which a linked worktree shares with its main checkout. `gate` remembers
+/// it, and answers from memory only while `dir` is a directory.
 pub fn git_common_dir(gate: &Gate, dir: &Path) -> Result<PathBuf, ProgrammeError> {
+    if let Some(common) = gate.remembered_common_dir(dir).filter(|_| dir.is_dir()) {
+        return Ok(common);
+    }
     let printed = git_stdout(
         gate,
         dir,
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
     )?;
-    Ok(PathBuf::from(printed.trim()))
+    let common = PathBuf::from(printed.trim());
+    gate.remember_common_dir(dir.to_path_buf(), common.clone());
+    Ok(common)
 }
 
 /// The main checkout of the repository `dir` belongs to: the parent of the

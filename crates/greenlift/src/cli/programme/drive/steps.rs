@@ -562,38 +562,6 @@ impl Pass<'_> {
         self.report.say(line);
     }
 
-    /// Runs one of greenlift's own read commands and parses its JSON stdout; a
-    /// non-zero exit or an unreadable answer is an error, never an empty list.
-    pub(super) fn ask<T: serde::de::DeserializeOwned>(
-        &self,
-        parts: &[&str],
-        tail: &[&str],
-    ) -> Result<T, CliError> {
-        let what = parts.last().copied().unwrap_or("command");
-        let ran = match self.greenlift.probe(&command(parts, tail)) {
-            Ok(ran) => ran,
-            Err(error) if error.kind() == std::io::ErrorKind::TimedOut => {
-                return Err(io_error(format!(
-                    "programme {what}: {error}; time it by hand: greenlift {}",
-                    command(parts, tail).join(" ")
-                )));
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
-                return Err(io_error(CutBySignal));
-            }
-            Err(error) => return Err(io_error(error)),
-        };
-        if ran.code != 0 {
-            let line = ran.stderr.lines().next().unwrap_or("no message");
-            return Err(io_error(format!(
-                "programme {what} exited {}: {line}",
-                ran.code
-            )));
-        }
-        serde_json::from_str(ran.stdout.trim())
-            .map_err(|error| io_error(format!("programme {what}: unreadable answer: {error}")))
-    }
-
     /// Releases every claim this pass took that no session holds now. A claim
     /// the launch already released is left as it is.
     pub(super) fn release_unlaunched(&mut self) {
@@ -627,4 +595,35 @@ impl Pass<'_> {
         );
         self.greenlift.run_within(&args, START_WALL)
     }
+}
+
+/// What a read command `programme <what> ...` answered, from its JSON stdout;
+/// a non-zero exit or an unreadable answer is an error, never an empty list.
+pub(super) fn answer_of<T: serde::de::DeserializeOwned>(
+    args: &[String],
+    ran: std::io::Result<Ran>,
+) -> Result<T, CliError> {
+    let what = args.get(1).map_or("command", String::as_str);
+    let ran = match ran {
+        Ok(ran) => ran,
+        Err(error) if error.kind() == std::io::ErrorKind::TimedOut => {
+            return Err(io_error(format!(
+                "programme {what}: {error}; time it by hand: greenlift {}",
+                args.join(" ")
+            )));
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
+            return Err(io_error(CutBySignal));
+        }
+        Err(error) => return Err(io_error(error)),
+    };
+    if ran.code != 0 {
+        let line = ran.stderr.lines().next().unwrap_or("no message");
+        return Err(io_error(format!(
+            "programme {what} exited {}: {line}",
+            ran.code
+        )));
+    }
+    serde_json::from_str(ran.stdout.trim())
+        .map_err(|error| io_error(format!("programme {what}: unreadable answer: {error}")))
 }

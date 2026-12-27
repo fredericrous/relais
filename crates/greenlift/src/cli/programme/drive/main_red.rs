@@ -6,8 +6,9 @@
 //! fake `Greenlift`. Every wait of the real reader is bounded in `ci_gh.rs`.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::SystemTime;
 
 use greenlift_programme::programme::drive::{
@@ -16,13 +17,18 @@ use greenlift_programme::programme::drive::{
 use greenlift_programme::programme::gitgate::Gate;
 use greenlift_programme::programme::launch::{self as session, record};
 use greenlift_programme::programme::load::{git_answer, git_output, ProgrammeError};
-use greenlift_programme::programme::main_ci::{read_verdict, repo_key, CacheWrites, Verdict};
+use greenlift_programme::programme::main_ci::{
+    read_verdict_at, repo_key, CacheWrites, RepoRef, Verdict, CACHE_TTL,
+};
+use greenlift_programme::programme::par::par_map;
 
 use super::super::ci_gh::{repo_ref_for, GhCiSource, RepoRefError};
 use super::{alive, run_seen};
 use greenlift_programme::programme::main_ci::CiSource;
 
 mod guard;
+#[cfg(all(test, unix))]
+mod read_tests;
 
 /// A queued marker whose event is not in the store after this long is lost.
 const STALE_QUEUED_SECS: i64 = 60 * 60;
@@ -48,14 +54,25 @@ pub(crate) trait MainCi {
         jobs: &[String],
     ) -> Result<Option<String>, ProgrammeError>;
 
+    /// Reads ahead the verdicts of the repositories at `repo_dirs`, so that
+    /// [`Self::verdict`] answers without waiting on each in turn. A reader
+    /// that keeps nothing has nothing to do.
+    fn read_ahead(&self, _gate: &Gate, _repo_dirs: &[PathBuf], _writes: CacheWrites) {}
+
     /// The file-name stem of the repository's shared `.filed` marker.
     fn repo_key(&self, gate: &Gate, repo_dir: &Path) -> Result<String, ProgrammeError>;
 }
 
-/// The real reader: `gh`, cached under `<state>/orchestrator/main-ci`.
+/// The real reader: `gh`, cached under `<state>/orchestrator/main-ci` and,
+/// for as long as the file would answer, in memory.
 pub(crate) struct GhMainCi {
     source: GhCiSource,
     cache_dir: PathBuf,
+    clock: Box<dyn Fn() -> SystemTime + Send + Sync>,
+    /// Each repository's verdict and when `gh` gave it, by [`repo_key`].
+    remembered: Mutex<BTreeMap<String, (Verdict, u64)>>,
+    /// The repository git named for each directory; never an error.
+    named: Mutex<BTreeMap<PathBuf, RepoRef>>,
 }
 
 impl GhMainCi {
@@ -67,7 +84,53 @@ impl GhMainCi {
                 ..GhCiSource::default()
             },
             cache_dir: state_dir.join("orchestrator").join("main-ci"),
+            clock: Box::new(SystemTime::now),
+            remembered: Mutex::default(),
+            named: Mutex::default(),
         }
+    }
+
+    fn remembered(&self) -> MutexGuard<'_, BTreeMap<String, (Verdict, u64)>> {
+        // An insert is the only write, so a poisoned map is still whole.
+        self.remembered
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// [`repo_ref_for`], asked once per directory.
+    fn repo_of(&self, gate: &Gate, repo_dir: &Path) -> Result<RepoRef, RepoRefError> {
+        // An insert is the only write, so a poisoned map is still whole.
+        let named = || self.named.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(repo) = named().get(repo_dir) {
+            return Ok(repo.clone());
+        }
+        let repo = repo_ref_for(gate, repo_dir)?;
+        named().insert(repo_dir.to_path_buf(), repo.clone());
+        Ok(repo)
+    }
+
+    /// The verdict of `repo`, remembered until [`CACHE_TTL`] after it was
+    /// read. Once a signal is pending no read starts.
+    fn verdict_of(&self, repo: &RepoRef, writes: CacheWrites) -> Verdict {
+        let key = repo_key(repo);
+        let now = (self.clock)();
+        let now_secs = now
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_secs());
+        if let Some((verdict, read_at)) = self.remembered().get(&key) {
+            if *read_at <= now_secs && now_secs - read_at < CACHE_TTL.as_secs() {
+                return verdict.clone();
+            }
+        }
+        if (self.source.interrupted)() {
+            return Verdict::Unknown("interrupted before the read".to_string());
+        }
+        let read = read_verdict_at(&self.source, repo, &self.cache_dir, now, writes);
+        if let Some(read_at) = read.read_at_secs {
+            self.remembered()
+                .insert(key, (read.verdict.clone(), read_at));
+        }
+        read.verdict
     }
 }
 
@@ -127,16 +190,23 @@ fn open_follow_up(
 
 impl MainCi for GhMainCi {
     fn verdict(&self, gate: &Gate, repo_dir: &Path, writes: CacheWrites) -> Verdict {
-        match repo_ref_for(gate, repo_dir) {
+        match self.repo_of(gate, repo_dir) {
             Err(reason) => Verdict::Unknown(reason.to_string()),
-            Ok(repo) => read_verdict(
-                &self.source,
-                &repo,
-                &self.cache_dir,
-                SystemTime::now(),
-                writes,
-            ),
+            Ok(repo) => self.verdict_of(&repo, writes),
         }
+    }
+
+    fn read_ahead(&self, gate: &Gate, repo_dirs: &[PathBuf], writes: CacheWrites) {
+        // A directory git cannot name is left to `verdict`, which says why.
+        // Several maps of one repository name its directory once.
+        let dirs: Vec<&PathBuf> = BTreeSet::from_iter(repo_dirs).into_iter().collect();
+        let repos: BTreeMap<String, RepoRef> = par_map(&dirs, |dir| self.repo_of(gate, dir).ok())
+            .into_iter()
+            .flatten()
+            .map(|repo| (repo_key(&repo), repo))
+            .collect();
+        let repos: Vec<RepoRef> = repos.into_values().collect();
+        par_map(&repos, |repo| self.verdict_of(repo, writes));
     }
 
     fn existing_repair(
@@ -146,7 +216,7 @@ impl MainCi for GhMainCi {
         since: &str,
         jobs: &[String],
     ) -> Result<Option<String>, ProgrammeError> {
-        let repo = match repo_ref_for(gate, repo_dir) {
+        let repo = match self.repo_of(gate, repo_dir) {
             Ok(repo) => repo,
             Err(RepoRefError::NotGitHub(_)) => return Ok(None),
             Err(RepoRefError::Git(error)) => return Err(error),
@@ -171,7 +241,7 @@ impl MainCi for GhMainCi {
     }
 
     fn repo_key(&self, gate: &Gate, repo_dir: &Path) -> Result<String, ProgrammeError> {
-        match repo_ref_for(gate, repo_dir) {
+        match self.repo_of(gate, repo_dir) {
             Ok(repo) => Ok(repo_key(&repo)),
             Err(RepoRefError::NotGitHub(_)) => Ok(repo_dir
                 .file_name()
@@ -410,6 +480,9 @@ mod tests {
         verdicts: RefCell<BTreeMap<String, Verdict>>,
         repair: RefCell<Option<String>>,
         reads: RefCell<Vec<(String, CacheWrites)>>,
+        /// The repositories of each read ahead, and how many verdicts had been
+        /// read before it.
+        ahead: RefCell<Vec<(Vec<String>, usize)>>,
         repair_asks: Cell<usize>,
         /// What git says instead of answering the repair look-up.
         repair_error: Cell<Option<&'static str>>,
@@ -439,6 +512,7 @@ mod tests {
                 verdicts: RefCell::new(BTreeMap::from([("alpha".to_string(), alpha)])),
                 repair: RefCell::new(None),
                 reads: RefCell::new(Vec::new()),
+                ahead: RefCell::new(Vec::new()),
                 repair_asks: Cell::new(0),
                 repair_error: Cell::new(None),
                 key_error: Cell::new(None),
@@ -453,6 +527,15 @@ mod tests {
     }
 
     impl MainCi for FakeCi {
+        fn read_ahead(&self, _: &Gate, repo_dirs: &[PathBuf], _: CacheWrites) {
+            let names = repo_dirs
+                .iter()
+                .map(|dir| dir.file_name().unwrap().to_string_lossy().into_owned());
+            self.ahead
+                .borrow_mut()
+                .push((names.collect(), self.reads.borrow().len()));
+        }
+
         fn verdict(&self, _: &Gate, repo_dir: &Path, writes: CacheWrites) -> Verdict {
             if self.signal_in.get() == Some(SignalIn::Verdict) {
                 self.signalled.set(true);
@@ -797,6 +880,15 @@ mod tests {
     }
 
     #[test]
+    fn a_pass_reads_its_repositories_ahead_of_the_first_verdict() {
+        let mut harness = Harness::new("mr-ahead", Verdict::Green);
+        harness.pass(&["t1", "t2", "t5"], false, 0);
+        let both = vec!["alpha".to_string(), "beta".to_string()];
+        assert_eq!(*harness.ci.ahead.borrow(), [(both, 0)]);
+        assert_eq!(harness.ci.reads.borrow().len(), 2);
+    }
+
+    #[test]
     fn the_guard_off_reads_nothing_and_launches_onto_red() {
         let mut harness = Harness::new("mr-off", red(&[JOB]));
         harness.env = Some("off");
@@ -804,6 +896,7 @@ mod tests {
         harness.pass(&["t1", "t2"], false, 1);
         assert_eq!(done.ready, ["t1", "t2"]);
         assert!(harness.ci.reads.borrow().is_empty());
+        assert!(harness.ci.ahead.borrow().is_empty());
         assert!(harness.jsonl().is_empty());
         let log = harness.pass_log();
         assert_eq!(log.matches("main-red guard off (env)").count(), 1, "{log}");

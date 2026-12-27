@@ -1,15 +1,17 @@
 use super::super::gitgate::Gate;
 use super::super::merge_driver::shell_quote;
 use super::super::model::MAP_FILE;
+use super::super::par::par_map;
 use super::super::repos::{self, Absent, Repos};
 use super::{
     checkout_state, choose, git_failed, git_stdout, is_removed, linked_worktrees, local_slugs,
     main_checkout, may_hold_programmes, origin_view, programme_path, programme_rel, read_error,
     run_git_ended, telling_line, Choice, Found, OriginView, Programme, ProgrammeError, Source,
 };
-use greenlift_core::procs::Ended;
+use greenlift_core::procs::{Ended, ProcessEnd};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// The last path segment of a remote URL, without a trailing `.git`.
 pub(super) fn origin_name(url: &str) -> Option<&str> {
@@ -70,17 +72,25 @@ pub(super) fn read_origins(gate: &Gate, root: &Path) -> Result<Origins, Programm
     }
     checkouts.sort();
     origins.unread.sort();
-    // holds-until: 2027-03-01 — reads stay serial (about 5 s for 78 checkouts on a
-    // loaded host, only when a name has no directory) until one is timed on an
-    // idle host.
-    for checkout in checkouts {
-        let output = run_git_ended(gate, &checkout, |wall| {
-            let mut command = greenlift_core::git::git_command(&checkout);
-            // The git dir is named so that a damaged `.git` never answers
-            // with the origin of a repository around it.
-            command.args(["--git-dir=.git", "remote", "get-url", "origin"]);
-            greenlift_core::procs::run_with_timeout(command, wall, None, super::cancel())
-        })?;
+    let numbered: Vec<(usize, &PathBuf)> = checkouts.iter().enumerate().collect();
+    // Only checkouts after a failed one are left out, so the first failing
+    // path is always among those read.
+    let first_failed = AtomicUsize::new(usize::MAX);
+    let reads = par_map(&numbered, |&(index, checkout)| {
+        if index > first_failed.load(Ordering::SeqCst) {
+            return None;
+        }
+        let read = read_origin(gate, checkout);
+        if read.is_err() {
+            first_failed.fetch_min(index, Ordering::SeqCst);
+        }
+        Some(read)
+    });
+    for (checkout, read) in checkouts.iter().zip(reads) {
+        let Some(read) = read else {
+            break;
+        };
+        let output = read?;
         match output.ended {
             Ended::Exited(0) => {
                 let dir = checkout.file_name().and_then(|n| n.to_str());
@@ -98,7 +108,7 @@ pub(super) fn read_origins(gate: &Gate, root: &Path) -> Result<Origins, Programm
             }
             // No remote of that name.
             Ended::Exited(2) => {}
-            Ended::Exited(_) => {
+            Ended::Exited(_) | Ended::TimedOut | Ended::Cancelled | Ended::Signalled => {
                 let why = telling_line(&output.stderr).unwrap_or_else(|| output.ended.describe());
                 let git_dir = shell_quote(&checkout.join(".git").display().to_string());
                 origins.unread.push(format!(
@@ -107,12 +117,27 @@ pub(super) fn read_origins(gate: &Gate, root: &Path) -> Result<Origins, Programm
                     checkout.display()
                 ));
             }
-            Ended::TimedOut | Ended::Cancelled | Ended::Signalled => {
-                return Err(git_failed(&checkout, &output));
-            }
         }
     }
     Ok(origins)
+}
+
+/// `git remote get-url origin` in `checkout`, run to an exit.
+fn read_origin(gate: &Gate, checkout: &Path) -> Result<ProcessEnd, ProgrammeError> {
+    // The git dir is named so that a damaged `.git` never answers with the
+    // origin of a repository around it.
+    let args = ["--git-dir=.git", "remote", "get-url", "origin"];
+    let output = run_git_ended(gate, checkout, |wall| {
+        #[cfg(test)]
+        let _running = gate.note_spawn(checkout, &args)?;
+        let mut command = greenlift_core::git::git_command(checkout);
+        command.args(args);
+        greenlift_core::procs::run_with_timeout(command, wall, None, super::cancel())
+    })?;
+    match output.ended {
+        Ended::Exited(_) => Ok(output),
+        Ended::TimedOut | Ended::Cancelled | Ended::Signalled => Err(git_failed(checkout, &output)),
+    }
 }
 
 /// What written repository names resolve to under a root.
@@ -509,9 +534,15 @@ pub struct Resolved {
 /// programme, else the files. Local work set aside is named in a note, so
 /// a `check` that passes on origin never hides the edits it did not read.
 pub fn resolve(gate: &Gate, located: &Located) -> Result<Resolved, ProgrammeError> {
-    let (view, note) = origin_view_noted(gate, &located.repo)?;
+    // Neither read holds a permit of the gate while it waits for one.
+    let (view_noted, state) = std::thread::scope(|scope| {
+        let view = super::super::spawn_worker(scope, || origin_view_noted(gate, &located.repo));
+        let state = checkout_state(gate, &located.checkout);
+        (join_scoped(view), state)
+    });
+    let (view, note) = view_noted?;
     let notes: Vec<String> = note.into_iter().collect();
-    let state = checkout_state(gate, &located.checkout)?;
+    let state = state?;
     let choice = choose(
         gate,
         &located.repo,

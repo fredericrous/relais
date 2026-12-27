@@ -1,5 +1,7 @@
 //! Reading or fetching many repositories side by side.
 
+use super::spawn_worker;
+
 /// How many repositories `list` fetches at once.
 pub const PARALLEL: usize = 8;
 
@@ -10,18 +12,24 @@ pub fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec
     let next = std::sync::atomic::AtomicUsize::new(0);
     let results: std::sync::Mutex<Vec<(usize, R)>> = std::sync::Mutex::new(Vec::new());
     std::thread::scope(|scope| {
-        for _ in 0..PARALLEL.min(items.len()) {
-            scope.spawn(|| loop {
-                let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let Some(item) = items.get(index) else {
-                    break;
-                };
-                let mapped = f(item);
-                results
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .push((index, mapped));
-            });
+        let work = || loop {
+            let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let Some(item) = items.get(index) else {
+                break;
+            };
+            let mapped = f(item);
+            results
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push((index, mapped));
+        };
+        let workers: Vec<_> = (0..PARALLEL.min(items.len()))
+            .map(|_| spawn_worker(scope, work))
+            .collect();
+        for worker in workers {
+            worker
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
         }
     });
     let mut results = results
