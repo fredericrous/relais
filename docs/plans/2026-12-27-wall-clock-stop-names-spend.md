@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/wooden-sled-a-host-slot-wait-still-spends-the-run-s-wall-clo
 repos: [relais]
 adrs: []
@@ -110,6 +110,20 @@ No change to any budget's charging, limits, check timeouts or retries, or the
   command with `work` spent says so; a stop after host sleep keeps the spend list. `cargo test` for the touched crates passes.
 
 ## Outcome
+Implemented as planned, plus one wording added at review: a package run's stop
+reads "spent by this package", and the evidence carries `spent_by` (`run` or
+`package`), because a package's list leaves out what earlier packages took.
+
+Observed on 2026-12-27, on the scripted-clock runs of the real engine:
+
+| input | expected | actual |
+| --- | --- | --- |
+| two 120 s setup steps, a 60 s worker, a 120 s check, work limit 400 s | stop line names each part and the longest check, on one line | `spent by the run: checks 2 min, workers 1 min, review 0 min, other 4 min; longest check` `sh -c echo …` `2 min`; `checks_ms` 120000, `workers_ms` 60000, `other_ms` 240000, command cut at 60 characters |
+| a 180 s reviewer, then a failed check | counted under review | `review_ms` 180000 |
+| a gated worker of 180 s | counted under workers | `workers_ms` 180000 |
+| a check queued 30 s or more for a seat, then run | queue time not counted as checks | checks spend 0 |
+| a worker, then a check, queued with work already spent | the line says the wait was not charged | `the work budget is already spent (this wait is not charged to it); still queued for …` at position 1 |
+| a package run out of the root's work budget | scoped to the package | detail contains `spent by this package: ` |
 
 ## Full reviews (reference)
 Round 1 (sonnet): backend 63k/70 s, lang:rust 43k/59 s, tui 44k/41 s, unix 37k/40 s, all
