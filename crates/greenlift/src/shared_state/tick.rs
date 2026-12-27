@@ -333,7 +333,8 @@ impl Abandon {
     }
 }
 
-/// What an abandoned hand-over ends with; its caller no longer listens.
+/// What an abandoned hand-over ends with. Not a [`Handed`]: its caller stopped
+/// listening, so no caller could match on it.
 fn abandoned() -> SharedStateError {
     SharedStateError::Unreachable {
         detail: "the hand-over was abandoned".to_string(),
@@ -392,10 +393,7 @@ pub fn hand_over(state: &dyn SharedState, over: &HandOver<'_>) -> Result<Handed,
     };
     let written = check_and_write(state, over, &lease);
     if let Err(abandoned) = over.abandon.check() {
-        // Silent: the caller has said its line. A release refused because
-        // `withdraw` claimed since is the expected case, and any other
-        // failure leaves a hold that ends by itself.
-        let _ = state.release_ticket(&lease);
+        let _ = state.release_ticket(&lease); // `withdraw` claimed since, or the hold ends by itself
         return Err(abandoned);
     }
     if !matches!(written, Ok(None)) {
@@ -433,8 +431,8 @@ fn check_and_write(
 
 /// Undo what an abandoned [`hand_over`] for `session` may have sent. The claim
 /// comes first: it raises the epoch, so a write under the earlier lease is
-/// refused whenever it arrives. Another holder's ticket is left alone. Prints
-/// nothing.
+/// refused whenever it arrives. Another holder's ticket is left alone. An error
+/// means the row may still name `session`. Prints nothing.
 pub fn withdraw(
     state: &dyn SharedState,
     ticket: &TicketRef,
@@ -445,13 +443,8 @@ pub fn withdraw(
         TicketAnswer::Granted(lease) => lease,
     };
     let cleared = clear_session(state, ticket, &lease, session);
-    let released = match state.release_ticket(&lease) {
-        // The abandoned call's own late claim took the epoch; that call
-        // gives the lease back.
-        Err(SharedStateError::LeaseLost { .. }) => Ok(()),
-        other => other,
-    };
-    cleared.and(released)
+    let _ = state.release_ticket(&lease); // the call's late claim took it, or the hold ends by itself
+    cleared
 }
 
 /// Write the row with no session, when it names `session`.

@@ -134,13 +134,27 @@ way to cancel a thread blocked on a call, hence the flag.
 
 ## Verification results
 
-Observed on 2026-12-27, on `bb426519d4`:
+Observed on 2026-12-27, on the tree of the commit `fix(programme): answer the late hand-over review`:
 
-- The 21 tests of `hold.rs` and the two hand-over tests of `fleet_claim.rs` pass.
-- Seven guards removed one at a time (the three checks, the withdrawal's claim, its clear,
-  its `LeaseLost` rule, the late lease's give-back): each fails at least one test.
-- The full suite has not passed on this tree. relais run `run-6639ed0f59560-824a` ended
-  `budget_exhausted` while it ran, on a loaded host. The output read shows no failing test.
-- After that run the tests' deadline went from 100 ms to 500 ms, by hand.
+- `cargo test -p greenlift --bins -- hold::tests`: 20 passed, five times in a row under
+  `scripts/under-load.sh 24` on 12 threads, 2.9 s at most. `--test fleet_claim`: 13 passed.
+- `cargo clippy --workspace --all-targets -- -D warnings`: exit 0.
+- Each guard removed alone fails a test: the check before the driver's release
+  (`abandoned_in_the_drivers_resume…`), before the claim (`abandoned_after_the_drivers_release…`),
+  before the write (`abandoned_before_the_sessions_claim_lands`), the withdrawal's claim
+  (`abandoned_before_the_row_write_lands…`), its clear (`abandoned_after_the_row_write_landed…`),
+  its release and the late lease's give-back (`a_late_claim_between…`).
+- The primary raises the epoch on every claim, the same holder's too: relais-fabric
+  `crates/primary/src/lib.rs:200` on `origin/main`, read, not run.
+- **Not passed yet:** the full suite. relais run `run-6639ed0f59560-824a` ended
+  `budget_exhausted` while it ran, on a loaded host.
+- The tests use a 500 ms deadline, not the 100 ms Verification names, for a loaded host.
+  The fake also has a hook before the next resume, carried from the plan review.
+
+## Implementation review
+
+- implementation-review: approve-with-changes, 5 findings, all fixed (116k tokens, 83 s).
+- backend: approve-with-changes; `deliberate`: the `eprintln!` in `hand_over_core` has no test, the line itself has (59k, 108 s).
+- lang:rust: approve-with-changes; one fixed, no `Handed::Abandoned` with the reason in its doc (64k, 62 s).
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=c96e93383d66 -->

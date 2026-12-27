@@ -190,7 +190,10 @@ pub(super) fn hand_over_core(
             driver,
             session,
             launched,
-            SHARED_HAND_OVER_DEADLINE,
+            HandOverDeadlines {
+                call: SHARED_HAND_OVER_DEADLINE,
+                withdrawal: SHARED_RELEASE_DEADLINE,
+            },
         )
         .map_err(|failed| {
             if let Some(warning) = failed.warning {
@@ -219,6 +222,13 @@ pub(super) fn hand_over_core(
 /// releases, claims and writes, as a drive's call does.
 const SHARED_HAND_OVER_DEADLINE: Duration = Duration::from_secs(5);
 
+/// How long the launch waits for the hand-over, then for its withdrawal.
+#[derive(Debug, Clone, Copy)]
+struct HandOverDeadlines {
+    call: Duration,
+    withdrawal: Duration,
+}
+
 /// A hand-over that did not come to an answer a launch can follow.
 #[derive(Debug)]
 struct HandOverFailed {
@@ -227,7 +237,7 @@ struct HandOverFailed {
     warning: Option<String>,
 }
 
-/// [`tick::hand_over`] under `deadline`. With no answer the call is told to
+/// [`tick::hand_over`] under its deadline. With no answer the call is told to
 /// stop, and what it may already have sent is withdrawn.
 fn hand_over_shared(
     site: &ClaimSite<'_>,
@@ -235,7 +245,7 @@ fn hand_over_shared(
     driver: &str,
     session: &str,
     launched: Launched,
-    deadline: Duration,
+    deadlines: HandOverDeadlines,
 ) -> Result<Handed, HandOverFailed> {
     let abandon = tick::Abandon::default();
     let flag = abandon.clone();
@@ -245,7 +255,7 @@ fn hand_over_shared(
         driver.to_string(),
         session.to_string(),
     );
-    let answer = within(site.shared, deadline, move |state| {
+    let answer = within(site.shared, deadlines.call, move |state| {
         let over = tick::HandOver {
             ticket: &asked,
             node: &node,
@@ -264,7 +274,7 @@ fn hand_over_shared(
         Err(unanswered) => {
             abandon.raise();
             let why = unanswered.to_string();
-            let warning = withdraw_shared(site, ticket, session, &why);
+            let warning = withdraw_shared(site, ticket, session, &why, deadlines.withdrawal);
             Err(HandOverFailed {
                 error: SharedStateError::Unreachable { detail: why },
                 warning: Some(warning),
@@ -273,15 +283,21 @@ fn hand_over_shared(
     }
 }
 
-/// [`tick::withdraw`] under the release deadline: the line that says what
+/// [`tick::withdraw`] under `deadline`: the line that says what
 /// the abandoned hand-over left.
-fn withdraw_shared(site: &ClaimSite<'_>, ticket: TicketRef, session: &str, why: &str) -> String {
+fn withdraw_shared(
+    site: &ClaimSite<'_>,
+    ticket: TicketRef,
+    session: &str,
+    why: &str,
+    deadline: Duration,
+) -> String {
     let abandoned = format!(
         "greenlift: warning: the hand-over of {} {} {} to {session} was abandoned: {why}",
         site.state.repo, site.state.slug, ticket.id
     );
     let fresh = session.to_string();
-    let answer = within(site.shared, SHARED_RELEASE_DEADLINE, move |state| {
+    let answer = within(site.shared, deadline, move |state| {
         tick::withdraw(state, &ticket, &fresh)
     });
     let failed = match answer {
@@ -818,6 +834,11 @@ mod tests {
         /// The hand-over to `fresh` with a call blocked at `block`, which was
         /// reached before the deadline could pass: the warning.
         fn abandoned(&self, reached: &Receiver<Instant>) -> String {
+            self.abandoned_within(reached, WAIT)
+        }
+
+        /// [`Self::abandoned`], its withdrawal given `withdrawal`.
+        fn abandoned_within(&self, reached: &Receiver<Instant>, withdrawal: Duration) -> String {
             let ticket = shared_ticket(&self.site(), ID).expect("shared");
             let started = Instant::now();
             let failed = hand_over_shared(
@@ -826,7 +847,10 @@ mod tests {
                 "driver",
                 "fresh",
                 Launched::Hand,
-                DEADLINE,
+                HandOverDeadlines {
+                    call: DEADLINE,
+                    withdrawal,
+                },
             )
             .expect_err("no answer");
             let reached = reached.try_recv().expect("the block was reached");
@@ -999,11 +1023,11 @@ mod tests {
             hook(state);
         });
         assert_eq!(
-            at.abandoned(&blocked.reached),
+            at.abandoned_within(&blocked.reached, DEADLINE),
             "greenlift: warning: the hand-over of alpha prog t1 to fresh was abandoned: \
              the shared state did not answer within 500 ms; the row may still name it until \
              this node starts the ticket again: withdrawing it failed: the shared state did \
-             not answer within 3000 ms"
+             not answer within 500 ms"
         );
         withdrawal
             .reached
