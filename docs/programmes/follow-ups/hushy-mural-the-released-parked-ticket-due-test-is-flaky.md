@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -39,3 +39,15 @@ Again on 2026-12-26 in run 51998076691 (dandy-coyote window, #1498), failing at 
   load, or a written account of what was tried.
 - A fix that removes the race. A longer timeout or a retry is not enough.
 - 50 runs in a row pass under load.
+
+## Resolution
+
+gist: the drive dropped a release made in the second the held launch started; PR #1508 keeps it and 50 runs pass under load
+
+The cause and the fix are in
+[the release-second plan](../../plans/2026-12-26-release-second-keeps-release.md):
+launches and releases are dated in whole seconds, so a release made in the
+second the held launch started was dropped. [PR #1508](https://github.com/greenharness/greenlift/pull/1508)
+keeps it (merged as 11aab830a4), and the plan records 50 passing runs under
+load (35, then 15). `test (ubuntu-latest)` reads `success` on main after it.
+Closed by the fold of upper-locket.
