@@ -134,26 +134,31 @@ way to cancel a thread blocked on a call, hence the flag.
 
 ## Verification results
 
-Observed on 2026-12-27, on the tree of the commit `fix(programme): answer the late hand-over review`:
+Observed on 2026-12-27, on the tree of the commit `fix(programme): say a hold the withdrawal left`:
 
-- `cargo test -p greenlift --bins -- hold::tests`: 20 passed, five times in a row under
-  `scripts/under-load.sh 24` on 12 threads, 2.9 s at most. `--test fleet_claim`: 13 passed.
+- `cargo test -p greenlift --bins -- hold::tests`: 21 passed, five times in a row under
+  `scripts/under-load.sh 24` on 12 threads, 3.2 s at most. `--test fleet_claim`: 13 passed.
 - `cargo clippy --workspace --all-targets -- -D warnings`: exit 0.
 - Each guard removed alone fails a test: the check before the driver's release
   (`abandoned_in_the_drivers_resume…`), before the claim (`abandoned_after_the_drivers_release…`),
   before the write (`abandoned_before_the_sessions_claim_lands`), the withdrawal's claim
   (`abandoned_before_the_row_write_lands…`), its clear (`abandoned_after_the_row_write_landed…`),
-  its release and the late lease's give-back (`a_late_claim_between…`).
+  its `LeaseLost` rule and the late lease's give-back (`a_late_claim_between…`).
 - The primary raises the epoch on every claim, the same holder's too: relais-fabric
   `crates/primary/src/lib.rs:200` on `origin/main`, read, not run.
-- **Not passed yet:** the full suite. relais run `run-6639ed0f59560-824a` ended
-  `budget_exhausted` while it ran, on a loaded host.
+- A withdrawal that clears the row but cannot release adds `, but its hold lasts until it
+  expires: <why>` to the first warning (`a_withdrawal_that_cannot_release…`), found by the review.
+- `cargo test --workspace --no-fail-fast`: 5576 passed, 1 failed:
+  `a_check_printing_ten_megabytes_streams…` in `greenlift-verify`, which this branch does not
+  touch. It compares two durations and the load was 12.5; run alone, it passed 5 times of 5.
+- relais run `run-6639ed0f59560-824a` ended `budget_exhausted` during its own full suite; its
+  candidate was applied by hand and then changed by the review.
 - The tests use a 500 ms deadline, not the 100 ms Verification names, for a loaded host.
   The fake also has a hook before the next resume, carried from the plan review.
 
 ## Implementation review
 
-- implementation-review: approve-with-changes, 5 findings, all fixed (116k tokens, 83 s).
+- implementation-review: approve-with-changes, 5 findings, then 1 at the Delta, all fixed (169k tokens, 134 s).
 - backend: approve-with-changes; `deliberate`: the `eprintln!` in `hand_over_core` has no test, the line itself has (59k, 108 s).
 - lang:rust: approve-with-changes; one fixed, no `Handed::Abandoned` with the reason in its doc (64k, 62 s).
 

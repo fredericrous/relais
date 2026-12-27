@@ -301,7 +301,15 @@ fn withdraw_shared(
         tick::withdraw(state, &ticket, &fresh)
     });
     let failed = match answer {
-        Ok(Ok(())) => return format!("{abandoned}; no row names it and nothing was started"),
+        Ok(Ok(left)) => {
+            let hold = match left {
+                tick::Withdrawn::Nothing => String::new(),
+                tick::Withdrawn::Hold(error) => {
+                    format!(", but its hold lasts until it expires: {error}")
+                }
+            };
+            return format!("{abandoned}; no row names it and nothing was started{hold}");
+        }
         Ok(Err(error)) => error.to_string(),
         Err(unanswered) => unanswered.to_string(),
     };
@@ -968,6 +976,27 @@ mod tests {
         at.finish(&blocked);
         assert_eq!(at.holder(), None);
         assert_eq!(at.record().session, None);
+    }
+
+    #[test]
+    fn a_withdrawal_that_cannot_release_says_the_hold_stays() {
+        let at = Fixture::new("abandon-hold");
+        at.claim("driver");
+        let (hook, blocked) = block();
+        at.fake.after_next_fleet_write(move |state| {
+            state.set_releases_fail(Some("no release today"));
+            hook(state);
+        });
+        let warning = at.abandoned(&blocked.reached);
+        let hold = warning.strip_prefix(WITHDRAWN).expect("the row is clear");
+        assert!(
+            hold.starts_with(", but its hold lasts until it expires: "),
+            "{warning}"
+        );
+        assert!(hold.contains("no release today"), "{warning}");
+        at.finish(&blocked);
+        assert_eq!(at.record().session, None);
+        assert_eq!(at.holder(), Some(Principal::operator("fresh")));
     }
 
     #[test]

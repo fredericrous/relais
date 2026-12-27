@@ -429,6 +429,14 @@ fn check_and_write(
     Ok(None)
 }
 
+/// What a [`withdraw`] left. Either way no row names the session.
+#[derive(Debug)]
+pub enum Withdrawn {
+    Nothing,
+    /// The session's hold could not be given back; it ends by itself.
+    Hold(SharedStateError),
+}
+
 /// Undo what an abandoned [`hand_over`] for `session` may have sent. The claim
 /// comes first: it raises the epoch, so a write under the earlier lease is
 /// refused whenever it arrives. Another holder's ticket is left alone. An error
@@ -437,14 +445,20 @@ pub fn withdraw(
     state: &dyn SharedState,
     ticket: &TicketRef,
     session: &str,
-) -> Result<(), SharedStateError> {
+) -> Result<Withdrawn, SharedStateError> {
     let lease = match state.claim_ticket(&ticket.request(session))? {
-        TicketAnswer::NodeDecides | TicketAnswer::Held { .. } => return Ok(()),
+        TicketAnswer::NodeDecides | TicketAnswer::Held { .. } => return Ok(Withdrawn::Nothing),
         TicketAnswer::Granted(lease) => lease,
     };
     let cleared = clear_session(state, ticket, &lease, session);
-    let _ = state.release_ticket(&lease); // the call's late claim took it, or the hold ends by itself
-    cleared
+    let released = state.release_ticket(&lease);
+    cleared?;
+    Ok(match released {
+        // `LeaseLost`: the abandoned call's own late claim took the epoch, and
+        // that call gives the lease back.
+        Ok(()) | Err(SharedStateError::LeaseLost { .. }) => Withdrawn::Nothing,
+        Err(error) => Withdrawn::Hold(error),
+    })
 }
 
 /// Write the row with no session, when it names `session`.

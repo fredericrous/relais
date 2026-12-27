@@ -33,9 +33,10 @@ names the unstarted session, and the pass prints a warning.
   plan [2026-12-27-late-hand-over-writes-nothing](../../plans/2026-12-27-late-hand-over-writes-nothing.md)
   (reviewed, landed). Phase 1's code, tests, `docs/shared-state.md` and release note are
   committed there, and the implementation review ran.
-- **Why held.** The run's work budget ended during the full `cargo test`, on a loaded host;
-  the output read shows no failing test. The targeted tests, also under load, and clippy
-  pass, and each guard removed fails a test (the plan's Verification results).
-- **Next.** Get the full suite green on this tree, then the Resolution with
-  `status = "closed"` and a `gist:` line in place of this section, the plan's closing
-  commit, `amont land`, the pull request and its merge. No design question is open.
+- **Why held.** The run's work budget ended during its full `cargo test`, on a loaded host,
+  and a run that is not accepted holds its ticket. The suite was then run by hand: 5576
+  passed, 1 failed, a timing test of `greenlift-verify` that this branch does not touch and
+  that passes alone (the plan's Verification results). Clippy passes.
+- **Next.** The Resolution with `status = "closed"` and a `gist:` line in place of this
+  section, the plan's closing commit, `amont land`, the pull request and its merge. No design
+  question is open.
