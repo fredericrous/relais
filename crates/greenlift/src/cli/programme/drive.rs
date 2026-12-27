@@ -700,6 +700,9 @@ struct PassDisk {
     /// The tightest free space over the state dir and the repository;
     /// `None` when it could not be read (the budget is then off).
     free: Option<u64>,
+    /// By claim key, the one reading of each repository the start walk judges
+    /// by; empty outside a walk.
+    walk_free: BTreeMap<String, u64>,
     floor: u64,
     /// The directory of the checkouts a ticket names.
     root: PathBuf,

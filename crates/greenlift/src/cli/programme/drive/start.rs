@@ -211,19 +211,6 @@ impl Pass<'_> {
         key
     }
 
-    /// Whether the map's worktree budget still admits a start. `at_first` is the
-    /// budget the walk opened with; it is read again, since another map of
-    /// the repository may have started tickets since.
-    pub(super) fn has_worktree_room(&mut self, at_first: Option<&worktree_budget::Budget>) -> bool {
-        let Some(at_first) = at_first else {
-            return true;
-        };
-        self.disk.own_launched < at_first.allowed
-            && self
-                .worktree_budget()
-                .is_none_or(|budget| budget.allowed > 0)
-    }
-
     /// Records the map's remaining unclaimed ready count as demand. An
     /// interrupted pass records nothing: the earlier, larger want goes stale
     /// by itself.
@@ -290,7 +277,13 @@ impl Pass<'_> {
     }
 
     fn budget_for(&mut self, repo: &str, repo_key: &str) -> Option<worktree_budget::Budget> {
-        let free = self.disk.free?;
+        // A repository with no map in the walk has only this map's reading.
+        let free = self
+            .disk
+            .walk_free
+            .get(repo_key)
+            .copied()
+            .or(self.disk.free)?;
         let footprint = worktree_budget::Footprints::read(&self.state_dir).footprint(repo_key)?;
         let launches = record::launches_dir(&self.state_dir);
         let in_flight = match worktree_budget::in_flight(&launches, repo_key, self.now) {
