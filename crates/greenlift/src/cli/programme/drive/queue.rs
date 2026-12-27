@@ -742,7 +742,7 @@ impl Pass<'_> {
                         elsewhere += 1;
                         for one in &named {
                             if let Some(Some(room)) = left.get_mut(&one.repo_key) {
-                                *room -= 1;
+                                *room = room.saturating_sub(1);
                             }
                         }
                     }
