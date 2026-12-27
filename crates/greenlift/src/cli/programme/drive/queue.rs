@@ -777,7 +777,8 @@ impl Pass<'_> {
     /// The ready tickets the worktree budgets admit: the map's own up to what
     /// its budget allows, and those charged elsewhere while every repository
     /// they name has room left, each counted against it. `taken` is what the
-    /// walk left of each repository it counted.
+    /// walk left of each repository it counted. A ticket this pass started is
+    /// no longer admitted.
     fn admissible(&mut self, budget: Option<&Budget>, taken: &BTreeMap<String, usize>) -> usize {
         let capped = |budget: &Budget| {
             taken
@@ -788,6 +789,9 @@ impl Pass<'_> {
         // The room left per named repository key; `None` when its budget is off.
         let mut left: BTreeMap<String, Option<usize>> = BTreeMap::new();
         for id in self.ready.clone() {
+            if self.report.starts.iter().any(|start| start.id == id) {
+                continue;
+            }
             match self.charged(&id) {
                 Charge::Own => own += 1,
                 Charge::Elsewhere(named) => {
@@ -1855,6 +1859,57 @@ mod tests {
                 ..of_k("q", TWO, &["t2"])
             },
         ]);
+        assert_eq!(*host.launched.borrow(), ["t1", "t2"]);
+        let asked = host.demand.borrow();
+        let last_of_p = asked
+            .iter()
+            .rfind(|args| args.windows(2).any(|pair| pair == ["--dir", "p"]))
+            .expect("asked");
+        assert!(
+            last_of_p.windows(2).any(|pair| pair == ["--ready", "0"]),
+            "{last_of_p:?}"
+        );
+    }
+
+    #[test]
+    fn a_started_ticket_is_not_demand_in_a_map_of_mixed_charges() {
+        let state = budgeted("mixed-demand");
+        let measure = NewMeasure {
+            source: MeasureSource::Reap("prog/p/old".into()),
+            bytes: 7 * GIB,
+        };
+        worktree_budget::record(&state, "j", &[measure], 1).expect("footprint");
+        let host = FakeHost::new(capacity_answer(3));
+        let gate = Gate::new(1);
+        let scene = live(&state, &host);
+        let mut reports = [Report::default(), Report::default()];
+        let [first, second] = &mut reports;
+        // p's t1 is of its repository j; its t3 names the repository k.
+        let mut p = scene.pass(
+            &gate,
+            Map {
+                disk: Some(("j", TWO)),
+                ranks: bumped_at(&[("t1", 1), ("t3", 3)]),
+                ..map("p", MapStatus::Approved, &["t1", "t3"])
+            },
+            first,
+        );
+        p.cluster.tickets.insert(
+            "t3".to_string(),
+            TicketPlace {
+                place: None,
+                repos: Some(vec!["shared".to_string()]),
+            },
+        );
+        let mut q = scene.pass(
+            &gate,
+            Map {
+                ranks: bumped_at(&[("t2", 2)]),
+                ..of_k("q", ONE, &["t2"])
+            },
+            second,
+        );
+        start_in_order(&mut [&mut p, &mut q], &[], &StartSwitch::local(&state));
         assert_eq!(*host.launched.borrow(), ["t1", "t2"]);
         let asked = host.demand.borrow();
         let last_of_p = asked
