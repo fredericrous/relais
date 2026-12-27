@@ -140,8 +140,9 @@ budgets in one walk.
 
 ## Implementation review
 
-- implementation-review (opus): approve-with-changes; all 4 fixed: test failure evidence, sibling demand, plan phase, status. 106k, 56 s.
-- backend (sonnet): approve-with-changes; all 3 fixed: sibling demand, per-key reading test, `holds-until` note. 85k, 75 s.
-- lang:rust (sonnet): approve-with-changes; all 3 fixed: field doc, `left` passed to `close_line`, `limit`. 63k, 32 s.
+- implementation-review (opus): approve-with-changes, three rounds; all fixed but the last, below. Candidates all fine. 67k, 51 s.
+- backend (sonnet): approve after fixes; reading-key test, sibling demand, started-ticket demand, `holds-until` note. 26k, 20 s.
+- lang:rust (sonnet): approve; field doc, `left` passed to `close_line`, `limit`. 27k, 28 s.
+- deliberate (decided-by: agent, ADR-0080): an unconfirmed launch can still count as one of demand until the next pass, as before this branch.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=ac8f7c749df3 -->
