@@ -31,3 +31,14 @@ event key.
 `cargo test -p relais --test fleet_fold` passes: two ticks see one report and
 one fold runs; a folder that stops is replaced; a fold already merged is not
 run again; a ticket held by one tick is not started by the other.
+
+## Note from dark-cliff (2026-12-27)
+
+dark-cliff's prune relies on the fold's `folded` row:
+
+- A `folded` row keeps its report, and a successful report starts with the
+  bare word `DONE`.
+- An old folded row is never rewritten to `DONE`: a re-fold keeps its
+  original date.
+- The live check watches for the first `pruned` audit row and for repeated
+  `57014` (statement timeout) errors.
