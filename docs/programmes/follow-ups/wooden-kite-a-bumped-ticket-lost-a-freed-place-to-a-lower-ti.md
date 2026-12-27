@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 lane = "factory"
 blocked_by = []
 repos = ["relais"]
@@ -69,3 +69,13 @@ All file:line below are in the worktree at origin/main 9038b94ad6.
 
 - The cause of the 2-versus-0 reading is named from data, not from this ticket's inference.
 - A bumped ticket of a repository is never passed over for a lower tier of the same repository because of the repository's budget.
+
+## Resolution
+
+gist: maps of one repository read free disk at their own prepare, tens of seconds apart; the start walk now judges each repository from one reading and one ledger.
+
+- **Cause, from data:** `free`. `in_flight` was 3 for every map at 05:03:16Z and 10:11:59Z: each counted launch record wrote its exit file hours later, so none was stale. The footprint is one store entry per `repo_key`. `events.jsonl` shows the readings moving between two maps' prepares: 52981571584 bytes free for fleet-orchestrator at 04:40:56Z, 56300986368 for follow-ups at 04:41:01Z. `budget=2` against 0 needs at least 10 GiB between the two readings.
+- **Fix:** the walk takes the newest reading of each `repo_key` (the last map prepared) and keeps one ledger for a map's own tickets and for tickets charged from other repositories. A refusal is final for the walk. Bump-wait reasons judge the same ledger.
+- **Limit:** a repository with no map in the walk is still judged by the asking map's reading.
+
+Plan: [One worktree budget per repository and walk](../../plans/2026-12-27-one-budget-per-walk.md).

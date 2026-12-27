@@ -120,4 +120,14 @@ budgets in one walk.
 | `cargo clippy -p greenlift --all-targets -- -D warnings`, `cargo fmt --check` | clean |
 | `greenlift programme drive --all --dry-run` from the built binary | exit 0; a smoke run only (a budget line prints only for a capped map); equal budgets are proven by the first test's `pass.log` `budget=` assertion |
 
-<!-- panel: repos=relais -->
+## Outcome
+
+| check | observed |
+|---|---|
+| new `queue.rs` tests, with `share_readings` and the slot close removed | 4 fail (newest reading x2, closed slot x2); 26 pass |
+| `cargo test -p greenlift programme::drive` | 208 passed |
+| clippy `-D warnings`, `cargo fmt --check` | clean |
+| built `greenlift programme drive --all --dry-run` | exit 0; no capped map, so equal budget lines not exercised |
+| relais run `run-663946b7d7a46-8964` | accepted, full suite |
+
+<!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=ac8f7c749df3 -->
