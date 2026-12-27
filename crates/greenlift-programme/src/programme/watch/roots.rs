@@ -157,25 +157,34 @@ pub struct StuckRelay {
     /// The `next:` line it could not submit.
     pub prompt: String,
     pub cwd: Option<String>,
+    /// The session the relay's `/clear` left the same process under, when
+    /// the failure came after the clear: a log names its arming id, which a
+    /// live process no longer carries once cleared.
+    pub successor: Option<String>,
 }
+
+/// The clear-relay log format whose `successor` this reader knows
+/// (greenbelay `docs/rules.md`, ADR-0088): a line with no version is read as
+/// before, with no `successor`; a line of another version relays nothing.
+const RELAY_LOG_VERSION: u64 = 1;
 
 /// The stuck relay a clear-relay log shows: its last event is a `failure`
 /// that carries a prompt. A later `arm`, `clear`, `submit` or `disarm`
-/// means the relay moved on. Lines that do not parse are skipped.
+/// (`moved-on` included) means the relay moved on. Lines that do not parse
+/// are skipped.
 pub fn stuck(log: &str) -> Option<StuckRelay> {
-    let last = log
-        .lines()
-        .rev()
-        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-        .find(|event| {
-            event
-                .get("event")
-                .and_then(serde_json::Value::as_str)
-                .is_some()
-        })?;
+    let last = last_event(log)?;
     if last.get("event")?.as_str()? != "failure" {
         return None;
     }
+    // A line with no version predates the format and is read as before; one
+    // of a version this reader does not know may mean what it cannot read, so
+    // it relays nothing rather than risk a duplicate of a live session.
+    let versioned = match last.get("v") {
+        None => false,
+        Some(version) if version.as_u64() == Some(RELAY_LOG_VERSION) => true,
+        Some(_) => return None,
+    };
     Some(StuckRelay {
         time_ms: last.get("time")?.as_i64()?,
         prompt: last
@@ -187,7 +196,38 @@ pub fn stuck(log: &str) -> Option<StuckRelay> {
             .get("cwd")
             .and_then(serde_json::Value::as_str)
             .map(str::to_string),
+        successor: last
+            .get("successor")
+            .filter(|_| versioned)
+            .and_then(serde_json::Value::as_str)
+            .filter(|successor| super::is_uuid(successor))
+            .map(str::to_string),
     })
+}
+
+/// The last line of a clear-relay log that names an event.
+fn last_event(log: &str) -> Option<serde_json::Value> {
+    log.lines()
+        .rev()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .find(|event| {
+            event
+                .get("event")
+                .and_then(serde_json::Value::as_str)
+                .is_some()
+        })
+}
+
+/// The version a clear-relay log's last `failure` line carries when this
+/// reader does not know it: [`stuck`] relays nothing for it, and the caller
+/// says so, so a format bump on the writer's side is never silent.
+pub fn unknown_version(log: &str) -> Option<String> {
+    let last = last_event(log)?;
+    if last.get("event")?.as_str()? != "failure" {
+        return None;
+    }
+    let version = last.get("v")?;
+    (version.as_u64() != Some(RELAY_LOG_VERSION)).then(|| version.to_string())
 }
 
 /// Whether a `next:` line resumes a programme's drive
@@ -497,7 +537,8 @@ mod tests {
             Some(StuckRelay {
                 time_ms: 2,
                 prompt: "do x".into(),
-                cwd: Some("/w".into())
+                cwd: Some("/w".into()),
+                successor: None,
             })
         );
         assert_eq!(stuck(&format!("{arm}\n{failure}\n{arm}\n")), None);
@@ -513,6 +554,50 @@ mod tests {
         let no_prompt = r#"{"event":"failure","time":2}"#;
         assert_eq!(stuck(no_prompt), None);
         assert_eq!(stuck(""), None);
+    }
+
+    #[test]
+    fn a_failure_names_its_successor_only_at_the_log_version_and_as_a_uuid() {
+        const NEXT: &str = "0459698b-7a7e-4b36-b465-3056b087efd4";
+        let failure = |extra: &str| {
+            format!(
+                r#"{{"event":"failure","failure":{{"kind":"threw"}},"prompt":"/loop x","time":2{extra}}}"#
+            )
+        };
+        let successor = |line: String| stuck(&line).and_then(|relay| relay.successor);
+        assert_eq!(
+            successor(failure(&format!(r#","v":1,"successor":"{NEXT}""#))).as_deref(),
+            Some(NEXT)
+        );
+        assert_eq!(
+            successor(failure(&format!(r#","successor":"{NEXT}""#))),
+            None,
+            "no version"
+        );
+        assert_eq!(
+            stuck(&failure(&format!(r#","v":2,"successor":"{NEXT}""#))),
+            None,
+            "an unknown version relays nothing"
+        );
+        assert!(
+            stuck(&failure("")).is_some(),
+            "a line with no version is read as before"
+        );
+        assert_eq!(unknown_version(&failure(r#","v":2"#)).as_deref(), Some("2"));
+        assert_eq!(unknown_version(&failure(r#","v":1"#)), None);
+        assert_eq!(unknown_version(&failure("")), None, "no version");
+        assert_eq!(
+            successor(failure(r#","v":1,"successor":"s2""#)),
+            None,
+            "not a uuid"
+        );
+        assert_eq!(successor(failure(r#","v":1"#)), None, "before the clear");
+        let settled = format!(
+            "{}\n{}\n",
+            failure(&format!(r#","v":1,"successor":"{NEXT}""#)),
+            r#"{"v":1,"event":"disarm","cause":"moved-on","time":3}"#
+        );
+        assert_eq!(stuck(&settled), None, "a moved-on disarm settles it");
     }
 
     #[test]

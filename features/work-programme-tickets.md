@@ -286,7 +286,7 @@ code:
 - A background session with no ticket that died mid-turn is resumed at once, after 1 minute and after 5 minutes, then given up once with a command to resume it by hand.
 - A resume that exits non-zero is logged as failed once, by a later tick, with the command to resume it by hand; a driver closed by SIGTERM or SIGHUP is not resumed.
 - A session attached to a terminal is never resumed or restarted by the tick; it is only listed.
-- A stalled clear-relay prompt gets one fresh session, and a background session waiting on a question gets one model run to answer it.
+- A stalled clear-relay prompt gets one fresh session, unless the session it was meant for, or the one its `/clear` left behind (the log's `successor`), is attached to a terminal and alive; a log of a version this greenlift does not read gets none, and the tick says so once. A background session waiting on a question gets one model run to answer it.
 - A held ticket or a given-up session is paged at most once per subject and UTC day, and each kill-switch trip and each held wait once; the digest covers the previous UTC day and is posted once, from 08:00 local time.
 - The webhook address is read only from an owner-only file and never appears in an argument, a log line or output; with no file, nothing is posted.
 - Stopping the orchestrator leaves running sessions and their claims alone, and pages still go out.

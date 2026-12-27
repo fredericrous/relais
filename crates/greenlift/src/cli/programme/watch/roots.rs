@@ -323,7 +323,8 @@ struct Relay {
 
 /// The clear-relay logs written in the last [`roots::RELAY_WINDOW_SECS`]
 /// whose last cycle failed under that age, of a session that is not
-/// attached (unless it is known dead or ended).
+/// attached (unless it is known dead or ended), and whose successor, the
+/// id the relay's `/clear` left the process under, is not either.
 fn stuck_relays(pass: &RootTick<'_>, judged: &[Judged]) -> Vec<Relay> {
     let Ok(home) = greenlift_core::paths::home_dir() else {
         eprintln!("greenlift: no home directory: the clear-relay logs are not read");
@@ -340,6 +341,7 @@ fn stuck_relays(pass: &RootTick<'_>, judged: &[Judged]) -> Vec<Relay> {
         }
     };
     let since = pass.now - roots::RELAY_WINDOW_SECS;
+    let mut unreadable = Vec::new();
     let mut found: Vec<Relay> = entries
         .flatten()
         .filter_map(|entry| {
@@ -361,11 +363,28 @@ fn stuck_relays(pass: &RootTick<'_>, judged: &[Judged]) -> Vec<Relay> {
                 return None;
             }
             // A log being written may not read whole: the next tick reads it.
-            let stuck = roots::stuck(&std::fs::read_to_string(&path).ok()?)?;
+            let log = std::fs::read_to_string(&path).ok()?;
+            if let Some(version) = roots::unknown_version(&log) {
+                unreadable.push(format!(
+                    "skipped relay {session}: its clear-relay log is version {version}, which this greenlift does not read"
+                ));
+                return None;
+            }
+            let stuck = roots::stuck(&log)?;
             (stuck.time_ms / 1000 >= since).then_some(Relay { session, stuck })
         })
-        .filter(|relay| !left_to_the_person(pass, judged, &relay.session))
+        // A /clear gives the live process a new id: the log names the old one,
+        // and `successor` the one it runs under now.
+        .filter(|relay| {
+            !left_to_the_person(pass, judged, &relay.session)
+                && !relay
+                    .stuck
+                    .successor
+                    .as_deref()
+                    .is_some_and(|successor| left_to_the_person(pass, judged, successor))
+        })
         .collect();
+    say_once(pass.state_dir, "relay-version.txt", &unreadable, "");
     found.sort_by_key(|relay| relay.stuck.time_ms);
     found
 }
