@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/eerie-pirate-a-ticket-outside-the-map-s-repository-waits-on-t
 repos: [relais]
 adrs: []

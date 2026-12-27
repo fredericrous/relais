@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 lane = "factory"
 blocked_by = []
 repos = ["relais"]
@@ -61,3 +61,37 @@ allows one, starts that ticket (or the decision says why it must not, and the
 pass log names the cause). When a ticket session's growth in the map's
 repository is the reason to keep the charge, the answer says what that growth
 was for the docs-only cases, measured.
+
+## Resolution
+
+gist: the worktree budget charges a ticket the repositories its `repos` name; when they leave out the map's own repository, the map is not charged, and launch records carry `charged` keys so in-flight counts by them.
+
+1. **Per ticket, not the map's footprint.** A ticket that builds in the map's
+   repository names it (`repos` absent means the map's). A ticket whose
+   `repos` leave it out holds only the launch's checkout and its ticket edit
+   there. Measured in `~/.local/state/relais/orchestrator/sweep.log`
+   (2026-12-26): the relais worktrees of the homelab-only fleet-orchestrator
+   tickets were 31.1 MB (good-moon), 31.1 MB (tough-jar) and 31.3 MB
+   (elated-bridle), against the 8.94 GiB relais footprint charged them. That
+   is 0.3% of it, so it gets no charge of its own; the disk floor still
+   stops every start.
+2. **Gate.** The walk gates an elsewhere ticket on each named repository's
+   budget (`Charge::of`, `budget_key`), and the map's own tickets on the
+   map's, counted by the map's own-charged starts only. A full named
+   repository holds that ticket alone and says `skipped <id>: worktree
+   budget (<name> allows 0); see greenlift programme reap --all --dry-run`.
+   A named repository with no checkout or footprint keeps the ticket charged
+   to the map, so it is never less bounded than today.
+3. **In flight.** f200's question 1 asked for a cap "counted across every map
+   that names the repository"; its Resolution keyed the count by the map's
+   `repo_key`. Now `LaunchRecord.charged` holds the named repositories' claim
+   keys (empty: the record's own key, so old records read as before), written
+   by `programme launch`, and `in_flight` counts a record under them, the
+   newest per (repo_key, slug, ticket).
+4. **Footprint.** No change: an elsewhere session's 31 MB checkout is already
+   dropped by `Footprints::add`'s quarter-of-largest rule at every measuring
+   point.
+5. Published demand counts only the elsewhere tickets their budgets admit;
+   bump waits and `ticket_bump_stuck` name the full repository.
+
+- Plan: `docs/plans/2026-12-27-budget-per-ticket-repos.md`.
