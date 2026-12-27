@@ -150,8 +150,9 @@ pub(super) fn targets(
                 repos.dedup();
                 fetch_all(gate, &repos);
             }
-            let releases = GhReleaseSource::quiet(interrupt_pending);
-            let releases = (!args.dry_run).then_some(&releases as &dyn ReleaseSource);
+            let mut releases = GhReleaseSource::quiet(interrupt_pending);
+            let releases =
+                (!args.dry_run).then_some(&mut releases as &mut (dyn ReleaseSource + Send));
             let wall = OrderingWall {
                 wall,
                 named_root: args.root,

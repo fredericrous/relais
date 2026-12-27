@@ -10,6 +10,9 @@
 //! closure passed to [`Gate::run`] calls `run` or `permit` again: a nested
 //! call would wait on its own permit.
 //!
+//! Gates made by [`Gate::budgeted`] share the permits of the gate they are
+//! made from, so the bound holds over all of them.
+//!
 //! A gate may also hold a budget ([`Gate::budgeted`]): the total time during
 //! which at least one of its processes runs. A caller asks [`Gate::wall`] how
 //! long its process may run, and a budget that ran out is remembered
@@ -41,8 +44,10 @@ pub struct Gate {
     limit: usize,
     /// The busy time all its processes share; `None` for no budget.
     budget: Option<Duration>,
+    /// Shared with every gate [`Gate::budgeted`] makes from this one.
+    permits: Arc<Permits>,
+    /// This gate's own processes, busy time and cut.
     state: Mutex<State>,
-    changed: Condvar,
     /// Whole answers of reads that name git objects by id, which cannot
     /// change, so nothing expires (`load::git_objects` is the one writer
     /// and reader).
@@ -70,13 +75,40 @@ pub(in crate::programme) struct ReadKey {
     pub(in crate::programme) stdin: Option<String>,
 }
 
+/// The permits of a gate and of those made from it.
 #[derive(Debug, Default)]
-struct State {
+struct Permits {
+    held: Mutex<Held>,
+    changed: Condvar,
+}
+
+#[derive(Debug, Default)]
+struct Held {
     /// Permits held.
     running: usize,
-    /// Callers waiting for the gate to drain before their one retry; new
+    /// Callers waiting for the permits to drain before their one retry; new
     /// callers wait behind them, so the drain ends.
     draining: usize,
+    /// The one permit held is a retry's, which nothing joins.
+    alone: bool,
+}
+
+impl Permits {
+    fn lock(&self) -> MutexGuard<'_, Held> {
+        self.held.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn wait<'a>(&self, held: MutexGuard<'a, Held>) -> MutexGuard<'a, Held> {
+        self.changed
+            .wait(held)
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+#[derive(Debug, Default)]
+struct State {
+    /// This gate's processes that run, which alone start and stop `busy`.
+    running: usize,
     busy: Busy,
     cut: Cut,
 }
@@ -97,6 +129,14 @@ impl State {
     fn enter(&mut self, now: Instant) {
         self.running += 1;
         self.busy.start(now);
+    }
+
+    /// One of its processes ended at `now`.
+    fn leave(&mut self, now: Instant) {
+        self.running -= 1;
+        if self.running == 0 {
+            self.busy.stop(now);
+        }
     }
 
     fn mark_cut(&mut self) {
@@ -154,8 +194,8 @@ impl Gate {
         Self {
             limit: limit.max(1),
             budget: None,
+            permits: Arc::new(Permits::default()),
             state: Mutex::new(State::default()),
-            changed: Condvar::new(),
             memo: Arc::new(Mutex::new(HashMap::new())),
             common_dirs: Arc::new(Mutex::new(HashMap::new())),
             #[cfg(test)]
@@ -164,11 +204,12 @@ impl Gate {
     }
 
     /// A new gate of the same limit whose processes share `wall` of busy
-    /// time. It shares no permit with this one, only what it remembers: the
-    /// reads by object id and the git common directories.
+    /// time. It shares this one's permits and what it remembers: the reads by
+    /// object id and the git common directories.
     pub fn budgeted(&self, wall: Duration) -> Self {
         Self {
             budget: Some(wall),
+            permits: Arc::clone(&self.permits),
             memo: Arc::clone(&self.memo),
             common_dirs: Arc::clone(&self.common_dirs),
             ..Self::new(self.limit)
@@ -273,31 +314,38 @@ impl Gate {
     }
 
     /// A permit for one process, held until the guard drops; waits while
-    /// the gate is full or draining.
+    /// the permits are all held or draining.
     pub fn permit(&self) -> Permit<'_> {
-        let mut state = self.lock();
-        while state.running >= self.limit || state.draining > 0 {
-            state = self.wait(state);
+        let mut held = self.permits.lock();
+        while held.running >= self.limit || held.draining > 0 || held.alone {
+            held = self.permits.wait(held);
         }
-        state.enter(Instant::now());
-        Permit { gate: self }
+        self.enter(held)
     }
 
-    /// A permit taken once no other is held. The caller must hold none:
-    /// it waits for every permit to come back. The wait is bounded because
-    /// every holder is: a git call ends within `GIT_TIMEOUT`, a fetch
-    /// within its backstop, so one slow fetch can hold the whole scan
-    /// for up to that backstop while a retry drains. While it waits, new callers
-    /// of [`Gate::permit`] wait behind it, so the drain ends; two callers
-    /// draining at once run one after the other.
+    /// A permit taken once no other is held, by this gate or one that shares
+    /// its permits. The caller must hold none: it waits for every permit to
+    /// come back. The wait is bounded because every holder is: a git call
+    /// ends within `GIT_TIMEOUT`, a fetch within its backstop, so one slow
+    /// fetch can hold the whole scan for up to that backstop while a retry
+    /// drains. While it waits, new callers of [`Gate::permit`] wait behind
+    /// it, so the drain ends; callers draining at once run one after the
+    /// other.
     fn permit_alone(&self) -> Permit<'_> {
-        let mut state = self.lock();
-        state.draining += 1;
-        while state.running > 0 {
-            state = self.wait(state);
+        let mut held = self.permits.lock();
+        held.draining += 1;
+        while held.running > 0 {
+            held = self.permits.wait(held);
         }
-        state.draining -= 1;
-        state.enter(Instant::now());
+        held.draining -= 1;
+        held.alone = true;
+        self.enter(held)
+    }
+
+    fn enter(&self, mut held: MutexGuard<'_, Held>) -> Permit<'_> {
+        held.running += 1;
+        drop(held);
+        self.lock().enter(Instant::now());
         Permit { gate: self }
     }
 
@@ -325,12 +373,6 @@ impl Gate {
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
-
-    fn wait<'a>(&self, state: MutexGuard<'a, State>) -> MutexGuard<'a, State> {
-        self.changed
-            .wait(state)
-            .unwrap_or_else(PoisonError::into_inner)
-    }
 }
 
 /// One running process's place in a [`Gate`], given back on drop, so a
@@ -342,13 +384,13 @@ pub struct Permit<'a> {
 
 impl Drop for Permit<'_> {
     fn drop(&mut self) {
-        let mut state = self.gate.lock();
-        state.running -= 1;
-        if state.running == 0 {
-            state.busy.stop(Instant::now());
-        }
-        drop(state);
-        self.gate.changed.notify_all();
+        self.gate.lock().leave(Instant::now());
+        let mut held = self.gate.permits.lock();
+        held.running -= 1;
+        // A retry's permit is the only one held while it lasts.
+        held.alone = false;
+        drop(held);
+        self.gate.permits.changed.notify_all();
     }
 }
 
@@ -494,7 +536,7 @@ mod tests {
                 // Hold on until the caller drains: its retry must not run
                 // while this permit is held.
                 let deadline = std::time::Instant::now() + Duration::from_secs(30);
-                while gate.lock().draining == 0 {
+                while gate.permits.lock().draining == 0 {
                     assert!(
                         std::time::Instant::now() < deadline,
                         "the caller never drained"
@@ -611,6 +653,105 @@ mod tests {
         gate.note_cut_at("the first");
         gate.note_cut_at("the second");
         assert_eq!(gate.cut_at(), Some("the first"));
+    }
+
+    #[test]
+    fn budgeted_gates_never_hold_more_permits_together_than_the_limit() {
+        let whole = Gate::new(2);
+        let inside = Inside::default();
+        let both_in = Barrier::new(2);
+        std::thread::scope(|scope| {
+            for task in 0..8 {
+                let (gate, inside, both_in) = (whole.budgeted(SECOND), &inside, &both_in);
+                scope.spawn(move || {
+                    let _permit = gate.permit();
+                    inside.enter();
+                    if task < 2 {
+                        both_in.wait();
+                    }
+                    std::thread::yield_now();
+                    inside.leave();
+                });
+            }
+        });
+        assert_eq!(inside.peak.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn a_retry_on_one_budgeted_gate_waits_for_anothers_process() {
+        let whole = Gate::new(4);
+        let (holder, retrier) = (whole.budgeted(SECOND), whole.budgeted(SECOND));
+        let holder_in = Barrier::new(2);
+        let tries = AtomicUsize::new(0);
+        let released = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let _permit = holder.permit();
+                holder_in.wait();
+                let deadline = Instant::now() + 30 * SECOND;
+                while holder.permits.lock().draining == 0 {
+                    assert!(Instant::now() < deadline, "the caller never drained");
+                    std::thread::yield_now();
+                }
+                assert_eq!(tries.load(Ordering::SeqCst), 1, "no retry while held");
+                released.store(true, Ordering::SeqCst);
+            });
+            holder_in.wait();
+            let answer: Result<(), bool> = retrier.run(
+                || {
+                    if tries.fetch_add(1, Ordering::SeqCst) == 1 {
+                        assert!(holder.permits.lock().alone, "another gate could join");
+                    }
+                    Err(released.load(Ordering::SeqCst))
+                },
+                |_| true,
+            );
+            assert_eq!(answer, Err(true), "the retry ran after the release");
+        });
+    }
+
+    #[test]
+    fn two_budgeted_gates_retrying_at_once_both_finish_one_after_the_other() {
+        let whole = Gate::new(4);
+        let inside = Inside::default();
+        let failed_once = Barrier::new(2);
+        std::thread::scope(|scope| {
+            for _ in 0..2 {
+                let gate = whole.budgeted(SECOND);
+                let (inside, failed_once) = (&inside, &failed_once);
+                scope.spawn(move || {
+                    let tries = AtomicUsize::new(0);
+                    let answer = gate.run(
+                        || {
+                            if tries.fetch_add(1, Ordering::SeqCst) == 0 {
+                                failed_once.wait();
+                                return Err(());
+                            }
+                            inside.enter();
+                            std::thread::yield_now();
+                            inside.leave();
+                            Ok(())
+                        },
+                        |()| true,
+                    );
+                    assert_eq!(answer, Ok(()));
+                });
+            }
+        });
+        assert_eq!(inside.peak.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_gates_busy_time_stops_with_its_own_last_process() {
+        let whole = Gate::new(4);
+        let (first, second) = (whole.budgeted(SECOND), whole.budgeted(SECOND));
+        let one = first.permit();
+        let other = second.permit();
+        drop(one);
+        assert!(first.lock().busy.since.is_none());
+        assert!(second.lock().busy.since.is_some());
+        drop(other);
+        assert!(second.lock().busy.since.is_none());
     }
 
     #[test]

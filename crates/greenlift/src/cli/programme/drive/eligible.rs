@@ -11,10 +11,13 @@ use greenlift_programme::programme::drive;
 use greenlift_programme::programme::gitgate::Gate;
 use greenlift_programme::programme::load;
 use greenlift_programme::programme::model::{MapStatus, Status, Ticket, Until};
+use greenlift_programme::programme::par::par_map;
 use greenlift_programme::programme::pause;
 use greenlift_programme::programme::waits::{self, ReleaseSource, Waits};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 pub(super) fn map_file(slug: &str) -> String {
@@ -176,6 +179,7 @@ fn map_order(
     (repo_name, slug): (&str, &str),
     queue: &[greenlift_programme::programme::bumps::Entry],
     (now, today): (i64, chrono::NaiveDate),
+    lines: &mut Vec<String>,
 ) -> (bool, Option<u64>, bool) {
     match programme.standings(gate, Some(store), waits, now) {
         Ok(standings) => {
@@ -212,7 +216,9 @@ fn map_order(
             // A signal stopped the read, or its budget did, which the caller
             // says: neither is the map's standings being unreadable.
             if !error.is_interrupted() && !gate.was_cut() {
-                eprintln!("greenlift: {slug}: standings unread, ordered as not overdue: {error}");
+                lines.push(format!(
+                    "greenlift: {slug}: standings unread, ordered as not overdue: {error}"
+                ));
             }
             (false, None, false)
         }
@@ -258,13 +264,14 @@ fn has_waits(programme: &load::Programme) -> bool {
 /// repository or map that cannot be read is named in the returned
 /// problems, never dropped without a word. With `releases`, the stale
 /// answers of each map's `waits_on` are read first, so that it is ordered
-/// by what is ready now. Each repository's git reads run on their own
-/// budget, out of the round's `wall`: what a budget cut is said in `cut`.
+/// by what is ready now. Repositories are read side by side, each on its own
+/// budget out of the round's `wall`: what a budget cut is said in `cut`.
+/// What is found and said is in path order.
 pub(super) fn eligible(
     gate: &greenlift_programme::programme::gitgate::Gate,
     root: &Path,
     state_dir: &Path,
-    releases: Option<&dyn ReleaseSource>,
+    releases: Option<&mut (dyn ReleaseSource + Send)>,
     wall: OrderingWall<'_>,
 ) -> Result<Eligible, CliError> {
     let repos = load::repositories_with_programmes(root).map_err(programme_error)?;
@@ -275,49 +282,159 @@ pub(super) fn eligible(
             eprintln!("greenlift: bump queue unread, no map ordered first: {error}");
             Vec::new()
         });
-    let mut ordering = RoundReads {
+    let cached = Arc::new(waits::load(&waits::cache_dir(state_dir)));
+    let ordering = RoundReads {
         root,
         state_dir,
-        releases,
+        releases: releases.map(|source| {
+            Mutex::new(Releases {
+                source,
+                answers: Arc::clone(&cached),
+            })
+        }),
+        cached,
         store: claim::Store::in_state_dir(state_dir),
-        waits: waits::load(&waits::cache_dir(state_dir)),
         queue,
         now: now_unix(),
         today: chrono::Local::now().date_naive(),
-        refreshing: Duration::ZERO,
-        found: Eligible::default(),
-        rows: Vec::new(),
     };
-    let started = Instant::now();
-    // holds-until: fewer than three repositories overrun their share in one
-    // round; past that, those after them in path order go unread every round,
-    // and the round would need to rotate the one it starts with.
-    for (index, repo) in repos.iter().enumerate() {
-        let spent = started.elapsed().saturating_sub(ordering.refreshing);
-        let Some(share) = wall.share(spent) else {
-            ordering
-                .found
-                .cut
-                .push(wall.never_read(repos.len() - index));
-            break;
+    let clock = RoundClock::new(&Instant::now);
+    let signalled = || greenlift_core::procs::interrupt::pending().is_some();
+    let mut read = side_by_side(&repos, wall, &clock, &signalled, |repo, share, into| {
+        ordering.read_repository(&clock, &gate.budgeted(share), repo, into)
+    });
+    for line in &read.lines {
+        eprintln!("{line}");
+    }
+    order_rows(&mut read.rows);
+    read.found.targets = read.rows.into_iter().map(|row| row.4).collect();
+    Ok(read.found)
+}
+
+/// What reading repositories found, and the stderr lines to say of it.
+#[derive(Default)]
+struct RepoFound {
+    found: Eligible,
+    rows: Vec<EligibleRow>,
+    lines: Vec<String>,
+}
+
+impl RepoFound {
+    fn append(&mut self, later: RepoFound) {
+        self.found.problems.extend(later.found.problems);
+        self.found.cut.extend(later.found.cut);
+        self.found.skipped.extend(later.found.skipped);
+        self.found.awaited.extend(later.found.awaited);
+        self.found.ready_repos.extend(later.found.ready_repos);
+        self.rows.extend(later.rows);
+        self.lines.extend(later.lines);
+    }
+}
+
+/// What became of one repository's turn.
+enum Turn {
+    Read(Box<RepoFound>),
+    /// The round's wall was spent before it started.
+    Unstarted,
+    /// A signal came before it started.
+    Signalled,
+}
+
+/// Runs `read` over `repos`, several at once, handed out in path order, each
+/// with its share of `wall`; answers in path order.
+fn side_by_side(
+    repos: &[PathBuf],
+    wall: OrderingWall<'_>,
+    clock: &RoundClock<'_>,
+    signalled: &(dyn Fn() -> bool + Sync),
+    read: impl Fn(&Path, Duration, &mut RepoFound) -> RepoRead + Sync,
+) -> RepoFound {
+    let stopped = AtomicBool::new(false);
+    // holds-until: fewer than 24 repositories, three on each of the 8 threads,
+    // overrun their share in one round; past that, those after them in path
+    // order go unread every round, and the round would need to rotate the one
+    // it starts with.
+    let turns = par_map(repos, |repo| {
+        if stopped.load(Ordering::SeqCst) || signalled() {
+            return Turn::Signalled;
+        }
+        let Some(share) = wall.share(clock.spent()) else {
+            return Turn::Unstarted;
         };
-        match ordering.read_repository(&gate.budgeted(share), repo) {
+        let mut one = Box::<RepoFound>::default();
+        match read(repo, share, &mut one) {
             RepoRead::Done => {}
             RepoRead::Cut { what } => {
                 let rest = format!("the rest of {}", repository_name(repo));
-                ordering.found.cut.push(wall.cut_read(what, &rest, share));
+                one.found.cut.push(wall.cut_read(what, &rest, share));
             }
-            RepoRead::Interrupted => break,
+            RepoRead::Interrupted => stopped.store(true, Ordering::SeqCst),
+        }
+        Turn::Read(one)
+    });
+    let mut all = RepoFound::default();
+    let mut unstarted = 0;
+    for turn in turns {
+        match turn {
+            Turn::Read(one) => all.append(*one),
+            Turn::Unstarted => unstarted += 1,
+            Turn::Signalled => {}
         }
     }
-    let RoundReads {
-        mut found,
-        mut rows,
-        ..
-    } = ordering;
-    order_rows(&mut rows);
-    found.targets = rows.into_iter().map(|row| row.4).collect();
-    Ok(found)
+    if unstarted > 0 {
+        all.found.cut.push(wall.never_read(unstarted));
+    }
+    all
+}
+
+/// The round's wall clock, which leaves out the time any refresh runs.
+struct RoundClock<'a> {
+    now: &'a (dyn Fn() -> Instant + Sync),
+    started: Instant,
+    refreshes: Mutex<Refreshes>,
+}
+
+#[derive(Default)]
+struct Refreshes {
+    done: Duration,
+    /// When the one running now began.
+    since: Option<Instant>,
+}
+
+impl<'a> RoundClock<'a> {
+    fn new(now: &'a (dyn Fn() -> Instant + Sync)) -> Self {
+        Self {
+            now,
+            started: now(),
+            refreshes: Mutex::default(),
+        }
+    }
+
+    fn spent(&self) -> Duration {
+        let refreshes = locked(&self.refreshes);
+        let now = (self.now)();
+        let running = refreshes
+            .since
+            .map(|since| now.saturating_duration_since(since));
+        now.saturating_duration_since(self.started)
+            .saturating_sub(refreshes.done + running.unwrap_or_default())
+    }
+
+    /// Runs `refresh` off the wall. The caller holds the releases' lock, so
+    /// one runs at a time.
+    fn refreshing<T>(&self, refresh: impl FnOnce() -> T) -> T {
+        locked(&self.refreshes).since = Some((self.now)());
+        let answer = refresh();
+        let mut refreshes = locked(&self.refreshes);
+        if let Some(since) = refreshes.since.take() {
+            refreshes.done += (self.now)().saturating_duration_since(since);
+        }
+        answer
+    }
+}
+
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn repository_name(repo: &Path) -> String {
@@ -338,28 +455,36 @@ enum RepoRead {
     Interrupted,
 }
 
-/// What the ordering of one round reads each repository with, and what it
-/// has found so far.
+/// The release source and the answers it last left in the cache.
+struct Releases<'a> {
+    source: &'a mut (dyn ReleaseSource + Send),
+    answers: Arc<Waits>,
+}
+
+/// What the ordering of one round reads each repository with.
 struct RoundReads<'a> {
     root: &'a Path,
     state_dir: &'a Path,
-    releases: Option<&'a dyn ReleaseSource>,
+    releases: Option<Mutex<Releases<'a>>>,
+    /// The answers cached when the round began.
+    cached: Arc<Waits>,
     store: claim::Store,
-    waits: Waits,
     queue: Vec<greenlift_programme::programme::bumps::Entry>,
     now: i64,
     today: chrono::NaiveDate,
-    /// The time spent refreshing releases, which the round's wall leaves out.
-    refreshing: Duration,
-    found: Eligible,
-    rows: Vec<EligibleRow>,
 }
 
 impl RoundReads<'_> {
     /// Lists `repo` and reads its maps through `gate`. A cut is judged after
     /// each step by [`Gate::was_cut`], since the reads swallow errors, and
     /// before what the step read is used or said.
-    fn read_repository(&mut self, gate: &Gate, repo: &Path) -> RepoRead {
+    fn read_repository(
+        &self,
+        clock: &RoundClock<'_>,
+        gate: &Gate,
+        repo: &Path,
+        into: &mut RepoFound,
+    ) -> RepoRead {
         let listed = load::programmes_of(gate, repo);
         if matches!(&listed, Err(error) if error.is_interrupted()) {
             return RepoRead::Interrupted;
@@ -372,14 +497,14 @@ impl RoundReads<'_> {
         let listed = match listed {
             Ok(listed) => listed,
             Err(error) => {
-                self.found
+                into.found
                     .problems
                     .push(format!("{}: {error}", repo.display()));
                 return RepoRead::Done;
             }
         };
         if !listed.unreadable.is_empty() {
-            self.found.problems.extend(
+            into.found.problems.extend(
                 listed
                     .notes
                     .iter()
@@ -388,9 +513,9 @@ impl RoundReads<'_> {
         }
         // Skipped for lack of file descriptors: no note says so; the caller
         // prints one summary for them all.
-        self.found.skipped.extend(listed.out_of_files);
+        into.found.skipped.extend(listed.out_of_files);
         for one in listed.found {
-            match self.read_map(gate, &one) {
+            match self.read_map(clock, gate, &one, into) {
                 RepoRead::Done => {}
                 ended @ (RepoRead::Cut { .. } | RepoRead::Interrupted) => return ended,
             }
@@ -398,8 +523,38 @@ impl RoundReads<'_> {
         RepoRead::Done
     }
 
+    /// The answers to order `programme` by, its stale ones read first.
+    fn answers(
+        &self,
+        clock: &RoundClock<'_>,
+        programme: &load::Programme,
+        lines: &mut Vec<String>,
+    ) -> Arc<Waits> {
+        let Some(releases) = self.releases.as_ref().filter(|_| has_waits(programme)) else {
+            return Arc::clone(&self.cached);
+        };
+        let mut releases = locked(releases);
+        clock.refreshing(|| {
+            let source: &dyn ReleaseSource = &*releases.source;
+            lines.extend(releases::refresh_stale(
+                [programme],
+                self.state_dir,
+                source,
+                self.now,
+            ));
+            releases.answers = Arc::new(waits::load(&waits::cache_dir(self.state_dir)));
+        });
+        Arc::clone(&releases.answers)
+    }
+
     /// Reads one map and, when it is driven, gives it its row.
-    fn read_map(&mut self, gate: &Gate, one: &load::Found) -> RepoRead {
+    fn read_map(
+        &self,
+        clock: &RoundClock<'_>,
+        gate: &Gate,
+        one: &load::Found,
+        into: &mut RepoFound,
+    ) -> RepoRead {
         let repo_name = repository_name(&one.repo);
         let cut = || RepoRead::Cut {
             what: format!("{repo_name}/{}", one.slug),
@@ -413,13 +568,12 @@ impl RoundReads<'_> {
         }
         let programme = match loaded {
             Ok((programme, notes)) => {
-                for note in &notes {
-                    eprintln!("greenlift: {note}");
-                }
+                into.lines
+                    .extend(notes.iter().map(|note| format!("greenlift: {note}")));
                 programme
             }
             Err(error) => {
-                self.found
+                into.found
                     .problems
                     .push(format!("{}: {error}", one.dir().display()));
                 return RepoRead::Done;
@@ -435,28 +589,22 @@ impl RoundReads<'_> {
         if gate.was_cut() {
             return cut();
         }
-        if let (Some(source), true) = (self.releases, has_waits(&programme)) {
-            let asked = Instant::now();
-            for failure in releases::refresh_stale([&programme], self.state_dir, source, self.now) {
-                eprintln!("{failure}");
-            }
-            self.waits = waits::load(&waits::cache_dir(self.state_dir));
-            self.refreshing += asked.elapsed();
-        }
+        let answers = self.answers(clock, &programme, &mut into.lines);
         let (overdue, bumped_at, startable) = map_order(
             gate,
             &programme,
-            (&self.store, &self.waits),
+            (&self.store, &answers),
             (&repo_name, &one.slug),
             &self.queue,
             (self.now, self.today),
+            &mut into.lines,
         );
         if gate.was_cut() {
             return cut();
         }
-        self.found.awaited.extend(awaited);
+        into.found.awaited.extend(awaited);
         if startable {
-            self.found.ready_repos.push(one.repo.clone());
+            into.found.ready_repos.push(one.repo.clone());
         }
         let log = drive::programme_dir(self.state_dir, &claim::repo_key(&one.repo), &one.slug)
             .join("pass.log");
@@ -466,7 +614,7 @@ impl RoundReads<'_> {
             .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
             .and_then(|since| i64::try_from(since.as_secs()).ok())
             .unwrap_or(0);
-        self.rows.push((
+        into.rows.push((
             bumped_at.map_or((true, 0), |at| (false, at)),
             !overdue,
             !matches!(status, MapStatus::Approved),
@@ -539,3 +687,6 @@ pub(super) fn spawn_failure_cause(error: &std::io::Error) -> &'static str {
         ""
     }
 }
+
+#[cfg(test)]
+mod tests;
