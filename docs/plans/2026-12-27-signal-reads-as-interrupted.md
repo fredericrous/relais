@@ -138,6 +138,8 @@ Verification where they differ:
   `run-663973466ae23-61b9` failed on one test this diff does not touch,
   `closing_the_terminal_ends_the_viewer_within_a_second`, which passed when
   run alone afterwards. The ticket is held for that run state.
+- Relaunched session, after a rebase onto main: `cargo test -p greenlift
+  --bin greenlift cli::programme::drive` and `--test programme_drive` pass.
 
 ## Full reviews (reference)
 Round 1, all approve-with-changes: backend (2 findings, 77k, 80 s), lang:rust
