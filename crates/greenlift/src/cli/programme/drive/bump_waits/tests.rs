@@ -421,7 +421,7 @@ fn a_failed_cluster_start_leaves_the_budget_streak_as_it_was() {
         pass.cluster = cluster_for_b();
         let day = pass.budget.day.clone();
         pass.events.cluster.failed.insert("b".into(), day);
-        pass.note_walk_end(0, None);
+        pass.note_walk_end(0, None, &BTreeMap::new());
         pass.keep_start("b", Start::Unstarted, StartPlace::Cluster);
     });
     let wait = scene.wait("b").expect("wait");
@@ -441,7 +441,7 @@ fn a_pass_that_counted_no_seats_does_not_blame_the_budget_of_a_cluster_ticket() 
     assert_eq!(wait.refused_since_ms, None);
     scene.judge(&bumped(NONE), |pass| {
         pass.cluster = cluster_for_b();
-        pass.note_walk_end(0, None);
+        pass.note_walk_end(0, None, &BTreeMap::new());
     });
     assert_eq!(scene.reason("b"), Some(Reason::WorktreeBudget));
 }
@@ -535,7 +535,7 @@ fn every_other_reason_is_recorded_by_its_word() {
     }
     assert_eq!(recorded(&|pass| pass.note_scope_tripped()), Reason::Scope);
     for halt in [Halt::Stopped(StoppedBy::Node), Halt::Interrupted] {
-        let word = recorded(&|pass| pass.note_walk_end(0, Some(halt)));
+        let word = recorded(&|pass| pass.note_walk_end(0, Some(halt), &BTreeMap::new()));
         assert_eq!(word, halt.cause().reason);
     }
     assert_eq!(

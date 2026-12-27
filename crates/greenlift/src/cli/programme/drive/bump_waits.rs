@@ -23,8 +23,8 @@ pub(super) struct Seen {
     pub(super) map: Option<Cause>,
     /// How far each bumped ticket's start went, and where it was to run.
     starts: BTreeMap<String, (Start, StartPlace)>,
-    /// What the worktree budget allowed when the walk opened the map.
-    first_allowed: Option<usize>,
+    /// By claim key, what the walk left of each repository's budget.
+    pub(super) ledger_left: BTreeMap<String, usize>,
     /// The cluster seats the walk left; `None` when no walk counted them.
     seats: Option<u32>,
     /// What cut the walk short.
@@ -82,11 +82,13 @@ impl Pass<'_> {
             .insert(id.to_string(), (start, place));
     }
 
-    pub(super) fn note_first_budget(&mut self, budget: Option<&Budget>) {
-        self.report.observed.first_allowed = budget.map(|budget| budget.allowed);
-    }
-
-    pub(super) fn note_walk_end(&mut self, seats: u32, halt: Option<Halt>) {
+    pub(super) fn note_walk_end(
+        &mut self,
+        seats: u32,
+        halt: Option<Halt>,
+        ledger_left: &BTreeMap<String, usize>,
+    ) {
+        self.report.observed.ledger_left.clone_from(ledger_left);
         self.report.observed.seats = Some(seats);
         self.report.observed.halt = halt;
     }
@@ -257,19 +259,20 @@ impl Pass<'_> {
         }
     }
 
-    /// The map's budget, less this map's own starts.
+    /// What `budget` allows, within what the walk left of its repository.
+    fn left_of(&self, budget: &Budget) -> usize {
+        self.report
+            .observed
+            .ledger_left
+            .get(&budget.repo_key)
+            .map_or(budget.allowed, |left| budget.allowed.min(*left))
+    }
+
     fn observe_own_budget(&mut self) -> Observed {
         let Some(budget) = self.worktree_budget() else {
             return Observed::Unread;
         };
-        let started = self.disk.own_launched;
-        let left = self
-            .report
-            .observed
-            .first_allowed
-            .map_or(budget.allowed, |first| {
-                budget.allowed.min(first.saturating_sub(started))
-            });
+        let left = self.left_of(&budget);
         if left == 0 {
             Observed::Refused {
                 repo: budget.repo,
@@ -285,7 +288,7 @@ impl Pass<'_> {
         let mut seen = Observed::Unread;
         for one in named {
             match self.budget_of(&one.name) {
-                Some(budget) if budget.allowed == 0 => {
+                Some(budget) if self.left_of(&budget) == 0 => {
                     return Observed::Refused {
                         repo: budget.repo,
                         left: 0,

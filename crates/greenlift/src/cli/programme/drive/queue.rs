@@ -294,6 +294,7 @@ pub(super) fn start_in_order(
     let Some(peers) = fleet.peer_seats() else {
         return primary_unread(passes);
     };
+    share_readings(passes);
     let lines = ask_maps(passes);
     let Some(mut view) = host_view(passes, &lines, prepared) else {
         for (pass, line) in passes.iter_mut().zip(&lines) {
@@ -311,6 +312,10 @@ pub(super) fn start_in_order(
         .iter()
         .find_map(|line| line.answer.as_ref()?.cluster.as_ref())
         .map_or(0, |cluster| cluster.free);
+    let mut ledger = Ledger::default();
+    for budget in lines.iter().filter_map(|line| line.budget.as_ref()) {
+        ledger.seed(budget);
+    }
     let mut walk = Walk {
         lines,
         room: view.room,
@@ -318,24 +323,38 @@ pub(super) fn start_in_order(
         cluster_starts: 0,
         shut: view.load.shut().is_some(),
         said: Vec::new(),
-        elsewhere: BTreeMap::new(),
+        ledger,
         shared: fleet.shared_host().is_some(),
         peers,
     };
     let halt = walk.start_tickets(passes, switch);
     view.room = walk.room;
+    let left = walk.ledger.left();
     for pass in passes.iter_mut() {
-        pass.note_walk_end(walk.seats, halt);
+        pass.note_walk_end(walk.seats, halt, &left);
     }
     let mut walked = Walked {
         failures: Vec::new(),
         lines: walk.said,
     };
     for (pass, line) in passes.iter_mut().zip(walk.lines) {
-        pass.close_line(&line, &view, halt);
+        pass.close_line(&line, &view, halt, &left);
         walked.failures.push(line.failure);
     }
     walked
+}
+
+/// Gives every pass the walk's one free-space reading of each repository: the
+/// newest readable one, the passes being in prepare order. Maps of one
+/// repository then judge one budget.
+fn share_readings(passes: &mut [&mut Pass<'_>]) {
+    let readings: BTreeMap<String, u64> = passes
+        .iter()
+        .filter_map(|pass| Some((pass.disk.repo_key.clone()?, pass.disk.free?)))
+        .collect();
+    for pass in passes.iter_mut() {
+        pass.disk.walk_free.clone_from(&readings);
+    }
 }
 
 /// Each map's capacity answer, the approved maps first: their answers
@@ -464,21 +483,62 @@ struct Walk {
     shut: bool,
     /// The start lines, each with its map's place.
     said: Vec<(usize, String)>,
-    /// By claim key, the repositories that tickets of another repository's
-    /// map were charged to.
-    elsewhere: BTreeMap<String, Taken>,
+    /// The repositories' budgets, shared by every map.
+    ledger: Ledger,
     /// The command runs under a shared primary.
     shared: bool,
     /// The fresh peers' seats, consumed as tickets are left to them.
     peers: PeerSeats,
 }
 
-/// One named repository's budget over the walk.
+/// By claim key, each repository's budget over the walk, for a map's own
+/// tickets and for those of another repository's map alike.
+#[derive(Default)]
+struct Ledger(BTreeMap<String, Taken>);
+
+/// One repository's budget over the walk.
 struct Taken {
-    /// What it allowed when the walk first read it.
-    first: usize,
-    /// The walk's starts charged to it.
+    /// The starts the walk may make: what the budget allowed when first read,
+    /// lowered to `started` by a refusal.
+    limit: usize,
+    /// The walk's starts on the Mac charged to it.
     started: usize,
+}
+
+impl Ledger {
+    fn seed(&mut self, budget: &Budget) -> &mut Taken {
+        self.0.entry(budget.repo_key.clone()).or_insert(Taken {
+            limit: budget.allowed,
+            started: 0,
+        })
+    }
+
+    /// Whether the repository of `now`, its budget as just read, takes one
+    /// more start. A refusal is final for the walk: a session that ends
+    /// between two tickets must not let a lower one start after a higher one
+    /// was refused.
+    fn admits(&mut self, now: &Budget) -> bool {
+        let taken = self.seed(now);
+        let admits = taken.started < taken.limit && now.allowed > 0;
+        if !admits {
+            taken.limit = taken.started;
+        }
+        admits
+    }
+
+    fn start(&mut self, repo_key: &str) {
+        if let Some(taken) = self.0.get_mut(repo_key) {
+            taken.started += 1;
+        }
+    }
+
+    /// What each repository has left for this walk.
+    fn left(&self) -> BTreeMap<String, usize> {
+        self.0
+            .iter()
+            .map(|(key, taken)| (key.clone(), taken.limit.saturating_sub(taken.started)))
+            .collect()
+    }
 }
 
 impl Walk {
@@ -539,20 +599,23 @@ impl Walk {
                     if line.mac_over.is_some() {
                         return;
                     }
-                    if !pass.has_worktree_room(line.budget.as_ref()) {
+                    // Read again: a start outside the walk counts too.
+                    let budget = pass.worktree_budget().or_else(|| line.budget.clone());
+                    if budget.is_some_and(|budget| !self.ledger.admits(&budget)) {
                         line.mac_over = Some(Cause::new(
                             Reason::WorktreeBudget,
                             "worktree budget full; see greenlift programme reap --all --dry-run",
                         ));
                         return;
                     }
+                    charged.extend(pass.disk.repo_key.clone());
                 }
                 Charge::Elsewhere(named) => {
                     if let Some(full) = self.full_of(pass, &named) {
                         self.hold_for(pass, one, &full);
                         return;
                     }
-                    charged = named;
+                    charged.extend(named.into_iter().map(|one| one.repo_key));
                 }
             }
         }
@@ -564,10 +627,8 @@ impl Walk {
             .saturating_add(1);
         let started = pass.start_candidate(one, &self.room, place, order);
         if matches!(started, Ok(Start::Launched | Start::Unconfirmed)) {
-            for named in &charged {
-                if let Some(taken) = self.elsewhere.get_mut(&named.repo_key) {
-                    taken.started += 1;
-                }
+            for repo_key in &charged {
+                self.ledger.start(repo_key);
             }
         }
         match started {
@@ -604,11 +665,7 @@ impl Walk {
     fn full_of(&mut self, pass: &mut Pass<'_>, named: &[Named]) -> Option<String> {
         named.iter().find_map(|one| {
             let budget = pass.budget_of(&one.name)?;
-            let taken = self.elsewhere.entry(one.repo_key.clone()).or_insert(Taken {
-                first: budget.allowed,
-                started: 0,
-            });
-            (taken.started >= taken.first || budget.allowed == 0).then(|| one.name.clone())
+            (!self.ledger.admits(&budget)).then(|| one.name.clone())
         })
     }
 
@@ -705,8 +762,7 @@ impl Pass<'_> {
         let budget = self.worktree_budget();
         // A map the budget holds back publishes only the demand it can run,
         // so standing maps do not yield places to it (ADR-0021).
-        let admissible = self.admissible(budget.as_ref());
-        self.note_first_budget(budget.as_ref());
+        let admissible = self.admissible(budget.as_ref(), &BTreeMap::new());
         MapLine {
             answer: None,
             budget,
@@ -720,18 +776,28 @@ impl Pass<'_> {
 
     /// The ready tickets the worktree budgets admit: the map's own up to what
     /// its budget allows, and those charged elsewhere while every repository
-    /// they name has room left, each counted against it.
-    fn admissible(&mut self, budget: Option<&Budget>) -> usize {
+    /// they name has room left, each counted against it. `taken` is what the
+    /// walk left of each repository it counted. A ticket this pass started is
+    /// no longer admitted.
+    fn admissible(&mut self, budget: Option<&Budget>, taken: &BTreeMap<String, usize>) -> usize {
+        let capped = |budget: &Budget| {
+            taken
+                .get(&budget.repo_key)
+                .map_or(budget.allowed, |left| budget.allowed.min(*left))
+        };
         let (mut own, mut elsewhere) = (0, 0);
         // The room left per named repository key; `None` when its budget is off.
         let mut left: BTreeMap<String, Option<usize>> = BTreeMap::new();
         for id in self.ready.clone() {
+            if self.report.starts.iter().any(|start| start.id == id) {
+                continue;
+            }
             match self.charged(&id) {
                 Charge::Own => own += 1,
                 Charge::Elsewhere(named) => {
                     for one in &named {
                         if !left.contains_key(&one.repo_key) {
-                            let room = self.budget_of(&one.name).map(|budget| budget.allowed);
+                            let room = self.budget_of(&one.name).map(|budget| capped(&budget));
                             left.insert(one.repo_key.clone(), room);
                         }
                     }
@@ -749,7 +815,7 @@ impl Pass<'_> {
                 }
             }
         }
-        budget.map_or(own, |budget| budget.allowed.min(own)) + elsewhere
+        budget.map_or(own, |budget| capped(budget).min(own)) + elsewhere
     }
 
     /// A cluster start of the ticket failed today, as this node or its row
@@ -818,7 +884,13 @@ impl Pass<'_> {
 
     /// Says what the walk left of this map: the budget's episode, the
     /// capacity line, the demand still waiting and why its tickets wait.
-    fn close_line(&mut self, line: &MapLine, view: &HostView, halt: Option<Halt>) {
+    fn close_line(
+        &mut self,
+        line: &MapLine,
+        view: &HostView,
+        halt: Option<Halt>,
+        left: &BTreeMap<String, usize>,
+    ) {
         if let Some(answer) = &line.answer {
             self.note_budget(line.budget.as_ref(), view.host.free);
             if !self.dry_run {
@@ -834,7 +906,15 @@ impl Pass<'_> {
             let started_here = self.launched.saturating_sub(self.cluster.launched);
             let on_the_mac = line.admissible.saturating_sub(started_here);
             let unstarted = self.ready.len().saturating_sub(self.launched);
-            self.record_demand(on_the_mac.min(unstarted));
+            // A sibling map may have used the rest of the budget.
+            let still = self.admissible(line.budget.as_ref(), left);
+            self.record_demand(on_the_mac.min(unstarted).min(still));
+        } else if line.answer.is_some() && !self.dry_run && self.priority() == Priority::Ticket {
+            // The demand it published may be more than the walk left room for.
+            let still = self.admissible(line.budget.as_ref(), left);
+            if still < line.admissible {
+                self.record_demand(still);
+            }
         }
         let cause = match (line.over.as_ref().or(line.mac_over.as_ref()), halt) {
             (Some(own), _) => own.clone(),
@@ -888,11 +968,16 @@ impl Pass<'_> {
 mod tests {
     use super::super::eligible::io_error;
     use super::super::tests::{capacity_answer, local_fleet};
-    use super::super::{Dues, Greenlift, PassBudget, PassCluster, PassDisk, Ran, Ranks};
+    use super::super::{
+        Dues, Greenlift, PassBudget, PassCluster, PassDisk, Ran, Ranks, TicketPlace,
+    };
     use super::*;
     use greenlift_core::test_support::{short_temp_dir, TempDir};
+    use greenlift_programme::programme::bumps::{Bumps, TicketRef};
     use greenlift_programme::programme::drive::Store;
     use greenlift_programme::programme::gitgate::Gate;
+    use greenlift_programme::programme::launch::record;
+    use greenlift_programme::programme::worktree_budget::{self, MeasureSource, NewMeasure};
     use std::cell::{Cell, RefCell};
     use std::collections::{BTreeMap, BTreeSet};
 
@@ -994,6 +1079,10 @@ mod tests {
         running: &'static [&'static str],
         /// Its ready tickets are eligible for the cluster.
         eligible: bool,
+        /// Its repository's claim key and the free space it read.
+        disk: Option<(&'static str, u64)>,
+        /// The repositories its ready tickets name.
+        names: &'static [&'static str],
     }
 
     fn map(slug: &'static str, status: MapStatus, ready: &'static [&'static str]) -> Map {
@@ -1004,6 +1093,8 @@ mod tests {
             ranks: Ranks::default(),
             running: &[],
             eligible: false,
+            disk: None,
+            names: &[],
         }
     }
 
@@ -1029,7 +1120,11 @@ mod tests {
             tickets: map
                 .ready
                 .iter()
-                .map(|id| (id.to_string(), Default::default()))
+                .map(|id| {
+                    let repos = (!map.names.is_empty())
+                        .then(|| map.names.iter().map(|name| name.to_string()).collect());
+                    (id.to_string(), TicketPlace { place: None, repos })
+                })
                 .collect(),
             ..PassCluster::default()
         }
@@ -1114,7 +1209,14 @@ mod tests {
                 done: BTreeSet::new(),
                 launched: 0,
                 disk_low: None,
-                disk: PassDisk::default(),
+                disk: PassDisk {
+                    repo_key: map.disk.map(|(key, _)| key.to_string()),
+                    free: map.disk.map(|(_, free)| free),
+                    floor: 20 * GIB,
+                    // The checkout `shared` is the repository `k`.
+                    keys: [("shared".to_string(), Some("k".to_string()))].into(),
+                    ..PassDisk::default()
+                },
                 ended: Vec::new(),
                 budget: PassBudget::default(),
                 main_red: None,
@@ -1642,5 +1744,283 @@ mod tests {
             .iter()
             .any(|line| line.starts_with("cluster start failed t1: ")));
         assert_eq!(events(&state)[0]["kind"], "cluster_start_failed");
+    }
+
+    const GIB: u64 = 1024 * 1024 * 1024;
+    /// Free space with room for no worktree of `k`, for one and for two.
+    const NONE: u64 = 21 * GIB;
+    const ONE: u64 = 28 * GIB;
+    const TWO: u64 = 35 * GIB;
+
+    /// A state dir in which a worktree of `k` takes 7 GiB.
+    fn budgeted(tag: &str) -> TempDir {
+        let state = state(tag);
+        let measure = NewMeasure {
+            source: MeasureSource::Reap("prog/p/old".into()),
+            bytes: 7 * GIB,
+        };
+        worktree_budget::record(&state, "k", &[measure], 1).expect("footprint");
+        state
+    }
+
+    /// An approved map of the repository `k` that read `free`.
+    fn of_k(slug: &'static str, free: u64, ready: &'static [&'static str]) -> Map {
+        Map {
+            disk: Some(("k", free)),
+            ..map(slug, MapStatus::Approved, ready)
+        }
+    }
+
+    fn bumped_at(at: &[(&str, u64)]) -> Ranks {
+        Ranks {
+            bumped: at.iter().map(|(id, ms)| (id.to_string(), *ms)).collect(),
+            ..Ranks::default()
+        }
+    }
+
+    fn pass_log_of(state: &Path, slug: &str) -> String {
+        std::fs::read_to_string(state.join(slug).join("pass.log")).expect("pass.log")
+    }
+
+    #[test]
+    fn maps_of_one_repository_judge_the_newest_reading() {
+        let state = budgeted("newest");
+        let host = FakeHost::new(capacity_answer(1));
+        live(&state, &host).walk(vec![
+            Map {
+                ranks: bumped_at(&[("t1", 7)]),
+                ..of_k("p", NONE, &["t1"])
+            },
+            of_k("q", ONE, &["t2"]),
+        ]);
+        assert_eq!(*host.launched.borrow(), ["t1"]);
+        for slug in ["p", "q"] {
+            let log = pass_log_of(&state, slug);
+            assert!(log.contains(" budget=1"), "{slug}: {log}");
+        }
+    }
+
+    #[test]
+    fn a_newest_reading_with_no_room_holds_every_map() {
+        let state = budgeted("newest-full");
+        let host = FakeHost::new(capacity_answer(2));
+        live(&state, &host).walk(vec![
+            Map {
+                ranks: bumped_at(&[("t1", 7)]),
+                ..of_k("p", ONE, &["t1"])
+            },
+            of_k("q", NONE, &["t2"]),
+        ]);
+        assert!(host.launched.borrow().is_empty());
+    }
+
+    #[test]
+    fn maps_of_one_repository_count_their_starts_together() {
+        let state = budgeted("ledger");
+        let host = FakeHost::new(capacity_answer(2));
+        live(&state, &host).walk(vec![of_k("p", ONE, &["t1"]), of_k("q", ONE, &["t2"])]);
+        assert_eq!(*host.launched.borrow(), ["t1"]);
+        // The map that started nothing takes its demand back.
+        let asked = host.demand.borrow();
+        let last = asked.last().expect("asked");
+        assert!(
+            last.windows(2).any(|pair| pair == ["--dir", "q"])
+                && last.windows(2).any(|pair| pair == ["--ready", "0"]),
+            "{last:?}"
+        );
+    }
+
+    #[test]
+    fn a_ticket_charged_elsewhere_and_the_repositorys_own_share_one_budget() {
+        let state = budgeted("shared");
+        let host = FakeHost::new(capacity_answer(2));
+        live(&state, &host).walk(vec![
+            Map {
+                disk: Some(("j", NONE)),
+                names: &["shared"],
+                ..map("p", MapStatus::Approved, &["t1"])
+            },
+            of_k("q", ONE, &["t2"]),
+        ]);
+        assert_eq!(*host.launched.borrow(), ["t1"]);
+    }
+
+    #[test]
+    fn a_map_that_started_one_publishes_no_demand_a_sibling_used_up() {
+        let state = budgeted("demand");
+        let host = FakeHost::new(capacity_answer(3));
+        live(&state, &host).walk(vec![
+            Map {
+                ranks: bumped_at(&[("t1", 1), ("t3", 3)]),
+                ..of_k("p", TWO, &["t1", "t3"])
+            },
+            Map {
+                ranks: bumped_at(&[("t2", 2)]),
+                ..of_k("q", TWO, &["t2"])
+            },
+        ]);
+        assert_eq!(*host.launched.borrow(), ["t1", "t2"]);
+        let asked = host.demand.borrow();
+        let last_of_p = asked
+            .iter()
+            .rfind(|args| args.windows(2).any(|pair| pair == ["--dir", "p"]))
+            .expect("asked");
+        assert!(
+            last_of_p.windows(2).any(|pair| pair == ["--ready", "0"]),
+            "{last_of_p:?}"
+        );
+    }
+
+    #[test]
+    fn a_started_ticket_is_not_demand_in_a_map_of_mixed_charges() {
+        let state = budgeted("mixed-demand");
+        let measure = NewMeasure {
+            source: MeasureSource::Reap("prog/p/old".into()),
+            bytes: 7 * GIB,
+        };
+        worktree_budget::record(&state, "j", &[measure], 1).expect("footprint");
+        let host = FakeHost::new(capacity_answer(3));
+        let gate = Gate::new(1);
+        let scene = live(&state, &host);
+        let mut reports = [Report::default(), Report::default()];
+        let [first, second] = &mut reports;
+        // p's t1 is of its repository j; its t3 names the repository k.
+        let mut p = scene.pass(
+            &gate,
+            Map {
+                disk: Some(("j", TWO)),
+                ranks: bumped_at(&[("t1", 1), ("t3", 3)]),
+                ..map("p", MapStatus::Approved, &["t1", "t3"])
+            },
+            first,
+        );
+        p.cluster.tickets.insert(
+            "t3".to_string(),
+            TicketPlace {
+                place: None,
+                repos: Some(vec!["shared".to_string()]),
+            },
+        );
+        let mut q = scene.pass(
+            &gate,
+            Map {
+                ranks: bumped_at(&[("t2", 2)]),
+                ..of_k("q", ONE, &["t2"])
+            },
+            second,
+        );
+        start_in_order(&mut [&mut p, &mut q], &[], &StartSwitch::local(&state));
+        assert_eq!(*host.launched.borrow(), ["t1", "t2"]);
+        let asked = host.demand.borrow();
+        let last_of_p = asked
+            .iter()
+            .rfind(|args| args.windows(2).any(|pair| pair == ["--dir", "p"]))
+            .expect("asked");
+        assert!(
+            last_of_p.windows(2).any(|pair| pair == ["--ready", "0"]),
+            "{last_of_p:?}"
+        );
+    }
+
+    /// A running launch of another repository's map, charged to `k`.
+    fn outside_launch(ticket: &str) -> record::LaunchRecord {
+        record::LaunchRecord {
+            version: record::RECORD_VERSION,
+            repo: "other".into(),
+            repo_key: "k".into(),
+            slug: "x".into(),
+            ticket: ticket.into(),
+            session: format!("0a000000-0000-4000-8000-00000000000{ticket}"),
+            driver: "d".into(),
+            pid: Some(std::process::id()),
+            started: None,
+            launcher_pid: None,
+            launched_at: 1000,
+            actor: false,
+            resume: None,
+            heartbeat: None,
+            claimed_at: None,
+            cluster: false,
+            charged: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_refused_budget_stays_refused_after_the_outside_sessions_end() {
+        let state = budgeted("closed");
+        let launches = record::launches_dir(&state);
+        let at = launches.clone();
+        let calls = Cell::new(0);
+        let host = FakeHost {
+            after_launch: Box::new(move || {
+                calls.set(calls.get() + 1);
+                match calls.get() {
+                    1 => {
+                        for ticket in ["1", "2"] {
+                            record::write(&at, &outside_launch(ticket)).expect("record");
+                        }
+                    }
+                    _ => std::fs::remove_dir_all(&at).expect("ended"),
+                }
+            }),
+            ..FakeHost::new(capacity_answer(5))
+        };
+        live(&state, &host).walk(vec![
+            Map {
+                ranks: bumped_at(&[("t1", 1), ("t2", 2)]),
+                ..of_k("p", TWO, &["t1", "t2"])
+            },
+            Map {
+                ranks: bumped_at(&[("o1", 3)]),
+                ..map("o", MapStatus::Approved, &["o1"])
+            },
+            Map {
+                ranks: bumped_at(&[("t3", 4)]),
+                ..of_k("q", TWO, &["t3"])
+            },
+        ]);
+        assert!(!launches.exists(), "the outside sessions ended");
+        assert_eq!(*host.launched.borrow(), ["t1", "o1"]);
+    }
+
+    #[test]
+    fn a_closed_budget_stays_closed_when_the_next_read_has_room() {
+        let budget =
+            |free| worktree_budget::Budget::of("alpha", "k", free, 0, Some(1), 0).expect("on");
+        let mut ledger = Ledger::default();
+        assert!(ledger.admits(&budget(2)));
+        ledger.start("k");
+        assert!(!ledger.admits(&budget(0)));
+        assert!(!ledger.admits(&budget(2)));
+        assert_eq!(ledger.left(), [("k".to_string(), 0)].into());
+    }
+
+    #[test]
+    fn a_dry_run_bump_refused_by_a_siblings_start_waits_on_the_budget() {
+        let state = budgeted("dry-budget");
+        let ticket = TicketRef::parse("alpha:q/t2").expect("ticket");
+        Bumps::in_state_dir(&state)
+            .add(&ticket, "person", "first", 7)
+            .expect("bump");
+        let host = FakeHost::new(capacity_answer(2));
+        let scene = Scene {
+            mode: DriveMode::DryRun,
+            ..live(&state, &host)
+        };
+        let gate = Gate::new(1);
+        let (mut first, mut second) = (Report::default(), Report::default());
+        let mut p = scene.pass(&gate, of_k("p", ONE, &["t1"]), &mut first);
+        let mut q = scene.pass(&gate, of_k("q", ONE, &["t2"]), &mut second);
+        start_in_order(&mut [&mut p, &mut q], &[], &StartSwitch::local(&state));
+        q.judge_bumps();
+        drop((p, q));
+        assert!(
+            second
+                .lines
+                .iter()
+                .any(|line| line == "bump waits t2: worktree budget (alpha allows 0)"),
+            "{:?}",
+            second.lines
+        );
     }
 }
