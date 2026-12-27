@@ -91,8 +91,77 @@ pub(super) struct DefaultBranch {
 /// `origin/HEAD` points at, else `origin/main` when it exists.
 /// Each candidate must resolve to a commit: an `origin/HEAD` left dangling by
 /// a renamed upstream branch is skipped, never read.
+/// One `for-each-ref` answers; when it fails (a ref naming a missing
+/// object) or lists a tag, which it does not peel, [`origin_default_by_ref`]
+/// reads the refs one at a time.
 /// Git out of file descriptors is an error, never read as "no such ref".
 pub(super) fn origin_default(
+    gate: &Gate,
+    repo: &Path,
+) -> Result<Option<DefaultBranch>, ProgrammeError> {
+    let listed = answered(git_stdout(
+        gate,
+        repo,
+        &[
+            "for-each-ref",
+            "--format=%(refname)%09%(symref)%09%(objecttype)%09%(objectname)",
+            ORIGIN_HEAD,
+            ORIGIN_MAIN,
+        ],
+    ))?;
+    match listed.as_deref().map(listed_default) {
+        Some(Listed::Commit { name, id }) => Ok(Some(DefaultBranch {
+            name: name.to_string(),
+            id: ObjectId::printed_in(repo, id)?,
+        })),
+        Some(Listed::Neither) => Ok(None),
+        Some(Listed::Tag) | None => origin_default_by_ref(gate, repo),
+    }
+}
+
+const ORIGIN_HEAD: &str = "refs/remotes/origin/HEAD";
+const ORIGIN_MAIN: &str = "refs/remotes/origin/main";
+
+/// What the listing of [`ORIGIN_HEAD`] and [`ORIGIN_MAIN`] says.
+enum Listed<'a> {
+    /// The default branch's short name and the commit it is on.
+    Commit {
+        name: &'a str,
+        id: &'a str,
+    },
+    /// A candidate names a tag, whose commit the listing does not show.
+    Tag,
+    Neither,
+}
+
+/// Reads `<refname>\t<symref>\t<type>\t<id>` lines. Refnames are compared
+/// whole, as a `for-each-ref` pattern also lists the refs under it.
+fn listed_default(listed: &str) -> Listed<'_> {
+    let fields_of = |refname: &str| {
+        listed.lines().find_map(|line| {
+            let mut fields = line.split('\t');
+            if fields.next() != Some(refname) {
+                return None;
+            }
+            Some((fields.next()?, fields.next()?, fields.next()?))
+        })
+    };
+    let head = fields_of(ORIGIN_HEAD)
+        .and_then(|(symref, kind, id)| Some((symref.strip_prefix("refs/remotes/")?, kind, id)));
+    let main = fields_of(ORIGIN_MAIN).map(|(_, kind, id)| ("origin/main", kind, id));
+    for (name, kind, id) in head.into_iter().chain(main) {
+        match kind {
+            "commit" => return Listed::Commit { name, id },
+            "tag" => return Listed::Tag,
+            _ => {}
+        }
+    }
+    Listed::Neither
+}
+
+/// [`origin_default`] by `symbolic-ref` and `rev-parse`, which read each ref
+/// on its own, so one that is broken does not hide the other.
+fn origin_default_by_ref(
     gate: &Gate,
     repo: &Path,
 ) -> Result<Option<DefaultBranch>, ProgrammeError> {
@@ -113,7 +182,7 @@ pub(super) fn origin_default(
     let head = answered(git_stdout(
         gate,
         repo,
-        &["symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"],
+        &["symbolic-ref", "-q", "--short", ORIGIN_HEAD],
     ))?
     .map(|s| s.trim().to_string())
     .filter(|s| !s.is_empty());

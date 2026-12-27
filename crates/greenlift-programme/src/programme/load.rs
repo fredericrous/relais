@@ -583,7 +583,8 @@ impl Programme {
     /// ticket `id` (any case, indented, a quoted key, as the parser reads
     /// them), at the commit the programme was read from, else `HEAD`; a
     /// committed file with no such commit takes its newest commit, and a file
-    /// never committed takes `today`.
+    /// never committed takes `today`. A read at a commit id cannot change,
+    /// so the gate remembers it; `HEAD` is asked every time.
     fn hold_day(
         &self,
         gate: &Gate,
@@ -591,6 +592,7 @@ impl Programme {
         today: chrono::NaiveDate,
     ) -> Result<chrono::NaiveDate, ProgrammeError> {
         let rev = self.rev.as_deref().unwrap_or("HEAD");
+        let commit = self.rev.as_deref().and_then(ObjectId::parse);
         let path = format!("docs/programmes/{}/{id}.md", self.slug);
         let newest = |pattern: Option<&str>| -> Result<Option<chrono::NaiveDate>, ProgrammeError> {
             let mut args = vec!["log", "-1", "--format=%ct"];
@@ -598,7 +600,10 @@ impl Programme {
                 args.extend(["-i", "-E", pattern]);
             }
             args.extend([rev, "--", path.as_str()]);
-            let printed = git_stdout(gate, &self.repo_dir, &args)?;
+            let printed = match &commit {
+                Some(commit) => git_objects(gate, &self.repo_dir, &[commit], &args, None)?,
+                None => git_stdout(gate, &self.repo_dir, &args)?,
+            };
             let printed = printed.trim();
             if printed.is_empty() {
                 return Ok(None);
@@ -1286,6 +1291,151 @@ mod tests {
             matches!(failure.kind, FetchFailureKind::Git(_)),
             "{failure}"
         );
+    }
+
+    #[test]
+    fn the_default_branch_is_asked_in_one_git_call() {
+        let repo = committed_repo("load-default-one-call");
+        publish(&repo);
+        git(
+            &repo,
+            &[
+                "symbolic-ref",
+                "refs/remotes/origin/HEAD",
+                "refs/remotes/origin/main",
+            ],
+        );
+        let gate = Gate::new(4);
+        let branch = origin_default(&gate, &repo)
+            .expect("answered")
+            .expect("a default branch");
+        assert_eq!(branch.name, "origin/main");
+        assert_eq!(branch.id.as_str(), printed(&repo, &["rev-parse", "HEAD"]));
+        assert_eq!(gate.spawned(&["for-each-ref"]), 1);
+        assert_eq!(gate.spawned(&["symbolic-ref"]), 0);
+        assert_eq!(gate.spawned(&["rev-parse"]), 0);
+    }
+
+    /// `origin_default`'s name and commit, read through a fresh gate.
+    fn default_of(repo: &Path) -> Option<(String, String)> {
+        origin_default(&Gate::new(4), repo)
+            .expect("answered")
+            .map(|branch| (branch.name, branch.id.as_str().to_string()))
+    }
+
+    #[test]
+    fn origin_head_counts_only_as_a_symbolic_ref_to_a_commit() {
+        const HEAD_REF: &str = "refs/remotes/origin/HEAD";
+        let repo = committed_repo("load-default-head");
+        publish(&repo);
+        let first = printed(&repo, &["rev-parse", "HEAD"]);
+        git(&repo, &["commit", "-q", "--allow-empty", "-m", "second"]);
+        let second = printed(&repo, &["rev-parse", "HEAD"]);
+        let main = Some(("origin/main".to_string(), first));
+
+        assert_eq!(default_of(&repo), main, "absent");
+        git(&repo, &["update-ref", HEAD_REF, &second]);
+        assert_eq!(default_of(&repo), main, "not symbolic");
+        git(&repo, &["update-ref", "--no-deref", "-d", HEAD_REF]);
+        git(
+            &repo,
+            &["symbolic-ref", HEAD_REF, "refs/remotes/origin/gone"],
+        );
+        assert_eq!(default_of(&repo), main, "dangling");
+        git(&repo, &["update-ref", "refs/remotes/origin/trunk", &second]);
+        git(
+            &repo,
+            &["symbolic-ref", HEAD_REF, "refs/remotes/origin/trunk"],
+        );
+        assert_eq!(
+            default_of(&repo),
+            Some(("origin/trunk".to_string(), second)),
+            "a default branch other than main"
+        );
+    }
+
+    #[test]
+    fn a_ref_under_origin_main_is_not_origin_main() {
+        let repo = committed_repo("load-default-under");
+        git(
+            &repo,
+            &["update-ref", "refs/remotes/origin/main/topic", "HEAD"],
+        );
+        assert_eq!(default_of(&repo), None);
+    }
+
+    #[test]
+    fn an_origin_main_that_is_a_tag_is_read_at_its_commit() {
+        let repo = committed_repo("load-default-tag");
+        git(&repo, &["tag", "-a", "-m", "v", "v1"]);
+        let tag = printed(&repo, &["rev-parse", "refs/tags/v1"]);
+        std::fs::create_dir_all(repo.join(".git/refs/remotes/origin")).expect("dir");
+        std::fs::write(repo.join(".git/refs/remotes/origin/main"), tag).expect("ref");
+        let commit = printed(&repo, &["rev-parse", "HEAD"]);
+        assert_eq!(default_of(&repo), Some(("origin/main".to_string(), commit)));
+    }
+
+    #[test]
+    fn a_ref_naming_a_missing_object_does_not_hide_the_default_branch() {
+        let repo = committed_repo("load-default-missing");
+        git(&repo, &["update-ref", "refs/remotes/origin/trunk", "HEAD"]);
+        git(
+            &repo,
+            &[
+                "symbolic-ref",
+                "refs/remotes/origin/HEAD",
+                "refs/remotes/origin/trunk",
+            ],
+        );
+        std::fs::write(
+            repo.join(".git/refs/remotes/origin/main"),
+            format!("{}\n", "1".repeat(40)),
+        )
+        .expect("a broken ref");
+        let gate = Gate::new(4);
+        let branch = origin_default(&gate, &repo)
+            .expect("answered")
+            .expect("a default branch");
+        assert_eq!(branch.name, "origin/trunk");
+        assert_eq!(gate.spawned(&["symbolic-ref"]), 1, "read one at a time");
+    }
+
+    #[test]
+    fn a_common_directory_is_asked_once_and_not_answered_once_gone() {
+        let repo = committed_repo("load-common-once");
+        let outside = greenlift_core::test_support::short_temp_dir("load-common-gone");
+        let dir = outside.join("linked");
+        git(
+            &repo,
+            &["worktree", "add", "-q", "--detach", &dir.to_string_lossy()],
+        );
+        let gate = Gate::new(4);
+        let first = git_common_dir(&gate, &dir).expect("common dir");
+        let budgeted = gate.budgeted(Duration::from_secs(30));
+        assert_eq!(git_common_dir(&budgeted, &dir).expect("again"), first);
+        assert_eq!(gate.spawned(&["rev-parse"]), 1);
+        assert_eq!(budgeted.spawned(&[]), 0);
+        std::fs::remove_dir_all(&dir).expect("remove");
+        assert!(git_common_dir(&gate, &dir).is_err());
+    }
+
+    #[test]
+    fn a_hold_day_at_a_commit_id_is_logged_once() {
+        let repo = committed_repo("load-hold-once");
+        commit_file(&repo, "docs/programmes/p/map.md", "# P\n", "map");
+        let held = ticket_text("First").replace(
+            "blocked_by = []\n",
+            "blocked_by = []\nheld_until = \"2999-01-01\"\n",
+        );
+        commit_file(&repo, TICKET_FILE, &held, "ticket");
+        let gate = Gate::new(4);
+        let programme = Programme::load_at(&gate, &repo, "p", "HEAD").expect("loaded");
+        let today = chrono::NaiveDate::from_ymd_opt(2000, 1, 1).expect("a day");
+        let day = || programme.hold_day(&gate, "t1", today).expect("a day");
+        let first = day();
+        assert_ne!(first, today, "the commit's day");
+        assert_eq!(day(), first);
+        assert_eq!(gate.spawned(&["log"]), 1);
     }
 
     #[test]

@@ -18,7 +18,7 @@
 use greenlift_core::procs::ProcessEnd;
 use std::collections::HashMap;
 use std::fmt::Write as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -51,6 +51,12 @@ pub struct Gate {
     /// Shared with every gate [`Gate::budgeted`] makes from this one, so a
     /// pass reads from memory what the round's ordering already read.
     memo: Arc<Mutex<HashMap<ReadKey, ProcessEnd>>>,
+    /// The git common directory of each directory asked about, which does
+    /// not move while the directory stands (`load::git_common_dir` is the one
+    /// writer and reader). Shared as `memo` is.
+    // holds-until: a gate outlives one command; then a directory replaced by
+    // another repository's needs its entry dropped.
+    common_dirs: Arc<Mutex<HashMap<PathBuf, PathBuf>>>,
     /// The arguments of each git process a load started, for tests to count.
     #[cfg(test)]
     spawns: Mutex<Vec<Vec<String>>>,
@@ -151,18 +157,20 @@ impl Gate {
             state: Mutex::new(State::default()),
             changed: Condvar::new(),
             memo: Arc::new(Mutex::new(HashMap::new())),
+            common_dirs: Arc::new(Mutex::new(HashMap::new())),
             #[cfg(test)]
             spawns: Mutex::new(Vec::new()),
         }
     }
 
     /// A new gate of the same limit whose processes share `wall` of busy
-    /// time. It shares no permit with this one, only the memo of reads by
-    /// object id, whose answers cannot change.
+    /// time. It shares no permit with this one, only what it remembers: the
+    /// reads by object id and the git common directories.
     pub fn budgeted(&self, wall: Duration) -> Self {
         Self {
             budget: Some(wall),
             memo: Arc::clone(&self.memo),
+            common_dirs: Arc::clone(&self.common_dirs),
             ..Self::new(self.limit)
         }
     }
@@ -225,6 +233,22 @@ impl Gate {
     pub(in crate::programme) fn remember(&self, key: ReadKey, answer: ProcessEnd) {
         let mut memo = self.memo.lock().unwrap_or_else(PoisonError::into_inner);
         memo.insert(key, answer);
+    }
+
+    pub(in crate::programme) fn remembered_common_dir(&self, dir: &Path) -> Option<PathBuf> {
+        let common_dirs = self
+            .common_dirs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        common_dirs.get(dir).cloned()
+    }
+
+    pub(in crate::programme) fn remember_common_dir(&self, dir: PathBuf, common: PathBuf) {
+        let mut common_dirs = self
+            .common_dirs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        common_dirs.insert(dir, common);
     }
 
     #[cfg(test)]

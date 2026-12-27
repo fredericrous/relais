@@ -526,14 +526,20 @@ pub(super) fn run_failed(repo: &Path, error: &RunError) -> ProgrammeError {
 }
 
 /// The absolute git common directory of the repository `dir` belongs to,
-/// which a linked worktree shares with its main checkout.
+/// which a linked worktree shares with its main checkout. `gate` remembers
+/// it, and answers from memory only while `dir` is a directory.
 pub fn git_common_dir(gate: &Gate, dir: &Path) -> Result<PathBuf, ProgrammeError> {
+    if let Some(common) = gate.remembered_common_dir(dir).filter(|_| dir.is_dir()) {
+        return Ok(common);
+    }
     let printed = git_stdout(
         gate,
         dir,
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
     )?;
-    Ok(PathBuf::from(printed.trim()))
+    let common = PathBuf::from(printed.trim());
+    gate.remember_common_dir(dir.to_path_buf(), common.clone());
+    Ok(common)
 }
 
 /// The main checkout of the repository `dir` belongs to: the parent of the
