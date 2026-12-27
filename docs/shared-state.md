@@ -243,8 +243,12 @@ Diagnostics go to stderr, so `--format json` stays one document.
 - **Hand-over.** `programme launch` releases the driver's lease, claims for the
   session, checks the row again and writes node, session, how it was launched
   and `running`. A peer that claims or ran the ticket in between wins, and
-  nothing is started. A primary that does not answer within 5 s starts nothing,
-  and the session's hold is given back.
+  nothing is started. A primary that does not answer within 5 s starts nothing:
+  the launch tells the call to stop, claims the ticket for the session again so
+  that a write already on its way is refused, clears the session from the row if
+  it is there, and says so in one warning. Another holder's ticket is left alone.
+  When the primary answers neither, the warning says the row may still name the
+  session until this node starts the ticket again.
 - **Release.** Every path that deletes a claim file gives the lease back. When
   the primary cannot take it, one warning says the hold ends by itself; when the
   row was to stop naming the session, it also says the ticket stays with this

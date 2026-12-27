@@ -184,7 +184,21 @@ pub(super) fn hand_over_core(
     now: i64,
 ) -> Result<Moved, CliError> {
     if let Some(ticket) = shared_ticket(site, id) {
-        match hand_over_shared(site, ticket, driver, session, launched)? {
+        let handed = hand_over_shared(
+            site,
+            ticket,
+            driver,
+            session,
+            launched,
+            SHARED_HAND_OVER_DEADLINE,
+        )
+        .map_err(|failed| {
+            if let Some(warning) = failed.warning {
+                eprintln!("{warning}");
+            }
+            super::super::ctx::shared_state_error("handing the ticket over", failed.error)
+        })?;
+        match handed {
             Handed::NodeDecides | Handed::Written(_) => {}
             Handed::Held { holder, .. } => {
                 return Ok(Moved::NotMoved(NotMoved::HeldBy(short(&holder.id))))
@@ -205,39 +219,77 @@ pub(super) fn hand_over_core(
 /// releases, claims and writes, as a drive's call does.
 const SHARED_HAND_OVER_DEADLINE: Duration = Duration::from_secs(5);
 
-/// [`tick::hand_over`] under its deadline. With no answer the call may still
-/// take the hold, so it is given back and the row cleared.
+/// A hand-over that did not come to an answer a launch can follow.
+#[derive(Debug)]
+struct HandOverFailed {
+    error: SharedStateError,
+    /// The line to say, when the hand-over was abandoned.
+    warning: Option<String>,
+}
+
+/// [`tick::hand_over`] under `deadline`. With no answer the call is told to
+/// stop, and what it may already have sent is withdrawn.
 fn hand_over_shared(
     site: &ClaimSite<'_>,
     ticket: TicketRef,
     driver: &str,
     session: &str,
     launched: Launched,
-) -> Result<Handed, CliError> {
-    let id = ticket.id.clone();
+    deadline: Duration,
+) -> Result<Handed, HandOverFailed> {
+    let abandon = tick::Abandon::default();
+    let flag = abandon.clone();
+    let asked = ticket.clone();
     let (node, driver, fresh) = (
         site.node.to_string(),
         driver.to_string(),
         session.to_string(),
     );
-    let answer = within(site.shared, SHARED_HAND_OVER_DEADLINE, move |state| {
+    let answer = within(site.shared, deadline, move |state| {
         let over = tick::HandOver {
-            ticket: &ticket,
+            ticket: &asked,
             node: &node,
             driver: &driver,
             session: &fresh,
             launched,
+            abandon: &flag,
         };
         tick::hand_over(state, &over)
     });
-    answer
-        .unwrap_or_else(|unanswered| {
-            drop_shared_hold(site, &id, session, RowChange::ClearSession);
-            Err(SharedStateError::Unreachable {
-                detail: unanswered.to_string(),
+    match answer {
+        Ok(handed) => handed.map_err(|error| HandOverFailed {
+            error,
+            warning: None,
+        }),
+        Err(unanswered) => {
+            abandon.raise();
+            let why = unanswered.to_string();
+            let warning = withdraw_shared(site, ticket, session, &why);
+            Err(HandOverFailed {
+                error: SharedStateError::Unreachable { detail: why },
+                warning: Some(warning),
             })
-        })
-        .map_err(|error| super::super::ctx::shared_state_error("handing the ticket over", error))
+        }
+    }
+}
+
+/// [`tick::withdraw`] under the release deadline: the line that says what
+/// the abandoned hand-over left.
+fn withdraw_shared(site: &ClaimSite<'_>, ticket: TicketRef, session: &str, why: &str) -> String {
+    let abandoned = format!(
+        "greenlift: warning: the hand-over of {} {} {} to {session} was abandoned: {why}",
+        site.state.repo, site.state.slug, ticket.id
+    );
+    let fresh = session.to_string();
+    let answer = within(site.shared, SHARED_RELEASE_DEADLINE, move |state| {
+        tick::withdraw(state, &ticket, &fresh)
+    });
+    let failed = match answer {
+        Ok(Ok(())) => return format!("{abandoned}; no row names it and nothing was started"),
+        Ok(Err(error)) => error.to_string(),
+        Err(unanswered) => unanswered.to_string(),
+    };
+    format!("{abandoned}; the row may still name it until this node starts the ticket again: withdrawing it failed: {failed}")
 }
 
 /// Moves the driver's claim file to `session`.
@@ -421,6 +473,8 @@ pub(super) fn release_claim(
 #[cfg(test)]
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
+    use std::sync::mpsc::{channel, Receiver, Sender};
+    use std::time::Instant;
 
     use greenlift::shared_state::fake::FakeState;
     use greenlift::shared_state::{
@@ -715,6 +769,248 @@ mod tests {
         assert!(warning.contains("it ends by itself"), "{warning}");
         assert!(warning.contains("within 100 ms"), "{warning}");
         drop(sender);
+    }
+
+    /// The hand-over deadline the abandonment tests run under.
+    const DEADLINE: Duration = Duration::from_millis(500);
+    /// The bound on every wait of those tests.
+    const WAIT: Duration = Duration::from_secs(10);
+
+    /// The test's end of one blocked call.
+    struct Block {
+        reached: Receiver<Instant>,
+        go: Sender<()>,
+    }
+
+    /// A hook that says it was reached, then waits to be let go.
+    fn block() -> (impl FnOnce(&FakeState) + Send + 'static, Block) {
+        let (reached_sender, reached) = channel();
+        let (go, gone) = channel::<()>();
+        let hook = move |_: &FakeState| {
+            reached_sender.send(Instant::now()).expect("the test waits");
+            gone.recv_timeout(WAIT).expect("let go");
+        };
+        (hook, Block { reached, go })
+    }
+
+    /// A hook that holds its call until the next release, which lets it go
+    /// and waits for the signal `answered` arms: the call's next step has then
+    /// landed, before that release is judged.
+    fn held_until_the_next_release(
+        answered: fn(&FakeState, Sender<()>),
+    ) -> (impl FnOnce(&FakeState) + Send + 'static, Receiver<Instant>) {
+        let (reached_sender, reached) = channel();
+        let (go, gone) = channel::<()>();
+        let hook = move |state: &FakeState| {
+            let (done, landed) = channel();
+            state.before_next_release(move |state| {
+                answered(state, done);
+                go.send(()).expect("the call waits");
+                landed.recv_timeout(WAIT).expect("the call went on");
+            });
+            reached_sender.send(Instant::now()).expect("the test waits");
+            gone.recv_timeout(WAIT).expect("let go");
+        };
+        (hook, reached)
+    }
+
+    impl Fixture {
+        /// The hand-over to `fresh` with a call blocked at `block`, which was
+        /// reached before the deadline could pass: the warning.
+        fn abandoned(&self, reached: &Receiver<Instant>) -> String {
+            let ticket = shared_ticket(&self.site(), ID).expect("shared");
+            let started = Instant::now();
+            let failed = hand_over_shared(
+                &self.site(),
+                ticket,
+                "driver",
+                "fresh",
+                Launched::Hand,
+                DEADLINE,
+            )
+            .expect_err("no answer");
+            let reached = reached.try_recv().expect("the block was reached");
+            assert!(
+                reached.duration_since(started) < DEADLINE,
+                "reached after the deadline"
+            );
+            assert!(matches!(failed.error, SharedStateError::Unreachable { .. }));
+            failed.warning.expect("a warning")
+        }
+
+        /// Lets the blocked call go and waits for its thread to end.
+        fn finish(&self, block: &Block) {
+            block.go.send(()).expect("still blocked");
+            self.ended();
+        }
+
+        /// Waits for every thread that holds the state to end.
+        fn ended(&self) {
+            let started = Instant::now();
+            while Arc::strong_count(&self.shared) > 1 {
+                assert!(started.elapsed() < WAIT, "the call never ended");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+
+        fn holder(&self) -> Option<Principal> {
+            self.row().hold.map(|hold| hold.holder)
+        }
+
+        fn named_session(&self) -> Option<String> {
+            self.row()
+                .written
+                .and_then(|written| written.record.session)
+        }
+    }
+
+    const WITHDRAWN: &str = "greenlift: warning: the hand-over of alpha prog t1 to fresh was \
+         abandoned: the shared state did not answer within 500 ms; no row names it and \
+         nothing was started";
+
+    #[test]
+    fn abandoned_in_the_drivers_resume_leaves_the_driver_its_ticket() {
+        let at = Fixture::new("abandon-resume");
+        at.claim("driver");
+        let (hook, blocked) = block();
+        at.fake.before_next_resume(hook);
+        assert_eq!(at.abandoned(&blocked.reached), WITHDRAWN);
+        at.finish(&blocked);
+        assert_eq!(at.holder(), Some(Principal::operator("driver")));
+        assert_eq!(at.named_session(), None);
+    }
+
+    #[test]
+    fn abandoned_before_the_drivers_release_lands() {
+        let at = Fixture::new("abandon-release");
+        at.claim("driver");
+        let (hook, blocked) = block();
+        at.fake.before_next_release(hook);
+        assert_eq!(at.abandoned(&blocked.reached), WITHDRAWN);
+        assert_eq!(at.holder(), Some(Principal::operator("driver")));
+        at.finish(&blocked);
+        assert_eq!(at.holder(), None);
+        assert_eq!(at.named_session(), None);
+    }
+
+    #[test]
+    fn abandoned_after_the_drivers_release_claims_nothing() {
+        let at = Fixture::new("abandon-released");
+        at.claim("driver");
+        let (hook, blocked) = block();
+        at.fake.after_next_release(hook);
+        assert_eq!(at.abandoned(&blocked.reached), WITHDRAWN);
+        let epoch = at.row().epoch;
+        at.finish(&blocked);
+        assert_eq!(at.row().epoch, epoch, "no claim after the abandonment");
+        assert_eq!(at.holder(), None);
+        assert_eq!(at.named_session(), None);
+    }
+
+    #[test]
+    fn abandoned_before_the_sessions_claim_lands() {
+        let at = Fixture::new("abandon-claim");
+        at.claim("driver");
+        let (hook, blocked) = block();
+        at.fake.before_next_claim(hook);
+        assert_eq!(at.abandoned(&blocked.reached), WITHDRAWN);
+        at.finish(&blocked);
+        assert_eq!(at.holder(), None);
+        assert_eq!(at.named_session(), None);
+    }
+
+    #[test]
+    fn abandoned_before_the_row_write_lands_the_write_is_refused() {
+        let at = Fixture::new("abandon-write");
+        at.claim("driver");
+        let (hook, reached) = held_until_the_next_release(|state, done| {
+            state.after_next_fleet_write(move |_| done.send(()).expect("the release waits"));
+        });
+        at.fake.before_next_fleet_write(hook);
+        assert_eq!(at.abandoned(&reached), WITHDRAWN);
+        at.ended();
+        assert_eq!(at.holder(), None);
+        assert_eq!(at.row().written, None);
+    }
+
+    #[test]
+    fn abandoned_after_the_row_write_landed_the_session_is_cleared() {
+        let at = Fixture::new("abandon-written");
+        at.claim("driver");
+        let (hook, blocked) = block();
+        at.fake.after_next_fleet_write(hook);
+        assert_eq!(at.abandoned(&blocked.reached), WITHDRAWN);
+        assert_eq!(at.record().session, None, "cleared by the withdrawal");
+        at.finish(&blocked);
+        assert_eq!(at.holder(), None);
+        assert_eq!(at.record().session, None);
+    }
+
+    #[test]
+    fn a_late_claim_between_the_withdrawals_claim_and_release_is_done() {
+        let at = Fixture::new("abandon-between");
+        at.claim("driver");
+        let (hook, reached) = held_until_the_next_release(|state, done| {
+            state.after_next_release(move |_| done.send(()).expect("the release waits"));
+        });
+        at.fake.before_next_claim(hook);
+        assert_eq!(at.abandoned(&reached), WITHDRAWN);
+        at.ended();
+        assert_eq!(at.holder(), None);
+        assert_eq!(at.named_session(), None);
+    }
+
+    #[test]
+    fn a_peer_that_claims_before_the_withdrawal_keeps_its_hold_and_row() {
+        let at = Fixture::new("abandon-peer");
+        at.claim("driver");
+        let (hook, blocked) = block();
+        at.fake.after_next_release(move |state| {
+            let TicketAnswer::Granted(lease) = state.claim_ticket(&peer_request()).expect("peer")
+            else {
+                panic!("the peer is granted");
+            };
+            let record = FleetRecord {
+                node: "homelab".into(),
+                session: Some("peer".into()),
+                launched: Launched::Tick,
+                state: RowState::Running,
+                report: None,
+                attempts: 0,
+                cluster_failed_on: None,
+            };
+            state.write_fleet_row(&lease, &record).expect("write");
+            hook(state);
+        });
+        assert_eq!(at.abandoned(&blocked.reached), WITHDRAWN);
+        at.finish(&blocked);
+        assert_eq!(at.holder(), Some(Principal::operator("peer")));
+        assert_eq!(at.named_session().as_deref(), Some("peer"));
+    }
+
+    #[test]
+    fn a_primary_that_answers_nothing_leaves_the_row_in_doubt() {
+        let at = Fixture::new("abandon-silent");
+        at.claim("driver");
+        let (hook, blocked) = block();
+        let (withdrawal_hook, withdrawal) = block();
+        at.fake.before_next_claim(move |state| {
+            state.before_next_claim(withdrawal_hook);
+            hook(state);
+        });
+        assert_eq!(
+            at.abandoned(&blocked.reached),
+            "greenlift: warning: the hand-over of alpha prog t1 to fresh was abandoned: \
+             the shared state did not answer within 500 ms; the row may still name it until \
+             this node starts the ticket again: withdrawing it failed: the shared state did \
+             not answer within 3000 ms"
+        );
+        withdrawal
+            .reached
+            .try_recv()
+            .expect("the withdrawal was blocked");
+        withdrawal.go.send(()).expect("still blocked");
+        at.finish(&blocked);
     }
 
     #[test]

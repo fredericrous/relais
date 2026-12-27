@@ -11,6 +11,8 @@
 //! so a caller bounds any of them with [`super::node::within`].
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use greenlift_programme::programme::claim::Contest;
 use greenlift_programme::programme::place;
@@ -313,6 +315,31 @@ fn give_back_lease(state: &dyn SharedState, lease: &LeaseToken) {
     give_back(&lease.resource.to_string(), state.release_ticket(lease));
 }
 
+/// Raised by a caller that stopped waiting for its [`hand_over`], which then
+/// changes nothing it has not sent yet. Clones share one flag.
+#[derive(Debug, Clone, Default)]
+pub struct Abandon(Arc<AtomicBool>);
+
+impl Abandon {
+    pub fn raise(&self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+
+    fn check(&self) -> Result<(), SharedStateError> {
+        if self.0.load(Ordering::SeqCst) {
+            return Err(abandoned());
+        }
+        Ok(())
+    }
+}
+
+/// What an abandoned hand-over ends with; its caller no longer listens.
+fn abandoned() -> SharedStateError {
+    SharedStateError::Unreachable {
+        detail: "the hand-over was abandoned".to_string(),
+    }
+}
+
 /// The hand-over of a ticket from the driver that claimed it to the session
 /// about to be launched.
 #[derive(Debug, Clone, Copy)]
@@ -324,6 +351,7 @@ pub struct HandOver<'a> {
     /// The session about to be launched.
     pub session: &'a str,
     pub launched: Launched,
+    pub abandon: &'a Abandon,
 }
 
 /// What a hand-over came to. Only [`Handed::Written`] and
@@ -344,22 +372,32 @@ pub enum Handed {
 
 /// Release the driver's lease, claim for the session, check the row and
 /// write it: the primary never moves a live hold. A failed check or write
-/// gives the session's lease back, so that nothing is spawned.
+/// gives the session's lease back, so that nothing is spawned. Abandoned, it
+/// stops before its next change and prints nothing.
 pub fn hand_over(state: &dyn SharedState, over: &HandOver<'_>) -> Result<Handed, SharedStateError> {
     let Shared::Shared(row) = read_row(state, over.ticket)? else {
         return Ok(Handed::NodeDecides);
     };
     if let Some(row) = &row {
         if let Some(lease) = lease_of(state, row, over.driver)? {
+            over.abandon.check()?;
             state.release_ticket(&lease)?;
         }
     }
+    over.abandon.check()?;
     let lease = match state.claim_ticket(&over.ticket.request(over.session))? {
         TicketAnswer::NodeDecides => return Ok(Handed::NodeDecides),
         TicketAnswer::Held { holder, age_secs } => return Ok(Handed::Held { holder, age_secs }),
         TicketAnswer::Granted(lease) => lease,
     };
     let written = check_and_write(state, over, &lease);
+    if let Err(abandoned) = over.abandon.check() {
+        // Silent: the caller has said its line. A release refused because
+        // `withdraw` claimed since is the expected case, and any other
+        // failure leaves a hold that ends by itself.
+        let _ = state.release_ticket(&lease);
+        return Err(abandoned);
+    }
     if !matches!(written, Ok(None)) {
         give_back_lease(state, &lease);
     }
@@ -388,8 +426,52 @@ fn check_and_write(
         return Ok(elsewhere);
     }
     let record = running_record(row.as_ref(), over.node, over.session, over.launched);
+    over.abandon.check()?;
     state.write_fleet_row(lease, &record)?;
     Ok(None)
+}
+
+/// Undo what an abandoned [`hand_over`] for `session` may have sent. The claim
+/// comes first: it raises the epoch, so a write under the earlier lease is
+/// refused whenever it arrives. Another holder's ticket is left alone. Prints
+/// nothing.
+pub fn withdraw(
+    state: &dyn SharedState,
+    ticket: &TicketRef,
+    session: &str,
+) -> Result<(), SharedStateError> {
+    let lease = match state.claim_ticket(&ticket.request(session))? {
+        TicketAnswer::NodeDecides | TicketAnswer::Held { .. } => return Ok(()),
+        TicketAnswer::Granted(lease) => lease,
+    };
+    let cleared = clear_session(state, ticket, &lease, session);
+    let released = match state.release_ticket(&lease) {
+        // The abandoned call's own late claim took the epoch; that call
+        // gives the lease back.
+        Err(SharedStateError::LeaseLost { .. }) => Ok(()),
+        other => other,
+    };
+    cleared.and(released)
+}
+
+/// Write the row with no session, when it names `session`.
+fn clear_session(
+    state: &dyn SharedState,
+    ticket: &TicketRef,
+    lease: &LeaseToken,
+    session: &str,
+) -> Result<(), SharedStateError> {
+    let Shared::Shared(Some(row)) = read_row(state, ticket)? else {
+        return Ok(());
+    };
+    let Some(mut record) = row.written.map(|written| written.record) else {
+        return Ok(());
+    };
+    if record.session.as_deref() == Some(session) {
+        record.session = None;
+        state.write_fleet_row(lease, &record)?;
+    }
+    Ok(())
 }
 
 /// What a release writes on the row before the lease goes back.

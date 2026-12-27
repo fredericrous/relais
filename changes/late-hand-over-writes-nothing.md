@@ -1,0 +1,1 @@
+A ticket hand-over that the shared primary does not answer within 5 s no longer leaves a row naming a session that never ran. `programme launch` stops the call, withdraws what it may already have sent and prints one `was abandoned` warning; when the primary answers neither, the warning says the row may still name the session until this node starts the ticket again.
