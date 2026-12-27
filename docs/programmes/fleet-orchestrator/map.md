@@ -285,7 +285,12 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   [tough-jar](tough-jar-the-homelab-tick-has-an-operator-identity-on-the.md), the
   homelab tick's operator identity, and
   [dark-cliff](dark-cliff-the-primary-prunes-fleet-rows-and-audit-past-1-m.md),
-  pruning the rows),
+  pruning the rows (closed, PR #1535; its leftovers:
+  [square-torch](square-torch-the-primary-keeps-a-retention-rule-for-audit-row.md),
+  [unbent-moth](unbent-moth-relais-primary-resolves-on-the-mac-through-the-s.md),
+  [famed-cup](famed-cup-the-primary-s-containers-take-one-lock-around-th.md),
+  [ample-crate](ample-crate-the-prune-deletes-in-bounded-batches-when-a-back.md) and
+  [oaten-fort](oaten-fort-prune-wording-in-the-test-comment-and-shared-sta.md))),
   [homey-quill](homey-quill-each-tick-claims-a-ticket-on-the-primary-before.md)
   (closed, PR #1491; its leftovers, before any node goes `external`:
   [fine-armor](fine-armor-a-hand-over-past-its-deadline-writes-no-row.md),
