@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/tough-jar-the-homelab-tick-has-an-operator-identity-on-the
 repos: [relais, relais-fabric, homelab]
 adrs: [ADR-0122]
@@ -95,17 +95,17 @@ pod's own projected token.
 
 ## Phases
 
-- [ ] Phase 1 (relais): this plan, then the ticket's Resolution
+- [x] Phase 1 (relais): this plan, then the ticket's Resolution
   (`docs/programmes/fleet-orchestrator/tough-jar-the-homelab-tick-has-an-operator-identity-on-the.md`),
   which names the tick's settings for zigzag-horse: the ServiceAccount, the
   projected volume, `RELAIS_PRIMARY_URL` and `RELAIS_PRIMARY_TOKEN_FILE`.
-- [ ] Phase 2 (relais-fabric): operator ServiceAccounts on the bearer path:
+- [x] Phase 2 (relais-fabric): operator ServiceAccounts on the bearer path:
   `crates/primary/src/auth.rs`, `crates/primary/tests/auth.rs`,
   `crates/primary/tests/fleet.rs`, `crates/primary/src/http.rs` (the refusal line), `README.md` (the caller section), the doc comments in
   `crates/primary/src/main.rs` and `auth.rs`, `FABRIC_N`
   (2 → 3, which releases `v0.124.0+fabric.3`). Merged with CI green, then the
   build's `main-<sha7>` digest is read from the registry.
-- [ ] Phase 3 (homelab): `kubernetes/homelab/tenants/relais-namespace.yaml`
+- [x] Phase 3 (homelab): `kubernetes/homelab/tenants/relais-namespace.yaml`
   (the `relais-tick` ServiceAccount, and the namespace comment that says no pod
   runs there),
   `kubernetes/homelab/apps/relais-primary/operators.txt` (its row),
@@ -113,7 +113,7 @@ pod's own projected token.
   pinned to phase 2's digest), and the check
   `scripts/relais-primary/tick-identity-check.sh`. Merged, reconciled, then
   the live check below.
-- [ ] Phase 4 (relais): the live check's output goes in the ticket's
+- [x] Phase 4 (relais): the live check's output goes in the ticket's
   Resolution
   (`docs/programmes/fleet-orchestrator/tough-jar-the-homelab-tick-has-an-operator-identity-on-the.md`),
   and this plan closes (`docs/plans/2026-12-26-homelab-tick-operator-identity.md`).
