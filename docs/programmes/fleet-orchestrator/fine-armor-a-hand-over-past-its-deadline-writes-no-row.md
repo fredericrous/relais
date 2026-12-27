@@ -27,13 +27,14 @@ names the unstarted session, and the pass prints a warning.
 
 ## Resolution
 
-gist: A hand-over past its deadline leaves no row naming the unstarted session, and the launch prints one `was abandoned` warning.
+gist: A hand-over past its deadline is withdrawn, so no row names the unstarted session; when the primary does not answer the withdrawal either, the launch's warning says the row may still name it.
 
-The launch that stops waiting raises a flag the call reads before each step, then withdraws:
+The launch that stops waiting raises a flag the call reads before each change it makes, then withdraws:
 it claims the ticket again for the same session, which raises the epoch and makes a write
-already sent stale, clears the row if it names the session, and releases. When the primary
-answers neither call, the warning says the row may still name the session until this node
-starts the ticket again.
+already sent stale, clears the row if it names the session, and releases. One
+`was abandoned` warning says what is left: a failed release, that the hold lasts until it
+expires; a withdrawal that failed or had no answer, that the row may still name the session
+until this node starts the ticket again.
 
 - Code: `Abandon` and `withdraw` in `crates/greenlift/src/shared_state/tick.rs`,
   `hand_over_shared` in `crates/greenlift/src/cli/programme/hold.rs`.
