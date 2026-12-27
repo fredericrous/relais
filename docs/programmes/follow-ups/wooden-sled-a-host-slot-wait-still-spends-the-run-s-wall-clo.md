@@ -64,3 +64,16 @@ wait time, read from the run's events and the ledger. If a wait was charged to
 host-slot line past its `work` limit does not stop on `wall_clock`. If not
 (reading 2), the `wall_clock` stop detail names what spent the work, with a
 test.
+
+## Handoff
+
+2026-12-27, held: `run-66394514d3280-7f43` ended `budget_exhausted` (`wall_clock`)
+just after its last check. Every check in it, `pre-commit-cargo-test` included,
+exited 0 on the candidate (about 1750 s of the 3600 s was the worker).
+
+- Measured: reading 2 of the question. No host-slot wait was charged to `work`;
+  the split of both held runs is in
+  `docs/plans/2026-12-27-wall-clock-stop-names-spend.md`.
+- On this branch: the plan (panel done) and the run's candidate (Phases 1 and 2).
+- Left: implementation review, the plan's phase boxes and verification record,
+  this ticket's Resolution (Phase 3), PR and merge.

@@ -70,6 +70,18 @@ pub(crate) fn overrun_reason(over: Duration) -> String {
     )
 }
 
+/// The `admission_queue_ended` reason of a wait a spent budget ended:
+/// `held` says what still holds the command. A spent work budget is named
+/// first, since the wait was not charged to it.
+pub fn queue_ended_reason(exhausted: Exhausted, held: String) -> String {
+    match exhausted {
+        Exhausted::Work => {
+            format!("the work budget is already spent (this wait is not charged to it); {held}")
+        }
+        Exhausted::Total | Exhausted::AdmissionWait | Exhausted::DiskWait => held,
+    }
+}
+
 /// How often a queued command says it is still queued.
 pub const ANNOUNCE_EVERY: Duration = Duration::from_secs(30);
 
@@ -1470,7 +1482,7 @@ impl<'q> Queue<'q> {
         sleeper: &dyn Sleeper,
     ) -> Result<(), LeaseStop> {
         if let Some(exhausted) = self.charging(holding.kind(), holding.bound()).tick() {
-            let reason = match &holding {
+            let held = match &holding {
                 Holding::Slot {
                     class, position, ..
                 } => format!("still queued for {class} at position {position}"),
@@ -1483,7 +1495,7 @@ impl<'q> Queue<'q> {
             };
             self.admission.events.emit(Event::Decision {
                 what: "admission_queue_ended".into(),
-                reason,
+                reason: queue_ended_reason(exhausted, held),
             });
             return Err(LeaseStop::Exhausted(exhausted));
         }

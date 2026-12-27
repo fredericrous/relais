@@ -1292,9 +1292,13 @@ impl<'a> RunEngine<'a> {
                     suspended_ms: inherited,
                 } => {
                     let suspended_ms = inherited.saturating_add(self.budgets.suspended_ms());
+                    let spent = self.budgets.work_spend();
                     self.stop(
                         budget,
-                        Observation::LimitReached(Limit::WallClock { suspended_ms }),
+                        Observation::LimitReached(Limit::WallClock {
+                            suspended_ms,
+                            spent,
+                        }),
                     )
                 }
             },

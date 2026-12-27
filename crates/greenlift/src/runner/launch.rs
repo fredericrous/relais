@@ -7,7 +7,10 @@ use super::{
     Refusal, ReleaseWriteOutcome, ResourceClass, RunEngine, RunError, Terminal, UsageEvent,
     WaitKind, WriteLeaseOutcome, ADMISSION_POLL, HEARTBEAT_FAILURES_ALLOWED,
 };
+use crate::runner::AgentKind;
 use greenlift_admission::admission::LifecycleOutcome;
+use greenlift_policy::policy::{Exhausted, Spender};
+use greenlift_verify::verify::queue_ended_reason;
 
 impl<'a> RunEngine<'a> {
     /// Marks a dispatch row `native_run`, with the agent once one is bound:
@@ -157,7 +160,10 @@ impl<'a> RunEngine<'a> {
             Some(&self.config.session_id),
         )?;
         let Some(gate) = self.config.gate else {
-            return Ok(match self.config.backend.launch(&spec) {
+            let spending = spender(spec.agent).map(|spender| self.budgets.spending(spender));
+            let launched = self.config.backend.launch(&spec);
+            drop(spending);
+            return Ok(match launched {
                 Ok(result) => Ok(result),
                 Err(e) => {
                     Err(self.block(Reason::BlockedPreflight, e.block_code(), e.to_string())?)
@@ -225,9 +231,17 @@ impl<'a> RunEngine<'a> {
                         // request the coordinator still holds expires
                         // with the queue entry it never granted.
                         let _ = gate.withdraw(&spec.dispatch_id);
+                        let held = match exhausted {
+                            Exhausted::Work => {
+                                format!("still queued for model_work at position {position}")
+                            }
+                            Exhausted::Total | Exhausted::AdmissionWait | Exhausted::DiskWait => {
+                                format!("still queued at position {position}")
+                            }
+                        };
                         self.events.emit(Event::Decision {
                             what: "admission_queue_ended".into(),
-                            reason: format!("still queued at position {position}"),
+                            reason: queue_ended_reason(exhausted, held),
                         });
                         return Ok(Err(self.end_on_exhausted(exhausted, budget, candidate)?));
                     }
@@ -271,7 +285,7 @@ impl<'a> RunEngine<'a> {
         // worker: a reviewer keeps its `REVIEW_MIN_WALL` floor, which may
         // run past the total by design (review/engine.rs). The ungated path
         // above never queues, so it needs no cut.
-        if spec.agent == crate::runner::AgentKind::Worker {
+        if spec.agent == AgentKind::Worker {
             spec.wall_timeout = spec
                 .wall_timeout
                 .min(self.budgets.total_remaining())
@@ -371,7 +385,9 @@ impl<'a> RunEngine<'a> {
                     std::thread::sleep(Duration::from_millis(20));
                 }
             });
+            let spending = spender(spec.agent).map(|spender| self.budgets.spending(spender));
             let result = self.config.backend.launch(&spec);
+            drop(spending);
             stop.store(true, Ordering::SeqCst);
             result
         });
@@ -541,6 +557,15 @@ impl<'a> RunEngine<'a> {
                            verification treats the tree as still",
             }),
         )
+    }
+}
+
+/// What a dispatch spends the work budget as; a planner's time is `other`.
+fn spender(agent: AgentKind) -> Option<Spender> {
+    match agent {
+        AgentKind::Worker => Some(Spender::Worker),
+        AgentKind::Reviewer => Some(Spender::Review),
+        AgentKind::Planner => None,
     }
 }
 

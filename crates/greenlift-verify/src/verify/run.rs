@@ -10,7 +10,7 @@ use std::time::Duration;
 use greenlift_core::ids::sha256_hex;
 use greenlift_core::procs::Ended;
 use greenlift_core::protocol::{Event, Events};
-use greenlift_policy::policy::{CommandSpec, VerificationProfile};
+use greenlift_policy::policy::{CommandSpec, NamedCheck, Spender, VerificationProfile};
 
 use super::{
     follow, parse_report, stamps, wall_clock, Admitted, Ask, CheckEnd, CheckOutcome, CheckTiming,
@@ -205,7 +205,7 @@ fn run_attempt(run: ObservedRun<'_>) -> Result<CheckOutcome, VerifyError> {
         events,
         cancel,
         admission,
-        role: _,
+        role,
     } = run;
     let own_timeout = command_timeout(spec)?;
     std::fs::create_dir_all(logs_dir)?;
@@ -229,6 +229,11 @@ fn run_attempt(run: ObservedRun<'_>) -> Result<CheckOutcome, VerifyError> {
     });
     let started_at = admitted.is_some().then(wall_clock);
     let started = std::time::Instant::now();
+    let spending = admitted
+        .is_some()
+        .then(|| spender(role, label, &spec.argv))
+        .flatten()
+        .map(|spender| admission.budgets.spending(spender));
     let ended = spawn_and_wait(
         command,
         spec,
@@ -243,6 +248,7 @@ fn run_attempt(run: ObservedRun<'_>) -> Result<CheckOutcome, VerifyError> {
             started,
         },
     )?;
+    drop(spending);
     record_growth(run, tree_before, ended);
     // The group is gone (`wait_for_exit` kills it on every path): the
     // tokens and host slots go back now.
@@ -292,6 +298,32 @@ fn run_attempt(run: ObservedRun<'_>) -> Result<CheckOutcome, VerifyError> {
         timing: Some(timing),
         passed_under_warn,
     })
+}
+
+/// The most `char`s a spend's command has, the ellipsis included.
+const SPEND_COMMAND_CHARS: usize = 60;
+
+/// What one try of a command spends the work budget as. A setup step is not
+/// a check; a holdout counts as one but is never named.
+fn spender(role: CheckRole, label: &str, argv: &[String]) -> Option<Spender> {
+    match role {
+        CheckRole::Setup => None,
+        CheckRole::Holdout => Some(Spender::Check(None)),
+        CheckRole::Check => Some(Spender::Check(Some(NamedCheck {
+            label: label.to_string(),
+            command: spend_command(argv),
+        }))),
+    }
+}
+
+/// `argv` on one line, cut to [`SPEND_COMMAND_CHARS`] with `…`.
+fn spend_command(argv: &[String]) -> String {
+    let line = one_line(&argv.join(" "));
+    if line.chars().count() <= SPEND_COMMAND_CHARS {
+        return line;
+    }
+    let kept: String = line.chars().take(SPEND_COMMAND_CHARS - 1).collect();
+    format!("{kept}\u{2026}")
 }
 
 /// Wait for the check's lease. A cancelled queue wait runs nothing; every
@@ -1107,6 +1139,24 @@ mod tests {
         std::fs::read_to_string(dir.join("runs"))
             .map(|text| text.lines().count())
             .unwrap_or(0)
+    }
+
+    #[test]
+    fn a_holdout_spends_unnamed_a_setup_step_not_at_all_and_a_long_command_is_cut() {
+        let argv = |words: &[&str]| words.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+        let secret = argv(&["tool", "hunter2"]);
+        assert_eq!(
+            spender(CheckRole::Holdout, "h", &secret),
+            Some(Spender::Check(None))
+        );
+        assert_eq!(spender(CheckRole::Setup, "s", &secret), None);
+        assert_eq!(spend_command(&argv(&["a\nb", "c"])), "a b c");
+        let exact = "x".repeat(60);
+        assert_eq!(spend_command(&argv(&[&exact])), exact);
+        assert_eq!(
+            spend_command(&argv(&[&"x".repeat(61)])),
+            format!("{}\u{2026}", "x".repeat(59))
+        );
     }
 
     #[test]

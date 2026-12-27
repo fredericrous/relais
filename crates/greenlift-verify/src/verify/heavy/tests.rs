@@ -810,6 +810,56 @@ fn queued_time_is_charged_to_the_admission_wait_and_the_total_not_to_work() {
 }
 
 #[test]
+fn a_check_queued_with_the_work_budget_spent_says_the_wait_was_not_charged_to_it() {
+    let dir = temp_dir("work-spent");
+    let gate = Recording::queueing(gate_with(1));
+    register(&gate.inner, "run-s");
+
+    let clock = ManualClock::new();
+    let budgets = Budgets::start(
+        Arc::clone(&clock) as Arc<dyn BudgetClock>,
+        BudgetLimits::resolve(600, 60, 60, Some(3000), 0),
+    );
+    budgets.begin_work();
+    clock.0.fetch_add(600_000, Ordering::SeqCst);
+    let mut queued = admission(&gate, "run-s", 1, 4);
+    queued.budgets = budgets;
+    queued.events = Events::for_run_on(
+        "run-s",
+        &dir,
+        greenlift_core::protocol::Wire::to(std::io::sink()),
+    );
+    let stopped = run_observed_within(ObservedRun {
+        dir: &dir,
+        spec: &sh("echo ran > ran"),
+        logs_dir: &dir.join("logs"),
+        label: "cmd0",
+        log_stem: "x-cmd0",
+        events: &queued.events,
+        cancel: None,
+        admission: &queued,
+        role: CheckRole::Check,
+    });
+    assert!(
+        matches!(
+            stopped,
+            Err(crate::verify::VerifyError::Lease(LeaseStop::Exhausted(
+                Exhausted::Work
+            )))
+        ),
+        "{stopped:?}"
+    );
+    let events = std::fs::read_to_string(dir.join("events.jsonl")).expect("events");
+    assert!(
+        events.contains(
+            "the work budget is already spent (this wait is not charged to it); still queued \
+             for heavy_local at position"
+        ),
+        "{events}"
+    );
+}
+
+#[test]
 fn a_queued_command_says_it_is_waiting_every_announce_period() {
     let dir = temp_dir("announce");
     let gate = Recording::queueing(gate_with(1));
