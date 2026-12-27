@@ -108,21 +108,21 @@ ticket's record and every answer of `resume` stay as they were.
 
 ## Phases
 
-- [ ] Phase 1 (relais): this plan
+- [x] Phase 1 (relais): this plan
   (`docs/plans/2026-12-27-primary-prunes-folded-rows.md`) and the rule in
   `docs/shared-state.md`.
-- [ ] Phase 2 (relais-fabric): `crates/primary/src/prune.rs`, its call in
+- [x] Phase 2 (relais-fabric): `crates/primary/src/prune.rs`, its call in
   `crates/primary/src/fleet.rs`, `crates/primary/src/lib.rs`,
   `crates/primary/schema/0008_audit_resource.sql`,
   `crates/primary/tests/prune.rs`, `README.md`, and `FABRIC_N` (4 → 5, which
   releases `v0.124.0+fabric.5`).
-- [ ] Phase 3 (homelab): both containers of
+- [x] Phase 3 (homelab): both containers of
   `kubernetes/homelab/apps/relais-primary/deployment.yaml` pinned to phase 2's
   digest; merged, reconciled, checked live. The manifest pins `+fabric.3`, so the
   image also carries `+fabric.4` (an-t152: actor tokens, off until its variables
   are set, and the table `principal_grant`) unless an-t152 has rolled it out by
   then; the PR says which, and what a revert undoes.
-- [ ] Phase 4 (relais): the Resolution in
+- [x] Phase 4 (relais): the Resolution in
   `docs/programmes/fleet-orchestrator/dark-cliff-the-primary-prunes-fleet-rows-and-audit-past-1-m.md`.
 
 ## Verification
@@ -182,5 +182,33 @@ more than a day old can start that DONE ticket again. This risk is accepted.
 - 2026-12-27: all droppable records go, not the oldest until under the limit. 1 MB
   is a trigger, not a bound: lease rows, newest audit rows and event records stay, and
   once they pass it alone each read that finds an eligible record prunes it. decided-by: agent (ADR-0080).
+
+- 2026-12-27: the index `audit_resource` is partial (`octet_length(resource) <= 1000`)
+  and the prune keeps the audit of longer names: a btree refuses a long value, so a
+  full index would have refused the audit insert itself. Found by the implementation
+  review; it narrows what the Behaviour says about audit. decided-by: agent (ADR-0080).
+- 2026-12-27: an-t152 rolled out `+fabric.4` first (homelab #2599), so homelab #2602
+  carries `+fabric.5` alone and a revert returns to `main-1e302c6`.
+
+## Verification results
+
+Observed on 2026-12-27.
+
+| input | expected | actual |
+|---|---|---|
+| `cargo test -p relais-primary --test prune`, real Postgres | every case above | 13 passed |
+| `scripts/conformance.sh` | every suite passes | exit 0; green in CI on relais-fabric #25 and on its main |
+| 18 mutations of the prune and its index | each fails a test | 16 do; 2 change no result, because another condition repeats the check |
+| 100 records and 100,200 audit rows | under 1 s a statement | the whole prune in 350 ms |
+| live counts before the merge | `audit` under 100,000 | `audit` 140, `lease` 2, `fleet_row` 0 |
+| homelab #2602 reconciled | both containers on the new digest, 0 restarts after 10 min | both on `sha256:9fbfcae8…`, ready, 0 restarts at 11 min |
+| the live index | present | `audit_resource`, partial |
+| live counts after | `lease` and `fleet_row` not lower | `audit` 170, `lease` 3, `fleet_row` 0 |
+| one `fleet_rows` read, operator door, the Mac's certificate | answered, audited as `read` | HTTP 200, audit row 250 `read` |
+| both containers' stderr | no prune failure line | none |
+
+No live prune has happened: the live primary holds no fleet row yet, so the drop itself
+is proven on the test Postgres only. The read was sent with the address pinned
+(`curl --resolve`): the Mac's system resolver does not find the name, `dig` does.
 
 <!-- panel: repos=relais,relais-fabric,homelab adds=contract reviewers=architect,backend,lang:rust,platform,po,tui,unix body-sha=0169e288e552 -->
