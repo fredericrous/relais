@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/grey-grouse-programme-views-share-one-view-crate
 repos: [relais]
 adrs: []
@@ -151,6 +151,31 @@ Phases 1 to 3 are one commit: between them `greenlift-programme` and
   `NO_COLOR=1`, a status change picked up by refresh, a broken ticket file (the
   `refresh failed (retrying)` header, cleared once repaired), `--width` without
   `--once` (usage error), `q` (0). Idle close is covered by its moved tests.
+
+## Implementation review
+
+approve-with-changes (opus): greengate rows deferred below; results recorded; delta done.
+backend, lang:rust, lang:python approve after delta; unix, tui approve. About 650k tokens.
+deliberate: `Hold.class` stays a String until quaint-candle; cfg placement is moved code.
+
+## Outcome
+
+- Phases 1-3 done in one commit (relais run-663985bacd6a4-90e1, sonnet, ¢7.50 est).
+- Deferred: the `child-cycles-view` and `child-cycles-map` rows of `greengate.conf`.
+  A conf change needs `greengate trust`, the person's consent; untrusted, it
+  disables every commit gate. `make lint` and CI run both checks. Ceiling: add the
+  rows with the next `greengate.conf` change.
+- `cargo test --workspace`: expected pass, observed pass (52 suites, first commit);
+  new and moved tests rerun after review fixes: pass.
+- `make lint`, `make lint-windows` on the final code: pass.
+- Test function names, base against new: 5551 and 5551, none missing.
+- `cargo tree -p greenlift-view`: names core and programme, not map or greenlift.
+- `programme graph --once [--ascii] --no-fetch`, widths 100/60/40, a real and a
+  missing directory: 12 cases, stdout, stderr and status identical to base.
+- Live in a pseudo-terminal, base against new (by the implementing run): screens
+  matched, normal, `--ascii`, `NO_COLOR`, refresh failure and recovery (forced by
+  renaming the directory). `programme_graph_tty.rs` passes unedited.
+- Review fixes added one test (`a_failed_refresh_heads_the_graph_but_not_the_key_list`).
 
 ## Full reviews (reference)
 
