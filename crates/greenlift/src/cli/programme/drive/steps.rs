@@ -39,6 +39,11 @@ impl Pass<'_> {
         self.write_unwritten_days();
         self.push_ended_branches();
         self.read_stranded();
+        if (self.interrupted)() {
+            // A budget cut still fails the pass, with its own line.
+            reads::check(self.gate, self.slug, &self.dir_arg)?;
+            return Err(io_error(CutBySignal));
+        }
         self.drop_idle_reruns();
         self.open_api_gate();
         self.reap_closed(repo_dir);

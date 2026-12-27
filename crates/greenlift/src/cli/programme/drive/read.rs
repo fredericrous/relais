@@ -240,9 +240,10 @@ impl Pass<'_> {
     pub(super) fn read_stranded(&mut self) {
         let standing = self.read_standing();
         let parked = std::mem::take(&mut self.parked);
-        if self.gate.was_cut() {
-            // The pass fails for the cut: its heads stay listed, so no key is
-            // pruned, and no event comes from entries that were never read.
+        if self.gate.was_cut() || (self.interrupted)() {
+            // The pass fails for the cut, or ends for the signal: its heads stay
+            // listed, so no key is pruned, and no event comes from entries that
+            // may never have been read.
             for head in &parked {
                 self.listed
                     .insert(drive::stranded_key(&head.ticket, &head.tip));
@@ -283,11 +284,12 @@ impl Pass<'_> {
             }
         }
         let made = self.pending.len() - before;
-        if made > 0 {
+        self.add_finish_events(&standing);
+        // A signal can arrive during the listing `add_finish_events` reads.
+        if made > 0 && !(self.interrupted)() {
             self.report
                 .say(format!("stranded: {made} ticket(s) -> events"));
         }
-        self.add_finish_events(&standing);
     }
 
     /// Drops a `rearm --rerun` mark that can never fire (f221): its key is

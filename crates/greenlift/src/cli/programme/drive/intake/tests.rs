@@ -477,3 +477,80 @@ fn a_finish_event_over_the_daily_cap_holds_no_launch() {
     });
     assert_eq!(waiting, 0);
 }
+
+#[test]
+fn a_pending_signal_makes_no_event_and_keeps_the_head_listed() {
+    let world = World::new("intake-signal");
+    let head = world.judged(&[("prog/p/t1", Class::Unreviewed)]);
+    let key = drive::stranded_key("t1", &head);
+    let greenlift = Host;
+    let interrupted = || true;
+    let mut report = Report::default();
+    let gate = Gate::new(1);
+    let mut pass = release_test_pass(
+        &gate,
+        &greenlift,
+        &interrupted,
+        &mut report,
+        &world.state,
+        Store::default(),
+    );
+    pass.slug = "p";
+    pass.now = NOW;
+    pass.disk.repo_dir = world.repo.clone();
+    assert_eq!(taken(&mut pass, vec![head_of(&head, 60)]), []);
+    assert!(pass.listed.contains(&key));
+}
+
+/// The finish events of `follow-ups` over a branch of an undriven map, then
+/// one of its own whose failed runs are not yet reported: the pager's log,
+/// and whether that report was recorded. `signalled` answers each interrupt
+/// check, given how many came before it.
+fn given_up_after_a_listing(name: &str, signalled: impl Fn(u32) -> bool) -> (String, bool) {
+    let world = World::new(name);
+    let own = "prog/follow-ups/t9";
+    // The first one seen longest: it is decided first.
+    let head = world.judged(&[
+        ("prog/gone/t9", Class::Unreviewed),
+        (own, Class::Unreviewed),
+    ]);
+    let key = drive::finish_key(own, &head);
+    let mut entry = Entry::pending("failed".into(), EventKind::Finish, None, NOW);
+    entry.state = RunState::Started;
+    entry.attempts = 10;
+    let runs = world.state.join("own").join("runs");
+    std::fs::create_dir_all(&runs).expect("runs");
+    std::fs::write(record::exit_path(&runs, "failed"), "1\n").expect("exit");
+    let checks = std::cell::Cell::new(0);
+    let interrupted = || signalled(checks.replace(checks.get() + 1));
+    let greenlift = Host;
+    let mut report = Report::default();
+    let gate = Gate::new(1);
+    let mut pass = release_test_pass(
+        &gate,
+        &greenlift,
+        &interrupted,
+        &mut report,
+        &world.state,
+        store_of(&key, entry),
+    );
+    pass.slug = "follow-ups";
+    pass.now = NOW;
+    pass.disk.repo_dir = world.repo.clone();
+    let standing = pass.read_standing();
+    pass.add_finish_events(&standing);
+    let pager = std::fs::read_to_string(orchestrator::dir(&world.state).join("events.jsonl"))
+        .unwrap_or_default();
+    (pager, pass.events.events[&key].failed_said)
+}
+
+#[test]
+fn a_signal_during_the_driven_listing_reports_no_later_finish_failure() {
+    let (pager, said) = given_up_after_a_listing("intake-signal-finish", |before| before > 0);
+    assert!(!pager.contains("session_given_up"), "{pager}");
+    assert!(!said);
+    // Without the signal the same pass does report it.
+    let (pager, said) = given_up_after_a_listing("intake-finish-said", |_| false);
+    assert!(pager.contains("session_given_up"), "{pager}");
+    assert!(said);
+}
