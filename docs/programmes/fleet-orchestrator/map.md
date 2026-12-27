@@ -74,6 +74,22 @@ actor.
 
 ## Handoff
 
+2026-12-27: alpine-ridge closed (PR #1528, merged as 3194d56d8a): a drive pass
+stopped by SIGINT or SIGTERM during the stranded reads now reports
+`skipped: interrupted`, with no fault-like line. Filed from its leftovers:
+[lazy-cactus](lazy-cactus-a-release-that-exits-0-leaves-the-claim-live-to.md)
+(afk; `programme release` exits 0, yet the claim reads live to the sweep and
+`worktree finish`, which keeps the worktree `relais-wt-alpine-ridge`).
+[trim-bird](trim-bird-ctrl-c-on-drive-and-drive-all-is-checked-under-a.md)
+(afk; a Ctrl-C on `drive` and `drive --all` under a pseudo-terminal, which may
+signal git too) and, in follow-ups,
+[ruddy-reef](../follow-ups/ruddy-reef-confirm-main-tests-on-the-alpine-ridge-merge-pas.md)
+(afk; the `main-tests` run for 3194d56d8a, none posted when it merged). Reused,
+not filed: [sober-vessel](sober-vessel-signal-paths-of-a-drive-pass-have-tests.md)
+(signal-path tests; the `programmes_of` notes path has no test, which fits its
+subject) and [dainty-foal](../follow-ups/dainty-foal-the-closing-the-terminal-viewer-test-is-flaky.md)
+(the flaky closing-the-terminal viewer test).
+
 2026-12-27: cosmic-spring closed (PR #1526, merged as d16e0c36): the ceiling
 mismatch warning prints as four lines of at most 80 columns, with
 `greenlift orchestrator start` alone on its line; a test at the widest figures
