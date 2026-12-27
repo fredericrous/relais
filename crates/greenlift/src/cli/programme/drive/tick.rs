@@ -430,6 +430,7 @@ fn map_object(label: &str, report: &Report, failure: Option<&CliError>) -> Value
         "held": report.held,
         "lines": report.lines,
         "starts": starts,
+        "api_held": report.api_held,
         "waiting": report.waiting.as_ref().map(ToString::to_string),
     })
 }

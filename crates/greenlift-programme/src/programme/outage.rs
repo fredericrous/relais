@@ -38,7 +38,7 @@ const PROBE_SLICE: Duration = Duration::from_millis(100);
 /// The gate's record.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Outage {
+struct Outage {
     /// Set while the API reads unreachable.
     tripped: Option<Tripped>,
     /// The `n` of the last wait; a new error soon after a good probe counts
@@ -65,7 +65,7 @@ pub struct Tripped {
 
 /// A connection error a launch or an event run ended on.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Error {
+pub struct ConnectionError {
     /// When its result file was last written.
     pub at_ms: i64,
     pub cause: &'static str,
@@ -79,7 +79,7 @@ fn wait_ms(failures: u32, rng: &mut SplitMix64) -> i64 {
 impl Outage {
     /// Notes `error`; true when the record changed. An error no newer than
     /// the last good probe or the newest one noted is a record read again.
-    fn note(&mut self, error: &Error, rng: &mut SplitMix64) -> bool {
+    fn note(&mut self, error: &ConnectionError, rng: &mut SplitMix64) -> bool {
         if error.at_ms <= self.last_ok_ms || error.at_ms <= self.newest_error_ms {
             return false;
         }
@@ -164,6 +164,11 @@ impl Gate {
         }
     }
 
+    /// The directory that holds the gate's files.
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
     fn file(&self) -> PathBuf {
         self.dir.join("outage.json")
     }
@@ -199,17 +204,18 @@ impl Gate {
         write_atomic_with_mode(&self.file(), &text, Some(0o600))
     }
 
-    /// Records the errors, oldest first. A busy lock records none: the next
-    /// pass reads them again.
-    pub fn note(&self, errors: &[Error], rng: &mut SplitMix64) -> io::Result<()> {
+    /// Records the errors, oldest first. False when the lock is busy and
+    /// none was recorded: the caller holds, and the next pass reads them
+    /// again.
+    pub fn note(&self, errors: &[ConnectionError], rng: &mut SplitMix64) -> io::Result<bool> {
         if errors.is_empty() {
-            return Ok(());
+            return Ok(true);
         }
         let Some(_lock) = self.lock()? else {
-            return Ok(());
+            return Ok(false);
         };
         let (mut outage, mut changed) = self.load();
-        let mut ordered: Vec<&Error> = errors.iter().collect();
+        let mut ordered: Vec<&ConnectionError> = errors.iter().collect();
         ordered.sort_by_key(|error| error.at_ms);
         for error in ordered {
             changed |= outage.note(error, rng);
@@ -217,7 +223,7 @@ impl Gate {
         if changed {
             self.store(&outage)?;
         }
-        Ok(())
+        Ok(true)
     }
 
     /// The verdict at `now_ms`, probing when the wait is over.
@@ -257,21 +263,9 @@ impl Gate {
         Ok(verdict)
     }
 
-    /// The verdict as the record stands, without a probe or a write. A live
-    /// pass takes the lock, so a probe under way reads as [`Verdict::Busy`].
-    pub fn read(&self) -> Verdict {
-        let _lock = match self.lock() {
-            Ok(Some(lock)) => lock,
-            Ok(None) => return Verdict::Busy,
-            Err(error) => {
-                eprintln!("greenlift: the API gate's lock: {error}");
-                return Verdict::Busy;
-            }
-        };
-        self.peek()
-    }
-
-    /// [`Gate::read`] for a dry run: no lock file is made.
+    /// The verdict as the record stands: no probe, no write and no lock. The
+    /// file is written atomically, and a probe under way still reads as
+    /// tripped, so two readers never see each other as busy.
     pub fn peek(&self) -> Verdict {
         self.load()
             .0
@@ -407,8 +401,7 @@ pub fn probe(host: &str, port: u16, wall: Duration, cancelled: &dyn Fn() -> bool
     let spawned = std::thread::Builder::new()
         .name("api-probe".to_string())
         .spawn(move || {
-            // The caller may have given up: nothing reads a late answer.
-            let _ = send.send(connect(&host, port, deadline));
+            let _ = send.send(connect(&host, port, deadline)); // the caller may have given up: nothing reads a late answer
         });
     if let Err(error) = spawned {
         return Probed::Failed(error.to_string());
@@ -457,8 +450,8 @@ mod tests {
     use std::cell::Cell;
     use std::net::TcpListener;
 
-    fn error(at_ms: i64) -> Error {
-        Error {
+    fn error(at_ms: i64) -> ConnectionError {
+        ConnectionError {
             at_ms,
             cause: "ENOTFOUND",
         }
@@ -526,18 +519,20 @@ mod tests {
             Verdict::Recovered { since_ms: 1_000 }
         );
         gate.note(&[error(1_000)], &mut rng).expect("noted");
-        assert_eq!(gate.read(), Verdict::Clear);
+        assert_eq!(gate.peek(), Verdict::Clear);
     }
 
     #[test]
-    fn a_busy_lock_holds_and_a_broken_file_is_clear_and_rewritten() {
+    fn a_busy_lock_records_nothing_and_a_broken_file_is_clear_and_rewritten() {
         let state = short_temp_dir("outage-broken");
         let gate = Gate::in_state_dir(&state);
+        let mut rng = SplitMix64::new(3);
         let held = gate.lock().expect("lock");
-        assert_eq!(gate.read(), Verdict::Busy);
+        assert!(!gate.note(&[error(1_000)], &mut rng).expect("noted"));
+        let busy = gate.resolve(&|| 0, &|| Probed::Answered, &mut rng);
+        assert_eq!(busy.expect("busy"), Verdict::Busy);
         drop(held);
         std::fs::write(gate.file(), "not json").expect("write");
-        let mut rng = SplitMix64::new(3);
         let verdict = gate.resolve(&|| 0, &|| Probed::Answered, &mut rng);
         assert_eq!(verdict.expect("verdict"), Verdict::Clear);
         let text = std::fs::read_to_string(gate.file()).expect("rewritten");

@@ -102,11 +102,11 @@ Decisions (`decided-by: agent (ADR-0080)`):
 
 ## Phases
 
-- [ ] Phase 1 — backoff helper and gate: `crates/greenlift-core/src/backoff.rs`,
+- [x] Phase 1 — backoff helper and gate: `crates/greenlift-core/src/backoff.rs`,
   `crates/greenlift-core/src/lib.rs`, `crates/greenlift-ledger/src/successor.rs`,
   `crates/greenlift-programme/src/programme/outage.rs`,
   `crates/greenlift-programme/src/programme/mod.rs`
-- [ ] Phase 2 — the drive uses it: `crates/greenlift/src/cli/programme/drive.rs`,
+- [x] Phase 2 — the drive uses it: `crates/greenlift/src/cli/programme/drive.rs`,
   `crates/greenlift/src/cli/programme/drive/read.rs`,
   `crates/greenlift/src/cli/programme/drive/steps.rs`,
   `crates/greenlift/src/cli/programme/drive/queue.rs`,
@@ -125,6 +125,14 @@ Decisions (`decided-by: agent (ADR-0080)`):
 - 2026-12-27 — the panel's additions grew the body past ×1.25; kept, because
   each states a behaviour the first body left undefined or had wrong
   (`decided-by: agent (ADR-0080)`).
+- 2026-12-27 — decision 7 changed after review: no `interrupted` tier. A cut-off
+  ticket ranks in `salvage`, first within it, so ADR-0021 stands; `--json` says
+  `salvage` (`decided-by: agent (ADR-0080)`).
+- 2026-12-27 — files changed beyond the phases' lists: `launch.rs`,
+  `drive/api.rs` (new), `drive/prepare.rs`, `drive/main_red.rs`,
+  `drive/tick.rs`, the `drive` tests' constructors, `docs/cli.md`.
+- 2026-12-27 — `Gate::read` removed: every reader peeks, so two readers never
+  read each other as busy; a probe under way still reads as tripped.
 
 ## Carried into implementation
 
@@ -156,21 +164,25 @@ Listed after the backend seat's last read; none changes a decision it approved.
 - Piloted run: the built binary's `programme drive --dry-run` on this
   repository, with `outage.json` unchanged by it.
 
+Results, 2026-12-27, after the review fixes:
+
+- `cargo clippy --workspace --all-targets -D warnings`: clean.
+- `cargo test --workspace --no-fail-fast`: exit 0.
+- The four gate tests of `programme_drive` (tripped then answered, dead event
+  run, 25th session, count reset): pass.
+- Piloted `drive follow-ups --dry-run` with a scratch `HOME` holding a tripped
+  `outage.json` and a closed probe port: `api unreachable since …; probe due`,
+  nothing started, the file's sha unchanged, no lock file made.
+
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix,codex body-sha=3d22f5b5ed8e -->
 
 ## Implementation review
 
-Round 1 on tree `330fab393c33`, five reviewers, all `approve-with-changes`. None
-of the findings is fixed yet; the next session fixes them or names each
-deliberate, then runs the delta.
+Round 1 on tree `330fab393c33`, five reviewers, all `approve-with-changes`;
+every finding below is fixed (the tier one by ranking inside `salvage`).
 
 - implementation-review: the `interrupted` tier above `salvage` contradicts `programme.start-order` (ADR-0021). Recommended: rank it inside salvage, sorted first, so no record changes.
 - implementation-review: warn on a result file read error other than `NotFound` and keep the count (`api.rs:104-131`); put the discard reason on `outage.rs:411`; split `covered: bool` (`api.rs:124`); rename `value` to `node` (`programme_drive.rs:4169`); assert the `pass.log` line and the unchanged bytes after a dry run; record Verification results, list the changed files in the phases.
 - backend, lang:rust: set `api_held` when `note`/`resolve` fails and name the gate directory (`api.rs:198`); a busy `note` must hold; test that another ending resets the count; `Gate::read` gives a false `Busy` between two readers.
 - lang:rust: `let Target::At` in place of `Target::Off => Answered`; rename `outage::Error`; make `Outage` private; drop the set clone (`api.rs:155`).
 - unix: add `api_held` to `--json`; document the target precedence in `docs/cli.md`.
-
-The ticket's `## Handoff` predates this round: the review is run, its fixes are not.
-Before landing, rebase on `origin/main`: it is 10 commits ahead and changed six of
-the same files (`drive.rs`, `drive/prepare.rs`, `drive/queue.rs`,
-`drive/bump_waits/tests.rs`, `programme_drive.rs`, the programme skill).

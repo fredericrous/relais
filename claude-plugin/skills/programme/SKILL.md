@@ -323,8 +323,8 @@ One pass, under the programme's drive lock (a busy lock skips the pass):
   unreviewed work becomes an `ended` or `finish` event, taken before a new
   ticket starts;
 - it reads the frontier and `greenlift programme capacity`, and `--all` puts
-  every map's ready tickets in one order: cut off by the network
-  (`interrupted`), resumed from a branch, bumped,
+  every map's ready tickets in one order: resumed from a branch
+  (a ticket the network cut off first among them), bumped,
   factory lane, approved map, standing map. It claims the first ones the host
   has places for (slot cap + 2, counted over every map; none while the load
   is over its limit) and starts each with `greenlift programme launch --detach`. A pass

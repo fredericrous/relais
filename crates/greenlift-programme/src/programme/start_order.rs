@@ -11,8 +11,6 @@ use super::capacity::Priority;
 /// bumped tickets keep the order of their bumps (Unix milliseconds).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Tier {
-    /// A ticket the network cut off, started again.
-    Interrupted,
     /// Work already begun on a branch, resumed.
     Salvage,
     Bumped(u64),
@@ -27,7 +25,6 @@ impl Tier {
     /// The tier as `drive` prints it.
     pub fn word(self) -> &'static str {
         match self {
-            Self::Interrupted => "interrupted",
             Self::Salvage => "salvage",
             Self::Bumped(_) => "bumped",
             Self::Factory => "factory",
@@ -54,9 +51,7 @@ pub struct ReadyFacts {
 
 impl ReadyFacts {
     pub fn tier(&self) -> Tier {
-        if self.interrupted {
-            Tier::Interrupted
-        } else if self.resumed {
+        if self.interrupted || self.resumed {
             Tier::Salvage
         } else if let Some(at_ms) = self.bumped_at_ms {
             Tier::Bumped(at_ms)
@@ -78,18 +73,21 @@ pub struct Candidate {
     pub id: String,
     pub priority: Priority,
     pub tier: Tier,
+    /// Its last session was cut off by the network: first within its tier.
+    pub interrupted: bool,
     pub due: Option<NaiveDate>,
     /// Unix seconds since which the ticket has been ready.
     pub ready_since: i64,
 }
 
-/// Orders the host's ready tickets: by tier, then dated ones first and
-/// soonest first, then the ticket ready longest, then the maps' order. Two
+/// Orders the host's ready tickets: by tier, then the ones the network cut
+/// off, then dated ones first and soonest first, then the ticket ready longest, then the maps' order. Two
 /// tickets still equal keep their map's own order.
 pub fn sort(candidates: &mut [Candidate]) {
     candidates.sort_by_key(|one| {
         (
             one.tier,
+            !one.interrupted,
             one.due.is_none(),
             one.due,
             one.ready_since,
@@ -154,6 +152,7 @@ mod tests {
 
     fn candidate(id: &str, map: usize, tier: Tier) -> Candidate {
         Candidate {
+            interrupted: false,
             map,
             id: id.to_string(),
             priority: Priority::Ticket,
@@ -197,7 +196,7 @@ mod tests {
             interrupted: true,
             ..resumed
         };
-        assert_eq!(interrupted.tier(), Tier::Interrupted);
+        assert_eq!(interrupted.tier(), Tier::Salvage);
     }
 
     #[test]
@@ -209,7 +208,10 @@ mod tests {
             candidate("bumped-late", 0, Tier::Bumped(9)),
             candidate("bumped-early", 3, Tier::Bumped(4)),
             candidate("salvage", 4, Tier::Salvage),
-            candidate("interrupted", 5, Tier::Interrupted),
+            Candidate {
+                interrupted: true,
+                ..candidate("interrupted", 5, Tier::Salvage)
+            },
         ]);
         assert_eq!(
             ordered,

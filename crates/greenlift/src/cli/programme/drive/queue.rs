@@ -882,6 +882,7 @@ impl Pass<'_> {
             id: id.to_string(),
             priority: facts.map,
             tier: facts.tier(),
+            interrupted: facts.interrupted,
             due: facts.due,
             ready_since: self.ranks.ready_since.get(id).copied().unwrap_or(self.now),
         }

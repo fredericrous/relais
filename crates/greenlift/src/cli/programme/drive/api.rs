@@ -7,7 +7,7 @@ use super::{EnvCause, Pass};
 use greenlift_core::rng::SplitMix64;
 use greenlift_programme::programme::drive::{Interruption, LaunchRow};
 use greenlift_programme::programme::launch::{self as session, record};
-use greenlift_programme::programme::outage::{self, Gate, Probed, Target, Tripped, Verdict};
+use greenlift_programme::programme::outage::{self, Gate, Target, Tripped, Verdict};
 use serde_json::json;
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -16,11 +16,13 @@ use std::path::Path;
 pub(super) struct PassApi {
     target: Target,
     /// The connection errors of launches read this pass.
-    errors: Vec<outage::Error>,
+    errors: Vec<outage::ConnectionError>,
     /// The tickets this pass starts again after a cut-off launch.
     pub(super) interrupted: BTreeSet<String>,
     /// Set when the store's count of cut-off launches changed.
     pub(super) counted: bool,
+    /// The gate could not be noted or resolved: this pass starts nothing.
+    unresolved: bool,
 }
 
 impl Default for PassApi {
@@ -37,6 +39,7 @@ impl PassApi {
             errors: Vec::new(),
             interrupted: BTreeSet::new(),
             counted: false,
+            unresolved: false,
         }
     }
 
@@ -100,12 +103,22 @@ fn time(ms: i64) -> String {
 }
 
 /// The connection error the result file at `path` ended on, if it did.
-fn result_error(path: &Path) -> Option<outage::Error> {
-    let cause = session::network_cause(&std::fs::read(path).ok()?)?;
-    let modified = std::fs::metadata(path).ok()?.modified().ok()?;
-    let since = modified.duration_since(std::time::UNIX_EPOCH).ok()?;
-    let at_ms = i64::try_from(since.as_millis()).ok()?;
-    Some(outage::Error { at_ms, cause })
+fn result_error(path: &Path) -> std::io::Result<Option<outage::ConnectionError>> {
+    let read = std::fs::read(path).and_then(|bytes| {
+        let Some(cause) = session::network_cause(&bytes) else {
+            return Ok(None);
+        };
+        let modified = std::fs::metadata(path)?.modified()?;
+        let since = modified
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(std::io::Error::other)?;
+        let at_ms = i64::try_from(since.as_millis()).map_err(std::io::Error::other)?;
+        Ok(Some(outage::ConnectionError { at_ms, cause }))
+    });
+    match read {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        other => other,
+    }
 }
 
 fn rng() -> SplitMix64 {
@@ -120,19 +133,27 @@ fn rng() -> SplitMix64 {
 impl Pass<'_> {
     /// Notes the connection error a Mac launch that is over ended on. True
     /// when the pass starts its ticket again and makes no event for it. A
-    /// launch that ended otherwise resets its ticket's count.
-    pub(super) fn note_launch_error(&mut self, row: &LaunchRow, covered: bool) -> bool {
+    /// launch that ended otherwise resets its ticket's count; one whose
+    /// result cannot be read leaves it. A `released` launch is the person's.
+    pub(super) fn note_launch_error(&mut self, row: &LaunchRow, released: bool) -> bool {
         if !self.api.on() || row.in_cluster() {
             return false;
         }
         let path = record::result_path(&record::launches_dir(&self.state_dir), &row.session);
-        let Some(error) = result_error(&path) else {
-            self.api.counted |= self.events.interrupted.remove(&row.ticket).is_some();
-            return false;
+        let error = match result_error(&path) {
+            Ok(Some(error)) => error,
+            Ok(None) => {
+                self.api.counted |= self.events.interrupted.remove(&row.ticket).is_some();
+                return false;
+            }
+            Err(error) => {
+                self.warn(format!("API gate: {}: {error}", path.display()));
+                return false;
+            }
         };
         self.api.errors.push(error);
         // A release or an event already made decides the ticket.
-        if covered
+        if released
             || !self.open.contains(&row.ticket)
             || self.events.events.contains_key(&row.session)
         {
@@ -152,7 +173,7 @@ impl Pass<'_> {
 
     /// Puts the cut-off tickets in `ready`, ranked first.
     pub(super) fn ready_interrupted(&mut self) {
-        for id in self.api.interrupted.clone() {
+        for id in std::mem::take(&mut self.api.interrupted) {
             if self.evented.contains(&id)
                 || self.running.contains(&id)
                 || self.dues.later(&id).is_some()
@@ -170,9 +191,9 @@ impl Pass<'_> {
     /// resolves the gate: the probe is made here when it is due. A dry run
     /// only reads it.
     pub(super) fn open_api_gate(&mut self) {
-        if !self.api.on() {
+        let Target::At { host, port } = self.api.target.clone() else {
             return;
-        }
+        };
         let gate = Gate::in_state_dir(&self.state_dir);
         if self.dry_run {
             let verdict = gate.peek();
@@ -181,26 +202,45 @@ impl Pass<'_> {
         }
         let runs = self.own_dir.join("runs");
         let mut errors = std::mem::take(&mut self.api.errors);
-        errors.extend(
-            self.events
-                .events
-                .values()
-                .filter_map(|entry| result_error(&record::result_path(&runs, &entry.session))),
-        );
+        let mut unread = Vec::new();
+        for entry in self.events.events.values() {
+            let path = record::result_path(&runs, &entry.session);
+            match result_error(&path) {
+                Ok(found) => errors.extend(found),
+                Err(error) => unread.push(format!("API gate: {}: {error}", path.display())),
+            }
+        }
+        for line in unread {
+            self.warn(line);
+        }
         let mut rng = rng();
-        let target = self.api.target.clone();
-        let probe = || match &target {
-            Target::Off => Probed::Answered,
-            Target::At { host, port } => outage::probe(host, *port, outage::PROBE_WALL, &|| {
+        let probe = || {
+            outage::probe(&host, port, outage::PROBE_WALL, &|| {
                 greenlift_core::procs::interrupt::pending().is_some()
-            }),
+            })
         };
-        let resolved = gate
-            .note(&errors, &mut rng)
-            .and_then(|()| gate.resolve(&now_ms, &probe, &mut rng));
+        // Errors a busy lock left unrecorded hold the pass as a busy probe does.
+        let resolved = gate.note(&errors, &mut rng).and_then(|noted| {
+            if noted {
+                gate.resolve(&now_ms, &probe, &mut rng)
+            } else {
+                Ok(Verdict::Busy)
+            }
+        });
         match resolved {
-            Ok(verdict) => self.say_gate(&gate, &verdict),
-            Err(error) => self.warn(format!("API gate: {error}")),
+            Ok(verdict) => {
+                self.api.unresolved = verdict == Verdict::Busy;
+                self.say_gate(&gate, &verdict);
+            }
+            Err(error) => {
+                self.api.unresolved = true;
+                let line = format!(
+                    "API gate: {}: {error}; starting nothing this pass",
+                    gate.dir().display()
+                );
+                self.report.api_held = Some(line.clone());
+                self.warn(line);
+            }
         }
     }
 
@@ -210,12 +250,7 @@ impl Pass<'_> {
         if !self.api.on() {
             return false;
         }
-        let gate = Gate::in_state_dir(&self.state_dir);
-        if self.dry_run {
-            gate.peek().holds()
-        } else {
-            gate.read().holds()
-        }
+        self.api.unresolved || Gate::in_state_dir(&self.state_dir).peek().holds()
     }
 
     /// Whether a retry of a run that died of `cause` waits for the gate, not

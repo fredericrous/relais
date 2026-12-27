@@ -4117,6 +4117,15 @@ impl World {
         command.output().expect("greenlift runs")
     }
 
+    /// The one programme's `pass.log`.
+    fn pass_log(&self) -> String {
+        std::fs::read_dir(self.state.join("drive"))
+            .expect("drive dir")
+            .flatten()
+            .find_map(|entry| std::fs::read_to_string(entry.path().join("pass.log")).ok())
+            .expect("a pass.log")
+    }
+
     fn outage_file(&self) -> PathBuf {
         self.state.join("orchestrator/outage.json")
     }
@@ -4168,8 +4177,8 @@ fn started_tiers(out: &Output) -> Vec<(String, String)> {
     let report: Value = serde_json::from_slice(&out.stdout).expect("json");
     let mut found = Vec::new();
     let mut walk = vec![&report];
-    while let Some(value) = walk.pop() {
-        match value {
+    while let Some(node) = walk.pop() {
+        match node {
             Value::Object(map) => {
                 if let (Some(id), Some(tier)) = (map.get("id"), map.get("tier")) {
                     found.push((
@@ -4220,6 +4229,8 @@ fn a_tripped_gate_starts_nothing_and_the_answered_probe_restarts_the_cut_off_tic
     assert_eq!(events.matches("\"network_down\"").count(), 1, "{events}");
     assert!(!events.contains("stranded"), "{events}");
 
+    let log = world.pass_log();
+    assert!(log.contains("api unreachable since"), "{log}");
     let before = std::fs::read_to_string(world.outage_file()).expect("outage.json");
     let dry = text(&world.gated(&down, &["--dry-run"]).stdout);
     assert!(dry.contains("api unreachable since"), "{dry}");
@@ -4232,6 +4243,7 @@ fn a_tripped_gate_starts_nothing_and_the_answered_probe_restarts_the_cut_off_tic
         due
     );
     assert_ne!(before, due);
+    assert_eq!(world.pass_log(), log, "a dry run writes no pass.log line");
 
     // t2 is put off, so its cut-off record stays to be read again.
     let later = ticket("open", "", "Two").replacen("+++\n", "+++\ndue = \"2099-01-01\"\n", 1);
@@ -4240,7 +4252,7 @@ fn a_tripped_gate_starts_nothing_and_the_answered_probe_restarts_the_cut_off_tic
     let up = listener.local_addr().expect("address").to_string();
     let answered = world.gated(&up, &["--json"]);
     assert!(answered.status.success(), "{}", text(&answered.stderr));
-    let tier = |id: &str| (id.to_string(), "interrupted".to_string());
+    let tier = |id: &str| (id.to_string(), "salvage".to_string());
     assert_eq!(
         started_tiers(&answered),
         [tier("t1"), tier("t3")],
@@ -4253,6 +4265,30 @@ fn a_tripped_gate_starts_nothing_and_the_answered_probe_restarts_the_cut_off_tic
     let outage = std::fs::read_to_string(world.outage_file()).expect("outage.json");
     let outage: Value = serde_json::from_str(&outage).expect("json");
     assert!(outage["tripped"].is_null(), "{outage}");
+}
+
+#[test]
+fn a_cut_off_launch_that_ends_otherwise_resets_the_count() {
+    let world = World::new("gatereset");
+    world.cut_off();
+    let down = closed_port();
+    world.gated(&down, &[]);
+    let state_dir = std::fs::read_dir(world.state.join("drive"))
+        .expect("drive dir")
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| path.join("events.json").exists())
+        .expect("a store");
+    let store = store_of(&state_dir);
+    assert_eq!(store["interrupted"]["t1"]["count"], 1);
+    let session = store["interrupted"]["t1"]["session"]
+        .as_str()
+        .expect("session");
+    let result = world.state.join("launches").join(format!("{session}.json"));
+    std::fs::write(result, r#"{"is_error":false,"result":"DONE 1"}"#).expect("result");
+    world.gated(&down, &[]);
+    assert!(store_of(&state_dir)["interrupted"]["t1"].is_null());
+    assert_eq!(store_of(&state_dir)["interrupted"]["t2"]["count"], 1);
 }
 
 #[test]

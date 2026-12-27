@@ -93,12 +93,15 @@ signal ended it (130 for Ctrl-C).
 After a ticket session or an event run ends on a connection error, `drive` and
 `tick` start no Mac ticket session and no event run until a probe answers. The
 exit status is unchanged. `--dry-run` reads the gate and neither probes nor
-writes. `drive --json` lists a ticket started again for this with the tier
-`interrupted`.
+writes. A ticket cut off this way is started again from the `salvage` tier,
+ahead of the others in it. `drive --json` carries the gate's line in
+`api_held`, `null` while the gate is clear.
 
 `GREENLIFT_API_PROBE=host:port` names the probe target, and
 `GREENLIFT_API_PROBE=off` disables the gate. Unset, the target is the proxy of
-`HTTPS_PROXY`, else `ANTHROPIC_BASE_URL`, else `api.anthropic.com:443`. A
+`HTTPS_PROXY` or `https_proxy`, else `ANTHROPIC_BASE_URL`, else
+`api.anthropic.com:443`. The proxy and the base URL are read from the `env` of
+Claude Code's `settings.json` first, then from the environment. A
 launchd tick reads the variable only after `greenlift install --watcher
 --write`.
 
