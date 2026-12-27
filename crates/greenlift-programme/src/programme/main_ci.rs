@@ -188,6 +188,11 @@ pub trait CiSource {
     fn completed_runs(&self, repo: &RepoRef) -> Result<Vec<WorkflowRun>, String>;
     fn jobs(&self, repo: &RepoRef, run_id: u64) -> Result<Vec<Job>, String>;
     fn open_prs(&self, repo: &RepoRef) -> Result<Vec<OpenPr>, String>;
+    /// [`Self::jobs`] for each of `run_ids`, one answer each in the asked
+    /// order; a read not started is an error.
+    fn jobs_of_runs(&self, repo: &RepoRef, run_ids: &[u64]) -> Vec<Result<Vec<Job>, String>> {
+        run_ids.iter().map(|id| self.jobs(repo, *id)).collect()
+    }
     /// Whether a signal asks the process to stop, so that a read which failed
     /// was cut and says nothing about the repository.
     fn interrupted(&self) -> bool {
@@ -477,35 +482,75 @@ fn remove_stale_temps(dir: &Path, now: SystemTime) {
     }
 }
 
-/// Jobs of one completed run: from `<cache_dir>/jobs/<id>.json` when there,
-/// else from the source, and stored there when `writes` is `Write`.
-fn jobs_of(
+/// The file that keeps one completed run's jobs.
+fn jobs_path(cache_dir: &Path, run_id: u64) -> PathBuf {
+    cache_dir.join("jobs").join(format!("{run_id}.json"))
+}
+
+fn store_jobs(cache_dir: &Path, run_id: u64, jobs: &[Job]) {
+    let path = jobs_path(cache_dir, run_id);
+    let stored = serde_json::to_string(jobs)
+        .map_err(std::io::Error::other)
+        .and_then(|text| {
+            std::fs::create_dir_all(cache_dir.join("jobs"))?;
+            write_atomic(&path, &text)
+        });
+    if let Err(error) = stored {
+        warn_cache_unwritable(&path, &error);
+    }
+}
+
+/// The jobs of each completed run, in the runs' order: from
+/// `<cache_dir>/jobs/<id>.json` when there, else from the source, and stored
+/// there when `writes` is `Write`.
+fn read_jobs(
     source: &dyn CiSource,
     repo: &RepoRef,
-    run_id: u64,
+    runs: &[&WorkflowRun],
     cache_dir: &Path,
     writes: CacheWrites,
-) -> Result<Vec<Job>, String> {
-    let path = cache_dir.join("jobs").join(format!("{run_id}.json"));
-    if let Some(jobs) = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|text| serde_json::from_str::<Vec<Job>>(&text).ok())
-    {
-        return Ok(jobs);
+) -> Vec<Result<RunJobs, String>> {
+    let cached: Vec<Option<Vec<Job>>> = runs
+        .iter()
+        .map(|run| {
+            std::fs::read_to_string(jobs_path(cache_dir, run.id))
+                .ok()
+                .and_then(|text| serde_json::from_str(&text).ok())
+        })
+        .collect();
+    let missing: Vec<u64> = runs
+        .iter()
+        .zip(&cached)
+        .filter(|(_, jobs)| jobs.is_none())
+        .map(|(run, _)| run.id)
+        .collect();
+    let mut answers = if missing.is_empty() {
+        Vec::new()
+    } else {
+        source.jobs_of_runs(repo, &missing)
     }
-    let jobs = source.jobs(repo, run_id)?;
-    if writes == CacheWrites::Write {
-        let stored = serde_json::to_string(&jobs)
-            .map_err(std::io::Error::other)
-            .and_then(|text| {
-                std::fs::create_dir_all(cache_dir.join("jobs"))?;
-                write_atomic(&path, &text)
-            });
-        if let Err(error) = stored {
-            warn_cache_unwritable(&path, &error);
-        }
-    }
-    Ok(jobs)
+    .into_iter();
+    runs.iter()
+        .zip(cached)
+        .map(|(run, cached)| {
+            let jobs = match cached {
+                Some(jobs) => jobs,
+                None => {
+                    let jobs = answers
+                        .next()
+                        .unwrap_or_else(|| Err(format!("jobs of run {} not read", run.id)))?;
+                    if writes == CacheWrites::Write {
+                        store_jobs(cache_dir, run.id, &jobs);
+                    }
+                    jobs
+                }
+            };
+            Ok(RunJobs {
+                run: (*run).clone(),
+                jobs,
+            })
+        })
+        .collect()
 }
 
 fn newest_red(newest: &RunJobs, previous: Option<&RunJobs>) -> bool {
@@ -530,29 +575,52 @@ fn fetch_verdict(
     {
         workflows.entry(run.name.clone()).or_default().push(run);
     }
-    let mut judged: Vec<RunJobs> = Vec::new();
     for group in workflows.values_mut() {
         group.sort_by(|a, b| b.created_at.cmp(&a.created_at));
-        let mut taken: Vec<RunJobs> = Vec::new();
-        for run in group.iter().take(JUDGED_RUNS) {
-            let jobs = jobs_of(source, repo, run.id, cache_dir, writes)?;
-            taken.push(RunJobs {
-                run: run.clone(),
-                jobs,
-            });
-        }
-        if newest_red(&taken[0], taken.get(1)) {
-            for run in group.iter().skip(JUDGED_RUNS).take(STREAK_WALK_BACK) {
-                let jobs = jobs_of(source, repo, run.id, cache_dir, writes)?;
-                taken.push(RunJobs {
-                    run: run.clone(),
-                    jobs,
-                });
+    }
+    let newest: Vec<&WorkflowRun> = workflows
+        .values()
+        .flat_map(|group| group.iter().take(JUDGED_RUNS))
+        .collect();
+    let mut reads = read_jobs(source, repo, &newest, cache_dir, writes).into_iter();
+    // The workflows before the first failed read: their walk-back errors
+    // come before that one.
+    let mut taken: Vec<(&[WorkflowRun], Vec<RunJobs>)> = Vec::new();
+    let mut failed = None;
+    for group in workflows.values() {
+        let of_group = reads.by_ref().take(group.len().min(JUDGED_RUNS));
+        match of_group.collect::<Result<Vec<_>, _>>() {
+            Ok(runs) => taken.push((group, runs)),
+            Err(error) => {
+                failed = Some(error);
+                break;
             }
         }
-        judged.extend(taken);
     }
-    Ok(judge(&judged))
+    let walked = |runs: &[RunJobs]| newest_red(&runs[0], runs.get(1));
+    let older: Vec<&WorkflowRun> = taken
+        .iter()
+        .filter(|(_, runs)| walked(runs))
+        .flat_map(|(group, _)| group.iter().skip(JUDGED_RUNS).take(STREAK_WALK_BACK))
+        .collect();
+    let mut reads = read_jobs(source, repo, &older, cache_dir, writes).into_iter();
+    let mut judged: Vec<RunJobs> = Vec::new();
+    for (group, mut runs) in taken {
+        if walked(&runs) {
+            let count = group
+                .len()
+                .saturating_sub(JUDGED_RUNS)
+                .min(STREAK_WALK_BACK);
+            for read in reads.by_ref().take(count) {
+                runs.push(read?);
+            }
+        }
+        judged.extend(runs);
+    }
+    match failed {
+        Some(error) => Err(error),
+        None => Ok(judge(&judged)),
+    }
 }
 
 /// A verdict and when it was read from the source.
@@ -935,7 +1003,8 @@ mod tests {
         }
         fn jobs(&self, _: &RepoRef, run_id: u64) -> Result<Vec<Job>, String> {
             self.job_calls.borrow_mut().push(run_id);
-            self.jobs.get(&run_id).cloned().ok_or("no jobs".to_string())
+            let missing = || format!("no jobs for {run_id}");
+            self.jobs.get(&run_id).cloned().ok_or_else(missing)
         }
         fn open_prs(&self, _: &RepoRef) -> Result<Vec<OpenPr>, String> {
             Ok(Vec::new())
@@ -1181,5 +1250,76 @@ mod tests {
             read_verdict(&empty, &repo(), &dir, at(0), CacheWrites::Write),
             Verdict::Unknown(_)
         ));
+    }
+
+    fn red_since(since: &str) -> Verdict {
+        Verdict::Red {
+            since: since.into(),
+            jobs: vec!["t".into()],
+        }
+    }
+
+    /// The runs of `history`, ids 1..=6 as workflow "A" and 11..=16 as "B".
+    fn two_workflows(failing_ids: &[u64]) -> Fake {
+        let mut source = history(6, failing_ids);
+        let mut second = history(6, failing_ids);
+        let runs = source.runs.as_mut().unwrap();
+        for run in runs.iter_mut() {
+            run.name = "A".into();
+        }
+        for mut run in second.runs.unwrap() {
+            let id = run.id + 10;
+            let jobs = if failing_ids.contains(&id) {
+                failing("t")
+            } else {
+                passing("t")
+            };
+            source.jobs.insert(id, jobs);
+            second.jobs.remove(&run.id);
+            run.id = id;
+            run.name = "B".into();
+            runs.push(run);
+        }
+        source
+    }
+
+    #[test]
+    fn a_red_workflow_among_two_walks_back_to_its_streak_start() {
+        let dir = scratch("two-walk");
+        let source = two_workflows(&[3, 4, 5, 6]);
+        let verdict = read_verdict(&source, &repo(), &dir, at(0), CacheWrites::Write);
+        assert_eq!(verdict, red_since("sha3"));
+    }
+
+    #[test]
+    fn an_earlier_walk_back_error_wins_over_a_later_judged_one() {
+        let dir = scratch("first-error");
+        let mut source = two_workflows(&[3, 4, 5, 6]);
+        source.jobs.remove(&2);
+        source.jobs.remove(&1);
+        source.jobs.remove(&16);
+        let verdict = read_verdict(&source, &repo(), &dir, at(0), CacheWrites::ReadOnly);
+        assert_eq!(verdict, Verdict::Unknown("no jobs for 2".into()));
+    }
+
+    #[test]
+    fn the_first_judged_error_in_run_order_is_kept() {
+        let dir = scratch("judged-error");
+        let mut source = two_workflows(&[]);
+        source.jobs.remove(&5);
+        source.jobs.remove(&16);
+        let verdict = read_verdict(&source, &repo(), &dir, at(0), CacheWrites::ReadOnly);
+        assert_eq!(verdict, Verdict::Unknown("no jobs for 5".into()));
+    }
+
+    #[test]
+    fn a_later_workflow_is_not_walked_back_after_a_failed_read() {
+        let dir = scratch("no-later-walk");
+        let mut source = two_workflows(&[13, 14, 15, 16]);
+        source.jobs.remove(&6);
+        read_verdict(&source, &repo(), &dir, at(0), CacheWrites::ReadOnly);
+        let mut read = source.job_calls.borrow().clone();
+        read.sort_unstable();
+        assert_eq!(read, vec![5, 6, 15, 16]);
     }
 }

@@ -5,6 +5,7 @@
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -13,10 +14,69 @@ use greenlift_programme::programme::load::{git_answer, ProgrammeError};
 use greenlift_programme::programme::main_ci::{
     parse_github_remote, parse_jobs, parse_runs, CiSource, Job, OpenPr, RepoRef, WorkflowRun,
 };
+use greenlift_programme::programme::par::par_map;
 use serde::Deserialize;
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
 const POLL: Duration = Duration::from_millis(20);
+
+/// How many `gh` children run at once in a process, over every repository.
+const GH_AT_ONCE: usize = 16;
+
+static GH_SLOTS: Slots = Slots::new(GH_AT_ONCE);
+
+/// A counting limit on the `gh` children that run at once.
+pub(crate) struct Slots {
+    limit: usize,
+    held: Mutex<usize>,
+    freed: Condvar,
+    #[cfg(test)]
+    waiting: std::sync::atomic::AtomicUsize,
+}
+
+impl Slots {
+    const fn new(limit: usize) -> Self {
+        Self {
+            limit,
+            held: Mutex::new(0),
+            freed: Condvar::new(),
+            #[cfg(test)]
+            waiting: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+
+    fn held(&self) -> MutexGuard<'_, usize> {
+        // A count is whole after any panic.
+        self.held.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A slot, held until it drops. The wait ends because every holder's
+    /// child is killed at its timeout.
+    fn take(&self) -> Slot<'_> {
+        let mut held = self.held();
+        while *held >= self.limit {
+            #[cfg(test)]
+            self.waiting
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            held = self
+                .freed
+                .wait(held)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        *held += 1;
+        Slot(self)
+    }
+}
+
+/// One held slot, given back on drop.
+struct Slot<'a>(&'a Slots);
+
+impl Drop for Slot<'_> {
+    fn drop(&mut self) {
+        *self.0.held() -= 1;
+        self.0.freed.notify_one();
+    }
+}
 
 /// Reads CI facts by running `gh`.
 pub(crate) struct GhCiSource {
@@ -26,6 +86,8 @@ pub(crate) struct GhCiSource {
     pub timeout: Duration,
     /// Polled while a child runs; true kills the child.
     pub interrupted: fn() -> bool,
+    /// Where each child takes its place before it starts.
+    pub slots: &'static Slots,
 }
 
 impl Default for GhCiSource {
@@ -34,6 +96,7 @@ impl Default for GhCiSource {
             program: PathBuf::from("gh"),
             timeout: DEFAULT_TIMEOUT,
             interrupted: process_interrupted,
+            slots: &GH_SLOTS,
         }
     }
 }
@@ -74,6 +137,11 @@ impl GhCiSource {
     /// [`Self::run`] with `cwd` as the child's working directory, which `gh`
     /// reads the repository from when it is not told one.
     fn run_in(&self, cwd: Option<&Path>, args: &[&str]) -> Result<String, String> {
+        let _slot = self.slots.take();
+        // Looked at again here: the signal may have come during the wait.
+        if (self.interrupted)() {
+            return Err(format!("gh {} interrupted", args.join(" ")));
+        }
         run_timed(
             &self.program,
             "gh",
@@ -206,6 +274,10 @@ impl CiSource for GhCiSource {
         parse_jobs(&self.run(&["api", &path])?)
     }
 
+    fn jobs_of_runs(&self, repo: &RepoRef, run_ids: &[u64]) -> Vec<Result<Vec<Job>, String>> {
+        par_map(run_ids, |id| self.jobs(repo, *id))
+    }
+
     fn open_prs(&self, repo: &RepoRef) -> Result<Vec<OpenPr>, String> {
         let slug = format!("{}/{}", repo.owner, repo.name);
         let printed = self.run(&[
@@ -307,11 +379,14 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
     use std::process::Command;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
 
     use greenlift_programme::programme::main_ci::{CiSource, OpenPr, RepoRef};
 
-    use super::{drain, repo_ref_for, run_timed, Gate, GhCiSource, RepoRefError, DEFAULT_TIMEOUT};
+    use super::{
+        drain, repo_ref_for, run_timed, Gate, GhCiSource, RepoRefError, Slots, DEFAULT_TIMEOUT,
+    };
 
     const RUNS: &str =
         include_str!("../../../../greenlift-programme/tests/fixtures/main_ci/runs.json");
@@ -344,7 +419,129 @@ mod tests {
             program,
             timeout,
             interrupted: || false,
+            slots: &super::GH_SLOTS,
         }
+    }
+
+    /// Slots of the test's own, so that no other test holds one.
+    fn own_slots(limit: usize) -> &'static Slots {
+        Box::leak(Box::new(Slots::new(limit)))
+    }
+
+    /// Waits up to 30 s for `done`.
+    fn wait_until(done: impl Fn() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !done() {
+            assert!(Instant::now() < deadline, "never happened");
+            std::thread::yield_now();
+        }
+    }
+
+    #[test]
+    fn two_job_reads_of_one_repository_are_in_flight_together() {
+        let dir = scratch("together");
+        // Each child answers only once it sees the other one started.
+        let script = format!(
+            "cd '{}'\ntouch started.$$\nn=0\n\
+             while [ \"$(ls started.* | wc -l)\" -lt 2 ]; do\n\
+             n=$((n+1)); [ $n -gt 500 ] && exit 1; sleep 0.02\ndone\n\
+             echo '{{\"jobs\":[]}}'",
+            dir.display()
+        );
+        let gh = source(shim(&dir, &script), Duration::from_secs(30));
+        let answers = gh.jobs_of_runs(&repo(), &[1, 2]);
+        assert_eq!(answers, vec![Ok(Vec::new()), Ok(Vec::new())]);
+    }
+
+    #[test]
+    fn at_most_sixteen_children_run_at_once_over_the_repositories() {
+        let dir = scratch("sixteen");
+        let script = format!(
+            "cd '{}'\ntouch running.$$\nls running.* | wc -l >> counts\n\
+             sleep 0.3\nrm running.$$\necho '{{\"jobs\":[]}}'",
+            dir.display()
+        );
+        let mut gh = source(shim(&dir, &script), Duration::from_secs(30));
+        gh.slots = own_slots(super::GH_AT_ONCE);
+        let runs: Vec<u64> = (1..=16).collect();
+        // Three batches of 8 threads: more than the limit would let through.
+        std::thread::scope(|scope| {
+            for name in ["r", "s", "t"] {
+                let (gh, runs) = (&gh, &runs);
+                scope.spawn(move || {
+                    let repo = RepoRef {
+                        name: name.into(),
+                        ..repo()
+                    };
+                    let answers = gh.jobs_of_runs(&repo, runs);
+                    assert!(answers.iter().all(Result::is_ok), "{answers:?}");
+                });
+            }
+        });
+        let counts = std::fs::read_to_string(dir.join("counts")).unwrap();
+        let peak = counts
+            .lines()
+            .map(|line| line.trim().parse::<usize>().unwrap())
+            .max();
+        assert!(
+            peak.is_some_and(|peak| (2..=16).contains(&peak)),
+            "{peak:?}"
+        );
+        assert_eq!(super::GH_AT_ONCE, 16);
+    }
+
+    #[test]
+    fn no_child_starts_after_a_signal_not_even_one_that_waited_for_a_slot() {
+        static SIGNALLED: AtomicBool = AtomicBool::new(false);
+        let dir = scratch("signal-slot");
+        let log = dir.join("log");
+        let script = format!("echo start >> '{}'\nexec sleep 30", log.display());
+        let mut gh = source(shim(&dir, &script), Duration::from_secs(60));
+        gh.interrupted = || SIGNALLED.load(Ordering::SeqCst);
+        gh.slots = own_slots(1);
+        std::thread::scope(|scope| {
+            let holder = scope.spawn(|| gh.jobs(&repo(), 1));
+            wait_until(|| log.exists());
+            let waiter = scope.spawn(|| gh.jobs(&repo(), 2));
+            wait_until(|| gh.slots.waiting.load(Ordering::SeqCst) > 0);
+            SIGNALLED.store(true, Ordering::SeqCst);
+            for read in [holder, waiter] {
+                let error = read.join().unwrap().unwrap_err();
+                assert!(error.contains("interrupted"), "{error}");
+            }
+        });
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), "start\n");
+    }
+
+    #[test]
+    fn sixteen_failed_reads_give_their_slots_back() {
+        let dir = scratch("failed-slots");
+        let fail = dir.join("fail");
+        std::fs::write(&fail, "").unwrap();
+        let script = format!(
+            "[ -e '{}' ] && exit 1\necho '{{\"jobs\":[]}}'",
+            fail.display()
+        );
+        let mut gh = source(shim(&dir, &script), DEFAULT_TIMEOUT);
+        gh.slots = own_slots(super::GH_AT_ONCE);
+        let runs: Vec<u64> = (1..=16).collect();
+        let answers = gh.jobs_of_runs(&repo(), &runs);
+        assert!(answers.iter().all(Result::is_err), "{answers:?}");
+        assert_eq!(*gh.slots.held(), 0);
+        std::fs::remove_file(&fail).unwrap();
+        assert_eq!(gh.jobs(&repo(), 17), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn a_panic_gives_the_slot_back() {
+        let slots = own_slots(1);
+        let panicked = std::thread::spawn(move || {
+            let _slot = slots.take();
+            panic!("a read broke");
+        })
+        .join();
+        assert!(panicked.is_err());
+        assert_eq!(*slots.held(), 0);
     }
 
     #[test]

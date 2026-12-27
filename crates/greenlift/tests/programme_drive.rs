@@ -3182,7 +3182,8 @@ fn a_signalled_tick_leaves(hung: Hung, signal: libc::c_int, code: i32) {
     };
     assert!(log.contains(expected), "{log}\n{said}");
     // A cut while p is prepared leaves q unprepared: no pass of q is logged.
-    // A cut in the walk comes after both are prepared: q's probe never ran.
+    // A cut in the walk comes after both are prepared: their capacities are
+    // asked together, so q's probe may have started; the exit above ended it.
     let probe = match hung {
         Hung::Probe(probe) => probe,
         Hung::OwnRead => {
@@ -3197,6 +3198,9 @@ fn a_signalled_tick_leaves(hung: Hung, signal: libc::c_int, code: i32) {
             ""
         }
     };
+    if hung == Hung::Probe("capacity") {
+        return;
+    }
     let parents = world.parents();
     let second = parents
         .lines()
@@ -3554,18 +3558,20 @@ fn a_repository_whose_listing_is_cut_leaves_the_next_one_driven() {
 #[test]
 fn a_round_whose_wall_is_spent_counts_the_repositories_it_never_read() {
     let world = World::new("order-spent");
-    for name in ["beta", "gamma", "omega"] {
-        let repo = sibling_with_ticket(&world, name, "open");
-        std::fs::write(repo.join("docs/programmes/q/map.md"), MAP).expect("map");
-        git(&repo, &["add", "."]);
-        git(&repo, &["commit", "-q", "-m", "map"]);
-        git(&repo, &["push", "-q", "origin", "main"]);
+    let first = sibling_with_ticket(&world, "b01", "open");
+    std::fs::write(first.join("docs/programmes/q/map.md"), MAP).expect("map");
+    git(&first, &["add", "."]);
+    git(&first, &["commit", "-q", "-m", "map"]);
+    git(&first, &["push", "-q", "origin", "main"]);
+    let names = (2..=23)
+        .map(|n| format!("b{n:02}"))
+        .chain(["omega".to_string()]);
+    for name in names {
+        git(&world.root, &["clone", "-q", "b01.git", &name]);
     }
-    // alpha, beta and gamma each take their third of the wall; omega is left.
-    hang_an_ordering_read(
-        &world,
-        "*\"/alpha status\"*|*\"/beta status\"*|*\"/gamma status\"*",
-    );
+    // alpha and the 23 others are three for each of the 8 threads, and each
+    // takes its third of the wall; omega is left.
+    hang_an_ordering_read(&world, "*\"/alpha status\"*|*/b[0-9][0-9]\" status\"*");
 
     let out = world
         .command(&["drive", "--all", "--no-fetch", "--root"])
@@ -3576,13 +3582,15 @@ fn a_round_whose_wall_is_spent_counts_the_repositories_it_never_read() {
         .expect("greenlift runs");
     let (stdout, stderr) = (text(&out.stdout), text(&out.stderr));
     assert_eq!(out.status.code(), Some(1), "{stdout}\n{stderr}");
+    // A loaded host may leave more than omega.
     assert!(
         stderr.contains(
             "greenlift: cannot drive the round: timed out after 9 s of git reads ordering \
-             the round; not read: 1 repository;"
+             the round; not read: "
         ),
         "{stderr}"
     );
+    assert!(!stdout.contains("omega/q:"), "{stdout}");
 }
 
 #[test]

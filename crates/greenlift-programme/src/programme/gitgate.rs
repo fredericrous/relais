@@ -65,6 +65,13 @@ pub struct Gate {
     /// The arguments of each git process a load started, for tests to count.
     #[cfg(test)]
     spawns: Mutex<Vec<Vec<String>>>,
+    /// While set, every git call fails as out of file descriptors, without
+    /// starting git.
+    #[cfg(test)]
+    pub(in crate::programme) out_of_files: Arc<std::sync::atomic::AtomicBool>,
+    /// Called before each git process of a load starts.
+    #[cfg(test)]
+    pub(in crate::programme) on_spawn: Option<tests::OnSpawn>,
 }
 
 /// What an answer is remembered under.
@@ -200,6 +207,10 @@ impl Gate {
             common_dirs: Arc::new(Mutex::new(HashMap::new())),
             #[cfg(test)]
             spawns: Mutex::new(Vec::new()),
+            #[cfg(test)]
+            out_of_files: Arc::default(),
+            #[cfg(test)]
+            on_spawn: None,
         }
     }
 
@@ -212,6 +223,10 @@ impl Gate {
             permits: Arc::clone(&self.permits),
             memo: Arc::clone(&self.memo),
             common_dirs: Arc::clone(&self.common_dirs),
+            #[cfg(test)]
+            out_of_files: Arc::clone(&self.out_of_files),
+            #[cfg(test)]
+            on_spawn: self.on_spawn.clone(),
             ..Self::new(self.limit)
         }
     }
@@ -293,9 +308,18 @@ impl Gate {
     }
 
     #[cfg(test)]
-    pub(in crate::programme) fn note_spawn(&self, args: &[&str]) {
+    pub(in crate::programme) fn note_spawn(
+        &self,
+        repo: &Path,
+        args: &[&str],
+    ) -> Result<tests::Running, greenlift_core::procs::RunError> {
         let mut spawns = self.spawns.lock().unwrap_or_else(PoisonError::into_inner);
         spawns.push(args.iter().map(|arg| (*arg).to_string()).collect());
+        drop(spawns);
+        match &self.on_spawn {
+            Some(tests::OnSpawn(probe)) => probe(repo, args),
+            None => Ok(None),
+        }
     }
 
     /// How many processes were started whose arguments begin with `prefix`.
@@ -471,11 +495,28 @@ pub fn skipped_summary(skipped: &[PathBuf], soft: Option<u64>) -> String {
 const SHOWN: usize = 3;
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Barrier;
     use std::time::Duration;
+
+    /// What a test does as a git process starts: an error stands for the spawn's
+    /// own, and what it returns is dropped once the process has ended.
+    #[derive(Clone)]
+    pub(in crate::programme) struct OnSpawn(pub(in crate::programme) Arc<SpawnProbe>);
+
+    pub(in crate::programme) type SpawnProbe =
+        dyn Fn(&Path, &[&str]) -> Result<Running, greenlift_core::procs::RunError> + Send + Sync;
+
+    /// Held while the process runs.
+    pub(in crate::programme) type Running = Option<Box<dyn std::any::Any>>;
+
+    impl std::fmt::Debug for OnSpawn {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("OnSpawn")
+        }
+    }
 
     /// Counts the tasks inside the gate and keeps the highest count seen.
     #[derive(Default)]
