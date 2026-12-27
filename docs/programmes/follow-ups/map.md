@@ -535,6 +535,8 @@ continued on the existing `prog/` branches.
 
 2026-12-27: folded loyal-gem (PR #1519, closed; the ticket on origin/main reads closed). Filed bubbly-mango (feature entry for the backoff and successor files), clever-silo (an unreadable API gate holds every Mac start without paging and blames the API) and mint-wolf (a map held by the API gate still publishes demand), all `afk`. Nothing in Not yet specified or Out of scope changed.
 
+2026-12-27: folded wooden-sled (PR #1521, closed; the ticket on origin/main reads closed). Its answer was reading 2: checks spent the work budget, not a host-slot wait, and the wall-clock stop now names what spent it. Filed honest-hawk (no feature file owns the budget modules `policy/budgets.rs` and `policy/mod.rs`, `afk`) and stern-sword (an orphan etcd from a push gate's `pkg/bootstrap` tests, owner not identified, `afk`). Nothing in Not yet specified or Out of scope changed.
+
 ## Not yet specified
 
 None.
