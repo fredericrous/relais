@@ -31,3 +31,14 @@ Final body: backend approve (16k, 13 s).
 - **backend** approve-with-changes (47k, 45 s): 1 high, each gate needs its own running count, applied; 2 copy the answers out of the lock before `map_order`, carried; 3 a failed re-ask uses the smallest count, carried. Final delta: approve (17k, 7 s).
 - **lang:rust** approve-with-changes (67k, 77 s): 1 same as backend 1, applied; 2 `&mut (dyn ReleaseSource + Send)`, no guard across a git read, `tick.rs`, carried; 3 compare the host's `free`, carried.
 - **tui** approve (21k, 19 s), the three rejections accepted. **unix** approve (18k, 8 s).
+
+## Second amendment (Phase 6), round 1
+
+- **backend** approve-with-changes (63k, 51 s): 1 high, `status` and `HEAD` read together can lose a commit made between them; 2 the error rule across two batches; 3 stop taking checkouts after an error; 4 missing checks; 5 stale header. All accepted.
+- **lang:rust** approve-with-changes (69k, 98 s): 1 high, the out-of-files test switch is a thread-local; 2 a serial-default batch method; 3 the error across two waves; 4 the signal after a slot; 5 named workers; 6 rendezvous tests; 7 an old note. All accepted.
+- **tui** approve-with-changes (34k, 18 s): stale header, accepted. **unix** approve-with-changes (29k, 29 s): the signal after a slot, the second-signal note; accepted.
+
+## Second amendment, round 2
+
+- **backend** approve-with-changes (41k, 34 s): two low checks (no checkout taken after an error; a slot given back on failure), carried into implementation.
+- **lang:rust** approve (35k, 35 s), **tui** approve (15k, 14 s), **unix** approve (18k, 5 s).

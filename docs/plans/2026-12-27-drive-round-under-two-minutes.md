@@ -11,9 +11,9 @@ plan-id: p-01MAW24S9TYM393SXPV9XV0F6G
 ## Review panel
 
 👉 **Decide:** none — approved by the programme's approval (ticket session, ADR-0080).
-📍 relais · 6 phases · next: Phase 4. Panel: backend, lang:rust, tui, unix (sonnet), then again on the amendment.
+📍 relais · 7 phases · next: Phase 6. Panel: backend, lang:rust, tui, unix (sonnet), then again on the amendment.
 **Changed by review:** cut reads are never cached; budgeted gates share permits but keep their own clock; a disputed free-place count is asked again alone.
-**Verdicts:** first body approved; amendment: 4 approve-with-changes, then tui and unix approve, backend and lang:rust approve-with-changes, final backend approve; 5 carried, 3 rejected; words 907 → 2034 (two phases added because 131 s was measured after the first three).
+**Verdicts:** first body approved; each amendment: 4 approve-with-changes, then approvals, backend last with low findings carried; 7 carried, 3 rejected; words 907 → 2500 (three phases added, each after a measure over the target).
 📄 Full reviews: [reviews](2026-12-27-drive-round-under-two-minutes.reviews.md)
 
 ## Picture
@@ -34,6 +34,7 @@ after   main CI              read once per repository, several at once
         ordering             up to 8 repositories side by side
         capacity children    up to 4 at once, ticket maps first
         repository name      asked once per directory
+        workflow jobs, origins, map place   read together
 ```
 
 Where a round's time goes (measured 2026-12-27), and what each cut changes.
@@ -140,6 +141,26 @@ in all; the main thread sleeps in a poll loop 81 % of the time.
   a map of its own that `Gate::budgeted` shares by `Arc`;
   `hold_day` reads through the object memo when the programme was read at a
   commit id. Refs, `status` and `HEAD` are asked every time, as today.
+- **Independent reads run together** (second amendment).
+  - (a) The jobs of a repository's judged workflow runs are read several at once
+    through a batch method of `CiSource` (serial by default; `GhCiSource`
+    threads it, so the trait needs no `Sync`), then the older runs that red
+    workflows ask for. The verdict is judged from the same runs in the same
+    order. The error kept is the one the serial read would have met first, by
+    workflow then run: after a failed judged read, the red workflows that sort
+    before it are still walked back, and their error wins. A read not started is
+    an error, never a missing run. At most 16 `gh` run at once in a drive, over
+    every repository; the signal is looked at again once a slot is held, before
+    the spawn, and the slot is given back on every return.
+  - (b) `read_origins` asks the checkouts' `origin` on 8 threads through the same
+    gate. Names, unread lines and the first error keep path order, and after an
+    error no further checkout is taken.
+  - (c) `resolve` reads origin's view and the checkout's state together. The
+    state's `status` then `HEAD` stay one after the other, so a commit made
+    between them is seen by one of the two. Origin's error is said before the
+    checkout's, as today.
+  - `par_map` starts its threads as named workers (`spawn_worker`), so a panic
+    there is silenced as elsewhere. No read is left out or remembered longer.
 
 ## Phases
 
@@ -166,7 +187,18 @@ in all; the main thread sleeps in a poll loop 81 % of the time.
   `crates/greenlift/src/cli/programme/drive/start.rs`,
   `crates/greenlift/src/cli/programme/drive/steps.rs`,
   `crates/greenlift/src/cli/programme/drive/main_red.rs`
-- [ ] Phase 6 — measure, release note and Resolution:
+- [ ] Phase 6 — independent reads together (second amendment):
+  `crates/greenlift-programme/src/programme/main_ci.rs`,
+  `crates/greenlift/src/cli/programme/ci_gh.rs`,
+  `crates/greenlift/src/cli/programme/drive/main_red.rs`,
+  `crates/greenlift-programme/src/programme/load/origins.rs`,
+  `crates/greenlift-programme/src/programme/load.rs`,
+  `crates/greenlift-programme/src/programme/load/git.rs`,
+  `crates/greenlift-programme/src/programme/gitgate.rs`,
+  `crates/greenlift-programme/src/programme/par.rs`; the `holds-until` note on
+  serial origin reads goes, and the tests' out-of-files switch moves from a
+  thread-local to the `Gate`, where worker threads see it
+- [ ] Phase 7 — measure, release note and Resolution:
   `changes/drive-round-under-two-minutes.md`,
   `docs/programmes/fleet-orchestrator/elite-wizard-a-drive-round-takes-under-120-s.md`
 
@@ -185,10 +217,16 @@ in all; the main thread sleeps in a poll loop 81 % of the time.
   after another; capacity children 16 s, 16 of about 1 s; main CI 14 s, every
   call now distinct; 233 calls ask a repository's name again, about 5 s.
   Expected after the amendment: about 90 s at load 7.
+- 2026-12-27 — amended again after Phases 4 and 5: 122 s at load 9.6 (375 s
+  before). The ordering fell to 11 s and the capacity children to 8 s; the passes
+  are about 95 s, of which `gh` 14 s in series inside each repository, 154 origin
+  reads 6 s, and `status`, `HEAD` and origin's ref one by one at each load.
+  Expected: about 103 s at load 10.
 - 2026-12-27 — 4 capacity children at once, not 8: each is a whole greenlift that
   reads its map with its own gate, and the round runs while tickets build. A
   second signal of the same kind kills the drive and can leave up to 4 read
-  probes running (1 today); accepted, as they write only by rename.
+  probes running (1 today), and up to 16 `gh` reads with no timeout left to end
+  them; accepted, as they write only by rename or not at all.
 
 ## Verification
 
@@ -219,11 +257,20 @@ in all; the main thread sleeps in a poll loop 81 % of the time.
   and never more than 4; after a signal no further probe starts and unasked
   maps read as interrupted; a second ask of a directory's name starts no git,
   one after an error does → (pending)
-- Phase 6: the round, before and after back to back on one copy of the state
+- Phase 6: with counting shims, two job reads of one repository are in flight
+  together, never more than 16 over two repositories, and none starts after a
+  signal, one that waited for a slot included; a red run still walks back and
+  gives the same verdict and `since`; the first error in run order is kept, an
+  earlier workflow's walk-back error over a later workflow's judged one
+  included; two origin reads are in flight together, origins and unread lines
+  come in path order and the first failing path's error is returned; `resolve`
+  has origin's view and `status` in flight together, starts `HEAD` only after
+  `status` ends, gives the same choice, and origin's error first → (pending)
+- Phase 7: the round, before and after back to back on one copy of the state
   directory with release binaries, its `orchestrator/main-ci` emptied before
   each run, load stated: under 120 s at a mean load of 10 or less (a run above that is
   reported, and repeated for the verdict), the same stdout and stderr lines in the
   same order but for ids and times, the profile outside git, and the time to the first
   pass line → (pending)
 
-<!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=46526c56544a -->
+<!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=4e253c1b7bb2 -->
