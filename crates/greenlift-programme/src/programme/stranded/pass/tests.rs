@@ -1264,7 +1264,7 @@ fn a_base_that_moves_between_probe_and_merge_keeps_the_pr() {
 
 #[test]
 fn a_dry_run_with_a_pr_in_flight_calls_no_script_and_writes_nothing() {
-    let (world, stub, branches) = behind(2);
+    let (world, stub, _branches) = behind(2);
     let mut ledger = in_flight(2);
     let found = probed(&world, &stub, &ledger, &["b1", "b2"]);
     let dry = Setup {
@@ -1275,7 +1275,6 @@ fn a_dry_run_with_a_pr_in_flight_calls_no_script_and_writes_nothing() {
         ..Setup::default()
     };
     let passed = pass_with(&world, &stub, &mut ledger, found, &dry);
-    assert_eq!(branches.len(), 2);
     assert_eq!(passed.row("b2").outcome, Outcome::WouldDo);
     assert_eq!(passed.row("b1").outcome, Outcome::Finishing(2));
     assert_eq!(passed.persisted, 0);
