@@ -299,8 +299,10 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   [ample-crate](ample-crate-the-prune-deletes-in-bounded-batches-when-a-back.md))),
   [homey-quill](homey-quill-each-tick-claims-a-ticket-on-the-primary-before.md)
   (closed, PR #1491; its leftovers, before any node goes `external`:
-  [glassy-silo](glassy-silo-a-same-holder-second-claim-raises-the-epoch-on-a.md),
-  the real-primary check fine-armor (closed, PR #1543) left,
+  [glassy-silo](glassy-silo-a-same-holder-second-claim-raises-the-epoch-on-a.md)
+  (closed, greenlift PR #1564; the epoch rises 1 to 2 on a real primary, so it
+  no longer holds back `external`), the real-primary check fine-armor (closed,
+  PR #1543) left,
   [flat-candle](flat-candle-renew-answering-lost-drops-the-lease-it-resumed.md),
   [frugal-ermine](frugal-ermine-a-failed-release-keeps-the-pass-s-hold.md),
   [upper-bee](upper-bee-tick-exits-3-only-when-its-watch-succeeded.md),
