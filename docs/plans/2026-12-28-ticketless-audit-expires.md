@@ -170,4 +170,11 @@ Observed on 2026-12-28, relais-fabric rebased on `4d303ab`.
 The implementing run `run-663b1d9fa4c29-b71` ended `budget_exhausted` while its suite was
 compiling; the second run verified that same candidate.
 
+## Implementation review
+
+- relais-fabric, implementation-review (opus): approve-with-changes, then Delta approve; a flag argument and the suite run after the rebase fixed. 81k + 57k, 102 s + 52 s.
+- relais-fabric, backend (sonnet): approve-with-changes, then Delta approve; tests of a failed look and of a dead connection added. 46k + 26k, 49 s + 22 s.
+- relais-fabric, lang:rust (sonnet): approve-with-changes, then Delta approve; `LastRead` and `with_source`. 53k + 23k, 54 s + 11 s.
+- relais (opus): approve-with-changes, then Delta approve-with-changes; the audit wording and the handoff fixed; its last finding, this missing record, is fixed here. 60k + 37k, 52 s + 28 s.
+
 <!-- panel: repos=relais,relais-fabric adds= reviewers=backend,lang:rust,tui,unix body-sha=bbfc79251f75 -->
