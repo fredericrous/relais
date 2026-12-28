@@ -296,7 +296,9 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   [square-torch](square-torch-the-primary-keeps-a-retention-rule-for-audit-row.md)
   (closed, greenlift PR #1570, relais-fabric #33; ticketless audit expires after
   7 days; its release joins grim-cork),
-  [unbent-moth](unbent-moth-relais-primary-resolves-on-the-mac-through-the-s.md),
+  [unbent-moth](unbent-moth-relais-primary-resolves-on-the-mac-through-the-s.md)
+  (closed, greenlift PR #1571; the Mac resolves the primary's name to
+  192.168.1.166 with nothing pinned),
   [famed-cup](famed-cup-the-primary-s-containers-take-one-lock-around-th.md)
   (closed, greenlift PR #1568, relais-fabric #32; its leftovers: the release
   joins [grim-cork](grim-cork-release-relais-fabric-with-the-batched-prune-and.md),
@@ -350,3 +352,9 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   main and removing the finished fine-armor worktree are not drive work. Filed
   as relais follow-ups [legal-pearl](../follow-ups/legal-pearl-the-full-suite-on-main-after-1543-is-green-or-na.md)
   and [tame-ribbon](../follow-ups/tame-ribbon-remove-the-fine-armor-worktree-once-its-session.md).
+- Rechecking the primary's name on the Mac after unbent-moth (closed, PR
+  #1571): after a restart, and away from the home network, are host checks,
+  not drive work. Filed as relais follow-ups
+  [elite-peach](../follow-ups/elite-peach-relais-primary-resolves-on-the-mac-after-a-resta.md)
+  and [supple-button](../follow-ups/supple-button-relais-primary-resolves-on-the-mac-away-from-hom.md)
+  (hitl: the Mac on another network).
