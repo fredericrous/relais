@@ -1,1 +1,0 @@
-When a grant's budget is used up, what a running dispatch spent is booked to the shared counter at the next reconcile tick. Before, the settle was refused for as long as the dispatch kept its seat, so the counter read short until then.
