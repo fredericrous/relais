@@ -15,6 +15,12 @@ deployment still runs the one-statement prune. Cut the next relais-fabric
 release that carries it, and pin the homelab `relais-primary` deployment to
 that release, as dark-cliff did with homelab #2602.
 
+The same release also carries famed-cup's lock around the migrations
+(relais-fabric PR #32), added to this ticket by famed-cup's fold on
+2026-12-28. `FABRIC_N` is 8 on relais-fabric main and #32 did not bump it, so
+first check whether `fabric.8` was already built from #31; if it was, the
+release needs the next number.
+
 ## Look at
 
 - ample-crate's Resolution ("Live. Not released") and its plan
@@ -29,6 +35,8 @@ that release, as dark-cliff did with homelab #2602.
   `conclusion` `success`.
 - The homelab `relais-primary` deployment runs that release's image, and its
   pod is ready. Recorded as a homelab PR merged on green.
+- After the roll, both `relais-primary` containers reach the `protocol` line
+  with 0 restarts.
 
 ## Resolution
 
