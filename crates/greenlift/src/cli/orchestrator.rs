@@ -60,9 +60,9 @@ pub(crate) enum OrchestratorCommand {
         /// Keep `--ceiling-micros` as the ceiling of every day, on every node
         /// that shares a primary.
         ///
-        /// A tick already running on this node may judge the old figure for
-        /// that pass. The next tick corrects the step; nothing to do.
-        #[arg(long = "every-day", requires = "ceiling_micros")]
+        /// A tick already running on this node may still use the old ceiling
+        /// once. The next tick corrects the budget step; nothing to do.
+        #[arg(long = "every-day", requires = "ceiling_micros", verbatim_doc_comment)]
         every_day: bool,
     },
 }
@@ -1114,6 +1114,8 @@ pub(crate) fn tick_budget(
 /// orchestrator lock is taken. A standing ceiling this node changes in
 /// between is judged at its old figure for this pass, and the next tick
 /// corrects the step: a lag kept on purpose.
+// holds-until: something other than a person's `start` changes the standing
+// ceiling, so the race stops being rare; then read the row again.
 fn tick_fleet(
     state_dir: &Path,
     switch: &FleetSwitch,
@@ -1562,6 +1564,19 @@ mod tests {
             "          A node on notional (subscription) spend resets only for a raise made",
             "          without `--every-day`. A node on its own state is unaffected by",
             "          another node's raise.",
+        ]
+        .join("\n");
+        assert!(help.contains(&entry), "{help}");
+    }
+
+    #[test]
+    fn start_help_says_a_running_tick_may_use_the_old_ceiling_once() {
+        let mut root = OrchestratorCommand::augment_subcommands(clap::Command::new("orchestrator"));
+        let start = root.find_subcommand_mut("start").expect("start");
+        let help = start.render_long_help().to_string();
+        let entry = [
+            "          A tick already running on this node may still use the old ceiling",
+            "          once. The next tick corrects the budget step; nothing to do.",
         ]
         .join("\n");
         assert!(help.contains(&entry), "{help}");

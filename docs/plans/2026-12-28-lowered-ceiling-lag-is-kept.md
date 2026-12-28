@@ -111,8 +111,9 @@ Observed, 2026-12-28:
   `tick_fleet` just before `tick_measured` → it fails. `trip` judging the passed
   limit instead of the row → the trip test fails. All restored.
 - `--help` of the built binary shows the paragraph under `--every-day`; `-h` keeps
-  the short line.
-- `cargo test -p greenlift --bin greenlift orchestrator` → 51 passed.
+  the short paragraph, now wrapped by hand like `--ceiling-micros`. The wording changed in review: "may still use the old
+  ceiling once", wrapped at 80 columns and pinned by a test.
+- `cargo test -p greenlift --bin greenlift orchestrator` → 53 passed; clippy passed at the commit gate.
 
 ## Rollback
 
