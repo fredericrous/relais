@@ -241,8 +241,7 @@ pub fn seat_principal(state: &dyn SharedState, host: Option<String>) -> Option<P
         .map(|node| state.task_scope().map_or(node, Principal::task))
 }
 
-/// What names a task's id in a refused claim's holder, so that the views show
-/// it whole.
+/// The prefix that marks a holder as a task wherever one is named to a person.
 pub const TASK_HOLDER_PREFIX: &str = "task:";
 
 /// The reason a shared client gives for a holder the primary does not admit:

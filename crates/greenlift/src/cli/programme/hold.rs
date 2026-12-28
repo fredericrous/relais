@@ -119,7 +119,7 @@ pub(super) fn take_ticket(
             if let (claim::Taken::Claimed { .. }, Some(scope)) = (&grant.taken, shared.task_scope())
             {
                 eprintln!(
-                    "greenlift: {} {} {id} is held on the shared primary as task:{scope}",
+                    "greenlift: {} {} {id} is held on the shared primary as {TASK_HOLDER_PREFIX}{scope}",
                     state.repo, state.slug
                 );
             }
