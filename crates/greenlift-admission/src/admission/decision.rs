@@ -392,7 +392,7 @@ impl AdmissionState {
                 return Some(Decision::Refused {
                     code: Refusal::BudgetExceeded,
                     detail: format!(
-                        "reserving {reserve} on top of {committed} committed exceeds the run budget {budget}; raise `per_run_micros` under `[spending]` in machine.toml and start a new run, or wait for outstanding reservations to settle"
+                        "reserving {reserve} on top of {committed} committed exceeds the run budget {budget} micro-USD; raise `per_run_micros` under `[spending]` in machine.toml and start a new run, or wait for outstanding reservations to settle and retry"
                     ),
                 });
             }
@@ -1057,9 +1057,9 @@ mod tests {
             state.request(&over, t0),
             Decision::Refused {
                 code: Refusal::BudgetExceeded,
-                detail: "reserving 1001 on top of 0 committed exceeds the run budget 1000; \
-                         raise `per_run_micros` under `[spending]` in machine.toml and start a \
-                         new run, or wait for outstanding reservations to settle"
+                detail: "reserving 1001 on top of 0 committed exceeds the run budget 1000 \
+                         micro-USD; raise `per_run_micros` under `[spending]` in machine.toml and start a \
+                         new run, or wait for outstanding reservations to settle and retry"
                     .into(),
             }
         );

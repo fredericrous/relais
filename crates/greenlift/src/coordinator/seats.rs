@@ -247,10 +247,10 @@ pub struct SeatBook {
 /// not cover, on the refusal and on its log line.
 const GRANT_REMEDY: &str = "ask the primary's operator to send `register_grant` again for the \
     same grantee, scope and ticket with a larger `budget_micros`, or wait for open reservations \
-    to settle";
+    to settle, then retry";
 
-/// The line for an unlaunched run refused because the task grant's budget
-/// does not cover its reservation: it is not asked again.
+/// The line for an unlaunched run whose reservation the task grant's budget
+/// does not cover: its next poll is answered `Refused`.
 fn refused_line(id: &str, cause: &SharedStateError) -> String {
     format!("seat {id}: the shared state refused the reservation ({cause}); {GRANT_REMEDY}")
 }
@@ -565,10 +565,20 @@ impl SeatBook {
                 .revoke_grant(dispatch_id, now)
                 .then(|| Decision::Refused {
                     code: Refusal::BudgetExceeded,
-                    detail: format!(
-                        "the task grant's budget on the shared primary does not cover this run: \
-                         it reserves {reserve}, {remaining} is left; {GRANT_REMEDY}"
-                    ),
+                    // A reservation of zero, the default, is refused too
+                    // once nothing is left: "$0 does not fit in $0" would
+                    // explain nothing.
+                    detail: if remaining == MicroUsd::ZERO {
+                        format!(
+                            "the task grant's budget on the shared primary is used up; \
+                             {GRANT_REMEDY}"
+                        )
+                    } else {
+                        format!(
+                            "the task grant's budget on the shared primary does not cover this \
+                             run: it reserves {reserve}, {remaining} is left; {GRANT_REMEDY}"
+                        )
+                    },
                 }),
         }
     }

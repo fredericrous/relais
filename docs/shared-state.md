@@ -372,11 +372,11 @@ state:
   not cover this run: it reserves $<n>, $<m> is left; ask the primary's
   operator to send `register_grant` again for the same grantee, scope and
   ticket with a larger `budget_micros`, or wait for open reservations to
-  settle``, and the daemon's stderr says `seat <dispatch>: the shared state
-  refused the reservation (<cause>); ` followed by the same remedy, from
-  `ask the primary's operator` on. A dispatch already running keeps its seat
-  when its
-  reservation fails; its spend is booked to the counter when it settles
+  settle, then retry``. When nothing is left it says `is used up` in place
+  of the amounts. The daemon's stderr says `seat <dispatch>: the shared
+  state refused the reservation (<cause>); ` and the same remedy. A dispatch
+  already running keeps its seat when its reservation fails; its spend is
+  booked to the counter when it settles
   (no reservation: a reservation for zero is made under its seat, or under
   a seat `settle:<dispatch>` when it has lost its own, then the settle
   books the full amount; only on the reconcile tick, so one request makes a

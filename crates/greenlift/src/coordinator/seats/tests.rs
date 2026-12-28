@@ -176,7 +176,7 @@ fn an_exhausted_slice_refuses_the_grant_as_a_budget_and_the_id_may_ask_again() {
                     "the task grant's budget on the shared primary does not cover this run: it \
                      reserves {}, {} is left; ask the primary's operator to send `register_grant` \
                      again for the same grantee, scope and ticket with a larger `budget_micros`, \
-                     or wait for open reservations to settle",
+                     or wait for open reservations to settle, then retry",
                     greenlift_core::money::MicroUsd::from_micros(slice + 1),
                     greenlift_core::money::MicroUsd::from_micros(slice)
                 )
@@ -209,17 +209,12 @@ fn a_spent_grant_budget_refuses_the_next_run_and_logs_the_remedy_once() {
 
     let remedy = "ask the primary's operator to send `register_grant` again for the same \
                   grantee, scope and ticket with a larger `budget_micros`, or wait for open \
-                  reservations to settle";
+                  reservations to settle, then retry";
     assert_eq!(
         admit(&book, &state, &agent("one", 1)),
         Decision::Refused {
             code: Refusal::BudgetExceeded,
-            detail: format!(
-                "the task grant's budget on the shared primary does not cover this run: it \
-                 reserves {}, {} is left; {remedy}",
-                greenlift_core::money::MicroUsd::from_micros(1),
-                greenlift_core::money::MicroUsd::from_micros(0)
-            ),
+            detail: format!("the task grant's budget on the shared primary is used up; {remedy}"),
         }
     );
     let lines = lines.lock().unwrap();
