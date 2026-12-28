@@ -74,7 +74,7 @@ for it, and pinned by a test.
 
 ## Phases
 
-- [ ] Phase 1 — the test, the help line and the docs:
+- [x] Phase 1 — the test, the help line and the docs:
   `crates/greenlift/src/cli/orchestrator.rs`, `docs/SPEC.md`,
   `docs/shared-state.md`, `changes/lowered-ceiling-lag-is-kept.md`, and the
   ticket's Resolution (`decided-by: agent (ADR-0080)`) in
@@ -98,6 +98,21 @@ for it, and pinned by a test.
 - `greenlift orchestrator start --help` from the built binary shows the new
   sentence.
 - `cargo test -p greenlift orchestrator` and clippy pass.
+
+Observed, 2026-12-28:
+
+- The race, both ways, driven through `tick_fleet` with
+  `FakeState::after_next_control_read` (the Codex finding) instead of direct
+  calls of `tick_measured` → each step, figure and event line as above
+  (`a_ceiling_this_node_changes_mid_tick_is_judged_at_the_old_figure_for_one_pass`).
+- The trip, on its own `FakeState` → a stop at 100
+  (`a_tick_behind_a_lowered_ceiling_still_trips_at_the_new_figure`).
+- `raised_from` answering `None` → the race test fails. The figure read again in
+  `tick_fleet` just before `tick_measured` → it fails. `trip` judging the passed
+  limit instead of the row → the trip test fails. All restored.
+- `--help` of the built binary shows the paragraph under `--every-day`; `-h` keeps
+  the short line.
+- `cargo test -p greenlift --bin greenlift orchestrator` → 51 passed.
 
 ## Rollback
 

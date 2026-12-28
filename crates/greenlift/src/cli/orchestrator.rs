@@ -59,6 +59,9 @@ pub(crate) enum OrchestratorCommand {
         ceiling_micros: Option<i64>,
         /// Keep `--ceiling-micros` as the ceiling of every day, on every node
         /// that shares a primary.
+        ///
+        /// A tick already running on this node may judge the old figure for
+        /// that pass. The next tick corrects the step; nothing to do.
         #[arg(long = "every-day", requires = "ceiling_micros")]
         every_day: bool,
     },
@@ -1108,7 +1111,9 @@ pub(crate) fn tick_budget(
 }
 
 /// The budget work on the figures of the whole fleet, read before the
-/// orchestrator lock is taken.
+/// orchestrator lock is taken. A standing ceiling this node changes in
+/// between is judged at its old figure for this pass, and the next tick
+/// corrects the step: a lag kept on purpose.
 fn tick_fleet(
     state_dir: &Path,
     switch: &FleetSwitch,
@@ -2465,6 +2470,104 @@ mod tests {
             step_and_limit(&homelab),
             (budget::Step::Normal, Some(1_000_000_000))
         );
+    }
+
+    /// One `tick_fleet` at 90 spent that has read the standing ceiling when
+    /// `homelab`'s own `start --every-day` sets it to `limit`.
+    /// Answers the step and figure that start recorded.
+    fn tick_raced_by_every_day(
+        primary: &FakeState,
+        homelab: &Path,
+        limit: i64,
+    ) -> (budget::Step, Option<i64>) {
+        let (row, state) = (primary.clone(), homelab.to_path_buf());
+        let (sent, started) = std::sync::mpsc::channel();
+        // The tick's first control read settles the mirror; its second is
+        // the standing ceiling.
+        primary.after_next_control_read(move || {
+            row.clone().after_next_control_read(move || {
+                let own = fleet_of(&row, "homelab");
+                let billed = deployment(budget::Billing::Real);
+                start_with(
+                    &state,
+                    own,
+                    NewCeiling::EveryDay(limit),
+                    &billed,
+                    90_000_000,
+                )
+                .expect("start");
+                sent.send(step_and_limit(&state)).expect("the test listens");
+            });
+        });
+        let switch = fleet_of(primary, "homelab");
+        fleet_tick(
+            homelab,
+            &switch,
+            &deployment(budget::Billing::Real),
+            90_000_000,
+        );
+        started.try_recv().expect("the start ran inside the tick")
+    }
+
+    /// The lag is deliberate: the tick reads the row before it takes the
+    /// lock, and the next tick corrects the step.
+    #[test]
+    fn a_ceiling_this_node_changes_mid_tick_is_judged_at_the_old_figure_for_one_pass() {
+        let primary = FakeState::new();
+        let homelab = greenlift_core::test_support::short_temp_dir("fleet-race");
+        let switch = fleet_of(&primary, "homelab");
+        let billed = deployment(budget::Billing::Real);
+        let low = (budget::Step::Downshift, Some(100_000_000));
+        let high = (budget::Step::Normal, Some(1_000_000_000));
+        let steps_entered = || -> Vec<_> {
+            events(&homelab)
+                .iter()
+                .map(|line| line["step"].clone())
+                .collect()
+        };
+        switch.ceiling(Some(1_000_000_000)).expect("the ceiling");
+        fleet_tick(&homelab, &switch, &billed, 90_000_000);
+        assert_eq!(step_and_limit(&homelab), high);
+
+        let started = tick_raced_by_every_day(&primary, &homelab, 100_000_000);
+        assert_eq!(started, low);
+        assert_eq!(step_and_limit(&homelab), high, "lowered: one pass behind");
+        fleet_tick(&homelab, &switch, &billed, 90_000_000);
+        assert_eq!(step_and_limit(&homelab), low);
+        assert_eq!(steps_entered(), ["warn", "downshift", "warn", "downshift"]);
+
+        let started = tick_raced_by_every_day(&primary, &homelab, 1_000_000_000);
+        assert_eq!(started, high);
+        assert_eq!(step_and_limit(&homelab), low, "raised: one pass behind");
+        assert_eq!(steps_entered()[4..], ["warn", "downshift"]);
+        fleet_tick(&homelab, &switch, &billed, 90_000_000);
+        assert_eq!(step_and_limit(&homelab), high);
+        assert_eq!(steps_entered().len(), 6, "a fall pages nothing");
+    }
+
+    /// A tick still holding the older figures trips at the row's ceiling.
+    #[test]
+    fn a_tick_behind_a_lowered_ceiling_still_trips_at_the_new_figure() {
+        let primary = FakeState::new();
+        let homelab = greenlift_core::test_support::short_temp_dir("fleet-race-trip");
+        let billed = deployment(budget::Billing::Real);
+        let own = fleet_of(&primary, "homelab");
+        let lowered = NewCeiling::EveryDay(100_000_000);
+        start_with(&homelab, own, lowered, &billed, 90_000_000).expect("start");
+        let older = budget::Deployment {
+            budget_micros: 1_000_000_000,
+            ..billed
+        };
+        tick_measured(
+            &homelab,
+            &fleet_of(&primary, "homelab"),
+            &older,
+            &spend_of(101_000_000),
+            budget::Figure::Row(older.budget_micros),
+            chrono::Utc::now(),
+        );
+        let stop = orch::stopped(&homelab).expect("tripped");
+        assert_eq!(stop.ceiling_micros, Some(100_000_000));
     }
 
     #[test]
