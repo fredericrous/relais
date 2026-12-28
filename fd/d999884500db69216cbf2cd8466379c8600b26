@@ -1,0 +1,20 @@
+greengate-provenance-v1
+commit fdd999884500db69216cbf2cd8466379c8600b26
+tree cd7aca6e1fc61b1f22e8a7cee6db75e3c2f2556b
+canon b50f9d068413ef394c8689e6692d3f4fbeb53ae6
+patch 86f5372a0a19b72f09c562fc043a4a540ad64e5b
+plan docs/plans/2026-12-28-lowered-ceiling-lag-is-kept.md 21378c1e5c4d6d72929e9e2e85eb7138a8e84337e053fa31027a9020721c9e12
+review reviewed 81527fcc75ee0d3033e1d5d1c2c5f5c841130591b67be0392a27d94a4e9f9037
+code-review backend reviewed 81527fcc75ee0d3033e1d5d1c2c5f5c841130591b67be0392a27d94a4e9f9037
+code-review lang:rust reviewed 81527fcc75ee0d3033e1d5d1c2c5f5c841130591b67be0392a27d94a4e9f9037
+code-review unix reviewed 81527fcc75ee0d3033e1d5d1c2c5f5c841130591b67be0392a27d94a4e9f9037
+code-review tui reviewed 81527fcc75ee0d3033e1d5d1c2c5f5c841130591b67be0392a27d94a4e9f9037
+preview not-required
+producer greenbelay 6.39.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAAgE7jxkzpN4c/yORindlNo2GDS4YVjnZuvUv06R7EG
+THHoUVzdKrYtnKr3hklLAywu1vEdems08HcyIk3qWlBA==
+-----END SSH SIGNATURE-----
