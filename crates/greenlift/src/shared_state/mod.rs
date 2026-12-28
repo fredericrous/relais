@@ -265,9 +265,9 @@ pub trait SharedState: Send + Sync {
     /// Whether the node talks to its primary.
     fn mode(&self) -> Mode;
 
-    /// The live holds (seats, tickets and, where kept, intents), read-only.
-    /// Released or expired holds are absent. The default refuses with
-    /// [`HOLDS_UNSUPPORTED`].
+    /// The live holds (seats, tickets and, where kept, events, intents and
+    /// decision grants), read-only. Released or expired holds are absent. The
+    /// default refuses with [`HOLDS_UNSUPPORTED`].
     fn holds(&self) -> Result<Holds, SharedStateError> {
         Err(SharedStateError::Refused {
             reason: HOLDS_UNSUPPORTED.into(),

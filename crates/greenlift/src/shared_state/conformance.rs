@@ -234,6 +234,78 @@ pub fn a_primary_lists_intents_and_drops_expired(
     );
 }
 
+/// A primary lists a live decision grant with its acquire and lapse times,
+/// which neither a listing nor a refused ask moves, and drops it once it is
+/// released or lapses. It compares exact times, so the implementation's clock
+/// must not move between calls except through `advance`. It is not part of [`run_all_with_clock`]: a primary
+/// that lists holds but not yet grants calls it when it does. `advance` is as
+/// for [`a_decision_grant_lapses`].
+pub fn a_primary_lists_decision_grants(
+    state: &dyn SharedState,
+    fixture: &Fixture,
+    advance: &dyn Fn(i64),
+) {
+    use super::types::{Hold, HoldKind, ResourceId};
+    if listed_or_unsupported(state).is_none() {
+        return;
+    }
+    let run = RunId::from_stored(format!("run-listed-{}", fixture.name));
+    let resource = ResourceId::Decision(run.clone());
+    let rows = || -> Vec<Hold> {
+        let listed = state.holds().expect("holds");
+        listed
+            .holds
+            .into_iter()
+            .filter(|hold| hold.resource == resource)
+            .collect()
+    };
+    let times = |hold: &Hold| {
+        (
+            hold.acquired_at.expect("a grant says when it was given"),
+            hold.expires_at.expect("a grant says when it lapses"),
+        )
+    };
+    assert_eq!(
+        state.answer_decision(&run).expect("first ask"),
+        DecisionGrant::Granted
+    );
+    let first = rows();
+    let grant = first.first().expect("a granted decision is listed");
+    assert_eq!(first.len(), 1, "one row per grant, got {first:?}");
+    assert_eq!(grant.kind, HoldKind::Decision);
+    let (acquired_at, expires_at) = times(grant);
+    assert_eq!(expires_at - acquired_at, DECISION_GRANT_TTL_SECS);
+
+    advance(1);
+    assert_eq!(rows(), first, "a listing moves no timestamp");
+    assert_eq!(
+        state.answer_decision(&run).expect("second ask"),
+        DecisionGrant::HeldElsewhere
+    );
+    assert_eq!(rows(), first, "a refused ask moves no timestamp");
+
+    advance(DECISION_GRANT_TTL_SECS - 2);
+    assert_eq!(rows(), first, "a grant is listed until it lapses");
+    advance(1);
+    assert_eq!(rows(), vec![], "a lapsed grant is absent");
+
+    assert_eq!(
+        state.answer_decision(&run).expect("ask after the lapse"),
+        DecisionGrant::Granted
+    );
+    let again: Vec<_> = rows().iter().map(times).collect();
+    assert_eq!(
+        again,
+        vec![(
+            acquired_at + DECISION_GRANT_TTL_SECS,
+            expires_at + DECISION_GRANT_TTL_SECS
+        )],
+        "a grant taken again is one row with its own times"
+    );
+    state.release_decision(&run).expect("release");
+    assert_eq!(rows(), vec![], "a released grant is absent");
+}
+
 /// Release then re-acquire gives a higher epoch.
 pub fn epoch_rises_on_every_acquire(state: &dyn SharedState, fixture: &Fixture) {
     let me = holder(fixture, "a");
@@ -875,6 +947,10 @@ pub fn a_settings_write_reads_back(state: &dyn SharedState) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::types::{
+        IntentAnswer, Mode, Pointer, PublishReceipt, Reservation, SettingsWrite, Settlement, Swap,
+    };
+    use super::super::{LeaseToken, LocalState, Selection, TicketAnswer, TicketRequest};
     use super::*;
 
     #[test]
@@ -887,198 +963,208 @@ mod tests {
         run_settings_writes(|_| super::super::fake::FakeState::new());
     }
 
-    /// A stub that overrides nothing it need not: `holds()` refuses with the
-    /// named reason.
+    /// A stub that overrides nothing it need not, so it keeps the default
+    /// `holds()`.
+    struct Stub(LocalState);
+    impl SharedState for Stub {
+        fn selection(&self) -> Selection {
+            self.0.selection()
+        }
+        fn machine_settings(
+            &self,
+        ) -> Result<greenlift_policy::policy::MachineSettings, SharedStateError> {
+            self.0.machine_settings()
+        }
+        fn write_settings(
+            &self,
+            writer: &Principal,
+            edit: &SettingsEdit,
+        ) -> Result<SettingsWrite, SharedStateError> {
+            self.0.write_settings(writer, edit)
+        }
+        fn daily_spent(&self, d: &str) -> Result<Option<MicroUsd>, SharedStateError> {
+            self.0.daily_spent(d)
+        }
+        fn spent_between(&self, f: &str, t: &str) -> Result<Option<MicroUsd>, SharedStateError> {
+            self.0.spent_between(f, t)
+        }
+        fn slice(&self) -> Result<Slice, SharedStateError> {
+            self.0.slice()
+        }
+        fn reserve_spend(
+            &self,
+            seat: &LeaseToken,
+            amount: MicroUsd,
+        ) -> Result<Reservation, SharedStateError> {
+            self.0.reserve_spend(seat, amount)
+        }
+        fn settle_spend(
+            &self,
+            r: &Reservation,
+            actual: MicroUsd,
+        ) -> Result<Settlement, SharedStateError> {
+            self.0.settle_spend(r, actual)
+        }
+        fn acquire_seat(&self, h: &Principal, d: &str) -> Result<LeaseToken, SharedStateError> {
+            self.0.acquire_seat(h, d)
+        }
+        fn renew_seat(&self, l: &LeaseToken) -> Result<LeaseToken, SharedStateError> {
+            self.0.renew_seat(l)
+        }
+        fn release_seat(&self, l: &LeaseToken) -> Result<(), SharedStateError> {
+            self.0.release_seat(l)
+        }
+        fn claim_ticket(&self, r: &TicketRequest) -> Result<TicketAnswer, SharedStateError> {
+            self.0.claim_ticket(r)
+        }
+        fn grant_ticket(&self, r: &TicketRequest) -> Result<LeaseToken, SharedStateError> {
+            self.0.grant_ticket(r)
+        }
+        fn release_ticket(&self, l: &LeaseToken) -> Result<(), SharedStateError> {
+            self.0.release_ticket(l)
+        }
+        fn renew_tickets(&self, h: &Principal) -> Result<(), SharedStateError> {
+            self.0.renew_tickets(h)
+        }
+        fn release_tickets(&self, h: &Principal) -> Result<(), SharedStateError> {
+            self.0.release_tickets(h)
+        }
+        fn claim_intent(
+            &self,
+            i: &str,
+            r: &RunId,
+            p: Option<&RunId>,
+        ) -> Result<IntentAnswer, SharedStateError> {
+            self.0.claim_intent(i, r, p)
+        }
+        fn release_intent(&self, i: &str, r: &RunId) -> Result<(), SharedStateError> {
+            self.0.release_intent(i, r)
+        }
+        fn answer_decision(&self, r: &RunId) -> Result<DecisionGrant, SharedStateError> {
+            self.0.answer_decision(r)
+        }
+        fn release_decision(&self, r: &RunId) -> Result<(), SharedStateError> {
+            self.0.release_decision(r)
+        }
+        fn registry_pointer(&self) -> Result<Pointer, SharedStateError> {
+            self.0.registry_pointer()
+        }
+        fn swap_registry_pointer(
+            &self,
+            e: Option<&str>,
+            t: Option<&str>,
+        ) -> Result<Swap, SharedStateError> {
+            self.0.swap_registry_pointer(e, t)
+        }
+        fn announce_schema(&self, n: &str, v: u64) -> Result<(), SharedStateError> {
+            self.0.announce_schema(n, v)
+        }
+        fn publish(&self, rows: &[PublishRow]) -> Result<PublishReceipt, SharedStateError> {
+            self.0.publish(rows)
+        }
+        fn queued(&self) -> Result<u64, SharedStateError> {
+            self.0.queued()
+        }
+        fn mode(&self) -> Mode {
+            self.0.mode()
+        }
+        fn resume(
+            &self,
+            lease: &super::super::LeaseToken,
+        ) -> Result<super::super::Shared<super::super::LeaseToken>, SharedStateError> {
+            self.0.resume(lease)
+        }
+        fn claim_event(
+            &self,
+            request: &super::super::EventRequest,
+        ) -> Result<super::super::TicketAnswer, SharedStateError> {
+            self.0.claim_event(request)
+        }
+        fn write_fleet_row(
+            &self,
+            lease: &super::super::LeaseToken,
+            record: &super::super::FleetRecord,
+        ) -> Result<super::super::Shared<()>, SharedStateError> {
+            self.0.write_fleet_row(lease, record)
+        }
+        fn fleet_rows(
+            &self,
+            repo_key: &str,
+            slug: &str,
+        ) -> Result<super::super::Shared<super::super::FleetRows>, SharedStateError> {
+            self.0.fleet_rows(repo_key, slug)
+        }
+        fn beat_node(
+            &self,
+            beat: &super::super::NodeBeat,
+        ) -> Result<super::super::Shared<()>, SharedStateError> {
+            self.0.beat_node(beat)
+        }
+        fn fleet_nodes(
+            &self,
+        ) -> Result<super::super::Shared<super::super::FleetNodes>, SharedStateError> {
+            self.0.fleet_nodes()
+        }
+        fn record_day_spend(
+            &self,
+            node: &str,
+            day: &super::super::UtcDay,
+            spent: greenlift_core::money::MicroUsd,
+        ) -> Result<super::super::Shared<greenlift_core::money::MicroUsd>, SharedStateError>
+        {
+            self.0.record_day_spend(node, day, spent)
+        }
+        fn fleet_day_spend(
+            &self,
+            day: &super::super::UtcDay,
+        ) -> Result<super::super::Shared<Vec<super::super::NodeSpend>>, SharedStateError> {
+            self.0.fleet_day_spend(day)
+        }
+        fn fleet_control(
+            &self,
+        ) -> Result<super::super::Shared<super::super::FleetControl>, SharedStateError> {
+            self.0.fleet_control()
+        }
+        fn swap_fleet_control(
+            &self,
+            expected: u64,
+            settings: &super::super::ControlSettings,
+        ) -> Result<super::super::Shared<u64>, SharedStateError> {
+            self.0.swap_fleet_control(expected, settings)
+        }
+    }
+
+    /// The default `holds()` refuses with the named reason.
     #[test]
     fn the_default_holds_refuses_as_unsupported() {
-        use super::super::types::{
-            IntentAnswer, Mode, Pointer, PublishReceipt, Reservation, SettingsWrite, Settlement,
-            Swap,
-        };
-        use super::super::{LeaseToken, LocalState, Selection, TicketAnswer, TicketRequest};
-        struct Stub(LocalState);
-        impl SharedState for Stub {
-            fn selection(&self) -> Selection {
-                self.0.selection()
-            }
-            fn machine_settings(
-                &self,
-            ) -> Result<greenlift_policy::policy::MachineSettings, SharedStateError> {
-                self.0.machine_settings()
-            }
-            fn write_settings(
-                &self,
-                writer: &Principal,
-                edit: &SettingsEdit,
-            ) -> Result<SettingsWrite, SharedStateError> {
-                self.0.write_settings(writer, edit)
-            }
-            fn daily_spent(&self, d: &str) -> Result<Option<MicroUsd>, SharedStateError> {
-                self.0.daily_spent(d)
-            }
-            fn spent_between(
-                &self,
-                f: &str,
-                t: &str,
-            ) -> Result<Option<MicroUsd>, SharedStateError> {
-                self.0.spent_between(f, t)
-            }
-            fn slice(&self) -> Result<Slice, SharedStateError> {
-                self.0.slice()
-            }
-            fn reserve_spend(
-                &self,
-                seat: &LeaseToken,
-                amount: MicroUsd,
-            ) -> Result<Reservation, SharedStateError> {
-                self.0.reserve_spend(seat, amount)
-            }
-            fn settle_spend(
-                &self,
-                r: &Reservation,
-                actual: MicroUsd,
-            ) -> Result<Settlement, SharedStateError> {
-                self.0.settle_spend(r, actual)
-            }
-            fn acquire_seat(&self, h: &Principal, d: &str) -> Result<LeaseToken, SharedStateError> {
-                self.0.acquire_seat(h, d)
-            }
-            fn renew_seat(&self, l: &LeaseToken) -> Result<LeaseToken, SharedStateError> {
-                self.0.renew_seat(l)
-            }
-            fn release_seat(&self, l: &LeaseToken) -> Result<(), SharedStateError> {
-                self.0.release_seat(l)
-            }
-            fn claim_ticket(&self, r: &TicketRequest) -> Result<TicketAnswer, SharedStateError> {
-                self.0.claim_ticket(r)
-            }
-            fn grant_ticket(&self, r: &TicketRequest) -> Result<LeaseToken, SharedStateError> {
-                self.0.grant_ticket(r)
-            }
-            fn release_ticket(&self, l: &LeaseToken) -> Result<(), SharedStateError> {
-                self.0.release_ticket(l)
-            }
-            fn renew_tickets(&self, h: &Principal) -> Result<(), SharedStateError> {
-                self.0.renew_tickets(h)
-            }
-            fn release_tickets(&self, h: &Principal) -> Result<(), SharedStateError> {
-                self.0.release_tickets(h)
-            }
-            fn claim_intent(
-                &self,
-                i: &str,
-                r: &RunId,
-                p: Option<&RunId>,
-            ) -> Result<IntentAnswer, SharedStateError> {
-                self.0.claim_intent(i, r, p)
-            }
-            fn release_intent(&self, i: &str, r: &RunId) -> Result<(), SharedStateError> {
-                self.0.release_intent(i, r)
-            }
-            fn answer_decision(&self, r: &RunId) -> Result<DecisionGrant, SharedStateError> {
-                self.0.answer_decision(r)
-            }
-            fn release_decision(&self, r: &RunId) -> Result<(), SharedStateError> {
-                self.0.release_decision(r)
-            }
-            fn registry_pointer(&self) -> Result<Pointer, SharedStateError> {
-                self.0.registry_pointer()
-            }
-            fn swap_registry_pointer(
-                &self,
-                e: Option<&str>,
-                t: Option<&str>,
-            ) -> Result<Swap, SharedStateError> {
-                self.0.swap_registry_pointer(e, t)
-            }
-            fn announce_schema(&self, n: &str, v: u64) -> Result<(), SharedStateError> {
-                self.0.announce_schema(n, v)
-            }
-            fn publish(&self, rows: &[PublishRow]) -> Result<PublishReceipt, SharedStateError> {
-                self.0.publish(rows)
-            }
-            fn queued(&self) -> Result<u64, SharedStateError> {
-                self.0.queued()
-            }
-            fn mode(&self) -> Mode {
-                self.0.mode()
-            }
-            fn resume(
-                &self,
-                lease: &super::super::LeaseToken,
-            ) -> Result<super::super::Shared<super::super::LeaseToken>, SharedStateError>
-            {
-                self.0.resume(lease)
-            }
-            fn claim_event(
-                &self,
-                request: &super::super::EventRequest,
-            ) -> Result<super::super::TicketAnswer, SharedStateError> {
-                self.0.claim_event(request)
-            }
-            fn write_fleet_row(
-                &self,
-                lease: &super::super::LeaseToken,
-                record: &super::super::FleetRecord,
-            ) -> Result<super::super::Shared<()>, SharedStateError> {
-                self.0.write_fleet_row(lease, record)
-            }
-            fn fleet_rows(
-                &self,
-                repo_key: &str,
-                slug: &str,
-            ) -> Result<super::super::Shared<super::super::FleetRows>, SharedStateError>
-            {
-                self.0.fleet_rows(repo_key, slug)
-            }
-            fn beat_node(
-                &self,
-                beat: &super::super::NodeBeat,
-            ) -> Result<super::super::Shared<()>, SharedStateError> {
-                self.0.beat_node(beat)
-            }
-            fn fleet_nodes(
-                &self,
-            ) -> Result<super::super::Shared<super::super::FleetNodes>, SharedStateError>
-            {
-                self.0.fleet_nodes()
-            }
-            fn record_day_spend(
-                &self,
-                node: &str,
-                day: &super::super::UtcDay,
-                spent: greenlift_core::money::MicroUsd,
-            ) -> Result<super::super::Shared<greenlift_core::money::MicroUsd>, SharedStateError>
-            {
-                self.0.record_day_spend(node, day, spent)
-            }
-            fn fleet_day_spend(
-                &self,
-                day: &super::super::UtcDay,
-            ) -> Result<super::super::Shared<Vec<super::super::NodeSpend>>, SharedStateError>
-            {
-                self.0.fleet_day_spend(day)
-            }
-            fn fleet_control(
-                &self,
-            ) -> Result<super::super::Shared<super::super::FleetControl>, SharedStateError>
-            {
-                self.0.fleet_control()
-            }
-            fn swap_fleet_control(
-                &self,
-                expected: u64,
-                settings: &super::super::ControlSettings,
-            ) -> Result<super::super::Shared<u64>, SharedStateError> {
-                self.0.swap_fleet_control(expected, settings)
-            }
-        }
         match Stub(LocalState::new()).holds() {
             Err(SharedStateError::Refused { reason }) => {
                 assert_eq!(reason, super::super::HOLDS_UNSUPPORTED)
             }
             other => panic!("expected the unsupported refusal, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn the_fake_lists_decision_grants() {
+        let fake = super::super::fake::FakeState::new();
+        let fixture = Fixture::new("lists-decisions");
+        a_primary_lists_decision_grants(&fake, &fixture, &|secs| fake.advance(secs));
+    }
+
+    /// The check is not satisfied by listing nothing: `LocalState` grants and
+    /// lists no grant.
+    #[test]
+    #[should_panic(expected = "a granted decision is listed")]
+    fn the_decision_list_check_fails_an_implementation_that_lists_none() {
+        let fixture = Fixture::new("lists-no-decision");
+        a_primary_lists_decision_grants(&super::super::LocalState::new(), &fixture, &|_| {});
+    }
+
+    #[test]
+    fn a_primary_that_cannot_list_holds_passes_the_decision_list_check() {
+        let fixture = Fixture::new("unsupported-decisions");
+        a_primary_lists_decision_grants(&Stub(LocalState::new()), &fixture, &|_| {});
     }
 
     /// The early return on `HOLDS_UNSUPPORTED` above is for an external

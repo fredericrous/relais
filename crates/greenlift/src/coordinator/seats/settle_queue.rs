@@ -105,7 +105,8 @@ impl Book {
             ResourceId::Seat { .. }
             | ResourceId::Ticket { .. }
             | ResourceId::Intent(_)
-            | ResourceId::Event { .. } => true,
+            | ResourceId::Event { .. }
+            | ResourceId::Decision(_) => true,
         }
     }
 

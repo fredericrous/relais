@@ -381,7 +381,7 @@ impl SharedState for LocalState {
             let node = match resource {
                 ResourceId::Seat { node, .. } => Some(node.clone()),
                 ResourceId::Ticket { .. } | ResourceId::Event { .. } => None,
-                ResourceId::Intent(_) => continue,
+                ResourceId::Intent(_) | ResourceId::Decision(_) => continue,
             };
             let mut hold = Hold::new(resource.clone(), holder.clone()).with_epoch(*epoch);
             if let Some(node) = node {

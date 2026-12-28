@@ -264,6 +264,7 @@ fn key(resource: &ResourceId) -> String {
         ResourceId::Seat { node, dispatch } => format!("{node}/{dispatch}"),
         ResourceId::Ticket { repo_key, slug, id } => format!("{repo_key}/{slug}/{id}"),
         ResourceId::Intent(id) => id.clone(),
+        ResourceId::Decision(run) => run.to_string(),
         ResourceId::Event {
             repo_key,
             slug,
@@ -278,6 +279,7 @@ fn kind_name(kind: HoldKind) -> &'static str {
         HoldKind::Ticket => "ticket",
         HoldKind::Intent => "intent",
         HoldKind::Event => "event",
+        HoldKind::Decision => "decision",
     }
 }
 
@@ -431,6 +433,7 @@ fn gather(format: Format) -> Result<CliOutcome, CliError> {
 mod tests {
     use super::*;
     use greenlift::shared_state::{Principal, HOLDS_UNSUPPORTED};
+    use greenlift_core::ids::RunId;
 
     fn ticket(id: &str, holder: &str) -> Hold {
         Hold::new(
@@ -567,6 +570,36 @@ mod tests {
         let json = render_json(&view, &[]).expect("json");
         assert_eq!(json["holds"][1]["kind"], "event");
         assert_eq!(json["holds"][1]["key"], "r/s/k");
+    }
+
+    #[test]
+    fn a_decision_row_is_rendered_last_in_text_and_json() {
+        let decision = Hold::new(
+            ResourceId::Decision(RunId::from_stored("run-1".to_string())),
+            Principal::task("run-1"),
+        )
+        .with_acquired_at(0)
+        .with_expires_at(600);
+        let event = Hold::new(
+            ResourceId::Event {
+                repo_key: "r".into(),
+                slug: "s".into(),
+                key: "k".into(),
+            },
+            Principal::operator("a"),
+        );
+        let view = merge(Ok(Holds::new(vec![decision, event], true)), vec![]);
+        assert_eq!(
+            render_text(&view, Header::Omitted),
+            "event\tr/s/k\ta\t-\t-\t-\t-\t-\tprimary\n\
+             decision\trun-1\trun-1\t-\t-\t1970-01-01T00:00:00Z\t-\t1970-01-01T00:10:00Z\tprimary\n"
+        );
+        let json = render_json(&view, &[]).expect("json");
+        assert_eq!(json["holds"][1]["kind"], "decision");
+        assert_eq!(json["holds"][1]["key"], "run-1");
+        assert_eq!(json["holds"][1]["resource"]["decision"], "run-1");
+        assert_eq!(json["holds"][1]["acquired_at"], 0);
+        assert_eq!(json["holds"][1]["expires_at"], 600);
     }
 
     #[test]
