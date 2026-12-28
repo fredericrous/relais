@@ -236,7 +236,8 @@ pub fn a_primary_lists_intents_and_drops_expired(
 
 /// A primary lists a live decision grant with its acquire and lapse times,
 /// which neither a listing nor a refused ask moves, and drops it once it is
-/// released or lapses. It is not part of [`run_all_with_clock`]: a primary
+/// released or lapses. It compares exact times, so the implementation's clock
+/// must not move between calls except through `advance`. It is not part of [`run_all_with_clock`]: a primary
 /// that lists holds but not yet grants calls it when it does. `advance` is as
 /// for [`a_decision_grant_lapses`].
 pub fn a_primary_lists_decision_grants(
@@ -249,7 +250,7 @@ pub fn a_primary_lists_decision_grants(
         return;
     }
     let run = RunId::from_stored(format!("run-listed-{}", fixture.name));
-    let resource = ResourceId::Decision(run.to_string());
+    let resource = ResourceId::Decision(run.clone());
     let rows = || -> Vec<Hold> {
         let listed = state.holds().expect("holds");
         listed
@@ -946,6 +947,10 @@ pub fn a_settings_write_reads_back(state: &dyn SharedState) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::types::{
+        IntentAnswer, Mode, Pointer, PublishReceipt, Reservation, SettingsWrite, Settlement, Swap,
+    };
+    use super::super::{LeaseToken, LocalState, Selection, TicketAnswer, TicketRequest};
     use super::*;
 
     #[test]
@@ -957,11 +962,6 @@ mod tests {
     fn the_fake_conforms_on_settings_writes() {
         run_settings_writes(|_| super::super::fake::FakeState::new());
     }
-
-    use super::super::types::{
-        IntentAnswer, Mode, Pointer, PublishReceipt, Reservation, SettingsWrite, Settlement, Swap,
-    };
-    use super::super::{LeaseToken, LocalState, Selection, TicketAnswer, TicketRequest};
 
     /// A stub that overrides nothing it need not, so it keeps the default
     /// `holds()`.

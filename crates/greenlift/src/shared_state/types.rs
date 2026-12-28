@@ -77,7 +77,7 @@ pub enum ResourceId {
     /// answered. An implementation that records no principal for the answer
     /// names that run, as a task, as the holder: the run being answered,
     /// not the answerer. Never claimed, renewed or released as a lease.
-    Decision(String),
+    Decision(RunId),
 }
 
 impl std::fmt::Display for ResourceId {

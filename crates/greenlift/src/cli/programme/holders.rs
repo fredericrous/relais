@@ -264,7 +264,7 @@ fn key(resource: &ResourceId) -> String {
         ResourceId::Seat { node, dispatch } => format!("{node}/{dispatch}"),
         ResourceId::Ticket { repo_key, slug, id } => format!("{repo_key}/{slug}/{id}"),
         ResourceId::Intent(id) => id.clone(),
-        ResourceId::Decision(run) => run.clone(),
+        ResourceId::Decision(run) => run.to_string(),
         ResourceId::Event {
             repo_key,
             slug,
@@ -433,6 +433,7 @@ fn gather(format: Format) -> Result<CliOutcome, CliError> {
 mod tests {
     use super::*;
     use greenlift::shared_state::{Principal, HOLDS_UNSUPPORTED};
+    use greenlift_core::ids::RunId;
 
     fn ticket(id: &str, holder: &str) -> Hold {
         Hold::new(
@@ -574,7 +575,7 @@ mod tests {
     #[test]
     fn a_decision_row_is_rendered_last_in_text_and_json() {
         let decision = Hold::new(
-            ResourceId::Decision("run-1".into()),
+            ResourceId::Decision(RunId::from_stored("run-1".to_string())),
             Principal::task("run-1"),
         )
         .with_acquired_at(0)

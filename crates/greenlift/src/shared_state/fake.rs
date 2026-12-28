@@ -821,7 +821,7 @@ impl SharedState for FakeState {
             // The fake sees no credential: the holder is the run answered.
             holds.push(
                 Hold::new(
-                    ResourceId::Decision(run.clone()),
+                    ResourceId::Decision(RunId::from_stored(run.clone())),
                     Principal::task(run.clone()),
                 )
                 .with_acquired_at(granted_at)
@@ -918,6 +918,7 @@ impl SharedState for FakeState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shared_state::HoldKind;
 
     fn seat(state: &FakeState, dispatch: &str) -> LeaseToken {
         state
@@ -1282,8 +1283,6 @@ mod tests {
         );
     }
 
-    use crate::shared_state::HoldKind;
-
     fn decision_holds(state: &FakeState) -> Vec<Hold> {
         let listed = state.holds().expect("holds");
         listed
@@ -1298,12 +1297,9 @@ mod tests {
         let state = FakeState::new();
         let granted_at = state.now();
         state.answer_decision(&run("run-a")).expect("granted");
-        let expected = Hold::new(
-            ResourceId::Decision("run-a".into()),
-            Principal::task("run-a"),
-        )
-        .with_acquired_at(granted_at)
-        .with_expires_at(granted_at + DECISION_GRANT_TTL_SECS);
+        let expected = Hold::new(ResourceId::Decision(run("run-a")), Principal::task("run-a"))
+            .with_acquired_at(granted_at)
+            .with_expires_at(granted_at + DECISION_GRANT_TTL_SECS);
         assert_eq!(expected.resource.to_string(), "decision:run-a");
         state.advance(DECISION_GRANT_TTL_SECS - 1);
         assert_eq!(decision_holds(&state), vec![expected]);
@@ -1324,7 +1320,7 @@ mod tests {
         );
         let listed = decision_holds(&state);
         assert_eq!(listed.len(), 1, "{listed:?}");
-        assert_eq!(listed[0].resource, ResourceId::Decision("run-a".into()));
+        assert_eq!(listed[0].resource, ResourceId::Decision(run("run-a")));
     }
 
     #[test]
