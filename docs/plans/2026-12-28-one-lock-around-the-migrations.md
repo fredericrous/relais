@@ -161,7 +161,7 @@ All on 2026-12-28, on a throwaway Postgres 17.
 | a stuck holder | with an unrelated advisory lock held in the same database and the same key held in another, the README's query returned the holder's pid alone; `pg_terminate_backend` on it let the waiter serve |
 | SIGTERM while waiting | exit 143, last lines `waiting for the schema lock` and `signalled (SIGTERM) before serving: exiting` |
 | a waiter killed while the lock is held | its session left the queue within 8 s; without `client_connection_check_interval` it stayed (review finding, both run). The test `a_start_killed_while_it_waits_leaves_no_session_in_the_queue` passes, and fails without the `SET`. The live server (17.10) accepts the setting |
-| the package, conformance | `cargo test --workspace` exit 0, 169 passed, 0 failed, 5 runs of 5; `scripts/conformance.sh` exit 0, every `test result` line `0 failed` |
+| the package, conformance | `cargo test --workspace` exit 0, 169 passed, 0 failed, 5 runs of 5, and 181 passed after the rebase on relais-fabric #31; `scripts/conformance.sh` exit 0, every `test result` line `0 failed`, before the review fixes; relais-fabric's CI runs it on the final tree |
 | ticket | `relais programme check docs/programmes/fleet-orchestrator` exit 0 |
 
 ## Implementation review
@@ -170,6 +170,7 @@ All on 2026-12-28, on a throwaway Postgres 17.
 - backend (sonnet): approve-with-changes, Delta the same, then approve. Fixed: a killed waiter's queued session, and its test. 75k, 53 s.
 - lang:rust (sonnet): approve-with-changes, Delta approve. Fixed: the rustdoc says `Store::new` can block. 55k, 39 s.
 - tui (sonnet): approve-with-changes, Delta the same, then approve. Fixed: README and waiting line wording. 58k, 38 s.
+- After a rebase on relais-fabric #31, one more Delta each: 4 approve. 105k, 71 s.
 
 ## Outcome
 

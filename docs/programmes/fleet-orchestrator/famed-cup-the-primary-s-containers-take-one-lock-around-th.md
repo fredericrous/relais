@@ -48,6 +48,7 @@ decided-by: agent (ADR-0080); reopen: set status = "open" in docs/programmes/fle
 - **Limits.** The wait has no deadline of its own: in homelab the liveness probe
   restarts the container after about 50 s. A start killed while it waits leaves no
   session behind on the server.
-- **Live.** Not released: the next relais-fabric release carries it.
+- **Live.** relais-fabric #32. Not released: the next relais-fabric release
+  carries it.
 
 Plan: [2026-12-28-one-lock-around-the-migrations](../../plans/2026-12-28-one-lock-around-the-migrations.md).
