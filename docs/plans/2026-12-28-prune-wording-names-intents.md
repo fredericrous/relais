@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/oaten-fort-prune-wording-in-the-test-comment-and-shared-sta
 repos: [relais, relais-fabric]
 adrs: [ADR-0122]
@@ -49,10 +49,10 @@ intent on the same resource. Make both say what the code does.
 
 ## Phases
 
-- [ ] Phase 1 (relais-fabric): the comment above
+- [x] Phase 1 (relais-fabric): the comment above
   `a_ticket_whose_name_the_index_leaves_out_keeps_its_audit` in
   `crates/primary/tests/prune.rs`.
-- [ ] Phase 2 (relais): the paragraph "A primary may drop a finished ticket's
+- [x] Phase 2 (relais): the paragraph "A primary may drop a finished ticket's
   record" in `docs/shared-state.md`, and the ticket's Resolution in
   `docs/programmes/fleet-orchestrator/oaten-fort-prune-wording-in-the-test-comment-and-shared-sta.md`.
 
@@ -83,5 +83,23 @@ None: wording only.
 | conformance | `scripts/conformance.sh <new-scratch-dir>` in relais-fabric (CI's `conformance` job runs it again) | exit 0 |
 | ticket | `relais programme check docs/programmes/fleet-orchestrator` | exit 0 |
 | gates | each repository's commit gate | passes |
+
+## Verification results
+
+All on 2026-12-28, with both edits in place.
+
+| Check | Observed |
+|---|---|
+| intents and long names | `14 passed` in 9.15 s, both named tests `ok`; read from the conformance run (codex's finding), not run apart |
+| only a comment moved | one file, `crates/primary/tests/prune.rs`: 1 `///` line replaced by the 2 lines of Behaviour 1 |
+| the paragraph says it | only the "A primary may drop" paragraph: both sentences of Behaviour 2 added, the rest wrapped again |
+| conformance | `scripts/conformance.sh <new-scratch-dir>` exit 0, every `test result` line `0 failed` |
+| ticket | `relais programme check docs/programmes/fleet-orchestrator` exit 0 |
+| gates | both commit gates passed (26 checks each) |
+
+## Implementation review
+
+- implementation-review, relais tree (opus): approve-with-changes; its one finding, results not recorded, fixed here. 78k, 30 s.
+- implementation-review, relais-fabric tree (opus): approve-with-changes; the same finding, fixed here. 23k, 21 s.
 
 <!-- panel: repos=relais,relais-fabric adds= reviewers=backend,lang:rust,tui,unix body-sha=e60b036006c6 -->
