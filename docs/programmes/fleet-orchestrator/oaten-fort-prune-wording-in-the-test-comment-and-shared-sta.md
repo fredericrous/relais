@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais-fabric", "relais"]
 +++
@@ -24,3 +24,19 @@ Filed by the fold of dark-cliff (its leftovers, 2026-12-27).
 
 Both texts say what the prune keeps and drops, intents included, and the
 conformance suite still passes.
+
+## Resolution
+
+gist: an intent on a pruned ticket's resource keeps its own audit but not the ticket's; a name over 1,000 bytes loses only its record.
+
+- **The test comment** (relais-fabric `crates/primary/tests/prune.rs`) now says
+  that the 1,000-byte bound is on the audit: a longer name loses only its record
+  and keeps all its audit.
+- **The contract** ([shared-state](../../shared-state.md), "A primary may drop a
+  finished ticket's record") now says what an intent on the same resource does:
+  its own rows (`claim_intent`, `release_intent`) stay, and the ticket's older
+  audit still goes. It also names the 1,000-byte bound.
+- **No code changed.** relais-fabric's `scripts/conformance.sh` passes on
+  2026-12-28, the 14 prune tests included.
+
+Plan: [2026-12-28-prune-wording-names-intents](../../plans/2026-12-28-prune-wording-names-intents.md).

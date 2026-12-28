@@ -180,13 +180,15 @@ everywhere.
 records and their audit pass 1 MB, a `fleet_rows` read first drops the record of
 each ticket that has been `Folded` for a day, has no live hold, and whose
 `report` starts with the word `DONE`, with its older audit (the newest row
-stays, and all of it when an event or a seat shares the resource). The ticket stays
-in the answer with `written: None`, like a row claimed and not written, and its
-lease is untouched, so `resume` answers as before. An event's record is never
-dropped: its `Folded` is the only mark that the event was judged. The tick that
-writes `Folded` therefore keeps the ticket's report, and a successful one starts
-with the bare word `DONE`, with no markdown around it: the primary deletes by
-that word, and a report in any other form stays for ever.
+stays, and all of it when an event or a seat shares the resource). An intent that
+shares the resource keeps its own audit (`claim_intent`, `release_intent`) but does
+not keep the ticket's. A resource name longer than 1,000 bytes keeps all its audit.
+The ticket stays in the answer with `written: None`, like a row claimed and not
+written, and its lease is untouched, so `resume` answers as before. An event's
+record is never dropped: its `Folded` is the only mark that the event was judged.
+The tick that writes `Folded` therefore keeps the ticket's report, and a successful
+one starts with the bare word `DONE`, with no markdown around it: the primary
+deletes by that word, and a report in any other form stays for ever.
 
 **Upgrade every node first.** `greenlift programme holders` prints an event
 hold as kind `event`, which an older greenlift cannot decode: every node runs
