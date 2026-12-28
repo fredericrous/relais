@@ -192,9 +192,10 @@ deletes by that word, and a report in any other form stays for ever.
 
 **A primary may drop old audit.** The private primary deletes an audit row that
 names no ticket or event (a read, a beat, a day's spend, a seat, an intent, a
-refusal, a holder's sweep) once it is 7 days old, and keeps the newest of each
-operation and outcome. No call reads the audit: the switch, the ceiling, spend and
-`resume` each have their own table, so their answers do not change.
+refusal, a holder's sweep) once it is more than 7 days old, and keeps the newest of
+each operation and outcome. The lease audit of a resource with a ticket or an event
+lease stays, a seat sharing that name included. No answer is built from what it drops:
+the switch, the ceiling, spend and `resume` each have their own table.
 
 **Upgrade every node first.** `greenlift programme holders` prints an event
 hold as kind `event`, which an older greenlift cannot decode: every node runs

@@ -155,7 +155,7 @@ Revert the relais-fabric commit. Expired rows do not come back; no call reads th
 - 2026-12-28: `prune.rs` hides `op` from the new index (`(a.op || '') = ANY($2)`), which
   the plan did not foresee: Postgres combined `audit_kind` with `audit_resource`, and
   `a_backlog_past_one_statement_shrinks_read_by_read` timed out at times. What the prune
-  drops is unchanged. decided-by: agent (ADR-0080).
+  drops is unchanged. So phase 2 also touches `crates/primary/src/prune.rs`. decided-by: agent (ADR-0080).
 
 ## Verification results
 
@@ -163,8 +163,7 @@ Observed on 2026-12-28, relais-fabric rebased on `4d303ab`.
 
 | Check | Observed |
 |---|---|
-| `cargo test -p relais-primary` | exit 0; `expire` 8 passed, `prune` 14 passed, `health` 27 passed |
-| `cargo test --workspace`, before the rebase | accepted, `run-663b22554b5ad-ce3d` |
+| `cargo test --workspace` | exit 0; `expire` 8 passed, `prune` 14 passed, `health` 29 passed |
 | the look over 1,000,000 newer rows (reported by the implementing worker) | `audit_kind` and `audit_pkey`, about 20 ms, before and after `ANALYZE` |
 | newest rule, ticket rule, age test removed in turn (reported by the same worker) | each fails a test in `expire.rs` |
 
