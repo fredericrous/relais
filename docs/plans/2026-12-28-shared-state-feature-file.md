@@ -75,7 +75,7 @@ No program behaviour changes. The feature map gains one feature.
 | `greencrag for` over every tracked file in `src/shared_state/` and `tests/shared_state_cli.rs`, base | 12 unmapped, `switch.rs` mapped | 13 paths: 12 unmapped, `switch.rs` in `work-programme-tickets` |
 | the same on the branch | 0 unmapped | 0 unmapped: 12 in `share-state-between-nodes`, `switch.rs` in `work-programme-tickets` |
 | `greencrag check` on the branch | the base's 2 errors and 5 warnings, none new | the same 2 errors and 5 warnings, exit 1 on both |
-| each Rule read against `tick.rs`, `mod.rs`, `node.rs`, `conformance.rs`, `tests/shared_state_cli.rs`, `cli/ctx.rs` and `docs/shared-state.md` | each holds | each holds, after the wording fixes of the reviews; with `external` and no client, `trust show`, `counter`, `programme holders` and `doctor` exit 3 |
+| each Rule read against `tick.rs`, `mod.rs`, `node.rs`, `conformance.rs`, `tests/shared_state_cli.rs`, `cli/ctx.rs` and `docs/shared-state.md` | each holds | each holds, after the wording fixes of the reviews; with `external` and no client, `trust show`, `counter` and `programme holders` exit 3, and `doctor` lists a failing `shared_state` finding |
 | `relais programme check docs/programmes/fleet-orchestrator` | exit 0 | exit 0 |
 
 ## Decision log
@@ -85,6 +85,10 @@ No program behaviour changes. The feature map gains one feature.
   files serve one ability. decided-by: agent (ADR-0080).
 - 2026-12-28 — files are listed one by one, because the directory glob would
   overlap `switch.rs`. decided-by: agent (ADR-0080).
+
+## Implementation review
+
+- implementation-review (opus): approve; round 1 approve-with-changes, its record gaps and overlap note fixed; 129k + 34k tokens, 64 s + 26 s. Drift: the new feature file, unmapped.
 
 ## Outcome
 
