@@ -1,0 +1,84 @@
+---
+id: share-state-between-nodes
+code:
+  - crates/greenlift/src/shared_state/mod.rs
+  - crates/greenlift/src/shared_state/tick.rs
+  - crates/greenlift/src/shared_state/fleet.rs
+  - crates/greenlift/src/shared_state/types.rs
+  - crates/greenlift/src/shared_state/error.rs
+  - crates/greenlift/src/shared_state/local.rs
+  - crates/greenlift/src/shared_state/node.rs
+  - crates/greenlift/src/shared_state/fake.rs
+  - crates/greenlift/src/shared_state/fake_fleet.rs
+  - crates/greenlift/src/shared_state/conformance.rs
+  - crates/greenlift/src/shared_state/conformance/
+  - crates/greenlift/tests/shared_state_cli.rs
+---
+# Run several nodes on one shared state
+
+## Scenarios
+
+### shared-state-selected
+
+**Trigger.** A person sets `shared_state` in `machine.toml`, or leaves it out.
+**Outcome.** With `external` the operations nodes must agree on go to the shared primary; with `local`, or no key, this node decides alone.
+
+### shared-ticket-start
+
+**Trigger.** A tick on one of several nodes finds a ready ticket.
+**Outcome.** The ticket starts on this node, is left to a named peer, or does not start here for a stated reason.
+
+### shared-ticket-hand-over
+
+**Trigger.** A launch moves a ticket's lease from the driver to the session about to start.
+**Outcome.** Under a shared primary, the session holds the lease and the ticket's row names it, or nothing is started; under `local` the launch goes on with neither.
+
+### shared-ticket-renewal
+
+**Trigger.** A drive pass finds a session of this node running on a ticket.
+**Outcome.** Under a shared primary, the session's lease is extended, or the pass says that another holder has the ticket.
+
+### shared-client-checked
+
+**Trigger.** The author of a shared-state client runs the conformance suite on it.
+**Outcome.** The suite fails on the first property the client breaks.
+
+## Rules
+
+- Under `external`, a build with no shared-state client refuses each command that goes through the shared state with exit 3 and a stderr line that names the fix, and never falls back to the node's own state.
+- `greenlift doctor` reports that missing client as a failing finding.
+- `greenlift hook` still exits 0 under that refusal: it updates the local claims and says that the shared ones were skipped.
+- Under `local` no ticket is left to a peer or refused for one: each step answers that the node decides and changes nothing shared.
+- A ticket whose row names a session another node launched does not start here, even once its hold has lapsed or been released.
+- A ticket with a live hold does not start; a lapsed hold alone does not stop it.
+- The cluster host starts a ticket only when it is eligible for the cluster, none of its cluster starts failed today and a cluster seat is free.
+- The Mac host leaves a ticket to a peer only when that peer's beat is at most 180 s old by the primary's clock, it has a free seat and it can run the ticket.
+- Each ticket left to a peer takes one of that peer's free seats for the rest of the walk.
+- The Mac host keeps a ticket that a session of this node already ran, or whose cluster start failed today.
+- A peer that claims or runs the ticket during a hand-over wins, and nothing is started here.
+- A hand-over whose row cannot be written starts nothing and tries once to give the session's lease back; a lease it cannot give back ends by itself.
+- An abandoned hand-over writes no further record on the row, though it may still give its own hold back.
+- Withdrawing an abandoned hand-over leaves no row naming the session, or says that the row may still name it.
+- A withdrawal leaves another holder's ticket alone.
+- Renewal takes back a hold that lapsed with no taker, and claims a row nobody holds.
+- Renewal never takes a live hold from another holder: it reports the ticket as lost to that holder.
+- Renewal also reports the ticket as lost when the row names another session launched on another node, held or not, and tries to give back a hold it had just claimed.
+- A renewal whose row cannot be written keeps the hold, and the next renewal writes the row.
+- A release whose change to the row cannot be written keeps the hold, which ends by itself, so that a later pass can write the change.
+- When the node's own write is refused after a shared grant, one attempt is made to give the shared hold back.
+- A failed give-back is reported beside the local answer and never replaces it.
+- The conformance suite passes on the single-node state and on an in-memory primary; the checks that need a clock or fleet rows run on a primary only.
+
+## Notes
+
+`fake.rs` and `fake_fleet.rs` are that in-memory primary. They are built only for tests and under the `conformance` feature, so no shipped command reaches them.
+
+The one stop and the one daily ceiling (`shared_state/switch.rs`), the deadline and the warning of a launch's hand-over, and what the programme commands print, are in `work-programme-tickets`. `docs/shared-state.md` has the full contract.
+
+After, per Scenario (the source of `depends_on`):
+
+- `shared-state-selected`: -
+- `shared-ticket-start`: work-programme-tickets
+- `shared-ticket-hand-over`: work-programme-tickets
+- `shared-ticket-renewal`: work-programme-tickets
+- `shared-client-checked`: -
