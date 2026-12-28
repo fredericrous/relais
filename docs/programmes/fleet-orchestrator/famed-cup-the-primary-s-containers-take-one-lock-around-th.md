@@ -46,9 +46,11 @@ decided-by: agent (ADR-0080); reopen: set status = "open" in docs/programmes/fle
   It fails without the lock and when the lock is given back early. The new binary
   served 40 double starts of 40.
 - **Limits.** The wait has no deadline of its own: in homelab the liveness probe
-  restarts the container after about 50 s. A start killed while it waits leaves no
-  session behind on the server.
+  restarts the container after about 50 s. The session of a start killed while it
+  waits leaves the server within seconds (8 s observed).
 - **Live.** relais-fabric #32. Not released: the next relais-fabric release
   carries it.
+- **Left to file.** The relais-fabric release that carries it and its homelab
+  roll; and the line `schema: db error`, which names no cause.
 
 Plan: [2026-12-28-one-lock-around-the-migrations](../../plans/2026-12-28-one-lock-around-the-migrations.md).
