@@ -1360,3 +1360,21 @@ fn a_busy_line_on_leaving_is_no_error() {
     assert_eq!(turns(&stub)[0], "leave 77");
     assert!(passed.report.line_errors.is_empty());
 }
+
+#[test]
+fn a_push_of_another_branch_does_not_restart_the_wait_of_the_pr_in_flight() {
+    let world = World::new();
+    let stub = Stub {
+        ship_exit: 75,
+        ..stub()
+    };
+    let mut branches = world.green(&stub, 1);
+    world.branch("new", "n.txt");
+    branches.push("new".into());
+    let mut ledger = in_flight(1);
+    let since = NOW - 60 * 60;
+    ledger.queued_since = Some(since);
+    let passed = run_pass(&world, &stub, &mut ledger, &branches);
+    assert_eq!(passed.row("new").outcome, Outcome::Done);
+    assert_eq!(ledger.queued_since, Some(since));
+}

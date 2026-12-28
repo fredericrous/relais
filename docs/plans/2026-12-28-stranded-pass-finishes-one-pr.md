@@ -145,7 +145,7 @@ and prints its existing `mv` line; the new one reads the old file, and leaves th
   `crates/greenlift-programme/src/programme/stranded/probe/tests.rs`,
   `crates/greenlift-programme/src/programme/stranded/forge.rs`,
   `crates/greenlift/src/cli/programme/stranded/listing.rs`
-- [ ] Phase 3 — words: `claude-plugin/skills/programme/SKILL.md`,
+- [ ] Phase 3 — words: `claude-plugin/skills/programme/SKILL.md`, `features/work-programme-tickets.md`,
   `changes/stranded-pass-finishes-one-pr.md`, and the Resolution in
   `docs/programmes/follow-ups/cedar-scroll-the-stranded-pass-stops-rebasing-green-prs-it-ne.md`
 
@@ -191,7 +191,7 @@ repositories lists every row and changes nothing. After the release: homelab's p
 
 2026-12-28, on the committed tree:
 
-- `cargo test -p greenlift-programme stranded`: 115 passed. The three-PR test gives 3 merges and 3 rebases,
+- `cargo test -p greenlift-programme stranded`: 116 passed. The three-PR test gives 3 merges and 3 rebases,
   and every row of the table above has a test. Command-line tests of the pass: 11 passed.
 - `greenlift programme stranded --dry-run --json --root ~/Developer/Perso --repo homelab`: exit 0, no
   branch unread, and no green PR waiting today, so nothing `Behind`, `Ready` or `Contained` to show.
@@ -209,6 +209,8 @@ repositories lists every row and changes nothing. After the release: homelab's p
 
 - Round 1: implementation-review, backend, lang:rust and unix all approve-with-changes (179k, 84k, 76k, 82k tokens).
 - Fixed: the output parameter, the wildcard on `Class`, unbounded waits, the disk floor, a busy `leave`, the module doc, names, words.
+- Delta: lang:rust and unix approve; the two others approve-with-changes. Fixed: another branch's step restarted the 3 h wait.
+- deliberate: a pause of the passes counts in the 3 h (backend, low): one failed step backs off an hour, no more.
 - deliberate: no event when a PR stops being in flight; its own row already says red, held or failed (backend #3).
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=18aa1f0c5755 -->

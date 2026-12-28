@@ -269,7 +269,10 @@ impl Pass<'_, '_> {
             return Ok(Outcome::Nothing);
         }
         Ok(match turn::take(self.actor.checkout(), number) {
-            Turn::Held | Turn::NoLine => Outcome::Nothing,
+            Turn::Held | Turn::NoLine => {
+                self.ledger.queued_since = None;
+                Outcome::Nothing
+            }
             Turn::Waiting(line) => Outcome::Queued(line),
             Turn::Foreign(line) => {
                 self.release(number)?;
@@ -416,7 +419,11 @@ impl Pass<'_, '_> {
         let now = self.actor.now;
         let outcome = match self.run_step(branch, step)? {
             Ok(ran) => {
-                self.ledger.queued_since = None;
+                // Another branch's step does not end the wait of the one in
+                // flight.
+                if self.in_flight.is_some() && number_of(branch) == self.in_flight {
+                    self.ledger.queued_since = None;
+                }
                 // The step is done either way: the caller reports a lost line.
                 if let Some(event) = step.event() {
                     let _ = self.emit(event, branch, ran, None);
