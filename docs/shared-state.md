@@ -291,6 +291,14 @@ and the one daily ceiling. Under `local` it calls nothing.
   row's figure is above it (today's lift, else the standing ceiling; on subscription spend the
   lift only), the node's next tick measures the step again, so one node's raise lifts every
   node's downshift. A figure from a node's own environment never counts as a raise.
+- **A ceiling changed mid-tick.** A tick reads the row before it takes the node's lock, since no
+  call to the primary is made under it. When `start --every-day` on the same node changes the
+  standing ceiling in between, that pass judges the old figure and the next tick corrects the
+  step. After a lowering the tick says `budget step: downshift -> normal (USD … of <old>, was
+  <new>)`, and the next one appends the `warn` and `downshift` events again. After a raise the
+  running tick may append those events again, and the next one lowers the step. Nothing needs
+  doing: the spend stop always uses the new ceiling, but a session launched in that pass keeps
+  its model until it ends. The lag is kept on purpose; a ceiling for today only does not have it.
 - **Billed or not.** Only a node whose spend is billed trips. A subscription node records
   its priced spend, which counts in the sum, and obeys the stop: give every node the same
   `GREENLIFT_ORCHESTRATOR_SPEND`.
