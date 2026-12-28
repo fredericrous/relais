@@ -1,6 +1,7 @@
 //! `greenlift programme session` and `release`: the session's view of its claims.
 
 use crate::cli::outcome::{CliError, CliOutcome};
+use greenlift::shared_state::node::TASK_HOLDER_PREFIX;
 use greenlift::shared_state::tick::RowChange;
 use greenlift_programme::programme::analysis::{self, Counts, Standing};
 use greenlift_programme::programme::claim;
@@ -454,7 +455,7 @@ pub(crate) fn release_command(
             // Under a task grant only the claim file went.
             let kept = shared.task_scope().map_or_else(String::new, |scope| {
                 format!(
-                    " (claim file only; the shared hold stays with task:{scope} until the \
+                    " (claim file only; the shared hold stays with {TASK_HOLDER_PREFIX}{scope} until the \
                      launcher or the TTL ends it)"
                 )
             });

@@ -56,7 +56,7 @@ impl Principal {
     /// `task:<scope>`; any other by the first 8 characters of its id.
     pub fn label(&self) -> String {
         match self.kind {
-            PrincipalKind::Task => format!("task:{}", self.id),
+            PrincipalKind::Task => format!("{}{}", super::node::TASK_HOLDER_PREFIX, self.id),
             PrincipalKind::Operator | PrincipalKind::Node => self.id.chars().take(8).collect(),
         }
     }
