@@ -295,14 +295,14 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   pruning the rows (closed, PR #1535; its leftovers:
   [square-torch](square-torch-the-primary-keeps-a-retention-rule-for-audit-row.md)
   (closed, greenlift PR #1570, relais-fabric #33; ticketless audit expires after
-  7 days; its release joins grim-cork),
+  7 days; released in fabric.9, see [grim-cork](grim-cork-release-relais-fabric-with-the-batched-prune-and.md)),
   [unbent-moth](unbent-moth-relais-primary-resolves-on-the-mac-through-the-s.md)
   (closed, greenlift PR #1571; the Mac resolves the primary's name to
   192.168.1.166 with nothing pinned),
   [famed-cup](famed-cup-the-primary-s-containers-take-one-lock-around-th.md)
-  (closed, greenlift PR #1568, relais-fabric #32; its leftovers: the release
-  joins [grim-cork](grim-cork-release-relais-fabric-with-the-batched-prune-and.md),
-  and [gentle-lens](gentle-lens-relais-fabric-s-schema-start-up-line-names-the-p.md),
+  (closed, greenlift PR #1568, relais-fabric #32; released in fabric.9, see
+  [grim-cork](grim-cork-release-relais-fabric-with-the-batched-prune-and.md);
+  its leftover: [gentle-lens](gentle-lens-relais-fabric-s-schema-start-up-line-names-the-p.md),
   the start-up line names the Postgres cause),
   [ample-crate](ample-crate-the-prune-deletes-in-bounded-batches-when-a-back.md))),
   [homey-quill](homey-quill-each-tick-claims-a-ticket-on-the-primary-before.md)
@@ -358,3 +358,8 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   [elite-peach](../follow-ups/elite-peach-relais-primary-resolves-on-the-mac-after-a-resta.md)
   and [supple-button](../follow-ups/supple-button-relais-primary-resolves-on-the-mac-away-from-hom.md)
   (hitl: the Mac on another network).
+- Past the Destination, found by grim-cork's closure (closed, PR #1576): the
+  bot's version bump in relais-fabric and the pointer plans' status are repo
+  housekeeping, not drive work. Filed as relais follow-ups
+  [ample-delta](../follow-ups/ample-delta-relais-fabric-pr-21-bump-conflicts-on-fabric-n-a.md)
+  and [glossy-dory](../follow-ups/glossy-dory-the-pointer-plans-in-relais-fabric-and-homelab-s.md).
