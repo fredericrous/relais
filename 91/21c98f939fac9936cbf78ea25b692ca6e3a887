@@ -1,0 +1,19 @@
+greengate-provenance-v1
+commit ab9509ea08c7573306ea34ad93884e4a578a9b32
+tree 9121c98f939fac9936cbf78ea25b692ca6e3a887
+canon 234c92a48c88556a7828b6372d6603674db9b5f6
+patch 34c5e6fba98ba19c9ffc586866a27560e536db10
+plan docs/plans/2026-12-28-relais-holds-as-grant-task.md af0ca0e0dfc6f388cb27cf5573d0f0518c31aa0ee18336c8200d46e5f7e0d383
+review reviewed 10f7eaf70b7a9fa1e08ea3c93ddc313e9326dd2a8f171c90681e4c1a4131becb
+code-review backend reviewed 10f7eaf70b7a9fa1e08ea3c93ddc313e9326dd2a8f171c90681e4c1a4131becb
+code-review lang:rust reviewed 10f7eaf70b7a9fa1e08ea3c93ddc313e9326dd2a8f171c90681e4c1a4131becb
+code-review unix reviewed 10f7eaf70b7a9fa1e08ea3c93ddc313e9326dd2a8f171c90681e4c1a4131becb
+preview not-required
+producer greenbelay 6.39.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAblBQ2wx3kIebvvE6CJSO04Vg+AO+Go/G2ZrGzDLPV9
+LxivZNB6L6uT23K6DX2pQarS9yqDv142Epk9kI8nhhBw==
+-----END SSH SIGNATURE-----
