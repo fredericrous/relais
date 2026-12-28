@@ -199,7 +199,8 @@ the switch, the ceiling, spend and `resume` each have their own table.
 
 **Upgrade every node first.** `greenlift programme holders` prints an event
 hold as kind `event`, which an older greenlift cannot decode: every node runs
-v0.124.0 before the first `claim_event`.
+v0.124.0 before the first `claim_event`. The same holds for a decision grant,
+kind `decision`: every node upgrades before a primary reports one.
 
 ## Tickets under a shared primary
 
@@ -469,6 +470,16 @@ state:
   directory) is skipped with a stderr warning and listed under `skipped`, and
   a claim of a session with an `ended/` tombstone is not listed. Holders
   match by id: a claim file knows a session, not its principal kind.
+  A live decision grant is a row of kind `decision`, keyed by the run, with no
+  node, epoch or renewal; its `expires` is its `acquired` plus
+  `DECISION_GRANT_TTL_SECS`, and a released or lapsed grant is absent. The
+  holder is the principal the primary recorded for the answer; one that
+  records none names the run being answered, as a task. An answered decision
+  keeps its grant until it lapses, so its row stays for up to that long after
+  the answer and does not mean the answer is still pending. A primary that
+  does not yet list decision grants shows none even with `complete: true`, so
+  an absent `decision` row does not prove that no grant is held.
+  `LocalState` keeps no grant and lists none.
   A partial view (the shared state does not list holds, answers for this
   node only, or the primary is unreachable, refuses or fails) exits 0 with a
   `greenlift: warning: local only: …` line and a `next:` line naming what to do
@@ -617,6 +628,9 @@ stderr stay empty: a second exception to "stdout is never empty".
   `conformance::run_all_with_clock(make, advance)` runs the lapse check; a
   client whose test primary has an injectable clock must pass it, and
   `run_all` alone does not cover the lapse.
+  A primary that lists its grants in `holds()` also calls
+  `conformance::a_primary_lists_decision_grants(state, fixture, advance)`,
+  which `run_all_with_clock` does not run.
 - The trait is unstable: until a closed client consumes it, a change to it
   ships in a minor release, and the client pins the exact public version.
 - `LocalState` fences seats and tickets within one instance only; fencing

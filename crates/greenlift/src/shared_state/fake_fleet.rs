@@ -33,7 +33,7 @@ impl FakeState {
         let ttl = match lease.resource {
             ResourceId::Ticket { .. } => TICKET_TTL_SECS,
             ResourceId::Event { .. } => EVENT_TTL_SECS,
-            ResourceId::Seat { .. } | ResourceId::Intent(_) => {
+            ResourceId::Seat { .. } | ResourceId::Intent(_) | ResourceId::Decision(_) => {
                 return Err(not_a_fleet_row(&lease.resource))
             }
         };
@@ -88,7 +88,7 @@ impl FakeState {
                 one_segment("programme slug", slug)?;
                 one_segment("event key", key)?;
             }
-            ResourceId::Seat { .. } | ResourceId::Intent(_) => {
+            ResourceId::Seat { .. } | ResourceId::Intent(_) | ResourceId::Decision(_) => {
                 return Err(not_a_fleet_row(&lease.resource))
             }
         }
@@ -133,7 +133,7 @@ impl FakeState {
                     slug: programme,
                     ..
                 } => repo == repo_key && programme == slug,
-                ResourceId::Seat { .. } | ResourceId::Intent(_) => false,
+                ResourceId::Seat { .. } | ResourceId::Intent(_) | ResourceId::Decision(_) => false,
             })
             .map(|(resource, row)| FleetRow {
                 resource: resource.clone(),

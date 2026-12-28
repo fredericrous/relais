@@ -73,6 +73,11 @@ pub enum ResourceId {
         slug: String,
         key: String,
     },
+    /// A live decision grant, keyed by the run whose decision is being
+    /// answered. An implementation that records no principal for the answer
+    /// names that run, as a task, as the holder: the run being answered,
+    /// not the answerer. Never claimed, renewed or released as a lease.
+    Decision(String),
 }
 
 impl std::fmt::Display for ResourceId {
@@ -83,6 +88,7 @@ impl std::fmt::Display for ResourceId {
                 write!(f, "ticket:{repo_key}/{slug}/{id}")
             }
             ResourceId::Intent(id) => write!(f, "intent:{id}"),
+            ResourceId::Decision(run) => write!(f, "decision:{run}"),
             ResourceId::Event {
                 repo_key,
                 slug,
@@ -300,6 +306,7 @@ pub enum HoldKind {
     Ticket,
     Intent,
     Event,
+    Decision,
 }
 
 /// One live hold, as a read-only view lists it. A field is `None` where
@@ -326,6 +333,7 @@ impl ResourceId {
             ResourceId::Ticket { .. } => HoldKind::Ticket,
             ResourceId::Intent(_) => HoldKind::Intent,
             ResourceId::Event { .. } => HoldKind::Event,
+            ResourceId::Decision(_) => HoldKind::Decision,
         }
     }
 }

@@ -813,6 +813,21 @@ impl SharedState for FakeState {
                 Principal::task(run.to_string()),
             ));
         }
+        for (run, &granted_at) in &inner.answered {
+            let lapses_at = granted_at + DECISION_GRANT_TTL_SECS;
+            if lapses_at <= now {
+                continue;
+            }
+            // The fake sees no credential: the holder is the run answered.
+            holds.push(
+                Hold::new(
+                    ResourceId::Decision(run.clone()),
+                    Principal::task(run.clone()),
+                )
+                .with_acquired_at(granted_at)
+                .with_expires_at(lapses_at),
+            );
+        }
         holds.sort_by_cached_key(|hold| hold.resource.to_string());
         Ok(Holds::new(holds, true))
     }
@@ -1265,6 +1280,51 @@ mod tests {
             DecisionGrant::HeldElsewhere,
             "a written answer keeps its grant"
         );
+    }
+
+    use crate::shared_state::HoldKind;
+
+    fn decision_holds(state: &FakeState) -> Vec<Hold> {
+        let listed = state.holds().expect("holds");
+        listed
+            .holds
+            .into_iter()
+            .filter(|hold| hold.kind == HoldKind::Decision)
+            .collect()
+    }
+
+    #[test]
+    fn a_live_decision_grant_is_listed_until_it_lapses_or_is_released() {
+        let state = FakeState::new();
+        let granted_at = state.now();
+        state.answer_decision(&run("run-a")).expect("granted");
+        let expected = Hold::new(
+            ResourceId::Decision("run-a".into()),
+            Principal::task("run-a"),
+        )
+        .with_acquired_at(granted_at)
+        .with_expires_at(granted_at + DECISION_GRANT_TTL_SECS);
+        assert_eq!(expected.resource.to_string(), "decision:run-a");
+        state.advance(DECISION_GRANT_TTL_SECS - 1);
+        assert_eq!(decision_holds(&state), vec![expected]);
+        state.advance(1);
+        assert_eq!(decision_holds(&state), vec![]);
+        state.answer_decision(&run("run-b")).expect("granted");
+        state.release_decision(&run("run-b")).expect("released");
+        assert_eq!(decision_holds(&state), vec![]);
+    }
+
+    #[test]
+    fn an_answered_decision_stays_listed() {
+        let (ledger, _seconds, _dir) = waiting("listed");
+        let state = FakeState::new();
+        assert!(
+            node::resolve_decision(&state, &ledger, &run("run-a"), &plain_answer())
+                .expect("written")
+        );
+        let listed = decision_holds(&state);
+        assert_eq!(listed.len(), 1, "{listed:?}");
+        assert_eq!(listed[0].resource, ResourceId::Decision("run-a".into()));
     }
 
     #[test]
