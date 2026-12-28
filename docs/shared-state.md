@@ -367,10 +367,15 @@ state:
 - A grant whose shared seat or reservation is refused, or whose primary is
   unreachable, is answered `Queued`: the runner and the hook poll it within
   their admission wait, and each poll asks the shared state again. A
-  reservation the node's slice cannot cover is answered `Refused
-  (budget_exceeded)`, `this node's share of the shared budget is used up:
-  this run needs $<n>, $<m> is left; raise this node's share on the shared
-  primary`. A dispatch already running keeps its seat when its
+  reservation the task grant's budget cannot cover is answered `Refused
+  (budget_exceeded)`, ``the task grant's budget on the shared primary does
+  not cover this run: it reserves $<n>, $<m> is left; ask the primary's
+  operator to send `register_grant` again for the same grantee, scope and
+  ticket with a larger `budget_micros`, or wait for open reservations to
+  settle``, and the daemon's stderr says `seat <dispatch>: the shared state
+  refused the reservation (<cause>); ` followed by the same remedy, from
+  `ask the primary's operator` on. A dispatch already running keeps its seat
+  when its
   reservation fails; its spend is booked to the counter when it settles
   (no reservation: a reservation for zero is made under its seat, or under
   a seat `settle:<dispatch>` when it has lost its own, then the settle

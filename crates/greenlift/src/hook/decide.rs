@@ -113,6 +113,9 @@ impl Refusal {
                     self.reason, self.remedy
                 )
             }
+            RefusalRule::Admission(_) if self.remedy.is_empty() => {
+                format!("greenlift refused this agent: {}.", self.reason)
+            }
             RefusalRule::Admission(_) => {
                 format!(
                     "greenlift refused this agent: {}. {}.",
@@ -370,10 +373,10 @@ fn refusal_for(code: AdmissionRefusal, detail: String) -> Refusal {
              greenlift.toml and `max_agents_per_run` under `[concurrency]` in machine.toml — \
              raise whichever is lower, or start a new run"
         }
-        AdmissionRefusal::BudgetExceeded => {
-            "raise `per_run_micros` under `[spending]` in machine.toml, or wait for \
-             outstanding reservations to settle"
-        }
+        // No remedy here: every such detail carries its own (a run budget
+        // and a task grant are raised in different places), and a negative
+        // reservation is a client bug with nothing to raise.
+        AdmissionRefusal::BudgetExceeded => "",
         // Deliberately no remedy: there is nothing for a person to do.
         // The dispatch id is derived from the tool call
         // (`ids::derive_dispatch_id`), so a person inside a session
@@ -802,6 +805,26 @@ mod tests {
         assert_eq!(refusal.rule, RefusalRule::CoordinatorUnreachable);
         assert_eq!(refusal.rule.availability(), Availability::Unknown);
         assert!(refusal.sentence().contains("could not reach"));
+    }
+
+    #[test]
+    fn a_grant_budget_refusal_names_the_grant_and_not_the_run_budget() {
+        let detail = "the task grant's budget on the shared primary does not cover this run: it \
+                      reserves $1.00, $0.00 is left; ask the primary's operator to send \
+                      `register_grant` again for the same grantee, scope and ticket with a larger \
+                      `budget_micros`, or wait for open reservations to settle";
+        let refused = Some(Decision::Refused {
+            code: AdmissionRefusal::BudgetExceeded,
+            detail: detail.into(),
+        });
+        let event = spawn(ToolCallPhase::Pre);
+        let answer = decide(&event, &carry_on(), refused, Duration::ZERO);
+        let HookAnswer::Refuse { refusal } = answer else {
+            panic!("expected a refusal");
+        };
+        let sentence = refusal.sentence();
+        assert_eq!(sentence, format!("greenlift refused this agent: {detail}."));
+        assert!(!sentence.contains("per_run_micros"), "{sentence}");
     }
 
     fn session_start(source: Option<SessionSource>, cwd: Option<&str>) -> SessionStart {

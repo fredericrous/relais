@@ -70,7 +70,7 @@ pub(crate) enum SeatRefusal {
     /// The seat or its reservation was refused, or the primary is
     /// unreachable: the dispatch waits and asks again.
     Wait,
-    /// This node's spend slice cannot cover the reservation.
+    /// The task grant's budget cannot cover the reservation.
     SliceExhausted {
         reserve: MicroUsd,
         remaining: MicroUsd,
@@ -241,6 +241,18 @@ pub struct SeatBook {
     /// single node (`LocalState`) has none, so a settle with no
     /// reservation is not queued and no file is written.
     feeds_counter: bool,
+}
+
+/// What the person does about a reservation the task grant's budget does
+/// not cover, on the refusal and on its log line.
+const GRANT_REMEDY: &str = "ask the primary's operator to send `register_grant` again for the \
+    same grantee, scope and ticket with a larger `budget_micros`, or wait for open reservations \
+    to settle";
+
+/// The line for an unlaunched run refused because the task grant's budget
+/// does not cover its reservation: it is not asked again.
+fn refused_line(id: &str, cause: &SharedStateError) -> String {
+    format!("seat {id}: the shared state refused the reservation ({cause}); {GRANT_REMEDY}")
 }
 
 /// The line for a dispatch that waits on its shared seat.
@@ -504,19 +516,22 @@ impl SeatBook {
                     if reachable {
                         reachable = book.release(shared, log, id, &token);
                     }
-                    let refusal = if let SharedStateError::SliceExhausted {
+                    let (refusal, line) = if let SharedStateError::SliceExhausted {
                         requested,
                         remaining,
                     } = &reserve_error
                     {
-                        SeatRefusal::SliceExhausted {
-                            reserve: *requested,
-                            remaining: *remaining,
-                        }
+                        (
+                            SeatRefusal::SliceExhausted {
+                                reserve: *requested,
+                                remaining: *remaining,
+                            },
+                            refused_line(id, &reserve_error),
+                        )
                     } else {
-                        SeatRefusal::Wait
+                        (SeatRefusal::Wait, wait_line(id, &reserve_error))
                     };
-                    book.fail(log, id, SeatOp::Seat, wait_line(id, &reserve_error));
+                    book.fail(log, id, SeatOp::Seat, line);
                     book.refused.insert(id.to_string(), refusal);
                 }
             }
@@ -551,9 +566,8 @@ impl SeatBook {
                 .then(|| Decision::Refused {
                     code: Refusal::BudgetExceeded,
                     detail: format!(
-                        "this node's share of the shared budget is used up: this run needs \
-                         {reserve}, {remaining} is left; raise this node's share on the shared \
-                         primary"
+                        "the task grant's budget on the shared primary does not cover this run: \
+                         it reserves {reserve}, {remaining} is left; {GRANT_REMEDY}"
                     ),
                 }),
         }

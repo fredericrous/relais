@@ -25,7 +25,7 @@ pub enum SharedStateError {
     },
     /// The primary cannot be reached; the operation fails closed (an-t10).
     Unreachable { detail: String },
-    /// The node's spend slice cannot cover the reservation (an-t10).
+    /// The task grant's budget cannot cover the reservation (an-t10).
     SliceExhausted {
         requested: MicroUsd,
         remaining: MicroUsd,
@@ -90,7 +90,7 @@ impl std::fmt::Display for SharedStateError {
                 remaining,
             } => write!(
                 f,
-                "slice_exhausted: {} micro-USD requested, {} left in this node's slice",
+                "slice_exhausted: {} micro-USD requested, {} left in the task grant's budget",
                 requested.to_micros(),
                 remaining.to_micros()
             ),

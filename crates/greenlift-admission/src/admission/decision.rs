@@ -392,7 +392,7 @@ impl AdmissionState {
                 return Some(Decision::Refused {
                     code: Refusal::BudgetExceeded,
                     detail: format!(
-                        "reserving {reserve} on top of {committed} committed exceeds the run budget {budget}"
+                        "reserving {reserve} on top of {committed} committed exceeds the run budget {budget}; raise `per_run_micros` under `[spending]` in machine.toml and start a new run, or wait for outstanding reservations to settle"
                     ),
                 });
             }
@@ -1035,6 +1035,34 @@ mod tests {
         let honest = child("honest", "run-a", "tab-a", "root", 9);
         assert!(granted(state.request(&honest, t0)));
         assert_eq!(state.depth_of("honest"), Some(1), "derived, not claimed");
+    }
+
+    #[test]
+    fn a_reservation_over_the_run_budget_says_how_to_get_a_larger_one() {
+        let mut state = AdmissionState::new(limits());
+        let t0 = Instant::now();
+        state.register_run(
+            &RunRegistration {
+                run_id: "run-a".into(),
+                session_id: "tab-a".into(),
+                budget_micros: Some(1_000),
+                max_agents: Some(10),
+                max_depth: Some(3),
+            },
+            t0,
+        );
+        let mut over = req("over", "run-a", "tab-a");
+        over.reserve_micros = 1_001;
+        assert_eq!(
+            state.request(&over, t0),
+            Decision::Refused {
+                code: Refusal::BudgetExceeded,
+                detail: "reserving 1001 on top of 0 committed exceeds the run budget 1000; \
+                         raise `per_run_micros` under `[spending]` in machine.toml and start a \
+                         new run, or wait for outstanding reservations to settle"
+                    .into(),
+            }
+        );
     }
 
     #[test]
