@@ -295,7 +295,11 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   pruning the rows (closed, PR #1535; its leftovers:
   [square-torch](square-torch-the-primary-keeps-a-retention-rule-for-audit-row.md),
   [unbent-moth](unbent-moth-relais-primary-resolves-on-the-mac-through-the-s.md),
-  [famed-cup](famed-cup-the-primary-s-containers-take-one-lock-around-th.md),
+  [famed-cup](famed-cup-the-primary-s-containers-take-one-lock-around-th.md)
+  (closed, greenlift PR #1568, relais-fabric #32; its leftovers: the release
+  joins [grim-cork](grim-cork-release-relais-fabric-with-the-batched-prune-and.md),
+  and [gentle-lens](gentle-lens-relais-fabric-s-schema-start-up-line-names-the-p.md),
+  the start-up line names the Postgres cause),
   [ample-crate](ample-crate-the-prune-deletes-in-bounded-batches-when-a-back.md))),
   [homey-quill](homey-quill-each-tick-claims-a-ticket-on-the-primary-before.md)
   (closed, PR #1491; its leftovers, before any node goes `external`:
