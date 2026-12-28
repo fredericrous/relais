@@ -1,0 +1,16 @@
+greengate-provenance-v1
+commit 17fb7f7e0ba9b05806f6e652d05cfe61f1e0b0c7
+tree e4cfd0f9c5549df10fd6fc56b74dd47d5e31f3b1
+canon 7795773dca1ee33a9c711325774f0c62ee39982b
+patch e39084be4f7b6eab61814cd22bfae00c472fa97b
+plan docs/plans/2026-12-28-ticketless-audit-expires.md 5885c4ef4a874d7d2eb4e1a148160c0ccabb38f8dcd3fd7f9c3bd160a3944b8d
+review reviewed 92e657bb0f8378b838bab55f825d23c22ad4d6c0d261f0879b358b14b1a0a015
+preview not-required
+producer greenbelay 6.39.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABA5M7H2Xam8BXAQDqD0FYwYvTke/GNPRX6HdWabRDAy1
+UoxFZzjPu3N7aMgulkdTpUsSzj5PyuALMC9SPCZKb5CA==
+-----END SSH SIGNATURE-----
