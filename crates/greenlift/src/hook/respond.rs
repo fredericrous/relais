@@ -2121,7 +2121,7 @@ mod tests {
         let refusal = Refusal {
             rule: RefusalRule::Admission(greenlift_admission::admission::Refusal::UnknownRun),
             reason: "run r1 is not registered".into(),
-            remedy: "restart the session that started it".into(),
+            remedy: Some("restart the session that started it".into()),
         };
         let handled = Handled {
             event: event::parse(&payload),
@@ -2198,7 +2198,7 @@ mod tests {
                 refusal: super::super::decide::Refusal {
                     rule: super::super::decide::RefusalRule::QueueTimeout,
                     reason: "greenlift waited 2.0s for a seat before giving up".into(),
-                    remedy: "retry when a running agent finishes".into(),
+                    remedy: Some("retry when a running agent finishes".into()),
                 },
             },
             waited: Duration::from_secs(2),

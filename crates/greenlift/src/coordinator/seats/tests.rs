@@ -173,8 +173,10 @@ fn an_exhausted_slice_refuses_the_grant_as_a_budget_and_the_id_may_ask_again() {
             assert_eq!(
                 detail,
                 format!(
-                    "this node's share of the shared budget is used up: this run needs {}, {} is \
-                     left; raise this node's share on the shared primary",
+                    "the task grant's budget on the shared primary does not cover this run: it \
+                     reserves {}, {} is left; ask the primary's operator to send `register_grant` \
+                     again for the same grantee, scope and ticket with a larger `budget_micros`, \
+                     or wait for open reservations to settle, then retry",
                     greenlift_core::money::MicroUsd::from_micros(slice + 1),
                     greenlift_core::money::MicroUsd::from_micros(slice)
                 )
@@ -191,6 +193,41 @@ fn an_exhausted_slice_refuses_the_grant_as_a_budget_and_the_id_may_ask_again() {
         admit(&book, &state, &agent("big", 1)),
         Decision::Granted,
         "a revoked grant is not a finished id"
+    );
+}
+
+#[test]
+fn a_spent_grant_budget_refuses_the_next_run_and_logs_the_remedy_once() {
+    let fake = FakeState::new();
+    let (book, lines) = book(Arc::new(fake.clone()));
+    let state = admission(2);
+    let slice = remaining(&fake);
+    assert_eq!(
+        admit(&book, &state, &agent("all", slice)),
+        Decision::Granted
+    );
+
+    let remedy = "ask the primary's operator to send `register_grant` again for the same \
+                  grantee, scope and ticket with a larger `budget_micros`, or wait for open \
+                  reservations to settle, then retry";
+    assert_eq!(
+        admit(&book, &state, &agent("one", 1)),
+        Decision::Refused {
+            code: Refusal::BudgetExceeded,
+            detail: format!("the task grant's budget on the shared primary is used up; {remedy}"),
+        }
+    );
+    let lines = lines.lock().unwrap();
+    let seat_lines: Vec<&String> = lines
+        .iter()
+        .filter(|line| line.starts_with("seat one:"))
+        .collect();
+    assert_eq!(
+        seat_lines,
+        [&format!(
+            "seat one: the shared state refused the reservation (slice_exhausted: 1 micro-USD \
+             requested, 0 left in the task grant's budget); {remedy}"
+        )]
     );
 }
 

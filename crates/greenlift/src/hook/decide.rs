@@ -93,8 +93,9 @@ pub struct Refusal {
     pub rule: RefusalRule,
     /// What was exceeded, or why this could not be admitted.
     pub reason: String,
-    /// What the person can do about it.
-    pub remedy: String,
+    /// What the person can do about it; `None` when `reason` already says
+    /// so, or when there is nothing to do.
+    pub remedy: Option<String>,
 }
 
 impl Refusal {
@@ -103,21 +104,18 @@ impl Refusal {
     /// exact wording it always has — this only changes what assembles
     /// it.
     pub fn sentence(&self) -> String {
-        match self.rule {
-            RefusalRule::CoordinatorUnreachable => {
-                format!("{}. {}", self.reason, self.remedy)
-            }
-            RefusalRule::QueueTimeout => {
-                format!(
-                    "greenlift did not admit this agent: {}. {}",
-                    self.reason, self.remedy
-                )
-            }
-            RefusalRule::Admission(_) => {
-                format!(
-                    "greenlift refused this agent: {}. {}.",
-                    self.reason, self.remedy
-                )
+        let lead = match self.rule {
+            RefusalRule::CoordinatorUnreachable => "",
+            RefusalRule::QueueTimeout => "greenlift did not admit this agent: ",
+            RefusalRule::Admission(_) => "greenlift refused this agent: ",
+        };
+        let reason = &self.reason;
+        match (self.rule, &self.remedy) {
+            (_, None) => format!("{lead}{reason}."),
+            // Only an admission remedy is stored without its full stop.
+            (RefusalRule::Admission(_), Some(remedy)) => format!("{lead}{reason}. {remedy}."),
+            (RefusalRule::CoordinatorUnreachable | RefusalRule::QueueTimeout, Some(remedy)) => {
+                format!("{lead}{reason}. {remedy}")
             }
         }
     }
@@ -135,8 +133,8 @@ pub enum HookAnswer {
     Silent,
     /// Refuse the tool call. A message a person cannot act on gets
     /// ignored, and this one arrives in the middle of their work, so
-    /// `refusal.sentence()` always names what was exceeded and what the
-    /// person can do about it.
+    /// `refusal.sentence()` always names what was exceeded, and what the
+    /// person can do about it when there is something to do.
     Refuse { refusal: Refusal },
     /// Text the session starts with, naming the programme tickets that
     /// are ready. Only a `SessionStart` answers this way.
@@ -275,9 +273,11 @@ fn decide_spawn(
                      {position}. greenlift waited {} for a seat before giving up",
                     format_waited(waited),
                 ),
-                remedy: "Retry when a running agent finishes, or start the work with `greenlift \
+                remedy: Some(
+                    "Retry when a running agent finishes, or start the work with `greenlift \
                          run`, which can wait longer."
-                    .to_string(),
+                        .to_string(),
+                ),
                 // greenlift did reach the coordinator and did learn the
                 // session was at its limit; giving up on the wait is a
                 // decision, not an unknown.
@@ -293,7 +293,7 @@ fn decide_spawn(
                     "the disk on {volume} is below the floor. greenlift waited {} before giving up",
                     format_waited(waited),
                 ),
-                remedy: "Free disk space and retry.".to_string(),
+                remedy: Some("Free disk space and retry.".to_string()),
             },
         },
         Some(Decision::Refused { code, detail }) => HookAnswer::Refuse {
@@ -316,11 +316,13 @@ fn decide_unreachable(settings: &HookAdmissionSettings) -> HookAnswer {
                 reason: "greenlift could not reach its coordinator, and this machine is \
                          configured to refuse admission rather than carry on unmanaged"
                     .to_string(),
-                remedy: "Retry once the coordinator is reachable (`greenlift doctor` reports \
+                remedy: Some(
+                    "Retry once the coordinator is reachable (`greenlift doctor` reports \
                          its status), or set `on_coordinator_unreachable = \"carry_on\"` \
                          under `[admission]` in machine.toml if an unmanaged spawn is \
                          acceptable here."
-                    .to_string(),
+                        .to_string(),
+                ),
                 // greenlift never learned what the coordinator would
                 // have said — this is not a decision on the merits,
                 // it is a stance taken in the absence of one.
@@ -347,12 +349,12 @@ fn format_waited(waited: Duration) -> String {
 /// [`AdmissionRefusal`] variant fails to compile here until this says what
 /// it means.
 fn refusal_for(code: AdmissionRefusal, detail: String) -> Refusal {
-    let remedy = match code {
+    let remedy: Option<&str> = match code {
         AdmissionRefusal::UnknownRun => {
-            "the coordinator has no record of this run; restart the session that started it"
+            Some("the coordinator has no record of this run; restart the session that started it")
         }
         AdmissionRefusal::RunCancelled => {
-            "this run was cancelled; nothing further is admitted under it"
+            Some("this run was cancelled; nothing further is admitted under it")
         }
         // BOTH files, because the cap in force is the SMALLER of the
         // two: the coordinator takes `min(run limit, machine limit)`
@@ -360,20 +362,20 @@ fn refusal_for(code: AdmissionRefusal, detail: String) -> Refusal {
         // a person to edit a file that may not be the binding
         // constraint — they raise it, are refused again, and have no
         // reason to suspect the other.
-        AdmissionRefusal::DepthExceeded => {
+        AdmissionRefusal::DepthExceeded => Some(
             "the cap in force is the smaller of `max_agent_depth` under `[execution]` in \
              greenlift.toml and the same key under `[concurrency]` in machine.toml — raise \
-             whichever is lower, or nest one level less deep"
-        }
-        AdmissionRefusal::RunAgentCap => {
+             whichever is lower, or nest one level less deep",
+        ),
+        AdmissionRefusal::RunAgentCap => Some(
             "the cap in force is the smaller of `max_agents_total` under `[execution]` in \
              greenlift.toml and `max_agents_per_run` under `[concurrency]` in machine.toml — \
-             raise whichever is lower, or start a new run"
-        }
-        AdmissionRefusal::BudgetExceeded => {
-            "raise `per_run_micros` under `[spending]` in machine.toml, or wait for \
-             outstanding reservations to settle"
-        }
+             raise whichever is lower, or start a new run",
+        ),
+        // No remedy here: every such detail carries its own (a run budget
+        // and a task grant are raised in different places), and a negative
+        // reservation is a client bug with nothing to raise.
+        AdmissionRefusal::BudgetExceeded => None,
         // Deliberately no remedy: there is nothing for a person to do.
         // The dispatch id is derived from the tool call
         // (`ids::derive_dispatch_id`), so a person inside a session
@@ -381,18 +383,18 @@ fn refusal_for(code: AdmissionRefusal, detail: String) -> Refusal {
         // that cannot be followed. Saying the work already happened is
         // the whole of what is useful here.
         AdmissionRefusal::AlreadyFinished => {
-            "this dispatch already ran and settled, so nothing further is admitted under it"
+            Some("this dispatch already ran and settled, so nothing further is admitted under it")
         }
         // A heavy command's weight; a hook-admitted spawn never carries
         // one, so there is nothing for a person to change here.
         AdmissionRefusal::WeightOutOfRange => {
-            "the request asked for more heavy-command tokens than the machine has"
+            Some("the request asked for more heavy-command tokens than the machine has")
         }
     };
     Refusal {
         rule: RefusalRule::Admission(code),
         reason: detail,
-        remedy: remedy.to_string(),
+        remedy: remedy.map(str::to_string),
     }
 }
 
@@ -475,7 +477,7 @@ mod tests {
         let refusal = Refusal {
             rule: RefusalRule::CoordinatorUnreachable,
             reason: "greenlift could not reach its coordinator".into(),
-            remedy: "start it, or set on_coordinator_unreachable".into(),
+            remedy: Some("start it, or set on_coordinator_unreachable".into()),
         };
         assert_eq!(refusal.rule.availability(), Availability::Unknown);
     }
@@ -703,7 +705,10 @@ mod tests {
                 settings: carry_on(),
                 coordinator: Some(Decision::Refused {
                     code: AdmissionRefusal::BudgetExceeded,
-                    detail: "reserving 500 on top of 900 committed exceeds the run budget 1000"
+                    detail: "reserving 500 on top of 900 committed exceeds the run budget 1000 \
+                             micro-USD; raise `per_run_micros` under `[spending]` in machine.toml \
+                             and start a new run, or wait for outstanding reservations to settle \
+                             and retry"
                         .into(),
                 }),
                 waited: Duration::ZERO,
@@ -804,6 +809,26 @@ mod tests {
         assert!(refusal.sentence().contains("could not reach"));
     }
 
+    #[test]
+    fn a_grant_budget_refusal_names_the_grant_and_not_the_run_budget() {
+        let detail = "the task grant's budget on the shared primary is used up; ask the primary's \
+                      operator to send `register_grant` again for the same grantee, scope and \
+                      ticket with a larger `budget_micros`, or wait for open reservations to \
+                      settle, then retry";
+        let refused = Some(Decision::Refused {
+            code: AdmissionRefusal::BudgetExceeded,
+            detail: detail.into(),
+        });
+        let event = spawn(ToolCallPhase::Pre);
+        let answer = decide(&event, &carry_on(), refused, Duration::ZERO);
+        let HookAnswer::Refuse { refusal } = answer else {
+            panic!("expected a refusal");
+        };
+        let sentence = refusal.sentence();
+        assert_eq!(sentence, format!("greenlift refused this agent: {detail}."));
+        assert!(!sentence.contains("per_run_micros"), "{sentence}");
+    }
+
     fn session_start(source: Option<SessionSource>, cwd: Option<&str>) -> SessionStart {
         SessionStart {
             session_id: SessionId::new("s1"),
@@ -880,7 +905,7 @@ mod tests {
             refusal: Refusal {
                 rule: RefusalRule::Admission(AdmissionRefusal::DepthExceeded),
                 reason: "depth 4 exceeds the effective maximum 3".into(),
-                remedy: "raise max_agent_depth".into(),
+                remedy: Some("raise max_agent_depth".into()),
             },
         };
         let payload = answer.stdout_payload().expect("refusal renders a payload");
