@@ -128,8 +128,10 @@ impl Book {
     /// The reservation a settle with none is booked under: for zero, on the
     /// dispatch's own lease when the book holds one (never re-acquiring that
     /// seat, which would bump its epoch), else on a seat of its own,
-    /// `settle:<dispatch>`. A reservation for zero cannot exhaust the slice,
-    /// and the settle that follows is a true-up.
+    /// `settle:<dispatch>`. A spent grant refuses a zero reserve on every
+    /// seat but a `settle:` one, so that answer also falls back to the settle
+    /// seat, and the book keeps the dispatch's lease. The settle that follows
+    /// is a true-up.
     fn reserve_for_settle(
         &mut self,
         shared: &dyn SharedState,
@@ -144,6 +146,8 @@ impl Book {
                     // The work is over: the fence protects nothing now.
                     self.leases.remove(dispatch);
                 }
+                // The grant is spent: the lease is still good, so it is kept.
+                Err(SharedStateError::SliceExhausted { .. }) => {}
                 other => return other,
             }
         }

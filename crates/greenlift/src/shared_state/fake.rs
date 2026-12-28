@@ -103,6 +103,8 @@ pub(super) struct Inner {
     /// When set, every settle fails with a compare-and-set conflict: an
     /// answered failure that is neither an outage nor a refusal (a test knob).
     settles_conflict: Option<String>,
+    /// When set, the grant's budget is spent (a test knob).
+    grant_spent: bool,
     /// When set, the session-wide renew and release sleep this long first,
     /// as a primary that does not answer would (a test knob).
     slow: Option<std::time::Duration>,
@@ -189,6 +191,13 @@ impl FakeState {
     /// nor a refusal.
     pub fn set_settles_conflict(&self, expected: Option<&str>) {
         self.lock().settles_conflict = expected.map(str::to_string);
+    }
+
+    /// Spend the grant: from now on every reserve is refused with nothing
+    /// left, except a zero one on a `settle:` seat, as the primary answers.
+    /// Settles are never refused.
+    pub fn spend_grant(&self) {
+        self.lock().grant_spent = true;
     }
 
     /// Run `between` once, right after the next ticket release succeeds, so
@@ -506,7 +515,18 @@ impl SharedState for FakeState {
         self.fence(seat)?;
         let mut inner = self.lock();
         let requested = amount.to_micros();
-        if requested > inner.slice {
+        if inner.grant_spent {
+            let settling = matches!(
+                &seat.resource,
+                ResourceId::Seat { dispatch, .. } if dispatch.starts_with("settle:")
+            );
+            if requested != 0 || !settling {
+                return Err(SharedStateError::SliceExhausted {
+                    requested: amount,
+                    remaining: MicroUsd::from_micros(0),
+                });
+            }
+        } else if requested > inner.slice {
             return Err(SharedStateError::SliceExhausted {
                 requested: amount,
                 remaining: MicroUsd::from_micros(inner.slice),

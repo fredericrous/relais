@@ -645,6 +645,47 @@ fn a_reserve_that_failed_after_launch_still_books_its_spend_on_the_tick() {
 }
 
 #[test]
+fn a_settle_under_a_spent_grant_books_for_a_freed_dispatch() {
+    let fake = FakeState::new();
+    let (book, _) = book(Arc::new(fake.clone()));
+    let state = admission(2);
+    launched_without_reservation(&state, "d1");
+    book.sync(&state);
+    fake.spend_grant();
+    settle_and_free(&state, "d1", 400);
+
+    book.sync(&state);
+    assert_eq!(fake.spent().to_micros(), 400, "booked on the settle seat");
+    book.sync(&state);
+    assert_eq!(fake.spent().to_micros(), 400, "once");
+    assert!(book.book().settles.is_empty());
+    let other = Principal::node("node-b");
+    for seat in ["d1", "settle:d1"] {
+        assert!(
+            fake.acquire_seat(&other, seat).is_ok(),
+            "{seat} was given back"
+        );
+    }
+}
+
+#[test]
+fn a_settle_under_a_spent_grant_keeps_the_seat_of_a_running_dispatch() {
+    let fake = FakeState::new();
+    let (book, _) = book(Arc::new(fake.clone()));
+    let state = admission(2);
+    launched_without_reservation(&state, "d1");
+    book.sync(&state);
+    let held = book.lease("d1").expect("the running work keeps its seat");
+    fake.spend_grant();
+    super::super::lock_state(&state).settle("d1", Some(400), Instant::now());
+
+    book.sync(&state);
+    assert_eq!(fake.spent().to_micros(), 400, "booked on the settle seat");
+    assert!(book.book().settles.is_empty());
+    assert_eq!(book.lease("d1"), Some(held), "the same lease and epoch");
+}
+
+#[test]
 fn an_unreserved_settle_whose_first_settle_failed_books_once_on_the_same_reservation() {
     let fake = FakeState::new();
     let (book, _) = book(Arc::new(fake.clone()));
