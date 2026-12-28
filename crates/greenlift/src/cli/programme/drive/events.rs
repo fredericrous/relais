@@ -2,7 +2,7 @@
 
 use super::super::CliError;
 use super::eligible::model_error;
-use super::owner::OwnerRead;
+use super::owner::finish_branches;
 use super::{finish_run_live, run_seen, EnvCause, Pass};
 use greenlift_programme::programme::budget;
 use greenlift_programme::programme::drive::{
@@ -56,7 +56,8 @@ impl Pass<'_> {
         let (mut finish_started, mut finish_waiting) = (false, false);
         // Copied out, as judging an owner changes the pass.
         let events: Vec<Event> = events.into_iter().cloned().collect();
-        let mut owners = OwnerRead::of(&events);
+        let branches = finish_branches(&events);
+        self.report.board = None;
         for event in &events {
             let finish = event.kind == EventKind::Finish;
             if finish && (finish_live || finish_started) {
@@ -70,7 +71,7 @@ impl Pass<'_> {
             // A `finish` over the daily cap waits for the next UTC day and
             // takes no place, so its board is not read; a held one counts
             // nowhere, so launches and the next candidate go on.
-            if finish && (over_day || !self.hold_unless_gone(event, &mut owners)) {
+            if finish && (over_day || !self.hold_unless_gone(event, &branches)) {
                 continue;
             }
             let previous = self.events.events.get(&event.key);
@@ -193,7 +194,9 @@ impl Pass<'_> {
         events.sort_by_key(|event| event.kind.priority());
         let api_held = self.api_holds();
         let mut network_held = false;
-        let mut owners = OwnerRead::of(&events);
+        // Read again: ticket launches of every map ran since the reservation.
+        let branches = finish_branches(&events);
+        self.report.board = None;
         for event in events {
             if (self.interrupted)() {
                 break;
@@ -237,7 +240,7 @@ impl Pass<'_> {
             // was reserved.
             if event.kind == EventKind::Finish
                 && (self.report.owner_held.contains(&event.key)
-                    || !self.hold_unless_gone(&event, &mut owners))
+                    || !self.hold_unless_gone(&event, &branches))
             {
                 continue;
             }

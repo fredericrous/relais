@@ -500,6 +500,7 @@ struct Boarded {
     boards: Vec<Seen>,
     live: Option<&'static str>,
     reads: Rc<Cell<usize>>,
+    claims_broken: bool,
 }
 
 impl MapReads for Boarded {
@@ -541,6 +542,9 @@ impl MapReads for Boarded {
     }
 
     fn live_claim(&self, _branch: &str) -> Result<bool, String> {
+        if self.claims_broken {
+            return Err("broken".to_string());
+        }
         Ok(false)
     }
 }
@@ -603,6 +607,7 @@ fn finish_pass(
     pass.reads = Box::new(Boarded {
         boards,
         live,
+        claims_broken: false,
         reads: Rc::clone(&reads),
     });
     taken(&mut pass, Vec::new());
@@ -710,6 +715,7 @@ fn a_held_line_is_said_once_a_day() {
             pass.reads = Box::new(Boarded {
                 boards: vec![Seen::Live],
                 live: None,
+                claims_broken: false,
                 reads: Rc::default(),
             });
             taken(pass, Vec::new());
@@ -806,4 +812,34 @@ fn a_signal_during_the_driven_listing_reports_no_later_finish_failure() {
     let (_, said, pending) = given_up_after_a_listing("intake-signal-third", |before| before > 1);
     assert_eq!(pending, 1);
     assert!(!said);
+}
+
+#[test]
+fn an_unreadable_claim_store_holds_the_branch_and_says_why() {
+    let world = World::new("intake-owner-claims");
+    world.judged(ONE);
+    let lines = world.pass("follow-ups", Store::default(), |pass| {
+        pass.dry_run = true;
+        pass.reads = Box::new(Boarded {
+            boards: vec![Seen::Gone],
+            live: None,
+            claims_broken: true,
+            reads: Rc::default(),
+        });
+        taken(pass, Vec::new());
+        pass.reserve_event_runs();
+        pass.report.lines.clone()
+    });
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("unknown (claims unreadable: broken)")),
+        "{lines:?}"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("could not read the claim of docs/a: broken")),
+        "{lines:?}"
+    );
 }

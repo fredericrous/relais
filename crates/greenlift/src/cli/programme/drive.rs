@@ -449,6 +449,8 @@ struct Report {
     /// The `finish` events whose branch the pass read as held: it asks no
     /// more of them, and they take no place.
     owner_held: BTreeSet<String>,
+    /// The board read of the step under way, shared by its `finish` events.
+    board: Option<owner::Board>,
     /// What the pass saw that says why its bumped tickets wait.
     observed: bump_waits::Seen,
 }

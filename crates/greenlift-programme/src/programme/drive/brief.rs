@@ -274,10 +274,11 @@ fn finish_task(detail: &str) -> String {
 has it (`git worktree list`), else a new one you make with `git worktree add`. When the main checkout is \
 what has the branch, change nothing and end with `HELD wait: branch in the main checkout`. In that worktree \
 run `greenbelay owner claim` and go on only on exit 0. On exit 3 change nothing and end with `HELD wait: branch owned`; on any other \
-failure end with `HELD wait: claim failed (<exit>)`. Never `--steal`, whatever a refusal prints. Before you \
-end, with DONE or HELD, `git worktree remove` (never `--force`) the worktree this run made, and no other. Then finish the branch's work there, bring it onto the base, fix what is red, have the code reviewed (the worktree-task skill, F4b) before \
+failure end with `HELD wait: claim failed (<exit>)`. Never `--steal`, whatever a refusal prints. Then finish the branch's work there, bring it onto the base, fix what is red, have the code reviewed (the worktree-task skill, F4b) before \
 you push, and merge its PR with the merge-when-green skill; or close the PR with a comment when newer work on \
-the base replaced it. Never delete the remote branch."
+the base replaced it. Never delete the remote branch. Last, before you end with DONE or HELD, \
+`git worktree remove` (never `--force`) the worktree this run made, and no other; when git refuses, leave it \
+and say so."
     )
 }
 
@@ -596,6 +597,11 @@ mod tests {
         ] {
             assert!(text.contains(part), "{part}: {text}");
         }
+        let at = |part: &str| text.find(part).expect("part");
+        assert!(
+            at("Never delete the remote branch") < at("`git worktree remove`"),
+            "{text}"
+        );
         assert!(!text.contains("worktree of your own"), "{text}");
         assert!(!text.contains("remove the worktree"), "{text}");
     }

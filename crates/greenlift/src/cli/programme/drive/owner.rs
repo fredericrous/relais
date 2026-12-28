@@ -24,27 +24,14 @@ pub(super) enum BoardUnread {
     Failed(String),
 }
 
-/// The one board read the candidates of a step share, made for the first of
-/// them. A failed one holds them all and is not made again.
-pub(super) struct OwnerRead {
-    branches: Vec<String>,
-    board: Option<Board>,
-}
-
-impl OwnerRead {
-    /// A read for the branches of the `finish` events among `events`.
-    pub(super) fn of<'e>(events: impl IntoIterator<Item = &'e Event>) -> Self {
-        Self {
-            branches: events
-                .into_iter()
-                .filter_map(|event| {
-                    greenlift_programme::programme::drive::finish_branch(&event.key)
-                        .map(str::to_string)
-                })
-                .collect(),
-            board: None,
-        }
-    }
+/// The branches of the `finish` events among `events`.
+pub(super) fn finish_branches<'e>(events: impl IntoIterator<Item = &'e Event>) -> Vec<String> {
+    events
+        .into_iter()
+        .filter_map(|event| {
+            greenlift_programme::programme::drive::finish_branch(&event.key).map(str::to_string)
+        })
+        .collect()
 }
 
 /// Why a branch is not to be worked.
@@ -93,18 +80,23 @@ fn judge(
 
 impl Pass<'_> {
     /// Holds the `finish` event `event` unless the owner of its branch is
-    /// gone; true when it may start. `read` keeps the board for the next one.
-    pub(super) fn hold_unless_gone(&mut self, event: &Event, read: &mut OwnerRead) -> bool {
-        let board = read
-            .board
-            .get_or_insert_with(|| self.read_board(&read.branches));
-        match self.judge_branch(board, event.subject()) {
+    /// gone; true when it may start. The first candidate of a step reads the
+    /// board of `branches`, and the others of that step share it: a failed
+    /// read holds them all and is not made again.
+    pub(super) fn hold_unless_gone(&mut self, event: &Event, branches: &[String]) -> bool {
+        let board = match self.report.board.take() {
+            Some(board) => board,
+            None => self.read_board(branches),
+        };
+        let gone = match self.judge_branch(&board, event.subject()) {
             Ok(()) => true,
             Err(taken) => {
-                self.hold_finish(event, board, &taken);
+                self.hold_finish(event, &board, &taken);
                 false
             }
-        }
+        };
+        self.report.board = Some(board);
+        gone
     }
 
     /// The owner of `branch` now. An unreadable claim store is warned about
