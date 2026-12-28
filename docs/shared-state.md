@@ -30,7 +30,9 @@ every coordinator seat and every unmanaged spend booking is held as
 `task:<scope>` instead of as the session or the node. The primary admits the
 grant's scope alone, so a refusal as forbidden prints the holder sent and
 the variable's value, or `unset`. Claim files and the rows still name the
-session and the node. Unset, empty or under `local`, nothing changes.
+session and the node. Unset, empty or under `local`, nothing changes. The
+coordinator reads the variable when it starts: after changing it, run
+`greenlift coordinator stop`.
 
 - A task never releases its ticket hold: not at session end, on `greenlift
   programme release`, after a claim the claim file or a row refuses, or in a

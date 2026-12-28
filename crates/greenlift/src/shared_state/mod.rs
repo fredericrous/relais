@@ -123,12 +123,12 @@ pub trait SharedState: Send + Sync {
     /// this process as `task:<scope>`, and greenlift never releases the
     /// ticket hold. Only this default reads [`TASK_SCOPE_VAR`].
     fn task_scope(&self) -> Option<String> {
-        let value = std::env::var_os(TASK_SCOPE_VAR);
+        let raw_scope = std::env::var_os(TASK_SCOPE_VAR);
         task_scope_from(
             self.selection(),
-            value
+            raw_scope
                 .as_deref()
-                .map(|value| value.to_string_lossy())
+                .map(|raw_scope| raw_scope.to_string_lossy())
                 .as_deref(),
         )
     }
@@ -371,13 +371,15 @@ pub type ExternalFactory = fn() -> Result<Arc<dyn SharedState>, SharedStateError
 /// launcher put this process under.
 pub const TASK_SCOPE_VAR: &str = "GREENLIFT_TASK_SCOPE";
 
-/// The task scope `value` (the variable's, `None` when unset) gives under
+/// The task scope `raw_scope` (the variable's text, `None` when unset) gives under
 /// `selection`: a non-empty one under an external state. A local state has no
 /// primary to know a task.
-pub fn task_scope_from(selection: Selection, value: Option<&str>) -> Option<String> {
+pub fn task_scope_from(selection: Selection, raw_scope: Option<&str>) -> Option<String> {
     match selection {
         Selection::Local => None,
-        Selection::External => value.filter(|scope| !scope.is_empty()).map(str::to_string),
+        Selection::External => raw_scope
+            .filter(|scope| !scope.is_empty())
+            .map(str::to_string),
     }
 }
 

@@ -507,6 +507,8 @@ pub enum Release {
     NodeDecides,
     /// The row's holder is not the session: nothing was changed.
     NotHeld,
+    /// The change is written and the hold given back; under a task scope the
+    /// hold stays with the task.
     Released,
 }
 

@@ -387,6 +387,23 @@ fn a_hand_drive_under_an_unread_primary_is_blocked_and_said() {
     assert_eq!(scene.events(), ["primary_unread"]);
 }
 
+/// Under a task grant the row's holder is the task, and is this pass's own.
+#[test]
+fn a_task_hold_reads_as_this_passs_own() {
+    let fake = FakeState::new();
+    fake.set_task_scope(Some("scope-1"));
+    let mac = Node::new(&fake, "mac", HostKind::Mac, &["t1"]);
+    assert_eq!(mac.claim("t1", "driver"), 0);
+    assert_eq!(mac.launch("t1", "driver", false).code, 0);
+    let hold = mac.scene.row("t1").expect("a row").hold.expect("held");
+    assert_eq!(hold.holder, Principal::task("scope-1"));
+    let fleet = mac.fleet();
+    mac.scene.pass(&fleet, &mac, &["t1"], |pass| {
+        pass.read_launches().expect("reads");
+        assert!(pass.holds_row("t1", "mac-t1"));
+    });
+}
+
 /// The session ends between the listing and the renewal: the renewal takes
 /// the hold again, and the next pass gives it back with no claim file left.
 #[test]

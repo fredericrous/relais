@@ -636,7 +636,7 @@ mod tests {
             },
             Principal::operator("a"),
         );
-        let view = merge(Ok(Holds::new(vec![decision, event], true)), vec![]);
+        let view = merge(Ok(Holds::new(vec![decision, event], true)), vec![], None);
         assert_eq!(
             render_text(&view, Header::Omitted),
             "event\tr/s/k\ta\t-\t-\t-\t-\t-\tprimary\n\

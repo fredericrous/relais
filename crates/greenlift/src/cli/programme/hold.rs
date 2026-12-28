@@ -5,6 +5,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use greenlift::shared_state::node::TASK_HOLDER_PREFIX;
 use greenlift::shared_state::node::{within, NodeError};
 use greenlift::shared_state::tick::{self, Handed, NodeSession, RowChange, TicketRef};
 use greenlift::shared_state::{
@@ -164,7 +165,7 @@ pub(super) fn holder_label(holder: &claim::Holder) -> String {
 /// shared primary answers), named whole.
 pub(super) fn holder_shown(holder: &claim::Holder) -> String {
     match holder {
-        claim::Holder::Session { id, .. } if id.starts_with("task:") => id.clone(),
+        claim::Holder::Session { id, .. } if id.starts_with(TASK_HOLDER_PREFIX) => id.clone(),
         claim::Holder::Session { .. } | claim::Holder::Unreadable => holder.short(),
     }
 }

@@ -241,6 +241,14 @@ pub fn seat_principal(state: &dyn SharedState, host: Option<String>) -> Option<P
         .map(|node| state.task_scope().map_or(node, Principal::task))
 }
 
+/// What names a task's id in a refused claim's holder, so that the views show
+/// it whole.
+pub const TASK_HOLDER_PREFIX: &str = "task:";
+
+/// The reason a shared client gives for a holder the primary does not admit:
+/// the refusal's variant name, compared without case.
+const FORBIDDEN_REASON: &str = "forbidden";
+
 /// `answer`, with a primary's `Forbidden` saying what was sent: under a task
 /// grant the primary admits the grant's scope alone.
 pub(crate) fn name_forbidden_holder<T>(
@@ -249,7 +257,7 @@ pub(crate) fn name_forbidden_holder<T>(
     answer: Result<T, SharedStateError>,
 ) -> Result<T, SharedStateError> {
     answer.map_err(|error| match error {
-        SharedStateError::Refused { reason } if reason.eq_ignore_ascii_case("forbidden") => {
+        SharedStateError::Refused { reason } if reason.eq_ignore_ascii_case(FORBIDDEN_REASON) => {
             let kind = match holder.kind {
                 PrincipalKind::Operator => "operator",
                 PrincipalKind::Node => "node",
@@ -406,7 +414,7 @@ pub fn claim_ticket(
                 holder: Holder::Session {
                     // A task is named whole, so that it reads as one.
                     id: match holder.kind {
-                        PrincipalKind::Task => format!("task:{}", holder.id),
+                        PrincipalKind::Task => format!("{TASK_HOLDER_PREFIX}{}", holder.id),
                         PrincipalKind::Operator | PrincipalKind::Node => holder.id,
                     },
                     kind: Kind::Work,

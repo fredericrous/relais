@@ -215,6 +215,7 @@ code:
 - A written repository name (a ticket's `repos`, a pause's `until`) means the checkout directory of that name, else the only checkout whose `origin` has it (a renamed checkout); `frontier` prints that directory, and a pause whose name means no checkout stays held.
 - Origins are read through git. A checkout whose origin cannot be read is named by `check` when some name stays unresolved, and a pause stays held rather than trust a match by origin beside it. A git that could not be run or did not finish fails the command that needs the name (`check`, `frontier`, the claim, the drive pass); the written name is then never used as a directory.
 - Releasing a claim deletes it, and only the session that holds it can release it.
+- Under a task grant the holders view lists the task's row and this node's claim file as one hold.
 - A cleared session's claims are handed off or dropped, never left held.
 - A claim of the calling session's own is also recorded in greenbelay's owner store when greenbelay is installed; nothing greenbelay answers changes the claim's exit status.
 - A launched ticket session holds the ticket's claim, and keeps it when the launcher stops waiting.

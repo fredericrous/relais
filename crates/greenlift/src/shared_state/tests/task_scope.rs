@@ -45,6 +45,10 @@ impl Task {
     }
 
     fn claim(&self, session: &str) -> TicketGrant {
+        self.try_claim(session).expect("claimed")
+    }
+
+    fn try_claim(&self, session: &str) -> Result<TicketGrant, node::NodeError> {
         let holder = Principal::operator(session);
         let closed = BTreeSet::new();
         node::claim_ticket(
@@ -62,7 +66,6 @@ impl Task {
                 now: self.now,
             },
         )
-        .expect("answered")
     }
 
     fn ticket(&self) -> TicketRef {
@@ -204,6 +207,18 @@ fn a_forbidden_refusal_names_the_holder_sent_and_the_scope() {
     let set = line(&Principal::task(SCOPE));
     assert!(set.contains(&format!("task:{SCOPE}")), "{set}");
     assert!(set.contains("grant's scope"), "{set}");
+}
+
+#[test]
+fn a_claim_refused_as_forbidden_says_who_asked() {
+    let at = Task::new("refused");
+    at.fake.refuse_claims("Forbidden");
+    let Err(refused) = at.try_claim("s1") else {
+        panic!("refused");
+    };
+    let refusal = refused.to_string();
+    assert!(refusal.contains(&format!("task:{SCOPE}")), "{refusal}");
+    assert!(refusal.contains("GREENLIFT_TASK_SCOPE"), "{refusal}");
 }
 
 #[test]

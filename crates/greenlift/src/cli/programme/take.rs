@@ -210,7 +210,7 @@ pub(super) fn refusal_lines(
             format!(
                 "greenlift: {repo} {slug} {id} is on {}, in session {}",
                 launch.node,
-                holder.short()
+                holder_shown(holder)
             ),
             format!("next: on {}, greenlift programme drive {slug}", launch.node),
         ];

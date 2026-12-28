@@ -150,7 +150,7 @@ impl Book {
                 }
                 // The grant is spent: the lease is still good, so it is kept.
                 Err(SharedStateError::SliceExhausted { .. }) => {}
-                other => return other,
+                other => return name_forbidden_holder(shared, &lease.holder, other),
             }
         }
         let acquired = shared.acquire_seat(holder, &format!("settle:{dispatch}"));
@@ -240,7 +240,8 @@ impl Book {
                 },
             };
             let actual = self.settles[at].actual;
-            match shared.settle_spend(&reservation, actual) {
+            let settled = shared.settle_spend(&reservation, actual);
+            match name_forbidden_holder(shared, &reservation.seat.holder, settled) {
                 Ok(_) => {
                     self.recover(
                         log,

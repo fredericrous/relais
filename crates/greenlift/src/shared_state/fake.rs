@@ -88,6 +88,8 @@ pub(super) struct Inner {
     answered: HashMap<String, i64>,
     /// The task scope the process runs under (a test knob).
     task_scope: Option<String>,
+    /// When set, every ticket claim is refused with this reason (a test knob).
+    claims_refused: Option<String>,
     /// When set, every release is refused with this reason (a test knob).
     releases_fail: Option<String>,
     /// Run once, after the next ticket release (a test knob).
@@ -222,6 +224,11 @@ impl FakeState {
     /// Run `hook` once, before the next ticket release is judged.
     pub fn before_next_release(&self, hook: impl FnOnce(&FakeState) + Send + 'static) {
         self.lock().before_release = Some(Interposed(Box::new(hook)));
+    }
+
+    /// Refuse every ticket claim with `reason`.
+    pub fn refuse_claims(&self, reason: &str) {
+        self.lock().claims_refused = Some(reason.to_string());
     }
 
     /// Run `hook` once, before the next ticket claim is judged.
@@ -625,6 +632,9 @@ impl SharedState for FakeState {
 
     fn claim_ticket(&self, request: &TicketRequest) -> Result<TicketAnswer, SharedStateError> {
         self.interpose(|inner| inner.before_claim.take());
+        if let Some(reason) = self.lock().claims_refused.clone() {
+            return Err(SharedStateError::Refused { reason });
+        }
         Ok(
             match self.try_acquire(request.resource(), &request.holder, TICKET_TTL_SECS)? {
                 Ok(lease) => TicketAnswer::Granted(lease),
