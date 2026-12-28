@@ -100,10 +100,10 @@ keep what a reader needs.
 
 ## Phases
 
-- [ ] Phase 1 (relais): this plan
+- [x] Phase 1 (relais): this plan
   (`docs/plans/2026-12-28-ticketless-audit-expires.md`) and the rule in
   `docs/shared-state.md`.
-- [ ] Phase 2 (relais-fabric): `crates/primary/src/expire.rs`, its call in
+- [x] Phase 2 (relais-fabric): `crates/primary/src/expire.rs`, its call in
   `crates/primary/src/health.rs`, `crates/primary/src/lib.rs`,
   `crates/primary/schema/0012_audit_kind.sql`, `crates/primary/tests/expire.rs`,
   `crates/primary/tests/health.rs`, and `README.md` ("Pruning" says today that such
@@ -152,5 +152,23 @@ Revert the relais-fabric commit. Expired rows do not come back; no call reads th
 - 2026-12-28: a walk by `id` in the worker, not on a request. `fleet_rows` or
   `beat_node` would tie expiry to a node being up, while refusals and `holds` grow
   the table without one. decided-by: agent (ADR-0080).
+- 2026-12-28: `prune.rs` hides `op` from the new index (`(a.op || '') = ANY($2)`), which
+  the plan did not foresee: Postgres combined `audit_kind` with `audit_resource`, and
+  `a_backlog_past_one_statement_shrinks_read_by_read` timed out at times. What the prune
+  drops is unchanged. decided-by: agent (ADR-0080).
+
+## Verification results
+
+Observed on 2026-12-28, relais-fabric rebased on `4d303ab`.
+
+| Check | Observed |
+|---|---|
+| `cargo test -p relais-primary` | exit 0; `expire` 8 passed, `prune` 14 passed, `health` 27 passed |
+| `cargo test --workspace`, before the rebase | accepted, `run-663b22554b5ad-ce3d` |
+| the look over 1,000,000 newer rows (reported by the implementing worker) | `audit_kind` and `audit_pkey`, about 20 ms, before and after `ANALYZE` |
+| newest rule, ticket rule, age test removed in turn (reported by the same worker) | each fails a test in `expire.rs` |
+
+The implementing run `run-663b1d9fa4c29-b71` ended `budget_exhausted` while its suite was
+compiling; the second run verified that same candidate.
 
 <!-- panel: repos=relais,relais-fabric adds= reviewers=backend,lang:rust,tui,unix body-sha=bbfc79251f75 -->
