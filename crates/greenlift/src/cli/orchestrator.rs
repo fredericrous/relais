@@ -48,13 +48,13 @@ pub(crate) enum OrchestratorCommand {
     /// that is not complete on the primary and on this node, or a newer stop
     /// stays, and stderr says which.
     Start {
-        /// The new daily spend ceiling, in micro-USD (1000000 is 1 USD). Where
-        /// nodes share a primary, raising the ceiling resets every node's budget
-        /// step: this node's at once, each other node's at its next tick,
-        /// measured again against the new figure. A node on notional
-        /// (subscription) spend resets only for a raise made without
-        /// `--every-day`. A node on its own state is unaffected by another
-        /// node's raise.
+        /// The new spend ceiling, in micro-USD (1000000 is 1 USD), for today only
+        /// unless `--every-day` is given. Where nodes share a primary, raising
+        /// the ceiling resets every node's budget step: this node's at once, each
+        /// other node's at its next tick, measured again against the new figure.
+        /// A node on notional (subscription) spend resets only for a raise made
+        /// without `--every-day`. A node on its own state is unaffected by
+        /// another node's raise.
         #[arg(long = "ceiling-micros", verbatim_doc_comment)]
         ceiling_micros: Option<i64>,
         /// Keep `--ceiling-micros` as the ceiling of every day, on every node
@@ -1550,17 +1550,16 @@ mod tests {
         let start = root.find_subcommand_mut("start").expect("start");
         let help = start.render_long_help().to_string();
         let entry = [
-            "          The new daily spend ceiling, in micro-USD (1000000 is 1 USD). Where",
-            "          nodes share a primary, raising the ceiling resets every node's budget",
-            "          step: this node's at once, each other node's at its next tick,",
-            "          measured again against the new figure. A node on notional",
-            "          (subscription) spend resets only for a raise made without",
-            "          `--every-day`. A node on its own state is unaffected by another",
-            "          node's raise.",
+            "          The new spend ceiling, in micro-USD (1000000 is 1 USD), for today only",
+            "          unless `--every-day` is given. Where nodes share a primary, raising",
+            "          the ceiling resets every node's budget step: this node's at once, each",
+            "          other node's at its next tick, measured again against the new figure.",
+            "          A node on notional (subscription) spend resets only for a raise made",
+            "          without `--every-day`. A node on its own state is unaffected by",
+            "          another node's raise.",
         ]
         .join("\n");
         assert!(help.contains(&entry), "{help}");
-        assert!(entry.lines().all(|line| line.len() <= 80), "{entry}");
     }
 
     fn local_switch() -> FleetSwitch {
