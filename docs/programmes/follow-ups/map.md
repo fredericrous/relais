@@ -538,6 +538,8 @@ continued on the existing `prog/` branches.
 2026-12-27: folded wooden-sled (PR #1521, closed; the ticket on origin/main reads closed). Its answer was reading 2: checks spent the work budget, not a host-slot wait, and the wall-clock stop now names what spent it. Filed honest-hawk (no feature file owns the budget modules `policy/budgets.rs` and `policy/mod.rs`, `afk`) and stern-sword (an orphan etcd from a push gate's `pkg/bootstrap` tests, owner not identified, `afk`). Nothing in Not yet specified or Out of scope changed.
 2026-12-27: folded quaint-candle (PR #1531, closed; the ticket on origin/main reads closed). The session's run ended budget_exhausted and it finished by hand; its leftovers are filed: ebony-fire (rearm --held start message and next-line order), proud-marble (digest shows the rearm command), solar-dish (finished maps' bounced records, unverified), unseen-arbor (share hold counts between hosts), modern-stone (what changed ~/.claude/settings.json), all `afk`. Nothing in Not yet specified or Out of scope changed.
 
+2026-12-28: folded pearly-fjord (PR #1553, closed; the ticket on origin/main reads closed). Filed hearty-wigwam (remove the pearly-fjord repair worktree once its session ends, `afk`). The three size items the answer names (migrate/mod.rs, actor_denials.rs, the scripts directory) are avian-hawk (open), reused rather than refiled. Its implementation-review findings were fixed before the merge. Nothing in Not yet specified or Out of scope changed.
+
 ## Not yet specified
 
 None.
