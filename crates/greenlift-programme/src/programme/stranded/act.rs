@@ -11,6 +11,7 @@ use super::body::{last_line, plain};
 use super::forge::{Forge, ForgeError};
 use super::ledger::{Rebased, Repository};
 use super::probe::{patch_id, ticket_of, Branch};
+use super::turn::{self, Checkout, Turn, Unread};
 use crate::programme::reap::push::{clear_marker, read_marker, write_marker, RETRY_SECS};
 use crate::programme::reap::{
     base_of, busy_pids, git, inside, parse_worktrees, real, Out, Runner, Worktree, FETCH_WALL,
@@ -37,6 +38,8 @@ pub enum Halt {
     Unsafe(String),
     /// Nothing to do yet: a later pass looks again.
     NotYet(String),
+    /// Waiting for its place in the merge line: the branch stays in flight.
+    Queued(String),
     /// Counted against the head.
     Failed(String),
     /// No retry can help.
@@ -49,6 +52,7 @@ impl fmt::Display for Halt {
             Self::Refused(why) => write!(f, "refused: {why}"),
             Self::Unsafe(why) => write!(f, "not safe: {why}"),
             Self::NotYet(why) => write!(f, "not yet: {why}"),
+            Self::Queued(why) => write!(f, "waiting: {why}"),
             Self::Failed(why) => write!(f, "failed: {why}"),
             Self::NeedsSession(why) => write!(f, "needs a session: {why}"),
         }
@@ -62,6 +66,7 @@ impl Halt {
             Self::Refused(why)
             | Self::Unsafe(why)
             | Self::NotYet(why)
+            | Self::Queued(why)
             | Self::Failed(why)
             | Self::NeedsSession(why) => why,
         }
@@ -89,6 +94,8 @@ pub struct Actor<'a> {
     pub marker_dir: &'a Path,
     /// `<home>/.netrc`.
     pub netrc: &'a Path,
+    /// The merge line's script where git config names none.
+    pub turn_script: &'a Path,
     /// Whether a branch's ticket has a live claim; `None` when unreadable.
     pub live_claim: &'a dyn Fn(&str) -> Option<bool>,
     /// Unix seconds.
@@ -113,6 +120,15 @@ impl Actor<'_> {
             return Err(Halt::Failed(exit_line("git", &out)));
         }
         Ok(out.stdout.trim().to_string())
+    }
+
+    /// The main checkout, for its merge line.
+    pub fn checkout(&self) -> Checkout<'_> {
+        Checkout {
+            runner: self.runner,
+            dir: self.repo_dir,
+            script: self.turn_script,
+        }
     }
 
     /// `origin/<default>` and `<default>`.
@@ -304,13 +320,25 @@ pub fn rerun(actor: &Actor<'_>, branch: &Branch, ledger: &mut Repository) -> Res
 }
 
 /// Rebases a green branch onto the fetched base in a throwaway worktree and
-/// lands it on its own branch; the new head.
+/// lands it on its own branch, in its turn of the merge line; the new head.
+/// `record` stores the rebase before the push, so that a pass killed once
+/// origin took it keeps the inherited review.
 pub fn rebase_and_land(
     actor: &Actor<'_>,
     branch: &Branch,
-    ledger: &mut Repository,
+    record: &mut dyn FnMut(Rebased) -> Result<(), Halt>,
+    unread: &mut Vec<Unread>,
 ) -> Result<String, Halt> {
     actor.still_free(branch)?;
+    let number = branch.pr.as_ref().map(|(number, _)| *number);
+    if let Some(number) = number {
+        match turn::take(actor.checkout(), number) {
+            Turn::Held | Turn::NoLine => {}
+            Turn::Waiting(line) => return Err(Halt::Queued(line)),
+            Turn::Foreign(line) => return Err(Halt::Refused(line)),
+            Turn::Unreadable(why) => unread.push(why),
+        }
+    }
     let base = actor.fetch_base()?;
     let patch = patch_id(actor.runner, actor.repo_dir, &base, &branch.head);
     let path = actor.throwaway(&branch.name)?;
@@ -320,17 +348,26 @@ pub fn rebase_and_land(
     let args = ["worktree", "add", "-b", &salvage, &at, &upstream];
     // A failed add leaves the branch alone: it may not be this pass's own.
     actor.git(actor.repo_dir, &args, WORKTREE_WALL)?;
-    let landed = rebase_in(actor, &path, branch, (&base, &upstream));
+    let mut rebased = |new_head: &str| {
+        record(Rebased {
+            old_head: branch.head.clone(),
+            new_head: new_head.to_string(),
+            old_reviewed: branch.facts.reviewed && patch.is_some(),
+            patch_id: patch.clone().unwrap_or_default(),
+        })
+    };
+    let landed = rebase_in(actor, &path, branch, (&base, &upstream), &mut rebased);
     actor.discard(&path);
     let delete = ["branch", "-D", &salvage];
     let _ = actor.git(actor.repo_dir, &delete, PROBE_WALL); // the next sweep retries
     let new_head = landed?;
-    ledger.record_rebase(Rebased {
-        old_head: branch.head.clone(),
-        new_head: new_head.clone(),
-        old_reviewed: branch.facts.reviewed && patch.is_some(),
-        patch_id: patch.unwrap_or_default(),
-    });
+    // A land runs for much of a place's life: renew it. A lost turn only
+    // means `greengate ship` waits for it.
+    if let Some(number) = number {
+        if let Turn::Unreadable(why) = turn::take(actor.checkout(), number) {
+            unread.push(why);
+        }
+    }
     Ok(new_head)
 }
 
@@ -339,6 +376,7 @@ fn rebase_in(
     path: &Path,
     branch: &Branch,
     (base, upstream): (&str, &str),
+    rebased: &mut dyn FnMut(&str) -> Result<(), Halt>,
 ) -> Result<String, Halt> {
     if actor.git(path, &["rev-parse", "HEAD"], PROBE_WALL)? != branch.head {
         return Err(Halt::Refused("its head moved since it was judged".into()));
@@ -358,6 +396,7 @@ fn rebase_in(
     }
     let set = format!("--set-upstream-to={upstream}");
     actor.git(path, &["branch", &set], PROBE_WALL)?;
+    rebased(&actor.git(path, &["rev-parse", "HEAD"], PROBE_WALL)?)?;
     actor.land(path, &branch.name, &["--force"])
 }
 
@@ -372,7 +411,7 @@ pub fn merge(actor: &Actor<'_>, branch: &Branch) -> Result<(), Halt> {
     let ancestor = actor.run("git", &args, actor.repo_dir, PROBE_WALL)?;
     match ancestor.code {
         0 => {}
-        1 => return Err(Halt::NotYet("behind the base".into())),
+        1 => return Err(Halt::Queued("behind the base".into())),
         _ => return Err(Halt::Failed(exit_line("git merge-base", &ancestor))),
     }
     let number = number.to_string();
@@ -381,9 +420,25 @@ pub fn merge(actor: &Actor<'_>, branch: &Branch) -> Result<(), Halt> {
     match out.code {
         0 => Ok(()),
         10 | 11 => Err(Halt::NotYet(exit_line("greengate ship", &out))),
+        75 => Err(Halt::Queued(ship_line(&out))),
+        12 if ship_said(&out, "status").as_deref() == Some("behind") => {
+            Err(Halt::Queued(ship_line(&out)))
+        }
         1 | 12 => Err(Halt::NeedsSession(exit_line("greengate ship", &out))),
         _ => Err(Halt::Failed(exit_line("greengate ship", &out))),
     }
+}
+
+/// A string of `greengate ship --json`, at the top or under `detail`.
+fn ship_said(out: &Out, key: &str) -> Option<String> {
+    let answer: serde_json::Value = serde_json::from_str(&out.stdout).ok()?;
+    let said = answer.get(key).or_else(|| answer.get("detail")?.get(key))?;
+    said.as_str().filter(|said| !said.is_empty()).map(plain)
+}
+
+/// What `ship` says it waits for.
+fn ship_line(out: &Out) -> String {
+    ship_said(out, "why").unwrap_or_else(|| exit_line("greengate ship", out))
 }
 
 /// Removes what a killed pass left: the worktrees under `scratch`, then the

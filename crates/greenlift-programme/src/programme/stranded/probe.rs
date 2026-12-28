@@ -216,13 +216,18 @@ impl Repo<'_> {
     /// changes nothing, as after a squash or rebase merge (the content test of
     /// `load::branches::branch_is_merged`, with a failure told apart from no).
     fn in_base(&self, head: &str) -> Option<bool> {
-        if self.is_ancestor(head, &self.base)? {
+        self.holds(&self.base, head)
+    }
+
+    /// Whether `holder` holds `head`'s work, by the test of [`Self::in_base`].
+    fn holds(&self, holder: &str, head: &str) -> Option<bool> {
+        if self.is_ancestor(head, holder)? {
             return Some(true);
         }
-        let merged = self.out(&["merge-tree", "--write-tree", &self.base, head])?;
+        let merged = self.out(&["merge-tree", "--write-tree", holder, head])?;
         match merged.code {
             0 => {
-                let tree = self.read(&["rev-parse", &format!("{}^{{tree}}", self.base)])?;
+                let tree = self.read(&["rev-parse", &format!("{holder}^{{tree}}")])?;
                 Some(merged.stdout.lines().next().map(str::trim) == Some(tree.trim()))
             }
             1 => Some(false),
@@ -515,6 +520,54 @@ impl Listing<'_> {
             merge_after_merged,
         }
     }
+
+    /// Whether `pr`, open, may stand for another's changes: nothing it says
+    /// makes it wait.
+    fn may_contain(&self, repo: &Repo<'_>, inputs: &Inputs<'_>, pr: &PullRequest) -> bool {
+        if pr.draft || pr.cross_repository {
+            return false;
+        }
+        let body = body_lines(&pr.body);
+        if !body.held.is_empty() {
+            return false;
+        }
+        // It may name the contained PR, and each would wait for the other.
+        let waits = match &body.merge_after {
+            MergeAfter::None => false,
+            MergeAfter::One(name) => {
+                self.forge.merged(name.repo.as_deref(), name.number) != Some(true)
+            }
+            MergeAfter::Several(_) | MergeAfter::Unreadable(_) => true,
+        };
+        let (_, held) = repo.ticket((&pr.head_branch, &pr.head_sha), inputs.cause_closed);
+        !waits && held.is_some_and(|held| held.is_empty())
+    }
+
+    /// The lowest-numbered other open pull request to `default` that holds the
+    /// changes of `head`, the head of `number`. Two that hold each other: the
+    /// lower number goes on. A head git cannot read holds nothing.
+    fn containing(
+        &self,
+        repo: &Repo<'_>,
+        inputs: &Inputs<'_>,
+        default: &str,
+        (number, head): (u64, &str),
+    ) -> Option<u64> {
+        let mut holders: Vec<&PullRequest> = self
+            .pulls
+            .iter()
+            // Before git is asked: the list holds every pull request ever made.
+            .filter(|pr| pr.state == PrState::Open && pr.number != number)
+            .filter(|pr| pr.base_branch.as_deref() == Some(default))
+            .filter(|pr| repo.holds(&pr.head_sha, head) == Some(true))
+            .filter(|pr| number > pr.number || repo.holds(head, &pr.head_sha) != Some(true))
+            .collect();
+        holders.sort_by_key(|pr| pr.number);
+        holders
+            .into_iter()
+            .find(|pr| self.may_contain(repo, inputs, pr))
+            .map(|pr| pr.number)
+    }
 }
 
 /// The facts of a branch whose owner is not gone: nothing more is read.
@@ -533,6 +586,7 @@ fn untouched(owner: Owner) -> Facts {
         reviewed: false,
         contains_base: None,
         reran: false,
+        contained_in: None,
         head_age_secs: 0,
     }
 }
@@ -544,7 +598,7 @@ fn gather(
     (name, tips): (&str, &Tips),
     worktree: Option<&Worktree>,
     listing: Option<&Listing<'_>>,
-    review_name: Option<&str>,
+    (default, review_name): (&str, Option<&str>),
 ) -> (Facts, Option<String>) {
     let unpushed = repo.unpushed(tips, inputs.ledger);
     let judged = judged_head(tips.local.as_deref(), tips.origin.as_deref(), unpushed);
@@ -578,6 +632,10 @@ fn gather(
                 .map(|pr| listing.open_pr(repo, pr, judged)),
         }
     });
+    let contained_in = listing.zip(judged).and_then(|(listing, head)| {
+        let open = prs.as_ref()?.open.as_ref()?.number;
+        listing.containing(repo, inputs, default, (open, head))
+    });
     let changes = judged.and_then(|head| repo.changes(head));
     let plan_active = judged
         .zip(changes.as_deref())
@@ -605,6 +663,7 @@ fn gather(
         reviewed,
         contains_base: judged.and_then(|head| repo.is_ancestor(&repo.base, head)),
         reran: judged.is_some_and(|head| inputs.ledger.was_rerun(head)),
+        contained_in,
         head_age_secs: 0,
     };
     (facts, judged.map(str::to_string))
@@ -677,6 +736,7 @@ fn owned<'a>(inputs: &Inputs<'_>, name: &'a str, tips: Tips) -> Owned<'a> {
 struct Judging<'a> {
     repo: Repo<'a>,
     inputs: &'a Inputs<'a>,
+    default: &'a str,
     worktrees: Vec<Worktree>,
     listing: Option<Listing<'a>>,
     review_name: Option<String>,
@@ -704,7 +764,7 @@ impl Judging<'_> {
                 (name, &tips),
                 worktree,
                 self.listing.as_ref(),
-                self.review_name.as_deref(),
+                (self.default, self.review_name.as_deref()),
             ),
             Owner::Live | Owner::Unknown => (untouched(owner), None),
         };
@@ -789,6 +849,7 @@ pub fn probe(runner: &dyn Runner, inputs: &Inputs<'_>) -> Result<Probed, ProbeEr
     let judging = Judging {
         repo,
         inputs,
+        default,
         worktrees,
         listing,
         review_name,

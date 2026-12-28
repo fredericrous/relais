@@ -179,7 +179,7 @@ impl World {
                 json!({"number": number, "state": "OPEN", "headRefName": branch,
                     "headRefOid": head, "isDraft": false, "mergeable": "MERGEABLE",
                     "url": format!("https://github.com/acme/{repo}/pull/{number}"),
-                    "body": "", "isCrossRepository": false})
+                    "body": "", "isCrossRepository": false, "baseRefName": "main"})
             })
             .collect();
         std::fs::write(

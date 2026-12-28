@@ -15,6 +15,7 @@ pub mod ledger;
 pub mod pass;
 pub mod probe;
 pub mod spawn;
+pub mod turn;
 
 use board::Owner;
 use body::{docs_only, plain, BodyLines, Change, MergeAfter, PrName};
@@ -89,6 +90,9 @@ pub struct Facts {
     pub contains_base: Option<bool>,
     /// The cancelled checks of this head were already rerun.
     pub reran: bool,
+    /// The open pull request to the default branch that already holds this
+    /// one's changes; `None` also when git cannot tell.
+    pub contained_in: Option<u64>,
     /// Since the head was first seen.
     pub head_age_secs: i64,
 }
@@ -192,6 +196,8 @@ pub enum Class {
     InBase,
     Waiting(WaitFor),
     WaitedTooLong(WaitFor),
+    /// All its changes are in this other open pull request.
+    Contained(u64),
     TicketOpen,
     ClosedUnmerged,
     PlanActive,
@@ -289,7 +295,7 @@ impl Class {
     pub const fn step(&self) -> Step {
         match self {
             Self::LiveOwner | Self::UnknownOwner | Self::Unknown(_) => Step::Leave,
-            Self::Waiting(_) | Self::BackingOff(_) => Step::Wait,
+            Self::Waiting(_) | Self::Contained(_) | Self::BackingOff(_) => Step::Wait,
             Self::InBase | Self::ClosedUnmerged => Step::Report,
             Self::Held(_) => Step::Hold,
             Self::UnpushedDiverged
@@ -325,6 +331,7 @@ impl Class {
             Self::InBase => "in-base",
             Self::Waiting(_) => "waiting",
             Self::WaitedTooLong(_) => "waited-too-long",
+            Self::Contained(_) => "contained",
             Self::TicketOpen => "ticket-open",
             Self::ClosedUnmerged => "closed-unmerged",
             Self::PlanActive => "plan-active",
@@ -368,6 +375,7 @@ impl Class {
             Self::WaitedTooLong(WaitFor::MergeAfter) => "merge-after not merged after 24 h",
             Self::WaitedTooLong(WaitFor::Draft) => "still a draft after 24 h",
             Self::WaitedTooLong(WaitFor::Checks) => "checks still pending after 24 h",
+            Self::Contained(number) => return format!("all its changes are in open PR #{number}"),
             Self::TicketOpen => "its ticket is still open",
             Self::ClosedUnmerged => "its PR was closed unmerged",
             Self::PlanActive => "no PR, and its plan is still active",
@@ -430,6 +438,9 @@ fn table(facts: &Facts) -> Result<Class, Fact> {
             } else {
                 Class::Waiting(wait)
             });
+        }
+        if let Some(other) = facts.contained_in {
+            return Ok(Class::Contained(other));
         }
     }
     if facts.ticket_open.ok_or(Fact::TicketOpen)? {
