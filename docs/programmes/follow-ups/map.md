@@ -548,6 +548,8 @@ continued on the existing `prog/` branches.
 
 2026-12-28: folded quirky-kitten (PR #1579, closed; the ticket on origin/main reads closed). Filed snug-cart (cheaper owner read for held branches, the 33 s board read per pass, `afk`), sober-toad (release relais so the installed binary carries the finish owner check, `afk`) and rested-mason (split the over-limit `run_events` and a `read.rs` function, `afk`, warn-only). Nothing in Not yet specified or Out of scope changed.
 
+2026-12-28: folded cedar-scroll (PR #1582, closed; the ticket on origin/main reads closed). Filed stable-slate (one Option<InFlight>), gifted-marble (turn::leave Result, visibility, Branch::pr_number), gentle-fort (stop check before the rebase), muddy-camp (CALL_WALL comment), damp-seal (real merge_turn.py exit codes) and fixed-lute (homelab pushes per merge after release), all `afk`. The rule was decided by agent (ADR-0080). Nothing in Not yet specified or Out of scope changed.
+
 ## Not yet specified
 
 None.
