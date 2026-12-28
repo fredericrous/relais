@@ -17,7 +17,7 @@ use std::sync::Arc;
 use greenlift_programme::programme::claim::Contest;
 use greenlift_programme::programme::place;
 
-use super::node::give_back;
+use super::node::{give_back, name_forbidden_holder, release_hold, session_holder};
 use super::{
     FleetNodes, FleetRecord, FleetRow, Launched, LeaseToken, NodeBeat, Principal, ResourceId,
     RowState, Shared, SharedState, SharedStateError, TicketAnswer, TicketRequest, UtcDay,
@@ -45,15 +45,25 @@ impl TicketRef {
         }
     }
 
-    fn request(&self, session: &str) -> TicketRequest {
+    fn request(&self, holder: Principal) -> TicketRequest {
         TicketRequest {
             repo_key: self.repo_key.clone(),
             slug: self.slug.clone(),
             id: self.id.clone(),
-            holder: Principal::operator(session),
+            holder,
             contest: Contest::Refuse,
         }
     }
+}
+
+/// Claim `ticket` for `session`, under the holder the primary knows it by.
+fn claim_for(
+    state: &dyn SharedState,
+    ticket: &TicketRef,
+    session: &str,
+) -> Result<TicketAnswer, SharedStateError> {
+    let request = ticket.request(session_holder(state.task_scope().as_deref(), session));
+    name_forbidden_holder(state, &request.holder, state.claim_ticket(&request))
 }
 
 /// A session and the node that launched it, as a row names them.
@@ -272,7 +282,7 @@ fn lease_of(
     row: &FleetRow,
     session: &str,
 ) -> Result<Option<LeaseToken>, SharedStateError> {
-    let holder = Principal::operator(session);
+    let holder = session_holder(state.task_scope().as_deref(), session);
     let Some(hold) = row.hold.as_ref().filter(|hold| hold.holder == holder) else {
         return Ok(None);
     };
@@ -282,7 +292,7 @@ fn lease_of(
         epoch: row.epoch,
         expires_at: Some(hold.expires_at),
     };
-    match state.resume(&token) {
+    match name_forbidden_holder(state, &token.holder, state.resume(&token)) {
         Ok(Shared::Shared(live)) => Ok(Some(live)),
         Ok(Shared::NodeDecides) | Err(SharedStateError::LeaseLost { .. }) => Ok(None),
         Err(error) => Err(error),
@@ -312,7 +322,7 @@ fn running_record(
 }
 
 fn give_back_lease(state: &dyn SharedState, lease: &LeaseToken) {
-    give_back(&lease.resource.to_string(), state.release_ticket(lease));
+    give_back(&lease.resource.to_string(), release_hold(state, lease));
 }
 
 /// Raised by a caller that stopped waiting for its [`hand_over`], which then
@@ -382,18 +392,18 @@ pub fn hand_over(state: &dyn SharedState, over: &HandOver<'_>) -> Result<Handed,
     if let Some(row) = &row {
         if let Some(lease) = lease_of(state, row, over.driver)? {
             over.abandon.check()?;
-            state.release_ticket(&lease)?;
+            release_hold(state, &lease)?;
         }
     }
     over.abandon.check()?;
-    let lease = match state.claim_ticket(&over.ticket.request(over.session))? {
+    let lease = match claim_for(state, over.ticket, over.session)? {
         TicketAnswer::NodeDecides => return Ok(Handed::NodeDecides),
         TicketAnswer::Held { holder, age_secs } => return Ok(Handed::Held { holder, age_secs }),
         TicketAnswer::Granted(lease) => lease,
     };
     let written = check_and_write(state, over, &lease);
     if let Err(abandoned) = over.abandon.check() {
-        let _ = state.release_ticket(&lease); // `withdraw` claimed since, or the hold ends by itself
+        let _ = release_hold(state, &lease); // `withdraw` claimed since, or the hold ends by itself
         return Err(abandoned);
     }
     if !matches!(written, Ok(None)) {
@@ -446,12 +456,12 @@ pub fn withdraw(
     ticket: &TicketRef,
     session: &str,
 ) -> Result<Withdrawn, SharedStateError> {
-    let lease = match state.claim_ticket(&ticket.request(session))? {
+    let lease = match claim_for(state, ticket, session)? {
         TicketAnswer::NodeDecides | TicketAnswer::Held { .. } => return Ok(Withdrawn::Nothing),
         TicketAnswer::Granted(lease) => lease,
     };
     let cleared = clear_session(state, ticket, &lease, session);
-    let released = state.release_ticket(&lease);
+    let released = release_hold(state, &lease);
     cleared?;
     Ok(match released {
         // `LeaseLost`: the abandoned call's own late claim took the epoch, and
@@ -497,6 +507,8 @@ pub enum Release {
     NodeDecides,
     /// The row's holder is not the session: nothing was changed.
     NotHeld,
+    /// The change is written and the hold given back; under a task scope the
+    /// hold stays with the task.
     Released,
 }
 
@@ -526,7 +538,7 @@ pub fn release(
     if let Some(record) = changed_record(&row, node, session, change) {
         state.write_fleet_row(&lease, &record)?;
     }
-    state.release_ticket(&lease)?;
+    release_hold(state, &lease)?;
     Ok(Release::Released)
 }
 
@@ -550,7 +562,7 @@ fn lease_to_change(
     if change == RowChange::Keep || !names(row) {
         return Ok(None);
     }
-    let TicketAnswer::Granted(lease) = state.claim_ticket(&ticket.request(session))? else {
+    let TicketAnswer::Granted(lease) = claim_for(state, ticket, session)? else {
         return Ok(None);
     };
     Ok(match read_row(state, ticket)? {
@@ -633,7 +645,7 @@ pub fn renew(
             return Ok(Renewal::Renewed);
         }
     }
-    let lease = match state.claim_ticket(&ticket.request(session))? {
+    let lease = match claim_for(state, ticket, session)? {
         TicketAnswer::NodeDecides => return Ok(Renewal::NodeDecides),
         TicketAnswer::Held { holder, .. } => return Ok(Renewal::Lost { holder }),
         TicketAnswer::Granted(lease) => lease,

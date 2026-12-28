@@ -21,6 +21,28 @@ fleet of ticks shares ([below](#fleet-rows)). The
 file that sets it (`deny_unknown_fields`), so remove the key before going
 back to an older greenlift.
 
+## Under a task grant
+
+A launcher that runs greenlift under a task grant sets
+`GREENLIFT_TASK_SCOPE` to the grant's scope. With `shared_state =
+"external"` and a non-empty value, every ticket claim, renew and hand-over,
+every coordinator seat and every unmanaged spend booking is held as
+`task:<scope>` instead of as the session or the node. The primary admits the
+grant's scope alone, so a refusal as forbidden prints the holder sent and
+the variable's value, or `unset`. Claim files and the rows still name the
+session and the node. Unset, empty or under `local`, nothing changes. The
+coordinator reads the variable when it starts: after changing it, run
+`greenlift coordinator stop`.
+
+- A task never releases its ticket hold: not at session end, on `greenlift
+  programme release`, after a claim the claim file or a row refuses, or in a
+  hand-over or its withdrawal. The launcher or the TTL ends it. Claim files
+  are deleted and row changes written as without a task.
+- A task's fleet view is partial: the primary shows it the row of its own
+  ticket alone.
+- Successor intents, decision answers and the registry pointer stay refused
+  to a task.
+
 ## Which commands go through it
 
 | Operation | Where |

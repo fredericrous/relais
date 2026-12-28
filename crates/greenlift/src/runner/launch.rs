@@ -91,10 +91,9 @@ impl<'a> RunEngine<'a> {
                 reason: format!("{dispatch}: {error}"),
             });
         };
-        let Some(holder) = crate::shared_state::node::seat_holder(
-            state.selection(),
-            self.config.node_host.clone(),
-        ) else {
+        let Some(holder) =
+            crate::shared_state::node::seat_principal(state, self.config.node_host.clone())
+        else {
             report(&"this machine has no host name to hold a shared seat under");
             return;
         };

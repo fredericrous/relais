@@ -13,7 +13,7 @@ use super::claim_cli::{
     heal_merge_driver, paused_line, refresh_session_best_effort, refuse_tick_driven, shell_quote,
     tick_driven, writing_session, Loaded,
 };
-use super::hold::{node_name, take_ticket, ClaimSite};
+use super::hold::{holder_shown, node_name, take_ticket, ClaimSite};
 use super::now_unix;
 
 /// The shared state of one command, however often it is asked for.
@@ -210,7 +210,7 @@ pub(super) fn refusal_lines(
             format!(
                 "greenlift: {repo} {slug} {id} is on {}, in session {}",
                 launch.node,
-                holder.short()
+                holder_shown(holder)
             ),
             format!("next: on {}, greenlift programme drive {slug}", launch.node),
         ];
@@ -379,7 +379,7 @@ pub(super) fn held_line(
     format!(
         "{} {slug} {id} is held by {} ({} old)",
         state.repo,
-        holder.short(),
+        holder_shown(holder),
         format_age(age_secs)
     )
 }

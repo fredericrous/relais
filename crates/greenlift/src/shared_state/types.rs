@@ -51,6 +51,15 @@ impl Principal {
             id: id.into(),
         }
     }
+
+    /// How a line names this holder to a person: a task whole, as
+    /// `task:<scope>`; any other by the first 8 characters of its id.
+    pub fn label(&self) -> String {
+        match self.kind {
+            PrincipalKind::Task => format!("{}{}", super::node::TASK_HOLDER_PREFIX, self.id),
+            PrincipalKind::Operator | PrincipalKind::Node => self.id.chars().take(8).collect(),
+        }
+    }
 }
 
 /// One held thing, named the way the primary keys its row.

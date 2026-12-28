@@ -5,6 +5,7 @@
 use super::settle_store::PendingSettle;
 use super::{Book, LogSink, SeatOp};
 use super::{MAX_WAITING_SETTLES, SETTLE_KEEP_SECS};
+use crate::shared_state::node::name_forbidden_holder;
 use crate::shared_state::{
     LeaseToken, Principal, Reservation, ResourceId, SharedState, SharedStateError, PRIMARY_UNREAD,
 };
@@ -149,11 +150,13 @@ impl Book {
                 }
                 // The grant is spent: the lease is still good, so it is kept.
                 Err(SharedStateError::SliceExhausted { .. }) => {}
-                other => return other,
+                other => return name_forbidden_holder(shared, &lease.holder, other),
             }
         }
-        let seat = shared.acquire_seat(holder, &format!("settle:{dispatch}"))?;
-        match shared.reserve_spend(&seat, zero) {
+        let acquired = shared.acquire_seat(holder, &format!("settle:{dispatch}"));
+        let seat = name_forbidden_holder(shared, holder, acquired)?;
+        let reserved = shared.reserve_spend(&seat, zero);
+        match name_forbidden_holder(shared, &seat.holder, reserved) {
             Ok(reservation) => Ok(reservation),
             Err(e) => {
                 self.release(shared, log, &format!("settle:{dispatch}"), &seat);
@@ -237,7 +240,8 @@ impl Book {
                 },
             };
             let actual = self.settles[at].actual;
-            match shared.settle_spend(&reservation, actual) {
+            let settled = shared.settle_spend(&reservation, actual);
+            match name_forbidden_holder(shared, &reservation.seat.holder, settled) {
                 Ok(_) => {
                     self.recover(
                         log,

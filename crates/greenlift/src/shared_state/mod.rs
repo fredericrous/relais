@@ -118,6 +118,21 @@ pub trait SharedState: Send + Sync {
     /// Which implementation this is.
     fn selection(&self) -> Selection;
 
+    /// The scope of the task grant this process runs under, when it runs
+    /// under one ([`task_scope_from`]). The primary then knows every hold of
+    /// this process as `task:<scope>`, and greenlift never releases the
+    /// ticket hold. Only this default reads [`TASK_SCOPE_VAR`].
+    fn task_scope(&self) -> Option<String> {
+        let raw_scope = std::env::var_os(TASK_SCOPE_VAR);
+        task_scope_from(
+            self.selection(),
+            raw_scope
+                .as_deref()
+                .map(|raw_scope| raw_scope.to_string_lossy())
+                .as_deref(),
+        )
+    }
+
     /// The machine's settings: trust grants, `[spending]` ceilings and the
     /// rest of `machine.toml`.
     fn machine_settings(&self) -> Result<MachineSettings, SharedStateError>;
@@ -352,6 +367,22 @@ pub trait SharedState: Send + Sync {
 /// [`current_with`] from the CLI's composition root (an-t13).
 pub type ExternalFactory = fn() -> Result<Arc<dyn SharedState>, SharedStateError>;
 
+/// The environment variable that names the scope of the task grant a
+/// launcher put this process under.
+pub const TASK_SCOPE_VAR: &str = "GREENLIFT_TASK_SCOPE";
+
+/// The task scope `raw_scope` (the variable's text, `None` when unset) gives under
+/// `selection`: a non-empty one under an external state. A local state has no
+/// primary to know a task.
+pub fn task_scope_from(selection: Selection, raw_scope: Option<&str>) -> Option<String> {
+    match selection {
+        Selection::Local => None,
+        Selection::External => raw_scope
+            .filter(|scope| !scope.is_empty())
+            .map(str::to_string),
+    }
+}
+
 /// The `shared_state` value `machine.toml` text gives: `Ok(None)` when the
 /// key is absent, `Err` with a sentence when it is not one of the two
 /// values or the text is not TOML.
@@ -404,6 +435,18 @@ pub fn current_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod task_scope;
+
+    #[test]
+    fn a_task_scope_is_a_non_empty_value_under_an_external_state() {
+        let external = Selection::External;
+        assert_eq!(task_scope_from(external, Some("s-1")), Some("s-1".into()));
+        assert_eq!(task_scope_from(external, Some("")), None);
+        assert_eq!(task_scope_from(external, None), None);
+        assert_eq!(task_scope_from(Selection::Local, Some("s-1")), None);
+        assert_eq!(task_scope_from(Selection::Local, None), None);
+    }
 
     #[test]
     fn the_key_reads_as_its_two_values_and_absent_is_none() {

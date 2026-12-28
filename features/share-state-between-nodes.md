@@ -67,6 +67,7 @@ code:
 - A release whose change to the row cannot be written keeps the hold, which ends by itself, so that a later pass can write the change.
 - When the node's own write is refused after a shared grant, one attempt is made to give the shared hold back.
 - A failed give-back is reported beside the local answer and never replaces it.
+- Under a task grant every hold is the task's, and no give-back above releases a ticket hold: the launcher or the TTL ends it.
 - The conformance suite passes on the single-node state and on an in-memory primary; the checks that need a clock or fleet rows run on a primary only.
 
 ## Notes

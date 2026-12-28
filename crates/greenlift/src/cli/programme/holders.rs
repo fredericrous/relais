@@ -10,7 +10,9 @@ use std::time::Duration;
 
 use chrono::{DateTime, SecondsFormat};
 use greenlift::shared_state::node::{holds_within, local_holds};
-use greenlift::shared_state::{Hold, HoldKind, Holds, ResourceId, Selection, SharedStateError};
+use greenlift::shared_state::{
+    Hold, HoldKind, Holds, Principal, ResourceId, Selection, SharedStateError,
+};
 use greenlift_programme::programme::gitgate::Gate;
 use greenlift_programme::programme::load::shared_repo_key_at;
 use serde_json::{json, Value};
@@ -149,8 +151,13 @@ fn split(answer: Result<Holds, SharedStateError>) -> (Vec<Hold>, bool, Option<Pa
 /// Merge by (kind, resource): the primary's row wins and the claim file
 /// fills only its `None` fields when the holders match (by id: a claim file
 /// knows a session, not its principal kind); a differing holder keeps both
-/// rows and says so.
-pub(crate) fn merge(answer: Result<Holds, SharedStateError>, claims: Vec<Hold>) -> View {
+/// rows and says so. Under `task_scope` the primary's `task:<scope>` row is
+/// what a claim file of this node names too.
+pub(crate) fn merge(
+    answer: Result<Holds, SharedStateError>,
+    claims: Vec<Hold>,
+    task_scope: Option<&str>,
+) -> View {
     let (primary, complete, partial) = split(answer);
     let mut rows: Vec<Row> = primary
         .into_iter()
@@ -167,7 +174,11 @@ pub(crate) fn merge(answer: Result<Holds, SharedStateError>, claims: Vec<Hold>) 
                 && row.hold.resource == claim.resource
         });
         match same_resource {
-            Some(row) if row.hold.holder.id == claim.holder.id => {
+            Some(row)
+                if row.hold.holder.id == claim.holder.id
+                    || task_scope
+                        .is_some_and(|scope| row.hold.holder == Principal::task(scope)) =>
+            {
                 row.hold = filled(row.hold.clone(), &claim);
             }
             Some(row) => {
@@ -398,7 +409,11 @@ fn gather(format: Format) -> Result<CliOutcome, CliError> {
         Selection::Local => local.holds,
         Selection::External => under_shared_keys(local.holds, &shared_keys(&local.repos)),
     };
-    let view = merge(holds_within(&state, HOLDS_WAIT), claims);
+    let view = merge(
+        holds_within(&state, HOLDS_WAIT),
+        claims,
+        state.task_scope().as_deref(),
+    );
     for conflict in &view.conflicts {
         eprintln!("greenlift: warning: conflict: {conflict}");
     }
@@ -451,7 +466,7 @@ mod tests {
         let shared = BTreeMap::from([("r".to_string(), "owner:name".to_string())]);
         let claims = under_shared_keys(vec![ticket("t1", "one")], &shared);
         let primary = under_shared_keys(vec![ticket("t1", "one")], &shared);
-        let view = merge(Ok(Holds::new(primary, true)), claims);
+        let view = merge(Ok(Holds::new(primary, true)), claims, None);
         assert_eq!(view.rows.len(), 1, "{view:?}");
         assert_eq!(key(&view.rows[0].hold.resource), "owner:name/s/t1");
     }
@@ -460,7 +475,7 @@ mod tests {
     fn the_same_hold_in_both_sources_is_one_row_and_the_primary_wins() {
         let primary = ticket("t1", "a").with_epoch(7);
         let claim = ticket("t1", "a").with_node("n1").with_renewed_at(50);
-        let view = merge(Ok(Holds::new(vec![primary], true)), vec![claim]);
+        let view = merge(Ok(Holds::new(vec![primary], true)), vec![claim], None);
         assert_eq!(view.rows.len(), 1);
         let row = &view.rows[0];
         assert_eq!(row.source, Source::Primary);
@@ -475,6 +490,7 @@ mod tests {
         let view = merge(
             Ok(Holds::new(vec![ticket("t1", "a")], true)),
             vec![ticket("t1", "b")],
+            None,
         );
         assert_eq!(view.rows.len(), 2);
         assert_eq!(view.conflicts.len(), 1);
@@ -489,6 +505,7 @@ mod tests {
                 reason: HOLDS_UNSUPPORTED.into(),
             }),
             vec![ticket("t1", "a")],
+            None,
         );
         assert_eq!(unsupported.partial, Some(Partial::NotSupported));
         assert!(!unsupported.complete);
@@ -497,6 +514,7 @@ mod tests {
                 reason: "other".into(),
             }),
             vec![],
+            None,
         );
         assert_eq!(other.partial, Some(Partial::Refused("other".into())));
         assert!(other
@@ -509,6 +527,7 @@ mod tests {
                 detail: "down".into(),
             }),
             vec![],
+            None,
         );
         assert_eq!(down.partial, Some(Partial::Unreachable("down".into())));
     }
@@ -523,9 +542,30 @@ mod tests {
             },
             Principal::task("a"),
         );
-        let view = merge(Ok(Holds::new(vec![primary], true)), vec![ticket("t1", "a")]);
+        let view = merge(
+            Ok(Holds::new(vec![primary], true)),
+            vec![ticket("t1", "a")],
+            None,
+        );
         assert_eq!(view.rows.len(), 1);
         assert!(view.conflicts.is_empty());
+    }
+
+    #[test]
+    fn a_task_row_and_this_nodes_claim_file_are_one_hold_under_its_scope() {
+        let primary = Hold::new(ticket("t1", "a").resource, Principal::task("scope-1"));
+        let merged = |scope| {
+            merge(
+                Ok(Holds::new(vec![primary.clone()], true)),
+                vec![ticket("t1", "session-a")],
+                scope,
+            )
+        };
+        let view = merged(Some("scope-1"));
+        assert_eq!(view.rows.len(), 1, "{view:?}");
+        assert!(view.conflicts.is_empty(), "{view:?}");
+        assert_eq!(merged(Some("other")).conflicts.len(), 1);
+        assert_eq!(merged(None).conflicts.len(), 1);
     }
 
     #[test]
@@ -533,6 +573,7 @@ mod tests {
         let view = merge(
             Ok(Holds::new(vec![ticket("t1", "a")], true)),
             vec![ticket("t1", "b\u{1b}[2J\ngreenlift: fake")],
+            None,
         );
         assert_eq!(view.conflicts.len(), 1);
         assert!(!view.conflicts[0].chars().any(char::is_control));
@@ -540,11 +581,18 @@ mod tests {
 
     #[test]
     fn text_has_one_escaped_line_per_row_and_dashes_for_unknowns() {
-        let view = merge(Ok(Holds::new(vec![], false)), vec![ticket("t\t1", "a")]);
+        let view = merge(
+            Ok(Holds::new(vec![], false)),
+            vec![ticket("t\t1", "a")],
+            None,
+        );
         let text = render_text(&view, Header::Omitted);
         assert_eq!(text, "ticket\tr/s/t\\t1\ta\t-\t-\t-\t-\t-\tclaim-file\n");
         assert_eq!(
-            render_text(&merge(Ok(Holds::new(vec![], true)), vec![]), Header::Shown),
+            render_text(
+                &merge(Ok(Holds::new(vec![], true)), vec![], None),
+                Header::Shown
+            ),
             "no holds\n"
         );
         assert!(render_text(&view, Header::Shown).starts_with("kind\tkey\t"));
@@ -561,7 +609,7 @@ mod tests {
             Principal::operator("a"),
         );
         let intent = Hold::new(ResourceId::Intent("z".into()), Principal::task("run-1"));
-        let view = merge(Ok(Holds::new(vec![event, intent], true)), vec![]);
+        let view = merge(Ok(Holds::new(vec![event, intent], true)), vec![], None);
         assert_eq!(
             render_text(&view, Header::Omitted),
             "intent\tz\trun-1\t-\t-\t-\t-\t-\tprimary\n\
@@ -588,7 +636,7 @@ mod tests {
             },
             Principal::operator("a"),
         );
-        let view = merge(Ok(Holds::new(vec![decision, event], true)), vec![]);
+        let view = merge(Ok(Holds::new(vec![decision, event], true)), vec![], None);
         assert_eq!(
             render_text(&view, Header::Omitted),
             "event\tr/s/k\ta\t-\t-\t-\t-\t-\tprimary\n\
@@ -607,6 +655,7 @@ mod tests {
         let view = merge(
             Ok(Holds::new(vec![], false)),
             vec![ticket("t1", "a").with_renewed_at(86_400)],
+            None,
         );
         assert!(render_text(&view, Header::Omitted).contains("1970-01-02T00:00:00Z"));
         let json = render_json(&view, &["r/s/bad".to_string()]).expect("json");
