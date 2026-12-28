@@ -33,6 +33,7 @@ fn ready() -> Facts {
         reviewed: true,
         contains_base: Some(true),
         reran: false,
+        contained_in: None,
         head_age_secs: 0,
     }
 }
@@ -424,5 +425,21 @@ fn failures_hold_back_only_a_step_that_acts() {
     assert_eq!(
         after_failures(Class::InBase, Attempt::NeedsSession(failed)),
         Class::InBase
+    );
+}
+
+#[test]
+fn a_contained_pr_waits_before_any_other_row_of_an_open_pr() {
+    for checks in [Checks::Green, Checks::Red, Checks::Cancelled] {
+        let facts = with(|f| {
+            open(f).checks = Some(checks);
+            f.contains_base = Some(false);
+            f.contained_in = Some(9);
+        });
+        row(&facts, Class::Contained(9), Step::Wait);
+    }
+    assert_eq!(
+        Class::Contained(9).reason(),
+        "all its changes are in open PR #9"
     );
 }

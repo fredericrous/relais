@@ -1507,7 +1507,7 @@ pub(crate) enum ProgrammeCommand {
     /// runs it; by hand it goes only with `--yes`, and never prompts: run
     /// `--dry-run` first. The first Ctrl-C lets the step under way finish and
     /// starts no other. Exit 0 when the pass ran, 1 when a probe or a step
-    /// failed or another pass runs, 2 on usage, 130 or 143 when interrupted.
+    /// failed, the merge line could not be read or another pass runs, 2 on usage, 130 or 143 when interrupted.
     Stranded {
         /// Only this repository, by directory name (repeatable)
         #[arg(long = "repo", value_name = "NAME")]

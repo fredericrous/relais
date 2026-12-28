@@ -140,6 +140,7 @@ mod tests {
             state: PrState::Open,
             head_branch: branch.to_string(),
             head_sha: String::new(),
+            base_branch: None,
             draft: false,
             conflicting: None,
             url: String::new(),

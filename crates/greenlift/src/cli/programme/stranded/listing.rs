@@ -28,6 +28,7 @@ fn words(class: &Class) -> String {
         Class::Held(_) => "held",
         Class::Waiting(_) => "waiting",
         Class::WaitedTooLong(_) => "waited too long",
+        Class::Contained(_) => "in another PR",
         Class::BackingOff(_) => "backing off",
         Class::FailedTwice(_) => "failed for good",
         Class::UnknownOwner
@@ -84,17 +85,24 @@ const fn step_words(step: Step) -> &'static str {
 }
 
 /// The outcome's name and detail.
-fn outcome(outcome: &Outcome) -> (&'static str, Option<&str>) {
-    match outcome {
+fn outcome(outcome: &Outcome) -> (&'static str, Option<String>) {
+    let (name, detail) = match outcome {
         Outcome::Nothing => ("nothing", None),
         Outcome::Done => ("done", None),
         Outcome::WouldDo => ("would-do", None),
         Outcome::Deferred => ("deferred", None),
+        Outcome::Finishing(number) => return ("deferred", Some(finishing(*number))),
+        Outcome::Queued(why) => ("queued", Some(why)),
         Outcome::Refused(why) => ("refused", Some(why)),
         Outcome::Unsafe(why) => ("unsafe", Some(why)),
         Outcome::Failed(why) => ("failed", Some(why)),
         Outcome::NeedsSession(why) => ("needs-session", Some(why)),
-    }
+    };
+    (name, detail.cloned())
+}
+
+fn finishing(number: u64) -> String {
+    format!("finishing #{number}")
 }
 
 /// The lines under a row: what its header does not say.
@@ -107,6 +115,10 @@ fn details(row: &Row, header: &str) -> Vec<String> {
         Outcome::Failed(why) => lines.push(format!("failed: {why}")),
         Outcome::NeedsSession(why) if *why != reason => lines.push(why.clone()),
         Outcome::Deferred => lines.push("left for a later pass".to_string()),
+        Outcome::Finishing(number) => {
+            lines.push(format!("left for a later pass: {}", finishing(*number)));
+        }
+        Outcome::Queued(why) => lines.push(why.clone()),
         Outcome::Nothing | Outcome::Done | Outcome::WouldDo | Outcome::NeedsSession(_) => {}
     }
     if reason != header {
@@ -284,6 +296,37 @@ Branches older than 14 days are not read.
         assert_eq!(listed, expected);
         assert!(listed.lines().all(|line| line.chars().count() <= 80));
         assert!(text(&rows(), Effects::Write, Read::Full).contains("(2) -> merge\n"));
+    }
+
+    #[test]
+    fn a_waiting_row_says_its_line_and_the_others_name_the_pr_in_flight() {
+        let rows = [
+            row(
+                "first",
+                Some(4),
+                Class::Ready,
+                Outcome::Queued("waiting: #9 holds the turn".into()),
+            ),
+            row("next", Some(5), Class::Ready, Outcome::Finishing(4)),
+            row("part", Some(6), Class::Contained(4), Outcome::Nothing),
+        ];
+        let listed = text(&rows, Effects::Write, Read::Full);
+        for wanted in [
+            "    waiting: #9 holds the turn\n",
+            "    left for a later pass: finishing #4\n",
+            "    all its changes are in open PR #4\n",
+        ] {
+            assert!(listed.contains(wanted), "{wanted}: {listed}");
+        }
+        let listed_json = json(&rows);
+        assert_eq!(listed_json[0]["outcome"], "queued");
+        assert_eq!(
+            listed_json[0]["outcome_detail"],
+            "waiting: #9 holds the turn"
+        );
+        assert_eq!(listed_json[1]["outcome"], "deferred");
+        assert_eq!(listed_json[1]["outcome_detail"], "finishing #4");
+        assert_eq!(listed_json[2]["class"], "contained");
     }
 
     #[test]

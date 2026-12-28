@@ -123,6 +123,13 @@ pub struct Repository {
     held: BTreeSet<Hold>,
     reran: BTreeSet<String>,
     rebased: Vec<Rebased>,
+    /// The pull request the pass is finishing, from its rebase to its merge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_flight: Option<u64>,
+    /// Since when the one in flight has waited for its turn or its merge, over
+    /// the passes in a row that answered so (Unix seconds).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queued_since: Option<i64>,
     #[serde(deserialize_with = "nullable")]
     pub last_success: Option<i64>,
     pub consecutive_failures: u32,
@@ -437,6 +444,24 @@ mod tests {
                 );
             }
         }
+        std::fs::remove_dir_all(&dir).ok(); // best-effort scratch cleanup
+    }
+
+    #[test]
+    fn an_old_document_reads_with_nothing_in_flight_and_none_is_left_out() {
+        let dir = temp_dir("stranded-old");
+        let path = dir.join("stranded.json");
+        let old = r#"{"repos":{"a":{"branches":{},"failed":{},"held":[],"reran":[],
+            "rebased":[],"last_success":null,"consecutive_failures":0}}}"#;
+        std::fs::write(&path, old).expect("write");
+        let mut ledger = Ledger::load(&path).expect("old");
+        assert_eq!(ledger.repos["a"].in_flight, None);
+        ledger.store(&path).expect("store");
+        let written = std::fs::read_to_string(&path).expect("read");
+        assert!(!written.contains("in_flight"), "{written}");
+        ledger.repository("a").in_flight = Some(7);
+        ledger.store(&path).expect("store");
+        assert_eq!(Ledger::load(&path).expect("new"), ledger);
         std::fs::remove_dir_all(&dir).ok(); // best-effort scratch cleanup
     }
 

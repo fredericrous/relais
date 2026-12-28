@@ -1,4 +1,5 @@
 use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -8,7 +9,9 @@ use super::*;
 use crate::programme::reap::push::marker_path;
 use crate::programme::reap::{Out, Real, Runner};
 use crate::programme::stranded::board::{parse_board, SessionRecord};
+use crate::programme::stranded::ledger::Judged;
 use crate::programme::stranded::probe::{probe, Inputs};
+use crate::programme::stranded::{Attempt, WaitFor};
 
 const NOW: i64 = 1_000_000;
 const GITHUB: &str = "git@github.com:acme/widget.git";
@@ -144,6 +147,19 @@ struct Stub {
     refuse_land_of: Option<&'static str>,
     busy: Option<PathBuf>,
     calls: RefCell<Vec<String>>,
+    /// The exit of `ci wait` for one PR, over `ci_exit`.
+    checks: RefCell<BTreeMap<u64, i32>>,
+    /// Heads whose checks are still running.
+    pending: RefCell<BTreeSet<String>>,
+    /// `ship` merges the PR's branch into `main` on origin.
+    merges: bool,
+    ship_json: &'static str,
+    /// The next answers of `merge_turn.py take`, then exit 0.
+    takes: RefCell<VecDeque<Result<i32, &'static str>>>,
+    leave_exit: i32,
+    /// The ledger as last stored, and as it was when a land pushed.
+    stored: RefCell<Repository>,
+    at_land: RefCell<Vec<Repository>>,
 }
 
 fn answer(code: i32, stdout: impl Into<String>, stderr: &str) -> Result<Out, String> {
@@ -173,6 +189,7 @@ impl Stub {
             let dst = self.dst.map_or(dst, str::to_string);
             return answer(0, serde_json::json!({ "dst": dst }).to_string(), "");
         }
+        self.at_land.borrow_mut().push(self.stored.borrow().clone());
         if self.refuse_land_of.is_some_and(|name| dst.ends_with(name)) {
             return answer(3, "", "hint\ngate refused\n\n");
         }
@@ -184,6 +201,61 @@ impl Stub {
         push.extend(["origin", &spec]);
         sh(cwd, &push);
         answer(0, "{}", "")
+    }
+
+    /// `greengate ci wait --pr <n>`.
+    fn ci(&self, args: &[&str]) -> Result<Out, String> {
+        let number: u64 = args[3].parse().expect("a number");
+        let head = self
+            .prs
+            .borrow()
+            .iter()
+            .find(|pr| pr["number"] == number)
+            .and_then(|pr| pr["headRefOid"].as_str().map(str::to_string))
+            .unwrap_or_default();
+        let exit = match self.checks.borrow().get(&number) {
+            Some(exit) => *exit,
+            None if self.pending.borrow().contains(&head) => 75,
+            None => self.ci_exit,
+        };
+        answer(exit, "", "")
+    }
+
+    /// `greengate ship <n>`: a merge commit on `main`, when `merges`.
+    fn ship(&self, args: &[&str], cwd: &Path) -> Result<Out, String> {
+        if self.merges {
+            let number: u64 = args[1].parse().expect("a number");
+            let mut prs = self.prs.borrow_mut();
+            let pr = prs
+                .iter_mut()
+                .find(|pr| pr["number"] == number)
+                .expect("an open PR");
+            let branch = pr["headRefName"].as_str().expect("branch").to_string();
+            sh(cwd, &["fetch", "-q", "origin"]);
+            sh(cwd, &["merge", "-q", "--ff-only", "origin/main"]);
+            let head = format!("origin/{branch}");
+            sh(cwd, &["merge", "-q", "--no-ff", &head, "-m", "merge"]);
+            sh(cwd, &["push", "-q", "origin", "main"]);
+            pr["state"] = "MERGED".into();
+        }
+        answer(self.ship_exit, self.ship_json, "ship\n")
+    }
+
+    fn turn(&self, args: &[&str]) -> Result<Out, String> {
+        if args[1] == "leave" {
+            return answer(self.leave_exit, "left: not in line\n", "");
+        }
+        match self.takes.borrow_mut().pop_front().unwrap_or(Ok(0)) {
+            Ok(0) => answer(0, "held: the turn\n", ""),
+            Ok(75) => answer(75, "waiting: #9 holds the turn on main, 1 ahead\n", ""),
+            Ok(10) => answer(10, "#5 is held by another worktree\n", ""),
+            Ok(code) => answer(
+                code,
+                "",
+                "merge_turn.py: cannot fetch the ref\nnext: git fetch origin\n",
+            ),
+            Err(why) => Err(why.to_string()),
+        }
     }
 
     fn gh(&self, args: &[&str]) -> Result<Out, String> {
@@ -235,8 +307,9 @@ impl Runner for Stub {
                 "",
             ),
             "curl" => answer(0, "[]", ""),
-            "greengate" if args.first() == Some(&"ship") => answer(self.ship_exit, "", "ship\n"),
-            "greengate" => answer(self.ci_exit, "", ""),
+            "greengate" if args.first() == Some(&"ship") => self.ship(args, cwd),
+            "greengate" => self.ci(args),
+            "python3" => self.turn(args),
             "greenbelay" => {
                 let tree = sh(cwd, &["rev-parse", &format!("{}^{{tree}}", args[1])]);
                 answer(0, format!("{tree:0<64}\n"), "")
@@ -261,7 +334,7 @@ fn pr(number: u64, branch: &str, head: &str) -> serde_json::Value {
     serde_json::json!({
         "number": number, "state": "OPEN", "headRefName": branch, "headRefOid": head,
         "isDraft": false, "mergeable": "MERGEABLE", "url": format!("u/{number}"),
-        "body": "", "isCrossRepository": false,
+        "body": "", "isCrossRepository": false, "baseRefName": "main",
     })
 }
 
@@ -350,6 +423,7 @@ fn pass_with(
         scratch: &world.scratch(),
         marker_dir: &world.root.join("markers"),
         netrc: &world.root.join("netrc"),
+        turn_script: &world.root.join("merge_turn.py"),
         live_claim: setup.claim,
         now: NOW,
     };
@@ -358,8 +432,9 @@ fn pass_with(
     let hooks = Hooks {
         should_stop: setup.should_stop,
         before_step: &|_, _| {},
-        persist: &mut |_| {
+        persist: &mut |repository| {
             persisted += 1;
+            stub.stored.replace(repository.clone());
             Ok(())
         },
         emit: &mut |line| {
@@ -778,4 +853,550 @@ fn what_a_killed_pass_left_is_removed() {
     pass(&world, &stub(), &mut Repository::default(), &[]);
     assert!(!left.exists());
     world.assert_nothing_left();
+}
+
+impl World {
+    /// The merge line of `main`: a script and the ref on origin.
+    fn line(&self) {
+        std::fs::write(self.root.join("merge_turn.py"), "").expect("script");
+        sh(
+            &self.clone,
+            &["push", "-q", "origin", "main:refs/merge-turn/main"],
+        );
+    }
+
+    /// Green reviewed PRs, numbered from 1, of branches `b1`, `b2`, ...
+    fn green(&self, stub: &Stub, count: u64) -> Vec<String> {
+        (1..=count)
+            .map(|number| {
+                let name = format!("b{number}");
+                let head = self.pushed(&name, &format!("{name}.txt"));
+                self.review(&head);
+                stub.prs.borrow_mut().push(pr(number, &name, &head));
+                name
+            })
+            .collect()
+    }
+}
+
+/// The moves of the calls made to `merge_turn.py`: verb and PR.
+fn turns(stub: &Stub) -> Vec<String> {
+    stub.calls_holding("python3")
+        .iter()
+        .map(|call| {
+            let words: Vec<&str> = call.split(' ').collect();
+            let pr = words.iter().position(|word| *word == "--pr").expect("--pr");
+            format!("{} {}", words[2], words[pr + 1])
+        })
+        .collect()
+}
+
+fn lands(stub: &Stub) -> usize {
+    stub.calls_holding("greengate land --json --force").len()
+}
+
+/// Passes until no PR is open; rebased heads turn green one pass later.
+/// `after` runs after each pass with its number.
+fn until_quiet(
+    world: &World,
+    stub: &Stub,
+    ledger: &mut Repository,
+    branches: &[String],
+    after: &dyn Fn(usize),
+) -> usize {
+    let branches: Vec<&str> = branches.iter().map(String::as_str).collect();
+    for number in 1..=12 {
+        pass(world, stub, ledger, &branches);
+        after(number);
+        stub.pending.borrow_mut().clear();
+        let mut open = 0;
+        for pr in stub.prs.borrow_mut().iter_mut() {
+            if pr["state"] != "OPEN" {
+                continue;
+            }
+            open += 1;
+            let head = world.on_origin(pr["headRefName"].as_str().expect("branch"));
+            if pr["headRefOid"] != head.as_str() {
+                stub.pending.borrow_mut().insert(head.clone());
+                pr["headRefOid"] = head.into();
+            }
+        }
+        if open == 0 {
+            return number;
+        }
+    }
+    panic!(
+        "the PRs never merged: {:?}",
+        stub.calls_holding("greengate")
+    );
+}
+
+#[test]
+fn three_green_prs_behind_are_merged_with_one_rebase_each() {
+    let world = World::new();
+    world.line();
+    let stub = Stub {
+        merges: true,
+        ..stub()
+    };
+    let branches = world.green(&stub, 3);
+    world.advance_main("m.txt", "m");
+    let mut ledger = Repository::default();
+    let passes = until_quiet(&world, &stub, &mut ledger, &branches, &|_| {});
+    assert!(passes <= 7, "{passes} passes");
+    assert_eq!(stub.calls_holding("greengate ship").len(), 3);
+    assert_eq!(lands(&stub), 3);
+    assert_eq!(ledger.in_flight, None);
+    world.assert_nothing_left();
+}
+
+#[test]
+fn a_base_that_moves_under_the_pr_in_flight_rebases_it_alone_again() {
+    let world = World::new();
+    let stub = Stub {
+        merges: true,
+        ..stub()
+    };
+    let branches = world.green(&stub, 3);
+    world.advance_main("m.txt", "m");
+    let mut ledger = Repository::default();
+    until_quiet(&world, &stub, &mut ledger, &branches, &|number| {
+        if number == 1 {
+            sh(&world.clone, &["fetch", "-q", "origin"]);
+            world.advance_main("m2.txt", "m");
+        }
+    });
+    let rebased: Vec<String> = stub
+        .at_land
+        .borrow()
+        .iter()
+        .map(|stored| format!("{:?}", stored.in_flight))
+        .collect();
+    assert_eq!(rebased, ["Some(1)", "Some(1)", "Some(2)", "Some(3)"]);
+    assert_eq!(stub.calls_holding("greengate ship").len(), 3);
+}
+
+/// `count` green PRs behind the base, in a world with a merge line.
+fn behind(count: u64) -> (World, Stub, Vec<String>) {
+    let world = World::new();
+    world.line();
+    let stub = stub();
+    let branches = world.green(&stub, count);
+    world.advance_main("m.txt", "m");
+    (world, stub, branches)
+}
+
+fn in_flight(number: u64) -> Repository {
+    let mut ledger = Repository::default();
+    ledger.in_flight = Some(number);
+    ledger
+}
+
+fn run_pass(world: &World, stub: &Stub, ledger: &mut Repository, branches: &[String]) -> Passed {
+    let names: Vec<&str> = branches.iter().map(String::as_str).collect();
+    pass(world, stub, ledger, &names)
+}
+
+#[test]
+fn a_pr_in_flight_that_turns_red_or_is_gone_leaves_and_the_next_is_rebased() {
+    for gone in [false, true] {
+        let (world, mut stub, branches) = behind(2);
+        stub.rollup = "FAILURE";
+        let mut ledger = in_flight(if gone { 77 } else { 1 });
+        if !gone {
+            stub.checks.borrow_mut().insert(1, 10);
+        }
+        let passed = run_pass(&world, &stub, &mut ledger, &branches);
+        // Gone: the oldest, `b1`, is taken.
+        let next = if gone { 1 } else { 2 };
+        assert_eq!(ledger.in_flight, Some(next), "{gone}");
+        assert_eq!(passed.row(&format!("b{next}")).outcome, Outcome::Done);
+        let left = if gone { "leave 77" } else { "leave 1" };
+        assert_eq!(turns(&stub)[0], left);
+    }
+}
+
+#[test]
+fn an_unknown_answer_holds_every_other_rebase() {
+    let (world, stub, branches) = behind(2);
+    stub.prs.borrow_mut()[0]["mergeable"] = "UNKNOWN".into();
+    let mut ledger = in_flight(1);
+    let passed = run_pass(&world, &stub, &mut ledger, &branches);
+    assert_eq!(passed.row("b2").outcome, Outcome::Finishing(1));
+    assert_eq!(lands(&stub), 0);
+    assert_eq!(ledger.in_flight, Some(1));
+}
+
+#[test]
+fn a_first_rebase_whose_land_fails_leaves_nothing_in_flight() {
+    let (world, mut stub, branches) = behind(2);
+    stub.refuse_land_of = Some("b1");
+    let mut ledger = Repository::default();
+    let passed = run_pass(&world, &stub, &mut ledger, &branches);
+    assert!(matches!(passed.row("b1").outcome, Outcome::Failed(_)));
+    assert_eq!(passed.row("b2").outcome, Outcome::Deferred);
+    assert_eq!(ledger.in_flight, None);
+    assert_eq!(turns(&stub), ["take 1", "leave 1"]);
+}
+
+#[test]
+fn a_land_in_progress_is_stored_with_its_pr_and_its_rebase() {
+    let (world, stub, branches) = behind(1);
+    let old = world.on_origin("b1");
+    let mut ledger = Repository::default();
+    run_pass(&world, &stub, &mut ledger, &branches);
+    let stored = stub.at_land.borrow();
+    assert_eq!(stored[0].in_flight, Some(1));
+    assert!(stored[0].replaced(&old), "recorded before the push");
+    assert_eq!(turns(&stub), ["take 1", "take 1"], "taken, then renewed");
+}
+
+#[test]
+fn checks_running_renew_the_turn_and_after_two_hours_the_next_is_taken() {
+    for long in [false, true] {
+        let (world, stub, branches) = behind(2);
+        stub.checks.borrow_mut().insert(1, 75);
+        let mut ledger = in_flight(1);
+        if long {
+            let head = world.on_origin("b1");
+            let waiting = Judged {
+                branch: "b1".into(),
+                class: Class::Waiting(WaitFor::Checks),
+                head,
+                pr: Some(1),
+            };
+            ledger.replace_branches(vec![waiting], NOW - 3 * 60 * 60);
+        }
+        let passed = run_pass(&world, &stub, &mut ledger, &branches);
+        if long {
+            assert_eq!(ledger.in_flight, Some(2));
+            assert_eq!(passed.row("b2").outcome, Outcome::Done);
+            assert_eq!(turns(&stub)[0], "leave 1");
+        } else {
+            assert_eq!(ledger.in_flight, Some(1));
+            assert_eq!(passed.row("b2").outcome, Outcome::Finishing(1));
+            assert_eq!(turns(&stub), ["take 1"]);
+        }
+    }
+}
+
+#[test]
+fn a_held_renewal_starts_the_wait_clock_again() {
+    let (world, stub, branches) = behind(2);
+    stub.checks.borrow_mut().insert(1, 75);
+    let mut ledger = in_flight(1);
+    ledger.queued_since = Some(NOW - 60 * 60);
+    run_pass(&world, &stub, &mut ledger, &branches);
+    assert_eq!(ledger.in_flight, Some(1));
+    assert_eq!(ledger.queued_since, None);
+}
+
+#[test]
+fn a_renewal_another_worktree_holds_gives_the_pr_up_and_the_next_is_taken() {
+    let (world, stub, branches) = behind(2);
+    stub.checks.borrow_mut().insert(1, 75);
+    stub.takes.borrow_mut().push_back(Ok(10));
+    let mut ledger = in_flight(1);
+    let passed = run_pass(&world, &stub, &mut ledger, &branches);
+    assert!(matches!(passed.row("b1").outcome, Outcome::Refused(_)));
+    assert_eq!(ledger.in_flight, Some(2));
+    assert_eq!(passed.row("b2").outcome, Outcome::Done);
+}
+
+#[test]
+fn a_ready_pr_waits_while_another_is_in_flight() {
+    let world = World::new();
+    world.line();
+    let stub = stub();
+    let branches = world.green(&stub, 2);
+    stub.checks.borrow_mut().insert(1, 75);
+    stub.takes.borrow_mut().push_back(Ok(75));
+    let mut ledger = in_flight(1);
+    let passed = run_pass(&world, &stub, &mut ledger, &branches);
+    assert_eq!(passed.row("b2").outcome, Outcome::Finishing(1));
+    assert!(
+        matches!(&passed.row("b1").outcome, Outcome::Queued(line) if line.contains("#9 holds")),
+        "{:?}",
+        passed.row("b1")
+    );
+    assert!(stub.calls_holding("greengate ship").is_empty());
+}
+
+#[test]
+fn a_waiting_turn_rebases_nothing_until_it_is_held() {
+    let (world, stub, branches) = behind(2);
+    stub.takes.borrow_mut().push_back(Ok(75));
+    let mut ledger = Repository::default();
+    let first = run_pass(&world, &stub, &mut ledger, &branches);
+    assert!(matches!(first.row("b1").outcome, Outcome::Queued(_)));
+    assert_eq!(first.row("b2").outcome, Outcome::Finishing(1));
+    assert_eq!((lands(&stub), ledger.in_flight), (0, Some(1)));
+    let second = run_pass(&world, &stub, &mut ledger, &branches);
+    assert_eq!(second.row("b1").outcome, Outcome::Done);
+    assert_eq!(lands(&stub), 1);
+}
+
+#[test]
+fn another_worktrees_place_refuses_and_the_next_pr_is_tried() {
+    let (world, stub, branches) = behind(2);
+    stub.takes.borrow_mut().push_back(Ok(10));
+    let mut ledger = Repository::default();
+    let passed = run_pass(&world, &stub, &mut ledger, &branches);
+    assert!(matches!(passed.row("b1").outcome, Outcome::Refused(_)));
+    assert_eq!(passed.row("b2").outcome, Outcome::Done);
+    assert_eq!(ledger.in_flight, Some(2));
+}
+
+#[test]
+fn a_line_that_cannot_be_read_is_reported_and_passed_by() {
+    let cases = [
+        (Ok(1), "cannot fetch the ref", "git fetch origin"),
+        (
+            Err("timed out"),
+            "timed out",
+            "ls-remote origin refs/merge-turn/main",
+        ),
+    ];
+    for (take, why, next) in cases {
+        let (world, stub, branches) = behind(1);
+        stub.takes.borrow_mut().extend([take, take]);
+        let mut ledger = Repository::default();
+        let passed = run_pass(&world, &stub, &mut ledger, &branches);
+        assert_eq!(passed.row("b1").outcome, Outcome::Done);
+        let unread = &passed.report.line_errors[0];
+        assert!(unread.why.contains(why), "{unread:?}");
+        assert!(unread.next.contains(next), "{unread:?}");
+    }
+}
+
+#[test]
+fn without_a_line_the_script_is_never_run() {
+    for case in ["no ref", "off", "no script"] {
+        let (world, stub, branches) = behind(1);
+        match case {
+            "no ref" => {
+                sh(
+                    &world.clone,
+                    &["push", "-q", "origin", ":refs/merge-turn/main"],
+                );
+            }
+            "off" => {
+                sh(
+                    &world.clone,
+                    &["config", "greengate.ship.merge-turn", "off"],
+                );
+            }
+            _ => std::fs::remove_file(world.root.join("merge_turn.py")).expect("remove"),
+        }
+        let mut ledger = Repository::default();
+        let passed = run_pass(&world, &stub, &mut ledger, &branches);
+        assert_eq!(passed.row("b1").outcome, Outcome::Done, "{case}");
+        assert!(turns(&stub).is_empty(), "{case}");
+        assert!(passed.report.line_errors.is_empty(), "{case}");
+        assert_eq!(ledger.in_flight, Some(1), "the rule holds without a line");
+    }
+}
+
+#[test]
+fn ships_waits_keep_the_pr_in_flight_and_count_no_failure() {
+    let pending = r#"{"status":"pending","detail":{"why":"waiting: #9 holds the turn"}}"#;
+    let behind = r#"{"status":"behind","detail":{"why":"the head is behind main"}}"#;
+    for (ship_exit, ship_json, why) in [(75, pending, "#9 holds"), (12, behind, "behind main")] {
+        let world = World::new();
+        let stub = Stub {
+            ship_exit,
+            ship_json,
+            ..stub()
+        };
+        let branches = world.green(&stub, 2);
+        let mut ledger = Repository::default();
+        let passed = run_pass(&world, &stub, &mut ledger, &branches);
+        let row = passed.row("b1");
+        assert!(
+            matches!(&row.outcome, Outcome::Queued(line) if line.contains(why)),
+            "{row:?}"
+        );
+        assert_eq!(row.class, Class::Ready);
+        assert_eq!(passed.row("b2").outcome, Outcome::Finishing(1));
+        assert_eq!(ledger.in_flight, Some(1));
+        assert_eq!(ledger.attempt(&row.head, NOW), Attempt::Clear);
+    }
+}
+
+#[test]
+fn a_blocked_ship_lets_the_next_pr_go_in_the_same_pass() {
+    let world = World::new();
+    world.line();
+    let stub = Stub {
+        ship_exit: 11,
+        ..stub()
+    };
+    let branches = world.green(&stub, 2);
+    let mut ledger = Repository::default();
+    run_pass(&world, &stub, &mut ledger, &branches);
+    assert_eq!(
+        stub.calls_holding("greengate ship"),
+        [
+            "greengate ship 1 --wait 0 --json",
+            "greengate ship 2 --wait 0 --json"
+        ]
+    );
+    assert_eq!(ledger.in_flight, None);
+    assert_eq!(turns(&stub), ["leave 1", "leave 2"]);
+}
+
+#[test]
+fn a_ship_that_wants_a_session_or_a_conflict_frees_the_place() {
+    for conflict in [false, true] {
+        let world = World::new();
+        world.line();
+        let stub = Stub {
+            ship_exit: 1,
+            ..stub()
+        };
+        let branches = world.green(&stub, 1);
+        if conflict {
+            world.advance_main("b1.txt", "other");
+        }
+        let mut ledger = in_flight(1);
+        let passed = run_pass(&world, &stub, &mut ledger, &branches);
+        assert!(matches!(passed.row("b1").outcome, Outcome::NeedsSession(_)));
+        assert_eq!(ledger.in_flight, None, "{conflict}");
+        assert_eq!(turns(&stub).last().expect("a call"), "leave 1");
+    }
+}
+
+#[test]
+fn a_base_that_moves_between_probe_and_merge_keeps_the_pr() {
+    let world = World::new();
+    let stub = stub();
+    let branches = world.green(&stub, 1);
+    let mut ledger = Repository::default();
+    let found = probed(&world, &stub, &ledger, &["b1"]);
+    world.advance_main("m.txt", "m");
+    let passed = pass_with(&world, &stub, &mut ledger, found, &Setup::default());
+    assert_eq!(
+        passed.row("b1").outcome,
+        Outcome::Queued("behind the base".into())
+    );
+    assert_eq!(ledger.in_flight, Some(1));
+    let next = run_pass(&world, &stub, &mut ledger, &branches);
+    assert_eq!(next.row("b1").outcome, Outcome::Done);
+    assert_eq!(lands(&stub), 1);
+}
+
+#[test]
+fn a_dry_run_with_a_pr_in_flight_calls_no_script_and_writes_nothing() {
+    let (world, stub, _branches) = behind(2);
+    let mut ledger = in_flight(2);
+    let found = probed(&world, &stub, &ledger, &["b1", "b2"]);
+    let dry = Setup {
+        options: Options {
+            dry_run: true,
+            ..LIVE
+        },
+        ..Setup::default()
+    };
+    let passed = pass_with(&world, &stub, &mut ledger, found, &dry);
+    assert_eq!(passed.row("b2").outcome, Outcome::WouldDo);
+    assert_eq!(passed.row("b1").outcome, Outcome::Finishing(2));
+    assert_eq!(passed.persisted, 0);
+    assert_eq!(ledger, in_flight(2));
+    assert!(turns(&stub).is_empty());
+}
+
+#[test]
+fn a_merge_that_never_comes_lets_the_next_pr_go_after_three_hours() {
+    let world = World::new();
+    let stub = Stub {
+        ship_exit: 75,
+        ..stub()
+    };
+    let branches = world.green(&stub, 2);
+    let mut ledger = Repository::default();
+    run_pass(&world, &stub, &mut ledger, &branches);
+    assert_eq!(ledger.queued_since, Some(NOW));
+    ledger.queued_since = Some(NOW - 3 * 60 * 60);
+    let passed = run_pass(&world, &stub, &mut ledger, &branches);
+    let row = passed.row("b1");
+    assert!(
+        matches!(&row.outcome, Outcome::Failed(why) if why.contains("after 3 h")),
+        "{row:?}"
+    );
+    assert!(matches!(row.class, Class::BackingOff(_)), "{row:?}");
+    assert_eq!(ledger.in_flight, None);
+    run_pass(&world, &stub, &mut ledger, &branches);
+    assert_eq!(ledger.in_flight, Some(2), "b1 backs off");
+    assert_eq!(ledger.queued_since, Some(NOW), "its own wait");
+}
+
+#[test]
+fn a_ready_pr_goes_before_an_older_one_that_needs_a_rebase() {
+    let world = World::new();
+    let stub = stub();
+    let mut branches = world.green(&stub, 1);
+    world.advance_main("m.txt", "m");
+    let head = world.pushed("ready", "r.txt");
+    world.review(&head);
+    stub.prs.borrow_mut().push(pr(2, "ready", &head));
+    branches.push("ready".into());
+    let mut ledger = Repository::default();
+    run_pass(&world, &stub, &mut ledger, &branches);
+    let calls = stub.calls.borrow();
+    let first = |mark: &str| calls.iter().position(|call| call.contains(mark));
+    let (shipped, landed) = (first("greengate ship 2"), first("greengate land"));
+    assert!(shipped.is_some() && shipped < landed, "{calls:?}");
+}
+
+#[test]
+fn under_the_disk_floor_a_pr_that_needs_no_rebase_is_merged() {
+    let world = World::new();
+    let stub = stub();
+    let mut branches = world.green(&stub, 1);
+    world.advance_main("m.txt", "m");
+    let head = world.pushed("ready", "r.txt");
+    world.review(&head);
+    stub.prs.borrow_mut().push(pr(2, "ready", &head));
+    branches.push("ready".into());
+    let mut ledger = in_flight(1);
+    let names: Vec<&str> = branches.iter().map(String::as_str).collect();
+    let found = probed(&world, &stub, &ledger, &names);
+    let floor = Setup {
+        options: Options {
+            rebase_allowed: false,
+            ..LIVE
+        },
+        ..Setup::default()
+    };
+    let passed = pass_with(&world, &stub, &mut ledger, found, &floor);
+    assert_eq!(passed.row("b1").outcome, Outcome::Deferred);
+    assert_eq!(passed.row("ready").outcome, Outcome::Done);
+}
+
+#[test]
+fn a_busy_line_on_leaving_is_no_error() {
+    let (world, mut stub, branches) = behind(1);
+    stub.leave_exit = 75;
+    let mut ledger = in_flight(77);
+    let passed = run_pass(&world, &stub, &mut ledger, &branches);
+    assert_eq!(turns(&stub)[0], "leave 77");
+    assert!(passed.report.line_errors.is_empty());
+}
+
+#[test]
+fn a_push_of_another_branch_does_not_restart_the_wait_of_the_pr_in_flight() {
+    let world = World::new();
+    let stub = Stub {
+        ship_exit: 75,
+        ..stub()
+    };
+    let mut branches = world.green(&stub, 1);
+    world.branch("new", "n.txt");
+    branches.push("new".into());
+    let mut ledger = in_flight(1);
+    let since = NOW - 60 * 60;
+    ledger.queued_since = Some(since);
+    let passed = run_pass(&world, &stub, &mut ledger, &branches);
+    assert_eq!(passed.row("new").outcome, Outcome::Done);
+    assert_eq!(ledger.queued_since, Some(since));
 }

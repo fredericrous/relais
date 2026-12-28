@@ -22,7 +22,7 @@ const MAX_PAGES: usize = 200;
 
 /// The fields `gh` is asked of a pull request.
 const GH_PR_FIELDS: &str = "number,state,headRefName,headRefOid,isDraft,mergeable,url,body,\
-                            isCrossRepository,headRepository,headRepositoryOwner";
+                            baseRefName,isCrossRepository,headRepository,headRepositoryOwner";
 
 const LIST_WALL: Duration = Duration::from_secs(120);
 const FORGE_WALL: Duration = Duration::from_secs(60);
@@ -163,6 +163,8 @@ pub struct PullRequest {
     pub state: PrState,
     pub head_branch: String,
     pub head_sha: String,
+    /// The branch it merges into; `None` when the forge did not say.
+    pub base_branch: Option<String>,
     pub draft: bool,
     /// `None` when the forge has not decided.
     pub conflicting: Option<bool>,
@@ -191,6 +193,8 @@ struct GhPr {
     state: GhState,
     head_ref_name: String,
     head_ref_oid: String,
+    #[serde(default)]
+    base_ref_name: Option<String>,
     is_draft: bool,
     mergeable: String,
     url: String,
@@ -223,6 +227,7 @@ impl From<GhPr> for PullRequest {
             },
             head_branch: pr.head_ref_name,
             head_sha: pr.head_ref_oid,
+            base_branch: pr.base_ref_name,
             draft: pr.is_draft,
             conflicting: match pr.mergeable.as_str() {
                 "MERGEABLE" => Some(false),
@@ -260,6 +265,8 @@ struct FjRepo {
 #[derive(Deserialize)]
 struct FjBase {
     repo_id: i64,
+    #[serde(default, rename = "ref")]
+    name: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -299,6 +306,7 @@ impl From<FjPr> for PullRequest {
             state,
             head_branch,
             head_sha: pr.head.sha,
+            base_branch: pr.base.name,
             draft,
             // `false` also covers a check still running: not a conflict yet.
             conflicting: pr.mergeable.then_some(false),

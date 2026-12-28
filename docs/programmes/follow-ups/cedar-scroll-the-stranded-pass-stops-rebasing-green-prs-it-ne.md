@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 lane = "factory"
@@ -64,3 +64,19 @@ The rule chosen, `decided-by: agent`, with why the others lost, and a test with
 three green PRs behind a base that moves after each merge: each PR gets merged,
 and the number of rebases does not grow with every pass. The Resolution says
 how the pass treats a PR that another open PR already contains.
+
+## Resolution
+
+gist: the stranded pass finishes one PR per repository at a time, under the shared merge line, and skips a PR another open PR contains.
+
+decided-by: agent (ADR-0080); reopen: set status = "open" in docs/programmes/follow-ups/cedar-scroll-the-stranded-pass-stops-rebasing-green-prs-it-ne.md
+
+Cause confirmed from `events.jsonl`: the pass sorted by oldest head and a rebase made the head newest, so it went round the PRs (homelab: 122 pushes for 5 merges).
+
+Rule: `stranded.json` keeps the PR in flight per repository. It is judged first and stays in flight while `Behind`, `Ready`, `CancelledChecks` or (within 2 h) waiting for checks; every other `Behind` or `Ready` branch waits. A rebase takes the merge turn (`refs/merge-turn/<base>`, `merge_turn.py`, the line `greengate ship` uses), so no second line was built. `ship` exits 75 and 12 `behind` keep the PR in flight.
+
+Why the others lost: "rebase nothing while another PR has a round" starves the pass, since sessions' PRs keep rounds going all day on homelab; "only skip contained PRs" removes one cause, not the rotation; ordering alone has no memory of a PR waiting in line.
+
+A PR whose changes another open PR already contains (same target, not a draft, no `held:`, not a fork, no `merge-after:` cycle) is class `Contained(<n>)`: listed, step `Wait`, never rebased, rerun or sent to a model; once the other merges it reads `InBase`. The pass never closes it (ADR-0023).
+
+Test: three green PRs behind a moving base give 3 merges and 3 rebases in at most 7 passes. Full workspace suite: all pass except five signal and timing tests (ctrl-c, SIGINT and interrupt tests in `it`, `programme_clear`, `programme_relaunch`) that failed under load and passed alone; `make plugin` 652 pass. After release, check homelab pushes per merge in `events.jsonl` (expected at most 2).

@@ -17,7 +17,7 @@ use greenlift_programme::programme::stranded::board::{parse_board, BoardBranch};
 use greenlift_programme::programme::stranded::ledger::{Ledger, LedgerError, Repository};
 use greenlift_programme::programme::stranded::pass::{self, Hooks, Line, Options, Outcome};
 use greenlift_programme::programme::stranded::probe::{self, Branch, Probed};
-use greenlift_programme::programme::stranded::{Class, Event, HoldReason};
+use greenlift_programme::programme::stranded::{turn, Class, Event, HoldReason};
 use greenlift_programme::programme::watch::roots::shell_quote;
 use greenlift_programme::programme::Effects;
 use serde_json::json;
@@ -315,6 +315,8 @@ fn failure_of(row: &pass::Row, branch: &Branch) -> Option<String> {
             | Outcome::Done
             | Outcome::WouldDo
             | Outcome::Deferred
+            | Outcome::Finishing(_)
+            | Outcome::Queued(_)
             | Outcome::Refused(_)
             | Outcome::NeedsSession(_),
             class,
@@ -337,6 +339,7 @@ fn steps(
     // The very directory the drive gives `push_ended`.
     let markers: PathBuf = dir.join("push-failed");
     let netrc = context.home.join(".netrc");
+    let turn_script = context.home.join(turn::DEFAULT_SCRIPT);
     let actor = Actor {
         runner: &Real,
         repo: name,
@@ -344,6 +347,7 @@ fn steps(
         scratch: &scratch,
         marker_dir: &markers,
         netrc: &netrc,
+        turn_script: &turn_script,
         live_claim: claim,
         now: now_unix(),
     };
@@ -399,6 +403,11 @@ fn steps(
             shell_quote(&selected.dir.display().to_string())
         );
         say_failure(name, None, why, &next);
+        done.failed = true;
+    }
+    for unread in &report.line_errors {
+        let why = format!("the merge line cannot be read: {}", unread.why);
+        say_failure(name, None, &why, &unread.next);
         done.failed = true;
     }
     for row in report.rows {

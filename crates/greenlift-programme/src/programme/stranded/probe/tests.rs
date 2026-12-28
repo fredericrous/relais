@@ -9,7 +9,7 @@ use crate::programme::reap::Real;
 use crate::programme::stranded::board::parse_board;
 use crate::programme::stranded::forge::GH_LIMIT;
 use crate::programme::stranded::ledger::Rebased;
-use crate::programme::stranded::{Checks, Fact, HoldReason};
+use crate::programme::stranded::{Checks, Fact, HoldReason, Step};
 
 const NOW: i64 = 1_000_000;
 const GITHUB: &str = "git@github.com:acme/widget.git";
@@ -151,7 +151,7 @@ fn gh_pr(number: u64, state: &str, branch: &str, sha: &str, body: &str) -> serde
     serde_json::json!({
         "number": number, "state": state, "headRefName": branch, "headRefOid": sha,
         "isDraft": false, "mergeable": "MERGEABLE", "url": format!("u/{number}"),
-        "body": body, "isCrossRepository": false,
+        "body": body, "isCrossRepository": false, "baseRefName": "main",
     })
 }
 
@@ -583,4 +583,76 @@ fn a_session_record_is_running_ended_missing_or_unreadable() {
     assert_eq!(read(false), SessionRecord::Ended);
     write("{\"at\":2,\"state\":\"ended\"}\n");
     assert_eq!(read(true), SessionRecord::Ended);
+}
+
+/// `small` changes one file; `big` holds that change and one more. The
+/// listing has PR 1 for `small` and PR 2 for `big`, as `holder` edits it.
+fn containment(holder: impl FnOnce(&mut serde_json::Value)) -> (World, Stub) {
+    let world = World::new();
+    let small = world.pushed("small", "s.txt");
+    let path = world.branch("big");
+    world.commit(&path, "s.txt", "small");
+    let big = world.commit(&path, "b.txt", "b");
+    sh(&path, &["push", "origin", "big"]);
+    let mut second = gh_pr(2, "OPEN", "big", &big, "");
+    holder(&mut second);
+    let stub = Stub {
+        gh_list: gh_list(&[gh_pr(1, "OPEN", "small", &small, ""), second]),
+        ..stub()
+    };
+    (world, stub)
+}
+
+#[test]
+fn a_pr_another_open_pr_holds_is_contained_until_that_one_merges() {
+    let (world, stub) = containment(|_| {});
+    let probed = gone(&world, &stub, &["small", "big"]);
+    assert_eq!(of(&probed, "small").class, Class::Contained(2));
+    assert_eq!(of(&probed, "small").class.step(), Step::Wait);
+    assert_eq!(of(&probed, "big").facts.contained_in, None);
+
+    sh(
+        &world.clone,
+        &["merge", "-q", "--no-ff", "origin/big", "-m", "m"],
+    );
+    sh(&world.clone, &["push", "-q", "origin", "main"]);
+    let probed = gone(&world, &stub, &["small"]);
+    assert_eq!(of(&probed, "small").class, Class::InBase);
+}
+
+#[test]
+fn a_draft_held_forked_stacked_or_waiting_pr_contains_nothing() {
+    type Edit = fn(&mut serde_json::Value);
+    let cases: [(&str, Edit); 5] = [
+        ("draft", |pr| pr["isDraft"] = true.into()),
+        ("held", |pr| pr["body"] = "held: ask".into()),
+        ("fork", |pr| pr["isCrossRepository"] = true.into()),
+        ("stacked", |pr| pr["baseRefName"] = "small".into()),
+        ("merge-after", |pr| pr["body"] = "merge-after: #1".into()),
+    ];
+    for (case, edit) in cases {
+        let (world, mut stub) = containment(edit);
+        stub.merged_state = "OPEN";
+        let probed = gone(&world, &stub, &["small", "big"]);
+        assert_eq!(of(&probed, "small").facts.contained_in, None, "{case}");
+    }
+}
+
+#[test]
+fn of_two_prs_with_the_same_patch_only_the_higher_is_contained() {
+    let world = World::new();
+    let low = world.pushed("low", "s.txt");
+    let path = world.branch("high");
+    let high = world.commit(&path, "s.txt", "low");
+    sh(&path, &["push", "origin", "high"]);
+    let stub = Stub {
+        gh_list: gh_list(&[
+            gh_pr(1, "OPEN", "low", &low, ""),
+            gh_pr(2, "OPEN", "high", &high, ""),
+        ]),
+        ..stub()
+    };
+    let probed = gone(&world, &stub, &["low", "high"]);
+    assert_eq!(of(&probed, "low").facts.contained_in, None);
+    assert_eq!(of(&probed, "high").facts.contained_in, Some(1));
 }
