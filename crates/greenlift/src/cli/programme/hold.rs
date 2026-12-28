@@ -114,7 +114,16 @@ pub(super) fn take_ticket(
         },
     );
     match taken {
-        Ok(grant) => Ok(Ok(grant)),
+        Ok(grant) => {
+            if let (claim::Taken::Claimed { .. }, Some(scope)) = (&grant.taken, shared.task_scope())
+            {
+                eprintln!(
+                    "greenlift: {} {} {id} is held on the shared primary as task:{scope}",
+                    state.repo, state.slug
+                );
+            }
+            Ok(Ok(grant))
+        }
         Err(NodeError::Claim(error)) => Ok(Err(error)),
         // The claim file failed after a shared grant and the grant could
         // not be given back: the claim's own outcome still prints, with its
@@ -144,8 +153,19 @@ pub(super) fn take_ticket(
 /// How a claim file's holder is named to a person.
 pub(super) fn holder_label(holder: &claim::Holder) -> String {
     match holder {
-        claim::Holder::Session { kind, .. } => format!("{} ({})", holder.short(), kind.as_str()),
+        claim::Holder::Session { kind, .. } => {
+            format!("{} ({})", holder_shown(holder), kind.as_str())
+        }
         claim::Holder::Unreadable => holder.short(),
+    }
+}
+
+/// A holder's id cut short, except a task's (`task:<scope>`, which only a
+/// shared primary answers), named whole.
+pub(super) fn holder_shown(holder: &claim::Holder) -> String {
+    match holder {
+        claim::Holder::Session { id, .. } if id.starts_with("task:") => id.clone(),
+        claim::Holder::Session { .. } | claim::Holder::Unreadable => holder.short(),
     }
 }
 
@@ -204,7 +224,7 @@ pub(super) fn hand_over_core(
         match handed {
             Handed::NodeDecides | Handed::Written(_) => {}
             Handed::Held { holder, .. } => {
-                return Ok(Moved::NotMoved(NotMoved::HeldBy(short(&holder.id))))
+                return Ok(Moved::NotMoved(NotMoved::HeldBy(holder.label())))
             }
             Handed::RanElsewhere(launch) => {
                 return Ok(Moved::NotMoved(NotMoved::RanElsewhere(launch)))

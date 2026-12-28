@@ -86,6 +86,8 @@ pub(super) struct Inner {
     /// Decision grants by run, with the time each was granted: a grant
     /// whose answer never landed lapses after [`DECISION_GRANT_TTL_SECS`].
     answered: HashMap<String, i64>,
+    /// The task scope the process runs under (a test knob).
+    task_scope: Option<String>,
     /// When set, every release is refused with this reason (a test knob).
     releases_fail: Option<String>,
     /// Run once, after the next ticket release (a test knob).
@@ -170,6 +172,12 @@ impl FakeState {
                     .or_insert(row);
             }
         }
+    }
+
+    /// Run under the task scope (`Some`), or under none. The environment is
+    /// never read.
+    pub fn set_task_scope(&self, scope: Option<&str>) {
+        self.lock().task_scope = scope.map(str::to_string);
     }
 
     /// Refuse (`Some(reason)`) or allow (`None`) every release from now on,
@@ -413,6 +421,10 @@ impl Inner {
 impl SharedState for FakeState {
     fn selection(&self) -> Selection {
         Selection::External
+    }
+
+    fn task_scope(&self) -> Option<String> {
+        self.lock().task_scope.clone()
     }
 
     fn machine_settings(&self) -> Result<MachineSettings, SharedStateError> {

@@ -23,10 +23,10 @@ use std::path::PathBuf;
 
 use super::tick::{self, NodeSession, TicketRef};
 use super::types::{
-    DecisionGrant, Hold, IntentAnswer, LeaseToken, Pointer, Principal, ResourceId, Swap,
-    TicketAnswer, TicketRequest,
+    DecisionGrant, Hold, IntentAnswer, LeaseToken, Pointer, Principal, PrincipalKind, ResourceId,
+    Swap, TicketAnswer, TicketRequest,
 };
-use super::{Selection, SharedState, SharedStateError};
+use super::{Selection, SharedState, SharedStateError, TASK_SCOPE_VAR};
 use greenlift_core::ids::RunId;
 use greenlift_core::money::MicroUsd;
 use greenlift_core::procs::LockFile;
@@ -225,6 +225,61 @@ pub fn seat_holder(selection: super::Selection, host: Option<String>) -> Option<
     }
 }
 
+/// Who the primary knows as holding `session`'s tickets: the task, under a
+/// task scope, whichever session asks; else the session.
+pub fn session_holder(task_scope: Option<&str>, session: &str) -> Principal {
+    match task_scope {
+        Some(scope) => Principal::task(scope),
+        None => Principal::operator(session),
+    }
+}
+
+/// Who holds this process's shared seats: the task, under a task scope, else
+/// the node ([`seat_holder`], which also refuses a host with no name).
+pub fn seat_principal(state: &dyn SharedState, host: Option<String>) -> Option<Principal> {
+    seat_holder(state.selection(), host)
+        .map(|node| state.task_scope().map_or(node, Principal::task))
+}
+
+/// `answer`, with a primary's `Forbidden` saying what was sent: under a task
+/// grant the primary admits the grant's scope alone.
+pub(crate) fn name_forbidden_holder<T>(
+    state: &dyn SharedState,
+    holder: &Principal,
+    answer: Result<T, SharedStateError>,
+) -> Result<T, SharedStateError> {
+    answer.map_err(|error| match error {
+        SharedStateError::Refused { reason } if reason.eq_ignore_ascii_case("forbidden") => {
+            let kind = match holder.kind {
+                PrincipalKind::Operator => "operator",
+                PrincipalKind::Node => "node",
+                PrincipalKind::Task => "task",
+            };
+            let scope = state.task_scope().unwrap_or_else(|| "unset".to_string());
+            SharedStateError::Refused {
+                reason: format!(
+                    "{reason}: sent as {kind}:{}, with {TASK_SCOPE_VAR}={scope}; under a task \
+                     grant it must be the grant's scope",
+                    holder.id
+                ),
+            }
+        }
+        other => other,
+    })
+}
+
+/// Give a ticket hold back, except under a task scope: the hold is the task's,
+/// and its launcher or the TTL ends it.
+pub(super) fn release_hold(
+    state: &dyn SharedState,
+    lease: &LeaseToken,
+) -> Result<(), SharedStateError> {
+    if state.task_scope().is_some() {
+        return Ok(());
+    }
+    state.release_ticket(lease)
+}
+
 /// Book what a run spent with no coordinator to settle it: a seat of its
 /// own (`settle:<dispatch>`), a reservation for zero and a settle at `cost`
 /// (a true-up, never refused for the seat), then the seat goes back. The
@@ -235,10 +290,18 @@ pub fn book_unmanaged_spend(
     dispatch: &str,
     cost: MicroUsd,
 ) -> Result<(), SharedStateError> {
-    let seat = state.acquire_seat(holder, &format!("settle:{dispatch}"))?;
-    let booked = state
-        .reserve_spend(&seat, MicroUsd::from_micros(0))
-        .and_then(|reservation| state.settle_spend(&reservation, cost));
+    let seat = name_forbidden_holder(
+        state,
+        holder,
+        state.acquire_seat(holder, &format!("settle:{dispatch}")),
+    )?;
+    let booked = name_forbidden_holder(
+        state,
+        holder,
+        state
+            .reserve_spend(&seat, MicroUsd::from_micros(0))
+            .and_then(|reservation| state.settle_spend(&reservation, cost)),
+    );
     give_back(&seat.resource.to_string(), state.release_seat(&seat));
     booked.map(|_| ())
 }
@@ -313,16 +376,23 @@ pub fn claim_ticket(
         repo_key: request_key(state, claim)?,
         slug: claim.key.slug.clone(),
         id: claim.id.to_string(),
-        holder: claim.holder.clone(),
+        holder: state
+            .task_scope()
+            .map_or_else(|| claim.holder.clone(), Principal::task),
         contest: claim.contest,
     };
-    match state.claim_ticket(&request)? {
+    let named = |answer| name_forbidden_holder(state, &request.holder, answer);
+    match named(state.claim_ticket(&request))? {
         TicketAnswer::NodeDecides => {
             // The claim file decides first; only a claim it wrote is fenced,
             // so a refused attempt never moves the holder's epoch.
             let taken = claim_in_store(store, claim)?;
             let lease = match &taken {
-                Taken::Claimed { .. } => Some(state.grant_ticket(&request)?),
+                Taken::Claimed { .. } => Some(name_forbidden_holder(
+                    state,
+                    &request.holder,
+                    state.grant_ticket(&request),
+                )?),
                 Taken::Refused { .. } => None,
             };
             Ok(TicketGrant {
@@ -334,7 +404,11 @@ pub fn claim_ticket(
         TicketAnswer::Held { holder, age_secs } => Ok(TicketGrant {
             taken: Taken::Refused {
                 holder: Holder::Session {
-                    id: holder.id,
+                    // A task is named whole, so that it reads as one.
+                    id: match holder.kind {
+                        PrincipalKind::Task => format!("task:{}", holder.id),
+                        PrincipalKind::Operator | PrincipalKind::Node => holder.id,
+                    },
                     kind: Kind::Work,
                 },
                 age_secs,
@@ -351,7 +425,7 @@ pub fn claim_ticket(
             match ran_elsewhere(state, &ticket, claim) {
                 Ok(None) => {}
                 Ok(Some(launch)) => {
-                    give_back(&lease.resource.to_string(), state.release_ticket(&lease));
+                    give_back(&lease.resource.to_string(), release_hold(state, &lease));
                     return Ok(TicketGrant {
                         taken: Taken::Refused {
                             holder: Holder::Session {
@@ -364,9 +438,7 @@ pub fn claim_ticket(
                         launched_by: Some(launch),
                     });
                 }
-                Err(unread) => {
-                    return Err(compensated(unread.into(), state.release_ticket(&lease)))
-                }
+                Err(unread) => return Err(compensated(unread.into(), release_hold(state, &lease))),
             }
             match claim_in_store(store, claim) {
                 Ok(taken @ Taken::Claimed { .. }) => Ok(TicketGrant {
@@ -377,14 +449,14 @@ pub fn claim_ticket(
                 Ok(refused) => {
                     // The refusal is the answer; a hold that cannot be given
                     // back ends by its TTL.
-                    give_back(&lease.resource.to_string(), state.release_ticket(&lease));
+                    give_back(&lease.resource.to_string(), release_hold(state, &lease));
                     Ok(TicketGrant {
                         taken: refused,
                         lease: None,
                         launched_by: None,
                     })
                 }
-                Err(local) => Err(compensated(local, state.release_ticket(&lease))),
+                Err(local) => Err(compensated(local, release_hold(state, &lease))),
             }
         }
     }
@@ -476,15 +548,17 @@ pub fn refresh_session(
     now: i64,
     deadline: Option<Duration>,
 ) -> SessionPass {
-    let holder = Principal::operator(session);
+    let holder = session_holder(state.task_scope().as_deref(), session);
     SessionPass {
-        shared: session_call(state, &holder, deadline, |s, h| s.renew_tickets(h)),
+        shared: session_call(state, &holder, deadline, |s, h| {
+            name_forbidden_holder(s, h, s.renew_tickets(h))
+        }),
         local: store.refresh_session_once(session, now),
     }
 }
 
-/// A session ended: give back its shared `work` holds, then delete its
-/// `work` claim files and keep its `handoff` ones
+/// A session ended: give back its shared `work` holds (none under a task
+/// scope), then delete its `work` claim files and keep its `handoff` ones
 /// ([`Store::end_session_once`]).
 pub fn end_session(
     state: &Arc<dyn SharedState>,
@@ -493,9 +567,14 @@ pub fn end_session(
     now: i64,
     deadline: Option<Duration>,
 ) -> SessionPass {
-    let holder = Principal::operator(session);
+    let shared = match state.task_scope() {
+        Some(_) => Ok(()),
+        None => session_call(state, &session_holder(None, session), deadline, |s, h| {
+            s.release_tickets(h)
+        }),
+    };
     SessionPass {
-        shared: session_call(state, &holder, deadline, |s, h| s.release_tickets(h)),
+        shared,
         local: store.end_session_once(session, now),
     }
 }

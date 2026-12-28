@@ -224,8 +224,8 @@ pub(crate) fn coordinator_command(cmd: CoordinatorCommand) -> Result<CliOutcome,
             // before anything is read or bound when it names an external
             // layer this build does not have.
             let shared = super::ctx::shared_state()?;
-            let Some(holder) = greenlift::shared_state::node::seat_holder(
-                shared.selection(),
+            let Some(holder) = greenlift::shared_state::node::seat_principal(
+                &*shared,
                 greenlift_core::procs::host_name(),
             ) else {
                 coordinator::log_line(

@@ -28,6 +28,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 
+use crate::shared_state::node::name_forbidden_holder;
 use crate::shared_state::{
     LeaseToken, Principal, Reservation, Selection, SharedState, SharedStateError, PRIMARY_UNREAD,
 };
@@ -455,7 +456,8 @@ impl SeatBook {
                 book.refused.insert(id.to_string(), SeatRefusal::Wait);
                 continue;
             }
-            let token = match shared.acquire_seat(&self.holder, id) {
+            let acquired = shared.acquire_seat(&self.holder, id);
+            let token = match name_forbidden_holder(shared, &self.holder, acquired) {
                 Ok(token) => token,
                 Err(acquire_error) => {
                     reachable = !matches!(acquire_error, SharedStateError::Unreachable { .. });
@@ -476,7 +478,8 @@ impl SeatBook {
                 continue;
             }
             let amount = MicroUsd::from_micros(seat.reserve_micros);
-            match shared.reserve_spend(&token, amount) {
+            let reserved = shared.reserve_spend(&token, amount);
+            match name_forbidden_holder(shared, &token.holder, reserved) {
                 Ok(reservation) => {
                     book.reservations.insert(id.to_string(), reservation);
                     book.leases.insert(id.to_string(), token);
@@ -597,7 +600,8 @@ impl SeatBook {
             .map(|(id, token)| (id.clone(), token.clone()))
             .collect();
         for (id, token) in held {
-            let answer = self.shared.renew_seat(&token);
+            let renewed = self.shared.renew_seat(&token);
+            let answer = name_forbidden_holder(&*self.shared, &token.holder, renewed);
             let mut book = self.book();
             let book = &mut *book;
             if book.leases.get(&id) != Some(&token) {

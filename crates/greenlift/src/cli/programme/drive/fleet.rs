@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use greenlift::shared_state::node::{no_shared_key, within, NodeError};
+use greenlift::shared_state::node::{no_shared_key, session_holder, within, NodeError};
 use greenlift::shared_state::tick::{
     self, Bar, HostKind, PeerSeats, Placement, Release, Renewal, RowChange, StartQuestion,
     TicketRef, Unstartable,
@@ -25,7 +25,6 @@ use greenlift_programme::programme::orchestrator;
 use greenlift_programme::programme::place::{self, StartPlace};
 use serde_json::json;
 
-use super::super::hold::short;
 use super::super::{now_unix, CliError};
 use super::cause::Cause;
 use super::Pass;
@@ -438,7 +437,7 @@ impl Pass<'_> {
                     .say(format!("next: on {node}, greenlift programme drive {slug}"));
             }
             Some(Bar::Held(holder)) => {
-                let holder = short(&holder.id);
+                let holder = holder.label();
                 self.fleet
                     .say(format!("greenlift: {slug} {id} is held by {holder}"));
                 self.fleet
@@ -461,7 +460,13 @@ impl Pass<'_> {
         self.fleet_rows
             .row(id)
             .and_then(|row| row.hold.as_ref())
-            .is_some_and(|hold| hold.holder == Principal::operator(session))
+            .is_some_and(|hold| hold.holder == self.holder_of(session))
+    }
+
+    /// Who the primary knows as holding `session`'s tickets.
+    fn holder_of(&self, session: &str) -> Principal {
+        let scope = self.fleet.setup.shared.task_scope();
+        session_holder(scope.as_deref(), session)
     }
 
     /// The pass gave back an ended session's hold: the ticket is no longer
@@ -618,7 +623,11 @@ impl Pass<'_> {
             .open
             .iter()
             .filter(|id| match self.bar_of(id) {
-                Some(Bar::Held(holder)) => !self.fleet_rows.claimed.contains(&holder.id),
+                Some(Bar::Held(holder)) => !self
+                    .fleet_rows
+                    .claimed
+                    .iter()
+                    .any(|session| self.holder_of(session) == holder),
                 Some(Bar::OnNode(_)) => true,
                 None => false,
             })
@@ -636,8 +645,15 @@ impl Pass<'_> {
             .iter()
             .filter(|id| match self.bar_of(id) {
                 Some(Bar::Held(holder)) => {
-                    !self.over.iter().any(|(session, ..)| *session == holder.id)
-                        && !self.cluster.kept.values().any(|kept| *kept == holder.id)
+                    !self
+                        .over
+                        .iter()
+                        .any(|(session, ..)| self.holder_of(session) == holder)
+                        && !self
+                            .cluster
+                            .kept
+                            .values()
+                            .any(|kept| self.holder_of(kept) == holder)
                 }
                 Some(Bar::OnNode(_)) => true,
                 None => false,
@@ -679,7 +695,7 @@ impl Pass<'_> {
                 let slug = self.slug;
                 self.fleet.say(format!(
                     "greenlift: lease lost {slug} {id}: held by {}; two sessions may be on it",
-                    short(&holder.id)
+                    holder.label()
                 ));
                 self.fleet
                     .say("next: greenlift programme holders".to_string());
