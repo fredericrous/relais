@@ -263,9 +263,9 @@ trait MapReads {
     /// The board of the map's repository. `branches` are those the caller
     /// will look up; the real read takes the whole repository's.
     fn board(&self, branches: &[String]) -> owner::Board;
-    /// Whether the ticket `branch` names has a live claim; `None` when that
+    /// Whether the ticket `branch` names has a live claim, or why that
     /// cannot be read.
-    fn live_claim(&self, branch: &str) -> Option<bool>;
+    fn live_claim(&self, branch: &str) -> Result<bool, String>;
 }
 
 /// How long one read probe of a pass may run: the `capacity` probe (the

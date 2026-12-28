@@ -66,11 +66,11 @@ impl Pass<'_> {
             if decision == Decision::Skip {
                 continue;
             }
-            // Held, it counts nowhere: launches and the next candidate go on.
-            // Over the daily cap none starts, so the board is not read.
-            let capped = drive::runs_in_day(&self.events.events, self.now, event.kind)
-                >= event.kind.runs_per_day();
-            if finish && !capped && !self.owner_is_gone(event, &mut owners) {
+            let over_day = in_day + added >= event.kind.runs_per_day();
+            // A `finish` over the daily cap waits for the next UTC day and
+            // takes no place, so its board is not read; a held one counts
+            // nowhere, so launches and the next candidate go on.
+            if finish && (over_day || !self.hold_unless_gone(event, &mut owners)) {
                 continue;
             }
             let previous = self.events.events.get(&event.key);
@@ -81,13 +81,11 @@ impl Pass<'_> {
             let backing_off = cause.is_some_and(|cause| !self.gate_waits_for(cause))
                 && previous
                     .is_some_and(|entry| self.now - entry.started_at < drive::NETWORK_BACKOFF_SECS);
-            let over_day = in_day + added >= event.kind.runs_per_day();
             if backing_off || started >= event.kind.runs_per_pass() || over_day {
-                // A `finish` over the daily cap waits for the next UTC day,
-                // and launches never wait for it: a backlog delays them by a
-                // pass, never stops them.
+                // Launches never wait for a `finish`: a backlog delays them
+                // by a pass, never stops them.
                 if finish {
-                    finish_waiting |= !over_day;
+                    finish_waiting = true;
                 } else {
                     waiting += 1;
                 }
@@ -239,7 +237,7 @@ impl Pass<'_> {
             // was reserved.
             if event.kind == EventKind::Finish
                 && (self.report.owner_held.contains(&event.key)
-                    || !self.owner_is_gone(&event, &mut owners))
+                    || !self.hold_unless_gone(&event, &mut owners))
             {
                 continue;
             }

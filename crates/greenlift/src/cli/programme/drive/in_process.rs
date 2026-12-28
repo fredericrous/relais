@@ -83,9 +83,9 @@ impl MapReads for InProcess<'_> {
         Board { repo, branches }
     }
 
-    fn live_claim(&self, branch: &str) -> Option<bool> {
+    fn live_claim(&self, branch: &str) -> Result<bool, String> {
         let Some((slug, id)) = ticket_of(branch) else {
-            return Some(false);
+            return Ok(false);
         };
         let key = claim::ClaimKey {
             repo_key: self.key.repo_key.clone(),
@@ -93,8 +93,8 @@ impl MapReads for InProcess<'_> {
         };
         self.store
             .held_ids(&key, now_unix())
-            .ok()
             .map(|held| held.contains(id))
+            .map_err(|error| error.to_string())
     }
 
     fn launches(&self, caller: &str) -> Result<Vec<LaunchRow>, CliError> {

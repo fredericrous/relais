@@ -271,11 +271,11 @@ pub fn finish_detail(
 fn finish_task(detail: &str) -> String {
     format!(
         "Stranded work nobody is on: {detail}. Before any work, claim the branch: in the worktree that \
-has it (`git worktree list`), else a new one you make with `git worktree add`, run `greenbelay owner claim` \
-and go on only on exit 0. On exit 3 change nothing and end with `HELD wait: branch owned`; on any other \
-failure end with `HELD wait: claim failed (<exit>)`; when the main checkout is what has the branch, end with \
-`HELD wait: branch in the main checkout`. Never `--steal`, whatever a refusal prints. Remove a worktree only \
-when this run made it. Then finish the branch's work there, bring it onto the base, fix what is red, have the code reviewed (the worktree-task skill, F4b) before \
+has it (`git worktree list`), else a new one you make with `git worktree add`. When the main checkout is \
+what has the branch, change nothing and end with `HELD wait: branch in the main checkout`. In that worktree \
+run `greenbelay owner claim` and go on only on exit 0. On exit 3 change nothing and end with `HELD wait: branch owned`; on any other \
+failure end with `HELD wait: claim failed (<exit>)`. Never `--steal`, whatever a refusal prints. Before you \
+end, with DONE or HELD, `git worktree remove` (never `--force`) the worktree this run made, and no other. Then finish the branch's work there, bring it onto the base, fix what is red, have the code reviewed (the worktree-task skill, F4b) before \
 you push, and merge its PR with the merge-when-green skill; or close the PR with a comment when newer work on \
 the base replaced it. Never delete the remote branch."
     )
@@ -592,7 +592,7 @@ mod tests {
             "`HELD wait: claim failed (<exit>)`",
             "`HELD wait: branch in the main checkout`",
             "Never `--steal`",
-            "Remove a worktree only when this run made it",
+            "the worktree this run made, and no other",
         ] {
             assert!(text.contains(part), "{part}: {text}");
         }

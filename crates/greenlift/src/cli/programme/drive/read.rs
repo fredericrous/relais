@@ -635,8 +635,8 @@ pub(super) mod tests {
             }
         }
 
-        fn live_claim(&self, _branch: &str) -> Option<bool> {
-            Some(false)
+        fn live_claim(&self, _branch: &str) -> Result<bool, String> {
+            Ok(false)
         }
     }
 }

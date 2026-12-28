@@ -11,7 +11,6 @@ plan-id: p-01MAZ0NAAR5ECVXEH3A7X0BRRF
 ## Review panel
 📍 relais · 1 phase · 1 release · 803 words · next: implement Phase 1. Panel: backend, lang:rust, tui, unix (sonnet-5-6).
 **Verdicts:** 4 approve-with-changes; 11 carried; words 598 → 803 (×1.34).
-pending
 👉 **Decide:** none — the programme approval covers this ticket.
 **Changed by review:** held events hold no launch; claim exit 0 only; bounded board reads.
 codex (default): approve-with-changes, 1 carried.
@@ -80,7 +79,7 @@ drive started a run on it, and both worked on one PR.
   then asks the owner again.
 
 ## Phases
-- [ ] Phase 1 — the owner check and the brief step, with tests:
+- [x] Phase 1 — the owner check and the brief step, with tests:
   `crates/greenlift/src/cli/programme/drive/owner.rs` (new: the judgement),
   `crates/greenlift/src/cli/programme/drive/events.rs` (the two calls),
   `crates/greenlift/src/cli/programme/drive/read.rs` (`MapReads::board`,
@@ -99,6 +98,9 @@ drive started a run on it, and both worked on one PR.
   stranded pass acts on `gone` alone.
 - 2026-12-28 — the read is repeated before the start, not cached from the
   reservation: ticket launches of every map run between the two.
+- 2026-12-28 — implementation: `MapReads::live_claim` returns the error, so an
+  unreadable claim store is warned about and named; `features/` carries the
+  new rule.
 
 ## Verification
 - Phase 1, tests: a `NeedSession` entry with an owner `live` → no run, the
@@ -113,6 +115,20 @@ drive started a run on it, and both worked on one PR.
   recorded (none of either proves nothing). In a scratch worktree, a headless
   `claude -p` run of `greenbelay owner claim` → the board shows it as owner;
   a second claim there → exit 3.
+
+Observed, 2026-12-28:
+- tests: `cargo test -p greenlift --bins cli::programme::drive` → 241 passed;
+  `--test programme_drive finish_run` (real binary, fake `greenbelay` on PATH,
+  real claim store) → live claim: `live (ticket claim)`; released: `would run
+  finish prog/p/t9`; board exit 7: `unknown (greenbelay board exit 7: …)`.
+- dry run of `follow-ups` on a copy of the live `stranded.json` → exit 0; 3
+  `finish` candidates judged gone at the reservation (no `not started` line),
+  each then `over the run cap` behind 3 `ended` events; so no `would run
+  finish` line on live data (the test above covers it).
+- `greenbelay board --repo relais --since 14d --json` → 33 s, under 2 min.
+- claim pilot, scratch worktree: A (headless) claims → board record `live`; B
+  claims while A lives → exit 3, record still A; A ends → `gone`; a third
+  session claims → `claimed worktree`.
 
 ## Outcome
 

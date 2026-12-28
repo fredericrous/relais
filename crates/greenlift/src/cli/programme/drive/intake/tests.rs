@@ -14,6 +14,7 @@ use greenlift_programme::programme::orchestrator;
 use greenlift_programme::programme::stranded::board::{BoardBranch, BoardOwner, OwnerState};
 use greenlift_programme::programme::stranded::ledger::{Judged, Ledger};
 use greenlift_programme::programme::stranded::{Class, HoldReason, WaitFor};
+use greenlift_programme::programme::Effects;
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -539,8 +540,8 @@ impl MapReads for Boarded {
         }
     }
 
-    fn live_claim(&self, _branch: &str) -> Option<bool> {
-        Some(false)
+    fn live_claim(&self, _branch: &str) -> Result<bool, String> {
+        Ok(false)
     }
 }
 
@@ -575,7 +576,7 @@ fn finish_pass(
     branches: &[(&str, Class)],
     boards: Vec<Seen>,
     live: Option<&'static str>,
-    dry_run: bool,
+    effects: Effects,
 ) -> Outcome {
     let world = World::new(name);
     world.judged(branches);
@@ -596,7 +597,7 @@ fn finish_pass(
     pass.slug = "follow-ups";
     pass.now = NOW;
     pass.disk.repo_dir = world.repo.clone();
-    pass.dry_run = dry_run;
+    pass.dry_run = effects == Effects::DryRun;
     pass.places = &places;
     pass.open = Default::default();
     pass.reads = Box::new(Boarded {
@@ -639,7 +640,13 @@ const TWO: &[(&str, Class)] = &[("docs/b", Class::Unreviewed), ("docs/a", Class:
 
 #[test]
 fn a_live_owner_starts_no_finish_run_takes_no_place_and_makes_no_drained_event() {
-    let found = finish_pass("intake-owner-live", ONE, vec![Seen::Live], None, false);
+    let found = finish_pass(
+        "intake-owner-live",
+        ONE,
+        vec![Seen::Live],
+        None,
+        Effects::Write,
+    );
     assert_eq!(
         found.held,
         [
@@ -649,7 +656,13 @@ fn a_live_owner_starts_no_finish_run_takes_no_place_and_makes_no_drained_event()
     );
     assert_eq!((found.waiting, found.free_places, found.entries), (0, 1, 0));
     assert!(!found.drained, "{found:?}");
-    let gone = finish_pass("intake-owner-gone", ONE, vec![Seen::Gone], None, true);
+    let gone = finish_pass(
+        "intake-owner-gone",
+        ONE,
+        vec![Seen::Gone],
+        None,
+        Effects::DryRun,
+    );
     assert_eq!(gone.would, ["docs/a"]);
     assert_eq!(gone.held, Vec::<String>::new());
 }
@@ -657,7 +670,7 @@ fn a_live_owner_starts_no_finish_run_takes_no_place_and_makes_no_drained_event()
 #[test]
 fn an_unreadable_board_is_read_once_and_starts_no_run() {
     let boards = vec![Seen::Unreadable];
-    let found = finish_pass("intake-owner-unread", TWO, boards, None, true);
+    let found = finish_pass("intake-owner-unread", TWO, boards, None, Effects::DryRun);
     assert_eq!((found.board_reads, found.waiting), (1, 0));
     assert_eq!(found.would, Vec::<String>::new());
     assert_eq!(found.held.len(), 2, "{found:?}");
@@ -667,7 +680,13 @@ fn an_unreadable_board_is_read_once_and_starts_no_run() {
 #[test]
 fn a_live_first_branch_leaves_the_one_place_to_the_next() {
     let boards = vec![Seen::Gone];
-    let found = finish_pass("intake-owner-next", TWO, boards, Some("docs/b"), true);
+    let found = finish_pass(
+        "intake-owner-next",
+        TWO,
+        boards,
+        Some("docs/b"),
+        Effects::DryRun,
+    );
     assert_eq!(found.would, ["docs/a"]);
     assert_eq!(found.held.len(), 1, "{found:?}");
 }
@@ -675,7 +694,7 @@ fn a_live_first_branch_leaves_the_one_place_to_the_next() {
 #[test]
 fn an_owner_back_between_reservation_and_start_frees_the_place() {
     let boards = vec![Seen::Gone, Seen::Live];
-    let found = finish_pass("intake-owner-back", ONE, boards, None, false);
+    let found = finish_pass("intake-owner-back", ONE, boards, None, Effects::Write);
     assert_eq!(found.board_reads, 2);
     assert_eq!((found.free_places, found.entries), (1, 0));
     assert_eq!(found.held.len(), 1, "{found:?}");
