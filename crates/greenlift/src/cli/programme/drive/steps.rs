@@ -59,6 +59,8 @@ impl Pass<'_> {
         self.guard_main_red();
         self.note_ready_since();
         let waiting = self.reserve_event_runs();
+        // A signal may have cut the board read of a `finish` event.
+        self.stop_if_signalled()?;
         let drift_held = drift::holding(&self.events);
         if !drift_held.is_empty() {
             for line in drift::held_lines(self.slug, &drift_held) {

@@ -49,6 +49,7 @@ mod fleet;
 mod holds;
 mod in_process;
 mod intake;
+mod owner;
 mod pass;
 mod prepare;
 mod queue;
@@ -259,6 +260,12 @@ trait MapReads {
     fn launches(&self, caller: &str) -> Result<Vec<drive::LaunchRow>, CliError>;
     /// The tickets ready to start.
     fn frontier(&self) -> Result<Vec<FrontierRow>, CliError>;
+    /// The board of the map's repository. `branches` are those the caller
+    /// will look up; the real read takes the whole repository's.
+    fn board(&self, branches: &[String]) -> owner::Board;
+    /// Whether the ticket `branch` names has a live claim; `None` when that
+    /// cannot be read.
+    fn live_claim(&self, branch: &str) -> Option<bool>;
 }
 
 /// How long one read probe of a pass may run: the `capacity` probe (the
@@ -439,6 +446,9 @@ struct Report {
     on_release: BTreeSet<String>,
     /// The line that says which event runs got no host place, and why.
     held_back_runs: Option<String>,
+    /// The `finish` events whose branch the pass read as held: it asks no
+    /// more of them, and they take no place.
+    owner_held: BTreeSet<String>,
     /// What the pass saw that says why its bumped tickets wait.
     observed: bump_waits::Seen,
 }

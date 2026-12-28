@@ -5,13 +5,21 @@
 use super::super::claim_cli::shell_quote;
 use super::super::{launches, now_unix, render, CliError, Listing};
 use super::eligible::{io_error, CutBySignal};
+use super::owner::{Board, BoardUnread};
 use super::reads;
 use super::{FrontierRow, MapReads};
 use greenlift_programme::programme::claim;
 use greenlift_programme::programme::drive::LaunchRow;
 use greenlift_programme::programme::gitgate::Gate;
-use greenlift_programme::programme::load::Programme;
-use std::path::PathBuf;
+use greenlift_programme::programme::load::{self, Programme};
+use greenlift_programme::programme::reap::{RealProbes, Runner};
+use greenlift_programme::programme::stranded::board::{parse_board, BoardBranch};
+use greenlift_programme::programme::stranded::probe::ticket_of;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// How long the board of one repository may take.
+const BOARD_WALL: Duration = Duration::from_secs(2 * 60);
 
 pub(super) struct InProcess<'a> {
     pub(super) gate: &'a Gate,
@@ -33,7 +41,62 @@ fn say_failed(diagnostics: &[String]) {
     }
 }
 
+impl InProcess<'_> {
+    /// `greenbelay board` for `repo`, whose main checkout is `dir`.
+    fn read_board(&self, repo: &str, dir: &Path) -> Result<Vec<BoardBranch>, String> {
+        let args = ["board", "--repo", repo, "--since", "14d", "--json"];
+        let out = RealProbes
+            .run("greenbelay", &args, dir, BOARD_WALL)
+            .map_err(|cause| format!("greenbelay: {cause}"))?;
+        if out.code != 0 {
+            let said = out.stderr.lines().chain(out.stdout.lines());
+            let last = said.map(str::trim).rfind(|line| !line.is_empty());
+            return Err(format!(
+                "greenbelay board exit {}: {}",
+                out.code,
+                last.unwrap_or_default()
+            ));
+        }
+        parse_board(&out.stdout, dir).map_err(|error| error.to_string())
+    }
+}
+
 impl MapReads for InProcess<'_> {
+    fn board(&self, _branches: &[String]) -> Board {
+        // A drive run from a linked worktree still asks about the repository.
+        let own = &self.programme.repo_dir;
+        let checkout = load::main_checkout(self.gate, own);
+        let dir = checkout.as_deref().unwrap_or(own);
+        let repo = dir
+            .file_name()
+            .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+        let read = match &checkout {
+            Ok(_) => self.read_board(&repo, dir),
+            Err(error) => Err(error.to_string()),
+        };
+        // A read a signal ended is no failure of the board.
+        let branches = if greenlift_core::procs::interrupt::pending().is_some() {
+            Err(BoardUnread::Cut)
+        } else {
+            read.map_err(BoardUnread::Failed)
+        };
+        Board { repo, branches }
+    }
+
+    fn live_claim(&self, branch: &str) -> Option<bool> {
+        let Some((slug, id)) = ticket_of(branch) else {
+            return Some(false);
+        };
+        let key = claim::ClaimKey {
+            repo_key: self.key.repo_key.clone(),
+            slug: slug.to_string(),
+        };
+        self.store
+            .held_ids(&key, now_unix())
+            .ok()
+            .map(|held| held.contains(id))
+    }
+
     fn launches(&self, caller: &str) -> Result<Vec<LaunchRow>, CliError> {
         let slug = &self.programme.slug;
         let (diagnostics, read) = launches::read_listing(

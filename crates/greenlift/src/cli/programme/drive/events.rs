@@ -2,6 +2,7 @@
 
 use super::super::CliError;
 use super::eligible::model_error;
+use super::owner::OwnerRead;
 use super::{finish_run_live, run_seen, EnvCause, Pass};
 use greenlift_programme::programme::budget;
 use greenlift_programme::programme::drive::{
@@ -53,13 +54,23 @@ impl Pass<'_> {
         let mut placed = Vec::new();
         let finish_live = self.finish_live();
         let (mut finish_started, mut finish_waiting) = (false, false);
-        for event in events {
+        // Copied out, as judging an owner changes the pass.
+        let events: Vec<Event> = events.into_iter().cloned().collect();
+        let mut owners = OwnerRead::of(&events);
+        for event in &events {
             let finish = event.kind == EventKind::Finish;
             if finish && (finish_live || finish_started) {
                 continue;
             }
             let decision = self.decide(&event.key);
             if decision == Decision::Skip {
+                continue;
+            }
+            // Held, it counts nowhere: launches and the next candidate go on.
+            // Over the daily cap none starts, so the board is not read.
+            let capped = drive::runs_in_day(&self.events.events, self.now, event.kind)
+                >= event.kind.runs_per_day();
+            if finish && !capped && !self.owner_is_gone(event, &mut owners) {
                 continue;
             }
             let previous = self.events.events.get(&event.key);
@@ -137,7 +148,7 @@ impl Pass<'_> {
     /// Whether the over-the-cap line of `key` is new today. Said keys are
     /// kept in `capped.txt` of the programme's own drive directory, one
     /// `<key> <day>` per line, and the days gone by are dropped.
-    fn cap_line_is_new(&self, key: &str) -> bool {
+    pub(super) fn cap_line_is_new(&self, key: &str) -> bool {
         let day = (self.now / 86_400).to_string();
         let path = self.own_dir.join("capped.txt");
         let before = match std::fs::read_to_string(&path) {
@@ -184,6 +195,7 @@ impl Pass<'_> {
         events.sort_by_key(|event| event.kind.priority());
         let api_held = self.api_holds();
         let mut network_held = false;
+        let mut owners = OwnerRead::of(&events);
         for event in events {
             if (self.interrupted)() {
                 break;
@@ -221,6 +233,14 @@ impl Pass<'_> {
                         event.subject()
                     ));
                 }
+                continue;
+            }
+            // Asked again: every map's ticket launches ran since the place
+            // was reserved.
+            if event.kind == EventKind::Finish
+                && (self.report.owner_held.contains(&event.key)
+                    || !self.owner_is_gone(&event, &mut owners))
+            {
                 continue;
             }
             if let Err(why) = self.claim_place(&event.key) {

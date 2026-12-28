@@ -1,16 +1,22 @@
+use super::super::owner::{Board, BoardUnread};
 use super::super::tests::{capacity_answer, release_test_pass};
-use super::super::{Greenlift, Pass, Ran, Report};
+use super::super::{CliError, FrontierRow, Greenlift, MapReads, Pass, Ran, Report};
 use greenlift_core::test_support::{short_temp_dir, TempDir};
+use greenlift_programme::programme::capacity::LoadGate;
 use greenlift_programme::programme::drive::{
-    self, Decision, Entry, Event, EventKind, RunState, Store,
+    self, Decision, Entry, Event, EventHost, EventKind, EventPlaces, HostCount, LaunchRow,
+    RunState, Store,
 };
 use greenlift_programme::programme::gitgate::Gate;
 use greenlift_programme::programme::launch::{record, Launch, Launcher, Running};
 use greenlift_programme::programme::load::RefHead;
 use greenlift_programme::programme::orchestrator;
+use greenlift_programme::programme::stranded::board::{BoardBranch, BoardOwner, OwnerState};
 use greenlift_programme::programme::stranded::ledger::{Judged, Ledger};
 use greenlift_programme::programme::stranded::{Class, HoldReason, WaitFor};
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 const NOW: i64 = 10 * 86_400;
 
@@ -478,6 +484,224 @@ fn a_finish_event_over_the_daily_cap_holds_no_launch() {
     assert_eq!(waiting, 0);
 }
 
+/// What a [`Boarded`] pass reads on the board.
+#[derive(Clone, Copy)]
+enum Seen {
+    Gone,
+    Live,
+    Unreadable,
+}
+
+/// The reads of a pass whose board answers in turn: each read takes the next
+/// of `boards`, the last one staying, and gives the branch in `live` a live
+/// owner whatever the turn.
+struct Boarded {
+    boards: Vec<Seen>,
+    live: Option<&'static str>,
+    reads: Rc<Cell<usize>>,
+}
+
+impl MapReads for Boarded {
+    fn launches(&self, _caller: &str) -> Result<Vec<LaunchRow>, CliError> {
+        Ok(Vec::new())
+    }
+
+    fn frontier(&self) -> Result<Vec<FrontierRow>, CliError> {
+        Ok(Vec::new())
+    }
+
+    fn board(&self, branches: &[String]) -> Board {
+        let turn = self.reads.replace(self.reads.get() + 1);
+        let seen = self.boards[turn.min(self.boards.len() - 1)];
+        let entry = |branch: &String| {
+            let live = matches!(seen, Seen::Live) || self.live == Some(branch.as_str());
+            BoardBranch {
+                path: None,
+                branch: branch.clone(),
+                sessions: Vec::new(),
+                owner: Some(BoardOwner {
+                    state: if live {
+                        OwnerState::Live
+                    } else {
+                        OwnerState::Gone
+                    },
+                    session: live.then(|| "s9".to_string()),
+                }),
+                pushed: None,
+            }
+        };
+        Board {
+            repo: "repo".to_string(),
+            branches: match seen {
+                Seen::Unreadable => Err(BoardUnread::Failed("no board".to_string())),
+                Seen::Gone | Seen::Live => Ok(branches.iter().map(entry).collect()),
+            },
+        }
+    }
+
+    fn live_claim(&self, _branch: &str) -> Option<bool> {
+        Some(false)
+    }
+}
+
+/// What one `follow-ups` pass did with its `finish` events.
+#[derive(Debug)]
+struct Outcome {
+    waiting: usize,
+    would: Vec<String>,
+    held: Vec<String>,
+    board_reads: usize,
+    free_places: u32,
+    entries: usize,
+    drained: bool,
+}
+
+/// One free place and no load.
+struct OnePlace;
+
+impl EventHost for OnePlace {
+    fn count(&self) -> HostCount {
+        HostCount { cap: 1, live: 0 }
+    }
+
+    fn load_gate(&self) -> LoadGate {
+        LoadGate::Open
+    }
+}
+
+/// A dry pass, or a real one that must start nothing, over `branches`.
+fn finish_pass(
+    name: &str,
+    branches: &[(&str, Class)],
+    boards: Vec<Seen>,
+    live: Option<&'static str>,
+    dry_run: bool,
+) -> Outcome {
+    let world = World::new(name);
+    world.judged(branches);
+    let reads = Rc::new(Cell::new(0));
+    let places = EventPlaces::new(Box::new(OnePlace));
+    let greenlift = Host;
+    let interrupted = || false;
+    let mut report = Report::default();
+    let gate = Gate::new(1);
+    let mut pass = release_test_pass(
+        &gate,
+        &greenlift,
+        &interrupted,
+        &mut report,
+        &world.state,
+        Store::default(),
+    );
+    pass.slug = "follow-ups";
+    pass.now = NOW;
+    pass.disk.repo_dir = world.repo.clone();
+    pass.dry_run = dry_run;
+    pass.places = &places;
+    pass.open = Default::default();
+    pass.reads = Box::new(Boarded {
+        boards,
+        live,
+        reads: Rc::clone(&reads),
+    });
+    taken(&mut pass, Vec::new());
+    let waiting = pass.reserve_event_runs();
+    pass.add_drained();
+    let drained = pass
+        .pending
+        .iter()
+        .any(|event| event.kind == EventKind::Drained);
+    pass.pending.retain(|event| event.kind == EventKind::Finish);
+    pass.run_events(&world.repo).expect("events");
+    let lines = &pass.report.lines;
+    Outcome {
+        waiting,
+        would: lines
+            .iter()
+            .filter_map(|line| line.strip_prefix("would run finish "))
+            .filter_map(|line| line.split(' ').next())
+            .map(str::to_string)
+            .collect(),
+        held: lines
+            .iter()
+            .filter(|line| line.contains(": not started, its owner is "))
+            .cloned()
+            .collect(),
+        board_reads: reads.get(),
+        free_places: places.free(),
+        entries: pass.events.events.len(),
+        drained,
+    }
+}
+
+const ONE: &[(&str, Class)] = &[("docs/a", Class::Unreviewed)];
+const TWO: &[(&str, Class)] = &[("docs/b", Class::Unreviewed), ("docs/a", Class::Unreviewed)];
+
+#[test]
+fn a_live_owner_starts_no_finish_run_takes_no_place_and_makes_no_drained_event() {
+    let found = finish_pass("intake-owner-live", ONE, vec![Seen::Live], None, false);
+    assert_eq!(
+        found.held,
+        [
+            "finish docs/a: not started, its owner is live (session s9); \
+          see greenbelay board --repo repo --since 14d"
+        ]
+    );
+    assert_eq!((found.waiting, found.free_places, found.entries), (0, 1, 0));
+    assert!(!found.drained, "{found:?}");
+    let gone = finish_pass("intake-owner-gone", ONE, vec![Seen::Gone], None, true);
+    assert_eq!(gone.would, ["docs/a"]);
+    assert_eq!(gone.held, Vec::<String>::new());
+}
+
+#[test]
+fn an_unreadable_board_is_read_once_and_starts_no_run() {
+    let boards = vec![Seen::Unreadable];
+    let found = finish_pass("intake-owner-unread", TWO, boards, None, true);
+    assert_eq!((found.board_reads, found.waiting), (1, 0));
+    assert_eq!(found.would, Vec::<String>::new());
+    assert_eq!(found.held.len(), 2, "{found:?}");
+    assert!(found.held[0].contains("its owner is unknown (no board)"));
+}
+
+#[test]
+fn a_live_first_branch_leaves_the_one_place_to_the_next() {
+    let boards = vec![Seen::Gone];
+    let found = finish_pass("intake-owner-next", TWO, boards, Some("docs/b"), true);
+    assert_eq!(found.would, ["docs/a"]);
+    assert_eq!(found.held.len(), 1, "{found:?}");
+}
+
+#[test]
+fn an_owner_back_between_reservation_and_start_frees_the_place() {
+    let boards = vec![Seen::Gone, Seen::Live];
+    let found = finish_pass("intake-owner-back", ONE, boards, None, false);
+    assert_eq!(found.board_reads, 2);
+    assert_eq!((found.free_places, found.entries), (1, 0));
+    assert_eq!(found.held.len(), 1, "{found:?}");
+}
+
+#[test]
+fn a_held_line_is_said_once_a_day() {
+    let world = World::new("intake-owner-once");
+    world.judged(ONE);
+    let said = |now: i64| {
+        world.pass("follow-ups", Store::default(), |pass| {
+            pass.now = now;
+            pass.reads = Box::new(Boarded {
+                boards: vec![Seen::Live],
+                live: None,
+                reads: Rc::default(),
+            });
+            taken(pass, Vec::new());
+            pass.reserve_event_runs();
+            pass.run_events(&world.repo).expect("events");
+            pass.report.lines.len()
+        })
+    };
+    assert_eq!([said(NOW), said(NOW), said(NOW + 86_400)], [1, 0, 1]);
+}
+
 #[test]
 fn a_pending_signal_makes_no_event_and_keeps_the_head_listed() {
     let world = World::new("intake-signal");
@@ -521,7 +745,7 @@ fn given_up_after_a_listing(name: &str, signalled: impl Fn(u32) -> bool) -> (Str
     let runs = world.state.join("own").join("runs");
     std::fs::create_dir_all(&runs).expect("runs");
     std::fs::write(record::exit_path(&runs, "failed"), "1\n").expect("exit");
-    let checks = std::cell::Cell::new(0);
+    let checks = Cell::new(0);
     let interrupted = || signalled(checks.replace(checks.get() + 1));
     let greenlift = Host;
     let mut report = Report::default();
