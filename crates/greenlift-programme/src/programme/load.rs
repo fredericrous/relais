@@ -712,7 +712,6 @@ mod tests {
 
     use super::*;
     use crate::programme::gitgate::tests::{OnSpawn, Running};
-    #[cfg(unix)]
     use greenlift_core::procs::RunError;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::Arc;
