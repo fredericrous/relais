@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/pearly-fjord-repair-red-main-since-aab9cb9c1-lint-test-window
 repos: [relais]
 adrs: []
@@ -52,14 +52,28 @@ tests that use it on every platform. Turn both jobs green.
 
 ## Phases
 
-- [ ] Phase 1: in `crates/greenlift-programme/src/programme/load.rs`, drop the `#[cfg(unix)]` on the test module's `use greenlift_core::procs::RunError;` so every platform imports it.
+- [x] Phase 1: in `crates/greenlift-programme/src/programme/load.rs`, drop the `#[cfg(unix)]` on the test module's `use greenlift_core::procs::RunError;` so every platform imports it.
 
 ## Verification
 
-| Check | Input | Expected |
-|---|---|---|
-| Windows lint reproduces, then passes | `make lint-windows` before and after | before: E0412/E0433 on `RunError`; after: exit 0 |
-| Main turns green (the PR's CI runs neither job in `rnd` mode) | main's CI run on the merge commit | `lint` and `test (windows-latest)` conclude `success`; a Windows test failure is fixed forward in a new PR before the ticket is done |
-| The tests that use it | `cargo test -p greenlift-programme --lib` | exit 0, no failed test (host only; Windows is the main-run row) |
+| Check | Input | Expected | Actual |
+|---|---|---|---|
+| Windows lint reproduces, then passes | `make lint-windows` before and after | before: E0412/E0433 on `RunError`; after: exit 0 | before: exit 2, one E0425 (rustc 1.94 reports the missing type as E0425, not E0412) and two E0433 on `RunError`, `could not compile greenlift-programme (lib test)`; after: exit 0 |
+| The tests that use it | `cargo test -p greenlift-programme --lib` | exit 0, no failed test (host only; Windows is the main-run row) | exit 0: 880 passed, 0 failed, 1 ignored (macOS) |
+
+The main-run check (`lint` and `test (windows-latest)` conclude `success` on
+the merge commit's run, since the PR's CI runs neither job in `rnd` mode)
+happens after the merge: it is carried in the PR body, with its fix-forward
+rule, and not recorded here.
+
+## Implementation review
+
+- implementation-review: approve-with-changes; fixed: actual results recorded, Phase 1 ticked and plan done, the post-merge row moved to the PR body, E0425 observed (77k, 31 s).
+- lang:rust: approve, no findings (41k, 18 s).
+
+## Outcome
+
+The import is unconditional; the Windows-target clippy build that failed on
+main now passes locally.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=3a82348faaa3 -->
