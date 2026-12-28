@@ -327,7 +327,7 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   (closed, PR #1543): [solar-turtle](solar-turtle-shared-state-tick-rs-and-fake-rs-get-an-owning-f.md)
   (the shared-state files get an owning feature file) and
   [bare-tent](bare-tent-the-late-hand-over-s-resolution-wording-a-review.md)
-  (one implementation-review wording point, kept on purpose).
+  (closed, PR #1561; the Resolution names the three steps the flag guards).
 
 ## Out of scope
 
