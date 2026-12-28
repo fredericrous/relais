@@ -296,8 +296,7 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   [square-torch](square-torch-the-primary-keeps-a-retention-rule-for-audit-row.md),
   [unbent-moth](unbent-moth-relais-primary-resolves-on-the-mac-through-the-s.md),
   [famed-cup](famed-cup-the-primary-s-containers-take-one-lock-around-th.md),
-  [ample-crate](ample-crate-the-prune-deletes-in-bounded-batches-when-a-back.md) and
-  [oaten-fort](oaten-fort-prune-wording-in-the-test-comment-and-shared-sta.md))),
+  [ample-crate](ample-crate-the-prune-deletes-in-bounded-batches-when-a-back.md))),
   [homey-quill](homey-quill-each-tick-claims-a-ticket-on-the-primary-before.md)
   (closed, PR #1491; its leftovers, before any node goes `external`:
   [glassy-silo](glassy-silo-a-same-holder-second-claim-raises-the-epoch-on-a.md),
