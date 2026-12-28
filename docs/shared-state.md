@@ -378,9 +378,10 @@ state:
   already running keeps its seat when its reservation fails; its spend is
   booked to the counter when it settles
   (no reservation: a reservation for zero is made under its seat, or under
-  a seat `settle:<dispatch>` when it has lost its own, then the settle
-  books the full amount; only on the reconcile tick, so one request makes a
-  bounded number of shared calls).
+  a seat `settle:<dispatch>` when it has lost its own or its grant's budget
+  is spent (it then keeps its own seat until the dispatch is freed), then
+  the settle books the full amount; only on the reconcile tick, so one
+  request makes a bounded number of shared calls).
 - The daemon's stderr carries one line per change, never the lease token:
   `seat <dispatch>: the shared state did not grant the seat (<cause>); this
   run waits and asks again; if it lasts, ask the primary's operator to
