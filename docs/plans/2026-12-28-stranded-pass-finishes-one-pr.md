@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/cedar-scroll-the-stranded-pass-stops-rebasing-green-prs-it-ne
 repos: [relais]
 adrs: [ADR-0023]
@@ -145,7 +145,7 @@ and prints its existing `mv` line; the new one reads the old file, and leaves th
   `crates/greenlift-programme/src/programme/stranded/probe/tests.rs`,
   `crates/greenlift-programme/src/programme/stranded/forge.rs`,
   `crates/greenlift/src/cli/programme/stranded/listing.rs`
-- [ ] Phase 3 — words: `claude-plugin/skills/programme/SKILL.md`, `features/work-programme-tickets.md`,
+- [x] Phase 3 — words: `claude-plugin/skills/programme/SKILL.md`, `features/work-programme-tickets.md`,
   `changes/stranded-pass-finishes-one-pr.md`, and the Resolution in
   `docs/programmes/follow-ups/cedar-scroll-the-stranded-pass-stops-rebasing-green-prs-it-ne.md`
 
