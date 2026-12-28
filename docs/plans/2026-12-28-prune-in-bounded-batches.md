@@ -61,11 +61,11 @@ batch, so successive reads shrink the programme below 1 MB and no read fails.
 
 ## Phases
 
-- [ ] Phase 1 (relais): this plan
+- [x] Phase 1 (relais): this plan
   (`docs/plans/2026-12-28-prune-in-bounded-batches.md`).
-- [ ] Phase 2 (relais-fabric): `crates/primary/src/prune.rs` and
+- [x] Phase 2 (relais-fabric): `crates/primary/src/prune.rs` and
   `crates/primary/tests/prune.rs`, as under Behaviour.
-- [ ] Phase 3 (relais): the Resolution in
+- [x] Phase 3 (relais): the Resolution in
   `docs/programmes/fleet-orchestrator/ample-crate-the-prune-deletes-in-bounded-batches-when-a-back.md`.
 
 ## Behaviour
@@ -136,5 +136,27 @@ rows. The batch is three `LIMIT`s in the existing prune.
 - 2026-12-28: round 1 grew the body ×1.36 (797 → 1,084 words), past ×1.25: each
   addition is a verification guard or the one high finding (the index the probe
   walks). Taken, decided-by: agent (ADR-0080).
+
+- 2026-12-28: the `newest` CTE is `MATERIALIZED`. Inlined, its probe ran once
+  for every audit row: with no statistics, 1,104 rows of one ticket took 977 ms
+  and `audit_alone_past_1_mb_is_pruned` timed out in the full suite. Found while
+  implementing. decided-by: agent (ADR-0080).
+- 2026-12-28: the committed test's backlog (200 x 500) is too small to catch
+  the early stop's removal; the hand check below is its guard, and showed that
+  it is needed.
+
+## Verification results
+
+All on 2026-12-28, at load 9 to 17, on the Phase 2 commit `f0b26f493`.
+
+| Check | Observed |
+|---|---|
+| new test, batched prune | exit 0, `1 passed`, more than 10 reads (asserted), at least one read dropped exactly 100 records |
+| new test, cost | 5 runs of the prune suite: `14 passed` each, 10.8 to 14.9 s per run (the whole suite) |
+| new test, main's prune | throwaway worktree, main's `prune.rs`: exit 101, `read 1 rolled back after 1.43s: 3355991 bytes`; the 57014 line is in libtest's captured output on stdout, not on stderr (0 lines there) |
+| query plans, once | 1,000 x 1,000 backlog plus 1,000,000 newer rows of 1,000 other resources: the probe is an `Index Scan Backward using audit_resource`, the size scan an `Index Scan using audit_resource` per resource, the delete `audit_pkey`; 6 reads of 115 to 147 ms each (size scan 77 to 94 ms), 124 to 176 ms after `ANALYZE`; the first read's EXPLAIN of a cold table took 918 ms |
+| early stop | same backlog, without the newer rows, three-sum restored: all 6 reads fail on 57014, `prunes=0`. The early stop is needed |
+| prune suite | `14 passed`, and the unit test `a_full_audit_batch_says_the_next_read_goes_on` passes (`--lib`) |
+| gate | the relais-fabric commit gate passed on `f0b26f493` (26 checks) |
 
 <!-- panel: repos=relais,relais-fabric adds= reviewers=backend,lang:rust,tui,unix body-sha=276ecdcbfe02 -->
