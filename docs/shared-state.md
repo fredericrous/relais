@@ -190,6 +190,12 @@ The tick that writes `Folded` therefore keeps the ticket's report, and a success
 one starts with the bare word `DONE`, with no markdown around it: the primary
 deletes by that word, and a report in any other form stays for ever.
 
+**A primary may drop old audit.** The private primary deletes an audit row that
+names no ticket or event (a read, a beat, a day's spend, a seat, an intent, a
+refusal, a holder's sweep) once it is 7 days old, and keeps the newest of each
+operation and outcome. No call reads the audit: the switch, the ceiling, spend and
+`resume` each have their own table, so their answers do not change.
+
 **Upgrade every node first.** `greenlift programme holders` prints an event
 hold as kind `event`, which an older greenlift cannot decode: every node runs
 v0.124.0 before the first `claim_event`.
