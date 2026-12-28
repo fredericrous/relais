@@ -131,6 +131,8 @@ Observed, 2026-12-28:
   session claims → `claimed worktree`.
 
 ## Outcome
+Shipped as planned: the owner is asked at the reservation and at the start,
+and the run claims the branch.
 
 ## Implementation review
 - implementation-review: approve; 4 findings and 3 Delta findings fixed; 135k/97 s, 61k/52 s, 34k/26 s.
