@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenlift"]
 repairs_main = true
@@ -33,3 +33,9 @@ failed-job logs. The job `conclusion` is read from the run, not from
 
 ## Resolution
 
+gist: duplicate of [pearly-fjord](pearly-fjord-repair-red-main-since-aab9cb9c1-lint-test-window.md), which holds the same two red jobs with their cause.
+
+Main was already red before 39895b4: CI has failed in the same two jobs since
+aab9cb9c1 (PR #1542). PR #1549, the merge named above, only adds a ticket file.
+pearly-fjord names the cause (`RunError` imported under `#[cfg(unix)]` and used
+on Windows) and is open. Nothing was fixed here.
