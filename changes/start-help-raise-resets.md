@@ -1,0 +1,1 @@
+`greenlift orchestrator start --help` now says what `--ceiling-micros` does: on a shared primary, raising the ceiling resets every node's budget step, this node's at once and each other node's at its next tick. A node on subscription spend resets only for a raise made without `--every-day`, and a node on its own state is unaffected by another node's raise.

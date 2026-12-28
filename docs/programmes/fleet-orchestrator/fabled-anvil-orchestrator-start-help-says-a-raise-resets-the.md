@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -29,3 +29,18 @@ ticket.
 every node's budget step at its next tick, and that a node on its own state is
 unaffected. A test or help snapshot asserts the sentence. Nothing else in the
 help changes.
+
+## Resolution
+
+gist: `start --help` says, under `--ceiling-micros`, that a raise on a shared primary resets every node's budget step.
+
+The text sits on the `--ceiling-micros` option, which had none. The command's own
+description is also the line `orchestrator --help` prints for `start`, so it stays
+as it was. The help says that this node's step is reset at once and each other
+node's at its next tick, that a node on subscription spend resets only for a raise
+made without `--every-day`, and that a node on its own state is unaffected by
+another node's raise. The test `start_help_says_what_a_raise_does_to_every_node`
+asserts the whole text.
+
+Plan: `docs/plans/2026-12-28-start-help-says-raise-resets.md`.
+decided-by: agent (ADR-0080)
