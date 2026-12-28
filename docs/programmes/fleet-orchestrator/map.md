@@ -293,7 +293,9 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   homelab tick's operator identity, and
   [dark-cliff](dark-cliff-the-primary-prunes-fleet-rows-and-audit-past-1-m.md),
   pruning the rows (closed, PR #1535; its leftovers:
-  [square-torch](square-torch-the-primary-keeps-a-retention-rule-for-audit-row.md),
+  [square-torch](square-torch-the-primary-keeps-a-retention-rule-for-audit-row.md)
+  (closed, greenlift PR #1570, relais-fabric #33; ticketless audit expires after
+  7 days; its release joins grim-cork),
   [unbent-moth](unbent-moth-relais-primary-resolves-on-the-mac-through-the-s.md),
   [famed-cup](famed-cup-the-primary-s-containers-take-one-lock-around-th.md)
   (closed, greenlift PR #1568, relais-fabric #32; its leftovers: the release
