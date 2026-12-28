@@ -46,7 +46,8 @@ decided-by: agent (ADR-0080); reopen: set status = "open" in this file.
   delete fails on 57014; then every read's prune commits, none drops more than
   100 records, and reads go on until the programme is under 1 MB. On main's
   `prune.rs` the same test fails at read 1.
-- **Log.** A full batch's line ends `; more older audit left, the next read goes on`.
+- **Log.** A full batch's line ends `; a full audit batch, its records kept for a
+  later read past 1 MB`.
   A `57014` line that repeats for one programme means a batch still passes 1 s:
   lower `BATCH_TICKETS` or `BATCH_AUDIT` in `prune.rs` and release fabric.
 - **Limits.** One batch a read: a backlog of N audit rows takes N / 5,000 reads.

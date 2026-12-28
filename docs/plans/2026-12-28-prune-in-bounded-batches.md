@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/ample-crate-the-prune-deletes-in-bounded-batches-when-a-back
 repos: [relais, relais-fabric]
 adrs: [ADR-0122]
@@ -145,18 +145,32 @@ rows. The batch is three `LIMIT`s in the existing prune.
   the early stop's removal; the hand check below is its guard, and showed that
   it is needed.
 
+- 2026-12-28: the full-batch log line reads `; a full audit batch, its records
+  kept for a later read past 1 MB`, not the planned `; more older audit left, the
+  next read goes on`: every code-review seat found the planned one could promise
+  a read that never comes (exactly 5,000 rows left, or the batch took the
+  programme under 1 MB). `Pruned::records` is `None` for that case.
+
 ## Verification results
 
-All on 2026-12-28, at load 9 to 17, on the Phase 2 commit `f0b26f493`.
+All on 2026-12-28, at load 9 to 17. The SQL checks ran on `f0b26f493`; the
+review fix `b932e41ea` changed only the log line and its unit test, and the
+suite, the unit test and the gate were run again on it.
 
 | Check | Observed |
 |---|---|
 | new test, batched prune | exit 0, `1 passed`, more than 10 reads (asserted), at least one read dropped exactly 100 records |
-| new test, cost | 5 runs of the prune suite: `14 passed` each, 10.8 to 14.9 s per run (the whole suite) |
+| new test, cost | 5 runs of the prune suite: `14 passed` each, 10.8 to 14.9 s per run; the whole suite bounds the new test, far inside the gate's 8 min idle and 1 h total limits |
 | new test, main's prune | throwaway worktree, main's `prune.rs`: exit 101, `read 1 rolled back after 1.43s: 3355991 bytes`; the 57014 line is in libtest's captured output on stdout, not on stderr (0 lines there) |
 | query plans, once | 1,000 x 1,000 backlog plus 1,000,000 newer rows of 1,000 other resources: the probe is an `Index Scan Backward using audit_resource`, the size scan an `Index Scan using audit_resource` per resource, the delete `audit_pkey`; 6 reads of 115 to 147 ms each (size scan 77 to 94 ms), 124 to 176 ms after `ANALYZE`; the first read's EXPLAIN of a cold table took 918 ms |
 | early stop | same backlog, without the newer rows, three-sum restored: all 6 reads fail on 57014, `prunes=0`. The early stop is needed |
-| prune suite | `14 passed`, and the unit test `a_full_audit_batch_says_the_next_read_goes_on` passes (`--lib`) |
-| gate | the relais-fabric commit gate passed on `f0b26f493` (26 checks) |
+| prune suite | on `b932e41ea`: `14 passed` in 9.25 s, and the unit test `a_full_audit_batch_says_its_records_wait_for_a_later_read` passes (`--lib`) |
+| gate | the relais-fabric commit gate passed on `f0b26f493` and on `b932e41ea` (26 checks each) |
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes, then Delta approve-with-changes; the log line fixed, the plan text fixed here (gate limits, results on `b932e41ea`); deliberate: the reviewed Behaviour keeps the planned wording, the Decision log states the new line. 51k + 32k, 67 s + 31 s.
+- backend (sonnet): approve-with-changes, then Delta approve; the log line fixed; stale statistics checked by hand (the `older` select is a bitmap scan of `audit_resource`). 34k + 17k, 51 s + 7 s.
+- lang:rust (sonnet): approve-with-changes, then Delta approve; `Pruned::records` became `Option<u64>`, decided once. 29k + 13k, 26 s + 5 s.
 
 <!-- panel: repos=relais,relais-fabric adds= reviewers=backend,lang:rust,tui,unix body-sha=276ecdcbfe02 -->
