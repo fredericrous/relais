@@ -210,6 +210,8 @@ repositories lists every row and changes nothing. After the release: homelab's p
 - Round 1: implementation-review, backend, lang:rust and unix all approve-with-changes (179k, 84k, 76k, 82k tokens).
 - Fixed: the output parameter, the wildcard on `Class`, unbounded waits, the disk floor, a busy `leave`, the module doc, names, words.
 - Delta: lang:rust and unix approve; the two others approve-with-changes. Fixed: another branch's step restarted the 3 h wait.
+  Confirming delta (`b12cd185f19c`): the two others approve-with-changes, every earlier finding resolved.
+- **Open** (both, low): no test holds the reset of `queued_since` when the turn is renewed (`pass.rs:272-275`).
 - deliberate: a pause of the passes counts in the 3 h (backend, low): one failed step backs off an hour, no more.
 - deliberate: no event when a PR stops being in flight; its own row already says red, held or failed (backend #3).
 
