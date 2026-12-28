@@ -64,3 +64,24 @@ The rule chosen, `decided-by: agent`, with why the others lost, and a test with
 three green PRs behind a base that moves after each merge: each PR gets merged,
 and the number of rebases does not grow with every pass. The Resolution says
 how the pass treats a PR that another open PR already contains.
+
+## Handoff
+
+2026-12-28, Phases 1 and 2 of the plan are committed; the relais run did not end accepted.
+
+- **Plan:** `docs/plans/2026-12-28-stranded-pass-finishes-one-pr.md`, reviewed (body `18aa1f0c5755`).
+- **Cause confirmed** from `events.jsonl`: homelab's pushes go round #2520, #2277, #2528, #2524
+  (122 pushes for 5 merges), and #2277 merged only once it was the last one left.
+- **Run** `run-663b51a3f4717-164e3` ended `budget_exhausted`. Attempt 1 failed one test,
+  `closing_the_terminal_ends_the_viewer_within_a_second`
+  (`crates/greenlift/tests/programme_graph_tty.rs`), a 1 s limit in code this change does not touch.
+  Attempt 2 ran out of its 60 min in the last check, the plugin tests, with every earlier check passed.
+- **On top of the candidate:** `containing` asks git about open PRs only (it asked about every PR
+  ever made), and `turn` no longer depends on `act` (the child-cycles gate refused the cycle).
+- **Observed:** 111 stranded tests of `greenlift-programme` pass, the three-PR one with 3 merges and
+  3 rebases, and every pre-commit check but the test suite, which this mode skips. Not run on this
+  tree: the full suite, the plugin tests, the plan's `--dry-run --json` by hand.
+- **Next:** a `verify` run or the full suite on this tree; Phase 3 (the pass's line in
+  `claude-plugin/skills/programme/SKILL.md`, a `changes/` fragment, the Resolution and
+  `status = "closed"` here); the dry run; the implementation review with backend, lang:rust and unix;
+  the pull request.
