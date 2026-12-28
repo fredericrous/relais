@@ -588,8 +588,10 @@ impl Pass<'_> {
 #[cfg(test)]
 pub(super) mod tests {
     use super::super::eligible::io_error;
+    use super::super::owner::Board;
     use super::super::{CliError, FrontierRow, Greenlift, MapReads, PROBE_WALL};
     use greenlift_programme::programme::drive::LaunchRow;
+    use greenlift_programme::programme::stranded::board::{BoardBranch, BoardOwner, OwnerState};
 
     /// The reads of a test: a fake [`Greenlift`] answers each as the command
     /// would print it.
@@ -613,6 +615,28 @@ pub(super) mod tests {
 
         fn frontier(&self) -> Result<Vec<FrontierRow>, CliError> {
             self.ask("frontier")
+        }
+
+        /// Every branch asked about is on the board with its owner gone.
+        fn board(&self, branches: &[String]) -> Board {
+            let gone = |branch: &String| BoardBranch {
+                path: None,
+                branch: branch.clone(),
+                sessions: Vec::new(),
+                owner: Some(BoardOwner {
+                    state: OwnerState::Gone,
+                    session: None,
+                }),
+                pushed: None,
+            };
+            Board {
+                repo: "alpha".to_string(),
+                branches: Ok(branches.iter().map(gone).collect()),
+            }
+        }
+
+        fn live_claim(&self, _branch: &str) -> Result<bool, String> {
+            Ok(false)
         }
     }
 }

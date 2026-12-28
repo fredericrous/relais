@@ -270,10 +270,15 @@ pub fn finish_detail(
 
 fn finish_task(detail: &str) -> String {
     format!(
-        "Stranded work nobody is on: {detail}. Finish this branch's work in your own worktree of that \
-branch, bring it onto the base, fix what is red, have the code reviewed (the worktree-task skill, F4b) before \
+        "Stranded work nobody is on: {detail}. Before any work, claim the branch: in the worktree that \
+has it (`git worktree list`), else a new one you make with `git worktree add`. When the main checkout is \
+what has the branch, change nothing and end with `HELD wait: branch in the main checkout`. In that worktree \
+run `greenbelay owner claim` and go on only on exit 0. On exit 3 change nothing and end with `HELD wait: branch owned`; on any other \
+failure end with `HELD wait: claim failed (<exit>)`. Never `--steal`, whatever a refusal prints. Then finish the branch's work there, bring it onto the base, fix what is red, have the code reviewed (the worktree-task skill, F4b) before \
 you push, and merge its PR with the merge-when-green skill; or close the PR with a comment when newer work on \
-the base replaced it. Never delete the remote branch."
+the base replaced it. Never delete the remote branch. Last, before you end with DONE or HELD, \
+`git worktree remove` (never `--force`) the worktree this run made, and no other; when git refuses, leave it \
+and say so."
     )
 }
 
@@ -495,7 +500,7 @@ answer in {source} before you sort anything; when you cannot read it, the input 
             "End your final answer with one line: ".to_string()
         }
     };
-    let (context, worktree) = match event.kind {
+    let (context, place) = match event.kind {
         EventKind::Done
         | EventKind::Held
         | EventKind::Ended
@@ -507,22 +512,27 @@ answer in {source} before you sort anything; when you cannot read it, the input 
                 "Your whole context is this event and the ticket file ({ticket_file}); read the map's \
 Destination and Notes in docs/programmes/{slug}/map.md only as far as you need."
             ),
-            "from origin/main",
+            format!(
+                "Make every edit in a worktree of your own from origin/main (`git worktree add`), never in \
+the checkout at {repo}, and remove the worktree when you are done: other runs share that checkout."
+            ),
         ),
         EventKind::Finish => (
             format!(
                 "Your whole context is this event and the map: read its Destination and Notes in \
 docs/programmes/{slug}/map.md only as far as you need; there is no ticket to read."
             ),
-            "of the event's branch",
+            format!(
+                "Never edit in the checkout at {repo}: other runs share it. Work only in the worktree the \
+event's claim step names."
+            ),
         ),
     };
     format!(
         "You are a model run of the greenlift tick for programme {slug} (repo {repo}), session {session}. \
 {context} Do not enter plan mode, never pass --steal, \
 touch no other programme, and file findings you make in the follow-ups map of the repository concerned. \
-Make every edit in a worktree of your own {worktree} (`git worktree add`), never in the checkout at {repo}, \
-and remove the worktree when you are done: other runs share that checkout.\n\n\
+{place}\n\n\
 Event: {kind}.\n{task}{red}{sorted}{answer}\n\n{ending}`DONE <PR or none>` or `HELD <reason>`.",
         kind = event.kind.word()
     )
@@ -566,6 +576,34 @@ mod tests {
         }
         assert!(!text.contains("ticket file"), "{text}");
         assert!(!text.contains("left:"), "{text}");
+    }
+
+    #[test]
+    fn a_finish_brief_claims_the_branch_and_keeps_others_worktrees() {
+        let event = Event {
+            key: finish_key("docs/a", "abc"),
+            kind: EventKind::Finish,
+            ticket: None,
+            detail: finish_detail("repo", "docs/a", "abc", None, "red checks"),
+        };
+        let text = said(&event);
+        for part in [
+            "`greenbelay owner claim` and go on only on exit 0",
+            "`HELD wait: branch owned`",
+            "`HELD wait: claim failed (<exit>)`",
+            "`HELD wait: branch in the main checkout`",
+            "Never `--steal`",
+            "the worktree this run made, and no other",
+        ] {
+            assert!(text.contains(part), "{part}: {text}");
+        }
+        let at = |part: &str| text.find(part).expect("part");
+        assert!(
+            at("Never delete the remote branch") < at("`git worktree remove`"),
+            "{text}"
+        );
+        assert!(!text.contains("worktree of your own"), "{text}");
+        assert!(!text.contains("remove the worktree"), "{text}");
     }
 
     #[test]

@@ -2,6 +2,7 @@
 
 use super::super::CliError;
 use super::eligible::model_error;
+use super::owner::finish_branches;
 use super::{finish_run_live, run_seen, EnvCause, Pass};
 use greenlift_programme::programme::budget;
 use greenlift_programme::programme::drive::{
@@ -53,13 +54,24 @@ impl Pass<'_> {
         let mut placed = Vec::new();
         let finish_live = self.finish_live();
         let (mut finish_started, mut finish_waiting) = (false, false);
-        for event in events {
+        // Copied out, as judging an owner changes the pass.
+        let events: Vec<Event> = events.into_iter().cloned().collect();
+        let branches = finish_branches(&events);
+        self.report.board = None;
+        for event in &events {
             let finish = event.kind == EventKind::Finish;
             if finish && (finish_live || finish_started) {
                 continue;
             }
             let decision = self.decide(&event.key);
             if decision == Decision::Skip {
+                continue;
+            }
+            let over_day = in_day + added >= event.kind.runs_per_day();
+            // A `finish` over the daily cap waits for the next UTC day and
+            // takes no place, so its board is not read; a held one counts
+            // nowhere, so launches and the next candidate go on.
+            if finish && (over_day || !self.hold_unless_gone(event, &branches)) {
                 continue;
             }
             let previous = self.events.events.get(&event.key);
@@ -70,13 +82,11 @@ impl Pass<'_> {
             let backing_off = cause.is_some_and(|cause| !self.gate_waits_for(cause))
                 && previous
                     .is_some_and(|entry| self.now - entry.started_at < drive::NETWORK_BACKOFF_SECS);
-            let over_day = in_day + added >= event.kind.runs_per_day();
             if backing_off || started >= event.kind.runs_per_pass() || over_day {
-                // A `finish` over the daily cap waits for the next UTC day,
-                // and launches never wait for it: a backlog delays them by a
-                // pass, never stops them.
+                // Launches never wait for a `finish`: a backlog delays them
+                // by a pass, never stops them.
                 if finish {
-                    finish_waiting |= !over_day;
+                    finish_waiting = true;
                 } else {
                     waiting += 1;
                 }
@@ -137,7 +147,7 @@ impl Pass<'_> {
     /// Whether the over-the-cap line of `key` is new today. Said keys are
     /// kept in `capped.txt` of the programme's own drive directory, one
     /// `<key> <day>` per line, and the days gone by are dropped.
-    fn cap_line_is_new(&self, key: &str) -> bool {
+    pub(super) fn cap_line_is_new(&self, key: &str) -> bool {
         let day = (self.now / 86_400).to_string();
         let path = self.own_dir.join("capped.txt");
         let before = match std::fs::read_to_string(&path) {
@@ -184,6 +194,9 @@ impl Pass<'_> {
         events.sort_by_key(|event| event.kind.priority());
         let api_held = self.api_holds();
         let mut network_held = false;
+        // Read again: ticket launches of every map ran since the reservation.
+        let branches = finish_branches(&events);
+        self.report.board = None;
         for event in events {
             if (self.interrupted)() {
                 break;
@@ -221,6 +234,14 @@ impl Pass<'_> {
                         event.subject()
                     ));
                 }
+                continue;
+            }
+            // Asked again: every map's ticket launches ran since the place
+            // was reserved.
+            if event.kind == EventKind::Finish
+                && (self.report.owner_held.contains(&event.key)
+                    || !self.hold_unless_gone(&event, &branches))
+            {
                 continue;
             }
             if let Err(why) = self.claim_place(&event.key) {

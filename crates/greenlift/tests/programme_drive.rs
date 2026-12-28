@@ -12,6 +12,8 @@ use std::time::{Duration, Instant};
 
 use greenlift_core::git::git_command;
 use greenlift_core::test_support::{short_temp_dir, TempDir};
+use greenlift_programme::programme::stranded::ledger::{Judged, Ledger};
+use greenlift_programme::programme::stranded::Class;
 use serde_json::Value;
 
 const BIN: &str = env!("CARGO_BIN_EXE_greenlift");
@@ -4786,4 +4788,100 @@ fn a_bounced_ticket_starts_nothing_until_rearmed_and_its_failed_page_is_retried(
         text(&pass.stdout),
         text(&pass.stderr)
     );
+}
+
+/// The fake `greenbelay`: logs its arguments, prints `board.json`.
+const BOARD: &str = "#!/bin/sh\necho \"$@\" >> \"$FAKE_DIR/board-calls\"\ncat \"$FAKE_DIR/board.json\"\nexit \"${FAKE_BOARD_EXIT:-0}\"\n";
+
+/// The `finish` event of a stranded branch asks the real board and the real
+/// claim store before it would start.
+#[test]
+fn a_finish_run_starts_only_when_the_board_and_the_claims_say_gone() {
+    let world = World::new("finish-owner");
+    let script = world.bin_dir.join("greenbelay");
+    std::fs::write(&script, BOARD).expect("fake greenbelay");
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let repo = world.repo();
+    let board = serde_json::json!([{
+        "path": repo.canonicalize().expect("repo"),
+        "worktrees": [{
+            "path": null, "branch": "prog/p/t9", "sessions": [],
+            "owner": {"state": "gone"}, "pushed": null,
+        }],
+    }]);
+    std::fs::write(world.out.join("board.json"), board.to_string()).expect("board");
+
+    let commit = |status: &str| {
+        let file = world.map_dir().join("t9.md");
+        std::fs::write(file, ticket(status, "", "Nine")).expect("ticket");
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-q", "--allow-empty", "-m", status]);
+        git(&repo, &["push", "-q", "origin", "main"]);
+    };
+    commit("open");
+    git(&repo, &["branch", "prog/p/t9"]);
+    let head = git_command(&repo)
+        .args(["rev-parse", "prog/p/t9"])
+        .output()
+        .expect("git runs");
+    let head = text(&head.stdout).trim().to_string();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_secs();
+    let now = i64::try_from(now).expect("seconds");
+    let mut ledger = Ledger::default();
+    let judged = Judged {
+        branch: "prog/p/t9".to_string(),
+        class: Class::Unreviewed,
+        head,
+        pr: None,
+    };
+    ledger
+        .repository("alpha")
+        .replace_branches(vec![judged], now);
+    ledger.repository("alpha").pass_succeeded(now);
+    let orchestrator = world.state.join("orchestrator");
+    std::fs::create_dir_all(&orchestrator).expect("orchestrator");
+    ledger
+        .store(&orchestrator.join("stranded.json"))
+        .expect("ledger");
+
+    let dir = world.map_dir();
+    let dir = dir.to_str().expect("utf8");
+    // A hand claim is refused on a map the tick drives, so it is made while
+    // the map has no front matter.
+    let map = world.map_dir().join("map.md");
+    let undriven = &MAP[MAP.find("# Demo").expect("title")..];
+    std::fs::write(&map, undriven).expect("map");
+    commit("open");
+    let claimed = world.run(&["claim", "p", "t9", "--dir", dir, "--session", "someone"]);
+    assert!(claimed.status.success(), "{}", text(&claimed.stderr));
+    std::fs::write(&map, MAP).expect("map");
+    commit("closed");
+    let said = |out: Output| format!("{}{}", text(&out.stdout), text(&out.stderr));
+
+    let held = said(world.drive(&["--dry-run"]));
+    assert!(
+        held.contains("finish prog/p/t9: not started, its owner is live (ticket claim)"),
+        "{held}"
+    );
+    let released = world.run(&["release", "p", "t9", "--dir", dir, "--session", "someone"]);
+    assert!(released.status.success(), "{}", text(&released.stderr));
+
+    let gone = said(world.drive(&["--dry-run"]));
+    assert!(gone.contains("would run finish prog/p/t9"), "{gone}");
+    let calls = std::fs::read_to_string(world.out.join("board-calls")).expect("calls");
+    assert!(
+        calls.contains("board --repo alpha --since 14d --json"),
+        "{calls}"
+    );
+
+    let mut failing = world.command(&["drive", "p", "--dir", dir, "--dry-run"]);
+    let unread = said(failing.env("FAKE_BOARD_EXIT", "7").output().expect("runs"));
+    assert!(
+        unread.contains("its owner is unknown (greenbelay board exit 7:"),
+        "{unread}"
+    );
+    assert!(!unread.contains("would run finish"), "{unread}");
 }
