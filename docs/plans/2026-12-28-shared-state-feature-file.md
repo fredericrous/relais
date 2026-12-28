@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/solar-turtle-shared-state-tick-rs-and-fake-rs-get-an-owning-f
 repos: [relais]
 adrs: []
@@ -64,7 +64,7 @@ No program behaviour changes. The feature map gains one feature.
 
 ## Phases
 
-- [ ] Phase 1 — the feature file and the ticket's closure:
+- [x] Phase 1 — the feature file and the ticket's closure:
   `features/share-state-between-nodes.md`,
   `docs/programmes/fleet-orchestrator/solar-turtle-shared-state-tick-rs-and-fake-rs-get-an-owning-f.md`
 
@@ -72,11 +72,11 @@ No program behaviour changes. The feature map gains one feature.
 
 | Check | Expected | Observed |
 | --- | --- | --- |
-| `greencrag for` over every tracked file in `src/shared_state/` and `tests/shared_state_cli.rs`, base | 12 unmapped, `switch.rs` mapped | |
-| the same on the branch | 0 unmapped | |
-| `greencrag check` on the branch | the base's 2 errors and 5 warnings, none new | |
-| each Rule read against `tick.rs`, `mod.rs`, `node.rs`, `conformance.rs`, `tests/shared_state_cli.rs`, `cli/ctx.rs` and `docs/shared-state.md` | each holds | |
-| `relais programme check docs/programmes/fleet-orchestrator` | exit 0 | |
+| `greencrag for` over every tracked file in `src/shared_state/` and `tests/shared_state_cli.rs`, base | 12 unmapped, `switch.rs` mapped | 13 paths: 12 unmapped, `switch.rs` in `work-programme-tickets` |
+| the same on the branch | 0 unmapped | 0 unmapped: 12 in `share-state-between-nodes`, `switch.rs` in `work-programme-tickets` |
+| `greencrag check` on the branch | the base's 2 errors and 5 warnings, none new | the same 2 errors and 5 warnings, exit 1 on both |
+| each Rule read against `tick.rs`, `mod.rs`, `node.rs`, `conformance.rs`, `tests/shared_state_cli.rs`, `cli/ctx.rs` and `docs/shared-state.md` | each holds | each holds, after the wording fixes of the reviews; with `external` and no client, `trust show`, `counter`, `programme holders` and `doctor` exit 3 |
+| `relais programme check docs/programmes/fleet-orchestrator` | exit 0 | exit 0 |
 
 ## Decision log
 
@@ -85,5 +85,11 @@ No program behaviour changes. The feature map gains one feature.
   files serve one ability. decided-by: agent (ADR-0080).
 - 2026-12-28 — files are listed one by one, because the directory glob would
   overlap `switch.rs`. decided-by: agent (ADR-0080).
+
+## Outcome
+
+Every file under `shared_state` has an owning feature. The `code-overlap`
+errors on `crates/greenlift-view/src/tui` stay, so `greencrag check` still
+exits 1, as on the base.
 
 <!-- panel: repos=relais adds= reviewers=backend body-sha=d8101391dcd1 -->
