@@ -170,11 +170,11 @@ Measured on 2026-12-28:
 | restarts after 10 min | 0 | 0 and 0 at 10 min |
 | `audit_kind` | exists | exists |
 | `lease`, `fleet_row` | not lower than 11, 0 | 11, 0 |
-| expiry | missing rows all > 7 days, count = `expired` lines | 49 missing, youngest 12.9 days; `expired 49 audit rows older than 7 days`; no `pruned` and no `audit expiry failed` line |
+| expiry | missing rows all > 7 days, count = `expired` lines | 49 missing, youngest 12.9 days; `expired 49 audit rows older than 7 days`; no `pruned`, no `prune … failed` and no `audit expiry failed` line (both containers' logs searched) |
 | bearer and operator paths (Codex, carried) | authenticated reads answer | `tick-identity-check.sh` 16 of 16 PASS; operator `fleet_control` 200 in 0.10 s, audited `read` |
 
 Two malformed probes of mine on the operator door (missing `version`, then a
-bare body) left audit rows 337 and 338. They are harmless and expire with the others.
+bare body) left audit rows 337 and 338. They are harmless; each expires after 7 days once a newer row of the same (`op`, `outcome`) exists.
 
 ## Implementation review
 
