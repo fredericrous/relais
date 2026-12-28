@@ -546,6 +546,8 @@ continued on the existing `prog/` branches.
 
 2026-12-28: folded pearly-fjord (PR #1553, closed; the ticket on origin/main reads closed). Filed hearty-wigwam (remove the pearly-fjord repair worktree once its session ends, `afk`). The three size items the answer names (migrate/mod.rs, actor_denials.rs, the scripts directory) are avian-hawk (open), reused rather than refiled. Its implementation-review findings were fixed before the merge. Nothing in Not yet specified or Out of scope changed.
 
+2026-12-28: folded quirky-kitten (PR #1579, closed; the ticket on origin/main reads closed). Filed snug-cart (cheaper owner read for held branches, the 33 s board read per pass, `afk`), sober-toad (release relais so the installed binary carries the finish owner check, `afk`) and rested-mason (split the over-limit `run_events` and a `read.rs` function, `afk`, warn-only). Nothing in Not yet specified or Out of scope changed.
+
 ## Not yet specified
 
 None.
