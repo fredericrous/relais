@@ -197,7 +197,7 @@ repositories lists every row and changes nothing. After the release: homelab's p
   branch unread, and no green PR waiting today, so nothing `Behind`, `Ready` or `Contained` to show.
 - The same over every repository: 14 min 40 s, exit 1 on one Forgejo timeout (`curl` 28 on the pull request
   list, which the installed pass also met on 2026-12-27). Sampled children were `git cherry`, one per branch.
-- 2026-12-28, after the rebase on main: `cargo test --workspace --no-fail-fast` passed except four signal and timing tests (`programme_cli::a_ctrl_c_during_the_fetch…`, `programme_ids::a_signal_after_the_reservation…`, `programme_file_inbox::a_sigint_stops_a_hung_gh…`, `programme_relaunch::an_interrupt_during_the_wait…`, plus `programme_clear::a_signal_stops_the_waiting_only…`) that failed under load and passed alone; `make plugin`: 652 pass.
+- 2026-12-28, after the rebase on main: `cargo test --workspace --no-fail-fast` passed except five signal and timing tests (`programme_cli::a_ctrl_c_during_the_fetch…`, `programme_ids::a_signal_after_the_reservation…`, `programme_file_inbox::a_sigint_stops_a_hung_gh…`, `programme_relaunch::an_interrupt_during_the_wait…`, `programme_clear::a_signal_stops_the_waiting_only…`) that failed under load and passed alone; `make plugin`: 652 pass.
 
 ## Decision log
 

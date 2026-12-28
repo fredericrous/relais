@@ -79,4 +79,4 @@ Why the others lost: "rebase nothing while another PR has a round" starves the p
 
 A PR whose changes another open PR already contains (same target, not a draft, no `held:`, not a fork, no `merge-after:` cycle) is class `Contained(<n>)`: listed, step `Wait`, never rebased, rerun or sent to a model; once the other merges it reads `InBase`. The pass never closes it (ADR-0023).
 
-Test: three green PRs behind a moving base give 3 merges and 3 rebases in at most 7 passes. Full workspace suite: all pass except four signal and timing tests (ctrl-c, SIGINT and interrupt tests in `it`, `programme_clear`, `programme_relaunch`) that failed under load and passed alone; `make plugin` 652 pass. After release, check homelab pushes per merge in `events.jsonl` (expected at most 2).
+Test: three green PRs behind a moving base give 3 merges and 3 rebases in at most 7 passes. Full workspace suite: all pass except five signal and timing tests (ctrl-c, SIGINT and interrupt tests in `it`, `programme_clear`, `programme_relaunch`) that failed under load and passed alone; `make plugin` 652 pass. After release, check homelab pushes per merge in `events.jsonl` (expected at most 2).
