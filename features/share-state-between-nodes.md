@@ -45,7 +45,8 @@ code:
 
 ## Rules
 
-- A build with no shared-state client refuses an `external` selection with exit 3 and one stderr line, and never falls back to the node's own state.
+- Under `external`, a build with no shared-state client refuses each command that goes through the shared state with exit 3 and one stderr line, and never falls back to the node's own state.
+- `greenlift doctor` reports that missing client as a failing finding.
 - `greenlift hook` still exits 0 under that refusal: it updates the local claims and says that the shared ones were skipped.
 - Under `local` no ticket is left to a peer or refused for one: each step answers that the node decides and changes nothing shared.
 - A ticket whose row names a session another node launched does not start here, even once its hold has lapsed or been released.
@@ -72,7 +73,7 @@ code:
 
 `fake.rs` and `fake_fleet.rs` are that in-memory primary. They are built only for tests and under the `conformance` feature, so no shipped command reaches them.
 
-The one stop and the one daily ceiling (`shared_state/switch.rs`), and what the programme commands print, are in `work-programme-tickets`. `docs/shared-state.md` has the full contract.
+The one stop and the one daily ceiling (`shared_state/switch.rs`), the deadline and the warning of a launch's hand-over, and what the programme commands print, are in `work-programme-tickets`. `docs/shared-state.md` has the full contract.
 
 After, per Scenario (the source of `depends_on`):
 
