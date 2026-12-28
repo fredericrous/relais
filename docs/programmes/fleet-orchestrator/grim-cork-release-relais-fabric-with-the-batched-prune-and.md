@@ -1,0 +1,34 @@
++++
+type = "task"
+mode = "afk"
+status = "open"
+blocked_by = []
+repos = ["relais-fabric", "homelab"]
++++
+# Release relais-fabric with the batched prune and pin relais-primary to it
+
+## Question
+
+The batched prune (ample-crate, relais-fabric PR #27, merged `899d34f`) is on
+relais-fabric main but not released, so the homelab `relais-primary`
+deployment still runs the one-statement prune. Cut the next relais-fabric
+release that carries it, and pin the homelab `relais-primary` deployment to
+that release, as dark-cliff did with homelab #2602.
+
+## Look at
+
+- ample-crate's Resolution ("Live. Not released") and its plan
+  `docs/plans/2026-12-28-prune-in-bounded-batches.md` in relais-fabric.
+- dark-cliff's Resolution, for the release and pin steps it took.
+- The `tag-release` skill: commit, check HEAD advanced, then tag, then
+  verify the published artifact.
+
+## Answer looks like
+
+- A relais-fabric release tag, after `899d34f`, whose CI publish is read as
+  `conclusion` `success`.
+- The homelab `relais-primary` deployment runs that release's image, and its
+  pod is ready. Recorded as a homelab PR merged on green.
+
+## Resolution
+
