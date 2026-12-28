@@ -38,7 +38,8 @@ decided-by: agent (ADR-0080); reopen: set status = "open" in this file.
   beats, day spend, seats, intents, refusals, holders' sweeps.
 - **What stays.** The newest row of each (`op`, `outcome`) pair, whatever its age, and
   the lease audit (`acquire`, `renew`, `release`, `resume`, `write_fleet_row`) of any
-  resource that has a `ticket` or `event` lease; dark-cliff's prune keeps owning those.
+  resource that has a `ticket` or `event` lease. dark-cliff's prune drops only that of
+  folded tickets, in programmes past 1 MB; event audit stays.
 - **No reader loses an answer.** The kill switch and the ceiling (`fleet_control`), spend
   (`fleet_spend`, `task_spend`) and `resume` (`lease`) never read `audit`. The rule is in
   [shared-state](../../shared-state.md).
