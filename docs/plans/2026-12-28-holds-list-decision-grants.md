@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/agents-many-nodes/zen-flask-holds-view-lists-decision-grants
 repos: [homelab, relais]
 adrs: []
@@ -60,8 +60,8 @@ The public trait types get a `decision` hold kind, the in-memory primary (`FakeS
 
 ## Phases
 
-- [ ] Phase 1 — relais, the kind and the view: `crates/greenlift/src/shared_state/types.rs`, `crates/greenlift/src/shared_state/fake.rs`, `crates/greenlift/src/shared_state/fake_fleet.rs`, `crates/greenlift/src/shared_state/local.rs`, `crates/greenlift/src/shared_state/mod.rs`, `crates/greenlift/src/shared_state/conformance.rs`, `crates/greenlift/src/coordinator/seats/settle_queue.rs`, `crates/greenlift/src/cli/programme/holders.rs`, `docs/shared-state.md`, and a release-note fragment under `changes/` that says the new `ResourceId` and `HoldKind` variants break exhaustive matches
-- [ ] Phase 2 — homelab, the ticket's Resolution in `docs/programmes/agents-many-nodes/zen-flask-holds-view-lists-decision-grants.md` (adds `relais` to its `repos`)
+- [x] Phase 1 — relais, the kind and the view: `crates/greenlift/src/shared_state/types.rs`, `crates/greenlift/src/shared_state/fake.rs`, `crates/greenlift/src/shared_state/fake_fleet.rs`, `crates/greenlift/src/shared_state/local.rs`, `crates/greenlift/src/shared_state/mod.rs`, `crates/greenlift/src/shared_state/conformance.rs`, `crates/greenlift/src/coordinator/seats/settle_queue.rs`, `crates/greenlift/src/cli/programme/holders.rs`, `docs/shared-state.md`, and a release-note fragment under `changes/` that says the new `ResourceId` and `HoldKind` variants break exhaustive matches
+- [ ] Phase 2 (recorded in homelab's plan of the same name) — homelab, the ticket's Resolution in `docs/programmes/agents-many-nodes/zen-flask-holds-view-lists-decision-grants.md` (adds `relais` to its `repos`)
 
 ## Verification
 
@@ -70,7 +70,27 @@ The public trait types get a `decision` hold kind, the in-memory primary (`FakeS
 
 ## Decision log
 
+- 2026-12-28 — `ResourceId::Decision` holds a `RunId`, not the `String` of Behaviour (code review, rust): it serializes the same and is what `release_decision` takes. decided-by: agent (ADR-0080).
+- 2026-12-28 — Phase 1 also edits `features/work-programme-tickets.md` (implementation review).
 - 2026-12-28 — The fabric half is a follow-up, not part of this ticket: it needs a tag bump another open ticket owns. decided-by: agent (ADR-0080).
+
+## Observed
+
+| Check | Expected | Actual |
+| --- | --- | --- |
+| `cargo test -p greenlift --features conformance --lib shared_state` | pass, new tests included | ok, 53 passed, 0 failed |
+| `cargo test -p greenlift --features conformance --bin greenlift holders` | pass, the decision row in text and JSON | ok, 13 passed, 0 failed |
+| `cargo clippy --all-targets --all-features -- -D warnings` | clean | ok |
+
+The new tests include `the_decision_list_check_fails_an_implementation_that_lists_none` and `a_primary_that_cannot_list_holds_passes_the_decision_list_check`.
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes twice; feature map and clock doc fixed; 109k+76k, 113 s.
+- backend, unix (sonnet): approve, no finding; 78k, 83k.
+- lang:rust: approve-with-changes, both fixed (`RunId`, imports), delta approve; 72k+25k.
+- tui: approve-with-changes, `deliberate: rows are documented as tab-separated`, delta approve; 60k+23k.
+- deliberate: wording, after the Delta — one doc-comment line in `conformance.rs` is not re-wrapped.
 
 ## Full reviews (reference)
 
