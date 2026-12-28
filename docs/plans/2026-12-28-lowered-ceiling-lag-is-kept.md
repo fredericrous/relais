@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/tonal-pier-a-node-lowering-its-ceiling-mid-tick-can-run-a-w
 repos: [relais]
 adrs: []
@@ -126,5 +126,15 @@ Revert the pull request: text and one test.
   launched in that pass keeps its model until it ends. It needs a change of ceiling
   between two reads and never touches the trip. Closing it needs a second read of the
   record or a call to the primary under the lock. decided-by: agent (ADR-0080)
+- 2026-12-28 — the shipped help replaces item 4's quote: "A tick already running on this
+  node may still use the old ceiling once. The next tick corrects the budget step; nothing
+  to do." `-h` wraps the option's first paragraph by hand, as `--ceiling-micros` does.
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes on the delta; clippy result and closed status recorded, the help quote corrected in the Decision log.
+- backend: approve on the delta; 2 low fixed (SPEC sentence order, a `holds-until:` line).
+- lang:rust, unix: approve on the delta; the help wrapped at 80 columns, pinned by a test.
+- tui: approve on the delta; 1 medium and 2 low fixed (wrapping, plainer wording).
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=7c031d8d562d -->
