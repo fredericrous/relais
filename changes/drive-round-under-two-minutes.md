@@ -1,1 +1,0 @@
-A `relais programme drive --all` round takes a third of the time it did: repositories are ordered side by side, the capacity of the maps and the CI reads of `main` are asked several at once, `main`'s CI verdict is read once a round, and git is asked fewer times. The lines a round prints, and their order, are the same.

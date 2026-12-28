@@ -8,6 +8,32 @@ missing here.
 
 ## Unreleased
 
+## v0.128.0
+
+A `relais programme drive --all` round takes a third of the time it did: repositories are ordered side by side, the capacity of the maps and the CI reads of `main` are asked several at once, `main`'s CI verdict is read once a round, and git is asked fewer times. The lines a round prints, and their order, are the same.
+
+A ticket hand-over that the shared primary does not answer within 5 s no longer leaves a row naming a session that never ran. `programme launch` stops the call, withdraws what it may already have sent and prints one `was abandoned` warning; when the primary answers neither, the warning says the row may still name the session until this node starts the ticket again.
+
+`greenlift orchestrator start --help` now says what `--ceiling-micros` does: on a shared primary, raising the ceiling resets every node's budget step, this node's at once and each other node's at its next tick. A node on subscription spend resets only for a raise made without `--every-day`, and a node on its own state is unaffected by another node's raise.
+
+`greenlift orchestrator start --help` says that a tick already running on the node may still use the old ceiling once after `--every-day` changes it, and that the next tick corrects the budget step.
+
+A run refused because the task grant's budget on the shared primary does not cover
+its reservation now says so, and tells you to ask the primary's operator to
+register the grant again with a larger budget, or to wait for open reservations to
+settle. A run-budget refusal now gives one remedy: raise `per_run_micros` and
+start a new run, or wait for outstanding reservations to settle.
+After upgrading, run `greenlift coordinator stop`: a coordinator started by the
+older version keeps sending the old texts.
+
+When a grant's budget is used up, what a running dispatch spent is booked to the shared counter at the next reconcile tick. Before, the settle was refused for as long as the dispatch kept its seat, so the counter read short until then.
+
+`greenlift programme holders` can show live decision grants, as rows of kind `decision`. Upgrade every node before a primary reports one: an older greenlift cannot decode the kind.
+A primary that does not yet list decision grants shows none even with `complete: true`, so an absent `decision` row does not prove that no grant is held.
+For implementers of the shared state: the new `ResourceId::Decision` and `HoldKind::Decision` variants break exhaustive matches, and `conformance::a_primary_lists_decision_grants` checks the listing.
+
+The drive no longer starts a `finish` run on a branch a session holds. It reads `greenbelay board` when it reserves the run's place and again before the start, and starts the run only when the branch's owner is gone; a live or unknown owner leaves the event pending, takes no place and is said once a day. The run claims the branch with `greenbelay owner claim` before any work and ends with `HELD wait` when it cannot.
+
 ## v0.127.0
 
 A ticket can now be held on another ticket, in any repository under the root, with `held_on = ["<repo>:<slug>/<id>"]`: it becomes ready by itself on the pass after that ticket closes. Every hold now has a review-by day (`held_until`, else 7 days after the hold was committed). Past it, or at once for a `held: person: …` reason, the ticket stands as needing a decision instead of staying held in silence. `frontier` and `show` name the file to edit, and the drive pages it once with its reason and its branch's unmerged work.
