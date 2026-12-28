@@ -318,7 +318,8 @@ One pass, under the programme's drive lock (a busy lock skips the pass):
   gate's reason; the same head is retried after an hour) and the worktree stays;
 - at most every 10 minutes it starts `greenlift programme stranded` detached,
   which finishes what gone sessions left in every driven repository (push,
-  open the PR, rerun cancelled checks, rebase, merge a reviewed green PR) and
+  open the PR, rerun cancelled checks, rebase, merge a reviewed green PR; one
+  green PR of a repository at a time, in its turn of the merge line) and
   holds with one page what it must not touch (ADR-0023); red, conflicting or
   unreviewed work becomes an `ended` or `finish` event, taken before a new
   ticket starts;

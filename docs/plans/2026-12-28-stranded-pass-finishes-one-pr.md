@@ -130,7 +130,7 @@ and prints its existing `mv` line; the new one reads the old file, and leaves th
 
 ## Phases
 
-- [ ] Phase 1 — the turn and the one-PR rule:
+- [x] Phase 1 — the turn and the one-PR rule:
   `crates/greenlift-programme/src/programme/stranded/turn.rs`,
   `crates/greenlift-programme/src/programme/stranded/pass.rs`,
   `crates/greenlift-programme/src/programme/stranded/pass/tests.rs`,
@@ -138,7 +138,7 @@ and prints its existing `mv` line; the new one reads the old file, and leaves th
   `crates/greenlift-programme/src/programme/stranded/ledger.rs`,
   `crates/greenlift/src/cli/programme/stranded/repository.rs`,
   `crates/greenlift/src/cli/programme/stranded/listing.rs`
-- [ ] Phase 2 — the contained class:
+- [x] Phase 2 — the contained class:
   `crates/greenlift-programme/src/programme/stranded.rs`,
   `crates/greenlift-programme/src/programme/stranded/tests.rs`,
   `crates/greenlift-programme/src/programme/stranded/probe.rs`,
@@ -186,5 +186,29 @@ Real git origin and clones; the forge, `greengate` and the turn script are stubs
 By hand, before the push: `greenlift programme stranded --dry-run --json` built from this tree over the real
 repositories lists every row and changes nothing. After the release: homelab's pushes per merge in
 `events.jsonl`, expected at most 2 (122 for 5 today).
+
+## Observed
+
+2026-12-28, on the committed tree:
+
+- `cargo test -p greenlift-programme stranded`: 115 passed. The three-PR test gives 3 merges and 3 rebases,
+  and every row of the table above has a test. Command-line tests of the pass: 11 passed.
+- `greenlift programme stranded --dry-run --json --root ~/Developer/Perso --repo homelab`: exit 0, no
+  branch unread, and no green PR waiting today, so nothing `Behind`, `Ready` or `Contained` to show.
+- The same over every repository: 14 min 40 s, exit 1 on one Forgejo timeout (`curl` 28 on the pull request
+  list, which the installed pass also met on 2026-12-27). Sampled children were `git cherry`, one per branch.
+- Not run here: the full test suite and the plugin tests (run `run-663b51a3f4717-164e3` ended on its time budget).
+
+## Decision log
+
+- 2026-12-28: a wait of 3 h for the turn or the merge counts as a failed step (`queued_since` in the ledger),
+  because `ship` 75 no longer does and nothing else would end it (code review, backend).
+- 2026-12-28: under the disk floor a `Behind` PR gives up being in flight, so a `Ready` one can merge.
+
+## Implementation review
+
+- Round 1: implementation-review, backend, lang:rust and unix all approve-with-changes (179k, 84k, 76k, 82k tokens).
+- Fixed: the output parameter, the wildcard on `Class`, unbounded waits, the disk floor, a busy `leave`, the module doc, names, words.
+- deliberate: no event when a PR stops being in flight; its own row already says red, held or failed (backend #3).
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=18aa1f0c5755 -->

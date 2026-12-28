@@ -319,26 +319,60 @@ pub fn rerun(actor: &Actor<'_>, branch: &Branch, ledger: &mut Repository) -> Res
     Ok(())
 }
 
+/// What a rebase in turn came to.
+pub struct Landing {
+    /// The new head.
+    pub landed: Result<String, Halt>,
+    /// Why the merge line could not be read, each time it could not.
+    pub unread: Vec<Unread>,
+}
+
 /// Rebases a green branch onto the fetched base in a throwaway worktree and
-/// lands it on its own branch, in its turn of the merge line; the new head.
-/// `record` stores the rebase before the push, so that a pass killed once
-/// origin took it keeps the inherited review.
+/// lands it on its own branch, in its turn of the merge line. `record` stores
+/// the rebase before the push, so that a pass killed once origin took it keeps
+/// the inherited review.
 pub fn rebase_and_land(
     actor: &Actor<'_>,
     branch: &Branch,
     record: &mut dyn FnMut(Rebased) -> Result<(), Halt>,
-    unread: &mut Vec<Unread>,
-) -> Result<String, Halt> {
-    actor.still_free(branch)?;
-    let number = branch.pr.as_ref().map(|(number, _)| *number);
-    if let Some(number) = number {
-        match turn::take(actor.checkout(), number) {
-            Turn::Held | Turn::NoLine => {}
-            Turn::Waiting(line) => return Err(Halt::Queued(line)),
-            Turn::Foreign(line) => return Err(Halt::Refused(line)),
-            Turn::Unreadable(why) => unread.push(why),
-        }
+) -> Landing {
+    let halted = |halt: Halt| Landing {
+        landed: Err(halt),
+        unread: Vec::new(),
+    };
+    if let Err(halt) = actor.still_free(branch) {
+        return halted(halt);
     }
+    let number = branch.pr.as_ref().map(|(number, _)| *number);
+    let asked = number.map(|number| turn::take(actor.checkout(), number));
+    let unread = match asked {
+        None | Some(Turn::Held | Turn::NoLine) => None,
+        Some(Turn::Waiting(line)) => return halted(Halt::Queued(line)),
+        Some(Turn::Foreign(line)) => return halted(Halt::Refused(line)),
+        Some(Turn::Unreadable(why)) => Some(why),
+    };
+    let landed = rebase_apart(actor, branch, record);
+    // A land runs for much of a place's life: renew it. A lost turn only
+    // means `greengate ship` waits for it.
+    let renewed = number
+        .filter(|_| landed.is_ok())
+        .map(|number| turn::take(actor.checkout(), number));
+    let unrenewed = match renewed {
+        None | Some(Turn::Held | Turn::NoLine | Turn::Waiting(_) | Turn::Foreign(_)) => None,
+        Some(Turn::Unreadable(why)) => Some(why),
+    };
+    Landing {
+        landed,
+        unread: unread.into_iter().chain(unrenewed).collect(),
+    }
+}
+
+/// The rebase and its land, in a throwaway worktree; the new head.
+fn rebase_apart(
+    actor: &Actor<'_>,
+    branch: &Branch,
+    record: &mut dyn FnMut(Rebased) -> Result<(), Halt>,
+) -> Result<String, Halt> {
     let base = actor.fetch_base()?;
     let patch = patch_id(actor.runner, actor.repo_dir, &base, &branch.head);
     let path = actor.throwaway(&branch.name)?;
@@ -360,15 +394,7 @@ pub fn rebase_and_land(
     actor.discard(&path);
     let delete = ["branch", "-D", &salvage];
     let _ = actor.git(actor.repo_dir, &delete, PROBE_WALL); // the next sweep retries
-    let new_head = landed?;
-    // A land runs for much of a place's life: renew it. A lost turn only
-    // means `greengate ship` waits for it.
-    if let Some(number) = number {
-        if let Turn::Unreadable(why) = turn::take(actor.checkout(), number) {
-            unread.push(why);
-        }
-    }
-    Ok(new_head)
+    landed
 }
 
 fn rebase_in(

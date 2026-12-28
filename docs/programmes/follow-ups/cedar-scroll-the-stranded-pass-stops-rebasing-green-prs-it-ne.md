@@ -76,12 +76,9 @@ how the pass treats a PR that another open PR already contains.
   `closing_the_terminal_ends_the_viewer_within_a_second`
   (`crates/greenlift/tests/programme_graph_tty.rs`), a 1 s limit in code this change does not touch.
   Attempt 2 ran out of its 60 min in the last check, the plugin tests, with every earlier check passed.
-- **On top of the candidate:** `containing` asks git about open PRs only (it asked about every PR
-  ever made), and `turn` no longer depends on `act` (the child-cycles gate refused the cycle).
-- **Observed:** 111 stranded tests of `greenlift-programme` pass, the three-PR one with 3 merges and
-  3 rebases, and every pre-commit check but the test suite, which this mode skips. Not run on this
-  tree: the full suite, the plugin tests, the plan's `--dry-run --json` by hand.
-- **Next:** a `verify` run or the full suite on this tree; Phase 3 (the pass's line in
-  `claude-plugin/skills/programme/SKILL.md`, a `changes/` fragment, the Resolution and
-  `status = "closed"` here); the dry run; the implementation review with backend, lang:rust and unix;
-  the pull request.
+- **On top of the candidate:** the fixes of the first implementation review, listed in the plan, and
+  the words of Phase 3 (the skill, the feature file, the `changes/` fragment).
+- **Observed:** in the plan's Observed section. Not run on this tree: the full suite and the plugin
+  tests.
+- **Next:** the full suite and the plugin tests, or a `verify` run; the Resolution and
+  `status = "closed"` here; the review of that last tree; the pull request.

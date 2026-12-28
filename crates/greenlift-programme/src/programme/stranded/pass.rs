@@ -1,5 +1,6 @@
-//! One repository's pass: at most one step per branch, oldest head first,
-//! within the bounds of a pass. The caller probes, holds the lock, stores the
+//! One repository's pass: at most one step per branch, within the bounds of a
+//! pass. The pull request in flight goes first, then those ready to merge,
+//! then the oldest head. The caller probes, holds the lock, stores the
 //! ledger and appends the events.
 
 use std::cmp::Reverse;
@@ -20,6 +21,9 @@ const MAX_MERGES: usize = 1;
 /// How long a PR in flight may wait on one head for its checks or for the
 /// forge to judge it: the line's own limit on holding a turn.
 const IN_FLIGHT_WAIT_SECS: i64 = 2 * 60 * 60;
+/// How long it may wait for its turn or its merge before the wait counts as a
+/// failed step and the next one goes: where merge-when-green stops too.
+const QUEUED_LIMIT_SECS: i64 = 3 * 60 * 60;
 
 /// How the pass is to run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -150,7 +154,27 @@ fn keeps_place(branch: &Branch) -> bool {
     match branch.class {
         Class::Behind | Class::Ready | Class::CancelledChecks => true,
         Class::Waiting(WaitFor::Checks) | Class::Unknown(_) => fresh,
-        _ => false,
+        Class::LiveOwner
+        | Class::UnknownOwner
+        | Class::Unpushed
+        | Class::UnpushedDiverged
+        | Class::UnpushedAfterMerge
+        | Class::Held(_)
+        | Class::InBase
+        | Class::Waiting(WaitFor::MergeAfter | WaitFor::Draft)
+        | Class::WaitedTooLong(_)
+        | Class::Contained(_)
+        | Class::TicketOpen
+        | Class::ClosedUnmerged
+        | Class::PlanActive
+        | Class::NoPr
+        | Class::MergedWithMore
+        | Class::CancelledAgain
+        | Class::RedChecks
+        | Class::Conflicting
+        | Class::Unreviewed
+        | Class::BackingOff(_)
+        | Class::FailedTwice(_) => false,
     }
 }
 
@@ -204,7 +228,25 @@ impl Pass<'_, '_> {
             return Ok(());
         }
         self.ledger.in_flight = number;
+        self.ledger.queued_since = None;
         (self.hooks.persist)(self.ledger)
+    }
+
+    /// The one in flight waits for `why`: past the limit that is a failed
+    /// step, so a line or a merge that never comes holds no other for good.
+    fn queued(&mut self, branch: &Branch, step: Step, why: String) -> Result<Outcome, LedgerError> {
+        let now = self.actor.now;
+        let since = *self.ledger.queued_since.get_or_insert(now);
+        let outcome = if now.saturating_sub(since) < QUEUED_LIMIT_SECS {
+            Outcome::Queued(why)
+        } else {
+            let hours = QUEUED_LIMIT_SECS / 3600;
+            let why = format!("still waiting after {hours} h: {why}");
+            self.ledger.step_failed(&branch.head, step, &why, now);
+            Outcome::Failed(why)
+        };
+        (self.hooks.persist)(self.ledger)?;
+        Ok(outcome)
     }
 
     /// `number` stops being in flight and leaves the line. A pass ended by
@@ -272,11 +314,15 @@ impl Pass<'_, '_> {
 
     /// Runs a step that acts, if the bounds leave it a place.
     fn act(&mut self, branch: &Branch, step: Step) -> Result<Outcome, LedgerError> {
+        let number = number_of(branch);
         let floor = step == Step::RebaseAndLand && !self.options.rebase_allowed;
+        // No room for its rebase: one that needs none may go.
+        if let Some(stuck) = number.filter(|_| floor && self.in_flight == number) {
+            self.release(stuck)?;
+        }
         if floor || self.places.of(step).is_some_and(|free| *free == 0) {
             return Ok(Outcome::Deferred);
         }
-        let number = number_of(branch);
         let finishes = matches!(step, Step::RebaseAndLand | Step::Merge);
         let outcome = if self.options.dry_run {
             Outcome::WouldDo
@@ -347,15 +393,14 @@ impl Pass<'_, '_> {
                         Halt::Failed(why)
                     })
                 };
-                let mut unread = Vec::new();
-                let landed = act::rebase_and_land(actor, branch, &mut record, &mut unread);
-                for why in unread {
+                let landing = act::rebase_and_land(actor, branch, &mut record);
+                for why in landing.unread {
                     self.note(why);
                 }
                 if let Some(error) = lost {
                     return Err(error);
                 }
-                landed.map(|head| Ran { head, ..judged })
+                landing.landed.map(|head| Ran { head, ..judged })
             }
             Step::OpenPr => act::open_pr(actor, branch).map(|(number, _)| Ran {
                 pr: Some(number),
@@ -371,6 +416,7 @@ impl Pass<'_, '_> {
         let now = self.actor.now;
         let outcome = match self.run_step(branch, step)? {
             Ok(ran) => {
+                self.ledger.queued_since = None;
                 // The step is done either way: the caller reports a lost line.
                 if let Some(event) = step.event() {
                     let _ = self.emit(event, branch, ran, None);
@@ -380,7 +426,7 @@ impl Pass<'_, '_> {
             Err(Halt::Refused(why)) => return Ok(Outcome::Refused(why)),
             Err(Halt::Unsafe(why)) => return Ok(Outcome::Unsafe(why)),
             Err(Halt::NotYet(_)) => return Ok(Outcome::Nothing),
-            Err(Halt::Queued(why)) => return Ok(Outcome::Queued(why)),
+            Err(Halt::Queued(why)) => return self.queued(branch, step, why),
             Err(Halt::Failed(why)) => {
                 self.ledger.step_failed(&branch.head, step, &why, now);
                 Outcome::Failed(why)

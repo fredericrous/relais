@@ -55,7 +55,8 @@ struct Line<'a> {
 /// The command that shows the ref of `base`.
 fn show_ref(checkout: Checkout<'_>, base: &str) -> String {
     let dir = shell_quote(&checkout.dir.display().to_string());
-    format!("git -C {dir} ls-remote origin refs/merge-turn/{base}")
+    let line = shell_quote(&format!("refs/merge-turn/{base}"));
+    format!("git -C {dir} ls-remote origin {line}")
 }
 
 impl<'a> Line<'a> {
@@ -147,7 +148,11 @@ impl<'a> Line<'a> {
 
 /// The script's answer, which it prints last on stdout.
 fn answer(out: &Out) -> String {
-    plain(out.stdout.trim().lines().last().unwrap_or_default())
+    out.stdout
+        .trim()
+        .lines()
+        .last()
+        .map_or_else(|| format!("merge_turn.py exit {}", out.code), plain)
 }
 
 /// Joins the line for `number`, or renews its place; never waits.
@@ -177,7 +182,8 @@ pub fn leave(checkout: Checkout<'_>, number: u64) -> Option<Unread> {
     };
     match line.call("leave", number, &[]) {
         // 10: the place is another worktree's, so there is none of ours.
-        Ok(out) if matches!(out.code, 0 | 10) => None,
+        // 75: the ref is busy, and the place expires by itself.
+        Ok(out) if matches!(out.code, 0 | 10 | 75) => None,
         Ok(out) => Some(line.unread(&out)),
         Err(unread) => Some(unread),
     }

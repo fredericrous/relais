@@ -126,6 +126,10 @@ pub struct Repository {
     /// The pull request the pass is finishing, from its rebase to its merge.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub in_flight: Option<u64>,
+    /// Since when the one in flight has waited for its turn or its merge, over
+    /// the passes in a row that answered so (Unix seconds).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queued_since: Option<i64>,
     #[serde(deserialize_with = "nullable")]
     pub last_success: Option<i64>,
     pub consecutive_failures: u32,

@@ -318,12 +318,15 @@ Branches older than 14 days are not read.
         ] {
             assert!(listed.contains(wanted), "{wanted}: {listed}");
         }
-        let value = json(&rows);
-        assert_eq!(value[0]["outcome"], "queued");
-        assert_eq!(value[0]["outcome_detail"], "waiting: #9 holds the turn");
-        assert_eq!(value[1]["outcome"], "deferred");
-        assert_eq!(value[1]["outcome_detail"], "finishing #4");
-        assert_eq!(value[2]["class"], "contained");
+        let listed_json = json(&rows);
+        assert_eq!(listed_json[0]["outcome"], "queued");
+        assert_eq!(
+            listed_json[0]["outcome_detail"],
+            "waiting: #9 holds the turn"
+        );
+        assert_eq!(listed_json[1]["outcome"], "deferred");
+        assert_eq!(listed_json[1]["outcome_detail"], "finishing #4");
+        assert_eq!(listed_json[2]["class"], "contained");
     }
 
     #[test]
