@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/quirky-kitten-a-finish-run-asks-for-the-owner-again-before-it
 repos: [relais]
 adrs: []
@@ -117,7 +117,7 @@ drive started a run on it, and both worked on one PR.
   a second claim there → exit 3.
 
 Observed, 2026-12-28:
-- tests: `cargo test -p greenlift --bins cli::programme::drive` → 241 passed;
+- tests: `cargo test -p greenlift --bins cli::programme::drive` → 242 passed;
   `--test programme_drive finish_run` (real binary, fake `greenbelay` on PATH,
   real claim store) → live claim: `live (ticket claim)`; released: `would run
   finish prog/p/t9`; board exit 7: `unknown (greenbelay board exit 7: …)`.
@@ -131,6 +131,12 @@ Observed, 2026-12-28:
   session claims → `claimed worktree`.
 
 ## Outcome
+
+## Implementation review
+- implementation-review: approve; 4 findings and 3 Delta findings fixed; 135k/97 s, 61k/52 s, 34k/26 s.
+- backend: approve; 5 findings and 1 Delta finding fixed; 93k/140 s, 33k/20 s, 24k/26 s.
+- lang:rust: approve; 2 fixed; `MapReads::board`'s unused argument deliberate: spares the fakes setup; 69k, 33k.
+- unix: approve; 3 fixed; a claim-error warning each pass deliberate: a broken store must show; 88k, 24k, 17k.
 
 ## Full reviews (reference)
 

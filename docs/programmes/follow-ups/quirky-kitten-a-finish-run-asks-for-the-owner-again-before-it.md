@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -49,3 +49,14 @@ Seen on 2026-12-28, homelab #2646 (`docs/fold-stocky-scroll`):
   start: no run starts. The same entry with the owner still gone: it starts.
 
 ## Resolution
+
+gist: a `finish` run starts only when its branch's owner, asked again just before, is gone; the run then claims the branch.
+
+The drive asks `judge_owner()` (board, session records, ticket claim) when it
+reserves the run's place and again before the start. A live or unknown owner
+leaves the event pending: no place, no attempt, one line a day naming the
+session, the ticket claim or the cause. The run holds the branch by its
+brief's first step, `greenbelay owner claim`, not by a claim of the drive's: a
+claim names a session and its worktree, and the drive has neither. A refused
+claim ends the run `HELD wait`, which the tick runs again. Plan:
+`docs/plans/2026-12-28-finish-run-asks-owner.md`.
