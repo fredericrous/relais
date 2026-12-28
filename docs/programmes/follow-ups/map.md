@@ -412,6 +412,12 @@ ticket here until it is resolved or moved into a programme of its own.
   The live checkout's move is f291, already open.
 - [blue-quartz](blue-quartz-host-slot-record-names-the-check.md) (2026-12-26, closed, #1389): a relais job's host slot row names its check (`clippy`, `setup: make toolchain`, `holdout`) where it read `amont@<hash>`; the hash stays in relais's own labels, and nothing that reads the slot directory needs it. An unnamed command's first plain argument reaching the slot directory is the trade-off the plan's Decision log accepted; a profile avoids it by declaring a `name`. Decided by agent (ADR-0080). No leftovers were filed.
 - [polite-pebble](polite-pebble-programme-watch-tests-collide-under-nextest.md) (2026-12-26, closed, #1390): the two `programme_watch` tests failed under nextest because each `pgrep -f` probe matched another test process's arguments. The probe's pattern now carries the pid, and every session id holds it; the file's tests fail rather than skip when `pgrep` does not work. CI's test step stays on `cargo test`: nextest's measured gain is about 30 s of 5.5 min, and a move would be its own change. Decided by agent (ADR-0080). The `actor_denials.rs` size item is obtuse-gull (open), reused rather than filed.
+- 2026-12-28, filed from fleet-orchestrator unbent-moth's answer: the primary's
+  name resolves on the Mac after its next restart
+  ([elite-peach](elite-peach-relais-primary-resolves-on-the-mac-after-a-resta.md))
+  and away from the home network
+  ([supple-button](supple-button-relais-primary-resolves-on-the-mac-away-from-hom.md),
+  hitl: the Mac on another network).
 
 ## Handoff
 
