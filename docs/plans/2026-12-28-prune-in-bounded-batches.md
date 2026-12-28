@@ -162,7 +162,7 @@ suite, the unit test and the gate were run again on it.
 | new test, batched prune | exit 0, `1 passed`, more than 10 reads (asserted), at least one read dropped exactly 100 records |
 | new test, cost | 5 runs of the prune suite: `14 passed` each, 10.8 to 14.9 s per run; the whole suite bounds the new test, far inside the gate's 8 min idle and 1 h total limits |
 | new test, main's prune | throwaway worktree, main's `prune.rs`: exit 101, `read 1 rolled back after 1.43s: 3355991 bytes`; the 57014 line is in libtest's captured output on stdout, not on stderr (0 lines there) |
-| query plans, once | 1,000 x 1,000 backlog plus 1,000,000 newer rows of 1,000 other resources: the probe is an `Index Scan Backward using audit_resource`, the size scan an `Index Scan using audit_resource` per resource, the delete `audit_pkey`; 6 reads of 115 to 147 ms each (size scan 77 to 94 ms), 124 to 176 ms after `ANALYZE`; the first read's EXPLAIN of a cold table took 918 ms |
+| query plans, once | 1,000 x 1,000 backlog plus 1,000,000 newer rows of 1,000 other resources: the probe is an `Index Scan Backward using audit_resource`, the size scan an `Index Scan using audit_resource` per resource, the delete `audit_pkey`; 6 reads of 115 to 147 ms each (size scan 77 to 94 ms), 124 to 176 ms after `ANALYZE`; the first read after the insert, on a cold table: its size scan's EXPLAIN took 918 ms, and that read committed (`prunes=1`) |
 | early stop | same backlog, without the newer rows, three-sum restored: all 6 reads fail on 57014, `prunes=0`. The early stop is needed |
 | prune suite | on `b932e41ea`: `14 passed` in 9.25 s, and the unit test `a_full_audit_batch_says_its_records_wait_for_a_later_read` passes (`--lib`) |
 | gate | the relais-fabric commit gate passed on `f0b26f493` and on `b932e41ea` (26 checks each) |
@@ -172,5 +172,6 @@ suite, the unit test and the gate were run again on it.
 - implementation-review (opus): approve-with-changes, then Delta approve-with-changes; the log line fixed, the plan text fixed here (gate limits, results on `b932e41ea`); deliberate: the reviewed Behaviour keeps the planned wording, the Decision log states the new line. 51k + 32k, 67 s + 31 s.
 - backend (sonnet): approve-with-changes, then Delta approve; the log line fixed; stale statistics checked by hand (the `older` select is a bitmap scan of `audit_resource`). 34k + 17k, 51 s + 7 s.
 - lang:rust (sonnet): approve-with-changes, then Delta approve; `Pruned::records` became `Option<u64>`, decided once. 29k + 13k, 26 s + 5 s.
+- implementation-review, relais tree (opus): approve-with-changes, then Delta approve-with-changes; the Resolution's cold read, batch wording and read bound fixed; the plan's cold-read row made exact here. 82k + 89k, 27 s + 15 s.
 
 <!-- panel: repos=relais,relais-fabric adds= reviewers=backend,lang:rust,tui,unix body-sha=276ecdcbfe02 -->
