@@ -21,6 +21,13 @@ The same release also carries famed-cup's lock around the migrations
 first check whether `fabric.8` was already built from #31; if it was, the
 release needs the next number.
 
+It also carries square-torch's expiry of ticketless audit (relais-fabric
+PR #33, migration `0012` adding index `audit_kind` on `audit (op, outcome)`),
+added by square-torch's fold on 2026-12-28. Building that index briefly
+blocks audit inserts: before the roll, check that the live `audit` table is
+still small (the plan recorded about 240 rows) and that no audit write is
+left open.
+
 ## Look at
 
 - ample-crate's Resolution ("Live. Not released") and its plan
