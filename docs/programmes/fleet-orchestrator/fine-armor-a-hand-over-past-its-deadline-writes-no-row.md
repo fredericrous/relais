@@ -29,7 +29,8 @@ names the unstarted session, and the pass prints a warning.
 
 gist: A hand-over past its deadline is withdrawn, so no row names the unstarted session; when the primary does not answer the withdrawal either, the launch's warning says the row may still name it.
 
-The launch that stops waiting raises a flag the call reads before each change it makes, then withdraws:
+The launch that stops waiting raises a flag the call reads before it releases the driver's lease,
+claims for the session and writes the row, then withdraws:
 it claims the ticket again for the same session, which raises the epoch and makes a write
 already sent stale, clears the row if it names the session, and releases. One
 `was abandoned` warning says what is left: a failed release, that the hold lasts until it
