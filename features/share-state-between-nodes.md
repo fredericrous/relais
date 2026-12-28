@@ -45,7 +45,7 @@ code:
 
 ## Rules
 
-- Under `external`, a build with no shared-state client refuses each command that goes through the shared state with exit 3 and one stderr line, and never falls back to the node's own state.
+- Under `external`, a build with no shared-state client refuses each command that goes through the shared state with exit 3 and a stderr line that names the fix, and never falls back to the node's own state.
 - `greenlift doctor` reports that missing client as a failing finding.
 - `greenlift hook` still exits 0 under that refusal: it updates the local claims and says that the shared ones were skipped.
 - Under `local` no ticket is left to a peer or refused for one: each step answers that the node decides and changes nothing shared.
