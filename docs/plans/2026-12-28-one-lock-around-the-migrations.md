@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/famed-cup-the-primary-s-containers-take-one-lock-around-th
 repos: [relais, relais-fabric]
 adrs: [ADR-0122]
@@ -63,9 +63,9 @@ container waits instead of failing.
 
 - [x] Phase 1 (relais): this plan
   (`docs/plans/2026-12-28-one-lock-around-the-migrations.md`).
-- [ ] Phase 2 (relais-fabric): `crates/primary/src/lib.rs`,
+- [x] Phase 2 (relais-fabric): `crates/primary/src/lib.rs`,
   `crates/primary/tests/signals.rs` and `README.md`, as under Behaviour.
-- [ ] Phase 3 (relais): the Resolution in
+- [x] Phase 3 (relais): the Resolution in
   `docs/programmes/fleet-orchestrator/famed-cup-the-primary-s-containers-take-one-lock-around-th.md`.
 
 ## Behaviour
@@ -141,6 +141,40 @@ table of versions this schema does not need.
   the session, and new containers wait and restart until then. The remedy is to
   `pg_terminate_backend` the pid that holds the `advisory` row in `pg_locks`.
 
+- 2026-12-28: while it waits, a start sets `client_connection_check_interval`
+  to 5 s, or a killed waiter's session stays queued on the server and each
+  liveness restart adds one (implementation review); a second test,
+  `a_start_killed_while_it_waits_leaves_no_session_in_the_queue`, covers it. decided-by: agent (ADR-0080).
+
+## Verification results
+
+All on 2026-12-28, on a throwaway Postgres 17.
+
+| Check | Observed |
+|---|---|
+| the failure is this race | 40 of 40 double starts: one exits with `schema: db error`; Postgres logs 40 duplicate keys in `pg_type_typname_nsp_index` |
+| the fix closes it | the same loop, new binary: both served 40 of 40, no error in Postgres's log (40 runs, not 200: codex's finding) |
+| new test | passed; the whole `signals` suite 9 passed |
+| new test without the lock | failed: `fewer than 2 sessions ever waited on a lock` (the helper's wording that day; now `after 20 s, … sessions wait on a lock`) |
+| new test, lock given back early | unlock moved above 0010 (backend's round-2 finding): failed on the `locked` assertion |
+| start-up time | two at once until both serve: 0.17 s fresh, 0.11 s existing |
+| a stuck holder | with an unrelated advisory lock held in the same database and the same key held in another, the README's query returned the holder's pid alone; `pg_terminate_backend` on it let the waiter serve |
+| SIGTERM while waiting | exit 143, last lines `waiting for the schema lock` and `signalled (SIGTERM) before serving: exiting` |
+| a waiter killed while the lock is held | its session left the queue within 8 s; without `client_connection_check_interval` it stayed (review finding, both run). The test `a_start_killed_while_it_waits_leaves_no_session_in_the_queue` passes, and fails without the `SET`. The live server (17.10) accepts the setting |
+| the package, conformance | `cargo test --workspace` exit 0, 169 passed, 0 failed, 5 runs of 5; `scripts/conformance.sh` exit 0, every `test result` line `0 failed` |
+| ticket | `relais programme check docs/programmes/fleet-orchestrator` exit 0 |
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes, Delta approve, confirming Delta approve-with-changes (plan results out of date, fixed here). 109k, 90 s.
+- backend (sonnet): approve-with-changes, Delta the same, then approve. Fixed: a killed waiter's queued session, and its test. 75k, 53 s.
+- lang:rust (sonnet): approve-with-changes, Delta approve. Fixed: the rustdoc says `Store::new` can block. 55k, 39 s.
+- tui (sonnet): approve-with-changes, Delta the same, then approve. Fixed: README and waiting line wording. 58k, 38 s.
+
 ## Outcome
+
+`Store::new` holds one session advisory lock around the migrations. Not
+released: the next relais-fabric release carries it. Left to file: that
+release and homelab roll, and `schema: db error`, which names no cause.
 
 <!-- panel: repos=relais,relais-fabric adds= reviewers=backend,lang:rust,tui,unix body-sha=330cc1812c21 -->
