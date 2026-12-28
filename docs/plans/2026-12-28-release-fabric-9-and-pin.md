@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/grim-cork-release-relais-fabric-with-the-batched-prune-and
 repos: [relais, relais-fabric, homelab]
 adrs: []
@@ -82,22 +82,22 @@ therefore `fabric.9`, and it also carries #33.
 
 ## Phases
 
-- [ ] Phase 1 (relais): this plan
+- [x] Phase 1 (relais): this plan
   (`docs/plans/2026-12-28-release-fabric-9-and-pin.md`), as the branch's
   first commit.
-- [ ] Phase 2 (relais-fabric): `FABRIC_N` from `8` to `9` (that file alone),
+- [x] Phase 2 (relais-fabric): `FABRIC_N` from `8` to `9` (that file alone),
   and the pointer plan `docs/plans/2026-12-28-release-fabric-9-and-pin.md`.
   One PR, merged on green. Then the `Build images` run on the merge commit
   is read to `conclusion` `success`, its summary names
   `git tag v0.124.0+fabric.9 created`, and `git ls-remote --tags origin 'v0.124.0+fabric.9'`
   points at the merge commit. If the run fails after pushing either `0.124.0-fabric.9`
   image tag, a rerun makes no git tag: bump `FABRIC_N` to 10 in a new PR and pin that.
-- [ ] Phase 3 (homelab): the two `image:` lines and their comment in
+- [x] Phase 3 (homelab): the two `image:` lines and their comment in
   `kubernetes/homelab/apps/relais-primary/deployment.yaml` move to the new
   digest, and the pointer plan `docs/plans/2026-12-28-release-fabric-9-and-pin.md`.
   One PR, merged on green. Flux reconciles (`flux reconcile kustomization`
   when it lags), and the roll is checked as in Verification.
-- [ ] Phase 4 (relais): the Resolution, `status = "closed"`, in
+- [x] Phase 4 (relais): the Resolution, `status = "closed"`, in
   `docs/programmes/fleet-orchestrator/grim-cork-release-relais-fabric-with-the-batched-prune-and.md`,
   and the verification results in this plan. One PR, merged on green.
 
@@ -149,5 +149,40 @@ the CSV saved before the roll is their only copy made by this plan.
   `v0.125.0`). It already conflicts with main's bumps since its base, and a
   public-version bump is its own release; it stays as it is, out of this
   plan. decided-by: agent (ADR-0080).
+
+## Verification results
+
+Measured on 2026-12-28:
+
+| check | expected | actual |
+|---|---|---|
+| `899d34f` and `59c83c1` ancestors of the merge | both | both, of `76be9c3` |
+| relais-fabric #34 `CI / conformance` | success | success (head `f128671`) |
+| `Build images` on `76be9c3` | `success`, git tag created | run 170802 `success`; `v0.124.0+fabric.9` at `76be9c3` |
+| registry, `0.124.0-fabric.9` = `main-76be9c3` = by digest | one digest | `sha256:71702056…d1daf`, 200 on all three (pull credential) |
+| rollback image `main-4d303ab` | still pullable | 200, `sha256:ce787a87…` |
+| `kubectl kustomize kubernetes/homelab/apps/relais-primary` | 2 image lines, new digest | 2 |
+| before the roll: `audit` size, locks on `audit` | small, none | 257 rows, 0 locks (read twice, the second right before the merge) |
+| before the roll: export | every row | 257 rows, `~/.local/share/relais-primary-audit/2026-12-28-before-fabric-9.csv` |
+| homelab #2672 checks | green | 53 of 53 on `3110e3e`, merged as `e0d0324` |
+| roll | Ready within 5 min | Flux applied 19:42; `2/2` Running 12 s after |
+| logs | `protocol 1` on 8080 and 8081, no `schema: db error` | both; the operator container printed `waiting for the schema lock`, then served |
+| restarts after 10 min | 0 | 0 and 0 at 10 min |
+| `audit_kind` | exists | exists |
+| `lease`, `fleet_row` | not lower than 11, 0 | 11, 0 |
+| expiry | missing rows all > 7 days, count = `expired` lines | 49 missing, youngest 12.9 days; `expired 49 audit rows older than 7 days`; no `pruned` and no `audit expiry failed` line |
+| bearer and operator paths (Codex, carried) | authenticated reads answer | `tick-identity-check.sh` 16 of 16 PASS; operator `fleet_control` 200 in 0.10 s, audited `read` |
+
+Two malformed probes of mine on the operator door (missing `version`, then a
+bare body) left audit rows 337 and 338. They are harmless and expire with the others.
+
+## Implementation review
+
+- relais-fabric `13670648b06e`: implementation-review approve, no finding (28k tokens, 23 s).
+- homelab `cd46e99ee3e3`, `915a2c71f789`, `463e595fb7ed` (two clean rebases on main):
+  implementation-review approve, no finding, each time (27k to 59k tokens, about 24 s);
+  platform approve, no finding, each time (23k to 34k tokens, about 20 s).
+- `3110e3e` has the same tree as `463e595fb7ed`, pushed again because a
+  `yamllint` job failed after 0 s on a runner fault.
 
 <!-- panel: repos=relais,relais-fabric,homelab adds= reviewers=backend,platform body-sha=0680c57d7e10 -->
