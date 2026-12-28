@@ -14,7 +14,9 @@ use crate::programme::watch::roots::shell_quote;
 /// Where the script is when git config names none, under the home directory.
 pub const DEFAULT_SCRIPT: &str = ".claude/skills/merge-when-green/merge_turn.py";
 const SCRIPT_KEY: &str = "greengate.ship.merge-turn";
-const CALL_WALL: Duration = Duration::from_secs(60);
+/// Longer than the script's own 60 s limit on a git call, so the script ends its
+/// git children before the pass kills it.
+const CALL_WALL: Duration = Duration::from_secs(90);
 
 /// The main checkout whose line a call has to do with.
 #[derive(Clone, Copy)]

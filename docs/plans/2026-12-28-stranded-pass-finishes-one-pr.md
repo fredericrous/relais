@@ -87,7 +87,7 @@ PR the pass is finishing (`in_flight`, absent when none).
 `refs/merge-turn/<base>` on origin there is no line, and the pass never creates one.
 It runs in the main checkout, where `ship` runs too, so both are the same owner:
 `python3 <script> take|leave --repo <dir> --base <base> --pr <n>`, with `--wait 0` for `take`, under
-a 60 s limit. Running past it or failing to start counts as a line that cannot be read.
+a 90 s limit (the script's own is 60 s). Running past it or failing to start counts as a line that cannot be read.
 
 | When | Call | Then |
 |---|---|---|
@@ -211,7 +211,8 @@ repositories lists every row and changes nothing. After the release: homelab's p
 - Fixed: the output parameter, the wildcard on `Class`, unbounded waits, the disk floor, a busy `leave`, the module doc, names, words.
 - Delta: lang:rust and unix approve; the two others approve-with-changes. Fixed: another branch's step restarted the 3 h wait.
   Confirming delta (`b12cd185f19c`): the two others approve-with-changes, every earlier finding resolved.
-- **Open** (both, low): no test holds the reset of `queued_since` when the turn is renewed (`pass.rs:272-275`).
+- Fixed after round 2 (code reviews): tests for the `queued_since` reset and a foreign place on renewal; the turn call limit 90 s, over the script's 60 s; the `--help` exit text; the release note's JSON additions.
+- **Carried** (low, filed as follow-ups): `in_flight` and `queued_since` as one `Option<InFlight>` (lang:rust, medium); `turn::leave` returning `Result`; narrower `turn` visibility; one `Branch::pr_number`; Ctrl-C between `take` and the rebase still starts the rebase (unix).
 - deliberate: a pause of the passes counts in the 3 h (backend, low): one failed step backs off an hour, no more.
 - deliberate: no event when a PR stops being in flight; its own row already says red, held or failed (backend #3).
 

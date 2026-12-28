@@ -1081,6 +1081,29 @@ fn checks_running_renew_the_turn_and_after_two_hours_the_next_is_taken() {
 }
 
 #[test]
+fn a_held_renewal_starts_the_wait_clock_again() {
+    let (world, stub, branches) = behind(2);
+    stub.checks.borrow_mut().insert(1, 75);
+    let mut ledger = in_flight(1);
+    ledger.queued_since = Some(NOW - 60 * 60);
+    run_pass(&world, &stub, &mut ledger, &branches);
+    assert_eq!(ledger.in_flight, Some(1));
+    assert_eq!(ledger.queued_since, None);
+}
+
+#[test]
+fn a_renewal_another_worktree_holds_gives_the_pr_up_and_the_next_is_taken() {
+    let (world, stub, branches) = behind(2);
+    stub.checks.borrow_mut().insert(1, 75);
+    stub.takes.borrow_mut().push_back(Ok(10));
+    let mut ledger = in_flight(1);
+    let passed = run_pass(&world, &stub, &mut ledger, &branches);
+    assert!(matches!(passed.row("b1").outcome, Outcome::Refused(_)));
+    assert_eq!(ledger.in_flight, Some(2));
+    assert_eq!(passed.row("b2").outcome, Outcome::Done);
+}
+
+#[test]
 fn a_ready_pr_waits_while_another_is_in_flight() {
     let world = World::new();
     world.line();
