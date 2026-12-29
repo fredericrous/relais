@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 plan-id: p-01MB12HSTDVDBPBQX7CEN51C6A
 branch: prog/fleet-orchestrator/jade-ermine-the-stranded-pass-keeps-its-error-causes
 repos: [relais]
@@ -87,7 +87,7 @@ with `eprintln!`, not `Context::say`, so `--quiet` keeps them.
    `note_cut_at`, so a cut read is never reported as a map's error.
 
 ## Phases
-- [ ] Phase 1 — the five causes and their tests:
+- [x] Phase 1 — the five causes and their tests:
   `crates/greenlift-programme/src/programme/stranded/forge.rs`,
   `crates/greenlift-programme/src/programme/stranded/probe.rs`,
   `crates/greenlift-programme/src/programme/stranded/probe/tests.rs`,
@@ -125,7 +125,22 @@ with `eprintln!`, not `Context::say`, so `--quiet` keeps them.
   branch, on this host, with `--format json` → same exit code and rows as the
   binary built from `main`, run back to back.
 
+## Verification results
+Observed on 2026-12-29 on the rebased tree.
+- Probe, `ReadError` hint and intake tests: `programme::stranded` library tests 121 passed; stranded and intake binary tests 40 passed.
+- `programme_stranded`: 10 passed, the claim-store, `ci wait` 2 and `ci wait` 11/75 cases among them.
+- Fixtures for equivalence: exits 11 and 75 keep class `waiting`, reason `checks pending`, outcome `nothing`, exit 0. No write-mode fixture was added.
+- Live dry run, `--json --repo relais`, `main`'s binary then the branch's: both exit 0, 1578 rows, no difference.
+- `programme_drive`: 96 passed on the first candidate, not rerun after the review fixes. The full suite is CI's.
+
+## Implementation review
+- implementation-review: approve-with-changes, then Delta approve-with-changes; findings 1-3, 6, 7 fixed; its two plan-record mediums fixed here.
+- backend: approve-with-changes (2 test gaps, fixed), then approve. lang:rust: approve-with-changes (5 lows, fixed), then approve.
+- unix: approve-with-changes (`next:` for unrelated failures, fixed), then approve. Round 1: 122k/80k/87k/80k tokens; Delta: 145k/71k/59k/56k.
+
 ## Outcome
+The five causes reach stderr. Not yet done: CI, the pull request and the merge; the run that built it ended `budget_exhausted`.
+No test drives `rows()` for a `ci wait` cause beside an unrelated failure, nor the `merge-after:` `next:` through the binary. The feature `work-programme-tickets` gained no rule for the new lines (review drift).
 
 ## Full reviews (reference)
 Sidecar: each reviewer's findings are in the session transcript and the plan-review ledger.
