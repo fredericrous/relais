@@ -131,9 +131,12 @@ Observed on a `FakeHost` or a `FakeState`; no live pass has printed the line.
 
 ## Implementation review
 
-- implementation-review (opus): approve-with-changes, Delta approve-with-changes; every finding fixed, plan left `active` on purpose; 160k tokens, 125 s.
+- implementation-review (opus): approve-with-changes, Delta approve-with-changes; every finding fixed, plan closed since; 160k tokens, 125 s.
 - code-review-backend (sonnet): approve-with-changes, Delta approve; two tests added, three needless pushes removed; 120k tokens, 124 s.
 - code-review-language, rust (sonnet): approve, Delta approve; 105k tokens, 59 s.
 - code-review-tui (sonnet): approve-with-changes, Delta approve; two texts fixed; 78k tokens, 37 s. deliberate: `; ` stays, each group opens with `N waits:`.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=c1ad97e5cdd3 -->
+- Round after the rebase, with briefs (tree 9db774d6): implementation-review (opus) approve; backend approve; tui approve; rust approve-with-changes.
+- deferred: rust, low — a refused claim or unspawned launcher followed by a signal reads `interrupted`, where Behaviour says `not started`; a `Start::Interrupted` variant would tell them apart.
+- deferred: tui, low — the outside-release suffix can read as one more group; the two budget reasons are worded differently.
