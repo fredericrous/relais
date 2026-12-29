@@ -218,15 +218,26 @@ pub(super) fn plan_globs(layout: &Layout, journal: &Journal) -> (Vec<Step>, Vec<
 }
 
 /// What stops a revert of the `chosen` steps before it touches any.
-pub(super) fn revert_refusals(layout: &Layout, chosen: &[Step]) -> Vec<Refusal> {
+pub(super) fn revert_refusals(layout: &Layout, journal: &Journal, chosen: &[Step]) -> Vec<Refusal> {
     let mut refusals = Vec::new();
     for step in chosen {
         if let Some((old, new)) = dirs(layout, step) {
-            // A greenlift state made again beside relais's, while the step
-            // was unfinished, is not relais's to move back: the revert leaves it.
-            let stray = *step == Step::StateDir && stray::judge(&new) != stray::Found::Kept;
-            if steps::is_real_dir(&old) && steps::is_real_dir(&new) && !stray {
-                refusals.push(both_directories(&old, &new));
+            if steps::is_real_dir(&old) && steps::is_real_dir(&new) {
+                // A greenlift state made beside relais's while the step was
+                // unfinished: migrate sets it aside, there is nothing to revert.
+                let state = journal.entry(&step.name()).map(|entry| entry.state);
+                refusals.push(if stray::still_to_set_aside(step, state, &new).is_some() {
+                    refusal(
+                        format!(
+                            "{} was never moved, and {} beside it holds only what a greenlift run made",
+                            old.display(),
+                            new.display()
+                        ),
+                        "run `greenlift migrate` to finish the step",
+                    )
+                } else {
+                    both_directories(&old, &new)
+                });
             }
         }
         if let Step::DenyAgents(file) = step {

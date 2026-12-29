@@ -829,14 +829,46 @@ fn a_stray_state_spoiled_after_the_plan_fails_before_the_journal() {
 }
 
 #[test]
-fn a_revert_of_an_unfinished_step_leaves_a_stray_state_alone() {
+fn a_revert_of_an_unfinished_step_beside_a_stray_state_points_to_migrate() {
     let w = world();
     stray_state(&w);
     let mut journal = Journal::default();
     journal.set("state-dir", EntryState::Intended, None);
     journal.save(&w.layout.journal).expect("journal");
     let (ended, lines) = w.revert(&["state-dir".to_string()], Mode::Apply);
-    assert_eq!(ended, Ended::Done, "{:?}", lines.err);
+    assert_eq!(ended, Ended::Refused);
+    assert!(
+        lines
+            .err
+            .iter()
+            .any(|line| line.contains("run `greenlift migrate` to finish the step")),
+        "{:?}",
+        lines.err
+    );
+    assert!(
+        !lines.err.iter().any(|line| line.contains("ln -s")),
+        "{:?}",
+        lines.err
+    );
     assert!(steps::is_real_dir(&w.layout.old_state));
     assert!(w.layout.new_state.join("drive").is_dir());
+}
+
+/// The recheck before the journal names a lock a run took since the plan.
+#[test]
+fn a_lock_taken_after_the_plan_fails_the_set_aside_naming_it() {
+    let w = world();
+    let new = stray_state(&w);
+    let lock = new.join("drive/0a380a6b1639-follow-ups.lock");
+    let _held = greenlift_core::procs::LockFile::try_acquire(&lock)
+        .expect("lock")
+        .expect("free");
+    let mut lines = Lines::default();
+    let error = set_aside(&w.layout, &Step::StateDir, &mut lines).expect_err("held");
+    assert!(
+        error.to_string().contains("a greenlift run still holds"),
+        "{error}"
+    );
+    assert!(steps::is_real_dir(&new));
+    assert!(!w.layout.journal.exists());
 }

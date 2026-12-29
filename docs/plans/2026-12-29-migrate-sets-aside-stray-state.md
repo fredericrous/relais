@@ -112,7 +112,7 @@ Then `make check` in the worktree.
 
 ## Implementation review
 
-implementation-review, backend, lang:rust, unix (sonnet): approve-with-changes. Fixed: `doctor` reports a held lock as a wait (not "move that aside first"); the recheck before the journal names a held lock; a `-journal` side file is scratch; a failed set-aside prints no `--revert state-dir` hint; `--revert` of an unfinished step leaves a stray state alone, and skips the live-work check there; the rename error names both paths; the checkpoint on close is documented; tests for each. Left: a busy or unreadable stray ledger refuses as "move it aside" without naming the cause (low).
+implementation-review, backend, lang:rust, unix (sonnet), two rounds. Fixed and tested: `doctor` reports a held lock as a wait, not "move that aside first"; the recheck before the journal names a held lock, and fails on spoiled content with nothing renamed or journalled; a `-journal` side file is scratch; `--revert` of an unfinished step beside a stray state refuses with "run `greenlift migrate` to finish the step" instead of the `ln -s` advice. Fixed without a test: a failed set-aside prints no `--revert state-dir` hint; the rename error names both paths; the ledger function documents the checkpoint on close. Left (low): a busy or unreadable stray ledger refuses as "move it aside" without naming the cause.
 
 ## Full reviews (reference)
 
