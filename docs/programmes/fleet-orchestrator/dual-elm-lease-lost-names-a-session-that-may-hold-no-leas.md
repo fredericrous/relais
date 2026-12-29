@@ -36,5 +36,5 @@ hold no lease. `running_sessions_are_renewed_and_a_lost_lease_is_said_once`
 pins the line. `docs/cli.md` and `docs/shared-state.md` say the same, and the
 second adds that `greenlift programme holders` may list nothing for an unheld
 row. The `next: greenlift programme holders` line is unchanged: a per-case
-`next:` line is left for its own ticket. Plan:
+`next:` line is a leftover of this ticket, not yet filed (the fold files it). Plan:
 [lease lost names the row](../../plans/2026-12-29-lease-lost-names-the-row.md).
