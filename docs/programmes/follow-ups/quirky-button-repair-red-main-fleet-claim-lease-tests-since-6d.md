@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 repairs_main = true
@@ -32,3 +32,18 @@ main, the conclusion read from the push-to-main run, with the cause named.
 
 Filed by the fold of super-window (PR #1638).
 
+## Resolution
+
+gist: three of the four tests expected pre-#1634 behaviour; the fourth caught a regression, where a release gave back a hold its own session had just claimed again.
+
+- **Cause.** #1634 (6d0abbf1e) let a lapsed lease be taken over and made a
+  release resume a lapsed hold before giving it back.
+  `resume` also accepts an older epoch of the same holder, so a re-claim during
+  the give-back was released too.
+- **Product.** `give_back_as_held` (`shared_state/tick.rs`) reads the row
+  before resuming and releases only a hold resumed at its own epoch.
+- **Tests.** Three in `fleet_claim.rs` now follow the takeover rules; one new
+  test covers a re-claim made just before the resume. `fleet_claim` 27 passed,
+  `fleet_takeover` 6 passed.
+- **Why #1634 merged with them red.** Not established here: its pull request
+  checks show the test jobs skipped.
