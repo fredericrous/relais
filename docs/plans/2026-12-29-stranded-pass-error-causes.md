@@ -130,16 +130,18 @@ with `eprintln!`, not `Context::say`, so `--quiet` keeps them.
 
 ## Verification results
 Observed on 2026-12-29 on the rebased tree.
-- Probe, `ReadError` hint and intake tests: `programme::stranded` library tests 121 passed; stranded and intake binary tests 40 passed.
+- Probe, `ReadError` hint and intake tests: `programme::stranded` library tests 121 passed; stranded and intake binary tests 41 passed.
 - `programme_stranded`: 10 passed, the claim-store, `ci wait` 2 and `ci wait` 11/75 cases among them.
 - Fixtures for equivalence: exits 11 and 75 keep class `waiting`, reason `checks pending`, outcome `nothing`, exit 0. No write-mode fixture was added.
 - Live dry run, `--json --repo relais`, `main`'s binary then the branch's: both exit 0, 1578 rows, no difference.
-- `programme_drive` and `programme_stranded`, rerun after the rebase onto `4c8e55160a`: passed. The full suite is CI's.
+- After the last review fix, `cargo test -p greenlift --test programme_drive --test programme_stranded`: 96 passed and 10 passed, 0 failed. The full suite is CI's.
 
 ## Implementation review
-- implementation-review: approve-with-changes, then Delta approve-with-changes; findings 1-3, 6, 7 fixed; its two plan-record mediums fixed here.
-- backend: approve-with-changes (2 test gaps, fixed), then approve. lang:rust: approve-with-changes (5 lows, fixed), then approve.
-- unix: approve-with-changes (`next:` for unrelated failures, fixed), then approve. Round 1: 122k/80k/87k/80k tokens; Delta: 145k/71k/59k/56k.
+- Before the handoff: every seat ended approve or approve-with-changes, findings fixed.
+- implementation-review on the rebased tree: approve-with-changes (3), then Delta approve-with-changes (1 low, plan text, corrected); 173k/103s, 69k/28s.
+- backend: approve-with-changes (test gap, fixed), then approve; 91k/64s, 51k/20s.
+- lang:rust: approve-with-changes, then approve; `deliberate:` CheckRead struct is the plan's; 81k/55s, 50k/15s.
+- unix: approve; 71k/86s.
 
 ## Outcome
 The five causes reach stderr. The run that built it ended `budget_exhausted`; its candidate was completed by hand.
