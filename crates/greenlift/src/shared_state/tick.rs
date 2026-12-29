@@ -621,7 +621,8 @@ pub enum Renewal {
 
 /// Keep the lease of a session found running: resume it, or claim a row
 /// nobody holds, and write the record when the row lacks it. A write that
-/// fails keeps the hold, and the next renewal writes it.
+/// fails keeps the hold, and the next renewal writes it. When the row names
+/// another node's session, the lease goes back before [`Renewal::Lost`].
 pub fn renew(
     state: &dyn SharedState,
     ticket: &TicketRef,
@@ -637,6 +638,7 @@ pub fn renew(
             if let Some(theirs) =
                 launched_elsewhere(row, node).filter(|launch| launch.session != session)
             {
+                give_back_lease(state, &lease);
                 return Ok(Renewal::Lost {
                     holder: Principal::operator(theirs.session),
                 });

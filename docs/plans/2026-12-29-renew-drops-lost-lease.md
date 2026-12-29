@@ -65,7 +65,7 @@ back.
 
 ## Phases
 
-- [ ] Phase 1 — tests first, then the give-back before `Lost` on the resumed
+- [x] Phase 1 — tests first, then the give-back before `Lost` on the resumed
   path: `crates/greenlift/tests/fleet_claim.rs`,
   `crates/greenlift/src/shared_state/tick.rs`,
   `changes/renew-drops-lost-lease.md`,
@@ -83,13 +83,17 @@ back.
   `Node::claim`, which gives the grant back on another node's row), the row
   shows `mac-t1`'s hold, `renew` for `mac-t1` → `Lost` naming
   `homelab-t1`, no hold, record unchanged; the same after the hold lapsed →
-  pending
-- Phase 1, the test before the fix → it fails on the kept hold → pending
+  observed for both; `renew` for `homelab-t1` then answers `Claimed`
+- Phase 1, the test before the fix → it fails on the kept hold → observed:
+  `resumed-live: Some(RowHold { holder: … "mac-t1" …})`, 15 others pass
 - Phase 1, failed give-back: the resumed-path setup, then
   `set_releases_fail(Some(..))`, `renew` for `mac-t1` → `Ok(Lost)` naming
-  `homelab-t1`, hold still there, record unchanged → pending
+  `homelab-t1`, hold still there, record unchanged → observed, on two
+  renewals in a row
 - Phase 1, lapsed peer: `homelab` launches `t1`, 31 minutes pass, `renew` for
-  `mac-t1` → `Lost` naming `homelab-t1`, no hold, record unchanged → pending
-- Command: `cargo test -p greenlift --test fleet_claim` → all pass → pending
+  `mac-t1` → `Lost` naming `homelab-t1`, no hold, record unchanged → observed; without
+  the claim path's give-back the test fails
+- Command: `cargo test -p greenlift --test fleet_claim` → all pass → observed
+  with `--features conformance`: 16 passed
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=148202cbd419 -->

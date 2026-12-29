@@ -16,7 +16,7 @@ use greenlift::shared_state::tick::{
 };
 use greenlift::shared_state::{
     FleetRow, Launched, LocalState, NodeBeat, Principal, Shared, SharedState, SharedStateError,
-    TicketClaim, TicketGrant, UtcDay,
+    TicketAnswer, TicketClaim, TicketGrant, TicketRequest, UtcDay, WrittenRecord,
 };
 use greenlift_core::test_support::{temp_dir, TempDir};
 use greenlift_programme::programme::claim::{ClaimKey, Contest, Store, Taken};
@@ -490,6 +490,93 @@ fn a_renewal_takes_a_row_whose_other_holder_lapsed() {
     assert_eq!(taken.hold.expect("held").holder, Principal::operator("new"));
     let record = taken.written.expect("written").record;
     assert_eq!(record.session.as_deref(), Some("new"));
+}
+
+/// `t1`, launched by `homelab` and given back, then held by `mac-t1`. The
+/// claim is the raw one: `node::claim_ticket` gives it back on such a row.
+fn held_on_the_peers_row(test: &str) -> (FakeState, WrittenRecord) {
+    let state = FakeState::new();
+    let cluster = Node::cluster(test, 1);
+    let on_cluster = cluster.tick(&state, &[ticket("t1")]).expect("cluster");
+    assert_eq!(ids(&on_cluster), ["t1"]);
+    let t1 = shared("t1");
+    let done = release(&state, &t1, "homelab", "homelab-t1", RowChange::Keep);
+    assert_eq!(done.expect("released"), Release::Released);
+    let claimed = state.claim_ticket(&TicketRequest {
+        repo_key: t1.repo_key,
+        slug: t1.slug,
+        id: t1.id,
+        holder: Principal::operator("mac-t1"),
+        contest: Contest::Refuse,
+    });
+    let claimed = claimed.expect("answered");
+    assert!(matches!(claimed, TicketAnswer::Granted(_)), "{claimed:?}");
+    let before = row(&state, "t1");
+    assert_eq!(
+        before.hold.expect("held").holder,
+        Principal::operator("mac-t1")
+    );
+    (state, before.written.expect("written"))
+}
+
+fn renew_on_mac(state: &FakeState) -> Renewal {
+    renew(state, &shared("t1"), "mac", "mac-t1", Launched::Tick).expect("answered")
+}
+
+fn lost_to_the_peer() -> Renewal {
+    Renewal::Lost {
+        holder: Principal::operator("homelab-t1"),
+    }
+}
+
+#[test]
+fn a_renewal_lost_to_the_peers_row_gives_back_the_lease_it_resumed() {
+    for (test, waited) in [("resumed-live", 0), ("resumed-lapsed", PAST_THE_HOLD)] {
+        let (state, record) = held_on_the_peers_row(test);
+        state.advance(waited);
+        assert_eq!(renew_on_mac(&state), lost_to_the_peer(), "{test}");
+        let after = row(&state, "t1");
+        assert!(after.hold.is_none(), "{test}: {:?}", after.hold);
+        assert_eq!(after.written, Some(record), "{test}");
+        let peer = renew(
+            &state,
+            &shared("t1"),
+            "homelab",
+            "homelab-t1",
+            Launched::Tick,
+        );
+        assert_eq!(peer.expect("answered"), Renewal::Claimed, "{test}");
+    }
+}
+
+#[test]
+fn a_lost_renewal_whose_give_back_fails_still_says_lost() {
+    let (state, record) = held_on_the_peers_row("give-back-fails");
+    state.set_releases_fail(Some("no release"));
+    // The second renewal resumes the kept hold and tries again.
+    for _ in 0..2 {
+        assert_eq!(renew_on_mac(&state), lost_to_the_peer());
+        let after = row(&state, "t1");
+        assert_eq!(
+            after.hold.expect("kept").holder,
+            Principal::operator("mac-t1")
+        );
+        assert_eq!(after.written, Some(record.clone()));
+    }
+}
+
+#[test]
+fn a_renewal_on_the_peers_lapsed_row_is_lost_and_holds_nothing() {
+    let state = FakeState::new();
+    let cluster = Node::cluster("peer-lapsed", 1);
+    let on_cluster = cluster.tick(&state, &[ticket("t1")]).expect("cluster");
+    assert_eq!(ids(&on_cluster), ["t1"]);
+    let record = row(&state, "t1").written;
+    state.advance(PAST_THE_HOLD);
+    assert_eq!(renew_on_mac(&state), lost_to_the_peer());
+    let after = row(&state, "t1");
+    assert!(after.hold.is_none(), "{:?}", after.hold);
+    assert_eq!(after.written, record);
 }
 
 #[test]
