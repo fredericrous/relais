@@ -635,8 +635,10 @@ pub fn release(
 /// claimed it again, and that hold is left alone. The row is read before any
 /// resume, which would extend the newer hold, and only a hold resumed at the
 /// same epoch is given back. A claim landing between that read and the resume
-/// is refused too, but may have its expiry extended. Lapsed or taken, there is
-/// nothing of the session's to give back.
+/// is refused too, but may have its expiry extended. A hold that lapsed with no
+/// taker is resumed and given back; once taken or released, there is nothing to
+/// give back. A row read or a resume that fails is the error, and leaves a
+/// lapsed hold as it is.
 fn give_back_as_held(
     state: &dyn SharedState,
     ticket: &TicketRef,
@@ -660,7 +662,9 @@ fn give_back_as_held(
                     release_hold(state, &live)?;
                     return Ok(Release::Released);
                 }
-                Ok(_) | Err(_) => {}
+                Ok(_) | Err(SharedStateError::LeaseLost { .. }) => {}
+                // The hold was not given back: the caller says so.
+                Err(error) => return Err(error),
             }
             if claimed_again(state, ticket, session, token.epoch)? {
                 Err(lost)

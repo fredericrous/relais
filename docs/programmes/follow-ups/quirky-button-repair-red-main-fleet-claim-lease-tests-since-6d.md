@@ -41,9 +41,12 @@ gist: three of the four tests expected pre-#1634 behaviour; the fourth caught a 
   `resume` also accepts an older epoch of the same holder, so a re-claim during
   the give-back was released too.
 - **Product.** `give_back_as_held` (`shared_state/tick.rs`) reads the row
-  before resuming and releases only a hold resumed at its own epoch.
-- **Tests.** Three in `fleet_claim.rs` now follow the takeover rules; one new
-  test covers a re-claim made just before the resume. `fleet_claim` 27 passed,
+  before resuming and releases only a hold resumed at its own epoch. A resume
+  that fails is now the release's error, so the caller warns (it read as
+  "not held" before; found by the implementation review).
+- **Tests.** Three in `fleet_claim.rs` now follow the takeover rules; two new
+  tests cover a re-claim made just before the resume and a failing resume.
+  `fleet_claim` 28 passed,
   `fleet_takeover` 6 passed.
 - **Why #1634 merged with them red.** Not established here: its pull request
   checks show the test jobs skipped.

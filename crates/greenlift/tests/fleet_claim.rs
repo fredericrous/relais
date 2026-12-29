@@ -866,6 +866,20 @@ fn a_hold_claimed_again_before_the_resume_is_an_error() {
     assert_eq!(hold.holder, Principal::operator("mac-t1"));
 }
 
+#[test]
+fn a_give_back_whose_resume_fails_is_that_error() {
+    let state = held_by_the_mac("resume-fails");
+    state.advance(PAST_THE_HOLD);
+    let before = row(&state, "t1");
+    state.set_resumes_fail(Some("no resume today"));
+    let answer = give_back_of_the_mac(&state);
+    assert!(
+        matches!(answer, Err(SharedStateError::Refused { .. })),
+        "{answer:?}"
+    );
+    assert_eq!(row(&state, "t1"), before);
+}
+
 /// The holder's own claim raises the epoch without losing the hold.
 fn claim_again_as_the_mac(state: &FakeState) {
     let request = TicketRequest {

@@ -305,7 +305,9 @@ Diagnostics go to stderr, so `--format json` stays one document.
   give-back fails, the hold lasts one more lease. A hold the same session
   claimed again since the row was read is left as it is and the release is
   refused as lost; a claim landing between the row read that follows that
-  refusal and the resume is refused too, but may have its expiry extended.
+  refusal and the resume is refused too, but may have its expiry extended. When
+  that read or the resume fails, the release fails with its error and a lapsed
+  hold is left as it is.
 - **Failed cluster start.** The day is written on the row and its session
   cleared before the lease is released, when the launcher cannot be spawned and
   when no actor started; a later pass writes it if that write failed. The

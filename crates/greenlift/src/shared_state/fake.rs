@@ -92,6 +92,7 @@ pub(super) struct Inner {
     claims_refused: Option<String>,
     /// When set, every release is refused with this reason (a test knob).
     releases_fail: Option<String>,
+    resumes_fail: Option<String>,
     /// Run once, after the next ticket release (a test knob).
     after_release: Option<Interposed>,
     /// Each run once, outside the lock (test knobs): before the next resume,
@@ -186,6 +187,12 @@ impl FakeState {
     /// so a test sees what a release that fails after a local refusal does.
     pub fn set_releases_fail(&self, reason: Option<&str>) {
         self.lock().releases_fail = reason.map(str::to_string);
+    }
+
+    /// Refuse (`Some(reason)`) or allow (`None`) every resume from now on,
+    /// while the rows still read.
+    pub fn set_resumes_fail(&self, reason: Option<&str>) {
+        self.lock().resumes_fail = reason.map(str::to_string);
     }
 
     /// Refuse (`Some(reason)`) or allow (`None`) every settle from now on,
@@ -856,6 +863,9 @@ impl SharedState for FakeState {
 
     fn resume(&self, lease: &LeaseToken) -> Result<Shared<LeaseToken>, SharedStateError> {
         self.interpose(|inner| inner.before_resume.take());
+        if let Some(reason) = self.lock().resumes_fail.clone() {
+            return Err(SharedStateError::Refused { reason });
+        }
         self.resume_hold(lease)
     }
 
