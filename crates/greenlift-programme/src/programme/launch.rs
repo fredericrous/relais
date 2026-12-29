@@ -804,4 +804,17 @@ the push guards recognise the ticket only by it.",
         assert!(disk_full(b"write failed: No space left on device"));
         assert!(!disk_full(b"rate limited"));
     }
+
+    #[test]
+    fn an_answer_counts_without_a_report_line_but_not_from_an_error_or_another_session() {
+        let read = |is_error: bool, session: &str| {
+            let body = format!(
+                r#"{{"type":"result","is_error":{is_error},"session_id":"{session}","result":"PR 7"}}"#
+            );
+            read_result(body.as_bytes(), "s1").answered()
+        };
+        assert!(read(false, "s1"));
+        assert!(!read(true, "s1"));
+        assert!(!read(false, "s2"));
+    }
 }

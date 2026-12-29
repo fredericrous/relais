@@ -503,6 +503,26 @@ fn a_fold_whose_ticket_runs_or_is_claimed_is_kept() {
 }
 
 #[test]
+fn a_session_named_fold_is_kept_while_its_ticket_is_claimed() {
+    let f = fx("lossless-fold-session");
+    let path = fold_tree(&f, "t1-0123abcd-fold");
+    let refspec = "HEAD:refs/heads/prog/p/t1-0123abcd-fold";
+    sh(&path, &["push", "origin", refspec]);
+    let done = pass_full(
+        &f,
+        &[],
+        &[],
+        true,
+        Effects::Write,
+        now(),
+        &Stub::default(),
+        &|id| id != "t1",
+    );
+    kept_because(&done, "its ticket runs or is claimed");
+    assert!(path.exists());
+}
+
+#[test]
 fn an_ended_tree_with_only_junk_is_cleaned_and_removed() {
     let tree = fx("lossless-junk");
     let path = pushed_tree(&tree, "t1");

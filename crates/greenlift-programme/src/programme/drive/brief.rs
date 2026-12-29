@@ -703,7 +703,7 @@ mod tests {
 
     fn done() -> Event {
         Event {
-            key: "s1".into(),
+            key: "0123abcd-ef".into(),
             kind: EventKind::Done,
             ticket: Some("t1".into()),
             detail: "DONE 1".into(),
@@ -714,8 +714,8 @@ mod tests {
     fn a_done_brief_takes_up_the_pr_and_worktree_of_its_one_branch() {
         let text = said(&done());
         for part in [
-            "`prog/p/t1-s1-fold`",
-            "--state all --head prog/p/t1-s1-fold",
+            "`prog/p/t1-0123abcd-fold`",
+            "--state all --head prog/p/t1-0123abcd-fold",
             "Open: merge origin/main into the branch, never rebasing pushed commits",
             "`git worktree prune`",
             "Merged: fold only what origin/main still lacks",
