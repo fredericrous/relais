@@ -40,8 +40,7 @@ in the pass and its children together.
 - No change to the wall's value, the printed line or the fail-closed rule.
 
 ## Code review
-- relais: backend, lang:rust, unix (tui left out: one error line, no terminal
-  output changes)
+- relais: backend, lang:rust, unix (tui left out: only one error line changes)
 
 ## Behaviour
 - A pass that could not read a checkout's origin (timed out, or left unread by
