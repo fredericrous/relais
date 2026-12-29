@@ -619,7 +619,7 @@ fn state_words(state: NodeState) -> String {
 
 /// `text` in lines of at most `width` characters, broken between words; a
 /// word longer than a line is broken inside.
-pub(super) fn wrap(text: &str, width: usize) -> Vec<String> {
+pub fn wrap(text: &str, width: usize) -> Vec<String> {
     let width = width.max(1);
     let mut lines: Vec<String> = Vec::new();
     let mut line = String::new();

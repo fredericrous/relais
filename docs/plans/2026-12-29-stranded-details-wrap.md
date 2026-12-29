@@ -57,7 +57,7 @@ written.
 
 ## Phases
 
-- [ ] Phase 1 — wrap the details, with a test:
+- [x] Phase 1 — wrap the details, with a test:
   `crates/greenlift/src/cli/programme/stranded/listing.rs`,
   `crates/greenlift-map/src/paint.rs`,
   `changes/stranded-details-wrap.md`
@@ -75,12 +75,15 @@ written.
 - Exact-text test in `listing.rs`: rows whose reasons are long, hold a word
   over 80 characters, a multi-byte character and a newline, one detail of
   exactly 74 characters holding a multi-byte character and one of 75 → the
-  expected listing, detail lines at most 80 characters → (observed)
+  expected listing, detail lines at most 80 characters → passes; 5 of 5 listing tests
 - `json_has_every_row_and_its_outcome` passes unedited, and the new test reads
-  the same long reason unbroken in `json` → (observed)
+  the same long reason unbroken in `json` → both pass
 - The built binary's `programme stranded --dry-run` on this host → no detail
-  line over 80 columns, and at least one six-space continuation line; if no live reason is over 74 characters, recorded as not exercised on this host → (observed)
+  line over 80 columns, and at least one six-space continuation line; if no live reason is over 74 characters, recorded as not exercised on this host → with `--repo relais`: exit 0, 45 lines, 11 continuation lines, no detail line over 80. The run over every repository did not end within 580 s on this loaded host and printed nothing
 
 ## Outcome
+
+The details of `programme stranded` wrap within 80 columns. A long path or link in
+a reason is broken across lines; `--json` holds it whole.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=2d9e16a1754b -->

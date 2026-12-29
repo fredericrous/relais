@@ -2,10 +2,14 @@
 
 use std::collections::BTreeMap;
 
+use greenlift_map::wrap;
 use greenlift_programme::programme::stranded::pass::Outcome;
 use greenlift_programme::programme::stranded::{Class, Step};
 use greenlift_programme::programme::Effects;
 use serde_json::{json, Value};
+
+/// The columns no line passes but a branch's own.
+const WIDTH: usize = 80;
 
 /// One branch after the pass.
 pub(super) struct Row {
@@ -127,10 +131,24 @@ fn details(row: &Row, header: &str) -> Vec<String> {
     lines
 }
 
+/// One detail within 80 columns, its later lines two columns deeper; a word
+/// longer than a line is broken inside.
+fn detail(text: &str) -> String {
+    const INDENT: &str = "    ";
+    const DEEPER: &str = "      ";
+    wrap(text, WIDTH - DEEPER.len())
+        .iter()
+        .enumerate()
+        .map(|(at, line)| {
+            let indent = if at == 0 { INDENT } else { DEEPER };
+            format!("{indent}{line}\n")
+        })
+        .collect()
+}
+
 /// Joins `items` with `; ` after `lead`, in lines of at most 80 columns, the
 /// later ones indented; the text ends with a period.
 fn wrapped(lead: &str, items: &[String]) -> String {
-    const WIDTH: usize = 80;
     let mut out = String::new();
     let mut line = lead.to_string();
     // The line holds only its indent.
@@ -196,7 +214,7 @@ pub(super) fn text(rows: &[Row], effects: Effects, read: Read) -> String {
                 .map_or_else(String::new, |number| format!(" #{number}"));
             out.push_str(&format!("  {}{pr} {}\n", row.repo, row.branch));
             for line in details(row, &header) {
-                out.push_str(&format!("    {line}\n"));
+                out.push_str(&detail(&line));
             }
         }
     }
@@ -327,6 +345,48 @@ Branches older than 14 days are not read.
         assert_eq!(listed_json[1]["outcome"], "deferred");
         assert_eq!(listed_json[1]["outcome_detail"], "finishing #4");
         assert_eq!(listed_json[2]["class"], "contained");
+    }
+
+    #[test]
+    fn a_long_detail_wraps_at_80_columns_and_json_keeps_it_whole() {
+        let path = format!("/{}", "p".repeat(84));
+        let long = format!(
+            "greengate land refused the push of this branch: the gate `test-selected` \
+             has not run on it\nsee {path} — then land again"
+        );
+        // With `failed: `, 74 characters, one of them of three bytes, then 75.
+        let fits = format!("{}—", "a ".repeat(32) + "b");
+        let over = format!("{fits}c");
+        assert_eq!("failed: ".len() + fits.chars().count(), 74);
+        let rows = [
+            row("a", Some(1), Class::Ready, Outcome::Failed(long.clone())),
+            row("b", Some(2), Class::Ready, Outcome::Failed(fits.clone())),
+            row("c", Some(3), Class::Ready, Outcome::Failed(over)),
+        ];
+        let listed = text(&rows, Effects::Write, Read::Full);
+        let expected = format!(
+            "\
+green, contains the base (3) -> merge
+  greenlift #1 a
+    failed: greengate land refused the push of this branch: the gate
+      `test-selected` has not run on it see
+      /{}
+      {} — then land again
+  greenlift #2 b
+    failed: {fits}
+  greenlift #3 c
+    failed: {}
+      b—c
+stranded: green, contains the base 3.
+Branches older than 14 days are not read.
+",
+            "p".repeat(73),
+            "p".repeat(11),
+            "a ".repeat(32).trim_end(),
+        );
+        assert_eq!(listed, expected);
+        assert!(listed.lines().all(|line| line.chars().count() <= 80));
+        assert_eq!(json(&rows)[0]["outcome_detail"], long);
     }
 
     #[test]
