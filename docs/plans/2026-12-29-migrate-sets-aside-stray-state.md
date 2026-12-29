@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/relais-modularise/deep-prism-find-what-writes-greenlift-state-before-the-migr
 repos: [relais]
 adrs: []
@@ -32,7 +32,7 @@ What the greenlift state directory holds decides what the step does.
 On this machine `~/.local/state/greenlift` exists before any `greenlift
 migrate`, and `migrate` refuses because of it. The writers are named in the
 ticket's Resolution: a starry-garden ticket session ran a binary built in its
-worktree, `target/debug/greenlift programme drive --all --dry-run` (the 30
+worktree, `target/debug/greenlift programme drive --all --dry-run` (the 33
 lock files, 2026-12-26 20:00:53Z) and `target/debug/greenlift doctor` (the
 ledger, schema applied 21:40:06Z). Any binary built from the tree resolves
 `~/.local/state/greenlift` by default (`greenlift-core/src/paths.rs`), so
@@ -50,12 +50,12 @@ leaves, `migrate` sets it aside and goes on; anything else still refuses.
 
 ## Phases
 
-- [ ] Phase 1 — the set-aside: `crates/greenlift/src/migrate/stray.rs` (new),
+- [x] Phase 1 — the set-aside: `crates/greenlift/src/migrate/stray.rs` (new),
   `crates/greenlift/src/migrate/plan.rs`, `crates/greenlift/src/migrate/mod.rs`,
   `crates/greenlift/src/migrate/leftovers.rs`,
   `crates/greenlift-ledger/src/lib.rs`,
   `crates/greenlift/src/migrate/tests.rs`
-- [ ] Phase 2 — the ticket's Resolution, closed:
+- [x] Phase 2 — the ticket's Resolution, closed:
   `docs/programmes/relais-modularise/deep-prism-find-what-writes-greenlift-state-before-the-migr.md`
 
 ## Behaviour
@@ -109,6 +109,10 @@ Then `make check` in the worktree.
 ## Code review
 
 - relais: backend, lang:rust, unix (tui left out: two output lines, no layout; architect left out: one module inside `migrate`, no new seam)
+
+## Implementation review
+
+implementation-review, backend, lang:rust, unix (sonnet): approve-with-changes. Fixed: `doctor` reports a held lock as a wait (not "move that aside first"); the recheck before the journal names a held lock; a `-journal` side file is scratch; a failed set-aside prints no `--revert state-dir` hint; `--revert` of an unfinished step leaves a stray state alone, and skips the live-work check there; the rename error names both paths; the checkpoint on close is documented; tests for each. Left: a busy or unreadable stray ledger refuses as "move it aside" without naming the cause (low).
 
 ## Full reviews (reference)
 
