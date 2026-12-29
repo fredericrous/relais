@@ -575,3 +575,5 @@ None.
   its pack. Filed there as greenspotter follow-up f10, not here.
 - Adding `waits_on` to homelab fair-donkey: a homelab ticket, past this map's
   Destination. Filed in homelab's follow-ups map as alert-guitar, not here.
+
+2026-12-29: folded super-window (PR #1638, closed; the ticket on origin/main reads closed). Its test was a timing flake, made deterministic. Filed quirky-button (fleet_claim lease tests red since 6d0abbf1e, `afk`, `repairs_main`) and candid-pantry (`an_install_path_with_a_space` failed once on Ubuntu, `afk`). sunny-hazel already open/closed, not refiled. Nothing in Not yet specified or Out of scope changed.
