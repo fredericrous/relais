@@ -123,7 +123,7 @@ Observed on a `FakeHost` or a `FakeState`; no live pass has printed the line.
 - The per-ticket causes dropped, as before the change → 8 of these tests fail on
   the single reason → observed
 - Command: `cargo test -p greenlift --bin greenlift cli::programme::drive` → all
-  pass, some tests run → observed: 254 passed
+  pass, some tests run → observed: 266 passed, after the rebase on a2bf0791bf
 - The repository's whole suite in one accepted relais run → not observed: see the
   ticket's Handoff. The plan stays `active` for it.
 
