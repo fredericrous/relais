@@ -48,8 +48,8 @@ sleep before `a`'s read reproduced the same panic locally; with the fix the
 test passes with the sleep in place, and 20 times under load on every core.
 
 The fix (test only): `a` is read before `h1`..`h3` are made, under the
-default wall, and the wall is then 4 s, so `a`'s read time can never make
-the first hung read count as cut short. sunny-hazel (the Windows clippy
+default wall, and the wall is then 4 s, so `a`'s read may take up to 2 s
+before the first hung read counts as cut short. sunny-hazel (the Windows clippy
 `set_origin_reads_wall` never used) is a different cause: its callers are
 all `#[cfg(unix)]`.
 
