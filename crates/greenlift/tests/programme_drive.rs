@@ -4289,8 +4289,8 @@ fn hang_the_origins_of_h(world: &World) {
 /// Three hung checkouts and two `held_on` causes known only by their
 /// repositories' origins: the round's resolutions share one 30 s wall and
 /// ask each checkout once, where each would otherwise wait 30 s again.
-/// No duration is asserted: the call log and the one line hold under any
-/// load, and the unit test
+/// No duration is asserted: the call log and the one line do not depend on
+/// the round's total time, and the unit test
 /// `a_checkout_unseen_once_the_wall_is_spent_is_not_started` holds the sum.
 #[test]
 fn hung_checkouts_cost_one_origin_wall_in_a_round_and_are_named() {

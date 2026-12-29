@@ -71,6 +71,7 @@ wall-clock bounds in this file or in `procs.rs`. No change fragment: tests only.
 
 ## Verification results
 
+- Correction to Decision and Phase 1, as built: the doc comment names one unit test, the one that holds the sum. `hung_origin_reads_share_one_wall_across_resolutions` does not prove that a read gets only what is left of the wall.
 - The test five times under a `yes` load on every core: exit 0, 35-36 s each, load up to 36, no `yes` left.
 - `cargo fmt --check` and `cargo clippy -p greenlift --all-targets -- -D warnings`: clean.
 
