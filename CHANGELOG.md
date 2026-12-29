@@ -23,6 +23,10 @@ With a shared primary, a tick whose running session finds its ticket's row
 naming another node's session now gives its lease back. It used to extend that
 lease on every pass, which kept the other session from renewing.
 
+With a shared primary, a tick whose session lost its ticket to another node no
+longer claims and gives back that row on each later pass. The other node's
+session could renew in that moment and be told `lease lost` once.
+
 `lease lost <slug> <id>` now says `the row names <session>` instead of `held by <session>`: the session it names may be one another node launched that holds no lease, so `greenlift programme holders` can list nothing for the ticket.
 
 `greenlift migrate` no longer refuses a `~/.local/state/greenlift` that a greenlift command made before the migration, when it holds only empty drive locks that no run holds and a ledger with no row beyond its schema. It renames that directory to the first free `~/.local/state/greenlift.before-migrate[-n]`, says so in a `set aside` line (`would set aside` on `--dry-run`), then moves relais's state as before; `--revert` keeps the set-aside copy. A lock a run still holds, an unreadable directory or ledger, or anything else in the directory is still refused, with nothing moved.
