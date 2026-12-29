@@ -478,7 +478,7 @@ fn running_sessions_are_renewed_and_a_lost_lease_is_said_once() {
     assert_eq!(
         tick(),
         [
-            "greenlift: lease lost p t3: held by other; two sessions may be on it",
+            "greenlift: lease lost p t3: the row names other; two sessions may be on it",
             "next: greenlift programme holders",
         ]
     );
