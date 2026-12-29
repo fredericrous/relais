@@ -139,7 +139,7 @@ Observed on 2026-12-29 on the rebased tree.
 - unix: approve-with-changes (`next:` for unrelated failures, fixed), then approve. Round 1: 122k/80k/87k/80k tokens; Delta: 145k/71k/59k/56k.
 
 ## Outcome
-The five causes reach stderr. Not yet done: CI, the pull request and the merge; the run that built it ended `budget_exhausted`.
+The five causes reach stderr. The run that built it ended `budget_exhausted`; its candidate was completed by hand.
 No test drives `rows()` for a `ci wait` cause beside an unrelated failure, nor the `merge-after:` `next:` through the binary. The feature `work-programme-tickets` gained no rule for the new lines (review drift).
 
 ## Full reviews (reference)

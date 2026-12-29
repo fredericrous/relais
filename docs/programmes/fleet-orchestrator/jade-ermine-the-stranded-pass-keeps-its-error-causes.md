@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -32,14 +32,10 @@ unfixed, all in the stranded pass:
 - Each dropped cause above reaches the row's reason or stderr.
 - A test for `driven_slugs`' `None` path.
 
-## Handoff
+## Resolution
 
-2026-12-29, held: run `run-663c68e9972f2-162d4` ended `budget_exhausted` (the
-worker finished, then `pre-commit-cargo-test` used up the run's wall time), and
-a ticket agent whose run is not accepted reports the ticket held. Its candidate
-was completed by hand on this branch.
+gist: the stranded pass keeps each error's cause and prints it on stderr, and `read_again` matches a typed `ReadError`.
 
-- The plan `docs/plans/2026-12-29-stranded-pass-error-causes.md` holds the
-  panel, the implementation review and what was verified.
-- Left: the full test suite (CI), the pull request and its merge, then this
-  ticket's Resolution (`status = "closed"`, `gist:`).
+The five dropped causes reach stderr; classes, steps, exit codes, ledger,
+events and the JSON rows are unchanged. Design, review and verification:
+`docs/plans/2026-12-29-stranded-pass-error-causes.md`.
