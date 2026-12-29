@@ -85,7 +85,7 @@ before it clears the hold, and the warning of the second is lost.
 
 ## Phases
 
-- [ ] Phase 1: tests first, then the fix. The head
+- [x] Phase 1: tests first, then the fix. The head
   `greenlift: warning: could not give back the shared hold` becomes one constant
   that both warnings of `hold.rs` print (`release_state`, "…: <error>", and
   `give_back_shared`, "… of <session>") and the drive looks for (as
@@ -125,34 +125,39 @@ before it clears the hold, and the warning of the second is lost.
 - Phase 1, exit 1: on a `FakeState`, `mac` holds `t1` for the ended `s1` with no
   claim file, and `release` answers exit 1 → after `read_launches` the row still
   holds `s1`, `t1` is still running, and the report has exactly one
-  `could not release t1` line → pending
+  `could not release t1` line → observed
 - Phase 1, exit 0 with the warning, after an unrelated stderr line → the same,
   and the line gives the reason; the fake's stderr is what `give_back_shared`
-  returns on a failing `FakeState`, not a typed copy → pending
+  returns on a failing `FakeState`, not a typed copy → observed
 - Phase 1, exit 0 with the `release_state` warning → the hold stays; with only
-  an unrelated `greenlift: warning: ` line → cleared, no failure → pending
+  an unrelated `greenlift: warning: ` line → cleared, no failure → observed
 - Phase 1, walk: `s1`'s claim file is there at the read, the release deletes it
   and fails the give-back, then a whole pass and its walk → no claim, launch or
   event of `t1`; the next pass, with releases working → the hold is gone and
-  the event of `s1`'s end is made once → pending
+  the event of `s1`'s end is made once → observed
 - Phase 1, lapse: `give_back_shared` fails on successive passes as the clock
   advances → the expiry never moves and no claim, launch or event comes before
-  it; past it the event is made once, the hold not revived → pending
+  it; past it the event is made once, the hold not revived → observed
 - Phase 1, `tick::release` with `Keep` in `fleet_claim.rs`: a refused give-back
   leaves the expiry as it was; a lapsed hold, or one another holder took, →
-  `NotHeld` and the row unchanged; a task's hold stays the task's → pending
+  `NotHeld` and the row unchanged; a task's hold stays the task's → observed
 - Phase 1, no live hold: under a local state, `release` of a claim `s1` holds
   answers exit 1 → one `could not release t1` line, `t1` is not running, and
-  the event of `s1`'s end is made → pending
-- Phase 1, the tests before the fix → they fail on the cleared hold → pending
+  the event of `s1`'s end is made → observed
+- Phase 1, the tests before the fix → they fail on the cleared hold → observed
+  with each half of the fix switched off: 4 drive tests and 4 of `fleet_claim`
+  fail, the others pass
 - Phase 1, the release that works:
   `a_session_that_ended_before_its_renewal_is_released` still passes, and under a
-  task scope the pass's hold is cleared → pending
+  task scope the pass's hold is cleared → observed
 - Command: `cargo test -p greenlift programme::drive` and
-  `cargo test -p greenlift programme::hold` → all pass → pending
+  `cargo test -p greenlift programme::hold` → all pass → observed
 
 ## Outcome
 
-Pending.
+A pass whose release of an ended session failed keeps the live hold, counts the
+ticket as running and says so once; the next pass tries again. A release that
+writes nothing no longer extends the lease. Seen on a `FakeState` only. Built by
+relais run `run-663c51fb34576-618c` (accepted, the full suite included).
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=1cfe9cc098a8 -->

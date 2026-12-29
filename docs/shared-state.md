@@ -263,7 +263,12 @@ Diagnostics go to stderr, so `--format json` stays one document.
   said lost without a claim, so its node's later passes never hold the row while the
   session it names renews. A paused map
   renews nothing. A later pass gives back the hold of an ended session, with or
-  without its claim file.
+  without its claim file. When that release fails (it exits non-zero, does not
+  answer, or exits 0 warning that the hold was not given back), the pass says
+  `could not release <id>: <why>` and keeps the live hold: the ticket counts
+  as running, so nothing is claimed or launched for it and no event is made of
+  the session's end. The next pass tries again, until the release works or the
+  hold lapses.
 - **What may start.** A ticket whose row has a live hold, or names a session
   another node launched (held or not), does not start here. The second is said
   `<slug> <id> is on <node>`, or `is running on <node>` while the hold is live:
@@ -293,7 +298,9 @@ Diagnostics go to stderr, so `--format json` stays one document.
 - **Release.** Every path that deletes a claim file gives the lease back. When
   the primary cannot take it, one warning says the hold ends by itself; when the
   row was to stop naming the session, it also says the ticket stays with this
-  node until this node starts it again.
+  node until this node starts it again. A release that changes nothing on the
+  row does not extend the hold before giving it back, so a failed one does not
+  postpone the lapse, and a lapsed hold is not revived.
 - **Failed cluster start.** The day is written on the row and its session
   cleared before the lease is released, when the launcher cannot be spawned and
   when no actor started; a later pass writes it if that write failed. The

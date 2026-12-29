@@ -758,3 +758,94 @@ fn under_a_local_state_every_rule_changes_nothing() {
         assert_eq!(placement(host, &question, &mut peers), Placement::Here);
     }
 }
+
+/// `mac-t1` holds `t1`, and the clock has moved a little since.
+fn held_by_the_mac(test: &str) -> FakeState {
+    let state = FakeState::new();
+    let mac = Node::mac(test);
+    mac.tick(&state, &[ticket("t1")]).expect("mac");
+    state.advance(60);
+    state
+}
+
+fn give_back_of_the_mac(state: &dyn SharedState) -> Result<Release, SharedStateError> {
+    release(state, &shared("t1"), "mac", "mac-t1", RowChange::Keep)
+}
+
+#[test]
+fn a_refused_give_back_leaves_the_expiry_as_it_was() {
+    let state = held_by_the_mac("refused-keep");
+    let before = row(&state, "t1");
+    state.set_releases_fail(Some("no release today"));
+    let answer = give_back_of_the_mac(&state);
+    assert!(
+        matches!(answer, Err(SharedStateError::Refused { .. })),
+        "{answer:?}"
+    );
+    assert_eq!(row(&state, "t1"), before);
+}
+
+#[test]
+fn a_give_back_of_a_lapsed_hold_is_not_held_and_changes_nothing() {
+    let state = held_by_the_mac("lapsed-keep");
+    state.advance(PAST_THE_HOLD);
+    let before = row(&state, "t1");
+    let answer = give_back_of_the_mac(&state).expect("answered");
+    assert_eq!(answer, Release::NotHeld);
+    assert_eq!(row(&state, "t1"), before);
+}
+
+#[test]
+fn a_hold_taken_under_the_give_back_is_not_held() {
+    let state = held_by_the_mac("taken-keep");
+    state.before_next_release(|state| {
+        state.advance(PAST_THE_HOLD);
+        let request = TicketRequest {
+            repo_key: SHARED_KEY.into(),
+            slug: SLUG.into(),
+            id: "t1".into(),
+            holder: Principal::operator("peer"),
+            contest: Contest::Refuse,
+        };
+        state.claim_ticket(&request).expect("peer");
+    });
+    let answer = give_back_of_the_mac(&state).expect("answered");
+    assert_eq!(answer, Release::NotHeld);
+    let hold = row(&state, "t1").hold.expect("held");
+    assert_eq!(hold.holder, Principal::operator("peer"));
+}
+
+#[test]
+fn a_hold_claimed_again_under_the_give_back_is_an_error() {
+    let state = held_by_the_mac("renewed-keep");
+    state.before_next_release(|state| {
+        // The holder's own claim raises the epoch without losing the hold.
+        let request = TicketRequest {
+            repo_key: SHARED_KEY.into(),
+            slug: SLUG.into(),
+            id: "t1".into(),
+            holder: Principal::operator("mac-t1"),
+            contest: Contest::Refuse,
+        };
+        state.claim_ticket(&request).expect("claimed again");
+    });
+    let answer = give_back_of_the_mac(&state);
+    assert!(
+        matches!(answer, Err(SharedStateError::LeaseLost { .. })),
+        "{answer:?}"
+    );
+    assert!(row(&state, "t1").hold.is_some());
+}
+
+#[test]
+fn a_give_back_under_a_task_scope_leaves_the_hold_to_the_task() {
+    let state = FakeState::new();
+    state.set_task_scope(Some("scope-1"));
+    let renewed = renew(&state, &shared("t1"), "mac", "mac-t1", Launched::Tick);
+    assert_eq!(renewed.expect("claimed"), Renewal::Claimed);
+    state.advance(60);
+    let before = row(&state, "t1");
+    let answer = give_back_of_the_mac(&state).expect("answered");
+    assert_eq!(answer, Release::Released);
+    assert_eq!(row(&state, "t1"), before);
+}

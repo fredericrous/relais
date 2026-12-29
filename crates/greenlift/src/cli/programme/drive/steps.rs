@@ -1,6 +1,7 @@
 //! The pass's steps: drift, reap, give-back and release.
 
 use super::super::drift;
+use super::super::hold::COULD_NOT_GIVE_BACK;
 use super::super::{now_unix, CliError};
 use super::cause::Cause;
 use super::eligible::{io_error, CutBySignal};
@@ -573,11 +574,27 @@ impl Pass<'_> {
         }
     }
 
-    pub(super) fn release(&mut self, id: &str, session_id: &str) {
+    /// Releases the claim and the hold of `session_id`; whether it worked. A
+    /// release that exits 0 and warns that the primary kept the hold did not.
+    pub(super) fn release(&mut self, id: &str, session_id: &str) -> bool {
         let ran = self.run_release(id, session_id);
-        if !matches!(&ran, Ok(ran) if ran.code == 0) {
-            self.warn(format!("could not release {id}: {}", first_line(&ran)));
-        }
+        let why = match &ran {
+            Ok(ran) if ran.code == 0 => ran
+                .stderr
+                .lines()
+                .find(|line| line.starts_with(COULD_NOT_GIVE_BACK))
+                .map(|line| {
+                    line.strip_prefix("greenlift: warning: ")
+                        .unwrap_or(line)
+                        .to_string()
+                }),
+            Ok(_) | Err(_) => Some(first_line(&ran)),
+        };
+        let Some(why) = why else {
+            return true;
+        };
+        self.warn(format!("could not release {id}: {why}"));
+        false
     }
 
     /// `programme release` of a claim `session_id` holds; it exits non-zero
