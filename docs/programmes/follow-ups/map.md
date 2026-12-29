@@ -554,6 +554,10 @@ continued on the existing `prog/` branches.
 
 2026-12-29: folded sunny-hazel (PR #1636, merged as a9fa67d664; the ticket on origin/main reads closed). Its lint cause was the unix-only callers of `set_origin_reads_wall`, now gated `cfg(all(test, unix))`. Filed savvy-fish (`hung_origin_reads_share_one_wall_across_resolutions` also fails on macOS, 9 of 20 solo runs; the super-window ticket is closed, so it is a new ticket), lively-daisy (greengate commit refused "could not set the unstaged changes aside" with a tracked `.rs` file edited) and gentle-night (remove the sunny-hazel worktree once its claim ends), all `afk`. Nothing in Not yet specified or Out of scope changed.
 
+2026-12-29: folded super-window (PR #1638, closed; the ticket on origin/main reads closed). Its test was a timing flake, made deterministic. Filed quirky-button (fleet_claim lease tests red since 6d0abbf1e, `afk`, `repairs_main`) and candid-pantry (`an_install_path_with_a_space` failed once on Ubuntu, `afk`). sunny-hazel already open/closed, not refiled. Nothing in Not yet specified or Out of scope changed.
+
+2026-12-29: folded quirky-button (PR #1643, merged as e88fdcde56; the ticket on origin/main reads closed). Three `fleet_claim` tests expected pre-#1634 behaviour; the fourth caught a real regression, where a release gave back a hold its own session had just claimed again. Ubuntu and Windows pass on push run 52588435408. Filed vast-cat (time a lapsed-hold release against the 3 s `SHARED_RELEASE_DEADLINE`), navy-cub (the release warning's "ends by itself" is wrong for a lapsed hold) and tall-shadow (a verified push gate skipped #1634's Linux and Windows test legs), all `afk`. The macOS failure of the same run (`ipc` missing-endpoint test) was added to olive-reef (open), reused rather than refiled. Nothing in Not yet specified or Out of scope changed.
+
 ## Not yet specified
 
 None.
@@ -575,5 +579,3 @@ None.
   its pack. Filed there as greenspotter follow-up f10, not here.
 - Adding `waits_on` to homelab fair-donkey: a homelab ticket, past this map's
   Destination. Filed in homelab's follow-ups map as alert-guitar, not here.
-
-2026-12-29: folded super-window (PR #1638, closed; the ticket on origin/main reads closed). Its test was a timing flake, made deterministic. Filed quirky-button (fleet_claim lease tests red since 6d0abbf1e, `afk`, `repairs_main`) and candid-pantry (`an_install_path_with_a_space` failed once on Ubuntu, `afk`). sunny-hazel already open/closed, not refiled. Nothing in Not yet specified or Out of scope changed.
