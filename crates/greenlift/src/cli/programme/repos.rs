@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use greenlift_core::disk::DiskProbe;
 use greenlift_core::procs::interrupt;
 use greenlift_programme::programme::par::par_map;
-use greenlift_programme::programme::reap::Real;
+use greenlift_programme::programme::reap::RealProbes;
 use greenlift_programme::programme::repos::clone;
 use greenlift_programme::programme::repos::{clone_command, Absent, Entry, Held, Repos, Tried};
 use greenlift_programme::programme::{load, orchestrator};
@@ -316,11 +316,16 @@ impl<'a> Cloner<'a> {
         let listed = load::repositories(&self.root)
             .map_err(|error| error.to_string())
             .and_then(|present| {
+                // Origin reads only: a deferred signal ends the one under way.
                 self.repos
-                    .refresh(&Real, &present)
+                    .refresh(&RealProbes, &present)
                     .and_then(|()| self.repos.absent(&self.root))
                     .map_err(|error| error.to_string())
             });
+        // A signal is no failure: nothing more starts, and nothing is said.
+        if interrupt::pending().is_some() {
+            return Vec::new();
+        }
         let absent = match listed {
             Ok(absent) => absent,
             Err(why) => {

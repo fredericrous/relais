@@ -237,14 +237,13 @@ pub(super) fn drive_under(
     let gate = &greenlift_programme::programme::gitgate::Gate::for_open_files();
     // Said once, on every way out: the origin reads cut by their wall.
     let mut origins_said = reads::OriginsSaid::new(gate);
-    if !args.dry_run {
-        // Before the first removal or clone: neither is cut between two moves.
-        interrupt::defer().map_err(io_error)?;
-    }
+    // Before the first removal or clone, so neither is cut between two moves,
+    // and before the first read, dry run included: a deferred signal ends the
+    // git under way, where dying of it would leave that git running.
+    interrupt::defer().map_err(io_error)?;
     // One wall for the round's ordering and for each map's pass.
     let wall = reads::wall_or_default();
     let mut eligible = targets(gate, args, disk, wall)?;
-    interrupt::defer().map_err(io_error)?;
     let ready_repos = std::mem::take(&mut eligible.ready_repos);
     let (targets, mut said) = opened(eligible, args.format);
     let state_dir = fleet.state_dir().to_path_buf();

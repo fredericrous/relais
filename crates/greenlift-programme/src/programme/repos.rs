@@ -347,6 +347,12 @@ impl Repos {
         let written = modified(&self.file());
         let mut found = Vec::new();
         for path in present {
+            // A signal ends the listing, and nothing is written: a partial
+            // write would date the list after an unread checkout's changed
+            // `.git/config`, which would then never be read again.
+            if greenlift_core::procs::interrupt::pending().is_some() {
+                return Ok(());
+            }
             if std::fs::symlink_metadata(path).map_or(true, |meta| meta.file_type().is_symlink()) {
                 continue;
             }
@@ -361,6 +367,10 @@ impl Repos {
             if let Some(origin) = origin_of(runner, path) {
                 found.push((super::reap::canonical(path), origin));
             }
+        }
+        // A signal that cut the last read writes nothing either.
+        if greenlift_core::procs::interrupt::pending().is_some() {
+            return Ok(());
         }
         self.update(|repos| {
             for (path, origin) in found {
