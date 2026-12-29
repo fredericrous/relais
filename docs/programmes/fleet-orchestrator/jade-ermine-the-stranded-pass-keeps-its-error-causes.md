@@ -34,17 +34,12 @@ unfixed, all in the stranded pass:
 
 ## Handoff
 
-2026-12-29, held. Run `run-663c68e9972f2-162d4` ended `budget_exhausted`:
-the worker finished, then `pre-commit-cargo-test` used up the run's wall time.
-Its candidate is on this branch (`27cb596091`), plus one by-hand split of the
-row report (`c5cc0921e2`). The plan is
-`docs/plans/2026-12-29-stranded-pass-error-causes.md`, panel done.
+2026-12-29, held: run `run-663c68e9972f2-162d4` ended `budget_exhausted` (the
+worker finished, then `pre-commit-cargo-test` used up the run's wall time), and
+a ticket agent whose run is not accepted reports the ticket held. Its candidate
+was completed by hand on this branch.
 
-- Passed on the candidate, before the split: the `programme::stranded` library
-  tests (119), the stranded and intake binary tests (36), `programme_drive`
-  (96), `programme_stranded` (10), clippy. After the split: fmt and clippy of
-  `greenlift`.
-- The implementation review's verdicts are in the plan.
-- Not done: its findings if any are open, the full test suite (CI), the plan's
-  `--dry-run --format json` comparison with `main`, ticking the plan and this
-  ticket's Resolution, the PR and the merge.
+- The plan `docs/plans/2026-12-29-stranded-pass-error-causes.md` holds the
+  panel, the implementation review and what was verified.
+- Left: the full test suite (CI), the pull request and its merge, then this
+  ticket's Resolution (`status = "closed"`, `gist:`).
