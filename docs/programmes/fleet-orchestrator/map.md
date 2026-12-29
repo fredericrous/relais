@@ -364,9 +364,15 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   housekeeping, not drive work. Filed as relais follow-ups
   [ample-delta](../follow-ups/ample-delta-relais-fabric-pr-21-bump-conflicts-on-fabric-n-a.md)
   and [glossy-dory](../follow-ups/glossy-dory-the-pointer-plans-in-relais-fabric-and-homelab-s.md).
+- Past the Destination, found by true-donkey's closure (closed, greenlift PR
+  #1602): the `greensummit/main-tests` status on main at a10f062f is repo CI
+  housekeeping, not drive work. Filed as relais follow-up
+  [poised-peach](../follow-ups/poised-peach-confirm-greensummit-main-tests-on-main-at-a10f06.md).
 
 2026-12-29: folded gentle-lens (relais-fabric PR #39, closed; the ticket on origin/main reads closed). The start-up lines now print the SQLSTATE and message. Filed dual-circle (release relais-fabric with #39 and roll it in homelab, `afk`). The orphan etcd it reported is already stern-sword. Nothing in Not yet specified or Out of scope changed.
 
 2026-12-29: folded flat-candle (greenlift PR #1594, merged as fc3f276c1e; the ticket on origin/main reads closed). A lost renewal gives its resumed lease back. Filed from its leftovers: [dual-elm](dual-elm-lease-lost-names-a-session-that-may-hold-no-leas.md) (the `lease lost` wording), [homely-frost](homely-frost-a-lapsed-hold-resumes-and-releases-with-its-epoc.md) (a lapsed hold resumed and released on a real primary, before any node goes `external`) and [true-donkey](true-donkey-a-losing-node-s-pass-claims-and-gives-back-a-row.md) (the losing node's pass claims and gives back a row; beside jade-grouse). All afk. Nothing in Not yet specified or Out of scope changed.
+
+2026-12-29: folded true-donkey (greenlift PR #1602, merged as a10f062f; the ticket on origin/main reads closed). `renew` answers `Lost` from the row it reads first when that names another node's session, so the owner's renewal is not answered `Lost` by a passing claim. Filed from its leftovers: [stoic-brick](stoic-brick-two-nodes-on-a-live-primary-the-losing-pass-leav.md) (the losing node's passes leave the row unchanged on a live primary, both nodes on the new build; afk). Past the Destination, filed in follow-ups: [poised-peach](../follow-ups/poised-peach-confirm-greensummit-main-tests-on-main-at-a10f06.md) (the `main-tests` status on a10f062f; Out of scope). Nothing in Not yet specified changed.
 
 2026-12-29: folded dual-elm (greenlift PR #1600, merged as 406df525aa; the ticket on origin/main reads closed). `lease lost` now says `the row names <session>`. Filed from its leftovers: [cool-pagoda](cool-pagoda-lease-lost-next-line-depends-on-the-case.md) (the `next:` line per case; afk). Nothing in Not yet specified or Out of scope changed.
