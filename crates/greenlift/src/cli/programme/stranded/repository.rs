@@ -654,11 +654,11 @@ fn failure_of(row: &pass::Row, branch: &Branch) -> Option<String> {
 /// Where the `ci wait` retry command goes: under its cause, or as the `next:`
 /// of the failure. Only a failure to read the checks is shown by `ci wait`.
 fn place_retry(
-    failed: bool,
+    failure: Option<&str>,
     class: &Class,
     retry: Option<String>,
 ) -> (Option<String>, Option<String>) {
-    if failed && matches!(class, Class::Unknown(Fact::Checks)) {
+    if failure.is_some() && matches!(class, Class::Unknown(Fact::Checks)) {
         (None, retry)
     } else {
         (retry, None)
@@ -683,7 +683,7 @@ fn rows(
         let failure = failure_of(&row, branch);
         let causes = causes.remove(&row.branch).unwrap_or_default();
         let retry = ci_wait_again(selected, Some(branch), &causes);
-        let (under_cause, on_failure) = place_retry(failure.is_some(), &row.class, retry);
+        let (under_cause, on_failure) = place_retry(failure.as_deref(), &row.class, retry);
         say_causes(selected, &row.branch, &causes, under_cause);
         if let Some(why) = failure {
             let next = on_failure.unwrap_or_else(|| look_at(selected, branch));

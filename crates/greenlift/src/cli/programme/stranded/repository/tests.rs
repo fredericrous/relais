@@ -33,15 +33,15 @@ fn ci_wait_is_the_next_of_a_failed_checks_read_only() {
     let checks = Class::Unknown(Fact::Checks);
     let other = Class::Unknown(Fact::Conflicting);
     assert_eq!(
-        place_retry(true, &checks, retry.clone()),
+        place_retry(Some("why"), &checks, retry.clone()),
         (None, retry.clone())
     );
     assert_eq!(
-        place_retry(true, &other, retry.clone()),
+        place_retry(Some("why"), &other, retry.clone()),
         (retry.clone(), None)
     );
     assert_eq!(
-        place_retry(false, &checks, retry.clone()),
+        place_retry(None, &checks, retry.clone()),
         (retry.clone(), None)
     );
 }
