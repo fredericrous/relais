@@ -4354,6 +4354,180 @@ fn hung_checkouts_cost_one_origin_wall_in_a_round_and_are_named() {
     }
 }
 
+/// Whether a process `pid`, or a member of the group it leads, still runs.
+fn alive(pid: i32) -> bool {
+    // SAFETY: `kill` with signal 0 takes plain integers, touches no memory
+    // and sends nothing.
+    unsafe { libc::kill(pid, 0) == 0 || libc::kill(-pid, 0) == 0 }
+}
+
+/// Which drive's `remote get-url origin` hangs.
+#[derive(Clone, Copy)]
+enum OriginRead {
+    /// The listing of the checkouts a real drive makes first
+    /// (`Cloner::sync`), with a checkout `h2` read after the hung `h1`.
+    Listing,
+    /// The same listing with `h1` the last checkout read.
+    ListingLast,
+    /// The resolution of a `held_on` cause known only by its repository's
+    /// origin (`load::origins`), which a dry run reaches first: it skips
+    /// the listing.
+    Resolution,
+}
+
+/// A Ctrl-C (or a supervisor's SIGTERM) while the drive waits on a hung
+/// `remote get-url origin`: the drive exits within seconds with `code` and
+/// leaves no `git` behind, though git runs in its own process group and a
+/// terminal's SIGINT never reaches it.
+fn a_signal_during_a_hung_origin_read_leaves(read: OriginRead, signal: libc::c_int, code: i32) {
+    use std::os::unix::process::CommandExt;
+    let world = World::new(match read {
+        OriginRead::Listing => "sig-origin-list",
+        OriginRead::ListingLast => "sig-origin-last",
+        OriginRead::Resolution => "sig-origin-held",
+    });
+    let repo = sibling_with_ticket(&world, "beta", "open");
+    std::fs::rename(&repo, world.root.join("beta-local")).expect("rename");
+    // `h2` sorts after the hung `h1`: a listing cut at `h1` never asks it.
+    let checkouts: &[&str] = match read {
+        OriginRead::ListingLast => &["h1"],
+        OriginRead::Listing | OriginRead::Resolution => &["h1", "h2"],
+    };
+    for name in checkouts {
+        let checkout = world.root.join(name);
+        std::fs::create_dir_all(&checkout).expect("dir");
+        git(&checkout, &["init", "-q"]);
+    }
+    let held = ticket("open", "", "t1").replace(
+        "blocked_by = []\n",
+        "blocked_by = []\nheld_on = [\"beta:q/b1\"]\n",
+    );
+    std::fs::write(world.map_dir().join("t1.md"), held).expect("held");
+    git(&world.repo(), &["commit", "-q", "-am", "hold t1"]);
+    git(&world.repo(), &["push", "-q", "origin", "main"]);
+    let real = std::env::split_paths(&std::env::var_os("PATH").expect("PATH"))
+        .map(|dir| dir.join("git"))
+        .find(|git| git.is_file())
+        .expect("git on PATH");
+    // The hung git writes its pid, then becomes the `sleep`, so the pid in
+    // `hung` is the process a cancel must end.
+    let script = format!(
+        "#!/bin/sh\n\
+         case \"$*\" in\n\
+         *'remote get-url origin'*)\n\
+         \x20 echo \"$PWD\" >> \"$FAKE_DIR/get-url.log\"\n\
+         \x20 case \"$PWD\" in */h1) echo $$ >> \"$FAKE_DIR/hung\"; exec sleep 60 ;; esac ;;\n\
+         esac\n\
+         exec '{}' \"$@\"\n",
+        real.display()
+    );
+    let fake = world.bin_dir.join("git");
+    std::fs::write(&fake, script).expect("fake git");
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+
+    let file = |name: &str| std::fs::File::create(world.out.join(name)).expect("output");
+    let args: &[&str] = match read {
+        OriginRead::Listing | OriginRead::ListingLast => {
+            &["drive", "--all", "--no-fetch", "--root"]
+        }
+        OriginRead::Resolution => &["drive", "--all", "--no-fetch", "--dry-run", "--root"],
+    };
+    let mut command = world.command(args);
+    command
+        .arg(&world.root)
+        .current_dir(&world.root)
+        .stdin(Stdio::null())
+        .stdout(file("stdout"))
+        .stderr(file("stderr"));
+    // SAFETY: `signal` is async-signal-safe, and nothing else runs between
+    // the fork and the exec.
+    unsafe {
+        command.pre_exec(|| {
+            libc::signal(libc::SIGINT, libc::SIG_DFL);
+            libc::signal(libc::SIGTERM, libc::SIG_DFL);
+            Ok(())
+        });
+    }
+    let list = world.state.join("orchestrator/repos.json");
+    let list_before = std::fs::read_to_string(&list).ok();
+    let mut drive = Held {
+        child: command.spawn().expect("greenlift runs"),
+        out: world.out.clone(),
+    };
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let hung = || -> Vec<i32> {
+        std::fs::read_to_string(world.out.join("hung"))
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| line.parse().ok())
+            .collect()
+    };
+    while hung().is_empty() {
+        let ended = drive.child.try_wait().expect("wait");
+        assert!(
+            ended.is_none() && Instant::now() < deadline,
+            "no origin read hung ({ended:?}): {}",
+            drive.said()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // The read has hung for a moment: the signal lands mid-read.
+    std::thread::sleep(Duration::from_millis(500));
+    let pids = hung();
+    assert!(pids.iter().all(|&pid| alive(pid)), "{pids:?}");
+
+    let signalled = Instant::now();
+    drive.signal(signal);
+    // Deferred, dry run included: dying of it would leave the git running.
+    assert_eq!(drive.exit_code(Duration::from_secs(10)), Some(code));
+    let took = signalled.elapsed();
+    assert!(took < Duration::from_secs(5), "{took:?}: {}", drive.said());
+    let said = drive.said();
+    eprintln!("drive exited {took:?} after signal {signal}");
+    assert!(
+        said.contains("greenlift: interrupted; nothing more was started"),
+        "{said}"
+    );
+    assert!(!said.contains("repositories not listed"), "{said}");
+    assert!(!said.contains("launched "), "{said}");
+    assert!(!said.contains("would launch"), "{said}");
+    assert_eq!(world.launch_files(), 0, "{said}");
+    // Reaped by now, or within a moment by init once its parent is gone.
+    let gone_by = Instant::now() + Duration::from_secs(2);
+    while pids.iter().any(|&pid| alive(pid)) && Instant::now() < gone_by {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let left: Vec<i32> = pids.into_iter().filter(|&pid| alive(pid)).collect();
+    assert!(left.is_empty(), "git left running: {left:?}\n{said}");
+    if matches!(read, OriginRead::Listing | OriginRead::ListingLast) {
+        // Cut at `h1`: no later checkout is asked, and the list is not
+        // written, though `alpha` and `beta-local` were read before `h1`.
+        let log = std::fs::read_to_string(world.out.join("get-url.log")).expect("get-url log");
+        assert!(!log.lines().any(|line| line.ends_with("/h2")), "{log}");
+        assert_eq!(std::fs::read_to_string(&list).ok(), list_before, "{said}");
+    }
+}
+
+#[test]
+fn a_sigint_during_the_checkouts_origin_listing_ends_the_drive_and_its_git() {
+    a_signal_during_a_hung_origin_read_leaves(OriginRead::Listing, libc::SIGINT, 130);
+}
+
+#[test]
+fn a_sigint_during_the_last_checkout_s_origin_read_writes_no_list() {
+    a_signal_during_a_hung_origin_read_leaves(OriginRead::ListingLast, libc::SIGINT, 130);
+}
+
+#[test]
+fn a_sigint_during_a_held_on_origin_resolution_ends_the_drive_and_its_git() {
+    a_signal_during_a_hung_origin_read_leaves(OriginRead::Resolution, libc::SIGINT, 130);
+}
+
+#[test]
+fn a_sigterm_during_a_dry_run_s_origin_resolution_ends_the_drive_and_its_git() {
+    a_signal_during_a_hung_origin_read_leaves(OriginRead::Resolution, libc::SIGTERM, 143);
+}
+
 /// A `gh` whose `main` fails the same job on its two last runs, with no open
 /// pull request.
 const RED_GH: &str = r#"#!/bin/sh
