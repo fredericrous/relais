@@ -253,12 +253,14 @@ Diagnostics go to stderr, so `--format json` stays one document.
   nobody holds, or whose hold lapsed, is claimed for the session and written. A
   row another holder (a session, or a `task:<scope>`) has a live hold on is
   said, `lease lost <slug> <id>: the row names <session>; two sessions may be
-  on it` (the tick once per ticket and
-  holder); nothing is killed. A row that names a session another node launched
+  on it` (the tick once per ticket and holder); nothing is killed. A
+  row that names a session another node launched
   is said the same way, held or not, and the pass gives back any hold it resumed
-  there; when that session holds no lease, `greenlift programme holders` may
-  list nothing for the ticket. A session holding no lease on such a row is said
-  lost without a claim, so its node's later passes never hold the row while the
+  there; `greenlift programme holders` may list nothing for the ticket when that
+  session holds no lease, so the `next:` line names the node to drive the map on
+  instead. A tick that lost the ticket before its rows named the node says the
+  notice once more, with the node. A session holding no lease on such a row is
+  said lost without a claim, so its node's later passes never hold the row while the
   session it names renews. A paused map
   renews nothing. A later pass gives back the hold of an ended session, with or
   without its claim file.

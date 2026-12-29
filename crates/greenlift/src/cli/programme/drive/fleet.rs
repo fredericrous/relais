@@ -667,6 +667,15 @@ impl Pass<'_> {
         }
     }
 
+    /// The other node that launched `holder`'s session, as the rows this pass
+    /// read name it; `None` when they name no such session.
+    fn launched_on(&self, id: &str, holder: &Principal) -> Option<String> {
+        let row = self.fleet_rows.row(id)?;
+        tick::launched_elsewhere(row, &self.fleet.setup.node)
+            .filter(|launch| Principal::operator(launch.session.as_str()) == *holder)
+            .map(|launch| launch.node)
+    }
+
     /// Keeps the lease of a session found running, and says when its row
     /// names another holder: one with a live hold (a session or a task), or a
     /// session another node launched, which may hold no lease. Nothing is
@@ -690,7 +699,14 @@ impl Pass<'_> {
         let marker = self.own_dir.join(format!("lease-lost-{id}"));
         match renewal {
             Some(Renewal::Lost { holder }) => {
-                let said = std::fs::read_to_string(&marker).is_ok_and(|seen| seen == holder.id);
+                let on = self.launched_on(id, &holder);
+                // The node is part of the mark: a notice said before the rows
+                // named it is said once more with it.
+                let mark = match &on {
+                    Some(node) => format!("{}\n{node}", holder.id),
+                    None => holder.id.clone(),
+                };
+                let said = std::fs::read_to_string(&marker).is_ok_and(|seen| seen == mark);
                 if self.fleet.setup.by == RunBy::Tick && said {
                     return;
                 }
@@ -699,10 +715,12 @@ impl Pass<'_> {
                     "greenlift: lease lost {slug} {id}: the row names {}; two sessions may be on it",
                     holder.label()
                 ));
-                self.fleet
-                    .say("next: greenlift programme holders".to_string());
+                self.fleet.say(match on {
+                    Some(node) => format!("next: on {node}, greenlift programme drive {slug}"),
+                    None => "next: greenlift programme holders".to_string(),
+                });
                 let kept = std::fs::create_dir_all(&self.own_dir)
-                    .and_then(|()| std::fs::write(&marker, &holder.id));
+                    .and_then(|()| std::fs::write(&marker, &mark));
                 if let Err(error) = kept {
                     self.warn(format!("could not write {}: {error}", marker.display()));
                 }
