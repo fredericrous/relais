@@ -312,7 +312,12 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   (closed, greenlift PR #1564; the epoch rises 1 to 2 on a real primary, so it
   no longer holds back `external`), the real-primary check fine-armor (closed,
   PR #1543) left,
-  [flat-candle](flat-candle-renew-answering-lost-drops-the-lease-it-resumed.md),
+  [flat-candle](flat-candle-renew-answering-lost-drops-the-lease-it-resumed.md)
+  (its leftover [homely-frost](homely-frost-a-lapsed-hold-resumes-and-releases-with-its-epoc.md),
+  closed, greenlift PR #1604: a lapsed hold resumes and releases with its
+  epoch on the real primary; its leftover:
+  [bold-branch](bold-branch-relais-fabric-s-client-matches-resourceid-decisi.md),
+  the fabric client's `ResourceId::Decision` arms, before any node goes `external`),
   [frugal-ermine](frugal-ermine-a-failed-release-keeps-the-pass-s-hold.md),
   [upper-bee](upper-bee-tick-exits-3-only-when-its-watch-succeeded.md),
   [flat-cradle](flat-cradle-the-pass-summary-names-each-wait-reason.md) and
@@ -376,3 +381,5 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
 2026-12-29: folded true-donkey (greenlift PR #1602, merged as a10f062f; the ticket on origin/main reads closed). `renew` answers `Lost` from the row it reads first when that names another node's session, so the owner's renewal is not answered `Lost` by a passing claim. Filed from its leftovers: [stoic-brick](stoic-brick-two-nodes-on-a-live-primary-the-losing-pass-leav.md) (the losing node's passes leave the row unchanged on a live primary, both nodes on the new build; afk). Past the Destination, filed in follow-ups: [poised-peach](../follow-ups/poised-peach-confirm-greensummit-main-tests-on-main-at-a10f06.md) (the `main-tests` status on a10f062f; Out of scope). Nothing in Not yet specified changed.
 
 2026-12-29: folded dual-elm (greenlift PR #1600, merged as 406df525aa; the ticket on origin/main reads closed). `lease lost` now says `the row names <session>`. Filed from its leftovers: [cool-pagoda](cool-pagoda-lease-lost-next-line-depends-on-the-case.md) (the `next:` line per case; afk). Nothing in Not yet specified or Out of scope changed.
+
+2026-12-29: folded homely-frost (greenlift PR #1604, merged; the ticket on origin/main reads closed). On the deployed primary a hold lapsed by its own 30 minutes resumes, then releases with the epoch `resume` answered, and the row ends released; a resume keeps the epoch unless the same holder claimed again. Filed from its leftovers: [bold-branch](bold-branch-relais-fabric-s-client-matches-resourceid-decisi.md) (relais-fabric's client gets its `ResourceId::Decision` match arms; afk; the crate rename stays relais-modularise's genial-violin). Its worktree is the drive's reap. Nothing in Not yet specified or Out of scope changed.
