@@ -639,17 +639,13 @@ pub fn renew(
         if let Some(lease) = lease_of(state, row, session)? {
             if let Some(theirs) = other_session(row, node, session) {
                 give_back_lease(state, &lease);
-                return Ok(Renewal::Lost {
-                    holder: Principal::operator(theirs.session),
-                });
+                return Ok(lost_to(theirs));
             }
             write_missing(state, &lease, Some(row), node, session, launched)?;
             return Ok(Renewal::Renewed);
         }
         if let Some(theirs) = other_session(row, node, session) {
-            return Ok(Renewal::Lost {
-                holder: Principal::operator(theirs.session),
-            });
+            return Ok(lost_to(theirs));
         }
     }
     let lease = match claim_for(state, ticket, session)? {
@@ -667,9 +663,7 @@ pub fn renew(
         .and_then(|row| other_session(row, node, session))
     {
         give_back_lease(state, &lease);
-        return Ok(Renewal::Lost {
-            holder: Principal::operator(theirs.session),
-        });
+        return Ok(lost_to(theirs));
     }
     write_missing(state, &lease, row.as_ref(), node, session, launched)?;
     Ok(Renewal::Claimed)
@@ -678,6 +672,12 @@ pub fn renew(
 /// The session another node launched on `row`, unless it is `session` itself.
 fn other_session(row: &FleetRow, node: &str, session: &str) -> Option<NodeSession> {
     launched_elsewhere(row, node).filter(|launch| launch.session != session)
+}
+
+fn lost_to(theirs: NodeSession) -> Renewal {
+    Renewal::Lost {
+        holder: Principal::operator(theirs.session),
+    }
 }
 
 fn write_missing(

@@ -5,7 +5,8 @@
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use greenlift::shared_state::fake::FakeState;
@@ -580,11 +581,6 @@ fn a_renewal_on_the_peers_lapsed_row_is_lost_and_leaves_the_row_alone() {
     assert_eq!(row(&state, "t1"), before);
 }
 
-/// Whether a hook armed on `state` ran, and what it saw.
-fn armed<T: Send + 'static>() -> Arc<std::sync::Mutex<Option<T>>> {
-    Arc::new(std::sync::Mutex::new(None))
-}
-
 fn renew_on_homelab(state: &FakeState) -> Renewal {
     renew(
         state,
@@ -604,14 +600,14 @@ fn the_owner_renewing_while_a_losing_pass_runs_is_not_lost() {
     assert_eq!(ids(&on_cluster), ["t1"]);
     state.advance(PAST_THE_HOLD);
     let before = row(&state, "t1");
-    let seen = armed::<Renewal>();
+    let seen: Arc<Mutex<Option<Renewal>>> = Arc::default();
     let in_release = Arc::clone(&seen);
     state.before_next_release(move |state| {
         *in_release.lock().unwrap() = Some(renew_on_homelab(state));
     });
-    let claimed = armed::<()>();
+    let claimed = Arc::new(AtomicBool::new(false));
     let in_claim = Arc::clone(&claimed);
-    state.before_next_claim(move |_| *in_claim.lock().unwrap() = Some(()));
+    state.before_next_claim(move |_| in_claim.store(true, Ordering::SeqCst));
 
     assert_eq!(renew_on_mac(&state), lost_to_the_peer());
     // The losing pass neither claims nor gives back, so the owner's renewal
@@ -621,9 +617,20 @@ fn the_owner_renewing_while_a_losing_pass_runs_is_not_lost() {
         None,
         "the owner renewed in that moment"
     );
-    assert_eq!(*claimed.lock().unwrap(), None, "the losing pass claimed");
+    assert!(!claimed.load(Ordering::SeqCst), "the losing pass claimed");
     assert_eq!(row(&state, "t1"), before);
     assert_eq!(renew_on_homelab(&state), Renewal::Renewed);
+}
+
+#[test]
+fn a_renewal_on_a_row_another_session_holds_names_the_rows_session() {
+    // `mac-t1` holds a row that names `homelab-t1`, as a hand-over between its
+    // claim and its check does: a third session is lost to the row's session.
+    let (state, _) = held_on_the_peers_row("third-session");
+    let before = row(&state, "t1");
+    let third = renew(&state, &shared("t1"), "mac", "mac-t2", Launched::Tick);
+    assert_eq!(third.expect("answered"), lost_to_the_peer());
+    assert_eq!(row(&state, "t1"), before);
 }
 
 #[test]

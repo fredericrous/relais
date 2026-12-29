@@ -61,7 +61,7 @@ code:
 - Withdrawing an abandoned hand-over leaves no row naming the session, or says that the row may still name it.
 - A withdrawal leaves another holder's ticket alone.
 - Renewal takes back a hold that lapsed with no taker, and claims a row nobody holds.
-- Renewal never takes a live hold from another holder: it reports the ticket as lost to that holder.
+- Renewal never takes a live hold from another holder: it reports the ticket as lost to that holder or, when the row names another node's session, to that session.
 - Renewal also reports the ticket as lost when the row names another session launched on another node, held or not, and tries to give back the hold it had resumed or just claimed.
 - A renewal that holds no lease on a row naming another node's session reports it lost without claiming it, so the session the row names is never told it lost the ticket because of that renewal.
 - A renewal whose row cannot be written keeps the hold, and the next renewal writes the row.
