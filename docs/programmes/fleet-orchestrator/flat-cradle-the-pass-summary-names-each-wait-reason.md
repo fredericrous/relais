@@ -37,8 +37,8 @@ The ticket stays open.
   passed, 1 failed,
   `release_scenarios::an_interrupted_worker_is_reconciled_by_resume_without_a_second_worker`.
   It passed alone afterwards on this tree.
-- By hand on this tree: the 254 `cli::programme::drive` tests pass, after the
-  review's fixes, which no relais run has seen. The viewer
+- By hand on this tree: the 266 `cli::programme::drive` tests pass, after the
+  review's fixes and a rebase on a2bf0791bf, which no relais run has seen. The viewer
   test failed once in one run of its file, then passed 21 times in a row here
   and 21 on the base commit. That does not prove either failure is only flaky.
 - `run-663c66dd0db3b-cd48`, `blocked (dirty_base)`: started by mistake after the
