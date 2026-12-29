@@ -58,8 +58,11 @@ so a stopped run is finished by the next one, and `greenlift migrate
 `deny-agents:<file>`), newest first. Exit codes: 0 done or
 nothing to move, 1 a step failed (the next run resumes it), 2 an unknown
 step, 3 refused or locked, with nothing moved. Run it before any other
-greenlift command: one that runs first makes a fresh greenlift directory,
-which `migrate` then refuses to move into (`doctor` says what is left).
+greenlift command: one that runs first makes a fresh greenlift directory.
+When it holds only empty drive locks and a ledger with no rows, `migrate`
+renames it to `<state>.before-migrate[-n]` and keeps it (`--revert` too);
+anything more, or a lock a run still holds, is refused (`doctor` says what
+is left).
 `RELAIS_*` variables are not read; `doctor` names each one set. A repository's `relais.toml` is still read
 when it has no `greenlift.toml`.
 

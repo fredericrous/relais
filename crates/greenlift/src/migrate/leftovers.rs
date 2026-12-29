@@ -248,7 +248,10 @@ pub(super) fn revert_refusals(layout: &Layout, journal: &Journal, chosen: &[Step
                             new.display()
                         ),
                     ),
-                    _ => both_directories(&old, &new),
+                    Some(
+                        EntryState::Intended | EntryState::RevertIntended | EntryState::Done,
+                    )
+                    | None => both_directories(&old, &new),
                 });
             }
         }

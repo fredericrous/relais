@@ -379,7 +379,7 @@ fn migrate(
     let mut finished = Vec::new();
     for step in planned {
         let name = step.name();
-        let result = set_aside(layout, &step, &retry, sink)
+        let step_outcome = set_aside(layout, &step, &retry, sink)
             .and_then(|()| intend(layout, &mut journal, &step))
             .and_then(|entry| {
                 apply(layout, &step, &entry)?;
@@ -387,7 +387,7 @@ fn migrate(
                 journal.save(&layout.journal)?;
                 Ok(entry.values)
             });
-        match result {
+        match step_outcome {
             Ok(values) => {
                 let (_, past) = verbs(&step);
                 sink.out(&format!("{past} {name}: {}", describe(layout, &step)));

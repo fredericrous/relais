@@ -821,13 +821,13 @@ fn a_stray_state_spoiled_after_the_plan_fails_before_the_journal() {
     let new = stray_state(&w);
     std::fs::write(new.join("hook_journal.jsonl"), "").expect("spoil");
     let mut lines = Lines::default();
-    let result = set_aside(
+    let set_aside_outcome = set_aside(
         &w.layout,
         &Step::StateDir,
         "greenlift migrate --repo r",
         &mut lines,
     );
-    assert!(result.is_err());
+    assert!(set_aside_outcome.is_err());
     assert!(steps::is_real_dir(&new));
     assert!(!aside_of(&w, ".before-migrate").exists());
     assert!(!w.layout.journal.exists());

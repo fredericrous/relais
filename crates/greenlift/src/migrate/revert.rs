@@ -106,14 +106,16 @@ pub(super) fn revert(
     // A stray greenlift state beside relais's real one is not greenlift at
     // work: no orchestrator to stop there (stopping one would write into it
     // and keep `migrate` from setting it aside). A held one waits for its run.
-    let mut refusals = if steps::is_real_dir(&layout.old_state) {
-        match stray::judge(&layout.new_state) {
-            stray::Found::Scratch => Vec::new(),
-            stray::Found::Held(lock) => vec![leftovers::held_lock(&lock, &retry)],
-            stray::Found::Kept => at_work(&layout.new_state, &GREENLIFT, &retry),
-        }
-    } else {
-        at_work(&layout.new_state, &GREENLIFT, &retry)
+    let state_dir = journal
+        .entry(&Step::StateDir.name())
+        .map(|entry| entry.state);
+    let stray = steps::is_real_dir(&layout.old_state)
+        .then(|| stray::still_to_set_aside(&Step::StateDir, state_dir, &layout.new_state))
+        .flatten();
+    let mut refusals = match stray {
+        Some(stray::SetAside::Scratch) => Vec::new(),
+        Some(stray::SetAside::Held(lock)) => vec![leftovers::held_lock(&lock, &retry)],
+        None => at_work(&layout.new_state, &GREENLIFT, &retry),
     };
     refusals.extend(leftovers::revert_refusals(layout, &journal, &chosen));
     if !refusals.is_empty() {

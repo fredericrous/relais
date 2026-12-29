@@ -111,10 +111,10 @@ pub(super) fn aside(new: &Path) -> PathBuf {
         PathBuf::from(name)
     };
     let mut candidate = name(".before-migrate".into());
-    let mut n = 1;
+    let mut suffix_number = 1;
     while std::fs::symlink_metadata(&candidate).is_ok() {
-        n += 1;
-        candidate = name(format!(".before-migrate-{n}"));
+        suffix_number += 1;
+        candidate = name(format!(".before-migrate-{suffix_number}"));
     }
     candidate
 }

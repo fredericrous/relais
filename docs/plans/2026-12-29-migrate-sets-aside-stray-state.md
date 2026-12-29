@@ -53,6 +53,7 @@ leaves, `migrate` sets it aside and goes on; anything else still refuses.
 - [x] Phase 1 — the set-aside: `crates/greenlift/src/migrate/stray.rs` (new),
   `crates/greenlift/src/migrate/plan.rs`, `crates/greenlift/src/migrate/mod.rs`,
   `crates/greenlift/src/migrate/leftovers.rs`,
+  `crates/greenlift/src/migrate/revert.rs`, `README.md`,
   `crates/greenlift-ledger/src/lib.rs`,
   `crates/greenlift/src/migrate/tests.rs`
 - [x] Phase 2 — the ticket's Resolution, closed:
@@ -96,7 +97,8 @@ Tests in `migrate/tests.rs`:
   `greenlift_ledger::Ledger::open` migrates: the dry run names the set-aside,
   the apply leaves relais's state at `new`, the stray one at the aside, and
   `--revert` puts relais's back and keeps the aside;
-- one whose lock file holds bytes, or whose ledger has a run row, is still
+- one whose lock file holds bytes, or whose ledger has a row in any table but
+  the schema's, is still
   refused (the existing `hook_journal.jsonl` test stays);
 - a scratch directory whose `.before-migrate` is taken goes to
   `.before-migrate-2`;
