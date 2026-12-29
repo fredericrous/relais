@@ -52,7 +52,8 @@ pub(crate) enum RepairLookUpError {
 impl std::error::Error for RepairLookUpError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Git(error) => Some(error),
+            // `Display` already says `error`, so the chain goes past it.
+            Self::Git(error) => error.source(),
             Self::Gh { .. } => None,
         }
     }
