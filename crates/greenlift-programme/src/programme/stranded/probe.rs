@@ -541,10 +541,13 @@ impl Listing<'_> {
         }
         let body = body_lines(&pr.body);
         let merge_after_merged = match &body.merge_after {
-            MergeAfter::One(name) => self
-                .merged(name, None)
-                .map_err(|cause| causes.push(cause))
-                .ok(),
+            MergeAfter::One(name) => match self.merged(name, None) {
+                Ok(merged) => Some(merged),
+                Err(cause) => {
+                    causes.push(cause);
+                    None
+                }
+            },
             MergeAfter::None | MergeAfter::Several(_) | MergeAfter::Unreadable(_) => None,
         };
         let open = OpenPr {

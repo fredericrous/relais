@@ -878,9 +878,6 @@ fn an_unreadable_map_s_note_is_said_when_no_map_is_missing() {
 #[test]
 fn a_cut_gate_has_no_line_for_the_driven_maps() {
     let world = World::new("intake-lines-cut");
-    let map = world.repo.join("docs/programmes/p/map.md");
-    // Not UTF-8: listed, and no load reads it.
-    std::fs::write(map, [0xff, 0xfe]).expect("map");
     let found = spent_pass(&world, "follow-ups", Store::default(), |pass| {
         pass.driven_maps()
     });

@@ -100,6 +100,9 @@ with `eprintln!`, not `Context::say`, so `--quiet` keeps them.
 ## Decision log
 - 2026-12-29 — causes go to stderr, not into `Class` or the ledger, because the
   ticket accepts either and `Class` is stored and compared.
+- 2026-12-29 — the ci-wait command is a failure's `next:` only when that failure
+  is a failed checks read; otherwise it sits under its cause, so an unrelated
+  failure keeps its own command.
 
 ## Verification
 - Phase 1: a probe test with `greengate ci wait` exiting 2 and one with the
@@ -131,7 +134,7 @@ Observed on 2026-12-29 on the rebased tree.
 - `programme_stranded`: 10 passed, the claim-store, `ci wait` 2 and `ci wait` 11/75 cases among them.
 - Fixtures for equivalence: exits 11 and 75 keep class `waiting`, reason `checks pending`, outcome `nothing`, exit 0. No write-mode fixture was added.
 - Live dry run, `--json --repo relais`, `main`'s binary then the branch's: both exit 0, 1578 rows, no difference.
-- `programme_drive`: 96 passed on the first candidate, not rerun after the review fixes. The full suite is CI's.
+- `programme_drive` and `programme_stranded`, rerun after the rebase onto `4c8e55160a`: passed. The full suite is CI's.
 
 ## Implementation review
 - implementation-review: approve-with-changes, then Delta approve-with-changes; findings 1-3, 6, 7 fixed; its two plan-record mediums fixed here.
@@ -140,7 +143,7 @@ Observed on 2026-12-29 on the rebased tree.
 
 ## Outcome
 The five causes reach stderr. The run that built it ended `budget_exhausted`; its candidate was completed by hand.
-No test drives `rows()` for a `ci wait` cause beside an unrelated failure, nor the `merge-after:` `next:` through the binary. The feature `work-programme-tickets` gained no rule for the new lines (review drift).
+No test drives the `merge-after:` `next:` through the binary. The feature `work-programme-tickets` gained no rule for the new lines (review drift).
 
 ## Full reviews (reference)
 Sidecar: each reviewer's findings are in the session transcript and the plan-review ledger.
