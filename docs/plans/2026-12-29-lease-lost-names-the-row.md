@@ -65,9 +65,14 @@ misleads. Say what is true in both cases: the row names that session.
 - `cargo test -p greenlift running_sessions_are_renewed_and_a_lost_lease_is_said_once`:
   `other` holds `t3`, a tick runs, and the first line said is
   `greenlift: lease lost p t3: the row names other; two sessions may be on it`.
+  → observed: with `--bins` it runs 1 test and passes; with only `fleet.rs`
+  reverted to `held by` it fails on that line (exit 101). (`--lib` runs 0
+  tests: the module is in the binary.)
 - `git grep -nE 'lease lost.*held by' -- crates docs/cli.md docs/shared-state.md`
   prints nothing (exit 1); before the change it prints 4 lines.
-- The repository's pre-push gates (`amont land`).
+  → observed: exit 1; on `origin/main` the 4 lines.
+- The repository's pre-push gates (`amont land`): every pre-commit check passed on
+  each commit (cargo test skipped by mode); the push gates run at `amont land`.
 
 ## Non-goals
 
@@ -76,9 +81,26 @@ misleads. Say what is true in both cases: the row names that session.
   for the ticket when the named session holds no lease: telling the two cases
   apart would change `Renewal`.
 
+## Decision log
+
+- 2026-12-29 — the Non-goal's reason is inexact (panel tui r2#1):
+  `renew_lease` could tell the two cases apart from `self.fleet_rows.row(id)`
+  and `tick::launched_elsewhere` without changing `Renewal`. The `next:` line
+  stays because this ticket asks only for the reword; a per-case `next:` line
+  is a leftover for its own ticket.
+- 2026-12-29 — a live holder can be a task (Codex#1, unix#1): `docs/cli.md`'s
+  legend and `docs/shared-state.md` name `task:<scope>` beside the session.
+
 ## Code review
 
 - relais: backend, lang:rust, unix, tui
+
+## Implementation review
+
+- implementation-review (opus): round 1 approve-with-changes, Verification results recorded (fixed); Delta approve-with-changes, deliberate: wording, after the Delta (Resolution names only shared-state.md's note); 86k+24k.
+- backend, lang:rust, unix (sonnet): approve, no findings; 63k, 46k, 49k.
+- tui (sonnet): round 1 approve-with-changes, both low fixed (cli.md `holders` note, Resolution says leftover unfiled); Delta approve; 53k+15k.
+- An earlier round launched without briefs (no RULES or Profile lines) found the `task:` legend and the shared-state task holder; both fixed before round 1.
 
 ## Full reviews (reference)
 
