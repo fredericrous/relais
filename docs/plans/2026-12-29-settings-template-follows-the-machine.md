@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/relais-modularise/direct-ibis-dotfiles-settings-template-picks-relais-or-green
 repos: [relais, dotfiles]
 adrs: []
@@ -63,10 +63,10 @@ following it would still find a directory.
 
 ## Phases
 
-- [ ] Phase 1 — dotfiles, `dot_claude/settings.json.tmpl`, rendered to
+- [x] Phase 1 — dotfiles, `dot_claude/settings.json.tmpl`, rendered to
   `.claude/settings.json`: the template chooses the name, in its own pull
   request
-- [ ] Phase 2 — the ticket is closed with its Resolution, after phase 1 merges:
+- [x] Phase 2 — the ticket is closed with its Resolution, after phase 1 merges:
   `docs/programmes/relais-modularise/direct-ibis-dotfiles-settings-template-picks-relais-or-green.md`
 
 ## Verification
@@ -90,6 +90,26 @@ following it would still find a directory.
 ## Decision log
 
 - 2026-12-29 — done by hand, not through relais: ten substitutions in one file.
+
+### Observed, 2026-12-29
+
+- This machine and a real state directory: byte-identical to the old template.
+- A symlinked and an absent state directory: valid JSON, ten lines differ; the
+  only `relais` left is the matcher.
+- greenlift 0.128.0's preview on the symlink render: `keep` on all seven
+  events, then `nothing to do`, exit 0.
+- `make check` in the dotfiles: passed.
+
+## Implementation review
+
+- dotfiles: approve-with-changes (opus, 30k, 32 s), no defect in the template;
+  its two findings, results not recorded and phase 1 unticked, are fixed.
+
+## Outcome
+
+Phase 1 merged as fredericrous/dotfiles#87. The preview on a copy of this
+machine's live settings was refused (exit 13, unsorted keys), which matters to
+the machine switch; it is in the ticket's Resolution.
 
 ## Full reviews (reference)
 

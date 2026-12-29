@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["chezmoi"]
 +++
@@ -31,3 +31,24 @@ weary-stork and nutmeg-vessel.
 - `chezmoi execute-template` of the settings template, with the relais state
   directory present, gives today's output. With it absent, it gives no `relais`
   hook, plugin or marketplace entry, and gives the greenlift spellings instead.
+
+## Resolution
+
+gist: the dotfiles settings template names relais while its state directory is real, and greenlift after the migration or on a new machine.
+
+- fredericrous/dotfiles#87, merged 2026-12-29. One variable, set by the `lstat`
+  test `private_dot_config/git/config.tmpl` uses, fills the seven hook
+  commands, the plugin key, the marketplace key and its path.
+- With the state directory present, `chezmoi execute-template` gives the same
+  bytes as before. With it absent, or a symlink, ten lines change to the
+  greenlift spellings. The `mcp__(relais|greenlift)__run` matcher stays, since
+  it reads both names on purpose.
+- greenlift 0.128.0's own install preview finds nothing to change in the
+  greenlift output once its keys are sorted.
+- `chezmoi apply` was not run.
+- For [raw-fabric](raw-fabric-this-machine-switches-to-greenlift.md): on a copy
+  of this machine's live `settings.json`, `greenlift install --claude --hooks
+  --user` (preview) refuses the hooks part with exit 13, because the file's
+  keys are not in greenlift's sorted form. The hooks then come from the
+  `chezmoi apply` that follows, so do not chain the two with `&&`.
+- Plan: [2026-12-29-settings-template-follows-the-machine](../../plans/2026-12-29-settings-template-follows-the-machine.md).
