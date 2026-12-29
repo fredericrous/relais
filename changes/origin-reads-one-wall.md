@@ -1,0 +1,1 @@
+The `git remote get-url origin` reads that resolve checkout names now ask each checkout once per command and share one 30 s wall in sum, so hung checkouts cost a drive round one wall instead of one per name; past it, `drive` says `origin reads stopped at their 30 s wall in sum; timed out: …; not started: …` once on stderr.

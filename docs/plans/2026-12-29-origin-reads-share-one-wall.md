@@ -116,3 +116,15 @@ and past it the round names what it left unread on stderr.
 - relais: backend, lang:rust, unix, tui
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=b690c2c0d062 -->
+
+## Verification results
+
+- Unit, FIFO-config checkouts, one permit, 2 s wall, three resolutions: bounded, each checkout asked at most once, the unread ones named. Passed.
+- Unit: an unseen checkout once the wall is spent is not started and names the spent wall, through a budgeted gate; concurrent resolutions on two budgeted gates ask once; a spawn failure and a gate-budget cut are asked again. Passed.
+- Integration `hung_checkouts_cost_one_origin_wall_in_a_round_and_are_named`: `drive --all --dry-run`, two causes by origin, three hung checkouts: 33 s, one line on stderr, none on stdout, exit 0, t3 would launch, each hung checkout asked once. Passed.
+- `cargo test -p greenlift-programme --lib` (918 passed), `cargo test -p greenlift --test programme_drive` (96 passed), `cargo clippy --workspace --all-targets` clean.
+
+## Implementation notes
+
+- The integration test first showed Codex's finding 1 for real: a root spelled `/tmp` and `/private/tmp` missed the memory, and healthy checkouts were refused once the wall was spent. Checkouts are now keyed by canonical path.
+- Carried: Codex finding 2 (unit tests of the busy-time accounting itself, with controlled instants) is not done; the accounting reuses the gate's `Busy`.

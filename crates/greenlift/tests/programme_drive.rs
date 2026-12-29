@@ -4261,6 +4261,97 @@ fn a_held_on_ticket_starts_once_its_cause_closes_and_a_due_hold_pages_once() {
     assert_eq!(reviews().len(), 1);
 }
 
+/// A `git` on the world's `PATH` that logs each `remote get-url` it is asked
+/// in `$FAKE_DIR/get-url.log`, and hangs it in a checkout named `h<n>`.
+fn hang_the_origins_of_h(world: &World) {
+    let path = std::env::var_os("PATH").expect("PATH");
+    let real = std::env::split_paths(&path)
+        .map(|dir| dir.join("git"))
+        .find(|git| git.is_file())
+        .expect("git on PATH");
+    let fake = world.bin_dir.join("git");
+    let script = format!(
+        "#!/bin/sh\n\
+         case \"$*\" in\n\
+         *'remote get-url origin'*)\n\
+         \x20 echo \"$PWD\" >> \"$FAKE_DIR/get-url.log\"\n\
+         \x20 case \"$PWD\" in */h[0-9]) exec sleep 60 ;; esac ;;\n\
+         esac\n\
+         exec '{}' \"$@\"\n",
+        real.display()
+    );
+    std::fs::write(&fake, script).expect("fake git");
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+}
+
+/// Three hung checkouts and two `held_on` causes known only by their
+/// repositories' origins: the round's resolutions share one 30 s wall and
+/// ask each checkout once, where each would otherwise wait 30 s again.
+#[test]
+fn hung_checkouts_cost_one_origin_wall_in_a_round_and_are_named() {
+    let world = World::new("origins-wall");
+    for name in ["beta", "gamma"] {
+        let repo = sibling_with_ticket(&world, name, "open");
+        // Renamed: `beta` now names it only through its origin.
+        std::fs::rename(&repo, world.root.join(format!("{name}-local"))).expect("rename");
+    }
+    for name in ["h1", "h2", "h3"] {
+        let checkout = world.root.join(name);
+        std::fs::create_dir_all(&checkout).expect("dir");
+        git(&checkout, &["init", "-q"]);
+    }
+    for (id, cause) in [("t1", "beta:q/b1"), ("t2", "gamma:q/b1")] {
+        let held = ticket("open", "", id).replace(
+            "blocked_by = []\n",
+            &format!("blocked_by = []\nheld_on = [\"{cause}\"]\n"),
+        );
+        std::fs::write(world.map_dir().join(format!("{id}.md")), held).expect("held");
+    }
+    git(&world.repo(), &["commit", "-q", "-am", "hold t1 and t2"]);
+    git(&world.repo(), &["push", "-q", "origin", "main"]);
+    hang_the_origins_of_h(&world);
+
+    let started = Instant::now();
+    let out = world
+        .command(&["drive", "--all", "--no-fetch", "--dry-run", "--root"])
+        .arg(&world.root)
+        .current_dir(&world.root)
+        .output()
+        .expect("greenlift runs");
+    let elapsed = started.elapsed();
+    let (stdout, stderr) = (text(&out.stdout), text(&out.stderr));
+    assert_eq!(out.status.code(), Some(0), "{stdout}\n{stderr}");
+    assert!(elapsed < Duration::from_secs(55), "{elapsed:?}\n{stderr}");
+    // The gate knows a checkout by its canonical path.
+    let root = std::fs::canonicalize(&world.root).expect("root");
+    let root = root.display();
+    let lines: Vec<&str> = stderr
+        .lines()
+        .filter(|line| line.contains("origin reads stopped"))
+        .collect();
+    assert_eq!(
+        lines,
+        [format!(
+            "greenlift: origin reads stopped at their 30 s wall in sum; timed out: {root}/h1, \
+             {root}/h2, {root}/h3 (others may be unread too; renamed checkouts there are not \
+             matched; to see why, run, and press Ctrl-C if it hangs: \
+             git --git-dir={root}/h1/.git remote get-url origin)"
+        )],
+        "{stderr}"
+    );
+    assert!(!stdout.contains("origin reads stopped"), "{stdout}");
+    assert!(stdout.contains("would launch t3"), "{stdout}\n{stderr}");
+    assert!(!stdout.contains("would launch t1"), "{stdout}");
+    let log = std::fs::read_to_string(world.out.join("get-url.log")).expect("get-url log");
+    for hung in ["h1", "h2", "h3"] {
+        let asked = log
+            .lines()
+            .filter(|line| line.ends_with(&format!("/{hung}")))
+            .count();
+        assert_eq!(asked, 1, "{hung}: {log}");
+    }
+}
+
 /// A `gh` whose `main` fails the same job on its two last runs, with no open
 /// pull request.
 const RED_GH: &str = r#"#!/bin/sh

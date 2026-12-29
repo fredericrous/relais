@@ -435,6 +435,30 @@ pub(super) fn run_git_ended(
     repo: &Path,
     mut run: impl FnMut(Duration) -> Result<ProcessEnd, RunError>,
 ) -> Result<ProcessEnd, ProgrammeError> {
+    match run_git_refusable(gate, repo, |wall| run(wall).map(Started::Ran))? {
+        Some(output) => Ok(output),
+        // `run` above never refuses.
+        None => Err(ProgrammeError::Git {
+            repo: repo.to_path_buf(),
+            detail: "refused to start".to_string(),
+        }),
+    }
+}
+
+/// Whether a run under [`run_git_refusable`] started git.
+pub(super) enum Started {
+    Ran(ProcessEnd),
+    /// The caller's own limit let nothing start (under the permit).
+    Refused,
+}
+
+/// [`run_git_ended`] for a run that may refuse to start under its permit,
+/// which answers `None`.
+pub(super) fn run_git_refusable(
+    gate: &Gate,
+    repo: &Path,
+    mut run: impl FnMut(Duration) -> Result<Started, RunError>,
+) -> Result<Option<ProcessEnd>, ProgrammeError> {
     #[cfg(test)]
     if gate.out_of_files.load(std::sync::atomic::Ordering::SeqCst) {
         return Err(ProgrammeError::OutOfFiles {
@@ -447,7 +471,10 @@ pub(super) fn run_git_ended(
             return Err(Unanswered::Interrupted);
         }
         let allowed = gate.wall(GIT_TIMEOUT).ok_or(Unanswered::Cut)?;
-        let output = run(allowed.limit).map_err(Unanswered::Failed)?;
+        let output = match run(allowed.limit).map_err(Unanswered::Failed)? {
+            Started::Ran(output) => output,
+            Started::Refused => return Ok(None),
+        };
         if matches!(output.ended, Ended::Cancelled) && interrupted() {
             return Err(Unanswered::Interrupted);
         }
@@ -455,7 +482,7 @@ pub(super) fn run_git_ended(
             gate.cut();
             return Err(Unanswered::Cut);
         }
-        Ok(output)
+        Ok(Some(output))
     };
     let out_of_files =
         |why: &Unanswered| matches!(why, Unanswered::Failed(error) if run_out_of_files(error));

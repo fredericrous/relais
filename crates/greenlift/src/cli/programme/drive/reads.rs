@@ -6,7 +6,7 @@
 use super::super::claim_cli::shell_quote;
 use super::super::CliError;
 use greenlift_programme::programme::gitgate::Gate;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const WALL_ENV: &str = "GREENLIFT_DRIVE_READS_WALL_SECS";
@@ -191,9 +191,101 @@ pub(super) fn check_after(
     check(gate, slug, dir)
 }
 
+/// How many checkouts each group of [`origins_line`] names.
+const ORIGINS_SHOWN: usize = 3;
+
+/// Says once, when it drops or [`OriginsSaid::say`] runs, the line of the
+/// origin reads that ran into their shared wall, so that every way out of a
+/// drive says it, an early error or a failed stdout write included.
+pub(super) struct OriginsSaid<'a> {
+    gate: &'a Gate,
+    said: bool,
+}
+
+impl<'a> OriginsSaid<'a> {
+    pub(super) fn new(gate: &'a Gate) -> Self {
+        Self { gate, said: false }
+    }
+
+    /// Prints the line now, if there is one, and never again.
+    pub(super) fn say(&mut self) {
+        if std::mem::replace(&mut self.said, true) {
+            return;
+        }
+        let (timed_out, refused) = self.gate.origins_unread();
+        if let Some(line) = origins_line(self.gate.origin_reads_wall(), &timed_out, &refused) {
+            eprintln!("{line}");
+        }
+    }
+}
+
+impl Drop for OriginsSaid<'_> {
+    fn drop(&mut self) {
+        self.say();
+    }
+}
+
+/// The line naming the checkouts whose origin read timed out and those
+/// never started once the shared wall was spent; `None` when there are none.
+/// The command it gives reads a timed-out checkout, else the first not
+/// started.
+fn origins_line(wall: Duration, timed_out: &[PathBuf], refused: &[PathBuf]) -> Option<String> {
+    let target = timed_out.first().or_else(|| refused.first())?;
+    let group = |label: &str, paths: &[PathBuf]| {
+        let mut shown: Vec<String> = paths
+            .iter()
+            .take(ORIGINS_SHOWN)
+            .map(|path| path.display().to_string())
+            .collect();
+        if paths.len() > ORIGINS_SHOWN {
+            shown.push(format!("and {} more", paths.len() - ORIGINS_SHOWN));
+        }
+        (!paths.is_empty()).then(|| format!("{label}: {}", shown.join(", ")))
+    };
+    let groups: Vec<String> = [group("timed out", timed_out), group("not started", refused)]
+        .into_iter()
+        .flatten()
+        .collect();
+    Some(format!(
+        "greenlift: origin reads stopped at their {} s wall in sum; {} (others may be unread \
+         too; renamed checkouts there are not matched; to see why, run, and press Ctrl-C if it \
+         hangs: git --git-dir={} remote get-url origin)",
+        wall.as_secs(),
+        groups.join("; "),
+        shell_quote(&target.join(".git").display().to_string())
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_origins_line_names_both_groups_capped_and_reads_a_timed_out_one() {
+        let paths = |names: &[&str]| -> Vec<PathBuf> {
+            names
+                .iter()
+                .map(|name| PathBuf::from(format!("/r/{name}")))
+                .collect()
+        };
+        let wall = Duration::from_secs(30);
+        assert_eq!(origins_line(wall, &[], &[]), None);
+        assert_eq!(
+            origins_line(wall, &paths(&["h1"]), &paths(&["a b", "c", "d", "e"])).as_deref(),
+            Some(
+                "greenlift: origin reads stopped at their 30 s wall in sum; timed out: /r/h1; \
+                 not started: /r/a b, /r/c, /r/d, and 1 more (others may be unread too; renamed \
+                 checkouts there are not matched; to see why, run, and press Ctrl-C if it hangs: \
+                 git --git-dir=/r/h1/.git remote get-url origin)"
+            )
+        );
+        let line = origins_line(wall, &[], &paths(&["a b"])).expect("a line");
+        assert!(line.contains("; not started: /r/a b ("), "{line}");
+        assert!(
+            line.ends_with("git --git-dir='/r/a b/.git' remote get-url origin)"),
+            "{line}"
+        );
+    }
 
     #[test]
     fn a_bad_wall_gives_the_default_and_a_good_one_is_read() {

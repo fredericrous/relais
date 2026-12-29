@@ -1,4 +1,4 @@
-use super::super::gitgate::Gate;
+use super::super::gitgate::{Gate, OriginAsk};
 use super::super::merge_driver::shell_quote;
 use super::super::model::MAP_FILE;
 use super::super::par::par_map;
@@ -6,7 +6,8 @@ use super::super::repos::{self, Absent, Repos};
 use super::{
     checkout_state, choose, git_failed, git_stdout, is_removed, linked_worktrees, local_slugs,
     main_checkout, may_hold_programmes, origin_view, programme_path, programme_rel, read_error,
-    run_git_ended, telling_line, Choice, Found, OriginView, Programme, ProgrammeError, Source,
+    run_git_refusable, telling_line, Choice, Found, OriginView, Programme, ProgrammeError, Source,
+    Started,
 };
 use greenlift_core::procs::{Ended, ProcessEnd};
 use std::collections::{BTreeMap, BTreeSet};
@@ -122,22 +123,53 @@ pub(super) fn read_origins(gate: &Gate, root: &Path) -> Result<Origins, Programm
     Ok(origins)
 }
 
-/// `git remote get-url origin` in `checkout`, run to an exit.
+/// `git remote get-url origin` in `checkout`, run to an exit. A checkout
+/// is asked once per command (the gate remembers its answer), and the reads
+/// of every checkout share one wall in sum ([`Gate::origin_read`]): past it,
+/// no read starts and the checkout is unread. A checkout is known by its
+/// canonical path, so two spellings of one root ask it once.
 fn read_origin(gate: &Gate, checkout: &Path) -> Result<ProcessEnd, ProgrammeError> {
-    // The git dir is named so that a damaged `.git` never answers with the
-    // origin of a repository around it.
-    let args = ["--git-dir=.git", "remote", "get-url", "origin"];
-    let output = run_git_ended(gate, checkout, |wall| {
-        #[cfg(test)]
-        let _running = gate.note_spawn(checkout, &args)?;
-        let mut command = greenlift_core::git::git_command(checkout);
-        command.args(args);
-        greenlift_core::procs::run_with_timeout(command, wall, None, super::cancel())
-    })?;
+    let key = std::fs::canonicalize(checkout).unwrap_or_else(|_| checkout.to_path_buf());
+    let output = match gate.ask_origin(&key) {
+        OriginAsk::Answered(answer) => answer,
+        OriginAsk::Mine(ticket) => {
+            let output = ask_origin(gate, checkout, &key)?;
+            ticket.answer(output.clone());
+            output
+        }
+    };
     match output.ended {
         Ended::Exited(_) => Ok(output),
         Ended::TimedOut | Ended::Cancelled | Ended::Signalled => Err(git_failed(checkout, &output)),
     }
+}
+
+/// One read of `checkout`'s origin, within what is left of the shared wall;
+/// `key` is the checkout as the gate knows it.
+fn ask_origin(gate: &Gate, checkout: &Path, key: &Path) -> Result<ProcessEnd, ProgrammeError> {
+    // The git dir is named so that a damaged `.git` never answers with the
+    // origin of a repository around it.
+    let args = ["--git-dir=.git", "remote", "get-url", "origin"];
+    let output = run_git_refusable(gate, checkout, |wall| {
+        let Some(read) = gate.origin_read(key) else {
+            return Ok(Started::Refused);
+        };
+        #[cfg(test)]
+        let _running = gate.note_spawn(checkout, &args)?;
+        let mut command = greenlift_core::git::git_command(checkout);
+        command.args(args);
+        greenlift_core::procs::run_with_timeout(command, wall.min(read.left), None, super::cancel())
+            .map(Started::Ran)
+    })?;
+    output.ok_or_else(|| ProgrammeError::Git {
+        repo: checkout.to_path_buf(),
+        detail: format!(
+            "not read: the {} s the origin reads of one command share were spent; \
+             to check it, run: git --git-dir={} remote get-url origin",
+            gate.origin_reads_wall().as_secs(),
+            shell_quote(&checkout.join(".git").display().to_string())
+        ),
+    })
 }
 
 /// What written repository names resolve to under a root.
