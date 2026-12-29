@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/true-donkey-a-losing-node-s-pass-claims-and-gives-back-a-row
 repos: [relais]
 adrs: []
@@ -79,7 +79,7 @@ claiming. The check after the claim stays, for a row that changed in between.
 
 ## Phases
 
-- [ ] Phase 1 — a failing test first, then the check before the claim:
+- [x] Phase 1 — a failing test first, then the check before the claim:
   `crates/greenlift/tests/fleet_claim.rs`,
   `crates/greenlift/src/shared_state/tick.rs`,
   `features/share-state-between-nodes.md`, `docs/shared-state.md`,
@@ -101,27 +101,53 @@ claiming. The check after the claim stays, for a row that changed in between.
   `homelab-t1`; `renew` for `mac-t1` → `Lost` naming `homelab-t1`; the hook
   did not run; immediately afterwards the entire row (epoch, expired hold,
   and written record) equals its snapshot before the losing renewal, and
-  `renew` for `homelab-t1` answers `Renewed`.
+  `renew` for `homelab-t1` answers `Renewed`. → observed
+  (`the_owner_renewing_while_a_losing_pass_runs_is_not_lost`).
 - Phase 1, update the existing
   `a_renewal_on_the_peers_lapsed_row_is_lost_and_holds_nothing` regression:
   rename it to describe preserving the peer's expired hold and replace its
   `hold.is_none()` assertion with equality of the entire row before and after
-  the losing renewal.
+  the losing renewal. → observed, now
+  `a_renewal_on_the_peers_lapsed_row_is_lost_and_leaves_the_row_alone`.
 - Phase 1, explicitly released peer: release `homelab-t1` with
   `RowChange::Keep` before the losing renewal; assert the losing renewal
   leaves the entire row unchanged and the owner's next renewal is `Claimed`.
-- Phase 1, the test before the fix → it fails with the hook seeing `Lost`.
-- Phase 1, no claim at all: a `before_next_claim` hook that panics is not run
-  by `renew` for `mac-t1` on that row.
+  → observed.
+- Phase 1, the test before the fix → it fails with the hook seeing `Lost`. →
+  observed: `left: Some(Lost { holder: … "mac-t1" })`, and the lapsed and
+  released tests failed on the epoch (3, not 2): the passing claim; 17 others
+  passed.
+- Phase 1, a live hold by a third session: `mac-t1` holds a row naming
+  `homelab-t1`; `renew` for `mac-t2` → `Lost` naming `homelab-t1`, row
+  unchanged → observed (added by the implementation review).
+- Phase 1, no claim at all: a `before_next_claim` hook is not run by `renew`
+  for `mac-t1` on that row → observed, as a flag the hook would set rather
+  than a panic.
 - Phase 1, the row changes in between: on an empty `FakeState`, a
   `before_next_claim` hook has `homelab` launch `t1` and release it with
   `RowChange::Keep`; `renew` for `mac-t1` → `Lost` naming `homelab-t1`; the row
-  has no hold and its record still names `homelab-t1`.
+  has no hold and its record still names `homelab-t1`. → observed; with the
+  check after the claim disabled, this test alone fails.
 - Phase 1, own session under another node name: the row names `mac-t1` with node
   `homelab` and an explicitly released hold (`hold: None`);
   `renew` for `mac-t1` on `mac` answers `Claimed`, and
-  the row then names node `mac`.
+  the row then names node `mac`. → observed.
 - Command: `cargo test -p greenlift --features conformance --test fleet_claim`
   → all pass; `cargo test -p greenlift --features conformance --lib shared_state` → all pass.
+  → observed on the final tree: 21 passed; 62 passed. The drive's own tests
+  (`--bins drive::fleet`, the one production caller): 15 passed.
+
+## Outcome
+
+`renew` reads the row before it claims: a session holding no lease on a row
+that names another node's session is answered `Lost` without a claim, so the
+owner's renewal never meets a passing claim. Seen on a `FakeState` only; a node
+on an older build still makes the passing claim until it is upgraded.
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes, Delta approve; feature Rule fixed, third-session test added, plan closed here; 142k tokens, 82 s.
+- code-review-backend (sonnet): approve-with-changes, Delta approve; third-session test added; 83k tokens, 47 s.
+- code-review-language, rust (sonnet): approve-with-changes, Delta approve; `lost_to` helper, `AtomicBool` flag; 76k tokens, 45 s.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=c12c79f45c0e -->
