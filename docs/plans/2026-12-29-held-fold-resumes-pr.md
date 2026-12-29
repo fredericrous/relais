@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/thin-pier-a-held-fold-run-resumes-its-own-open-pr
 repos: [relais]
 adrs: []
@@ -19,7 +19,7 @@ read older answers before opening a pull request.
 
 ```
 DONE of ticket t
-  run 1: brief -> branch prog/<slug>/t-fold -> PR #7 -> HELD wait
+  run 1: brief -> branch prog/<slug>/t-s8-fold -> PR #7 -> HELD wait
   run 2: brief -> same branch + "the earlier run said ... PR #7"
          PR open   -> finish #7
          PR merged -> fold only what is missing
@@ -44,7 +44,7 @@ finishes the pull request the earlier run opened, and opens no second one.
 - relais: backend, lang:rust, unix (tui left out: no output change)
 
 ## Behaviour
-- Every fold brief names one branch for the ticket, `prog/<slug>/<id>-fold` (the shape the worktree reaper reads as a fold),
+- Every fold brief names one branch for the ticket, `prog/<slug>/<id>-<session8>-fold` (a shape the worktree reaper reads as a fold),
   and tells the run to look for its pull request, in any state, before editing:
   open: bring it up to date, merge on green, open no other; merged: fold only
   what `origin/main` still lacks; closed unmerged: read why; `HELD person`
@@ -65,14 +65,14 @@ finishes the pull request the earlier run opened, and opens no second one.
   sources remain separate from the original ticket session's final answer.
 
 ## Phases
-- [ ] Phase 1 — the fold brief (in its own `fold_task`, as `finish_task`) and the
+- [x] Phase 1 — the fold brief (in its own `fold_task`, as `finish_task`) and the
   earlier answer, with tests:
   `crates/greenlift-programme/src/programme/drive/brief.rs`,
   `crates/greenlift-programme/src/programme/drive.rs`,
   `crates/greenlift/src/cli/programme/drive/runs.rs`,
   `crates/greenlift/src/cli/programme/replay.rs`,
   `crates/greenlift/tests/programme_drive.rs`
-- [ ] Phase 2 — docs, release note and ticket:
+- [x] Phase 2 — docs, release note and ticket:
   `claude-plugin/skills/programme/SKILL.md`,
   `changes/fold-rerun-resumes-pr.md`,
   `docs/programmes/follow-ups/thin-pier-a-held-fold-run-resumes-its-own-open-pr.md`
@@ -88,19 +88,33 @@ finishes the pull request the earlier run opened, and opens no second one.
   that session, and a later report of one ticket then gets its own branch.
 
 ## Verification
-- Phase 1: a drive pass over a closed ticket's `DONE`, whose fold run answers
-  `HELD wait: PR 7 pending`, then a pass past the backoff → the second run's
-  brief names `prog/p/t1-fold` and holds the first answer; the first run's
-  brief names the branch and holds no earlier answer → pending
-- Phase 1: the brief names what to do for an open, a merged and a closed pull
-  request, the claim and the existing worktree → pending
-- Phase 1: run 1 answers `HELD wait: PR 7 pending`, run 2 ends `is_error` → the
-  third brief holds run 1's answer and not the error text → pending
-- Phase 1: run 1 names PR 7 on a legacy branch; run 2 successfully answers
-  `HELD wait: branch owned` without a PR reference → the third brief retains
-  access to run 1's complete answer and requires recovering the PR before
-  creating another. Also cover a legacy reference outside the embedded tail,
-  verifying the complete result-file path and recovery instruction → pending
+The model is a stub in every drive test: they check what a run is told, on the
+real binary, not what a model then does.
+- Phase 1: fold run answers `HELD wait: PR 7 pending`, pass past the backoff →
+  second brief names the same branch and holds that answer, first holds none →
+  as expected (`a_fold_run_again_is_sent_to_its_branch_with_the_earlier_answer`)
+- Phase 1: done brief names open, merged, closed, lookup unresolved, claim,
+  worktree and main-checkout stop, no "worktree of your own from origin/main" →
+  as expected (`a_done_brief_takes_up_the_pr_and_worktree_of_its_one_branch`)
+- Phase 1: run 2 ends `is_error` → third brief holds run 1's answer, not the
+  error → as expected (`a_failed_fold_run_does_not_hide_the_answer_before_it`)
+- Phase 1: run 2 answers without the PR; a reference outside the tail → third
+  brief names run 1's result file and says to read it → as expected
+  (`an_older_answer_stays_reachable_when_a_newer_one_names_no_pr`,
+  `a_done_brief_points_to_every_earlier_answer_a_pr_may_be_named_in`)
+- Phase 1: a session-named fold worktree while its ticket is claimed → kept
+  (`a_session_named_fold_is_kept_while_its_ticket_is_claimed`)
+- `cargo test --no-fail-fast -p greenlift -p greenlift-programme` → one failure,
+  `ipc::tests::a_missing_endpoint_is_not_found_and_a_stale_one_is_refused`, in a
+  file this branch does not touch; it passed alone.
+
+## Implementation review
+- implementation-review (opus): approve-with-changes; flag argument, three-run
+  test, report-less answers, branch name, reaper guard fixed; plan closed here.
+- backend, lang:rust, unix (sonnet): approve after two deltas; reaper ticket id
+  fixed. deliberate: `answered()` compares a named problem string.
+- deliberate: `start_run` stays over the size limit, as before this change.
+  About 150k tokens at most per reviewer, under 2 min a round.
 
 ## Full reviews (reference)
 
