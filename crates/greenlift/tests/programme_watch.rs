@@ -1217,10 +1217,12 @@ const FAKE_HERDR: &str = "#!/bin/sh\n\
 
 /// Runs a `tick` over `sessions` dead root sessions and one stuck relay, and
 /// signals it with `signal` as the first resume opens its viewer pane, which
-/// the tick waits for before the next start. The tick must exit `exit`, having resumed the first session and started
-/// nothing after; the next pass takes the rest.
+/// the tick waits for before the next start. The tick must exit `exit`, having
+/// resumed the first session and started nothing after; the next pass takes
+/// the rest.
 fn a_signalled_root_pass_starts_nothing_more(sessions: usize, signal: &str, exit: i32) {
     use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::process::CommandExt;
     require_pgrep();
     let world = World::new(&format!("root-signal-{sessions}-{signal}"));
     let mut roots: Vec<String> = (0..sessions)
@@ -1242,15 +1244,24 @@ fn a_signalled_root_pass_starts_nothing_more(sessions: usize, signal: &str, exit
     std::fs::write(&herdr, FAKE_HERDR).expect("fake herdr");
     std::fs::set_permissions(&herdr, std::fs::Permissions::from_mode(0o755)).expect("chmod");
     let (program, fake_out) = world.fake_claude();
-    let out = world
-        .command(&["tick", "--root", world.root.to_str().expect("utf8")])
-        .env("GREENLIFT_LAUNCHER", &program)
+    let mut tick = world.command(&["tick", "--root", world.root.to_str().expect("utf8")]);
+    tick.env("GREENLIFT_LAUNCHER", &program)
         .env("FAKE_OUT", &fake_out)
         .env("GREENLIFT_HERDR", &herdr)
         .env("HERDR_CALLS", &herdr_calls)
-        .env("HERDR_SIGNAL", signal)
-        .output()
-        .expect("greenlift runs");
+        .env("HERDR_SIGNAL", signal);
+    // A suite started in the background may ignore SIGINT, and the tick keeps
+    // an inherited ignore.
+    // SAFETY: `signal` is async-signal-safe, and nothing else runs between
+    // the fork and the exec.
+    unsafe {
+        tick.pre_exec(|| {
+            libc::signal(libc::SIGINT, libc::SIG_DFL);
+            libc::signal(libc::SIGTERM, libc::SIG_DFL);
+            Ok(())
+        });
+    }
+    let out = tick.output().expect("greenlift runs");
     let stderr = text(&out.stderr);
 
     let calls = std::fs::read_to_string(&herdr_calls).unwrap_or_default();
