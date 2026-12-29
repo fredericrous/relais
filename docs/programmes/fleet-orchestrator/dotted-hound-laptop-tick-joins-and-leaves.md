@@ -19,6 +19,11 @@ and the homelab tick takes its tickets over. Prove it across a real sleep.
 - lanky-bay's Resolution (points 2 and 3), zigzag-horse.
 - `~/.local/bin/relais-tick-loop`, `relais programme watch`, the launch
   records.
+- The Mac's build: it must contain greenlift PR #1607 (merge `6edaa02806`,
+  after v0.129.0) for [violet-nest](violet-nest-the-lease-lost-drive-line-on-a-live-primary-name.md),
+  which is held on this ticket. On closing, lift that hold as its Handoff says.
+  The private build's pin moves in relais-modularise's
+  [genial-violin](../relais-modularise/genial-violin-homelab-and-fabric-names-follow-greenlift.md).
 
 ## Answer looks like
 
