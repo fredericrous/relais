@@ -867,10 +867,11 @@ fn an_unreadable_map_s_note_is_said_when_no_map_is_missing() {
     let (driven, lines) = world.pass("follow-ups", Store::default(), |pass| pass.driven_maps());
     let driven = driven.expect("all listed");
     assert!(driven.contains("p"), "{driven:?}");
+    let note = format!("{}: ", Path::new("programmes").join("p").display());
     assert!(
         lines
             .iter()
-            .any(|line| line.contains("programmes/p: ") && line.ends_with("; skipped")),
+            .any(|line| line.contains(&note) && line.ends_with("; skipped")),
         "{lines:?}"
     );
 }
