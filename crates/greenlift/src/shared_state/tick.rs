@@ -622,7 +622,9 @@ pub enum Renewal {
 /// Keep the lease of a session found running: resume it, or claim a row
 /// nobody holds, and write the record when the row lacks it. A write that
 /// fails keeps the hold, and the next renewal writes it. When the row names
-/// another node's session, the lease goes back before [`Renewal::Lost`].
+/// another node's session, the lease goes back before [`Renewal::Lost`]; a
+/// session holding no lease there is answered `Lost` without a claim, so its
+/// node's later passes never hold the row while that session renews.
 pub fn renew(
     state: &dyn SharedState,
     ticket: &TicketRef,
@@ -635,16 +637,15 @@ pub fn renew(
     };
     if let Some(row) = &row {
         if let Some(lease) = lease_of(state, row, session)? {
-            if let Some(theirs) =
-                launched_elsewhere(row, node).filter(|launch| launch.session != session)
-            {
+            if let Some(theirs) = other_session(row, node, session) {
                 give_back_lease(state, &lease);
-                return Ok(Renewal::Lost {
-                    holder: Principal::operator(theirs.session),
-                });
+                return Ok(lost_to(theirs));
             }
             write_missing(state, &lease, Some(row), node, session, launched)?;
             return Ok(Renewal::Renewed);
+        }
+        if let Some(theirs) = other_session(row, node, session) {
+            return Ok(lost_to(theirs));
         }
     }
     let lease = match claim_for(state, ticket, session)? {
@@ -656,18 +657,27 @@ pub fn renew(
         Shared::NodeDecides => None,
         Shared::Shared(row) => row,
     };
+    // The row may have changed since the first read.
     if let Some(theirs) = row
         .as_ref()
-        .and_then(|row| launched_elsewhere(row, node))
-        .filter(|launch| launch.session != session)
+        .and_then(|row| other_session(row, node, session))
     {
         give_back_lease(state, &lease);
-        return Ok(Renewal::Lost {
-            holder: Principal::operator(theirs.session),
-        });
+        return Ok(lost_to(theirs));
     }
     write_missing(state, &lease, row.as_ref(), node, session, launched)?;
     Ok(Renewal::Claimed)
+}
+
+/// The session another node launched on `row`, unless it is `session` itself.
+fn other_session(row: &FleetRow, node: &str, session: &str) -> Option<NodeSession> {
+    launched_elsewhere(row, node).filter(|launch| launch.session != session)
+}
+
+fn lost_to(theirs: NodeSession) -> Renewal {
+    Renewal::Lost {
+        holder: Principal::operator(theirs.session),
+    }
 }
 
 fn write_missing(
