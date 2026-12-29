@@ -22,5 +22,5 @@ prints the `origin reads stopped at their 30 s wall in sum` line on stderr on ev
 
 ## Done
 
-- `hung_checkouts_cost_one_origin_wall_in_a_round_and_are_named` and `the_origins_line_names_both_groups_capped_and_reads_a_timed_out_one` both pass.
+- `hung_checkouts_cost_one_origin_wall_in_a_round_and_are_named` and `the_origins_line_names_both_groups_capped_and_reads_a_timed_out_one` both pass (`cargo test -p greenlift --test programme_drive hung_checkouts_cost_one_origin_wall` and `cargo test -p greenlift the_origins_line_names`, each `ok`): each hung checkout is asked once, one stderr line, none on stdout.
 - Implementation review: approve-with-changes; fixed: the pass-failure wording (a `repos` name fails the map's pass), the reads scoped to name resolution, the cap on both lists, the plan ticked. The `features check` command does not exist in this relais.
