@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/huge-pond-the-root-resume-loop-stops-on-a-signal
 repos: [relais]
 adrs: []
@@ -65,7 +65,7 @@ root session is still resumed, then the relay and wait runs start too.
 
 ## Phases
 
-- [ ] Phase 1 — tests first, then the two checks:
+- [x] Phase 1 — tests first, then the two checks:
   `crates/greenlift/tests/programme_watch.rs`,
   `crates/greenlift/src/cli/programme/watch.rs`,
   `crates/greenlift/src/cli/programme/watch/roots.rs`,
@@ -104,11 +104,20 @@ root session is still resumed, then the relay and wait runs start too.
   last call, so no sweep follows the signal → observed
 - Each of the three guards removed in turn → a signal test fails each time →
   observed; both tests 25 times under 8 CPU burners → 25 passes
+- Both signal tests with SIGINT ignored by the parent shell (`trap "" INT`) →
+  both pass → observed
 
 ## Outcome
 
 A signalled tick starts nothing after the resume under way: no root, no relay
 or wait run, no herdr sweep. The unit of work it leaves is taken by the next
 tick. Seen in tests with real signals, not on the live launchd job.
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes, Delta approve-with-changes; comment rewrapped, plan closed here; 123k tokens, 62 s.
+- code-review-backend (sonnet): approve; 73k tokens, 30 s.
+- code-review-language, rust (sonnet): approve; comment rewrapped; 56k tokens, 24 s.
+- code-review-unix (sonnet): approve; the tests reset an inherited SIGINT ignore; 53k tokens, 33 s.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=a398cc21651f -->
