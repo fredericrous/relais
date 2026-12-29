@@ -22,3 +22,25 @@ Filed by the fold of homey-quill (PR #1491), from its leftovers (second implemen
 
 A test with two tickets waiting for different reasons: the summary names
 both.
+
+## Handoff
+
+2026-12-29, held: relais did not accept the change, so it is not reviewed (F4b)
+and not merged. The ticket stays open.
+
+- Done: the plan (`docs/plans/2026-12-29-summary-names-each-wait.md`) and its
+  Phase 1 code, tests, feature Rule and release note, all on this branch.
+- `run-663c43d66bf2f-33c9`, `cancelled`: `plugin-test` failed on
+  `closing_the_terminal_ends_the_viewer_within_a_second` (`dainty-foal`); its
+  repair changed nothing and reached the wall time.
+- `run-663c57ab37720-10160`, its successor on the same candidate, `failed`: 456
+  passed, 1 failed,
+  `release_scenarios::an_interrupted_worker_is_reconciled_by_resume_without_a_second_worker`.
+  It passed alone afterwards on this tree.
+- By hand on this tree: the 252 `cli::programme::drive` tests pass. The viewer
+  test failed once in one run of its file, then passed 21 times in a row here
+  and 21 on the base commit. That does not prove either failure is only flaky.
+- `run-663c66dd0db3b-cd48`, `blocked (dirty_base)`: started by mistake after the
+  hold was due; it verified nothing.
+- Next: verify the committed branch with relais, then F4b (implementation-review,
+  backend, lang:rust, tui), close the ticket and the plan, land and merge.

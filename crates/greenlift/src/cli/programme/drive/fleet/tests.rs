@@ -15,6 +15,7 @@ use greenlift::shared_state::{
 };
 use greenlift_core::test_support::{short_temp_dir, TempDir};
 use greenlift_policy::policy::ClusterLauncher;
+use greenlift_programme::programme::bumps::{Bumps, TicketRef as BumpRef};
 use greenlift_programme::programme::claim::{ClaimKey, Contest, ProgrammeState, Store, LOCK_WAIT};
 use greenlift_programme::programme::drive::{self, EventKind};
 use greenlift_programme::programme::gitgate::Gate;
@@ -943,6 +944,8 @@ struct Node {
     /// Every cluster launch finds no launcher to spawn.
     unspawnable: bool,
     tickets: &'static [&'static str],
+    /// The seats a cluster node's beat offers.
+    seats: u32,
 }
 
 impl Node {
@@ -966,6 +969,7 @@ impl Node {
             sessions: RefCell::new(Vec::new()),
             unspawnable: false,
             tickets,
+            seats: 1,
         }
     }
 
@@ -974,7 +978,8 @@ impl Node {
         fleet.setup.host = self.kind;
         if self.kind == HostKind::Cluster {
             fleet.setup.repos = vec!["alpha".into()];
-            fleet.setup.seats = Box::new(|| 1);
+            let seats = self.seats;
+            fleet.setup.seats = Box::new(move || seats);
         }
         fleet
     }
@@ -1497,4 +1502,57 @@ fn a_release_under_a_task_scope_clears_the_passs_hold() {
     });
     let hold = mac.scene.row("t1").and_then(|row| row.hold).expect("held");
     assert_eq!(hold.holder, Principal::task("scope-1"));
+}
+
+/// A walk of the Mac's map over the frontier alone, with its first ticket
+/// bumped: the summary, and what the bump says it waits for.
+fn walked_summary(mac: &Node, tickets: &[&str]) -> (String, Vec<String>) {
+    let fleet = mac.fleet();
+    let mut said = (String::new(), Vec::new());
+    mac.scene.pass(&fleet, mac, tickets, |pass| {
+        pass.cluster = cluster_of(tickets);
+        pass.read_frontier().expect("reads");
+        let ticket = BumpRef::parse(&pass.queue_key(tickets[0])).expect("ticket");
+        Bumps::in_state_dir(&pass.state_dir)
+            .add(&ticket, "person", "first", 7)
+            .expect("bump");
+        pass.ranks.bumped.insert(tickets[0].to_string(), 7);
+        let switch = StartSwitch::local(&pass.state_dir);
+        queue::start_in_order(&mut [&mut *pass], &[], &switch);
+        pass.judge_bumps();
+        let log = std::fs::read_to_string(pass.own_dir.join("pass.log")).unwrap_or_default();
+        let waits = log
+            .lines()
+            .filter_map(|line| line.find("bump waits ").map(|at| line[at..].to_string()));
+        said = (pass.report.summary(), waits.collect());
+    });
+    said
+}
+
+#[test]
+fn tickets_left_to_one_node_are_one_reason_and_a_bump_names_no_sibling() {
+    let fake = FakeState::new();
+    let both = &["t1", "t2"];
+    let mac = Node::new(&fake, "mac", HostKind::Mac, both);
+    let mut homelab = Node::new(&fake, "homelab", HostKind::Cluster, both);
+    homelab.seats = 2;
+    assert!(homelab.fleet().alive(), "the peer's beat offers two seats");
+
+    let (summary, waits) = walked_summary(&mac, both);
+    assert_eq!(summary, "idle: 2 ready, left to homelab");
+    assert_eq!(waits, ["bump waits t1: left to homelab"]);
+}
+
+#[test]
+fn tickets_on_one_node_are_one_reason_and_a_bump_names_no_sibling() {
+    let fake = FakeState::new();
+    let both = &["t1", "t2"];
+    let mac = Node::new(&fake, "mac", HostKind::Mac, both);
+    let homelab = Node::new(&fake, "homelab", HostKind::Cluster, both);
+    homelab.scene.launched("t1", "homelab", "s1");
+    homelab.scene.launched("t2", "homelab", "s2");
+
+    let (summary, waits) = walked_summary(&mac, both);
+    assert_eq!(summary, "idle: 2 ready, on homelab");
+    assert_eq!(waits, ["bump waits t1: on homelab"]);
 }

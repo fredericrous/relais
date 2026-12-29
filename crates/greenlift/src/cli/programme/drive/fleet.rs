@@ -537,11 +537,11 @@ impl Pass<'_> {
                 let slug = self.slug;
                 self.fleet
                     .say(format!("greenlift: {slug} left {id} to {node}"));
-                Turn::Waits(Cause::new(Reason::Other, &format!("left {id} to {node}")))
+                Turn::Waits(Cause::new(Reason::Other, &format!("left to {node}")))
             }
             Some(Placement::OnNode(node)) => {
                 self.say_barred(id);
-                Turn::Waits(Cause::new(Reason::Other, &format!("{id} is on {node}")))
+                Turn::Waits(Cause::new(Reason::Other, &format!("on {node}")))
             }
             Some(Placement::NotHere(why)) => {
                 Turn::Waits(Cause::new(Reason::Other, unstartable_words(why)))

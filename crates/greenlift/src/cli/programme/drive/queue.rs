@@ -268,6 +268,9 @@ struct MapLine {
     /// The ready tickets the shared primary's rules kept from this host, and
     /// the latest of their reasons.
     kept_back: Option<(usize, Cause)>,
+    /// Why each ticket the walk judged and did not start waits, in walk
+    /// order; the summary groups them.
+    judged: Vec<Cause>,
     failure: Option<CliError>,
 }
 
@@ -655,13 +658,17 @@ impl Walk {
                 return;
             }
         };
-        if self.lines[one.map].over.is_some() {
+        if let Some(over) = self.lines[one.map].over.clone() {
+            self.lines[one.map].judged.push(over);
             return;
         }
         let mut charged = Vec::new();
         if place == StartPlace::Mac {
             if pass.api_holds() {
-                self.lines[one.map].mac_over = Some(Cause::new(Reason::Other, "api unreachable"));
+                let cause = Cause::new(Reason::Other, "api unreachable");
+                let line = &mut self.lines[one.map];
+                line.judged.push(cause.clone());
+                line.mac_over = Some(cause);
                 return;
             }
             if self.mac_full() || !self.room.admits(one) {
@@ -670,16 +677,19 @@ impl Walk {
             match pass.charged(&one.id) {
                 Charge::Own => {
                     let line = &mut self.lines[one.map];
-                    if line.mac_over.is_some() {
+                    if let Some(over) = &line.mac_over {
+                        line.judged.push(over.clone());
                         return;
                     }
                     // Read again: a start outside the walk counts too.
                     let budget = pass.worktree_budget().or_else(|| line.budget.clone());
                     if budget.is_some_and(|budget| !self.ledger.admits(&budget)) {
-                        line.mac_over = Some(Cause::new(
+                        let cause = Cause::new(
                             Reason::WorktreeBudget,
                             "worktree budget full; see greenlift programme reap --all --dry-run",
-                        ));
+                        );
+                        line.judged.push(cause.clone());
+                        line.mac_over = Some(cause);
                         return;
                     }
                     charged.extend(pass.disk.repo_key.clone());
@@ -708,14 +718,21 @@ impl Walk {
         match started {
             Ok(Start::Launched) => self.take(place),
             // It took no place: the next ticket gets its turn.
-            Ok(Start::Skipped | Start::Unstarted) => {}
+            Ok(Start::Skipped | Start::Unstarted) => {
+                let cause = if (pass.interrupted)() {
+                    Halt::Interrupted.cause()
+                } else {
+                    Cause::new(Reason::Other, "not started; see the lines above")
+                };
+                self.lines[one.map].judged.push(cause);
+            }
             // What failed one launch fails its siblings': the other maps
             // go on.
             Ok(Start::Failed) => {
-                self.lines[one.map].over = Some(Cause::new(
-                    Reason::MapFailed,
-                    "a launch failed; see the lines above",
-                ));
+                let cause = Cause::new(Reason::MapFailed, "a launch failed; see the lines above");
+                let line = &mut self.lines[one.map];
+                line.judged.push(cause.clone());
+                line.over = Some(cause);
             }
             Ok(Start::Unconfirmed) => {
                 self.take(place);
@@ -726,8 +743,10 @@ impl Walk {
             }
             Err(error) => {
                 let line = &mut self.lines[one.map];
+                let cause = Cause::new(Reason::MapFailed, "a start failed");
                 line.failure = Some(error);
-                line.over = Some(Cause::new(Reason::MapFailed, "a start failed"));
+                line.judged.push(cause.clone());
+                line.over = Some(cause);
             }
         }
         let new = pass.report.walked(before);
@@ -760,6 +779,7 @@ impl Walk {
 
     /// Counts one more ready ticket of the map kept from this host.
     fn keep_back(&mut self, map: usize, cause: Cause) {
+        self.lines[map].judged.push(cause.clone());
         let kept = &mut self.lines[map].kept_back;
         let count = kept.as_ref().map_or(0, |(count, _)| *count);
         *kept = Some((count.saturating_add(1), cause));
@@ -844,6 +864,7 @@ impl Pass<'_> {
             over: None,
             mac_over: None,
             kept_back: None,
+            judged: Vec::new(),
             failure: None,
         }
     }
@@ -997,7 +1018,7 @@ impl Pass<'_> {
             (None, Some(halt)) => halt.cause(),
             (None, None) => self.kept_cause(line, view),
         };
-        self.wait_for(cause);
+        self.wait_after(&line.judged, cause);
     }
 
     /// Why the map's tickets wait when neither it nor a halt says so: what
@@ -1028,14 +1049,22 @@ impl Pass<'_> {
 
     /// Notes why the ready tickets not started wait, for the summary.
     pub(super) fn wait_for(&mut self, cause: Cause) {
+        self.wait_after(&[], cause);
+    }
+
+    /// Notes why each ticket the walk judged waits, then the rest for
+    /// `cause`, which is also the map's one cause.
+    fn wait_after(&mut self, judged: &[Cause], cause: Cause) {
         // `report` alone counts a dry run's starts, `self` alone an
         // unconfirmed one.
         let started = self.report.launched.max(self.launched);
         let left = self.ready.len().saturating_sub(started);
-        self.report.waiting = (left > 0).then(|| Waiting {
-            ready: left,
-            reason: cause.said.clone(),
-        });
+        let unjudged = left.saturating_sub(judged.len());
+        let waits = judged
+            .iter()
+            .map(|one| (one.said.as_str(), 1))
+            .chain((unjudged > 0).then_some((cause.said.as_str(), unjudged)));
+        self.report.waiting = (left > 0).then(|| Waiting::grouped(waits));
         self.report.observed.map = Some(cause);
     }
 }
@@ -2241,6 +2270,180 @@ mod tests {
         assert!(!ledger.admits(&budget(0)));
         assert!(!ledger.admits(&budget(2)));
         assert_eq!(ledger.left(), [("k".to_string(), 0)].into());
+    }
+
+    const BUDGET_WAIT: &str = "worktree budget (shared allows 0)";
+    const HOST_WAIT: &str = "host full (1 of 1); see greenlift programme holders";
+
+    /// Walks one map of the repository `j`, which has no budget of its own,
+    /// with `ready` in that order. The tickets of `named` name the
+    /// repository `k`, which has no room.
+    fn walk_named(
+        scene: &Scene<'_>,
+        ready: &'static [&'static str],
+        named: &[&str],
+        set: impl FnOnce(&mut Pass<'_>),
+    ) -> Report {
+        let gate = Gate::new(1);
+        let mut report = Report::default();
+        let at: Vec<(&str, u64)> = ready.iter().copied().zip(1..).collect();
+        let mut pass = scene.pass(
+            &gate,
+            Map {
+                disk: Some(("j", NONE)),
+                ranks: bumped_at(&at),
+                ..map("p", MapStatus::Approved, ready)
+            },
+            &mut report,
+        );
+        for id in named {
+            pass.cluster.tickets.insert(
+                id.to_string(),
+                TicketPlace {
+                    place: None,
+                    repos: Some(vec!["shared".to_string()]),
+                },
+            );
+        }
+        set(&mut pass);
+        let switch = StartSwitch::local(scene.state);
+        start_in_order(&mut [&mut pass], &[], &switch);
+        drop(pass);
+        report
+    }
+
+    #[test]
+    fn each_distinct_reason_is_named_with_its_count() {
+        let state = budgeted("reasons");
+        let host = FakeHost::new(capacity_answer(1));
+        let scene = live(&state, &host);
+        let report = walk_named(&scene, &["t1", "t2", "t3"], &["t1"], |_| {});
+        assert_eq!(*host.launched.borrow(), ["t2"]);
+        assert_eq!(
+            report.summary(),
+            format!(
+                "pass: 1 launched, 0 events, 0 held; 2 ready, \
+                 1 waits: {BUDGET_WAIT}; 1 waits: {HOST_WAIT}"
+            )
+        );
+    }
+
+    #[test]
+    fn tickets_sharing_a_reason_are_counted_together() {
+        let state = budgeted("reasons-shared");
+        let host = FakeHost::new(capacity_answer(1));
+        let scene = live(&state, &host);
+        let report = walk_named(&scene, &["t1", "t2", "t3", "t4"], &["t1", "t2"], |_| {});
+        assert_eq!(
+            report.summary(),
+            format!(
+                "pass: 1 launched, 0 events, 0 held; 3 ready, \
+                 2 wait: {BUDGET_WAIT}; 1 waits: {HOST_WAIT}"
+            )
+        );
+    }
+
+    #[test]
+    fn an_outside_release_is_counted_apart_from_the_reasons() {
+        let state = budgeted("reasons-release");
+        let host = FakeHost::new(capacity_answer(1));
+        let scene = live(&state, &host);
+        let report = walk_named(&scene, &["t1", "t2", "t3"], &["t1"], |pass| {
+            pass.report.on_release.insert("t9".to_string());
+        });
+        assert_eq!(
+            report.summary(),
+            format!(
+                "pass: 1 launched, 0 events, 0 held; 2 ready, 1 waits: {BUDGET_WAIT}; \
+                 1 waits: {HOST_WAIT}; 1 waiting on an outside release"
+            )
+        );
+    }
+
+    #[test]
+    fn a_judged_ticket_keeps_its_reason_when_a_signal_ends_the_walk() {
+        let state = budgeted("reasons-signal");
+        let raised = std::rc::Rc::new(Cell::new(false));
+        let raise = raised.clone();
+        let host = FakeHost {
+            after_launch: Box::new(move || raise.set(true)),
+            ..FakeHost::new(capacity_answer(5))
+        };
+        let interrupted = || raised.get();
+        let scene = Scene {
+            interrupted: &interrupted,
+            ..live(&state, &host)
+        };
+        let report = walk_named(&scene, &["t1", "t2", "t3"], &["t1"], |_| {});
+        assert_eq!(
+            report.summary(),
+            format!(
+                "pass: 1 launched, 0 events, 0 held; 2 ready, \
+                 1 waits: {BUDGET_WAIT}; 1 waits: interrupted"
+            )
+        );
+    }
+
+    #[test]
+    fn a_refused_claim_is_a_reason_beside_the_hosts_which_stays_the_maps() {
+        let state = state("reasons-refused");
+        let host = FakeHost {
+            refused: Some("t1"),
+            ..FakeHost::new(capacity_answer(1))
+        };
+        let scene = live(&state, &host);
+        let report = walk_named(&scene, &["t1", "t2", "t3"], &[], |_| {});
+        assert_eq!(
+            report.summary(),
+            format!(
+                "pass: 1 launched, 0 events, 0 held; 2 ready, \
+                 1 waits: not started; see the lines above; 1 waits: {HOST_WAIT}"
+            )
+        );
+        let cause = report.observed.map.expect("a cause");
+        assert_eq!(
+            (cause.reason, cause.said.as_str()),
+            (Reason::HostFull, HOST_WAIT)
+        );
+    }
+
+    #[test]
+    fn an_unconfirmed_launch_is_started_and_its_sibling_says_why_it_waits() {
+        let state = budgeted("reasons-unconfirmed");
+        let host = FakeHost {
+            hung: Some(("launch", "t2")),
+            moved: true,
+            ..FakeHost::new(capacity_answer(5))
+        };
+        let scene = live(&state, &host);
+        let report = walk_named(&scene, &["t1", "t2", "t3"], &["t1"], |_| {});
+        assert_eq!(
+            report.summary(),
+            format!(
+                "pass: 0 launched, 0 events, 0 held, 1 failed; 2 ready, 1 waits: {BUDGET_WAIT}; \
+                 1 waits: a launch is unconfirmed; see the lines above"
+            )
+        );
+    }
+
+    #[test]
+    fn a_failed_launch_then_a_stop_leave_one_reason() {
+        let state = state("reasons-failed-stop");
+        let at = state.to_path_buf();
+        let host = FakeHost {
+            broken: Some("t1"),
+            after_launch: Box::new(move || {
+                let dir = orchestrator::dir(&at);
+                // An unreadable stop file reads as a stop.
+                std::fs::write(dir.join("stop.json"), "{").expect("stop");
+            }),
+            ..FakeHost::new(capacity_answer(5))
+        };
+        let seen = live(&state, &host).walk(vec![map("p", MapStatus::Approved, &["t1", "t3"])]);
+        assert_eq!(
+            seen.waiting(),
+            ["pass: 0 launched, 0 events, 0 held, 1 failed; 2 ready, a launch failed; see the lines above"]
+        );
     }
 
     #[test]

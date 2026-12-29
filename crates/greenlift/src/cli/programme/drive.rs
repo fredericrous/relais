@@ -173,13 +173,38 @@ struct Started {
 
 /// The ready tickets a pass left, and why.
 struct Waiting {
-    ready: usize,
-    reason: String,
+    /// Each distinct reason with how many tickets wait for it, in the order
+    /// the walk met them.
+    reasons: Vec<(String, usize)>,
+}
+
+impl Waiting {
+    /// Counts the tickets of one reason together.
+    fn grouped<'a>(waits: impl IntoIterator<Item = (&'a str, usize)>) -> Self {
+        let mut reasons: Vec<(String, usize)> = Vec::new();
+        for (said, count) in waits {
+            match reasons.iter_mut().find(|(known, _)| known == said) {
+                Some((_, known)) => *known += count,
+                None => reasons.push((said.to_string(), count)),
+            }
+        }
+        Self { reasons }
+    }
 }
 
 impl std::fmt::Display for Waiting {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{} ready, {}", self.ready, self.reason)
+        let ready: usize = self.reasons.iter().map(|(_, count)| count).sum();
+        write!(f, "{ready} ready, ")?;
+        if let [(reason, _)] = self.reasons.as_slice() {
+            return f.write_str(reason);
+        }
+        for (place, (reason, count)) in self.reasons.iter().enumerate() {
+            let separator = if place == 0 { "" } else { "; " };
+            let verb = if *count == 1 { "waits" } else { "wait" };
+            write!(f, "{separator}{count} {verb}: {reason}")?;
+        }
+        Ok(())
     }
 }
 
