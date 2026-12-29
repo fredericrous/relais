@@ -106,8 +106,10 @@ strings and docs, not `uses:` lines, and belong to genial-violin.
 
 ## Rollback
 
-Per repository, `git revert` the merge through a PR: the old path resolves
-through the redirect again. No data is written that a revert would lose.
+Per repository, `git revert` the merge through a PR. Only the `main-tests`
+line resolves through the redirect again: the old `rerun-unstarted` path was
+already failing (see the ticket's Resolution), so it needs a forward fix. No
+data is written that a revert would lose.
 
 ## Code review
 
