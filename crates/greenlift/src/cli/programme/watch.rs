@@ -450,8 +450,10 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
         );
     }
     // Best effort and never the tick's exit code: herdr only shows work. Only
-    // the all-programmes resuming tick sweeps, not a person's single watch.
-    if scope == Scope::All && args.resume {
+    // the all-programmes resuming tick sweeps, not a person's single watch,
+    // and not after a signal: the sweep can open the slots pane.
+    let signalled = greenlift_core::procs::interrupt::pending().is_some();
+    if scope == Scope::All && args.resume && !signalled {
         greenlift_programme::programme::herdr::sweep(
             &watch_dir,
             &greenlift_programme::programme::launch::record::launches_dir(&state_dir),

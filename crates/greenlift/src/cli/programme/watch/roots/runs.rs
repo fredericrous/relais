@@ -1,7 +1,7 @@
 //! Starting the runs a tick owes.
 
 use super::resume::{candidates, given_up_hint, resolve_wait_model, Candidate, Purpose};
-use super::{pass_failed, say_once, Judged, Relay, RootTick};
+use super::{pass_failed, say_once, signalled, Judged, Relay, RootTick};
 use greenlift_core::procs::LockFile;
 use greenlift_programme::programme::drive::{self, Entry, RunState, Store};
 use greenlift_programme::programme::launch::{self as session, record, Launch};
@@ -46,6 +46,10 @@ pub(super) fn start_runs(pass: &RootTick<'_>, judged: &[Judged], relays: &[Relay
     let mut started = 0usize;
     let mut capped = Vec::new();
     for candidate in candidates {
+        if signalled() {
+            // `capped.txt` keeps the last whole pass's lines.
+            return actions;
+        }
         let attempts = match store.events.get_mut(&candidate.key) {
             None => 1,
             // A spawn that failed left its key pending with no pid.

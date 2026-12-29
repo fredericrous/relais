@@ -79,6 +79,10 @@ root session is still resumed, then the relay and wait runs start too.
 
 - 2026-12-29 — the runs after the loop are covered too: the feature's Rule
   already says nothing more is started after a signal.
+- 2026-12-29 — Codex asked for a second whole `tick` in the test: kept as
+  `watch --all --resume`, since a whole one starts the detached `stranded` pass.
+- 2026-12-29 — the Picture leaves the sweep out (found in round 2, carried):
+  it is skipped after a signal too.
 - 2026-12-29 — the test signals from a fake `herdr`, which the tick runs
   synchronously between two resumes, so the timing needs no sleep.
 
@@ -86,16 +90,25 @@ root session is still resumed, then the relay and wait runs start too.
 
 - Phase 1, two dead roots and a stuck relay, SIGTERM as the first resume opens
   its pane → exit 143, one `resumed root` line, no `relayed` line, no stamp
-  for the second root → pending
+  for the second root → observed
 - Phase 1, one dead root and a stuck relay, SIGINT at the same point → exit
   130, the root resumed, no `relayed` line, no relay entry in the root
   store's `events.json` (no attempt spent); a second tick with no signal
-  then starts the relay → pending
+  then starts the relay → observed
 - Both tests before the fix → they fail on the extra starts → observed: the
   second root resumed and the relay started after the signal
-- Phase 1, the same two cases, then one more tick with no signal → the root not reached is resumed (two-root case), one `relayed` line appears, and the first root is not resumed again → pending
-- Command: `cargo test -p greenlift --test programme_watch` → all pass → pending
+- Phase 1, the same two cases, then one more tick with no signal → the root not reached is resumed (two-root case), one `relayed` line appears, and the first root is not resumed again → observed, with `watch --all --resume`, the pass the tick runs
+- Command: `cargo test -p greenlift --test programme_watch` → all pass → observed, with `programme_drive` and the
+  `cli::programme` unit tests too
+- Phase 1, the fake `herdr` logs its calls → `pane run` appears once and is the
+  last call, so no sweep follows the signal → observed
+- Each of the three guards removed in turn → a signal test fails each time →
+  observed; both tests 25 times under 8 CPU burners → 25 passes
 
 ## Outcome
+
+A signalled tick starts nothing after the resume under way: no root, no relay
+or wait run, no herdr sweep. The unit of work it leaves is taken by the next
+tick. Seen in tests with real signals, not on the live launchd job.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=a398cc21651f -->
