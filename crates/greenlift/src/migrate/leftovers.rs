@@ -142,10 +142,10 @@ pub(super) fn already_there(step: &Step, old: &Path, new: &Path) -> Refusal {
 
 /// A greenlift state directory the step would set aside, but whose drive
 /// lock a run still holds: nothing is to be moved or removed, only waited for.
-pub(super) fn held_lock(lock: &Path) -> Refusal {
+pub(super) fn held_lock(lock: &Path, retry: &str) -> Refusal {
     refusal(
         format!("a greenlift run still holds {}", lock.display()),
-        "let it end, then run `greenlift migrate`",
+        format!("let it end, then run `{retry}`"),
     )
 }
 
@@ -224,21 +224,31 @@ pub(super) fn revert_refusals(layout: &Layout, journal: &Journal, chosen: &[Step
         if let Some((old, new)) = dirs(layout, step) {
             if steps::is_real_dir(&old) && steps::is_real_dir(&new) {
                 // A greenlift state made beside relais's while the step was
-                // unfinished: migrate sets it aside, there is nothing to revert.
+                // unfinished: relais's state is at `old`, and `new` is not
+                // relais's to move back.
                 let state = journal.entry(&step.name()).map(|entry| entry.state);
-                let never_moved = state == Some(EntryState::Intended)
-                    && stray::still_to_set_aside(step, state, &new).is_some();
-                refusals.push(if never_moved {
-                    refusal(
+                let stray = stray::still_to_set_aside(step, state, &new).is_some();
+                refusals.push(match state {
+                    Some(EntryState::Intended) if stray => refusal(
                         format!(
                             "{} was never moved, and {} beside it holds only what a greenlift run made",
                             old.display(),
                             new.display()
                         ),
                         "run `greenlift migrate` to finish the step",
-                    )
-                } else {
-                    both_directories(&old, &new)
+                    ),
+                    Some(EntryState::RevertIntended) if stray => refusal(
+                        format!(
+                            "{} is back, and {} beside it holds only what a greenlift run made",
+                            old.display(),
+                            new.display()
+                        ),
+                        format!(
+                            "move {} aside, then run the revert again",
+                            new.display()
+                        ),
+                    ),
+                    _ => both_directories(&old, &new),
                 });
             }
         }

@@ -109,7 +109,7 @@ pub(super) fn revert(
     let mut refusals = if steps::is_real_dir(&layout.old_state) {
         match stray::judge(&layout.new_state) {
             stray::Found::Scratch => Vec::new(),
-            stray::Found::Held(lock) => vec![leftovers::held_lock(&lock)],
+            stray::Found::Held(lock) => vec![leftovers::held_lock(&lock, &retry)],
             stray::Found::Kept => at_work(&layout.new_state, &GREENLIFT, &retry),
         }
     } else {

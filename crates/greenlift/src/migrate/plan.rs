@@ -373,7 +373,7 @@ fn plan_dir(layout: &Layout, journal: &Journal, step: Step) -> (Option<Step>, Op
         (step == Step::StateDir && back && !done(journal, &step) && steps::is_real_dir(&new))
             .then(|| stray::judge(&new));
     let held = match &stray {
-        Some(stray::Found::Held(lock)) => Some(leftovers::held_lock(lock)),
+        Some(stray::Found::Held(lock)) => Some(leftovers::held_lock(lock, "greenlift migrate")),
         _ => None,
     };
     let set_aside = matches!(stray, Some(stray::Found::Scratch | stray::Found::Held(_)));

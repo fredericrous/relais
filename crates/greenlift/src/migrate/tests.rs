@@ -875,3 +875,61 @@ fn a_lock_taken_after_the_plan_fails_the_set_aside_naming_it() {
     assert!(steps::is_real_dir(&new));
     assert!(!w.layout.journal.exists());
 }
+
+#[test]
+fn a_revert_beside_a_held_stray_lock_waits_for_its_run() {
+    let w = world();
+    let new = stray_state(&w);
+    let lock = new.join("drive/0a380a6b1639-follow-ups.lock");
+    let _held = greenlift_core::procs::LockFile::try_acquire(&lock)
+        .expect("lock")
+        .expect("free");
+    let mut journal = Journal::default();
+    journal.set("state-dir", EntryState::Intended, None);
+    journal.save(&w.layout.journal).expect("journal");
+    let (ended, lines) = w.revert(&["state-dir".to_string()], Mode::Apply);
+    assert_eq!(ended, Ended::Refused);
+    assert!(
+        lines
+            .err
+            .iter()
+            .any(|line| line.contains("a greenlift run still holds")
+                && line.contains("greenlift migrate --revert")),
+        "{:?}",
+        lines.err
+    );
+    assert!(
+        !lines
+            .err
+            .iter()
+            .any(|line| line.contains("orchestrator stop")),
+        "{:?}",
+        lines.err
+    );
+    assert!(steps::is_real_dir(&w.layout.old_state));
+    assert!(new.join("drive").is_dir());
+}
+
+#[test]
+fn a_revert_stopped_after_its_move_back_beside_a_stray_state_says_to_move_it() {
+    let w = world();
+    stray_state(&w);
+    let mut journal = Journal::default();
+    journal.set("state-dir", EntryState::RevertIntended, None);
+    journal.save(&w.layout.journal).expect("journal");
+    let (ended, lines) = w.revert(&["state-dir".to_string()], Mode::Apply);
+    assert_eq!(ended, Ended::Refused);
+    assert!(
+        lines
+            .err
+            .iter()
+            .any(|line| line.contains("aside, then run the revert again")),
+        "{:?}",
+        lines.err
+    );
+    assert!(
+        !lines.err.iter().any(|line| line.contains("ln -s")),
+        "{:?}",
+        lines.err
+    );
+}
