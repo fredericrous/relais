@@ -45,3 +45,16 @@ found the same failure (`the_origins_line_names_both_groups_capped_and_reads_a_t
 `crates/greenlift/src/cli/programme/drive/reads.rs:274`) and fixed the test;
 `test (windows-latest)` concluded `success` on push run 52553037981. The lint
 and Ubuntu failures of that run are sunny-hazel and super-window.
+
+## Resolution
+
+gist: already fixed on main by 60c20364bc; Windows passes on af86cbdb35, no code change.
+
+At 512088582 the Windows job failed one test,
+`cli::programme::drive::reads::tests::the_origins_line_names_both_groups_capped_and_reads_a_timed_out_one`
+(panic at `reads.rs:274`, the origins line path had the wrong separator on
+Windows). 94756d2f63 and 60c20364bc ("pin the origins line path per OS",
+PR #1625) fixed it. CI run 52556639241 on af86cbdb35: `test (windows-latest)`
+completed with conclusion `success`, read from the run's jobs.
+`lint (fmt, clippy -D warnings)` is still `failure` on that run; it has its own
+repair ticket and is not folded in here. `test (ubuntu-latest)` passed.
