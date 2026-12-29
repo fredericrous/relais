@@ -61,18 +61,18 @@ in the pass and its children together.
   to its own wall.
 
 ## Phases
-- [ ] Phase 1 — the gate takes inherited unread checkouts and `read_origins`
+- [x] Phase 1 — the gate takes inherited unread checkouts and `read_origins`
   stops at the first of them; shared-identity reads also reject inherited
   unread checkouts: `crates/greenlift-programme/src/programme/gitgate.rs`,
   `crates/greenlift-programme/src/programme/load/origins.rs`,
   `crates/greenlift-programme/src/programme/load.rs`
-- [ ] Phase 2 — the pass exports them and `claim`, `launch`, `capacity` take
+- [x] Phase 2 — the pass exports them and `claim`, `launch`, `capacity` take
   them: `crates/greenlift/src/cli/programme/drive.rs`,
   `crates/greenlift/src/cli/programme/drive/tick.rs`,
   `crates/greenlift/src/cli/programme/take.rs`,
   `crates/greenlift/src/cli/programme/launch.rs`,
   `crates/greenlift/src/cli/programme/capacity.rs`
-- [ ] Phase 3 — test, feature rule and release note:
+- [x] Phase 3 — test, feature rule and release note:
   `crates/greenlift/tests/programme_drive.rs`,
   `features/work-programme-tickets.md`, `changes/origin-wall-reaches-children.md`
 
@@ -98,6 +98,31 @@ read state, read when each child command is built.
   a child reading healthy checkouts the pass had read, so it could not resolve
   a name the pass resolved. decided-by: agent (ADR-0080).
 
+- 2026-12-30 — The vendored decision pack was refreshed on this branch, as
+  worktree start requires (`.adr/packs`, `HEADS.md`).
+- 2026-12-30 — The identity guard refuses only checkouts the pass timed out
+  on, not every inherited one (changes Behaviour and Phase 1): that read draws
+  nothing from the shared wall, so refusing a healthy not-read map checkout
+  failed claim and launch for nothing. Cost: a not-read checkout that does hang
+  (a timeout the shared wall cut short) can cost a child its own git timeout.
+- 2026-12-30 — No claim/launch test with an external primary: no test here runs
+  one without Postgres, and both reach the one guarded function and propagate
+  its error.
+- 2026-12-30 — Held before the PR: relais run run-663cd3bbef83f-d249 ended
+  `interrupted` (`mod_gone`) after its worker wrote the change.
+
+## Handoff
+2026-12-30, held. Pushed and reviewed; no PR. Left, in order:
+1. `crates/greenlift-programme/src/programme/drive.rs`, `is_pass`: rename the
+   parameter and closure `value` (names.reveal-intent).
+2. `features/work-programme-tickets.md`: say the commands start no origin read
+   there *to resolve a name*, and that the identity of a checkout only left
+   unread is still read.
+3. Those two change the tree, so they need a new implementation review and the
+   three profiles.
+4. Ticket Resolution with `status = "closed"` and a `gist:` line, the plan's
+   `status: done`, PR, `merge-when-green`.
+
 ## Verification
 - Phase 1: unit test, a gate seeded with a checkout under a symlinked root →
   an origin-only name errs naming the drive pass, and no origin read starts
@@ -111,6 +136,25 @@ read state, read when each child command is built.
   checkout appears once in the fake git's log across pass and children. No
   time bound: the count is the check. Before the change the same test shows
   more than one entry.
+
+Observed, 2026-12-30:
+- Phase 1: `cargo test -p greenlift-programme origin` → 27 passed, the
+  symlinked-root case among them; `shared_key` → 1 passed.
+- Phase 2: `cargo test -p greenlift --bin greenlift -- child_is_told
+  outside_a_pass pass_command` → 3 passed. These check what `unread_env` and
+  `handed_down` return.
+- Phase 3: `cargo test -p greenlift --test programme_drive origin` → 2 passed.
+  With `share_origins` disabled the children test failed: 3 asks of a hung
+  checkout instead of 1.
+- Probe with plain directories instead of symlinks: each hung checkout was
+  asked twice, both times by `programme drive` and never by a child. The second
+  read is the drive's own list of repositories, outside the shared wall.
+- Clippy on both crates, `-D warnings` → clean.
+
+## Implementation review
+approve-with-changes: round 1 and two Deltas; flag, out-parameter, tests, Windows case fixed; open items in Handoff.
+backend, lang:rust: approve-with-changes, then Delta approve-with-changes; deliberate: no external-primary test, lists cloned, no Refusal enum.
+unix: approve-with-changes, then Delta approve, later approve-with-changes on wording (Handoff 2).
 
 ## Full reviews (reference)
 
