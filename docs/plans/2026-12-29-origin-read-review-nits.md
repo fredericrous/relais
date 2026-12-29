@@ -124,6 +124,14 @@ On the final code, 2026-12-30:
   no command (commands come from one group only, per round 2); with nothing
   timed out and no copyable path the refused read ends `in one command`.
 
+## Implementation review
+
+- implementation-review: approve-with-changes, then delta approve; write-error reason and plan results fixed (123k, 75 s).
+- backend: approve-with-changes; deliberate: left, no test of the escaped `Git` prefix (leftover); unix: approve.
+- lang:rust: approve-with-changes; deliberate: no `CommandTarget` newtype, two command formatters (98k/57k).
+- tui: approve-with-changes; deliberate: left, pause and frontier wrap the command in `)`; `git failed in` prefix (leftovers).
+- Ticket held: relais run `run-663cd025f33dc-5ab1` ended `budget_exhausted`; PR and merge not done.
+
 ## Code review
 
 - relais: backend, lang:rust, unix, tui
