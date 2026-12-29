@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "closed"
+status = "open"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -24,9 +24,11 @@ ships from v0.129.0. Install v0.129.0 here, so the Mac runs the build the fix is
 fix on this host. Nothing is switched to `external` by this ticket.
 
 ## Resolution
-gist: relais on this Mac is now 0.129.0 (x86_64 release binary, checksum-verified, installed at /usr/local/bin/relais).
-
-The Mac is x86_64. Downloaded `greenlift-0.129.0-x86_64-apple-darwin.tar.gz` from the
-v0.129.0 release, checked it against `SHA256SUMS`, and replaced `/usr/local/bin/relais`
-(was `relais 0.125.0+fabric.1`; backup kept at `/tmp/relais-dl.PNpISM/relais-0.125.0.bak`).
-`relais --version` now prints `greenlift 0.129.0`. Nothing was switched to `external`.
+Held, not closed. The v0.129.0 x86_64 binary was installed and checksum-verified, then put back to 0.125.0+fabric.1:
+0.129.0 reads state from `~/.local/state/greenlift`, so with it the tick saw no live sessions and no bumps
+(about 5 live tickets and 10 bumps sit in `~/.local/state/relais`). `relais migrate --dry-run` refuses while
+the orchestrator runs, 5 sessions hold claims, a socket answers, run-663cd025f33dc-5ab1 is Verifying,
+`~/.local/state/greenlift` already exists, and two in-place run markers and a broken checkout
+(`kb-vision-wt-divine-canyon`) are left.
+The 0.129.0 binary is at `/tmp/relais-dl.PNpISM/relais` (sha256 checked against SHA256SUMS).
+Install it only together with `relais migrate`, after `orchestrator stop` and the sessions end.
