@@ -24,7 +24,8 @@ unbroken.
 
 ## Answer looks like
 
-- `features/work-programme-tickets.md` has one rule stating the 80-column text
-  listing with six-space continuation indent, and that `--json` is unchanged.
+- `features/work-programme-tickets.md` has one rule stating that the detail
+  lines under a branch fit 80 columns with a six-space continuation indent, that
+  the branch line stays whole, and that `--json` is unchanged.
 - The greencrag feature check for the repository still exits as it did before
   the edit (warnings already present in that file are not this ticket's).
