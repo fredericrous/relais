@@ -220,6 +220,15 @@ met: the build time after a one-line edit, and the size of the largest file.
   (the greenrack and dotfiles live checkouts, left on other branches).
   grh's `catalog.toml` names the old repository; it is reused under
   [yellow-sail](yellow-sail-fleet-committed-names-follow-greenlift.md) and filed nothing new.
+- Folded from [deep-prism](deep-prism-find-what-writes-greenlift-state-before-the-migr.md)
+  (greenharness/greenlift#1598, merged 2026-12-29): a starry-garden worktree
+  build wrote the stray `~/.local/state/greenlift` (`drive --all --dry-run`,
+  then `doctor`); `greenlift migrate` now sets such state aside as
+  `greenlift.before-migrate[-n]` (decided-by: agent (ADR-0080)). Nothing moved
+  on this machine. Filed from its answer: [humid-kite](humid-kite-a-release-carries-the-migrate-set-aside-and-raw.md)
+  (a release carries #1598 and raw-fabric's runbook says so), now in
+  raw-fabric's `blocked_by`, and five low follow-ups on `migrate`, listed under
+  Out of scope.
 - Lessons: a slot-quiet host is not a quiet host; read the load, not only the
   slots. relais read fmt/clippy verdicts as absent on split runs; read the
   run's logs before deciding.
@@ -252,3 +261,8 @@ met: the build time after a one-line edit, and the size of the largest file.
 - [Repoint the cluster-vision t04 branch's main-tests line](../follow-ups/bony-poppy-cluster-vision-t04-branch-still-names-the-old-re.md): past the Destination; a cluster-vision CI line on another programme's unpushed branch, not the relais crates.
 - [Confirm the first Release of greencrag and greentopo runs the rerun through greenlift](../follow-ups/cedar-shore-greencrag-and-greentopo-first-release-runs-use-g.md): past the Destination; the CI of two other repositories, not the relais crates.
 - [Bring the greenrack and dotfiles live checkouts to main](../follow-ups/tidal-mouse-greenrack-and-dotfiles-live-checkouts-follow-mai.md): past the Destination; two other repositories' live checkouts, not the relais crates.
+- [Migrate names why a stray ledger is refused](../follow-ups/pliant-cradle-migrate-names-why-a-stray-ledger-is-refused.md): past the Destination; a refusal message, not the workspace split.
+- [Migrate revert prints one refusal for a held stray lock](../follow-ups/frank-mason-migrate-revert-prints-one-refusal-for-a-held-str.md): past the Destination; a refusal message, not the workspace split.
+- [Migrate holds drive locks across the set-aside rename](../follow-ups/elated-bagel-migrate-holds-drive-locks-across-the-set-aside-r.md): past the Destination; a race in `migrate`, not the workspace split.
+- [Tests for the migrate set-aside paths](../follow-ups/serene-statue-tests-for-the-migrate-set-aside-paths.md): past the Destination; test coverage of `migrate`, not the workspace split.
+- [A feature file owns migrate and greenlift-ledger](../follow-ups/wiry-pirate-a-feature-file-owns-migrate-and-greenlift-ledger.md): past the Destination; feature-file ownership, not the workspace split.
