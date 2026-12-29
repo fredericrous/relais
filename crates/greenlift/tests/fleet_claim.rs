@@ -563,6 +563,9 @@ fn a_lost_renewal_whose_give_back_fails_still_says_lost() {
         );
         assert_eq!(after.written, Some(record.clone()));
     }
+    state.set_releases_fail(None);
+    assert_eq!(renew_on_mac(&state), lost_to_the_peer());
+    assert!(row(&state, "t1").hold.is_none());
 }
 
 #[test]

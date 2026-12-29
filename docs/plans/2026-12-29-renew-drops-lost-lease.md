@@ -63,11 +63,17 @@ back.
   node's session, keeps no hold, and leaves the record unchanged.
 - `Renewed` and `Claimed` are unchanged.
 
+## Features
+
+- `share-state-between-nodes`: the Rule on a row that names another node's
+  session covers a resumed hold as well as a just-claimed one.
+
 ## Phases
 
 - [x] Phase 1 — tests first, then the give-back before `Lost` on the resumed
   path: `crates/greenlift/tests/fleet_claim.rs`,
   `crates/greenlift/src/shared_state/tick.rs`,
+  `features/share-state-between-nodes.md`, `docs/shared-state.md`,
   `changes/renew-drops-lost-lease.md`,
   `docs/programmes/fleet-orchestrator/flat-candle-renew-answering-lost-drops-the-lease-it-resumed.md`
 
@@ -75,6 +81,8 @@ back.
 
 - 2026-12-29 — give back after the resume rather than skip the resume: a live
   hold must be released too, and a release needs the current lease.
+- 2026-12-29 — the implementation review added the feature Rule, the paragraph
+  in `docs/shared-state.md` and the end of the failed give-back test.
 
 ## Verification
 
@@ -89,7 +97,7 @@ back.
 - Phase 1, failed give-back: the resumed-path setup, then
   `set_releases_fail(Some(..))`, `renew` for `mac-t1` → `Ok(Lost)` naming
   `homelab-t1`, hold still there, record unchanged → observed, on two
-  renewals in a row
+  renewals in a row; once releases work, the next renewal drops the hold
 - Phase 1, lapsed peer: `homelab` launches `t1`, 31 minutes pass, `renew` for
   `mac-t1` → `Lost` naming `homelab-t1`, no hold, record unchanged → observed; without
   the claim path's give-back the test fails
