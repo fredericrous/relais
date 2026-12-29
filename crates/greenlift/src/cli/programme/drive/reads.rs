@@ -270,22 +270,28 @@ mod tests {
                 .collect()
         };
         let wall = Duration::from_secs(30);
+        // Joined as the line joins it: Windows adds a `\`, which gets quoted.
+        let git_dir =
+            |checkout: &str| shell_quote(&Path::new(checkout).join(".git").display().to_string());
         assert_eq!(origins_line(wall, &[], &[]), None);
         assert_eq!(
             origins_line(wall, &paths(&["h1"]), &paths(&["a b", "c", "d", "e"])).as_deref(),
             Some(
-                "greenlift: origin reads stopped at their 30 s wall in sum; timed out: /r/h1; \
-                 not read: /r/a b, /r/c, /r/d, and 1 more; others may be unread too, and renamed \
-                 checkouts there are not matched. To see why (Ctrl-C if it hangs), run: \
-                 git --git-dir=/r/h1/.git remote get-url origin"
+                format!(
+                    "greenlift: origin reads stopped at their 30 s wall in sum; timed out: /r/h1; \
+                     not read: /r/a b, /r/c, /r/d, and 1 more; others may be unread too, and \
+                     renamed checkouts there are not matched. To see why (Ctrl-C if it hangs), \
+                     run: git --git-dir={} remote get-url origin",
+                    git_dir("/r/h1")
+                )
+                .as_str()
             )
         );
         let line = origins_line(wall, &[], &paths(&["a b"])).expect("a line");
         assert!(line.contains("; not read: /r/a b; "), "{line}");
-        assert!(
-            line.ends_with("git --git-dir='/r/a b/.git' remote get-url origin"),
-            "{line}"
-        );
+        assert!(line.contains("git --git-dir='"), "{line}");
+        let end = format!("git --git-dir={} remote get-url origin", git_dir("/r/a b"));
+        assert!(line.ends_with(&end), "{line}");
     }
 
     #[test]
