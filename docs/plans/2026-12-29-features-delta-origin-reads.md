@@ -1,5 +1,5 @@
 ---
-status: approved
+status: done
 branch: prog/fleet-orchestrator/heavy-belfry-features-delta-for-one-origin-read-per-command-a
 repos: [relais]
 adrs: []
@@ -15,7 +15,12 @@ prints the `origin reads stopped at their 30 s wall in sum` line on stderr on ev
 
 ## Phase 1
 
-- [ ] Add two rules after the "Origins are read through git" rule, each backed by a passing test:
+- [x] Add two rules after the "Origins are read through git" rule, each backed by a passing test:
   `hung_checkouts_cost_one_origin_wall_in_a_round_and_are_named` (programme_drive.rs) and
   `the_origins_line_names_both_groups_capped_and_reads_a_timed_out_one` (reads.rs).
-- [ ] Verify the feature file's checks (`greenlift features check` if present) and run the two tests.
+- [x] Verify the feature file's checks (`greenlift features check` if present) and run the two tests.
+
+## Done
+
+- `hung_checkouts_cost_one_origin_wall_in_a_round_and_are_named` and `the_origins_line_names_both_groups_capped_and_reads_a_timed_out_one` both pass.
+- Implementation review: approve-with-changes; fixed: the pass-failure wording (a `repos` name fails the map's pass), the reads scoped to name resolution, the cap on both lists, the plan ticked. The `features check` command does not exist in this relais.
