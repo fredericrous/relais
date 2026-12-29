@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use super::journal::{EntryState, Journal};
-use super::{leftovers, refusal, steps, Layout, Refusal, Sink, Step};
+use super::{leftovers, refusal, steps, stray, Layout, Refusal, Sink, Step};
 
 /// The checkouts whose refs move: every repository the ledger's runs name,
 /// then each one given, one per git common directory, and the refusals
@@ -367,7 +367,17 @@ fn plan_dir(layout: &Layout, journal: &Journal, step: Step) -> (Option<Step>, Op
     };
     let journalled = journal.entry(&step.name()).is_some();
     let back = steps::is_real_dir(&old);
-    let again = if journalled && back && steps::is_real_dir(&new) {
+    // A greenlift state directory made before the migration, beside relais's
+    // own: scratch is set aside by the step, a held one waits for its run.
+    let stray =
+        (step == Step::StateDir && back && !done(journal, &step) && steps::is_real_dir(&new))
+            .then(|| stray::judge(&new));
+    let held = match &stray {
+        Some(stray::Found::Held(lock)) => Some(leftovers::held_lock(lock)),
+        _ => None,
+    };
+    let set_aside = matches!(stray, Some(stray::Found::Scratch | stray::Found::Held(_)));
+    let again = if journalled && back && steps::is_real_dir(&new) && !set_aside {
         Some(leftovers::both_directories(&old, &new))
     } else if back && done(journal, &step) {
         Some(leftovers::moved_back(&old, &step))
@@ -377,7 +387,7 @@ fn plan_dir(layout: &Layout, journal: &Journal, step: Step) -> (Option<Step>, Op
     if done(journal, &step) || (!back && !journalled) {
         return (None, again);
     }
-    let in_the_way = (!journalled && (new.exists() || steps::is_symlink(&new)))
+    let in_the_way = (!journalled && !set_aside && (new.exists() || steps::is_symlink(&new)))
         .then(|| leftovers::already_there(&step, &old, &new));
     // The step's name carries this directory: a lossy one would name another.
     let unnamable = matches!(&step, Step::OwnerRecords(dir) if dir.to_str().is_none()).then(|| {
@@ -386,5 +396,5 @@ fn plan_dir(layout: &Layout, journal: &Journal, step: Step) -> (Option<Step>, Op
             "point `CLAUDE_CONFIG_DIR` at a UTF-8 path",
         )
     });
-    (Some(step), unnamable.or(again).or(in_the_way))
+    (Some(step), unnamable.or(held).or(again).or(in_the_way))
 }

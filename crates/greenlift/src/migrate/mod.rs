@@ -15,6 +15,7 @@ mod leftovers;
 mod plan;
 mod revert;
 mod steps;
+mod stray;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -370,6 +371,10 @@ fn migrate(
                 step.name(),
                 describe(layout, step)
             ));
+            if *step == Step::StateDir && stray::sets_aside(layout) {
+                let new = &layout.new_state;
+                sink.out(&stray::line("would set aside", new, &stray::aside(new)));
+            }
             if let Step::DenyAgents(file) = step {
                 // An unreadable file is among the refusals below.
                 let current = globs::read(file, &layout.home).unwrap_or_default();
@@ -396,12 +401,14 @@ fn migrate(
     let mut finished = Vec::new();
     for step in planned {
         let name = step.name();
-        let result = intend(layout, &mut journal, &step).and_then(|entry| {
-            apply(layout, &step, &entry)?;
-            journal.set(&name, EntryState::Done, None);
-            journal.save(&layout.journal)?;
-            Ok(entry.values)
-        });
+        let result = set_aside(layout, &step, sink)
+            .and_then(|()| intend(layout, &mut journal, &step))
+            .and_then(|entry| {
+                apply(layout, &step, &entry)?;
+                journal.set(&name, EntryState::Done, None);
+                journal.save(&layout.journal)?;
+                Ok(entry.values)
+            });
         match result {
             Ok(values) => {
                 let (_, past) = verbs(&step);
@@ -434,6 +441,36 @@ fn migrate(
         sink.out(line);
     }
     Ended::Done
+}
+
+/// Before the state-dir step journals its intent: set aside a greenlift
+/// state directory made before the migration, so a stop or a failure here
+/// leaves no journal entry and a rerun starts from an ordinary machine. A
+/// directory there that is no longer scratch (a run wrote to it since the
+/// plan) fails the step before it is journalled.
+fn set_aside(layout: &Layout, step: &Step, sink: &mut dyn Sink) -> std::io::Result<()> {
+    let new = &layout.new_state;
+    if *step != Step::StateDir
+        || !steps::is_real_dir(&layout.old_state)
+        || std::fs::symlink_metadata(new).is_err()
+    {
+        return Ok(());
+    }
+    if !stray::is_scratch(new) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            format!(
+                "{} now holds more than a greenlift run makes before the migration",
+                new.display()
+            ),
+        ));
+    }
+    let aside = stray::aside(new);
+    std::fs::rename(new, &aside).map_err(|error| {
+        std::io::Error::new(error.kind(), format!("{}: {error}", new.display()))
+    })?;
+    sink.out(&stray::line("set aside", new, &aside));
+    Ok(())
 }
 
 /// Whether a journalled checkout is known to be gone: `Ok(false)` from the

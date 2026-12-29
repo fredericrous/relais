@@ -282,6 +282,43 @@ impl Ledger {
         })
     }
 
+    /// The rows the ledger at `path` holds outside its schema bookkeeping
+    /// (`schema_migrations`, `sqlite_sequence`), on any schema version:
+    /// zero for a ledger that a greenlift command only created. It opens
+    /// the file read-write without creating it and sets `query_only`,
+    /// since a read-only open of a WAL ledger whose `-shm` is gone fails;
+    /// SQLite may then create the `-shm`, and writes no row.
+    pub fn rows_beyond_schema(path: &Path) -> Result<u64> {
+        let conn = Connection::open_with_flags(
+            path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .db()?;
+        conn.busy_timeout(READ_ONLY_BUSY_TIMEOUT).db()?;
+        conn.pragma_update(None, "query_only", true).db()?;
+        let tables: Vec<String> = conn
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+            .db()?
+            .query_map([], |row| row.get::<_, String>(0))
+            .db()?
+            .collect::<std::result::Result<_, _>>()
+            .db()?;
+        let mut rows = 0u64;
+        for table in tables
+            .iter()
+            .filter(|table| !["schema_migrations", "sqlite_sequence"].contains(&table.as_str()))
+        {
+            let quoted = table.replace('"', "\"\"");
+            let count: i64 = conn
+                .query_row(&format!("SELECT count(*) FROM \"{quoted}\""), [], |row| {
+                    row.get(0)
+                })
+                .db()?;
+            rows = rows.saturating_add(u64::try_from(count).unwrap_or(u64::MAX));
+        }
+        Ok(rows)
+    }
+
     /// A short write transaction, taking the write lock up front
     /// (`BEGIN IMMEDIATE`). Two processes then serialise here instead of
     /// racing to a commit one of them loses.

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use super::journal::{EntryState, Journal};
 use super::plan::{dirs, done};
-use super::{globs, refusal, shell_word, steps, Layout, Refusal, Step};
+use super::{globs, refusal, shell_word, steps, stray, Layout, Refusal, Step};
 
 /// The owner-records step of this layout, then each other one the journal
 /// holds: a revert or a rerun finds its directory whatever the environment
@@ -140,6 +140,15 @@ pub(super) fn already_there(step: &Step, old: &Path, new: &Path) -> Refusal {
     refusal(cause, fix)
 }
 
+/// A greenlift state directory the step would set aside, but whose drive
+/// lock a run still holds: nothing is to be moved or removed, only waited for.
+pub(super) fn held_lock(lock: &Path) -> Refusal {
+    refusal(
+        format!("a greenlift run still holds {}", lock.display()),
+        "let it end, then run `greenlift migrate`",
+    )
+}
+
 fn unreadable(file: &Path, error: &std::io::Error) -> Refusal {
     let shown = file.display();
     let repair = if error.kind() == std::io::ErrorKind::NotFound {
@@ -266,7 +275,12 @@ pub fn not_ready(layout: &Layout) -> Vec<String> {
             continue;
         }
         let entry = journal.entry(&step.name());
-        if entry.is_some() && steps::is_real_dir(&new) {
+        // A scratch greenlift state directory is the step's to set aside,
+        // while the step is not done.
+        let scratch = step == Step::StateDir
+            && !entry.is_some_and(|entry| entry.state == EntryState::Done)
+            && stray::is_scratch(&new);
+        if entry.is_some() && steps::is_real_dir(&new) && !scratch {
             lines.push(format!(
                 "an old name is back: {}: {}",
                 old.display(),
@@ -279,7 +293,7 @@ pub fn not_ready(layout: &Layout) -> Vec<String> {
                 move_again(&step)
             ));
         } else if pending {
-            lines.push(not_migrated(&if new.exists() {
+            lines.push(not_migrated(&if new.exists() && !scratch {
                 let first = if matches!(step, Step::OwnerRecords(_)) {
                     merge_records(&old, &new)
                 } else {
