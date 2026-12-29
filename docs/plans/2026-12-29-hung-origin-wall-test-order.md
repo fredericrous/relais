@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 ticket: relais:follow-ups/super-window-repair-red-main-hung-origin-reads-wall-test-on-u
 branch: prog/follow-ups/super-window-repair-red-main-hung-origin-reads-wall-test-on-u
 repos: [relais]
@@ -102,6 +102,11 @@ test. The Windows lint failure stays with `sunny-hazel`.
 - Forced order (500 ms sleep before index 0's read, temporary): the old test panicked at `load.rs:2122` with `.../a`, as on CI; the new test `1 passed`. Sleep removed.
 - 20 runs under `yes` on every core: script exit 0, no `yes` left.
 - `cargo fmt --check -p greenlift-programme`: exit 0.
+
+## Implementation review
+
+- approve-with-changes (opus, 73k, 45 s): Resolution overclaimed the 2 s limit, fixed; plan closed here.
+- Delta: approve-with-changes (77k, 8 s): wording resolved; `status: done` set in this closing commit.
 
 ## Code review
 - relais: none — one test's setup in one file; implementation-review covers it
