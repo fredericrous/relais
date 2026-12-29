@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -34,3 +34,18 @@ in raw-fabric.
 
 - raw-fabric names direct-ibis only as landed; its `held:` line waits on
   weary-stork and nutmeg-vessel alone (plus whatever else still holds).
+
+## Resolution
+
+gist: raw-fabric names direct-ibis only as landed, and waits on weary-stork and nutmeg-vessel alone.
+
+- Point 1 says the template change landed (fredericrous/dotfiles#87, read back
+  on dotfiles `origin/main`), and the blocker count goes from two things to
+  one, point 2.
+- The `chezmoi apply` warning waits on weary-stork and nutmeg-vessel only, and
+  the paragraph on install's exit 13 says the template change has landed.
+- The `held:` line no longer waits on direct-ibis. Its other conditions stay: a
+  plain shell with no session or live claim, the person's trust grant, and
+  greenlift v0.129.0 or later.
+- `blocked_by` still lists direct-ibis, which is closed and holds nothing.
+  Nothing on this machine changed.
