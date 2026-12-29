@@ -552,6 +552,8 @@ continued on the existing `prog/` branches.
 
 2026-12-29: folded long-dome (PR #1625, closed; the ticket on origin/main reads closed). Its `fleet_claim` failure was fixed by #1498; the Windows red since 512088582 was the origins-line test, fixed by #1625. Closed avian-leaf as its duplicate. Filed sunny-hazel (lint: `set_origin_reads_wall` never used) and super-window (`hung_origin_reads_share_one_wall_across_resolutions` fails on Ubuntu), both `afk`, `repairs_main`. Added the `origins_line` `--git-dir` quoting to spotty-buckle (open), reused rather than refiled. Nothing in Not yet specified or Out of scope changed.
 
+2026-12-29: folded sunny-hazel (PR #1636, merged as a9fa67d664; the ticket on origin/main reads closed). Its lint cause was the unix-only callers of `set_origin_reads_wall`, now gated `cfg(all(test, unix))`. Filed savvy-fish (`hung_origin_reads_share_one_wall_across_resolutions` also fails on macOS, 9 of 20 solo runs; the super-window ticket is closed, so it is a new ticket), lively-daisy (greengate commit refused "could not set the unstaged changes aside" with a tracked `.rs` file edited) and gentle-night (remove the sunny-hazel worktree once its claim ends), all `afk`. Nothing in Not yet specified or Out of scope changed.
+
 ## Not yet specified
 
 None.
