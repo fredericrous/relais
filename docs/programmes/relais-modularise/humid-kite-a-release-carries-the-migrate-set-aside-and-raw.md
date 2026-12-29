@@ -34,3 +34,12 @@ migrate` (from that release on) sets the stray directory aside itself, as
 - A greenlift release tag containing `32a8e02`, its artifact published.
 - raw-fabric's runbook names that release and no longer moves the directory
   by hand.
+
+## Handoff
+
+Release prepared on `prog/relais-modularise/humid-kite-a-release-carries-the-migrate-set-aside-and-raw`:
+v0.129.0's version bump and `CHANGELOG.md` section (with the set-aside entry
+for #1598), and raw-fabric's runbook naming v0.129.0. Left: tag `v0.129.0` on
+the merge commit, verify the release and the tap, then close this ticket in a
+documentation follow-up
+([plan](../../plans/2026-12-29-release-carries-migrate-set-aside.md), Phase 2).

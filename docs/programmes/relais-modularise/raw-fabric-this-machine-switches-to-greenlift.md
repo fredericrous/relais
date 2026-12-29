@@ -44,7 +44,7 @@ The tap formula `greenlift` (from `packaging/homebrew/greenlift.rb`) is publishe
 This section replaces the command block and both runbooks above where they differ.
 Nothing was switched.
 
-**Not ready yet.** Three things make the charted commands fail:
+**Not ready yet.** Two things make the charted commands fail:
 
 1. The dotfiles template still writes relais. `dot_claude/settings.json.tmpl` on
    dotfiles `origin/main` writes seven `/usr/local/bin/relais hook` entries,
@@ -57,9 +57,17 @@ Nothing was switched.
    open). A full apply from it would also delete live configuration
    ([nutmeg-vessel](../follow-ups/nutmeg-vessel-reconcile-dotfiles-source-with-live-machine-conf.md),
    open). Do not run `chezmoi apply` until both and point 1 are closed.
-3. `~/.local/state/greenlift` already exists (`drive/` locks and a
-   `ledger.sqlite` written 2026-12-26 22:40; the writer was not identified).
-   `greenlift migrate` refuses while it does.
+
+`~/.local/state/greenlift` already exists: `drive/` locks and a
+`ledger.sqlite` written 2026-12-26 22:40 by a worktree build of greenlift
+([deep-prism](deep-prism-find-what-writes-greenlift-state-before-the-migr.md)).
+From greenlift v0.129.0 on, `greenlift migrate` sets such a directory aside
+itself, renaming it to the first free
+`~/.local/state/greenlift.before-migrate[-n]` and printing a `set aside` line
+(`would set aside` on `--dry-run`), when it holds only empty, unheld drive locks
+and a ledger with no row beyond its schema. A lock a run still holds, an
+unreadable directory or ledger, or anything else in it still refuses (exit 3),
+with nothing moved. Nothing is moved by hand.
 
 Then, from a plain shell with every Claude Code session closed:
 
@@ -69,9 +77,15 @@ relais slots          # repeat until ticket sessions and event runs both read 0
 brew update           # the local tap predates Formula/greenlift.rb
 cp -a ~/.local/state/relais ~/relais-state.bak && cp -a ~/.config/relais ~/relais-config.bak
 brew uninstall fredericrous/tap/relais && brew install fredericrous/tap/greenlift
-mv ~/.local/state/greenlift ~/greenlift-stray.bak   # only if it exists
-greenlift migrate --dry-run
-greenlift migrate
+greenlift --version   # must be 0.129.0 or later, else stop: brew update && brew upgrade greenlift
+greenlift migrate --dry-run; echo "exit $?"   # any exit but 0 stops the switch (3: refused)
+greenlift migrate; echo "exit $?"             # any exit but 0 stops the switch (3: refused, 1: a step failed)
+```
+
+Paste the rest only once both `migrate` lines printed `exit 0`; on a refusal,
+do what its message says and run it again.
+
+```bash
 greenlift install --claude --hooks --user; echo "exit $?"           # preview: exit 13 expected
 greenlift install --claude --hooks --user --write; echo "exit $?"   # exit 13 expected; without flags it installs nothing for the user
 chezmoi diff          # read it, then:
@@ -110,4 +124,4 @@ After the switch, in this order:
 
 ## Handoff
 
-held: the switch runs from a plain shell with every Claude Code session closed and no live claim, and the trust grant is the person's to give (no sudo). It waits first on [direct-ibis](direct-ibis-dotfiles-settings-template-picks-relais-or-green.md) (the dotfiles settings template), [deep-prism](deep-prism-find-what-writes-greenlift-state-before-the-migr.md) (the stray greenlift state), and follow-ups [weary-stork](../follow-ups/weary-stork-bring-live-chezmoi-checkout-to-main.md) and [nutmeg-vessel](../follow-ups/nutmeg-vessel-reconcile-dotfiles-source-with-live-machine-conf.md). The commands are in "Checked on this machine, 2026-12-27" above.
+held: the switch runs from a plain shell with every Claude Code session closed and no live claim, and the trust grant is the person's to give (no sudo). It needs greenlift v0.129.0 or later, whose `greenlift migrate` sets the stray greenlift state aside itself ([humid-kite](humid-kite-a-release-carries-the-migrate-set-aside-and-raw.md)). It waits first on [direct-ibis](direct-ibis-dotfiles-settings-template-picks-relais-or-green.md) (the dotfiles settings template) and follow-ups [weary-stork](../follow-ups/weary-stork-bring-live-chezmoi-checkout-to-main.md) and [nutmeg-vessel](../follow-ups/nutmeg-vessel-reconcile-dotfiles-source-with-live-machine-conf.md). The commands are in "Checked on this machine, 2026-12-27" above.
