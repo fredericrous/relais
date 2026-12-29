@@ -433,9 +433,9 @@ fn previous_holder(from: Option<&claim::Holder>, driver: &str) -> Previous {
     }
 }
 
-/// How long a release waits for the shared state. It is a read, a resume, a
-/// write and a release, so longer than one hook call
-/// (`SHARED_CLAIM_DEADLINE`).
+/// How long a release waits for the shared state. It is a read, a release and,
+/// on a lapsed hold, a read, a resume and a release, so longer than one hook
+/// call (`SHARED_CLAIM_DEADLINE`).
 const SHARED_RELEASE_DEADLINE: Duration = Duration::from_secs(3);
 
 /// Whether a release first sweeps the claims of closed tickets.

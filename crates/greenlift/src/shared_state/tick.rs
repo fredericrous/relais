@@ -631,8 +631,14 @@ pub fn release(
 }
 
 /// Give back the hold of `session` at the epoch `row` names. A refusal as
-/// lost is an error only when the row still holds it under a newer epoch;
-/// lapsed or taken, there is nothing of the session's to give back.
+/// lost is an error when the row holds it under a newer epoch: the session
+/// claimed it again, and that hold is left alone. The row is read before any
+/// resume, which would extend the newer hold, and only a hold resumed at the
+/// same epoch is given back. A claim landing between that read and the resume
+/// is refused too, but may have its expiry extended. A hold that lapsed with no
+/// taker is resumed and given back; once taken or released, there is nothing to
+/// give back. A row read or a resume that fails is the error, and leaves a
+/// lapsed hold as it is.
 fn give_back_as_held(
     state: &dyn SharedState,
     ticket: &TicketRef,
@@ -645,22 +651,22 @@ fn give_back_as_held(
     match name_forbidden_holder(state, &token.holder, release_hold(state, &token)) {
         Ok(()) => Ok(Release::Released),
         Err(lost @ SharedStateError::LeaseLost { .. }) => {
+            if claimed_again(state, ticket, session, token.epoch)? {
+                return Err(lost);
+            }
             // A hold that lapsed with nobody taking it is resumed and then
             // given back: left lapsed, a peer would take the ended session's
             // ticket over and do its work again.
-            if let Ok(Shared::Shared(live)) =
-                name_forbidden_holder(state, &token.holder, state.resume(&token))
-            {
-                release_hold(state, &live)?;
-                return Ok(Release::Released);
-            }
-            let renewed = match read_row(state, ticket)? {
-                Shared::Shared(Some(row)) => {
-                    token_of(state, &row, session).is_some_and(|newer| newer.epoch != token.epoch)
+            match name_forbidden_holder(state, &token.holder, state.resume(&token)) {
+                Ok(Shared::Shared(live)) if live.epoch == token.epoch => {
+                    release_hold(state, &live)?;
+                    return Ok(Release::Released);
                 }
-                Shared::Shared(None) | Shared::NodeDecides => false,
-            };
-            if renewed {
+                Ok(_) | Err(SharedStateError::LeaseLost { .. }) => {}
+                // The hold was not given back: the caller says so.
+                Err(error) => return Err(error),
+            }
+            if claimed_again(state, ticket, session, token.epoch)? {
                 Err(lost)
             } else {
                 Ok(Release::NotHeld)
@@ -668,6 +674,22 @@ fn give_back_as_held(
         }
         Err(error) => Err(error),
     }
+}
+
+/// Whether the row holds the ticket for `session` under another epoch than
+/// `epoch`.
+fn claimed_again(
+    state: &dyn SharedState,
+    ticket: &TicketRef,
+    session: &str,
+    epoch: u64,
+) -> Result<bool, SharedStateError> {
+    Ok(match read_row(state, ticket)? {
+        Shared::Shared(Some(row)) => {
+            token_of(state, &row, session).is_some_and(|newer| newer.epoch != epoch)
+        }
+        Shared::Shared(None) | Shared::NodeDecides => false,
+    })
 }
 
 /// A row nobody holds that still names `node`'s `session` is claimed for it,
