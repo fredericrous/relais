@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/jade-grouse-a-lapsed-lease-is-taken-over-and-the-old-session
 repos: [relais]
 adrs: [ADR-0122]
@@ -126,22 +126,22 @@ step below runs.
 
 ## Phases
 
-- [ ] Phase 1 — the rule: `crates/greenlift/src/shared_state/tick.rs`,
+- [x] Phase 1 — the rule: `crates/greenlift/src/shared_state/tick.rs`,
   `crates/greenlift/src/shared_state/node.rs`, `crates/greenlift/tests/fleet_takeover.rs`
-- [ ] Phase 2 — the pass: `crates/greenlift/src/cli/programme/drive/steps.rs`,
+- [x] Phase 2 — the pass: `crates/greenlift/src/cli/programme/drive/steps.rs`,
   `crates/greenlift/src/cli/programme/drive/read.rs`,
   `crates/greenlift/src/cli/programme/drive/fleet.rs` (and its tests)
-- [ ] Phase 3 — the hook: `crates/greenlift/src/cli/native.rs`, `crates/greenlift/src/cli/mod.rs`,
+- [x] Phase 3 — the hook: `crates/greenlift/src/cli/native.rs`, `crates/greenlift/src/cli/mod.rs`,
   `crates/greenlift/src/cli/outcome.rs`, `README.md` (the exit table),
   `crates/greenlift-programme/src/programme/launch/record.rs`,
   `crates/greenlift/src/cli/programme/launch.rs`,
   `claude-plugin/hooks/lease-fence.ts`, `claude-plugin/hooks/register.ts`, its test
-- [ ] Phase 4 — no force: `crates/greenlift-programme/src/programme/stranded/act.rs`,
+- [x] Phase 4 — no force: `crates/greenlift-programme/src/programme/stranded/act.rs`,
   `crates/greenlift-programme/src/programme/stranded/pass.rs` (an `Options` field for a
   shared primary; `greenlift-programme` cannot ask `SharedState`),
   `crates/greenlift/src/cli/programme/stranded/repository.rs` (sets it, and holds the
   fenced or taken branches of rule 5)
-- [ ] Phase 5 — docs: `docs/shared-state.md`, `docs/cli.md`, `changes/lapsed-lease-takeover.md`
+- [x] Phase 5 — docs: `docs/shared-state.md`, `docs/cli.md`, `changes/lapsed-lease-takeover.md`
 
 ## Verification
 
@@ -152,20 +152,20 @@ step below runs.
   lease is not taken at 31 min and is at 8 h, and a refused peer leaves its hold as it
   was; with no taker the old holder's renewal answers `Renewed` and its write goes
   through; a takeover whose launch is abandoned leaves the ticket startable; an ended
-  session whose hold lapsed is released and not taken →
+  session whose hold lapsed is released and not taken → 6 passed
 - Phase 2: drive tests on one `FakeState` → a `Lost` running session with a live
   process is signalled once, said, and its report refused; one with a terminal is
   warned only; a fenced ticket's branch is not pushed; an unwritable marker sends no
-  signal →
+  signal → `drive::fleet` tests pass (stopped once with SIGTERM, terminal warned, report refused, no signal without a marker, dry run names the takeover)
 - Phase 3: `lease-fence` against a `FakeState` (lost → 26, down → 27, slower than 5 s →
   27, lost with a terminal → 28; renewed, claimed, local, no launch record, hand launch
   → 0; an environment error → none of 26-28); the plugin test → the first call runs the
   check; a call 31 min after the last confirmation is denied on 26 and 27, let through
-  on 0, 28, a spawn failure and a timeout; no process runs within the 30 minutes →
+  on 0, 28, a spawn failure and a timeout; no process runs within the 30 minutes → lease_fence unit tests and the plugin suite (658) pass
 - Phase 4: the stranded test of a behind `prog/` branch under a shared primary →
   `NeedsSession`, no land with `--force`; the same branch under `local`, and a
-  non-`prog/` branch, → rebased and landed as today →
-- Piloted: `greenlift native lease-fence --session x --cwd .` on this Mac (local state) → exit 0, no output →
+  non-`prog/` branch, → rebased and landed as today → stranded pass tests pass (42), plus FleetHold tests
+- Piloted: `greenlift native lease-fence --session x --cwd .` on this Mac (local state) → exit 0, no output → exit 0, no output
 
 ## Rollback
 
@@ -180,5 +180,14 @@ ignores; the markers are new files in the drive directory that it ignores too.
 - 2026-12-29 — the hook check is a process run from the plugin once per 30 minutes of
   wall clock, not a Rust hook on every tool: greenlift's command hook is installed only
   on the Agent tool, and the plugin sees every call. decided-by: agent (ADR-0080)
+
+## Outcome
+
+Implemented as planned. Carried changes: a lapsed tick lease another node's
+ended session left is now open to a peer, so the old drive test that expected
+the peer to leave it was updated; the plugin's two unmatched `tool.call` hooks
+were merged into one (the engine refuses two), the fence taking the session's
+directory from `session.start`. The stranded `held:` wording for a taken-over
+branch was not added: such a branch reads as claimed.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,lang:typescript,tui,unix body-sha=ab91a9fa96a7 -->

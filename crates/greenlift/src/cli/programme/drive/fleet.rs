@@ -20,9 +20,11 @@ use greenlift::shared_state::{
 };
 use greenlift_programme::programme::bumps::waits::Reason;
 use greenlift_programme::programme::claim;
+use greenlift_programme::programme::launch::record as launch_record;
 use greenlift_programme::programme::model::Place;
 use greenlift_programme::programme::orchestrator;
 use greenlift_programme::programme::place::{self, StartPlace};
+use greenlift_programme::programme::session_state;
 use serde_json::json;
 
 use super::super::{now_unix, CliError};
@@ -75,6 +77,8 @@ pub(crate) struct Fleet {
     /// Why the primary counts as unread, for the rest of the command.
     down: RefCell<Option<String>>,
     answered: Cell<bool>,
+    /// Whether a process has a terminal (`None`: unknown).
+    terminal: fn(u32) -> Option<bool>,
     #[cfg(test)]
     said: RefCell<Vec<String>>,
     /// Holding it keeps every shared call from answering.
@@ -92,6 +96,7 @@ impl Fleet {
             under_floor: Cell::new(false),
             down: RefCell::new(None),
             answered: Cell::new(false),
+            terminal: session_state::has_tty,
             #[cfg(test)]
             said: RefCell::new(Vec::new()),
             #[cfg(test)]
@@ -318,6 +323,7 @@ impl Fleet {
                     now,
                     claimed,
                     elsewhere: BTreeSet::new(),
+                    first: None,
                 }
             }))
     }
@@ -374,6 +380,9 @@ pub(super) struct PassRows {
     claimed: BTreeSet<String>,
     /// The open tickets whose work is another node's.
     elsewhere: BTreeSet<String>,
+    /// The launches the pass read first, to renew before anything else; the
+    /// launch step reads them from here.
+    pub(super) first: Option<Vec<greenlift_programme::programme::drive::LaunchRow>>,
 }
 
 impl PassRows {
@@ -418,6 +427,23 @@ impl Pass<'_> {
             &self.fleet.setup.node,
             self.fleet_rows.now,
         )
+    }
+
+    /// Rule 7: a dry run names the lapsed lease a start would take over.
+    pub(super) fn say_would_take_over(&self, id: &str) {
+        let Some(row) = self.fleet_rows.row(id) else {
+            return;
+        };
+        if !tick::open_to_takeover(row, self.fleet_rows.now) {
+            return;
+        }
+        if let Some(from) = tick::launched_elsewhere(row, &self.fleet.setup.node) {
+            let slug = self.slug;
+            self.fleet.say(format!(
+                "greenlift: would take over {slug} {id} from {}",
+                from.node
+            ));
+        }
     }
 
     /// Says why a ticket that would have been ready is not.
@@ -679,10 +705,80 @@ impl Pass<'_> {
             .map(|launch| launch.node)
     }
 
+    /// The pass's first step under a shared primary (ADR-0122): renew the
+    /// lease of each session of this node found running, so that a session
+    /// whose lease was taken over is fenced before anything else runs. The
+    /// launches read here serve the launch step.
+    pub(super) fn renew_first(&mut self) -> Result<(), CliError> {
+        if self.fleet.shared_host().is_none() {
+            return Ok(());
+        }
+        let rows = self.reads.launches(&self.pass_session)?;
+        for row in &rows {
+            if row.state == greenlift_programme::programme::drive::RowState::Running {
+                self.renew_lease(&row.ticket, &row.session);
+            }
+        }
+        self.fleet_rows.first = Some(rows);
+        Ok(())
+    }
+
+    /// Whether `renew_first` renewed this pass's sessions already.
+    pub(super) fn renewed_first(&self) -> bool {
+        self.fleet_rows.first.is_some()
+    }
+
+    /// The marker that a session's lease was lost and it was fenced: its
+    /// report is refused and its branch not pushed. It holds the ticket's id,
+    /// then the holder: the stranded pass reads the id.
+    fn fence_marker(&self, session: &str) -> PathBuf {
+        self.own_dir.join(format!("fenced-{session}"))
+    }
+
+    /// Rule 5: an ended session's report is refused when the session was
+    /// fenced here, or when the row read this pass names another node's
+    /// session. The node that holds the ticket, when the row names one.
+    pub(super) fn refused_report(&self, id: &str, session: &str) -> Option<Option<String>> {
+        let record = self
+            .fleet_rows
+            .row(id)
+            .and_then(|row| row.written.as_ref())
+            .map(|written| &written.record);
+        let taken = record.filter(|record| {
+            record.node != self.fleet.setup.node
+                && record
+                    .session
+                    .as_deref()
+                    .is_some_and(|other| other != session)
+        });
+        if let Some(record) = taken {
+            return Some(Some(record.node.clone()));
+        }
+        self.fence_marker(session)
+            .exists()
+            .then(|| record.map(|record| record.node.clone()))
+    }
+
+    /// Says a refused report: no event is made of it and its branch is not
+    /// pushed.
+    pub(super) fn say_refused(&self, id: &str, session: &str, node: Option<&str>) {
+        let slug = self.slug;
+        let on = node.unwrap_or("another holder");
+        let verb = if self.dry_run {
+            "would refuse report of"
+        } else {
+            "report of"
+        };
+        let end = if self.dry_run { "" } else { " refused" };
+        self.fleet.say(format!(
+            "greenlift: {verb} {session}{end}: {id} is on {on}; its commits stay unpushed on local branch prog/{slug}/{id}"
+        ));
+    }
+
     /// Keeps the lease of a session found running, and says when its row
     /// names another holder: one with a live hold (a session or a task), or a
-    /// session another node launched, which may hold no lease. Nothing is
-    /// killed.
+    /// session another node launched, which may hold no lease. A session of
+    /// this node whose lease is lost is fenced ([`Pass::fence`]).
     pub(super) fn renew_lease(&mut self, id: &str, session: &str) {
         if self.dry_run {
             return;
@@ -703,6 +799,25 @@ impl Pass<'_> {
         match renewal {
             Some(Renewal::Lost { holder }) => {
                 let on = self.launched_on(id, &holder);
+                let slug = self.slug;
+                let next = match &on {
+                    Some(node) => format!("next: on {node}, greenlift programme drive {slug}"),
+                    None => "next: greenlift programme holders".to_string(),
+                };
+                let lines = match self.fence(id, session, on.as_deref()) {
+                    Fence::Stopped => return,
+                    Fence::Warned(line) => {
+                        let holder = on.as_deref().unwrap_or("another holder");
+                        [line, format!("next: end that session; {holder} holds the ticket")]
+                    }
+                    Fence::NotHere => [
+                        format!(
+                            "greenlift: lease lost {slug} {id}: the row names {}; two sessions may be on it",
+                            holder.label()
+                        ),
+                        next,
+                    ],
+                };
                 // The node is part of the mark: a notice said before the rows
                 // named it is said once more with it.
                 let mark = match &on {
@@ -713,15 +828,9 @@ impl Pass<'_> {
                 if self.fleet.setup.by == RunBy::Tick && said {
                     return;
                 }
-                let slug = self.slug;
-                self.fleet.say(format!(
-                    "greenlift: lease lost {slug} {id}: the row names {}; two sessions may be on it",
-                    holder.label()
-                ));
-                self.fleet.say(match on {
-                    Some(node) => format!("next: on {node}, greenlift programme drive {slug}"),
-                    None => "next: greenlift programme holders".to_string(),
-                });
+                for line in lines {
+                    self.fleet.say(line);
+                }
                 let kept = std::fs::create_dir_all(&self.own_dir)
                     .and_then(|()| std::fs::write(&marker, &mark));
                 if let Err(error) = kept {
@@ -736,6 +845,76 @@ impl Pass<'_> {
             Some(Renewal::NodeDecides) | None => {}
         }
     }
+
+    /// Rule 3: a session of this node whose lease another holder has. Its
+    /// marker is written first, then the session's own process is sent
+    /// SIGTERM, once. A process with, or maybe with, a terminal is warned
+    /// only; one with no start time on record, not alive, or with no launch
+    /// record here is not this pass's to stop.
+    fn fence(&self, id: &str, session: &str, on: Option<&str>) -> Fence {
+        let marker = self.fence_marker(session);
+        if marker.exists() {
+            return Fence::Stopped;
+        }
+        let slug = self.slug;
+        let holder = on.unwrap_or("another holder");
+        let launches = launch_record::launches_dir(&self.state_dir);
+        let record: Option<launch_record::LaunchRecord> =
+            std::fs::read(launch_record::record_path(&launches, session))
+                .ok()
+                .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+        // A record with no start time is never signalled: its pid may be
+        // another process's by now.
+        let Some(pid) = record
+            .and_then(|record| Some((record.pid?, record.started?)))
+            .filter(|(pid, started)| greenlift_core::procs::same_process(*pid, Some(started)))
+            .map(|(pid, _)| pid)
+        else {
+            return Fence::NotHere;
+        };
+        if (self.fleet.terminal)(pid) != Some(false) {
+            return Fence::Warned(format!(
+                "greenlift: lease lost {slug} {id}: {session} has or may have a terminal; it was not stopped"
+            ));
+        }
+        let next = match on {
+            Some(node) => format!("next: on {node}, greenlift programme drive {slug}"),
+            None => "next: greenlift programme holders".to_string(),
+        };
+        if self.dry_run {
+            self.fleet.say(format!(
+                "greenlift: lease lost {slug} {id}: would stop {session} (pid {pid}); {holder} holds the ticket"
+            ));
+            return Fence::Stopped;
+        }
+        let written = std::fs::create_dir_all(&self.own_dir)
+            .and_then(|()| std::fs::write(&marker, format!("{id}\n{holder}\n")));
+        if let Err(error) = written {
+            return Fence::Warned(format!(
+                "greenlift: lease lost {slug} {id}: {session} was not stopped; its fence marker could not be written: {error}"
+            ));
+        }
+        match greenlift_core::procs::terminate(pid) {
+            Ok(()) => self.fleet.say(format!(
+                "greenlift: lease lost {slug} {id}: stopped {session} (pid {pid}); {holder} holds the ticket"
+            )),
+            Err(error) => self.fleet.say(format!(
+                "greenlift: lease lost {slug} {id}: could not stop {session} (pid {pid}): {error}"
+            )),
+        }
+        self.fleet.say(next);
+        Fence::Stopped
+    }
+}
+
+/// What [`Pass::fence`] did with a session whose lease was lost.
+enum Fence {
+    /// Stopped now or before (its marker is there): nothing more is said.
+    Stopped,
+    /// Not stopped, for the reason said once per holder.
+    Warned(String),
+    /// No process of this node to stop: the plain lease-lost notice.
+    NotHere,
 }
 
 #[cfg(test)]

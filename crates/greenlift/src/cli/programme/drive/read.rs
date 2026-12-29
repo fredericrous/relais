@@ -88,7 +88,11 @@ impl Pass<'_> {
 
     /// What the launches are now: release what ended, make its events.
     pub(super) fn read_launches(&mut self) -> Result<(), CliError> {
-        let rows: Vec<LaunchRow> = self.reads.launches(&self.pass_session)?;
+        let renewed = self.renewed_first();
+        let rows: Vec<LaunchRow> = match self.fleet_rows.first.take() {
+            Some(rows) => rows,
+            None => self.reads.launches(&self.pass_session)?,
+        };
         let mut cleared = false;
         let mut fork_prs = Vec::new();
         for row in &rows {
@@ -109,7 +113,7 @@ impl Pass<'_> {
                 && self
                     .events
                     .covers(&row.ticket, row.launched_at, &row.session);
-            if row.state == drive::RowState::Running {
+            if row.state == drive::RowState::Running && !renewed {
                 self.renew_lease(&row.ticket, &row.session);
             }
             if !row.over() {
@@ -132,6 +136,12 @@ impl Pass<'_> {
                     }
                     self.note_released(&row.ticket);
                 }
+            }
+            // Rule 5 (ADR-0122): the report of a session whose lease was
+            // taken over is refused: no event, no push of its branch.
+            if let Some(node) = self.refused_report(&row.ticket, &row.session) {
+                self.say_refused(&row.ticket, &row.session, node.as_deref());
+                continue;
             }
             // Released: this launch no longer pins its ticket
             // to its event, so the frontier offers it again.

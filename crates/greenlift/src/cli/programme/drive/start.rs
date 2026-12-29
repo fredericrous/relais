@@ -80,6 +80,7 @@ impl Pass<'_> {
                 self.report.say(format!("released {id}: would launch"));
             }
             self.say_would_clone(id);
+            self.say_would_take_over(id);
             let tier = one.tier.word();
             self.report.say(format!(
                 "would launch {id} ({tier}){}",

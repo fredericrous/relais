@@ -50,6 +50,7 @@ import {
   routingCommand,
 } from './routing.ts'
 import { EDIT_TOOLS } from './router.ts'
+import { leaseFence } from './lease-fence.ts'
 import { close, createStore, detach, every, type Store } from './store.ts'
 import { FLUSH_MS, flush, markDirty, openPane, renderPane, timelineLines } from './ui.ts'
 
@@ -107,7 +108,11 @@ const effects = ($: any): Fx => ({
     get: (key: string) => $.store.get(key),
     set: (key: string, value: unknown) => $.store.set(key, value),
   },
-  env: { home: () => $.env.get('HOME'), stateDir: () => $.env.get('GREENLIFT_STATE_DIR') },
+  env: {
+    home: () => $.env.get('HOME'),
+    stateDir: () => $.env.get('GREENLIFT_STATE_DIR'),
+    launchedSession: () => $.env.get('GREENLIFT_SESSION_ID'),
+  },
 })
 
 // Whether a spawn is greenlift's own: a pending dispatch, or this plugin's own
@@ -122,6 +127,8 @@ export function register(on: any) {
   const store = createStore()
   // The session's own state (t26): the last state written and the queues live here.
   const sessionState = sessionStateWriter()
+  // When this session's ticket lease was last confirmed (ADR-0122).
+  const fence = leaseFence()
 
   // The timer that writes the pane's state and sends the verdicts as prompts.
   // Made in `session.start`: a prompt cannot be submitted from under a tool hook.
@@ -132,6 +139,26 @@ export function register(on: any) {
     markDirty(store)
     every(fx, store, FLUSH_MS, () => detach(pump(fx, store)))
   }
+
+  // The one `tool.call` hook without a matcher. Registered before every other
+  // `tool.call` hook, so a tool whose own hook never calls `next` is fenced
+  // too; the fence never throws. Then a greenlift agent's tool calls become
+  // the pane's live lines for its step; the call itself is never changed.
+  on('tool.call', async ($: any, e: any, next: any) => {
+    const fenced = await fence.check(effects($), store.router.cwd)
+    if (fenced) return fenced
+    if (typeof e.agentId === 'string' && store.agentDispatch.has(e.agentId)) {
+      try {
+        onAgentTool(store, e, await $.clock.now())
+      } catch {
+        // Fail open: a line not shown is never a reason to fail the call.
+      }
+    }
+    // No `.catch` here: every step above is caught, and a `.catch` on this,
+    // the outermost hook, would answer for the hooks beneath it, whose own
+    // `.catch` answers their callers.
+    return next(e)
+  })
 
   on('session.start', async ($: any, e: any, next: any) => {
     const fx = effects($)
@@ -540,23 +567,6 @@ export function register(on: any) {
     }
     return result
   }).catch(($: any, e: any, next: any) => next(e))
-
-  // A greenlift agent's tool calls, as the pane's live lines for its step.
-  // Every other call passes untouched; the call itself is never changed.
-  on('tool.call', async ($: any, e: any, next: any) => {
-    if (typeof e.agentId === 'string' && store.agentDispatch.has(e.agentId)) {
-      try {
-        onAgentTool(store, e, await $.clock.now())
-      } catch {
-        // Fail open: a line not shown is never a reason to fail the call.
-      }
-    }
-    return next(e)
-  }).catch(($: any, e: any, next: any) => {
-    // After `next` the tool has run: calling it again would run it twice.
-    if (next.called) throw next.error ?? new Error('greenlift: tool.call failed after the call')
-    return next(e)
-  })
 
   on('turn.complete', async ($: any, e: any, next: any) => {
     const fx = effects($)

@@ -27,7 +27,7 @@ pub(super) struct ClaimSite<'a> {
 }
 
 /// This node's name on the shared state.
-pub(super) fn node_name(shared: &dyn SharedState) -> Result<String, CliError> {
+pub(crate) fn node_name(shared: &dyn SharedState) -> Result<String, CliError> {
     greenlift::shared_state::node::seat_holder(
         shared.selection(),
         greenlift_core::procs::host_name(),
@@ -129,6 +129,12 @@ pub(super) fn take_ticket(
                 eprintln!(
                     "greenlift: {} {} {id} is held on the shared primary as {TASK_HOLDER_PREFIX}{scope}",
                     state.repo, state.slug
+                );
+            }
+            if let (claim::Taken::Claimed { .. }, Some(from)) = (&grant.taken, &grant.took_over) {
+                eprintln!(
+                    "greenlift: {} {id} taken over from {} ({}): its lease lapsed",
+                    state.slug, from.node, from.session
                 );
             }
             Ok(Ok(grant))

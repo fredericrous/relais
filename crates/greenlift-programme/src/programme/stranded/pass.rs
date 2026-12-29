@@ -9,7 +9,7 @@ use serde::Serialize;
 
 use super::act::{self, Actor, Halt};
 use super::ledger::{Judged, LedgerError, Repository};
-use super::probe::Branch;
+use super::probe::{self, Branch};
 use super::turn::{self, Turn, Unread};
 use super::{after_failures, Class, Event, FailedStep, Step, WaitFor};
 
@@ -18,6 +18,9 @@ const MAX_LANDS: usize = 1;
 const MAX_PRS_OPENED: usize = 5;
 /// A merge puts the other branches behind.
 const MAX_MERGES: usize = 1;
+/// Why a `prog/` branch is not rebased under a shared primary (ADR-0122).
+pub const NO_FORCE: &str =
+    "a prog/ branch is never force-pushed; its next session merges the base into it";
 /// How long a PR in flight may wait on one head for its checks or for the
 /// forge to judge it: the line's own limit on holding a turn.
 const IN_FLIGHT_WAIT_SECS: i64 = 2 * 60 * 60;
@@ -31,6 +34,9 @@ pub struct Options {
     pub dry_run: bool,
     /// The disk floor leaves room for a rebase's worktree.
     pub rebase_allowed: bool,
+    /// The machine shares its state with peers (ADR-0122): a peer's session
+    /// may be pushing a `prog/` branch, so none is rebased and force-pushed.
+    pub shared_primary: bool,
 }
 
 /// What the pass asks of its caller.
@@ -326,6 +332,12 @@ impl Pass<'_, '_> {
         if floor || self.places.of(step).is_some_and(|free| *free == 0) {
             return Ok(Outcome::Deferred);
         }
+        if step == Step::RebaseAndLand
+            && self.options.shared_primary
+            && probe::ticket_of(&branch.name).is_some()
+        {
+            return self.no_force(branch, step);
+        }
         let finishes = matches!(step, Step::RebaseAndLand | Step::Merge);
         let outcome = if self.options.dry_run {
             Outcome::WouldDo
@@ -376,6 +388,25 @@ impl Pass<'_, '_> {
             }
         }
         Ok(outcome)
+    }
+
+    /// A `prog/` branch behind its base under a shared primary: held for its
+    /// next session, as a conflicting rebase is, and never force-pushed.
+    fn no_force(&mut self, branch: &Branch, step: Step) -> Result<Outcome, LedgerError> {
+        let number = number_of(branch);
+        if let Some(stuck) = number.filter(|_| self.in_flight == number) {
+            self.release(stuck)?;
+        }
+        if !self.options.dry_run {
+            let failed = FailedStep {
+                step,
+                error: NO_FORCE.to_string(),
+            };
+            self.ledger
+                .needs_session(&branch.head, &failed, self.actor.now);
+            (self.hooks.persist)(self.ledger)?;
+        }
+        Ok(Outcome::NeedsSession(NO_FORCE.to_string()))
     }
 
     /// The step itself; the outer error is a ledger that could not be stored.

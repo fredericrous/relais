@@ -75,6 +75,11 @@ pub struct LaunchRecord {
     /// Empty: `repo_key`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub charged: Vec<String>,
+    /// The drive started the session (a tick launch, ADR-0122): an
+    /// unreachable primary then denies its tool calls. `false` for a hand
+    /// launch and for a record written before the field.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_tick: bool,
 }
 
 impl LaunchRecord {
@@ -714,6 +719,7 @@ mod tests {
             claimed_at: None,
             cluster: false,
             charged: Vec::new(),
+            by_tick: false,
         }
     }
 

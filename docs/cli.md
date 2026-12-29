@@ -122,6 +122,10 @@ The lines they add, on stderr:
 | `<slug> <id> is held by <session>` | the primary holds it; `next: greenlift programme holders` |
 | `lease lost <slug> <id>: the row names <session>; two sessions may be on it` | a running session's row names another holder: one with a live hold (a session, or a `task:<scope>`), with `next: greenlift programme holders`; or a session another node launched, which may hold no lease, with `next: on <node>, greenlift programme drive <slug>` (from the next tick on, when the row changed during the pass) |
 | `shared primary unread: <error>; nothing is started, resumed or folded` | the primary did not answer; `next: check the primary, then greenlift programme holders` |
+| `<slug> <id> taken over from <node> (<session>): its lease lapsed` | the claim took a tick launch's lease that lapsed (30 minutes), or a hand launch's 8 hours after its last renewal |
+| `lease lost <slug> <id>: stopped <session> (pid <pid>); <node> holds the ticket` | this node's session lost its lease to a takeover; it was sent SIGTERM once; `next: on <node>, greenlift programme drive <slug>` |
+| `lease lost <slug> <id>: <session> has or may have a terminal; it was not stopped` | the same, for a session a person may be at; `next: end that session; <node> holds the ticket` |
+| `report of <session> refused: <id> is on <node>; its commits stay unpushed on local branch prog/<slug>/<id>` | a fenced session ended: no event is made of it and its branch is not pushed |
 
 `<session>` is the first 8 characters of the holder's id, or `task:<scope>` in
 full for a task's hold. With an unread primary `drive` and `tick` exit 3, unless

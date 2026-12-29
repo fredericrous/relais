@@ -388,6 +388,7 @@ impl Passed {
 const LIVE: Options = Options {
     dry_run: false,
     rebase_allowed: true,
+    shared_primary: false,
 };
 
 struct Setup<'a> {
@@ -561,6 +562,57 @@ fn a_rebase_conflict_pushes_nothing_and_needs_a_session() {
     assert_eq!(world.on_origin("x"), head);
     assert!(stub.calls_holding("greengate land").is_empty());
     world.assert_nothing_left();
+}
+
+#[test]
+fn a_prog_branch_behind_under_a_shared_primary_is_held_and_never_force_pushed() {
+    let world = World::new();
+    let head = world.pushed("prog/p/t1", "x.txt");
+    world.review(&head);
+    world.advance_main("m.txt", "m");
+    let stub = stub();
+    stub.prs.borrow_mut().push(pr(5, "prog/p/t1", &head));
+    let mut ledger = Repository::default();
+    let found = probed(&world, &stub, &ledger, &["prog/p/t1"]);
+    let setup = Setup {
+        options: Options {
+            shared_primary: true,
+            ..LIVE
+        },
+        ..Setup::default()
+    };
+    let passed = pass_with(&world, &stub, &mut ledger, found, &setup);
+    let row = passed.row("prog/p/t1");
+    assert_eq!(row.outcome, Outcome::NeedsSession(NO_FORCE.to_string()));
+    assert!(passed.events.is_empty());
+    assert_eq!(world.on_origin("prog/p/t1"), head);
+    assert!(stub.calls_holding("greengate land").is_empty());
+    assert!(stub.calls_holding("--force").is_empty());
+    world.assert_nothing_left();
+}
+
+#[test]
+fn a_prog_branch_under_local_and_any_branch_under_a_shared_primary_are_rebased() {
+    for (branch, shared_primary) in [("prog/p/t1", false), ("x", true)] {
+        let world = World::new();
+        let old = world.pushed(branch, "x.txt");
+        world.review(&old);
+        world.advance_main("m.txt", "m");
+        let stub = stub();
+        stub.prs.borrow_mut().push(pr(5, branch, &old));
+        let mut ledger = Repository::default();
+        let found = probed(&world, &stub, &ledger, &[branch]);
+        let setup = Setup {
+            options: Options {
+                shared_primary,
+                ..LIVE
+            },
+            ..Setup::default()
+        };
+        let passed = pass_with(&world, &stub, &mut ledger, found, &setup);
+        assert_eq!(passed.row(branch).outcome, Outcome::Done, "{branch}");
+        assert_ne!(world.on_origin(branch), old, "{branch}");
+    }
 }
 
 #[test]

@@ -27,6 +27,13 @@ use super::{
 /// left to it.
 pub const BEAT_FRESH_SECS: i64 = 180;
 
+/// How long a ticket lease lasts without a renewal, on the primary.
+pub const LEASE_TTL_SECS: i64 = 30 * 60;
+
+/// How long a hand-launched session keeps its ticket after its last renewal
+/// before a peer may take it over.
+pub const HAND_CLAIM_SECS: i64 = 8 * 60 * 60;
+
 /// One ticket as the shared primary keys it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TicketRef {
@@ -78,13 +85,57 @@ pub fn read_row(
     state: &dyn SharedState,
     ticket: &TicketRef,
 ) -> Result<Shared<Option<FleetRow>>, SharedStateError> {
+    Ok(match read_row_at(state, ticket)? {
+        Shared::NodeDecides => Shared::NodeDecides,
+        Shared::Shared((row, _)) => Shared::Shared(row),
+    })
+}
+
+/// [`read_row`] with the primary's clock at the read, in unix seconds.
+pub fn read_row_at(
+    state: &dyn SharedState,
+    ticket: &TicketRef,
+) -> Result<Shared<(Option<FleetRow>, i64)>, SharedStateError> {
     Ok(match state.fleet_rows(&ticket.repo_key, &ticket.slug)? {
         Shared::NodeDecides => Shared::NodeDecides,
         Shared::Shared(rows) => {
             let resource = ticket.resource();
-            Shared::Shared(rows.rows.into_iter().find(|row| row.resource == resource))
+            let now = rows.now;
+            Shared::Shared((
+                rows.rows.into_iter().find(|row| row.resource == resource),
+                now,
+            ))
         }
     })
+}
+
+/// Whether a peer may take the row over at `now` (the primary's clock): its
+/// record names a running session, its hold was not given back, and the hold
+/// lapsed (a tick launch) or was last renewed [`HAND_CLAIM_SECS`] ago (a hand
+/// launch). A released hold is never open: that session ended, and its report
+/// is on its node.
+pub fn open_to_takeover(row: &FleetRow, now: i64) -> bool {
+    let (Some(written), Some(hold)) = (&row.written, &row.hold) else {
+        return false;
+    };
+    let record = &written.record;
+    if record.session.is_none() || record.state != RowState::Running {
+        return false;
+    }
+    let open_at = match record.launched {
+        Launched::Tick => hold.expires_at,
+        Launched::Hand => hold.expires_at - LEASE_TTL_SECS + HAND_CLAIM_SECS,
+    };
+    now >= open_at
+}
+
+/// The session another node launched on `row` that still keeps the ticket at
+/// `now`: [`launched_elsewhere`], unless the row is [`open_to_takeover`].
+pub fn kept_elsewhere(row: &FleetRow, node: &str, now: i64) -> Option<NodeSession> {
+    if open_to_takeover(row, now) {
+        return None;
+    }
+    launched_elsewhere(row, node)
 }
 
 /// The session on `row` that a node other than `node` launched.
@@ -110,16 +161,39 @@ pub enum Bar {
 }
 
 /// The start filter: what on the row keeps `node` from starting the ticket
-/// at `now` (the primary's clock).
+/// at `now` (the primary's clock). A row [`open_to_takeover`] bars nothing.
 pub fn start_bar(row: Option<&FleetRow>, node: &str, now: i64) -> Option<Bar> {
     let row = row?;
-    if let Some(launch) = launched_elsewhere(row, node) {
+    if let Some(launch) = kept_elsewhere(row, node, now) {
         return Some(Bar::OnNode(launch));
     }
     row.hold
         .as_ref()
         .filter(|hold| hold.expires_at > now)
         .map(|hold| Bar::Held(hold.holder.clone()))
+}
+
+/// Under `lease`, just granted on a row read [`open_to_takeover`] before the
+/// claim: the row stops naming `theirs`, keeping node, attempts and failed day.
+/// False when the row no longer names that session, and nothing was written.
+pub fn clear_session_of(
+    state: &dyn SharedState,
+    ticket: &TicketRef,
+    lease: &LeaseToken,
+    theirs: &NodeSession,
+) -> Result<bool, SharedStateError> {
+    let Shared::Shared(Some(row)) = read_row(state, ticket)? else {
+        return Ok(false);
+    };
+    let Some(mut record) = row.written.map(|written| written.record) else {
+        return Ok(false);
+    };
+    if record.node != theirs.node || record.session.as_deref() != Some(theirs.session.as_str()) {
+        return Ok(false);
+    }
+    record.session = None;
+    state.write_fleet_row(lease, &record)?;
+    Ok(true)
 }
 
 /// Which of the two hosts that tick this is.
@@ -569,6 +643,15 @@ fn give_back_as_held(
     match name_forbidden_holder(state, &token.holder, release_hold(state, &token)) {
         Ok(()) => Ok(Release::Released),
         Err(lost @ SharedStateError::LeaseLost { .. }) => {
+            // A hold that lapsed with nobody taking it is resumed and then
+            // given back: left lapsed, a peer would take the ended session's
+            // ticket over and do its work again.
+            if let Ok(Shared::Shared(live)) =
+                name_forbidden_holder(state, &token.holder, state.resume(&token))
+            {
+                release_hold(state, &live)?;
+                return Ok(Release::Released);
+            }
             let renewed = match read_row(state, ticket)? {
                 Shared::Shared(Some(row)) => {
                     token_of(state, &row, session).is_some_and(|newer| newer.epoch != token.epoch)

@@ -502,7 +502,8 @@ fn running_sessions_are_renewed_and_a_lost_lease_is_said_once() {
     assert_eq!(record.record.session.as_deref(), Some("s2"));
     assert!(tick().is_empty(), "once per ticket and holder");
 
-    // The claimed session ends and its hold lapses: the peer leaves it.
+    // The claimed session ends and its tick lease lapses: the peer may take
+    // the ticket over (ADR-0122, jade-grouse).
     scene.fake.advance(LAPSE_SECS);
     let peer = scene.fleet("homelab", RunBy::Tick);
     let frontier = Calls {
@@ -513,15 +514,9 @@ fn running_sessions_are_renewed_and_a_lost_lease_is_said_once() {
         pass.join_elsewhere();
         pass.read_frontier().expect("reads");
         pass.drop_barred();
-        assert!(pass.ready.is_empty(), "{:?}", pass.ready);
+        assert_eq!(pass.ready, ["t2"]);
     });
-    assert_eq!(
-        said(&peer),
-        [
-            "greenlift: p t2 is on mac",
-            "next: on mac, greenlift programme drive p",
-        ]
-    );
+    assert!(said(&peer).is_empty(), "{:?}", said(&peer));
 }
 
 /// One tick on `mac` that finds its session `s1` running on `t1`, with
@@ -565,6 +560,180 @@ fn a_lease_lost_to_another_nodes_session_names_that_node() {
         );
         assert!(renewing_tick(&scene, || {}).is_empty(), "held: {held}");
     }
+}
+
+/// A process of this node, recorded as session `s1`'s launch of `t1`.
+struct OwnProcess {
+    child: std::process::Child,
+}
+
+impl OwnProcess {
+    fn record(scene: &Scene) -> Self {
+        let child = std::process::Command::new("sleep")
+            .arg("60")
+            .stdin(std::process::Stdio::null())
+            .spawn()
+            .expect("sleep");
+        let pid = child.id();
+        let record = greenlift_programme::programme::launch::record::LaunchRecord {
+            version: 1,
+            repo: "alpha".into(),
+            repo_key: "path-key".into(),
+            slug: "p".into(),
+            ticket: "t1".into(),
+            session: "s1".into(),
+            driver: "d".into(),
+            pid: Some(pid),
+            started: greenlift_core::procs::start_time(pid),
+            launcher_pid: None,
+            launched_at: now_unix(),
+            actor: false,
+            resume: None,
+            heartbeat: None,
+            claimed_at: None,
+            cluster: false,
+            charged: Vec::new(),
+            by_tick: true,
+        };
+        let launches = greenlift_programme::programme::launch::record::launches_dir(&scene.dir);
+        greenlift_programme::programme::launch::record::write(&launches, &record).expect("record");
+        Self { child }
+    }
+
+    /// Whether SIGTERM ended it, waiting up to 5 s.
+    fn terminated(&mut self) -> bool {
+        use std::os::unix::process::ExitStatusExt;
+        for _ in 0..50 {
+            if let Some(status) = self.child.try_wait().expect("wait") {
+                return status.signal() == Some(15);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        false
+    }
+}
+
+impl Drop for OwnProcess {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// [`renewing_tick`] on a fleet whose processes have `terminal`.
+fn fencing_tick(scene: &Scene, terminal: fn(u32) -> Option<bool>) -> Vec<String> {
+    let greenlift = Calls {
+        launches: json!([{"ticket": "t1", "session": "s1", "state": "running"}]).to_string(),
+        ..Calls::default()
+    };
+    let mut fleet = scene.fleet("mac", RunBy::Tick);
+    fleet.terminal = terminal;
+    scene.pass(&fleet, &greenlift, &["t1"], |pass| {
+        pass.read_launches().expect("reads");
+    });
+    said(&fleet)
+}
+
+#[test]
+fn a_lost_session_with_a_live_process_is_stopped_once_and_its_report_refused() {
+    let scene = Scene::new("fence");
+    let mut launched = OwnProcess::record(&scene);
+    let pid = launched.child.id();
+    scene.launched("t1", "homelab", "peer");
+    assert_eq!(
+        fencing_tick(&scene, |_| Some(false)),
+        [
+            format!("greenlift: lease lost p t1: stopped s1 (pid {pid}); homelab holds the ticket"),
+            NEXT_ON_HOMELAB.to_string(),
+        ]
+    );
+    assert!(launched.terminated(), "SIGTERM");
+    let marker = scene.dir.join("own").join("fenced-s1");
+    let text = std::fs::read_to_string(&marker).expect("marker");
+    assert_eq!(
+        text.lines().next(),
+        Some("t1"),
+        "the stranded pass reads the id"
+    );
+    assert!(fencing_tick(&scene, |_| Some(false)).is_empty(), "once");
+
+    let fleet = scene.fleet("mac", RunBy::Tick);
+    scene.pass(&fleet, &Calls::default(), &["t1"], |pass| {
+        assert_eq!(
+            pass.refused_report("t1", "s1"),
+            Some(Some("homelab".to_string()))
+        );
+        assert_eq!(
+            pass.refused_report("t1", "peer"),
+            None,
+            "the holder's own report"
+        );
+        pass.say_refused("t1", "s1", Some("homelab"));
+    });
+    assert_eq!(
+        said(&fleet),
+        ["greenlift: report of s1 refused: t1 is on homelab; its commits stay unpushed on local branch prog/p/t1"]
+    );
+}
+
+#[test]
+fn a_lost_session_with_a_terminal_is_warned_once_and_left_running() {
+    let scene = Scene::new("fence-tty");
+    let mut launched = OwnProcess::record(&scene);
+    scene.launched("t1", "homelab", "peer");
+    for terminal in [(|_| Some(true)) as fn(u32) -> Option<bool>, |_| None] {
+        let scene_said = fencing_tick(&scene, terminal);
+        let _ = std::fs::remove_file(scene.dir.join("own").join("lease-lost-t1"));
+        assert_eq!(
+            scene_said,
+            [
+                "greenlift: lease lost p t1: s1 has or may have a terminal; it was not stopped",
+                "next: end that session; homelab holds the ticket",
+            ]
+        );
+    }
+    assert!(
+        launched.child.try_wait().expect("wait").is_none(),
+        "still running"
+    );
+    assert!(!scene.dir.join("own").join("fenced-s1").exists());
+}
+
+#[test]
+fn an_unwritable_fence_marker_sends_no_signal() {
+    let scene = Scene::new("fence-ro");
+    let launched = OwnProcess::record(&scene);
+    scene.launched("t1", "homelab", "peer");
+    // The pass's own directory is a file: no marker can be written in it.
+    std::fs::write(scene.dir.join("own"), "").expect("file");
+    let said = fencing_tick(&scene, |_| Some(false));
+    assert!(
+        said[0].starts_with(
+            "greenlift: lease lost p t1: s1 was not stopped; its fence marker could not be written: "
+        ),
+        "{said:?}"
+    );
+    let mut launched = launched;
+    assert!(
+        launched.child.try_wait().expect("wait").is_none(),
+        "no signal"
+    );
+}
+
+#[test]
+fn a_dry_run_names_the_lease_it_would_take_over() {
+    let scene = Scene::new("would-take");
+    scene.launched("t1", "homelab", "peer");
+    scene.fake.advance(LAPSE_SECS);
+    let mut fleet = scene.fleet("mac", RunBy::Tick);
+    fleet.setup.dry_run = true;
+    scene.pass(&fleet, &Calls::default(), &["t1"], |pass| {
+        pass.say_would_take_over("t1")
+    });
+    assert_eq!(
+        said(&fleet),
+        ["greenlift: would take over p t1 from homelab"]
+    );
 }
 
 #[test]

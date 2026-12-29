@@ -1772,6 +1772,7 @@ mod tests {
             claimed_at: None,
             cluster: false,
             charged: vec![key.clone()],
+            by_tick: false,
         };
         record::write(&record::launches_dir(&state), &running).expect("record");
         // 30 GB - 21.47 GB holds one 7 GB worktree.
@@ -1806,6 +1807,7 @@ mod tests {
             claimed_at: None,
             cluster: false,
             charged: Vec::new(),
+            by_tick: false,
         };
         record::write(&record::launches_dir(&state), &running).expect("record");
         // 45 GB - 21.47 GB = 23.5 GB holds 3; one is in flight.
@@ -5060,6 +5062,7 @@ mod tests {
                 claimed_at: None,
                 cluster,
                 charged: Vec::new(),
+                by_tick: false,
             };
             record::write(&reads.launches, &launch).expect("record");
         }

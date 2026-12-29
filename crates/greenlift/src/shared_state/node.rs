@@ -167,6 +167,9 @@ pub struct TicketGrant {
     /// The refusal is that another node launched the session on the row: the
     /// lease was given back, and no `--steal` moves it.
     pub launched_by: Option<NodeSession>,
+    /// The claim took over a lapsed lease ([`tick::open_to_takeover`]): the
+    /// session another node launched, which the row no longer names.
+    pub took_over: Option<NodeSession>,
 }
 
 /// How long a registry swap waits for another swap's lock.
@@ -370,6 +373,54 @@ fn ran_elsewhere(
     })
 }
 
+/// What the row read before the claim says of another node's session on it.
+enum Before {
+    /// No other node's session, or no shared half.
+    Free,
+    /// Another node's session keeps the ticket: refused without a claim, so
+    /// no give-back ends a lapsed hold this claim did not take.
+    Kept(NodeSession),
+    /// Another node's session whose lease lapsed ([`tick::open_to_takeover`]).
+    Open(NodeSession),
+}
+
+/// Openness is judged on the row before the claim: after it, the hold is the
+/// claimant's own and never reads lapsed.
+fn before_claim(
+    state: &dyn SharedState,
+    ticket: &TicketRef,
+    claim: &TicketClaim<'_>,
+) -> Result<Before, SharedStateError> {
+    let super::Shared::Shared((Some(row), now)) = tick::read_row_at(state, ticket)? else {
+        return Ok(Before::Free);
+    };
+    let Some(theirs) = tick::launched_elsewhere(&row, claim.node)
+        .filter(|launch| launch.session != claim.holder.id)
+    else {
+        return Ok(Before::Free);
+    };
+    Ok(if tick::open_to_takeover(&row, now) {
+        Before::Open(theirs)
+    } else {
+        Before::Kept(theirs)
+    })
+}
+
+fn refused_by(launch: NodeSession) -> TicketGrant {
+    TicketGrant {
+        taken: Taken::Refused {
+            holder: Holder::Session {
+                id: launch.session.clone(),
+                kind: Kind::Work,
+            },
+            age_secs: 0,
+        },
+        lease: None,
+        launched_by: Some(launch),
+        took_over: None,
+    }
+}
+
 /// Take a programme ticket as `work` (the rules of
 /// [`greenlift_programme::programme::claim::SlugLock::claim_work`]). A
 /// shared grant is given back when the row names a session another node
@@ -387,6 +438,19 @@ pub fn claim_ticket(
             .task_scope()
             .map_or_else(|| claim.holder.clone(), Principal::task),
         contest: claim.contest,
+    };
+    let ticket = TicketRef {
+        repo_key: request.repo_key.clone(),
+        slug: request.slug.clone(),
+        id: request.id.clone(),
+    };
+    let open = match state.selection() {
+        Selection::Local => None,
+        Selection::External => match before_claim(state, &ticket, claim)? {
+            Before::Free => None,
+            Before::Kept(launch) => return Ok(refused_by(launch)),
+            Before::Open(launch) => Some(launch),
+        },
     };
     let named = |answer| name_forbidden_holder(state, &request.holder, answer);
     match named(state.claim_ticket(&request))? {
@@ -406,6 +470,7 @@ pub fn claim_ticket(
                 taken,
                 lease,
                 launched_by: None,
+                took_over: None,
             })
         }
         TicketAnswer::Held { holder, age_secs } => Ok(TicketGrant {
@@ -422,28 +487,26 @@ pub fn claim_ticket(
             },
             lease: None,
             launched_by: None,
+            took_over: None,
         }),
         TicketAnswer::Granted(lease) => {
-            let ticket = TicketRef {
-                repo_key: request.repo_key,
-                slug: request.slug,
-                id: request.id,
+            // Under this first claim, before any check or release: the row
+            // stops naming the lapsed session, so a takeover that gives its
+            // claim back leaves the ticket startable.
+            let took_over = match &open {
+                None => None,
+                Some(theirs) => match tick::clear_session_of(state, &ticket, &lease, theirs) {
+                    Ok(cleared) => cleared.then(|| theirs.clone()),
+                    Err(unwritten) => {
+                        return Err(compensated(unwritten.into(), release_hold(state, &lease)))
+                    }
+                },
             };
             match ran_elsewhere(state, &ticket, claim) {
                 Ok(None) => {}
                 Ok(Some(launch)) => {
                     give_back(&lease.resource.to_string(), release_hold(state, &lease));
-                    return Ok(TicketGrant {
-                        taken: Taken::Refused {
-                            holder: Holder::Session {
-                                id: launch.session.clone(),
-                                kind: Kind::Work,
-                            },
-                            age_secs: 0,
-                        },
-                        lease: None,
-                        launched_by: Some(launch),
-                    });
+                    return Ok(refused_by(launch));
                 }
                 Err(unread) => return Err(compensated(unread.into(), release_hold(state, &lease))),
             }
@@ -452,6 +515,7 @@ pub fn claim_ticket(
                     taken,
                     lease: Some(lease),
                     launched_by: None,
+                    took_over,
                 }),
                 Ok(refused) => {
                     // The refusal is the answer; a hold that cannot be given
@@ -461,6 +525,7 @@ pub fn claim_ticket(
                         taken: refused,
                         lease: None,
                         launched_by: None,
+                        took_over: None,
                     })
                 }
                 Err(local) => Err(compensated(local, release_hold(state, &lease))),
