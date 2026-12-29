@@ -100,6 +100,7 @@ impl Host {
             claimed_at: None,
             cluster: false,
             charged: Vec::new(),
+            by_tick: false,
         };
         record::write(&record::launches_dir(&self.state), &one).expect("record");
     }

@@ -2189,6 +2189,7 @@ mod tests {
             claimed_at: None,
             cluster: false,
             charged: Vec::new(),
+            by_tick: false,
         }
     }
 

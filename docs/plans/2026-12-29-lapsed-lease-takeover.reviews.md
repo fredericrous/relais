@@ -1,0 +1,10 @@
+# Full reviews (reference): lapsed lease takeover
+
+Every seat ran on sonnet. Round 1 body `2347a282af33`, round 2 `669e5b900177`, delta `ab91a9fa96a7`.
+
+- **backend**: r1 approve-with-changes (60k, 80 s): a lapsed ended hold left open to takeover (accepted); a failed takeover strands the ticket (merged into lang:rust#1); first call counted as confirmed (dup); a 10 s hang denies every tool (accepted); stranded rule changes `local` (accepted); no takeover line (accepted). r2 approve-with-changes: Phase 4 files (applied with the high), force-flag check and picture (carried). Delta approve-with-changes: hold the branch when the row cannot be read; add the stranded test to Verification (both carried into implementation).
+- **lang:rust**: r1 rework (78k, 154 s): openness judged after the claim (blocking, accepted); production TTL (accepted); a rebased pushed branch needs force (accepted: merge the base); terminal probe (accepted: existing `has_tty`). r2 approve-with-changes: the stranded pass pushes a refused branch (high, applied); `Options` field (applied); require `started` before a signal (carried). Delta approve.
+- **lang:typescript**: r1 approve-with-changes (66k, 90 s): exit codes collide (accepted: 26, 27, 28); first call must check (accepted); deny path (accepted, but a process timeout lets the call run, per backend); outcome tests (accepted). r2: hand launches must be asked too (carried); test a denied `mcp__greenlift__run` (carried). Delta approve-with-changes: two lows (carried).
+- **tui**: r1 approve-with-changes (34k, 37 s): lines for SIGTERM, deny texts, warn once per 30 min, name the unpushed branch, takeover and dry-run lines (all accepted). r2: deny lines name a command the session cannot run (carried). Delta: the stranded hold's line (carried).
+- **unix**: r1 approve-with-changes (36k, 38 s): exit codes (merged with lang:typescript#1), hand or tick from the local record (accepted), marker before the signal (accepted). r2: a line when the marker cannot be written (carried). Delta: hold the branch when the row cannot be read (carried).
+- codex: not run (a ticket session; the panel's delta approved).

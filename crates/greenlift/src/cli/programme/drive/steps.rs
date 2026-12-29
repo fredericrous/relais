@@ -33,6 +33,9 @@ pub(super) enum Next {
 impl Pass<'_> {
     /// Every step before the starts, and what the map does next.
     pub(super) fn prepare(&mut self, repo_dir: &Path) -> Result<Next, CliError> {
+        // First, so that a session whose lease was taken over is fenced
+        // before any other step acts on its ticket (ADR-0122).
+        self.renew_first()?;
         self.promote_executed()?;
         self.read_drift()?;
         self.release_refused_places();

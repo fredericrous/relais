@@ -241,6 +241,7 @@ impl Target<'_> {
             claimed_at: self.claimed_at,
             cluster: self.place.cluster().is_some(),
             charged: self.charged.clone(),
+            by_tick: greenlift_programme::programme::drive::permitted(self.slug, self.id),
         }
     }
 }
@@ -1883,6 +1884,7 @@ mod tests {
             claimed_at: None,
             cluster: false,
             charged: Vec::new(),
+            by_tick: false,
         }
     }
 

@@ -22,7 +22,7 @@ mod drive;
 mod file_inbox;
 mod follow;
 mod graph;
-mod hold;
+pub(crate) mod hold;
 mod holders;
 mod host_place;
 mod inbox;

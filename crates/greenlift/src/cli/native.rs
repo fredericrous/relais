@@ -397,6 +397,7 @@ pub(crate) fn native_command(cmd: NativeCommand) -> Result<CliOutcome, CliError>
             kind,
             cwd,
         } => session_state_command(&session, state.into(), kind.as_deref(), cwd.as_deref()),
+        NativeCommand::LeaseFence { session, cwd } => lease_fence::command(&session, &cwd),
         NativeCommand::Hello { session } => {
             let socket = greenlift::coordinator::socket_path().map_err(CliError::Home)?;
             // The first call of a session may find no daemon: start one, as
@@ -1148,6 +1149,8 @@ pub(crate) fn reap_for_status(
     }
     Ok(operational(ledger.run_status(run), "native status")?.unwrap_or(state))
 }
+
+mod lease_fence;
 
 /// `greenlift native session-state`: one hook's line. Silent on success; a
 /// hook must never print into the session.

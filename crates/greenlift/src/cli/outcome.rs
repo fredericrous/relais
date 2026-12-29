@@ -38,6 +38,9 @@
 //! | 23 | `ForgeUnreachable` | `programme new-ticket`: the forge holding the id reservations cannot be reached; no id was reserved and nothing was written, and stderr gives a command that queues the ticket in the inbox. `programme file-inbox`: nothing was filed and every kept line was for an unreachable forge |
 //! | 24 | `NoSuchTicket` | a programme verb was given a ticket id (a full stem or a bare word pair) that names no ticket, or more than one, in the map; stderr says how to list them |
 //! | 25 | `PartlyFiled` | `programme file-inbox`: part of the inbox was filed, or a line was kept for a reason other than an unreachable forge; stderr names each kept line with its reason |
+//! | 26 | `LeaseLost` | `native lease-fence`: another holder has the session's ticket lease; the plugin denies the tool call |
+//! | 27 | `LeaseUnread` | `native lease-fence`: the shared state did not answer for a tick-launched session; the plugin denies the tool call |
+//! | 28 | `LeaseLostWarned` | `native lease-fence`: the lease is lost, but the session has, or may have, a terminal; the plugin only warns |
 //! | 70 | `DriverFailed` | `programme merge-map`: the git merge driver failed (an unreadable input, a failed `git merge-file`, a failed write); `%A` is untouched and the configured command falls back to git's text merge. Exit 1 there is a refusal, with conflict markers in `%A` |
 //! | 130 | `Sigint` | `programme drive`, `tick`, `programme wait` and `wait run`: `SIGINT` arrived; the step under way finished, claims with no session were released and nothing new started; `programme new-ticket` and `rename-ticket`: the signal arrived while an id was reserved, the file work finished, and stderr prints `greenlift: interrupted; reserved <pair>: <path>` (`nothing was reserved` when it came before the push); `programme file-inbox`: the step under way finished (a push or `gh` child was stopped), and stderr names the file holding unfiled lines, if any, and the command that resumes |
 //! | 143 | `Sigterm` | the same for `SIGTERM` |
@@ -139,6 +142,14 @@ pub(crate) enum CliOutcome {
     NoSuchTicket,
     /// `programme file-inbox`: the inbox is only partly filed.
     PartlyFiled,
+    /// `native lease-fence`: another holder has the session's ticket lease.
+    LeaseLost,
+    /// `native lease-fence`: the shared state did not answer for a
+    /// tick-launched session.
+    LeaseUnread,
+    /// `native lease-fence`: the lease is lost, but the session has, or may
+    /// have, a terminal: it is warned, not denied.
+    LeaseLostWarned,
     /// `programme merge-map`: the driver itself failed (an unreadable input,
     /// a failed `git merge-file`, a failed write) and left `%A` untouched. The
     /// git wrapper reads any exit other than 0 and 1 as this (sysexits'
@@ -190,6 +201,9 @@ pub(crate) const fn exit_code(outcome: &CliOutcome) -> i32 {
         CliOutcome::ForgeUnreachable => 23,
         CliOutcome::NoSuchTicket => 24,
         CliOutcome::PartlyFiled => 25,
+        CliOutcome::LeaseLost => 26,
+        CliOutcome::LeaseUnread => 27,
+        CliOutcome::LeaseLostWarned => 28,
         CliOutcome::DriverFailed => 70,
         CliOutcome::Sigint => 130,
         CliOutcome::Sigterm => 143,

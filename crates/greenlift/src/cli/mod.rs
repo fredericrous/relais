@@ -2126,6 +2126,17 @@ pub(crate) enum NativeCommand {
         #[arg(long)]
         cwd: Option<String>,
     },
+    /// Confirm the session's ticket lease before a tool call (ADR-0122):
+    /// exit 0 to go on, 26 when another holder has it, 27 when the shared
+    /// state did not answer for a tick launch, 28 when it was lost but the
+    /// session has a terminal
+    LeaseFence {
+        #[arg(long)]
+        session: String,
+        /// The session's working directory: its repository keys the ticket
+        #[arg(long)]
+        cwd: String,
+    },
     /// The session's plugin is alive
     Hello {
         #[arg(long)]

@@ -930,6 +930,7 @@ fn cluster_record(world: &World, session: &str, cluster: bool) {
             claimed_at: None,
             cluster,
             charged: Vec::new(),
+            by_tick: false,
         },
     )
     .expect("record");

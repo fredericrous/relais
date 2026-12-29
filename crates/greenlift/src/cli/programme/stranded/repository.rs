@@ -1,14 +1,20 @@
 //! One repository's part of the pass: fetch, board, probe, the steps, the
 //! ledger and the events.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
+
+use greenlift::shared_state::node::within;
+use greenlift::shared_state::tick::{self, TicketRef as SharedTicket};
+use greenlift::shared_state::{Selection, Shared, SharedState};
 
 use greenlift_programme::programme::claim::{ClaimKey, Store};
 use greenlift_programme::programme::disk_floor;
 use greenlift_programme::programme::gitgate::Gate;
-use greenlift_programme::programme::load::ticket_closed;
+use greenlift_programme::programme::load::{shared_repo_key_at, ticket_closed};
 use greenlift_programme::programme::model::TicketRef;
 use greenlift_programme::programme::orchestrator;
 use greenlift_programme::programme::reap::{Real, RealProbes, Runner};
@@ -99,6 +105,136 @@ fn live_claim(store: &Store, selected: &Selected, branch: &str) -> Option<bool> 
         .held_ids(&key, now_unix())
         .ok()
         .map(|held| held.contains(id))
+}
+
+/// How long one row read on the shared primary may take.
+const ROW_DEADLINE: Duration = Duration::from_secs(5);
+
+/// The shared primary, for rule 5 of the takeover (ADR-0122): `None` under a
+/// local state.
+struct Primary {
+    state: Arc<dyn SharedState>,
+    node: String,
+    /// The repository's key there; `None` when it could not be read.
+    repo_key: Option<String>,
+}
+
+/// Whether a `prog/` branch is another holder's (ADR-0122, rule 5): its
+/// launch session was fenced on this node, or the row on a shared primary
+/// names another node's session. The stranded pass then treats it as claimed
+/// and pushes nothing; it is asked after the drive released the claim.
+struct FleetHold {
+    /// `Err` when the shared state could not be opened: every `prog/` branch
+    /// is unknown.
+    primary: Result<Option<Primary>, String>,
+    state_dir: PathBuf,
+    repo_key: String,
+    seen: RefCell<BTreeMap<String, Option<bool>>>,
+}
+
+impl FleetHold {
+    fn open(context: &Context, selected: &Selected) -> Self {
+        let primary = crate::cli::ctx::shared_state()
+            .and_then(|state| {
+                if state.selection() == Selection::Local {
+                    return Ok(None);
+                }
+                let node = super::super::hold::node_name(&*state)?;
+                let repo_key = shared_repo_key_at(&Gate::new(1), &selected.dir)
+                    .ok()
+                    .flatten();
+                Ok(Some(Primary {
+                    state,
+                    node,
+                    repo_key,
+                }))
+            })
+            .map_err(|error| error.to_string());
+        if let Err(why) = &primary {
+            context.say(&format!(
+                "{}: shared state unread ({why}): its prog/ branches wait for a later pass",
+                selected.name
+            ));
+        }
+        Self {
+            primary,
+            state_dir: context.state_dir.clone(),
+            repo_key: selected.repo_key.clone(),
+            seen: RefCell::new(BTreeMap::new()),
+        }
+    }
+
+    /// Whether the machine may share its rows with a peer: then no `prog/`
+    /// branch is rebased.
+    fn shared_primary(&self) -> bool {
+        !matches!(self.primary, Ok(None))
+    }
+
+    /// `Some(true)` when the branch is another holder's, `None` when that
+    /// cannot be read.
+    fn holds(&self, branch: &str) -> Option<bool> {
+        let Some((slug, id)) = probe::ticket_of(branch) else {
+            return Some(false);
+        };
+        if let Some(seen) = self.seen.borrow().get(branch) {
+            return *seen;
+        }
+        let held = match fenced_here(&self.state_dir, &self.repo_key, slug, id) {
+            Some(false) => match &self.primary {
+                Ok(None) => Some(false),
+                Err(_) => None,
+                Ok(Some(primary)) => taken_elsewhere(primary, slug, id),
+            },
+            fenced => fenced,
+        };
+        self.seen.borrow_mut().insert(branch.to_string(), held);
+        held
+    }
+}
+
+/// Whether the latest launch of ticket `id` on this node is a session its
+/// drive fenced (its `fenced-<session>` marker): a later launch here works
+/// the branch again. `None` when that cannot be read.
+fn fenced_here(state_dir: &Path, repo_key: &str, slug: &str, id: &str) -> Option<bool> {
+    use greenlift_programme::programme::launch::record;
+    let launches = record::read_programme(&record::launches_dir(state_dir), repo_key, slug).ok()?;
+    let Some(latest) = launches
+        .records
+        .iter()
+        .rev()
+        .find(|launch| launch.ticket == id)
+    else {
+        // An unreadable record may be this ticket's latest launch.
+        return launches.skipped.is_empty().then_some(false);
+    };
+    let marker = greenlift_programme::programme::drive::programme_dir(state_dir, repo_key, slug)
+        .join(format!("fenced-{}", latest.session));
+    match std::fs::symlink_metadata(&marker) {
+        Ok(_) => Some(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(false),
+        Err(_) => None,
+    }
+}
+
+/// Whether the ticket's row names another node's session; `None` when the
+/// row cannot be read.
+fn taken_elsewhere(primary: &Primary, slug: &str, id: &str) -> Option<bool> {
+    let ticket = SharedTicket {
+        repo_key: primary.repo_key.clone()?,
+        slug: slug.to_string(),
+        id: id.to_string(),
+    };
+    let node = primary.node.clone();
+    let read = within(&primary.state, ROW_DEADLINE, move |state| {
+        tick::read_row(state, &ticket)
+    });
+    match read {
+        Ok(Ok(Shared::Shared(row))) => {
+            Some(row.is_some_and(|row| tick::launched_elsewhere(&row, &node).is_some()))
+        }
+        Ok(Ok(Shared::NodeDecides)) => Some(false),
+        Ok(Err(_)) | Err(_) => None,
+    }
 }
 
 /// Appends one event; what the log refused.
@@ -248,7 +384,12 @@ fn run(
 ) -> Done {
     let name = selected.name.as_str();
     let store_of_claims = Store::in_state_dir(&context.state_dir);
-    let claim = |branch: &str| live_claim(&store_of_claims, selected, branch);
+    let fleet = FleetHold::open(context, selected);
+    // A branch another holder has counts as claimed.
+    let claim = |branch: &str| match fleet.holds(branch) {
+        Some(false) => live_claim(&store_of_claims, selected, branch),
+        held => held,
+    };
     let netrc = context.home.join(".netrc");
     let probed: Result<Probed, String> = board(context, selected).and_then(|board| {
         let review_dir = context
@@ -301,6 +442,7 @@ fn run(
         repository,
         probed.branches,
         &claim,
+        fleet.shared_primary(),
     )
 }
 
@@ -332,6 +474,7 @@ fn steps(
     repository: &mut Repository,
     branches: Vec<Branch>,
     claim: &dyn Fn(&str) -> Option<bool>,
+    shared_primary: bool,
 ) -> Done {
     let name = selected.name.as_str();
     let dir = orchestrator::dir(&context.state_dir);
@@ -360,6 +503,7 @@ fn steps(
             context.floor,
         )
         .is_none(),
+        shared_primary,
     };
     let probed: BTreeMap<String, Branch> = branches
         .iter()
@@ -421,4 +565,111 @@ fn steps(
         done.rows.push(row_of(name, branch, row.class, row.outcome));
     }
     done
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hold(dir: &Path, primary: Result<Option<Primary>, String>) -> FleetHold {
+        FleetHold {
+            primary,
+            state_dir: dir.to_path_buf(),
+            repo_key: "path-key".into(),
+            seen: RefCell::new(BTreeMap::new()),
+        }
+    }
+
+    #[test]
+    fn a_branch_whose_latest_session_was_fenced_here_is_held_after_the_release() {
+        use greenlift_programme::programme::launch::record;
+        let dir = greenlift_core::test_support::short_temp_dir("stranded-fenced");
+        let launch = |session: &str, at: i64| record::LaunchRecord {
+            version: 1,
+            repo: "alpha".into(),
+            repo_key: "path-key".into(),
+            slug: "p".into(),
+            ticket: "t1".into(),
+            session: session.into(),
+            driver: "d".into(),
+            pid: None,
+            started: None,
+            launcher_pid: None,
+            launched_at: at,
+            actor: false,
+            resume: None,
+            heartbeat: None,
+            claimed_at: None,
+            cluster: false,
+            charged: Vec::new(),
+            by_tick: true,
+        };
+        let launches = record::launches_dir(&dir);
+        record::write(&launches, &launch("aa01", 100)).expect("record");
+        let own = greenlift_programme::programme::drive::programme_dir(&dir, "path-key", "p");
+        std::fs::create_dir_all(&own).expect("dir");
+        std::fs::write(own.join("fenced-aa01"), "t1\nhomelab\n").expect("marker");
+        let local = hold(&dir, Ok(None));
+        assert_eq!(local.holds("prog/p/t1"), Some(true));
+        assert_eq!(local.holds("prog/p/t2"), Some(false));
+        assert_eq!(local.holds("feature"), Some(false));
+        assert!(!local.shared_primary());
+
+        // The ticket came back here: its new session's branch is free again.
+        record::write(&launches, &launch("aa02", 200)).expect("record");
+        assert_eq!(hold(&dir, Ok(None)).holds("prog/p/t1"), Some(false));
+    }
+
+    #[test]
+    fn an_unopened_primary_leaves_every_prog_branch_unknown_and_unrebased() {
+        let dir = greenlift_core::test_support::short_temp_dir("stranded-unread");
+        let unread = hold(&dir, Err("no route".into()));
+        assert_eq!(unread.holds("prog/p/t1"), None);
+        assert_eq!(unread.holds("feature"), Some(false));
+        assert!(unread.shared_primary());
+    }
+
+    #[test]
+    fn a_row_another_node_launched_holds_the_branch() {
+        use greenlift::shared_state::fake::FakeState;
+        use greenlift::shared_state::{
+            FleetRecord, Launched, Principal, RowState, TicketAnswer, TicketRequest,
+        };
+        let dir = greenlift_core::test_support::short_temp_dir("stranded-taken");
+        let fake = Arc::new(FakeState::new());
+        let TicketAnswer::Granted(lease) = fake
+            .claim_ticket(&TicketRequest {
+                repo_key: "owner:alpha".into(),
+                slug: "p".into(),
+                id: "t1".into(),
+                holder: Principal::operator("peer"),
+                contest: greenlift_programme::programme::claim::Contest::Refuse,
+            })
+            .expect("claim")
+        else {
+            panic!("granted");
+        };
+        let record = FleetRecord {
+            node: "homelab".into(),
+            session: Some("peer".into()),
+            launched: Launched::Tick,
+            state: RowState::Running,
+            report: None,
+            attempts: 0,
+            cluster_failed_on: None,
+        };
+        fake.write_fleet_row(&lease, &record).expect("write");
+        let state: Arc<dyn SharedState> = fake;
+        let shared = hold(
+            &dir,
+            Ok(Some(Primary {
+                state,
+                node: "mac".into(),
+                repo_key: Some("owner:alpha".into()),
+            })),
+        );
+        assert_eq!(shared.holds("prog/p/t1"), Some(true));
+        assert_eq!(shared.holds("prog/p/t2"), Some(false));
+        assert!(shared.shared_primary());
+    }
 }

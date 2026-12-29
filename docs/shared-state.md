@@ -299,15 +299,48 @@ Diagnostics go to stderr, so `--format json` stays one document.
   the primary cannot take it, one warning says the hold ends by itself; when the
   row was to stop naming the session, it also says the ticket stays with this
   node until this node starts it again. A release that changes nothing on the
-  row does not extend the hold before giving it back, so a failed one does not
-  postpone the lapse, and a lapsed hold is not revived.
+  row does not extend a live hold before giving it back, so a failed one does
+  not postpone the lapse. A lapsed hold nobody took is resumed and then given
+  back, so that a peer does not take an ended session's ticket over; when that
+  give-back fails, the hold lasts one more lease.
 - **Failed cluster start.** The day is written on the row and its session
   cleared before the lease is released, when the launcher cannot be spawned and
   when no actor started; a later pass writes it if that write failed. The
   cluster host skips the ticket until the next UTC day, and the Mac may take it
   at once.
-- **Dry run.** `--dry-run` reads the primary and says what is skipped and why.
-  It writes no beat, lease, row, marker or event.
+- **Takeover.** A tick launch's lease that lapses (30 minutes with no renewal)
+  is open to a peer that can run the ticket: its claim is granted at a higher
+  epoch, the row stops naming the old session, and the claim says
+  `<slug> <id> taken over from <node> (<session>): its lease lapsed`. The new
+  session starts from `origin/prog/<slug>/<id>`, or from the base when nothing
+  was pushed. A hand launch's lease is left alone until 8 hours after its last
+  renewal. Whether a row is open is judged on the row read before the claim, so
+  a peer refused there changes neither its epoch nor its hold.
+- **Fence.** The old session is stopped four ways:
+  - the first thing each pass does is resume this node's running sessions. One
+    answered lost whose own process is alive is marked `fenced-<session>` in the
+    drive's directory, then sent SIGTERM once: `lease lost <slug> <id>: stopped
+    <session> (pid <pid>); <node> holds the ticket`. One with, or maybe with, a
+    terminal is only warned (`... has or may have a terminal; it was not
+    stopped`, then `next: end that session; <node> holds the ticket`); one whose
+    marker cannot be written is not signalled;
+  - the plugin's `tool.call` hook, in a session `programme launch` started,
+    runs `greenlift native lease-fence` when 30 minutes of wall clock have passed
+    since the last confirmed renewal. It denies the call on exit 26 (lost) and,
+    for a tick launch, 27 (the primary did not answer within 5 s), and toasts on
+    28 (lost, and the process has a terminal or its terminal cannot be read; a
+    hand launch whose process is gone answers 28 too);
+  - the report of a fenced session, or of one whose row names another node's
+    session, makes no event, and its branch is not pushed: `report of <session>
+    refused: <id> is on <node>; its commits stay unpushed on local branch
+    prog/<slug>/<id>`. The stranded pass holds that branch too;
+  - no step force-pushes a `prog/` branch: under a shared primary the stranded
+    pass does not rebase one and holds it for its next session (`a prog/ branch
+    is never force-pushed; its next session merges the base into it`).
+- **Dry run.** `--dry-run` reads the primary and says what is skipped and why,
+  including `would take over <slug> <id> from <node>` and `would refuse report
+  of <session>`. It writes no beat, lease, row, marker or event, and sends no
+  signal.
 
 ## One switch and one ceiling
 

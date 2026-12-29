@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = ["homey-quill-each-tick-claims-a-ticket-on-the-primary-before"]
 repos = ["relais"]
 +++
@@ -31,3 +31,23 @@ terminal attached is only warned.
 `cargo test -p relais --test fleet_takeover` passes with an injected clock: a
 lapsed lease is taken over once; the old holder's next tool call is denied, its
 report refused; with no taker, the old holder resumes and goes on.
+
+## Resolution
+
+gist: a lapsed tick lease is taken over once at a higher epoch, and the old session is fenced by the pass, the plugin hook, a refused report and no prog/ force-push.
+
+- **Takeover** (`shared_state/tick.rs`, `node.rs`): a row is open when it names
+  another node's running session whose hold expired (tick launch) or was last
+  renewed 8 h ago (hand launch), judged on the row read before the claim. The
+  claim clears the old session from the row and says `<slug> <id> taken over
+  from <node> (<session>): its lease lapsed`.
+- **Fence, four ways**: the pass renews first and marks then SIGTERMs a lost
+  session's own process once (a terminal is only warned); the plugin's
+  `tool.call` hook runs `greenlift native lease-fence` every 30 min of wall clock
+  and denies on exit 26/27 (28 warns); a fenced or taken-over session's report is
+  refused and its branch not pushed, by the drive and the stranded pass; the
+  stranded pass no longer rebases a `prog/` branch under a shared primary.
+- Verified: `cargo test -p greenlift --test fleet_takeover` (6 tests, FakeState
+  clock), drive/hold/lease-fence/stranded unit tests, the plugin suite (658), and
+  a piloted `greenlift native lease-fence` on this Mac (exit 0, no output).
+- Plan: `docs/plans/2026-12-29-lapsed-lease-takeover.md`.
