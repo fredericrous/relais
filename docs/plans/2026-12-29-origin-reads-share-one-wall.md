@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/fresh-apple-the-git-remote-get-url-reads-resolving-checkout
 repos: [relais]
 adrs: []
