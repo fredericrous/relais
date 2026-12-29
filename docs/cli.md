@@ -136,8 +136,11 @@ is local, or the session has no launch record; 26 with `lease lost: <id> is held
 by <holder>; this session must stop working on it`; 27 with `lease unconfirmed:
 the shared state did not answer (<why>); this tool call waits until this node
 reaches it` (a tick launch only; a hand launch goes on); 28 when the lease is lost
-and the session has, or may have, a terminal. An unreadable launch record or
-repository key is an ordinary error, which lets the call run unconfirmed.
+and the session's process has a terminal, or its terminal cannot be read. A lost
+tick launch whose recorded process is gone exits 26; a hand launch's, 28. Exit 0
+also for a repository with no `origin` the primary keys. An unreadable launch
+record or repository key is an ordinary error, which lets the call run
+unconfirmed.
 
 `<session>` is the first 8 characters of the holder's id, or `task:<scope>` in
 full for a task's hold. With an unread primary `drive` and `tick` exit 3, unless

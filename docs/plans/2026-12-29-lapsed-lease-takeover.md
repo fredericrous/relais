@@ -161,11 +161,11 @@ step below runs.
   27, lost with a terminal → 28; renewed, claimed, local, no launch record, hand launch
   → 0; an environment error → none of 26-28); the plugin test → the first call runs the
   check; a call 31 min after the last confirmation is denied on 26 and 27, let through
-  on 0, 28, a spawn failure and a timeout; no process runs within the 30 minutes → the fence's unit tests pass (lost, terminal, unknown process, hand launch, down, slow); the plugin suite passes, including a denial 31 min after a confirmation and one check shared by parallel calls. The command's own paths (local state, no record) are covered by the piloted run, not a unit test
+  on 0, 28, a spawn failure and a timeout; no process runs within the 30 minutes → the fence's unit tests pass (lost, terminal, unknown process, hand launch, down, slow); the plugin suite passes, including a denial 31 min after a confirmation and one check shared by parallel calls; a missing launch record reads as no lease and an unreadable one as an error (unit test of `launch_record`). Not verified: the command end to end under a shared primary (this Mac runs local state, so the pilot returns before any record is read)
 - Phase 4: the stranded test of a behind `prog/` branch under a shared primary →
   `NeedsSession`, no land with `--force`; the same branch under `local`, and a
   non-`prog/` branch, → rebased and landed as today → stranded pass tests pass (42), plus FleetHold tests
-- Piloted: `greenlift native lease-fence --session x --cwd .` on this Mac (local state) → exit 0, no output → exit 0, no output
+- Piloted: `greenlift native lease-fence --session x --cwd .` on this Mac (local state) → exit 0, no output → exit 0, no output (the local-state path only)
 
 ## Rollback
 

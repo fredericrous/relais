@@ -37,6 +37,17 @@ impl Fenced {
     }
 }
 
+/// What this host knows of a session's recorded process.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Process {
+    /// No pid on record, or the process is gone or another one now.
+    Gone,
+    /// The process is alive, but whether it has a terminal could not be read.
+    Unreadable,
+    /// The process is alive, with a terminal or without one.
+    Terminal(bool),
+}
+
 /// What the check is asked about one session.
 pub(super) struct Asked<'a> {
     pub(super) record: &'a LaunchRecord,
@@ -44,9 +55,8 @@ pub(super) struct Asked<'a> {
     pub(super) repo_key: String,
     pub(super) node: String,
     pub(super) deadline: Duration,
-    /// Whether the session's recorded process is the one alive now, and has
-    /// a terminal (`None`: unknown).
-    pub(super) terminal: &'a dyn Fn(&LaunchRecord) -> Option<bool>,
+    /// What this host knows of the session's recorded process.
+    pub(super) process: &'a dyn Fn(&LaunchRecord) -> Process,
 }
 
 /// The renewal of the session's lease, bounded as a whole by the deadline.
@@ -71,12 +81,13 @@ pub(super) fn fence(state: &Arc<dyn SharedState>, asked: &Asked<'_>) -> Fenced {
         Ok(Ok(Renewal::NodeDecides | Renewal::Renewed | Renewal::Claimed)) => Fenced::go_on(),
         Ok(Ok(Renewal::Lost { holder })) => {
             let holder = holder.label();
-            // A record whose process is gone or unknown says nothing of a
-            // person: a tick launch is denied, a hand launch only warned.
-            let terminal = (asked.terminal)(record);
-            let denied = match terminal {
-                Some(terminal) => !terminal,
-                None => record.by_tick,
+            // A process that may have a person at it is only warned. A
+            // record whose process is gone says nothing of a person: a tick
+            // launch is denied, a hand launch only warned.
+            let denied = match (asked.process)(record) {
+                Process::Terminal(terminal) => !terminal,
+                Process::Unreadable => false,
+                Process::Gone => record.by_tick,
             };
             if denied {
                 Fenced {
@@ -112,6 +123,25 @@ fn unread(why: &str) -> Fenced {
     }
 }
 
+/// The session's launch record. `None`: no launch started the session, so it
+/// holds no ticket lease. A record that cannot be read or parsed is an error,
+/// which lets the plugin's call run unconfirmed.
+fn launch_record(path: &Path) -> Result<Option<LaunchRecord>, CliError> {
+    let unread = |cause| CliError::Read {
+        what: "launch record",
+        path: path.to_path_buf(),
+        cause,
+    };
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(cause) => return Err(unread(cause)),
+    };
+    serde_json::from_slice(&bytes)
+        .map(Some)
+        .map_err(|error| unread(std::io::Error::new(std::io::ErrorKind::InvalidData, error)))
+}
+
 /// The command: exit 0 for a session that is no launched ticket session, a
 /// local state, or a repository the primary cannot key.
 pub(super) fn command(session: &str, cwd: &str) -> Result<CliOutcome, CliError> {
@@ -127,27 +157,9 @@ pub(super) fn command(session: &str, cwd: &str) -> Result<CliOutcome, CliError> 
     }
     let state_dir = paths::state_dir().map_err(CliError::Home)?;
     let launches = record::launches_dir(&state_dir);
-    let path = record::record_path(&launches, session);
-    // No record: a session no launch started holds no ticket lease. A record
-    // that cannot be read is an error, which lets the call run unconfirmed.
-    let bytes = match std::fs::read(&path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(CliOutcome::Accepted);
-        }
-        Err(cause) => {
-            return Err(CliError::Read {
-                what: "launch record",
-                path,
-                cause,
-            })
-        }
+    let Some(record) = launch_record(&record::record_path(&launches, session))? else {
+        return Ok(CliOutcome::Accepted);
     };
-    let record: LaunchRecord = serde_json::from_slice(&bytes).map_err(|error| CliError::Read {
-        what: "launch record",
-        path: path.clone(),
-        cause: std::io::Error::new(std::io::ErrorKind::InvalidData, error),
-    })?;
     let repo_key = match shared_repo_key_at(&Gate::new(1), Path::new(cwd)) {
         Ok(Some(repo_key)) => repo_key,
         // A repository with no origin the primary keys holds no shared lease.
@@ -167,11 +179,13 @@ pub(super) fn command(session: &str, cwd: &str) -> Result<CliOutcome, CliError> 
             repo_key,
             node,
             deadline: DEADLINE,
-            terminal: &|record: &LaunchRecord| {
-                let pid = record.pid?;
-                greenlift_core::procs::same_process(pid, record.started.as_deref())
-                    .then(|| session_state::has_tty(pid))
-                    .flatten()
+            process: &|record: &LaunchRecord| {
+                let Some(pid) = record.pid.filter(|pid| {
+                    greenlift_core::procs::same_process(*pid, record.started.as_deref())
+                }) else {
+                    return Process::Gone;
+                };
+                session_state::has_tty(pid).map_or(Process::Unreadable, Process::Terminal)
             },
         },
     );
@@ -261,14 +275,14 @@ mod tests {
 
     /// The deadline is long, so a loaded runner still answers; only the
     /// slow case passes a short one.
-    fn ask(state: &Arc<dyn SharedState>, record: &LaunchRecord, terminal: Option<bool>) -> Fenced {
-        ask_within(state, record, terminal, Duration::from_secs(30))
+    fn ask(state: &Arc<dyn SharedState>, record: &LaunchRecord, process: Process) -> Fenced {
+        ask_within(state, record, process, Duration::from_secs(30))
     }
 
     fn ask_within(
         state: &Arc<dyn SharedState>,
         record: &LaunchRecord,
-        terminal: Option<bool>,
+        process: Process,
         deadline: Duration,
     ) -> Fenced {
         fence(
@@ -278,7 +292,7 @@ mod tests {
                 repo_key: KEY.into(),
                 node: "mac".into(),
                 deadline,
-                terminal: &move |_| terminal,
+                process: &move |_| process,
             },
         )
     }
@@ -294,12 +308,20 @@ mod tests {
         let (fake, state) = fake();
         launch(&*state, "mac", "s1");
         assert_eq!(
-            ask(&state, &record("s1", true, Some(1)), Some(false)),
+            ask(
+                &state,
+                &record("s1", true, Some(1)),
+                Process::Terminal(false)
+            ),
             Fenced::go_on()
         );
         fake.advance(LEASE_TTL_SECS + 60);
         assert_eq!(
-            ask(&state, &record("s1", true, Some(1)), Some(false)),
+            ask(
+                &state,
+                &record("s1", true, Some(1)),
+                Process::Terminal(false)
+            ),
             Fenced::go_on()
         );
     }
@@ -310,21 +332,36 @@ mod tests {
         launch(&*state, "mac", "s1");
         fake.advance(LEASE_TTL_SECS + 60);
         launch(&*state, "homelab", "s2");
-        let lost = ask(&state, &record("s1", true, Some(1)), Some(false));
+        let lost = ask(
+            &state,
+            &record("s1", true, Some(1)),
+            Process::Terminal(false),
+        );
         assert_eq!(lost.outcome, CliOutcome::LeaseLost);
         assert_eq!(
             lost.line.as_deref(),
             Some("lease lost: t1 is held by s2; this session must stop working on it")
         );
-        let warned = ask(&state, &record("s1", true, Some(1)), Some(true));
+        let warned = ask(
+            &state,
+            &record("s1", true, Some(1)),
+            Process::Terminal(true),
+        );
         assert_eq!(warned.outcome, CliOutcome::LeaseLostWarned);
-        // A process gone or unknown shows no person: a tick launch is denied,
-        // a hand launch only warned.
-        let unknown = ask(&state, &record("s1", true, Some(1)), None);
-        assert_eq!(unknown.outcome, CliOutcome::LeaseLost);
-        let hand_unknown = ask(&state, &record("s1", false, None), None);
-        assert_eq!(hand_unknown.outcome, CliOutcome::LeaseLostWarned);
-        let hand = ask(&state, &record("s1", false, Some(1)), Some(false));
+        // A live process whose terminal cannot be read may have a person at
+        // it: warned. A process gone shows no person: a tick launch is
+        // denied, a hand launch only warned.
+        let unreadable = ask(&state, &record("s1", true, Some(1)), Process::Unreadable);
+        assert_eq!(unreadable.outcome, CliOutcome::LeaseLostWarned);
+        let gone = ask(&state, &record("s1", true, Some(1)), Process::Gone);
+        assert_eq!(gone.outcome, CliOutcome::LeaseLost);
+        let hand_gone = ask(&state, &record("s1", false, None), Process::Gone);
+        assert_eq!(hand_gone.outcome, CliOutcome::LeaseLostWarned);
+        let hand = ask(
+            &state,
+            &record("s1", false, Some(1)),
+            Process::Terminal(false),
+        );
         assert_eq!(
             hand.outcome,
             CliOutcome::LeaseLost,
@@ -337,10 +374,18 @@ mod tests {
         let (fake, state) = fake();
         launch(&*state, "mac", "s1");
         fake.set_degraded(Some("primary down"));
-        let down = ask(&state, &record("s1", true, Some(1)), Some(false));
+        let down = ask(
+            &state,
+            &record("s1", true, Some(1)),
+            Process::Terminal(false),
+        );
         assert_eq!(down.outcome, CliOutcome::LeaseUnread);
         assert_eq!(
-            ask(&state, &record("s1", false, Some(1)), Some(false)),
+            ask(
+                &state,
+                &record("s1", false, Some(1)),
+                Process::Terminal(false)
+            ),
             Fenced::go_on()
         );
         fake.set_degraded(None);
@@ -348,10 +393,29 @@ mod tests {
         let slow = ask_within(
             &state,
             &record("s1", true, Some(1)),
-            Some(false),
+            Process::Terminal(false),
             Duration::from_millis(500),
         );
         assert_eq!(slow.outcome, CliOutcome::LeaseUnread, "past the deadline");
+    }
+
+    #[test]
+    fn a_missing_record_is_no_lease_and_an_unreadable_one_an_error() {
+        let dir = greenlift_core::test_support::short_temp_dir("lease-fence-record");
+        let path = dir.join("s1.launch.json");
+        assert!(launch_record(&path).expect("missing").is_none());
+        std::fs::write(&path, "{not json").expect("write");
+        let error = launch_record(&path).expect_err("garbage");
+        assert!(matches!(error, CliError::Read { .. }), "{error:?}");
+        std::fs::write(
+            &path,
+            serde_json::to_vec(&record("s1", true, Some(1))).expect("json"),
+        )
+        .expect("write");
+        assert_eq!(
+            launch_record(&path).expect("read").map(|r| r.session),
+            Some("s1".into())
+        );
     }
 
     #[test]

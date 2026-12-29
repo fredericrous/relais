@@ -734,8 +734,9 @@ impl Pass<'_> {
     }
 
     /// The marker that a session's lease was lost and it was fenced: its
-    /// report is refused and its branch not pushed. It holds the ticket's id,
-    /// then the holder: the stranded pass reads the id.
+    /// report is refused and its branch not pushed; the stranded pass holds
+    /// the branch while that session is the ticket's latest launch here. It
+    /// holds the ticket's id, then the holder, for a person reading it.
     fn fence_marker(&self, session: &str) -> PathBuf {
         self.own_dir.join(format!("fenced-{session}"))
     }
@@ -886,7 +887,8 @@ impl Pass<'_> {
             Some(node) => format!("next: on {node}, greenlift programme drive {slug}"),
             None => "next: greenlift programme holders".to_string(),
         };
-        // Written whole or not at all: a torn marker would hold nothing.
+        // Written whole or not at all, so that a half-written file is never
+        // mistaken for a fence.
         let partial = self.own_dir.join(format!(".fenced-{session}.partial"));
         let written = std::fs::create_dir_all(&self.own_dir)
             .and_then(|()| std::fs::write(&partial, format!("{id}\n{holder}\n")))
@@ -899,6 +901,10 @@ impl Pass<'_> {
         match greenlift_core::procs::terminate(pid) {
             Ok(()) => self.fleet.say(format!(
                 "greenlift: lease lost {slug} {id}: stopped {session} (pid {pid}); {holder} holds the ticket"
+            )),
+            // The process ended on its own: the fence stands.
+            Err(error) if !error.could_pass() => self.fleet.say(format!(
+                "greenlift: lease lost {slug} {id}: {session} (pid {pid}) had already ended: {error}"
             )),
             Err(error) => {
                 // No marker without the signal: the next pass tries again.

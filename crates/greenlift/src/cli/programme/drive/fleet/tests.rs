@@ -692,7 +692,7 @@ fn a_lost_session_with_a_live_process_is_stopped_once_and_its_report_refused() {
     assert_eq!(
         text.lines().next(),
         Some("t1"),
-        "the stranded pass reads the id"
+        "the marker names the ticket"
     );
     assert!(fencing_tick(&scene, |_| Some(false)).is_empty(), "once");
 
