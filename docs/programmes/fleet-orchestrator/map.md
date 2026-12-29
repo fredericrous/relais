@@ -303,7 +303,8 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   (closed, greenlift PR #1568, relais-fabric #32; released in fabric.9, see
   [grim-cork](grim-cork-release-relais-fabric-with-the-batched-prune-and.md);
   its leftover: [gentle-lens](gentle-lens-relais-fabric-s-schema-start-up-line-names-the-p.md),
-  the start-up line names the Postgres cause),
+  the start-up line names the Postgres cause; closed, relais-fabric #39, released by
+  [dual-circle](dual-circle-release-relais-fabric-with-the-schema-line-namin.md)),
   [ample-crate](ample-crate-the-prune-deletes-in-bounded-batches-when-a-back.md))),
   [homey-quill](homey-quill-each-tick-claims-a-ticket-on-the-primary-before.md)
   (closed, PR #1491; its leftovers, before any node goes `external`:
@@ -363,3 +364,5 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   housekeeping, not drive work. Filed as relais follow-ups
   [ample-delta](../follow-ups/ample-delta-relais-fabric-pr-21-bump-conflicts-on-fabric-n-a.md)
   and [glossy-dory](../follow-ups/glossy-dory-the-pointer-plans-in-relais-fabric-and-homelab-s.md).
+
+2026-12-29: folded gentle-lens (relais-fabric PR #39, closed; the ticket on origin/main reads closed). The start-up lines now print the SQLSTATE and message. Filed dual-circle (release relais-fabric with #39 and roll it in homelab, `afk`). The orphan etcd it reported is already stern-sword. Nothing in Not yet specified or Out of scope changed.
