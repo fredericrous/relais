@@ -59,15 +59,20 @@ all of them, so the other reasons are lost.
   What the summary appends after them (event runs held back, red main, `; N
   waiting on an outside release`) stays as it is, outside the count.
 - `left <id> to <node>` and `<id> is on <node>` become `left to <node>` and
-  `on <node>` in the summary, so tickets left to one node count as one reason.
+  `already on <node>` in the summary, so tickets left to one node count as one reason.
   The stderr lines that name each ticket do not change. A bump's wait text that
   borrows the map's cause changes the same way, and no longer names a sibling.
 - A ticket the walk judged keeps its own reason (its map's budget, the API gate,
   a sibling's failed launch) when a stop or a signal then ends the walk. One
-  whose claim or start was refused says `not started; see the skipped lines
+  whose claim or start was refused says `not started; see the lines
   above`, unless a signal is what cut it: then it says `interrupted`.
 - A ticket the walk never reached, or that found no place, takes the map's
   single cause as chosen today.
+
+## Features
+
+- `work-programme-tickets`: the Rule on a map left with ready tickets says each
+  distinct reason is named with its count.
 
 ## Phases
 
@@ -89,22 +94,37 @@ all of them, so the other reasons are lost.
   hold `;` and numbers (`host full (5 of 5); see …`), so each group needs a
   mark of its own. decided-by: agent (ADR-0080)
 
+- 2026-12-29 — from the reviews: `NOT_STARTED` itself says `see the lines above`,
+  so one refusal has one text; `already on <node>` rather than `on <node>`; no
+  cause is listed for a ticket of a map whose starts failed, since the map's
+  cause covers it.
+
 ## Verification
 
-- One place, in this order: a ticket charged to a full repository, one that
-  starts, one with no place → `2 ready,` and both reasons, each `1 waits:`
-- The same plus a ticket waiting on an outside release → the whole line
-- Three tickets, two sharing a reason → `2 wait:` once, counts sum to 3
+Observed on a `FakeHost` or a `FakeState`; no live pass has printed the line.
+
+- One place: a ticket charged to a full repository, one that starts, one with no
+  place → `2 ready,` and both reasons, each `1 waits:` → observed
+- The same plus a ticket waiting on an outside release → the whole line →
+  observed, `; 1 waiting on an outside release` last
+- Three tickets, two sharing a reason → `2 wait:` once, counts sum to 3 → observed
 - Shared primary, two tickets left to `homelab` → `2 ready, left to homelab`; two
-  on one node → `2 ready, on homelab`
-- A named repository's budget refusal, then a signal before the next ticket →
-  both reasons
-- A failed launch, then a stop → the map says the failed launch only
+  on one node → `2 ready, already on homelab`; the bump names no sibling →
+  observed
+- A named repository's budget refusal, then a signal → both reasons → observed
+- A signal during a claim → `interrupted` for that ticket → observed
+- The map's own budget refuses two, then a cluster launch fails → `2 wait:` the
+  budget, `1 waits:` the failed launch → observed
+- A failed launch, then a stop → the failed launch only → observed
 - A refused claim, then a full host → both reasons, and the map cause that bumps
-  read is still the host's
-- Every existing summary assertion passes unedited
-- The two-reason test before the change → it fails on the single reason
+  read is still the host's → observed
+- A budget refusal, an unconfirmed launch, a sibling → `2 ready` → observed
+- Existing summary assertions pass unedited → observed
+- The per-ticket causes dropped, as before the change → 8 of these tests fail on
+  the single reason → observed
 - Command: `cargo test -p greenlift --bin greenlift cli::programme::drive` → all
-  pass, some tests run
+  pass, some tests run → observed: 254 passed
+- The repository's whole suite in one accepted relais run → not observed: see the
+  ticket's Handoff. The plan stays `active` for it.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=c1ad97e5cdd3 -->

@@ -541,7 +541,7 @@ impl Pass<'_> {
             }
             Some(Placement::OnNode(node)) => {
                 self.say_barred(id);
-                Turn::Waits(Cause::new(Reason::Other, &format!("on {node}")))
+                Turn::Waits(Cause::new(Reason::Other, &format!("already on {node}")))
             }
             Some(Placement::NotHere(why)) => {
                 Turn::Waits(Cause::new(Reason::Other, unstartable_words(why)))

@@ -1553,6 +1553,6 @@ fn tickets_on_one_node_are_one_reason_and_a_bump_names_no_sibling() {
     homelab.scene.launched("t2", "homelab", "s2");
 
     let (summary, waits) = walked_summary(&mac, both);
-    assert_eq!(summary, "idle: 2 ready, on homelab");
-    assert_eq!(waits, ["bump waits t1: on homelab"]);
+    assert_eq!(summary, "idle: 2 ready, already on homelab");
+    assert_eq!(waits, ["bump waits t1: already on homelab"]);
 }

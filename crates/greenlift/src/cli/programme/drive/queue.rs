@@ -269,9 +269,18 @@ struct MapLine {
     /// the latest of their reasons.
     kept_back: Option<(usize, Cause)>,
     /// Why each ticket the walk judged and did not start waits, in walk
-    /// order; the summary groups them.
+    /// order; the summary groups them. Once `over` is set it is the cause of
+    /// every ticket left, so none is added for it.
     judged: Vec<Cause>,
     failure: Option<CliError>,
+}
+
+impl MapLine {
+    /// Ends the map's starts on the Mac at a ticket that waits for `cause`.
+    fn close_mac(&mut self, cause: Cause) {
+        self.judged.push(cause.clone());
+        self.mac_over = Some(cause);
+    }
 }
 
 /// The host as the maps' answers gave it, and the demand from outside.
@@ -658,17 +667,13 @@ impl Walk {
                 return;
             }
         };
-        if let Some(over) = self.lines[one.map].over.clone() {
-            self.lines[one.map].judged.push(over);
+        if self.lines[one.map].over.is_some() {
             return;
         }
         let mut charged = Vec::new();
         if place == StartPlace::Mac {
             if pass.api_holds() {
-                let cause = Cause::new(Reason::Other, "api unreachable");
-                let line = &mut self.lines[one.map];
-                line.judged.push(cause.clone());
-                line.mac_over = Some(cause);
+                self.lines[one.map].close_mac(Cause::new(Reason::Other, "api unreachable"));
                 return;
             }
             if self.mac_full() || !self.room.admits(one) {
@@ -684,12 +689,10 @@ impl Walk {
                     // Read again: a start outside the walk counts too.
                     let budget = pass.worktree_budget().or_else(|| line.budget.clone());
                     if budget.is_some_and(|budget| !self.ledger.admits(&budget)) {
-                        let cause = Cause::new(
+                        line.close_mac(Cause::new(
                             Reason::WorktreeBudget,
                             "worktree budget full; see greenlift programme reap --all --dry-run",
-                        );
-                        line.judged.push(cause.clone());
-                        line.mac_over = Some(cause);
+                        ));
                         return;
                     }
                     charged.extend(pass.disk.repo_key.clone());
@@ -722,17 +725,17 @@ impl Walk {
                 let cause = if (pass.interrupted)() {
                     Halt::Interrupted.cause()
                 } else {
-                    Cause::new(Reason::Other, "not started; see the lines above")
+                    Cause::new(Reason::Other, NOT_STARTED)
                 };
                 self.lines[one.map].judged.push(cause);
             }
             // What failed one launch fails its siblings': the other maps
             // go on.
             Ok(Start::Failed) => {
-                let cause = Cause::new(Reason::MapFailed, "a launch failed; see the lines above");
-                let line = &mut self.lines[one.map];
-                line.judged.push(cause.clone());
-                line.over = Some(cause);
+                self.lines[one.map].over = Some(Cause::new(
+                    Reason::MapFailed,
+                    "a launch failed; see the lines above",
+                ));
             }
             Ok(Start::Unconfirmed) => {
                 self.take(place);
@@ -743,10 +746,8 @@ impl Walk {
             }
             Err(error) => {
                 let line = &mut self.lines[one.map];
-                let cause = Cause::new(Reason::MapFailed, "a start failed");
                 line.failure = Some(error);
-                line.judged.push(cause.clone());
-                line.over = Some(cause);
+                line.over = Some(Cause::new(Reason::MapFailed, "a start failed"));
             }
         }
         let new = pass.report.walked(before);
@@ -762,8 +763,8 @@ impl Walk {
         })
     }
 
-    /// Keeps one ticket back for the budget of `full`. The map says one wait
-    /// cause, so each such ticket gets its own line.
+    /// Keeps one ticket back for the budget of `full`. The summary counts
+    /// such tickets together, so each one gets a line that names it.
     fn hold_for(&mut self, pass: &mut Pass<'_>, one: &Candidate, full: &str) {
         let text = format!("worktree budget ({full} allows 0)");
         self.keep_back(one.map, Cause::new(Reason::WorktreeBudget, &text));
@@ -1101,6 +1102,8 @@ mod tests {
         moved: bool,
         /// The ticket whose launch fails.
         broken: Option<&'static str>,
+        /// Run after each claim, to interrupt the start.
+        after_claim: Box<dyn Fn()>,
         /// Run after each launch, to stop or interrupt the walk.
         after_launch: Box<dyn Fn()>,
         launched: RefCell<Vec<String>>,
@@ -1127,6 +1130,7 @@ mod tests {
                 hung: None,
                 moved: false,
                 broken: None,
+                after_claim: Box::new(|| {}),
                 after_launch: Box::new(|| {}),
                 launched: RefCell::new(Vec::new()),
                 released: RefCell::new(Vec::new()),
@@ -1188,7 +1192,10 @@ mod tests {
                     self.demand.borrow_mut().push(args.to_vec());
                     stdout = self.answer.borrow().clone();
                 }
-                "claim" => code = i32::from(self.refused == Some(args[3].as_str())),
+                "claim" => {
+                    code = i32::from(self.refused == Some(args[3].as_str()));
+                    (self.after_claim)();
+                }
                 "launch" => {
                     self.launched.borrow_mut().push(args[3].clone());
                     code = i32::from(self.broken == Some(args[3].as_str()));
@@ -2381,6 +2388,63 @@ mod tests {
                 "pass: 1 launched, 0 events, 0 held; 2 ready, \
                  1 waits: {BUDGET_WAIT}; 1 waits: interrupted"
             )
+        );
+    }
+
+    #[test]
+    fn a_start_a_signal_cuts_after_its_claim_says_interrupted() {
+        let state = budgeted("reasons-cut-claim");
+        let raised = std::rc::Rc::new(Cell::new(false));
+        let raise = raised.clone();
+        let host = FakeHost {
+            after_claim: Box::new(move || raise.set(true)),
+            ..FakeHost::new(capacity_answer(5))
+        };
+        let interrupted = || raised.get();
+        let scene = Scene {
+            interrupted: &interrupted,
+            ..live(&state, &host)
+        };
+        let report = walk_named(&scene, &["t1", "t2"], &["t1"], |_| {});
+        assert!(host.launched.borrow().is_empty());
+        assert_eq!(
+            report.summary(),
+            format!("idle: 2 ready, 1 waits: {BUDGET_WAIT}; 1 waits: interrupted")
+        );
+    }
+
+    #[test]
+    fn tickets_the_maps_budget_refused_keep_it_beside_a_failed_launch() {
+        let state = budgeted("reasons-own-budget");
+        let host = FakeHost {
+            broken: Some("t3"),
+            ..FakeHost::new(seats(5, 1))
+        };
+        let gate = Gate::new(1);
+        let scene = live(&state, &host);
+        let mut report = Report::default();
+        let mut pass = scene.pass(
+            &gate,
+            Map {
+                eligible: true,
+                ranks: bumped_at(&[("t1", 1), ("t2", 2), ("t3", 3)]),
+                ..of_k("p", NONE, &["t1", "t2", "t3"])
+            },
+            &mut report,
+        );
+        // Only t3 may take the cluster's seat, where no budget holds it.
+        for id in ["t1", "t2"] {
+            let ticket = pass.cluster.tickets.get_mut(id).expect("a ticket");
+            ticket.place = Some(greenlift_programme::programme::model::Place::Mac);
+        }
+        start_in_order(&mut [&mut pass], &[], &StartSwitch::local(&state));
+        drop(pass);
+        assert_eq!(*host.in_cluster.borrow(), ["t3"]);
+        assert_eq!(
+            report.summary(),
+            "pass: 0 launched, 0 events, 0 held, 1 failed; 3 ready, \
+             2 wait: worktree budget full; see greenlift programme reap --all --dry-run; \
+             1 waits: a launch failed; see the lines above"
         );
     }
 
