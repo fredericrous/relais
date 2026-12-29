@@ -341,7 +341,11 @@ impl Repos {
     /// Lists the main checkouts among `present` that have an origin, each as
     /// on disk. One that came back without greenlift keeps its record of the
     /// removal, which names what was saved of it ([`clone::recover`]). A
-    /// symlink is another checkout's second name and is not listed.
+    /// symlink is another checkout's second name and is not listed. A
+    /// deferred signal pending ends it with `Ok(())` and the list unwritten:
+    /// the caller asks [`interrupt::pending`] after it.
+    ///
+    /// [`interrupt::pending`]: greenlift_core::procs::interrupt::pending
     pub fn refresh(&self, runner: &dyn Runner, present: &[PathBuf]) -> io::Result<()> {
         let listed = self.read()?;
         let written = modified(&self.file());

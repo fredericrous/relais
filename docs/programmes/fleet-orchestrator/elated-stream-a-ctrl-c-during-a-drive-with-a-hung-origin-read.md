@@ -44,9 +44,12 @@ drive's pid alone, and checks the exit and the hung git's pid and group.
   `targets`: Ctrl-C killed it in 30 ms and left the hung git running.
 - Fixed here: the listing reads through `reap::RealProbes`, `refresh` stops and
   writes nothing once a signal is pending, `sync` returns, and `drive_under`
-  defers signals before `targets` in every mode. All three cases (listing with
-  SIGINT, dry-run resolution with SIGINT and SIGTERM) now exit 130 or 143
+  defers signals before `targets` in every mode, and a fetch a signal ended
+  is not reported as failed. All four cases (listing with SIGINT, with `h1`
+  read last or not, and dry-run resolution with SIGINT and SIGTERM) exit 130 or 143
   within 0.1 s, print `greenlift: interrupted; nothing more was started`, and
   leave no git.
 - Still waiting out their walls on a signal, not covered here: a live pass's
-  `fetch origin` and `ls-remote origin`, which run on `reap::Real`.
+  `fetch origin` and `ls-remote origin`, and the ship step's `Forge::open`
+  (`remote get-url origin`, then the pull request read), which run on
+  `reap::Real`.

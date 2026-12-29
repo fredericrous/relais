@@ -307,6 +307,10 @@ pub(super) fn fetch_all(gate: &greenlift_programme::programme::gitgate::Gate, re
     .enumerate()
     .filter_map(|(index, fetched)| fetched.err().map(|failure| (index, failure)))
     .collect();
+    // A signal ended them: nothing failed, and the command says it stopped.
+    if greenlift_core::procs::interrupt::pending().is_some() {
+        return;
+    }
     let (mut out_of_files, mut cut) = (0, 0);
     for (index, failure) in &failures {
         if failure.is_out_of_files() {

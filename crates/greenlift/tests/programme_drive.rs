@@ -4391,7 +4391,7 @@ fn a_signal_during_a_hung_origin_read_leaves(read: OriginRead, signal: libc::c_i
     // `h2` sorts after the hung `h1`: a listing cut at `h1` never asks it.
     let checkouts: &[&str] = match read {
         OriginRead::ListingLast => &["h1"],
-        _ => &["h1", "h2"],
+        OriginRead::Listing | OriginRead::Resolution => &["h1", "h2"],
     };
     for name in checkouts {
         let checkout = world.root.join(name);
