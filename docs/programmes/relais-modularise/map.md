@@ -229,6 +229,14 @@ met: the build time after a one-line edit, and the size of the largest file.
   (a release carries #1598 and raw-fabric's runbook says so), now in
   raw-fabric's `blocked_by`, and five low follow-ups on `migrate`, listed under
   Out of scope.
+- Folded from [humid-kite](humid-kite-a-release-carries-the-migrate-set-aside-and-raw.md)
+  (greenharness/greenlift#1606 and #1610, merged 2026-12-29): greenlift v0.129.0
+  (tag on `f1673c8`) carries #1598, its release run green with the brew job and
+  the tap at 0.129.0; raw-fabric's runbook no longer moves
+  `~/.local/state/greenlift` by hand and needs v0.129.0 or later. Nothing
+  changed on this machine. Filed from its answer: [nifty-inlet](nifty-inlet-raw-fabric-drops-its-stale-direct-ibis-lines.md)
+  (raw-fabric's point 1 and `held:` line still wait on direct-ibis, which has
+  landed), now in raw-fabric's `blocked_by`.
 - Lessons: a slot-quiet host is not a quiet host; read the load, not only the
   slots. relais read fmt/clippy verdicts as absent on split runs; read the
   run's logs before deciding.
