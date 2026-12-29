@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/flat-candle-renew-answering-lost-drops-the-lease-it-resumed
 repos: [relais]
 adrs: []
@@ -103,5 +103,16 @@ back.
   the claim path's give-back the test fails
 - Command: `cargo test -p greenlift --test fleet_claim` → all pass → observed
   with `--features conformance`: 16 passed
+
+## Outcome
+
+`renew` gives the resumed lease back before `Lost`, with the feature Rule and
+the shared-state doc saying so. Seen on a `FakeState` only.
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes, Delta approve-with-changes; feature Rule fixed, plan status closed here; 132k tokens, 58 s.
+- code-review-backend (sonnet): approve-with-changes, Delta approve; feature Rule and the test's end fixed; 94k tokens, 42 s.
+- code-review-language, rust (sonnet): approve, Delta approve; 63k tokens, 45 s. deliberate: no shared `Lost` helper, two short copies.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=148202cbd419 -->
