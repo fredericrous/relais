@@ -569,17 +569,121 @@ fn a_lost_renewal_whose_give_back_fails_still_says_lost() {
 }
 
 #[test]
-fn a_renewal_on_the_peers_lapsed_row_is_lost_and_holds_nothing() {
+fn a_renewal_on_the_peers_lapsed_row_is_lost_and_leaves_the_row_alone() {
     let state = FakeState::new();
     let cluster = Node::cluster("peer-lapsed", 1);
     let on_cluster = cluster.tick(&state, &[ticket("t1")]).expect("cluster");
     assert_eq!(ids(&on_cluster), ["t1"]);
-    let record = row(&state, "t1").written;
     state.advance(PAST_THE_HOLD);
+    let before = row(&state, "t1");
+    assert_eq!(renew_on_mac(&state), lost_to_the_peer());
+    assert_eq!(row(&state, "t1"), before);
+}
+
+/// Whether a hook armed on `state` ran, and what it saw.
+fn armed<T: Send + 'static>() -> Arc<std::sync::Mutex<Option<T>>> {
+    Arc::new(std::sync::Mutex::new(None))
+}
+
+fn renew_on_homelab(state: &FakeState) -> Renewal {
+    renew(
+        state,
+        &shared("t1"),
+        "homelab",
+        "homelab-t1",
+        Launched::Tick,
+    )
+    .expect("answered")
+}
+
+#[test]
+fn the_owner_renewing_while_a_losing_pass_runs_is_not_lost() {
+    let state = FakeState::new();
+    let cluster = Node::cluster("owner-renews", 1);
+    let on_cluster = cluster.tick(&state, &[ticket("t1")]).expect("cluster");
+    assert_eq!(ids(&on_cluster), ["t1"]);
+    state.advance(PAST_THE_HOLD);
+    let before = row(&state, "t1");
+    let seen = armed::<Renewal>();
+    let in_release = Arc::clone(&seen);
+    state.before_next_release(move |state| {
+        *in_release.lock().unwrap() = Some(renew_on_homelab(state));
+    });
+    let claimed = armed::<()>();
+    let in_claim = Arc::clone(&claimed);
+    state.before_next_claim(move |_| *in_claim.lock().unwrap() = Some(()));
+
+    assert_eq!(renew_on_mac(&state), lost_to_the_peer());
+    // The losing pass neither claims nor gives back, so the owner's renewal
+    // never meets its claim.
+    assert_eq!(
+        *seen.lock().unwrap(),
+        None,
+        "the owner renewed in that moment"
+    );
+    assert_eq!(*claimed.lock().unwrap(), None, "the losing pass claimed");
+    assert_eq!(row(&state, "t1"), before);
+    assert_eq!(renew_on_homelab(&state), Renewal::Renewed);
+}
+
+#[test]
+fn a_renewal_on_the_peers_released_row_is_lost_and_the_owner_claims_it() {
+    let state = FakeState::new();
+    let cluster = Node::cluster("peer-released", 1);
+    let on_cluster = cluster.tick(&state, &[ticket("t1")]).expect("cluster");
+    assert_eq!(ids(&on_cluster), ["t1"]);
+    let done = release(
+        &state,
+        &shared("t1"),
+        "homelab",
+        "homelab-t1",
+        RowChange::Keep,
+    );
+    assert_eq!(done.expect("released"), Release::Released);
+    let before = row(&state, "t1");
+    assert!(before.hold.is_none(), "{:?}", before.hold);
+    assert_eq!(renew_on_mac(&state), lost_to_the_peer());
+    assert_eq!(row(&state, "t1"), before);
+    assert_eq!(renew_on_homelab(&state), Renewal::Claimed);
+}
+
+#[test]
+fn a_row_the_peer_takes_between_the_read_and_the_claim_is_given_back() {
+    let state = FakeState::new();
+    state.before_next_claim(|state| {
+        let cluster = Node::cluster("taken-between", 1);
+        let launched = cluster.tick(state, &[ticket("t1")]).expect("peer");
+        assert_eq!(ids(&launched), ["t1"]);
+        let done = release(
+            state,
+            &shared("t1"),
+            "homelab",
+            "homelab-t1",
+            RowChange::Keep,
+        );
+        assert_eq!(done.expect("peer releases"), Release::Released);
+    });
     assert_eq!(renew_on_mac(&state), lost_to_the_peer());
     let after = row(&state, "t1");
     assert!(after.hold.is_none(), "{:?}", after.hold);
-    assert_eq!(after.written, record);
+    let record = after.written.expect("the peer's row stands").record;
+    assert_eq!(record.node, "homelab");
+    assert_eq!(record.session.as_deref(), Some("homelab-t1"));
+}
+
+#[test]
+fn a_row_naming_this_session_under_another_node_is_claimed_and_rewritten() {
+    let state = FakeState::new();
+    let t1 = shared("t1");
+    let elsewhere = renew(&state, &t1, "homelab", "mac-t1", Launched::Tick);
+    assert_eq!(elsewhere.expect("answered"), Renewal::Claimed);
+    let done = release(&state, &t1, "homelab", "mac-t1", RowChange::Keep);
+    assert_eq!(done.expect("released"), Release::Released);
+    assert!(row(&state, "t1").hold.is_none());
+    assert_eq!(renew_on_mac(&state), Renewal::Claimed);
+    let record = row(&state, "t1").written.expect("written").record;
+    assert_eq!(record.node, "mac");
+    assert_eq!(record.session.as_deref(), Some("mac-t1"));
 }
 
 #[test]

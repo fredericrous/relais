@@ -256,8 +256,10 @@ Diagnostics go to stderr, so `--format json` stays one document.
   on it` (the tick once per ticket and
   holder); nothing is killed. A row that names a session another node launched
   is said the same way, held or not, and the pass gives back any hold it resumed
-  or claimed there; when that session holds no lease, `greenlift programme
-  holders` may list nothing for the ticket. A paused map
+  there; when that session holds no lease, `greenlift programme holders` may
+  list nothing for the ticket. A session holding no lease on such a row is said
+  lost without a claim, so its node's later passes never hold the row while the
+  session it names renews. A paused map
   renews nothing. A later pass gives back the hold of an ended session, with or
   without its claim file.
 - **What may start.** A ticket whose row has a live hold, or names a session
