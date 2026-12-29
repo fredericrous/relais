@@ -97,6 +97,12 @@ spawns).
 No change to production code, to `Gate` or to the wall. No retry of the
 test. The Windows lint failure stays with `sunny-hazel`.
 
+## Outcome
+
+- Forced order (500 ms sleep before index 0's read, temporary): the old test panicked at `load.rs:2122` with `.../a`, as on CI; the new test `1 passed`. Sleep removed.
+- 20 runs under `yes` on every core: script exit 0, no `yes` left.
+- `cargo fmt --check -p greenlift-programme`: exit 0.
+
 ## Code review
 - relais: none — one test's setup in one file; implementation-review covers it
 

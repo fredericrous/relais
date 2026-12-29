@@ -2101,14 +2101,20 @@ mod tests {
     fn hung_origin_reads_share_one_wall_across_resolutions() {
         let root = greenlift_core::test_support::short_temp_dir("origins-one-wall");
         checkout_at(&root, "a", Some("git@host:o/a-origin.git"));
+        // One permit: unbounded, the hung reads would run one after the
+        // other, 30 s each, for each of the three names.
+        let gate = Gate::new(1);
+        // `a` is read before any hung checkout exists, under the default
+        // wall. Read beside them, a hung read that took the one permit first
+        // would spend the wall and leave `a` not read (seen on Ubuntu CI).
+        read_origins(&gate, &root).expect("origins");
         let hung: Vec<PathBuf> = ["h1", "h2", "h3"]
             .iter()
             .map(|name| canonical(&hung_checkout_at(&root, name)))
             .collect();
-        // One permit: unbounded, the hung reads would run one after the
-        // other, 30 s each, for each of the three names.
-        let gate = Gate::new(1);
-        gate.set_origin_reads_wall(Duration::from_secs(2));
+        // `a`'s read counts against this wall, and a hung read is timed out
+        // only when it starts with half the wall left: 4 s leaves `a` 2 s.
+        gate.set_origin_reads_wall(Duration::from_secs(4));
         let started = std::time::Instant::now();
         for name in ["x", "y", "z"] {
             let why = checkout_named(&gate, &root, name).expect_err("unsure");
