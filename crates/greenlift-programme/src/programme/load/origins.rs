@@ -132,6 +132,13 @@ pub(super) fn checkout_key(checkout: &Path) -> PathBuf {
     std::fs::canonicalize(checkout).unwrap_or_else(|_| checkout.to_path_buf())
 }
 
+/// [`inherited_detail`] for a checkout the pass timed out on, else `None`.
+pub(super) fn timed_out_detail(gate: &Gate, key: &Path) -> Option<String> {
+    let timed_out = gate.inherited_unread().timed_out;
+    let hung = timed_out.iter().any(|path| path == key);
+    hung.then(|| inherited_detail(gate, key)).flatten()
+}
+
 /// Why `key` is not read when the drive pass could not read it; `None` when
 /// the pass named no such checkout. The command shown reads a checkout that
 /// timed out: this one, else the first that did.

@@ -659,10 +659,11 @@ impl Programme {
 
 /// [`claim::shared_repo_key`] of the `origin` of the repository at `repo`:
 /// `None` when it has no `origin` or one that does not parse. A git that
-/// fails is an error, never `None`; so is a checkout the drive pass could not
-/// read, which is not asked again.
+/// fails is an error, never `None`; so is a checkout whose origin read timed
+/// out in the drive pass, which is not asked again. One the pass only left
+/// unread is asked: this read draws nothing from the shared wall.
 pub fn shared_repo_key_at(gate: &Gate, repo: &Path) -> Result<Option<String>, ProgrammeError> {
-    if let Some(detail) = origins::inherited_detail(gate, &origins::checkout_key(repo)) {
+    if let Some(detail) = origins::timed_out_detail(gate, &origins::checkout_key(repo)) {
         return Err(ProgrammeError::Git {
             repo: repo.to_path_buf(),
             detail,
@@ -2271,13 +2272,14 @@ mod tests {
 
     /// The identity read a claim or launch makes on an external primary.
     #[test]
-    fn the_shared_key_of_an_inherited_unread_checkout_is_an_error_not_none() {
+    fn the_shared_key_refuses_a_timed_out_checkout_and_reads_a_not_read_one() {
         let root = greenlift_core::test_support::short_temp_dir("origins-identity");
         let checkout = checkout_at(&root, "h", Some("git@host:o/h.git"));
+        let key = std::fs::canonicalize(&checkout).expect("canonical");
         let gate = Gate::new(2);
         gate.inherit_unread(OriginsUnread {
-            timed_out: Vec::new(),
-            not_read: vec![std::fs::canonicalize(&checkout).expect("canonical")],
+            timed_out: vec![key.clone()],
+            not_read: Vec::new(),
         });
         let error = shared_repo_key_at(&gate, &checkout).expect_err("unread");
         assert!(
@@ -2285,6 +2287,14 @@ mod tests {
             "{error}"
         );
         assert_eq!(gate.spawned(&["remote", "get-url"]), 0);
+        gate.inherit_unread(OriginsUnread {
+            timed_out: Vec::new(),
+            not_read: vec![key],
+        });
+        assert!(shared_repo_key_at(&gate, &checkout)
+            .expect("read")
+            .is_some());
+        assert_eq!(gate.spawned(&["remote", "get-url"]), 1);
     }
 
     #[test]
