@@ -67,7 +67,8 @@ itself, renaming it to the first free
 (`would set aside` on `--dry-run`), when it holds only empty, unheld drive locks
 and a ledger with no row beyond its schema. A lock a run still holds, an
 unreadable directory or ledger, or anything else in it still refuses (exit 3),
-with nothing moved. Nothing is moved by hand.
+with nothing moved. Do not move it by hand unless `migrate` refuses and its
+message says to.
 
 Then, from a plain shell with every Claude Code session closed:
 
@@ -77,13 +78,23 @@ relais slots          # repeat until ticket sessions and event runs both read 0
 brew update           # the local tap predates Formula/greenlift.rb
 cp -a ~/.local/state/relais ~/relais-state.bak && cp -a ~/.config/relais ~/relais-config.bak
 brew uninstall fredericrous/tap/relais && brew install fredericrous/tap/greenlift
-greenlift --version   # must be 0.129.0 or later, else stop: brew update && brew upgrade greenlift
-greenlift migrate --dry-run; echo "exit $?"   # any exit but 0 stops the switch (3: refused)
-greenlift migrate; echo "exit $?"             # any exit but 0 stops the switch (3: refused, 1: a step failed)
+greenlift --version   # must be 0.129.0 or later
+greenlift migrate --dry-run; echo "exit $?"   # must print exit 0 (3: refused)
 ```
 
-Paste the rest only once both `migrate` lines printed `exit 0`; on a refusal,
-do what its message says and run it again.
+Go on only when `greenlift --version` reads 0.129.0 or later (else `brew update
+&& brew upgrade greenlift` and check again) and the dry run printed `exit 0`
+and, when the stray directory is still there, a `would set aside` line. On a
+refusal, do what its message says and run the dry run again.
+
+```bash
+greenlift migrate; echo "exit $?"   # must print exit 0
+```
+
+Paste the rest only once it printed `exit 0`. On exit 3 (refused) nothing
+moved: do what its message says and run it again. On exit 1 a step failed and
+earlier steps may already be done: fix the cause it prints, then run
+`greenlift migrate` again, which resumes.
 
 ```bash
 greenlift install --claude --hooks --user; echo "exit $?"           # preview: exit 13 expected
