@@ -414,8 +414,8 @@ const TIMED_OUT_ENV: &str = "GREENLIFT_ORIGIN_TIMED_OUT";
 const NOT_READ_ENV: &str = "GREENLIFT_ORIGIN_NOT_READ";
 
 /// Each variable with its list of checkouts, or `None` to remove it, so that
-/// a stale value never reaches a child. A path holding the list separator is
-/// left out: the child asks it again.
+/// a stale value never reaches a child. A path `join_paths` refuses is left
+/// out: the child asks it again.
 fn unread_env(unread: &OriginsUnread) -> [(&'static str, Option<OsString>); 2] {
     [
         (TIMED_OUT_ENV, &unread.timed_out),
@@ -433,7 +433,7 @@ fn unread_env(unread: &OriginsUnread) -> [(&'static str, Option<OsString>); 2] {
 /// The checkouts `var` names as unread; none outside a drive pass.
 fn handed_down(var: impl Fn(&str) -> Option<OsString>) -> OriginsUnread {
     // Outside a pass the variables are stale: a session may carry them.
-    if var(drive::PASS_ENV).is_none_or(|value| value != "1") {
+    if !drive::is_pass(var(drive::PASS_ENV)) {
         return OriginsUnread::default();
     }
     let paths = |name: &str| {
@@ -1017,14 +1017,15 @@ mod tests {
 
     #[test]
     fn a_child_is_told_each_list_and_an_empty_one_is_removed() {
-        let separated = if cfg!(windows) { "/r/a;b" } else { "/r/a:b" };
+        // Unix refuses the list separator; Windows quotes it and refuses `"`.
+        let refused = if cfg!(windows) { "/r/a\"b" } else { "/r/a:b" };
         let unread = OriginsUnread {
             timed_out: Vec::new(),
-            not_read: vec![PathBuf::from("/r/h"), PathBuf::from(separated)],
+            not_read: vec![PathBuf::from("/r/h"), PathBuf::from(refused)],
         };
         let [timed_out, not_read] = unread_env(&unread);
         assert_eq!(timed_out, (TIMED_OUT_ENV, None));
-        // The path holding the separator is left out.
+        // The refused path is left out.
         assert_eq!(not_read, (NOT_READ_ENV, Some(OsString::from("/r/h"))));
     }
 

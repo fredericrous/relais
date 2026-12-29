@@ -567,7 +567,12 @@ pub const PASS_ENV: &str = "GREENLIFT_DRIVE_PASS";
 
 /// Whether this process runs inside a drive pass.
 pub fn in_pass() -> bool {
-    std::env::var_os(PASS_ENV).is_some_and(|value| value == "1")
+    is_pass(std::env::var_os(PASS_ENV))
+}
+
+/// Whether `value`, read from [`PASS_ENV`], says so.
+pub fn is_pass(value: Option<std::ffi::OsString>) -> bool {
+    value.is_some_and(|value| value == "1")
 }
 
 /// The variable the launcher sets on an event run whose event names a ticket
