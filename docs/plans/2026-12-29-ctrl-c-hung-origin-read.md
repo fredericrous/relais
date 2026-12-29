@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/elated-stream-a-ctrl-c-during-a-drive-with-a-hung-origin-read
 repos: [relais]
 adrs: []
@@ -74,7 +74,7 @@ change. `programme tick --dry-run` is not touched.
   `interrupted; nothing more was started` line, and its git is killed.
 
 ## Phases
-- [ ] Phase 1 — the listing cancels on a signal:
+- [x] Phase 1 — the listing cancels on a signal:
   `crates/greenlift/src/cli/programme/repos.rs` (`sync`: `RealProbes`, return
   on a pending signal), `crates/greenlift-programme/src/programme/repos.rs`
   (`refresh`: on a pending signal, stop and return before `update`),
@@ -110,6 +110,39 @@ change. `programme tick --dry-run` is not touched.
 - Phase 1: the dry-run case again with SIGTERM, asserting exit 143 and no
   `git` left.
 - `make check` as the commit gate.
+
+## Implementation review
+- implementation-review: approve-with-changes; Phase ticked and Outcome
+  written; Resolution names four cases; the `break` mutation claim was stale
+  and was rerun (below).
+- backend: approve-with-changes; an interrupted `fetch_all` no longer says
+  "fetch failed"; `Forge::open` on `reap::Real` in the ship step filed as a
+  leftover and named in the Resolution; deliberate: the in-loop signal check
+  is not pinned by a test (below).
+- lang:rust: approve-with-changes; `refresh` doc names the unwritten return;
+  the test's catch-all arm spelled out.
+- unix, tui: approve-with-changes; changelog names SIGTERM/143 and partial
+  stdout; tui's fetch-failure line fixed as for backend.
+
+## Outcome
+Implemented, 2026-12-29. Observed:
+- Four signal tests pass: the listing with SIGINT (`h2` after `h1`, and `h1`
+  last), the dry-run `held_on` resolution with SIGINT and with SIGTERM. Each
+  exits 130 or 143 within 0.1 s of the signal and leaves no git. On the
+  unchanged source the listing case was still running 10 s after SIGINT (the
+  sampled stack showed `wait_then_kill` with `cancel = None` under
+  `Repos::refresh`), and the dry-run case died in 30 ms with the hung git
+  alive 2 s later.
+- Mutations: removing the post-loop check turns the `h1`-last case red.
+  Removing the in-loop check leaves every test green: once the flag is up,
+  `RealProbes` kills each later git before the fake can log it, and the
+  post-loop check keeps the list unwritten. The in-loop check only saves
+  spawning those gits; pinning it would need the process-wide signal flag
+  raised inside a shared test binary. Deliberate.
+- `cargo test -p greenlift --test programme_drive --test programme_repos`
+  passed in full after the rebase on 446b667f29. The commit gate (clippy,
+  fmt, lint; `cargo test` skipped by the repository's mode) passed; the push
+  gate runs the suite.
 
 ## Full reviews (reference)
 Round 1 (sonnet, all four approve-with-changes):
