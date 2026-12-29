@@ -1,0 +1,20 @@
+greengate-provenance-v1
+commit 7c98cdfb0da2c83330603286c527c59acbe6dd39
+tree 89a34750a71dec3308ade0aa91628758ad97baa9
+canon 00f0911ff849ebd95e3acf1f11d67fc077217434
+patch 29fd71fda30e548a061be316bcc103ac96bc5704
+plan docs/plans/2026-12-29-lapsed-lease-takeover.md adc2ca5bd22e0b2b9c8512bb1890472d64d0da11c61d157b532a9dc4efbc50f7
+review reviewed 8217851e6c4ef428f4a25911056f6871badca1207b3e6b76529b56bfaae5c9a4
+code-review backend reviewed 8217851e6c4ef428f4a25911056f6871badca1207b3e6b76529b56bfaae5c9a4
+code-review lang:rust reviewed 8217851e6c4ef428f4a25911056f6871badca1207b3e6b76529b56bfaae5c9a4
+code-review lang:typescript reviewed 8217851e6c4ef428f4a25911056f6871badca1207b3e6b76529b56bfaae5c9a4
+code-review unix reviewed 8217851e6c4ef428f4a25911056f6871badca1207b3e6b76529b56bfaae5c9a4
+preview not-required
+producer greenbelay 6.39.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAviCSs2PenOW4W1wx38ia4TCQIvBsPoyqstj1ybuwRW
+OxSOwSArVkhkl1k6KK2yc2Sk59de8fQ/Mw8RoUX3eYAA==
+-----END SSH SIGNATURE-----
