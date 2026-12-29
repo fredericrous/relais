@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -37,3 +37,13 @@ next pass looks again.
 ## Handoff
 
 ## Resolution
+
+gist: a failed, timed-out or unparsable `gh pr list` files no repair and is looked up again next pass, and a held output pipe no longer outlives the child's wall
+
+A `gh pr list` that cannot be read is now an error of the repair look-up
+(`RepairLookUpError`): the guard claims no marker, queues nothing, logs one
+line with the `gh pr list` command to check, and asks again next pass.
+`run_timed` waits for the exit and the output it uses under one wall (stdout on
+success, stderr on a failure), so `next-id` and release waits get the same
+bound. The typed CI error stays follow-up f261. Plan:
+[repair-pr-read-fails-closed](../../plans/2026-12-29-repair-pr-read-fails-closed.md).
