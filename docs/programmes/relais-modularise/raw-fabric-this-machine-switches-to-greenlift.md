@@ -2,7 +2,7 @@
 type = "task"
 mode = "hitl"
 status = "open"
-blocked_by = ["direct-ibis-dotfiles-settings-template-picks-relais-or-green", "dotted-hare-raw-fabric-runbook-continues-past-install-exit-1", "deep-prism-find-what-writes-greenlift-state-before-the-migr", "humid-kite-a-release-carries-the-migrate-set-aside-and-raw", "urban-timber-repository-and-formula-move-to-greenlift", "hasty-alder-grh-releases-the-catalog-marker", "windy-kelp-skills-release-and-grh-pin-bump", "solid-amulet-chezmoi-applies-the-sweep-tool"]
+blocked_by = ["direct-ibis-dotfiles-settings-template-picks-relais-or-green", "dotted-hare-raw-fabric-runbook-continues-past-install-exit-1", "deep-prism-find-what-writes-greenlift-state-before-the-migr", "humid-kite-a-release-carries-the-migrate-set-aside-and-raw", "urban-timber-repository-and-formula-move-to-greenlift", "hasty-alder-grh-releases-the-catalog-marker", "windy-kelp-skills-release-and-grh-pin-bump", "solid-amulet-chezmoi-applies-the-sweep-tool", "nifty-inlet-raw-fabric-drops-its-stale-direct-ibis-lines"]
 repos = ["chezmoi", "homebrew-tap"]
 +++
 # This machine switches to greenlift
