@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 repairs_main = true
@@ -29,3 +29,15 @@ A PR that makes `lint (fmt, clippy -D warnings)` pass on main, with the cause
 named from the failed-job log. The job `conclusion` is read from the run, not
 from `--exit-status`. If the failure is a flake, its own ticket is filed.
 
+
+## Resolution
+
+gist: duplicate of sunny-hazel, fixed by PR #1636; the Windows-target clippy step failed on a test-only setter that only unix tests call.
+
+Cause, from the failed job log of run 52537937050: step `clippy on the Windows
+target` (`make lint-windows`) failed with `method set_origin_reads_wall is
+never used` at `gitgate.rs:493`, added by PR #1618. fmt and the Linux clippy
+passed. Not a flake: `make lint-windows` reproduced it locally on dadebc5408
+and passed with `#[cfg(all(test, unix))]` on the setter, the change PR #1636
+(sunny-hazel) merged first. After it, CI run 52567323678 on a9fa67d66 has the
+lint job `conclusion` success (read from the run). No code change here.
