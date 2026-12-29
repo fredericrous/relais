@@ -121,8 +121,15 @@ impl Pass<'_> {
             let unstarted = row.never_started() && self.open.contains(&row.ticket) && !covered;
             let held_on_primary = self.holds_row(&row.ticket, &row.session);
             if (row.claim_held || held_on_primary) && !self.dry_run && !unstarted {
-                self.release(&row.ticket, &row.session);
+                let released = self.release(&row.ticket, &row.session);
                 if held_on_primary {
+                    if !released {
+                        // The primary still holds it for the session: it
+                        // stays under way, and the next pass tries again.
+                        // No renewal, so that the hold can lapse.
+                        self.running.insert(row.ticket.clone());
+                        continue;
+                    }
                     self.note_released(&row.ticket);
                 }
             }

@@ -67,6 +67,7 @@ code:
 - A renewal that holds no lease on a row naming another node's session reports it lost without claiming it, so the session the row names is never told it lost the ticket because of that renewal.
 - A renewal whose row cannot be written keeps the hold, and the next renewal writes the row.
 - A release whose change to the row cannot be written keeps the hold, which ends by itself, so that a later pass can write the change.
+- A drive pass whose release of an ended session failed keeps the ticket as held, says so, and tries again at the next pass, without extending the hold.
 - When the node's own write is refused after a shared grant, one attempt is made to give the shared hold back.
 - A failed give-back is reported beside the local answer and never replaces it.
 - Under a task grant every hold is the task's, and no give-back above releases a ticket hold: the launcher or the TTL ends it.

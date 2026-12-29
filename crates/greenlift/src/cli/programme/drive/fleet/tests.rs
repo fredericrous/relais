@@ -10,12 +10,12 @@ use std::time::Duration;
 use greenlift::shared_state::fake::FakeState;
 use greenlift::shared_state::tick::{HostKind, RowChange, TicketRef};
 use greenlift::shared_state::{
-    FleetRecord, FleetRow, Launched, Principal, RowState, Shared, SharedState, TicketAnswer,
-    TicketRequest,
+    FleetRecord, FleetRow, Launched, LocalState, Principal, RowState, Shared, SharedState,
+    SharedStateError, TicketAnswer, TicketRequest,
 };
 use greenlift_core::test_support::{short_temp_dir, TempDir};
 use greenlift_policy::policy::ClusterLauncher;
-use greenlift_programme::programme::claim::{ClaimKey, Contest, ProgrammeState, Store};
+use greenlift_programme::programme::claim::{ClaimKey, Contest, ProgrammeState, Store, LOCK_WAIT};
 use greenlift_programme::programme::drive::{self, EventKind};
 use greenlift_programme::programme::gitgate::Gate;
 use greenlift_programme::programme::launch::record;
@@ -25,7 +25,10 @@ use greenlift_programme::programme::model::MapStatus;
 use greenlift_programme::programme::orchestrator;
 use serde_json::json;
 
-use super::super::super::hold::{hand_over_core, release_claim, take_ticket, ClaimSite, Moved};
+use super::super::super::hold::{
+    give_back_shared, hand_over_core, no_state_warning, release_claim, take_ticket, ClaimSite,
+    Moved,
+};
 use super::super::super::launch::unspawned_change;
 use super::super::super::{now_unix, CliOutcome, Fetch, Format};
 use super::super::read::tests::Answered;
@@ -37,6 +40,7 @@ use super::super::{
 };
 use super::{Fleet, RunBy, Setup};
 use crate::cli::ctx::StartSwitch;
+use greenlift::shared_state::node::NodeError;
 use greenlift::shared_state::switch::{FleetSwitch, Mirror};
 use greenlift_programme::programme::load::ProgrammeError;
 
@@ -61,6 +65,8 @@ fn fleet_on(fake: &FakeState, node: &str, state_dir: &Path, by: RunBy) -> Fleet 
 struct Calls {
     launches: String,
     frontier: String,
+    /// The exit code and stderr of `release`; `None` is a silent success.
+    release: Option<(i32, String)>,
     made: RefCell<Vec<Vec<String>>>,
 }
 
@@ -72,10 +78,14 @@ impl Greenlift for Calls {
             Some("frontier") => self.frontier.clone(),
             _ => String::new(),
         };
+        let (code, stderr) = match (args.get(1).map(String::as_str), &self.release) {
+            (Some("release"), Some(answer)) => answer.clone(),
+            _ => (0, String::new()),
+        };
         Ok(Ran {
-            code: 0,
+            code,
             stdout,
-            stderr: String::new(),
+            stderr,
         })
     }
 }
@@ -769,17 +779,23 @@ impl Node {
 
     /// One pass of this node's map and its walk: what the fleet said.
     fn tick(&self) -> Vec<String> {
+        self.tick_seeing(|_| ()).1
+    }
+
+    /// [`Self::tick`], and what `see` reads of the pass after the walk.
+    fn tick_seeing<R>(&self, see: impl FnOnce(&Pass<'_>) -> R) -> (R, Vec<String>) {
         let fleet = self.fleet();
         assert!(fleet.alive());
-        self.scene.pass(&fleet, self, self.tickets, |pass| {
+        let seen = self.scene.pass(&fleet, self, self.tickets, |pass| {
             pass.cluster = cluster_of(self.tickets);
             pass.disk.repo_dir = self.scene.dir.to_path_buf();
             pass.prepare(&self.scene.dir).expect("prepares");
             let switch = StartSwitch::local(&pass.state_dir);
             let walked = queue::start_in_order(&mut [pass], &[], &switch);
             assert!(walked.failures.into_iter().all(|failure| failure.is_none()));
+            see(pass)
         });
-        said(&fleet)
+        (seen, said(&fleet))
     }
 
     fn launched(&self) -> Vec<String> {
@@ -885,10 +901,27 @@ impl Greenlift for Node {
                 after("--driver"),
                 args.iter().any(|arg| arg == "--cluster"),
             ),
+            // As the command does: the claim file goes, and a hold the
+            // primary does not take back is one warning beside exit 0.
             "release" => {
                 let session = after("--session");
-                release_claim(&self.site(), &args[3], session, RowChange::Keep, now_unix());
-                answer(String::new())
+                let now = now_unix();
+                self.scene
+                    .store
+                    .lock(&self.scene.programme.key, LOCK_WAIT, now)
+                    .and_then(|lock| lock.release(&args[3], session, now))
+                    .expect("claim store");
+                let warning = give_back_shared(
+                    &self.site(),
+                    &args[3],
+                    session,
+                    RowChange::Keep,
+                    Duration::from_secs(5),
+                );
+                Ran {
+                    stderr: warning.map_or_else(String::new, |warning| format!("{warning}\n")),
+                    ..answer(String::new())
+                }
             }
             _ => answer(String::new()),
         })
@@ -1022,4 +1055,228 @@ fn a_dry_run_says_the_ticket_it_leaves_and_claims_nothing() {
     });
     assert_eq!(said(&fleet), ["greenlift: p left t1 to homelab"]);
     assert_eq!(mac.scene.row("t1"), None);
+}
+
+/// What a pass over `t1` made of the end of `s1`.
+#[derive(Debug)]
+struct AfterEnd {
+    running: bool,
+    held: bool,
+    events: usize,
+    lines: Vec<String>,
+    failures: usize,
+}
+
+fn after_end(pass: &Pass<'_>) -> AfterEnd {
+    AfterEnd {
+        running: pass.running.contains("t1"),
+        held: pass.holds_row("t1", "s1"),
+        events: pass
+            .pending
+            .iter()
+            .filter(|event| event.key == "s1")
+            .count(),
+        lines: pass
+            .report
+            .lines
+            .iter()
+            .filter(|line| line.starts_with("could not release"))
+            .cloned()
+            .collect(),
+        failures: pass.report.failures,
+    }
+}
+
+/// The launches are read with `s1` ended and `release` answering as given.
+fn read_the_end(scene: &Scene, fleet: &Fleet, claim_held: bool, release: (i32, &str)) -> AfterEnd {
+    let launches =
+        json!([{"ticket": "t1", "session": "s1", "state": "ended", "claim_held": claim_held}]);
+    let greenlift = Calls {
+        launches: launches.to_string(),
+        release: Some((release.0, release.1.to_string())),
+        ..Calls::default()
+    };
+    scene.pass(fleet, &greenlift, &["t1"], |pass| {
+        pass.join_elsewhere();
+        pass.read_launches().expect("reads");
+        after_end(pass)
+    })
+}
+
+/// `mac` holds `t1` for `s1` with no claim file.
+fn ended_holding(tag: &str) -> Scene {
+    let scene = Scene::new(tag);
+    scene.launched("t1", "mac", "s1");
+    scene
+}
+
+#[track_caller]
+fn assert_kept(scene: &Scene, after: &AfterEnd, line: &str) {
+    assert_eq!(after.lines, [line]);
+    assert_eq!(after.failures, 1);
+    assert!(after.running, "{after:?}");
+    assert!(after.held, "{after:?}");
+    assert_eq!(after.events, 0);
+    let hold = scene.row("t1").and_then(|row| row.hold).expect("held");
+    assert_eq!(hold.holder, Principal::operator("s1"));
+}
+
+#[test]
+fn a_release_that_exits_1_keeps_the_hold_and_says_so_once() {
+    let scene = ended_holding("kept-exit");
+    let fleet = scene.fleet("mac", RunBy::Tick);
+    let after = read_the_end(&scene, &fleet, false, (1, "greenlift: no\nmore\n"));
+    assert_kept(&scene, &after, "could not release t1: greenlift: no");
+}
+
+/// What `give_back_shared` answers when the primary refuses `s1`'s give-back.
+fn refused_give_back(scene: &Scene) -> String {
+    let shared: Arc<dyn SharedState> = Arc::new(scene.fake.clone());
+    let site = ClaimSite {
+        shared: &shared,
+        store: &scene.store,
+        state: &scene.programme,
+        node: "mac",
+    };
+    scene.fake.set_releases_fail(Some("no release today"));
+    give_back_shared(&site, "t1", "s1", RowChange::Keep, Duration::from_secs(5)).expect("a warning")
+}
+
+#[test]
+fn a_release_that_warns_of_either_give_back_keeps_the_hold() {
+    let scene = ended_holding("kept-warned");
+    let no_client = crate::cli::ctx::node_error(
+        "claiming the ticket",
+        NodeError::Shared(SharedStateError::Refused {
+            reason: "no client".into(),
+        }),
+    );
+    for warning in [refused_give_back(&scene), no_state_warning(&no_client)] {
+        let why = warning
+            .strip_prefix("greenlift: warning: ")
+            .expect("a warning");
+        assert!(why.starts_with("could not give back the shared hold"));
+        let stderr = format!("greenlift: something else\n{warning}\n");
+        let fleet = scene.fleet("mac", RunBy::Tick);
+        let after = read_the_end(&scene, &fleet, false, (0, &stderr));
+        assert_kept(&scene, &after, &format!("could not release t1: {why}"));
+    }
+}
+
+#[test]
+fn an_unrelated_warning_of_a_release_is_no_failure() {
+    let scene = ended_holding("unrelated");
+    let fleet = scene.fleet("mac", RunBy::Tick);
+    let stderr = "greenlift: warning: something else\n";
+    let after = read_the_end(&scene, &fleet, false, (0, stderr));
+    assert_eq!(after.lines, Vec::<String>::new());
+    assert_eq!(after.failures, 0);
+    assert!(!after.held && !after.running, "{after:?}");
+    assert_eq!(after.events, 1);
+}
+
+#[test]
+fn a_failed_release_with_no_live_hold_makes_the_event_as_before() {
+    let scene = Scene::new("local");
+    let fleet = Fleet::new(Setup {
+        shared: Arc::new(LocalState::new()),
+        node: "mac".to_string(),
+        host: HostKind::Mac,
+        repos: Vec::new(),
+        seats: Box::new(|| 0),
+        by: RunBy::Tick,
+        dry_run: false,
+        state_dir: scene.dir.to_path_buf(),
+    });
+    let after = read_the_end(&scene, &fleet, true, (1, "greenlift: no\n"));
+    assert_eq!(after.lines, ["could not release t1: greenlift: no"]);
+    assert!(!after.running, "{after:?}");
+    assert_eq!(after.events, 1);
+}
+
+/// `mac` with its ended session `s1` on `t1`, and a primary that takes no
+/// hold back.
+fn mac_that_cannot_give_back() -> Node {
+    let fake = FakeState::new();
+    let mac = Node::new(&fake, "mac", HostKind::Mac, &["t1"]);
+    mac.scene.launched("t1", "mac", "s1");
+    mac.sessions
+        .borrow_mut()
+        .push(("t1".to_string(), "s1".to_string(), true));
+    fake.set_releases_fail(Some("no release today"));
+    mac
+}
+
+fn expiry(node: &Node) -> Option<i64> {
+    let hold = node.scene.row("t1").expect("a row").hold;
+    hold.map(|hold| hold.expires_at)
+}
+
+#[test]
+fn a_kept_hold_bars_the_walk_until_the_release_works() {
+    let mac = mac_that_cannot_give_back();
+    assert_eq!(mac.claim("t1", "s1"), 0);
+    let claims = || {
+        mac.scene
+            .store
+            .holds(&mac.scene.programme.key, now_unix())
+            .expect("holds")
+    };
+    assert!(!claims().is_empty(), "the claim file is there at the read");
+
+    let (after, _) = mac.tick_seeing(after_end);
+    assert_eq!(after.lines.len(), 1, "{after:?}");
+    assert!(after.running && after.held, "{after:?}");
+    assert_eq!(after.events, 0);
+    assert_eq!(mac.sessions.borrow().len(), 1, "nothing is launched");
+    assert!(claims().is_empty(), "nothing is claimed");
+
+    mac.scene.fake.set_releases_fail(None);
+    let (after, _) = mac.tick_seeing(after_end);
+    assert_eq!(after.lines, Vec::<String>::new());
+    assert_eq!(after.events, 1);
+    assert_eq!(expiry(&mac), None);
+    assert_eq!(mac.sessions.borrow().len(), 1);
+}
+
+#[test]
+fn failed_give_backs_do_not_postpone_the_lapse() {
+    let mac = mac_that_cannot_give_back();
+    let first = expiry(&mac).expect("held");
+    for _ in 0..2 {
+        mac.scene.fake.advance(10 * 60);
+        let (after, _) = mac.tick_seeing(after_end);
+        assert_eq!(after.lines.len(), 1, "{after:?}");
+        assert!(after.running, "{after:?}");
+        assert_eq!(after.events, 0);
+        assert_eq!(expiry(&mac), Some(first));
+        assert_eq!(mac.sessions.borrow().len(), 1);
+    }
+    mac.scene.fake.advance(LAPSE_SECS);
+    let (after, _) = mac.tick_seeing(after_end);
+    assert_eq!(after.lines, Vec::<String>::new());
+    assert_eq!(after.events, 1);
+    assert_eq!(expiry(&mac), Some(first), "not revived");
+    assert_eq!(mac.sessions.borrow().len(), 1);
+}
+
+#[test]
+fn a_release_under_a_task_scope_clears_the_passs_hold() {
+    let fake = FakeState::new();
+    fake.set_task_scope(Some("scope-1"));
+    let mac = Node::new(&fake, "mac", HostKind::Mac, &["t1"]);
+    assert_eq!(mac.claim("t1", "driver"), 0);
+    assert_eq!(mac.launch("t1", "driver", false).code, 0);
+    mac.end_sessions();
+    let fleet = mac.fleet();
+    mac.scene.pass(&fleet, &mac, &["t1"], |pass| {
+        assert!(pass.holds_row("t1", "mac-t1"));
+        pass.join_elsewhere();
+        pass.read_launches().expect("reads");
+        assert!(!pass.holds_row("t1", "mac-t1"), "cleared for this pass");
+        assert!(!pass.running.contains("t1"));
+        assert_eq!(pass.report.failures, 0);
+    });
+    let hold = mac.scene.row("t1").and_then(|row| row.hold).expect("held");
+    assert_eq!(hold.holder, Principal::task("scope-1"));
 }

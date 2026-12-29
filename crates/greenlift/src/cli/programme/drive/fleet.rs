@@ -454,13 +454,16 @@ impl Pass<'_> {
             .is_some_and(|hold| hold.expires_at > self.fleet_rows.now)
     }
 
-    /// Whether the row's hold is `session`'s: a renewal that ran after the
-    /// session ended took it again, and no claim file may be left to name it.
+    /// Whether the row's live hold is `session`'s: a renewal that ran after
+    /// the session ended took it again, and no claim file may be left to name
+    /// it.
     pub(super) fn holds_row(&self, id: &str, session: &str) -> bool {
-        self.fleet_rows
-            .row(id)
-            .and_then(|row| row.hold.as_ref())
-            .is_some_and(|hold| hold.holder == self.holder_of(session))
+        self.has_live_hold(id)
+            && self
+                .fleet_rows
+                .row(id)
+                .and_then(|row| row.hold.as_ref())
+                .is_some_and(|hold| hold.holder == self.holder_of(session))
     }
 
     /// Who the primary knows as holding `session`'s tickets.

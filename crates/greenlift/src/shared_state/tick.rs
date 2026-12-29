@@ -274,6 +274,19 @@ pub fn placement<L>(
     }
 }
 
+/// The lease of `session` as `row` names it, lapsed or not; `None` when
+/// another holder, or nobody, has the row.
+fn token_of(state: &dyn SharedState, row: &FleetRow, session: &str) -> Option<LeaseToken> {
+    let holder = session_holder(state.task_scope().as_deref(), session);
+    let hold = row.hold.as_ref().filter(|hold| hold.holder == holder)?;
+    Some(LeaseToken {
+        resource: row.resource.clone(),
+        holder,
+        epoch: row.epoch,
+        expires_at: Some(hold.expires_at),
+    })
+}
+
 /// The live lease of `session` on `row`, built from the row and resumed, so
 /// a hold that merely lapsed is live again. `None` when another holder, or
 /// nobody, has the row.
@@ -282,15 +295,8 @@ fn lease_of(
     row: &FleetRow,
     session: &str,
 ) -> Result<Option<LeaseToken>, SharedStateError> {
-    let holder = session_holder(state.task_scope().as_deref(), session);
-    let Some(hold) = row.hold.as_ref().filter(|hold| hold.holder == holder) else {
+    let Some(token) = token_of(state, row, session) else {
         return Ok(None);
-    };
-    let token = LeaseToken {
-        resource: row.resource.clone(),
-        holder,
-        epoch: row.epoch,
-        expires_at: Some(hold.expires_at),
     };
     match name_forbidden_holder(state, &token.holder, state.resume(&token)) {
         Ok(Shared::Shared(live)) => Ok(Some(live)),
@@ -505,7 +511,8 @@ pub enum RowChange {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Release {
     NodeDecides,
-    /// The row's holder is not the session: nothing was changed.
+    /// The row's holder is not the session, or its hold had lapsed and
+    /// nothing was to be written: nothing was changed.
     NotHeld,
     /// The change is written and the hold given back; under a task scope the
     /// hold stays with the task.
@@ -514,7 +521,9 @@ pub enum Release {
 
 /// Give back the lease `session` holds on the ticket, after `change`. A
 /// change that cannot be written keeps the hold, which ends by itself, so
-/// that a later pass still finds the session on the row and writes it.
+/// that a later pass still finds the session on the row and writes it. With
+/// [`RowChange::Keep`] the hold is not resumed first, so a release that fails
+/// never extends it.
 pub fn release(
     state: &dyn SharedState,
     ticket: &TicketRef,
@@ -528,9 +537,12 @@ pub fn release(
     let Some(row) = row else {
         return Ok(Release::NotHeld);
     };
+    if change == RowChange::Keep {
+        return give_back_as_held(state, ticket, &row, session);
+    }
     let (row, lease) = match lease_of(state, &row, session)? {
         Some(lease) => (row, lease),
-        None => match lease_to_change(state, ticket, &row, node, session, change)? {
+        None => match lease_to_change(state, ticket, &row, node, session)? {
             Some(claimed) => claimed,
             None => return Ok(Release::NotHeld),
         },
@@ -542,6 +554,37 @@ pub fn release(
     Ok(Release::Released)
 }
 
+/// Give back the hold of `session` at the epoch `row` names. A refusal as
+/// lost is an error only when the row still holds it under a newer epoch;
+/// lapsed or taken, there is nothing of the session's to give back.
+fn give_back_as_held(
+    state: &dyn SharedState,
+    ticket: &TicketRef,
+    row: &FleetRow,
+    session: &str,
+) -> Result<Release, SharedStateError> {
+    let Some(token) = token_of(state, row, session) else {
+        return Ok(Release::NotHeld);
+    };
+    match name_forbidden_holder(state, &token.holder, release_hold(state, &token)) {
+        Ok(()) => Ok(Release::Released),
+        Err(lost @ SharedStateError::LeaseLost { .. }) => {
+            let renewed = match read_row(state, ticket)? {
+                Shared::Shared(Some(row)) => {
+                    token_of(state, &row, session).is_some_and(|newer| newer.epoch != token.epoch)
+                }
+                Shared::Shared(None) | Shared::NodeDecides => false,
+            };
+            if renewed {
+                Err(lost)
+            } else {
+                Ok(Release::NotHeld)
+            }
+        }
+        Err(error) => Err(error),
+    }
+}
+
 /// A row nobody holds that still names `node`'s `session` is claimed for it,
 /// so that a change to what it says can be written: a claim whose claim file
 /// could not be written gives its lease back and leaves the row behind.
@@ -551,7 +594,6 @@ fn lease_to_change(
     row: &FleetRow,
     node: &str,
     session: &str,
-    change: RowChange,
 ) -> Result<Option<(FleetRow, LeaseToken)>, SharedStateError> {
     let names = |row: &FleetRow| {
         row.hold.is_none()
@@ -559,7 +601,7 @@ fn lease_to_change(
                 written.record.node == node && written.record.session.as_deref() == Some(session)
             })
     };
-    if change == RowChange::Keep || !names(row) {
+    if !names(row) {
         return Ok(None);
     }
     let TicketAnswer::Granted(lease) = claim_for(state, ticket, session)? else {

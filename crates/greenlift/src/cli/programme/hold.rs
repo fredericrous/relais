@@ -44,6 +44,16 @@ pub(super) fn node_name(shared: &dyn SharedState) -> Result<String, CliError> {
     })
 }
 
+/// How both warnings of a hold the primary did not take back start; the
+/// drive looks for it in the output of a release.
+pub(super) const COULD_NOT_GIVE_BACK: &str =
+    "greenlift: warning: could not give back the shared hold";
+
+/// The warning of a release that has no shared state to act through.
+pub(super) fn no_state_warning(error: &CliError) -> String {
+    format!("{COULD_NOT_GIVE_BACK}: {error}; it ends by itself")
+}
+
 /// The shared state and node name a release acts through. A release never
 /// fails on the shared half: with no state to give the hold back to, one
 /// warning says it ends by itself and the claim file alone is deleted.
@@ -55,9 +65,7 @@ pub(super) fn release_state(
         Ok((shared, node))
     });
     named.unwrap_or_else(|error| {
-        eprintln!(
-            "greenlift: warning: could not give back the shared hold: {error}; it ends by itself"
-        );
+        eprintln!("{}", no_state_warning(&error));
         (Arc::new(LocalState::new()), "local".to_string())
     })
 }
@@ -434,7 +442,7 @@ pub(super) enum Sweep {
 /// Gives back the lease `session` holds on ticket `id` on a shared primary,
 /// after `change`: the warning to say when it could not be done in
 /// `deadline`. Nothing is called under a local state.
-fn give_back_shared(
+pub(super) fn give_back_shared(
     site: &ClaimSite<'_>,
     id: &str,
     session: &str,
@@ -459,7 +467,7 @@ fn give_back_shared(
         RowChange::Keep | RowChange::ClusterFailed(_) => "",
     };
     Some(format!(
-        "greenlift: warning: could not give back the shared hold of {session} on {} {} {id}: {why}; it ends by itself{stays}",
+        "{COULD_NOT_GIVE_BACK} of {session} on {} {} {id}: {why}; it ends by itself{stays}",
         site.state.repo, site.state.slug
     ))
 }
