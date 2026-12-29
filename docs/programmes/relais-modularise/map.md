@@ -140,6 +140,31 @@ met: the build time after a one-line edit, and the size of the largest file.
 
 ## Handoff
 
+2026-12-29, drained again: nothing runs and nothing is ready.
+
+- Done since the last drain: every ticket in raw-fabric's `blocked_by` is
+  closed (direct-ibis, dotted-hare, deep-prism, humid-kite, nifty-inlet,
+  urban-timber, hasty-alder, windy-kelp, solid-amulet), as are sharp-hazel,
+  super-bolt, giant-apron, pale-glen and patchy-bridge. greenlift v0.129.0
+  carries the migrate set-aside that raw-fabric's runbook relies on.
+- Held, with reasons:
+  - [raw-fabric](raw-fabric-this-machine-switches-to-greenlift.md) (hitl):
+    the machine switch runs from a plain shell with every Claude Code session
+    closed, and the trust grant is the person's to give. Its commands are in
+    the ticket ("Checked on this machine, 2026-12-27"). First, two machine
+    steps it waits on are already filed as open `afk` tickets in follow-ups:
+    [weary-stork](../follow-ups/weary-stork-bring-live-chezmoi-checkout-to-main.md)
+    and [nutmeg-vessel](../follow-ups/nutmeg-vessel-reconcile-dotfiles-source-with-live-machine-conf.md).
+  - [yellow-sail](yellow-sail-fleet-committed-names-follow-greenlift.md),
+    [genial-violin](genial-violin-homelab-and-fabric-names-follow-greenlift.md)
+    and [jazzy-copper](jazzy-copper-fabric-bump-script-follows-the-greenlift-crate-p.md)
+    wait on raw-fabric.
+  - [acid-garden](acid-garden-census-at-zero-and-old-reads-removed.md) waits on
+    yellow-sail and genial-violin.
+- The merged raw-fabric worktree (`relais-raw-fabric`, clean) was removed.
+- `status` stays "approved" (approved 2026-11-26) while those five tickets
+  are open.
+
 2026-12-20, drained: nothing runs and nothing is ready.
 
 - Done: t33 (crate `greenlift-programme`), t36 (cli/programme split, PR #1253),
