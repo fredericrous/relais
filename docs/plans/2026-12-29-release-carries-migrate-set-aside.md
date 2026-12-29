@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/relais-modularise/humid-kite-a-release-carries-the-migrate-set-aside-and-raw
 repos: [relais]
 adrs: []
@@ -46,7 +46,7 @@ verification succeeds, with nothing changed on this machine.
   `Cargo.toml`, `Cargo.lock`, `claude-plugin/.claude-plugin/plugin.json`,
   `docs/programmes/relais-modularise/raw-fabric-this-machine-switches-to-greenlift.md`,
   `docs/programmes/relais-modularise/humid-kite-a-release-carries-the-migrate-set-aside-and-raw.md`
-- [ ] Phase 2 — tag `v0.129.0` on the merge commit, verify the release, then close humid-kite:
+- [x] Phase 2 — tag `v0.129.0` on the merge commit, verify the release, then close humid-kite:
   `.github/workflows/release.yaml` (read, not changed),
   `docs/programmes/relais-modularise/humid-kite-a-release-carries-the-migrate-set-aside-and-raw.md`
 
@@ -119,7 +119,12 @@ section has the set-aside entry; `changes/` holds only `.gitkeep`;
 | raw-fabric | no `mv ~/.local/state/greenlift`, names `before-migrate` and v0.129.0 | as expected; the dry run, the migrate and the rest are three blocks, each gated on `exit 0` |
 | `relais programme check docs/programmes/relais-modularise` | exit 0 | exit 0 (one warning, on jazzy-copper, unrelated) |
 | commit gate (greengate pre-commit) | pass | 29 checks passed |
-| Phase 2 | after merge | pending: tag, release run, tap, closing follow-up |
+| Phase 2: merge #1606 | first-parent, contains `32a8e02`, `changes/` only `.gitkeep` | `f1673c8`: all three hold |
+| `amont land --tag v0.129.0` | exit 0 | `landed … v0.129.0`, from a worktree detached at the tag (the audit gate refuses another checkout) |
+| release run 52514793577 | `success`, brew install job run | `success`, all 13 jobs |
+| `gh release view v0.129.0` | six archives, `SHA256SUMS` | as expected |
+| tap `Formula/greenlift.rb` | `version "0.129.0"` | `version "0.129.0"` |
+| humid-kite closed | this follow-up | Resolution written, `status = "closed"` |
 
 ## Implementation review
 
