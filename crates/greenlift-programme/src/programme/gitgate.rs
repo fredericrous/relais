@@ -17,9 +17,13 @@
 //! which at least one of its processes runs. A caller asks [`Gate::wall`] how
 //! long its process may run, and a budget that ran out is remembered
 //! ([`Gate::was_cut`]) even where the caller's failure is read as an answer.
+//!
+//! A gate also holds the `git remote get-url origin` reads that resolve
+//! checkout names ([`OriginReads`]): each checkout's answer, and one wall on
+//! their busy time in sum, shared with every gate made from it.
 
 use greenlift_core::procs::ProcessEnd;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -62,6 +66,11 @@ pub struct Gate {
     // holds-until: a gate outlives one command; then a directory replaced by
     // another repository's needs its entry dropped.
     common_dirs: Arc<Mutex<HashMap<PathBuf, PathBuf>>>,
+    /// The origin reads of the command. Shared as `memo` is, so every
+    /// resolution of every pass draws on one wall.
+    // holds-until: a gate outlives one command; then a checkout's remembered
+    // origin, and a spent wall, need an expiry.
+    origin_reads: Arc<(Mutex<OriginReads>, Condvar)>,
     /// The arguments of each git process a load started, for tests to count.
     #[cfg(test)]
     spawns: Mutex<Vec<Vec<String>>>,
@@ -177,6 +186,112 @@ impl Busy {
     }
 }
 
+/// The wall the `git remote get-url origin` reads of one command share
+/// (`load::origins`): one git read's own wall, so that hung checkouts cost
+/// what one did, however many names resolve by origin.
+const ORIGIN_READS_WALL: Duration = Duration::from_secs(30);
+
+/// The origin reads of one command: each checkout's answer, the busy time
+/// they share, and the checkouts left unread by their wall.
+#[derive(Debug)]
+struct OriginReads {
+    wall: Duration,
+    running: usize,
+    busy: Busy,
+    answers: HashMap<PathBuf, ProcessEnd>,
+    /// Checkouts whose read is under way: a second caller waits for it.
+    asking: BTreeSet<PathBuf>,
+    /// Checkouts whose read ran into a wall.
+    timed_out: BTreeSet<PathBuf>,
+    /// Checkouts not read: the wall was spent before their read started, or
+    /// cut its limit short.
+    refused: BTreeSet<PathBuf>,
+}
+
+impl Default for OriginReads {
+    fn default() -> Self {
+        Self {
+            wall: ORIGIN_READS_WALL,
+            running: 0,
+            busy: Busy::default(),
+            answers: HashMap::new(),
+            asking: BTreeSet::new(),
+            timed_out: BTreeSet::new(),
+            refused: BTreeSet::new(),
+        }
+    }
+}
+
+/// The checkouts the origin reads of a command left unread, each in path
+/// order.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct OriginsUnread {
+    /// Their read ran into its own wall.
+    pub timed_out: Vec<PathBuf>,
+    /// The shared wall was spent before their read started, or cut it short.
+    pub not_read: Vec<PathBuf>,
+}
+
+/// What [`Gate::ask_origin`] found for a checkout.
+#[derive(Debug)]
+pub(in crate::programme) enum OriginAsk<'a> {
+    /// Its answer earlier in this command.
+    Answered(ProcessEnd),
+    /// This caller reads it; others wait until the ticket drops.
+    Mine(OriginTicket<'a>),
+}
+
+/// The one caller reading a checkout's origin. Dropped without an answer
+/// (a spawn failure, a cut), it lets the next caller read again.
+#[derive(Debug)]
+pub(in crate::programme) struct OriginTicket<'a> {
+    gate: &'a Gate,
+    checkout: PathBuf,
+}
+
+impl OriginTicket<'_> {
+    /// Keeps the answer for the rest of the command; one that ran into a
+    /// wall leaves the checkout unread: timed out, or not read when it was
+    /// `cut_short` (it started with under half the shared wall left).
+    pub(in crate::programme) fn answer(self, answer: ProcessEnd, cut_short: bool) {
+        let mut reads = self.gate.origin_reads();
+        if matches!(answer.ended, greenlift_core::procs::Ended::TimedOut) {
+            if cut_short {
+                reads.refused.insert(self.checkout.clone());
+            } else {
+                reads.timed_out.insert(self.checkout.clone());
+            }
+        }
+        reads.answers.insert(self.checkout.clone(), answer);
+    }
+}
+
+impl Drop for OriginTicket<'_> {
+    fn drop(&mut self) {
+        self.gate.origin_reads().asking.remove(&self.checkout);
+        self.gate.origin_reads.1.notify_all();
+    }
+}
+
+/// One origin read under way, counted in the shared busy time until it
+/// drops.
+#[derive(Debug)]
+pub(in crate::programme) struct OriginRead<'a> {
+    gate: &'a Gate,
+    /// What was left of the shared wall when it started.
+    pub(in crate::programme) left: Duration,
+}
+
+impl Drop for OriginRead<'_> {
+    fn drop(&mut self) {
+        let mut reads = self.gate.origin_reads();
+        reads.running -= 1;
+        if reads.running == 0 {
+            reads.busy.stop(Instant::now());
+        }
+    }
+}
+
 /// How long one process of a gate may run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Allowance {
@@ -205,6 +320,7 @@ impl Gate {
             state: Mutex::new(State::default()),
             memo: Arc::new(Mutex::new(HashMap::new())),
             common_dirs: Arc::new(Mutex::new(HashMap::new())),
+            origin_reads: Arc::default(),
             #[cfg(test)]
             spawns: Mutex::new(Vec::new()),
             #[cfg(test)]
@@ -223,6 +339,7 @@ impl Gate {
             permits: Arc::clone(&self.permits),
             memo: Arc::clone(&self.memo),
             common_dirs: Arc::clone(&self.common_dirs),
+            origin_reads: Arc::clone(&self.origin_reads),
             #[cfg(test)]
             out_of_files: Arc::clone(&self.out_of_files),
             #[cfg(test)]
@@ -305,6 +422,76 @@ impl Gate {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         common_dirs.insert(dir, common);
+    }
+
+    fn origin_reads(&self) -> MutexGuard<'_, OriginReads> {
+        self.origin_reads
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// `checkout`'s answer earlier in this command, else the ticket to read
+    /// it. While another caller reads it, this one waits for that read to
+    /// end; call it holding no git permit.
+    pub(in crate::programme) fn ask_origin(&self, checkout: &Path) -> OriginAsk<'_> {
+        let mut reads = self.origin_reads();
+        loop {
+            if let Some(answer) = reads.answers.get(checkout) {
+                return OriginAsk::Answered(answer.clone());
+            }
+            if !reads.asking.contains(checkout) {
+                reads.asking.insert(checkout.to_path_buf());
+                return OriginAsk::Mine(OriginTicket {
+                    gate: self,
+                    checkout: checkout.to_path_buf(),
+                });
+            }
+            reads = self
+                .origin_reads
+                .1
+                .wait(reads)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    /// Starts `checkout`'s origin read in the shared busy time, with what is
+    /// left of the wall; `None`, and the checkout unread, once it is spent.
+    /// Asked under the git permit, so a wait for one is not counted.
+    pub(in crate::programme) fn origin_read(&self, checkout: &Path) -> Option<OriginRead<'_>> {
+        let now = Instant::now();
+        let mut reads = self.origin_reads();
+        let left = reads.wall.saturating_sub(reads.busy.used(now));
+        if left.is_zero() {
+            reads.refused.insert(checkout.to_path_buf());
+            return None;
+        }
+        reads.running += 1;
+        reads.busy.start(now);
+        Some(OriginRead { gate: self, left })
+    }
+
+    /// The wall the origin reads of this command share.
+    pub fn origin_reads_wall(&self) -> Duration {
+        self.origin_reads().wall
+    }
+
+    /// The checkouts whose origin read ran into its own wall, and those the
+    /// shared wall left unread: a name they might claim was not matched to
+    /// them. A checkout skipped
+    /// because an earlier one had already failed its resolution is in neither.
+    pub fn origins_unread(&self) -> OriginsUnread {
+        let reads = self.origin_reads();
+        let refused = reads.refused.difference(&reads.timed_out);
+        OriginsUnread {
+            timed_out: reads.timed_out.iter().cloned().collect(),
+            not_read: refused.cloned().collect(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(in crate::programme) fn set_origin_reads_wall(&self, wall: Duration) {
+        self.origin_reads().wall = wall;
     }
 
     #[cfg(test)]

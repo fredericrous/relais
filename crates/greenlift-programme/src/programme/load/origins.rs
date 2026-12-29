@@ -1,4 +1,4 @@
-use super::super::gitgate::Gate;
+use super::super::gitgate::{Gate, OriginAsk};
 use super::super::merge_driver::shell_quote;
 use super::super::model::MAP_FILE;
 use super::super::par::par_map;
@@ -6,7 +6,8 @@ use super::super::repos::{self, Absent, Repos};
 use super::{
     checkout_state, choose, git_failed, git_stdout, is_removed, linked_worktrees, local_slugs,
     main_checkout, may_hold_programmes, origin_view, programme_path, programme_rel, read_error,
-    run_git_ended, telling_line, Choice, Found, OriginView, Programme, ProgrammeError, Source,
+    run_git_refusable, telling_line, Choice, Found, OriginView, Programme, ProgrammeError, Source,
+    Started,
 };
 use greenlift_core::procs::{Ended, ProcessEnd};
 use std::collections::{BTreeMap, BTreeSet};
@@ -122,21 +123,90 @@ pub(super) fn read_origins(gate: &Gate, root: &Path) -> Result<Origins, Programm
     Ok(origins)
 }
 
-/// `git remote get-url origin` in `checkout`, run to an exit.
+/// `git remote get-url origin` in `checkout`, run to an exit. A checkout
+/// is asked once per command (the gate remembers its answer), and the reads
+/// of every checkout share one wall in sum ([`Gate::origin_read`]): past it,
+/// no read starts and the checkout is unread. A checkout is known by its
+/// canonical path, so two spellings of one root ask it once.
 fn read_origin(gate: &Gate, checkout: &Path) -> Result<ProcessEnd, ProgrammeError> {
+    let key = std::fs::canonicalize(checkout).unwrap_or_else(|_| checkout.to_path_buf());
+    let output = match gate.ask_origin(&key) {
+        OriginAsk::Answered(answer) => answer,
+        OriginAsk::Mine(ticket) => {
+            let (output, cut_short) = ask_origin(gate, checkout, &key)?;
+            // Only an exit or a timeout answers: a git killed from outside
+            // is asked again.
+            if matches!(output.ended, Ended::Exited(_) | Ended::TimedOut) {
+                ticket.answer(output.clone(), cut_short);
+            }
+            output
+        }
+    };
+    match output.ended {
+        Ended::Exited(_) => Ok(output),
+        Ended::TimedOut | Ended::Cancelled | Ended::Signalled => Err(git_failed(checkout, &output)),
+    }
+}
+
+/// One read of `checkout`'s origin, within what is left of the shared wall;
+/// `key` is the checkout as the gate knows it. Also says whether it was cut
+/// short: it started with less than half the shared wall left, so a timeout
+/// there says little about the checkout.
+fn ask_origin(
+    gate: &Gate,
+    checkout: &Path,
+    key: &Path,
+) -> Result<(ProcessEnd, bool), ProgrammeError> {
     // The git dir is named so that a damaged `.git` never answers with the
     // origin of a repository around it.
     let args = ["--git-dir=.git", "remote", "get-url", "origin"];
-    let output = run_git_ended(gate, checkout, |wall| {
+    let cut_short = std::cell::Cell::new(false);
+    let output = run_git_refusable(gate, checkout, |wall| {
+        let Some(read) = gate.origin_read(key) else {
+            return Ok(Started::Refused);
+        };
         #[cfg(test)]
         let _running = gate.note_spawn(checkout, &args)?;
         let mut command = greenlift_core::git::git_command(checkout);
         command.args(args);
-        greenlift_core::procs::run_with_timeout(command, wall, None, super::cancel())
+        let tighter = read.left < wall;
+        cut_short.set(read.left < gate.origin_reads_wall() / 2);
+        let ran = greenlift_core::procs::run_with_timeout(
+            command,
+            wall.min(read.left),
+            None,
+            super::cancel(),
+        )?;
+        Ok(if tighter {
+            Started::RanTighter(ran)
+        } else {
+            Started::Ran(ran)
+        })
     })?;
-    match output.ended {
-        Ended::Exited(_) => Ok(output),
-        Ended::TimedOut | Ended::Cancelled | Ended::Signalled => Err(git_failed(checkout, &output)),
+    match output {
+        Some(output) => Ok((output, cut_short.get())),
+        None => Err(ProgrammeError::Git {
+            repo: checkout.to_path_buf(),
+            detail: spent_wall(gate),
+        }),
+    }
+}
+
+/// Why a read did not start: the checkout that used up the shared wall
+/// first, with the command that shows why, else that slow reads did.
+fn spent_wall(gate: &Gate) -> String {
+    let wall = gate.origin_reads_wall().as_secs();
+    match gate.origins_unread().timed_out.first() {
+        Some(first) => format!(
+            "not read: the {wall} s the origin reads of one command share were used up, \
+             first by {}; to see why, run: git --git-dir={} remote get-url origin",
+            first.display(),
+            shell_quote(&first.join(".git").display().to_string())
+        ),
+        None => format!(
+            "not read: slow origin reads used up the {wall} s they share in one command; \
+             run again"
+        ),
     }
 }
 

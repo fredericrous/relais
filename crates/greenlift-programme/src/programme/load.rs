@@ -712,6 +712,7 @@ mod tests {
 
     use super::*;
     use crate::programme::gitgate::tests::{OnSpawn, Running};
+    use crate::programme::gitgate::OriginsUnread;
     use greenlift_core::procs::RunError;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::Arc;
@@ -1084,6 +1085,8 @@ mod tests {
                 .any(|m| m.starts_with("could not read the origin of")),
             "{found:?}"
         );
+        // A gate remembers the origins it read: a fresh one reads them again.
+        let gate = Gate::new(2);
         let ghost = programme("ghost");
         let failed = out_of_files(&gate, || ghost.repos_of(&gate, &ghost.tickets["t01"]));
         assert!(
@@ -2071,6 +2074,208 @@ mod tests {
         // One read for each of the 8 threads at most.
         let started = gate.spawned(&["--git-dir=.git"]);
         assert!((1..=8).contains(&started), "{started}");
+    }
+
+    /// A checkout at `root/name` whose `git remote get-url` hangs: its
+    /// config is a FIFO no one writes, so a real git blocks reading it.
+    #[cfg(unix)]
+    fn hung_checkout_at(root: &Path, name: &str) -> PathBuf {
+        let checkout = checkout_at(root, name, None);
+        let config = checkout.join(".git/config");
+        std::fs::remove_file(&config).expect("config");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&config)
+            .status()
+            .expect("mkfifo");
+        assert!(made.success());
+        checkout
+    }
+
+    #[cfg(unix)]
+    fn canonical(path: &Path) -> PathBuf {
+        std::fs::canonicalize(path).expect("canonical")
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hung_origin_reads_share_one_wall_across_resolutions() {
+        let root = greenlift_core::test_support::short_temp_dir("origins-one-wall");
+        checkout_at(&root, "a", Some("git@host:o/a-origin.git"));
+        let hung: Vec<PathBuf> = ["h1", "h2", "h3"]
+            .iter()
+            .map(|name| canonical(&hung_checkout_at(&root, name)))
+            .collect();
+        // One permit: unbounded, the hung reads would run one after the
+        // other, 30 s each, for each of the three names.
+        let gate = Gate::new(1);
+        gate.set_origin_reads_wall(Duration::from_secs(2));
+        let started = std::time::Instant::now();
+        for name in ["x", "y", "z"] {
+            let why = checkout_named(&gate, &root, name).expect_err("unsure");
+            assert!(why.contains("could not") || why.contains("git"), "{why}");
+        }
+        let elapsed = started.elapsed();
+        assert!(elapsed < Duration::from_secs(15), "{elapsed:?}");
+        let unread = gate.origins_unread();
+        assert!(!unread.timed_out.is_empty(), "{unread:?}");
+        for path in unread.timed_out.iter().chain(&unread.not_read) {
+            assert!(hung.contains(path), "{path:?}");
+        }
+        // Each checkout was asked once at most, over the three names.
+        assert!(gate.spawned(&["--git-dir=.git"]) <= 4);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_checkout_unseen_once_the_wall_is_spent_is_not_started() {
+        let first = greenlift_core::test_support::short_temp_dir("origins-spent-a");
+        hung_checkout_at(&first, "h");
+        let gate = Gate::new(2);
+        gate.set_origin_reads_wall(Duration::from_secs(1));
+        read_origins(&gate, &first).map(drop).expect_err("it hangs");
+        let second = greenlift_core::test_support::short_temp_dir("origins-spent-b");
+        let healthy = checkout_at(&second, "b", Some("git@host:o/b.git"));
+        // A gate made from it draws on the same wall.
+        let pass = gate.budgeted(Duration::from_secs(60));
+        let error = read_origins(&pass, &second).map(drop).expect_err("spent");
+        let first = canonical(&first.join("h"));
+        let expected = format!(
+            "not read: the 1 s the origin reads of one command share were used up, first by {}; \
+             to see why, run: git --git-dir={}/.git remote get-url origin",
+            first.display(),
+            first.display()
+        );
+        assert!(error.to_string().contains(&expected), "{error}");
+        assert_eq!(gate.spawned(&["--git-dir=.git"]), 1);
+        assert_eq!(
+            gate.origins_unread(),
+            OriginsUnread {
+                timed_out: vec![first],
+                not_read: vec![canonical(&healthy)],
+            }
+        );
+    }
+
+    /// The origin wall, tighter than a gate's own short budget, is the
+    /// read's limit: its timeout is no cut of the gate.
+    #[cfg(unix)]
+    #[test]
+    fn a_timeout_the_origin_wall_set_is_not_a_cut_of_the_gate() {
+        let root = greenlift_core::test_support::short_temp_dir("origins-tighter");
+        let hung = hung_checkout_at(&root, "h");
+        let gate = Gate::new(2);
+        gate.set_origin_reads_wall(Duration::from_secs(1));
+        let pass = gate.budgeted(Duration::from_secs(5));
+        let error = read_origins(&pass, &root).map(drop).expect_err("it hangs");
+        assert!(!error.is_out_of_time(), "{error}");
+        assert!(!pass.was_cut());
+        assert_eq!(gate.origins_unread().timed_out, [canonical(&hung)]);
+        // Remembered: a second resolution starts no git.
+        read_origins(&pass, &root)
+            .map(drop)
+            .expect_err("remembered");
+        assert_eq!(pass.spawned(&["--git-dir=.git"]), 1);
+    }
+
+    /// A read that starts with under half the shared wall left and times out
+    /// says little about its checkout: it is listed as not read.
+    #[cfg(unix)]
+    #[test]
+    fn a_timeout_cut_short_by_the_shared_wall_is_listed_as_not_read() {
+        let slow = greenlift_core::test_support::short_temp_dir("origins-short-a");
+        checkout_at(&slow, "a", Some("git@host:o/a.git"));
+        // The healthy read takes 1.5 s of the 2 s wall.
+        let gate = probed(2, |repo, _| {
+            if repo.ends_with("a") {
+                std::thread::sleep(Duration::from_millis(1500));
+            }
+            Ok(None)
+        });
+        gate.set_origin_reads_wall(Duration::from_secs(2));
+        read_origins(&gate, &slow).expect("origins");
+        let late = greenlift_core::test_support::short_temp_dir("origins-short-h");
+        let hung = hung_checkout_at(&late, "h");
+        read_origins(&gate, &late).map(drop).expect_err("it hangs");
+        let unread = gate.origins_unread();
+        assert_eq!(unread.timed_out, Vec::<PathBuf>::new());
+        assert_eq!(unread.not_read, [canonical(&hung)]);
+    }
+
+    #[test]
+    fn a_checkout_is_asked_once_by_concurrent_resolutions() {
+        let root = greenlift_core::test_support::short_temp_dir("origins-once");
+        checkout_at(&root, "a", Some("git@host:o/a-origin.git"));
+        // The read is slow, so the second resolution finds it under way.
+        let asked = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&asked);
+        let gate = probed(4, move |_, _| {
+            counted.fetch_add(1, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(300));
+            Ok(None)
+        });
+        let left = gate.budgeted(Duration::from_secs(60));
+        let right = gate.budgeted(Duration::from_secs(60));
+        std::thread::scope(|scope| {
+            let one = scope.spawn(|| read_origins(&left, &root).expect("origins").found);
+            let two = scope.spawn(|| read_origins(&right, &root).expect("origins").found);
+            for found in [one.join().expect("one"), two.join().expect("two")] {
+                assert_eq!(found, [("a".to_string(), "a-origin".to_string())]);
+            }
+        });
+        read_origins(&gate, &root).expect("origins");
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+    }
+
+    /// A hung checkout under one permit: the waiter holds no permit while the
+    /// first read runs, or the two would deadlock.
+    #[cfg(unix)]
+    #[test]
+    fn a_hung_checkout_is_asked_once_by_concurrent_resolutions_on_one_permit() {
+        let root = greenlift_core::test_support::short_temp_dir("origins-once-hung");
+        hung_checkout_at(&root, "h");
+        let asked = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&asked);
+        let gate = probed(1, move |_, _| {
+            counted.fetch_add(1, Ordering::SeqCst);
+            Ok(None)
+        });
+        gate.set_origin_reads_wall(Duration::from_secs(2));
+        let left = gate.budgeted(Duration::from_secs(60));
+        let right = gate.budgeted(Duration::from_secs(60));
+        let started = std::time::Instant::now();
+        std::thread::scope(|scope| {
+            let one = scope.spawn(|| read_origins(&left, &root).map(drop));
+            let two = scope.spawn(|| read_origins(&right, &root).map(drop));
+            assert!(one.join().expect("one").is_err());
+            assert!(two.join().expect("two").is_err());
+        });
+        assert!(started.elapsed() < Duration::from_secs(15));
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_read_with_no_answer_is_asked_again() {
+        let root = greenlift_core::test_support::short_temp_dir("origins-again");
+        checkout_at(&root, "a", Some("git@host:o/a-origin.git"));
+        let failed = AtomicBool::new(false);
+        let gate = probed(4, move |_, _| {
+            if failed.swap(true, Ordering::SeqCst) {
+                Ok(None)
+            } else {
+                Err(RunError::Spawn(std::io::ErrorKind::NotFound.into()))
+            }
+        });
+        read_origins(&gate, &root)
+            .map(drop)
+            .expect_err("spawn fails");
+        // A cut by a gate's own budget leaves no answer either.
+        let cut = gate.budgeted(Duration::ZERO);
+        let error = read_origins(&cut, &root).map(drop).expect_err("cut");
+        assert!(error.is_out_of_time(), "{error}");
+        let origins = read_origins(&gate, &root).expect("origins");
+        assert_eq!(origins.found.len(), 1);
+        assert_eq!(gate.spawned(&["--git-dir=.git"]), 2);
+        assert_eq!(gate.origins_unread(), OriginsUnread::default());
     }
 
     /// Says that a `status` ended, when dropped.

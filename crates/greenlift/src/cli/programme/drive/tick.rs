@@ -235,6 +235,8 @@ pub(super) fn drive_under(
         drive::model_for(kind, &env).map_err(model_error)?;
     }
     let gate = &greenlift_programme::programme::gitgate::Gate::for_open_files();
+    // Said once, on every way out: the origin reads cut by their wall.
+    let mut origins_said = reads::OriginsSaid::new(gate);
     if !args.dry_run {
         // Before the first removal or clone: neither is cut between two moves.
         interrupt::defer().map_err(io_error)?;
@@ -289,6 +291,7 @@ pub(super) fn drive_under(
             prepare(&Tools { gate, ..tools }, target, report)
         },
     );
+    origins_said.say();
     said.say_maps(&targets, &reports, &driven, args);
     fleet.note_outage();
     let outcome = finish(args, said.objects, &said.out, &said.failed)?;
