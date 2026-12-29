@@ -251,8 +251,9 @@ Diagnostics go to stderr, so `--format json` stays one document.
   it every time. Running sessions go on.
 - **Renewal.** A pass resumes the lease of each session it finds running. A row
   nobody holds, or whose hold lapsed, is claimed for the session and written. A
-  row another holder has a live hold on is said, `lease lost <slug> <id>: the
-  row names <session>; two sessions may be on it` (the tick once per ticket and
+  row another holder (a session, or a `task:<scope>`) has a live hold on is
+  said, `lease lost <slug> <id>: the row names <session>; two sessions may be
+  on it` (the tick once per ticket and
   holder); nothing is killed. A row that names a session another node launched
   is said the same way, held or not, and the pass gives back any hold it resumed
   or claimed there; when that session holds no lease, `greenlift programme

@@ -123,8 +123,9 @@ The lines they add, on stderr:
 | `lease lost <slug> <id>: the row names <session>; two sessions may be on it` | a running session's row names another holder: one with a live hold (a session, or a `task:<scope>`), or a session another node launched, which may hold no lease |
 | `shared primary unread: <error>; nothing is started, resumed or folded` | the primary did not answer; `next: check the primary, then greenlift programme holders` |
 
-`<session>` is the first 8 characters of the holder's id. With an unread
-primary `drive` and `tick` exit 3, unless something else already failed. A hand
-`drive` prints the outage line every time; the tick prints it once per outage.
+`<session>` is the first 8 characters of the holder's id, or `task:<scope>` in
+full for a task's hold. With an unread primary `drive` and `tick` exit 3, unless
+something else already failed. A hand `drive` prints the outage line every
+time; the tick prints it once per outage.
 
 `--dry-run` reads the primary and prints the same lines, and writes nothing.
