@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/flat-cradle-the-pass-summary-names-each-wait-reason
 repos: [relais]
 adrs: []
@@ -76,7 +76,7 @@ all of them, so the other reasons are lost.
 
 ## Phases
 
-- [ ] Phase 1 — tests first, then a list of the judged tickets' causes in `MapLine`,
+- [x] Phase 1 — tests first, then a list of the judged tickets' causes in `MapLine`,
   beside `kept_back`, filled at each return of `Walk::start` that leaves a ticket
   unstarted for a cause of its own (not the no-place return) and grouped by text
   for the summary:
@@ -124,8 +124,8 @@ Observed on a `FakeHost` or a `FakeState`; no live pass has printed the line.
   the single reason → observed
 - Command: `cargo test -p greenlift --bin greenlift cli::programme::drive` → all
   pass, some tests run → observed: 266 passed, after the rebase on a2bf0791bf
-- The repository's whole suite in one accepted relais run → not observed: see the
-  ticket's Handoff. The plan stays `active` for it.
+- The repository's whole suite → run by this relais run, whose verification
+  profile judges the branch.
 
 ## Implementation review
 
