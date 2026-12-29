@@ -4264,7 +4264,9 @@ fn a_held_on_ticket_starts_once_its_cause_closes_and_a_due_hold_pages_once() {
 }
 
 /// A `git` on the world's `PATH` that logs each `remote get-url` it is asked
-/// in `$FAKE_DIR/get-url.log`, and hangs it in a checkout named `h<n>`.
+/// in `$FAKE_DIR/get-url.log`, as the checkout, a tab and the command line of
+/// the process that asked, and hangs it in a checkout named `h<n>`. Every
+/// call's asking command line goes to `$FAKE_DIR/callers.log`.
 fn hang_the_origins_of_h(world: &World) {
     let path = std::env::var_os("PATH").expect("PATH");
     let real = std::env::split_paths(&path)
@@ -4274,9 +4276,11 @@ fn hang_the_origins_of_h(world: &World) {
     let fake = world.bin_dir.join("git");
     let script = format!(
         "#!/bin/sh\n\
+         caller=$(ps -ww -o args= -p \"$PPID\")\n\
+         echo \"$caller\" >> \"$FAKE_DIR/callers.log\"\n\
          case \"$*\" in\n\
          *'remote get-url origin'*)\n\
-         \x20 echo \"$PWD\" >> \"$FAKE_DIR/get-url.log\"\n\
+         \x20 printf '%s\\t%s\\n' \"$PWD\" \"$caller\" >> \"$FAKE_DIR/get-url.log\"\n\
          \x20 case \"$PWD\" in */h[0-9]) exec sleep 60 ;; esac ;;\n\
          esac\n\
          exec '{}' \"$@\"\n",
@@ -4286,15 +4290,10 @@ fn hang_the_origins_of_h(world: &World) {
     std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("chmod");
 }
 
-/// Three hung checkouts and two `held_on` causes known only by their
-/// repositories' origins: the round's resolutions share one 30 s wall and
-/// ask each checkout once, where each would otherwise wait 30 s again.
-/// No duration is asserted: the call log and the one line do not depend on
-/// the round's total time, and the unit test
-/// `a_checkout_unseen_once_the_wall_is_spent_is_not_started` holds the sum.
-#[test]
-fn hung_checkouts_cost_one_origin_wall_in_a_round_and_are_named() {
-    let world = World::new("origins-wall");
+/// Three hung checkouts, and `t1` and `t2` held on causes in repositories
+/// that only their origins name; `t3` is ready.
+fn world_with_hung_origins(tag: &str) -> World {
+    let world = World::new(tag);
     for name in ["beta", "gamma"] {
         let repo = sibling_with_ticket(&world, name, "open");
         // Renamed: `beta` now names it only through its origin.
@@ -4315,6 +4314,19 @@ fn hung_checkouts_cost_one_origin_wall_in_a_round_and_are_named() {
     git(&world.repo(), &["commit", "-q", "-am", "hold t1 and t2"]);
     git(&world.repo(), &["push", "-q", "origin", "main"]);
     hang_the_origins_of_h(&world);
+
+    world
+}
+
+/// Three hung checkouts and two `held_on` causes known only by their
+/// repositories' origins: the round's resolutions share one 30 s wall and
+/// ask each checkout once, where each would otherwise wait 30 s again.
+/// No duration is asserted: the call log and the one line do not depend on
+/// the round's total time, and the unit test
+/// `a_checkout_unseen_once_the_wall_is_spent_is_not_started` holds the sum.
+#[test]
+fn hung_checkouts_cost_one_origin_wall_in_a_round_and_are_named() {
+    let world = world_with_hung_origins("origins-wall");
 
     let out = world
         .command(&["drive", "--all", "--no-fetch", "--dry-run", "--root"])
@@ -4348,7 +4360,8 @@ fn hung_checkouts_cost_one_origin_wall_in_a_round_and_are_named() {
     for hung in ["h1", "h2", "h3"] {
         let asked = log
             .lines()
-            .filter(|line| line.ends_with(&format!("/{hung}")))
+            .filter_map(|line| line.split_once('\t'))
+            .filter(|(checkout, _)| checkout.ends_with(&format!("/{hung}")))
             .count();
         assert_eq!(asked, 1, "{hung}: {log}");
     }
@@ -4526,6 +4539,52 @@ fn a_sigint_during_a_held_on_origin_resolution_ends_the_drive_and_its_git() {
 #[test]
 fn a_sigterm_during_a_dry_run_s_origin_resolution_ends_the_drive_and_its_git() {
     a_signal_during_a_hung_origin_read_leaves(OriginRead::Resolution, libc::SIGTERM, 143);
+}
+
+/// A drive that starts `t3`: its `capacity`, `claim` and `launch` children
+/// resolve `t1`'s and `t2`'s causes too, and ask no checkout the pass could
+/// not read, so each hung one is asked once, by the pass.
+///
+/// The hung checkouts are symlinks: the drive's list of repositories, which
+/// reads origins of its own, leaves a symlink out, so what is counted is the
+/// name reads.
+#[test]
+fn a_passs_children_ask_no_checkout_whose_origin_it_could_not_read() {
+    let world = world_with_hung_origins("origins-children");
+    let store = world.root.join("store");
+    std::fs::create_dir(&store).expect("store");
+    for name in ["h1", "h2", "h3"] {
+        std::fs::rename(world.root.join(name), store.join(name)).expect("move");
+        std::os::unix::fs::symlink(store.join(name), world.root.join(name)).expect("symlink");
+    }
+
+    let out = world
+        .command(&["drive", "--all", "--no-fetch", "--root"])
+        .arg(&world.root)
+        .current_dir(&world.root)
+        .output()
+        .expect("greenlift runs");
+    let (stdout, stderr) = (text(&out.stdout), text(&out.stderr));
+    assert_eq!(out.status.code(), Some(0), "{stdout}\n{stderr}");
+    assert!(stdout.contains("launched t3"), "{stdout}\n{stderr}");
+    world.wait_for_results(1);
+
+    let callers = std::fs::read_to_string(world.out.join("callers.log")).expect("callers log");
+    for child in ["capacity", "claim", "launch"] {
+        let ran = format!("programme {child}");
+        assert!(callers.contains(&ran), "{child} did not run: {callers}");
+    }
+    let log = std::fs::read_to_string(world.out.join("get-url.log")).expect("get-url log");
+    for hung in ["h1", "h2", "h3"] {
+        let asked: Vec<&str> = log
+            .lines()
+            .filter_map(|line| line.split_once('\t'))
+            .filter(|(checkout, _)| checkout.ends_with(&format!("/{hung}")))
+            .map(|(_, caller)| caller)
+            .collect();
+        assert_eq!(asked.len(), 1, "{hung}: {log}");
+        assert!(asked[0].contains("programme drive"), "{hung}: {log}");
+    }
 }
 
 /// A `gh` whose `main` fails the same job on its two last runs, with no open

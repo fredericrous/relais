@@ -47,6 +47,7 @@ pub(super) fn claim_on(
     contest: claim::Contest,
 ) -> Result<CliOutcome, CliError> {
     let gate = &greenlift_programme::programme::gitgate::Gate::for_open_files();
+    super::drive::inherit_unread(gate);
     let session = writing_session(session)?;
     let store = claim_store()?;
     let now = now_unix();

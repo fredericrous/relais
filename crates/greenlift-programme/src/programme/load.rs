@@ -659,8 +659,15 @@ impl Programme {
 
 /// [`claim::shared_repo_key`] of the `origin` of the repository at `repo`:
 /// `None` when it has no `origin` or one that does not parse. A git that
-/// fails is an error, never `None`.
+/// fails is an error, never `None`; so is a checkout the drive pass could not
+/// read, which is not asked again.
 pub fn shared_repo_key_at(gate: &Gate, repo: &Path) -> Result<Option<String>, ProgrammeError> {
+    if let Some(detail) = origins::inherited_detail(gate, &origins::checkout_key(repo)) {
+        return Err(ProgrammeError::Git {
+            repo: repo.to_path_buf(),
+            detail,
+        });
+    }
     let output = git::run_git_ended(gate, repo, |wall| {
         let mut command = greenlift_core::git::git_command(repo);
         command.args(["remote", "get-url", "origin"]);
@@ -2205,6 +2212,77 @@ mod tests {
         let unread = gate.origins_unread();
         assert_eq!(unread.timed_out, Vec::<PathBuf>::new());
         assert_eq!(unread.not_read, [canonical(&hung)]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_inherited_unread_checkout_under_a_symlinked_root_starts_no_git() {
+        let dir = greenlift_core::test_support::short_temp_dir("origins-inherited");
+        let real = dir.join("real");
+        checkout_at(&real, "a", Some("git@host:o/a-origin.git"));
+        let hung = checkout_at(&real, "h", Some("git@host:o/h-origin.git"));
+        let root = dir.join("link");
+        std::os::unix::fs::symlink(&real, &root).expect("symlink");
+        let gate = Gate::new(2);
+        let hung = canonical(&hung);
+        gate.inherit_unread(OriginsUnread {
+            timed_out: vec![hung.clone()],
+            not_read: Vec::new(),
+        });
+        let why = checkout_named(&gate, &root, "a-origin").expect_err("unsure");
+        let expected = format!(
+            "not read: the drive pass could not read this origin; to see why, run: \
+             git --git-dir={}/.git remote get-url origin",
+            hung.display()
+        );
+        assert!(why.contains(&expected), "{why}");
+        // `a` is before it and read; nothing starts at `h`.
+        assert_eq!(gate.spawned(&["--git-dir=.git"]), 1);
+        assert_eq!(gate.origins_unread(), OriginsUnread::default());
+        assert_eq!(checkout_named(&gate, &root, "a").as_deref(), Ok("a"));
+    }
+
+    #[test]
+    fn a_checkout_the_pass_left_unread_is_told_what_timed_out() {
+        let root = greenlift_core::test_support::short_temp_dir("origins-left");
+        let left = checkout_at(&root, "b", Some("git@host:o/b-origin.git"));
+        let left_key = std::fs::canonicalize(&left).expect("canonical");
+        let gate = Gate::new(2);
+        let first = PathBuf::from("/r/h");
+        gate.inherit_unread(OriginsUnread {
+            timed_out: vec![first],
+            not_read: vec![left_key.clone()],
+        });
+        let why = checkout_named(&gate, &root, "b-origin").expect_err("unsure");
+        assert!(
+            why.contains("git --git-dir=/r/h/.git remote get-url origin"),
+            "{why}"
+        );
+        gate.inherit_unread(OriginsUnread {
+            timed_out: Vec::new(),
+            not_read: vec![left_key],
+        });
+        let why = checkout_named(&gate, &root, "b-origin").expect_err("unsure");
+        assert!(why.contains("this origin; run again"), "{why}");
+        assert_eq!(gate.spawned(&["--git-dir=.git"]), 0);
+    }
+
+    /// The identity read a claim or launch makes on an external primary.
+    #[test]
+    fn the_shared_key_of_an_inherited_unread_checkout_is_an_error_not_none() {
+        let root = greenlift_core::test_support::short_temp_dir("origins-identity");
+        let checkout = checkout_at(&root, "h", Some("git@host:o/h.git"));
+        let gate = Gate::new(2);
+        gate.inherit_unread(OriginsUnread {
+            timed_out: Vec::new(),
+            not_read: vec![std::fs::canonicalize(&checkout).expect("canonical")],
+        });
+        let error = shared_repo_key_at(&gate, &checkout).expect_err("unread");
+        assert!(
+            error.to_string().contains("the drive pass could not read"),
+            "{error}"
+        );
+        assert_eq!(gate.spawned(&["remote", "get-url"]), 0);
     }
 
     #[test]

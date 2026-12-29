@@ -91,7 +91,7 @@ pub(crate) fn drive_command(args: &DriveArgs<'_>) -> Result<CliOutcome, CliError
     })?;
     drive_with(
         args,
-        &SelfExec,
+        &SelfExec::default(),
         (&greenlift_core::disk::StatvfsProbe, floor),
         &GhMainCi::in_state(&state_dir, interrupt_pending),
         &fleet,
@@ -241,6 +241,8 @@ pub(super) fn drive_under(
     // and before the first read, dry run included: a deferred signal ends the
     // git under way, where dying of it would leave that git running.
     interrupt::defer().map_err(io_error)?;
+    // Its claim, launch and capacity children ask no checkout it could not.
+    greenlift.share_origins(gate);
     // One wall for the round's ordering and for each map's pass.
     let wall = reads::wall_or_default();
     let mut eligible = targets(gate, args, disk, wall)?;
@@ -574,7 +576,7 @@ pub(crate) fn tick_command(args: &TickArgs<'_>) -> Result<CliOutcome, CliError> 
                 dry_run: args.dry_run,
                 format: Format::Text,
             },
-            &SelfExec,
+            &SelfExec::default(),
             (&greenlift_core::disk::StatvfsProbe, floor),
             &GhMainCi::in_state(&state_dir, interrupt_pending),
             &fleet,

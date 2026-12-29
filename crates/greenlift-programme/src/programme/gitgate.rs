@@ -206,6 +206,9 @@ struct OriginReads {
     /// Checkouts not read: the wall was spent before their read started, or
     /// cut its limit short.
     refused: BTreeSet<PathBuf>,
+    /// Checkouts the drive pass that started this command could not read:
+    /// none is read here. Kept apart from this gate's own two sets.
+    inherited: OriginsUnread,
 }
 
 impl Default for OriginReads {
@@ -218,13 +221,14 @@ impl Default for OriginReads {
             asking: BTreeSet::new(),
             timed_out: BTreeSet::new(),
             refused: BTreeSet::new(),
+            inherited: OriginsUnread::default(),
         }
     }
 }
 
 /// The checkouts the origin reads of a command left unread, each in path
 /// order.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct OriginsUnread {
     /// Their read ran into its own wall.
     pub timed_out: Vec<PathBuf>,
@@ -457,10 +461,21 @@ impl Gate {
 
     /// Starts `checkout`'s origin read in the shared busy time, with what is
     /// left of the wall; `None`, and the checkout unread, once it is spent.
+    /// `None` too for an inherited unread checkout, which joins neither of
+    /// this gate's own sets.
     /// Asked under the git permit, so a wait for one is not counted.
     pub(in crate::programme) fn origin_read(&self, checkout: &Path) -> Option<OriginRead<'_>> {
         let now = Instant::now();
         let mut reads = self.origin_reads();
+        let inherited = &reads.inherited;
+        if inherited
+            .timed_out
+            .iter()
+            .chain(&inherited.not_read)
+            .any(|unread| unread == checkout)
+        {
+            return None;
+        }
         let left = reads.wall.saturating_sub(reads.busy.used(now));
         if left.is_zero() {
             reads.refused.insert(checkout.to_path_buf());
@@ -469,6 +484,18 @@ impl Gate {
         reads.running += 1;
         reads.busy.start(now);
         Some(OriginRead { gate: self, left })
+    }
+
+    /// Takes the checkouts a drive pass could not read, each by its
+    /// canonical path: neither this gate nor one that shares its reads
+    /// starts an origin read there.
+    pub fn inherit_unread(&self, unread: OriginsUnread) {
+        self.origin_reads().inherited = unread;
+    }
+
+    /// What [`Gate::inherit_unread`] was given.
+    pub(in crate::programme) fn inherited_unread(&self) -> OriginsUnread {
+        self.origin_reads().inherited.clone()
     }
 
     /// The wall the origin reads of this command share.

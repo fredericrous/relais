@@ -482,6 +482,7 @@ fn launch(
     cap: HostCap,
 ) -> Result<CliOutcome, CliError> {
     let gate = &greenlift_programme::programme::gitgate::Gate::for_open_files();
+    super::drive::inherit_unread(gate);
     let driver = writing_session(args.driver).map_err(|error| match error {
         CliError::Usage { .. } => CliError::Usage {
             detail: "no driver session id: pass --driver <id>, or set GREENLIFT_SESSION_ID or CLAUDE_CODE_SESSION_ID".to_string(),

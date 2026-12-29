@@ -11,10 +11,11 @@
 //! decisions live in [`greenlift_programme::programme::drive`].
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use greenlift_policy::policy::ClusterLauncher;
@@ -24,6 +25,7 @@ use greenlift_programme::programme::drive::{
     self, Decision, Entry, Event, EventKind, EventPlaces, HoldClass, Place, RunSeen, RunState,
     Store,
 };
+use greenlift_programme::programme::gitgate::{Gate, OriginsUnread};
 use greenlift_programme::programme::launch as session;
 use greenlift_programme::programme::launch::record;
 use greenlift_programme::programme::load::RefHead;
@@ -235,6 +237,10 @@ pub(crate) trait Greenlift {
     fn probe_all(&self, commands: &[Vec<String>]) -> Vec<std::io::Result<Ran>> {
         commands.iter().map(|args| self.probe(args)).collect()
     }
+
+    /// Has each command run from now on told the checkouts whose origin
+    /// `gate` could not read by then; a fake tells nothing.
+    fn share_origins(&self, _gate: &Gate) {}
 }
 
 /// How many probes of [`Greenlift::probe_all`] run at once: each is a whole
@@ -402,11 +408,77 @@ fn event_grant(slug: &str, ticket: Option<&str>) -> Option<String> {
     ticket.map(|id| drive::grant_value(slug, id))
 }
 
-struct SelfExec;
+/// The checkouts whose origin read ran into its own wall, for a child.
+const TIMED_OUT_ENV: &str = "GREENLIFT_ORIGIN_TIMED_OUT";
+/// The checkouts the shared wall left unread, for a child.
+const NOT_READ_ENV: &str = "GREENLIFT_ORIGIN_NOT_READ";
+
+/// Sets each variable to its list of checkouts, or removes it when the list
+/// is empty, so that a stale value never reaches a child. A path holding the
+/// list separator is left out: the child asks it again.
+fn export_unread(command: &mut Command, unread: &OriginsUnread) {
+    for (name, paths) in [
+        (TIMED_OUT_ENV, &unread.timed_out),
+        (NOT_READ_ENV, &unread.not_read),
+    ] {
+        let listed = paths
+            .iter()
+            .filter(|path| std::env::join_paths([path]).is_ok());
+        match std::env::join_paths(listed) {
+            Ok(list) if !list.is_empty() => command.env(name, list),
+            _ => command.env_remove(name),
+        };
+    }
+}
+
+/// The checkouts `var` names as unread; none outside a drive pass.
+fn handed_down(in_pass: bool, var: impl Fn(&str) -> Option<OsString>) -> OriginsUnread {
+    if !in_pass {
+        return OriginsUnread::default();
+    }
+    let paths = |name: &str| {
+        var(name).map_or_else(Vec::new, |list| {
+            std::env::split_paths(&list)
+                .filter(|path| !path.as_os_str().is_empty())
+                .collect()
+        })
+    };
+    OriginsUnread {
+        timed_out: paths(TIMED_OUT_ENV),
+        not_read: paths(NOT_READ_ENV),
+    }
+}
+
+/// Seeds a command's gate with what the drive pass that runs it could not
+/// read, so that it asks none of those checkouts again.
+pub(super) fn inherit_unread(gate: &Gate) {
+    gate.inherit_unread(handed_down(drive::in_pass(), |name| std::env::var_os(name)));
+}
+
+#[derive(Default)]
+struct SelfExec {
+    /// Shares the origin reads of the pass's gate, once there is one.
+    origins: OnceLock<Gate>,
+}
+
+impl SelfExec {
+    fn command(&self, exe: &std::path::Path, args: &[String]) -> Command {
+        let mut command = pass_command(exe, args);
+        let unread = self.origins.get().map(Gate::origins_unread);
+        export_unread(&mut command, &unread.unwrap_or_default());
+        command
+    }
+}
 
 impl Greenlift for SelfExec {
+    fn share_origins(&self, gate: &Gate) {
+        // Only the reads are asked of it, so its budget is never spent. One
+        // `SelfExec` drives once: a second gate is not taken.
+        let _ = self.origins.set(gate.budgeted(Duration::MAX));
+    }
+
     fn run(&self, args: &[String]) -> std::io::Result<Ran> {
-        let mut command = pass_command(&std::env::current_exe()?, args);
+        let mut command = self.command(&std::env::current_exe()?, args);
         // Its own group: a Ctrl-C stops the pass between steps, never a
         // claim or a launch half way through.
         greenlift_core::procs::own_process_group(&mut command);
@@ -420,12 +492,12 @@ impl Greenlift for SelfExec {
 
     fn run_within(&self, args: &[String], wall: Duration) -> std::io::Result<Ran> {
         // No cancel flag: a claim cut short would leave its ticket in doubt.
-        run_bounded(pass_command(&std::env::current_exe()?, args), wall, None)
+        run_bounded(self.command(&std::env::current_exe()?, args), wall, None)
     }
 
     fn probe(&self, args: &[String]) -> std::io::Result<Ran> {
         run_bounded(
-            pass_command(&std::env::current_exe()?, args),
+            self.command(&std::env::current_exe()?, args),
             PROBE_WALL,
             Some(interrupt::flag()),
         )
@@ -439,7 +511,7 @@ impl Greenlift for SelfExec {
                 return commands.iter().map(said).collect();
             }
         };
-        let commands = commands.iter().map(|args| pass_command(&exe, args));
+        let commands = commands.iter().map(|args| self.command(&exe, args));
         run_all_bounded(commands.collect(), PROBE_WALL, interrupt::flag())
     }
 }
