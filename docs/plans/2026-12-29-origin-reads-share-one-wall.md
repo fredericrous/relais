@@ -73,7 +73,8 @@ and past it the round names what it left unread on stderr.
   and does not spawn a second one. A spawn failure or a gate-budget cut is not
   remembered, since no answer came.
 - Once the wall is spent, no further read starts: that checkout's read fails as
-  `not read: the 30 s the origin reads of one command share were spent; to check it, run: git --git-dir=<quoted checkout>/.git remote get-url origin`, which
+  `not read: the 30 s the origin reads of one command share were used up; <path> timed out; to see why (Ctrl-C if it hangs), run: git --git-dir=<quoted checkout>/.git remote get-url origin`, or, when nothing timed out,
+  `not read: slow origin reads used up the 30 s they share in one command; to see why (Ctrl-C if it hangs), run: git --git-dir=<quoted checkout>/.git remote get-url origin`, which
   fails the resolution closed like a timeout does.
 - The checkouts whose read timed out or was refused by the spent wall are kept
   (not those skipped because an earlier checkout had already failed the
@@ -84,7 +85,7 @@ and past it the round names what it left unread on stderr.
   The command is built with `shell_quote` and names a checkout that timed out, not one that never started.
 
   ```
-  greenlift: origin reads stopped at their 30 s wall in sum; timed out: /r/h1; not started: /r/h2 (renamed checkouts there are not matched; to see why, run, and press Ctrl-C if it hangs: git --git-dir=/r/h1/.git remote get-url origin)
+  greenlift: origin reads stopped at their 30 s wall in sum; timed out: /r/h1; not read: /r/h2; others may be unread too, and renamed checkouts there are not matched. To see why (Ctrl-C if it hangs), run: git --git-dir=/r/h1/.git remote get-url origin
   ```
 
 ## Phases
@@ -129,6 +130,6 @@ and past it the round names what it left unread on stderr.
 - The integration test first showed Codex's finding 1 for real: a root spelled `/tmp` and `/private/tmp` missed the memory, and healthy checkouts were refused once the wall was spent. Checkouts are now keyed by canonical path.
 - Carried: Codex finding 2 (unit tests of the busy-time accounting itself, with controlled instants) is not done; the accounting reuses the gate's `Busy`.
 - Implementation review, round 1 (implementation-review, backend, lang:rust, unix, tui): all approve-with-changes. Fixed: a timeout the origin wall set is no gate cut (`Started::RanTighter`, a test with a 5 s gate budget and a 1 s origin wall); only an exit or a timeout is remembered; `OriginsUnread` is a struct; the wall constant is private; the FIFO tests are `cfg(unix)`; a hung checkout is asked once by two resolutions on one permit (the waiter holds no permit).
-- The line departs from the Behaviour sketch, per the panel's round 2 and the code review: it adds `others may be unread too`; its command falls back to the first checkout not read when none timed out; the second group reads `not read` (never started, or started with under half the shared wall left, so a timeout there says little about the checkout); and it ends with the bare command, so a copy takes no `)`. The refused read says `not read: other checkouts used up the 30 s the origin reads of one command share; fix those and run again`.
+- The line departs from the Behaviour sketch, per the panel's round 2 and the code review: it adds `others may be unread too`; its command falls back to the first checkout not read when none timed out; the second group reads `not read` (never started, or started with under half the shared wall left, so a timeout there says little about the checkout); and it ends with the bare command, so a copy takes no `)`. The refused read says one of the two texts of the Behaviour section; control characters in a path are escaped, and a path holding one, or not UTF-8, gets no command.
 - Implementation review delta: lang:rust and unix approve; implementation-review, backend and tui approve-with-changes with no blocker. Fixed after it: the refused read names the checkout that used up the wall and its command; a test of the under-half-wall rule; `canonical` is `cfg(unix)`.
 - Not done (low): escaping control characters in the listed paths; a test that the line prints when `targets` fails (the `Drop` path); the `origin reads stopped` wording kept as reviewed.

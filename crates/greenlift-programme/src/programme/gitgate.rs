@@ -226,6 +226,29 @@ impl Default for OriginReads {
     }
 }
 
+impl OriginReads {
+    /// Counts one more read as running from `now` in the shared busy time, and
+    /// returns what is left of the wall; `None`, and nothing counted, once it
+    /// is spent.
+    fn start(&mut self, now: Instant) -> Option<Duration> {
+        let left = self.wall.saturating_sub(self.busy.used(now));
+        if left.is_zero() {
+            return None;
+        }
+        self.running += 1;
+        self.busy.start(now);
+        Some(left)
+    }
+
+    /// One of the running reads ended at `now`.
+    fn end(&mut self, now: Instant) {
+        self.running -= 1;
+        if self.running == 0 {
+            self.busy.stop(now);
+        }
+    }
+}
+
 /// The checkouts the origin reads of a command left unread, each in path
 /// order.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -288,11 +311,7 @@ pub(in crate::programme) struct OriginRead<'a> {
 
 impl Drop for OriginRead<'_> {
     fn drop(&mut self) {
-        let mut reads = self.gate.origin_reads();
-        reads.running -= 1;
-        if reads.running == 0 {
-            reads.busy.stop(Instant::now());
-        }
+        self.gate.origin_reads().end(Instant::now());
     }
 }
 
@@ -476,13 +495,10 @@ impl Gate {
         {
             return None;
         }
-        let left = reads.wall.saturating_sub(reads.busy.used(now));
-        if left.is_zero() {
+        let Some(left) = reads.start(now) else {
             reads.refused.insert(checkout.to_path_buf());
             return None;
-        }
-        reads.running += 1;
-        reads.busy.start(now);
+        };
         Some(OriginRead { gate: self, left })
     }
 
@@ -519,6 +535,12 @@ impl Gate {
     #[cfg(all(test, unix))]
     pub(in crate::programme) fn set_origin_reads_wall(&self, wall: Duration) {
         self.origin_reads().wall = wall;
+    }
+
+    /// Sets the busy time the origin reads have spent so far.
+    #[cfg(all(test, unix))]
+    pub(in crate::programme) fn set_origin_reads_spent(&self, spent: Duration) {
+        self.origin_reads().busy.spent = spent;
     }
 
     #[cfg(test)]
@@ -886,6 +908,36 @@ pub(crate) mod tests {
         assert_eq!(busy.used(start + 3 * SECOND), 3 * SECOND);
         busy.stop(start + 4 * SECOND);
         assert_eq!(busy.used(start + 9 * SECOND), 4 * SECOND);
+    }
+
+    fn origin_reads_of(wall: Duration) -> OriginReads {
+        OriginReads {
+            wall,
+            ..OriginReads::default()
+        }
+    }
+
+    #[test]
+    fn overlapping_origin_reads_count_once_and_shrink_what_is_left() {
+        let start = Instant::now();
+        let mut reads = origin_reads_of(10 * SECOND);
+        assert_eq!(reads.start(start), Some(10 * SECOND));
+        assert_eq!(reads.start(start + 2 * SECOND), Some(8 * SECOND));
+        reads.end(start + 3 * SECOND);
+        reads.end(start + 4 * SECOND);
+        assert_eq!(reads.start(start + 4 * SECOND), Some(6 * SECOND));
+    }
+
+    #[test]
+    fn idle_time_leaves_the_origin_wall_and_a_spent_one_refuses() {
+        let start = Instant::now();
+        let mut reads = origin_reads_of(3 * SECOND);
+        assert_eq!(reads.start(start), Some(3 * SECOND));
+        reads.end(start + SECOND);
+        assert_eq!(reads.start(start + 100 * SECOND), Some(2 * SECOND));
+        reads.end(start + 102 * SECOND);
+        assert_eq!(reads.start(start + 200 * SECOND), None);
+        assert_eq!(reads.running, 0);
     }
 
     #[test]

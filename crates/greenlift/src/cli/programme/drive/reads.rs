@@ -5,7 +5,9 @@
 
 use super::super::claim_cli::shell_quote;
 use super::super::CliError;
-use greenlift_programme::programme::gitgate::Gate;
+use greenlift_programme::programme::gitgate::{Gate, OriginsUnread};
+use greenlift_programme::programme::load::{command_target, origin_command, shown_path};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -194,17 +196,44 @@ pub(super) fn check_after(
 /// How many checkouts each group of [`origins_line`] names.
 const ORIGINS_SHOWN: usize = 3;
 
+/// What [`OriginsSaid`] reads of a gate.
+pub(super) trait UnreadOrigins {
+    fn origins_unread(&self) -> OriginsUnread;
+    fn origin_reads_wall(&self) -> Duration;
+}
+
+impl UnreadOrigins for Gate {
+    fn origins_unread(&self) -> OriginsUnread {
+        Gate::origins_unread(self)
+    }
+
+    fn origin_reads_wall(&self) -> Duration {
+        Gate::origin_reads_wall(self)
+    }
+}
+
 /// Says once, when it drops or [`OriginsSaid::say`] runs, the line of the
 /// origin reads that ran into their shared wall, so that every way out of a
 /// drive says it, an early error or a failed stdout write included.
-pub(super) struct OriginsSaid<'a> {
-    gate: &'a Gate,
+pub(super) struct OriginsSaid<'a, G: UnreadOrigins = Gate, W: Write = std::io::Stderr> {
+    gate: &'a G,
+    out: W,
     said: bool,
 }
 
 impl<'a> OriginsSaid<'a> {
     pub(super) fn new(gate: &'a Gate) -> Self {
-        Self { gate, said: false }
+        Self::writing_to(gate, std::io::stderr())
+    }
+}
+
+impl<'a, G: UnreadOrigins, W: Write> OriginsSaid<'a, G, W> {
+    fn writing_to(gate: &'a G, out: W) -> Self {
+        Self {
+            gate,
+            out,
+            said: false,
+        }
     }
 
     /// Prints the line now, if there is one, and never again.
@@ -215,12 +244,14 @@ impl<'a> OriginsSaid<'a> {
         let unread = self.gate.origins_unread();
         let wall = self.gate.origin_reads_wall();
         if let Some(line) = origins_line(wall, &unread.timed_out, &unread.not_read) {
-            eprintln!("{line}");
+            // A closed stderr leaves nowhere to say it, and `say` runs in a
+            // `Drop`, where a panic would hide the error that is returning.
+            let _ = writeln!(self.out, "{line}");
         }
     }
 }
 
-impl Drop for OriginsSaid<'_> {
+impl<G: UnreadOrigins, W: Write> Drop for OriginsSaid<'_, G, W> {
     fn drop(&mut self) {
         self.say();
     }
@@ -228,15 +259,17 @@ impl Drop for OriginsSaid<'_> {
 
 /// The line naming the checkouts whose origin read timed out and those the
 /// spent wall left unread; `None` when there are none. It ends with the
-/// command that reads a timed-out checkout, else the first not read, so the
-/// command copies alone.
+/// command of [`command_target`], so the command copies alone, or with no
+/// command when no path allows one.
 fn origins_line(wall: Duration, timed_out: &[PathBuf], not_read: &[PathBuf]) -> Option<String> {
-    let target = timed_out.first().or_else(|| not_read.first())?;
+    if timed_out.is_empty() && not_read.is_empty() {
+        return None;
+    }
     let group = |label: &str, paths: &[PathBuf]| {
         let mut shown: Vec<String> = paths
             .iter()
             .take(ORIGINS_SHOWN)
-            .map(|path| path.display().to_string())
+            .map(|path| shown_path(path))
             .collect();
         if paths.len() > ORIGINS_SHOWN {
             shown.push(format!("and {} more", paths.len() - ORIGINS_SHOWN));
@@ -247,13 +280,19 @@ fn origins_line(wall: Duration, timed_out: &[PathBuf], not_read: &[PathBuf]) -> 
         .into_iter()
         .flatten()
         .collect();
+    let command = command_target(timed_out, not_read)
+        .map(|target| {
+            format!(
+                " To see why (Ctrl-C if it hangs), run: {}",
+                origin_command(target)
+            )
+        })
+        .unwrap_or_default();
     Some(format!(
         "greenlift: origin reads stopped at their {} s wall in sum; {}; others may be unread \
-         too, and renamed checkouts there are not matched. To see why (Ctrl-C if it hangs), \
-         run: git --git-dir={} remote get-url origin",
+         too, and renamed checkouts there are not matched.{command}",
         wall.as_secs(),
-        groups.join("; "),
-        shell_quote(&target.join(".git").display().to_string())
+        groups.join("; ")
     ))
 }
 
@@ -300,6 +339,86 @@ mod tests {
         assert!(line.contains("git --git-dir='"), "{line}");
         let end = format!("git --git-dir={} remote get-url origin", git_dir("/r/a b"));
         assert!(line.ends_with(&end), "{line}");
+    }
+
+    #[test]
+    fn a_path_with_control_characters_is_escaped_and_gets_no_command() {
+        let line = origins_line(
+            Duration::from_secs(30),
+            &[PathBuf::from("/r/a\n\u{1b}")],
+            &[PathBuf::from("/r/b")],
+        )
+        .expect("a line");
+        assert_eq!(
+            line,
+            "greenlift: origin reads stopped at their 30 s wall in sum; timed out: \
+             /r/a\\n\\u{1b}; not read: /r/b; others may be unread too, and renamed checkouts \
+             there are not matched."
+        );
+    }
+
+    /// One checkout left unread.
+    struct OneUnread;
+
+    impl UnreadOrigins for OneUnread {
+        fn origins_unread(&self) -> OriginsUnread {
+            OriginsUnread {
+                timed_out: Vec::new(),
+                not_read: vec![PathBuf::from("/r/a")],
+            }
+        }
+
+        fn origin_reads_wall(&self) -> Duration {
+            Duration::from_secs(30)
+        }
+    }
+
+    /// A closed stream.
+    struct Closed;
+
+    impl Write for Closed {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Returns early, as a drive does on a failed step.
+    fn fails_early(out: impl Write) -> Result<(), &'static str> {
+        let _said = OriginsSaid::writing_to(&OneUnread, out);
+        Err("first failure")?;
+        Ok(())
+    }
+
+    #[test]
+    fn an_early_return_says_the_line_once() {
+        let mut out = Vec::new();
+        assert_eq!(fails_early(&mut out), Err("first failure"));
+        let line = origins_line(
+            Duration::from_secs(30),
+            &[],
+            &OneUnread.origins_unread().not_read,
+        )
+        .expect("a line");
+        assert_eq!(String::from_utf8_lossy(&out), format!("{line}\n"));
+    }
+
+    #[test]
+    fn a_line_said_is_not_said_again_on_drop() {
+        let mut out = Vec::new();
+        {
+            let mut said = OriginsSaid::writing_to(&OneUnread, &mut out);
+            said.say();
+        }
+        assert_eq!(String::from_utf8_lossy(&out).lines().count(), 1);
+    }
+
+    #[test]
+    fn a_closed_stream_keeps_the_error_that_is_returning() {
+        assert_eq!(fails_early(Closed), Err("first failure"));
     }
 
     #[test]
