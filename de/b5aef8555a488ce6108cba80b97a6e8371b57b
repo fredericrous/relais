@@ -1,0 +1,16 @@
+greengate-provenance-v1
+commit deb5aef8555a488ce6108cba80b97a6e8371b57b
+tree 4af752a1c7a0ac7caefb16d21e1076613e9f4aa9
+canon ddff96fcae604b555de32f314dcc3bc70c629657
+patch 8316716c8ba3f0ad83358047ae5700cbac0a7b3c
+plan docs/plans/2026-12-29-features-delta-origin-reads.md af17f8860f4b6afb95a6bb8905e156b54d7540aa4bbb71027378b7f7474a7863
+review reviewed bff7cb26f0cdb4ee193d0cf90c1d12978a040297142edbd2afa2ed5c43bc2360
+preview not-required
+producer greenbelay 6.39.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAUtuVpR0209QH6uDM09fAvYJbgCrzXZ+XIhz3KDfyqB
+1FFNWoyzTYLEDInOLBV6knxxeHnK9yKxY1GzyYO1etDQ==
+-----END SSH SIGNATURE-----
