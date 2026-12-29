@@ -1,0 +1,107 @@
+---
+status: active
+branch: prog/fleet-orchestrator/sacred-wigwam-origin-read-review-nits-refused-read-wording-pla
+repos: [relais]
+adrs: []
+ticket: relais:fleet-orchestrator/sacred-wigwam-origin-read-review-nits-refused-read-wording-pla
+plan-id: p-01MB1X6GKW6BCP8GRF4SKE956D
+---
+# Origin-read review nits
+
+## Review panel
+
+📍 relais · 1 phase · 629 words · next: Phase 1. Panel: backend, lang:rust, tui, unix (sonnet-5-6).
+👉 **Decide:** none — approve if both messages offering one command is right (decided-by: agent (ADR-0080)).
+**Changed by review:** no "run again"; escaped paths in the Git error too; no command for unquotable paths.
+**Verdicts:** 4 approve-with-changes; Codex (1 carried); 7 carried from round 2; words 446 → 629 (×1.41).
+📄 Full reviews: [reviews](2026-12-29-origin-read-review-nits.reviews.md)
+
+## Picture
+
+```
+ origin reads share 30 s
+          |
+    did a read time out?
+      |               |
+     yes              no
+      |               |
+  "run: <cmd of    "run: <cmd of first
+   timed out>"       not read>"
+```
+One rule for the next step, so the two messages a person sees cannot disagree.
+
+## Goal
+
+Close the eight low findings left by the review of the shared origin reads
+(greenlift PR #1614, plan `2026-12-29-origin-reads-share-one-wall.md`).
+
+## Non-goals
+
+- The 30 s wall, how reads are counted or remembered, and the per-checkout
+  `could not read the origin of` messages are unchanged.
+- No escaping of paths outside the origin line and the refused-read message.
+- Output of healthy paths is unchanged, byte for byte.
+
+## Behaviour
+
+- Both messages pick one checkout the same way: the first timed-out path in path
+  order, else the first not-read one (what the drive line does today), skipping
+  a path whose command cannot be copied (a control character, or not UTF-8).
+- The refused read, when a checkout timed out: `not read: the 30 s the origin
+  reads of one command share were used up; <path> timed out; to see why
+  (Ctrl-C if it hangs), run: git --git-dir=<quoted> remote get-url origin`
+  ("first by" is dropped: path order is not time order).
+- When nothing timed out it reads `not read: slow origin reads used up the 30 s
+  they share in one command; to see why (Ctrl-C if it hangs), run: <same
+  command as the drive line>`, not `run again` (decided-by: agent (ADR-0080):
+  nothing is kept between runs and reads go in the same order, so running again
+  may only repeat it).
+- Only `char::is_control` characters are escaped, with `escape_default`; every
+  other character is printed as before. This covers the drive line's lists, the
+  refused read and the `git failed in <checkout>:` prefix of the `Git` error.
+- When no path allows a command, the drive line ends after `not matched.` and
+  the refused read after its first sentence, naming the first path escaped.
+- `OriginsSaid::drop` writes with `writeln!` and ignores the error, so a closed
+  stderr cannot panic in a `Drop`.
+
+## Phases
+
+- [ ] Phase 1:
+  - `crates/greenlift-programme/src/programme/gitgate.rs`: move the clock reads
+    of `origin_read` and `OriginRead::drop` into `OriginReads::start(now)` /
+    `OriginReads::end(now)`; unit tests of the busy time on chosen instants
+    (overlapping reads count once, idle time not at all, `left` shrinks, a
+    spent wall refuses).
+  - `crates/greenlift-programme/src/programme/load/origins.rs`: `pub fn
+    shown_path` and the command-target choice, with unit tests (`\n`, ESC, an
+    unchanged `é '\` path); `spent_wall` built by a pure function of the wall
+    and the two lists, tested with a timeout, none, and a control-character path.
+  - `crates/greenlift-programme/src/programme/load.rs`: the `Git` error prefix;
+    the two-spawns assert in the under-half-wall test; the new refused-read text.
+  - `crates/greenlift/src/cli/programme/drive/reads.rs`: the line; a small trait
+    over what `OriginsSaid` reads from the gate and a writer parameter, so a
+    test drops it on an early `?` return and reads the line, and over a writer
+    that returns `Err` without panicking.
+  - `docs/plans/2026-12-29-origin-reads-share-one-wall.md`: the quoted
+    refused-read and drive-line texts.
+  - `changes/origin-read-nits.md`.
+
+## Verification
+
+- Nothing timed out: the refused read and the drive line end in the same command.
+- A timed-out checkout: the refused read says `<path> timed out`, no `first by`.
+- A timed-out path holding a newline and ESC: one output line showing `\n` and
+  `\u{1b}`, and no command for that path.
+- `OriginsSaid` dropped on an early `?` return writes exactly one line; over a
+  failing writer it does not panic and the original error is returned.
+- `cargo test -p greenlift-programme --lib`
+- `cargo test -p greenlift --bin greenlift`
+- `cargo test -p greenlift --test programme_drive`
+- `cargo clippy --workspace --all-targets -- -D warnings`
+- The push gates.
+
+## Code review
+
+- relais: backend, lang:rust, unix, tui
+
+<!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=c857ede49a74 -->
