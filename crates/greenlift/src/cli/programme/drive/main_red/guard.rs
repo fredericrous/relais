@@ -441,7 +441,10 @@ impl Pass<'_> {
             RepairLookUpError::Git(_) => ("not filed (git gave no answer)", String::new()),
             RepairLookUpError::Gh { owner, name, .. } => (
                 "not filed (open PRs not listed)",
-                format!("; check: gh pr list --repo {owner}/{name} --state open"),
+                format!(
+                    "; check: gh pr list --repo {owner}/{name} --state open --limit 1000 \
+                     --json number,title,body,files"
+                ),
             ),
         };
         if !(self.interrupted)() {
@@ -565,7 +568,7 @@ impl Pass<'_> {
     ) -> String {
         let path = match self.filed_path(guard, dir) {
             Ok(path) => path,
-            Err(error) => return self.repair_unanswered(repo, &error.into()),
+            Err(error) => return self.repair_unanswered(repo, &RepairLookUpError::Git(error)),
         };
         if let Some(found) = self.current_marker(&path, since9) {
             return found.said();

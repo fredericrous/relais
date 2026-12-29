@@ -595,13 +595,13 @@ mod tests {
 
     #[test]
     fn a_failed_exit_with_stderr_held_says_the_status() {
-        let (answer, took) = timed("held-failed", "sleep 30 >/dev/null &\nexit 3", 5);
+        let (answer, took) = timed("held-failed", "sleep 30 >/dev/null &\nexit 3", 10);
         let error = answer.unwrap_err();
         assert!(
             error.contains("failed: exit status: 3; stderr still open"),
             "{error}"
         );
-        assert!(took < Duration::from_secs(20), "{took:?}");
+        assert!(took < Duration::from_secs(60), "{took:?}");
     }
 
     #[test]

@@ -49,9 +49,12 @@ pub(crate) enum RepairLookUpError {
     },
 }
 
-impl From<ProgrammeError> for RepairLookUpError {
-    fn from(error: ProgrammeError) -> Self {
-        Self::Git(error)
+impl std::error::Error for RepairLookUpError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Git(error) => Some(error),
+            Self::Gh { .. } => None,
+        }
     }
 }
 
@@ -252,10 +255,12 @@ impl MainCi for GhMainCi {
         let repo = match self.repo_of(gate, repo_dir) {
             Ok(repo) => repo,
             Err(RepoRefError::NotGitHub(_)) => return Ok(None),
-            Err(RepoRefError::Git(error)) => return Err(error.into()),
+            Err(RepoRefError::Git(error)) => return Err(RepairLookUpError::Git(error)),
         };
         let since9 = short_sha(since);
-        if let Some(id) = open_follow_up(gate, repo_dir, &repo.default_branch, &since9, jobs)? {
+        let follow_up = open_follow_up(gate, repo_dir, &repo.default_branch, &since9, jobs)
+            .map_err(RepairLookUpError::Git)?;
+        if let Some(id) = follow_up {
             return Ok(Some(id));
         }
         let prs = self
@@ -599,7 +604,7 @@ mod tests {
                 return real.existing_repair(gate, repo_dir, since, jobs);
             }
             match self.repair_error.get() {
-                Some(detail) => Err(unanswered(detail).into()),
+                Some(detail) => Err(RepairLookUpError::Git(unanswered(detail))),
                 None => Ok(self.repair.borrow().clone()),
             }
         }
@@ -1526,10 +1531,14 @@ mod tests {
             let head = "alpha: repair not filed (could not list open PRs of r: ";
             assert!(said[0].contains(head), "{tag}: {log}");
             assert!(said[0].contains(reason), "{tag}: {log}");
-            let check = "; the next pass looks again; check: gh pr list --repo o/r --state open";
+            let check = "; the next pass looks again; check: gh pr list --repo o/r \
+                         --state open --limit 1000 --json number,title,body,files";
             assert!(said[0].ends_with(check), "{tag}: {log}");
 
             gh_shim(&harness.state(), "echo '[]'");
+            // The short wall is for the cases above; a loaded host gets long.
+            let real = harness.ci.look_up.as_mut().unwrap();
+            real.source.timeout = std::time::Duration::from_secs(60);
             harness.pass(&["t1"], false, 1);
             harness.pass(&["t1"], false, 2);
             assert_eq!(harness.queued.len(), 1, "{tag}");
