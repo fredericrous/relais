@@ -1,0 +1,192 @@
+use super::*;
+use greenlift_programme::programme::stranded::forge::parse_remote;
+
+fn context() -> Context {
+    Context {
+        root: None,
+        state_dir: PathBuf::from("/state"),
+        home: PathBuf::from("/home"),
+        floor: 0,
+        effects: Effects::DryRun,
+        quiet: true,
+        from_tick: false,
+    }
+}
+
+fn selected() -> Selected {
+    Selected {
+        name: "widget".into(),
+        dir: PathBuf::from("/repos/widget"),
+        repo_key: "k".into(),
+        slugs: BTreeSet::new(),
+        unread: BTreeSet::new(),
+    }
+}
+
+fn next(error: &ReadError<'_>) -> String {
+    read_again(&context(), &selected(), error)
+}
+
+#[test]
+fn a_fetch_that_git_never_answered_is_run_again_as_git() {
+    for cause in ["timed out", "No such file or directory"] {
+        let error = ReadError::Fetch(CommandError {
+            program: "git",
+            argument: "fetch".into(),
+            end: CommandEnd::NotRun(cause.into()),
+        });
+        assert_eq!(error.to_string(), format!("git: {cause}"));
+        assert_eq!(next(&error), "git -C /repos/widget fetch origin");
+    }
+}
+
+#[test]
+fn a_gh_operation_lists_the_pull_requests_and_the_others_run_dry() {
+    let run = |operation| ForgeError::Run {
+        operation,
+        detail: "exit 1: no".into(),
+    };
+    let gh = run(Operation::GhPrList);
+    assert_eq!(
+        next(&ReadError::Forge(&gh)),
+        "(cd /repos/widget && gh pr list --state all --limit 5)"
+    );
+    let remote = parse_remote("nothing").expect_err("no remote");
+    let others = [
+        run(Operation::GitConfig),
+        run(Operation::GitRemote),
+        run(Operation::ForgejoPullList),
+        remote,
+    ];
+    for error in &others {
+        assert_eq!(
+            next(&ReadError::Forge(error)),
+            "greenlift programme stranded --dry-run --repo widget",
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn only_a_merge_after_gh_could_not_view_names_its_own_command() {
+    let looked = |operation| ForgeError::MergeAfter {
+        repo: "acme/widget".into(),
+        number: 9,
+        candidate: None,
+        cause: Box::new(ForgeError::Run {
+            operation,
+            detail: "exit 1: no".into(),
+        }),
+    };
+    assert_eq!(
+        looked_up(&looked(Operation::GhPrView)).as_deref(),
+        Some("gh pr view 9 --repo acme/widget --json state")
+    );
+    assert_eq!(looked_up(&looked(Operation::ForgejoPull)), None);
+    let nowhere = ForgeError::Repository {
+        name: "a/..".into(),
+    };
+    assert_eq!(looked_up(&nowhere), None);
+}
+
+fn hold(dir: &Path, primary: Result<Option<Primary>, String>) -> FleetHold {
+    FleetHold {
+        primary,
+        state_dir: dir.to_path_buf(),
+        repo_key: "path-key".into(),
+        seen: RefCell::new(BTreeMap::new()),
+    }
+}
+
+#[test]
+fn a_branch_whose_latest_session_was_fenced_here_is_held_after_the_release() {
+    use greenlift_programme::programme::launch::record;
+    let dir = greenlift_core::test_support::short_temp_dir("stranded-fenced");
+    let launch = |session: &str, at: i64| record::LaunchRecord {
+        version: 1,
+        repo: "alpha".into(),
+        repo_key: "path-key".into(),
+        slug: "p".into(),
+        ticket: "t1".into(),
+        session: session.into(),
+        driver: "d".into(),
+        pid: None,
+        started: None,
+        launcher_pid: None,
+        launched_at: at,
+        actor: false,
+        resume: None,
+        heartbeat: None,
+        claimed_at: None,
+        cluster: false,
+        charged: Vec::new(),
+        by_tick: true,
+    };
+    let launches = record::launches_dir(&dir);
+    record::write(&launches, &launch("aa01", 100)).expect("record");
+    let own = greenlift_programme::programme::drive::programme_dir(&dir, "path-key", "p");
+    std::fs::create_dir_all(&own).expect("dir");
+    std::fs::write(own.join("fenced-aa01"), "t1\nhomelab\n").expect("marker");
+    let local = hold(&dir, Ok(None));
+    assert_eq!(local.holds("prog/p/t1"), Some(true));
+    assert_eq!(local.holds("prog/p/t2"), Some(false));
+    assert_eq!(local.holds("feature"), Some(false));
+    assert!(!local.shared_primary());
+
+    // The ticket came back here: its new session's branch is free again.
+    record::write(&launches, &launch("aa02", 200)).expect("record");
+    assert_eq!(hold(&dir, Ok(None)).holds("prog/p/t1"), Some(false));
+}
+
+#[test]
+fn an_unopened_primary_leaves_every_prog_branch_unknown_and_unrebased() {
+    let dir = greenlift_core::test_support::short_temp_dir("stranded-unread");
+    let unread = hold(&dir, Err("no route".into()));
+    assert_eq!(unread.holds("prog/p/t1"), None);
+    assert_eq!(unread.holds("feature"), Some(false));
+    assert!(unread.shared_primary());
+}
+
+#[test]
+fn a_row_another_node_launched_holds_the_branch() {
+    use greenlift::shared_state::fake::FakeState;
+    use greenlift::shared_state::{
+        FleetRecord, Launched, Principal, RowState, TicketAnswer, TicketRequest,
+    };
+    let dir = greenlift_core::test_support::short_temp_dir("stranded-taken");
+    let fake = Arc::new(FakeState::new());
+    let TicketAnswer::Granted(lease) = fake
+        .claim_ticket(&TicketRequest {
+            repo_key: "owner:alpha".into(),
+            slug: "p".into(),
+            id: "t1".into(),
+            holder: Principal::operator("peer"),
+            contest: greenlift_programme::programme::claim::Contest::Refuse,
+        })
+        .expect("claim")
+    else {
+        panic!("granted");
+    };
+    let record = FleetRecord {
+        node: "homelab".into(),
+        session: Some("peer".into()),
+        launched: Launched::Tick,
+        state: RowState::Running,
+        report: None,
+        attempts: 0,
+        cluster_failed_on: None,
+    };
+    fake.write_fleet_row(&lease, &record).expect("write");
+    let state: Arc<dyn SharedState> = fake;
+    let shared = hold(
+        &dir,
+        Ok(Some(Primary {
+            state,
+            node: "mac".into(),
+            repo_key: Some("owner:alpha".into()),
+        })),
+    );
+    assert_eq!(shared.holds("prog/p/t1"), Some(true));
+    assert_eq!(shared.holds("prog/p/t2"), Some(false));
+    assert!(shared.shared_primary());
+}

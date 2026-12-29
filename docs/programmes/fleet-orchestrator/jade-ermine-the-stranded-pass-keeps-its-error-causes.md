@@ -31,3 +31,20 @@ unfixed, all in the stranded pass:
   a prefix.
 - Each dropped cause above reaches the row's reason or stderr.
 - A test for `driven_slugs`' `None` path.
+
+## Handoff
+
+2026-12-29, held. Run `run-663c68e9972f2-162d4` ended `budget_exhausted`:
+the worker finished, then `pre-commit-cargo-test` used up the run's wall time.
+Its candidate is on this branch (`27cb596091`), plus one by-hand split of the
+row report (`c5cc0921e2`). The plan is
+`docs/plans/2026-12-29-stranded-pass-error-causes.md`, panel done.
+
+- Passed on the candidate, before the split: the `programme::stranded` library
+  tests (119), the stranded and intake binary tests (36), `programme_drive`
+  (96), `programme_stranded` (10), clippy. After the split: fmt and clippy of
+  `greenlift`.
+- The implementation review's verdicts are in the plan.
+- Not done: its findings if any are open, the full test suite (CI), the plan's
+  `--dry-run --format json` comparison with `main`, ticking the plan and this
+  ticket's Resolution, the PR and the merge.

@@ -376,3 +376,83 @@ fn a_tick_started_pass_takes_no_step_under_the_stop_file() {
     assert_eq!(world.read("calls.log"), "");
     assert!(world.events("stranded_merged").is_empty());
 }
+
+/// `widget` with one pushed, reviewed branch whose `greengate ci wait` exits
+/// `code` saying `ci says no`.
+fn waiting_on_ci(code: i32) -> World {
+    let world = World::new();
+    world.widget();
+    world.script(
+        "greengate",
+        &format!("#!/bin/sh\ncase $1 in\nci) echo 'ci says no' >&2; exit {code} ;;\n*) exit 1 ;;\nesac\n"),
+    );
+    world
+}
+
+fn ci_wait_next(world: &World) -> String {
+    let dir = world.path("repos/widget");
+    format!(
+        "next: (cd {} && greengate ci wait --pr 7 --wait 0)",
+        dir.display()
+    )
+}
+
+#[test]
+fn a_ci_wait_that_fails_says_why_above_the_branch_s_failure() {
+    let world = waiting_on_ci(2);
+    let out = world.stranded(&["--quiet", "--json", "--dry-run"]);
+    let said = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    serde_json::from_slice::<Value>(&out.stdout).expect("JSON");
+    let cause = "greenlift: stranded: widget chore/green: greengate ci wait: exit 2: ci says no";
+    let lines: Vec<&str> = said.lines().collect();
+    assert_eq!(
+        lines.iter().filter(|line| **line == cause).count(),
+        1,
+        "{said}"
+    );
+    let at = lines.iter().position(|line| *line == cause).expect("cause");
+    assert!(
+        lines[at + 1].starts_with("greenlift: stranded: widget chore/green: "),
+        "{said}"
+    );
+    assert_eq!(lines[at + 2], ci_wait_next(&world), "{said}");
+}
+
+#[test]
+fn a_ci_wait_still_pending_says_why_at_exit_11_and_nothing_at_75() {
+    for (code, times) in [(11, 1), (75, 0)] {
+        let world = waiting_on_ci(code);
+        let out = world.stranded(&["--quiet", "--json", "--dry-run"]);
+        let said = text(&out.stderr);
+        assert_eq!(out.status.code(), Some(0), "{code}: {said}");
+        let rows: Value = serde_json::from_slice(&out.stdout).expect("JSON");
+        let green = rows
+            .as_array()
+            .and_then(|rows| rows.iter().find(|row| row["branch"] == "chore/green"))
+            .expect("the branch's row");
+        // Both exits are checks still pending, as before the causes were kept.
+        assert_eq!(green["class"], "waiting", "{code}: {green}");
+        assert_eq!(green["reason"], "checks pending", "{code}: {green}");
+        assert_eq!(green["outcome"], "nothing", "{code}: {green}");
+        let cause = format!("greengate ci wait: exit {code}: ci says no");
+        assert_eq!(said.matches(&cause).count(), times, "{code}: {said}");
+        assert_eq!(said.matches(&ci_wait_next(&world)).count(), times, "{said}");
+    }
+}
+
+#[test]
+fn an_unreadable_claim_store_is_said_once_for_two_ticket_branches() {
+    let world = World::new();
+    let clone = world.repository("widget");
+    world.pushed(&clone, "prog/p/t1");
+    world.pushed(&clone, "prog/p/t2");
+    world.board("widget", &["prog/p/t1", "prog/p/t2"]);
+    std::fs::create_dir_all(world.path("state")).expect("state");
+    // A file where the store's directory belongs.
+    std::fs::write(world.path("state/claims"), "").expect("claims");
+
+    let out = world.stranded(&["--quiet", "--dry-run"]);
+    let said = text(&out.stderr);
+    assert_eq!(said.matches("listing the claims").count(), 1, "{said}");
+}

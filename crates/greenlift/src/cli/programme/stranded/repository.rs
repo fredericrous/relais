@@ -2,7 +2,8 @@
 //! ledger and the events.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -19,11 +20,12 @@ use greenlift_programme::programme::model::TicketRef;
 use greenlift_programme::programme::orchestrator;
 use greenlift_programme::programme::reap::{Real, RealProbes, Runner};
 use greenlift_programme::programme::stranded::act::Actor;
-use greenlift_programme::programme::stranded::board::{parse_board, BoardBranch};
+use greenlift_programme::programme::stranded::board::{parse_board, BoardBranch, BoardError};
+use greenlift_programme::programme::stranded::forge::{ForgeError, Operation};
 use greenlift_programme::programme::stranded::ledger::{Ledger, LedgerError, Repository};
 use greenlift_programme::programme::stranded::pass::{self, Hooks, Line, Options, Outcome};
-use greenlift_programme::programme::stranded::probe::{self, Branch, Probed};
-use greenlift_programme::programme::stranded::{turn, Class, Event, HoldReason};
+use greenlift_programme::programme::stranded::probe::{self, Branch, ProbeError, Probed};
+use greenlift_programme::programme::stranded::{turn, Class, Event, Fact, HoldReason};
 use greenlift_programme::programme::watch::roots::shell_quote;
 use greenlift_programme::programme::Effects;
 use serde_json::json;
@@ -47,29 +49,98 @@ pub(super) struct Done {
     pub(super) ledger_lost: bool,
 }
 
+/// A command of the pass that did not run or did not exit 0.
+#[derive(Debug)]
+struct CommandError {
+    program: &'static str,
+    /// Its first argument.
+    argument: String,
+    end: CommandEnd,
+}
+
+#[derive(Debug)]
+enum CommandEnd {
+    /// The spawn or timeout text.
+    NotRun(String),
+    Exit {
+        code: i32,
+        last: String,
+    },
+}
+
+impl fmt::Display for CommandError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let program = self.program;
+        match &self.end {
+            CommandEnd::NotRun(cause) => write!(f, "{program}: {cause}"),
+            CommandEnd::Exit { code, last } => {
+                write!(f, "{program} {} exit {code}: {last}", self.argument)
+            }
+        }
+    }
+}
+
+impl std::error::Error for CommandError {}
+
+/// Why a repository could not be read; the variant picks the command that
+/// shows it.
+#[derive(Debug)]
+enum ReadError<'a> {
+    Fetch(CommandError),
+    Board(CommandError),
+    BoardShape(BoardError),
+    Probe(ProbeError),
+    Forge(&'a ForgeError),
+}
+
+impl fmt::Display for ReadError<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Fetch(error) | Self::Board(error) => error.fmt(f),
+            Self::BoardShape(error) => error.fmt(f),
+            Self::Probe(error) => error.fmt(f),
+            Self::Forge(error) => error.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for ReadError<'_> {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Fetch(error) | Self::Board(error) => error.source(),
+            Self::BoardShape(error) => error.source(),
+            Self::Probe(error) => error.source(),
+            Self::Forge(error) => error.source(),
+        }
+    }
+}
+
 /// Runs a command that has to exit 0; its stdout.
 fn output(
     selected: &Selected,
-    (program, args): (&str, &[&str]),
+    (program, args): (&'static str, &[&str]),
     wall: Duration,
-) -> Result<String, String> {
+) -> Result<String, CommandError> {
+    let failed = |end| CommandError {
+        program,
+        argument: args.first().copied().unwrap_or_default().to_string(),
+        end,
+    };
     let out = RealProbes
         .run(program, args, &selected.dir, wall)
-        .map_err(|cause| format!("{program}: {cause}"))?;
+        .map_err(|cause| failed(CommandEnd::NotRun(cause)))?;
     if out.code != 0 {
         let said = out.stderr.lines().chain(out.stdout.lines());
         let last = said.map(str::trim).rfind(|line| !line.is_empty());
-        return Err(format!(
-            "{program} {} exit {}: {}",
-            args.first().unwrap_or(&""),
-            out.code,
-            last.unwrap_or_default()
-        ));
+        return Err(failed(CommandEnd::Exit {
+            code: out.code,
+            last: last.unwrap_or_default().to_string(),
+        }));
     }
     Ok(out.stdout)
 }
 
-fn board(context: &Context, selected: &Selected) -> Result<Vec<BoardBranch>, String> {
+fn board(context: &Context, selected: &Selected) -> Result<Vec<BoardBranch>, ReadError<'static>> {
     let name = &selected.name;
     context.say(&format!("{name}: fetching origin"));
     // A dry run changes no ref but what a fetch adds: it prunes none, whatever
@@ -78,16 +149,21 @@ fn board(context: &Context, selected: &Selected) -> Result<Vec<BoardBranch>, Str
         Effects::Write => &["fetch", "origin", "--prune"],
         Effects::DryRun => &["fetch", "origin", "--no-prune"],
     };
-    output(selected, ("git", fetch), FETCH_WALL)?;
+    output(selected, ("git", fetch), FETCH_WALL).map_err(ReadError::Fetch)?;
     context.say(&format!("{name}: reading the board"));
     let args = ["board", "--repo", name, "--since", "14d", "--json"];
-    let printed = output(selected, ("greenbelay", &args), BOARD_WALL)?;
-    parse_board(&printed, &selected.dir).map_err(|error| error.to_string())
+    let printed = output(selected, ("greenbelay", &args), BOARD_WALL).map_err(ReadError::Board)?;
+    parse_board(&printed, &selected.dir).map_err(ReadError::BoardShape)
 }
 
 /// Whether a branch's ticket has a live claim; `None` when that cannot be
-/// read.
-fn live_claim(store: &Store, selected: &Selected, branch: &str) -> Option<bool> {
+/// read, the store's error then said once per message in `said`.
+fn live_claim(
+    store: &Store,
+    selected: &Selected,
+    branch: &str,
+    said: &RefCell<BTreeSet<String>>,
+) -> Option<bool> {
     let Some((slug, id)) = probe::ticket_of(branch) else {
         return Some(false);
     };
@@ -101,10 +177,16 @@ fn live_claim(store: &Store, selected: &Selected, branch: &str) -> Option<bool> 
         repo_key: selected.repo_key.clone(),
         slug: slug.to_string(),
     };
-    store
-        .held_ids(&key, now_unix())
-        .ok()
-        .map(|held| held.contains(id))
+    match store.held_ids(&key, now_unix()) {
+        Ok(held) => Some(held.contains(id)),
+        Err(error) => {
+            let message = error.to_string();
+            if said.borrow_mut().insert(message.clone()) {
+                eprintln!("greenlift: stranded: {}: {message}", selected.name);
+            }
+            None
+        }
+    }
 }
 
 /// How long one row read on the shared primary may take.
@@ -282,22 +364,122 @@ fn store(
     document.store(&context.ledger_path())
 }
 
-/// What to run to see the read that failed: the tool itself when the reason
+/// What to run to see the read that failed: the tool itself when the error
 /// names one, rather than this pass again.
-fn read_again(context: &Context, selected: &Selected, reason: &str) -> String {
+fn read_again(context: &Context, selected: &Selected, error: &ReadError<'_>) -> String {
     let dir = shell_quote(&selected.dir.display().to_string());
-    if reason.starts_with("git fetch") {
-        format!("git -C {dir} fetch origin")
-    } else if reason.starts_with("gh ") || reason.starts_with("gh:") {
-        format!("(cd {dir} && gh pr list --state all --limit 5)")
-    } else if reason.starts_with("greenbelay") || reason.starts_with("board json") {
-        format!(
+    match error {
+        ReadError::Fetch(_) => format!("git -C {dir} fetch origin"),
+        ReadError::Forge(error) if error.operation().is_some_and(Operation::is_gh) => {
+            format!("(cd {dir} && gh pr list --state all --limit 5)")
+        }
+        ReadError::Board(_) | ReadError::BoardShape(_) => format!(
             "greenbelay board --repo {} --since 14d --json",
             shell_quote(&selected.name)
-        )
-    } else {
-        context.dry_run_again(&selected.name)
+        ),
+        ReadError::Probe(_) | ReadError::Forge(_) => context.dry_run_again(&selected.name),
     }
+}
+
+/// The `greengate ci wait` of `branch`'s pull request, when one of its causes
+/// is that command's.
+fn ci_wait_again(
+    selected: &Selected,
+    branch: Option<&Branch>,
+    causes: &[ForgeError],
+) -> Option<String> {
+    let (number, _) = branch?.pr.as_ref()?;
+    causes
+        .iter()
+        .any(|cause| cause.operation() == Some(Operation::CiWait))
+        .then(|| {
+            format!(
+                "(cd {} && greengate ci wait --pr {number} --wait 0)",
+                shell_quote(&selected.dir.display().to_string())
+            )
+        })
+}
+
+/// The command a cause names of its own: the pull request a `merge-after:`
+/// looked up on GitHub.
+fn looked_up(cause: &ForgeError) -> Option<String> {
+    match cause {
+        ForgeError::MergeAfter {
+            repo,
+            number,
+            cause,
+            ..
+        } => (cause.operation() == Some(Operation::GhPrView)).then(|| {
+            format!(
+                "gh pr view {number} --repo {} --json state",
+                shell_quote(repo)
+            )
+        }),
+        ForgeError::Remote { .. }
+        | ForgeError::Run { .. }
+        | ForgeError::Response { .. }
+        | ForgeError::Cut { .. }
+        | ForgeError::Repository { .. } => None,
+    }
+}
+
+/// Says one branch's causes on stderr, whatever `--quiet` says, each distinct
+/// line once. `ci_wait` is the `next:` to put under a `ci wait` cause; `None`
+/// when the branch's failure line carries it.
+fn say_causes(selected: &Selected, name: &str, causes: &[ForgeError], mut ci_wait: Option<String>) {
+    let mut said = BTreeSet::new();
+    for cause in causes {
+        let line = format!("greenlift: stranded: {} {name}: {cause}", selected.name);
+        if !said.insert(line.clone()) {
+            continue;
+        }
+        eprintln!("{line}");
+        let next = match cause.operation() {
+            Some(Operation::CiWait) => ci_wait.take(),
+            Some(
+                Operation::GitConfig
+                | Operation::GitRemote
+                | Operation::GhPrList
+                | Operation::GhPrView
+                | Operation::GhPrCreate
+                | Operation::GhRunList
+                | Operation::GhRunRerun
+                | Operation::ForgejoPullList
+                | Operation::ForgejoPull
+                | Operation::ForgejoPullCreate,
+            )
+            | None => looked_up(cause),
+        };
+        if let Some(next) = next {
+            eprintln!("next: {next}");
+        }
+    }
+}
+
+/// What the probe could not read, by branch.
+type Causes = BTreeMap<String, Vec<ForgeError>>;
+
+fn by_branch(causes: Vec<(String, ForgeError)>) -> Causes {
+    let mut found = Causes::new();
+    for (branch, cause) in causes {
+        found.entry(branch).or_default().push(cause);
+    }
+    found
+}
+
+/// Says the causes of the branches no row speaks of.
+fn say_rest(selected: &Selected, probed: &BTreeMap<String, Branch>, causes: Causes) {
+    for (name, causes) in causes {
+        let ci_wait = ci_wait_again(selected, probed.get(&name), &causes);
+        say_causes(selected, &name, &causes, ci_wait);
+    }
+}
+
+fn keyed(branches: &[Branch]) -> BTreeMap<String, Branch> {
+    branches
+        .iter()
+        .map(|branch| (branch.name.clone(), branch.clone()))
+        .collect()
 }
 
 /// Counts a repository the pass could not read; the third in a row is an
@@ -305,13 +487,14 @@ fn read_again(context: &Context, selected: &Selected, reason: &str) -> String {
 fn unread(
     context: &Context,
     selected: &Selected,
-    reason: &str,
+    error: &ReadError<'_>,
     ledger: &Ledger,
     repository: &mut Repository,
 ) -> Done {
     let name = selected.name.as_str();
-    let next = read_again(context, selected, reason);
-    say_failure(name, None, reason, &next);
+    let next = read_again(context, selected, error);
+    let reason = error.to_string();
+    say_failure(name, None, &reason, &next);
     let mut done = Done {
         failed: true,
         unread: true,
@@ -385,13 +568,14 @@ fn run(
     let name = selected.name.as_str();
     let store_of_claims = Store::in_state_dir(&context.state_dir);
     let fleet = FleetHold::open(context, selected);
+    let claims_said = RefCell::new(BTreeSet::new());
     // A branch another holder has counts as claimed.
     let claim = |branch: &str| match fleet.holds(branch) {
-        Some(false) => live_claim(&store_of_claims, selected, branch),
+        Some(false) => live_claim(&store_of_claims, selected, branch, &claims_said),
         held => held,
     };
     let netrc = context.home.join(".netrc");
-    let probed: Result<Probed, String> = board(context, selected).and_then(|board| {
+    let probed: Result<Probed, ReadError<'_>> = board(context, selected).and_then(|board| {
         let review_dir = context
             .home
             .join(".claude/greenbelay/implementation-review/by-tree");
@@ -412,7 +596,7 @@ fn run(
             netrc: &netrc,
             now: now_unix(),
         };
-        probe::probe(&RealProbes, &inputs).map_err(|error| error.to_string())
+        probe::probe(&RealProbes, &inputs).map_err(ReadError::Probe)
     });
     // A read a signal or the stop file cut short is no failure of the
     // repository.
@@ -421,10 +605,11 @@ fn run(
     }
     let probed = match probed {
         Ok(probed) => probed,
-        Err(reason) => return unread(context, selected, &reason, ledger, repository),
+        Err(error) => return unread(context, selected, &error, ledger, repository),
     };
     if let Some(error) = &probed.forge_error {
-        let mut done = unread(context, selected, &error.to_string(), ledger, repository);
+        let error = ReadError::Forge(error);
+        let mut done = unread(context, selected, &error, ledger, repository);
         done.rows = probed
             .branches
             .iter()
@@ -440,7 +625,7 @@ fn run(
         selected,
         ledger,
         repository,
-        probed.branches,
+        probed,
         &claim,
         fleet.shared_primary(),
     )
@@ -466,13 +651,50 @@ fn failure_of(row: &pass::Row, branch: &Branch) -> Option<String> {
     }
 }
 
+/// Says each row's causes and failure, then the causes no row speaks of; the
+/// rows to list, and whether one failed.
+fn rows(
+    selected: &Selected,
+    judged: Vec<pass::Row>,
+    probed: &BTreeMap<String, Branch>,
+    mut causes: Causes,
+) -> (Vec<Row>, bool) {
+    let name = selected.name.as_str();
+    let mut listed = Vec::new();
+    let mut failed = false;
+    for row in judged {
+        let Some(branch) = probed.get(&row.branch) else {
+            continue;
+        };
+        let failure = failure_of(&row, branch);
+        let causes = causes.remove(&row.branch).unwrap_or_default();
+        let retry = ci_wait_again(selected, Some(branch), &causes);
+        // Only a failure to read the checks is shown by `ci wait`.
+        let on_checks = failure.is_some() && matches!(row.class, Class::Unknown(Fact::Checks));
+        let (under_cause, on_failure) = if on_checks {
+            (None, retry)
+        } else {
+            (retry, None)
+        };
+        say_causes(selected, &row.branch, &causes, under_cause);
+        if let Some(why) = failure {
+            let next = on_failure.unwrap_or_else(|| look_at(selected, branch));
+            say_failure(name, Some(&row.branch), &why, &next);
+            failed = true;
+        }
+        listed.push(row_of(name, branch, row.class, row.outcome));
+    }
+    say_rest(selected, probed, causes);
+    (listed, failed)
+}
+
 /// Runs the library's pass over the probed branches.
 fn steps(
     context: &Context,
     selected: &Selected,
     ledger: &Ledger,
     repository: &mut Repository,
-    branches: Vec<Branch>,
+    found: Probed,
     claim: &dyn Fn(&str) -> Option<bool>,
     shared_primary: bool,
 ) -> Done {
@@ -505,10 +727,9 @@ fn steps(
         .is_none(),
         shared_primary,
     };
-    let probed: BTreeMap<String, Branch> = branches
-        .iter()
-        .map(|branch| (branch.name.clone(), branch.clone()))
-        .collect();
+    let causes = by_branch(found.causes);
+    let branches = found.branches;
+    let probed = keyed(&branches);
     let mut lost_events = Vec::new();
     let should_stop = || context.should_stop();
     let before_step = |branch: &str, step: greenlift_programme::programme::stranded::Step| {
@@ -534,6 +755,7 @@ fn steps(
     let report = match report {
         Ok(report) => report,
         Err(error) => {
+            say_rest(selected, &probed, causes);
             let next = context.dry_run_again(name);
             say_failure(name, None, &error.to_string(), &next);
             done.failed = true;
@@ -554,122 +776,11 @@ fn steps(
         say_failure(name, None, &why, &unread.next);
         done.failed = true;
     }
-    for row in report.rows {
-        let Some(branch) = probed.get(&row.branch) else {
-            continue;
-        };
-        if let Some(why) = failure_of(&row, branch) {
-            say_failure(name, Some(&row.branch), &why, &look_at(selected, branch));
-            done.failed = true;
-        }
-        done.rows.push(row_of(name, branch, row.class, row.outcome));
-    }
+    let (listed, failed) = rows(selected, report.rows, &probed, causes);
+    done.rows = listed;
+    done.failed |= failed;
     done
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn hold(dir: &Path, primary: Result<Option<Primary>, String>) -> FleetHold {
-        FleetHold {
-            primary,
-            state_dir: dir.to_path_buf(),
-            repo_key: "path-key".into(),
-            seen: RefCell::new(BTreeMap::new()),
-        }
-    }
-
-    #[test]
-    fn a_branch_whose_latest_session_was_fenced_here_is_held_after_the_release() {
-        use greenlift_programme::programme::launch::record;
-        let dir = greenlift_core::test_support::short_temp_dir("stranded-fenced");
-        let launch = |session: &str, at: i64| record::LaunchRecord {
-            version: 1,
-            repo: "alpha".into(),
-            repo_key: "path-key".into(),
-            slug: "p".into(),
-            ticket: "t1".into(),
-            session: session.into(),
-            driver: "d".into(),
-            pid: None,
-            started: None,
-            launcher_pid: None,
-            launched_at: at,
-            actor: false,
-            resume: None,
-            heartbeat: None,
-            claimed_at: None,
-            cluster: false,
-            charged: Vec::new(),
-            by_tick: true,
-        };
-        let launches = record::launches_dir(&dir);
-        record::write(&launches, &launch("aa01", 100)).expect("record");
-        let own = greenlift_programme::programme::drive::programme_dir(&dir, "path-key", "p");
-        std::fs::create_dir_all(&own).expect("dir");
-        std::fs::write(own.join("fenced-aa01"), "t1\nhomelab\n").expect("marker");
-        let local = hold(&dir, Ok(None));
-        assert_eq!(local.holds("prog/p/t1"), Some(true));
-        assert_eq!(local.holds("prog/p/t2"), Some(false));
-        assert_eq!(local.holds("feature"), Some(false));
-        assert!(!local.shared_primary());
-
-        // The ticket came back here: its new session's branch is free again.
-        record::write(&launches, &launch("aa02", 200)).expect("record");
-        assert_eq!(hold(&dir, Ok(None)).holds("prog/p/t1"), Some(false));
-    }
-
-    #[test]
-    fn an_unopened_primary_leaves_every_prog_branch_unknown_and_unrebased() {
-        let dir = greenlift_core::test_support::short_temp_dir("stranded-unread");
-        let unread = hold(&dir, Err("no route".into()));
-        assert_eq!(unread.holds("prog/p/t1"), None);
-        assert_eq!(unread.holds("feature"), Some(false));
-        assert!(unread.shared_primary());
-    }
-
-    #[test]
-    fn a_row_another_node_launched_holds_the_branch() {
-        use greenlift::shared_state::fake::FakeState;
-        use greenlift::shared_state::{
-            FleetRecord, Launched, Principal, RowState, TicketAnswer, TicketRequest,
-        };
-        let dir = greenlift_core::test_support::short_temp_dir("stranded-taken");
-        let fake = Arc::new(FakeState::new());
-        let TicketAnswer::Granted(lease) = fake
-            .claim_ticket(&TicketRequest {
-                repo_key: "owner:alpha".into(),
-                slug: "p".into(),
-                id: "t1".into(),
-                holder: Principal::operator("peer"),
-                contest: greenlift_programme::programme::claim::Contest::Refuse,
-            })
-            .expect("claim")
-        else {
-            panic!("granted");
-        };
-        let record = FleetRecord {
-            node: "homelab".into(),
-            session: Some("peer".into()),
-            launched: Launched::Tick,
-            state: RowState::Running,
-            report: None,
-            attempts: 0,
-            cluster_failed_on: None,
-        };
-        fake.write_fleet_row(&lease, &record).expect("write");
-        let state: Arc<dyn SharedState> = fake;
-        let shared = hold(
-            &dir,
-            Ok(Some(Primary {
-                state,
-                node: "mac".into(),
-                repo_key: Some("owner:alpha".into()),
-            })),
-        );
-        assert_eq!(shared.holds("prog/p/t1"), Some(true));
-        assert_eq!(shared.holds("prog/p/t2"), Some(false));
-        assert!(shared.shared_primary());
-    }
-}
+mod tests;

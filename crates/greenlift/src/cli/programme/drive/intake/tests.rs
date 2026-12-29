@@ -843,3 +843,46 @@ fn an_unreadable_claim_store_holds_the_branch_and_says_why() {
         "{lines:?}"
     );
 }
+
+#[test]
+fn a_map_that_cannot_be_loaded_is_named_and_still_counts_as_driven() {
+    let world = World::new("intake-lines-load");
+    let map = world.repo.join("docs/programmes/p/map.md");
+    // Not UTF-8: listed, and no load reads it.
+    std::fs::write(map, [0xff, 0xfe]).expect("map");
+    let (driven, lines) = world.pass("follow-ups", Store::default(), |pass| pass.driven_maps());
+    assert!(driven.expect("all listed").contains("p"));
+    assert!(
+        lines.iter().any(|line| line
+            .starts_with("greenlift: follow-ups: map p cannot be read, its branches wait: ")),
+        "{lines:?}"
+    );
+}
+
+#[test]
+fn an_unreadable_map_s_note_is_said_when_no_map_is_missing() {
+    let world = World::new("intake-lines-unread");
+    // An unborn head: the maps are on disk and git cannot date them.
+    git(&world.repo, &["checkout", "-q", "--orphan", "unborn"]);
+    let (driven, lines) = world.pass("follow-ups", Store::default(), |pass| pass.driven_maps());
+    let driven = driven.expect("all listed");
+    assert!(driven.contains("p"), "{driven:?}");
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("programmes/p: ") && line.ends_with("; skipped")),
+        "{lines:?}"
+    );
+}
+
+#[test]
+fn a_cut_gate_has_no_line_for_the_driven_maps() {
+    let world = World::new("intake-lines-cut");
+    let map = world.repo.join("docs/programmes/p/map.md");
+    // Not UTF-8: listed, and no load reads it.
+    std::fs::write(map, [0xff, 0xfe]).expect("map");
+    let found = spent_pass(&world, "follow-ups", Store::default(), |pass| {
+        pass.driven_maps()
+    });
+    assert_eq!(found, (None, Vec::new()));
+}
