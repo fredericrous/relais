@@ -389,6 +389,14 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   #1621): the warn-only `pre-push greenspotter-size-tree` gate on its land is
   repo CI housekeeping, not drive work. Filed as relais follow-up
   [gifted-plum](../follow-ups/gifted-plum-the-size-tree-push-gate-warned-on-the-root-resum.md).
+- Past the Destination, found by jade-ermine's closure (closed, greenlift PR
+  #1645): the full test suite on greenlift main at 381c9ed365 is repo CI
+  housekeeping, not drive work. Filed as relais follow-up
+  [useful-pixie](../follow-ups/useful-pixie-confirm-greenlift-main-tests-on-main-at-381c9ed3.md).
+- Past the Destination, found by jade-ermine's closure (closed, greenlift PR
+  #1645): the greenspotter size warnings on `migrate/mod.rs` and the scripts
+  directory are repo housekeeping, not drive work. Reused the open relais
+  follow-up [avian-hawk](../follow-ups/avian-hawk-size-warnings-on-migrate-and-actor-denials-and-s.md).
 
 2026-12-29: folded gentle-lens (relais-fabric PR #39, closed; the ticket on origin/main reads closed). The start-up lines now print the SQLSTATE and message. Filed dual-circle (release relais-fabric with #39 and roll it in homelab, `afk`). The orphan etcd it reported is already stern-sword. Nothing in Not yet specified or Out of scope changed.
 
@@ -409,3 +417,5 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
 2026-12-29: folded huge-pond (greenlift PR #1621, merged as bb531b98; the ticket on origin/main reads closed). A signalled `programme tick` stops between root resumes, before each relay or wait run, and skips the herdr sweep. Past the Destination, filed in follow-ups: [gifted-plum](../follow-ups/gifted-plum-the-size-tree-push-gate-warned-on-the-root-resum.md) (the warn-only size-tree gate on its land; Out of scope). Filed from its leftovers: [dapper-pillar](dapper-pillar-a-signalled-live-tick-stops-between-root-resumes.md) (a signalled tick on the live launchd job, checked by a machine; afk). Nothing in Not yet specified changed. The ticket worktree `relais-wt-huge-pond` is the drive's reap, not a fold step.
 
 2026-12-29: folded giant-chapel (greenlift PR #1618, merged as ceecc5115f; the ticket on origin/main reads closed). The `programme stranded` listing wraps its detail lines within 80 columns, continuation lines indented six spaces; `--json` is unchanged. Filed from its leftovers: [lunar-desert](lunar-desert-stranded-dry-run-over-every-repository-finishes.md) (why `stranded --dry-run --quiet` over every repository runs past 580 s on this host; afk). Past the Destination, filed in follow-ups: [glib-iris](../follow-ups/glib-iris-stranded-details-fit-80-columns-in-the-work-prog.md) (the 80-column rule in `features/work-programme-tickets.md`; Out of scope). Its worktree is the drive's reap. Nothing in Not yet specified changed.
+
+2026-12-29: folded jade-ermine (greenlift PR #1645, merged as 381c9ed365; the ticket on origin/main reads closed). The stranded pass prints each dropped error cause on stderr, and `read_again` matches a typed `ReadError`. Filed from its leftovers, all afk: [happy-stork](happy-stork-work-programme-tickets-names-the-stderr-causes-a.md) (the feature file's rule for the stderr causes and the `next:` lines), [smooth-jungle](smooth-jungle-a-test-runs-the-merge-after-next-command-through.md) (a binary test for the `merge-after:` `next:` command) and [brief-toad](brief-toad-driven-slugs-prefixes-every-line-of-a-load-error.md) (the `driven_slugs` load-error prefix; low, not reproduced). Reused the open [avian-hawk](../follow-ups/avian-hawk-size-warnings-on-migrate-and-actor-denials-and-s.md) for the size warnings on migrate and actor_denials. Past the Destination, filed in follow-ups: [useful-pixie](../follow-ups/useful-pixie-confirm-greenlift-main-tests-on-main-at-381c9ed3.md) (the full suite on main at 381c9ed365; Out of scope). Nothing in Not yet specified changed. The worktree `relais-wt-jade-ermine` is the drive's reap, not a fold step.
