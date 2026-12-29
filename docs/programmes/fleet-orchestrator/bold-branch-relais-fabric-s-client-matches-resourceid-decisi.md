@@ -36,3 +36,17 @@ A relais-fabric PR, merged: the client compiles (`cargo build`, `cargo test`
 of the client crate) against the greenlift revision it pins, with
 `ResourceId::Decision` handled in both matches. Commands and the merged PR
 in the Resolution.
+
+## Handoff
+
+held: the client pins relais `v0.124.0` (and the private build `RELAIS_VERSION` is
+`v0.125.0`); neither tag has `ResourceId::Decision`, which first appears in
+`v0.128.0`, and `v0.129.0` ships the crate as `greenlift`. The arms compile only
+after the pin moves to a greenlift tag, which is relais-modularise's
+[genial-violin](../relais-modularise/genial-violin-homelab-and-fabric-names-follow-greenlift.md),
+itself blocked by the hitl ticket `raw-fabric-this-machine-switches-to-greenlift`
+(the person's machine switch, part sudo). When genial-violin moves the pin, the
+compiler refuses both non-exhaustive matches in `crates/client/src/fleet.rs`
+(`row_key`, `whole_parts`); relaunch this ticket then. Kept here rather than folded
+into genial-violin's acceptance, since this run touches no other programme.
+decided-by: agent (ADR-0080)
