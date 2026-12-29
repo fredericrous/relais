@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -22,3 +22,11 @@ ships from v0.129.0. Install v0.129.0 here, so the Mac runs the build the fix is
 
 `relais --version` on this Mac reports 0.129.0. The lease-lost check reads the
 fix on this host. Nothing is switched to `external` by this ticket.
+
+## Resolution
+gist: relais on this Mac is now 0.129.0 (x86_64 release binary, checksum-verified, installed at /usr/local/bin/relais).
+
+The Mac is x86_64. Downloaded `greenlift-0.129.0-x86_64-apple-darwin.tar.gz` from the
+v0.129.0 release, checked it against `SHA256SUMS`, and replaced `/usr/local/bin/relais`
+(was `relais 0.125.0+fabric.1`; backup kept at `/tmp/relais-dl.PNpISM/relais-0.125.0.bak`).
+`relais --version` now prints `greenlift 0.129.0`. Nothing was switched to `external`.
