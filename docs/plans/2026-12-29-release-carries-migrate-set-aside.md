@@ -41,7 +41,7 @@ verification succeeds, with nothing changed on this machine.
 
 ## Phases
 
-- [ ] Phase 1 — the release commit and the runbook:
+- [x] Phase 1 — the release commit and the runbook:
   `changes/migrate-sets-aside-stray-state.md`, `CHANGELOG.md`,
   `Cargo.toml`, `Cargo.lock`, `claude-plugin/.claude-plugin/plugin.json`,
   `docs/programmes/relais-modularise/raw-fabric-this-machine-switches-to-greenlift.md`,
@@ -107,6 +107,24 @@ section has the set-aside entry; `changes/` holds only `.gitkeep`;
 ## Code review
 
 - relais: backend (lang:rust, unix, tui left out: no source file changes, a version string only)
+
+## Verification
+
+| check | expected | observed |
+|---|---|---|
+| `cargo audit -q` | exit 0 | exit 0, no vulnerability line |
+| `cargo build --bin greenlift`, `./target/debug/greenlift --version` | 0.129.0 | `greenlift 0.129.0`; `Cargo.lock` workspace entries at 0.129.0 |
+| `grep -n '^## v0.129.0' CHANGELOG.md` | one heading, set-aside entry | line 11, with the `migrate` set-aside paragraph and the five collected fragments |
+| `ls -a changes` | only `.gitkeep` | only `.gitkeep` |
+| raw-fabric | no `mv ~/.local/state/greenlift`, names `before-migrate` and v0.129.0 | as expected; the dry run, the migrate and the rest are three blocks, each gated on `exit 0` |
+| `relais programme check docs/programmes/relais-modularise` | exit 0 | exit 0 (one warning, on jazzy-copper, unrelated) |
+| commit gate (greengate pre-commit) | pass | 29 checks passed |
+| Phase 2 | after merge | pending: tag, release run, tap, closing follow-up |
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes; fixed: Verification recorded, "do not move it by hand unless" wording, exit 1 resumes.
+- code-review-backend (sonnet): approve-with-changes; fixed: the dry run is its own block, gated before `migrate`.
 
 ## Full reviews (reference)
 
