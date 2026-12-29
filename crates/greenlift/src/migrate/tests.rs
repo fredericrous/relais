@@ -647,3 +647,304 @@ fn refs_moved_through_a_removed_worktree_still_revert() {
 }
 
 mod greenbelay;
+
+/// What a greenlift binary built from the tree leaves in its state
+/// directory when it runs before the migration: a drive pass's empty
+/// locks, and a ledger `doctor` opened, holding only its schema.
+fn stray_state(w: &World) -> PathBuf {
+    let new = w.layout.new_state.clone();
+    std::fs::create_dir_all(new.join("drive")).expect("drive");
+    std::fs::write(new.join("drive/0a380a6b1639-follow-ups.lock"), "").expect("lock");
+    greenlift_ledger::Ledger::open(&new.join(greenlift_core::paths::LEDGER_FILE)).expect("ledger");
+    new
+}
+
+fn aside_of(w: &World, suffix: &str) -> PathBuf {
+    let mut name = w.layout.new_state.as_os_str().to_os_string();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+#[test]
+fn a_stray_greenlift_state_is_set_aside_and_relais_state_moves() {
+    let w = world();
+    stray_state(&w);
+    let aside = aside_of(&w, ".before-migrate");
+    assert!(!has_line(&w.layout, "move that aside first"));
+
+    let (ended, lines) = w.migrate(Mode::DryRun);
+    assert_eq!(ended, Ended::Done, "{:?}", lines.err);
+    assert!(
+        lines
+            .out
+            .iter()
+            .any(|line| line.starts_with("would set aside ")
+                && line.contains(&aside.display().to_string())),
+        "{:?}",
+        lines.out
+    );
+    assert!(!aside.exists());
+
+    let (ended, lines) = w.migrate(Mode::Apply);
+    assert_eq!(ended, Ended::Done, "{:?}", lines.err);
+    assert!(
+        lines
+            .out
+            .iter()
+            .any(|line| line.starts_with("set aside ")
+                && line.contains(&aside.display().to_string())),
+        "{:?}",
+        lines.out
+    );
+    assert!(aside.join("drive/0a380a6b1639-follow-ups.lock").is_file());
+    assert!(steps::is_symlink(&w.layout.old_state));
+    assert!(w.layout.new_state.join("runs/run-1/receipt.json").is_file());
+
+    let (ended, lines) = w.revert(&[], Mode::Apply);
+    assert_eq!(ended, Ended::Done, "{:?}", lines.err);
+    assert!(steps::is_real_dir(&w.layout.old_state));
+    assert!(aside.join("drive").is_dir(), "the aside is left as it is");
+}
+
+#[test]
+fn a_taken_aside_name_is_numbered() {
+    let w = world();
+    stray_state(&w);
+    std::fs::create_dir_all(aside_of(&w, ".before-migrate")).expect("taken");
+    let (ended, lines) = w.migrate(Mode::Apply);
+    assert_eq!(ended, Ended::Done, "{:?}", lines.err);
+    assert!(aside_of(&w, ".before-migrate-2").join("drive").is_dir());
+}
+
+#[test]
+fn a_greenlift_state_holding_more_than_a_stray_run_is_refused() {
+    for spoil in ["lock bytes", "a run row"] {
+        let w = world();
+        let new = stray_state(&w);
+        match spoil {
+            "lock bytes" => {
+                std::fs::write(new.join("drive/0a380a6b1639-follow-ups.lock"), "42").expect("pid")
+            }
+            _ => {
+                let ledger =
+                    rusqlite::Connection::open(new.join(greenlift_core::paths::LEDGER_FILE))
+                        .expect("ledger");
+                // Any table but the schema's counts: a bare row in one of them.
+                ledger
+                    .execute_batch("CREATE TABLE kept (x); INSERT INTO kept VALUES (1);")
+                    .expect("row");
+            }
+        }
+        let (ended, lines) = w.migrate(Mode::Apply);
+        assert_eq!(ended, Ended::Refused, "{spoil}");
+        assert!(
+            lines.err.iter().any(|line| line.contains("move it aside")),
+            "{spoil}: {:?}",
+            lines.err
+        );
+        assert!(steps::is_real_dir(&w.layout.old_state), "{spoil}");
+        assert!(!aside_of(&w, ".before-migrate").exists(), "{spoil}");
+    }
+}
+
+#[test]
+fn a_held_drive_lock_waits_for_its_run() {
+    let w = world();
+    let new = stray_state(&w);
+    let lock = new.join("drive/0a380a6b1639-follow-ups.lock");
+    let _held = greenlift_core::procs::LockFile::try_acquire(&lock)
+        .expect("lock")
+        .expect("free");
+    let (ended, lines) = w.migrate(Mode::Apply);
+    assert_eq!(ended, Ended::Refused);
+    assert!(
+        lines
+            .err
+            .iter()
+            .any(|line| line.contains("a greenlift run still holds") && !line.contains("remove")),
+        "{:?}",
+        lines.err
+    );
+    assert!(steps::is_real_dir(&w.layout.old_state));
+    assert!(!aside_of(&w, ".before-migrate").exists());
+}
+
+/// A stop after the set-aside and before the journal: the next migrate
+/// finds an ordinary machine. A stray state made again after the step was
+/// journalled is set aside on the rerun too.
+#[test]
+fn a_rerun_after_a_stop_around_the_set_aside_migrates() {
+    let w = world();
+    let new = stray_state(&w);
+    std::fs::rename(&new, aside_of(&w, ".before-migrate")).expect("set aside");
+    let (ended, lines) = w.migrate(Mode::Apply);
+    assert_eq!(ended, Ended::Done, "{:?}", lines.err);
+
+    let w = world();
+    stray_state(&w);
+    let mut journal = Journal::default();
+    journal.set("state-dir", EntryState::Intended, None);
+    journal.save(&w.layout.journal).expect("journal");
+    assert!(!has_line(&w.layout, "an old name is back"));
+    let (ended, lines) = w.migrate(Mode::Apply);
+    assert_eq!(ended, Ended::Done, "{:?}", lines.err);
+    assert!(aside_of(&w, ".before-migrate").join("drive").is_dir());
+    assert!(steps::is_symlink(&w.layout.old_state));
+}
+
+#[test]
+fn a_held_lock_is_reported_by_doctor_as_a_wait_not_a_move() {
+    let w = world();
+    let new = stray_state(&w);
+    let lock = new.join("drive/0a380a6b1639-follow-ups.lock");
+    let _held = greenlift_core::procs::LockFile::try_acquire(&lock)
+        .expect("lock")
+        .expect("free");
+    assert!(has_line(&w.layout, "a greenlift run still holds"));
+    assert!(!has_line(&w.layout, "move that aside first"));
+}
+
+#[test]
+fn a_rollback_journal_beside_the_ledger_is_still_scratch() {
+    let w = world();
+    let new = stray_state(&w);
+    std::fs::write(new.join("ledger.sqlite-journal"), "").expect("journal");
+    let (ended, lines) = w.migrate(Mode::Apply);
+    assert_eq!(ended, Ended::Done, "{:?}", lines.err);
+}
+
+/// The recheck before the journal: a run that wrote to the stray state
+/// since the plan fails the step with nothing renamed and nothing journalled.
+#[test]
+fn a_stray_state_spoiled_after_the_plan_fails_before_the_journal() {
+    let w = world();
+    let new = stray_state(&w);
+    std::fs::write(new.join("hook_journal.jsonl"), "").expect("spoil");
+    let mut lines = Lines::default();
+    let set_aside_outcome = set_aside(
+        &w.layout,
+        &Step::StateDir,
+        "greenlift migrate --repo r",
+        &mut lines,
+    );
+    assert!(set_aside_outcome.is_err());
+    assert!(steps::is_real_dir(&new));
+    assert!(!aside_of(&w, ".before-migrate").exists());
+    assert!(!w.layout.journal.exists());
+}
+
+#[test]
+fn a_revert_of_an_unfinished_step_beside_a_stray_state_points_to_migrate() {
+    let w = world();
+    stray_state(&w);
+    let mut journal = Journal::default();
+    journal.set("state-dir", EntryState::Intended, None);
+    journal.save(&w.layout.journal).expect("journal");
+    let (ended, lines) = w.revert(&["state-dir".to_string()], Mode::Apply);
+    assert_eq!(ended, Ended::Refused);
+    assert!(
+        lines
+            .err
+            .iter()
+            .any(|line| line.contains("run `greenlift migrate` to finish the step")),
+        "{:?}",
+        lines.err
+    );
+    assert!(
+        !lines
+            .err
+            .iter()
+            .any(|line| line.contains("ln -s") || line.contains("orchestrator stop")),
+        "{:?}",
+        lines.err
+    );
+    assert!(steps::is_real_dir(&w.layout.old_state));
+    assert!(w.layout.new_state.join("drive").is_dir());
+}
+
+/// The recheck before the journal names a lock a run took since the plan.
+#[test]
+fn a_lock_taken_after_the_plan_fails_the_set_aside_naming_it() {
+    let w = world();
+    let new = stray_state(&w);
+    let lock = new.join("drive/0a380a6b1639-follow-ups.lock");
+    let _held = greenlift_core::procs::LockFile::try_acquire(&lock)
+        .expect("lock")
+        .expect("free");
+    let mut lines = Lines::default();
+    let error = set_aside(
+        &w.layout,
+        &Step::StateDir,
+        "greenlift migrate --repo r",
+        &mut lines,
+    )
+    .expect_err("held");
+    assert!(
+        error.to_string().contains("a greenlift run still holds"),
+        "{error}"
+    );
+    assert!(
+        error.to_string().contains("`greenlift migrate --repo r`"),
+        "{error}"
+    );
+    assert!(steps::is_real_dir(&new));
+    assert!(!w.layout.journal.exists());
+}
+
+#[test]
+fn a_revert_beside_a_held_stray_lock_waits_for_its_run() {
+    let w = world();
+    let new = stray_state(&w);
+    let lock = new.join("drive/0a380a6b1639-follow-ups.lock");
+    let _held = greenlift_core::procs::LockFile::try_acquire(&lock)
+        .expect("lock")
+        .expect("free");
+    let mut journal = Journal::default();
+    journal.set("state-dir", EntryState::Intended, None);
+    journal.save(&w.layout.journal).expect("journal");
+    let (ended, lines) = w.revert(&["state-dir".to_string()], Mode::Apply);
+    assert_eq!(ended, Ended::Refused);
+    assert!(
+        lines
+            .err
+            .iter()
+            .any(|line| line.contains("a greenlift run still holds")
+                && line.contains("greenlift migrate --revert")),
+        "{:?}",
+        lines.err
+    );
+    assert!(
+        !lines
+            .err
+            .iter()
+            .any(|line| line.contains("orchestrator stop")),
+        "{:?}",
+        lines.err
+    );
+    assert!(steps::is_real_dir(&w.layout.old_state));
+    assert!(new.join("drive").is_dir());
+}
+
+#[test]
+fn a_revert_stopped_after_its_move_back_beside_a_stray_state_says_to_move_it() {
+    let w = world();
+    stray_state(&w);
+    let mut journal = Journal::default();
+    journal.set("state-dir", EntryState::RevertIntended, None);
+    journal.save(&w.layout.journal).expect("journal");
+    let (ended, lines) = w.revert(&["state-dir".to_string()], Mode::Apply);
+    assert_eq!(ended, Ended::Refused);
+    assert!(
+        lines
+            .err
+            .iter()
+            .any(|line| line.contains("aside, then run the revert again")),
+        "{:?}",
+        lines.err
+    );
+    assert!(
+        !lines.err.iter().any(|line| line.contains("ln -s")),
+        "{:?}",
+        lines.err
+    );
+}

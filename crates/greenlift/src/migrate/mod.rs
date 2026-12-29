@@ -15,6 +15,7 @@ mod leftovers;
 mod plan;
 mod revert;
 mod steps;
+mod stray;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -363,25 +364,7 @@ fn migrate(
         .join(" ");
     let (planned, refusals) = plan(layout, &journal, repos, &retry, sink);
     if mode == Mode::DryRun {
-        for step in &planned {
-            sink.out(&format!(
-                "would {} {}: {}",
-                verbs(step).0,
-                step.name(),
-                describe(layout, step)
-            ));
-            if let Step::DenyAgents(file) = step {
-                // An unreadable file is among the refusals below.
-                let current = globs::read(file, &layout.home).unwrap_or_default();
-                let recorded = journal
-                    .entry(&step.name())
-                    .map(|entry| entry.values.as_slice())
-                    .unwrap_or_default();
-                for glob in globs::records(recorded, &current) {
-                    sink.out(&globs::change_line(&glob));
-                }
-            }
-        }
+        preview(layout, &journal, &planned, sink);
     }
     if !refusals.is_empty() {
         return refuse(&refusals, sink);
@@ -396,13 +379,15 @@ fn migrate(
     let mut finished = Vec::new();
     for step in planned {
         let name = step.name();
-        let result = intend(layout, &mut journal, &step).and_then(|entry| {
-            apply(layout, &step, &entry)?;
-            journal.set(&name, EntryState::Done, None);
-            journal.save(&layout.journal)?;
-            Ok(entry.values)
-        });
-        match result {
+        let step_outcome = set_aside(layout, &step, &retry, sink)
+            .and_then(|()| intend(layout, &mut journal, &step))
+            .and_then(|entry| {
+                apply(layout, &step, &entry)?;
+                journal.set(&name, EntryState::Done, None);
+                journal.save(&layout.journal)?;
+                Ok(entry.values)
+            });
+        match step_outcome {
             Ok(values) => {
                 let (_, past) = verbs(&step);
                 sink.out(&format!("{past} {name}: {}", describe(layout, &step)));
@@ -422,10 +407,13 @@ fn migrate(
                     }
                 ));
                 sink.err("greenlift migrate: resume with `greenlift migrate`, or undo with `greenlift migrate --revert`");
-                sink.err(&format!(
-                    "greenlift migrate: this step alone: `greenlift migrate --revert {}`",
-                    shell_word(&name)
-                ));
+                // A set-aside that failed left no journal entry to revert.
+                if journal.entry(&name).is_some() {
+                    sink.err(&format!(
+                        "greenlift migrate: this step alone: `greenlift migrate --revert {}`",
+                        shell_word(&name)
+                    ));
+                }
                 return Ended::StepFailed;
             }
         }
@@ -434,6 +422,88 @@ fn migrate(
         sink.out(line);
     }
     Ended::Done
+}
+
+/// Before the state-dir step journals its intent: set aside a greenlift
+/// state directory made before the migration, so a stop or a failure here
+/// leaves no journal entry and a rerun starts from an ordinary machine. A
+/// directory there that is no longer scratch (a run wrote to it since the
+/// plan) fails the step before it is journalled.
+fn set_aside(
+    layout: &Layout,
+    step: &Step,
+    retry: &str,
+    sink: &mut dyn Sink,
+) -> std::io::Result<()> {
+    let new = &layout.new_state;
+    if *step != Step::StateDir
+        || !steps::is_real_dir(&layout.old_state)
+        || std::fs::symlink_metadata(new).is_err()
+    {
+        return Ok(());
+    }
+    match stray::judge(new) {
+        stray::Found::Scratch => {}
+        stray::Found::Held(lock) => {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::WouldBlock,
+                format!(
+                    "a greenlift run still holds {}: let it end, then run `{retry}`",
+                    lock.display()
+                ),
+            ))
+        }
+        stray::Found::Kept => {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                format!(
+                    "{} is no longer only what a greenlift run makes, or cannot be read: move it aside, then run `{retry}`",
+                    new.display()
+                ),
+            ))
+        }
+    }
+    let aside = stray::aside(new);
+    std::fs::rename(new, &aside).map_err(|error| {
+        std::io::Error::new(
+            error.kind(),
+            format!(
+                "setting {} aside to {}: {error}",
+                new.display(),
+                aside.display()
+            ),
+        )
+    })?;
+    sink.out(&stray::line("set aside", new, &aside));
+    Ok(())
+}
+
+/// The dry run's lines: what each planned step would do.
+fn preview(layout: &Layout, journal: &Journal, planned: &[Step], sink: &mut dyn Sink) {
+    for step in planned {
+        // The set-aside comes first, as in the apply.
+        if *step == Step::StateDir && stray::sets_aside(layout) {
+            let new = &layout.new_state;
+            sink.out(&stray::line("would set aside", new, &stray::aside(new)));
+        }
+        sink.out(&format!(
+            "would {} {}: {}",
+            verbs(step).0,
+            step.name(),
+            describe(layout, step)
+        ));
+        if let Step::DenyAgents(file) = step {
+            // An unreadable file is among the refusals below.
+            let current = globs::read(file, &layout.home).unwrap_or_default();
+            let recorded = journal
+                .entry(&step.name())
+                .map(|entry| entry.values.as_slice())
+                .unwrap_or_default();
+            for glob in globs::records(recorded, &current) {
+                sink.out(&globs::change_line(&glob));
+            }
+        }
+    }
 }
 
 /// Whether a journalled checkout is known to be gone: `Ok(false)` from the

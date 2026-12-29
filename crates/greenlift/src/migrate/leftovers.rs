@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use super::journal::{EntryState, Journal};
 use super::plan::{dirs, done};
-use super::{globs, refusal, shell_word, steps, Layout, Refusal, Step};
+use super::{globs, refusal, shell_word, steps, stray, Layout, Refusal, Step};
 
 /// The owner-records step of this layout, then each other one the journal
 /// holds: a revert or a rerun finds its directory whatever the environment
@@ -140,6 +140,15 @@ pub(super) fn already_there(step: &Step, old: &Path, new: &Path) -> Refusal {
     refusal(cause, fix)
 }
 
+/// A greenlift state directory the step would set aside, but whose drive
+/// lock a run still holds: nothing is to be moved or removed, only waited for.
+pub(super) fn held_lock(lock: &Path, retry: &str) -> Refusal {
+    refusal(
+        format!("a greenlift run still holds {}", lock.display()),
+        format!("let it end, then run `{retry}`"),
+    )
+}
+
 fn unreadable(file: &Path, error: &std::io::Error) -> Refusal {
     let shown = file.display();
     let repair = if error.kind() == std::io::ErrorKind::NotFound {
@@ -209,12 +218,41 @@ pub(super) fn plan_globs(layout: &Layout, journal: &Journal) -> (Vec<Step>, Vec<
 }
 
 /// What stops a revert of the `chosen` steps before it touches any.
-pub(super) fn revert_refusals(layout: &Layout, chosen: &[Step]) -> Vec<Refusal> {
+pub(super) fn revert_refusals(layout: &Layout, journal: &Journal, chosen: &[Step]) -> Vec<Refusal> {
     let mut refusals = Vec::new();
     for step in chosen {
         if let Some((old, new)) = dirs(layout, step) {
             if steps::is_real_dir(&old) && steps::is_real_dir(&new) {
-                refusals.push(both_directories(&old, &new));
+                // A greenlift state made beside relais's while the step was
+                // unfinished: relais's state is at `old`, and `new` is not
+                // relais's to move back.
+                let state = journal.entry(&step.name()).map(|entry| entry.state);
+                let stray = stray::still_to_set_aside(step, state, &new).is_some();
+                refusals.push(match state {
+                    Some(EntryState::Intended) if stray => refusal(
+                        format!(
+                            "{} was never moved, and {} beside it holds only what a greenlift run made",
+                            old.display(),
+                            new.display()
+                        ),
+                        "run `greenlift migrate` to finish the step",
+                    ),
+                    Some(EntryState::RevertIntended) if stray => refusal(
+                        format!(
+                            "{} is back, and {} beside it holds only what a greenlift run made",
+                            old.display(),
+                            new.display()
+                        ),
+                        format!(
+                            "move {} aside, then run the revert again",
+                            new.display()
+                        ),
+                    ),
+                    Some(
+                        EntryState::Intended | EntryState::RevertIntended | EntryState::Done,
+                    )
+                    | None => both_directories(&old, &new),
+                });
             }
         }
         if let Step::DenyAgents(file) = step {
@@ -224,6 +262,25 @@ pub(super) fn revert_refusals(layout: &Layout, chosen: &[Step]) -> Vec<Refusal> 
         }
     }
     refusals
+}
+
+/// The old directory not migrated yet, and what is beside it: nothing to do
+/// for a scratch greenlift state the step sets aside, a wait for a held one.
+fn not_migrated_dir(step: &Step, old: &Path, new: &Path, stray: Option<stray::SetAside>) -> String {
+    let first = match stray {
+        Some(stray::SetAside::Held(lock)) => {
+            format!("a greenlift run still holds {}; let it end", lock.display())
+        }
+        Some(stray::SetAside::Scratch) => return old.display().to_string(),
+        None if !new.exists() => return old.display().to_string(),
+        None if matches!(step, Step::OwnerRecords(_)) => merge_records(old, new),
+        None => "move that aside first".into(),
+    };
+    format!(
+        "{} (and {} beside it: {first})",
+        old.display(),
+        new.display()
+    )
 }
 
 fn not_migrated(what: &str) -> String {
@@ -266,7 +323,8 @@ pub fn not_ready(layout: &Layout) -> Vec<String> {
             continue;
         }
         let entry = journal.entry(&step.name());
-        if entry.is_some() && steps::is_real_dir(&new) {
+        let stray = stray::still_to_set_aside(&step, entry.map(|e| e.state), &new);
+        if entry.is_some() && steps::is_real_dir(&new) && stray.is_none() {
             lines.push(format!(
                 "an old name is back: {}: {}",
                 old.display(),
@@ -279,20 +337,7 @@ pub fn not_ready(layout: &Layout) -> Vec<String> {
                 move_again(&step)
             ));
         } else if pending {
-            lines.push(not_migrated(&if new.exists() {
-                let first = if matches!(step, Step::OwnerRecords(_)) {
-                    merge_records(&old, &new)
-                } else {
-                    "move that aside first".into()
-                };
-                format!(
-                    "{} (and {} beside it: {first})",
-                    old.display(),
-                    new.display()
-                )
-            } else {
-                old.display().to_string()
-            }));
+            lines.push(not_migrated(&not_migrated_dir(&step, &old, &new, stray)));
         }
     }
     for (file, values) in config_files(layout, &journal) {

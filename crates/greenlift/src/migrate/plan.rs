@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use super::journal::{EntryState, Journal};
-use super::{leftovers, refusal, steps, Layout, Refusal, Sink, Step};
+use super::{leftovers, refusal, steps, stray, Layout, Refusal, Sink, Step};
 
 /// The checkouts whose refs move: every repository the ledger's runs name,
 /// then each one given, one per git common directory, and the refusals
@@ -237,7 +237,7 @@ pub(super) fn plan(
     let mut refusals = Vec::new();
     let mut planned = Vec::new();
     for step in [Step::ConfigDir, Step::StateDir] {
-        let (step, stopped_by) = plan_dir(layout, journal, step);
+        let (step, stopped_by) = plan_dir(layout, journal, step, retry);
         planned.extend(step);
         refusals.extend(stopped_by);
     }
@@ -332,7 +332,7 @@ pub(super) fn plan(
         planned.push(Step::Launchd);
     }
     for step in leftovers::owner_steps(layout, journal) {
-        let (step, stopped_by) = plan_dir(layout, journal, step);
+        let (step, stopped_by) = plan_dir(layout, journal, step, retry);
         planned.extend(step);
         refusals.extend(stopped_by);
     }
@@ -361,13 +361,29 @@ pub(super) fn dirs(layout: &Layout, step: &Step) -> Option<(PathBuf, PathBuf)> {
 
 /// The step that moves one directory, when there is one to take, and what
 /// stops it.
-fn plan_dir(layout: &Layout, journal: &Journal, step: Step) -> (Option<Step>, Option<Refusal>) {
+fn plan_dir(
+    layout: &Layout,
+    journal: &Journal,
+    step: Step,
+    retry: &str,
+) -> (Option<Step>, Option<Refusal>) {
     let Some((old, new)) = dirs(layout, &step) else {
         return (None, None);
     };
     let journalled = journal.entry(&step.name()).is_some();
     let back = steps::is_real_dir(&old);
-    let again = if journalled && back && steps::is_real_dir(&new) {
+    // A greenlift state directory made before the migration, beside relais's
+    // own: scratch is set aside by the step, a held one waits for its run.
+    let state = journal.entry(&step.name()).map(|entry| entry.state);
+    let stray = (back && steps::is_real_dir(&new))
+        .then(|| stray::still_to_set_aside(&step, state, &new))
+        .flatten();
+    let held = match &stray {
+        Some(stray::SetAside::Held(lock)) => Some(leftovers::held_lock(lock, retry)),
+        Some(stray::SetAside::Scratch) | None => None,
+    };
+    let stray_in_place = stray.is_some();
+    let again = if journalled && back && steps::is_real_dir(&new) && !stray_in_place {
         Some(leftovers::both_directories(&old, &new))
     } else if back && done(journal, &step) {
         Some(leftovers::moved_back(&old, &step))
@@ -377,7 +393,7 @@ fn plan_dir(layout: &Layout, journal: &Journal, step: Step) -> (Option<Step>, Op
     if done(journal, &step) || (!back && !journalled) {
         return (None, again);
     }
-    let in_the_way = (!journalled && (new.exists() || steps::is_symlink(&new)))
+    let in_the_way = (!journalled && !stray_in_place && (new.exists() || steps::is_symlink(&new)))
         .then(|| leftovers::already_there(&step, &old, &new));
     // The step's name carries this directory: a lossy one would name another.
     let unnamable = matches!(&step, Step::OwnerRecords(dir) if dir.to_str().is_none()).then(|| {
@@ -386,5 +402,5 @@ fn plan_dir(layout: &Layout, journal: &Journal, step: Step) -> (Option<Step>, Op
             "point `CLAUDE_CONFIG_DIR` at a UTF-8 path",
         )
     });
-    (Some(step), unnamable.or(again).or(in_the_way))
+    (Some(step), unnamable.or(held).or(again).or(in_the_way))
 }
