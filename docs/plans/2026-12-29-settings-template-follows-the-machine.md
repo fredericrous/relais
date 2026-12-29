@@ -104,6 +104,7 @@ following it would still find a directory.
 
 - dotfiles: approve-with-changes (opus, 30k, 32 s), no defect in the template;
   its two findings, results not recorded and phase 1 unticked, are fixed.
+- relais: approve (opus, 91k, 42 s), no findings.
 
 ## Outcome
 
