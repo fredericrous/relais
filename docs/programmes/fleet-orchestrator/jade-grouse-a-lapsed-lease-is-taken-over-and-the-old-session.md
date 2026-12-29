@@ -51,3 +51,4 @@ gist: a lapsed tick lease is taken over once at a higher epoch, and the old sess
   clock), drive/hold/lease-fence/stranded unit tests, the plugin suite (658), and
   a piloted `greenlift native lease-fence` on this Mac (exit 0, no output).
 - Plan: `docs/plans/2026-12-29-lapsed-lease-takeover.md`.
+- Decided: the hand-run `launch` is fenced too (decided-by: agent (ADR-0080)).
