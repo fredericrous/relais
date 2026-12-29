@@ -192,6 +192,14 @@ met: the build time after a one-line edit, and the size of the largest file.
   (the dotfiles settings template still writes `relais hook`) and
   [deep-prism](deep-prism-find-what-writes-greenlift-state-before-the-migr.md)
   (something writes `~/.local/state/greenlift` before the migration).
+- Folded from [direct-ibis](direct-ibis-dotfiles-settings-template-picks-relais-or-green.md)
+  (PR #1591, merged 2026-12-29): fredericrous/dotfiles#87 makes the settings
+  template pick relais or greenlift by the `lstat` test; `chezmoi apply` was not
+  run. Filed from its answer: [dotted-hare](dotted-hare-raw-fabric-runbook-continues-past-install-exit-1.md)
+  (raw-fabric's runbook must continue past `greenlift install`'s exit 13 on the
+  unsorted live `settings.json`), now in raw-fabric's `blocked_by`, and follow-ups
+  [sober-dish](../follow-ups/sober-dish-repair-red-main-gated-worker-budget-test-on-ubun.md)
+  (red `main` since 7c497ec, a budgets test on ubuntu).
 - windy-kelp is closed (PR #1355): skills 0.39.0 is released with #168, and grh
   0.16.21 pins it for both the skills tarball and `retro-weekly`.
 - Folded from [fluent-coyote](fluent-coyote-this-machine-s-grh-upgrades-to-0-16-21-and-reins.md)
