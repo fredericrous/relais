@@ -298,6 +298,18 @@ pub struct SessionResult {
     pub problem: Option<String>,
 }
 
+/// The [`SessionResult::problem`] of an answer that only lacks its report line.
+const NO_REPORT_LINE: &str = "no DONE or HELD line";
+
+impl SessionResult {
+    /// Whether the session answered: a result of its own that is no error,
+    /// with or without a report line.
+    pub fn answered(&self) -> bool {
+        self.result.is_some()
+            && (self.report.is_some() || self.problem.as_deref() == Some(NO_REPORT_LINE))
+    }
+}
+
 /// Reads Claude Code's `-p --output-format json` result from `bytes`. A
 /// report counts only from a result that is not an error and names
 /// `session`: the last line of `result` that starts with `DONE ` or
@@ -328,7 +340,7 @@ pub fn read_result(bytes: &[u8], session: &str) -> SessionResult {
     };
     let problem = match (problem, &report) {
         (Some(problem), _) => Some(problem),
-        (None, None) => Some("no DONE or HELD line".to_string()),
+        (None, None) => Some(NO_REPORT_LINE.to_string()),
         (None, Some(_)) => None,
     };
     SessionResult {
@@ -791,5 +803,18 @@ the push guards recognise the ticket only by it.",
         assert!(disk_full(b"Error: ENOSPC: no space left on device, write"));
         assert!(disk_full(b"write failed: No space left on device"));
         assert!(!disk_full(b"rate limited"));
+    }
+
+    #[test]
+    fn an_answer_counts_without_a_report_line_but_not_from_an_error_or_another_session() {
+        let read = |is_error: bool, session: &str| {
+            let body = format!(
+                r#"{{"type":"result","is_error":{is_error},"session_id":"{session}","result":"PR 7"}}"#
+            );
+            read_result(body.as_bytes(), "s1").answered()
+        };
+        assert!(read(false, "s1"));
+        assert!(!read(true, "s1"));
+        assert!(!read(false, "s2"));
     }
 }

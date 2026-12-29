@@ -387,11 +387,7 @@ fn cheap_recheck(
     over: bool,
 ) -> Option<Verdict> {
     let id = branch.rsplit('/').next().unwrap_or_default();
-    let id = if is_fold(request.slug, branch) {
-        id.rsplit_once("-fold").map_or(id, |(ticket, _)| ticket)
-    } else {
-        id
-    };
+    let id = fold_ticket(request.slug, branch).unwrap_or(id);
     if !(request.still_candidate)(id) {
         return Some(Verdict::Kept("claimed during the pass".into()));
     }
@@ -421,18 +417,29 @@ fn cheap_recheck(
     }
 }
 
-/// A programme's fold run branch: `prog/<slug>/<x>-fold` or `-fold-<n>`.
-fn is_fold(slug: &str, branch: &str) -> bool {
-    let Some(rest) = branch.strip_prefix(&format!("prog/{slug}/")) else {
-        return false;
-    };
-    let Some((_, tail)) = rest.rsplit_once("-fold") else {
-        return false;
-    };
-    tail.is_empty()
-        || tail
-            .strip_prefix('-')
-            .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+/// The ticket of a programme's fold run branch, `prog/<slug>/<x>-fold` or
+/// `-fold-<n>`: `<x>` without the 8-hex session part a drive's fold brief adds
+/// (`<ticket>-<session8>-fold`). `None` for any other branch.
+fn fold_ticket<'a>(slug: &str, branch: &'a str) -> Option<&'a str> {
+    let rest = branch
+        .strip_prefix("prog/")?
+        .strip_prefix(slug)?
+        .strip_prefix('/')?;
+    let (stem, tail) = rest.rsplit_once("-fold")?;
+    let numbered = tail
+        .strip_prefix('-')
+        .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
+    if !(tail.is_empty() || numbered) {
+        return None;
+    }
+    Some(match stem.rsplit_once('-') {
+        Some((ticket, session))
+            if session.len() == 8 && session.chars().all(|c| c.is_ascii_hexdigit()) =>
+        {
+            ticket
+        }
+        _ => stem,
+    })
 }
 
 /// The remote-tracking base, `origin/HEAD`'s target, else `origin/main`.
@@ -481,14 +488,12 @@ fn decide(
     if let Some(verdict) = common_gates_skipping(runner, wt, table, junk_path) {
         return verdict;
     }
-    let fold = request.events_idle && is_fold(request.slug, branch);
-    if fold {
-        // The ticket a fold belongs to must not run or hold a claim.
-        let ticket = id.rsplit_once("-fold").map_or(id, |(ticket, _)| ticket);
-        if !(request.still_candidate)(ticket) {
-            return Verdict::Kept("its ticket runs or is claimed".into());
-        }
+    let fold_of = fold_ticket(request.slug, branch).filter(|_| request.events_idle);
+    // The ticket a fold belongs to must not run or hold a claim.
+    if fold_of.is_some_and(|ticket| !(request.still_candidate)(ticket)) {
+        return Verdict::Kept("its ticket runs or is claimed".into());
     }
+    let fold = fold_of.is_some();
     let over = fold || request.ended.contains(id);
     if !over {
         if let Some(verdict) = session_seen(request, wt) {
@@ -544,7 +549,7 @@ fn decide(
 fn select(request: &Request<'_>, listed: &[Worktree]) -> Vec<(String, Worktree)> {
     owned_by(listed, request.slug)
         .filter(|(id, branch, _)| {
-            let fold = request.events_idle && is_fold(request.slug, branch);
+            let fold = request.events_idle && fold_ticket(request.slug, branch).is_some();
             fold || request.candidates.contains(*id)
         })
         .map(|(_, branch, wt)| (branch.to_string(), wt.clone()))

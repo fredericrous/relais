@@ -749,6 +749,7 @@ mod tests {
             truncated: false,
             preview_without_plan: None,
             anchored: false,
+            earlier: None,
         };
         let text = brief(&event, Path::new("/w/greenlift"), "p", "f.md", "s", &said);
         for needle in [

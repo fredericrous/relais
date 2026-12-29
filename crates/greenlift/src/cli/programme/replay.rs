@@ -114,6 +114,7 @@ fn replay_brief(
             truncated: drive::answer_truncated(recorded.answer),
             preview_without_plan: None,
             anchored: goal_anchor.is_some(),
+            earlier: None,
         },
     )
 }
