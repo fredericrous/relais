@@ -51,4 +51,6 @@ The job is red again since 512088582 (PR #1614), from the logs of the runs on
 expected `/`. The test now joins and quotes as the line does. The mutation that
 drops the quoting fails it on unix. The Windows conclusion is read on the
 push-to-main run after merge (a PR run skips that job).
+Left open: the `git --git-dir=` command `origins_line` prints keeps POSIX
+single quotes, which `cmd.exe` passes through to git.
 Plan: docs/plans/2026-12-29-repair-windows-origins-line.md.

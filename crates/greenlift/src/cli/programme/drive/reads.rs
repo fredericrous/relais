@@ -273,6 +273,14 @@ mod tests {
         // Joined as the line joins it: Windows adds a `\`, which gets quoted.
         let git_dir =
             |checkout: &str| shell_quote(&Path::new(checkout).join(".git").display().to_string());
+        // Pinned, so a fault shared with production does not pass unseen.
+        let (plain, spaced) = if cfg!(windows) {
+            (r"'/r/h1\.git'", r"'/r/a b\.git'")
+        } else {
+            ("/r/h1/.git", "'/r/a b/.git'")
+        };
+        assert_eq!(git_dir("/r/h1"), plain);
+        assert_eq!(git_dir("/r/a b"), spaced);
         assert_eq!(origins_line(wall, &[], &[]), None);
         assert_eq!(
             origins_line(wall, &paths(&["h1"]), &paths(&["a b", "c", "d", "e"])).as_deref(),
