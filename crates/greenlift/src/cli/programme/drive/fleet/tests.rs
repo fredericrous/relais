@@ -444,6 +444,40 @@ fn a_session_that_ended_before_its_renewal_is_released() {
     assert_eq!(mac.scene.row("t1").expect("a row").hold, None);
 }
 
+/// The session ended while its hold lapsed, with no claim file left: the
+/// pass still gives the hold back, or a peer would take the ticket over and
+/// redo its work.
+#[test]
+fn an_ended_session_whose_hold_lapsed_without_a_claim_file_is_released() {
+    let fake = FakeState::new();
+    let mac = Node::new(&fake, "mac", HostKind::Mac, &["t1"]);
+    mac.scene.launched("t1", "mac", "s1");
+    release_claim(&mac.site(), "t1", "s1", RowChange::Keep, now_unix());
+    let listed = Calls {
+        launches: json!([{"ticket": "t1", "session": "s1", "state": "running"}]).to_string(),
+        ..Calls::default()
+    };
+    let fleet = mac.fleet();
+    mac.scene.pass(&fleet, &listed, &["t1"], |pass| {
+        pass.read_launches().expect("reads");
+    });
+    assert!(
+        mac.scene.row("t1").expect("a row").hold.is_some(),
+        "renewed"
+    );
+    fake.advance(LAPSE_SECS);
+
+    mac.sessions
+        .borrow_mut()
+        .push(("t1".to_string(), "s1".to_string(), true));
+    let fleet = mac.fleet();
+    mac.scene.pass(&fleet, &mac, &["t1"], |pass| {
+        pass.read_launches().expect("reads");
+        assert!(!pass.running.contains("t1"), "no longer held");
+    });
+    assert_eq!(mac.scene.row("t1").expect("a row").hold, None);
+}
+
 #[test]
 fn an_unread_primary_folds_nothing() {
     let scene = Scene::new("fold");
@@ -563,10 +597,12 @@ fn a_lease_lost_to_another_nodes_session_names_that_node() {
 }
 
 /// A process of this node, recorded as session `s1`'s launch of `t1`.
+#[cfg(unix)]
 struct OwnProcess {
     child: std::process::Child,
 }
 
+#[cfg(unix)]
 impl OwnProcess {
     fn record(scene: &Scene) -> Self {
         let child = std::process::Command::new("sleep")
@@ -613,14 +649,16 @@ impl OwnProcess {
     }
 }
 
+#[cfg(unix)]
 impl Drop for OwnProcess {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        let _ = self.child.kill(); // it may have ended already: SIGTERM is the test
+        let _ = self.child.wait(); // reaped so that no zombie outlives the test
     }
 }
 
 /// [`renewing_tick`] on a fleet whose processes have `terminal`.
+#[cfg(unix)]
 fn fencing_tick(scene: &Scene, terminal: fn(u32) -> Option<bool>) -> Vec<String> {
     let greenlift = Calls {
         launches: json!([{"ticket": "t1", "session": "s1", "state": "running"}]).to_string(),
@@ -634,6 +672,7 @@ fn fencing_tick(scene: &Scene, terminal: fn(u32) -> Option<bool>) -> Vec<String>
     said(&fleet)
 }
 
+#[cfg(unix)]
 #[test]
 fn a_lost_session_with_a_live_process_is_stopped_once_and_its_report_refused() {
     let scene = Scene::new("fence");
@@ -676,6 +715,7 @@ fn a_lost_session_with_a_live_process_is_stopped_once_and_its_report_refused() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn a_lost_session_with_a_terminal_is_warned_once_and_left_running() {
     let scene = Scene::new("fence-tty");
@@ -683,7 +723,8 @@ fn a_lost_session_with_a_terminal_is_warned_once_and_left_running() {
     scene.launched("t1", "homelab", "peer");
     for terminal in [(|_| Some(true)) as fn(u32) -> Option<bool>, |_| None] {
         let scene_said = fencing_tick(&scene, terminal);
-        let _ = std::fs::remove_file(scene.dir.join("own").join("lease-lost-t1"));
+        // The once-per-holder mark goes, so the next terminal is said too.
+        std::fs::remove_file(scene.dir.join("own").join("lease-lost-t1")).expect("the mark");
         assert_eq!(
             scene_said,
             [
@@ -699,6 +740,7 @@ fn a_lost_session_with_a_terminal_is_warned_once_and_left_running() {
     assert!(!scene.dir.join("own").join("fenced-s1").exists());
 }
 
+#[cfg(unix)]
 #[test]
 fn an_unwritable_fence_marker_sends_no_signal() {
     let scene = Scene::new("fence-ro");
@@ -1423,7 +1465,14 @@ fn failed_give_backs_do_not_postpone_the_lapse() {
     }
     mac.scene.fake.advance(LAPSE_SECS);
     let (after, _) = mac.tick_seeing(after_end);
-    assert_eq!(after.lines, Vec::<String>::new());
+    // The lapsed hold is still the ended session's: the pass tries to give it
+    // back, says it could not, and makes the event, since the hold is no
+    // longer live.
+    assert_eq!(after.lines.len(), 1, "{after:?}");
+    assert!(
+        after.lines[0].starts_with("could not release t1: "),
+        "{after:?}"
+    );
     assert_eq!(after.events, 1);
     assert_eq!(expiry(&mac), Some(first), "not revived");
     assert_eq!(mac.sessions.borrow().len(), 1);

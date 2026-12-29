@@ -161,7 +161,7 @@ step below runs.
   27, lost with a terminal → 28; renewed, claimed, local, no launch record, hand launch
   → 0; an environment error → none of 26-28); the plugin test → the first call runs the
   check; a call 31 min after the last confirmation is denied on 26 and 27, let through
-  on 0, 28, a spawn failure and a timeout; no process runs within the 30 minutes → lease_fence unit tests and the plugin suite (658) pass
+  on 0, 28, a spawn failure and a timeout; no process runs within the 30 minutes → the fence's unit tests pass (lost, terminal, unknown process, hand launch, down, slow); the plugin suite passes, including a denial 31 min after a confirmation and one check shared by parallel calls. The command's own paths (local state, no record) are covered by the piloted run, not a unit test
 - Phase 4: the stranded test of a behind `prog/` branch under a shared primary →
   `NeedsSession`, no land with `--force`; the same branch under `local`, and a
   non-`prog/` branch, → rebased and landed as today → stranded pass tests pass (42), plus FleetHold tests
@@ -188,6 +188,14 @@ ended session left is now open to a peer, so the old drive test that expected
 the peer to leave it was updated; the plugin's two unmatched `tool.call` hooks
 were merged into one (the engine refuses two), the fence taking the session's
 directory from `session.start`. The stranded `held:` wording for a taken-over
-branch was not added: such a branch reads as claimed.
+branch was not added: such a branch reads as claimed. A hand launch is asked
+too (rule 4 says it exits 0): the panel's delta finding carried into
+implementation, so that a hand session without a terminal, taken over after
+8 hours, is denied; one whose process is gone or unknown is only warned, and an
+unread primary lets it go on. decided-by: agent (ADR-0080). After the
+implementation review: an ended session's lapsed hold is given back even with
+no claim file; a fence marker holds the stranded branch only while its session
+is the ticket's latest launch here; the marker is written whole and dropped
+when the signal fails; the plugin's check runs once per session at a time.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,lang:typescript,tui,unix body-sha=ab91a9fa96a7 -->

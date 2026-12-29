@@ -484,12 +484,17 @@ impl Pass<'_> {
     /// the session ended took it again, and no claim file may be left to name
     /// it.
     pub(super) fn holds_row(&self, id: &str, session: &str) -> bool {
-        self.has_live_hold(id)
-            && self
-                .fleet_rows
-                .row(id)
-                .and_then(|row| row.hold.as_ref())
-                .is_some_and(|hold| hold.holder == self.holder_of(session))
+        self.has_live_hold(id) && self.hold_is(id, session)
+    }
+
+    /// Whether the row's hold, live or lapsed, is `session`'s. An ended
+    /// session's lapsed hold is given back too, or a peer would take the
+    /// ticket over and redo finished work (ADR-0122, jade-grouse).
+    pub(super) fn hold_is(&self, id: &str, session: &str) -> bool {
+        self.fleet_rows
+            .row(id)
+            .and_then(|row| row.hold.as_ref())
+            .is_some_and(|hold| hold.holder == self.holder_of(session))
     }
 
     /// Who the primary knows as holding `session`'s tickets.
@@ -881,14 +886,11 @@ impl Pass<'_> {
             Some(node) => format!("next: on {node}, greenlift programme drive {slug}"),
             None => "next: greenlift programme holders".to_string(),
         };
-        if self.dry_run {
-            self.fleet.say(format!(
-                "greenlift: lease lost {slug} {id}: would stop {session} (pid {pid}); {holder} holds the ticket"
-            ));
-            return Fence::Stopped;
-        }
+        // Written whole or not at all: a torn marker would hold nothing.
+        let partial = self.own_dir.join(format!(".fenced-{session}.partial"));
         let written = std::fs::create_dir_all(&self.own_dir)
-            .and_then(|()| std::fs::write(&marker, format!("{id}\n{holder}\n")));
+            .and_then(|()| std::fs::write(&partial, format!("{id}\n{holder}\n")))
+            .and_then(|()| std::fs::rename(&partial, &marker));
         if let Err(error) = written {
             return Fence::Warned(format!(
                 "greenlift: lease lost {slug} {id}: {session} was not stopped; its fence marker could not be written: {error}"
@@ -898,9 +900,18 @@ impl Pass<'_> {
             Ok(()) => self.fleet.say(format!(
                 "greenlift: lease lost {slug} {id}: stopped {session} (pid {pid}); {holder} holds the ticket"
             )),
-            Err(error) => self.fleet.say(format!(
-                "greenlift: lease lost {slug} {id}: could not stop {session} (pid {pid}): {error}"
-            )),
+            Err(error) => {
+                // No marker without the signal: the next pass tries again.
+                if let Err(kept) = std::fs::remove_file(&marker) {
+                    self.fleet.say(format!(
+                        "greenlift: warning: could not drop {}: {kept}",
+                        marker.display()
+                    ));
+                }
+                return Fence::Warned(format!(
+                    "greenlift: lease lost {slug} {id}: could not stop {session} (pid {pid}): {error}"
+                ));
+            }
         }
         self.fleet.say(next);
         Fence::Stopped

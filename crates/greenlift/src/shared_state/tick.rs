@@ -585,8 +585,8 @@ pub enum RowChange {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Release {
     NodeDecides,
-    /// The row's holder is not the session, or its hold had lapsed and
-    /// nothing was to be written: nothing was changed.
+    /// The row's holder is not the session, or its hold lapsed, was taken
+    /// and nothing was to be written: nothing was changed.
     NotHeld,
     /// The change is written and the hold given back; under a task scope the
     /// hold stays with the task.
@@ -596,8 +596,10 @@ pub enum Release {
 /// Give back the lease `session` holds on the ticket, after `change`. A
 /// change that cannot be written keeps the hold, which ends by itself, so
 /// that a later pass still finds the session on the row and writes it. With
-/// [`RowChange::Keep`] the hold is not resumed first, so a release that fails
-/// never extends it.
+/// [`RowChange::Keep`] a live hold is not resumed first, so a release that
+/// fails never extends it; a lapsed hold nobody took is resumed and then
+/// given back, so a peer does not take the ended session's ticket over, and
+/// a give-back that fails after that resume leaves it held for one more TTL.
 pub fn release(
     state: &dyn SharedState,
     ticket: &TicketRef,

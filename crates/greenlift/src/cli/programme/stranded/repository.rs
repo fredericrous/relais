@@ -179,36 +179,41 @@ impl FleetHold {
         if let Some(seen) = self.seen.borrow().get(branch) {
             return *seen;
         }
-        let dir = greenlift_programme::programme::drive::programme_dir(
-            &self.state_dir,
-            &self.repo_key,
-            slug,
-        );
-        let held = if fenced_here(&dir, id) {
-            Some(true)
-        } else {
-            match &self.primary {
+        let held = match fenced_here(&self.state_dir, &self.repo_key, slug, id) {
+            Some(false) => match &self.primary {
                 Ok(None) => Some(false),
                 Err(_) => None,
                 Ok(Some(primary)) => taken_elsewhere(primary, slug, id),
-            }
+            },
+            fenced => fenced,
         };
         self.seen.borrow_mut().insert(branch.to_string(), held);
         held
     }
 }
 
-/// Whether a session of ticket `id` was fenced by this node's drive: its
-/// `fenced-<session>` marker names the ticket on its first line.
-fn fenced_here(dir: &Path, id: &str) -> bool {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return false;
+/// Whether the latest launch of ticket `id` on this node is a session its
+/// drive fenced (its `fenced-<session>` marker): a later launch here works
+/// the branch again. `None` when that cannot be read.
+fn fenced_here(state_dir: &Path, repo_key: &str, slug: &str, id: &str) -> Option<bool> {
+    use greenlift_programme::programme::launch::record;
+    let launches = record::read_programme(&record::launches_dir(state_dir), repo_key, slug).ok()?;
+    let Some(latest) = launches
+        .records
+        .iter()
+        .rev()
+        .find(|launch| launch.ticket == id)
+    else {
+        // An unreadable record may be this ticket's latest launch.
+        return launches.skipped.is_empty().then_some(false);
     };
-    entries.flatten().any(|entry| {
-        entry.file_name().to_string_lossy().starts_with("fenced-")
-            && std::fs::read_to_string(entry.path())
-                .is_ok_and(|text| text.lines().next() == Some(id))
-    })
+    let marker = greenlift_programme::programme::drive::programme_dir(state_dir, repo_key, slug)
+        .join(format!("fenced-{}", latest.session));
+    match std::fs::symlink_metadata(&marker) {
+        Ok(_) => Some(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(false),
+        Err(_) => None,
+    }
 }
 
 /// Whether the ticket's row names another node's session; `None` when the
@@ -576,16 +581,43 @@ mod tests {
     }
 
     #[test]
-    fn a_branch_whose_session_was_fenced_here_is_held_after_the_release() {
+    fn a_branch_whose_latest_session_was_fenced_here_is_held_after_the_release() {
+        use greenlift_programme::programme::launch::record;
         let dir = greenlift_core::test_support::short_temp_dir("stranded-fenced");
+        let launch = |session: &str, at: i64| record::LaunchRecord {
+            version: 1,
+            repo: "alpha".into(),
+            repo_key: "path-key".into(),
+            slug: "p".into(),
+            ticket: "t1".into(),
+            session: session.into(),
+            driver: "d".into(),
+            pid: None,
+            started: None,
+            launcher_pid: None,
+            launched_at: at,
+            actor: false,
+            resume: None,
+            heartbeat: None,
+            claimed_at: None,
+            cluster: false,
+            charged: Vec::new(),
+            by_tick: true,
+        };
+        let launches = record::launches_dir(&dir);
+        record::write(&launches, &launch("aa01", 100)).expect("record");
         let own = greenlift_programme::programme::drive::programme_dir(&dir, "path-key", "p");
         std::fs::create_dir_all(&own).expect("dir");
-        std::fs::write(own.join("fenced-s1"), "t1\nhomelab\n").expect("marker");
+        std::fs::write(own.join("fenced-aa01"), "t1\nhomelab\n").expect("marker");
         let local = hold(&dir, Ok(None));
         assert_eq!(local.holds("prog/p/t1"), Some(true));
         assert_eq!(local.holds("prog/p/t2"), Some(false));
         assert_eq!(local.holds("feature"), Some(false));
         assert!(!local.shared_primary());
+
+        // The ticket came back here: its new session's branch is free again.
+        record::write(&launches, &launch("aa02", 200)).expect("record");
+        assert_eq!(hold(&dir, Ok(None)).holds("prog/p/t1"), Some(false));
     }
 
     #[test]

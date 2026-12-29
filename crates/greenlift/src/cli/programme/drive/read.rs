@@ -124,7 +124,8 @@ impl Pass<'_> {
             // itself (t58).
             let unstarted = row.never_started() && self.open.contains(&row.ticket) && !covered;
             let held_on_primary = self.holds_row(&row.ticket, &row.session);
-            if (row.claim_held || held_on_primary) && !self.dry_run && !unstarted {
+            let lapsed_here = !held_on_primary && self.hold_is(&row.ticket, &row.session);
+            if (row.claim_held || held_on_primary || lapsed_here) && !self.dry_run && !unstarted {
                 let released = self.release(&row.ticket, &row.session);
                 if held_on_primary {
                     if !released {

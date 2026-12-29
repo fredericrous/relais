@@ -29,15 +29,37 @@ const exit = (exitCode: number, stderr = '') => async () => ({ exitCode, stdout:
 
 test('the first call asks, and a confirmed lease asks nothing for 30 minutes', async () => {
   const fence = leaseFence()
-  const w = world(exit(0))
-  expect(await fence.check(w.fx, CWD)).toBeUndefined()
-  expect(w.runs).toEqual([['greenlift', 'native', 'lease-fence', '--session', SESSION, '--cwd', '/w/repo-wt-t1']])
-  w.advance(CONFIRM_MS - 1000)
-  expect(await fence.check(w.fx, CWD)).toBeUndefined()
-  expect(w.runs.length).toBe(1)
-  w.advance(2000)
-  await fence.check(w.fx, CWD)
-  expect(w.runs.length).toBe(2)
+  const scene = world(exit(0))
+  expect(await fence.check(scene.fx, CWD)).toBeUndefined()
+  expect(scene.runs).toEqual([['greenlift', 'native', 'lease-fence', '--session', SESSION, '--cwd', '/w/repo-wt-t1']])
+  scene.advance(CONFIRM_MS - 1000)
+  expect(await fence.check(scene.fx, CWD)).toBeUndefined()
+  expect(scene.runs.length).toBe(1)
+  scene.advance(2000)
+  await fence.check(scene.fx, CWD)
+  expect(scene.runs.length).toBe(2)
+})
+
+test('a call 31 minutes after the last confirmation is asked again and denied on a lost lease', async () => {
+  const fence = leaseFence()
+  let answer = exit(0)
+  const scene = world(() => answer())
+  expect(await fence.check(scene.fx, CWD)).toBeUndefined()
+  scene.advance(31 * 60 * 1000)
+  answer = exit(26, LOST)
+  expect(await fence.check(scene.fx, CWD)).toEqual({
+    deny: 'lease lost: t1 is held by s2; this session must stop working on it',
+  })
+  expect(scene.runs.length).toBe(2)
+})
+
+test('calls made while a check runs share it: one process, one toast', async () => {
+  const fence = leaseFence()
+  const scene = world(exit(28, 'greenlift: lease lost: t1 is held by s2; this session has or may have a terminal, so it was not stopped\n'))
+  const answers = await Promise.all([fence.check(scene.fx, CWD), fence.check(scene.fx, CWD), fence.check(scene.fx, CWD)])
+  expect(answers).toEqual([undefined, undefined, undefined])
+  expect(scene.runs.length).toBe(1)
+  expect(scene.toasts.length).toBe(1)
 })
 
 test('a lost lease and an unread primary deny the call with the command’s line', async () => {
@@ -58,11 +80,11 @@ test('a lost lease and an unread primary deny the call with the command’s line
 
 test('a lost lease with a terminal is toasted once per 30 minutes and the call runs', async () => {
   const fence = leaseFence()
-  const w = world(exit(28, 'greenlift: lease lost: t1 is held by s2; this session has or may have a terminal, so it was not stopped\n'))
-  expect(await fence.check(w.fx, CWD)).toBeUndefined()
-  expect(await fence.check(w.fx, CWD)).toBeUndefined()
-  expect(w.runs.length).toBe(1)
-  expect(w.toasts).toEqual(['greenlift · lease lost: t1 is held by s2; this session has or may have a terminal, so it was not stopped'])
+  const scene = world(exit(28, 'greenlift: lease lost: t1 is held by s2; this session has or may have a terminal, so it was not stopped\n'))
+  expect(await fence.check(scene.fx, CWD)).toBeUndefined()
+  expect(await fence.check(scene.fx, CWD)).toBeUndefined()
+  expect(scene.runs.length).toBe(1)
+  expect(scene.toasts).toEqual(['greenlift · lease lost: t1 is held by s2; this session has or may have a terminal, so it was not stopped'])
 })
 
 test('a spawn failure, a timeout and any other exit let the call run', async () => {
@@ -81,9 +103,9 @@ test('a spawn failure, a timeout and any other exit let the call run', async () 
 })
 
 test('a session no launch started spawns nothing', async () => {
-  const w = world(exit(26, LOST), null)
-  expect(await leaseFence().check(w.fx, CWD)).toBeUndefined()
-  expect(w.runs).toEqual([])
+  const scene = world(exit(26, LOST), null)
+  expect(await leaseFence().check(scene.fx, CWD)).toBeUndefined()
+  expect(scene.runs).toEqual([])
 })
 
 test('in a launched session, a tool whose own hook answers alone is fenced too', async ($: any, on: any) => {

@@ -84,14 +84,14 @@ impl Node {
     }
 
     /// One pass over the one ticket, as the drive walks it: place, claim,
-    /// hand over. The session launched, if any. `abandon` stops the hand-over
-    /// before it starts, as a launch that fails does.
+    /// hand over. The session launched, if any. [`Launch::Fails`] stops the
+    /// hand-over before it starts, as a launch that fails does.
     fn tick_with(
         &self,
         state: &dyn SharedState,
         pass: u32,
         launched: Launched,
-        abandon: bool,
+        launch: Launch,
     ) -> Option<String> {
         state
             .beat_node(&NodeBeat {
@@ -126,7 +126,7 @@ impl Node {
             return None;
         }
         let ticket = shared();
-        if abandon {
+        if launch == Launch::Fails {
             // The launch failed before its session existed: the claim goes back.
             release(state, &ticket, self.name, &driver, RowChange::Keep).expect("released");
             self.store
@@ -151,12 +151,19 @@ impl Node {
     }
 
     fn tick(&self, state: &dyn SharedState, pass: u32) -> Option<String> {
-        self.tick_with(state, pass, Launched::Tick, false)
+        self.tick_with(state, pass, Launched::Tick, Launch::Starts)
     }
 
     fn renew(&self, state: &dyn SharedState, session: &str) -> Renewal {
         renew(state, &shared(), self.name, session, Launched::Tick).expect("renewal answered")
     }
+}
+
+/// Whether the launch after the claim starts its session.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Launch {
+    Starts,
+    Fails,
 }
 
 fn shared() -> TicketRef {
@@ -214,7 +221,7 @@ fn a_lapsed_tick_lease_is_taken_over_once_and_the_row_names_the_taker() {
         None,
         "the old node does not start it again"
     );
-    let _ = old;
+    assert_ne!(taker, old, "a new session");
 }
 
 #[test]
@@ -256,7 +263,7 @@ fn a_hand_lease_is_kept_for_eight_hours_and_a_refused_peer_leaves_its_hold() {
     let mac = Node::mac("hand");
     let cluster = Node::cluster("hand");
     let old = mac
-        .tick_with(&state, 1, Launched::Hand, false)
+        .tick_with(&state, 1, Launched::Hand, Launch::Starts)
         .expect("started by hand");
     let before = row_at(&state).0.expect("a row");
 
@@ -319,7 +326,10 @@ fn a_takeover_whose_launch_fails_leaves_the_ticket_startable() {
     let old = mac.tick(&state, 1).expect("started");
     state.advance(LEASE_TTL_SECS + 60);
 
-    assert_eq!(cluster.tick_with(&state, 1, Launched::Tick, true), None);
+    assert_eq!(
+        cluster.tick_with(&state, 1, Launched::Tick, Launch::Fails),
+        None
+    );
     let written = record(&state);
     assert_eq!(
         written.session, None,

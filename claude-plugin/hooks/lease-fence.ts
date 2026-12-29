@@ -16,13 +16,13 @@ import type { Fx } from './fx.ts'
 export const CONFIRM_MS = 30 * 60 * 1000
 const CALL_TIMEOUT_MS = 10_000
 
-export const LEASE_LOST = 26
-export const LEASE_UNREAD = 27
-export const LEASE_LOST_WARNED = 28
+const LEASE_LOST = 26
+const LEASE_UNREAD = 27
+const LEASE_LOST_WARNED = 28
 
-export type FenceAnswer = { deny: string } | undefined
+type FenceAnswer = { deny: string } | undefined
 
-export type LeaseFence = {
+type LeaseFence = {
   // `undefined` lets the call run; `{ deny }` refuses it with the line.
   // `cwd` is the session's directory, from its `session.start`.
   check: (fx: Fx, cwd: string | undefined) => Promise<FenceAnswer>
@@ -39,6 +39,9 @@ function lineOf(stderr: unknown, fallback: string): string {
 // module. A loaded module has confirmed nothing, so its first call asks.
 export function leaseFence(): LeaseFence {
   const confirmedAt = new Map<string, number>()
+  // One check per session at a time: calls made while it runs (parallel tool
+  // calls, subagents) take its answer instead of renewing the lease again.
+  const inFlight = new Map<string, Promise<FenceAnswer>>()
 
   async function check(fx: Fx, cwd: string | undefined): Promise<FenceAnswer> {
     try {
@@ -46,11 +49,27 @@ export function leaseFence(): LeaseFence {
       // lease: it carries its id in the environment. Any other spawns nothing.
       const session = await fx.env.launchedSession()
       if (typeof session !== 'string' || session === '') return undefined
+      const running = inFlight.get(session)
+      if (running) return await running
+      const asked = ask(fx, session, cwd)
+      inFlight.set(session, asked)
+      try {
+        return await asked
+      } finally {
+        inFlight.delete(session)
+      }
+    } catch {
+      return undefined
+    }
+  }
+
+  async function ask(fx: Fx, session: string, cwd: string | undefined): Promise<FenceAnswer> {
+    try {
       const now = await fx.clock.now()
       const last = confirmedAt.get(session)
       if (last !== undefined && now - last < CONFIRM_MS) return undefined
       if (typeof cwd !== 'string' || cwd === '') return undefined
-      let call: any
+      let call: { exitCode?: unknown; stderr?: unknown } | undefined
       try {
         call = await fx.process.run(['greenlift', 'native', 'lease-fence', '--session', session, '--cwd', cwd], {
           cwd,
@@ -65,13 +84,13 @@ export function leaseFence(): LeaseFence {
           confirmedAt.set(session, now)
           return undefined
         case LEASE_LOST:
-          return { deny: lineOf(call.stderr, 'lease lost: another holder has this ticket; this session must stop working on it') }
+          return { deny: lineOf(call?.stderr, 'lease lost: another holder has this ticket; this session must stop working on it') }
         case LEASE_UNREAD:
-          return { deny: lineOf(call.stderr, 'lease unconfirmed: the shared state did not answer') }
+          return { deny: lineOf(call?.stderr, 'lease unconfirmed: the shared state did not answer') }
         case LEASE_LOST_WARNED:
           // Warned once per 30 minutes: the person at the terminal decides.
           confirmedAt.set(session, now)
-          fx.ui.toast(`greenlift · ${lineOf(call.stderr, 'lease lost')}`)
+          fx.ui.toast(`greenlift · ${lineOf(call?.stderr, 'lease lost')}`)
           return undefined
         default:
           return undefined

@@ -299,8 +299,10 @@ Diagnostics go to stderr, so `--format json` stays one document.
   the primary cannot take it, one warning says the hold ends by itself; when the
   row was to stop naming the session, it also says the ticket stays with this
   node until this node starts it again. A release that changes nothing on the
-  row does not extend the hold before giving it back, so a failed one does not
-  postpone the lapse, and a lapsed hold is not revived.
+  row does not extend a live hold before giving it back, so a failed one does
+  not postpone the lapse. A lapsed hold nobody took is resumed and then given
+  back, so that a peer does not take an ended session's ticket over; when that
+  give-back fails, the hold lasts one more lease.
 - **Failed cluster start.** The day is written on the row and its session
   cleared before the lease is released, when the launcher cannot be spawned and
   when no actor started; a later pass writes it if that write failed. The

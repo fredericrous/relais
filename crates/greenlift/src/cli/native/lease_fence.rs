@@ -44,8 +44,9 @@ pub(super) struct Asked<'a> {
     pub(super) repo_key: String,
     pub(super) node: String,
     pub(super) deadline: Duration,
-    /// Whether the session's process has a terminal (`None`: unknown).
-    pub(super) terminal: &'a dyn Fn(u32) -> Option<bool>,
+    /// Whether the session's recorded process is the one alive now, and has
+    /// a terminal (`None`: unknown).
+    pub(super) terminal: &'a dyn Fn(&LaunchRecord) -> Option<bool>,
 }
 
 /// The renewal of the session's lease, bounded as a whole by the deadline.
@@ -70,8 +71,14 @@ pub(super) fn fence(state: &Arc<dyn SharedState>, asked: &Asked<'_>) -> Fenced {
         Ok(Ok(Renewal::NodeDecides | Renewal::Renewed | Renewal::Claimed)) => Fenced::go_on(),
         Ok(Ok(Renewal::Lost { holder })) => {
             let holder = holder.label();
-            let terminal = record.pid.and_then(asked.terminal);
-            if terminal == Some(false) || record.pid.is_none() {
+            // A record whose process is gone or unknown says nothing of a
+            // person: a tick launch is denied, a hand launch only warned.
+            let terminal = (asked.terminal)(record);
+            let denied = match terminal {
+                Some(terminal) => !terminal,
+                None => record.by_tick,
+            };
+            if denied {
                 Fenced {
                     outcome: CliOutcome::LeaseLost,
                     line: Some(format!(
@@ -95,6 +102,8 @@ pub(super) fn fence(state: &Arc<dyn SharedState>, asked: &Asked<'_>) -> Fenced {
 }
 
 fn unread(why: &str) -> Fenced {
+    // One line: the plugin shows the last line of stderr.
+    let why = why.split_whitespace().collect::<Vec<_>>().join(" ");
     Fenced {
         outcome: CliOutcome::LeaseUnread,
         line: Some(format!(
@@ -118,14 +127,37 @@ pub(super) fn command(session: &str, cwd: &str) -> Result<CliOutcome, CliError> 
     }
     let state_dir = paths::state_dir().map_err(CliError::Home)?;
     let launches = record::launches_dir(&state_dir);
-    let Some(record) = std::fs::read(record::record_path(&launches, session))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<LaunchRecord>(&bytes).ok())
-    else {
-        return Ok(CliOutcome::Accepted);
+    let path = record::record_path(&launches, session);
+    // No record: a session no launch started holds no ticket lease. A record
+    // that cannot be read is an error, which lets the call run unconfirmed.
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(CliOutcome::Accepted);
+        }
+        Err(cause) => {
+            return Err(CliError::Read {
+                what: "launch record",
+                path,
+                cause,
+            })
+        }
     };
-    let Ok(Some(repo_key)) = shared_repo_key_at(&Gate::new(1), Path::new(cwd)) else {
-        return Ok(CliOutcome::Accepted);
+    let record: LaunchRecord = serde_json::from_slice(&bytes).map_err(|error| CliError::Read {
+        what: "launch record",
+        path: path.clone(),
+        cause: std::io::Error::new(std::io::ErrorKind::InvalidData, error),
+    })?;
+    let repo_key = match shared_repo_key_at(&Gate::new(1), Path::new(cwd)) {
+        Ok(Some(repo_key)) => repo_key,
+        // A repository with no origin the primary keys holds no shared lease.
+        Ok(None) => return Ok(CliOutcome::Accepted),
+        Err(error) => {
+            return Err(CliError::Operational {
+                operation: "native lease-fence",
+                cause: Box::new(error),
+            })
+        }
     };
     let node = crate::cli::programme::hold::node_name(&*state)?;
     let fenced = fence(
@@ -135,7 +167,12 @@ pub(super) fn command(session: &str, cwd: &str) -> Result<CliOutcome, CliError> 
             repo_key,
             node,
             deadline: DEADLINE,
-            terminal: &session_state::has_tty,
+            terminal: &|record: &LaunchRecord| {
+                let pid = record.pid?;
+                greenlift_core::procs::same_process(pid, record.started.as_deref())
+                    .then(|| session_state::has_tty(pid))
+                    .flatten()
+            },
         },
     );
     if let Some(line) = &fenced.line {
@@ -222,14 +259,25 @@ mod tests {
         .expect("handed");
     }
 
+    /// The deadline is long, so a loaded runner still answers; only the
+    /// slow case passes a short one.
     fn ask(state: &Arc<dyn SharedState>, record: &LaunchRecord, terminal: Option<bool>) -> Fenced {
+        ask_within(state, record, terminal, Duration::from_secs(30))
+    }
+
+    fn ask_within(
+        state: &Arc<dyn SharedState>,
+        record: &LaunchRecord,
+        terminal: Option<bool>,
+        deadline: Duration,
+    ) -> Fenced {
         fence(
             state,
             &Asked {
                 record,
                 repo_key: KEY.into(),
                 node: "mac".into(),
-                deadline: Duration::from_millis(500),
+                deadline,
                 terminal: &move |_| terminal,
             },
         )
@@ -268,10 +316,14 @@ mod tests {
             lost.line.as_deref(),
             Some("lease lost: t1 is held by s2; this session must stop working on it")
         );
-        for terminal in [Some(true), None] {
-            let warned = ask(&state, &record("s1", true, Some(1)), terminal);
-            assert_eq!(warned.outcome, CliOutcome::LeaseLostWarned, "{terminal:?}");
-        }
+        let warned = ask(&state, &record("s1", true, Some(1)), Some(true));
+        assert_eq!(warned.outcome, CliOutcome::LeaseLostWarned);
+        // A process gone or unknown shows no person: a tick launch is denied,
+        // a hand launch only warned.
+        let unknown = ask(&state, &record("s1", true, Some(1)), None);
+        assert_eq!(unknown.outcome, CliOutcome::LeaseLost);
+        let hand_unknown = ask(&state, &record("s1", false, None), None);
+        assert_eq!(hand_unknown.outcome, CliOutcome::LeaseLostWarned);
         let hand = ask(&state, &record("s1", false, Some(1)), Some(false));
         assert_eq!(
             hand.outcome,
@@ -293,7 +345,12 @@ mod tests {
         );
         fake.set_degraded(None);
         fake.before_next_resume(|_| std::thread::sleep(Duration::from_secs(2)));
-        let slow = ask(&state, &record("s1", true, Some(1)), Some(false));
+        let slow = ask_within(
+            &state,
+            &record("s1", true, Some(1)),
+            Some(false),
+            Duration::from_millis(500),
+        );
         assert_eq!(slow.outcome, CliOutcome::LeaseUnread, "past the deadline");
     }
 

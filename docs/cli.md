@@ -126,6 +126,18 @@ The lines they add, on stderr:
 | `lease lost <slug> <id>: stopped <session> (pid <pid>); <node> holds the ticket` | this node's session lost its lease to a takeover; it was sent SIGTERM once; `next: on <node>, greenlift programme drive <slug>` |
 | `lease lost <slug> <id>: <session> has or may have a terminal; it was not stopped` | the same, for a session a person may be at; `next: end that session; <node> holds the ticket` |
 | `report of <session> refused: <id> is on <node>; its commits stay unpushed on local branch prog/<slug>/<id>` | a fenced session ended: no event is made of it and its branch is not pushed |
+| `lease lost <slug> <id>: could not stop <session> (pid <pid>): <error>` | the signal failed; the next pass tries again |
+| `lease lost <slug> <id>: <session> was not stopped; its fence marker could not be written: <error>` | no signal is sent without its marker; the next pass tries again |
+
+`greenlift native lease-fence --session <id> --cwd <dir>` is the plugin's check
+before a tool call in a session `programme launch` started. It prints nothing on
+stdout and at most one stderr line: exit 0 when the lease is renewed, the state
+is local, or the session has no launch record; 26 with `lease lost: <id> is held
+by <holder>; this session must stop working on it`; 27 with `lease unconfirmed:
+the shared state did not answer (<why>); this tool call waits until this node
+reaches it` (a tick launch only; a hand launch goes on); 28 when the lease is lost
+and the session has, or may have, a terminal. An unreadable launch record or
+repository key is an ordinary error, which lets the call run unconfirmed.
 
 `<session>` is the first 8 characters of the holder's id, or `task:<scope>` in
 full for a task's hold. With an unread primary `drive` and `tick` exit 3, unless
