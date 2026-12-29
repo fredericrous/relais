@@ -36,6 +36,39 @@ const STALE_QUEUED_SECS: i64 = 60 * 60;
 /// A red held longer than this is said to be stuck, once.
 const STUCK_SECS: i64 = 6 * 60 * 60;
 
+/// Why it stays unknown whether a repair was already made.
+#[derive(Debug)]
+pub(crate) enum RepairLookUpError {
+    /// git did not answer.
+    Git(ProgrammeError),
+    /// `gh` did not list the open pull requests of `owner/name`.
+    Gh {
+        owner: String,
+        name: String,
+        reason: String,
+    },
+}
+
+impl From<ProgrammeError> for RepairLookUpError {
+    fn from(error: ProgrammeError) -> Self {
+        Self::Git(error)
+    }
+}
+
+impl std::fmt::Display for RepairLookUpError {
+    /// One line: `gh`'s stderr may span several.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Git(error) => write!(f, "{error}"),
+            Self::Gh { name, reason, .. } => {
+                let reason: Vec<&str> = reason.split_whitespace().collect();
+                let reason = reason.join(" ");
+                write!(f, "could not list open PRs of {name}: {reason}")
+            }
+        }
+    }
+}
+
 /// Where the pass reads main's CI and where it finds a repair already made.
 pub(crate) trait MainCi {
     /// Main's verdict for the repository checked out at `repo_dir`. With
@@ -45,14 +78,14 @@ pub(crate) trait MainCi {
     /// An open ticket in that repository's `docs/programmes/follow-ups/` on
     /// `origin/<default>` whose text names a red job and the `since` sha9,
     /// else an open PR `#<n>` whose title or body does, else `None`. An
-    /// error means git did not say, which is not `None`.
+    /// error means git or `gh` did not say, which is not `None`.
     fn existing_repair(
         &self,
         gate: &Gate,
         repo_dir: &Path,
         since: &str,
         jobs: &[String],
-    ) -> Result<Option<String>, ProgrammeError>;
+    ) -> Result<Option<String>, RepairLookUpError>;
 
     /// Reads ahead the verdicts of the repositories at `repo_dirs`, so that
     /// [`Self::verdict`] answers without waiting on each in turn. A reader
@@ -215,29 +248,28 @@ impl MainCi for GhMainCi {
         repo_dir: &Path,
         since: &str,
         jobs: &[String],
-    ) -> Result<Option<String>, ProgrammeError> {
+    ) -> Result<Option<String>, RepairLookUpError> {
         let repo = match self.repo_of(gate, repo_dir) {
             Ok(repo) => repo,
             Err(RepoRefError::NotGitHub(_)) => return Ok(None),
-            Err(RepoRefError::Git(error)) => return Err(error),
+            Err(RepoRefError::Git(error)) => return Err(error.into()),
         };
         let since9 = short_sha(since);
         if let Some(id) = open_follow_up(gate, repo_dir, &repo.default_branch, &since9, jobs)? {
             return Ok(Some(id));
         }
-        Ok(match self.source.open_prs(&repo) {
-            Ok(prs) => prs
-                .iter()
-                .find(|pr| names_the_red(&format!("{} {}", pr.title, pr.body), &since9, jobs))
-                .map(|pr| format!("#{}", pr.number)),
-            Err(reason) => {
-                eprintln!(
-                    "greenlift: could not list open PRs of {}: {reason}",
-                    repo.name
-                );
-                None
-            }
-        })
+        let prs = self
+            .source
+            .open_prs(&repo)
+            .map_err(|reason| RepairLookUpError::Gh {
+                owner: repo.owner.clone(),
+                name: repo.name.clone(),
+                reason,
+            })?;
+        Ok(prs
+            .iter()
+            .find(|pr| names_the_red(&format!("{} {}", pr.title, pr.body), &since9, jobs))
+            .map(|pr| format!("#{}", pr.number)))
     }
 
     fn repo_key(&self, gate: &Gate, repo_dir: &Path) -> Result<String, ProgrammeError> {
@@ -491,6 +523,8 @@ mod tests {
         /// Which read a signal arrives in.
         signal_in: Cell<Option<SignalIn>>,
         signalled: Cell<bool>,
+        /// The real reader the repair look-up is handed to, when set.
+        look_up: Option<GhMainCi>,
     }
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -518,6 +552,7 @@ mod tests {
                 key_error: Cell::new(None),
                 signal_in: Cell::new(None),
                 signalled: Cell::new(false),
+                look_up: None,
             }
         }
 
@@ -551,17 +586,20 @@ mod tests {
 
         fn existing_repair(
             &self,
-            _: &Gate,
-            _: &Path,
-            _: &str,
-            _: &[String],
-        ) -> Result<Option<String>, ProgrammeError> {
+            gate: &Gate,
+            repo_dir: &Path,
+            since: &str,
+            jobs: &[String],
+        ) -> Result<Option<String>, RepairLookUpError> {
             self.repair_asks.set(self.repair_asks.get() + 1);
             if self.signal_in.get() == Some(SignalIn::RepairLookUp) {
                 self.signalled.set(true);
             }
+            if let Some(real) = &self.look_up {
+                return real.existing_repair(gate, repo_dir, since, jobs);
+            }
             match self.repair_error.get() {
-                Some(detail) => Err(unanswered(detail)),
+                Some(detail) => Err(unanswered(detail).into()),
                 None => Ok(self.repair.borrow().clone()),
             }
         }
@@ -1408,6 +1446,108 @@ mod tests {
         assert_eq!(harness.ci.repair_asks.get(), 1);
         assert!(done.pending.is_empty());
         assert!(harness.filed().is_none());
+    }
+
+    /// Writes `script` as the `gh` shim of `dir`.
+    #[cfg(unix)]
+    fn gh_shim(dir: &Path, script: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join("gh");
+        std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    /// A harness on a red alpha whose repair look-up is a real reader, with
+    /// `script` as its `gh` and `wall` seconds for each child.
+    #[cfg(unix)]
+    fn harness_listing_with(tag: &str, script: &str, wall: u64) -> Harness {
+        let mut harness = Harness::new(tag, red(&[JOB]));
+        let checkout = harness.state().join("repos/alpha");
+        std::fs::create_dir_all(&checkout).unwrap();
+        for args in [
+            &["init", "-q"][..],
+            &["remote", "add", "origin", "git@github.com:o/r.git"],
+        ] {
+            let status = greenlift_core::git::git_command(&checkout)
+                .args(args)
+                .status()
+                .unwrap();
+            assert!(status.success(), "{args:?}");
+        }
+        let mut real = GhMainCi::in_state(&harness.state(), || false);
+        real.source.program = gh_shim(&harness.state(), script);
+        real.source.timeout = std::time::Duration::from_secs(wall);
+        harness.ci.look_up = Some(real);
+        harness
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unlisted_pr_list_files_nothing_and_the_next_pass_looks_again() {
+        let cases = [
+            (
+                "mr-gh-fail",
+                "printf 'boom\\n   again\\n' >&2\nexit 1",
+                30,
+                "failed: boom again)",
+            ),
+            (
+                "mr-gh-held",
+                "sleep 30 &\necho '[]'",
+                2,
+                "timed out after 2s)",
+            ),
+            (
+                "mr-gh-held-out",
+                "sleep 30 2>/dev/null &",
+                2,
+                "timed out after 2s)",
+            ),
+            ("mr-gh-json", "echo '{'", 30, "unparsable pull request JSON"),
+        ];
+        for (tag, script, wall, reason) in cases {
+            let mut harness = harness_listing_with(tag, script, wall);
+            let started = std::time::Instant::now();
+            let first = harness.pass(&["t1"], false, 0);
+            let took = started.elapsed();
+            assert!(took.as_secs() < 20, "{tag}: {took:?}");
+            assert_eq!(first.held_back, ["t1"], "{tag}");
+            assert!(first.pending.is_empty(), "{tag}: {:?}", first.pending);
+            assert_eq!(harness.filed(), None, "{tag}");
+            let word = "repair not filed (open PRs not listed)\n";
+            assert!(first.summary.contains(word), "{tag}: {}", first.summary);
+            let log = harness.pass_log();
+            let said: Vec<&str> = log
+                .lines()
+                .filter(|line| line.contains("the next pass looks again"))
+                .collect();
+            assert_eq!(said.len(), 1, "{tag}: {log}");
+            let head = "alpha: repair not filed (could not list open PRs of r: ";
+            assert!(said[0].contains(head), "{tag}: {log}");
+            assert!(said[0].contains(reason), "{tag}: {log}");
+            let check = "; the next pass looks again; check: gh pr list --repo o/r --state open";
+            assert!(said[0].ends_with(check), "{tag}: {log}");
+
+            gh_shim(&harness.state(), "echo '[]'");
+            harness.pass(&["t1"], false, 1);
+            harness.pass(&["t1"], false, 2);
+            assert_eq!(harness.queued.len(), 1, "{tag}");
+            assert!(harness.filed().unwrap().starts_with("queued "), "{tag}");
+        }
+    }
+
+    #[test]
+    fn a_signal_in_a_look_up_that_errors_says_interrupted_and_logs_nothing() {
+        let mut harness = Harness::new("mr-signal-error", red(&[JOB]));
+        harness.ci.repair_error.set(Some("timed out"));
+        harness.ci.signal_in.set(Some(SignalIn::RepairLookUp));
+        let done = harness.pass(&["t1"], false, 0);
+        let word = "repair not filed (interrupted)";
+        assert!(done.summary.contains(word), "{}", done.summary);
+        assert!(!harness.pass_log().contains("repair not filed"));
+        assert!(harness.filed().is_none());
+        assert!(done.pending.is_empty());
     }
 
     fn origin_repo(tag: &str, remote: Option<&str>) -> greenlift_core::test_support::TempDir {

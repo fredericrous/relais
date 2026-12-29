@@ -3,7 +3,7 @@
 use super::super::{pass_log, Pass};
 use super::{
     claim_exclusively, outcome_of, read_lines, Filed, Guard, Outcome, RedRepo, RedState,
-    Unparsable, STALE_QUEUED_SECS, STUCK_SECS,
+    RepairLookUpError, Unparsable, STALE_QUEUED_SECS, STUCK_SECS,
 };
 use greenlift_programme::programme::drive::{
     main_red_detail, main_red_key, main_red_prefix, short_sha, Event, EventKind, MainRedNote,
@@ -434,15 +434,22 @@ impl Pass<'_> {
         Ok(self.guard_dir().join(format!("{key}.filed")))
     }
 
-    /// git did not say whether a repair exists, so none is filed and the
-    /// next pass asks again. Returns the summary's repair word.
-    fn repair_unanswered(&self, repo: &str, error: &ProgrammeError) -> String {
+    /// git or `gh` did not say whether a repair exists, so none is filed and
+    /// the next pass asks again. Returns the summary's repair word.
+    fn repair_unanswered(&self, repo: &str, error: &RepairLookUpError) -> String {
+        let (word, check) = match error {
+            RepairLookUpError::Git(_) => ("not filed (git gave no answer)", String::new()),
+            RepairLookUpError::Gh { owner, name, .. } => (
+                "not filed (open PRs not listed)",
+                format!("; check: gh pr list --repo {owner}/{name} --state open"),
+            ),
+        };
         if !(self.interrupted)() {
             self.announce(&format!(
-                "{repo}: repair not filed ({error}); the next pass looks again"
+                "{repo}: repair not filed ({error}); the next pass looks again{check}"
             ));
         }
-        "not filed (git gave no answer)".to_string()
+        word.to_string()
     }
 
     /// How many repair runs for this red ended without a `DONE`.
@@ -558,19 +565,20 @@ impl Pass<'_> {
     ) -> String {
         let path = match self.filed_path(guard, dir) {
             Ok(path) => path,
-            Err(error) => return self.repair_unanswered(repo, &error),
+            Err(error) => return self.repair_unanswered(repo, &error.into()),
         };
         if let Some(found) = self.current_marker(&path, since9) {
             return found.said();
         }
-        let existing = match guard.ci.existing_repair(self.gate, dir, since9, jobs) {
-            Ok(existing) => existing,
-            Err(error) => return self.repair_unanswered(repo, &error),
-        };
-        // A signal ends `gh pr list` too, which reads as "no open PR".
+        let looked_up = guard.ci.existing_repair(self.gate, dir, since9, jobs);
+        // A signal ends git and `gh pr list` too, so what they said is moot.
         if (self.interrupted)() {
             return "not filed (interrupted)".to_string();
         }
+        let existing = match looked_up {
+            Ok(existing) => existing,
+            Err(error) => return self.repair_unanswered(repo, &error),
+        };
         if self.dry_run {
             return existing.unwrap_or_else(|| {
                 self.report

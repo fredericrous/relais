@@ -50,8 +50,8 @@ impl Slots {
         self.held.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// A slot, held until it drops. Every holder's child is killed at its
-    /// timeout; one that exited leaves its slot once its pipes close.
+    /// A slot, held until it drops. Every holder waits for its child and for
+    /// the output it uses under one wall, so the slot is given back by then.
     fn take(&self) -> Slot<'_> {
         let mut held = self.held();
         while *held >= self.limit {
@@ -170,10 +170,12 @@ pub(super) fn add_auth_hint(mut message: String) -> String {
 }
 
 /// Run `program <args>` (named `label` in messages) with stdin from
-/// /dev/null, and kill it once `timeout` passes: `Command::output` cannot
-/// time out. `interrupted` is polled with the child's exit; when it answers
-/// true the child is killed and the call fails with `interrupted`. Returns
-/// its stdout, or why it failed with its stderr folded in.
+/// /dev/null, and wait for its exit and its output under one `timeout`:
+/// `Command::output` cannot time out. A success waits for stdout to end, a
+/// failed exit for stderr: a descendant of the child may hold either open.
+/// `interrupted` is polled during the wait; when it answers true the call fails
+/// with `interrupted`. Returns its stdout, or why it failed with its stderr
+/// folded in.
 pub(crate) fn run_timed(
     program: &Path,
     label: &str,
@@ -204,52 +206,65 @@ pub(crate) fn run_timed(
         })?;
     let stdout = child.stdout.take().map(drain);
     let stderr = child.stderr.take().map(drain);
-    let started = Instant::now();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if interrupted() => {
-                let _ = child.kill(); // already exited between the poll and the kill is fine
-                let _ = child.wait(); // reaping only; the call fails as interrupted either way
-                return Err(format!("{label} {} interrupted", args.join(" ")));
-            }
-            Ok(None) if started.elapsed() >= timeout => {
-                // The readers are left to end when a grandchild closes the pipes.
-                let _ = child.kill(); // already exited between the poll and the kill is fine
-                let _ = child.wait(); // reaping only; the call fails as timed out either way
-                return Err(format!(
-                    "{label} {} timed out after {}s",
-                    args.join(" "),
-                    timeout.as_secs_f32()
-                ));
-            }
-            Ok(None) => thread::sleep(POLL),
-            Err(error) => {
-                let _ = child.kill(); // the wait already failed; the call fails with that error
-                let _ = child.wait(); // reaping only; the call fails with the wait error
-                return Err(format!("{label} could not be waited on: {error}"));
-            }
-        }
-    };
-    let collect = |handle: Option<thread::JoinHandle<std::io::Result<Vec<u8>>>>| {
-        let Some(handle) = handle else {
-            return Ok(String::new());
-        };
-        match handle.join() {
-            Ok(Ok(bytes)) => Ok(String::from_utf8_lossy(&bytes).into_owned()),
-            Ok(Err(error)) => Err(format!("its output could not be read: {error}")),
-            Err(_) => Err("its output reader panicked".to_string()),
-        }
-    };
-    let out = collect(stdout);
-    let err = collect(stderr);
     let command = args.join(" ");
+    let started = Instant::now();
+    let mut exit = None;
+    let status = loop {
+        if exit.is_none() {
+            exit = match child.try_wait() {
+                Ok(exit) => exit,
+                Err(error) => {
+                    let _ = child.kill(); // the wait already failed; the call fails with that error
+                    let _ = child.wait(); // reaping only; the call fails with the wait error
+                    return Err(format!("{label} could not be waited on: {error}"));
+                }
+            };
+        }
+        if let Some(status) = exit {
+            let used = if status.success() { &stdout } else { &stderr };
+            if used.as_ref().is_none_or(thread::JoinHandle::is_finished) {
+                break status;
+            }
+        }
+        if interrupted() {
+            let _ = child.kill(); // already exited between the poll and the kill is fine
+            let _ = child.wait(); // reaping only; the call fails as interrupted either way
+            return Err(format!("{label} {command} interrupted"));
+        }
+        if started.elapsed() >= timeout {
+            // The readers are left to end when a grandchild closes the pipes.
+            let _ = child.kill(); // already exited between the poll and the kill is fine
+            let _ = child.wait(); // reaping only; the call fails at the wall either way
+            return Err(match exit {
+                Some(status) if !status.success() => {
+                    format!("{label} {command} failed: {status}; stderr still open")
+                }
+                _ => format!(
+                    "{label} {command} timed out after {}s",
+                    timeout.as_secs_f32()
+                ),
+            });
+        }
+        thread::sleep(POLL);
+    };
     if status.success() {
-        return out.map_err(|reason| format!("{label} {command}: {reason}"));
+        return collect(stdout).map_err(|reason| format!("{label} {command}: {reason}"));
     }
-    match err {
+    match collect(stderr) {
         Ok(text) => Err(format!("{label} {command} failed: {}", text.trim())),
         Err(reason) => Err(format!("{label} {command} failed; {reason}")),
+    }
+}
+
+/// What a finished reader thread got, as text.
+fn collect(handle: Option<thread::JoinHandle<std::io::Result<Vec<u8>>>>) -> Result<String, String> {
+    let Some(handle) = handle else {
+        return Ok(String::new());
+    };
+    match handle.join() {
+        Ok(Ok(bytes)) => Ok(String::from_utf8_lossy(&bytes).into_owned()),
+        Ok(Err(error)) => Err(format!("its output could not be read: {error}")),
+        Err(_) => Err("its output reader panicked".to_string()),
     }
 }
 
@@ -552,6 +567,67 @@ mod tests {
         let error = gh.completed_runs(&repo()).unwrap_err();
         assert!(started.elapsed() < Duration::from_secs(3), "{error}");
         assert!(error.contains("timed out"), "{error}");
+    }
+
+    /// `run_timed` on a shim of `script` with no signal, and how long it took.
+    fn timed(name: &str, script: &str, wall: u64) -> (Result<String, String>, Duration) {
+        let program = shim(&scratch(name), script);
+        let wall = Duration::from_secs(wall);
+        let started = Instant::now();
+        let answer = run_timed(&program, "gh", None, &[], wall, &|| false);
+        (answer, started.elapsed())
+    }
+
+    #[test]
+    fn a_child_that_leaves_stdout_held_fails_at_the_wall() {
+        let (answer, took) = timed("held-out", "sleep 30 2>/dev/null &\necho '[]'", 2);
+        let error = answer.unwrap_err();
+        assert!(error.contains("timed out after 2s"), "{error}");
+        assert!(took < Duration::from_secs(15), "{took:?}");
+    }
+
+    #[test]
+    fn a_success_with_only_stderr_held_is_an_answer() {
+        let (answer, took) = timed("held-err", "sleep 30 >/dev/null &\necho '[]'", 60);
+        assert_eq!(answer.as_deref(), Ok("[]\n"));
+        assert!(took < Duration::from_secs(15), "{took:?}");
+    }
+
+    #[test]
+    fn a_failed_exit_with_stderr_held_says_the_status() {
+        let (answer, took) = timed("held-failed", "sleep 30 >/dev/null &\nexit 3", 5);
+        let error = answer.unwrap_err();
+        assert!(
+            error.contains("failed: exit status: 3; stderr still open"),
+            "{error}"
+        );
+        assert!(took < Duration::from_secs(20), "{took:?}");
+    }
+
+    #[test]
+    fn a_failed_exit_with_only_stdout_held_reports_stderr() {
+        let script = "sleep 30 2>/dev/null &\necho boom >&2\nexit 3";
+        let (answer, took) = timed("held-failed-out", script, 60);
+        let error = answer.unwrap_err();
+        assert!(error.ends_with("failed: boom"), "{error}");
+        assert!(took < Duration::from_secs(15), "{took:?}");
+    }
+
+    #[test]
+    fn output_completed_by_a_descendant_before_the_wall_is_returned_whole() {
+        let (answer, _) = timed("late-out", "(sleep 1; echo late) &\necho early", 60);
+        assert_eq!(answer.as_deref(), Ok("early\nlate\n"));
+    }
+
+    #[test]
+    fn a_signal_after_the_exit_ends_the_wait_for_held_output() {
+        let program = shim(&scratch("held-signal"), "sleep 30 &");
+        let started = Instant::now();
+        let check = || started.elapsed() > Duration::from_secs(2);
+        let error =
+            run_timed(&program, "gh", None, &[], Duration::from_secs(60), &check).unwrap_err();
+        assert!(started.elapsed() < Duration::from_secs(15), "{error}");
+        assert!(error.contains("interrupted"), "{error}");
     }
 
     #[test]

@@ -103,7 +103,7 @@ impl main_red::MainCi for NoCi {
         _: &Path,
         _: &str,
         _: &[String],
-    ) -> Result<Option<String>, ProgrammeError> {
+    ) -> Result<Option<String>, main_red::RepairLookUpError> {
         panic!("no map is read")
     }
 
