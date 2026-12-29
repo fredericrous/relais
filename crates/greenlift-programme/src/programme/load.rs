@@ -669,6 +669,8 @@ pub fn shared_repo_key_at(gate: &Gate, repo: &Path) -> Result<Option<String>, Pr
         });
     }
     let output = git::run_git_ended(gate, repo, |wall| {
+        #[cfg(test)]
+        let _running = gate.note_spawn(repo, &["remote", "get-url", "origin"])?;
         let mut command = greenlift_core::git::git_command(repo);
         command.args(["remote", "get-url", "origin"]);
         greenlift_core::procs::run_with_timeout(command, wall, None, cancel())

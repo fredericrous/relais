@@ -413,27 +413,27 @@ const TIMED_OUT_ENV: &str = "GREENLIFT_ORIGIN_TIMED_OUT";
 /// The checkouts the shared wall left unread, for a child.
 const NOT_READ_ENV: &str = "GREENLIFT_ORIGIN_NOT_READ";
 
-/// Sets each variable to its list of checkouts, or removes it when the list
-/// is empty, so that a stale value never reaches a child. A path holding the
-/// list separator is left out: the child asks it again.
-fn export_unread(command: &mut Command, unread: &OriginsUnread) {
-    for (name, paths) in [
+/// Each variable with its list of checkouts, or `None` to remove it, so that
+/// a stale value never reaches a child. A path holding the list separator is
+/// left out: the child asks it again.
+fn unread_env(unread: &OriginsUnread) -> [(&'static str, Option<OsString>); 2] {
+    [
         (TIMED_OUT_ENV, &unread.timed_out),
         (NOT_READ_ENV, &unread.not_read),
-    ] {
+    ]
+    .map(|(name, paths)| {
         let listed = paths
             .iter()
             .filter(|path| std::env::join_paths([path]).is_ok());
-        match std::env::join_paths(listed) {
-            Ok(list) if !list.is_empty() => command.env(name, list),
-            _ => command.env_remove(name),
-        };
-    }
+        let list = std::env::join_paths(listed).ok();
+        (name, list.filter(|list| !list.is_empty()))
+    })
 }
 
 /// The checkouts `var` names as unread; none outside a drive pass.
-fn handed_down(in_pass: bool, var: impl Fn(&str) -> Option<OsString>) -> OriginsUnread {
-    if !in_pass {
+fn handed_down(var: impl Fn(&str) -> Option<OsString>) -> OriginsUnread {
+    // Outside a pass the variables are stale: a session may carry them.
+    if var(drive::PASS_ENV).is_none_or(|value| value != "1") {
         return OriginsUnread::default();
     }
     let paths = |name: &str| {
@@ -452,7 +452,7 @@ fn handed_down(in_pass: bool, var: impl Fn(&str) -> Option<OsString>) -> Origins
 /// Seeds a command's gate with what the drive pass that runs it could not
 /// read, so that it asks none of those checkouts again.
 pub(super) fn inherit_unread(gate: &Gate) {
-    gate.inherit_unread(handed_down(drive::in_pass(), |name| std::env::var_os(name)));
+    gate.inherit_unread(handed_down(|name| std::env::var_os(name)));
 }
 
 #[derive(Default)]
@@ -465,7 +465,12 @@ impl SelfExec {
     fn command(&self, exe: &std::path::Path, args: &[String]) -> Command {
         let mut command = pass_command(exe, args);
         let unread = self.origins.get().map(Gate::origins_unread);
-        export_unread(&mut command, &unread.unwrap_or_default());
+        for (name, list) in unread_env(&unread.unwrap_or_default()) {
+            match list {
+                Some(list) => command.env(name, list),
+                None => command.env_remove(name),
+            };
+        }
         command
     }
 }
@@ -473,8 +478,8 @@ impl SelfExec {
 impl Greenlift for SelfExec {
     fn share_origins(&self, gate: &Gate) {
         // Only the reads are asked of it, so its budget is never spent. One
-        // `SelfExec` drives once: a second gate is not taken.
-        let _ = self.origins.set(gate.budgeted(Duration::MAX));
+        // `SelfExec` drives once.
+        let _ = self.origins.set(gate.budgeted(Duration::MAX)); // a second gate is not taken
     }
 
     fn run(&self, args: &[String]) -> std::io::Result<Ran> {
@@ -1008,6 +1013,33 @@ mod tests {
     fn a_ticket_event_grants_that_ticket_and_a_map_event_none() {
         assert_eq!(event_grant("p", Some("t1")).as_deref(), Some("p/t1"));
         assert_eq!(event_grant("p", None), None);
+    }
+
+    #[test]
+    fn a_child_is_told_each_list_and_an_empty_one_is_removed() {
+        let separated = if cfg!(windows) { "/r/a;b" } else { "/r/a:b" };
+        let unread = OriginsUnread {
+            timed_out: Vec::new(),
+            not_read: vec![PathBuf::from("/r/h"), PathBuf::from(separated)],
+        };
+        let [timed_out, not_read] = unread_env(&unread);
+        assert_eq!(timed_out, (TIMED_OUT_ENV, None));
+        // The path holding the separator is left out.
+        assert_eq!(not_read, (NOT_READ_ENV, Some(OsString::from("/r/h"))));
+    }
+
+    #[test]
+    fn unread_checkouts_set_outside_a_pass_are_ignored() {
+        let outside = |name: &str| (name == TIMED_OUT_ENV).then(|| OsString::from("/r/h"));
+        assert_eq!(handed_down(outside), OriginsUnread::default());
+        let inside = |name: &str| {
+            if name == drive::PASS_ENV {
+                Some(OsString::from("1"))
+            } else {
+                outside(name)
+            }
+        };
+        assert_eq!(handed_down(inside).timed_out, [PathBuf::from("/r/h")]);
     }
 
     #[test]
