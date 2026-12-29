@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais-fabric"]
 +++
@@ -29,3 +29,15 @@ reads the line.
 
 ## Resolution
 
+gist: relais-primary's `schema:`, `database:`, `handle:` and `reconnect failed:` lines print the SQLSTATE and message Postgres sent, or the I/O error's own cause.
+
+- **The line.** A failed schema step prints `relais-primary: schema: 23505 <message>`.
+  The server error's detail and hint are never printed: they can quote row values.
+- **No server answer.** The error's words are followed by its source only when that
+  is an I/O error (`Connection refused`): any other source can quote the
+  connection string, so a missing password still reads `invalid configuration`.
+- **Proof.** Three start-up tests in relais-fabric `crates/primary/tests/signals.rs`
+  force each case with the real binary; all three fail with `main`'s `main.rs`.
+- **Live.** relais-fabric #39. Not released: the next relais-fabric release carries it.
+
+Plan: [2026-12-29-schema-line-names-cause](../../plans/2026-12-29-schema-line-names-cause.md).

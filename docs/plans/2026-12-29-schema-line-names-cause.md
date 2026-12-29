@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/gentle-lens-relais-fabric-s-schema-start-up-line-names-the-p
 repos: [relais-fabric, relais]
 adrs: []
@@ -85,5 +85,22 @@ inline match. The `database: {e}` line one step earlier has the same defect
 ## Decision log
 
 - The `database:` line is included: same cause, same helper, one line.
+
+## Outcome
+
+- `cargo test -p relais-primary`: all pass (after the rename commit). `cargo test --workspace` passed
+  as relais run `run-663ba440b58ec-de8a`'s check. `cargo clippy --workspace --all-targets -- -D warnings`
+  and `cargo fmt --all --check`: exit 0.
+- With `main`'s `main.rs`, the three start-up tests failed: `schema: db error`, `database: db error`,
+  `database: error connecting to server`.
+- Built binary on port 1: `relais-primary: database: error connecting to server: Connection refused
+  (os error 61)`, exit 2. A keyword URL with a spaced password: `database: invalid connection string`,
+  exit 2, no part of the password.
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes, then approve. Fixed: `svc` renamed to `service`.
+- backend (sonnet): approve. lang:rust (sonnet): approve-with-changes, then approve.
+- deliberate: `prune` and `expire` keep their own SQLSTATE formatting; the plan leaves them unchanged.
 
 <!-- panel: repos=relais-fabric,relais adds= reviewers=backend,lang:rust,tui,unix body-sha=02d0c6389ca5 -->
