@@ -84,6 +84,7 @@ all of them, so the other reasons are lost.
   `crates/greenlift/src/cli/programme/drive.rs` (`Waiting`),
   `crates/greenlift/src/cli/programme/drive/fleet.rs` (`turn_of` texts),
   `crates/greenlift/src/cli/programme/drive/fleet/tests.rs`,
+  `crates/greenlift/src/cli/programme/drive/cause.rs` (`NOT_STARTED`),
   `features/work-programme-tickets.md` (the Rule "says why they wait"),
   `changes/summary-names-each-wait.md`,
   `docs/programmes/fleet-orchestrator/flat-cradle-the-pass-summary-names-each-wait-reason.md`
@@ -123,9 +124,10 @@ Observed on a `FakeHost` or a `FakeState`; no live pass has printed the line.
 - The per-ticket causes dropped, as before the change → 8 of these tests fail on
   the single reason → observed
 - Command: `cargo test -p greenlift --bin greenlift cli::programme::drive` → all
-  pass, some tests run → observed: 266 passed, after the rebase on a2bf0791bf
-- The repository's whole suite → run by this relais run, whose verification
-  profile judges the branch.
+  pass, some tests run → observed: 276 passed, after the rebase on 4c8e55160a
+- `run-663cc26aaba24-11b14`, the repository's verification profile (fmt, clippy,
+  cycle checks, `pre-commit-cargo-test`, `plugin-test`) → every check exits 0 →
+  observed: accepted, all eight exited 0
 
 ## Implementation review
 
