@@ -44,19 +44,20 @@ The tap formula `greenlift` (from `packaging/homebrew/greenlift.rb`) is publishe
 This section replaces the command block and both runbooks above where they differ.
 Nothing was switched.
 
-**Not ready yet.** Two things make the charted commands fail:
+**Not ready yet.** One thing, point 2, still makes the charted commands fail:
 
-1. The dotfiles template still writes relais. `dot_claude/settings.json.tmpl` on
-   dotfiles `origin/main` writes seven `/usr/local/bin/relais hook` entries,
-   `relais@relais-local` and the `relais-local` marketplace path, so
-   `chezmoi apply` writes them back after `greenlift install`. Its
-   `private_dot_config/git/config.tmpl` already follows the machine (`lstat` of
-   `~/.local/state/relais`); the settings template needs the same switch.
+1. Landed, no longer a blocker: the dotfiles template follows the machine.
+   Since fredericrous/dotfiles#87 (merged 2026-12-29,
+   [direct-ibis](direct-ibis-dotfiles-settings-template-picks-relais-or-green.md)),
+   `dot_claude/settings.json.tmpl` on dotfiles `origin/main` picks `relais` or
+   `greenlift` by the `lstat` of `~/.local/state/relais`, as
+   `private_dot_config/git/config.tmpl` does. After `greenlift migrate`,
+   `chezmoi apply` writes the greenlift hook, plugin and marketplace entries.
 2. The live chezmoi checkout is behind and on a side branch
    ([weary-stork](../follow-ups/weary-stork-bring-live-chezmoi-checkout-to-main.md),
    open). A full apply from it would also delete live configuration
    ([nutmeg-vessel](../follow-ups/nutmeg-vessel-reconcile-dotfiles-source-with-live-machine-conf.md),
-   open). Do not run `chezmoi apply` until both and point 1 are closed.
+   open). Do not run `chezmoi apply` until both are closed.
 
 `~/.local/state/greenlift` already exists: `drive/` locks and a
 `ledger.sqlite` written 2026-12-26 22:40 by a worktree build of greenlift
@@ -110,9 +111,9 @@ Both `greenlift install` lines end with exit 13 (`NotFullyApplied`), and the
 block goes on past them. The live `settings.json` is not in greenlift's sorted
 JSON form, so greenlift refuses to edit its hooks, and its message says to
 replace `/usr/local/bin/relais hook` by hand: do not, since `chezmoi apply`
-writes the greenlift hook entries from the template
-[direct-ibis](direct-ibis-dotfiles-settings-template-picks-relais-or-green.md)
-landed. `--write` still applies the rest: the three agents, the plugin
+writes the greenlift hook entries: the template change
+([direct-ibis](direct-ibis-dotfiles-settings-template-picks-relais-or-green.md))
+has landed. `--write` still applies the rest: the three agents, the plugin
 marketplace, and `claude plugin install`, which adds
 `greenlift@greenlift-local` and the `greenlift-local` marketplace to
 `settings.json` (checked on a copy of the live file with `HOME` pointed at a
@@ -135,4 +136,4 @@ After the switch, in this order:
 
 ## Handoff
 
-held: the switch runs from a plain shell with every Claude Code session closed and no live claim, and the trust grant is the person's to give (no sudo). It needs greenlift v0.129.0 or later, whose `greenlift migrate` sets the stray greenlift state aside itself ([humid-kite](humid-kite-a-release-carries-the-migrate-set-aside-and-raw.md)). It waits first on [direct-ibis](direct-ibis-dotfiles-settings-template-picks-relais-or-green.md) (the dotfiles settings template) and follow-ups [weary-stork](../follow-ups/weary-stork-bring-live-chezmoi-checkout-to-main.md) and [nutmeg-vessel](../follow-ups/nutmeg-vessel-reconcile-dotfiles-source-with-live-machine-conf.md). The commands are in "Checked on this machine, 2026-12-27" above.
+held: the switch runs from a plain shell with every Claude Code session closed and no live claim, and the trust grant is the person's to give (no sudo). It needs greenlift v0.129.0 or later, whose `greenlift migrate` sets the stray greenlift state aside itself ([humid-kite](humid-kite-a-release-carries-the-migrate-set-aside-and-raw.md)). It waits first on follow-ups [weary-stork](../follow-ups/weary-stork-bring-live-chezmoi-checkout-to-main.md) and [nutmeg-vessel](../follow-ups/nutmeg-vessel-reconcile-dotfiles-source-with-live-machine-conf.md). The commands are in "Checked on this machine, 2026-12-27" above.
