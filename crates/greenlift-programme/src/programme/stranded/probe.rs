@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::board::{judge_owner, owner_id, BoardBranch, Owner, SessionRecord};
-use super::body::{body_lines, Change, ChangeKind, MergeAfter};
+use super::body::{body_lines, Change, ChangeKind, MergeAfter, PrName};
 use super::forge::{Forge, ForgeError, ForgeKind, PrState, PullRequest};
 use super::ledger::{Judged, Repository};
 use super::{after_failures, classify, judged_head, Class, Facts, OpenPr, Origin, Prs};
@@ -108,6 +108,8 @@ pub struct Probed {
     /// Why the pull requests could not be listed: every branch with a gone
     /// owner then reads unknown, and the pass failed for this repository.
     pub forge_error: Option<ForgeError>,
+    /// Why a fact of a branch could not be read, under the branch's name.
+    pub causes: Vec<(String, ForgeError)>,
 }
 
 /// greenlift's own record of `session`, with `alive` asked of its pid.
@@ -492,10 +494,41 @@ impl Listing<'_> {
         found
     }
 
-    fn open_pr(&self, repo: &Repo<'_>, pr: &PullRequest, head: Option<&str>) -> OpenPr {
+    /// Whether the pull request `name` is merged, or why that cannot be read.
+    /// `candidate` is the number of the pull request naming it when that is
+    /// not the judged branch's.
+    fn merged(&self, name: &PrName, candidate: Option<u64>) -> Result<bool, ForgeError> {
+        self.forge
+            .merged(name.repo.as_deref(), name.number)
+            .map_err(|cause| ForgeError::MergeAfter {
+                repo: self.forge.repository_of(name.repo.as_deref()),
+                number: name.number,
+                candidate,
+                cause: Box::new(cause),
+            })
+    }
+
+    fn open_pr(
+        &self,
+        repo: &Repo<'_>,
+        pr: &PullRequest,
+        head: Option<&str>,
+    ) -> (OpenPr, Vec<ForgeError>) {
+        let mut causes = Vec::new();
         // The forge's checks and mergeability speak of its own head only.
         let same_head = head == Some(pr.head_sha.as_str());
-        let checks = same_head.then(|| self.forge.checks(pr.number)).flatten();
+        let checks = same_head
+            .then(|| self.forge.checks(pr.number))
+            .and_then(|read| match read {
+                Ok(read) => {
+                    causes.extend(read.diagnostic);
+                    Some(read.checks)
+                }
+                Err(cause) => {
+                    causes.push(cause);
+                    None
+                }
+            });
         let mut conflicting = pr.conflicting.filter(|_| same_head);
         // Forgejo's "not mergeable" names no cause; git can show a conflict.
         if conflicting.is_none() && same_head && self.forge.kind() == ForgeKind::Forgejo {
@@ -508,39 +541,52 @@ impl Listing<'_> {
         }
         let body = body_lines(&pr.body);
         let merge_after_merged = match &body.merge_after {
-            MergeAfter::One(name) => self.forge.merged(name.repo.as_deref(), name.number),
+            MergeAfter::One(name) => match self.merged(name, None) {
+                Ok(merged) => Some(merged),
+                Err(cause) => {
+                    causes.push(cause);
+                    None
+                }
+            },
             MergeAfter::None | MergeAfter::Several(_) | MergeAfter::Unreadable(_) => None,
         };
-        OpenPr {
+        let open = OpenPr {
             number: pr.number,
             draft: pr.draft,
             conflicting,
             checks,
             body,
             merge_after_merged,
-        }
+        };
+        (open, causes)
     }
 
     /// Whether `pr`, open, may stand for another's changes: nothing it says
-    /// makes it wait.
-    fn may_contain(&self, repo: &Repo<'_>, inputs: &Inputs<'_>, pr: &PullRequest) -> bool {
+    /// makes it wait. With it, why its `merge-after:` could not be read.
+    fn may_contain(
+        &self,
+        repo: &Repo<'_>,
+        inputs: &Inputs<'_>,
+        pr: &PullRequest,
+    ) -> (bool, Option<ForgeError>) {
         if pr.draft || pr.cross_repository {
-            return false;
+            return (false, None);
         }
         let body = body_lines(&pr.body);
         if !body.held.is_empty() {
-            return false;
+            return (false, None);
         }
         // It may name the contained PR, and each would wait for the other.
-        let waits = match &body.merge_after {
-            MergeAfter::None => false,
-            MergeAfter::One(name) => {
-                self.forge.merged(name.repo.as_deref(), name.number) != Some(true)
-            }
-            MergeAfter::Several(_) | MergeAfter::Unreadable(_) => true,
+        let (waits, cause) = match &body.merge_after {
+            MergeAfter::None => (false, None),
+            MergeAfter::One(name) => match self.merged(name, Some(pr.number)) {
+                Ok(merged) => (!merged, None),
+                Err(cause) => (true, Some(cause)),
+            },
+            MergeAfter::Several(_) | MergeAfter::Unreadable(_) => (true, None),
         };
         let (_, held) = repo.ticket((&pr.head_branch, &pr.head_sha), inputs.cause_closed);
-        !waits && held.is_some_and(|held| held.is_empty())
+        (!waits && held.is_some_and(|held| held.is_empty()), cause)
     }
 
     /// The lowest-numbered other open pull request to `default` that holds the
@@ -552,7 +598,7 @@ impl Listing<'_> {
         inputs: &Inputs<'_>,
         default: &str,
         (number, head): (u64, &str),
-    ) -> Option<u64> {
+    ) -> (Option<u64>, Vec<ForgeError>) {
         let mut holders: Vec<&PullRequest> = self
             .pulls
             .iter()
@@ -563,10 +609,15 @@ impl Listing<'_> {
             .filter(|pr| number > pr.number || repo.holds(head, &pr.head_sha) != Some(true))
             .collect();
         holders.sort_by_key(|pr| pr.number);
-        holders
-            .into_iter()
-            .find(|pr| self.may_contain(repo, inputs, pr))
-            .map(|pr| pr.number)
+        let mut causes = Vec::new();
+        for pr in holders {
+            let (holds, cause) = self.may_contain(repo, inputs, pr);
+            causes.extend(cause);
+            if holds {
+                return (Some(pr.number), causes);
+            }
+        }
+        (None, causes)
     }
 }
 
@@ -599,7 +650,8 @@ fn gather(
     worktree: Option<&Worktree>,
     listing: Option<&Listing<'_>>,
     (default, review_name): (&str, Option<&str>),
-) -> (Facts, Option<String>) {
+) -> (Facts, Option<String>, Vec<ForgeError>) {
+    let mut causes = Vec::new();
     let unpushed = repo.unpushed(tips, inputs.ledger);
     let judged = judged_head(tips.local.as_deref(), tips.origin.as_deref(), unpushed);
     let origin = match (tips.origin.as_deref(), judged) {
@@ -626,15 +678,18 @@ fn gather(
         Prs {
             merged: found.iter().any(|pr| pr.state == PrState::Merged),
             closed_unmerged: found.iter().any(|pr| pr.state == PrState::Closed),
-            open: found
-                .iter()
-                .find(|pr| pr.state == PrState::Open)
-                .map(|pr| listing.open_pr(repo, pr, judged)),
+            open: found.iter().find(|pr| pr.state == PrState::Open).map(|pr| {
+                let (open, unread) = listing.open_pr(repo, pr, judged);
+                causes.extend(unread);
+                open
+            }),
         }
     });
     let contained_in = listing.zip(judged).and_then(|(listing, head)| {
         let open = prs.as_ref()?.open.as_ref()?.number;
-        listing.containing(repo, inputs, default, (open, head))
+        let (holder, unread) = listing.containing(repo, inputs, default, (open, head));
+        causes.extend(unread);
+        holder
     });
     let changes = judged.and_then(|head| repo.changes(head));
     let plan_active = judged
@@ -666,7 +721,7 @@ fn gather(
         contained_in,
         head_age_secs: 0,
     };
-    (facts, judged.map(str::to_string))
+    (facts, judged.map(str::to_string), causes)
 }
 
 /// A git read the probe cannot go on without.
@@ -743,8 +798,9 @@ struct Judging<'a> {
 }
 
 impl Judging<'_> {
-    /// `None` for a branch with no tip to judge.
-    fn branch(&self, found: Owned<'_>) -> Option<Branch> {
+    /// `None` for a branch with no tip to judge. With the branch, what could
+    /// not be read of it.
+    fn branch(&self, found: Owned<'_>) -> Option<(Branch, Vec<ForgeError>)> {
         let Owned {
             name,
             tips,
@@ -757,7 +813,7 @@ impl Judging<'_> {
             .iter()
             .find(|wt| wt.branch.as_deref() == Some(full.as_str()));
         let tip = tips.local.clone().or_else(|| tips.origin.clone());
-        let (mut facts, judged) = match owner {
+        let (mut facts, judged, unread) = match owner {
             Owner::Gone => gather(
                 &self.repo,
                 self.inputs,
@@ -766,7 +822,7 @@ impl Judging<'_> {
                 self.listing.as_ref(),
                 (self.default, self.review_name.as_deref()),
             ),
-            Owner::Live | Owner::Unknown => (untouched(owner), None),
+            Owner::Live | Owner::Unknown => (untouched(owner), None, Vec::new()),
         };
         let head = judged.or(tip)?;
         let ledger = self.inputs.ledger;
@@ -785,7 +841,7 @@ impl Judging<'_> {
                     .or_else(|| found.first())
                     .map(|pr| (pr.number, pr.url.clone()))
             });
-        Some(Branch {
+        let branch = Branch {
             name: name.to_string(),
             head,
             local: tips.local,
@@ -795,7 +851,8 @@ impl Judging<'_> {
             pr,
             facts,
             class,
-        })
+        };
+        Some((branch, unread))
     }
 }
 
@@ -854,13 +911,20 @@ pub fn probe(runner: &dyn Runner, inputs: &Inputs<'_>) -> Result<Probed, ProbeEr
         listing,
         review_name,
     };
-    let branches = branches
+    let judged: Vec<(Branch, Vec<ForgeError>)> = branches
         .into_iter()
         .filter_map(|found| judging.branch(found))
         .collect();
+    let mut causes = Vec::new();
+    let mut branches = Vec::new();
+    for (branch, unread) in judged {
+        causes.extend(unread.into_iter().map(|cause| (branch.name.clone(), cause)));
+        branches.push(branch);
+    }
     Ok(Probed {
         branches,
         forge_error,
+        causes,
     })
 }
 

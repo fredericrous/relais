@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -31,3 +31,11 @@ unfixed, all in the stranded pass:
   a prefix.
 - Each dropped cause above reaches the row's reason or stderr.
 - A test for `driven_slugs`' `None` path.
+
+## Resolution
+
+gist: the stranded pass keeps each error's cause and prints it on stderr, and `read_again` matches a typed `ReadError`.
+
+The five dropped causes reach stderr; classes, steps, exit codes, ledger,
+events and the JSON rows are unchanged. Design, review and verification:
+`docs/plans/2026-12-29-stranded-pass-error-causes.md`.

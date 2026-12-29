@@ -28,6 +28,63 @@ const LIST_WALL: Duration = Duration::from_secs(120);
 const FORGE_WALL: Duration = Duration::from_secs(60);
 const CHECKS_WALL: Duration = Duration::from_secs(120);
 
+/// The command a [`ForgeError`] failed at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Operation {
+    GitConfig,
+    GitRemote,
+    GhPrList,
+    GhPrView,
+    GhPrCreate,
+    GhRunList,
+    GhRunRerun,
+    ForgejoPullList,
+    ForgejoPull,
+    ForgejoPullCreate,
+    CiWait,
+}
+
+impl Operation {
+    fn words(self) -> &'static str {
+        match self {
+            Self::GitConfig => "git config",
+            Self::GitRemote => "git remote get-url origin",
+            Self::GhPrList => "gh pr list",
+            Self::GhPrView => "gh pr view",
+            Self::GhPrCreate => "gh pr create",
+            Self::GhRunList => "gh run list",
+            Self::GhRunRerun => "gh run rerun",
+            Self::ForgejoPullList => "forgejo pull list",
+            Self::ForgejoPull => "forgejo pull",
+            Self::ForgejoPullCreate => "forgejo pull create",
+            Self::CiWait => "greengate ci wait",
+        }
+    }
+
+    /// Whether `gh` was run.
+    pub fn is_gh(self) -> bool {
+        match self {
+            Self::GhPrList
+            | Self::GhPrView
+            | Self::GhPrCreate
+            | Self::GhRunList
+            | Self::GhRunRerun => true,
+            Self::GitConfig
+            | Self::GitRemote
+            | Self::ForgejoPullList
+            | Self::ForgejoPull
+            | Self::ForgejoPullCreate
+            | Self::CiWait => false,
+        }
+    }
+}
+
+impl fmt::Display for Operation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.words())
+    }
+}
+
 /// Why the forge could not be read.
 #[derive(Debug)]
 pub enum ForgeError {
@@ -36,19 +93,42 @@ pub enum ForgeError {
     Remote { url: String },
     /// A command did not run, or exited non-zero.
     Run {
-        operation: &'static str,
+        operation: Operation,
         detail: String,
     },
     /// The answer is not the document expected.
     Response {
-        operation: &'static str,
+        operation: Operation,
         cause: serde_json::Error,
     },
     /// The list reached its limit, so pull requests may be missing.
-    Cut {
-        operation: &'static str,
-        limit: usize,
+    Cut { operation: Operation, limit: usize },
+    /// A `merge-after:` name that is no repository.
+    Repository { name: String },
+    /// Whether the pull request a `merge-after:` names is merged could not
+    /// be read.
+    MergeAfter {
+        /// `owner/name` of the pull request looked up.
+        repo: String,
+        number: u64,
+        /// The pull request whose body names it, when it is not the judged
+        /// branch's own.
+        candidate: Option<u64>,
+        cause: Box<ForgeError>,
     },
+}
+
+impl ForgeError {
+    /// The command that failed; `None` when none was run.
+    pub fn operation(&self) -> Option<Operation> {
+        match self {
+            Self::Run { operation, .. }
+            | Self::Response { operation, .. }
+            | Self::Cut { operation, .. } => Some(*operation),
+            Self::MergeAfter { cause, .. } => cause.operation(),
+            Self::Remote { .. } | Self::Repository { .. } => None,
+        }
+    }
 }
 
 impl fmt::Display for ForgeError {
@@ -60,6 +140,19 @@ impl fmt::Display for ForgeError {
             Self::Cut { operation, limit } => {
                 write!(f, "{operation}: list cut at {limit} pull requests")
             }
+            Self::Repository { name } => write!(f, "`{name}` names no repository"),
+            Self::MergeAfter {
+                repo,
+                number,
+                candidate,
+                cause,
+            } => {
+                write!(f, "merge-after {repo}#{number}")?;
+                if let Some(candidate) = candidate {
+                    write!(f, " of #{candidate}")?;
+                }
+                write!(f, ": {cause}")
+            }
         }
     }
 }
@@ -68,7 +161,10 @@ impl std::error::Error for ForgeError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Response { cause, .. } => Some(cause),
-            Self::Remote { .. } | Self::Run { .. } | Self::Cut { .. } => None,
+            Self::MergeAfter { cause, .. } => Some(cause.as_ref()),
+            Self::Remote { .. } | Self::Run { .. } | Self::Cut { .. } | Self::Repository { .. } => {
+                None
+            }
         }
     }
 }
@@ -351,6 +447,14 @@ impl RollupCheck {
     }
 }
 
+/// What [`Forge::checks`] read.
+#[derive(Debug)]
+pub struct CheckRead {
+    pub checks: Checks,
+    /// What `greengate` said when it could not judge them yet.
+    pub diagnostic: Option<ForgeError>,
+}
+
 /// What `curl` authenticates with.
 struct CurlAuth {
     netrc: PathBuf,
@@ -368,7 +472,7 @@ pub struct Forge<'a> {
 
 fn run(
     runner: &dyn Runner,
-    operation: &'static str,
+    operation: Operation,
     (program, args): (&str, &[&str]),
     dir: &Path,
     wall: Duration,
@@ -378,7 +482,7 @@ fn run(
         .map_err(|detail| ForgeError::Run { operation, detail })
 }
 
-fn failed(operation: &'static str, out: &Out) -> ForgeError {
+fn failed(operation: Operation, out: &Out) -> ForgeError {
     ForgeError::Run {
         operation,
         detail: format!("exit {}: {}", out.code, super::body::last_line(out)),
@@ -387,7 +491,7 @@ fn failed(operation: &'static str, out: &Out) -> ForgeError {
 
 /// A git config path; `None` when unset.
 fn config_path(runner: &dyn Runner, dir: &Path, key: &str) -> Result<Option<String>, ForgeError> {
-    let operation = "git config";
+    let operation = Operation::GitConfig;
     let args = ["config", "--type=path", "--get", key];
     let out = run(runner, operation, ("git", &args), dir, PROBE_WALL)?;
     match out.code {
@@ -401,7 +505,7 @@ impl<'a> Forge<'a> {
     /// The forge `origin` of the checkout at `dir` names; `netrc` holds the
     /// Forgejo token.
     pub fn open(runner: &'a dyn Runner, dir: &'a Path, netrc: &Path) -> Result<Self, ForgeError> {
-        let operation = "git remote get-url origin";
+        let operation = Operation::GitRemote;
         let args = ["remote", "get-url", "origin"];
         let out = run(runner, operation, ("git", &args), dir, PROBE_WALL)?;
         if out.code != 0 {
@@ -432,7 +536,7 @@ impl<'a> Forge<'a> {
 
     fn json<T: DeserializeOwned>(
         &self,
-        operation: &'static str,
+        operation: Operation,
         command: (&str, &[&str]),
         wall: Duration,
     ) -> Result<T, ForgeError> {
@@ -443,18 +547,14 @@ impl<'a> Forge<'a> {
         serde_json::from_str(&out.stdout).map_err(|cause| ForgeError::Response { operation, cause })
     }
 
-    fn curl<T: DeserializeOwned>(
-        &self,
-        operation: &'static str,
-        path: &str,
-    ) -> Result<T, ForgeError> {
+    fn curl<T: DeserializeOwned>(&self, operation: Operation, path: &str) -> Result<T, ForgeError> {
         self.curl_with(operation, path, &[])
     }
 
     /// `curl` against the API, `extra` going before the URL.
     fn curl_with<T: DeserializeOwned>(
         &self,
-        operation: &'static str,
+        operation: Operation,
         path: &str,
         extra: &[&str],
     ) -> Result<T, ForgeError> {
@@ -494,7 +594,7 @@ impl<'a> Forge<'a> {
     }
 
     fn gh_pull_requests(&self) -> Result<Vec<PullRequest>, ForgeError> {
-        let operation = "gh pr list";
+        let operation = Operation::GhPrList;
         let slug = self.slug();
         let limit = GH_LIMIT.to_string();
         let args = [
@@ -520,7 +620,7 @@ impl<'a> Forge<'a> {
     }
 
     fn forgejo_pull_requests(&self) -> Result<Vec<PullRequest>, ForgeError> {
-        let operation = "forgejo pull list";
+        let operation = Operation::ForgejoPullList;
         let slug = self.slug();
         let mut all = Vec::new();
         for page in 1..=MAX_PAGES {
@@ -554,12 +654,12 @@ impl<'a> Forge<'a> {
                     "--json",
                     GH_PR_FIELDS,
                 ];
-                self.json::<GhPr>("gh pr view", ("gh", &args), FORGE_WALL)
+                self.json::<GhPr>(Operation::GhPrView, ("gh", &args), FORGE_WALL)
                     .map(PullRequest::from)
             }
             ForgeKind::Forgejo => {
                 let path = format!("{slug}/pulls/{number}");
-                self.curl::<FjPr>("forgejo pull", &path)
+                self.curl::<FjPr>(Operation::ForgejoPull, &path)
                     .map(PullRequest::from)
             }
         };
@@ -605,7 +705,8 @@ impl<'a> Forge<'a> {
                     &data,
                 ];
                 let path = format!("{}/pulls", self.slug());
-                let created: Created = self.curl_with("forgejo pull create", &path, &extra)?;
+                let created: Created =
+                    self.curl_with(Operation::ForgejoPullCreate, &path, &extra)?;
                 Ok((created.number, created.html_url))
             }
         }
@@ -618,7 +719,7 @@ impl<'a> Forge<'a> {
         title: &str,
         body: &str,
     ) -> Result<(u64, String), ForgeError> {
-        let operation = "gh pr create";
+        let operation = Operation::GhPrCreate;
         let slug = self.slug();
         let args = [
             "pr", "create", "--repo", &slug, "--head", head, "--base", base, "--title", title,
@@ -660,13 +761,13 @@ impl<'a> Forge<'a> {
             "--repo",
             &slug,
         ];
-        let runs: Vec<Run> = self.json("gh run list", ("gh", &args), FORGE_WALL)?;
+        let runs: Vec<Run> = self.json(Operation::GhRunList, ("gh", &args), FORGE_WALL)?;
         let ids: Vec<String> = runs
             .iter()
             .filter(|run| matches!(run.conclusion.as_deref(), Some("cancelled" | "failure")))
             .map(|run| run.database_id.to_string())
             .collect();
-        let operation = "gh run rerun";
+        let operation = Operation::GhRunRerun;
         if ids.is_empty() {
             return Err(ForgeError::Run {
                 operation,
@@ -684,27 +785,34 @@ impl<'a> Forge<'a> {
     }
 
     /// The checks of the open pull request `number`, as `greengate ci wait`
-    /// judges them; `None` when they cannot be read.
-    pub fn checks(&self, number: u64) -> Option<Checks> {
+    /// judges them.
+    pub fn checks(&self, number: u64) -> Result<CheckRead, ForgeError> {
+        let operation = Operation::CiWait;
         let number = number.to_string();
         let args = ["ci", "wait", "--pr", &number, "--wait", "0"];
-        let out = self
-            .runner
-            .run("greengate", &args, self.dir, CHECKS_WALL)
-            .ok()?;
+        let command = ("greengate", &args[..]);
+        let out = run(self.runner, operation, command, self.dir, CHECKS_WALL)?;
+        let read = |checks| CheckRead {
+            checks,
+            diagnostic: None,
+        };
         match out.code {
-            0 => Some(Checks::Green),
+            0 => Ok(read(Checks::Green)),
             10 => match self.remote.kind {
-                ForgeKind::Github => self.gh_red(&number),
-                ForgeKind::Forgejo => Some(Checks::Red),
+                ForgeKind::Github => self.gh_red(&number).map(read),
+                ForgeKind::Forgejo => Ok(read(Checks::Red)),
             },
-            11 | 75 => Some(Checks::Pending),
-            _ => None,
+            11 => Ok(CheckRead {
+                checks: Checks::Pending,
+                diagnostic: Some(failed(operation, &out)),
+            }),
+            75 => Ok(read(Checks::Pending)),
+            _ => Err(failed(operation, &out)),
         }
     }
 
     /// Red, or cancelled when nothing else failed.
-    fn gh_red(&self, number: &str) -> Option<Checks> {
+    fn gh_red(&self, number: &str) -> Result<Checks, ForgeError> {
         let slug = self.slug();
         let args = [
             "pr",
@@ -715,28 +823,42 @@ impl<'a> Forge<'a> {
             "--json",
             "statusCheckRollup",
         ];
-        let rollup: Rollup = self.json("gh pr view", ("gh", &args), FORGE_WALL).ok()?;
+        let rollup: Rollup = self.json(Operation::GhPrView, ("gh", &args), FORGE_WALL)?;
         let mut failing = rollup.checks.iter().filter(|c| !c.passes()).peekable();
         let cancelled = failing.peek().is_some() && failing.all(RollupCheck::cancelled);
-        Some(if cancelled {
+        Ok(if cancelled {
             Checks::Cancelled
         } else {
             Checks::Red
         })
     }
 
-    /// Whether pull request `number` of `repo` is merged: `None` for this
+    /// The `owner` and `name` a `merge-after:` names: `None` for this
     /// repository, a bare name for one of the same owner, else
-    /// `<owner>/<repo>`. `None` when that cannot be read.
-    pub fn merged(&self, repo: Option<&str>, number: u64) -> Option<bool> {
-        let (owner, name) = match repo {
+    /// `<owner>/<repo>`.
+    fn named<'b>(&'b self, repo: Option<&'b str>) -> (&'b str, &'b str) {
+        match repo {
             None => (self.remote.owner.as_str(), self.remote.name.as_str()),
             Some(repo) => repo
                 .split_once('/')
                 .unwrap_or((self.remote.owner.as_str(), repo)),
-        };
+        }
+    }
+
+    /// `owner/name` of the repository `repo` names, as [`Self::merged`] asks.
+    pub(super) fn repository_of(&self, repo: Option<&str>) -> String {
+        let (owner, name) = self.named(repo);
+        format!("{owner}/{name}")
+    }
+
+    /// Whether pull request `number` of `repo` (see [`Self::repository_of`])
+    /// is merged.
+    pub fn merged(&self, repo: Option<&str>, number: u64) -> Result<bool, ForgeError> {
+        let (owner, name) = self.named(repo);
         if !is_segment(owner) || !is_segment(name) {
-            return None;
+            return Err(ForgeError::Repository {
+                name: format!("{owner}/{name}"),
+            });
         }
         match self.remote.kind {
             ForgeKind::Github => {
@@ -746,8 +868,8 @@ impl<'a> Forge<'a> {
                 }
                 let (slug, number) = (format!("{owner}/{name}"), number.to_string());
                 let args = ["pr", "view", &number, "--repo", &slug, "--json", "state"];
-                let view: View = self.json("gh pr view", ("gh", &args), FORGE_WALL).ok()?;
-                Some(matches!(view.state, GhState::Merged))
+                let view: View = self.json(Operation::GhPrView, ("gh", &args), FORGE_WALL)?;
+                Ok(matches!(view.state, GhState::Merged))
             }
             ForgeKind::Forgejo => {
                 #[derive(Deserialize)]
@@ -755,8 +877,8 @@ impl<'a> Forge<'a> {
                     merged: bool,
                 }
                 let path = format!("{owner}/{name}/pulls/{number}");
-                let view: View = self.curl("forgejo pull", &path).ok()?;
-                Some(view.merged)
+                let view: View = self.curl(Operation::ForgejoPull, &path)?;
+                Ok(view.merged)
             }
         }
     }

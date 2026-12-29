@@ -101,6 +101,9 @@ struct Stub {
     pages: Vec<String>,
     rollup: String,
     ci_exit: i32,
+    ci_stderr: &'static str,
+    /// `gh pr view` exits 1 saying this.
+    view_error: Option<&'static str>,
     merged_state: &'static str,
     tree: String,
     calls: RefCell<Vec<String>>,
@@ -127,6 +130,11 @@ impl Runner for Stub {
             }
             "sh" => Real.run(program, args, cwd, wall),
             "gh" if args.starts_with(&["pr", "list"]) => answer(0, self.gh_list.clone()),
+            "gh" if self.view_error.is_some() => Ok(Out {
+                code: 1,
+                stdout: String::new(),
+                stderr: format!("{}\n", self.view_error.unwrap_or_default()),
+            }),
             "gh" if args.ends_with(&["statusCheckRollup"]) => answer(0, self.rollup.clone()),
             "gh" => answer(0, format!(r#"{{"state":"{}"}}"#, self.merged_state)),
             "curl" => {
@@ -140,7 +148,11 @@ impl Runner for Stub {
                     None => answer(22, ""),
                 }
             }
-            "greengate" => answer(self.ci_exit, ""),
+            "greengate" => Ok(Out {
+                code: self.ci_exit,
+                stdout: String::new(),
+                stderr: self.ci_stderr.to_string(),
+            }),
             "greenbelay" => answer(0, format!("{}\n", self.tree)),
             other => Err(format!("unexpected {other}")),
         }
@@ -655,4 +667,60 @@ fn of_two_prs_with_the_same_patch_only_the_higher_is_contained() {
     let probed = gone(&world, &stub, &["low", "high"]);
     assert_eq!(of(&probed, "low").facts.contained_in, None);
     assert_eq!(of(&probed, "high").facts.contained_in, Some(1));
+}
+
+/// The causes filed under `branch`, as printed.
+fn causes_of(probed: &Probed, branch: &str) -> Vec<String> {
+    probed
+        .causes
+        .iter()
+        .filter(|(name, _)| name == branch)
+        .map(|(_, cause)| cause.to_string())
+        .collect()
+}
+
+#[test]
+fn a_ci_wait_or_pull_view_that_fails_keeps_the_class_and_says_why() {
+    let world = World::new();
+    let head = world.pushed("x", "x.txt");
+    let open = Stub {
+        gh_list: gh_list(&[gh_pr(1, "OPEN", "x", &head, "")]),
+        ..stub()
+    };
+
+    let stub = Stub {
+        ci_exit: 2,
+        ci_stderr: "first\nno such pull request\n",
+        ..open
+    };
+    let probed = gone(&world, &stub, &["x"]);
+    assert_eq!(of(&probed, "x").class, Class::Unknown(Fact::Checks));
+    assert_eq!(
+        causes_of(&probed, "x"),
+        ["greengate ci wait: exit 2: no such pull request"]
+    );
+
+    let stub = Stub {
+        ci_exit: 10,
+        view_error: Some("rate limited"),
+        ..stub
+    };
+    let probed = gone(&world, &stub, &["x"]);
+    assert_eq!(of(&probed, "x").class, Class::Unknown(Fact::Checks));
+    assert_eq!(
+        causes_of(&probed, "x"),
+        ["gh pr view: exit 1: rate limited"]
+    );
+}
+
+#[test]
+fn a_failed_merge_after_read_of_a_holder_names_both_pull_requests() {
+    let (world, mut stub) = containment(|pr| pr["body"] = "merge-after: other#7".into());
+    stub.view_error = Some("not found here");
+    let probed = gone(&world, &stub, &["small"]);
+    assert_eq!(of(&probed, "small").facts.contained_in, None);
+    assert_eq!(
+        causes_of(&probed, "small"),
+        ["merge-after acme/other#7 of #2: gh pr view: exit 1: not found here"]
+    );
 }

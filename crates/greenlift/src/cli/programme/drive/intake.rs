@@ -196,32 +196,44 @@ impl Pass<'_> {
     /// worktree or origin's view skipped), since a map missing from the set would
     /// hand its branches to `follow-ups`.
     fn driven_slugs(&self) -> Option<BTreeSet<String>> {
+        let (driven, lines) = self.driven_maps();
+        for line in lines {
+            eprintln!("{line}");
+        }
+        driven
+    }
+
+    /// [`Self::driven_slugs`], with the lines it has for stderr: none once the
+    /// gate was cut or a signal came, so a cut read is never a map's error.
+    fn driven_maps(&self) -> (Option<BTreeSet<String>>, Vec<String>) {
         let listed = match load::programmes_of(self.gate, &self.disk.repo_dir) {
             Ok(listed) => listed,
             Err(error) => {
                 self.gate.note_cut_at("the driven maps");
-                if !error.is_out_of_time() && !error.is_interrupted() {
-                    eprintln!("greenlift: {}: {error}", self.slug);
-                }
-                return None;
+                let said = !error.is_out_of_time() && !error.is_interrupted();
+                let line = said.then(|| format!("greenlift: {}: {error}", self.slug));
+                return (None, line.into_iter().collect());
             }
         };
+        let notes = listed
+            .notes
+            .iter()
+            .map(|note| format!("greenlift: {}: {note}", self.slug));
         // Each unreadable map has one note or one out-of-files entry, and is
         // counted as driven below. A note beyond those is a worktree skipped or
         // origin's view not read: a map may be missing from the set.
         let extra = listed.notes.len() + listed.out_of_files.len() > listed.unreadable.len();
         if extra {
             self.gate.note_cut_at("the driven maps");
+            let mut lines = Vec::new();
             if !self.gate.was_cut() && !(self.interrupted)() {
-                for note in &listed.notes {
-                    eprintln!("greenlift: {}: {note}", self.slug);
-                }
-                eprintln!(
+                lines.extend(notes);
+                lines.push(format!(
                     "greenlift: {}: not every map was listed; other maps' stranded branches wait",
                     self.slug
-                );
+                ));
             }
-            return None;
+            return (None, lines);
         }
         let today = chrono::Local::now().date_naive();
         let unread: Vec<String> = listed
@@ -230,22 +242,41 @@ impl Pass<'_> {
             .filter_map(|dir| dir.file_name())
             .map(|name| name.to_string_lossy().into_owned())
             .collect();
-        let at_work = listed.found.iter().filter(|found| {
-            load_listed(self.gate, found).map_or(true, |programme| {
-                matches!(
-                    programme.map.status(),
-                    Some(MapStatus::Approved | MapStatus::Standing)
-                ) && programme.paused(self.gate, today).is_none()
-            })
-        });
-        let driven = unread
-            .into_iter()
-            .chain(at_work.map(|found| found.slug.clone()))
-            .collect();
+        let mut failed = Vec::new();
+        let mut at_work = Vec::new();
+        for found in &listed.found {
+            let driven = match load_listed(self.gate, found) {
+                Ok(programme) => {
+                    matches!(
+                        programme.map.status(),
+                        Some(MapStatus::Approved | MapStatus::Standing)
+                    ) && programme.paused(self.gate, today).is_none()
+                }
+                Err(error) => {
+                    failed.push(format!(
+                        "greenlift: {}: map {} cannot be read, its branches wait: {error}",
+                        self.slug, found.slug
+                    ));
+                    true
+                }
+            };
+            if driven {
+                at_work.push(found.slug.clone());
+            }
+        }
+        let driven = unread.into_iter().chain(at_work).collect();
         // A pause that could not be read looks like a held map, whose
         // branches would be handed over.
         self.gate.note_cut_at("the driven maps");
-        (!self.gate.was_cut()).then_some(driven)
+        if self.gate.was_cut() {
+            return (None, Vec::new());
+        }
+        let mut lines: Vec<String> = notes.chain(failed).collect();
+        // Asked only with something to say: each ask is a poll of the signal.
+        if !lines.is_empty() && (self.interrupted)() {
+            lines.clear();
+        }
+        (Some(driven), lines)
     }
 }
 
