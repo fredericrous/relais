@@ -1,0 +1,1 @@
+`lease lost <slug> <id>` now says `the row names <session>` instead of `held by <session>`: the session it names may be one another node launched that holds no lease, so `greenlift programme holders` can list nothing for the ticket.

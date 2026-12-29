@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 branch: prog/fleet-orchestrator/dual-elm-lease-lost-names-a-session-that-may-hold-no-leas
 repos: [relais]
 ticket: relais:fleet-orchestrator/dual-elm-lease-lost-names-a-session-that-may-hold-no-leas
@@ -40,7 +40,7 @@ misleads. Say what is true in both cases: the row names that session.
 
 ## Phases
 
-- [ ] Phase 1 — the wording, its test, docs, release note and ticket:
+- [x] Phase 1 — the wording, its test, docs, release note and ticket:
   `crates/greenlift/src/cli/programme/drive/fleet.rs`,
   `crates/greenlift/src/cli/programme/drive/fleet/tests.rs`,
   `docs/cli.md`, `docs/shared-state.md`,

@@ -667,8 +667,10 @@ impl Pass<'_> {
         }
     }
 
-    /// Keeps the lease of a session found running, and says when another
-    /// holder has its row. Nothing is killed.
+    /// Keeps the lease of a session found running, and says when its row
+    /// names another holder: one with a live hold (a session or a task), or a
+    /// session another node launched, which may hold no lease. Nothing is
+    /// killed.
     pub(super) fn renew_lease(&mut self, id: &str, session: &str) {
         if self.dry_run {
             return;
@@ -694,7 +696,7 @@ impl Pass<'_> {
                 }
                 let slug = self.slug;
                 self.fleet.say(format!(
-                    "greenlift: lease lost {slug} {id}: held by {}; two sessions may be on it",
+                    "greenlift: lease lost {slug} {id}: the row names {}; two sessions may be on it",
                     holder.label()
                 ));
                 self.fleet
