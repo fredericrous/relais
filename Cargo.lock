@@ -367,7 +367,7 @@ checksum = "d8fd01e9ba1d3a1415867a27f7bd3b181e3b660ad81ff636004fc743b5c53145"
 
 [[package]]
 name = "greenlift"
-version = "0.128.0"
+version = "0.129.0"
 dependencies = [
  "amont-quiet",
  "chrono",
@@ -396,7 +396,7 @@ dependencies = [
 
 [[package]]
 name = "greenlift-admission"
-version = "0.128.0"
+version = "0.129.0"
 dependencies = [
  "chrono",
  "globset",
@@ -409,7 +409,7 @@ dependencies = [
 
 [[package]]
 name = "greenlift-core"
-version = "0.128.0"
+version = "0.129.0"
 dependencies = [
  "chrono",
  "globset",
@@ -424,7 +424,7 @@ dependencies = [
 
 [[package]]
 name = "greenlift-ledger"
-version = "0.128.0"
+version = "0.129.0"
 dependencies = [
  "chrono",
  "greenlift-admission",
@@ -438,14 +438,14 @@ dependencies = [
 
 [[package]]
 name = "greenlift-map"
-version = "0.128.0"
+version = "0.129.0"
 dependencies = [
  "greenlift-view",
 ]
 
 [[package]]
 name = "greenlift-policy"
-version = "0.128.0"
+version = "0.129.0"
 dependencies = [
  "chrono",
  "greenlift-core",
@@ -457,7 +457,7 @@ dependencies = [
 
 [[package]]
 name = "greenlift-ports"
-version = "0.128.0"
+version = "0.129.0"
 dependencies = [
  "chrono",
  "greenlift-core",
@@ -467,7 +467,7 @@ dependencies = [
 
 [[package]]
 name = "greenlift-programme"
-version = "0.128.0"
+version = "0.129.0"
 dependencies = [
  "chrono",
  "greenlift-core",
@@ -480,7 +480,7 @@ dependencies = [
 
 [[package]]
 name = "greenlift-report"
-version = "0.128.0"
+version = "0.129.0"
 dependencies = [
  "chrono",
  "clap",
@@ -496,7 +496,7 @@ dependencies = [
 
 [[package]]
 name = "greenlift-routing"
-version = "0.128.0"
+version = "0.129.0"
 dependencies = [
  "chrono",
  "greenlift-admission",
@@ -514,7 +514,7 @@ dependencies = [
 
 [[package]]
 name = "greenlift-verify"
-version = "0.128.0"
+version = "0.129.0"
 dependencies = [
  "chrono",
  "globset",
@@ -531,7 +531,7 @@ dependencies = [
 
 [[package]]
 name = "greenlift-view"
-version = "0.128.0"
+version = "0.129.0"
 dependencies = [
  "greenlift-core",
  "greenlift-programme",

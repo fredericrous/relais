@@ -8,6 +8,29 @@ missing here.
 
 ## Unreleased
 
+## v0.129.0
+
+The stranded pass finishes one green PR of a repository at a time. It used to rebase each in turn, so a merge or a rebase put the others behind again and almost none merged; now it keeps the same PR from its rebase to its merge, holds its turn in the merge line (`refs/merge-turn/<base>`) and lists the others as `left for a later pass: finishing #<n>`. A PR whose changes another open PR already holds is listed as "in another PR" (`contained` in `--json`) and is not rebased. `--json` gains the outcome `queued` and an `outcome_detail` on `deferred`.
+
+Under a task grant (`shared_state = "external"` and `GREENLIFT_TASK_SCOPE` set),
+ticket holds, coordinator seats and unmanaged spend booking are now held as
+`task:<scope>`, and greenlift never releases the ticket hold: the launcher or the
+TTL ends it. Without the variable nothing changes.
+
+A fold that is run again, after `HELD wait` or a failed run, now finishes the pull request the earlier run opened instead of opening a second one. Every fold of a ticket uses the branch `prog/<slug>/<id>-<session8>-fold`, looks for its pull request and worktree before it edits, and is given what the earlier run answered.
+
+With a shared primary, a tick whose running session finds its ticket's row
+naming another node's session now gives its lease back. It used to extend that
+lease on every pass, which kept the other session from renewing.
+
+With a shared primary, a tick whose session lost its ticket to another node no
+longer claims and gives back that row on each later pass. The other node's
+session could renew in that moment and be told `lease lost` once.
+
+`lease lost <slug> <id>` now says `the row names <session>` instead of `held by <session>`: the session it names may be one another node launched that holds no lease, so `greenlift programme holders` can list nothing for the ticket.
+
+`greenlift migrate` no longer refuses a `~/.local/state/greenlift` that a greenlift command made before the migration, when it holds only empty drive locks that no run holds and a ledger with no row beyond its schema. It renames that directory to the first free `~/.local/state/greenlift.before-migrate[-n]`, says so in a `set aside` line (`would set aside` on `--dry-run`), then moves relais's state as before; `--revert` keeps the set-aside copy. A lock a run still holds, an unreadable directory or ledger, or anything else in the directory is still refused, with nothing moved.
+
 ## v0.128.0
 
 A `relais programme drive --all` round takes a third of the time it did: repositories are ordered side by side, the capacity of the maps and the CI reads of `main` are asked several at once, `main`'s CI verdict is read once a round, and git is asked fewer times. The lines a round prints, and their order, are the same.
