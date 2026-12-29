@@ -237,6 +237,10 @@ met: the build time after a one-line edit, and the size of the largest file.
   changed on this machine. Filed from its answer: [nifty-inlet](nifty-inlet-raw-fabric-drops-its-stale-direct-ibis-lines.md)
   (raw-fabric's point 1 and `held:` line still wait on direct-ibis, which has
   landed), now in raw-fabric's `blocked_by`.
+- Folded from [nifty-inlet](nifty-inlet-raw-fabric-drops-its-stale-direct-ibis-lines.md)
+  (greenharness/greenlift#1615, merged 2026-12-29): raw-fabric's runbook names
+  direct-ibis only as landed, and its `held:` line waits on weary-stork and
+  nutmeg-vessel alone. Nothing on this machine changed; no leftovers.
 - Lessons: a slot-quiet host is not a quiet host; read the load, not only the
   slots. relais read fmt/clippy verdicts as absent on split runs; read the
   run's logs before deciding.
