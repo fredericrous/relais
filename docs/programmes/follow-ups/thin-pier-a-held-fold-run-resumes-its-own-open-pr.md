@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -49,3 +49,22 @@ and the next run of that event works on the same PR and opens no other. A PR
 that was closed or merged meanwhile is covered too.
 
 ## Resolution
+
+gist: every fold of a ticket uses the branch `prog/<slug>/<id>-fold`, and a rerun gets the earlier runs' answers, so it finishes the open PR.
+
+The cause: each rerun got the same brief as the first run, with no branch name
+and nothing the earlier run answered (`drive/runs.rs`, `start_run`).
+
+Chosen (decided-by: agent (ADR-0080)): both the fixed branch and the earlier
+answer in the brief. The branch survives a lost answer; the answers cover pull
+requests opened on other branch names. A model-free merge on green was not
+taken: it needs a forge client for GitHub and Forgejo in the drive. The `done`
+brief covers an open, a merged, a closed and an unreadable pull request, and
+takes up the worktree that has the branch.
+
+Tests (`crates/greenlift/tests/programme_drive.rs`): a fold run answering
+`HELD wait: PR 7 pending` is followed by a run sent to the same branch with that
+answer; a failed run between them does not hide it. The model is a stub, so the
+tests check what the run is told, not what a model then does.
+
+Plan: `docs/plans/2026-12-29-held-fold-resumes-pr.md`.

@@ -40,6 +40,7 @@ done
 case "$brief" in
   "You are a model run of the greenlift tick"*)
     printf '%s\t%s\n' "$model" "$(printf '%s' "$brief" | sed -n 's/^Event: \([a-z]*\)\..*/\1/p' | head -1)" >> "$FAKE_DIR/runs"
+    printf '%s' "$brief" > "$FAKE_DIR/brief-$sid"
     if [ -n "$FAKE_GATE" ]; then
       tries=0
       while [ ! -e "$FAKE_GATE" ]; do
@@ -71,6 +72,10 @@ case "$brief" in
           exit 0
         fi
       fi
+    fi
+    if [ -n "$FAKE_SAY" ]; then
+      printf '{"type":"result","is_error":false,"session_id":"%s","result":"%s"}\n' "$sid" "$FAKE_SAY"
+      exit 0
     fi
     if [ -n "$FAKE_HELD_RUNS" ]; then
       printf '{"type":"result","is_error":false,"session_id":"%s","result":"read\\nHELD person: a secret"}\n' "$sid"
@@ -678,6 +683,111 @@ fn the_done_report_of_a_closed_ticket_is_folded_once_and_frees_its_dependent() {
         "{}",
         text(&third.stdout)
     );
+}
+
+/// A world whose `t1` closed and whose next pass, with `env` set on its model
+/// runs, starts the first fold run; answers with the fold event's key.
+fn first_fold(tag: &str, env: (&str, &str)) -> (World, String) {
+    let world = World::new(tag);
+    let first = world.drive(&[]);
+    assert!(first.status.success(), "{}", text(&first.stderr));
+    world.wait_for_results(3);
+    let path = world.map_dir().join("t1.md");
+    let open = std::fs::read_to_string(&path).expect("ticket");
+    std::fs::write(
+        &path,
+        open.replace("status = \"open\"", "status = \"closed\""),
+    )
+    .expect("close");
+    git(&world.repo(), &["commit", "-q", "-am", "close t1"]);
+    git(&world.repo(), &["push", "-q", "origin", "main"]);
+    fold_pass(&world, env);
+    let events = store_of(&drive_state_dir(&world))["events"].clone();
+    let key = events
+        .as_object()
+        .expect("events")
+        .iter()
+        .find(|(_, event)| event["kind"] == "done")
+        .map(|(key, _)| key.clone())
+        .expect("a done event");
+    (world, key)
+}
+
+fn drive_state_dir(world: &World) -> PathBuf {
+    std::fs::read_dir(world.state.join("drive"))
+        .expect("drive")
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| path.join("events.json").exists())
+        .expect("programme state dir")
+}
+
+fn fold_pass(world: &World, (name, value): (&str, &str)) {
+    let dir = world.map_dir();
+    let out = world
+        .command(&["drive", "p", "--dir", dir.to_str().expect("utf8")])
+        .env(name, value)
+        .output()
+        .expect("greenlift runs");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+}
+
+/// Waits for the fold run of `key` to end and answers with its brief.
+fn fold_brief(world: &World, key: &str) -> String {
+    let state_dir = drive_state_dir(world);
+    let session = store_of(&state_dir)["events"][key]["session"]
+        .as_str()
+        .expect("session")
+        .to_string();
+    let exit = state_dir.join("runs").join(format!("{session}.exit"));
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !std::fs::metadata(&exit).is_ok_and(|meta| meta.len() > 0) {
+        assert!(Instant::now() < deadline, "the fold run did not end");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    std::fs::read_to_string(world.out.join(format!("brief-{session}"))).expect("brief")
+}
+
+/// Ages the fold run of `key` past its wait backoff.
+fn past_backoff(world: &World, key: &str) {
+    edit_store(world, |store| {
+        store["events"][key]["started_at"] = (chrono::Utc::now().timestamp() - 2 * 86_400).into();
+    });
+}
+
+const PENDING: (&str, &str) = ("FAKE_SAY", "HELD wait: PR 7 pending");
+
+#[test]
+fn a_fold_run_again_is_sent_to_its_branch_with_the_earlier_answer() {
+    let (world, key) = first_fold("fold-resumes", PENDING);
+    let first = fold_brief(&world, &key);
+    assert!(first.contains("prog/p/t1-fold"), "{first}");
+    assert!(!first.contains("An earlier run of this fold"), "{first}");
+    past_backoff(&world, &key);
+    fold_pass(&world, PENDING);
+    let second = fold_brief(&world, &key);
+    assert!(second.contains("prog/p/t1-fold"), "{second}");
+    assert!(second.contains("An earlier run of this fold"), "{second}");
+    assert!(
+        second.contains("<<<\nHELD wait: PR 7 pending\n>>>"),
+        "{second}"
+    );
+}
+
+#[test]
+fn a_failed_fold_run_does_not_hide_the_answer_before_it() {
+    let (world, key) = first_fold("fold-failed", PENDING);
+    fold_brief(&world, &key);
+    past_backoff(&world, &key);
+    fold_pass(&world, ("FAKE_FAIL_RUNS", "1"));
+    fold_brief(&world, &key);
+    fold_pass(&world, PENDING);
+    let third = fold_brief(&world, &key);
+    assert!(
+        third.contains("<<<\nHELD wait: PR 7 pending\n>>>"),
+        "{third}"
+    );
+    assert!(!third.contains("rate limited"), "{third}");
 }
 
 #[test]

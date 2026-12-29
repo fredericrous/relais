@@ -387,7 +387,11 @@ One pass, under the programme's drive lock (a busy lock skips the pass):
   no report and a drained map go to the larger one (read the branch and the PR,
   then relaunch, close or hold with a reason; write the closing `## Handoff`
   PR and, when every ticket is closed, `status = "done"`). Both are named by
-  `GREENLIFT_DRIVE_SMALL_MODEL` and `GREENLIFT_DRIVE_LARGE_MODEL`. At most 3 judgement
+  `GREENLIFT_DRIVE_SMALL_MODEL` and `GREENLIFT_DRIVE_LARGE_MODEL`. Every
+  `done` run of a ticket works on the branch `prog/<slug>/<id>-fold` and takes
+  up its pull request and worktree when an earlier run left them; a run that
+  follows another also gets the newest earlier clean answer, so one fold opens
+  no second pull request. At most 3 judgement
   runs a pass and 60 a day per programme (`done` runs have their own 6 a pass
   and 200 a day), and the host runs at most as many at once as ticket sessions
   (slot cap + 2, a count of its own), none started while the load is over its

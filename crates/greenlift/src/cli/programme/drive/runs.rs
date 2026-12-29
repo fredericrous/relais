@@ -17,7 +17,7 @@ use greenlift_programme::programme::launch::{self as session, Launch, Launcher};
 use greenlift_programme::programme::reap::{self, give_back};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 impl Pass<'_> {
     /// Writes the event's key, then spawns the run; a failed spawn puts the
@@ -101,6 +101,7 @@ impl Pass<'_> {
             },
         );
         self.events.write(&self.store_path).map_err(io_error)?;
+        let (earlier_answer, older_paths) = self.earlier_answers(event, previous.as_ref());
         let ticket_file = event.ticket.as_ref().map_or_else(
             || format!("docs/programmes/{slug}/map.md"),
             |id| format!("docs/programmes/{slug}/{id}.md"),
@@ -122,6 +123,13 @@ impl Pass<'_> {
                     truncated: answer.as_deref().is_some_and(drive::answer_truncated),
                     preview_without_plan: preview_key.as_deref(),
                     anchored: self.anchored,
+                    earlier: earlier_answer
+                        .as_ref()
+                        .map(|(answer, path)| drive::EarlierAnswer {
+                            answer,
+                            path,
+                            older: &older_paths,
+                        }),
                 },
                 red_note.as_ref(),
             ),
@@ -156,6 +164,50 @@ impl Pass<'_> {
             }
             Err(error) => self.start_failed(event, previous, &error),
         }
+    }
+
+    /// The newest answer an earlier run of a `done` event gave cleanly, with
+    /// its result file, and the files of the older clean ones, newest first. A
+    /// missing, partial or error result is skipped; an unreadable one is warned
+    /// about and skipped.
+    fn earlier_answers(
+        &self,
+        event: &Event,
+        previous: Option<&Entry>,
+    ) -> (Option<(String, PathBuf)>, Vec<PathBuf>) {
+        let mut newest = None;
+        let mut older = Vec::new();
+        let (EventKind::Done, Some(previous)) = (event.kind, previous) else {
+            return (newest, older);
+        };
+        let runs_dir = self.own_dir.join("runs");
+        let sessions = std::iter::once(&previous.session)
+            .chain(previous.earlier.iter().rev().map(|run| &run.session));
+        for session_id in sessions {
+            let bytes = match record::read_result_file(&runs_dir, session_id) {
+                Ok(Some(bytes)) => bytes,
+                Ok(None) => continue,
+                Err(error) => {
+                    // Not a pass failure: the run starts either way.
+                    eprintln!(
+                        "greenlift: {}: could not read the answer of run {session_id}: {error}",
+                        self.slug
+                    );
+                    continue;
+                }
+            };
+            let read = session::read_result(&bytes, session_id);
+            let (Some(answer), Some(_)) = (read.result, read.report) else {
+                continue;
+            };
+            let path = record::result_path(&runs_dir, session_id);
+            if newest.is_none() {
+                newest = Some((answer, path));
+            } else {
+                older.push(path);
+            }
+        }
+        (newest, older)
     }
 
     /// A spawn that failed gives its place back and puts the event's key back
