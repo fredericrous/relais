@@ -72,6 +72,13 @@ No change to production code. The `next:` lines' POSIX quoting under
 `git --git-dir=` command `origins_line` prints has the same flaw and is
 reported as a leftover.
 
+## Observed
+
+- `cargo test -p greenlift --bin greenlift origins_line`: 1 passed.
+- Same with `shell_quote` dropped from `origins_line`: exit 101, failed on the
+  literal quote check; restored.
+- `cargo fmt` clean; the commit gate passed 31 checks and deferred clippy to CI.
+
 ## Code review
 - relais: none — a test expectation in one file; implementation-review covers it
 
