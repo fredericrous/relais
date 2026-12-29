@@ -359,8 +359,20 @@ fn a_claim_on_a_row_another_node_ran_is_given_back_and_names_it() {
     let state = FakeState::new();
     let mac = Node::mac("ran");
     let cluster = Node::cluster("ran", 1);
-    cluster.tick(&state, &[ticket("t1")]).expect("cluster");
-    state.advance(PAST_THE_HOLD);
+    // The peer starts and ends between the mac's row read and its claim.
+    state.before_next_claim(|state| {
+        let cluster = Node::cluster("ran", 1);
+        let launched = cluster.tick(state, &[ticket("t1")]).expect("peer");
+        assert_eq!(ids(&launched), ["t1"]);
+        let done = release(
+            state,
+            &shared("t1"),
+            "homelab",
+            "homelab-t1",
+            RowChange::Keep,
+        );
+        assert_eq!(done.expect("peer releases"), Release::Released);
+    });
 
     let grant = mac.claim(&state, "t1", "mine");
     let launch = grant.launched_by.expect("named");
@@ -420,6 +432,9 @@ fn a_session_that_ended_unfolded_is_not_started_by_the_peer() {
     let cluster = Node::cluster("unfolded", 1);
     let on_cluster = cluster.tick(&state, &[ticket("t1")]).expect("cluster");
     assert_eq!(ids(&on_cluster), ["t1"]);
+    let t1 = shared("t1");
+    let done = release(&state, &t1, "homelab", "homelab-t1", RowChange::Keep);
+    assert_eq!(done.expect("released"), Release::Released);
     state.advance(PAST_THE_HOLD);
     assert!(mac.tick(&state, &[ticket("t1")]).expect("mac").is_empty());
 }
@@ -786,13 +801,15 @@ fn a_refused_give_back_leaves_the_expiry_as_it_was() {
 }
 
 #[test]
-fn a_give_back_of_a_lapsed_hold_is_not_held_and_changes_nothing() {
+fn a_give_back_of_a_lapsed_hold_releases_it_and_keeps_the_record() {
     let state = held_by_the_mac("lapsed-keep");
     state.advance(PAST_THE_HOLD);
     let before = row(&state, "t1");
     let answer = give_back_of_the_mac(&state).expect("answered");
-    assert_eq!(answer, Release::NotHeld);
-    assert_eq!(row(&state, "t1"), before);
+    assert_eq!(answer, Release::Released);
+    let after = row(&state, "t1");
+    assert!(after.hold.is_none(), "{:?}", after.hold);
+    assert_eq!(after.written, before.written);
 }
 
 #[test]
@@ -818,23 +835,48 @@ fn a_hold_taken_under_the_give_back_is_not_held() {
 #[test]
 fn a_hold_claimed_again_under_the_give_back_is_an_error() {
     let state = held_by_the_mac("renewed-keep");
-    state.before_next_release(|state| {
-        // The holder's own claim raises the epoch without losing the hold.
-        let request = TicketRequest {
-            repo_key: SHARED_KEY.into(),
-            slug: SLUG.into(),
-            id: "t1".into(),
-            holder: Principal::operator("mac-t1"),
-            contest: Contest::Refuse,
-        };
-        state.claim_ticket(&request).expect("claimed again");
+    let claimed: Arc<Mutex<Option<FleetRow>>> = Arc::default();
+    let in_release = Arc::clone(&claimed);
+    state.before_next_release(move |state| {
+        claim_again_as_the_mac(state);
+        *in_release.lock().unwrap() = Some(row(state, "t1"));
+        // So that a resume would set a later expiry than the claim did.
+        state.advance(60);
     });
     let answer = give_back_of_the_mac(&state);
     assert!(
         matches!(answer, Err(SharedStateError::LeaseLost { .. })),
         "{answer:?}"
     );
-    assert!(row(&state, "t1").hold.is_some());
+    let claimed = claimed.lock().unwrap().clone().expect("claimed again");
+    assert_eq!(row(&state, "t1").hold, claimed.hold);
+}
+
+#[test]
+fn a_hold_claimed_again_before_the_resume_is_an_error() {
+    let state = held_by_the_mac("renewed-before-resume");
+    state.advance(PAST_THE_HOLD);
+    state.before_next_resume(claim_again_as_the_mac);
+    let answer = give_back_of_the_mac(&state);
+    assert!(
+        matches!(answer, Err(SharedStateError::LeaseLost { .. })),
+        "{answer:?}"
+    );
+    let hold = row(&state, "t1").hold.expect("kept");
+    assert_eq!(hold.holder, Principal::operator("mac-t1"));
+}
+
+/// The holder's own claim raises the epoch without losing the hold.
+fn claim_again_as_the_mac(state: &FakeState) {
+    let request = TicketRequest {
+        repo_key: SHARED_KEY.into(),
+        slug: SLUG.into(),
+        id: "t1".into(),
+        holder: Principal::operator("mac-t1"),
+        contest: Contest::Refuse,
+    };
+    let claimed = state.claim_ticket(&request).expect("claimed again");
+    assert!(matches!(claimed, TicketAnswer::Granted(_)), "{claimed:?}");
 }
 
 #[test]
