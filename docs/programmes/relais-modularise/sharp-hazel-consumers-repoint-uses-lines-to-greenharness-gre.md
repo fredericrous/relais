@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenbelay", "relais"]
 +++
@@ -14,3 +14,13 @@ Other repositories still use `uses: fredericrous/relais/...` (the `rerun-unstart
 ## Answer looks like
 
 - A search of the fleet's repositories finds no `fredericrous/relais` in a `uses:` line, and each repository's CI is green on the new path.
+
+## Resolution
+
+gist: 12 consumer repositories call greenharness/greenlift at the same refs; census 0 old, 19 new uses lines; all merged green
+
+- 12 repositories called relais's shared CI by `fredericrous/relais`: greenbelay, greengate, greenrack, greencrag, greenspotter, greensummit, greentopo, grh, skills, beacon-sender (greenharness) and dotfiles, fleet-lsp (fredericrous). Each now names `greenharness/greenlift`: `rerun-unstarted.yaml@main` in all 12, `main-tests@1d7f0fc4` (same SHA) in the 7 that carry it. PRs, all merged on green: greenbelay #668 (the canary), greengate #897, greenrack #460, greencrag #11, greenspotter #123, greensummit #16, greentopo #94, grh #108, skills #191, beacon-sender #6, dotfiles #88, fleet-lsp #53.
+- Census of the 44 non-archived, non-fork repositories of both owners (every YAML under `.github/`, `.forgejo/`, `.gitea/` on the default branch, read through the GitHub API): 0 `uses:` lines name `fredericrous/relais`, 19 name `greenharness/greenlift`.
+- The redirect was already broken for the reusable workflow: greenbelay's and grh's `rerun-unstarted` runs on the old path ended `failure` with no job. After the merge, every repository whose rerun workflow follows CI ran it through `greenharness/greenlift/.github/workflows/rerun-unstarted.yaml@main` (`referenced_workflows`), ending `success` or `skipped`, never a startup failure. greencrag and greentopo trigger it on `Release` only: that line has not run yet; the target file exists on greenlift's main.
+- `main-tests` resolved `greenharness/greenlift@1d7f0fc4` and posted `greensummit/main-tests` = success with the merge's push run as `target_url` in greenbelay, greenrack, greencrag, greenspotter, greentopo, grh and fleet-lsp. greenbelay's first post was red from an artifact-upload network error (ENOTFOUND) on the macOS-intel leg; the rerun was green.
+- Plan: [2026-12-29-consumers-uses-greenlift](../../plans/2026-12-29-consumers-uses-greenlift.md).

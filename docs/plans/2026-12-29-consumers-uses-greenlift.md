@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 branch: prog/relais-modularise/sharp-hazel-consumers-repoint-uses-lines-to-greenharness-gre
 repos: [relais, greenbelay, greengate, greenrack, greencrag, greenspotter, greensummit, greentopo, grh, skills, beacon-sender, dotfiles, fleet-lsp]
 ticket: relais:relais-modularise/sharp-hazel-consumers-repoint-uses-lines-to-greenharness-gre
@@ -72,7 +72,7 @@ strings and docs, not `uses:` lines, and belong to genial-violin.
 
 ## Phases
 
-- [ ] Phase 1 — repoint and merge each consumer: Per repository: a worktree from `origin/<default>` on this branch name; in
+- [x] Phase 1 — repoint and merge each consumer: Per repository: a worktree from `origin/<default>` on this branch name; in
   `.github/workflows/rerun-unstarted.yaml` and `.github/workflows/ci.yaml` the
   `sed` replacement; this plan copied to
   `docs/plans/2026-12-29-consumers-uses-greenlift.md` when the repository has a
@@ -86,7 +86,7 @@ strings and docs, not `uses:` lines, and belong to genial-violin.
   are checked after the merge, as Verification says. greenbelay merges first as
   the canary (it has both lines); the others merge once its main checks pass.
   A failure is reverted before any further merge.
-- [ ] Phase 2 — close the ticket: relais: `docs/plans/2026-12-29-consumers-uses-greenlift.md` and the ticket's
+- [x] Phase 2 — close the ticket: relais: `docs/plans/2026-12-29-consumers-uses-greenlift.md` and the ticket's
   Resolution in
   `docs/programmes/relais-modularise/sharp-hazel-consumers-repoint-uses-lines-to-greenharness-gre.md`,
   `status = "closed"`.
