@@ -1,0 +1,19 @@
+greengate-provenance-v1
+commit cbb175c86884ed4b9dd0bfc5af3bdc6fc8f1dec5
+tree b7e7eb0264e61c412dced3d82b9a9317427fc3ce
+canon ccd826f159bd3ebcc47fc632d6fbd2d39a1c7926
+patch 3d9beb8ec51475446974f279e8fc1f248f061f34
+plan docs/plans/2026-12-29-pass-children-skip-unread-origins.md 4ec84230425dcf3d858b4b31af3c591c625cd7391fccf7616f470a093f6746df
+review reviewed 52b95a8569c8ec3015289df51658364a65cdf5b55849475e26afda10486d0f58
+code-review backend reviewed 52b95a8569c8ec3015289df51658364a65cdf5b55849475e26afda10486d0f58
+code-review lang:rust reviewed 52b95a8569c8ec3015289df51658364a65cdf5b55849475e26afda10486d0f58
+code-review unix reviewed 52b95a8569c8ec3015289df51658364a65cdf5b55849475e26afda10486d0f58
+preview not-required
+producer greenbelay 6.39.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAFtHIUjChSRJjFBDjB8cpjFIUHWpWU81AwVtpcQSgcL
+zCU49A3Rq7ijDxyNP6Nn6Qruka5N59EdFxngEhmQjAAg==
+-----END SSH SIGNATURE-----
