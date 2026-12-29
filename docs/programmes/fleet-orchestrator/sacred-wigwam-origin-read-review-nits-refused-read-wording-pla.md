@@ -34,3 +34,15 @@ Low findings left unfixed by the plan review and code review of fresh-apple (gre
 
 A merged change in greenlift in which each listed point is fixed or has a test, with the
 programme test suite and clippy clean.
+
+## Handoff
+
+2026-12-30. The plan is `docs/plans/2026-12-29-origin-read-review-nits.md`
+(panel done). relais run `run-663cd025f33dc-5ab1` ended `budget_exhausted`:
+its wall clock went on the `pre-commit-cargo-test` gate, partly queued for a
+host slot. Its candidate is complete and committed here as
+`fix(programme): origin-read review nits`. Next: confirm the tests
+(`relais` verify of that candidate, or the push gates), run the
+implementation review, push and merge, then write the Resolution.
+
+leftovers: none
