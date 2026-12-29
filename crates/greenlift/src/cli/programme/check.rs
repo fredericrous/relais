@@ -285,6 +285,8 @@ pub(super) fn stderr_is_terminal() -> bool {
 /// [`PARALLEL`](greenlift_programme::programme::par::PARALLEL) at once, and names each failure on stderr, in
 /// repository order, before anything else is printed (SPEC §31). A
 /// failure leaves the last fetch to be read and never changes the exit code.
+/// Once a deferred signal is pending, only the locks a stopped fetch left
+/// are named: nothing failed, and the command says it stopped.
 pub(super) fn fetch_all(gate: &greenlift_programme::programme::gitgate::Gate, repos: &[PathBuf]) {
     let with_origin: Vec<&PathBuf> = repos.iter().filter(|r| load::has_origin(gate, r)).collect();
     if with_origin.is_empty() {
@@ -307,8 +309,10 @@ pub(super) fn fetch_all(gate: &greenlift_programme::programme::gitgate::Gate, re
     .enumerate()
     .filter_map(|(index, fetched)| fetched.err().map(|failure| (index, failure)))
     .collect();
-    // A signal ended them: nothing failed, and the command says it stopped.
     if greenlift_core::procs::interrupt::pending().is_some() {
+        for (index, failure) in &failures {
+            say_locks_left(with_origin[*index], &failure.locks, "stopped");
+        }
         return;
     }
     let (mut out_of_files, mut cut) = (0, 0);
@@ -321,18 +325,7 @@ pub(super) fn fetch_all(gate: &greenlift_programme::programme::gitgate::Gate, re
         // only the locks it left are named here.
         if failure.is_cut() {
             cut += 1;
-            if !failure.locks.is_empty() {
-                let named: Vec<String> = failure
-                    .locks
-                    .iter()
-                    .map(|lock| lock.display().to_string())
-                    .collect();
-                eprintln!(
-                    "greenlift: {}: fetch cut short; lock left: {} (remove it if no git is running)",
-                    with_origin[*index].display(),
-                    named.join(", ")
-                );
-            }
+            say_locks_left(with_origin[*index], &failure.locks, "cut short");
             continue;
         }
         eprintln!(
@@ -351,6 +344,22 @@ pub(super) fn fetch_all(gate: &greenlift_programme::programme::gitgate::Gate, re
     if failures.len() > cut {
         eprintln!("greenlift: run with --no-fetch to skip fetching");
     }
+}
+
+/// Names the lock files a fetch `how` (cut short, stopped) left in `repo`.
+fn say_locks_left(repo: &Path, locks: &[PathBuf], how: &str) {
+    if locks.is_empty() {
+        return;
+    }
+    let named: Vec<String> = locks
+        .iter()
+        .map(|lock| lock.display().to_string())
+        .collect();
+    eprintln!(
+        "greenlift: {}: fetch {how}; lock left: {} (remove it if no git is running)",
+        repo.display(),
+        named.join(", ")
+    );
 }
 
 /// Locates `dir`, fetches its repository unless told not to, resolves
