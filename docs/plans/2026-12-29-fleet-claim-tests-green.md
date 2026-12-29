@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/quirky-button-repair-red-main-fleet-claim-lease-tests-since-6d
 repos: [relais]
 adrs: []
@@ -69,10 +69,10 @@ fixed here.
 | `a_claim_on_a_row_another_node_ran_is_given_back_and_names_it` | stale test: a row already naming a peer is now refused without a claim, and a lapsed tick row is taken over | the peer starts and ends between the read and the claim (`before_next_claim`), so the give-back still runs |
 
 ## Phases
-- [ ] Phase 1 — read the row before `resume`, release only the token's own epoch,
+- [x] Phase 1 — read the row before `resume`, release only the token's own epoch,
   and say so:
   `crates/greenlift/src/shared_state/tick.rs`, `docs/shared-state.md`
-- [ ] Phase 2 — the three stale tests, and in
+- [x] Phase 2 — the three stale tests, and in
   `a_hold_claimed_again_under_the_give_back_is_an_error` advance the clock after
   the re-claim and assert the expiry is the one the re-claim set:
   `crates/greenlift/tests/fleet_claim.rs`
@@ -80,14 +80,28 @@ fixed here.
 ## Decision log
 - 2026-12-29 — no `changes/` fragment: the regression is in #1634's unreleased
   behaviour, already described by `changes/lapsed-lease-takeover.md`.
+- 2026-12-29 — the implementation review brought the swallowed `resume` error
+  into scope (the panel had left it out): a resume that fails for another reason
+  than a lost lease is now the release's error, not `NotHeld`. It also added the
+  feature rule in `features/share-state-between-nodes.md`.
 
 ## Verification
-- Both phases: `cargo test --no-fail-fast -p greenlift --test fleet_claim --test fleet_takeover`
-  → before: 4 failed in `fleet_claim`; after: 0 failed.
-- Phase 1 alone, existing assertions unchanged: `a_hold_claimed_again_under_the_give_back_is_an_error`
-  goes green → proves the product fix.
-- After the merge: the push-to-main run's `test (ubuntu-latest)` and
-  `test (windows-latest)` conclude `success`.
+- `cargo test --no-fail-fast -p greenlift --test fleet_claim --test fleet_takeover`
+  → before: 4 failed in `fleet_claim`; after: `fleet_claim` 28 passed, 0 failed,
+  `fleet_takeover` 6 passed, 0 failed.
+- Product fix with `origin/main`'s `fleet_claim.rs` → 23 passed, 3 failed (the
+  three stale tests); `a_hold_claimed_again_under_the_give_back_is_an_error`
+  passed unchanged.
+- `cargo test -p greenlift --lib -- shared_state programme::hold` → 62 passed,
+  0 failed.
+- The Ubuntu and Windows jobs run on the push to main; the pull request holds
+  that check.
+
+## Implementation review
+- implementation-review: approve-with-changes, then Delta approve-with-changes; blocker fixed; plan ticked and recorded here (143k, 98 s).
+- backend: approve-with-changes, then Delta approve; resume error fixed (111k, 63 s).
+- lang:rust: approve-with-changes, then Delta approve; resume error and doc comment fixed (73k, 43 s).
+- unix: approve-with-changes, then Delta approve; failed-read wording and deadline comment fixed (67k, 84 s).
 
 ## Full reviews (reference)
 - backend: r1 approve-with-changes (62k, 121 s): scope LeaseLost to Keep, read the row before resume, rename test 2 (all applied). r2 approve (36k, 23 s): state the read-to-resume window (carried).
