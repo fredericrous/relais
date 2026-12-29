@@ -553,7 +553,9 @@ pub(crate) fn tick_command(args: &TickArgs<'_>) -> Result<CliOutcome, CliError> 
         if let Err(error) = &watched {
             eprintln!("watch failed: {error}");
         }
-        eprintln!("greenlift: interrupted after the watch; the drive did not run");
+        eprintln!(
+            "greenlift: interrupted; the drive did not run, and the next tick takes what the watch did not start"
+        );
         return Ok(signal_outcome(signal));
     }
     // Before the drive, and detached: the board alone outlasts a tick.

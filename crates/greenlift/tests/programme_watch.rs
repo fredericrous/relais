@@ -1203,6 +1203,123 @@ fn a_dead_detached_root_session_is_resumed_once_then_waits_its_ladder() {
     assert_eq!(roots[0]["attached"], false);
 }
 
+/// A fake `herdr` that opens any pane asked of it, writes each call to
+/// `$HERDR_CALLS`, and sends its parent `$HERDR_SIGNAL` at the first `pane run`.
+const FAKE_HERDR: &str = "#!/bin/sh\n\
+    first=1\n\
+    grep -q '^pane run' \"$HERDR_CALLS\" 2>/dev/null && first=\n\
+    echo \"$1 $2\" >> \"$HERDR_CALLS\"\n\
+    case \"$1 $2\" in\n\
+    'workspace create') echo '{\"result\":{\"workspace\":{\"workspace_id\":\"w1\"},\"tab\":{\"tab_id\":\"w1:t1\"},\"root_pane\":{\"pane_id\":\"w1:p1\"}}}' ;;\n\
+    'pane run') [ -n \"$first\" ] && kill -\"$HERDR_SIGNAL\" $PPID ;;\n\
+    esac\n\
+    exit 0\n";
+
+/// Runs a `tick` over `sessions` dead root sessions and one stuck relay, and
+/// signals it with `signal` as the first resume opens its viewer pane, which
+/// the tick waits for before the next start. The tick must exit `exit`, having
+/// resumed the first session and started nothing after; the next pass takes
+/// the rest.
+fn a_signalled_root_pass_starts_nothing_more(sessions: usize, signal: &str, exit: i32) {
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::process::CommandExt;
+    require_pgrep();
+    let world = World::new(&format!("root-signal-{sessions}-{signal}"));
+    let mut roots: Vec<String> = (0..sessions)
+        .map(|at| session_id(&format!("root-signal-{sessions}-{signal}-{at}")))
+        .collect();
+    // The order the tick resumes them in.
+    roots.sort();
+    let projects = world.config.join("projects").join("-alpha");
+    std::fs::create_dir_all(&projects).expect("projects");
+    for session in &roots {
+        let gone = World::gone_pid();
+        world.register_in(gone, session, &world.root.join("alpha"));
+        world.state_line(session, "working", gone, "sdk-cli");
+        std::fs::write(projects.join(format!("{session}.jsonl")), "{}\n").expect("transcript");
+    }
+    world.stuck_relay(world.s(), "do the next thing");
+    let herdr = world.root.join("fake-herdr");
+    let herdr_calls = world.root.join("herdr-calls");
+    std::fs::write(&herdr, FAKE_HERDR).expect("fake herdr");
+    std::fs::set_permissions(&herdr, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let (program, fake_out) = world.fake_claude();
+    let mut tick = world.command(&["tick", "--root", world.root.to_str().expect("utf8")]);
+    tick.env("GREENLIFT_LAUNCHER", &program)
+        .env("FAKE_OUT", &fake_out)
+        .env("GREENLIFT_HERDR", &herdr)
+        .env("HERDR_CALLS", &herdr_calls)
+        .env("HERDR_SIGNAL", signal);
+    // A suite started in the background may ignore SIGINT, and the tick keeps
+    // an inherited ignore.
+    // SAFETY: `signal` is async-signal-safe, and nothing else runs between
+    // the fork and the exec.
+    unsafe {
+        tick.pre_exec(|| {
+            libc::signal(libc::SIGINT, libc::SIG_DFL);
+            libc::signal(libc::SIGTERM, libc::SIG_DFL);
+            Ok(())
+        });
+    }
+    let out = tick.output().expect("greenlift runs");
+    let stderr = text(&out.stderr);
+
+    let calls = std::fs::read_to_string(&herdr_calls).unwrap_or_default();
+    assert!(calls.contains("pane run"), "no pane opened: {stderr}");
+    assert!(
+        calls.ends_with("pane run\n") && calls.matches("pane run").count() == 1,
+        "herdr is asked nothing after the signal: {calls}"
+    );
+    assert_eq!(out.status.code(), Some(exit), "{stderr}");
+    let log = world.log();
+    let started: Vec<&str> = log
+        .lines()
+        .filter(|line| line.contains(" - resumed root ") || line.contains(" - relayed "))
+        .collect();
+    assert_eq!(started.len(), 1, "{log}\n{stderr}");
+    assert!(
+        started[0].contains(&format!(" - resumed root {}: pid ", roots[0])),
+        "{log}"
+    );
+    // A session never reached spends no step of its ladder.
+    let resumed = world.watch_dir().join("roots/resumed");
+    for session in &roots[1..] {
+        assert!(!resumed.join(session).exists(), "{session} was resumed");
+    }
+    // Nor does the relay spend an attempt: its key is written before a spawn.
+    let store = world.state.join("drive/_roots/events.json");
+    assert!(!store.exists(), "the relay has an entry");
+    assert!(
+        stderr.contains("the next tick takes what the watch did not start"),
+        "{stderr}"
+    );
+
+    let (out, _) = world.watch_all(&["--end-dead", "--resume"], None);
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(
+        !stderr.contains(&format!("resumed root {}", roots[0])),
+        "{stderr}"
+    );
+    for session in &roots[1..] {
+        let line = format!("resumed root {session}: pid ");
+        assert!(stderr.contains(&line), "{stderr}");
+    }
+    let line = format!("relayed {}: fresh session ", world.s());
+    assert!(stderr.contains(&line), "{stderr}");
+    assert!(store.exists(), "the relay's entry is in the root store");
+}
+
+#[test]
+fn a_sigterm_after_the_first_root_resume_resumes_no_further_one() {
+    a_signalled_root_pass_starts_nothing_more(2, "TERM", 143);
+}
+
+#[test]
+fn a_ctrl_c_after_the_last_root_resume_starts_no_run() {
+    a_signalled_root_pass_starts_nothing_more(1, "INT", 130);
+}
+
 #[test]
 fn an_attached_root_session_is_left_alone_and_listed() {
     require_pgrep();

@@ -112,10 +112,19 @@ pub(super) fn tick(pass: &RootTick<'_>) -> Vec<Action> {
         Ok(()) | Err(_) => {}
     }
     for one in judged.iter().filter(|one| one.plan == Plan::Resume) {
+        if signalled() {
+            return actions;
+        }
         actions.extend(resume(pass, one));
     }
     actions.extend(start_runs(pass, &judged, &relays));
     actions
+}
+
+/// Whether a signal asked the tick to stop: asked before each start, so the
+/// one under way finishes and the next tick takes the rest.
+fn signalled() -> bool {
+    greenlift_core::procs::interrupt::pending().is_some()
 }
 
 /// Judges each ended wait run once (t32): a `HELD` appends one `wait_held`
