@@ -252,7 +252,9 @@ Diagnostics go to stderr, so `--format json` stays one document.
 - **Renewal.** A pass resumes the lease of each session it finds running. A row
   nobody holds, or whose hold lapsed, is claimed for the session and written. A
   row another holder has a live hold on is said, `lease lost <slug> <id>: held by <session>; two sessions may be on
-  it` (the tick once per ticket and holder); nothing is killed. A paused map
+  it` (the tick once per ticket and holder); nothing is killed. A row that names
+  a session another node launched is said the same way, held or not, and the
+  pass gives back any hold it resumed or claimed there. A paused map
   renews nothing. A later pass gives back the hold of an ended session, with or
   without its claim file.
 - **What may start.** A ticket whose row has a live hold, or names a session

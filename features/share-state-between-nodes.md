@@ -62,7 +62,7 @@ code:
 - A withdrawal leaves another holder's ticket alone.
 - Renewal takes back a hold that lapsed with no taker, and claims a row nobody holds.
 - Renewal never takes a live hold from another holder: it reports the ticket as lost to that holder.
-- Renewal also reports the ticket as lost when the row names another session launched on another node, held or not, and tries to give back a hold it had just claimed.
+- Renewal also reports the ticket as lost when the row names another session launched on another node, held or not, and tries to give back the hold it had resumed or just claimed.
 - A renewal whose row cannot be written keeps the hold, and the next renewal writes the row.
 - A release whose change to the row cannot be written keeps the hold, which ends by itself, so that a later pass can write the change.
 - When the node's own write is refused after a shared grant, one attempt is made to give the shared hold back.
