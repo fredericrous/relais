@@ -448,6 +448,9 @@ pub(super) fn run_git_ended(
 /// Whether a run under [`run_git_refusable`] started git.
 pub(super) enum Started {
     Ran(ProcessEnd),
+    /// Ran under a limit of the caller's own, tighter than the gate's: its
+    /// timeout is the caller's, never a cut of the gate's budget.
+    RanTighter(ProcessEnd),
     /// The caller's own limit let nothing start (under the permit).
     Refused,
 }
@@ -471,14 +474,15 @@ pub(super) fn run_git_refusable(
             return Err(Unanswered::Interrupted);
         }
         let allowed = gate.wall(GIT_TIMEOUT).ok_or(Unanswered::Cut)?;
-        let output = match run(allowed.limit).map_err(Unanswered::Failed)? {
-            Started::Ran(output) => output,
+        let (output, tighter) = match run(allowed.limit).map_err(Unanswered::Failed)? {
+            Started::Ran(output) => (output, false),
+            Started::RanTighter(output) => (output, true),
             Started::Refused => return Ok(None),
         };
         if matches!(output.ended, Ended::Cancelled) && interrupted() {
             return Err(Unanswered::Interrupted);
         }
-        if allowed.shortened && matches!(output.ended, Ended::TimedOut) {
+        if allowed.shortened && !tighter && matches!(output.ended, Ended::TimedOut) {
             gate.cut();
             return Err(Unanswered::Cut);
         }

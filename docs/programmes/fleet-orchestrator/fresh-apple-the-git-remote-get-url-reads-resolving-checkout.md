@@ -36,7 +36,7 @@ They share one deadline: the gate remembers each checkout's answer (single-fligh
 canonical path) and counts the busy time of every `git remote get-url origin` read, shared with
 every budgeted gate made from it; past 30 s no read starts and the resolution fails closed, as
 a timeout does. The round does not fail: `drive` prints once, on every way out,
-`origin reads stopped at their 30 s wall in sum; timed out: …; not started: …` with a command
+`origin reads stopped at their 30 s wall in sum; timed out: …; not read: …` with a command
 to see why. decided-by: agent (ADR-0080). Plan: docs/plans/2026-12-29-origin-reads-share-one-wall.md.
 
 Not covered: the wall is per process, so `claim` and `launch` children each have their own.

@@ -212,8 +212,9 @@ impl<'a> OriginsSaid<'a> {
         if std::mem::replace(&mut self.said, true) {
             return;
         }
-        let (timed_out, refused) = self.gate.origins_unread();
-        if let Some(line) = origins_line(self.gate.origin_reads_wall(), &timed_out, &refused) {
+        let unread = self.gate.origins_unread();
+        let wall = self.gate.origin_reads_wall();
+        if let Some(line) = origins_line(wall, &unread.timed_out, &unread.not_read) {
             eprintln!("{line}");
         }
     }
@@ -225,12 +226,12 @@ impl Drop for OriginsSaid<'_> {
     }
 }
 
-/// The line naming the checkouts whose origin read timed out and those
-/// never started once the shared wall was spent; `None` when there are none.
-/// The command it gives reads a timed-out checkout, else the first not
-/// started.
-fn origins_line(wall: Duration, timed_out: &[PathBuf], refused: &[PathBuf]) -> Option<String> {
-    let target = timed_out.first().or_else(|| refused.first())?;
+/// The line naming the checkouts whose origin read timed out and those the
+/// spent wall left unread; `None` when there are none. It ends with the
+/// command that reads a timed-out checkout, else the first not read, so the
+/// command copies alone.
+fn origins_line(wall: Duration, timed_out: &[PathBuf], not_read: &[PathBuf]) -> Option<String> {
+    let target = timed_out.first().or_else(|| not_read.first())?;
     let group = |label: &str, paths: &[PathBuf]| {
         let mut shown: Vec<String> = paths
             .iter()
@@ -242,14 +243,14 @@ fn origins_line(wall: Duration, timed_out: &[PathBuf], refused: &[PathBuf]) -> O
         }
         (!paths.is_empty()).then(|| format!("{label}: {}", shown.join(", ")))
     };
-    let groups: Vec<String> = [group("timed out", timed_out), group("not started", refused)]
+    let groups: Vec<String> = [group("timed out", timed_out), group("not read", not_read)]
         .into_iter()
         .flatten()
         .collect();
     Some(format!(
-        "greenlift: origin reads stopped at their {} s wall in sum; {} (others may be unread \
-         too; renamed checkouts there are not matched; to see why, run, and press Ctrl-C if it \
-         hangs: git --git-dir={} remote get-url origin)",
+        "greenlift: origin reads stopped at their {} s wall in sum; {}; others may be unread \
+         too, and renamed checkouts there are not matched. To see why (Ctrl-C if it hangs), \
+         run: git --git-dir={} remote get-url origin",
         wall.as_secs(),
         groups.join("; "),
         shell_quote(&target.join(".git").display().to_string())
@@ -274,15 +275,15 @@ mod tests {
             origins_line(wall, &paths(&["h1"]), &paths(&["a b", "c", "d", "e"])).as_deref(),
             Some(
                 "greenlift: origin reads stopped at their 30 s wall in sum; timed out: /r/h1; \
-                 not started: /r/a b, /r/c, /r/d, and 1 more (others may be unread too; renamed \
-                 checkouts there are not matched; to see why, run, and press Ctrl-C if it hangs: \
-                 git --git-dir=/r/h1/.git remote get-url origin)"
+                 not read: /r/a b, /r/c, /r/d, and 1 more; others may be unread too, and renamed \
+                 checkouts there are not matched. To see why (Ctrl-C if it hangs), run: \
+                 git --git-dir=/r/h1/.git remote get-url origin"
             )
         );
         let line = origins_line(wall, &[], &paths(&["a b"])).expect("a line");
-        assert!(line.contains("; not started: /r/a b ("), "{line}");
+        assert!(line.contains("; not read: /r/a b; "), "{line}");
         assert!(
-            line.ends_with("git --git-dir='/r/a b/.git' remote get-url origin)"),
+            line.ends_with("git --git-dir='/r/a b/.git' remote get-url origin"),
             "{line}"
         );
     }

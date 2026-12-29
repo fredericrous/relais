@@ -189,7 +189,7 @@ impl Busy {
 /// The wall the `git remote get-url origin` reads of one command share
 /// (`load::origins`): one git read's own wall, so that hung checkouts cost
 /// what one did, however many names resolve by origin.
-pub const ORIGIN_READS_WALL: Duration = Duration::from_secs(30);
+const ORIGIN_READS_WALL: Duration = Duration::from_secs(30);
 
 /// The origin reads of one command: each checkout's answer, the busy time
 /// they share, and the checkouts left unread by their wall.
@@ -203,7 +203,8 @@ struct OriginReads {
     asking: BTreeSet<PathBuf>,
     /// Checkouts whose read ran into a wall.
     timed_out: BTreeSet<PathBuf>,
-    /// Checkouts whose read never started: the wall was spent.
+    /// Checkouts not read: the wall was spent before their read started, or
+    /// cut its limit short.
     refused: BTreeSet<PathBuf>,
 }
 
@@ -219,6 +220,16 @@ impl Default for OriginReads {
             refused: BTreeSet::new(),
         }
     }
+}
+
+/// The checkouts the origin reads of a command left unread, each in path
+/// order.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct OriginsUnread {
+    /// Their read ran into its own wall.
+    pub timed_out: Vec<PathBuf>,
+    /// The shared wall was spent before their read started, or cut it short.
+    pub not_read: Vec<PathBuf>,
 }
 
 /// What [`Gate::ask_origin`] found for a checkout.
@@ -240,11 +251,16 @@ pub(in crate::programme) struct OriginTicket<'a> {
 
 impl OriginTicket<'_> {
     /// Keeps the answer for the rest of the command; one that ran into a
-    /// wall leaves the checkout unread.
-    pub(in crate::programme) fn answer(self, answer: ProcessEnd) {
+    /// wall leaves the checkout unread: timed out, or not read when it was
+    /// `cut_short` (it started with under half the shared wall left).
+    pub(in crate::programme) fn answer(self, answer: ProcessEnd, cut_short: bool) {
         let mut reads = self.gate.origin_reads();
         if matches!(answer.ended, greenlift_core::procs::Ended::TimedOut) {
-            reads.timed_out.insert(self.checkout.clone());
+            if cut_short {
+                reads.refused.insert(self.checkout.clone());
+            } else {
+                reads.timed_out.insert(self.checkout.clone());
+            }
         }
         reads.answers.insert(self.checkout.clone(), answer);
     }
@@ -460,17 +476,17 @@ impl Gate {
         self.origin_reads().wall
     }
 
-    /// The checkouts whose origin read ran into a wall, and those whose read
-    /// never started because the shared wall was spent, each in path order: a
-    /// name they might claim was not matched to them. A checkout skipped
+    /// The checkouts whose origin read ran into its own wall, and those the
+    /// shared wall left unread: a name they might claim was not matched to
+    /// them. A checkout skipped
     /// because an earlier one had already failed its resolution is in neither.
-    pub fn origins_unread(&self) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    pub fn origins_unread(&self) -> OriginsUnread {
         let reads = self.origin_reads();
         let refused = reads.refused.difference(&reads.timed_out);
-        (
-            reads.timed_out.iter().cloned().collect(),
-            refused.cloned().collect(),
-        )
+        OriginsUnread {
+            timed_out: reads.timed_out.iter().cloned().collect(),
+            not_read: refused.cloned().collect(),
+        }
     }
 
     #[cfg(test)]

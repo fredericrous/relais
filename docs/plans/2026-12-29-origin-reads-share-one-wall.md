@@ -89,7 +89,7 @@ and past it the round names what it left unread on stderr.
 
 ## Phases
 
-- [ ] Phase 1 — the shared origin reads in `crates/greenlift-programme/src/programme/gitgate.rs`, their use in `crates/greenlift-programme/src/programme/load/origins.rs`, a typed "wall spent" refusal carried out of `run_git_ended` in `crates/greenlift-programme/src/programme/load/git.rs`, unit tests in `crates/greenlift-programme/src/programme/load.rs`; the round's line in `crates/greenlift/src/cli/programme/drive/tick.rs`; an integration test in `crates/greenlift/tests/programme_drive.rs`; the fragment `changes/origin-reads-one-wall.md`.
+- [x] Phase 1 — the shared origin reads in `crates/greenlift-programme/src/programme/gitgate.rs`, their use in `crates/greenlift-programme/src/programme/load/origins.rs`, a typed "wall spent" refusal carried out of `run_git_ended` in `crates/greenlift-programme/src/programme/load/git.rs`, unit tests in `crates/greenlift-programme/src/programme/load.rs`; the round's line in `crates/greenlift/src/cli/programme/drive/tick.rs`; an integration test in `crates/greenlift/tests/programme_drive.rs`; the fragment `changes/origin-reads-one-wall.md`.
 
 ## Verification
 
@@ -128,3 +128,6 @@ and past it the round names what it left unread on stderr.
 
 - The integration test first showed Codex's finding 1 for real: a root spelled `/tmp` and `/private/tmp` missed the memory, and healthy checkouts were refused once the wall was spent. Checkouts are now keyed by canonical path.
 - Carried: Codex finding 2 (unit tests of the busy-time accounting itself, with controlled instants) is not done; the accounting reuses the gate's `Busy`.
+- Implementation review, round 1 (implementation-review, backend, lang:rust, unix, tui): all approve-with-changes. Fixed: a timeout the origin wall set is no gate cut (`Started::RanTighter`, a test with a 5 s gate budget and a 1 s origin wall); only an exit or a timeout is remembered; `OriginsUnread` is a struct; the wall constant is private; the FIFO tests are `cfg(unix)`; a hung checkout is asked once by two resolutions on one permit (the waiter holds no permit).
+- The line departs from the Behaviour sketch, per the panel's round 2 and the code review: it adds `others may be unread too`; its command falls back to the first checkout not read when none timed out; the second group reads `not read` (never started, or started with under half the shared wall left, so a timeout there says little about the checkout); and it ends with the bare command, so a copy takes no `)`. The refused read says `not read: other checkouts used up the 30 s the origin reads of one command share; fix those and run again`.
+- Not done (low): escaping control characters in the listed paths; a test that the line prints when `targets` fails (the `Drop` path); the `origin reads stopped` wording kept as reviewed.

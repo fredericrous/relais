@@ -133,8 +133,12 @@ fn read_origin(gate: &Gate, checkout: &Path) -> Result<ProcessEnd, ProgrammeErro
     let output = match gate.ask_origin(&key) {
         OriginAsk::Answered(answer) => answer,
         OriginAsk::Mine(ticket) => {
-            let output = ask_origin(gate, checkout, &key)?;
-            ticket.answer(output.clone());
+            let (output, cut_short) = ask_origin(gate, checkout, &key)?;
+            // Only an exit or a timeout answers: a git killed from outside
+            // is asked again.
+            if matches!(output.ended, Ended::Exited(_) | Ended::TimedOut) {
+                ticket.answer(output.clone(), cut_short);
+            }
             output
         }
     };
@@ -145,11 +149,18 @@ fn read_origin(gate: &Gate, checkout: &Path) -> Result<ProcessEnd, ProgrammeErro
 }
 
 /// One read of `checkout`'s origin, within what is left of the shared wall;
-/// `key` is the checkout as the gate knows it.
-fn ask_origin(gate: &Gate, checkout: &Path, key: &Path) -> Result<ProcessEnd, ProgrammeError> {
+/// `key` is the checkout as the gate knows it. Also says whether it was cut
+/// short: it started with less than half the shared wall left, so a timeout
+/// there says little about the checkout.
+fn ask_origin(
+    gate: &Gate,
+    checkout: &Path,
+    key: &Path,
+) -> Result<(ProcessEnd, bool), ProgrammeError> {
     // The git dir is named so that a damaged `.git` never answers with the
     // origin of a repository around it.
     let args = ["--git-dir=.git", "remote", "get-url", "origin"];
+    let cut_short = std::cell::Cell::new(false);
     let output = run_git_refusable(gate, checkout, |wall| {
         let Some(read) = gate.origin_read(key) else {
             return Ok(Started::Refused);
@@ -158,18 +169,31 @@ fn ask_origin(gate: &Gate, checkout: &Path, key: &Path) -> Result<ProcessEnd, Pr
         let _running = gate.note_spawn(checkout, &args)?;
         let mut command = greenlift_core::git::git_command(checkout);
         command.args(args);
-        greenlift_core::procs::run_with_timeout(command, wall.min(read.left), None, super::cancel())
-            .map(Started::Ran)
+        let tighter = read.left < wall;
+        cut_short.set(read.left < gate.origin_reads_wall() / 2);
+        let ran = greenlift_core::procs::run_with_timeout(
+            command,
+            wall.min(read.left),
+            None,
+            super::cancel(),
+        )?;
+        Ok(if tighter {
+            Started::RanTighter(ran)
+        } else {
+            Started::Ran(ran)
+        })
     })?;
-    output.ok_or_else(|| ProgrammeError::Git {
-        repo: checkout.to_path_buf(),
-        detail: format!(
-            "not read: the {} s the origin reads of one command share were spent; \
-             to check it, run: git --git-dir={} remote get-url origin",
-            gate.origin_reads_wall().as_secs(),
-            shell_quote(&checkout.join(".git").display().to_string())
-        ),
-    })
+    match output {
+        Some(output) => Ok((output, cut_short.get())),
+        None => Err(ProgrammeError::Git {
+            repo: checkout.to_path_buf(),
+            detail: format!(
+                "not read: other checkouts used up the {} s the origin reads of one command \
+                 share; fix those and run again",
+                gate.origin_reads_wall().as_secs()
+            ),
+        }),
+    }
 }
 
 /// What written repository names resolve to under a root.

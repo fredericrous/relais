@@ -4333,9 +4333,9 @@ fn hung_checkouts_cost_one_origin_wall_in_a_round_and_are_named() {
         lines,
         [format!(
             "greenlift: origin reads stopped at their 30 s wall in sum; timed out: {root}/h1, \
-             {root}/h2, {root}/h3 (others may be unread too; renamed checkouts there are not \
-             matched; to see why, run, and press Ctrl-C if it hangs: \
-             git --git-dir={root}/h1/.git remote get-url origin)"
+             {root}/h2, {root}/h3; others may be unread too, and renamed checkouts there are not \
+             matched. To see why (Ctrl-C if it hangs), run: \
+             git --git-dir={root}/h1/.git remote get-url origin"
         )],
         "{stderr}"
     );
