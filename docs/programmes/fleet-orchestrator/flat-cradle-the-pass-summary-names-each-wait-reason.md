@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -22,3 +22,12 @@ Filed by the fold of homey-quill (PR #1491), from its leftovers (second implemen
 
 A test with two tickets waiting for different reasons: the summary names
 both.
+
+## Resolution
+
+gist: the pass summary names each distinct wait reason with its count
+
+When the ready tickets of a map wait for different reasons, the drive pass
+summary now lists each reason with the number of tickets it holds, instead of
+printing one reason for all of them. Tickets left to one node, or already on
+it, count as one reason.
