@@ -15,12 +15,13 @@ Switch this machine to greenlift. A drive cannot do it, since it stops the drive
 relais orchestrator stop
 brew uninstall fredericrous/tap/relais && brew install fredericrous/tap/greenlift
 greenlift migrate
-greenlift install && chezmoi apply
+greenlift install --claude --hooks --user --write   # exits 13; see below, do not chain with &&
+chezmoi apply
 greenlift orchestrator start
 greenlift doctor
 ```
 
-Then restart every Claude Code session. These commands are the charted form: the ticket that builds `greenlift migrate` (super-bolt) corrects them here when what it builds differs, and a `/usr/local/bin` copy of the binary needs sudo.
+Then restart every Claude Code session. These commands are the charted form, superseded by "Checked on this machine, 2026-12-27" below: the ticket that builds `greenlift migrate` (super-bolt) corrects them here when what it builds differs, and a `/usr/local/bin` copy of the binary needs sudo.
 
 ## Look at
 
@@ -71,14 +72,27 @@ brew uninstall fredericrous/tap/relais && brew install fredericrous/tap/greenlif
 mv ~/.local/state/greenlift ~/greenlift-stray.bak   # only if it exists
 greenlift migrate --dry-run
 greenlift migrate
-greenlift install --claude --hooks --user           # preview
-greenlift install --claude --hooks --user --write   # without flags it installs nothing for the user
+greenlift install --claude --hooks --user; echo "exit $?"           # preview: exit 13 expected
+greenlift install --claude --hooks --user --write; echo "exit $?"   # exit 13 expected; without flags it installs nothing for the user
 chezmoi diff          # read it, then:
 chezmoi apply
 grep -c 'relais hook' ~/.claude/settings.json       # must print 0
 greenlift orchestrator start
 greenlift doctor
 ```
+
+Both `greenlift install` lines end with exit 13 (`NotFullyApplied`), and the
+block goes on past them. The live `settings.json` is not in greenlift's sorted
+JSON form, so greenlift refuses to edit its hooks, and its message says to
+replace `/usr/local/bin/relais hook` by hand: do not, since `chezmoi apply`
+writes the greenlift hook entries from the template
+[direct-ibis](direct-ibis-dotfiles-settings-template-picks-relais-or-green.md)
+landed. `--write` still applies the rest: the three agents, the plugin
+marketplace, and `claude plugin install`, which adds
+`greenlift@greenlift-local` and the `greenlift-local` marketplace to
+`settings.json` (checked on a copy of the live file with `HOME` pointed at a
+scratch directory, 2026-12-29, greenlift 0.128.0). Any exit other than 0 or 13
+stops the switch. Read `chezmoi diff` before `chezmoi apply`.
 
 No sudo is needed: `/usr/local/bin/relais` is a Homebrew symlink. The state
 directory is 1.8 GB, with 54 GB free. grh 0.16.21 and its sweep and retro
