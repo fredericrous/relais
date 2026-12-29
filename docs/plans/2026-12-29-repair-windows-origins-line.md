@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 ticket: relais:follow-ups/long-dome-repair-red-main-test-windows-latest-since-15ead8
 branch: prog/follow-ups/long-dome-repair-red-main-test-windows-latest-since-15ead8
 repos: [relais]
@@ -13,7 +13,7 @@ none — approve if the unjoined-separator expectation is the whole Windows fail
 
 **Changed by review:** literal quote check on the printed line; `1 passed` required.
 
-📍 relais · 1 phase · next: implement. Panel: backend, rust, tui, unix (sonnet).
+📍 relais · 1 phase · next: read the Windows job on main. Panel: backend, rust, tui, unix (sonnet).
 
 **Verdicts:** round 2: 4 approve.
 
@@ -77,7 +77,14 @@ reported as a leftover.
 - `cargo test -p greenlift --bin greenlift origins_line`: 1 passed.
 - Same with `shell_quote` dropped from `origins_line`: exit 101, failed on the
   literal quote check; restored.
+- After pinning the path per OS: the test passed and
+  `pre-commit-clippy` passed.
 - `cargo fmt` clean; the commit gate passed 31 checks and deferred clippy to CI.
+
+## Implementation review
+
+- approve-with-changes (opus, 89k, 41 s): test shared production's expression; pinned per-OS literals.
+- Delta: approve-with-changes (29k, 15 s): resolved; plan status set done here.
 
 ## Code review
 - relais: none — a test expectation in one file; implementation-review covers it
