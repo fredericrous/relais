@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/idle-flint-the-main-red-check-s-gh-pr-list-read-has-a-deadl
 repos: [relais]
 adrs: []
@@ -49,7 +49,7 @@ keeps its output pipe open can no longer hold a pass past `gh`'s wall.
   prints unparsable JSON. It no longer returns "no open PR".
 - On that error the guard claims no `.filed` marker and queues no `main_red`
   event. `pass.log` says
-  `<repo>: repair not filed (could not list open PRs of <name>: <reason>); the next pass looks again; check: gh pr list --repo <owner>/<name> --state open`,
+  `<repo>: repair not filed (could not list open PRs of <name>: <reason>); the next pass looks again; check: gh pr list --repo <owner>/<name> --state open --limit 1000 --json number,title,body,files`,
   one line (`<reason>`'s newlines and space runs become one space), and the
   summary says `repair not filed (open PRs not listed)`. The red still holds
   its tickets back; a `gh pr list` that always fails files no repair until
@@ -68,12 +68,12 @@ keeps its output pipe open can no longer hold a pass past `gh`'s wall.
 - `run_timed` is shared: `next-id` and release waits get the same bound.
 
 ## Phases
-- [ ] Phase 1 — bound the output read in `run_timed`:
+- [x] Phase 1 — bound the output read in `run_timed`:
   `crates/greenlift/src/cli/programme/ci_gh.rs`, with shim tests for a child
   that holds stdout (fails at the wall), stderr only (answers), stderr on a failed
   exit (says the status), and a signal after the exit with stdout held; the
   `Slots::take` comment changes, since a slot is now given back at the wall.
-- [ ] Phase 2 — a `RepairLookUpError` (`Git` or `Gh`) from `existing_repair`:
+- [x] Phase 2 — a `RepairLookUpError` (`Git` or `Gh`) from `existing_repair`:
   `crates/greenlift/src/cli/programme/drive/main_red.rs`,
   `crates/greenlift/src/cli/programme/drive/main_red/guard.rs`,
   `crates/greenlift/src/cli/programme/drive/fleet/tests.rs` (`NoCi`); tests in
@@ -87,17 +87,32 @@ keeps its output pipe open can no longer hold a pass past `gh`'s wall.
 - 2026-12-29 — poll the reader threads in the existing wait loop, not
   `greenlift_core::procs::run_with_timeout`: its `AtomicBool` and process group
   would change every caller and what Ctrl-C reaches.
+- 2026-12-29 — `RepairLookUpError` has no `From<ProgrammeError>`, so no other
+  failure reads as a git one (lang:rust review).
+- 2026-12-29 — the relais run ended `budget_exhausted`; its patch was applied
+  unchanged and recorded `salvaged`.
 
 ## Verification
-- Phase 1: `cargo test -p greenlift ci_gh` → a shim leaving `sleep 30` on
-  stdout fails with `timed out` within a few seconds; one leaving it on stderr
-  returns its output.
-- Phase 2: `cargo test -p greenlift main_red` → with a failing `gh` and with a
-  pipe-holding `gh`, a red pass leaves no `.filed` marker, queues nothing and
-  logs one "the next pass looks again" line; the next pass with a working `gh`
-  files once.
-- Real input, before the push: `gh pr list --limit 1000 --json
-  number,title,body,files` on the driven repositories ends well under the 10 s
-  wall, and the built `next-id` still answers with the real `gh`.
+Observed on the final code.
+- Phase 1: `cargo test -p greenlift --bin greenlift -- ci_gh main_red` → 65
+  passed, 0 failed. Held stdout failed at the wall; held stderr on success
+  answered; a failed exit with stderr held said the status, with only stdout
+  held said `gh`'s stderr; late output came back whole; a signal ended the wait.
+- Phase 2: the same run → a failing, a pipe-holding (both shapes) and a
+  malformed-JSON `gh` each left no `.filed` marker and one "next pass looks
+  again" line, and the next pass queued once; a signalled look-up that errors
+  said `interrupted`.
+- Real input: `gh pr list --limit 1000 --json number,title,body,files` on
+  relais (1 PR, 0.7 s), decisions (3, 0.7 s), greenbelay (11, 1.2 s), greengate
+  (0, 0.5 s), greentopo (0, 0.5 s); the built `next-id` answered `f304`, exit 0.
+- Commit gate: 32 checks passed; `pre-commit-cargo-test` is skipped by mode
+  `rnd`, so the full suite is CI's. A relais run's full-suite attempt ran out
+  of its time budget with no failure in the log.
+
+## Implementation review
+- implementation-review: approve-with-changes ×3; feature rule and held test fixed, plan closed here; 199k, 115 s.
+- backend: approve-with-changes, approve; recovery wall raised; deliberate: the 10 s held-failed wall is unmeasured; 92k, 95 s.
+- lang:rust: approve-with-changes ×2, approve; Error impl, no From, one cause in the chain fixed; 106k, 70 s.
+- unix: approve-with-changes, approve; `check:` command now matches the read; 86k, 45 s.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=41654350df44 -->
