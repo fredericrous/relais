@@ -54,7 +54,7 @@ all of them, so the other reasons are lost.
 
 - One distinct reason: `3 ready, <reason>`, the shape of today.
 - Several: `3 ready, 1 waits: <reason>; 2 wait: <reason>`, in the order the walk
-  met them, with the tickets it never judged last. The counts add up to the
+  met them, with the tickets that take the map's single cause last. The counts add up to the
   ready count. Two tickets with the same text are one reason.
   What the summary appends after them (event runs held back, red main, `; N
   waiting on an outside release`) stays as it is, outside the count.
@@ -126,5 +126,12 @@ Observed on a `FakeHost` or a `FakeState`; no live pass has printed the line.
   pass, some tests run → observed: 254 passed
 - The repository's whole suite in one accepted relais run → not observed: see the
   ticket's Handoff. The plan stays `active` for it.
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes, Delta approve-with-changes; every finding fixed, plan left `active` on purpose; 160k tokens, 125 s.
+- code-review-backend (sonnet): approve-with-changes, Delta approve; two tests added, three needless pushes removed; 120k tokens, 124 s.
+- code-review-language, rust (sonnet): approve, Delta approve; 105k tokens, 59 s.
+- code-review-tui (sonnet): approve-with-changes, Delta approve; two texts fixed; 78k tokens, 37 s. deliberate: `; ` stays, each group opens with `N waits:`.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=c1ad97e5cdd3 -->

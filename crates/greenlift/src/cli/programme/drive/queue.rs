@@ -269,8 +269,8 @@ struct MapLine {
     /// the latest of their reasons.
     kept_back: Option<(usize, Cause)>,
     /// Why each ticket the walk judged and did not start waits, in walk
-    /// order; the summary groups them. Once `over` is set it is the cause of
-    /// every ticket left, so none is added for it.
+    /// order; the summary groups them. Once `over` is set, only a ticket kept
+    /// from this host is still added: `over` covers the others.
     judged: Vec<Cause>,
     failure: Option<CliError>,
 }
