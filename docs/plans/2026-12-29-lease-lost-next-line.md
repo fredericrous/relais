@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/cool-pagoda-lease-lost-next-line-depends-on-the-case
 repos: [relais]
 adrs: []
@@ -56,6 +56,11 @@ may list nothing; the line then names that node and its drive, as the
   marker holds the node when one is named, so a notice first said without it
   (row changed after the read) is said once more, with the node line.
 
+## Features
+
+- `share-state-between-nodes`: a new Rule, the lost ticket is said with the node
+  its row names.
+
 ## Phases
 
 - [x] Phase 1 — in `renew_lease`, find the node with
@@ -67,6 +72,7 @@ may list nothing; the line then names that node and its drive, as the
   `docs/shared-state.md`, `features/share-state-between-nodes.md`,
   `changes/lease-lost-next-line.md`,
   `docs/programmes/fleet-orchestrator/cool-pagoda-lease-lost-next-line-depends-on-the-case.md`
+  Its tests run with `cargo test -p greenlift --bin greenlift drive::fleet`.
 
 ## Verification
 
@@ -89,11 +95,16 @@ may list nothing; the line then names that node and its drive, as the
   `next: greenlift programme holders`. It fails without the match on the
   holder's id → observed; red without the match. The same holds for a task whose
   scope equals the id of `peer` (added from Codex's finding).
-- Command: `cargo test -p greenlift --bin greenlift drive::fleet` passes → observed.
 
 ## Outcome
 
 The `next:` line follows the case. Seen on a `FakeState` only, not against a live
 primary.
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes, Delta the same, no code finding; plan wording and status fixed here; 126k tokens, 64 s.
+- code-review-tui (sonnet): approve-with-changes, Delta approve; release note and `docs/cli.md` wording fixed; 73k tokens, 34 s.
+- code-review-backend, language (rust), unix (sonnet): approve, no finding; 172k tokens, 90 s.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=76a5b6d55483 -->
