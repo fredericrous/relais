@@ -322,7 +322,15 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   [upper-bee](upper-bee-tick-exits-3-only-when-its-watch-succeeded.md),
   [flat-cradle](flat-cradle-the-pass-summary-names-each-wait-reason.md) and
   [proper-cocoa](proper-cocoa-placement-builds-each-peer-s-repo-map-once.md)),
-  [jade-grouse](jade-grouse-a-lapsed-lease-is-taken-over-and-the-old-session.md),
+  [jade-grouse](jade-grouse-a-lapsed-lease-is-taken-over-and-the-old-session.md)
+  (closed, greenlift PR #1634; its leftovers:
+  [close-gander](close-gander-a-launch-record-maps-to-a-process-state-in-its-o.md),
+  [firm-flower](firm-flower-the-fence-s-already-ended-branch-is-worded-by-ca.md),
+  [rapt-pocket](rapt-pocket-the-feature-files-agree-with-the-takeover-and-ow.md),
+  [nutty-fawn](nutty-fawn-say-refused-says-its-line-once-across-drive-pass.md),
+  [muddy-ermine](muddy-ermine-the-plugin-lease-fence-reports-the-errors-it-swa.md),
+  [tart-finch](tart-finch-the-stranded-pass-fenced-here-reports-the-launch.md) and
+  [rural-nectar](rural-nectar-the-takeover-command-runs-end-to-end-under-a-sha.md)),
   [steep-quail](steep-quail-an-ended-session-is-folded-once-by-either-tick.md) and
   [icy-deer](icy-deer-one-kill-switch-and-one-spend-ceiling-for-both-t.md)
   (closed; one switch and one ceiling for nodes sharing a primary)),
