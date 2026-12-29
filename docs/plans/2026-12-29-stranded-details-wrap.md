@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/giant-chapel-the-stranded-listing-wraps-at-80-columns
 repos: [relais]
 adrs: []
@@ -80,6 +80,12 @@ written.
   the same long reason unbroken in `json` → both pass
 - The built binary's `programme stranded --dry-run` on this host → no detail
   line over 80 columns, and at least one six-space continuation line; if no live reason is over 74 characters, recorded as not exercised on this host → with `--repo relais`: exit 0, 45 lines, 11 continuation lines, no detail line over 80. The run over every repository did not end within 580 s on this loaded host and printed nothing
+
+## Implementation review
+
+- implementation-review: approve, no finding; one drift note (no feature rule for the wrap), left to the ticket's report (82k, 31 s).
+- backend: approve (57k, 48 s). lang:rust: approve (52k, 32 s). unix: approve (47k, 26 s).
+- tui: approve (57k, 89 s); 1 low, a long path is split: deliberate: the ticket asks that every detail line fit.
 
 ## Outcome
 
