@@ -379,7 +379,7 @@ fn migrate(
     let mut finished = Vec::new();
     for step in planned {
         let name = step.name();
-        let result = set_aside(layout, &step, sink)
+        let result = set_aside(layout, &step, &retry, sink)
             .and_then(|()| intend(layout, &mut journal, &step))
             .and_then(|entry| {
                 apply(layout, &step, &entry)?;
@@ -429,7 +429,12 @@ fn migrate(
 /// leaves no journal entry and a rerun starts from an ordinary machine. A
 /// directory there that is no longer scratch (a run wrote to it since the
 /// plan) fails the step before it is journalled.
-fn set_aside(layout: &Layout, step: &Step, sink: &mut dyn Sink) -> std::io::Result<()> {
+fn set_aside(
+    layout: &Layout,
+    step: &Step,
+    retry: &str,
+    sink: &mut dyn Sink,
+) -> std::io::Result<()> {
     let new = &layout.new_state;
     if *step != Step::StateDir
         || !steps::is_real_dir(&layout.old_state)
@@ -443,7 +448,7 @@ fn set_aside(layout: &Layout, step: &Step, sink: &mut dyn Sink) -> std::io::Resu
             return Err(std::io::Error::new(
                 std::io::ErrorKind::WouldBlock,
                 format!(
-                    "a greenlift run still holds {}: let it end, then run `greenlift migrate`",
+                    "a greenlift run still holds {}: let it end, then run `{retry}`",
                     lock.display()
                 ),
             ))
@@ -452,7 +457,7 @@ fn set_aside(layout: &Layout, step: &Step, sink: &mut dyn Sink) -> std::io::Resu
             return Err(std::io::Error::new(
                 std::io::ErrorKind::AlreadyExists,
                 format!(
-                    "{} now holds more than a greenlift run makes before the migration",
+                    "{} is no longer only what a greenlift run makes, or cannot be read: move it aside, then run `{retry}`",
                     new.display()
                 ),
             ))
@@ -476,16 +481,17 @@ fn set_aside(layout: &Layout, step: &Step, sink: &mut dyn Sink) -> std::io::Resu
 /// The dry run's lines: what each planned step would do.
 fn preview(layout: &Layout, journal: &Journal, planned: &[Step], sink: &mut dyn Sink) {
     for step in planned {
+        // The set-aside comes first, as in the apply.
+        if *step == Step::StateDir && stray::sets_aside(layout) {
+            let new = &layout.new_state;
+            sink.out(&stray::line("would set aside", new, &stray::aside(new)));
+        }
         sink.out(&format!(
             "would {} {}: {}",
             verbs(step).0,
             step.name(),
             describe(layout, step)
         ));
-        if *step == Step::StateDir && stray::sets_aside(layout) {
-            let new = &layout.new_state;
-            sink.out(&stray::line("would set aside", new, &stray::aside(new)));
-        }
         if let Step::DenyAgents(file) = step {
             // An unreadable file is among the refusals below.
             let current = globs::read(file, &layout.home).unwrap_or_default();

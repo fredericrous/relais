@@ -134,18 +134,28 @@ pub(super) fn sets_aside(layout: &super::Layout) -> bool {
     steps::is_real_dir(&layout.old_state) && is_scratch(&layout.new_state)
 }
 
-/// What the state-dir step (`step`, journalled as `state`) still finds at
-/// `new` to set aside: `Scratch` or `Held`, else `None`.
+/// A greenlift state directory the state-dir step still has to set aside.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum SetAside {
+    /// Ready to be renamed aside.
+    Scratch,
+    /// Scratch, but a run still holds this drive lock: wait for it.
+    Held(PathBuf),
+}
+
+/// What the state-dir step (`step`, journalled as `state`) still has to set
+/// aside at `new`, if anything.
 pub(super) fn still_to_set_aside(
     step: &super::Step,
     state: Option<super::journal::EntryState>,
     new: &Path,
-) -> Option<Found> {
+) -> Option<SetAside> {
     if *step != super::Step::StateDir || state == Some(super::journal::EntryState::Done) {
         return None;
     }
     match judge(new) {
+        Found::Scratch => Some(SetAside::Scratch),
+        Found::Held(lock) => Some(SetAside::Held(lock)),
         Found::Kept => None,
-        found => Some(found),
     }
 }

@@ -263,12 +263,12 @@ pub(super) fn revert_refusals(layout: &Layout, journal: &Journal, chosen: &[Step
 
 /// The old directory not migrated yet, and what is beside it: nothing to do
 /// for a scratch greenlift state the step sets aside, a wait for a held one.
-fn not_migrated_dir(step: &Step, old: &Path, new: &Path, stray: Option<stray::Found>) -> String {
+fn not_migrated_dir(step: &Step, old: &Path, new: &Path, stray: Option<stray::SetAside>) -> String {
     let first = match stray {
-        Some(stray::Found::Held(lock)) => {
+        Some(stray::SetAside::Held(lock)) => {
             format!("a greenlift run still holds {}; let it end", lock.display())
         }
-        Some(stray::Found::Scratch | stray::Found::Kept) => return old.display().to_string(),
+        Some(stray::SetAside::Scratch) => return old.display().to_string(),
         None if !new.exists() => return old.display().to_string(),
         None if matches!(step, Step::OwnerRecords(_)) => merge_records(old, new),
         None => "move that aside first".into(),

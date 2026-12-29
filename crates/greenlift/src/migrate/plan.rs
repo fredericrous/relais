@@ -237,7 +237,7 @@ pub(super) fn plan(
     let mut refusals = Vec::new();
     let mut planned = Vec::new();
     for step in [Step::ConfigDir, Step::StateDir] {
-        let (step, stopped_by) = plan_dir(layout, journal, step);
+        let (step, stopped_by) = plan_dir(layout, journal, step, retry);
         planned.extend(step);
         refusals.extend(stopped_by);
     }
@@ -332,7 +332,7 @@ pub(super) fn plan(
         planned.push(Step::Launchd);
     }
     for step in leftovers::owner_steps(layout, journal) {
-        let (step, stopped_by) = plan_dir(layout, journal, step);
+        let (step, stopped_by) = plan_dir(layout, journal, step, retry);
         planned.extend(step);
         refusals.extend(stopped_by);
     }
@@ -361,7 +361,12 @@ pub(super) fn dirs(layout: &Layout, step: &Step) -> Option<(PathBuf, PathBuf)> {
 
 /// The step that moves one directory, when there is one to take, and what
 /// stops it.
-fn plan_dir(layout: &Layout, journal: &Journal, step: Step) -> (Option<Step>, Option<Refusal>) {
+fn plan_dir(
+    layout: &Layout,
+    journal: &Journal,
+    step: Step,
+    retry: &str,
+) -> (Option<Step>, Option<Refusal>) {
     let Some((old, new)) = dirs(layout, &step) else {
         return (None, None);
     };
@@ -369,15 +374,16 @@ fn plan_dir(layout: &Layout, journal: &Journal, step: Step) -> (Option<Step>, Op
     let back = steps::is_real_dir(&old);
     // A greenlift state directory made before the migration, beside relais's
     // own: scratch is set aside by the step, a held one waits for its run.
-    let stray =
-        (step == Step::StateDir && back && !done(journal, &step) && steps::is_real_dir(&new))
-            .then(|| stray::judge(&new));
+    let state = journal.entry(&step.name()).map(|entry| entry.state);
+    let stray = (back && steps::is_real_dir(&new))
+        .then(|| stray::still_to_set_aside(&step, state, &new))
+        .flatten();
     let held = match &stray {
-        Some(stray::Found::Held(lock)) => Some(leftovers::held_lock(lock, "greenlift migrate")),
-        _ => None,
+        Some(stray::SetAside::Held(lock)) => Some(leftovers::held_lock(lock, retry)),
+        Some(stray::SetAside::Scratch) | None => None,
     };
-    let set_aside = matches!(stray, Some(stray::Found::Scratch | stray::Found::Held(_)));
-    let again = if journalled && back && steps::is_real_dir(&new) && !set_aside {
+    let stray_in_place = stray.is_some();
+    let again = if journalled && back && steps::is_real_dir(&new) && !stray_in_place {
         Some(leftovers::both_directories(&old, &new))
     } else if back && done(journal, &step) {
         Some(leftovers::moved_back(&old, &step))
@@ -387,7 +393,7 @@ fn plan_dir(layout: &Layout, journal: &Journal, step: Step) -> (Option<Step>, Op
     if done(journal, &step) || (!back && !journalled) {
         return (None, again);
     }
-    let in_the_way = (!journalled && !set_aside && (new.exists() || steps::is_symlink(&new)))
+    let in_the_way = (!journalled && !stray_in_place && (new.exists() || steps::is_symlink(&new)))
         .then(|| leftovers::already_there(&step, &old, &new));
     // The step's name carries this directory: a lossy one would name another.
     let unnamable = matches!(&step, Step::OwnerRecords(dir) if dir.to_str().is_none()).then(|| {
