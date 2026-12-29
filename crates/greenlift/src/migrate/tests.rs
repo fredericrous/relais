@@ -846,7 +846,10 @@ fn a_revert_of_an_unfinished_step_beside_a_stray_state_points_to_migrate() {
         lines.err
     );
     assert!(
-        !lines.err.iter().any(|line| line.contains("ln -s")),
+        !lines
+            .err
+            .iter()
+            .any(|line| line.contains("ln -s") || line.contains("orchestrator stop")),
         "{:?}",
         lines.err
     );

@@ -226,7 +226,9 @@ pub(super) fn revert_refusals(layout: &Layout, journal: &Journal, chosen: &[Step
                 // A greenlift state made beside relais's while the step was
                 // unfinished: migrate sets it aside, there is nothing to revert.
                 let state = journal.entry(&step.name()).map(|entry| entry.state);
-                refusals.push(if stray::still_to_set_aside(step, state, &new).is_some() {
+                let never_moved = state == Some(EntryState::Intended)
+                    && stray::still_to_set_aside(step, state, &new).is_some();
+                refusals.push(if never_moved {
                     refusal(
                         format!(
                             "{} was never moved, and {} beside it holds only what a greenlift run made",

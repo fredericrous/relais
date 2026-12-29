@@ -3,7 +3,7 @@
 use super::journal::{Entry, EntryState, Journal};
 use super::plan::{at_work, dirs, GREENLIFT};
 use super::{
-    globs, known_gone, leftovers, refuse, shell_word, steps, Ended, Layout, Mode, Sink, Step,
+    globs, known_gone, leftovers, refuse, shell_word, steps, stray, Ended, Layout, Mode, Sink, Step,
 };
 
 /// What undoing a step does.
@@ -103,7 +103,18 @@ pub(super) fn revert(
         .chain(dry)
         .collect::<Vec<_>>()
         .join(" ");
-    let mut refusals = at_work(&layout.new_state, &GREENLIFT, &retry);
+    // A stray greenlift state beside relais's real one is not greenlift at
+    // work: no orchestrator to stop there (stopping one would write into it
+    // and keep `migrate` from setting it aside). A held one waits for its run.
+    let mut refusals = if steps::is_real_dir(&layout.old_state) {
+        match stray::judge(&layout.new_state) {
+            stray::Found::Scratch => Vec::new(),
+            stray::Found::Held(lock) => vec![leftovers::held_lock(&lock)],
+            stray::Found::Kept => at_work(&layout.new_state, &GREENLIFT, &retry),
+        }
+    } else {
+        at_work(&layout.new_state, &GREENLIFT, &retry)
+    };
     refusals.extend(leftovers::revert_refusals(layout, &journal, &chosen));
     if !refusals.is_empty() {
         return refuse(&refusals, sink);
