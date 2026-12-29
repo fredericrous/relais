@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/mellow-fox-the-integration-test-s-55-s-bound-keeps-the-test
 repos: [relais]
 ticket: relais:fleet-orchestrator/mellow-fox-the-integration-test-s-55-s-bound-keeps-the-test
@@ -68,6 +68,11 @@ wall-clock bounds in this file or in `procs.rs`. No change fragment: tests only.
 ## Code review
 
 - relais: none — a deleted assertion in one test; implementation-review covers it
+
+## Verification results
+
+- The test five times under a `yes` load on every core: exit 0, 35-36 s each, load up to 36, no `yes` left.
+- `cargo fmt --check` and `cargo clippy -p greenlift --all-targets -- -D warnings`: clean.
 
 ## Full reviews (reference)
 
