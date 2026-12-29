@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 repairs_main = true
@@ -29,3 +29,14 @@ A PR that makes `lint (fmt, clippy -D warnings)` pass on main, its conclusion
 read from the push-to-main run, with the cause named from the log.
 
 Filed by the fold of long-dome (PR #1625).
+
+## Resolution
+
+gist: the test-only wall setter is now gated to unix, where all its callers are.
+
+The log of run 52553037981 names `method set_origin_reads_wall is never used`
+at `gitgate.rs:493`, in the Windows-target clippy of `greenlift-programme` (lib
+test). The method was `#[cfg(test)]`, and all five of its callers in `load.rs`
+are `#[cfg(unix)]` tests. It is now `#[cfg(all(test, unix))]`;
+`make lint-windows` goes from that error to exit 0. The job's conclusion on the
+push-to-main run is read after the merge.
