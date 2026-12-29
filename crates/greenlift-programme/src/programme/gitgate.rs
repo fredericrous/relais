@@ -489,7 +489,7 @@ impl Gate {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(in crate::programme) fn set_origin_reads_wall(&self, wall: Duration) {
         self.origin_reads().wall = wall;
     }
