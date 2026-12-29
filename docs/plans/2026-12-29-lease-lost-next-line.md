@@ -58,7 +58,7 @@ may list nothing; the line then names that node and its drive, as the
 
 ## Phases
 
-- [ ] Phase 1 — in `renew_lease`, find the node with
+- [x] Phase 1 — in `renew_lease`, find the node with
   `self.fleet_rows.row(id)` and `tick::launched_elsewhere`, kept only when its
   session is the lost holder's id; put that node in the `lease-lost-<id>` marker
   beside the holder's id; one test per case; the docs row and a
@@ -73,20 +73,27 @@ may list nothing; the line then names that node and its drive, as the
 - Live hold by another holder, no launch on the row: a tick's pass says
   `lease lost p t3: the row names other; …` then
   `next: greenlift programme holders` (existing test
-  `running_sessions_are_renewed_and_a_lost_lease_is_said_once`).
+  `running_sessions_are_renewed_and_a_lost_lease_is_said_once`) → observed.
 - Row naming `homelab`'s session `peer`, once with its hold live and once
   released: a pass on `mac` with its own running session `s1` says
   `lease lost p t1: the row names peer; …` then
   `next: on homelab, greenlift programme drive p`; a second tick says nothing.
-  The test fails before the fix.
+  The test fails before the fix → observed, both ways, and red on the old code.
 - Row changed after the read: the pass reads its rows, then `homelab`'s
   session `peer` takes the ticket; the renewal is lost to `peer` and says
   `next: greenlift programme holders`; the next tick says the notice once with
-  `next: on homelab, greenlift programme drive p`, and a third says nothing.
+  `next: on homelab, greenlift programme drive p`, and a third says nothing
+  → observed; red on the old code.
 - Rows read while naming `peer`, then the ticket taken by another session
   before the renewal: the notice names that session and says
   `next: greenlift programme holders`. It fails without the match on the
-  holder's id.
-- Command: `cargo test -p greenlift --bin greenlift drive::fleet` passes.
+  holder's id → observed; red without the match. The same holds for a task whose
+  scope equals the id of `peer` (added from Codex's finding).
+- Command: `cargo test -p greenlift --bin greenlift drive::fleet` passes → observed.
+
+## Outcome
+
+The `next:` line follows the case. Seen on a `FakeState` only, not against a live
+primary.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=76a5b6d55483 -->

@@ -514,6 +514,120 @@ fn running_sessions_are_renewed_and_a_lost_lease_is_said_once() {
     );
 }
 
+/// One tick on `mac` that finds its session `s1` running on `t1`, with
+/// `between` run after the rows are read and before the renewal.
+fn renewing_tick(scene: &Scene, between: impl FnOnce()) -> Vec<String> {
+    let greenlift = Calls {
+        launches: json!([{"ticket": "t1", "session": "s1", "state": "running"}]).to_string(),
+        ..Calls::default()
+    };
+    let fleet = scene.fleet("mac", RunBy::Tick);
+    scene.pass(&fleet, &greenlift, &["t1"], |pass| {
+        between();
+        pass.read_launches().expect("reads");
+    });
+    said(&fleet)
+}
+
+const LOST_TO_PEER: &str =
+    "greenlift: lease lost p t1: the row names peer; two sessions may be on it";
+const NEXT_ON_HOMELAB: &str = "next: on homelab, greenlift programme drive p";
+const NEXT_HOLDERS: &str = "next: greenlift programme holders";
+
+/// Held or not, the session is on that node alone, and `holders` may list
+/// nothing for it.
+#[test]
+fn a_lease_lost_to_another_nodes_session_names_that_node() {
+    for held in [true, false] {
+        let scene = Scene::new("lost-node");
+        scene.launched("t1", "homelab", "peer");
+        if !held {
+            scene
+                .fake
+                .release_tickets(&Principal::operator("peer"))
+                .expect("release");
+        }
+        assert_eq!(scene.row("t1").expect("a row").hold.is_some(), held);
+        assert_eq!(
+            renewing_tick(&scene, || {}),
+            [LOST_TO_PEER, NEXT_ON_HOMELAB],
+            "held: {held}"
+        );
+        assert!(renewing_tick(&scene, || {}).is_empty(), "held: {held}");
+    }
+}
+
+#[test]
+fn a_node_the_rows_did_not_name_yet_is_said_by_the_next_tick() {
+    let scene = Scene::new("lost-late");
+    assert_eq!(
+        renewing_tick(&scene, || scene.launched("t1", "homelab", "peer")),
+        [LOST_TO_PEER, NEXT_HOLDERS]
+    );
+    assert_eq!(
+        renewing_tick(&scene, || {}),
+        [LOST_TO_PEER, NEXT_ON_HOMELAB]
+    );
+    assert!(renewing_tick(&scene, || {}).is_empty());
+}
+
+/// The rows read name `peer` of `homelab`; the lease is lost to a later
+/// session, whose node they do not know.
+#[test]
+fn a_stale_row_names_no_node_for_the_new_holder() {
+    let scene = Scene::new("lost-stale");
+    scene.launched("t1", "homelab", "peer");
+    let retaken = || {
+        scene
+            .fake
+            .release_tickets(&Principal::operator("peer"))
+            .expect("release");
+        scene.launched("t1", "third", "later");
+    };
+    assert_eq!(
+        renewing_tick(&scene, retaken),
+        [
+            "greenlift: lease lost p t1: the row names later; two sessions may be on it",
+            NEXT_HOLDERS,
+        ]
+    );
+}
+
+/// A task's scope may equal the id of the session the stale row names.
+#[test]
+fn a_stale_row_names_no_node_for_a_task_of_the_same_id() {
+    let scene = Scene::new("lost-task");
+    scene.launched("t1", "homelab", "peer");
+    let retaken = || {
+        scene
+            .fake
+            .release_tickets(&Principal::operator("peer"))
+            .expect("release");
+        let request = TicketRequest {
+            holder: Principal::task("peer"),
+            ..scene.request("t1", "peer")
+        };
+        let TicketAnswer::Granted(lease) = scene.fake.claim_ticket(&request).expect("claim") else {
+            panic!("granted");
+        };
+        let mut record = scene
+            .row("t1")
+            .and_then(|row| row.written)
+            .expect("written")
+            .record;
+        record.node = "mac".into();
+        record.session = Some("theirs".into());
+        scene.fake.write_fleet_row(&lease, &record).expect("write");
+    };
+    assert_eq!(
+        renewing_tick(&scene, retaken),
+        [
+            "greenlift: lease lost p t1: the row names task:peer; two sessions may be on it",
+            NEXT_HOLDERS,
+        ]
+    );
+}
+
 #[test]
 fn another_nodes_ticket_makes_no_stranded_and_no_drained_event() {
     let scene = Scene::new("elsewhere");

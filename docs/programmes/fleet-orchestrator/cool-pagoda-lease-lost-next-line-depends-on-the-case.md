@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -28,3 +28,18 @@ Filed by the fold of dual-elm (PR #1600), from its leftovers.
 ## Answer looks like
 
 Both `next:` lines are pinned in a test, one per case.
+
+## Resolution
+
+gist: the `next:` line after `lease lost` names the other node's drive when the row names a session that node launched.
+
+`renew_lease` (`crates/greenlift/src/cli/programme/drive/fleet.rs`) prints
+`next: on <node>, greenlift programme drive <slug>` when the lost holder is the
+session another node launched on the row the pass read, held or not. Any other
+holder keeps `next: greenlift programme holders`. `Renewal` is unchanged.
+
+The `lease-lost-<id>` marker now holds the node too: when the row changed after
+the pass read it, the first notice names no node and the next tick says it once
+more with the node. Tests in `drive/fleet/tests.rs`, on a `FakeState`, pin each
+line, that race, and a stale row that must not name a node. Plan:
+[lease lost next line](../../plans/2026-12-29-lease-lost-next-line.md).
