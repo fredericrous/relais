@@ -129,3 +129,15 @@ pub(super) fn line(verb: &str, new: &Path, aside: &Path) -> String {
 pub(super) fn sets_aside(layout: &super::Layout) -> bool {
     steps::is_real_dir(&layout.old_state) && is_scratch(&layout.new_state)
 }
+
+/// Whether `new` is a scratch greenlift state directory the state-dir step
+/// (`step`, journalled as `state`) still has to set aside.
+pub(super) fn the_steps_to_set_aside(
+    step: &super::Step,
+    state: Option<super::journal::EntryState>,
+    new: &Path,
+) -> bool {
+    *step == super::Step::StateDir
+        && state != Some(super::journal::EntryState::Done)
+        && is_scratch(new)
+}

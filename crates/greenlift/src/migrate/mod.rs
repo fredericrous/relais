@@ -364,29 +364,7 @@ fn migrate(
         .join(" ");
     let (planned, refusals) = plan(layout, &journal, repos, &retry, sink);
     if mode == Mode::DryRun {
-        for step in &planned {
-            sink.out(&format!(
-                "would {} {}: {}",
-                verbs(step).0,
-                step.name(),
-                describe(layout, step)
-            ));
-            if *step == Step::StateDir && stray::sets_aside(layout) {
-                let new = &layout.new_state;
-                sink.out(&stray::line("would set aside", new, &stray::aside(new)));
-            }
-            if let Step::DenyAgents(file) = step {
-                // An unreadable file is among the refusals below.
-                let current = globs::read(file, &layout.home).unwrap_or_default();
-                let recorded = journal
-                    .entry(&step.name())
-                    .map(|entry| entry.values.as_slice())
-                    .unwrap_or_default();
-                for glob in globs::records(recorded, &current) {
-                    sink.out(&globs::change_line(&glob));
-                }
-            }
-        }
+        preview(layout, &journal, &planned, sink);
     }
     if !refusals.is_empty() {
         return refuse(&refusals, sink);
@@ -471,6 +449,33 @@ fn set_aside(layout: &Layout, step: &Step, sink: &mut dyn Sink) -> std::io::Resu
     })?;
     sink.out(&stray::line("set aside", new, &aside));
     Ok(())
+}
+
+/// The dry run's lines: what each planned step would do.
+fn preview(layout: &Layout, journal: &Journal, planned: &[Step], sink: &mut dyn Sink) {
+    for step in planned {
+        sink.out(&format!(
+            "would {} {}: {}",
+            verbs(step).0,
+            step.name(),
+            describe(layout, step)
+        ));
+        if *step == Step::StateDir && stray::sets_aside(layout) {
+            let new = &layout.new_state;
+            sink.out(&stray::line("would set aside", new, &stray::aside(new)));
+        }
+        if let Step::DenyAgents(file) = step {
+            // An unreadable file is among the refusals below.
+            let current = globs::read(file, &layout.home).unwrap_or_default();
+            let recorded = journal
+                .entry(&step.name())
+                .map(|entry| entry.values.as_slice())
+                .unwrap_or_default();
+            for glob in globs::records(recorded, &current) {
+                sink.out(&globs::change_line(&glob));
+            }
+        }
+    }
 }
 
 /// Whether a journalled checkout is known to be gone: `Ok(false)` from the

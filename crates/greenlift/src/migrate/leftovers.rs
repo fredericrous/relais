@@ -275,11 +275,7 @@ pub fn not_ready(layout: &Layout) -> Vec<String> {
             continue;
         }
         let entry = journal.entry(&step.name());
-        // A scratch greenlift state directory is the step's to set aside,
-        // while the step is not done.
-        let scratch = step == Step::StateDir
-            && !entry.is_some_and(|entry| entry.state == EntryState::Done)
-            && stray::is_scratch(&new);
+        let scratch = stray::the_steps_to_set_aside(&step, entry.map(|e| e.state), &new);
         if entry.is_some() && steps::is_real_dir(&new) && !scratch {
             lines.push(format!(
                 "an old name is back: {}: {}",
