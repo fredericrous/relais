@@ -208,6 +208,18 @@ met: the build time after a one-line edit, and the size of the largest file.
   names. raw-fabric no longer waits on it. Three locally edited files grh skips
   (`worktree-task/SKILL.md`, `tag-release/SKILL.md`, `browser-check.md`) are
   left to the skills repository's open follow-ups t37.
+- Folded from [sharp-hazel](sharp-hazel-consumers-repoint-uses-lines-to-greenharness-gre.md)
+  (greenharness/greenlift#1596, merged 2026-12-29): 12 consumer repositories call
+  `greenharness/greenlift` at the same refs, and a census of 44 repositories finds
+  no `uses:` line still naming `fredericrous/relais`. Filed from its answer:
+  [bony-poppy](../follow-ups/bony-poppy-cluster-vision-t04-branch-still-names-the-old-re.md)
+  (the unpushed cluster-vision branch's `main-tests` line) and
+  [cedar-shore](../follow-ups/cedar-shore-greencrag-and-greentopo-first-release-runs-use-g.md)
+  (the first `Release` of greencrag and greentopo runs the rerun through greenlift),
+  and [tidal-mouse](../follow-ups/tidal-mouse-greenrack-and-dotfiles-live-checkouts-follow-mai.md)
+  (the greenrack and dotfiles live checkouts, left on other branches).
+  grh's `catalog.toml` names the old repository; it is reused under
+  [yellow-sail](yellow-sail-fleet-committed-names-follow-greenlift.md) and filed nothing new.
 - Lessons: a slot-quiet host is not a quiet host; read the load, not only the
   slots. relais read fmt/clippy verdicts as absent on split runs; read the
   run's logs before deciding.
@@ -237,3 +249,6 @@ met: the build time after a one-line edit, and the size of the largest file.
 - [Hint for skipped marked files in grh install](../follow-ups/obtuse-cub-grh-install-hint-for-skipped-marked-files.md): past the Destination; a grh summary line, not the workspace split. grh has no follow-ups map, so the ticket sits in this one.
 - Reconciling this machine's three locally edited skill files with skills 0.39.0: the skills repository's follow-ups t37 (reused, `tag-release` added); past the Destination, which names no skills content.
 - retro-weekly install under a scratch `HOME` replaces the login session's launchd job: filed as `wet-gannet` in the skills repository's follow-ups map; past the Destination, which names no skills behaviour.
+- [Repoint the cluster-vision t04 branch's main-tests line](../follow-ups/bony-poppy-cluster-vision-t04-branch-still-names-the-old-re.md): past the Destination; a cluster-vision CI line on another programme's unpushed branch, not the relais crates.
+- [Confirm the first Release of greencrag and greentopo runs the rerun through greenlift](../follow-ups/cedar-shore-greencrag-and-greentopo-first-release-runs-use-g.md): past the Destination; the CI of two other repositories, not the relais crates.
+- [Bring the greenrack and dotfiles live checkouts to main](../follow-ups/tidal-mouse-greenrack-and-dotfiles-live-checkouts-follow-mai.md): past the Destination; two other repositories' live checkouts, not the relais crates.
