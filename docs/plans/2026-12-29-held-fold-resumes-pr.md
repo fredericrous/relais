@@ -83,6 +83,10 @@ finishes the pull request the earlier run opened, and opens no second one.
   names. A model-free merge on green was not taken: it needs a forge client for
   GitHub and Forgejo in the drive. decided-by: agent (ADR-0080)
 
+- 2026-12-29 — the branch is `prog/<slug>/<id>-<session8>-fold`, not
+  `<id>-fold`: ADR-0124 names a fold branch from the session, the event key is
+  that session, and a later report of one ticket then gets its own branch.
+
 ## Verification
 - Phase 1: a drive pass over a closed ticket's `DONE`, whose fold run answers
   `HELD wait: PR 7 pending`, then a pass past the backoff → the second run's

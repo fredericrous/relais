@@ -50,7 +50,7 @@ that was closed or merged meanwhile is covered too.
 
 ## Resolution
 
-gist: every fold of a ticket uses the branch `prog/<slug>/<id>-fold`, and a rerun gets the earlier runs' answers, so it finishes the open PR.
+gist: every fold of a ticket uses the branch `prog/<slug>/<id>-<session8>-fold`, and a rerun gets the earlier runs' answers, so it finishes the open PR.
 
 The cause: each rerun got the same brief as the first run, with no branch name
 and nothing the earlier run answered (`drive/runs.rs`, `start_run`).

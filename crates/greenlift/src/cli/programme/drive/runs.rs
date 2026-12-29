@@ -19,6 +19,16 @@ use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+/// What earlier runs of a fold answered.
+struct Earlier {
+    /// The newest answer.
+    answer: String,
+    /// The result file it was read from.
+    path: PathBuf,
+    /// The result files of the older answers, newest first.
+    older: Vec<PathBuf>,
+}
+
 impl Pass<'_> {
     /// Writes the event's key, then spawns the run; a failed spawn puts the
     /// key back as it was, so the next tick retries with the same count.
@@ -101,7 +111,7 @@ impl Pass<'_> {
             },
         );
         self.events.write(&self.store_path).map_err(io_error)?;
-        let (earlier_answer, older_paths) = self.earlier_answers(event, previous.as_ref());
+        let earlier = self.earlier_answers(event, previous.as_ref());
         let ticket_file = event.ticket.as_ref().map_or_else(
             || format!("docs/programmes/{slug}/map.md"),
             |id| format!("docs/programmes/{slug}/{id}.md"),
@@ -123,13 +133,11 @@ impl Pass<'_> {
                     truncated: answer.as_deref().is_some_and(drive::answer_truncated),
                     preview_without_plan: preview_key.as_deref(),
                     anchored: self.anchored,
-                    earlier: earlier_answer
-                        .as_ref()
-                        .map(|(answer, path)| drive::EarlierAnswer {
-                            answer,
-                            path,
-                            older: &older_paths,
-                        }),
+                    earlier: earlier.as_ref().map(|earlier| drive::EarlierAnswer {
+                        answer: &earlier.answer,
+                        path: &earlier.path,
+                        older: &earlier.older,
+                    }),
                 },
                 red_note.as_ref(),
             ),
@@ -166,20 +174,13 @@ impl Pass<'_> {
         }
     }
 
-    /// The newest answer an earlier run of a `done` event gave cleanly, with
-    /// its result file, and the files of the older clean ones, newest first. A
-    /// missing, partial or error result is skipped; an unreadable one is warned
-    /// about and skipped.
-    fn earlier_answers(
-        &self,
-        event: &Event,
-        previous: Option<&Entry>,
-    ) -> (Option<(String, PathBuf)>, Vec<PathBuf>) {
-        let mut newest = None;
-        let mut older = Vec::new();
+    /// What the earlier runs of a `done` event answered. A missing, partial or
+    /// error result is skipped; an unreadable one is warned about and skipped.
+    fn earlier_answers(&self, event: &Event, previous: Option<&Entry>) -> Option<Earlier> {
         let (EventKind::Done, Some(previous)) = (event.kind, previous) else {
-            return (newest, older);
+            return None;
         };
+        let mut found: Option<Earlier> = None;
         let runs_dir = self.own_dir.join("runs");
         let sessions = std::iter::once(&previous.session)
             .chain(previous.earlier.iter().rev().map(|run| &run.session));
@@ -197,17 +198,25 @@ impl Pass<'_> {
                 }
             };
             let read = session::read_result(&bytes, session_id);
-            let (Some(answer), Some(_)) = (read.result, read.report) else {
+            if !read.answered() {
+                continue;
+            }
+            let Some(answer) = read.result else {
                 continue;
             };
             let path = record::result_path(&runs_dir, session_id);
-            if newest.is_none() {
-                newest = Some((answer, path));
-            } else {
-                older.push(path);
+            match &mut found {
+                Some(earlier) => earlier.older.push(path),
+                None => {
+                    found = Some(Earlier {
+                        answer,
+                        path,
+                        older: Vec::new(),
+                    });
+                }
             }
         }
-        (newest, older)
+        found
     }
 
     /// A spawn that failed gives its place back and puts the event's key back

@@ -388,7 +388,7 @@ One pass, under the programme's drive lock (a busy lock skips the pass):
   then relaunch, close or hold with a reason; write the closing `## Handoff`
   PR and, when every ticket is closed, `status = "done"`). Both are named by
   `GREENLIFT_DRIVE_SMALL_MODEL` and `GREENLIFT_DRIVE_LARGE_MODEL`. Every
-  `done` run of a ticket works on the branch `prog/<slug>/<id>-fold` and takes
+  `done` run of a ticket works on the branch `prog/<slug>/<id>-<session8>-fold` and takes
   up its pull request and worktree when an earlier run left them; a run that
   follows another also gets the newest earlier clean answer, so one fold opens
   no second pull request. At most 3 judgement

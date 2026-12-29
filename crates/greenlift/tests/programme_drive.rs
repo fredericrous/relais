@@ -760,17 +760,44 @@ const PENDING: (&str, &str) = ("FAKE_SAY", "HELD wait: PR 7 pending");
 #[test]
 fn a_fold_run_again_is_sent_to_its_branch_with_the_earlier_answer() {
     let (world, key) = first_fold("fold-resumes", PENDING);
+    let branch = format!("prog/p/t1-{}-fold", &key[..8]);
     let first = fold_brief(&world, &key);
-    assert!(first.contains("prog/p/t1-fold"), "{first}");
+    assert!(first.contains(&branch), "{first}");
     assert!(!first.contains("An earlier run of this fold"), "{first}");
     past_backoff(&world, &key);
     fold_pass(&world, PENDING);
     let second = fold_brief(&world, &key);
-    assert!(second.contains("prog/p/t1-fold"), "{second}");
+    assert!(second.contains(&branch), "{second}");
     assert!(second.contains("An earlier run of this fold"), "{second}");
     assert!(
         second.contains("<<<\nHELD wait: PR 7 pending\n>>>"),
         "{second}"
+    );
+}
+
+#[test]
+fn an_older_answer_stays_reachable_when_a_newer_one_names_no_pr() {
+    let (world, key) = first_fold("fold-older", PENDING);
+    fold_brief(&world, &key);
+    let state_dir = drive_state_dir(&world);
+    let first_run = store_of(&state_dir)["events"][&key]["session"]
+        .as_str()
+        .expect("session")
+        .to_string();
+    past_backoff(&world, &key);
+    fold_pass(&world, ("FAKE_SAY", "HELD wait: branch owned"));
+    fold_brief(&world, &key);
+    past_backoff(&world, &key);
+    fold_pass(&world, PENDING);
+    let third = fold_brief(&world, &key);
+    assert!(
+        third.contains("<<<\nHELD wait: branch owned\n>>>"),
+        "{third}"
+    );
+    let older = state_dir.join("runs").join(format!("{first_run}.json"));
+    assert!(
+        third.contains(&format!("newest first: `{}`", older.display())),
+        "{third}"
     );
 }
 

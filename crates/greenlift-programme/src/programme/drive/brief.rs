@@ -32,6 +32,9 @@ pub struct EarlierAnswer<'a> {
     pub older: &'a [PathBuf],
 }
 
+/// How many characters of the session id a fold branch carries.
+const FOLD_SESSION_CHARS: usize = 8;
+
 /// What an event run does when `relaunch` claimed the ticket but could not
 /// start its session: the cause passes by itself, so the tick tries again.
 pub(super) const LAUNCH_FAILED_RULE: &str = "When `greenlift programme relaunch` prints \
@@ -284,9 +287,14 @@ pub fn finish_detail(
     format!("repository {repo}, branch {branch}, head {head}, PR {pr}; reason: {reason}")
 }
 
-fn fold_task(id: &str, slug: &str, detail: &str, anchored: bool) -> String {
-    let branch = format!("prog/{slug}/{id}-fold");
-    let drift = if anchored { DRIFT_BRIEF } else { "" };
+/// The task of a `done` event's run. Its branch is named from the ticket and
+/// from the session whose report made the event (ADR-0124), so every run of
+/// one event works on one branch.
+fn fold_task(slug: &str, event: &Event, drift: &str) -> String {
+    let id = event.ticket.as_deref().unwrap_or("?");
+    let session: String = event.key.chars().take(FOLD_SESSION_CHARS).collect();
+    let detail = &event.detail;
+    let branch = format!("prog/{slug}/{id}-{session}-fold");
     format!(
         "The session of ticket {id} reported `{detail}`. Fold its closure into the programme. Check on a \
 fresh fetch that its PR is merged and the ticket file on origin/main reads closed; if not, report \
@@ -298,14 +306,17 @@ is now past the Destination. Make those edits in one PR and merge it on green; `
 must exit 0. Before you commit a map change, run `greenlift install --git --write` in the repository and \
 include any `.gitattributes` change in that commit. When nothing needs folding, change nothing.{drift}\n\n\
 This fold has one branch, `{branch}`, and an earlier run of it may have opened its PR. Before you edit anything, \
-look for the PR of that branch in any state (on GitHub `gh pr list --state all --head {branch}`). Open: bring it \
-up to date, merge it on green and open no other. Merged: fold only what origin/main still lacks. Closed \
+look for the PR of that branch in any state (on GitHub `gh pr list --state all --head {branch}`, elsewhere \
+the forge's API). Of several, an open one counts, else the newest. Open: merge origin/main into the branch, never \
+rebasing pushed commits, merge the PR on green and open no other. Merged: fold only what origin/main still lacks; \
+when it lacks something, merge origin/main into the branch first and open one PR for that alone. Closed \
 unmerged: read why; end with `HELD person: <why>` naming the PR when a person rejected it, else open one new \
 PR from the same branch. A PR that an earlier answer names on another branch is taken up the same way. A \
 lookup you cannot read, or one that is ambiguous, is never `no PR`: end with `HELD wait: fold PR lookup \
 unresolved` before you create a branch or a PR.\n\n\
 For the worktree, use the one `git worktree list` shows with `{branch}`. When that is the main checkout, change \
-nothing and end with `HELD wait: branch in the main checkout`. Else add one (`git worktree add`) on the local \
+nothing and end with `HELD wait: branch in the main checkout`. When the listed directory is gone, run \
+`git worktree prune` first. Else add one (`git worktree add`) on the local \
 branch or the `origin` one, else create the branch from origin/main. Keep its unpushed commits and never \
 `--force`. In that worktree run `greenbelay owner claim` and go on only on exit 0. On exit 3 change nothing and \
 end with `HELD wait: branch owned`; on any other failure end with `HELD wait: claim failed (<exit>)`. Never \
@@ -462,7 +473,7 @@ pub fn brief_with_main_red(
     let repo = repo.display();
     let id = event.ticket.as_deref().unwrap_or("?");
     let task = match (event.kind, preview_without_plan) {
-        (EventKind::Done, _) => fold_task(id, slug, &event.detail, anchored),
+        (EventKind::Done, _) => fold_task(slug, event, if anchored { DRIFT_BRIEF } else { "" }),
         (EventKind::Held, Some(key)) => format!(
             "The session of ticket {id} reported HELD: {detail}. A preview is never a hold reason in a drive \
 (ADR-0098): the push-preview guard passes a ticket's push once the branch's plan names the ticket, and \
@@ -703,9 +714,10 @@ mod tests {
     fn a_done_brief_takes_up_the_pr_and_worktree_of_its_one_branch() {
         let text = said(&done());
         for part in [
-            "`prog/p/t1-fold`",
-            "--state all --head prog/p/t1-fold",
-            "Open: bring it up to date",
+            "`prog/p/t1-s1-fold`",
+            "--state all --head prog/p/t1-s1-fold",
+            "Open: merge origin/main into the branch, never rebasing pushed commits",
+            "`git worktree prune`",
             "Merged: fold only what origin/main still lacks",
             "Closed unmerged: read why",
             "`HELD wait: fold PR lookup unresolved`",
