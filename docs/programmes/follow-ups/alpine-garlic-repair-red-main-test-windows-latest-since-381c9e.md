@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repairs_main = true
 repos = ["relais"]
@@ -25,3 +25,12 @@ Find why the job fails on Windows and repair it so main goes green.
 
 A merged PR after which `test (windows-latest)` on main reads `conclusion: success`
 explicitly, or a ticket naming the cause if it cannot be fixed here.
+
+## Resolution
+
+gist: one test expected `programmes/p:` with a unix separator; it now joins the path.
+
+The only Windows failure was `an_unreadable_map_s_note_is_said_when_no_map_is_missing`
+(from bdfa9e7965): Windows prints `docs\programmes\p:`. The test now builds that
+text with `Path::join`; no production code changed. Plan:
+`docs/plans/2026-12-30-repair-windows-unreadable-map-note.md`.

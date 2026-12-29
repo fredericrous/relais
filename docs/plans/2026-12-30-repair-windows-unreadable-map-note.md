@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 ticket: relais:follow-ups/alpine-garlic-repair-red-main-test-windows-latest-since-381c9e
 branch: prog/follow-ups/alpine-garlic-repair-red-main-test-windows-latest-since-381c9e
 repos: [relais]
@@ -60,6 +60,17 @@ in `rnd` mode skips the Windows job, so the Windows result is the
 ## Non-goals
 
 No change to the printed line or to how driven maps are read.
+
+## Outcome
+
+- `cargo test -p greenlift --bin greenlift an_unreadable_map_s_note`: `1 passed; 0 failed`.
+- Expected id mutated `p` to `q`: exit 101, the assertion failed; restored.
+- `cargo fmt --check`: exit 0. Commit gate: 32 checks passed, `cargo test` skipped by mode `rnd`.
+- Windows was not run before the push; the pull request body names the check on main.
+
+## Implementation review
+
+- approve-with-changes (opus, 81k, 26 s): 2 medium, both record-only; results recorded and plan closed here.
 
 ## Code review
 - relais: none — a test expectation in one file; implementation-review covers it
