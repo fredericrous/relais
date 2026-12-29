@@ -32,3 +32,20 @@ the orchestrator runs, 5 sessions hold claims, a socket answers, run-663cd025f33
 (`kb-vision-wt-divine-canyon`) are left.
 The 0.129.0 binary is at `/tmp/relais-dl.PNpISM/relais` (sha256 checked against SHA256SUMS).
 Install it only together with `relais migrate`, after `orchestrator stop` and the sessions end.
+
+## Handoff
+
+held: cannot succeed as written in a ticket session. v0.129.0 only works after `greenlift migrate`, which
+refuses while the orchestrator runs or any session holds a ticket claim, and a ticket session holds one
+itself. Do not relaunch it as a drive session.
+
+It needs a session that holds no claim, at a time when no drive session or run is live:
+
+1. `relais orchestrator stop`, then let the claimed sessions and runs (run-663cd025f33dc-5ab1 among them) end.
+2. Stop the 0.129.0 coordinator left by the rolled-back install, if it still runs
+   (`lsof ~/.local/state/greenlift/greenlift.sock` names it).
+3. Move `~/.local/state/greenlift` aside: it holds what 0.129.0 wrote while it was installed.
+4. Inspect the two in-place run markers and the broken `kb-vision-wt-divine-canyon` checkout.
+5. Install the 0.129.0 binary as `relais` and `greenlift` (download it again if `/tmp` was cleared, and
+   check it against `SHA256SUMS`), run `greenlift migrate --dry-run`, `greenlift migrate`,
+   `greenlift install`, then `greenlift orchestrator start`.
