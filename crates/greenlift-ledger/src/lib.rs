@@ -287,7 +287,8 @@ impl Ledger {
     /// zero for a ledger that a greenlift command only created. It opens
     /// the file read-write without creating it and sets `query_only`,
     /// since a read-only open of a WAL ledger whose `-shm` is gone fails;
-    /// SQLite may then create the `-shm`, and writes no row.
+    /// SQLite may then create the `-shm`, and closing the connection may
+    /// checkpoint the `-wal` into the file, but no row is written.
     pub fn rows_beyond_schema(path: &Path) -> Result<u64> {
         let conn = Connection::open_with_flags(
             path,

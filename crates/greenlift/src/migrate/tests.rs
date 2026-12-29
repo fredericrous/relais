@@ -791,3 +791,52 @@ fn a_rerun_after_a_stop_around_the_set_aside_migrates() {
     assert!(aside_of(&w, ".before-migrate").join("drive").is_dir());
     assert!(steps::is_symlink(&w.layout.old_state));
 }
+
+#[test]
+fn a_held_lock_is_reported_by_doctor_as_a_wait_not_a_move() {
+    let w = world();
+    let new = stray_state(&w);
+    let lock = new.join("drive/0a380a6b1639-follow-ups.lock");
+    let _held = greenlift_core::procs::LockFile::try_acquire(&lock)
+        .expect("lock")
+        .expect("free");
+    assert!(has_line(&w.layout, "a greenlift run still holds"));
+    assert!(!has_line(&w.layout, "move that aside first"));
+}
+
+#[test]
+fn a_rollback_journal_beside_the_ledger_is_still_scratch() {
+    let w = world();
+    let new = stray_state(&w);
+    std::fs::write(new.join("ledger.sqlite-journal"), "").expect("journal");
+    let (ended, lines) = w.migrate(Mode::Apply);
+    assert_eq!(ended, Ended::Done, "{:?}", lines.err);
+}
+
+/// The recheck before the journal: a run that wrote to the stray state
+/// since the plan fails the step with nothing renamed and nothing journalled.
+#[test]
+fn a_stray_state_spoiled_after_the_plan_fails_before_the_journal() {
+    let w = world();
+    let new = stray_state(&w);
+    std::fs::write(new.join("hook_journal.jsonl"), "").expect("spoil");
+    let mut lines = Lines::default();
+    let result = set_aside(&w.layout, &Step::StateDir, &mut lines);
+    assert!(result.is_err());
+    assert!(steps::is_real_dir(&new));
+    assert!(!aside_of(&w, ".before-migrate").exists());
+    assert!(!w.layout.journal.exists());
+}
+
+#[test]
+fn a_revert_of_an_unfinished_step_leaves_a_stray_state_alone() {
+    let w = world();
+    stray_state(&w);
+    let mut journal = Journal::default();
+    journal.set("state-dir", EntryState::Intended, None);
+    journal.save(&w.layout.journal).expect("journal");
+    let (ended, lines) = w.revert(&["state-dir".to_string()], Mode::Apply);
+    assert_eq!(ended, Ended::Done, "{:?}", lines.err);
+    assert!(steps::is_real_dir(&w.layout.old_state));
+    assert!(w.layout.new_state.join("drive").is_dir());
+}

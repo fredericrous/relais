@@ -222,7 +222,10 @@ pub(super) fn revert_refusals(layout: &Layout, chosen: &[Step]) -> Vec<Refusal> 
     let mut refusals = Vec::new();
     for step in chosen {
         if let Some((old, new)) = dirs(layout, step) {
-            if steps::is_real_dir(&old) && steps::is_real_dir(&new) {
+            // A greenlift state made again beside relais's, while the step
+            // was unfinished, is not relais's to move back: the revert leaves it.
+            let stray = *step == Step::StateDir && stray::judge(&new) != stray::Found::Kept;
+            if steps::is_real_dir(&old) && steps::is_real_dir(&new) && !stray {
                 refusals.push(both_directories(&old, &new));
             }
         }
@@ -233,6 +236,25 @@ pub(super) fn revert_refusals(layout: &Layout, chosen: &[Step]) -> Vec<Refusal> 
         }
     }
     refusals
+}
+
+/// The old directory not migrated yet, and what is beside it: nothing to do
+/// for a scratch greenlift state the step sets aside, a wait for a held one.
+fn not_migrated_dir(step: &Step, old: &Path, new: &Path, stray: Option<stray::Found>) -> String {
+    let first = match stray {
+        Some(stray::Found::Held(lock)) => {
+            format!("a greenlift run still holds {}; let it end", lock.display())
+        }
+        Some(stray::Found::Scratch | stray::Found::Kept) => return old.display().to_string(),
+        None if !new.exists() => return old.display().to_string(),
+        None if matches!(step, Step::OwnerRecords(_)) => merge_records(old, new),
+        None => "move that aside first".into(),
+    };
+    format!(
+        "{} (and {} beside it: {first})",
+        old.display(),
+        new.display()
+    )
 }
 
 fn not_migrated(what: &str) -> String {
@@ -275,8 +297,8 @@ pub fn not_ready(layout: &Layout) -> Vec<String> {
             continue;
         }
         let entry = journal.entry(&step.name());
-        let scratch = stray::the_steps_to_set_aside(&step, entry.map(|e| e.state), &new);
-        if entry.is_some() && steps::is_real_dir(&new) && !scratch {
+        let stray = stray::still_to_set_aside(&step, entry.map(|e| e.state), &new);
+        if entry.is_some() && steps::is_real_dir(&new) && stray.is_none() {
             lines.push(format!(
                 "an old name is back: {}: {}",
                 old.display(),
@@ -289,20 +311,7 @@ pub fn not_ready(layout: &Layout) -> Vec<String> {
                 move_again(&step)
             ));
         } else if pending {
-            lines.push(not_migrated(&if new.exists() && !scratch {
-                let first = if matches!(step, Step::OwnerRecords(_)) {
-                    merge_records(&old, &new)
-                } else {
-                    "move that aside first".into()
-                };
-                format!(
-                    "{} (and {} beside it: {first})",
-                    old.display(),
-                    new.display()
-                )
-            } else {
-                old.display().to_string()
-            }));
+            lines.push(not_migrated(&not_migrated_dir(&step, &old, &new, stray)));
         }
     }
     for (file, values) in config_files(layout, &journal) {

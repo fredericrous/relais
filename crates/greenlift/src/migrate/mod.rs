@@ -407,10 +407,13 @@ fn migrate(
                     }
                 ));
                 sink.err("greenlift migrate: resume with `greenlift migrate`, or undo with `greenlift migrate --revert`");
-                sink.err(&format!(
-                    "greenlift migrate: this step alone: `greenlift migrate --revert {}`",
-                    shell_word(&name)
-                ));
+                // A set-aside that failed left no journal entry to revert.
+                if journal.entry(&name).is_some() {
+                    sink.err(&format!(
+                        "greenlift migrate: this step alone: `greenlift migrate --revert {}`",
+                        shell_word(&name)
+                    ));
+                }
                 return Ended::StepFailed;
             }
         }
@@ -434,18 +437,37 @@ fn set_aside(layout: &Layout, step: &Step, sink: &mut dyn Sink) -> std::io::Resu
     {
         return Ok(());
     }
-    if !stray::is_scratch(new) {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::AlreadyExists,
-            format!(
-                "{} now holds more than a greenlift run makes before the migration",
-                new.display()
-            ),
-        ));
+    match stray::judge(new) {
+        stray::Found::Scratch => {}
+        stray::Found::Held(lock) => {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::WouldBlock,
+                format!(
+                    "a greenlift run still holds {}: let it end, then run `greenlift migrate`",
+                    lock.display()
+                ),
+            ))
+        }
+        stray::Found::Kept => {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                format!(
+                    "{} now holds more than a greenlift run makes before the migration",
+                    new.display()
+                ),
+            ))
+        }
     }
     let aside = stray::aside(new);
     std::fs::rename(new, &aside).map_err(|error| {
-        std::io::Error::new(error.kind(), format!("{}: {error}", new.display()))
+        std::io::Error::new(
+            error.kind(),
+            format!(
+                "setting {} aside to {}: {error}",
+                new.display(),
+                aside.display()
+            ),
+        )
     })?;
     sink.out(&stray::line("set aside", new, &aside));
     Ok(())

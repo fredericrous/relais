@@ -32,6 +32,8 @@ pub(super) fn judge(dir: &Path) -> Found {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Found::Kept;
     };
+    // The rollback journal too: a ledger opened outside WAL mode leaves one.
+    let journal_name = format!("{}-journal", greenlift_core::paths::LEDGER_FILE);
     let ledger_names = greenlift_core::paths::ledger_file_names();
     let mut held = None;
     for entry in entries {
@@ -46,7 +48,9 @@ pub(super) fn judge(dir: &Path) -> Found {
                 Found::Held(lock) => held = Some(lock),
                 Found::Kept => return Found::Kept,
             },
-            Some(name) if ledger_names.iter().any(|known| known == name) => {
+            Some(name)
+                if name == journal_name || ledger_names.iter().any(|known| known == name) =>
+            {
                 if !std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file()) {
                     return Found::Kept;
                 }
@@ -130,14 +134,18 @@ pub(super) fn sets_aside(layout: &super::Layout) -> bool {
     steps::is_real_dir(&layout.old_state) && is_scratch(&layout.new_state)
 }
 
-/// Whether `new` is a scratch greenlift state directory the state-dir step
-/// (`step`, journalled as `state`) still has to set aside.
-pub(super) fn the_steps_to_set_aside(
+/// What the state-dir step (`step`, journalled as `state`) still finds at
+/// `new` to set aside: `Scratch` or `Held`, else `None`.
+pub(super) fn still_to_set_aside(
     step: &super::Step,
     state: Option<super::journal::EntryState>,
     new: &Path,
-) -> bool {
-    *step == super::Step::StateDir
-        && state != Some(super::journal::EntryState::Done)
-        && is_scratch(new)
+) -> Option<Found> {
+    if *step != super::Step::StateDir || state == Some(super::journal::EntryState::Done) {
+        return None;
+    }
+    match judge(new) {
+        Found::Kept => None,
+        found => Some(found),
+    }
 }

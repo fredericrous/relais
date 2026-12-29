@@ -3,7 +3,7 @@
 use super::journal::{Entry, EntryState, Journal};
 use super::plan::{at_work, dirs, GREENLIFT};
 use super::{
-    globs, known_gone, leftovers, refuse, shell_word, steps, Ended, Layout, Mode, Sink, Step,
+    globs, known_gone, leftovers, refuse, shell_word, steps, stray, Ended, Layout, Mode, Sink, Step,
 };
 
 /// What undoing a step does.
@@ -35,6 +35,10 @@ fn describe_revert(layout: &Layout, step: &Step) -> String {
 fn unapply(layout: &Layout, step: &Step, entry: &Entry) -> std::io::Result<Vec<String>> {
     match step {
         Step::ConfigDir => steps::unmove_dir(&layout.old_config, &layout.new_config)?,
+        // relais's state never left, and greenlift's beside it is a stray one
+        // (see `revert_refusals`): nothing to move back.
+        Step::StateDir
+            if steps::is_real_dir(&layout.old_state) && steps::is_real_dir(&layout.new_state) => {}
         Step::StateDir => steps::unmove_dir(&layout.old_state, &layout.new_state)?,
         Step::Socket => {}
         Step::Refs(repo) => steps::revert_refs(repo, &entry.refs)?,
@@ -103,7 +107,15 @@ pub(super) fn revert(
         .chain(dry)
         .collect::<Vec<_>>()
         .join(" ");
-    let mut refusals = at_work(&layout.new_state, &GREENLIFT, &retry);
+    // A stray greenlift state beside relais's real one holds no orchestrator
+    // and no run (`stray::judge`): there is no greenlift at work to stop.
+    let stray = steps::is_real_dir(&layout.old_state)
+        && stray::judge(&layout.new_state) != stray::Found::Kept;
+    let mut refusals = if stray {
+        Vec::new()
+    } else {
+        at_work(&layout.new_state, &GREENLIFT, &retry)
+    };
     refusals.extend(leftovers::revert_refusals(layout, &chosen));
     if !refusals.is_empty() {
         return refuse(&refusals, sink);
