@@ -373,6 +373,10 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   #1602): the `greensummit/main-tests` status on main at a10f062f is repo CI
   housekeeping, not drive work. Filed as relais follow-up
   [poised-peach](../follow-ups/poised-peach-confirm-greensummit-main-tests-on-main-at-a10f06.md).
+- Past the Destination, found by cool-pagoda's closure (closed, greenlift PR
+  #1607): the full test suite on greenlift main at 6edaa02806 is repo CI
+  housekeeping, not drive work. Filed as relais follow-up
+  [brainy-carrot](../follow-ups/brainy-carrot-confirm-greenlift-main-tests-on-main-at-6edaa028.md).
 
 2026-12-29: folded gentle-lens (relais-fabric PR #39, closed; the ticket on origin/main reads closed). The start-up lines now print the SQLSTATE and message. Filed dual-circle (release relais-fabric with #39 and roll it in homelab, `afk`). The orphan etcd it reported is already stern-sword. Nothing in Not yet specified or Out of scope changed.
 
@@ -383,3 +387,5 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
 2026-12-29: folded dual-elm (greenlift PR #1600, merged as 406df525aa; the ticket on origin/main reads closed). `lease lost` now says `the row names <session>`. Filed from its leftovers: [cool-pagoda](cool-pagoda-lease-lost-next-line-depends-on-the-case.md) (the `next:` line per case; afk). Nothing in Not yet specified or Out of scope changed.
 
 2026-12-29: folded homely-frost (greenlift PR #1604, merged; the ticket on origin/main reads closed). On the deployed primary a hold lapsed by its own 30 minutes resumes, then releases with the epoch `resume` answered, and the row ends released; a resume keeps the epoch unless the same holder claimed again. Filed from its leftovers: [bold-branch](bold-branch-relais-fabric-s-client-matches-resourceid-decisi.md) (relais-fabric's client gets its `ResourceId::Decision` match arms; afk; the crate rename stays relais-modularise's genial-violin). Its worktree is the drive's reap. Nothing in Not yet specified or Out of scope changed.
+
+2026-12-29: folded cool-pagoda (greenlift PR #1607, merged as 6edaa02806; the ticket on origin/main reads closed). The `lease lost` `next:` line names the other node's drive when the row names a session that node launched, and keeps `greenlift programme holders` for any other holder. Filed from its leftovers: [violet-nest](violet-nest-the-lease-lost-drive-line-on-a-live-primary-name.md) (on a live shared primary with two nodes, the printed node is a host a person knows and its drive command helps; afk). Past the Destination, filed in follow-ups: [brainy-carrot](../follow-ups/brainy-carrot-confirm-greenlift-main-tests-on-main-at-6edaa028.md) (the full suite on main at 6edaa02806; Out of scope). Reused the open [lazy-cactus](lazy-cactus-a-release-that-exits-0-leaves-the-claim-live-to.md) for the kept worktree `relais-wt-cool-pagoda`. Nothing in Not yet specified changed.
