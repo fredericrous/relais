@@ -196,6 +196,7 @@ unread primary lets it go on. decided-by: agent (ADR-0080). After the
 implementation review: an ended session's lapsed hold is given back even with
 no claim file; a fence marker holds the stranded branch only while its session
 is the ticket's latest launch here; the marker is written whole and dropped
-when the signal fails; the plugin's check runs once per session at a time.
+when the signal fails, unless the process had already ended (that branch has no
+drive test); the plugin's check runs once per session at a time.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,lang:typescript,tui,unix body-sha=ab91a9fa96a7 -->

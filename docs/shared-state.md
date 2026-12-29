@@ -328,7 +328,8 @@ Diagnostics go to stderr, so `--format json` stays one document.
     runs `greenlift native lease-fence` when 30 minutes of wall clock have passed
     since the last confirmed renewal. It denies the call on exit 26 (lost) and,
     for a tick launch, 27 (the primary did not answer within 5 s), and toasts on
-    28 (lost, with a terminal);
+    28 (lost, and the process has a terminal or its terminal cannot be read; a
+    hand launch whose process is gone answers 28 too);
   - the report of a fenced session, or of one whose row names another node's
     session, makes no event, and its branch is not pushed: `report of <session>
     refused: <id> is on <node>; its commits stay unpushed on local branch
