@@ -123,6 +123,12 @@ change. `programme tick --dry-run` is not touched.
   the test's catch-all arm spelled out.
 - unix, tui: approve-with-changes; changelog names SIGTERM/143 and partial
   stdout; tui's fetch-failure line fixed as for backend.
+- Delta 1 (all five): the signal return in `fetch_all` also dropped the
+  "lock left" notice; fixed in a second delta, where a stopped fetch names
+  its locks (`fetch stopped; lock left: …`). The changelog names the two
+  reads it covers. Delta 2: all five approve on the pushed tree. Left
+  unfixed, filed as a leftover: no test sends a signal during a fetch (the
+  dry-run cases pass `--no-fetch`).
 
 ## Outcome
 Implemented, 2026-12-29. Observed:
