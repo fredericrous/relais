@@ -30,6 +30,12 @@ relais releases.
   `RELAIS_PRIMARY_URL` and `RELAIS_PRIMARY_TOKEN_FILE`; the tick runs one
   relais process per pass (the client reads the token file only at start); and
   the token is exposed to the tick's `claude -p` children unless restricted.
+- [violet-nest](violet-nest-the-lease-lost-drive-line-on-a-live-primary-name.md)'s
+  Handoff (the node name): a row carries the host's `gethostname`, which in a
+  plain Deployment is a pod name that changes at each rollout. Give the pod a
+  fixed, recognisable name (`spec.hostname: homelab-tick`, or a StatefulSet),
+  and run a build that contains greenlift PR #1607 (merge `6edaa02806`, after
+  v0.129.0).
 
 ## Answer looks like
 
