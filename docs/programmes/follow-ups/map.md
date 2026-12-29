@@ -550,6 +550,8 @@ continued on the existing `prog/` branches.
 
 2026-12-28: folded cedar-scroll (PR #1582, closed; the ticket on origin/main reads closed). Filed stable-slate (one Option<InFlight>), gifted-marble (turn::leave Result, visibility, Branch::pr_number), gentle-fort (stop check before the rebase), muddy-camp (CALL_WALL comment), damp-seal (real merge_turn.py exit codes) and fixed-lute (homelab pushes per merge after release), all `afk`. The rule was decided by agent (ADR-0080). Nothing in Not yet specified or Out of scope changed.
 
+2026-12-29: folded long-dome (PR #1625, closed; the ticket on origin/main reads closed). Its `fleet_claim` failure was fixed by #1498; the Windows red since 512088582 was the origins-line test, fixed by #1625. Closed avian-leaf as its duplicate. Filed sunny-hazel (lint: `set_origin_reads_wall` never used) and super-window (`hung_origin_reads_share_one_wall_across_resolutions` fails on Ubuntu), both `afk`, `repairs_main`. Added the `origins_line` `--git-dir` quoting to spotty-buckle (open), reused rather than refiled. Nothing in Not yet specified or Out of scope changed.
+
 ## Not yet specified
 
 None.

@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 repairs_main = true
@@ -35,3 +35,13 @@ Why does `test (windows-latest)` fail at that commit, and what turns main green?
 A PR that makes `test (windows-latest)` pass on main, with the cause named from
 the failed-job log. The job `conclusion` is read from the run, not from
 `--exit-status`. If the job is a flake, its own ticket is filed.
+
+## Resolution
+
+gist: duplicate of long-dome; the origins-line Windows failure since 512088582 is fixed by PR #1625.
+
+Closed by the fold of long-dome (PR #1625, merge 550c36642a), whose session
+found the same failure (`the_origins_line_names_both_groups_capped_and_reads_a_timed_out_one`,
+`crates/greenlift/src/cli/programme/drive/reads.rs:274`) and fixed the test;
+`test (windows-latest)` concluded `success` on push run 52553037981. The lint
+and Ubuntu failures of that run are sunny-hazel and super-window.
