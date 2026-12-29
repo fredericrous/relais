@@ -187,12 +187,26 @@ fn ask_origin(
         Some(output) => Ok((output, cut_short.get())),
         None => Err(ProgrammeError::Git {
             repo: checkout.to_path_buf(),
-            detail: format!(
-                "not read: other checkouts used up the {} s the origin reads of one command \
-                 share; fix those and run again",
-                gate.origin_reads_wall().as_secs()
-            ),
+            detail: spent_wall(gate),
         }),
+    }
+}
+
+/// Why a read did not start: the checkout that used up the shared wall
+/// first, with the command that shows why, else that slow reads did.
+fn spent_wall(gate: &Gate) -> String {
+    let wall = gate.origin_reads_wall().as_secs();
+    match gate.origins_unread().timed_out.first() {
+        Some(first) => format!(
+            "not read: the {wall} s the origin reads of one command share were used up, \
+             first by {}; to see why, run: git --git-dir={} remote get-url origin",
+            first.display(),
+            shell_quote(&first.join(".git").display().to_string())
+        ),
+        None => format!(
+            "not read: slow origin reads used up the {wall} s they share in one command; \
+             run again"
+        ),
     }
 }
 

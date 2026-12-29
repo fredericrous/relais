@@ -122,7 +122,7 @@ and past it the round names what it left unread on stderr.
 - Unit, FIFO-config checkouts, one permit, 2 s wall, three resolutions: bounded, each checkout asked at most once, the unread ones named. Passed.
 - Unit: an unseen checkout once the wall is spent is not started and names the spent wall, through a budgeted gate; concurrent resolutions on two budgeted gates ask once; a spawn failure and a gate-budget cut are asked again. Passed.
 - Integration `hung_checkouts_cost_one_origin_wall_in_a_round_and_are_named`: `drive --all --dry-run`, two causes by origin, three hung checkouts: 33 s, one line on stderr, none on stdout, exit 0, t3 would launch, each hung checkout asked once. Passed.
-- `cargo test -p greenlift-programme --lib` (918 passed), `cargo test -p greenlift --test programme_drive` (96 passed), `cargo clippy --workspace --all-targets` clean.
+- On the final tree: `cargo test -p greenlift-programme --lib` (921 passed, with the tighter-limit, one-permit and cut-short tests), `cargo test -p greenlift --bin greenlift` (678 passed), `cargo test -p greenlift --test programme_drive` (96 passed), `cargo clippy --workspace --all-targets` clean.
 
 ## Implementation notes
 
@@ -130,4 +130,5 @@ and past it the round names what it left unread on stderr.
 - Carried: Codex finding 2 (unit tests of the busy-time accounting itself, with controlled instants) is not done; the accounting reuses the gate's `Busy`.
 - Implementation review, round 1 (implementation-review, backend, lang:rust, unix, tui): all approve-with-changes. Fixed: a timeout the origin wall set is no gate cut (`Started::RanTighter`, a test with a 5 s gate budget and a 1 s origin wall); only an exit or a timeout is remembered; `OriginsUnread` is a struct; the wall constant is private; the FIFO tests are `cfg(unix)`; a hung checkout is asked once by two resolutions on one permit (the waiter holds no permit).
 - The line departs from the Behaviour sketch, per the panel's round 2 and the code review: it adds `others may be unread too`; its command falls back to the first checkout not read when none timed out; the second group reads `not read` (never started, or started with under half the shared wall left, so a timeout there says little about the checkout); and it ends with the bare command, so a copy takes no `)`. The refused read says `not read: other checkouts used up the 30 s the origin reads of one command share; fix those and run again`.
+- Implementation review delta: lang:rust and unix approve; implementation-review, backend and tui approve-with-changes with no blocker. Fixed after it: the refused read names the checkout that used up the wall and its command; a test of the under-half-wall rule; `canonical` is `cfg(unix)`.
 - Not done (low): escaping control characters in the listed paths; a test that the line prints when `targets` fails (the `Drop` path); the `origin reads stopped` wording kept as reviewed.

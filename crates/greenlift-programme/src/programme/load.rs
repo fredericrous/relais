@@ -2091,6 +2091,7 @@ mod tests {
         checkout
     }
 
+    #[cfg(unix)]
     fn canonical(path: &Path) -> PathBuf {
         std::fs::canonicalize(path).expect("canonical")
     }
@@ -2137,17 +2138,19 @@ mod tests {
         // A gate made from it draws on the same wall.
         let pass = gate.budgeted(Duration::from_secs(60));
         let error = read_origins(&pass, &second).map(drop).expect_err("spent");
-        assert!(
-            error.to_string().contains(
-                "not read: other checkouts used up the 1 s the origin reads of one command share"
-            ),
-            "{error}"
+        let first = canonical(&first.join("h"));
+        let expected = format!(
+            "not read: the 1 s the origin reads of one command share were used up, first by {}; \
+             to see why, run: git --git-dir={}/.git remote get-url origin",
+            first.display(),
+            first.display()
         );
+        assert!(error.to_string().contains(&expected), "{error}");
         assert_eq!(gate.spawned(&["--git-dir=.git"]), 1);
         assert_eq!(
             gate.origins_unread(),
             OriginsUnread {
-                timed_out: vec![canonical(&first.join("h"))],
+                timed_out: vec![first],
                 not_read: vec![canonical(&healthy)],
             }
         );
@@ -2172,6 +2175,30 @@ mod tests {
             .map(drop)
             .expect_err("remembered");
         assert_eq!(pass.spawned(&["--git-dir=.git"]), 1);
+    }
+
+    /// A read that starts with under half the shared wall left and times out
+    /// says little about its checkout: it is listed as not read.
+    #[cfg(unix)]
+    #[test]
+    fn a_timeout_cut_short_by_the_shared_wall_is_listed_as_not_read() {
+        let slow = greenlift_core::test_support::short_temp_dir("origins-short-a");
+        checkout_at(&slow, "a", Some("git@host:o/a.git"));
+        // The healthy read takes 1.5 s of the 2 s wall.
+        let gate = probed(2, |repo, _| {
+            if repo.ends_with("a") {
+                std::thread::sleep(Duration::from_millis(1500));
+            }
+            Ok(None)
+        });
+        gate.set_origin_reads_wall(Duration::from_secs(2));
+        read_origins(&gate, &slow).expect("origins");
+        let late = greenlift_core::test_support::short_temp_dir("origins-short-h");
+        let hung = hung_checkout_at(&late, "h");
+        read_origins(&gate, &late).map(drop).expect_err("it hangs");
+        let unread = gate.origins_unread();
+        assert_eq!(unread.timed_out, Vec::<PathBuf>::new());
+        assert_eq!(unread.not_read, [canonical(&hung)]);
     }
 
     #[test]
