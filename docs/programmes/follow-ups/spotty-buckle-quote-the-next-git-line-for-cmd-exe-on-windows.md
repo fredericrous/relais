@@ -21,6 +21,11 @@ the quote characters. The fleet_claim test was made to match the quoted form
 - `crates/greenlift/tests/fleet_claim.rs`, the
   `a_shared_state_with_no_shared_key_is_refused_with_the_next_command` assertion,
   which pins the quoted form and must follow the change.
+- `crates/greenlift/src/cli/programme/drive/reads.rs`, `origins_line`: the
+  `git --git-dir=` command it prints also uses POSIX single quotes, which
+  `cmd.exe` passes through to git (found by long-dome, PR #1625); its test
+  `the_origins_line_names_both_groups_capped_and_reads_a_timed_out_one` pins
+  the quoted form per OS.
 
 ## Answer looks like
 
