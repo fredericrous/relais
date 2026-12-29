@@ -1,0 +1,16 @@
+greengate-provenance-v1
+commit e65948bec51081179d089ee6907c5b39fb8a050b
+tree 081fdff0ddbb97d2d4707609d2c407be0cd2c4e0
+canon 3ec38e2a87510131ef1f4e32fa44bdf6d02f02e7
+patch 1d25b1e5387ffcdadd4e43940dd43f2a79db39d1
+plan docs/plans/2026-12-29-repair-windows-origins-line.md c07861675738930f8d73cef4e412d6b8f8b4332913625d99ffebf4d7a6ce6b88
+review reviewed cb37ef5f6bf1ff69622da70ee596ec57e7f7b8d2e7f1ab042a0f069459bd2ec9
+preview not-required
+producer greenbelay 6.39.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABA6QsH2hbvPcxmhddfwvFufAxJFvWUcXpka8OROM69D+
+V/RMU2Sp8htuDv9kAdadfguBnZYw+uL8crYYZ1dcGlBQ==
+-----END SSH SIGNATURE-----
