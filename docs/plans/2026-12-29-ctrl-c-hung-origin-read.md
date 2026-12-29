@@ -129,6 +129,13 @@ change. `programme tick --dry-run` is not touched.
   reads it covers. Delta 2: all five approve on the pushed tree. Left
   unfixed, filed as a leftover: no test sends a signal during a fetch (the
   dry-run cases pass `--no-fetch`).
+- Profiles on the pushed tree, with their generated briefs: unix approve;
+  backend, lang:rust, tui approve-with-changes, all low, carried: lang:rust
+  would have `refresh` return `Listing { Written, Interrupted }` instead of
+  callers asking `interrupt::pending()` (the drive's existing pattern);
+  backend would let failures other than `Interrupted` through `fetch_all`
+  once a signal is pending; tui would have the changelog name the
+  `interrupted` stderr line beside the exit code.
 
 ## Outcome
 Implemented, 2026-12-29. Observed:
