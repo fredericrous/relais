@@ -244,9 +244,9 @@ impl<'a, G: UnreadOrigins, W: Write> OriginsSaid<'a, G, W> {
         let unread = self.gate.origins_unread();
         let wall = self.gate.origin_reads_wall();
         if let Some(line) = origins_line(wall, &unread.timed_out, &unread.not_read) {
-            // A closed stderr leaves nowhere to say it, and `say` runs in a
-            // `Drop`, where a panic would hide the error that is returning.
-            let _ = writeln!(self.out, "{line}");
+            // `say` runs in a `Drop`, where a panic would hide the error
+            // that is returning.
+            let _ = writeln!(self.out, "{line}"); // a closed stderr: nowhere to say it
         }
     }
 }

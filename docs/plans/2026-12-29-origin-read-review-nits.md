@@ -66,7 +66,7 @@ Close the eight low findings left by the review of the shared origin reads
 
 ## Phases
 
-- [ ] Phase 1:
+- [x] Phase 1:
   - `crates/greenlift-programme/src/programme/gitgate.rs`: move the clock reads
     of `origin_read` and `OriginRead::drop` into `OriginReads::start(now)` /
     `OriginReads::end(now)`; unit tests of the busy time on chosen instants
@@ -99,6 +99,30 @@ Close the eight low findings left by the review of the shared origin reads
 - `cargo test -p greenlift --test programme_drive`
 - `cargo clippy --workspace --all-targets -- -D warnings`
 - The push gates.
+
+## Verification results
+
+On the final code, 2026-12-30:
+
+- Nothing timed out, one not read: unit tests pin the same command in the
+  refused read and the drive line. Passed.
+- Timed out: the refused read says `<path> timed out`, no `first by`. Passed.
+- Control-character path: escaped, one line, no command (unit tests). Passed.
+- `OriginsSaid` on an early `?` return writes one line; a failing writer does
+  not panic and the error comes back. Passed.
+- `cargo test -p greenlift-programme --lib`: 931 passed, 1 ignored.
+- `cargo test -p greenlift --bin greenlift`: 722 passed.
+- `cargo test -p greenlift --test programme_drive`: 96 passed.
+- `cargo clippy --workspace --all-targets -- -D warnings`: clean.
+
+## Implementation notes
+
+- relais run `run-663cd025f33dc-5ab1` ended `budget_exhausted` (wall clock,
+  in the cargo test gate); its candidate was applied and checked by hand.
+- The branch also refreshes the fleet decisions pack (worktree-task start).
+- deliberate: an uncopyable timed-out path beside a copyable not-read one gives
+  no command (commands come from one group only, per round 2); with nothing
+  timed out and no copyable path the refused read ends `in one command`.
 
 ## Code review
 
