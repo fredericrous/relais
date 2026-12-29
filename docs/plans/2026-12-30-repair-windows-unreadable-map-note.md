@@ -71,6 +71,7 @@ No change to the printed line or to how driven maps are read.
 ## Implementation review
 
 - approve-with-changes (opus, 81k, 26 s): 2 medium, both record-only; results recorded and plan closed here.
+- Delta: approve (18k, 12 s): both resolved.
 
 ## Code review
 - relais: none — a test expectation in one file; implementation-review covers it
