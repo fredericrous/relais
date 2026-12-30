@@ -11,7 +11,9 @@ use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 use greenlift_core::git::git_command;
+use greenlift_core::procs::LockFile;
 use greenlift_core::test_support::{short_temp_dir, TempDir};
+use greenlift_programme::programme::par::PARALLEL;
 use greenlift_programme::programme::stranded::ledger::{Judged, Ledger};
 use greenlift_programme::programme::stranded::Class;
 use serde_json::Value;
@@ -5713,6 +5715,85 @@ fn a_full_host_only_delays_a_crashed_ticket_and_says_it_once() {
     }
 }
 
+impl World {
+    /// Starts `drive --all <extra>` over the world's root, both signals at
+    /// their default, under a `git` that runs the shell lines `intercept` and
+    /// then becomes the real one. A line that hangs writes its pid to
+    /// `$FAKE_DIR/hung` first.
+    fn signallable_drive(&self, intercept: &str, extra: &[&str]) -> Held {
+        use std::os::unix::process::CommandExt;
+        let real = std::env::split_paths(&std::env::var_os("PATH").expect("PATH"))
+            .map(|dir| dir.join("git"))
+            .find(|git| git.is_file())
+            .expect("git on PATH");
+        let fake = self.bin_dir.join("git");
+        let script = format!("#!/bin/sh\n{intercept}\nexec '{}' \"$@\"\n", real.display());
+        std::fs::write(&fake, script).expect("fake git");
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        let file = |name: &str| std::fs::File::create(self.out.join(name)).expect("output");
+        let mut command = self.command(&["drive", "--all", "--root"]);
+        command
+            .arg(&self.root)
+            .args(extra)
+            .current_dir(&self.root)
+            .env("HOME", &self.root)
+            .stdin(Stdio::null())
+            .stdout(file("stdout"))
+            .stderr(file("stderr"));
+        // SAFETY: `signal` is async-signal-safe, and nothing else runs
+        // between the fork and the exec.
+        unsafe {
+            command.pre_exec(|| {
+                libc::signal(libc::SIGINT, libc::SIG_DFL);
+                libc::signal(libc::SIGTERM, libc::SIG_DFL);
+                Ok(())
+            });
+        }
+        Held {
+            child: command.spawn().expect("greenlift runs"),
+            out: self.out.clone(),
+        }
+    }
+
+    /// The lines of the file a fake wrote under `$FAKE_DIR`.
+    fn fake_lines(&self, name: &str) -> Vec<String> {
+        std::fs::read_to_string(self.out.join(name))
+            .unwrap_or_default()
+            .lines()
+            .map(String::from)
+            .collect()
+    }
+}
+
+impl Held {
+    /// Waits, while the run goes on, until `ready`.
+    fn wait_until(&mut self, what: &str, mut ready: impl FnMut() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while !ready() {
+            let ended = self.child.try_wait().expect("wait");
+            assert!(
+                ended.is_none() && Instant::now() < deadline,
+                "never {what} ({ended:?}): {}",
+                self.said()
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Sends SIGINT, expects exit 130 within `limit` and the closing line,
+    /// and answers what the run said.
+    fn interrupted_within(&mut self, limit: Duration) -> String {
+        self.signal(libc::SIGINT);
+        assert_eq!(self.exit_code(limit), Some(130), "{}", self.said());
+        let said = self.said();
+        assert!(
+            said.contains("greenlift: interrupted; nothing more was started"),
+            "{said}"
+        );
+        said
+    }
+}
+
 #[test]
 fn a_branch_merged_while_the_ticket_waited_is_judged() {
     let (world, _) = crashed_world("s-late");
@@ -5735,4 +5816,104 @@ fn a_restart_decided_after_the_hold_was_recorded_is_still_said() {
     });
     let said = world.pass_with(&[], &ONE_PLACE);
     assert!(said.contains("salvage t3:"), "{said}");
+}
+
+#[test]
+fn a_fetch_that_failed_by_itself_is_named_though_sigint_cut_another() {
+    let world = World::new("sig-fetch-mixed");
+    sibling_with_ticket(&world, "beta", "open");
+    let mut drive = world.signallable_drive(
+        "case \"$*\" in\n\
+         *'fetch --prune -q origin'*)\n\
+         \x20 case \"$PWD\" in\n\
+         \x20 */alpha) echo $$ >> \"$FAKE_DIR/hung\"; exec sleep 60 ;;\n\
+         \x20 */beta) echo $$ > \"$FAKE_DIR/failed\"; echo 'fatal: no route' >&2; exit 128 ;;\n\
+         \x20 esac ;;\n\
+         esac",
+        &[],
+    );
+    drive.wait_until("alpha asked and beta reaped", || {
+        let reaped = world
+            .fake_lines("failed")
+            .first()
+            .and_then(|pid| pid.parse::<i32>().ok())
+            // SAFETY: `kill` with signal 0 takes plain integers and sends
+            // nothing.
+            .is_some_and(|pid| unsafe { libc::kill(pid, 0) } != 0);
+        reaped && !world.fake_lines("hung").is_empty()
+    });
+
+    let said = drive.interrupted_within(Duration::from_secs(10));
+    let failed: Vec<&str> = said
+        .lines()
+        .filter(|line| line.contains("fetch failed"))
+        .collect();
+    assert_eq!(failed.len(), 1, "{said}");
+    assert!(
+        failed[0].ends_with("/beta: fetch failed (fatal: no route)"),
+        "{said}"
+    );
+    assert!(!said.contains("--no-fetch"), "{said}");
+}
+
+#[test]
+fn a_sigint_leaves_the_queued_fetches_unstarted() {
+    let world = World::new("sig-fetch-queued");
+    sibling_with_ticket(&world, "b01", "open");
+    for n in 2..=PARALLEL + 3 {
+        git(
+            &world.root,
+            &["clone", "-q", "b01.git", &format!("b{n:02}")],
+        );
+    }
+    let mut drive = world.signallable_drive(
+        "case \"$*\" in\n\
+         *'fetch --prune -q origin'*)\n\
+         \x20 echo \"$PWD\" >> \"$FAKE_DIR/fetches\"\n\
+         \x20 echo $$ >> \"$FAKE_DIR/hung\"; exec sleep 60 ;;\n\
+         esac",
+        &[],
+    );
+    // The gate may allow fewer at once than `PARALLEL`: the signal goes once
+    // some hang and no other has started for a while.
+    let mut seen = (0, Instant::now());
+    drive.wait_until("the fetches under way", || {
+        let count = world.fake_lines("fetches").len();
+        if count != seen.0 {
+            seen = (count, Instant::now());
+        }
+        count >= PARALLEL.min(4) && seen.1.elapsed() >= Duration::from_millis(500)
+    });
+    let before = world.fake_lines("fetches");
+
+    let said = drive.interrupted_within(Duration::from_secs(5));
+    assert_eq!(world.fake_lines("fetches"), before, "{said}");
+    assert!(!said.contains("fetch failed"), "{said}");
+}
+
+#[test]
+fn a_list_that_cannot_be_written_is_still_said_under_sigint() {
+    let world = World::new("sig-list-locked");
+    let orchestrator = world.state.join("orchestrator");
+    std::fs::create_dir_all(&orchestrator).expect("orchestrator");
+    let _held = LockFile::try_acquire_private(&orchestrator.join("repos.lock"))
+        .expect("lock")
+        .expect("free");
+    let mut drive = world.signallable_drive(
+        "case \"$*\" in\n\
+         *'--git-dir=.git remote get-url origin'*) echo \"$PWD\" >> \"$FAKE_DIR/listed\" ;;\n\
+         esac",
+        &["--no-fetch"],
+    );
+    drive.wait_until("the origins read", || {
+        !world.fake_lines("listed").is_empty()
+    });
+    // `alpha` is the only checkout: the listing now waits for the lock.
+    std::thread::sleep(Duration::from_millis(500));
+
+    let said = drive.interrupted_within(Duration::from_secs(10));
+    assert!(
+        said.contains("greenlift: repositories not listed: ") && said.contains("stayed held"),
+        "{said}"
+    );
 }

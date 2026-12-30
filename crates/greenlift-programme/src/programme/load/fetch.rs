@@ -3,6 +3,7 @@ use super::super::sections::prose_lines;
 use super::git_stdout;
 use greenlift_core::procs::interrupt;
 use std::path::{Path, PathBuf};
+use std::process::ExitStatus;
 use std::time::Duration;
 
 /// How long a fetch runs before greenlift asks it to stop; git's own ssh and
@@ -143,7 +144,7 @@ pub fn fetch_origin(gate: &Gate, repo: &Path, backstop: Duration) -> Result<(), 
     let locks_before = locks_of();
     let walled = || {
         let allowed = gate.wall(backstop).ok_or(FetchFailureKind::OutOfTime)?;
-        match fetch_process(repo, allowed.limit) {
+        match fetch_process(repo, allowed.limit, &|| interrupt::pending().is_some()) {
             Err(FetchFailureKind::TimedOut(after)) if allowed.shortened => {
                 gate.cut();
                 Err(FetchFailureKind::CutShort(after))
@@ -178,9 +179,72 @@ pub(in crate::programme) fn remote_git(repo: &Path) -> std::process::Command {
     command
 }
 
+/// Why a running fetch was asked to stop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Asked {
+    /// A deferred signal is pending.
+    Signal,
+    /// It was still running at its backstop.
+    Backstop,
+}
+
+/// What an ended fetch process amounts to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Verdict {
+    Fetched,
+    TimedOut,
+    /// The signal ended it.
+    Interrupted,
+    /// git failed by itself; its stderr says why.
+    Failed,
+}
+
+/// The verdict on a fetch that ended with `status`, from why it was asked to
+/// stop, if it was, and whether a deferred signal is `pending`.
+fn classify(asked: Option<Asked>, status: ExitStatus, pending: bool) -> Verdict {
+    let own = if status.success() {
+        Verdict::Fetched
+    } else {
+        Verdict::Failed
+    };
+    match asked {
+        Some(Asked::Backstop) => Verdict::TimedOut,
+        // git can end between the last poll and the request to stop: an exit
+        // with a code is its own result.
+        Some(Asked::Signal) if status.code().is_some() => own,
+        Some(Asked::Signal) => Verdict::Interrupted,
+        // git shares greenlift's process group: a Ctrl-C reaches it first.
+        None if pending && ended_by_a_stop_signal(status) => Verdict::Interrupted,
+        None => own,
+    }
+}
+
+/// Whether `SIGINT` or `SIGTERM` killed the process.
+#[cfg(unix)]
+fn ended_by_a_stop_signal(status: ExitStatus) -> bool {
+    use std::os::unix::process::ExitStatusExt;
+    // The numbers POSIX fixes for `kill`.
+    const SIGINT: i32 = 2;
+    const SIGTERM: i32 = 15;
+    matches!(status.signal(), Some(SIGINT | SIGTERM))
+}
+
+#[cfg(not(unix))]
+fn ended_by_a_stop_signal(_status: ExitStatus) -> bool {
+    false
+}
+
 /// One `git fetch` process of [`fetch_origin`], spawned, watched and reaped.
-pub(super) fn fetch_process(repo: &Path, backstop: Duration) -> Result<(), FetchFailureKind> {
+/// Once `pending` answers that a signal came, none is started.
+pub(super) fn fetch_process(
+    repo: &Path,
+    backstop: Duration,
+    pending: &dyn Fn() -> bool,
+) -> Result<(), FetchFailureKind> {
     use std::io::Read;
+    if pending() {
+        return Err(FetchFailureKind::Interrupted);
+    }
     let mut command = remote_git(repo);
     command
         .args(["fetch", "--prune", "-q", "origin"])
@@ -190,17 +254,18 @@ pub(super) fn fetch_process(repo: &Path, backstop: Duration) -> Result<(), Fetch
     let mut child = command.spawn().map_err(FetchFailureKind::Process)?;
     let stderr = child.stderr.take();
     // Drained on its own thread so a chatty git never blocks on the pipe;
-    // an ssh orphaned by the kill may hold it open, so it is joined only
-    // when git ended on its own, and otherwise ends with that ssh.
-    let reader = std::thread::spawn(move || {
+    // an ssh orphaned by the kill may hold it open, so after a request to
+    // stop it is waited for only so long, and otherwise ends with that ssh.
+    let (send, said) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
         let mut text = String::new();
         if let Some(mut pipe) = stderr {
             drop(pipe.read_to_string(&mut text)); // a partial read still names the failure
         }
-        text
+        drop(send.send(text)); // nobody listens for a fetch that was stopped
     });
     let started = std::time::Instant::now();
-    let mut asked: Option<std::time::Instant> = None;
+    let mut asked: Option<(Asked, std::time::Instant)> = None;
     let mut killed = false;
     let status = loop {
         match child.try_wait() {
@@ -213,31 +278,42 @@ pub(super) fn fetch_process(repo: &Path, backstop: Duration) -> Result<(), Fetch
             }
         }
         match asked {
-            None if started.elapsed() >= backstop || interrupt::pending().is_some() => {
-                drop(greenlift_core::procs::terminate(child.id())); // already gone: the next try_wait says so
-                asked = Some(std::time::Instant::now());
+            None => {
+                let why = if pending() {
+                    Some(Asked::Signal)
+                } else {
+                    (started.elapsed() >= backstop).then_some(Asked::Backstop)
+                };
+                if let Some(why) = why {
+                    drop(greenlift_core::procs::terminate(child.id())); // already gone: the next try_wait says so
+                    asked = Some((why, std::time::Instant::now()));
+                }
             }
-            Some(at) if !killed && at.elapsed() >= FETCH_GRACE => {
+            Some((_, at)) if !killed && at.elapsed() >= FETCH_GRACE => {
                 drop(child.kill()); // already reaped: the next try_wait says so
                 killed = true;
             }
-            _ => {}
+            Some(_) => {}
         }
         std::thread::sleep(Duration::from_millis(50));
     };
-    if asked.is_some() && interrupt::pending().is_some() {
-        return Err(FetchFailureKind::Interrupted);
+    let asked = asked.map(|(why, _)| why);
+    match classify(asked, status, pending()) {
+        Verdict::Fetched => Ok(()),
+        Verdict::TimedOut => Err(FetchFailureKind::TimedOut(backstop)),
+        Verdict::Interrupted => Err(FetchFailureKind::Interrupted),
+        Verdict::Failed => {
+            let text = match asked {
+                None => said.recv().ok(),
+                Some(_) => said.recv_timeout(FETCH_GRACE).ok(),
+            };
+            Err(FetchFailureKind::Git(
+                text.as_deref()
+                    .and_then(telling_line)
+                    .unwrap_or_else(|| "git fetch failed".to_string()),
+            ))
+        }
     }
-    if asked.is_some() {
-        return Err(FetchFailureKind::TimedOut(backstop));
-    }
-    if status.success() {
-        return Ok(());
-    }
-    let text = reader.join().unwrap_or_default();
-    Err(FetchFailureKind::Git(
-        telling_line(&text).unwrap_or_else(|| "git fetch failed".to_string()),
-    ))
 }
 
 /// The repository's common git directory, when git can name it.
@@ -280,4 +356,68 @@ pub fn has_handoff(map_text: &str) -> bool {
     prose_lines(&lines, 0)
         .into_iter()
         .any(|(_, line)| line.trim_end() == "## Handoff")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pending_signal_starts_no_fetch() {
+        let fetched = fetch_process(
+            Path::new("/no/such/repository"),
+            Duration::from_secs(1),
+            &|| true,
+        );
+        assert!(
+            matches!(fetched, Err(FetchFailureKind::Interrupted)),
+            "{fetched:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_fetch_is_interrupted_only_when_the_signal_ended_it() {
+        use std::os::unix::process::ExitStatusExt;
+        // A raw wait status: a signal's number, or an exit code shifted by 8.
+        let killed = ExitStatus::from_raw;
+        let exited = |code: i32| ExitStatus::from_raw(code << 8);
+        let (int, kill, term) = (2, 9, 15);
+        for (asked, status, pending, verdict) in [
+            (
+                Some(Asked::Signal),
+                killed(term),
+                true,
+                Verdict::Interrupted,
+            ),
+            (
+                Some(Asked::Signal),
+                killed(kill),
+                true,
+                Verdict::Interrupted,
+            ),
+            (Some(Asked::Signal), exited(0), true, Verdict::Fetched),
+            (Some(Asked::Signal), exited(128), true, Verdict::Failed),
+            (Some(Asked::Backstop), killed(term), true, Verdict::TimedOut),
+            (
+                Some(Asked::Backstop),
+                killed(term),
+                false,
+                Verdict::TimedOut,
+            ),
+            (None, killed(int), true, Verdict::Interrupted),
+            (None, killed(term), true, Verdict::Interrupted),
+            (None, killed(int), false, Verdict::Failed),
+            (None, killed(kill), true, Verdict::Failed),
+            (None, exited(128), true, Verdict::Failed),
+            (None, exited(128), false, Verdict::Failed),
+            (None, exited(0), false, Verdict::Fetched),
+        ] {
+            assert_eq!(
+                classify(asked, status, pending),
+                verdict,
+                "{asked:?} {status:?} pending={pending}"
+            );
+        }
+    }
 }
