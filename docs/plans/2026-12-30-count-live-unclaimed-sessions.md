@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/nomad-cocoa-a-session-still-running-after-its-ticket-closed
 repos: [relais]
 adrs: [ADR-0026]
@@ -193,6 +193,15 @@ Observed, 2026-12-30:
   shell that ignores SIGINT explains); in the foreground it passes.
 - After the Delta's fixes: clippy on `greenlift` clean; `programme_watch` (the
   unreadable-claims test included) and `slots_once` pass.
+- Rebased on origin/main (134e051bc1), clean: `greenlift-programme --lib` 955 passed;
+  `programme_drive` 103, `programme_capacity`, `programme_launch`,
+  `programme_relaunch`, `programme_watch` and `slots_once` pass.
+- `cargo test --workspace --no-fail-fast`, detached: 6 failures, no other. Five are
+  signal tests, which a detached shell that ignores SIGINT fails; each passes in
+  the foreground. The sixth, `an_interrupted_worker_is_reconciled_by_resume_…`,
+  reads the real home and fails when a Claude Code plugin refresh lands during
+  its run (`home files changed` line); it passes otherwise, and this branch does
+  not touch it.
 
 ## Implementation review
 implementation-review: approve-with-changes, two Deltas approve-with-changes; file list, unread claims, checkout read, headroom name, missing test fixed (196k, 113 s; 73k, 44 s; 44k, 46 s).
