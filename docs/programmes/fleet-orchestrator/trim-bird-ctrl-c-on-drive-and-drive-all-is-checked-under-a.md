@@ -27,3 +27,8 @@ pass stops and that no git process from it survives. Record the result here.
 For each of `drive <slug>` and `drive --all`, a pty run that shows the pass
 ended as `skipped: interrupted` (or the interrupted line) and no leftover git
 child, with the transcript or the command output quoted in the Resolution.
+
+Note from hollow-grape (PR #1689): its test signals the drive alone during the
+up-front fetch. Under the terminal, also check that the "fetch stopped; lock
+left" line still appears and `fetch failed` does not, since git gets the
+Ctrl-C too.
