@@ -107,7 +107,8 @@ pub(crate) fn host_launches(state_dir: &std::path::Path) -> (HostLaunches, Optio
         Err(error) => (
             HostLaunches::default(),
             Some(format!(
-                "greenlift: warning: reading the launch records: {error}; counting claims alone: a running session with no claim is not counted, one in a cluster actor is"
+                "greenlift: warning: reading the launch records: {error}; the host count may be wrong: it misses running sessions with no claim and includes claims held in cluster actors; check that {} is a readable directory",
+                launches.display()
             )),
         ),
     }

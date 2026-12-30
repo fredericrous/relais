@@ -71,15 +71,10 @@ Plan: docs/plans/2026-12-30-count-live-unclaimed-sessions.md.
 2026-12-30 held: relais run-663d568e1e907-1f00 ended `budget_exhausted` (its
 work hour ran out in the full suite; fmt, clippy and the module checks passed).
 
-- Done on this branch: the plan (panel run, two rounds), the change, its tests,
-  the docs, ADR-0026, the release note, the plan's Verification and the
-  Resolution above.
-- Passed here: the five touched test binaries of `greenlift`, the
-  `greenlift-programme` library tests, clippy on both crates, and the incident
-  replayed on a copy of the real state. After the last refactor of `watch.rs`,
-  `programme_watch`, `programme_capacity` and clippy ran again.
-- Not done: the implementation review and its four profiles (backend,
-  lang:rust, unix, tui), the full suite, the pull request, the merge.
-- Next: rebase on origin/main, run worktree-task F4b, set this ticket's `status`
-  to `closed`, delete this section, set the plan `status: done`, land, merge on
-  green. No new worker run is needed.
+- Done on this branch: the plan and its panel, the change, its tests, the docs,
+  ADR-0026, the release note, the Resolution above, and the implementation review
+  with its four profiles (the plan's `## Implementation review`).
+- Not done: the full suite in one run, the pull request, the merge.
+- Next: rebase on origin/main, set this ticket's `status` to `closed`, delete
+  this section, set the plan `status: done`, review again if the push asks, land,
+  open the pull request, merge on green. No new worker run is needed.

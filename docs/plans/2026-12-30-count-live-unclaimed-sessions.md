@@ -92,8 +92,10 @@ status or its claim, and `watch` lists it with a mark.
   "ticket_closed"` or `"no_claim"`, no key on any other row. `--help` says so.
 - A plain listing adds one stderr line per marked row: `unclaimed <session>:
   pid <pid> still runs for <slug> <ticket> and takes a host place; look:
-  ps -ww -o etime,command -p <pid>`. An acting watch (the tick's, every
-  minute) does not.
+  ps -ww -o etime,command -p <pid>`, then how to end a hung one. An acting
+  watch (the tick's, every minute) does not. The same line, led by `ended`,
+  names a session with an end mark and a live claim that still runs, and a
+  line says why a ticket could not be read.
 - The ticket is read in the checkout whose claim key is the record's
   `repo_key`: the asked programme's own, else one of `orchestrator/repos.json`.
   When none is found or the read fails, the mark is `no claim`.
@@ -143,6 +145,9 @@ status or its claim, and `watch` lists it with a mark.
   additions: the checkout of a ticket is looked up by its recorded name first,
   the `docs/cli.md` section moved out of the `slots` list, and
   `features/watch-host-slots.md` and `features/work-programme-tickets.md`.
+- 2026-12-30 — After implementation review: the `ended` line, the reason a ticket
+  was not read and the `kill` hint were added to Behaviour, and a programme whose
+  claims do not read gets no marked row. decided-by: agent (ADR-0080).
 
 ## Verification
 - Phase 1: a `capacity` test: ticket `t2` closed, no claim, a record whose pid

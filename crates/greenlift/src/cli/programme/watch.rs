@@ -321,7 +321,12 @@ fn ticket_closed(
     record: &launch_record::LaunchRecord,
 ) -> Result<bool, String> {
     let checkout = checkout_of(gate, checkouts, record)
-        .ok_or_else(|| format!("no checkout of {} is known here", record.repo))?;
+        .ok_or_else(|| {
+        format!(
+            "no checkout of {} is known here; to read it: greenlift programme watch {} --dir <its checkout>",
+            record.repo, record.slug
+        )
+    })?;
     load::ticket_closed_in(gate, checkout, &record.slug, &record.ticket)
 }
 

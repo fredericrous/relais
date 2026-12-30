@@ -2060,3 +2060,27 @@ fn a_bad_record_is_named_by_a_listing_and_stops_an_acting_watch() {
     assert!(out.stdout.is_empty(), "{}", text(&out.stdout));
     assert!(!text(&out.stderr).contains("freed"));
 }
+
+#[test]
+fn a_running_session_of_a_programme_whose_claims_do_not_read_gets_no_mark() {
+    use std::os::unix::fs::PermissionsExt;
+    require_pgrep();
+    let mut world = World::new("unread-claims");
+    world.claim_aged();
+    world.launched();
+    let common = std::fs::canonicalize(world.root.join("alpha/.git")).expect("git dir");
+    let claims = world.state.join("claims").join(repo_key(&common)).join("p");
+    let chmod = |mode| {
+        std::fs::set_permissions(&claims, std::fs::Permissions::from_mode(mode)).expect("chmod");
+    };
+    chmod(0o000);
+    let out = world.run(&["watch", "--all", "--end-dead"]);
+    chmod(0o700);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stderr).contains("greenlift: p: "),
+        "{}",
+        text(&out.stderr)
+    );
+    assert_eq!(text(&out.stdout), "", "its claim is unknown, not gone");
+}
