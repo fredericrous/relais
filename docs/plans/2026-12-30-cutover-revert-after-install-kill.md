@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 branch: prog/fleet-orchestrator/hazy-glider-test-a-cutover-revert-after-a-kill-during-the-pl
 repos: [relais]
 adrs: []
@@ -58,7 +58,7 @@ dependency.
 
 ## Phases
 
-- [ ] Phase 1 — the test and the ticket's closure:
+- [x] Phase 1 — the test and the ticket's closure:
   `scripts/test_greenlift_cutover.py`,
   `docs/programmes/fleet-orchestrator/hazy-glider-test-a-cutover-revert-after-a-kill-during-the-pl.md`
 
