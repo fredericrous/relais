@@ -746,8 +746,7 @@ fn launch(
     )
 }
 
-/// `answer` as a brief may carry it, with this repository's secret shapes
-/// redacted.
+/// `answer` as a brief may carry it, with the known secret shapes redacted.
 fn earlier_tail(file: PathBuf, answer: &str) -> EarlierReport {
     EarlierReport::new(file, answer, |text| {
         let (text, _) = redact(text);

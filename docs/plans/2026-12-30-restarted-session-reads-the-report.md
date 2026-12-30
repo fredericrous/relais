@@ -101,9 +101,9 @@ With no earlier answer the brief says nothing, as today.
   while queued for a build slot; its candidate was applied by hand and the
   review findings were fixed in the session that followed.
 - 2026-12-30: the cut and the order of the clean-up live in
-  `EarlierReport::new`, with private fields, so no caller can put a raw answer
-  in a brief. The redactor is passed in: `greenlift-programme` does not depend
-  on `greenlift-routing`.
+  `EarlierReport::new`, with private fields, so no caller can skip the
+  clean-up order. The caller supplies the redactor: `greenlift-programme` does
+  not depend on `greenlift-routing`.
 - 2026-12-30: a cut report sends the session to the raw result file, which is
   not redacted. Accepted: the file is on this host and the brief already named
   it before this change.
@@ -119,7 +119,8 @@ With no earlier answer the brief says nothing, as today.
 | `make plugin` after the `SKILL.md` edit | exit 0, nothing regenerated | exit 0, clean tree |
 
 The gates also ran: fmt, clippy on the three crates, their unit tests, and the
-full `greenlift` suite before the review fixes. Five interrupt tests failed in
+full `greenlift` suite before the review fixes; the tests the table names ran
+again on the final code. Five interrupt tests failed in
 that suite only because it ran detached, where SIGINT is ignored; they pass in
 the foreground.
 

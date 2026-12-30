@@ -157,7 +157,7 @@ impl EarlierReport {
     /// `redact` runs on the whole answer, so no secret is split by the cut. The
     /// end is kept, where the `HELD` line and the leftovers are, from a line
     /// start when the window holds one.
-    pub fn new(file: PathBuf, answer: &str, redact: impl Fn(&str) -> Redacted) -> Self {
+    pub fn new(file: PathBuf, answer: &str, redact: impl FnOnce(&str) -> Redacted) -> Self {
         let lines: Vec<String> = answer.lines().map(printable).collect();
         let Redacted { text, lost_text } = redact(&lines.join("\n"));
         let start = text
@@ -187,11 +187,6 @@ impl EarlierReport {
             tail: format!("[earlier lines cut]\n{from_line_start}"),
             cut: true,
         }
-    }
-
-    /// The result file, which holds the whole answer.
-    pub fn file(&self) -> &Path {
-        &self.file
     }
 
     /// The end of the answer: no control characters, known secret shapes
