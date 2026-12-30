@@ -253,7 +253,8 @@ Diagnostics go to stderr, so `--format json` stays one document.
   nobody holds, or whose hold lapsed, is claimed for the session and written. A
   row another holder (a session, or a `task:<scope>`) has a live hold on is
   said, `lease lost <slug> <id>: the row names <session>; two sessions may be
-  on it` (the tick once per ticket and holder); nothing is killed. A
+  on it` (the tick once per ticket and holder); the renewal itself stops no process,
+  and the fence below stops the old session once the primary answers it lost. A
   row that names a session another node launched
   is said the same way, held or not, and the pass gives back any hold it resumed
   there; `greenlift programme holders` may list nothing for the ticket when that

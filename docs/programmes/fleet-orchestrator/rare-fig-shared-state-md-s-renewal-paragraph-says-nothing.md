@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -28,3 +28,7 @@ The **Renewal** paragraph and the **Fence** paragraph of `docs/shared-state.md` 
 same thing about a lost lease, and the phrase "nothing is killed" no longer appears for
 that case.
 
+
+## Resolution
+
+gist: shared-state.md's Renewal paragraph now says renewal stops no process and the fence stops the old session; "nothing is killed" is gone.
