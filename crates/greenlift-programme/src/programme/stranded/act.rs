@@ -14,8 +14,8 @@ use super::probe::{patch_id, ticket_of, Branch};
 use super::turn::{self, Checkout, Turn, Unread};
 use crate::programme::reap::push::{clear_marker, read_marker, write_marker, RETRY_SECS};
 use crate::programme::reap::{
-    base_of, busy_pids, git, inside, parse_worktrees, real, Out, Runner, Worktree, FETCH_WALL,
-    PROBE_WALL,
+    base_of, busy_pids, git, inside, parse_worktrees, real, Out, ReadFailure, Runner, Worktree,
+    FETCH_WALL, PROBE_WALL,
 };
 
 const DRY_RUN_WALL: Duration = Duration::from_secs(5 * 60);
@@ -44,6 +44,9 @@ pub enum Halt {
     Failed(String),
     /// No retry can help.
     NeedsSession(String),
+    /// A signal cut a read of origin: the step waits for the next pass and
+    /// nothing is recorded.
+    Interrupted,
 }
 
 impl fmt::Display for Halt {
@@ -55,6 +58,7 @@ impl fmt::Display for Halt {
             Self::Queued(why) => write!(f, "waiting: {why}"),
             Self::Failed(why) => write!(f, "failed: {why}"),
             Self::NeedsSession(why) => write!(f, "needs a session: {why}"),
+            Self::Interrupted => f.write_str("interrupted"),
         }
     }
 }
@@ -69,6 +73,7 @@ impl Halt {
             | Self::Queued(why)
             | Self::Failed(why)
             | Self::NeedsSession(why) => why,
+            Self::Interrupted => "interrupted",
         }
     }
 }
@@ -77,7 +82,15 @@ impl std::error::Error for Halt {}
 
 impl From<ForgeError> for Halt {
     fn from(error: ForgeError) -> Self {
-        Self::Failed(plain(&error.to_string()))
+        match error {
+            ForgeError::Interrupted => Self::Interrupted,
+            error @ (ForgeError::Remote { .. }
+            | ForgeError::Run { .. }
+            | ForgeError::Response { .. }
+            | ForgeError::Cut { .. }
+            | ForgeError::Repository { .. }
+            | ForgeError::MergeAfter { .. }) => Self::Failed(plain(&error.to_string())),
+        }
     }
 }
 
@@ -122,6 +135,25 @@ impl Actor<'_> {
         Ok(out.stdout.trim().to_string())
     }
 
+    /// [`Self::git`] for a command that only reads origin, which a signal
+    /// may end.
+    fn git_read(&self, cwd: &Path, args: &[&str], wall: Duration) -> Result<String, Halt> {
+        let out = self
+            .runner
+            .read("git", args, cwd, wall)
+            .map_err(|failure| match failure {
+                ReadFailure::Interrupted => Halt::Interrupted,
+                ReadFailure::Failed(cause) => {
+                    let command = args.first().copied().unwrap_or("");
+                    Halt::Failed(plain(&format!("git {command}: {cause}")))
+                }
+            })?;
+        if out.code != 0 {
+            return Err(Halt::Failed(exit_line("git", &out)));
+        }
+        Ok(out.stdout.trim().to_string())
+    }
+
     /// The main checkout, for its merge line.
     pub fn checkout(&self) -> Checkout<'_> {
         Checkout {
@@ -140,13 +172,13 @@ impl Actor<'_> {
 
     fn fetch_base(&self) -> Result<String, Halt> {
         let (base, default) = self.base();
-        self.git(self.repo_dir, &["fetch", "origin", &default], FETCH_WALL)?;
+        self.git_read(self.repo_dir, &["fetch", "origin", &default], FETCH_WALL)?;
         Ok(base)
     }
 
     fn origin_head(&self, cwd: &Path, branch: &str) -> Result<Option<String>, Halt> {
         let full = format!("refs/heads/{branch}");
-        let listed = self.git(cwd, &["ls-remote", "origin", &full], PROBE_WALL)?;
+        let listed = self.git_read(cwd, &["ls-remote", "origin", &full], PROBE_WALL)?;
         Ok(listed.split_whitespace().next().map(str::to_string))
     }
 
@@ -180,8 +212,17 @@ impl Actor<'_> {
             }
         }
         // A head that cannot be read is not known to stand.
-        let unread =
-            |halt: Halt| Halt::Unsafe(format!("its head cannot be read: {}", halt.reason()));
+        let unread = |halt: Halt| match halt {
+            Halt::Interrupted => Halt::Interrupted,
+            halt @ (Halt::Refused(_)
+            | Halt::Unsafe(_)
+            | Halt::NotYet(_)
+            | Halt::Queued(_)
+            | Halt::Failed(_)
+            | Halt::NeedsSession(_)) => {
+                Halt::Unsafe(format!("its head cannot be read: {}", halt.reason()))
+            }
+        };
         let local = self.local_head(&branch.name).map_err(unread)?;
         let origin = self
             .origin_head(self.repo_dir, &branch.name)
@@ -350,6 +391,7 @@ pub fn rebase_and_land(
         Some(Turn::Waiting(line)) => return halted(Halt::Queued(line)),
         Some(Turn::Foreign(line)) => return halted(Halt::Refused(line)),
         Some(Turn::Unreadable(why)) => Some(why),
+        Some(Turn::Interrupted) => return halted(Halt::Interrupted),
     };
     let landed = rebase_apart(actor, branch, record);
     // A land runs for much of a place's life: renew it. A lost turn only
@@ -358,7 +400,10 @@ pub fn rebase_and_land(
         .filter(|_| landed.is_ok())
         .map(|number| turn::take(actor.checkout(), number));
     let unrenewed = match renewed {
-        None | Some(Turn::Held | Turn::NoLine | Turn::Waiting(_) | Turn::Foreign(_)) => None,
+        None
+        | Some(
+            Turn::Held | Turn::NoLine | Turn::Waiting(_) | Turn::Foreign(_) | Turn::Interrupted,
+        ) => None,
         Some(Turn::Unreadable(why)) => Some(why),
     };
     Landing {

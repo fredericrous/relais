@@ -23,8 +23,8 @@ use std::path::{Path, PathBuf};
 
 use super::{
     busy_pids, common_gates_skipping, git, junk_path, now_secs, owned_by, parse_worktrees,
-    remove_recorded, work_lines, Entry, Reaped, Removal, Runner, Verdict, Worktree, FETCH_WALL,
-    MAX_REMOVALS, PROBE_WALL,
+    remove_recorded, work_lines, Entry, ReadFailure, Reaped, Removal, Runner, Verdict, Worktree,
+    FETCH_WALL, MAX_REMOVALS, PROBE_WALL,
 };
 use crate::programme::Effects;
 
@@ -615,10 +615,10 @@ pub fn lossless(request: &Request<'_>, runner: &dyn Runner) -> Reaped {
         }
     };
     if request.effects == Effects::Write {
-        match git(
-            runner,
-            request.repo_dir,
+        match runner.read(
+            "git",
             &["fetch", "--prune", "origin"],
+            request.repo_dir,
             FETCH_WALL,
         ) {
             Ok(out) if out.code == 0 => {}
@@ -629,7 +629,13 @@ pub fn lossless(request: &Request<'_>, runner: &dyn Runner) -> Reaped {
                 );
                 return reaped;
             }
-            Err(cause) => {
+            Err(ReadFailure::Interrupted) => {
+                reaped.entries = keep_all(|_| Verdict::Deferred, "");
+                return reaped;
+            }
+            Err(ReadFailure::Failed(cause)) => {
+                // The wording `git` gives its own failures.
+                let cause = format!("git fetch: {cause}");
                 reaped.entries = keep_all(Verdict::Unknown, &format!("fetch failed: {cause}"));
                 return reaped;
             }

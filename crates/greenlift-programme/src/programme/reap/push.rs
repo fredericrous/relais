@@ -13,7 +13,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use super::{base_of, busy_pids, git, inside, Runner, PROBE_WALL};
+use super::{base_of, busy_pids, git, inside, ReadFailure, Runner, PROBE_WALL};
 use crate::programme::reap::give_back::worktree_of;
 
 /// One push is bounded by this wall; the runner kills the process group.
@@ -33,6 +33,9 @@ pub enum Pushed {
     Pushed { head: String },
     /// The gate refused or timed out; the worktree stays.
     Failed { head: String, reason: String },
+    /// The gate exited 0 and a signal cut the read that proves the push:
+    /// neither pushed nor failed, and a later pass checks.
+    Unconfirmed,
 }
 
 /// Where a ticket's failure marker lives.
@@ -179,15 +182,15 @@ fn land(
     match ran {
         Ok(out) if out.code == 0 => {
             // Exit 0 is not proof: the branch must read at HEAD on origin.
-            let on_origin = git(
-                runner,
-                path,
-                &["ls-remote", "origin", &format!("refs/heads/{branch}")],
-                PROBE_WALL,
-            )
-            .ok()
-            .filter(|out| out.code == 0)
-            .and_then(|out| out.stdout.split_whitespace().next().map(str::to_string));
+            let full = format!("refs/heads/{branch}");
+            let listed = runner.read("git", &["ls-remote", "origin", &full], path, PROBE_WALL);
+            let on_origin = match listed {
+                Err(ReadFailure::Interrupted) => return Pushed::Unconfirmed,
+                Ok(out) if out.code == 0 => {
+                    out.stdout.split_whitespace().next().map(str::to_string)
+                }
+                Ok(_) | Err(ReadFailure::Failed(_)) => None,
+            };
             if on_origin.as_deref() == Some(head.as_str()) {
                 clear_marker(marker_dir, slug, id);
                 Pushed::Pushed { head }

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::body::{last_line, plain};
-use crate::programme::reap::{base_of, Out, Runner, PROBE_WALL};
+use crate::programme::reap::{base_of, Out, ReadFailure, Runner, PROBE_WALL};
 use crate::programme::watch::roots::shell_quote;
 
 /// Where the script is when git config names none, under the home directory.
@@ -45,6 +45,24 @@ pub enum Turn {
     /// Another worktree has this pull request's place: the script's line.
     Foreign(String),
     Unreadable(Unread),
+    /// A signal cut a read of the line: nothing is known.
+    Interrupted,
+}
+
+/// What giving the place up came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Left {
+    /// No place of this pass is left to give up.
+    Gone,
+    Unreadable(Unread),
+    /// A signal cut a read of the line: the place may still be held.
+    Interrupted,
+}
+
+/// Why the line was not found.
+enum Miss {
+    Unread(Unread),
+    Interrupted,
 }
 
 /// The line a call has to do with.
@@ -63,18 +81,23 @@ fn show_ref(checkout: Checkout<'_>, base: &str) -> String {
 
 impl<'a> Line<'a> {
     /// `None` when there is no line to stand in.
-    fn find(checkout: Checkout<'a>) -> Result<Option<Self>, Unread> {
+    fn find(checkout: Checkout<'a>) -> Result<Option<Self>, Miss> {
         let base = base_of(checkout.runner, checkout.dir);
         let base = base.strip_prefix("origin/").unwrap_or(&base).to_string();
-        let unread = |why: String| Unread {
-            why: plain(&why),
-            next: show_ref(checkout, &base),
+        let unread = |why: String| {
+            Miss::Unread(Unread {
+                why: plain(&why),
+                next: show_ref(checkout, &base),
+            })
         };
         let git = |args: &[&str]| {
             checkout
                 .runner
-                .run("git", args, checkout.dir, PROBE_WALL)
-                .map_err(unread)
+                .read("git", args, checkout.dir, PROBE_WALL)
+                .map_err(|failure| match failure {
+                    ReadFailure::Interrupted => Miss::Interrupted,
+                    ReadFailure::Failed(why) => unread(why),
+                })
         };
         let configured = git(&["config", "--type=path", "--get", SCRIPT_KEY])?;
         let script = match (configured.code, configured.stdout.trim()) {
@@ -162,7 +185,8 @@ pub fn take(checkout: Checkout<'_>, number: u64) -> Turn {
     let line = match Line::find(checkout) {
         Ok(Some(line)) => line,
         Ok(None) => return Turn::NoLine,
-        Err(unread) => return Turn::Unreadable(unread),
+        Err(Miss::Unread(unread)) => return Turn::Unreadable(unread),
+        Err(Miss::Interrupted) => return Turn::Interrupted,
     };
     match line.call("take", number, &["--wait", "0"]) {
         Ok(out) => match out.code {
@@ -176,17 +200,18 @@ pub fn take(checkout: Checkout<'_>, number: u64) -> Turn {
 }
 
 /// Gives the place of `number` up, best effort: a place expires by itself.
-/// Why the line could not be read, when it could not.
-pub fn leave(checkout: Checkout<'_>, number: u64) -> Option<Unread> {
+pub fn leave(checkout: Checkout<'_>, number: u64) -> Left {
     let line = match Line::find(checkout) {
-        Ok(line) => line?,
-        Err(unread) => return Some(unread),
+        Ok(Some(line)) => line,
+        Ok(None) => return Left::Gone,
+        Err(Miss::Unread(unread)) => return Left::Unreadable(unread),
+        Err(Miss::Interrupted) => return Left::Interrupted,
     };
     match line.call("leave", number, &[]) {
         // 10: the place is another worktree's, so there is none of ours.
         // 75: the ref is busy, and the place expires by itself.
-        Ok(out) if matches!(out.code, 0 | 10 | 75) => None,
-        Ok(out) => Some(line.unread(&out)),
-        Err(unread) => Some(unread),
+        Ok(out) if matches!(out.code, 0 | 10 | 75) => Left::Gone,
+        Ok(out) => Left::Unreadable(line.unread(&out)),
+        Err(unread) => Left::Unreadable(unread),
     }
 }

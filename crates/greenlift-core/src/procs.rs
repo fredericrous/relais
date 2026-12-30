@@ -1008,9 +1008,68 @@ pub fn run_with_timeout(
         stdin_bytes,
         cancel,
         |_| None,
+        OnCancel::Kill,
         Pace::DEFAULT,
     )
     .map(|(end, _polls)| end)
+}
+
+/// [`run_with_timeout`] for a command that only reads: a cancel asks its
+/// process group to end first (SIGTERM), so git removes its own lock files,
+/// and kills what is left [`CANCEL_GRACE`] later. The wall still kills at
+/// once.
+pub fn run_read_with_timeout(
+    mut command: Command,
+    wall_timeout: Duration,
+    cancel: &AtomicBool,
+) -> Result<ProcessEnd, RunError> {
+    own_process_group(&mut command);
+    run_prepared(
+        command,
+        wall_timeout,
+        None,
+        Some(cancel),
+        |_| None,
+        OnCancel::TerminateThenKill,
+        Pace::DEFAULT,
+    )
+    .map(|(end, _polls)| end)
+}
+
+/// How long a cancelled read has between SIGTERM and SIGKILL.
+const CANCEL_GRACE: Duration = Duration::from_secs(1);
+
+/// How a cancel stops the process group.
+#[derive(Debug, Clone, Copy)]
+enum OnCancel {
+    /// SIGKILL at once.
+    Kill,
+    /// SIGTERM, then SIGKILL to what still runs [`CANCEL_GRACE`] later.
+    TerminateThenKill,
+}
+
+/// SIGTERM to the group `child` leads, then a wait until it is empty or
+/// [`CANCEL_GRACE`] has passed. A refused or missed SIGTERM is left to the
+/// SIGKILL that follows.
+fn terminate_and_wait(
+    child: &mut std::process::Child,
+    pace: Pace,
+) -> std::io::Result<Option<std::process::ExitStatus>> {
+    let pgid = child.id();
+    imp::terminate_group(pgid);
+    let asked = Instant::now();
+    let mut reaped = None;
+    while asked.elapsed() < CANCEL_GRACE {
+        // Reaped as soon as it ends: a zombie leader keeps its group.
+        if reaped.is_none() {
+            reaped = child.try_wait()?;
+        }
+        if reaped.is_some() && !group_alive(pgid, None) {
+            break;
+        }
+        std::thread::sleep(pace.cap);
+    }
+    Ok(reaped)
 }
 
 /// [`run_with_timeout`] for a command whose own children start process groups
@@ -1035,6 +1094,7 @@ pub fn run_session_with_timeout(
         None,
         cancel,
         kill_session,
+        OnCancel::Kill,
         Pace::DEFAULT,
     )
     .map(|(end, _polls)| end)
@@ -1057,6 +1117,7 @@ fn run_prepared(
     stdin_bytes: Option<Vec<u8>>,
     cancel: Option<&AtomicBool>,
     when_stopped: fn(u32) -> Option<String>,
+    on_cancel: OnCancel,
     pace: Pace,
 ) -> Result<(ProcessEnd, u32), RunError> {
     command.stdin(
@@ -1100,6 +1161,7 @@ fn run_prepared(
         cancel,
         when_stopped,
         Some(output_ended),
+        on_cancel,
         pace,
     )
     .map_err(RunError::Wait)?;
@@ -1265,8 +1327,16 @@ pub fn wait_for_exit(
     wall_timeout: Duration,
     cancel: Option<&AtomicBool>,
 ) -> std::io::Result<Supervised> {
-    wait_then_kill(child, wall_timeout, cancel, |_| None, None, Pace::DEFAULT)
-        .map(|(supervised, _polls)| supervised)
+    wait_then_kill(
+        child,
+        wall_timeout,
+        cancel,
+        |_| None,
+        None,
+        OnCancel::Kill,
+        Pace::DEFAULT,
+    )
+    .map(|(supervised, _polls)| supervised)
 }
 
 /// The body of [`wait_for_exit`]. On a timeout or a cancel `when_stopped` is
@@ -1282,6 +1352,7 @@ fn wait_then_kill(
     cancel: Option<&AtomicBool>,
     when_stopped: fn(u32) -> Option<String>,
     mut output_ended: Option<Receiver<Infallible>>,
+    on_cancel: OnCancel,
     pace: Pace,
 ) -> std::io::Result<(Supervised, u32)> {
     enum Stopped {
@@ -1319,6 +1390,9 @@ fn wait_then_kill(
         }
         tick = (tick * 2).min(pace.cap);
     };
+    if let (Stopped::Cancelled, OnCancel::TerminateThenKill) = (&stopped, on_cancel) {
+        reaped = terminate_and_wait(child, pace)?;
+    }
     let mut group = kill_group(child.id());
     if matches!(stopped, Stopped::TimedOut | Stopped::Cancelled) {
         if let Some(left) = when_stopped(child.id()) {
@@ -2116,6 +2190,51 @@ mod tests {
         assert_eq!(super::parse_cpu_time("junk"), None);
     }
 
+    /// Runs `script` as a read with `$1` the lock path, raises the cancel
+    /// once the script made that file, and times the run from there.
+    #[cfg(unix)]
+    fn cancel_read(tag: &str, script: &str) -> (super::Ended, Duration, bool) {
+        let dir = crate::test_support::short_temp_dir(tag);
+        let lock = dir.join("index.lock");
+        let cancel = AtomicBool::new(false);
+        let mut command = Command::new("sh");
+        command.args(["-c", script, "sh"]).arg(&lock);
+        std::thread::scope(|scope| {
+            let raised = scope.spawn(|| {
+                let deadline = Instant::now() + Duration::from_secs(30);
+                while !lock.exists() && Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                cancel.store(true, Ordering::SeqCst);
+                Instant::now()
+            });
+            let end = super::run_read_with_timeout(command, Duration::from_secs(60), &cancel)
+                .expect("runs");
+            let asked = raised.join().expect("raiser");
+            (end.ended, asked.elapsed(), lock.exists())
+        })
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_cancelled_read_is_asked_to_end_and_removes_its_lock() {
+        let script = "trap 'rm -f \"$1\"; exit 0' TERM; : > \"$1\"; \
+                      while :; do sleep 0.05; done";
+        let (ended, _, locked) = cancel_read("cancel-term", script);
+        assert_eq!(ended, super::Ended::Cancelled);
+        assert!(!locked, "the lock is left behind");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_cancelled_read_that_ignores_sigterm_is_killed() {
+        let script = "trap '' TERM; : > \"$1\"; sleep 30";
+        let (ended, took, _) = cancel_read("cancel-kill", script);
+        assert_eq!(ended, super::Ended::Cancelled);
+        // The grace takes 1 s; the rest is slack for a loaded host.
+        assert!(took < Duration::from_secs(10), "{took:?}");
+    }
+
     #[test]
     fn a_groups_cpu_time_is_the_sum_of_its_rows() {
         use std::time::Duration;
@@ -2269,10 +2388,18 @@ mod tests {
             let mut child = command.spawn().expect("spawns");
             let cancel = AtomicBool::new(cancel);
             let left = |_| Some("left".to_string());
-            wait_then_kill(&mut child, wall, Some(&cancel), left, None, Pace::DEFAULT)
-                .expect("supervised")
-                .0
-                .group
+            wait_then_kill(
+                &mut child,
+                wall,
+                Some(&cancel),
+                left,
+                None,
+                OnCancel::Kill,
+                Pace::DEFAULT,
+            )
+            .expect("supervised")
+            .0
+            .group
         };
         let long = Duration::from_secs(60);
         let timed_out = group_after(slow_child(), Duration::from_millis(100), false);
@@ -2321,7 +2448,7 @@ mod tests {
         let mut command = Command::new("sh");
         command.args(["-c", script]);
         own_process_group(&mut command);
-        run_prepared(command, wall, None, cancel, |_| None, pace).expect("runs")
+        run_prepared(command, wall, None, cancel, |_| None, OnCancel::Kill, pace).expect("runs")
     }
 
     /// The child exits after about 10 ms. A grandchild holds the pipes a

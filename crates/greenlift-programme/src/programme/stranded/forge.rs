@@ -14,7 +14,7 @@ use serde::Deserialize;
 pub use super::pull_request::{PrState, PullRequest};
 use super::pulls_cache::{self, Dated, Kept};
 use super::Checks;
-use crate::programme::reap::{Out, Runner, PROBE_WALL};
+use crate::programme::reap::{Out, ReadFailure, Runner, PROBE_WALL};
 
 /// `gh pr list` stops here: a list that reaches it may be cut.
 pub const GH_LIMIT: usize = 2000;
@@ -95,6 +95,8 @@ impl fmt::Display for Operation {
 /// Why the forge could not be read.
 #[derive(Debug)]
 pub enum ForgeError {
+    /// A deferred signal ended a read: nothing is known and nothing failed.
+    Interrupted,
     /// `origin`'s URL names no host, owner and repository. The URL is kept
     /// without its user part.
     Remote { url: String },
@@ -133,7 +135,7 @@ impl ForgeError {
             | Self::Response { operation, .. }
             | Self::Cut { operation, .. } => Some(*operation),
             Self::MergeAfter { cause, .. } => cause.operation(),
-            Self::Remote { .. } | Self::Repository { .. } => None,
+            Self::Interrupted | Self::Remote { .. } | Self::Repository { .. } => None,
         }
     }
 }
@@ -141,6 +143,7 @@ impl ForgeError {
 impl fmt::Display for ForgeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Interrupted => f.write_str("interrupted"),
             Self::Remote { url } => write!(f, "cannot parse git remote `{url}`"),
             Self::Run { operation, detail } => write!(f, "{operation}: {detail}"),
             Self::Response { operation, cause } => write!(f, "{operation}: {cause}"),
@@ -169,9 +172,11 @@ impl std::error::Error for ForgeError {
         match self {
             Self::Response { cause, .. } => Some(cause),
             Self::MergeAfter { cause, .. } => Some(cause.as_ref()),
-            Self::Remote { .. } | Self::Run { .. } | Self::Cut { .. } | Self::Repository { .. } => {
-                None
-            }
+            Self::Interrupted
+            | Self::Remote { .. }
+            | Self::Run { .. }
+            | Self::Cut { .. }
+            | Self::Repository { .. } => None,
         }
     }
 }
@@ -475,6 +480,26 @@ fn run(
         .map_err(|detail| ForgeError::Run { operation, detail })
 }
 
+/// [`run`] for a command that changes nothing, which a signal may end.
+fn read(
+    runner: &dyn Runner,
+    operation: Operation,
+    (program, args): (&str, &[&str]),
+    dir: &Path,
+    wall: Duration,
+) -> Result<Out, ForgeError> {
+    runner
+        .read(program, args, dir, wall)
+        .map_err(|failure| match failure {
+            ReadFailure::Interrupted => ForgeError::Interrupted,
+            ReadFailure::Failed(detail) => ForgeError::Run { operation, detail },
+        })
+}
+
+/// [`run`] or [`read`]: how a `curl` is sent, by whether it changes anything.
+type CurlRunner =
+    fn(&dyn Runner, Operation, (&str, &[&str]), &Path, Duration) -> Result<Out, ForgeError>;
+
 fn failed(operation: Operation, out: &Out) -> ForgeError {
     ForgeError::Run {
         operation,
@@ -486,7 +511,7 @@ fn failed(operation: Operation, out: &Out) -> ForgeError {
 fn config_path(runner: &dyn Runner, dir: &Path, key: &str) -> Result<Option<String>, ForgeError> {
     let operation = Operation::GitConfig;
     let args = ["config", "--type=path", "--get", key];
-    let out = run(runner, operation, ("git", &args), dir, PROBE_WALL)?;
+    let out = read(runner, operation, ("git", &args), dir, PROBE_WALL)?;
     match out.code {
         0 => Ok(Some(out.stdout.trim().to_string()).filter(|value| !value.is_empty())),
         1 => Ok(None),
@@ -500,7 +525,7 @@ impl<'a> Forge<'a> {
     pub fn open(runner: &'a dyn Runner, dir: &'a Path, netrc: &Path) -> Result<Self, ForgeError> {
         let operation = Operation::GitRemote;
         let args = ["remote", "get-url", "origin"];
-        let out = run(runner, operation, ("git", &args), dir, PROBE_WALL)?;
+        let out = read(runner, operation, ("git", &args), dir, PROBE_WALL)?;
         if out.code != 0 {
             return Err(failed(operation, &out));
         }
@@ -533,7 +558,7 @@ impl<'a> Forge<'a> {
         command: (&str, &[&str]),
         wall: Duration,
     ) -> Result<T, ForgeError> {
-        let out = run(self.runner, operation, command, self.dir, wall)?;
+        let out = read(self.runner, operation, command, self.dir, wall)?;
         if out.code != 0 {
             return Err(failed(operation, &out));
         }
@@ -541,7 +566,7 @@ impl<'a> Forge<'a> {
     }
 
     fn curl<T: DeserializeOwned>(&self, operation: Operation, path: &str) -> Result<T, ForgeError> {
-        self.curl_with(operation, path, &[])
+        self.curl_with(operation, path, &[], read)
     }
 
     /// `curl` against the API, `extra` going before the URL.
@@ -550,8 +575,9 @@ impl<'a> Forge<'a> {
         operation: Operation,
         path: &str,
         extra: &[&str],
+        send: CurlRunner,
     ) -> Result<T, ForgeError> {
-        let out = self.curl_out(operation, path, extra)?;
+        let out = self.curl_out(operation, path, extra, send)?;
         serde_json::from_str(&out.stdout).map_err(|cause| ForgeError::Response { operation, cause })
     }
 
@@ -561,6 +587,7 @@ impl<'a> Forge<'a> {
         operation: Operation,
         path: &str,
         extra: &[&str],
+        send: CurlRunner,
     ) -> Result<Out, ForgeError> {
         let netrc = self.auth.netrc.to_string_lossy();
         let url = format!("https://{}/api/v1/repos/{path}", self.remote.host);
@@ -582,7 +609,7 @@ impl<'a> Forge<'a> {
         args.extend_from_slice(extra);
         args.push(&url);
         let command = ("curl", &args[..]);
-        let out = run(self.runner, operation, command, self.dir, FORGE_WALL)?;
+        let out = send(self.runner, operation, command, self.dir, FORGE_WALL)?;
         if out.code != 0 {
             return Err(failed(operation, &out));
         }
@@ -717,7 +744,7 @@ impl<'a> Forge<'a> {
         for page in 1..=MAX_PAGES {
             let path = format!("{slug}/pulls?{query}&limit={PAGE_SIZE}&page={page}");
             let extra = ["-w", r"\n%header{x-total-count}"];
-            let out = self.curl_out(operation, &path, &extra)?;
+            let out = self.curl_out(operation, &path, &extra, read)?;
             let (body, count) = out.stdout.rsplit_once('\n').unwrap_or((&out.stdout, ""));
             if page == 1 {
                 total = count.trim().parse().ok();
@@ -806,7 +833,7 @@ impl<'a> Forge<'a> {
                 ];
                 let path = format!("{}/pulls", self.slug());
                 let created: Created =
-                    self.curl_with(Operation::ForgejoPullCreate, &path, &extra)?;
+                    self.curl_with(Operation::ForgejoPullCreate, &path, &extra, run)?;
                 Ok((created.number, created.html_url))
             }
         }

@@ -631,3 +631,134 @@ fn each_skipped_launch_record_is_said_once_a_pass_whatever_quiet_says() {
         assert_eq!(times_said(&said, &wanted), 1, "{wanted}\n{said}");
     }
 }
+
+/// Which read of origin, or of the forge, a stranded step hangs on.
+#[derive(Clone, Copy)]
+enum StepRead {
+    BaseFetch,
+    HeadListing,
+    RunList,
+}
+
+/// `programme stranded --yes` signalled by its pid alone while the step's
+/// `read` hangs: it exits 130 within 5 s, leaves no hung process, starts
+/// neither ship nor rerun and records no failure.
+fn a_signal_during_a_hung_step_read_defers(read: StepRead) {
+    use std::os::unix::process::CommandExt;
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
+    let world = World::new();
+    world.widget();
+    let hung = world.path("hung");
+    let hang = format!("echo $$ >> '{}'; exec sleep 60", hung.display());
+    let pattern = match read {
+        StepRead::BaseFetch => Some("fetch origin main"),
+        StepRead::HeadListing => Some("ls-remote origin refs/heads/chore/green"),
+        StepRead::RunList => None,
+    };
+    if let Some(pattern) = pattern {
+        let real = std::env::split_paths(&std::env::var_os("PATH").expect("PATH"))
+            .map(|dir| dir.join("git"))
+            .find(|git| git.is_file())
+            .expect("git on PATH");
+        world.script(
+            "git",
+            &format!(
+                "#!/bin/sh\nif [ \"$*\" = '{pattern}' ]; then {hang}; fi\nexec '{}' \"$@\"\n",
+                real.display()
+            ),
+        );
+    } else {
+        world.script(
+            "greengate",
+            &format!(
+                "#!/bin/sh\necho \"greengate $*\" >> '{}'\n\
+                 case $1 in\nci) exit 10 ;;\n*) exit 1 ;;\nesac\n",
+                world.path("calls.log").display()
+            ),
+        );
+        world.script(
+            "gh",
+            &format!(
+                "#!/bin/sh\ncase \"$1 $2\" in\n'pr list') cat '{}/pulls/'\"${{4##*/}}\" ;;\n\
+                 'pr view') echo '{{\"statusCheckRollup\":[{{\"status\":\"COMPLETED\",\"conclusion\":\"CANCELLED\"}}]}}' ;;\n\
+                 'run list') {hang} ;;\n*) echo \"gh $*\" >> '{}' ;;\nesac\n",
+                world.root.display(),
+                world.path("calls.log").display()
+            ),
+        );
+    }
+    let file = |name: &str| std::fs::File::create(world.path(name)).expect("output");
+    let mut command = world.command(BIN);
+    command
+        .args(["programme", "stranded", "--yes"])
+        .current_dir(&*world.root)
+        .stdin(Stdio::null())
+        .stdout(file("stdout"))
+        .stderr(file("stderr"));
+    // SAFETY: `signal` is async-signal-safe, and nothing else runs between
+    // the fork and the exec.
+    unsafe {
+        command.pre_exec(|| {
+            libc::signal(libc::SIGINT, libc::SIG_DFL);
+            libc::signal(libc::SIGTERM, libc::SIG_DFL);
+            Ok(())
+        });
+    }
+    let mut child = command.spawn().expect("greenlift runs");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while world.read("hung").is_empty() {
+        assert!(
+            child.try_wait().expect("wait").is_none() && Instant::now() < deadline,
+            "nothing hung: {}",
+            world.read("stderr")
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let pid = i32::try_from(child.id()).expect("pid");
+    // SAFETY: `kill` takes plain integers and touches no memory.
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGINT) }, 0);
+    let signalled = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("wait") {
+            break status;
+        }
+        if signalled.elapsed() > Duration::from_secs(5) {
+            let _ = child.kill(); // the assertion below reports it
+            break child.wait().expect("wait");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let said = world.read("stderr");
+    assert_eq!(status.code(), Some(130), "{said}");
+    let deadline = Instant::now() + Duration::from_secs(2);
+    for pid in world.read("hung").lines() {
+        let pid: i32 = pid.parse().expect("pid");
+        // SAFETY: signal 0 sends nothing.
+        while unsafe { libc::kill(pid, 0) } == 0 {
+            assert!(Instant::now() < deadline, "{pid} is still alive: {said}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    world.assert_nothing_mutated();
+    assert!(!said.contains("failed"), "{said}");
+    let ledger: Value =
+        serde_json::from_str(&world.read("state/orchestrator/stranded.json")).expect("ledger");
+    assert_eq!(ledger["repos"]["widget"]["failed"], json!({}), "{ledger}");
+}
+
+#[test]
+fn a_sigint_during_a_merge_step_s_base_fetch_defers_it() {
+    a_signal_during_a_hung_step_read_defers(StepRead::BaseFetch);
+}
+
+#[test]
+fn a_sigint_during_the_head_listing_before_a_step_defers_it() {
+    a_signal_during_a_hung_step_read_defers(StepRead::HeadListing);
+}
+
+#[test]
+fn a_sigint_during_a_rerun_step_s_run_list_defers_it() {
+    a_signal_during_a_hung_step_read_defers(StepRead::RunList);
+}

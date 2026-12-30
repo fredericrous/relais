@@ -19,7 +19,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use greenlift_core::procs::{interrupt, run_with_timeout, Ended};
+use greenlift_core::procs::interrupt::Interrupt;
+use greenlift_core::procs::{interrupt, run_read_with_timeout, run_with_timeout, Ended};
 use serde_json::json;
 
 use super::Effects;
@@ -39,10 +40,32 @@ pub struct Out {
     pub stderr: String,
 }
 
+/// Why a [`Runner::read`] gave no answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReadFailure {
+    /// A deferred signal ended it: nothing is known and nothing failed.
+    Interrupted,
+    /// A spawn failure or a timeout.
+    Failed(String),
+}
+
 /// Runs one external command with a wall timeout; `Err` is a spawn failure
 /// or a timeout.
 pub trait Runner {
     fn run(&self, program: &str, args: &[&str], cwd: &Path, wall: Duration) -> Result<Out, String>;
+
+    /// [`Runner::run`] for a command that changes nothing but
+    /// remote-tracking refs, which a deferred signal may therefore end.
+    fn read(
+        &self,
+        program: &str,
+        args: &[&str],
+        cwd: &Path,
+        wall: Duration,
+    ) -> Result<Out, ReadFailure> {
+        self.run(program, args, cwd, wall)
+            .map_err(ReadFailure::Failed)
+    }
 }
 
 /// The real processes.
@@ -52,6 +75,16 @@ impl Runner for Real {
     fn run(&self, program: &str, args: &[&str], cwd: &Path, wall: Duration) -> Result<Out, String> {
         run_process((program, args), cwd, wall, None, None)
     }
+
+    fn read(
+        &self,
+        program: &str,
+        args: &[&str],
+        cwd: &Path,
+        wall: Duration,
+    ) -> Result<Out, ReadFailure> {
+        read_process((program, args), cwd, wall)
+    }
 }
 
 /// [`Real`], for probes alone: a deferred signal ends the one under way.
@@ -60,6 +93,16 @@ pub struct RealProbes;
 impl Runner for RealProbes {
     fn run(&self, program: &str, args: &[&str], cwd: &Path, wall: Duration) -> Result<Out, String> {
         run_process((program, args), cwd, wall, Some(interrupt::flag()), None)
+    }
+
+    fn read(
+        &self,
+        program: &str,
+        args: &[&str],
+        cwd: &Path,
+        wall: Duration,
+    ) -> Result<Out, ReadFailure> {
+        read_process((program, args), cwd, wall)
     }
 }
 
@@ -96,6 +139,41 @@ fn run_process(
             stderr: end.stderr,
         }),
         other => Err(other.describe()),
+    }
+}
+
+/// A read the deferred interrupt flag ends.
+fn read_process(
+    (program, args): (&str, &[&str]),
+    cwd: &Path,
+    wall: Duration,
+) -> Result<Out, ReadFailure> {
+    let mut command = std::process::Command::new(program);
+    command.args(args).current_dir(cwd);
+    let end = run_read_with_timeout(command, wall, interrupt::flag())
+        .map_err(|e| ReadFailure::Failed(format!("{e:?}")))?;
+    let code = read_code(end.ended, interrupt::pending())?;
+    Ok(Out {
+        code,
+        stdout: end.stdout,
+        stderr: end.stderr,
+    })
+}
+
+/// The exit code of a read that `ended` so. With a signal `pending`, anything
+/// but success is the signal's doing: one sent to the whole process group or
+/// cgroup ends the child before the cancel does.
+fn read_code(ended: Ended, pending: Option<Interrupt>) -> Result<i32, ReadFailure> {
+    match (ended, pending) {
+        (Ended::Exited(0), _) => Ok(0),
+        (Ended::Cancelled, _)
+        | (Ended::Exited(_) | Ended::TimedOut | Ended::Signalled, Some(_)) => {
+            Err(ReadFailure::Interrupted)
+        }
+        (Ended::Exited(code), None) => Ok(code),
+        (other @ (Ended::TimedOut | Ended::Signalled), None) => {
+            Err(ReadFailure::Failed(other.describe()))
+        }
     }
 }
 
@@ -477,9 +555,13 @@ pub fn reap(request: &Request<'_>, runner: &dyn Runner) -> Reaped {
             }
         }
     };
-    match git(runner, request.repo_dir, &["fetch", "origin"], FETCH_WALL) {
+    match runner.read("git", &["fetch", "origin"], request.repo_dir, FETCH_WALL) {
         Ok(out) if out.code == 0 => {}
-        Ok(_) | Err(_) => {
+        Err(ReadFailure::Interrupted) => {
+            reaped.entries = kept_all(&mine, |_| Verdict::Deferred, "");
+            return reaped;
+        }
+        Ok(_) | Err(ReadFailure::Failed(_)) => {
             reaped.entries = kept_all(&mine, Verdict::Unknown, "fetch failed");
             return reaped;
         }
@@ -698,6 +780,18 @@ pub(crate) fn remove_recorded(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_read_that_a_group_wide_signal_ended_is_interrupted_and_not_failed() {
+        for ended in [Ended::Signalled, Ended::Exited(130), Ended::Cancelled] {
+            let read = read_code(ended, Some(Interrupt::Term));
+            assert_eq!(read, Err(ReadFailure::Interrupted));
+        }
+        assert_eq!(read_code(Ended::Exited(0), Some(Interrupt::Int)), Ok(0));
+        assert_eq!(read_code(Ended::Exited(1), None), Ok(1));
+        let died = read_code(Ended::Signalled, None);
+        assert!(matches!(died, Err(ReadFailure::Failed(_))), "{died:?}");
+    }
 
     pub(super) fn sh(dir: &Path, args: &[&str]) -> String {
         let out = std::process::Command::new("git")
