@@ -1,0 +1,4 @@
+A Ctrl-C (or SIGTERM) during `greenlift programme reap` run by hand now ends
+its `git fetch origin` and exits 130 or 143, keeping the worktrees not yet
+judged as deferred. A removal under way is finished first. Before, the reap died
+at once and left that `git` running. A second signal still kills at once.

@@ -124,7 +124,7 @@ code:
 ### cli:greenlift programme reap
 
 **Trigger.** The tick's drive pass, its hourly sweep, or a person runs it for one programme or every one, optionally with `--dry-run`.
-**Outcome.** The worktree of each closed ticket with no session at work is removed when its work is on origin, its tree is clean and no process is inside it, and each one kept is printed with the reason; nothing is removed when a probe cannot answer.
+**Outcome.** The worktree of each closed ticket with no session at work is removed when its work is on origin, its tree is clean and no process is inside it, and each one kept is printed with the reason; nothing is removed when a probe cannot answer. SIGINT or SIGTERM ends a read under way, keeps what was not judged and exits 130 or 143; a removal under way is finished first.
 
 ### cli:greenlift programme repos
 

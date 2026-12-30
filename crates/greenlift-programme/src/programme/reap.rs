@@ -699,6 +699,8 @@ pub(crate) struct Removal<'a> {
     pub sweep_dir: &'a Path,
     pub slug: &'a str,
     pub by: &'a str,
+    /// Whether a deferred signal came: no removal is committed after one.
+    pub interrupted: &'a dyn Fn() -> bool,
 }
 
 fn remove(request: &Request<'_>, runner: &dyn Runner, wt: &Worktree, bytes: u64) -> Verdict {
@@ -707,6 +709,7 @@ fn remove(request: &Request<'_>, runner: &dyn Runner, wt: &Worktree, bytes: u64)
         sweep_dir: request.sweep_dir,
         slug: request.slug,
         by: "greenlift",
+        interrupted: request.interrupted,
     };
     remove_recorded(&who, runner, wt, bytes)
 }
@@ -723,6 +726,11 @@ pub(crate) fn remove_recorded(
         .ok()
         .map(|out| out.stdout.trim().to_string())
         .unwrap_or_default();
+    // The last look for a signal: the first journal write commits the
+    // removal, which is then finished.
+    if (request.interrupted)() {
+        return Verdict::Deferred;
+    }
     let ticket = wt
         .branch
         .as_deref()
@@ -1333,6 +1341,41 @@ mod tests {
         let reaped = reap(&request, &Stub::default());
         assert_eq!(only(&reaped), &Verdict::Deferred);
         assert!(path.exists());
+    }
+
+    /// Raises the flag while the removal's own `rev-parse HEAD` runs.
+    struct SignalAtHead<'a>(&'a std::cell::Cell<bool>);
+
+    impl Runner for SignalAtHead<'_> {
+        fn run(
+            &self,
+            program: &str,
+            args: &[&str],
+            cwd: &Path,
+            wall: Duration,
+        ) -> Result<Out, String> {
+            if program == "git" && args == ["rev-parse", "HEAD"] {
+                self.0.set(true);
+            }
+            Stub::default().run(program, args, cwd, wall)
+        }
+    }
+
+    #[test]
+    fn a_signal_during_the_removal_s_last_read_commits_nothing() {
+        let fixture = world("signal-head");
+        let path = fixture.worktree("t1");
+        let one = ids(&["t1"]);
+        let came = std::cell::Cell::new(false);
+        let interrupted = || came.get();
+        let mut request = fixture.request(&one, Effects::Write);
+        request.interrupted = &interrupted;
+        let reaped = reap(&request, &SignalAtHead(&came));
+        assert!(came.get(), "the removal read HEAD");
+        assert_eq!(only(&reaped), &Verdict::Deferred);
+        assert!(path.exists());
+        assert!(fixture.log("removed.jsonl").is_empty());
+        assert!(fixture.log("removing.jsonl").is_empty());
     }
 
     #[test]

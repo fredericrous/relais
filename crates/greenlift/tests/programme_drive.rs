@@ -6254,6 +6254,152 @@ fn a_sigint_during_the_reap_s_fetch_defers_the_reap_and_ends_the_pass() {
     assert!(!footprints.exists(), "{said}");
 }
 
+/// A hand-run reap's one line about the signal that cut it.
+const PARTIAL: &str =
+    "greenlift: reap: interrupted; this report is partial, run the same command again";
+
+/// A world whose ticket t9 is closed on origin.
+fn closed_t9(tag: &str) -> World {
+    let world = World::new(tag);
+    let closed = ticket("closed", "", "Done") + "\n## Resolution\n\nDone.\n";
+    std::fs::write(world.map_dir().join("t9.md"), closed).expect("ticket");
+    git(&world.repo(), &["add", "-A"]);
+    git(&world.repo(), &["commit", "-q", "-m", "closed"]);
+    git(&world.repo(), &["push", "-q", "origin", "main"]);
+    world
+}
+
+/// `programme reap` run by hand, signalled while a `git` call matching `own`
+/// hangs: it says once that the report is partial and no `git` is left
+/// running.
+fn a_hand_run_reap_cut(
+    world: &World,
+    all: bool,
+    own: &str,
+    signal: libc::c_int,
+    code: i32,
+) -> String {
+    let dir = world.map_dir();
+    let lock = dir.join("map.md");
+    let root = world.root.to_str().expect("utf8");
+    let named = ["reap", "p", "--dir", dir.to_str().expect("utf8")];
+    let every = ["reap", "--all", "--root", root];
+    let mut held = world.held_on(
+        if all { &every } else { &named },
+        "",
+        Some((own, lock.to_str().expect("utf8"))),
+        &world.root.join("no-sweep.py"),
+    );
+    let said = cut_by(&mut held, signal, code);
+    assert_eq!(said.matches(PARTIAL).count(), 1, "{said}");
+    assert!(!said.contains("fetch failed"), "{said}");
+    said
+}
+
+#[test]
+fn a_sigint_during_a_hand_run_reap_s_fetch_defers_it() {
+    let world = closed_t9("sig-hand-reap");
+    let done = world.ticket_worktree("t9");
+    let said = a_hand_run_reap_cut(&world, false, "fetch origin", libc::SIGINT, 130);
+    assert!(
+        said.contains("kept prog/p/t9: deferred to the next pass"),
+        "{said}"
+    );
+    assert!(done.exists(), "{said}");
+}
+
+#[test]
+fn a_sigterm_during_a_hand_run_reap_of_every_map_stops_at_the_first() {
+    let world = closed_t9("sig-hand-reap-all");
+    sibling_with_ticket(&world, "beta", "closed");
+    let done = world.ticket_worktree("t9");
+    let said = a_hand_run_reap_cut(&world, true, "fetch origin", libc::SIGTERM, 143);
+    assert!(
+        said.contains("kept prog/p/t9: deferred to the next pass"),
+        "{said}"
+    );
+    assert!(!said.contains("beta"), "{said}");
+    assert!(done.exists(), "{said}");
+}
+
+#[test]
+fn a_sigint_while_a_hand_run_reap_lists_the_maps_is_no_failure() {
+    let world = closed_t9("sig-hand-reap-list");
+    sibling_with_ticket(&world, "beta", "closed");
+    // The first `git` call of all.
+    let said = a_hand_run_reap_cut(&world, true, "*", libc::SIGINT, 130);
+    assert!(!said.contains("greenlift: reap p"), "{said}");
+    assert!(!said.contains("beta"), "{said}");
+}
+
+/// A Ctrl-C reaches the whole process group: the removal under way has its
+/// own, is finished, and the reap then exits as interrupted.
+#[test]
+fn a_group_sigint_during_a_hand_run_removal_finishes_it() {
+    use std::os::unix::process::CommandExt;
+    let world = closed_t9("sig-hand-reap-remove");
+    let done = world.root.join("wt-t9");
+    let at = done.to_str().expect("utf8");
+    git(
+        &world.repo(),
+        &["worktree", "add", "-q", "-b", "prog/p/t9", at, "main"],
+    );
+    world.script("lsof", "#!/bin/sh\nexit 1\n");
+    let real = std::env::split_paths(&std::env::var_os("PATH").expect("PATH"))
+        .map(|dir| dir.join("git"))
+        .find(|git| git.is_file())
+        .expect("git on PATH");
+    world.script(
+        "git",
+        &format!(
+            "#!/bin/sh\ncase \"$*\" in\n'worktree remove'*)\n\
+             \x20 : > \"$FAKE_DIR/removing\"\n\
+             \x20 while [ ! -e \"$FAKE_DIR/release\" ]; do sleep 0.1; done ;;\n\
+             esac\nexec '{}' \"$@\"\n",
+            real.display()
+        ),
+    );
+    let file = |name: &str| std::fs::File::create(world.out.join(name)).expect("output");
+    let dir = world.map_dir();
+    let mut command = world.command(&["reap", "p", "--dir", dir.to_str().expect("utf8")]);
+    command
+        .env("HOME", &world.root)
+        .process_group(0)
+        .stdin(Stdio::null())
+        .stdout(file("stdout"))
+        .stderr(file("stderr"));
+    // SAFETY: `signal` is async-signal-safe, and nothing else runs between
+    // the fork and the exec.
+    unsafe {
+        command.pre_exec(|| {
+            libc::signal(libc::SIGINT, libc::SIG_DFL);
+            libc::signal(libc::SIGTERM, libc::SIG_DFL);
+            Ok(())
+        });
+    }
+    let mut held = Held {
+        child: command.spawn().expect("greenlift runs"),
+        out: world.out.clone(),
+    };
+    let removing = world.out.join("removing");
+    held.wait_until("the removal under way", || removing.exists());
+    let group = i32::try_from(held.child.id()).expect("pid");
+    // SAFETY: `kill` takes plain integers; the group is the child's own.
+    assert_eq!(unsafe { libc::kill(-group, libc::SIGINT) }, 0);
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(
+        held.child.try_wait().expect("wait").is_none(),
+        "{}",
+        held.said()
+    );
+    std::fs::write(world.out.join("release"), "").expect("release");
+    let exit = held.exit_code(Duration::from_secs(20));
+    let said = held.said();
+    assert_eq!(exit, Some(130), "{said}");
+    assert!(!done.exists(), "{said}");
+    assert_eq!(said.matches(PARTIAL).count(), 1, "{said}");
+}
+
 #[test]
 fn a_sigint_during_the_lossless_reap_s_fetch_skips_the_pass_as_interrupted() {
     let world = World::new("sig-lossless");

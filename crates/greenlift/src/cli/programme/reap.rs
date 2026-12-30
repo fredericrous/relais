@@ -5,6 +5,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+use greenlift_core::procs::interrupt;
 use greenlift_programme::programme::disk_floor;
 use greenlift_programme::programme::gitgate::Gate;
 use greenlift_programme::programme::load::{self, Found, Listed};
@@ -14,6 +15,7 @@ use greenlift_programme::programme::sweep_spawn::rotate_log;
 use greenlift_programme::programme::Effects;
 
 use super::check::{load_listed, say_notes};
+use super::signals::defer_signals;
 use super::{
     default_root, print_stdout, programme_error, resolve_dir, CliError, CliOutcome, Fetch, Format,
 };
@@ -186,7 +188,7 @@ fn running(slug: &str, dir: &Path) -> Result<Launches, ProbeFailure> {
         .arg(dir)
         .args(["--json", "--no-fetch"])
         .stdin(std::process::Stdio::null());
-    let signal = greenlift_core::procs::interrupt::flag();
+    let signal = interrupt::flag();
     let ended =
         greenlift_core::procs::run_session_with_timeout(command, LAUNCHES_WALL, Some(signal))
             .map_err(|cause| ProbeFailure::Failed(io_error(format!("{cause:?}"))))?;
@@ -200,11 +202,20 @@ fn running(slug: &str, dir: &Path) -> Result<Launches, ProbeFailure> {
 }
 
 /// The `reap` subcommand: a bad `GREENLIFT_DISK_FLOOR_GIB` is a usage error.
+/// SIGINT and SIGTERM are deferred, as in the tick: the read under way ends its
+/// `git`, and a removal under way is finished, never left half done.
 pub(crate) fn reap_command(args: &ReapArgs<'_>) -> Result<CliOutcome, CliError> {
     disk_floor::floor_bytes(&|name| std::env::var(name).ok()).map_err(|error| CliError::Usage {
         detail: error.to_string(),
     })?;
-    reap_with(args)
+    defer_signals("programme reap: handling signals")?;
+    let outcome = reap_with(args);
+    if interrupt::pending().is_some() {
+        eprintln!(
+            "greenlift: reap: interrupted; this report is partial, run the same command again"
+        );
+    }
+    outcome
 }
 
 /// The reap itself, for the subcommand and the tick (which tolerates a bad
@@ -275,7 +286,12 @@ fn list_maps(
     let mut maps = Vec::new();
     let mut failed = false;
     for repo in load::repositories_with_programmes(root).map_err(programme_error)? {
+        if interrupt::pending().is_some() {
+            break;
+        }
         match list(gate, &repo) {
+            // A read the signal ended is not a repository that failed.
+            Err(_) if interrupt::pending().is_some() => break,
             Ok(listed) => {
                 say_notes(&listed.notes);
                 for skipped in &listed.out_of_files {
@@ -320,13 +336,23 @@ fn reap_collect_from(
             };
             (vec![named], false)
         }
-        None => list_maps(gate, &repositories_root(gate, args.root)?, list)?,
+        None => {
+            match repositories_root(gate, args.root).and_then(|root| list_maps(gate, &root, list)) {
+                Ok(listed) => listed,
+                Err(_) if interrupt::pending().is_some() => (Vec::new(), false),
+                Err(error) => return Err(error),
+            }
+        }
     };
     let mut all = Reaped::default();
     for map in maps {
+        if interrupt::pending().is_some() {
+            break;
+        }
         let (slug, dir) = (map.slug().to_string(), map.dir());
         let programme = match map.load(gate) {
             Ok(programme) => programme,
+            Err(_) if interrupt::pending().is_some() => break,
             Err(error) => {
                 eprintln!("greenlift: reap {slug}: {error}");
                 failed = true;
@@ -368,7 +394,7 @@ fn reap_collect_from(
             &reapable,
             args.effects,
             &state_dir,
-            &|| greenlift_core::procs::interrupt::pending().is_some(),
+            &|| interrupt::pending().is_some(),
         );
         if let Some(note) = &one.note {
             eprintln!("greenlift: reap {slug}: {note}");
@@ -379,8 +405,8 @@ fn reap_collect_from(
         }
         all.entries.extend(one.entries);
     }
-    // The tick's reap, stopped part way: the maps left were not looked at.
-    let outcome = if let Some(signal) = greenlift_core::procs::interrupt::pending() {
+    // A reap stopped part way: the maps left were not looked at.
+    let outcome = if let Some(signal) = interrupt::pending() {
         super::drive::signal_outcome(signal)
     } else if failed || all.troubled() {
         CliOutcome::OperationalFailure
