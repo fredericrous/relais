@@ -8,9 +8,12 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use greenlift_core::procs::{interrupt, run_with_timeout, ProcessEnd};
+use greenlift_core::procs::{
+    interrupt, run_read_with_timeout, run_with_timeout, Ended, ProcessEnd,
+};
 
 use super::super::load::{remote_git, telling_line};
+use super::super::merge_driver::shell_quote;
 use super::super::reap::parse_worktrees;
 
 /// How every line about a catch-up starts.
@@ -27,6 +30,9 @@ const LOCAL_LIMIT: Duration = Duration::from_secs(60);
 
 /// git's status for `ls-remote --exit-code` when origin has no such ref.
 const NO_SUCH_REF: i32 = 2;
+
+/// git's status for `remote get-url` when there is no such remote.
+const NO_SUCH_REMOTE: i32 = 2;
 
 /// A repository the ticket touches.
 pub struct Repository {
@@ -60,7 +66,13 @@ pub fn catch_up(
             continue;
         }
         let ticket = Ticket::new(repository, slug, id);
-        caught.kept.extend(ticket.kept_lines());
+        match ticket.kept_lines() {
+            Ok(kept) => caught.kept.extend(kept),
+            Err(line) => {
+                say(&line);
+                caught.changes.push(line);
+            }
+        }
         if stop() {
             continue;
         }
@@ -105,7 +117,7 @@ impl<'a> Ticket<'a> {
         }
     }
 
-    /// A line saying that `what`, and the command to go on with.
+    /// A line saying `what` of this repository.
     fn line(&self, what: &str) -> String {
         format!("{PREFIX} {}: {what}", self.repo)
     }
@@ -115,7 +127,7 @@ impl<'a> Ticket<'a> {
     }
 
     fn git_line(&self, dir: &Path, rest: &str) -> String {
-        format!("git -C {} {rest}", dir.display())
+        format!("git -C {} {rest}", shell_quote(&dir.to_string_lossy()))
     }
 
     /// The command that shows the commits `kept` holds and origin does not.
@@ -126,13 +138,14 @@ impl<'a> Ticket<'a> {
         )
     }
 
-    fn kept_lines(&self) -> Vec<String> {
+    /// One line per set-aside tip, or the line saying they could not be listed.
+    fn kept_lines(&self) -> Result<Vec<String>, String> {
         let listed = local(
             self.dir,
             &["for-each-ref", "--format=%(refname)", &self.aside],
         );
         match listed {
-            Ok(text) => text
+            Ok(text) => Ok(text
                 .lines()
                 .map(|kept| {
                     self.line(&format!(
@@ -141,12 +154,12 @@ impl<'a> Ticket<'a> {
                         self.see(kept)
                     ))
                 })
-                .collect(),
-            Err(why) => vec![self.failed(
+                .collect()),
+            Err(why) => Err(self.failed(
                 "list the set-aside tips",
                 &why,
                 &self.git_line(self.dir, &format!("for-each-ref {}", self.aside)),
-            )],
+            )),
         }
     }
 
@@ -163,9 +176,11 @@ impl<'a> Ticket<'a> {
     fn is_ancestor(&self, older: &str, newer: &str) -> Result<bool, String> {
         let end = ended(self.dir, &["merge-base", "--is-ancestor", older, newer])?;
         match end.ended {
-            greenlift_core::procs::Ended::Exited(0) => Ok(true),
-            greenlift_core::procs::Ended::Exited(1) => Ok(false),
-            _ => Err(why_of(&end)),
+            Ended::Exited(0) => Ok(true),
+            Ended::Exited(1) => Ok(false),
+            Ended::Exited(_) | Ended::TimedOut | Ended::Cancelled | Ended::Signalled => {
+                Err(why_of(&end))
+            }
         }
     }
 
@@ -188,15 +203,19 @@ impl<'a> Ticket<'a> {
             Ok(None) => return Vec::new(),
             Err(why) => return read(why),
         }
-        // Exit 2: no such remote.
-        if local(self.dir, &["remote", "get-url", "origin"]).is_err() {
-            return Vec::new();
+        match ended(self.dir, &["remote", "get-url", "origin"]) {
+            Ok(end) if end.ended == Ended::Exited(NO_SUCH_REMOTE) => return Vec::new(),
+            Ok(end) if end.ended.succeeded() => {}
+            Ok(end) => return read(why_of(&end)),
+            Err(why) => return read(why),
         }
         say(&format!("{READING} for {} in {}", self.branch, self.repo));
         let mut lines = Vec::new();
         match self.fetch(deadline) {
             Ok(Fetched::Absent) => return lines,
             Ok(Fetched::Updated) => {}
+            // A signal ended the read: the launch says so.
+            Err(_) if stop() => return lines,
             Err(why) => lines.push(self.failed(
                 &format!(
                     "fetch {} from origin (the last fetched origin/ ref is used)",
@@ -232,14 +251,16 @@ impl<'a> Ticket<'a> {
             }
             let mut command = remote_git(self.dir);
             command.args(args);
-            run_with_timeout(command, left, None, Some(interrupt::flag()))
+            run_read_with_timeout(command, left, interrupt::flag())
                 .map_err(|error| error.to_string())
         };
         let asked = remote(&["ls-remote", "--exit-code", "origin", &self.local])?;
         match asked.ended {
-            greenlift_core::procs::Ended::Exited(NO_SUCH_REF) => return Ok(Fetched::Absent),
-            greenlift_core::procs::Ended::Exited(0) => {}
-            _ => return Err(why_of(&asked)),
+            Ended::Exited(NO_SUCH_REF) => return Ok(Fetched::Absent),
+            Ended::Exited(0) => {}
+            Ended::Exited(_) | Ended::TimedOut | Ended::Cancelled | Ended::Signalled => {
+                return Err(why_of(&asked))
+            }
         }
         // Its own refspec: `remote.origin.fetch` may not cover the branch.
         let refspec = format!("+{}:{}", self.local, self.tracking);
@@ -311,15 +332,18 @@ impl<'a> Ticket<'a> {
                 Err(why) => vec![self.not_moved(&why, "")],
             },
             [holder] if behind && holder.clean => {
-                let merged = local(
+                let merged = ended(
                     &holder.path,
                     &["merge", "--ff-only", "--no-overwrite-ignore", "-q", target],
                 );
                 match merged {
-                    Ok(_) => forward(format!(" in {}", holder.path.display())),
-                    Err(why) if why.contains("would be overwritten") => {
+                    Ok(end) if end.ended.succeeded() => {
+                        forward(format!(" in {}", holder.path.display()))
+                    }
+                    Ok(end) if end.stderr.contains("would be overwritten") => {
                         self.set_aside(old, target, &holders)
                     }
+                    Ok(end) => vec![self.not_moved(&why_of(&end), "")],
                     Err(why) => vec![self.not_moved(&why, "")],
                 }
             }
@@ -346,7 +370,10 @@ impl<'a> Ticket<'a> {
         let mut detached = String::new();
         for holder in holders {
             // `switch`, never `checkout`: that cancels a merge in progress.
-            if let Err(why) = local(&holder.path, &["switch", "-q", "--detach"]) {
+            // A failing `post-checkout` hook fails a switch that did detach.
+            let failure = local(&holder.path, &["switch", "-q", "--detach"]).err();
+            let attached = local(&holder.path, &["symbolic-ref", "-q", "HEAD"]).is_ok();
+            if let Some(why) = failure.filter(|_| attached) {
                 return vec![self.failed(
                     &format!(
                         "detach {}, so {} is left unmoved (its tip is also in {kept}){detached}",
@@ -494,20 +521,20 @@ mod tests {
             }
         }
 
-        fn run_with(&self, stop: bool) -> (CatchUp, Vec<String>) {
+        fn run_until(&self, stop: &dyn Fn() -> bool) -> (CatchUp, Vec<String>) {
             let repositories = [Repository {
                 name: "node".to_string(),
                 dir: self.node.clone(),
             }];
             let mut said = Vec::new();
-            let caught = catch_up(&repositories, "p", "t1", &|| stop, &mut |line| {
+            let caught = catch_up(&repositories, "p", "t1", stop, &mut |line| {
                 said.push(line.to_string())
             });
             (caught, said)
         }
 
         fn run(&self) -> CatchUp {
-            self.run_with(false).0
+            self.run_until(&|| false).0
         }
 
         fn tip(&self) -> String {
@@ -536,7 +563,7 @@ mod tests {
     #[test]
     fn a_clean_worktree_that_is_behind_is_fast_forwarded() {
         let world = World::new("ff");
-        let (caught, said) = world.run_with(false);
+        let (caught, said) = world.run_until(&|| false);
         assert_eq!(world.tip(), world.pushed);
         assert!(world.tree.join("two").exists());
         assert_eq!(caught.changes.len(), 1, "{caught:?}");
@@ -676,14 +703,14 @@ mod tests {
         git(&world.node, &["push", "-q", "origin", "--delete", BRANCH]);
         assert_eq!(world.run(), CatchUp::default());
         git(&world.node, &["remote", "remove", "origin"]);
-        assert_eq!(world.run_with(false), (CatchUp::default(), Vec::new()));
+        assert_eq!(world.run_until(&|| false), (CatchUp::default(), Vec::new()));
         assert_eq!(world.tip(), world.old);
     }
 
     #[test]
     fn a_pending_stop_writes_nothing() {
         let world = World::new("stopped");
-        assert_eq!(world.run_with(true), (CatchUp::default(), Vec::new()));
+        assert_eq!(world.run_until(&|| true), (CatchUp::default(), Vec::new()));
         assert_eq!(world.tip(), world.old);
     }
 }

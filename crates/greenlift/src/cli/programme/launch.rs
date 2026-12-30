@@ -696,7 +696,7 @@ fn launch(
             return Err(error);
         }
     }
-    let caught_up = match catch_up_branches(gate, &programme, id, slug)? {
+    let caught_up = match catch_up_branches(gate, &programme, id, slug) {
         Ok(lines) => lines,
         Err(signal) => {
             target.release(&session_id, RowChange::ClearSession, now_unix());
@@ -765,18 +765,19 @@ fn catch_up_branches(
     programme: &greenlift_programme::programme::load::Programme,
     id: &str,
     slug: &str,
-) -> Result<Result<Vec<String>, greenlift_core::procs::interrupt::Interrupt>, CliError> {
+) -> Result<Vec<String>, greenlift_core::procs::interrupt::Interrupt> {
     use greenlift_core::procs::interrupt;
-    use greenlift_programme::programme::launch::catch_up::{catch_up, Repository};
-    let interrupts = |error: std::io::Error| CliError::Operational {
-        operation: "programme launch: catching up the ticket branch",
-        cause: error.into(),
-    };
+    use greenlift_programme::programme::launch::catch_up::{catch_up, Repository, PREFIX};
     let own = programme.default_repo();
     let mut repositories = vec![Repository {
         name: own.clone(),
         dir: programme.repo_dir.clone(),
     }];
+    let mut lines = Vec::new();
+    let mut say = |line: String| {
+        eprintln!("{line}");
+        lines.push(line);
+    };
     if let Some(ticket) = programme.tickets.get(id) {
         match programme.repos_of(gate, ticket) {
             Ok(names) => repositories.extend(names.into_iter().filter(|name| *name != own).map(
@@ -785,12 +786,15 @@ fn catch_up_branches(
                     name,
                 },
             )),
-            Err(error) => eprintln!(
-                "greenlift: warning: only {own} is caught up: could not read the ticket's repositories: {error}"
-            ),
+            Err(error) => say(format!(
+                "{PREFIX} only {own} is caught up: could not read the ticket's repositories: {error}"
+            )),
         }
     }
-    interrupt::defer().map_err(interrupts)?;
+    // A failure here is said like any other: the claim has moved already.
+    if let Err(error) = interrupt::defer() {
+        say(format!("{PREFIX} signals are not deferred: {error}"));
+    }
     let caught = catch_up(
         &repositories,
         slug,
@@ -798,11 +802,17 @@ fn catch_up_branches(
         &|| interrupt::pending().is_some(),
         &mut |line| eprintln!("{line}"),
     );
-    interrupt::stop_deferring().map_err(interrupts)?;
-    Ok(match interrupt::pending() {
+    if let Err(error) = interrupt::stop_deferring() {
+        say(format!("{PREFIX} signals stay deferred: {error}"));
+    }
+    match interrupt::pending() {
         Some(signal) => Err(signal),
-        None => Ok(caught.changes.into_iter().chain(caught.kept).collect()),
-    })
+        None => {
+            lines.extend(caught.changes);
+            lines.extend(caught.kept);
+            Ok(lines)
+        }
+    }
 }
 
 /// `answer` as a brief may carry it, with the known secret shapes redacted.

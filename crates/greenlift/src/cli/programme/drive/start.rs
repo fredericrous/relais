@@ -659,3 +659,27 @@ impl Pass<'_> {
         });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn failed(stderr: &str) -> String {
+        why_failed(&Ok(Ran {
+            code: 1,
+            stdout: String::new(),
+            stderr: stderr.to_string(),
+        }))
+    }
+
+    #[test]
+    fn a_failed_launch_is_told_by_its_own_line_not_the_catch_ups() {
+        let moved = format!("{} alpha: moved", catch_up::PREFIX);
+        assert_eq!(failed(&format!("{moved}\nboom\n")), "boom");
+        let unstarted = format!("{COULD_NOT_START} claude");
+        assert_eq!(
+            failed(&format!("{moved}\nwarning\n{unstarted}\n")),
+            unstarted
+        );
+    }
+}
