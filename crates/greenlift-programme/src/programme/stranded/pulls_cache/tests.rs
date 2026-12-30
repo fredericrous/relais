@@ -100,7 +100,10 @@ impl World {
     }
 
     fn file(&self) -> PathBuf {
-        self.cache().join("git.example.org/acme/widget.json")
+        self.cache()
+            .join("git.example.org")
+            .join("acme")
+            .join("widget.json")
     }
 
     fn read(&self) -> String {
