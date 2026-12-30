@@ -285,8 +285,8 @@ impl Pass<'_> {
     }
 }
 
-/// Each line of `text` as a line about map `slug` for stderr. An error can span
-/// lines, as git's stderr or a path does. Blank lines are dropped, and a bare
+/// Each line of `text` as a stderr line of the pass over map `slug`. An error can
+/// span lines, as git's stderr or a path does. Blank lines are dropped, and a bare
 /// carriage return ends a line, or a terminal would write over the prefix.
 fn prefixed(slug: &str, text: &str) -> Vec<String> {
     text.split(['\n', '\r'])
