@@ -46,8 +46,8 @@ in the pass and its children together.
 - A pass that could not read a checkout's origin (timed out, or left unread by
   the wall) names it to each `claim`, `launch` and `capacity` child in
   `GREENLIFT_ORIGIN_TIMED_OUT` and `GREENLIFT_ORIGIN_NOT_READ` (path lists).
-- Such a child never starts a checkout-name or shared-identity origin read
-  there. Other git operations retain their existing behavior. A name that needs the origin reads
+- Such a child never starts a checkout-name origin read there, nor a
+  shared-identity one where the pass timed out. Other git operations retain their existing behavior. A name that needs the origin reads
   fails closed at once with its own error, not the spent-wall one: `not read:
   the drive pass could not read this origin; to see why, run: git
   --git-dir=<path>/.git remote get-url origin` (path shell-quoted).
@@ -108,20 +108,10 @@ read state, read when each child command is built.
 - 2026-12-30 — No claim/launch test with an external primary: no test here runs
   one without Postgres, and both reach the one guarded function and propagate
   its error.
+- 2026-12-30 — "One wall" holds for the reads that resolve names. The drive's
+  own list of repositories reads origins outside it; ticket `lush-toad` has it.
 - 2026-12-30 — Held before the PR: relais run run-663cd3bbef83f-d249 ended
   `interrupted` (`mod_gone`) after its worker wrote the change.
-
-## Handoff
-2026-12-30, held. Pushed and reviewed; no PR. Left, in order:
-1. `crates/greenlift-programme/src/programme/drive.rs`, `is_pass`: rename the
-   parameter and closure `value` (names.reveal-intent).
-2. `features/work-programme-tickets.md`: say the commands start no origin read
-   there *to resolve a name*, and that the identity of a checkout only left
-   unread is still read.
-3. Those two change the tree, so they need a new implementation review and the
-   three profiles.
-4. Ticket Resolution with `status = "closed"` and a `gist:` line, the plan's
-   `status: done`, PR, `merge-when-green`.
 
 ## Verification
 - Phase 1: unit test, a gate seeded with a checkout under a symlinked root →
@@ -137,15 +127,19 @@ read state, read when each child command is built.
   time bound: the count is the check. Before the change the same test shows
   more than one entry.
 
-Observed, 2026-12-30:
-- Phase 1: `cargo test -p greenlift-programme origin` → 27 passed, the
-  symlinked-root case among them; `shared_key` → 1 passed.
+Observed, 2026-12-30, on the branch rebased over #1659:
+- Phase 1: `cargo test -p greenlift-programme --lib unread` → 18 passed, among
+  them `an_inherited_unread_checkout_under_a_symlinked_root_starts_no_git` and
+  `a_checkout_the_pass_left_unread_is_told_what_timed_out`; `… shared_key` → 1
+  passed.
 - Phase 2: `cargo test -p greenlift --bin greenlift -- child_is_told
   outside_a_pass pass_command` → 3 passed. These check what `unread_env` and
   `handed_down` return.
-- Phase 3: `cargo test -p greenlift --test programme_drive origin` → 2 passed.
-  With `share_origins` disabled the children test failed: 3 asks of a hung
-  checkout instead of 1.
+- Phase 3: `cargo test -p greenlift --test programme_drive origin` → 6 passed,
+  the children test and main's four signal tests among them. With the
+  `share_origins` call removed the children test fails: `claim` and `launch`
+  each ask the three hung checkouts again (3 asks instead of 1). `capacity`
+  needs no origin read in that fixture, so it is not proven there.
 - Probe with plain directories instead of symlinks: each hung checkout was
   asked twice, both times by `programme drive` and never by a child. The second
   read is the drive's own list of repositories, outside the shared wall.

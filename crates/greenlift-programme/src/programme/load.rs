@@ -723,6 +723,7 @@ mod tests {
     use super::*;
     use crate::programme::gitgate::tests::{OnSpawn, Running};
     use crate::programme::gitgate::OriginsUnread;
+    use crate::programme::merge_driver::shell_quote;
     use greenlift_core::procs::RunError;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::Arc;
@@ -2252,13 +2253,15 @@ mod tests {
         let left_key = std::fs::canonicalize(&left).expect("canonical");
         let gate = Gate::new(2);
         let first = PathBuf::from("/r/h");
+        // Quoted on Windows, where the joined path holds a backslash.
+        let shown = shell_quote(&first.join(".git").display().to_string());
         gate.inherit_unread(OriginsUnread {
             timed_out: vec![first],
             not_read: vec![left_key.clone()],
         });
         let why = checkout_named(&gate, &root, "b-origin").expect_err("unsure");
         assert!(
-            why.contains("git --git-dir=/r/h/.git remote get-url origin"),
+            why.contains(&format!("git --git-dir={shown} remote get-url origin")),
             "{why}"
         );
         gate.inherit_unread(OriginsUnread {

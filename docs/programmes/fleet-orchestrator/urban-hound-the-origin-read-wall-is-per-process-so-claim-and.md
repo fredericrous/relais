@@ -42,12 +42,14 @@ identity of a checkout whose read timed out.
 
 Test: `a_passs_children_ask_no_checkout_whose_origin_it_could_not_read` in
 `crates/greenlift/tests/programme_drive.rs` runs a real drive over three hung checkouts and
-finds each asked once, by the pass, across the pass and its three children. With the
-sharing disabled it counted three.
+finds each asked once, by the pass, while its `capacity`, `claim` and `launch` children all
+ran. With the sharing disabled, `claim` and `launch` each asked all three again. `capacity` takes the same list but needs no origin read in that test, so its
+share is not proven there.
 
 Not covered: a checkout that starts hanging after the pass read it still costs a child up
 to its own wall; the identity of a checkout only left unread is still read, up to git's own
-timeout; the drive's list of repositories reads origins outside the shared wall; the
+timeout; the drive's list of repositories reads origins outside the shared wall (ticket
+`lush-toad`); the
 stranded pass, event runs and ticket sessions keep their own wall.
 
 Plan: `docs/plans/2026-12-29-pass-children-skip-unread-origins.md`.
