@@ -1,0 +1,19 @@
+greengate-provenance-v1
+commit ff4e0320877d5f196bcbe5d80bb72f552c9861a0
+tree fc1fb697fe1c1d9334d43bcdffc966e93b02b10f
+canon 3a7685727f80db772488d353b81012d350bf451f
+patch 8835032ffff01e2b1117d22b3cf50c4c94cc6b4f
+plan docs/plans/2026-12-30-stranded-says-skipped-launches.md 87ae12f68cb1747761c19550781ce114e7a8c001b245aa4b3c643c5866fe5d6a
+review reviewed 5649598f61d4267520af10b2422de84907b5101ec22d28d75e1ea0a395e49db4
+code-review backend carried 557d85f0abcad24f6cb9ad54f8aa71c2f7cc987448b5360bfc0eae4bf65452c4
+code-review lang:rust carried 557d85f0abcad24f6cb9ad54f8aa71c2f7cc987448b5360bfc0eae4bf65452c4
+code-review unix carried 557d85f0abcad24f6cb9ad54f8aa71c2f7cc987448b5360bfc0eae4bf65452c4
+preview not-required
+producer greenbelay 6.39.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABA75FvbSLW8OMUDF/CO2qp7WJX2VxtCpnqUF5EUh0qpK
+ZzptAWMULd65JeGqiEyvAWyTqOZ5VLiefwDgi7Vv6FBQ==
+-----END SSH SIGNATURE-----
