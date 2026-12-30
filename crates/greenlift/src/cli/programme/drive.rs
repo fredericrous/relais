@@ -341,7 +341,7 @@ fn run_bounded(
         Ended::Cancelled => {
             // The interrupted pass prints no error, so this is said here.
             if let Some(detail) = end.group.refusal() {
-                eprintln!("greenlift: a probe was interrupted; {detail}");
+                pass::tell_drive(&format!("a probe was interrupted; {detail}"));
             }
             return Err(std::io::ErrorKind::Interrupted.into());
         }
@@ -350,7 +350,11 @@ fn run_bounded(
     // names its cause.
     let mut stderr = end.stderr;
     if let greenlift_core::procs::Captured::Partial { detail } = end.captured {
-        stderr.push_str(&format!("\ngreenlift: output cut short: {detail}\n"));
+        stderr.push('\n');
+        for line in pass::drive_lines(&format!("output cut short: {detail}")) {
+            stderr.push_str(&line);
+            stderr.push('\n');
+        }
     }
     Ok(Ran {
         code,

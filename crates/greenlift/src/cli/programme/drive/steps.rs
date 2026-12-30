@@ -6,6 +6,7 @@ use super::super::{now_unix, CliError};
 use super::cause::Cause;
 use super::eligible::{io_error, CutBySignal};
 use super::holds;
+use super::pass;
 use super::pass::{command, first_line};
 use super::reads;
 use super::{alive, event_run_busy, give_back_candidates, run_ended, Pass, Ran, START_WALL};
@@ -72,13 +73,13 @@ impl Pass<'_> {
         if !drift_held.is_empty() {
             for line in drift::held_lines(self.slug, &drift_held) {
                 if !self.dry_run {
-                    eprintln!("greenlift: {}: {line}", self.slug);
+                    pass::tell_map(self.slug, &line);
                 }
                 self.report.say(line);
             }
             self.wait_for(Cause::new(Reason::Drift, "held by a drift verdict"));
         } else if let Some(line) = &self.report.tripwire {
-            eprintln!("greenlift: {}: {line}", self.slug);
+            pass::tell_map(self.slug, line);
             self.note_scope_tripped();
         } else if self.ready.is_empty() {
             return Ok(Next::Finish);
@@ -105,7 +106,7 @@ impl Pass<'_> {
     /// Ends the map's pass with nothing left to finish, so a cut is judged
     /// here.
     pub(super) fn leave(&mut self, line: String) -> Result<Next, CliError> {
-        eprintln!("greenlift: {}: {line}", self.slug);
+        pass::tell_map(self.slug, &line);
         // A cut fails the pass, and its failure, not the skip, is the reason.
         reads::check(self.gate, self.slug, &self.dir_arg)?;
         self.report.skipped = Some(line);
@@ -151,7 +152,7 @@ impl Pass<'_> {
             &drift::Events(&self.state_dir),
         );
         for line in &read.lines {
-            eprintln!("greenlift: {}: {line}", self.slug);
+            pass::tell_map(self.slug, line);
             self.report.say(line.clone());
         }
         for warning in read.warnings {
@@ -553,7 +554,7 @@ impl Pass<'_> {
                         "held, push failed: {ticket}: {}",
                         push::first_line(&reason, 100)
                     );
-                    eprintln!("greenlift: {}: {said}", self.slug);
+                    pass::tell_map(self.slug, &said);
                     (
                         json!({"at": at, "kind": "push_failed", "programme": self.slug,
                             "ticket": ticket, "head": head, "reason": reason}),
@@ -574,7 +575,7 @@ impl Pass<'_> {
     /// A step that failed without ending the pass: said on stdout with the
     /// pass's other lines, and on stderr.
     pub(super) fn warn(&mut self, line: String) {
-        eprintln!("greenlift: {}: {line}", self.slug);
+        pass::tell_map(self.slug, &line);
         self.report.failures += 1;
         self.report.say(line);
     }

@@ -6,6 +6,7 @@ use super::eligible::{io_error, pass_log};
 use super::events::Preview;
 use super::holds;
 use super::main_red;
+use super::pass;
 use super::pass::{next_attempt, RetryCost};
 use super::{alive, event_grant, hold_class_of, next_waits, retained, Pass, WaitLift};
 use greenlift_programme::programme::budget;
@@ -190,9 +191,9 @@ impl Pass<'_> {
                 Ok(None) => continue,
                 Err(error) => {
                     // Not a pass failure: the run starts either way.
-                    eprintln!(
-                        "greenlift: {}: could not read the answer of run {session_id}: {error}",
-                        self.slug
+                    pass::tell_map(
+                        self.slug,
+                        &format!("could not read the answer of run {session_id}: {error}"),
                     );
                     continue;
                 }
@@ -346,7 +347,7 @@ impl Pass<'_> {
             self.warn(warning);
         }
         for line in unpushed {
-            eprintln!("greenlift: {}: {line}", self.slug);
+            pass::tell_map(self.slug, &line);
             self.report.say(line);
         }
         let changed = self.drop_closed_releases() | self.drop_cluster_memo() || changed;

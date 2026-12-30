@@ -3,6 +3,7 @@
 //! branch (docs/plans/2026-12-24-tick-finishes-stranded-work.md).
 
 use super::super::check::load_listed;
+use super::pass;
 use super::Pass;
 use greenlift_programme::programme::drive::{self, Decision, Event, EventKind};
 use greenlift_programme::programme::load::{self, RefHead};
@@ -51,7 +52,7 @@ impl Pass<'_> {
             if let Unread::Failed(error) = unread {
                 if !(self.interrupted)() {
                     let line = format!("stranded work not taken: {error}");
-                    eprintln!("greenlift: {}: {line}", self.slug);
+                    pass::tell_map(self.slug, &line);
                     self.report.say(line);
                 }
             }
@@ -232,9 +233,9 @@ impl Pass<'_> {
             let mut lines = Vec::new();
             if !self.gate.was_cut() && !(self.interrupted)() {
                 lines.extend(notes);
-                lines.push(format!(
-                    "greenlift: {}: not every map was listed; other maps' stranded branches wait",
-                    self.slug
+                lines.extend(pass::map_lines(
+                    self.slug,
+                    "not every map was listed; other maps' stranded branches wait",
                 ));
             }
             return (None, lines);
@@ -285,14 +286,9 @@ impl Pass<'_> {
     }
 }
 
-/// Each line of `text` as a stderr line of the pass over map `slug`. An error can
-/// span lines, as git's stderr or a path does. Blank lines are dropped, and a bare
-/// carriage return ends a line, or a terminal would write over the prefix.
+/// Each line of `text` as a stderr line of the pass over map `slug`.
 fn prefixed(slug: &str, text: &str) -> Vec<String> {
-    text.split(['\n', '\r'])
-        .filter(|line| !line.trim().is_empty())
-        .map(|line| format!("greenlift: {slug}: {line}"))
-        .collect()
+    pass::map_lines(slug, text)
 }
 
 #[cfg(test)]

@@ -3,6 +3,7 @@
 
 use super::super::waits::waiting_line;
 use super::super::{programme_error, CliError};
+use super::pass;
 use super::Pass;
 use greenlift_programme::programme::analysis::open_conditions;
 use greenlift_programme::programme::analysis::{self, Standing};
@@ -35,7 +36,7 @@ pub(super) fn refresh_stale<'a>(
     done.rows
         .iter()
         .filter_map(|row| row.write_failed.as_ref())
-        .map(|error| format!("greenlift: {error}"))
+        .flat_map(|error| pass::drive_lines(&error.to_string()))
         .collect()
 }
 

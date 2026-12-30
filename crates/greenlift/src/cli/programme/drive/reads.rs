@@ -5,6 +5,7 @@
 
 use super::super::claim_cli::shell_quote;
 use super::super::CliError;
+use super::pass;
 use greenlift_programme::programme::gitgate::{Gate, OriginsUnread};
 use greenlift_programme::programme::load::{command_target, origin_command, shown_path};
 use std::io::Write;
@@ -51,7 +52,7 @@ pub(super) fn wall_or_default() -> Duration {
 
 fn wall_or_default_of(set: Option<String>) -> Duration {
     wall_of(set).unwrap_or_else(|error| {
-        eprintln!("greenlift: {error}; using {} s", READS_WALL.as_secs());
+        pass::tell_drive(&format!("{error}; using {} s", READS_WALL.as_secs()));
         READS_WALL
     })
 }
@@ -288,12 +289,13 @@ fn origins_line(wall: Duration, timed_out: &[PathBuf], not_read: &[PathBuf]) -> 
             )
         })
         .unwrap_or_default();
-    Some(format!(
-        "greenlift: origin reads stopped at their {} s wall in sum; {}; others may be unread \
+    let text = format!(
+        "origin reads stopped at their {} s wall in sum; {}; others may be unread \
          too, and renamed checkouts there are not matched.{command}",
         wall.as_secs(),
         groups.join("; ")
-    ))
+    );
+    Some(pass::drive_lines(&text).join("\n"))
 }
 
 #[cfg(test)]

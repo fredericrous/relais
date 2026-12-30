@@ -1,5 +1,6 @@
 //! The pass's main-CI guard: read the red, file the follow-up, hold the tickets.
 
+use super::super::pass;
 use super::super::{pass_log, Pass};
 use super::{
     claim_exclusively, outcome_of, read_lines, Filed, Guard, Outcome, RedRepo, RedState,
@@ -51,13 +52,10 @@ impl Pass<'_> {
 
     /// Says `line` on stderr and in `pass.log`; a dry run writes no log line.
     fn announce(&self, line: &str) {
-        eprintln!("greenlift: {}: {line}", self.slug);
+        pass::tell_map(self.slug, line);
         if !self.dry_run {
             if let Err(error) = pass_log(&self.own_dir, line) {
-                eprintln!(
-                    "greenlift: {}: could not write pass.log: {error}",
-                    self.slug
-                );
+                pass::tell_map(self.slug, &format!("could not write pass.log: {error}"));
             }
         }
     }
@@ -98,10 +96,9 @@ impl Pass<'_> {
             })
         };
         if let Err(error) = written {
-            eprintln!(
-                "greenlift: {}: could not write {}: {error}",
+            pass::tell_map(
                 self.slug,
-                path.display()
+                &format!("could not write {}: {error}", path.display()),
             );
         }
     }
@@ -135,7 +132,7 @@ impl Pass<'_> {
         match greenlift_programme::programme::orchestrator::append_json(&self.state_dir, &line) {
             Ok(()) => true,
             Err(error) => {
-                eprintln!("greenlift: {}: could not append {kind}: {error}", self.slug);
+                pass::tell_map(self.slug, &format!("could not append {kind}: {error}"));
                 false
             }
         }
@@ -402,10 +399,9 @@ impl Pass<'_> {
         if !self.dry_run {
             match self.filed_path(guard, dir) {
                 Ok(filed) => match std::fs::remove_file(&filed) {
-                    Err(error) if error.kind() != std::io::ErrorKind::NotFound => eprintln!(
-                        "greenlift: {}: could not remove {}: {error}",
+                    Err(error) if error.kind() != std::io::ErrorKind::NotFound => pass::tell_map(
                         self.slug,
-                        filed.display()
+                        &format!("could not remove {}: {error}", filed.display()),
                     ),
                     _ => {}
                 },
@@ -484,10 +480,9 @@ impl Pass<'_> {
         let drop_it = |this: &Self| {
             if !this.dry_run {
                 if let Err(error) = std::fs::remove_file(path) {
-                    eprintln!(
-                        "greenlift: {}: could not remove {}: {error}",
+                    pass::tell_map(
                         this.slug,
-                        path.display()
+                        &format!("could not remove {}: {error}", path.display()),
                     );
                 }
             }
@@ -519,10 +514,9 @@ impl Pass<'_> {
                 if !self.dry_run {
                     if let Err(error) = greenlift_core::fsutil::write_atomic(path, &settled.line())
                     {
-                        eprintln!(
-                            "greenlift: {}: could not write {}: {error}",
+                        pass::tell_map(
                             self.slug,
-                            path.display()
+                            &format!("could not write {}: {error}", path.display()),
                         );
                     }
                 }

@@ -6176,3 +6176,100 @@ fn a_sigint_during_the_proof_of_a_push_records_nothing() {
     assert!(!events.contains("push_failed"), "{events}");
     assert!(!events.contains("\"pushed\""), "{events}");
 }
+
+#[test]
+fn every_line_of_a_multi_line_drive_message_is_headed() {
+    let world = World::new("headed");
+    let config = world.root.join("claude\nconfig");
+    std::fs::create_dir_all(&config).expect("config dir");
+    std::fs::write(config.join("settings.json"), "not json").expect("settings");
+    let dir = world.map_dir();
+    let out = world
+        .command(&["drive", "p", "--dir", dir.to_str().expect("utf8")])
+        .arg("--dry-run")
+        .env("CLAUDE_CONFIG_DIR", &config)
+        .output()
+        .expect("greenlift runs");
+    let stderr = text(&out.stderr);
+    let lines: Vec<&str> = stderr.lines().collect();
+    let first = lines
+        .iter()
+        .position(|line| line.ends_with("/claude"))
+        .unwrap_or_else(|| panic!("no settings message: {stderr}"));
+    let message = &lines[first..first + 2];
+    assert!(message[1].contains("config/settings.json: "), "{stderr}");
+    for line in message {
+        assert!(line.starts_with("greenlift: "), "{stderr}");
+    }
+}
+
+/// The `.rs` files under `dir` that are not test files.
+fn sources_under(dir: &Path, found: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(dir).expect("source dir") {
+        let path = entry.expect("source entry").path();
+        let name = path.file_name().and_then(|name| name.to_str());
+        if path.is_dir() {
+            sources_under(&path, found);
+        } else if name.is_some_and(|name| {
+            name.ends_with(".rs") && name != "tests.rs" && !name.ends_with("_tests.rs")
+        }) {
+            found.push(path);
+        }
+    }
+}
+
+/// `source` without its trailing `#[cfg(test)] mod` block.
+fn without_test_mod(source: &str) -> &str {
+    let Some(start) = source.rfind("\n#[cfg(test)]\n") else {
+        return source;
+    };
+    let block = &source[start..];
+    let opens_mod = block
+        .lines()
+        .nth(2)
+        .is_some_and(|line| line.contains("mod ") && line.ends_with('{'));
+    let ends_file = block.trim_end().ends_with("\n}");
+    if opens_mod && ends_file {
+        &source[..start]
+    } else {
+        source
+    }
+}
+
+#[test]
+fn only_the_head_functions_spell_a_drive_head() {
+    // The functions of `pass.rs` that spell a head, or read one to re-head it.
+    const HEADS: [&str; 5] = [
+        "fn drive_lines(",
+        "fn drive_warning_lines(",
+        "fn map_lines(",
+        "fn map_warning_lines(",
+        "fn tell_headed(",
+    ];
+    // Literals elsewhere that read a head rather than write one.
+    const EXCEPTIONS: [(&str, &str); 1] = [("steps.rs", ".strip_prefix(\"greenlift: warning: \")")];
+    let programme = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/cli/programme");
+    let mut files = vec![programme.join("drive.rs")];
+    sources_under(&programme.join("drive"), &mut files);
+    let mut unrouted = Vec::new();
+    for file in files {
+        let source = std::fs::read_to_string(&file).expect("source");
+        let mut in_head = false;
+        for (number, line) in without_test_mod(&source).lines().enumerate() {
+            if file.ends_with("drive/pass.rs") && HEADS.iter().any(|head| line.contains(head)) {
+                in_head = true;
+            }
+            let excepted = EXCEPTIONS
+                .iter()
+                .any(|(name, code)| file.ends_with(name) && line.contains(code));
+            let spells = line.contains("\"greenlift: ") || line.contains("\"\\ngreenlift: ");
+            if spells && !in_head && !excepted {
+                unrouted.push(format!("{}:{}: {line}", file.display(), number + 1));
+            }
+            if line == "}" {
+                in_head = false;
+            }
+        }
+    }
+    assert!(unrouted.is_empty(), "{unrouted:#?}");
+}

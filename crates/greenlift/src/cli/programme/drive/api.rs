@@ -3,6 +3,7 @@
 //! the tickets the network cut off first.
 
 use super::eligible::pass_log;
+use super::pass;
 use super::{EnvCause, Pass};
 use greenlift_core::rng::SplitMix64;
 use greenlift_programme::programme::drive::{Interruption, LaunchRow};
@@ -57,7 +58,7 @@ pub(super) fn probe_target() -> Target {
         settings.get(name)?.as_str().map(str::to_string)
     });
     for warning in warnings {
-        eprintln!("greenlift: {warning}");
+        pass::tell_drive(&warning);
     }
     target
 }
@@ -75,7 +76,7 @@ fn settings_env() -> serde_json::Map<String, serde_json::Value> {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Default::default(),
         Err(error) => {
-            eprintln!("greenlift: {}: {error}", path.display());
+            pass::tell_drive(&format!("{}: {error}", path.display()));
             return Default::default();
         }
     };
@@ -85,7 +86,7 @@ fn settings_env() -> serde_json::Map<String, serde_json::Value> {
             _ => Default::default(),
         },
         Err(error) => {
-            eprintln!("greenlift: {}: {error}", path.display());
+            pass::tell_drive(&format!("{}: {error}", path.display()));
             Default::default()
         }
     }

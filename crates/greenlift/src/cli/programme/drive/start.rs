@@ -5,6 +5,7 @@ use super::super::launch::COULD_NOT_START;
 use super::super::repos::{Asker, Cloner};
 use super::super::CliError;
 use super::eligible::{capacity_line, io_error, pass_log};
+use super::pass;
 use super::pass::{command, first_line};
 use super::steps::answer_of;
 use super::{alive, CapacityAnswer, Pass, Ran, Started, START_WALL};
@@ -354,7 +355,7 @@ impl Pass<'_> {
         if let Some(budget) = capped {
             let line = budget.line(self.disk.own_launched, ready, elsewhere);
             if !self.dry_run {
-                eprintln!("greenlift: {}: {line}", self.slug);
+                pass::tell_map(self.slug, &line);
                 if let Err(error) = pass_log(&self.own_dir, &line) {
                     self.warn(format!("could not write pass.log: {error}"));
                 }
@@ -400,7 +401,7 @@ impl Pass<'_> {
                 if unmet.failed() {
                     self.warn(line);
                 } else {
-                    eprintln!("greenlift: {}: {line}", self.slug);
+                    pass::tell_map(self.slug, &line);
                     self.report.say(line);
                 }
                 None
