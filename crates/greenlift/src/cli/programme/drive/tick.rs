@@ -13,6 +13,7 @@ use super::eligible::{
     eligible, io_error, model_error, pass_log, programme_root, Eligible, Target,
 };
 use super::fleet::{Fleet, RunBy};
+use super::pass;
 use super::prepare::{prepare, Tools};
 use super::queue::{drive_maps, DriveMode, DrivenMaps};
 use super::reads::{self, CutRead, OrderingWall};
@@ -341,21 +342,18 @@ fn opened(eligible: Eligible, format: Format) -> (Vec<Target>, Driven) {
     } = eligible;
     let mut failed: Vec<String> = unlisted;
     for CutRead { what, line } in cut {
-        eprintln!("greenlift: cannot drive {line}");
+        pass::tell_drive(&format!("cannot drive {line}"));
         failed.push(what);
     }
     for problem in problems {
-        eprintln!("greenlift: cannot drive {problem}");
+        pass::tell_drive(&format!("cannot drive {problem}"));
         failed.push(problem);
     }
     if !skipped.is_empty() {
-        eprint!(
-            "{}",
-            greenlift_programme::programme::gitgate::skipped_summary(
-                &skipped,
-                greenlift_programme::programme::gitgate::soft_limit()
-            )
-        );
+        pass::tell_headed(&greenlift_programme::programme::gitgate::skipped_summary(
+            &skipped,
+            greenlift_programme::programme::gitgate::soft_limit(),
+        ));
         failed.push(format!("{} skipped for too many open files", skipped.len()));
     }
     let notes: String = notes.iter().map(|note| format!("{note}\n")).collect();
@@ -497,7 +495,7 @@ fn finish(
         Format::Text => print_stdout(out)?,
     }
     if let Some(signal) = interrupt::pending() {
-        eprintln!("greenlift: interrupted; nothing more was started");
+        pass::tell_drive("interrupted; nothing more was started");
         return Ok(signal_outcome(signal));
     }
     if failed.is_empty() {
@@ -536,7 +534,7 @@ pub(crate) fn tick_command(args: &TickArgs<'_>) -> Result<CliOutcome, CliError> 
     // An unread primary resumes nothing.
     let up = fleet.as_ref().is_ok_and(Fleet::alive);
     let watched = if args.dry_run {
-        eprintln!("greenlift: --dry-run: the watch is skipped (it ends and resumes sessions)");
+        pass::tell_drive("--dry-run: the watch is skipped (it ends and resumes sessions)");
         Ok(CliOutcome::Accepted)
     } else {
         super::super::watch_command(&super::super::WatchArgs {
@@ -554,9 +552,7 @@ pub(crate) fn tick_command(args: &TickArgs<'_>) -> Result<CliOutcome, CliError> 
         if let Err(error) = &watched {
             eprintln!("watch failed: {error}");
         }
-        eprintln!(
-            "greenlift: interrupted; the drive did not run, and the next tick takes what the watch did not start"
-        );
+        pass::tell_drive("interrupted; the drive did not run, and the next tick takes what the watch did not start");
         return Ok(signal_outcome(signal));
     }
     // Before the drive, and detached: the board alone outlasts a tick.
@@ -592,7 +588,7 @@ pub(crate) fn tick_command(args: &TickArgs<'_>) -> Result<CliOutcome, CliError> 
     }
     let notified = notify(args);
     if let Some(signal) = interrupt::pending() {
-        eprintln!("greenlift: interrupted; the tick stopped after its step");
+        pass::tell_drive("interrupted; the tick stopped after its step");
         return Ok(signal_outcome(signal));
     }
     let ticked = tick_outcome(watched, driven);
@@ -667,14 +663,14 @@ fn sweep_hourly(state_dir: &Path, root: Option<&Path>, cadence: Cadence) {
         return;
     }
     let Some(script) = sweep_spawn::script() else {
-        eprintln!("greenlift: sweep not started: HOME is not set; set GREENLIFT_SWEEP_SCRIPT");
+        pass::tell_drive("sweep not started: HOME is not set; set GREENLIFT_SWEEP_SCRIPT");
         return;
     };
     match sweep_spawn::start(state_dir, &script, "python3") {
-        Started::Skipped(why) => eprintln!("greenlift: sweep not started: {why}"),
-        Started::Spawned(pid) => eprintln!(
-            "greenlift: sweep started (pid {pid}); see sweep.log in the orchestrator directory"
-        ),
+        Started::Skipped(why) => pass::tell_drive(&format!("sweep not started: {why}")),
+        Started::Spawned(pid) => pass::tell_drive(&format!(
+            "sweep started (pid {pid}); see sweep.log in the orchestrator directory"
+        )),
         Started::Running => {}
     }
 }
@@ -685,7 +681,7 @@ fn start_stranded(state_dir: &Path, root: Option<&Path>) {
     let exe = match std::env::current_exe() {
         Ok(exe) => exe,
         Err(cause) => {
-            eprintln!("greenlift: stranded pass not started: {cause}");
+            pass::tell_drive(&format!("stranded pass not started: {cause}"));
             return;
         }
     };
@@ -696,11 +692,11 @@ fn start_stranded(state_dir: &Path, root: Option<&Path>) {
         now: chrono::Utc::now(),
     };
     match spawn::start(&request) {
-        Started::Spawned(pid) => eprintln!(
-            "greenlift: stranded pass started (pid {pid}); see {}",
+        Started::Spawned(pid) => pass::tell_drive(&format!(
+            "stranded pass started (pid {pid}); see {}",
             spawn::log_path(state_dir).display()
-        ),
-        Started::Skipped(why) => eprintln!("greenlift: stranded pass not started: {why}"),
+        )),
+        Started::Skipped(why) => pass::tell_drive(&format!("stranded pass not started: {why}")),
         Started::Stopped | Started::Running | Started::NotDue => {}
     }
 }

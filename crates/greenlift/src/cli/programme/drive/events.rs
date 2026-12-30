@@ -3,6 +3,7 @@
 use super::super::CliError;
 use super::eligible::model_error;
 use super::owner::finish_branches;
+use super::pass;
 use super::{finish_run_live, run_seen, EnvCause, Pass};
 use greenlift_programme::programme::budget;
 use greenlift_programme::programme::drive::{
@@ -154,7 +155,7 @@ impl Pass<'_> {
             Ok(text) => text,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
             Err(error) => {
-                eprintln!("greenlift: could not read {}: {error}", path.display());
+                pass::tell_drive(&format!("could not read {}: {error}", path.display()));
                 String::new()
             }
         };
@@ -173,7 +174,7 @@ impl Pass<'_> {
         let written = std::fs::create_dir_all(&self.own_dir)
             .and_then(|()| greenlift_core::fsutil::write_atomic(&path, &kept.join("\n")));
         if let Err(error) = written {
-            eprintln!("greenlift: could not write {}: {error}", path.display());
+            pass::tell_drive(&format!("could not write {}: {error}", path.display()));
         }
         true
     }

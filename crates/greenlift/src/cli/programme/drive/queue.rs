@@ -14,6 +14,7 @@ use super::super::{now_unix, CliError};
 use super::cause::{Cause, Halt, StoppedBy, NOT_STARTED};
 use super::eligible::{cut_by_signal, io_error, CutBySignal, Target};
 use super::fleet::Turn;
+use super::pass;
 use super::start::{AskSeats, Start};
 use super::steps::answer_of;
 use super::{main_red, CapacityAnswer, Pass, Report, Waiting};
@@ -230,8 +231,8 @@ fn start_under_lock(
     match locked {
         Ok(Some(_lock)) => start_in_order(passes, prepared, switch),
         Ok(None) => {
-            eprintln!(
-                "greenlift: another drive is starting tickets; nothing started; run again when it ends"
+            pass::tell_drive(
+                "another drive is starting tickets; nothing started; run again when it ends",
             );
             for pass in passes.iter_mut() {
                 pass.wait_for(Cause::new(
@@ -446,9 +447,9 @@ impl MapLine {
                     .as_ref()
                     .and_then(|seats| seats.unread.as_ref());
                 if let Some(why) = unread {
-                    eprintln!(
-                        "greenlift: cluster seats unread: {why}; eligible tickets go to the Mac"
-                    );
+                    pass::tell_drive(&format!(
+                        "cluster seats unread: {why}; eligible tickets go to the Mac"
+                    ));
                 }
                 self.answer = Some(answer);
             }

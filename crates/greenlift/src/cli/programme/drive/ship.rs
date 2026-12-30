@@ -4,6 +4,7 @@
 
 use super::super::shell_quote;
 use super::eligible::pass_log;
+use super::pass;
 use super::Pass;
 use greenlift_programme::programme::drive::{
     self, Decision, Event, EventKind, LaunchRow, ShipExit, ShipMemo, ShipOutcome,
@@ -262,9 +263,9 @@ impl Pass<'_> {
     /// `greengate ship` in the main checkout. A signal waits for it: a merge
     /// cut half way has no known outcome.
     fn run_ship(&self, number: u64, url: &str) -> Asked {
-        eprintln!(
-            "greenlift: {}: shipping {url}; a merge can take 6 min, and Ctrl-C waits for it",
-            self.slug
+        pass::tell_map(
+            self.slug,
+            &format!("shipping {url}; a merge can take 6 min, and Ctrl-C waits for it"),
         );
         let number = number.to_string();
         let args = ["ship", &number, "--wait", "0", "--json"];

@@ -30,6 +30,7 @@ use serde_json::json;
 
 use super::super::{now_unix, CliError};
 use super::cause::Cause;
+use super::pass;
 use super::Pass;
 
 /// How long one shared call of a drive may take: a renewal reads, resumes and
@@ -136,7 +137,9 @@ impl Fleet {
             setup.repos = match crate::cli::ctx::machine_of(&*setup.shared) {
                 Ok(machine) => machine.drive.cluster.into_keys().collect(),
                 Err(error) => {
-                    eprintln!("greenlift: {error}; this node offers no repository to its peers");
+                    pass::tell_drive(&format!(
+                        "{error}; this node offers no repository to its peers"
+                    ));
                     Vec::new()
                 }
             };
@@ -146,7 +149,7 @@ impl Fleet {
                 Ok(store) => super::super::capacity::cluster_seats(&store, &state_dir, now_unix())
                     .map_or(0, |seats| seats.free),
                 Err(error) => {
-                    eprintln!("greenlift: {error}; this node offers no cluster seat");
+                    pass::tell_drive(&format!("{error}; this node offers no cluster seat"));
                     0
                 }
             });
@@ -214,6 +217,20 @@ impl Fleet {
         eprintln!("{line}");
         #[cfg(test)]
         self.said.borrow_mut().push(line);
+    }
+
+    /// Says `text` under the drive's head.
+    fn say_drive(&self, text: &str) {
+        for line in pass::drive_lines(text) {
+            self.say(line);
+        }
+    }
+
+    /// Says `text` as a warning of the drive.
+    fn warn_drive(&self, text: &str) {
+        for line in pass::drive_warning_lines(text) {
+            self.say(line);
+        }
     }
 
     /// One shared call under the deadline; `None` once the primary is unread.
@@ -345,8 +362,8 @@ impl Fleet {
         if let Some(error) = down {
             let first = !marker.exists();
             if self.setup.by == RunBy::Hand || self.setup.dry_run || first {
-                self.say(format!(
-                    "greenlift: shared primary unread: {error}; nothing is started, resumed or folded"
+                self.say_drive(&format!(
+                    "shared primary unread: {error}; nothing is started, resumed or folded"
                 ));
                 self.say("next: check the primary, then greenlift programme holders".to_string());
             }
@@ -357,9 +374,7 @@ impl Fleet {
                 let noted = orchestrator::append_json(&self.setup.state_dir, &event)
                     .and_then(|()| std::fs::write(&marker, format!("{at}\n")));
                 if let Err(error) = noted {
-                    self.say(format!(
-                        "greenlift: could not record primary_unread: {error}"
-                    ));
+                    self.say_drive(&format!("could not record primary_unread: {error}"));
                 }
             }
         } else if self.answered.get() && !self.setup.dry_run && marker.exists() {
@@ -367,7 +382,7 @@ impl Fleet {
             let noted = orchestrator::append_json(&self.setup.state_dir, &event)
                 .and_then(|()| std::fs::remove_file(&marker));
             if let Err(error) = noted {
-                self.say(format!("greenlift: could not record primary_read: {error}"));
+                self.say_drive(&format!("could not record primary_read: {error}"));
             }
         }
     }
@@ -459,10 +474,8 @@ impl Pass<'_> {
     pub(super) fn say_would_take_over(&self, id: &str) {
         if let Some(from) = self.lapsed_elsewhere(id) {
             let slug = self.slug;
-            self.fleet.say(format!(
-                "greenlift: would take over {slug} {id} from {}",
-                from.node
-            ));
+            self.fleet
+                .say_drive(&format!("would take over {slug} {id} from {}", from.node));
         }
     }
 
@@ -473,19 +486,18 @@ impl Pass<'_> {
             Some(Bar::OnNode(launch)) if self.has_live_hold(id) => {
                 let node = launch.node;
                 self.fleet
-                    .say(format!("greenlift: {slug} {id} is running on {node}"));
+                    .say_drive(&format!("{slug} {id} is running on {node}"));
             }
             Some(Bar::OnNode(launch)) => {
                 let node = launch.node;
-                self.fleet
-                    .say(format!("greenlift: {slug} {id} is on {node}"));
+                self.fleet.say_drive(&format!("{slug} {id} is on {node}"));
                 self.fleet
                     .say(format!("next: on {node}, greenlift programme drive {slug}"));
             }
             Some(Bar::Held(holder)) => {
                 let holder = holder.label();
                 self.fleet
-                    .say(format!("greenlift: {slug} {id} is held by {holder}"));
+                    .say_drive(&format!("{slug} {id} is held by {holder}"));
                 self.fleet
                     .say("next: greenlift programme holders".to_string());
             }
@@ -555,8 +567,7 @@ impl Pass<'_> {
             Some(Placement::Here) => Turn::Start(self.place_of_start(id, free_seats)),
             Some(Placement::LeftTo(node)) => {
                 let slug = self.slug;
-                self.fleet
-                    .say(format!("greenlift: {slug} left {id} to {node}"));
+                self.fleet.say_drive(&format!("{slug} left {id} to {node}"));
                 Turn::Waits(Cause::new(Reason::Other, &format!("left to {node}")))
             }
             Some(Placement::OnNode(node)) => {
@@ -812,8 +823,9 @@ impl Pass<'_> {
             "report of"
         };
         let end = if self.dry_run { "" } else { " refused" };
-        self.fleet.say(format!(
-            "greenlift: {verb} {session}{end}: {id} is on {on}; its commits stay unpushed on local branch prog/{slug}/{id}"
+        self.fleet.say_drive(&format!(
+            "{verb} {session}{end}: {id} is on {on}; its commits stay unpushed \
+             on local branch prog/{slug}/{id}"
         ));
         if let Some(error) = unread {
             self.warn(format!("could not read {}: {error}", marker.display()));
@@ -862,19 +874,22 @@ impl Pass<'_> {
                     Some(node) => format!("next: on {node}, greenlift programme drive {slug}"),
                     None => "next: greenlift programme holders".to_string(),
                 };
-                let lines = match self.fence(id, session, on.as_deref()) {
+                let (notice, step) = match self.fence(id, session, on.as_deref()) {
                     Fence::Stopped => return,
                     Fence::Warned(line) => {
                         let holder = on.as_deref().unwrap_or("another holder");
-                        [line, format!("next: end that session; {holder} holds the ticket")]
+                        (
+                            line,
+                            format!("next: end that session; {holder} holds the ticket"),
+                        )
                     }
-                    Fence::NotHere => [
+                    Fence::NotHere => (
                         format!(
-                            "greenlift: lease lost {slug} {id}: the row names {}; two sessions may be on it",
+                            "lease lost {slug} {id}: the row names {}; two sessions may be on it",
                             holder.label()
                         ),
                         next,
-                    ],
+                    ),
                 };
                 // The node is part of the mark: a notice said before the rows
                 // named it is said once more with it.
@@ -886,9 +901,8 @@ impl Pass<'_> {
                 if self.fleet.setup.by == RunBy::Tick && said {
                     return;
                 }
-                for line in lines {
-                    self.fleet.say(line);
-                }
+                self.fleet.say_drive(&notice);
+                self.fleet.say(step);
                 let kept = std::fs::create_dir_all(&self.own_dir)
                     .and_then(|()| std::fs::write(&marker, &mark));
                 if let Err(error) = kept {
@@ -934,7 +948,7 @@ impl Pass<'_> {
         };
         if (self.fleet.terminal)(pid) != Some(false) {
             return Fence::Warned(format!(
-                "greenlift: lease lost {slug} {id}: {session} has or may have a terminal; it was not stopped"
+                "lease lost {slug} {id}: {session} has or may have a terminal; it was not stopped"
             ));
         }
         let next = match on {
@@ -949,28 +963,29 @@ impl Pass<'_> {
             .and_then(|()| std::fs::rename(&partial, &marker));
         if let Err(error) = written {
             return Fence::Warned(format!(
-                "greenlift: lease lost {slug} {id}: {session} was not stopped; its fence marker could not be written: {error}"
+                "lease lost {slug} {id}: {session} was not stopped; \
+                 its fence marker could not be written: {error}"
             ));
         }
         let (line, next) = match (self.fleet.stop)(pid) {
             Ok(()) => (
                 format!(
-                    "greenlift: lease lost {slug} {id}: stopped {session} (pid {pid}); {holder} holds the ticket"
+                    "lease lost {slug} {id}: stopped {session} (pid {pid}); \
+                     {holder} holds the ticket"
                 ),
                 next,
             ),
             Err(error) => match error.cause {
                 // The process ended on its own: the fence stands.
                 SignalFailure::Gone => (
-                    format!(
-                        "greenlift: lease lost {slug} {id}: {session} (pid {pid}) had already ended"
-                    ),
+                    format!("lease lost {slug} {id}: {session} (pid {pid}) had already ended"),
                     next,
                 ),
                 // Not this user's to signal: the fence stands, and a person looks.
                 SignalFailure::NotOurs => (
                     format!(
-                        "greenlift: lease lost {slug} {id}: {session} was not stopped; permission denied for pid {pid}"
+                        "lease lost {slug} {id}: {session} was not stopped; \
+                         permission denied for pid {pid}"
                     ),
                     {
                         let ticket = match on {
@@ -985,18 +1000,16 @@ impl Pass<'_> {
                 SignalFailure::Refused => {
                     // No marker without the signal: the next pass tries again.
                     if let Err(kept) = std::fs::remove_file(&marker) {
-                        self.fleet.say(format!(
-                            "greenlift: warning: could not drop {}: {kept}",
-                            marker.display()
-                        ));
+                        self.fleet
+                            .warn_drive(&format!("could not drop {}: {kept}", marker.display()));
                     }
                     return Fence::Warned(format!(
-                        "greenlift: lease lost {slug} {id}: could not stop {session} (pid {pid}): {error}"
+                        "lease lost {slug} {id}: could not stop {session} (pid {pid}): {error}"
                     ));
                 }
             },
         };
-        self.fleet.say(line);
+        self.fleet.say_drive(&line);
         self.fleet.say(next);
         Fence::Stopped
     }

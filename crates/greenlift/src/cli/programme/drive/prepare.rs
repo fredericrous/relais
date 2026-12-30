@@ -11,6 +11,7 @@ use super::eligible::{cut_by_signal, io_error, map_file, ticket_overrides, Dues,
 use super::fleet::Fleet;
 use super::in_process::InProcess;
 use super::main_red;
+use super::pass;
 use super::pass::{note_tripwire, read_drift_while_paused, read_parked, skip_reason, Tripwire};
 use super::queue::{Kept, Readied};
 use super::reads;
@@ -78,7 +79,7 @@ fn own_dir_after_cut(
             match common {
                 Ok(common) => greenlift_programme::programme::claim::repo_key(&common),
                 Err(error) => {
-                    eprintln!("greenlift: {slug}: pass.log not written: {error}");
+                    pass::tell_map(slug, &format!("pass.log not written: {error}"));
                     return None;
                 }
             }
@@ -210,7 +211,7 @@ pub(super) fn prepare<'a>(
     if !args.dry_run {
         if let Err(error) = note_tripwire(&state_dir, &own_dir, slug, tripwire.as_ref()) {
             report.failures += 1;
-            eprintln!("greenlift: {slug}: could not record scope_tripwire: {error}");
+            pass::tell_map(slug, &format!("could not record scope_tripwire: {error}"));
         }
     }
     if !args.dry_run {
@@ -224,7 +225,7 @@ pub(super) fn prepare<'a>(
         );
         if let Err(error) = noted {
             report.failures += 1;
-            eprintln!("greenlift: {slug}: {error}");
+            pass::tell_map(slug, &error.to_string());
         }
     }
     let day = greenlift_programme::programme::orchestrator::today();
@@ -407,7 +408,7 @@ fn load_again(gate: &Gate, programme_dir: &Path) -> Result<Programme, CliError> 
     let located = load::locate(gate, programme_dir).map_err(programme_error)?;
     let resolved = load::resolve(gate, &located).map_err(programme_error)?;
     for note in &resolved.notes {
-        eprintln!("greenlift: {note}");
+        pass::tell_drive(note);
     }
     resolved.found.load(gate).map_err(programme_error)
 }
@@ -562,9 +563,9 @@ pub(super) fn hold_dirs(gate: &Gate, programme: &Programme) -> Vec<std::path::Pa
         .flat_map(|ticket| {
             let causes = ticket.held_on.iter().map(|cause| cause.repo.clone());
             let repos = programme.repos_of(gate, ticket).unwrap_or_else(|error| {
-                eprintln!(
-                    "greenlift: {}: {}: repos not fetched: {error}",
-                    programme.slug, ticket.id
+                pass::tell_map(
+                    &programme.slug,
+                    &format!("{}: repos not fetched: {error}", ticket.id),
                 );
                 Vec::new()
             });

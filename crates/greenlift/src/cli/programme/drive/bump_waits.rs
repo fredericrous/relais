@@ -5,6 +5,7 @@
 
 use super::cause::{Cause, Halt, NOT_STARTED};
 use super::eligible::pass_log;
+use super::pass;
 use super::start::Start;
 use super::Pass;
 use greenlift_programme::programme::bumps::waits::{self, Finding, Observed, Reason, Stuck, Waits};
@@ -153,7 +154,7 @@ impl Pass<'_> {
 
     /// A warning that fails nothing.
     fn say_wait_warning(&mut self, line: &str) {
-        eprintln!("greenlift: {}: warning: {line}", self.slug);
+        pass::tell(&pass::map_warning_lines(self.slug, line));
         self.report.say(format!("warning: {line}"));
     }
 

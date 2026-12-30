@@ -1,6 +1,7 @@
 //! Map order and the eligible tickets of a pass.
 
 use super::super::{default_root, now_unix, programme_error, CliError};
+use super::pass;
 use super::reads::{CutRead, OrderingWall};
 use super::releases;
 use super::CapacityAnswer;
@@ -178,8 +179,8 @@ struct MapOrder {
     bumped_at: Option<u64>,
     /// It has a ready ticket a pass may start.
     startable: bool,
-    /// The stderr line of standings that could not be read.
-    unread: Option<String>,
+    /// The stderr lines of standings that could not be read.
+    unread: Vec<String>,
 }
 
 /// The order of `programme`. Standings that cannot be read order it last and
@@ -224,7 +225,7 @@ fn map_order(
                 overdue,
                 bumped_at,
                 startable: programme.tickets.keys().any(|id| startable(id)),
-                unread: None,
+                unread: Vec::new(),
             }
         }
         Err(error) => {
@@ -232,9 +233,12 @@ fn map_order(
             // says: neither is the map's standings being unreadable.
             let is_its_own = !error.is_interrupted() && !gate.was_cut();
             MapOrder {
-                unread: is_its_own.then(|| {
-                    format!("greenlift: {slug}: standings unread, ordered as not overdue: {error}")
-                }),
+                unread: if is_its_own {
+                    let text = format!("standings unread, ordered as not overdue: {error}");
+                    pass::map_lines(slug, &text)
+                } else {
+                    Vec::new()
+                },
                 ..MapOrder::default()
             }
         }
@@ -295,7 +299,7 @@ pub(super) fn eligible(
     let queue = Bumps::in_state_dir(state_dir)
         .list()
         .unwrap_or_else(|error| {
-            eprintln!("greenlift: bump queue unread, no map ordered first: {error}");
+            pass::tell_drive(&format!("bump queue unread, no map ordered first: {error}"));
             Vec::new()
         });
     let cached = Arc::new(waits::load(&waits::cache_dir(state_dir)));
@@ -582,7 +586,7 @@ impl RoundReads<'_> {
         let programme = match loaded {
             Ok((programme, notes)) => {
                 into.lines
-                    .extend(notes.iter().map(|note| format!("greenlift: {note}")));
+                    .extend(notes.iter().flat_map(|note| pass::drive_lines(note)));
                 programme
             }
             Err(error) => {

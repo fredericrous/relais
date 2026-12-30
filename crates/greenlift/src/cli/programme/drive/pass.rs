@@ -18,6 +18,69 @@ pub(super) fn command(parts: &[&str], tail: &[&str]) -> Vec<String> {
         .collect()
 }
 
+/// `text` as stderr lines under `head`. An error can span lines, as git's
+/// stderr or a path does. Blank lines are dropped, and a bare carriage return
+/// ends a line, or a terminal would write over the head.
+fn under(head: &str, text: &str) -> Vec<String> {
+    text.split(['\n', '\r'])
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| format!("{head}{line}"))
+        .collect()
+}
+
+/// The stderr lines of the drive for `text`.
+pub(super) fn drive_lines(text: &str) -> Vec<String> {
+    under("greenlift: ", text)
+}
+
+/// The stderr lines of a warning of the drive.
+pub(super) fn drive_warning_lines(text: &str) -> Vec<String> {
+    under("greenlift: warning: ", text)
+}
+
+/// The stderr lines of the pass over map `slug` for `text`.
+pub(super) fn map_lines(slug: &str, text: &str) -> Vec<String> {
+    under(&format!("greenlift: {slug}: "), text)
+}
+
+/// The stderr lines of a warning of the pass over map `slug`.
+pub(super) fn map_warning_lines(slug: &str, text: &str) -> Vec<String> {
+    under(&format!("greenlift: {slug}: warning: "), text)
+}
+
+/// Prints `lines`, each already headed, on stderr.
+pub(super) fn tell(lines: &[String]) {
+    for line in lines {
+        eprintln!("{line}");
+    }
+}
+
+pub(super) fn tell_drive(text: &str) {
+    tell(&drive_lines(text));
+}
+
+pub(super) fn tell_map(slug: &str, text: &str) {
+    tell(&map_lines(slug, text));
+}
+
+/// The stderr lines of a text built elsewhere: one that opens with the drive's
+/// head, or its warning head, carries it on every line; any other is kept as it
+/// is.
+fn headed_lines(text: &str) -> Vec<String> {
+    if let Some(rest) = text.strip_prefix("greenlift: warning: ") {
+        drive_warning_lines(rest)
+    } else if let Some(rest) = text.strip_prefix("greenlift: ") {
+        drive_lines(rest)
+    } else {
+        vec![text.to_string()]
+    }
+}
+
+/// Prints a text built elsewhere, see `headed_lines`.
+pub(super) fn tell_headed(text: &str) {
+    tell(&headed_lines(text));
+}
+
 /// Whether a retry of a dead-network run is free or counts as an attempt.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum RetryCost {
@@ -175,9 +238,9 @@ pub(super) fn read_drift_while_paused(
         until: Some(&held.until),
     };
     let say = |what: &str, path: &Path, error: std::io::Error| {
-        eprintln!(
-            "greenlift: {slug}: could not {what} {}: {error}",
-            path.display()
+        tell_map(
+            slug,
+            &format!("could not {what} {}: {error}", path.display()),
         );
     };
     let own_dir = drive::programme_dir(state_dir, repo_key, slug);
@@ -205,7 +268,7 @@ pub(super) fn read_drift_while_paused(
         &drift::Events(state_dir),
     );
     for line in read.lines.iter().chain(&read.warnings) {
-        eprintln!("greenlift: {slug}: {line}");
+        tell_map(slug, line);
     }
     if read.changed {
         if let Err(error) = store.write(&store_path) {
@@ -291,7 +354,12 @@ pub(super) fn read_parked(
         Err(error) => {
             // A cut fails the whole pass, which says it once; a signal skips it.
             if !gate.was_cut() && !error.is_interrupted() {
-                eprintln!("greenlift: {slug}: could not read the branches: {error}; stranded tickets skipped this pass");
+                tell_map(
+                    slug,
+                    &format!(
+                        "could not read the branches: {error}; stranded tickets skipped this pass"
+                    ),
+                );
             }
             let kept = events
                 .events
@@ -301,5 +369,36 @@ pub(super) fn read_parked(
                 .collect();
             (Vec::new(), kept)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_text_built_elsewhere_keeps_its_head_on_every_line() {
+        assert_eq!(
+            super::headed_lines("greenlift: warning: a\nb"),
+            ["greenlift: warning: a", "greenlift: warning: b"]
+        );
+        assert_eq!(super::headed_lines("plain"), ["plain"]);
+        let skipped = ["x".into(), "y".into()];
+        let summary = greenlift_programme::programme::gitgate::skipped_summary(&skipped, Some(256));
+        let lines = super::headed_lines(&summary);
+        assert!(lines.len() > 1, "{lines:?}");
+        for line in &lines {
+            assert_eq!(line.matches("greenlift: ").count(), 1, "{lines:?}");
+        }
+    }
+
+    #[test]
+    fn every_line_of_a_warning_carries_the_head() {
+        assert_eq!(
+            super::under("greenlift: p: warning: ", "a\r\nb\rc"),
+            [
+                "greenlift: p: warning: a",
+                "greenlift: p: warning: b",
+                "greenlift: p: warning: c"
+            ]
+        );
     }
 }
