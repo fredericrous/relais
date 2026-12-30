@@ -14,6 +14,9 @@ ubuntu-latest and passed on a rerun of the same commit. The second pass
 reported t2 and t3 but no `event done t1`. The pull request (#1358) changed
 no Rust. Why can the second pass miss t1?
 
+The same test also fails on `macos-15-intel`, in runs 52729466206 and
+52735899272. Both times the second pass missed `event done t1`, as here.
+
 ## Look at
 
 - `crates/relais/tests/programme_drive.rs`, the test of that name.
