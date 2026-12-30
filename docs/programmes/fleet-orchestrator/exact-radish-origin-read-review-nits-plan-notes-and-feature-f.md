@@ -24,7 +24,7 @@ Filed by the fold of sacred-wigwam (greenlift PR #1668) from its leftovers.
 gist: the origin-read plan's test notes read resolved; the feature file states path escaping and when no command is offered
 
 - `docs/plans/2026-12-29-origin-read-review-nits.md`: the backend and tui notes
-  on the `git failed in` prefix say PR #1668 resolved them and name the test,
+  on the `git failed in` prefix say PR #1668 resolved them; the backend note names the test,
   `the_git_error_prefix_escapes_control_characters`.
 - `features/work-programme-tickets.md`: a Rule after the one on the `drive`
   line covers the messages of a cut or refused origin read. It was written from
