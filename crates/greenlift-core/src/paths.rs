@@ -183,6 +183,12 @@ pub fn registry_dir() -> Result<PathBuf, HomeUnset> {
 /// before that split kept the worktree at `runs/<run>/worktree/`, and a
 /// state directory may still hold some.
 pub const RUNS_DIR: &str = "runs";
+
+/// The tick's own directory under the state directory, and the launchd job's
+/// stderr inside it: the installer writes there, and `migrate` sets aside a
+/// directory holding no more than that log.
+pub const WATCH_DIR: &str = "watch";
+pub const LAUNCHD_ERR_FILE: &str = "launchd.err";
 pub const WORKTREES_DIR: &str = "worktrees";
 pub const LEGACY_WORKTREE_DIR: &str = "worktree";
 /// The baseline cache (SPEC §18), beside `runs/` in the state directory.

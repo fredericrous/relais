@@ -50,7 +50,7 @@ pub(super) fn judge(dir: &Path) -> Found {
                 Found::Held(lock) => held = Some(lock),
                 Found::Kept => return Found::Kept,
             },
-            Some("watch") if holds_at_most_the_launchd_log(&path) => {}
+            Some(greenlift_core::paths::WATCH_DIR) if holds_at_most_the_launchd_log(&path) => {}
             Some(name)
                 if name == journal_name || ledger_names.iter().any(|known| known == name) =>
             {
@@ -79,7 +79,8 @@ fn holds_at_most_the_launchd_log(watch: &Path) -> bool {
     };
     entries.all(|entry| {
         entry.is_ok_and(|entry| {
-            entry.file_name() == "launchd.err" && entry.file_type().is_ok_and(|kind| kind.is_file())
+            entry.file_name() == greenlift_core::paths::LAUNCHD_ERR_FILE
+                && entry.file_type().is_ok_and(|kind| kind.is_file())
         })
     })
 }

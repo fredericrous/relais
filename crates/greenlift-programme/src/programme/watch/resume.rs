@@ -26,7 +26,7 @@ pub const PRUNE_AFTER_SECS: i64 = 7 * 24 * 60 * 60;
 
 /// `<state>/watch`.
 pub fn watch_dir(state_dir: &Path) -> PathBuf {
-    state_dir.join("watch")
+    state_dir.join(greenlift_core::paths::WATCH_DIR)
 }
 
 /// `<state>/watch/resumed/<session>`: the session's resume stamp.
@@ -376,15 +376,20 @@ pub fn append_log(path: &Path, lines: &[String]) -> io::Result<()> {
     Ok(())
 }
 
+/// Starts the launchd job's stderr over past 1 MiB: it takes a line or more a
+/// tick. Creates nothing where there is no log.
+pub fn cap_launchd_log(watch: &Path) {
+    let err = watch.join(greenlift_core::paths::LAUNCHD_ERR_FILE);
+    if std::fs::metadata(&err).is_ok_and(|meta| meta.len() > 1 << 20) {
+        let _ = std::fs::write(&err, b""); // best effort: the next tick tries again
+    }
+}
+
 /// Deletes the stamps and resume outputs last written more than
 /// [`PRUNE_AFTER_SECS`] before `now`. Lock files and anything unreadable
 /// are left alone.
 pub fn prune(watch: &Path, now: i64) {
-    // The job's stderr takes a `waiting` line a tick: start it over past 1 MiB.
-    let err = watch.join("launchd.err");
-    if std::fs::metadata(&err).is_ok_and(|meta| meta.len() > 1 << 20) {
-        let _ = std::fs::write(&err, b""); // best effort: the next tick tries again
-    }
+    cap_launchd_log(watch);
     for dir in [
         watch.join("resumed"),
         resumes_dir(watch),

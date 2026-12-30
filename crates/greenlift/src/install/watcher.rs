@@ -77,7 +77,9 @@ impl Job {
         }
         Self {
             greenlift,
-            stderr: state_dir.join("watch").join("launchd.err"),
+            stderr: state_dir
+                .join(greenlift_core::paths::WATCH_DIR)
+                .join(greenlift_core::paths::LAUNCHD_ERR_FILE),
             env,
         }
     }

@@ -8,6 +8,7 @@ use greenlift_programme::programme::drive;
 use greenlift_programme::programme::frontier::order_frontier;
 use greenlift_programme::programme::load::{main_checkout, Found, ProgrammeError, Source};
 use greenlift_programme::programme::model::{ClaimRefusal, MapDoc, MapMetadata, Ticket};
+use greenlift_programme::programme::watch::resume;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -223,7 +224,7 @@ pub(super) fn refuse_tick_driven(
 /// not seen, so the refusal may come from state that was not migrated. None
 /// under `GREENLIFT_STATE_DIR`, which `migrate` refuses.
 pub(super) fn unmigrated_state_lines() -> Option<[String; 5]> {
-    let greenlift::doctor::Unmigrated { state, old } = greenlift::doctor::unmigrated_state()?;
+    let greenlift::migrate::Unmigrated { state, old } = greenlift::migrate::unmigrated_state()?;
     Some([
         format!("claims are read from {}", state.display()),
         format!("relais state is also at {}", old.display()),
@@ -238,6 +239,11 @@ pub(super) fn unmigrated_state_lines() -> Option<[String; 5]> {
 /// tickets already being worked. None when the pass may run.
 pub(super) fn refuse_unmigrated(pass: &str) -> Option<CliOutcome> {
     let lines = unmigrated_state_lines()?;
+    // The refused launchd job appends here every minute and `prune` is never
+    // reached, so the cap is applied on this path too.
+    if let Some(unmigrated) = greenlift::migrate::unmigrated_state() {
+        resume::cap_launchd_log(&resume::watch_dir(&unmigrated.state));
+    }
     eprintln!(
         "greenlift: refused: programme {pass}: relais state is not migrated; nothing started"
     );

@@ -19,12 +19,14 @@ mod stray;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+mod unmigrated;
 
 use journal::{Entry, EntryState, Journal};
 pub use leftovers::not_ready;
 use plan::plan;
 use revert::revert;
 pub(crate) use steps::Step;
+pub use unmigrated::{unmigrated_state, Unmigrated};
 
 /// Where the migration reads and writes.
 #[derive(Debug, Clone)]

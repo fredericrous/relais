@@ -1,11 +1,12 @@
 //! The `tick` finding: no tick has run lately while a drive expects one.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::SystemTime;
 
-use greenlift_core::paths;
 use greenlift_programme::programme::heartbeat::{self, Beat};
 use greenlift_programme::programme::orchestrator::Stop;
+
+use crate::migrate::Unmigrated;
 
 use super::{Finding, Level};
 
@@ -24,26 +25,6 @@ pub enum Driving {
     No,
     /// The maps could not be read, with the reason.
     Unknown(String),
-}
-
-/// A real relais state directory standing beside the default greenlift one.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Unmigrated {
-    /// The default greenlift state directory, which is the one read.
-    pub state: PathBuf,
-    /// The relais directory whose claims are not seen.
-    pub old: PathBuf,
-}
-
-/// Whether relais state was not migrated. None under `GREENLIFT_STATE_DIR`,
-/// which `migrate` refuses. `tick` and `drive` refuse a pass while this holds.
-pub fn unmigrated_state() -> Option<Unmigrated> {
-    if paths::dir_override(paths::STATE_DIR_ENV).is_some() {
-        return None;
-    }
-    let state = paths::default_state_dir().ok()?;
-    let old = paths::relais_state_beside(&state)?;
-    Some(Unmigrated { state, old })
 }
 
 /// Judge the heartbeat under `watch_dir`. `stop` is the orchestrator stop in

@@ -2259,6 +2259,34 @@ fn a_tick_or_drive_on_unmigrated_state_is_refused_and_writes_nothing() {
 }
 
 #[test]
+fn a_refused_tick_caps_an_oversized_launchd_log() {
+    let world = Unmigrated::new("unmigrated-log");
+    let watch = world.greenlift_state().join("watch");
+    std::fs::create_dir_all(&watch).expect("watch");
+    let log = watch.join("launchd.err");
+    std::fs::write(&log, vec![b'x'; (1 << 20) + 1]).expect("log");
+    let out = world.command(&["tick"]).output().expect("greenlift runs");
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
+    assert_eq!(std::fs::metadata(&log).expect("log").len(), 0);
+}
+
+#[test]
+fn doctor_names_the_migration_instead_of_a_restart() {
+    let world = Unmigrated::new("unmigrated-doctor");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_greenlift"));
+    command
+        .arg("doctor")
+        .current_dir(world.world.root.join("alpha"))
+        .env_remove("GREENLIFT_STATE_DIR")
+        .env("HOME", &world.home)
+        .env("GREENLIFT_PROGRAMME_ROOT", &world.world.root);
+    let out = command.output().expect("greenlift runs");
+    let said = text(&out.stdout);
+    assert!(said.contains("refuses unmigrated relais state"), "{said}");
+    assert!(said.contains("next: greenlift migrate --dry-run"), "{said}");
+}
+
+#[test]
 fn a_migrated_or_overridden_state_is_not_refused() {
     let linked = Unmigrated::new("unmigrated-linked");
     let relais = linked.home.join(".local/state/relais");
