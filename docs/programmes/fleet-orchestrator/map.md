@@ -271,6 +271,8 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   Resolution's "Revised" part): the tick drives, a model runs per event,
   attached sessions are the person's, no load rule beside slots.
 
+2026-12-30: folded dusty-anvil (PR #1700, closed; the ticket on origin/main reads closed). Filed oaken-ranch (a tick on unmigrated state sees no claims, `afk`) here, and in follow-ups merry-seal (macos-15-intel probe test red since 977b91e), topaz-foal (no feature file for paths.rs) and agile-stork (migrate --dry-run with a stopped orchestrator), all `afk`. The size-tree warning is already gifted-plum, reused. Nothing in Not yet specified or Out of scope changed.
+
 ## Not yet specified
 
 - The cluster as a second target was charted on 2026-12-17, at the person's
