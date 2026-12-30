@@ -1,0 +1,20 @@
+greengate-provenance-v1
+commit c0879d092a53cb36188777349ebb32271a5b6842
+tree a9efa9c48035cc609be964cdd09b4f98fffe5bd6
+canon 044cc482fb8896ba144895e03c9677cb86e175cb
+patch dc7422dc152b06356e0603f624970b224c4aee96
+plan docs/plans/2026-12-30-claim-refusal-names-unmigrated-state.md 8479d90e8dd9e6ed5690c811e0ca9d0182a259bc34206e0440554bbfd4e91581
+review reviewed 5efdde1e9d74a2edae73680b335df52e5658079277352444055734822c011721
+code-review backend by-patch ee2445ac2bd847fb6ee5b6d833cce3f199b0c95e7de0bfe0ff53541536bced6d
+code-review lang:rust reviewed 5efdde1e9d74a2edae73680b335df52e5658079277352444055734822c011721
+code-review unix reviewed 5efdde1e9d74a2edae73680b335df52e5658079277352444055734822c011721
+code-review tui by-patch ee2445ac2bd847fb6ee5b6d833cce3f199b0c95e7de0bfe0ff53541536bced6d
+preview not-required
+producer greenbelay 6.39.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAIJQ+Aw0hX6XMGk7qzbKePDjVAF+bwI3GRY4m1GbJFR
+RCH3fjoG6CL2OKtcDX2hmYjrzFwN4OM58k3ClA8pcjCQ==
+-----END SSH SIGNATURE-----
