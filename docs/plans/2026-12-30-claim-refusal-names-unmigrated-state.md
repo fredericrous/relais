@@ -147,5 +147,6 @@ migrated, it says so instead of advising `pause`.
 - backend: approve-with-changes (67k, 394 s): the same assertion, fixed.
 - lang:rust (51k, 21 s) and unix (50k, 29 s): approve.
 - tui: approve-with-changes (51k, 27 s): lines moved before `rearm`; retry line reworded.
+- Delta: implementation-review approve-with-changes (62k, 41 s), backend and tui approve. Before the merge: the full suite, the ticket's closure, and the `launch` Outcome in the feature file.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=70d2c4e1058b -->
