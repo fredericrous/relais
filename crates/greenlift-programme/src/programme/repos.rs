@@ -16,6 +16,7 @@ use chrono::NaiveDate;
 use greenlift_core::procs::LockFile;
 use serde::{Deserialize, Serialize};
 
+use super::par::par_map;
 use super::reap::{git, Runner};
 
 pub mod clone;
@@ -339,43 +340,51 @@ impl Repos {
     }
 
     /// Lists the main checkouts among `present` that have an origin, each as
-    /// on disk. One that came back without greenlift keeps its record of the
+    /// on disk, with `origin` the url of a checkout (`None` when it cannot be
+    /// read). One that came back without greenlift keeps its record of the
     /// removal, which names what was saved of it ([`clone::recover`]). A
     /// symlink is another checkout's second name and is not listed. A
     /// deferred signal pending ends it with `Ok(())` and the list unwritten:
     /// the caller asks [`interrupt::pending`] after it.
     ///
+    /// Every checkout is read, up to [`PARALLEL`] at once: fewer hung
+    /// checkouts than that do not hold the others back. A checkout left
+    /// unread keeps its entry and is asked again by the next refresh; it is
+    /// answered only once fewer than [`PARALLEL`] hung checkouts sort ahead of
+    /// it, since that many spend the wall a drive's reads share.
+    /// A drive reads through its gate (`load::origin_url`), so these answers
+    /// are the ones its name resolution reuses.
+    ///
     /// [`interrupt::pending`]: greenlift_core::procs::interrupt::pending
-    pub fn refresh(&self, runner: &dyn Runner, present: &[PathBuf]) -> io::Result<()> {
-        let listed = self.read()?;
-        let written = modified(&self.file());
-        let mut found = Vec::new();
-        for path in present {
-            // A signal ends the listing, and nothing is written: a partial
-            // write would date the list after an unread checkout's changed
-            // `.git/config`, which would then never be read again.
-            if greenlift_core::procs::interrupt::pending().is_some() {
-                return Ok(());
-            }
-            if std::fs::symlink_metadata(path).map_or(true, |meta| meta.file_type().is_symlink()) {
-                continue;
-            }
-            let known = listed
-                .get(&super::reap::canonical(path))
-                .is_some_and(|entry| entry.removed.is_none() && entry.failure.is_none());
-            // Its config is older than the list, so its origin is the listed one.
-            if known && modified(&path.join(".git/config")) < written {
-                continue;
-            }
-            // A checkout git cannot read keeps the entry it has.
-            if let Some(origin) = origin_of(runner, path) {
-                found.push((super::reap::canonical(path), origin));
-            }
-        }
-        // A signal that cut the last read writes nothing either.
+    /// [`PARALLEL`]: super::par::PARALLEL
+    pub fn refresh(
+        &self,
+        origin: &(dyn Fn(&Path) -> Option<String> + Sync),
+        present: &[PathBuf],
+    ) -> io::Result<()> {
+        // A list that is not understood is never overwritten.
+        self.read()?;
         if greenlift_core::procs::interrupt::pending().is_some() {
             return Ok(());
         }
+        let checkouts: Vec<&PathBuf> = present
+            .iter()
+            .filter(|path| {
+                std::fs::symlink_metadata(path).is_ok_and(|meta| !meta.file_type().is_symlink())
+            })
+            .collect();
+        let read = par_map(&checkouts, |path| origin(path));
+        // A signal ends the listing, and nothing is written: what it cut is
+        // not an answer.
+        if greenlift_core::procs::interrupt::pending().is_some() {
+            return Ok(());
+        }
+        // A checkout git cannot read keeps the entry it has.
+        let found: Vec<(PathBuf, String)> = checkouts
+            .into_iter()
+            .zip(read)
+            .filter_map(|(path, origin)| Some((super::reap::canonical(path), origin?)))
+            .collect();
         self.update(|repos| {
             for (path, origin) in found {
                 // Removed since it was read: the removal's entry stands.
@@ -392,13 +401,6 @@ impl Repos {
             }
         })
     }
-}
-
-/// When `path` last changed; `None` when that cannot be read.
-fn modified(path: &Path) -> Option<std::time::SystemTime> {
-    std::fs::metadata(path)
-        .and_then(|meta| meta.modified())
-        .ok()
 }
 
 /// The `origin` url git reports for the checkout at `path` itself.

@@ -200,6 +200,15 @@ fn read_origin(gate: &Gate, checkout: &Path) -> Result<ProcessEnd, ProgrammeErro
     }
 }
 
+/// `checkout`'s `origin` url, read as the name resolution reads it: through the
+/// gate's shared wall, once per command, never in a checkout the drive pass
+/// could not read. `None` when it did not exit 0 or printed no url.
+pub fn origin_url(gate: &Gate, checkout: &Path) -> Option<String> {
+    let output = read_origin(gate, checkout).ok()?;
+    let url = output.stdout.trim();
+    (matches!(output.ended, Ended::Exited(0)) && !url.is_empty()).then(|| url.to_string())
+}
+
 /// One read of `checkout`'s origin, within what is left of the shared wall;
 /// `key` is the checkout as the gate knows it. Also says whether it was cut
 /// short: it started with less than half the shared wall left, so a timeout

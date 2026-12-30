@@ -328,7 +328,14 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   (closed, greenlift PR #1634; its leftovers:
   [firm-flower](firm-flower-the-fence-s-already-ended-branch-is-worded-by-ca.md),
   [tart-finch](tart-finch-the-stranded-pass-fenced-here-reports-the-launch.md) and
-  [rural-nectar](rural-nectar-the-takeover-command-runs-end-to-end-under-a-sha.md)),
+  [rural-nectar](rural-nectar-the-takeover-command-runs-end-to-end-under-a-sha.md)
+  (closed, greenlift PR #1685; run on the deployed primary, the takeover now
+  takes a ticket with a pushed branch; its leftovers:
+  [honest-angel](honest-angel-a-retaken-ticket-s-old-worktree-takes-in-the-pus.md),
+  [murky-hearth](murky-hearth-a-takeover-whose-launch-fails-is-retried-at-the.md),
+  [shrewd-spruce](shrewd-spruce-a-timed-out-takeover-claim-still-names-the-node.md),
+  [sheer-grove](sheer-grove-the-old-node-says-report-refused-and-lease-lost.md) and
+  [creamy-stone](creamy-stone-prune-the-probe-rows-rural-nectar-left-on-the-pr.md))),
   [steep-quail](steep-quail-an-ended-session-is-folded-once-by-either-tick.md) and
   [icy-deer](icy-deer-one-kill-switch-and-one-spend-ceiling-for-both-t.md)
   (closed; one switch and one ceiling for nodes sharing a primary)),
@@ -473,3 +480,5 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
 2026-12-30: folded lucid-rain (greenlift PR #1682, merged as 01270d690d; the ticket on origin/main reads closed). Both 0.129.0 processes (pids 78249 and 81791) had already exited, and no process runs the 0.129.0 image. The 0.129.0 pass pushed and merged nothing itself: `greengate land` refused its six pushes; duro-app #309, which it opened, was merged later by a tick run as d923ef69, and relais #1655 was closed unmerged. The coordinator daemon left running (pid 52712) is the 0.121.0 binary, no longer on disk, not 0.125.0. Nothing filed; nothing in Not yet specified or Out of scope changed.
 
 2026-12-30: folded mild-goat (greenlift PR #1683, merged as 7d6f1bb550; the ticket on origin/main reads closed). The decision is a one-shot launchd job outside every session: it drains the Mac, migrates from a staged binary, swaps it, and reverts on failure; the person arms it with one command, since the plugin install records the routing and learning envelopes. Filed from its leftovers: [salty-harbor](salty-harbor-build-the-one-shot-job-that-switches-this-mac-to.md) (the afk build of the job; blocked by lucid-rain, closed) and [shady-honey](shady-honey-arm-the-job-that-switches-this-mac-to-greenlift.md) (the arming command; hitl, blocked by salty-harbor). Edited [fluent-ferry](fluent-ferry-install-relais-v0-129-0-on-this-mac-the-build-th.md) to be blocked by shady-honey; it then only reads the receipt and `relais --version`. Past the Destination, filed in follow-ups: [happy-palm](../follow-ups/happy-palm-raw-fabric-s-runbook-follows-the-one-shot-job.md) (raw-fabric's runbook follows the job; Out of scope). [old-gopher](old-gopher-find-what-drives-the-relais-tick-on-this-mac-wit.md) is already open and was not refiled. Nothing in Not yet specified changed.
+
+2026-12-30: folded hollow-grape (greenlift PR #1689, merged as 81098d5727; the ticket on origin/main reads closed). A test now sends SIGINT during the drive's up-front fetch and checks exit 130, no git left, and the "fetch stopped; lock left" line; no production code changed. Leftovers: the stale `fetch_origin` comment went into the open [glad-cloud](glad-cloud-signal-stop-review-nits-repos-refresh-result-fet.md), and the terminal Ctrl-C check into the open [trim-bird](trim-bird-ctrl-c-on-drive-and-drive-all-is-checked-under-a.md); filed in the greengate follow-ups map: bouncy-dish (`greengate commit` refuses with "could not set the unstaged changes aside", PR #901). Nothing in Not yet specified or Out of scope changed.

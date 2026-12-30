@@ -4378,7 +4378,7 @@ fn alive(pid: i32) -> bool {
 #[derive(Clone, Copy)]
 enum OriginRead {
     /// The listing of the checkouts a real drive makes first
-    /// (`Cloner::sync`), with a checkout `h2` read after the hung `h1`.
+    /// (`Cloner::sync`), with a checkout `h2` read beside the hung `h1`.
     Listing,
     /// The same listing with `h1` the last checkout read.
     ListingLast,
@@ -4401,7 +4401,7 @@ fn a_signal_during_a_hung_origin_read_leaves(read: OriginRead, signal: libc::c_i
     });
     let repo = sibling_with_ticket(&world, "beta", "open");
     std::fs::rename(&repo, world.root.join("beta-local")).expect("rename");
-    // `h2` sorts after the hung `h1`: a listing cut at `h1` never asks it.
+    // `h2` sorts after the hung `h1`, and is read beside it.
     let checkouts: &[&str] = match read {
         OriginRead::ListingLast => &["h1"],
         OriginRead::Listing | OriginRead::Resolution => &["h1", "h2"],
@@ -4513,10 +4513,8 @@ fn a_signal_during_a_hung_origin_read_leaves(read: OriginRead, signal: libc::c_i
     let left: Vec<i32> = pids.into_iter().filter(|&pid| alive(pid)).collect();
     assert!(left.is_empty(), "git left running: {left:?}\n{said}");
     if matches!(read, OriginRead::Listing | OriginRead::ListingLast) {
-        // Cut at `h1`: no later checkout is asked, and the list is not
-        // written, though `alpha` and `beta-local` were read before `h1`.
-        let log = std::fs::read_to_string(world.out.join("get-url.log")).expect("get-url log");
-        assert!(!log.lines().any(|line| line.ends_with("/h2")), "{log}");
+        // Cut at `h1`: the list is not written, though `alpha`,
+        // `beta-local` and `h2` were read beside it.
         assert_eq!(std::fs::read_to_string(&list).ok(), list_before, "{said}");
     }
 }
@@ -4597,22 +4595,41 @@ fn a_sigint_during_the_up_front_fetch_ends_the_drive_and_names_the_lock_left() {
     assert_eq!(world.launch_files(), 0, "{said}");
 }
 
+/// How the hung checkouts sit under the root.
+#[derive(Clone, Copy)]
+enum HungAs {
+    /// Symlinks, which the drive's list of repositories leaves out.
+    Symlinks,
+    /// Plain directories, which that list reads too.
+    Directories,
+}
+
 /// A drive that starts `t3`: its `capacity`, `claim` and `launch` children
 /// resolve `t1`'s and `t2`'s causes too, and ask no checkout the pass could
-/// not read, so each hung one is asked once, by the pass.
-///
-/// The hung checkouts are symlinks: the drive's list of repositories, which
-/// reads origins of its own, leaves a symlink out, so what is counted is the
-/// name reads.
-#[test]
-fn a_passs_children_ask_no_checkout_whose_origin_it_could_not_read() {
-    let world = world_with_hung_origins("origins-children");
-    let store = world.root.join("store");
-    std::fs::create_dir(&store).expect("store");
-    for name in ["h1", "h2", "h3"] {
-        std::fs::rename(world.root.join(name), store.join(name)).expect("move");
-        std::os::unix::fs::symlink(store.join(name), world.root.join(name)).expect("symlink");
+/// not read, so each hung one is asked once, by the pass: by its list of
+/// repositories when they are plain directories, which reads origins through
+/// the pass's gate. A healthy checkout `z1`, never listed and sorting after
+/// them, is still read by the list side by side with the hung ones.
+fn a_passs_children_ask_no_hung_checkout_again(hung_as: HungAs) {
+    let world = world_with_hung_origins(match hung_as {
+        HungAs::Symlinks => "origins-children",
+        HungAs::Directories => "origins-children-dirs",
+    });
+    if let HungAs::Symlinks = hung_as {
+        let store = world.root.join("store");
+        std::fs::create_dir(&store).expect("store");
+        for name in ["h1", "h2", "h3"] {
+            std::fs::rename(world.root.join(name), store.join(name)).expect("move");
+            std::os::unix::fs::symlink(store.join(name), world.root.join(name)).expect("symlink");
+        }
     }
+    let healthy = world.root.join("z1");
+    std::fs::create_dir_all(&healthy).expect("dir");
+    git(&healthy, &["init", "-q"]);
+    git(
+        &healthy,
+        &["remote", "add", "origin", "https://example.invalid/z1.git"],
+    );
 
     let out = world
         .command(&["drive", "--all", "--no-fetch", "--root"])
@@ -4631,16 +4648,38 @@ fn a_passs_children_ask_no_checkout_whose_origin_it_could_not_read() {
         assert!(callers.contains(&ran), "{child} did not run: {callers}");
     }
     let log = std::fs::read_to_string(world.out.join("get-url.log")).expect("get-url log");
-    for hung in ["h1", "h2", "h3"] {
-        let asked: Vec<&str> = log
-            .lines()
+    let asked = |name: &str| -> Vec<String> {
+        log.lines()
             .filter_map(|line| line.split_once('\t'))
-            .filter(|(checkout, _)| checkout.ends_with(&format!("/{hung}")))
-            .map(|(_, caller)| caller)
-            .collect();
+            .filter(|(checkout, _)| checkout.ends_with(&format!("/{name}")))
+            .map(|(_, caller)| caller.to_string())
+            .collect()
+    };
+    for hung in ["h1", "h2", "h3"] {
+        let asked = asked(hung);
         assert_eq!(asked.len(), 1, "{hung}: {log}");
         assert!(asked[0].contains("programme drive"), "{hung}: {log}");
     }
+    // The children, separate commands, may read it again: count the pass.
+    let by_the_pass = asked("z1")
+        .iter()
+        .filter(|caller| caller.contains("programme drive"))
+        .count();
+    assert_eq!(by_the_pass, 1, "z1: {log}");
+    let list =
+        std::fs::read_to_string(world.state.join("orchestrator/repos.json")).expect("the list");
+    let z1 = std::fs::canonicalize(&healthy).expect("z1");
+    assert!(list.contains(z1.to_str().expect("utf8")), "{list}");
+}
+
+#[test]
+fn a_passs_children_ask_no_checkout_whose_origin_it_could_not_read() {
+    a_passs_children_ask_no_hung_checkout_again(HungAs::Symlinks);
+}
+
+#[test]
+fn a_drive_asks_each_hung_plain_checkout_once() {
+    a_passs_children_ask_no_hung_checkout_again(HungAs::Directories);
 }
 
 /// A `gh` whose `main` fails the same job on its two last runs, with no open
