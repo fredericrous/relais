@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/happy-stork-work-programme-tickets-names-the-stderr-causes-a
 repos: [relais]
 adrs: [ADR-0099]
@@ -72,7 +72,7 @@ No program behaviour changes. In `features/work-programme-tickets.md`:
 
 ## Phases
 
-- [ ] Phase 1 — the Rules and the split entry: `features/work-programme-tickets.md`
+- [x] Phase 1 — the Rules and the split entry: `features/work-programme-tickets.md`
 
 ## Decision log
 
@@ -88,7 +88,26 @@ No program behaviour changes. In `features/work-programme-tickets.md`:
   (`programme_stranded`, the unit tests of `stranded/repository.rs` and
   `drive/intake.rs`) → each clause holds, and the tests pass.
 
+## Verification results
+
+Observed on 2026-12-30.
+
+- `greencrag check` on the final text: `0 errors, 5 warnings, 0 info`, exit 0; on main before: 2 errors, 5 warnings, exit 1.
+- `greencrag for` on the nine files: `work-programme-tickets` alone owns the five beside `tui/`, `watch-host-slots` alone the four in it.
+- `cargo test -p greenlift --test programme_stranded`: 10 passed, `a_ci_wait_still_pending_says_why_at_exit_11_and_nothing_at_75` among them; the binary's `programme::stranded` and `programme::drive::intake` tests: 38 passed, 0 failed.
+- Clauses no test asserts, read in the code: a branch's `next:` (`look_at`), a lost event's dry run, and what `--quiet` drops.
+
+## Implementation review
+
+- Round 1: approve-with-changes (4), Rule findings fixed; 114k, 46 s.
+- Delta: approve-with-changes, 1 new low (too broad on `--quiet`), fixed; 33k, 22 s.
+- Confirming Delta: approve-with-changes; only this closing commit was left; 25k, 18 s.
+
 ## Outcome
+
+Three Rules state the causes, the `next:` lines and the `follow-ups` pass's map
+lines, and `greencrag check` exits 0. The follow-ups ticket cobalt-pagoda asks
+for the same overlap fix, so it can close on this change.
 
 ## Full reviews (reference)
 
