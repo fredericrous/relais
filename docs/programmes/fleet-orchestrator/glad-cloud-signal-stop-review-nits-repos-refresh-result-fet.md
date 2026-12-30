@@ -54,6 +54,11 @@ its sha before the rebase. Clippy is clean on the result, and 20 drive tests
 (every signal test) and 94 unit tests of the touched modules pass; the full
 suite was not run on it.
 
+The `fetch_origin` comment the hollow-grape fold asked for is corrected too: a
+signal to greenlift's pid alone stops git only in a command that defers its
+signals (the drive, the tick, `programme wait`); `list`, `check` and the others
+die of it and leave git running.
+
 Next: judge the hold; then the implementation review and the declared profiles
 (backend, lang:rust, unix, tui) on the tree, the Resolution with
 `status = "closed"`, the plan's closing commit, the pull request.

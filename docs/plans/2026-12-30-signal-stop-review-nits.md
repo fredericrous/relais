@@ -94,6 +94,9 @@ lines, beyond the suffix left out under a signal.
 
 - 2026-12-30 — classify in `fetch_process`, not in `fetch_all`: only it knows
   why the fetch was asked to stop. decided-by: agent (ADR-0080)
+- 2026-12-30 — `fetch_origin`'s doc comment is corrected in the same phase:
+  the hollow-grape fold added it to the ticket after this plan's review.
+  decided-by: agent (ADR-0080)
 
 ## Verification
 
