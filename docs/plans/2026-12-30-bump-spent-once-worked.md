@@ -137,7 +137,7 @@ not spent by that session. The spending runs in `read_launches` before the
 - backend: approve-with-changes; merged-head test fixed, the wrong `restarting` skip removed; sonnet, ~204k, 231 s.
 - lang:rust: approve; typed spend errors, one `create_private`, no flag; sonnet, ~114k, 74 s.
 - unix: approve; `held` change noted in the release note, dry-run order matches; sonnet, ~102k, 69 s.
-- deliberate: carried to a follow-up ticket: a stale-merged-head test and comment, the restart log wording, a feature line.
+- deliberate: left to the drive's fold to file (the session's `leftovers:`): a stale-merged-head test and comment, the restart log wording, a feature line.
 
 A merged branch whose parked head makes an event (stale, or judged by the
 stranded pass) is judged, although the pass already said it starts again.
