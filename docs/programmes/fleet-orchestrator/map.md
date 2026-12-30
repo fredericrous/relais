@@ -49,9 +49,7 @@ actor.
   - Session state is read from hooks (t26) instead of transcript age and
     waits; t01 had read only signals from outside the process.
   - The pause tickets t13 to t15 are one ticket (t13).
-  - The cluster tickets (t11, t12, t25) waited in `2026-12-30: folded marine-otter (greenlift PR #1707, merged; the ticket on origin/main reads closed). The lease-fence line wraps cleanly at 80 columns on a real terminal (tmux, Claude Code 2.1.358); not checked: the exit 28 toast, other terminals. Filed [even-bee](even-bee-the-lease-fence-line-keeps-the-failure-reason-an.md) (`afk`: the 60-character cut can drop the failure reason; the plugin name shows twice). Nothing in Not yet specified or Out of scope changed.
-
-## Not yet specified`
+  - The cluster tickets (t11, t12, t25) waited in `## Not yet specified`
     until homelab agents-many-nodes an-t41 and homelab-offload t02 and t16
     landed; on 2026-12-17 the session path was charted as t55 to t58 (see
     there).
@@ -504,4 +502,8 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
 2026-12-30: folded rare-fig (greenlift PR #1710, merged as 303e0756b8; the ticket on origin/main reads closed). The Renewal paragraph of `docs/shared-state.md` says renewal stops no process, and the Fence paragraph says which lost sessions get SIGTERM and which are only warned; the phrase "nothing is killed" is gone. Its leftovers were none; the worktree it could not remove is the drive's reap, not a fold step. Nothing in Not yet specified or Out of scope changed.
 
 2026-12-30: folded frank-rain (greenlift PR #1713, merged as 05121aadc0; the ticket on origin/main reads closed). `load_listed` prints every line of a multi-line note with the `greenlift: ` prefix. Filed from its leftovers, afk: [ashen-garlic](ashen-garlic-stranded-and-list-print-later-lines-of-a-multi-l.md) (`resolve_dir`, `stranded.rs` and `list.rs` still print the prefix once per note, so a multi-line note leaves later lines bare; not reproduced). Past the Destination, filed in follow-ups: [sylvan-clay](../follow-ups/sylvan-clay-re-run-the-listed-notes-test-on-greenlift-main.md) (the listed-notes test was not re-run after the rebase onto newer main; Out of scope). Nothing in Not yet specified changed. Its worktree is the drive's reap, not a fold step.
+
+2026-12-30: folded marine-otter (greenlift PR #1707, merged; the ticket on origin/main reads closed). The lease-fence line wraps cleanly at 80 columns on a real terminal (tmux, Claude Code 2.1.358); not checked: the exit 28 toast, other terminals. Filed [even-bee](even-bee-the-lease-fence-line-keeps-the-failure-reason-an.md) (`afk`: the 60-character cut can drop the failure reason; the plugin name shows twice). Nothing in Not yet specified or Out of scope changed. (Moved here by glad-cloud's fold: it had been written inside a Notes bullet.)
+
+2026-12-30: folded glad-cloud (greenlift PR #1719, merged as 6db65724; the ticket on origin/main reads closed). `Repos::refresh` answers `Listing::Written | Interrupted`; after a signal, a fetch or a listing that failed by itself is still named and no queued fetch starts; `fetch_origin`'s comment and SPEC §31 say which commands stop git when only greenlift's pid is signalled. Neither relais run is acceptance (`run-663d4a4660fa1-8912`'s `accepted_by_person` is a wrong record, already filed as follow-up [wary-goblin](../follow-ups/wary-goblin-decide-salvaged-refuses-a-commit-that-does-not-e.md)). Filed from its leftovers, afk: [sure-lark](sure-lark-the-sigint-listing-test-waits-on-the-lock-not-50.md) (the SIGINT listing test waits a fixed 500 ms; the backend reviewer's unfixed low finding) and [hale-stag](hale-stag-a-terminal-ctrl-c-during-an-ssh-fetch-is-not-nam.md) (a terminal Ctrl-C during an ssh fetch may be named failed; unchecked in its Resolution). Nothing in Not yet specified or Out of scope changed.
 >
