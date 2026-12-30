@@ -58,7 +58,7 @@ session that waits past its claim was lost the same way.
 - The host count (`capacity`, so the drive; `relaunch`; a hand `launch`;
   `slots`) is the live claims plus each launched session whose recorded pid
   lives, whose `.exit` is empty and that no counted claim names. Cluster actors
-  stay out. ADR-0026 replaces `programme.host-session-cap`.
+  stay out. ADR-0027 replaces `programme.host-session-cap`.
 - `programme watch` lists such a session with a last field `ticket closed` or `no
   claim` (`mark` in JSON) and only lists it. `host full` points to `watch --all`.
 - Known limit: a session `watch` resumed runs under a pid its record does not

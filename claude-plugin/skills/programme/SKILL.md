@@ -365,7 +365,7 @@ One pass, under the programme's drive lock (a busy lock skips the pass):
   and the walk starts it when a place is free, with no further model run and no
   page. `greenlift slots` shows the count (`ticket sessions: 4 of 5 running`).
   A launched session takes a place while its process lives, claim or not
-  (ADR-0026): `greenlift programme watch --all` lists one with no claim,
+  (ADR-0027): `greenlift programme watch --all` lists one with no claim,
   marked `ticket closed` or `no claim`, and only a person ends it;
 - a ready ticket takes a cluster seat before a Mac place (ADR-0025) when the
   machine settings hold a `[drive.cluster.<repo>]` launcher for the map's

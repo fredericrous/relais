@@ -93,7 +93,7 @@ signal ended it (130 for Ctrl-C).
 ## A running session with no claim
 
 A launched session takes a host place while its process lives, whatever its
-ticket's status or its claim (ADR-0026). `greenlift programme watch` lists one
+ticket's status or its claim (ADR-0027). `greenlift programme watch` lists one
 that no live `work` claim names as a `ticket` row of its programme, `alive`, or
 `silent` once its transcript is 30 minutes old. Every text row ends with a mark
 field (the sixth, the seventh under `--all`): `ticket closed` when the ticket

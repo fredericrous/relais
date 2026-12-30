@@ -1,5 +1,5 @@
 ---
-id: ADR-0026
+id: ADR-0027
 status: accepted
 decisions:
   - key: programme.host-session-cap
@@ -7,7 +7,7 @@ decisions:
     replaces: [ADR-0025]
     reason: a claim is a lease that expires while a session waits and refreshes nothing, so counting claims alone lost a running session and the host ran above its cap
 ---
-# 0026 — a running session keeps its host place
+# 0027 — a running session keeps its host place
 
 ## Context
 

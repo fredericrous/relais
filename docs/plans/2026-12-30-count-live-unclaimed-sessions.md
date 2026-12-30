@@ -2,7 +2,7 @@
 status: done
 branch: prog/follow-ups/nomad-cocoa-a-session-still-running-after-its-ticket-closed
 repos: [relais]
-adrs: [ADR-0026]
+adrs: [ADR-0027]
 ticket: relais:follow-ups/nomad-cocoa-a-session-still-running-after-its-ticket-closed
 plan-id: p-01MB2ZKF2PPYQG147W2NBD7CDQ
 ---
@@ -49,7 +49,7 @@ status or its claim, and `watch` lists it with a mark.
 - A session `watch` resumed runs under a new pid its record does not hold:
   only its claim counts it, as today.
 - A hung session keeps its place until a person ends its process; the `watch`
-  row and ADR-0026 say how to look at it.
+  row and ADR-0027 say how to look at it.
 
 ## Code review
 - relais: backend, lang:rust, unix, tui
@@ -103,7 +103,7 @@ status or its claim, and `watch` lists it with a mark.
   today: a marked row is only listed.
 
 ## Phases
-- [x] Phase 1 — the count, the `watch` rows, tests, docs, ADR-0026, release
+- [x] Phase 1 — the count, the `watch` rows, tests, docs, ADR-0027, release
   note, ticket Resolution:
   `crates/greenlift-programme/src/programme/launch/record.rs`,
   `crates/greenlift-programme/src/programme/claim/store.rs`,
@@ -125,7 +125,7 @@ status or its claim, and `watch` lists it with a mark.
   `crates/greenlift/tests/programme_watch.rs`,
   `crates/greenlift/tests/slots_once.rs`,
   `docs/cli.md`, `claude-plugin/skills/programme/SKILL.md`,
-  `.adr/records/0026-a-running-session-keeps-its-place.md`,
+  `.adr/records/0027-a-running-session-keeps-its-place.md`,
   `.adr/records/HEADS.md`, `changes/count-live-unclaimed-sessions.md`,
   `docs/programmes/follow-ups/nomad-cocoa-a-session-still-running-after-its-ticket-closed.md`
 
@@ -137,7 +137,7 @@ status or its claim, and `watch` lists it with a mark.
 - 2026-12-30 — Refreshing the claim of a running session was rejected: it would
   keep a closed ticket held and change what `frontier` and the drive read.
   decided-by: agent (ADR-0080).
-- 2026-12-30 — ADR-0026 replaces `programme.host-session-cap` of ADR-0025,
+- 2026-12-30 — ADR-0027 replaces `programme.host-session-cap` of ADR-0025,
   which says the count is the live claims. decided-by: agent (ADR-0080).
 - 2026-12-30 — relais run-663d568e1e907-1f00 wrote the change and ended
   `budget_exhausted` in its last check, the full suite, after fmt, clippy and
@@ -148,6 +148,8 @@ status or its claim, and `watch` lists it with a mark.
 - 2026-12-30 — After implementation review: the `ended` line, the reason a ticket
   was not read and the `kill` hint were added to Behaviour, and a programme whose
   claims do not read gets no marked row. decided-by: agent (ADR-0080).
+- 2026-12-30 — The record was ADR-0026 until main landed another ADR-0026
+  (`programme.ended-session-restart`); renumbered at the rebase, text unchanged.
 
 ## Verification
 - Phase 1: a `capacity` test: ticket `t2` closed, no claim, a record whose pid

@@ -5,7 +5,7 @@
 //! [`greenlift_programme::programme::watch`], the resume rules in its `resume` module;
 //! this file gathers the evidence, prints the rows and acts. A launched
 //! session whose process runs and that no claim names is listed with a mark
-//! (ADR-0026) and only listed.
+//! (ADR-0027) and only listed.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
