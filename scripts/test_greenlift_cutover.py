@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The pure rules of greenlift-cutover.py, with no Mac, release or fleet: what
-counts as drained, whose a stop is, and what the plist runs. The job end to end
-is scripts/greenlift_cutover_scratch.py, run by hand on macOS."""
+counts as drained, whose a stop is, and what the plist runs; and, with fake
+binaries on a temporary home, the revert after a kill inside the install. The
+job end to end is scripts/greenlift_cutover_scratch.py, run by hand on macOS."""
 import contextlib
 import importlib.util
 import io
@@ -327,9 +328,10 @@ class KilledInTheInstall(unittest.TestCase):
             # The job stopped the fleet; in the foreign case someone replaced its stop.
             "own_stop": True,
             "before": {"grants": 1, "runs": 0}}))
-        path = patch.dict(os.environ, {"PATH": f"{fakes}{os.pathsep}{os.environ['PATH']}"})
-        path.start()
-        self.addCleanup(path.stop)
+        patched_path = patch.dict(
+            os.environ, {"PATH": f"{fakes}{os.pathsep}{os.environ['PATH']}"})
+        patched_path.start()
+        self.addCleanup(patched_path.stop)
         return mac
 
     @staticmethod
@@ -346,17 +348,22 @@ class KilledInTheInstall(unittest.TestCase):
         def attempt(argv, **options):
             done = cutover.Mac.attempt(mac, argv, **options)
             if "install" in argv and "--hooks" in argv:
+                # Killed mid-write: settings.json holds the first half of the new one.
+                settings = mac.claude / "settings.json"
+                written = settings.read_bytes()
+                settings.write_bytes(written[:len(written) // 2])
                 raise Killed()
             return done
 
         mac.attempt = attempt
         with self.assertRaises(Killed):
             job.swap()
+        return (mac.claude / "settings.json").read_bytes()
 
     def revert(self, stop_reason):
         mac = self.home(stop_reason)
-        self.kill_in_the_install(mac)
-        self.assertIn("greenlift", (mac.claude / "settings.json").read_text())
+        half = self.kill_in_the_install(mac)
+        self.assertNotEqual(half.decode(), self.BEFORE)
         # launchd starts the job again: a new process, the receipt its only memory.
         mac = cutover.Mac(mac.home, mac.bin)
         job = self.job(mac)
@@ -371,7 +378,7 @@ class KilledInTheInstall(unittest.TestCase):
         self.assertEqual(version.stdout, "relais 0.125.0\n")
         self.assertFalse((mac.bin / "greenlift").exists())
         self.assertEqual((mac.claude / "settings.json").read_text(), self.BEFORE)
-        self.assertIn("greenlift", (mac.staged / "settings.json.replaced").read_text())
+        self.assertEqual((mac.staged / "settings.json.replaced").read_bytes(), half)
         self.assertEqual(sorted(p.name for p in (mac.home / "plugins").iterdir()),
                          ["relais@relais-local"])
         return mac, self.log.read_text().splitlines()
