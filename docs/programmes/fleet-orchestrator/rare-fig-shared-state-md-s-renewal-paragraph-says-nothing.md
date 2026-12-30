@@ -31,4 +31,4 @@ that case.
 
 ## Resolution
 
-gist: shared-state.md's Renewal paragraph now says renewal stops no process and the fence stops the old session; "nothing is killed" is gone.
+gist: shared-state.md's Renewal paragraph now says renewal stops no process and the Fence paragraph says which lost sessions get SIGTERM and which are only warned; "nothing is killed" is gone.

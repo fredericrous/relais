@@ -20,12 +20,17 @@ No code change.
 
 ## Steps
 
-Reword the Renewal clause: renewal itself stops no process, and the fence
-below stops the old session once the primary answers it lost.
+Reword the Renewal clause: renewal itself stops no process, and the **Fence**
+below says which lost sessions are sent SIGTERM and which are only warned.
 
 ## Verification
 
-`grep -n "nothing is killed" docs/shared-state.md` prints nothing.
+- Expected: `grep -c "nothing is killed" docs/shared-state.md` prints 0. Actual: 0.
+- Expected: the Renewal clause names the Fence, which holds the SIGTERM, terminal-warning and unwritable-marker cases. Actual: read side by side, they agree.
+
+## Implementation review
+
+- implementation-review: approve-with-changes; 3 findings fixed (clause no longer claims every lost session is stopped; Resolution; Verification rows).
 
 ## Decision log
 
