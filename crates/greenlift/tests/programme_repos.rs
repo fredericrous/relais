@@ -205,6 +205,11 @@ fn a_ticket_that_names_a_removed_repository_starts_after_its_clone() {
     assert!(stdout.contains("launched t1"), "{stdout}{stderr}");
     assert!(stderr.contains("cloning beta"), "{stderr}");
     assert!(beta.join("README.md").exists());
+    // The list was written with its lock free: no wait is said.
+    assert!(
+        !stderr.contains("the list of repositories is in use"),
+        "{stderr}"
+    );
 }
 
 #[test]

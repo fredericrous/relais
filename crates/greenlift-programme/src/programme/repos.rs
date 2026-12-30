@@ -37,8 +37,9 @@ const PAGE_AFTER_SECS: i64 = 60 * 60;
 /// How long a writer waits for the list's lock.
 const LOCK_TRIES: u32 = 80;
 const LOCK_PAUSE: Duration = Duration::from_millis(25);
-/// The failed try after which a wait is said: a momentary collision is not.
-const LOCK_SAY_AFTER: u32 = 10;
+/// The failed try at which a wait is said, 250 ms in: a momentary collision
+/// says nothing.
+const LOCK_SAY_AT: u32 = 11;
 const PROBE_WALL: Duration = Duration::from_secs(20);
 
 /// Whether a directory name under the root is one of greenlift's own temporary
@@ -243,14 +244,14 @@ impl Repos {
             if lock.is_some() {
                 break;
             }
-            if tried == LOCK_SAY_AFTER {
+            if tried == LOCK_SAY_AT {
                 // Not `eprintln!`: it panics when stderr is closed, and a
                 // removal waits here too.
-                let _ = writeln!(
-                    std::io::stderr(),
+                let line = format!(
                     "greenlift: the list of repositories is in use; waiting up to {} s",
                     (LOCK_PAUSE * LOCK_TRIES).as_secs()
                 );
+                let _ = writeln!(io::stderr(), "{line}"); // stderr closed: nobody to tell
             }
             std::thread::sleep(LOCK_PAUSE);
         }

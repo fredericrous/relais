@@ -39,8 +39,8 @@ gist: the listing says it waits for the list's lock, and the test signals only t
 
 A waiter on the lock left nothing to observe: no file, and an `flock` holder
 cannot see who waits. So `Repos::update` now writes `greenlift: the list of
-repositories is in use; waiting up to 2 s` to stderr once, after 10 failed
-tries (250 ms). The test waits for that line instead of sleeping 500 ms, and
+repositories is in use; waiting up to 2 s` to stderr once per wait, after
+250 ms. The test waits for that line instead of sleeping 500 ms, and
 asserts it appears once; a drive with the lock free does not print it.
 
 Checks: with a 1 s delay forced before the listing's signal check, the old
@@ -48,4 +48,5 @@ test fails and the new one passes; without the line the new test fails; 20 of
 20 runs passed with 12 CPU burners on 12 CPUs (load 44).
 
 Not covered: a test that stalls for more than 1.7 s after seeing the line
-would still signal a drive that gave up the wait.
+would still signal a drive that gave up the wait. No test holds that a wait
+shorter than 250 ms says nothing: a timed one would be flaky.

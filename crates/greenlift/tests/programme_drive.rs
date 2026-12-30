@@ -4554,11 +4554,6 @@ fn a_signal_during_a_hung_origin_read_leaves(read: OriginRead, signal: libc::c_i
         "{said}"
     );
     assert!(!said.contains("repositories not listed"), "{said}");
-    // Nobody holds the list's lock: no wait is said.
-    assert!(
-        !said.contains("the list of repositories is in use"),
-        "{said}"
-    );
     assert!(!said.contains("launched "), "{said}");
     assert!(!said.contains("would launch"), "{said}");
     assert_eq!(world.launch_files(), 0, "{said}");
