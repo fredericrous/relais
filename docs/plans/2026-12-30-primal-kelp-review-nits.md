@@ -76,7 +76,7 @@ signal tests prove a recorded ask survives.
 ## Verification
 | input | expected | actual |
 |---|---|---|
-| `make check` | exit 0 | fmt and clippy passed; focused tests pass (40 + 3); `make check` not run to the end (msrv, audit, plugin have no local result); the full suite runs on the push to main, not on the pull request |
+| `make check` | exit 0 | exit 0 on the rebased tree (`make -k`, `GREENSPOTTER_VERSION='greenspotter 0.25.0'`: this host is ahead of the 0.24.0 pin) |
 | `ask_to_ship` mutated to remove the memo and `write_store()` on an interrupt | the three ship signal tests fail | 3 failed, 0 passed |
 | `merged` with the early return removed | the new probe test fails | failed: `merge-after acme/other#7: interrupted` |
 | `Real.run` and `Real.read` of a missing program | each error starts with `spawn: `; with `{e:?}` restored in either function the new unit test fails | passes; failed with `{e:?}` restored in each |
