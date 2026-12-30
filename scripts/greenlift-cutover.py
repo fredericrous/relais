@@ -409,6 +409,12 @@ class Job:
                 raise DrainTimeout(held)
             time.sleep(self.poll)
 
+    def check_wall(self, holders):
+        """`drain` judges the wall only while something holds it: a refusal it
+        does not count, such as a socket, must not loop past the wall."""
+        if time.time() >= self.record["drain_deadline"]:
+            raise DrainTimeout(holders)
+
     def signal_loop(self, signum):
         pids = self.mac.loop_pids()
         for pid in pids:
@@ -752,12 +758,19 @@ class Job:
 
 
     def restore_moved(self):
-        """Put back what `clear` moved, never over an existing path."""
+        """Put back what `clear` moved, never over an existing path. Each path is
+        tried; one that fails is recorded."""
+        failures = []
         for source, target in reversed(self.record.get("moved", [])):
             path = Path(source)
-            if Path(target).exists() and not path.exists() and not path.is_symlink():
-                path.parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(target, source)
+            try:
+                if Path(target).exists() and not path.exists() and not path.is_symlink():
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.move(target, source)
+            except OSError as failure:
+                failures.append(f"{target} -> {source}: {failure}")
+        if failures:
+            self.record["not_put_back"] = "; ".join(failures)
 
     def baseline(self):
         if "before" not in self.record:
@@ -774,8 +787,10 @@ class Job:
             self.enter("freeze")
             self.freeze(self.mac.old())
             # A tick that was running may have started a detached pass.
-            if self.mac.detached_passes():
+            late = self.mac.detached_passes()
+            if late:
                 self.thaw()
+                self.check_wall(late)
                 continue
             self.heed_cancel()
             self.baseline()
@@ -783,6 +798,7 @@ class Job:
             if self.migrate():
                 break
             self.thaw()
+            self.check_wall(["`migrate` still refuses; see the log"])
             self.record["phase"] = "drain"
             time.sleep(self.poll)
         self.swap()
@@ -818,6 +834,8 @@ class Job:
             summary += (f". The state directory is {state}; {mac.old()} "
                         f"{'is still the new binary' if self.old_binary_is_new() else 'is the old binary'}; "
                         f"set aside: {moved}")
+        if self.record.get("not_put_back"):
+            summary += f"; still set aside: {self.record['not_put_back']}"
         if self.record.get("stop_not_lifted"):
             summary += "; the orchestrator's stop could not be lifted"
             after = f"{mac.old()} orchestrator start"
@@ -839,7 +857,7 @@ class Job:
         except Interrupted:
             raise
         except Exception as again:  # whatever broke, the receipt must say so
-            traceback.print_exc()
+            say(traceback.format_exc().rstrip())
             # A stopped fleet is safer than one split over two states.
             self.thaw()
             return self.finish("revert_failed", f"{self.record['failure']}; revert: {type(again).__name__}: {again}")
@@ -847,10 +865,7 @@ class Job:
 
     def give_up(self, outcome, error=None, holders=None):
         """An end with nothing migrated or swapped."""
-        try:
-            self.restore_moved()
-        except OSError as failure:  # the receipt lists what is still aside
-            self.record["not_put_back"] = str(failure)
+        self.restore_moved()
         self.thaw()
         try:
             self.lift(self.mac.old())
@@ -895,7 +910,7 @@ class Job:
         except Interrupted:
             raise
         except Exception as error:  # whatever broke, no switch is left half done
-            traceback.print_exc()
+            say(traceback.format_exc().rstrip())
             self.end_failed(f"{type(error).__name__}: {error}")
         return self.exit_code()
 
@@ -983,6 +998,37 @@ def refuse_overrides():
         raise Failed(f"unset {', '.join(found)}: the job runs on the default locations")
 
 
+def load_agent(mac, plist):
+    """Write and bootstrap the launchd agent, or leave nothing armed."""
+    launchctl = os.environ.get("GREENLIFT_LAUNCHCTL", "launchctl")
+    unload = [launchctl, "bootout", f"gui/{os.getuid()}/{LABEL}"]
+    try:
+        mac.plist.parent.mkdir(parents=True, exist_ok=True)
+        write_atomic(mac.plist, plist, 0o644)
+        mac.run(unload, check=False)
+        mac.run([launchctl, "bootstrap", f"gui/{os.getuid()}", mac.plist])
+    except BaseException:  # Ctrl-C too: a loaded or login-loaded job would switch
+        # The files first: `bootout` can itself fail, and works by label.
+        mac.plist.unlink(missing_ok=True)
+        (mac.dir / "job.json").unlink(missing_ok=True)
+        with contextlib.suppress(Failed):
+            mac.run(unload, check=False)
+        lift_abandoned_stop(mac)
+        raise
+
+
+def lift_abandoned_stop(mac):
+    """A job unloaded just after it started may have stopped the orchestrator."""
+    try:
+        record = json.loads(mac.receipt.read_text())
+        ours = record.get("own_stop") and is_our_stop(mac.stop_file().read_text())
+    except (OSError, ValueError):
+        return
+    if ours:
+        with contextlib.suppress(Failed):
+            mac.run([mac.old(), "orchestrator", "start"])
+
+
 def arm(mac, version, source):
     if os.environ.get("CLAUDECODE") or not sys.stdin.isatty():
         raise Failed("arming is the person's: run it from a terminal outside any Claude session")
@@ -1026,19 +1072,7 @@ def arm(mac, version, source):
     extra = {}
     if mac.bin != Path("/usr/local/bin"):
         extra["GREENLIFT_CUTOVER_BIN_DIR"] = str(mac.bin)
-    launchctl = os.environ.get("GREENLIFT_LAUNCHCTL", "launchctl")
-    unload = [launchctl, "bootout", f"gui/{os.getuid()}/{LABEL}"]
-    try:
-        mac.plist.parent.mkdir(parents=True, exist_ok=True)
-        write_atomic(mac.plist, render_plist(PYTHON, script, mac.home,
-                                             os.environ["PATH"], extra), 0o644)
-        mac.run(unload, check=False)
-        mac.run([launchctl, "bootstrap", f"gui/{os.getuid()}", mac.plist])
-    except BaseException:  # Ctrl-C too: a loaded or login-loaded job would switch
-        mac.run(unload, check=False)
-        mac.plist.unlink(missing_ok=True)
-        (mac.dir / "job.json").unlink(missing_ok=True)
-        raise
+    load_agent(mac, render_plist(PYTHON, script, mac.home, os.environ["PATH"], extra))
     say(f"armed: the job is running and drains for at most 12 hours.\n"
           f"  record: {mac.receipt}\n"
           f"  log:    tail -f {mac.dir / 'job.log'}\n"
@@ -1128,7 +1162,8 @@ def main(argv=None):
         say(f"greenlift-cutover: {type(error).__name__}: {error}")
         return 3
     except KeyboardInterrupt:
-        said = {"arm": "nothing armed",
+        armed = args.command == "arm" and mac.plist.exists()
+        said = {"arm": "armed: run `cancel` to stop it" if armed else "nothing armed",
                 "cancel": "the job may still be armed or cancelling: read receipt.json"}
         say(f"greenlift-cutover: interrupted; {said.get(args.command, 'see receipt.json')}")
         return 130

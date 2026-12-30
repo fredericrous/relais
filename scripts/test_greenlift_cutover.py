@@ -122,6 +122,40 @@ class Ends(unittest.TestCase):
         self.assertEqual(job.record["outcome"], "drain_timeout")
         self.assertTrue(job.record["next"].endswith("orchestrator start"))
 
+    def test_the_wall_holds_when_migrate_keeps_refusing(self):
+        job = self.job("drain", drain_deadline=0)
+        job.lift = lambda _binary: None
+        job.stop = job.freeze = job.baseline = job.clear = lambda *_args: None
+        job.drain = lambda: None
+        job.mac.detached_passes = lambda: []
+        job.migrate = lambda: False
+        job.run()
+        self.assertEqual(job.record["outcome"], "drain_timeout")
+
+    def test_a_path_that_cannot_go_back_is_named(self):
+        job = self.job("drain")
+        job.lift = lambda _binary: None
+        aside = job.mac.home / "aside"
+        aside.write_text("x")
+        blocked = job.mac.home / "file"
+        blocked.write_text("")
+        job.record["moved"] = [[str(blocked / "gone"), str(aside)]]
+        job.give_up("cancelled")
+        self.assertIn(str(aside), job.record["summary"])
+
+    def test_an_interrupted_bootstrap_leaves_nothing_armed(self):
+        job = self.job("stop")
+        mac = job.mac
+
+        def interrupted(argv, **_kwargs):
+            if "bootstrap" in argv:
+                raise KeyboardInterrupt
+
+        mac.run = interrupted
+        with self.assertRaises(KeyboardInterrupt):
+            cutover.load_agent(mac, b"plist")
+        self.assertFalse(mac.plist.exists() or (mac.dir / "job.json").exists())
+
     def test_a_finished_job_keeps_its_exit_code(self):
         job = self.job("revert")
         job.record["outcome"] = "revert_failed"
