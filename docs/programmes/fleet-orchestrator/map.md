@@ -346,8 +346,7 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   [honest-angel](honest-angel-a-retaken-ticket-s-old-worktree-takes-in-the-pus.md),
   [murky-hearth](murky-hearth-a-takeover-whose-launch-fails-is-retried-at-the.md),
   [shrewd-spruce](shrewd-spruce-a-timed-out-takeover-claim-still-names-the-node.md),
-  [sheer-grove](sheer-grove-the-old-node-says-report-refused-and-lease-lost.md) and
-  [creamy-stone](creamy-stone-prune-the-probe-rows-rural-nectar-left-on-the-pr.md))),
+  [sheer-grove](sheer-grove-the-old-node-says-report-refused-and-lease-lost.md))),
   [steep-quail](steep-quail-an-ended-session-is-folded-once-by-either-tick.md) and
   [icy-deer](icy-deer-one-kill-switch-and-one-spend-ceiling-for-both-t.md)
   (closed; one switch and one ceiling for nodes sharing a primary)),
@@ -507,3 +506,4 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
 
 2026-12-30: folded glad-cloud (greenlift PR #1719, merged as 6db65724; the ticket on origin/main reads closed). `Repos::refresh` answers `Listing::Written | Interrupted`; after a signal, a fetch or a listing that failed by itself is still named and no queued fetch starts; `fetch_origin`'s comment and SPEC §31 say which commands stop git when only greenlift's pid is signalled. Neither relais run is acceptance (`run-663d4a4660fa1-8912`'s `accepted_by_person` is a wrong record, already filed as follow-up [wary-goblin](../follow-ups/wary-goblin-decide-salvaged-refuses-a-commit-that-does-not-e.md)). Filed from its leftovers, afk: [sure-lark](sure-lark-the-sigint-listing-test-waits-on-the-lock-not-50.md) (the SIGINT listing test waits a fixed 500 ms; the backend reviewer's unfixed low finding) and [hale-stag](hale-stag-a-terminal-ctrl-c-during-an-ssh-fetch-is-not-nam.md) (a terminal Ctrl-C during an ssh fetch may be named failed; unchecked in its Resolution). Nothing in Not yet specified or Out of scope changed.
 >
+2026-12-30: folded creamy-stone (greenlift PR #1722, merged as 0a5a82e060; the ticket on origin/main reads closed). The four released probe ticket rows under `probe:rural-nectar`, their four fleet rows and the two probe beats `probe-a` and `probe-b` are gone from the deployed primary; the other 33 lease rows and 3 fleet rows hashed the same before and after. The 193 audit rows naming the probe stay as history. Leftovers: none. Removed its entry from the rural-nectar leftovers in Not yet specified. Nothing in Out of scope changed.
