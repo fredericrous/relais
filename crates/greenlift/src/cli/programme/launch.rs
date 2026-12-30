@@ -1915,6 +1915,43 @@ mod tests {
         assert!(!missing(&temp), "the plan names the ticket");
     }
 
+    #[test]
+    fn the_earlier_answer_is_the_newest_one_that_answered() {
+        let launches = greenlift_core::test_support::temp_dir("earlier-result");
+        let id = |last: char| format!("00000000-0000-4000-8000-00000000000{last}");
+        let write = |last: char, at: i64, answer: &str| {
+            let session = id(last);
+            let launched = LaunchRecord {
+                launched_at: at,
+                ..beat_record(&session)
+            };
+            record::write(&launches, &launched).expect("record");
+            std::fs::write(record::result_path(&launches, &session), answer).expect("result");
+        };
+        let answered = |last: char| {
+            serde_json::json!({"type": "result", "is_error": false,
+                "session_id": id(last), "result": "HELD x"})
+            .to_string()
+        };
+        write('a', 1, &answered('a'));
+        write('b', 2, &answered('b'));
+        write('c', 3, "");
+        write('d', 4, &answered('d'));
+        let launched = beat_record(&id('d'));
+        let earlier = |ticket: &str, session: &str| {
+            earlier_result(
+                &launches,
+                &launched.repo_key,
+                &launched.slug,
+                ticket,
+                session,
+            )
+        };
+        let newest = record::result_path(&launches, &id('b'));
+        assert_eq!(earlier(&launched.ticket, &id('d')), Some(newest));
+        assert_eq!(earlier("another", &id('d')), None);
+    }
+
     fn beat_record(session: &str) -> LaunchRecord {
         LaunchRecord {
             version: RECORD_VERSION,

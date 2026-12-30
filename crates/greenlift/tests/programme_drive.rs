@@ -5670,8 +5670,8 @@ fn crashed_world(tag: &str) -> (World, String) {
     let (session, _) = world.briefs("t3").remove(0);
     std::fs::write(world.out.join(format!("end-{session}")), "").expect("end");
     // Its whole answer is on disk, so a test may rewrite it.
-    let result = world.state.join("launches").join(format!("{session}.json"));
-    while !std::fs::read_to_string(&result).is_ok_and(|said| said.ends_with("}\n")) {
+    let result_file = world.state.join("launches").join(format!("{session}.json"));
+    while !std::fs::read_to_string(&result_file).is_ok_and(|said| said.ends_with("}\n")) {
         assert!(Instant::now() < deadline, "t3 did not end");
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -5692,8 +5692,8 @@ fn end_the_rest(world: &World) {
 fn a_full_host_only_delays_a_crashed_ticket_and_says_it_once() {
     let (world, first) = crashed_world("s-full");
     // An empty result file: a crash that answered nothing.
-    let result = world.state.join("launches").join(format!("{first}.json"));
-    std::fs::write(&result, "").expect("emptied");
+    let result_file = world.state.join("launches").join(format!("{first}.json"));
+    std::fs::write(&result_file, "").expect("emptied");
     let mut said = world.pass_with(&[], &ONE_PLACE);
     said.push_str(&world.pass_with(&[], &ONE_PLACE));
     assert!(!said.contains("launched t3"), "{said}");
@@ -5722,4 +5722,17 @@ fn a_branch_merged_while_the_ticket_waited_is_judged() {
     let later = world.pass_with(&[], &[]);
     assert!(later.contains("event ended t3"), "{later}");
     assert!(!later.contains("launched t3"), "{later}");
+}
+
+#[test]
+fn a_restart_decided_after_the_hold_was_recorded_is_still_said() {
+    let (world, _) = crashed_world("s-later");
+    world.pass_with(&[], &ONE_PLACE);
+    // As a pass that recorded the hold and could not salvage leaves it.
+    edit_store(&world, |store| {
+        let record = &mut store["holds"]["t3"]["records"][0];
+        record.as_object_mut().expect("record").remove("salvaged");
+    });
+    let said = world.pass_with(&[], &ONE_PLACE);
+    assert!(said.contains("salvage t3:"), "{said}");
 }

@@ -201,17 +201,9 @@ impl Pass<'_> {
                     if answer.as_deref().is_some_and(holds::handed_off) {
                         self.note_uncounted(&row.ticket, &event.key, detail);
                     } else {
-                        let newly = self.note_hold(&row.ticket, &event.key, said, detail);
+                        self.note_hold(&row.ticket, &event.key, said, detail);
                         // The 25th cut-off launch in a row is judged.
-                        let restarted = if cut_off {
-                            None
-                        } else {
-                            self.salvage(row, answer.as_deref())
-                        };
-                        if let Some(reason) = restarted {
-                            if newly {
-                                self.say_salvaged(&row.ticket, &row.session, &reason);
-                            }
+                        if !cut_off && self.salvage(row, answer.as_deref()) {
                             continue;
                         }
                     }

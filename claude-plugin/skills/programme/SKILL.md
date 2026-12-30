@@ -405,7 +405,8 @@ One pass, under the programme's drive lock (a busy lock skips the pass):
 - a ticket whose newest Mac launch ended held (or with no report) and left an
   unmerged `prog/` branch starts again by itself, once, first in the order and
   with no model run (`salvage <id>: …`, ADR-0026): the brief names the earlier
-  session's answer. A `HELD` that names the person, sudo, a secret, a physical
+  session's answer. A session stopped by a signal restarts too: a `held:` line
+  on the ticket keeps it stopped. A `HELD` that names the person, sudo, a secret, a physical
   step, a wait, a rework or a preview, a bare `HELD`, a size handoff, a second
   counted hold and a ticket the map keeps back are judged by an event run
   instead, and stay out of the frontier until released. On a map the tick drives, release it

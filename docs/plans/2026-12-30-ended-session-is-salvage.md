@@ -127,6 +127,8 @@ rewritten to say which start again by themselves.
   blocker that comes after it (Codex, high).
 - 2026-12-30 — a size handoff and a `HELD wait` stay judged, because neither
   counts as a hold, so nothing would bound their restarts.
+- 2026-12-30 — the hold record carries `salvaged`, because a pass that recorded
+  the hold but could not salvage would leave a later restart unsaid (review).
 
 ## Verification
 
