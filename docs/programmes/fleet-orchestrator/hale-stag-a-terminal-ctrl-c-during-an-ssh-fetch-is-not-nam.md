@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenlift"]
 +++
@@ -34,16 +34,14 @@ signal, as interrupted; keep a fetch that failed by itself named.
 A test under a pty that sends SIGINT to the group during an ssh fetch, and
 the drive's stderr carries only the `interrupted` line for it.
 
-## Handoff
+## Resolution
 
-2026-12-30, held: relais run-663e0005127fe-722d ended `blocked`
-(`admission_wait_exhausted`), so nothing was accepted by it.
+gist: a tty Ctrl-C during an ssh fetch is not named failed; a pty test holds it
 
-- Done: the defect did not reproduce (git dies of its own SIGINT), and the
-  guard test is committed on this branch. The plan
-  `docs/plans/2026-12-30-terminal-ctrl-c-ssh-fetch.md` holds the observed
-  results.
-- Reviewed: every F4b seat approves (the plan's Implementation review).
-- Next: write `## Resolution` with `status = "closed"`, open the pull request,
-  merge on green, then check that the test passed in main's Linux CI job.
-
+The suspected defect did not reproduce on Darwin (git 2.56.1, OpenSSH 10.2p1):
+in 1000 runs under a pseudo-terminal git ended by SIGINT, never exit 128. So
+`fetch.rs` is unchanged. The test `terminal_ctrl_c_*` in
+`crates/greenlift/tests/programme_drive.rs` types `^C` during an ssh fetch and
+asserts that only the `interrupted` line follows it. Rerun on 2026-12-31 after a
+rebase onto the second-interrupt work: 20 of 20 passed, and the whole file 126
+of 126. Plan: `docs/plans/2026-12-30-terminal-ctrl-c-ssh-fetch.md`.

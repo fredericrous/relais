@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/hale-stag-a-terminal-ctrl-c-during-an-ssh-fetch-is-not-nam
 repos: [relais]
 adrs: []
@@ -87,7 +87,7 @@ Unchanged. One new test in `crates/greenlift/tests/programme_drive.rs`:
 
 ## Phases
 
-- [ ] Phase 1 — the pty test in `crates/greenlift/tests/programme_drive.rs`;
+- [x] Phase 1 — the pty test in `crates/greenlift/tests/programme_drive.rs`;
   the ticket's Resolution in
   `docs/programmes/fleet-orchestrator/hale-stag-a-terminal-ctrl-c-during-an-ssh-fetch-is-not-nam.md`.
 
@@ -108,6 +108,8 @@ Unchanged. One new test in `crates/greenlift/tests/programme_drive.rs`:
 - `programme_drive` whole, `cargo clippy --workspace --all-targets -- -D
   warnings`, `cargo fmt --check` and `make lint-windows`: exit 0.
 - Linux: not run.
+- 2026-12-31, rebased onto 1eef19199e: `terminal_ctrl_c` 20 runs of 20 passed;
+  `programme_drive` whole, 126 passed.
 - After the review fixes: 50 runs of 50 passed at host load 17 to 25, about
   1.6 s each against limits of 5 to 10 s; clippy exit 0.
 - relais run-663e0005127fe-722d (sonnet): blocked, `admission_wait_exhausted`;
