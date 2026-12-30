@@ -75,9 +75,16 @@ signal tests prove a recorded ask survives.
 ## Verification
 | input | expected | actual |
 |---|---|---|
-| `make check` | exit 0 | |
-| `ask_to_ship` mutated to remove the memo and `write_store()` on an interrupt | the three ship signal tests fail | |
-| `merged` with the early return removed | the new probe test fails | |
-| `Real.run` and `Real.read` of a missing program | each error starts with `spawn: `; with `{e:?}` restored in either function the new unit test fails | |
+| `make check` | exit 0 | not run to the end: see Handoff |
+| `ask_to_ship` mutated to remove the memo and `write_store()` on an interrupt | the three ship signal tests fail | 3 failed, 0 passed |
+| `merged` with the early return removed | the new probe test fails | failed: `merge-after acme/other#7: interrupted` |
+| `Real.run` and `Real.read` of a missing program | each error starts with `spawn: `; with `{e:?}` restored in either function the new unit test fails | passes; failed with `{e:?}` restored in each |
+
+## Handoff
+2026-12-30. Phase 1 is committed. relais run `run-663e040826786-e312` ended
+`budget_exhausted` (wall clock; its check waited for a host slot), so the
+ticket is held. Focused tests pass (56 in `greenlift-programme`, 3 ship signal
+tests) and `cargo fmt --check` is clean. Not done: `make check`, the
+implementation review, the ticket's Resolution, the pull request, the merge.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=e7e6c35c58ec -->
