@@ -530,7 +530,7 @@ fn assert_host_full(world: &World, out: &Output, sessions: u32, cap: u32) {
     assert_eq!(facts["stopped"], "host_full", "{facts}");
     assert_eq!(facts["sessions"], sessions, "{facts}");
     assert_eq!(facts["cap"], cap, "{facts}");
-    let reason = format!("host full ({sessions} of {cap}); see greenlift programme holders");
+    let reason = format!("host full ({sessions} of {cap}); see greenlift programme watch --all");
     assert_eq!(facts["reason"], reason.as_str(), "{facts}");
     assert!(
         text(&out.stderr).contains("next: greenlift programme relaunch p t2 --dir "),

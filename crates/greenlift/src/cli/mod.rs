@@ -1214,7 +1214,13 @@ pub(crate) enum ProgrammeCommand {
     /// still `dead` when read again, as SessionEnd would (in every programme
     /// the session holds), one line each on stderr. `--all` reads every
     /// programme the claim store holds instead of one, each row led by its
-    /// programme's slug (`programme` in JSON). `--resume` resumes a `dead`
+    /// programme's slug (`programme` in JSON). A launched session whose
+    /// process runs and that no live `work` claim names is listed too, `alive`
+    /// or `silent`: it takes a host place. The last text field is `ticket
+    /// closed` or `no claim` on such a row and `-` on any other; JSON has
+    /// `mark` (`ticket_closed` or `no_claim`) on such a row only. It is only
+    /// listed, never freed or resumed. A listing names on stderr each one, and
+    /// each launch record it could not read. `--resume` resumes a `dead`
     /// driver with `claude -p --resume <session>`, at most once per 10 min
     /// and 3 times in 24 h, unless `<state>/watch/no-resume/<session>`
     /// exists. Each action of `--end-dead` or `--resume` is also a line of
@@ -1250,7 +1256,9 @@ pub(crate) enum ProgrammeCommand {
     /// One count covers the host: at most the slot cap (greengate's sizing,
     /// read from the slot directory greenlift's heavy commands queue on) plus a
     /// headroom of ticket sessions, counted as the live `work` claims of
-    /// every programme, those of ended sessions left out. The headroom is 2,
+    /// every programme, those of ended sessions left out, plus each launched
+    /// session whose process still runs and that no counted claim names. The
+    /// headroom is 2,
     /// unless machine.toml `[drive] session_headroom` or the environment's
     /// GREENLIFT_DRIVE_SESSION_HEADROOM, which wins, sets it. A standing map also leaves room for the
     /// ticket maps' demand; `--bumped` does not. No place is free while the

@@ -78,6 +78,43 @@ impl State {
     }
 }
 
+/// Why a listed session holds a host place with no claim.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mark {
+    /// Its ticket reads closed on origin.
+    TicketClosed,
+    /// Its ticket does not read closed, or could not be read.
+    NoClaim,
+}
+
+impl Mark {
+    /// The `mark` of a JSON row.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::TicketClosed => "ticket_closed",
+            Self::NoClaim => "no_claim",
+        }
+    }
+
+    /// The last field of a text row.
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::TicketClosed => "ticket closed",
+            Self::NoClaim => "no claim",
+        }
+    }
+}
+
+/// What a session whose recorded process runs, and that no claim names, is
+/// now: by its transcript's age alone. [`judge`] would read it as `ended`.
+pub fn running_state(transcript_at: Option<i64>, now: i64) -> State {
+    if transcript_at.is_some_and(|at| now - at > SILENT_AFTER_SECS) {
+        State::Silent
+    } else {
+        State::Alive
+    }
+}
+
 /// A session the programme's claims name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Watched {

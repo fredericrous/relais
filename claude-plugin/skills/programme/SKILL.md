@@ -358,12 +358,15 @@ One pass, under the programme's drive lock (a busy lock skips the pass):
   launchd tick reads the variable only after `greenlift install --watcher
   --write`. Cluster starts and hand `launch` and `relaunch` are not gated;
 - every start on the Mac asks the host cap (ADR-0024): this walk, `greenlift programme
-  relaunch` and a hand `greenlift programme launch` count the same live claims and
+  relaunch` and a hand `greenlift programme launch` count the same places and
   read the same load gate. With no place the two commands start nothing, exit 3
   and say `host_full`, `load_high` or `starts_busy`. An event run refused this
   way ends with `HELD wait: no host place`; the next pass releases its ticket,
   and the walk starts it when a place is free, with no further model run and no
-  page. `greenlift slots` shows the count (`ticket sessions: 4 of 5 running`);
+  page. `greenlift slots` shows the count (`ticket sessions: 4 of 5 running`).
+  A launched session takes a place while its process lives, claim or not
+  (ADR-0026): `greenlift programme watch --all` lists one with no claim,
+  marked `ticket closed` or `no claim`, and only a person ends it;
 - a ready ticket takes a cluster seat before a Mac place (ADR-0025) when the
   machine settings hold a `[drive.cluster.<repo>]` launcher for the map's
   repository and `[resources] cluster_seats`, the ticket names no other

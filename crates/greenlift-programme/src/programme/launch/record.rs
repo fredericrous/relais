@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use super::{read_result, result_object, Report};
+use crate::programme::claim::HostLaunches;
 
 /// The record's format version.
 pub const RECORD_VERSION: u32 = 1;
@@ -500,13 +501,29 @@ pub fn read_cluster_records(launches: &Path) -> io::Result<Vec<LaunchRecord>> {
         .collect())
 }
 
-/// The sessions of [`read_cluster_records`]: those the host's counts leave
-/// out.
-pub fn read_cluster_sessions(launches: &Path) -> io::Result<std::collections::BTreeSet<String>> {
-    Ok(read_cluster_records(launches)?
-        .into_iter()
-        .map(|record| record.session)
-        .collect())
+/// Whether `record`'s session runs on this host now: not in a cluster
+/// actor, no exit status written, and its recorded pid still that process.
+/// A record with no pid (written before the spawn) does not: its claim
+/// stands for it.
+pub fn runs_here(launches: &Path, record: &LaunchRecord, now: i64) -> bool {
+    !record.cluster
+        && read_exit(&exit_path(launches, &record.session)).is_none()
+        && pid_runs(record, now).unwrap_or(false)
+}
+
+/// What the host's count takes from the records under `launches`, read once,
+/// and one line per record file that was not read.
+pub fn read_host_launches(launches: &Path, now: i64) -> io::Result<(HostLaunches, Vec<String>)> {
+    let read = read_all(launches)?;
+    let mut host = HostLaunches::default();
+    for record in read.records {
+        if runs_here(launches, &record, now) {
+            host.running.insert(record.session);
+        } else if record.cluster {
+            host.in_cluster.insert(record.session);
+        }
+    }
+    Ok((host, read.skipped))
 }
 
 fn read_all_records(launches: &Path) -> io::Result<Vec<LaunchRecord>> {

@@ -101,7 +101,7 @@ status or its claim, and `watch` lists it with a mark.
   today: a marked row is only listed.
 
 ## Phases
-- [ ] Phase 1 — the count, the `watch` rows, tests, docs, ADR-0026, release
+- [x] Phase 1 — the count, the `watch` rows, tests, docs, ADR-0026, release
   note, ticket Resolution:
   `crates/greenlift-programme/src/programme/launch/record.rs`,
   `crates/greenlift-programme/src/programme/claim/store.rs`,
@@ -136,6 +136,12 @@ status or its claim, and `watch` lists it with a mark.
   decided-by: agent (ADR-0080).
 - 2026-12-30 — ADR-0026 replaces `programme.host-session-cap` of ADR-0025,
   which says the count is the live claims. decided-by: agent (ADR-0080).
+- 2026-12-30 — relais run-663d568e1e907-1f00 wrote the change and ended
+  `budget_exhausted` in its last check, the full suite, after fmt, clippy and
+  the module checks passed. Its candidate was applied by hand, with three
+  additions: the checkout of a ticket is looked up by its recorded name first,
+  the `docs/cli.md` section moved out of the `slots` list, and
+  `features/watch-host-slots.md` and `features/work-programme-tickets.md`.
 
 ## Verification
 - Phase 1: a `capacity` test: ticket `t2` closed, no claim, a record whose pid
@@ -158,5 +164,20 @@ status or its claim, and `watch` lists it with a mark.
   real state → the sessions match the `claude -p` ticket processes `pgrep -fl`
   shows, resumed ones without a claim excepted.
 - Clippy on both crates, `-D warnings`.
+
+Observed, 2026-12-30:
+- `cargo test -p greenlift --test programme_watch --test programme_capacity
+  --test programme_launch --test programme_relaunch --test slots_once` → all
+  pass, the new cases included (count 1 / 1 / 0 / 0; exit 3 naming `watch
+  --all`; `ticket closed`, `no claim`, `silent`; bad record 0 against 1).
+- `cargo test -p greenlift-programme --lib` → pass, with
+  `a_running_session_takes_one_place_with_or_without_a_counted_claim`.
+- Real state, built binary: `slots --once` → 4 of 5; the 4 `ticket` rows of
+  `watch --all` are the 4 running `claude -p` ticket processes; every row has 7
+  fields.
+- The incident replayed on a copy of the real state with one running
+  session's claim deleted: relais 0.125 counts 3, the built binary 4, and `watch
+  --all` lists the session as `no claim`, or `ticket closed` with its record on
+  a closed ticket.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=9568401cbb0d -->

@@ -142,7 +142,7 @@ pub fn load_shut_reason(shut: LoadShut) -> String {
 
 /// Why a host at its cap starts nothing.
 pub fn host_full_reason(sessions: u32, cap: u32) -> String {
-    format!("host full ({sessions} of {cap}); see greenlift programme holders")
+    format!("host full ({sessions} of {cap}); see greenlift programme watch --all")
 }
 
 /// What the load test of the host slots answered.

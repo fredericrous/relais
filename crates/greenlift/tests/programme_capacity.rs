@@ -1024,3 +1024,61 @@ impl Drop for StopOnDrop<'_> {
         self.0.store(true, Ordering::Relaxed);
     }
 }
+
+/// A local launch record of `session` on the closed ticket `t1`, its session
+/// process `pid` with no start token, and an empty `.exit`.
+fn running_record(world: &World, session: &str, pid: u32, cluster: bool) {
+    let common = std::fs::canonicalize(world.root.join("alpha/.git")).expect("git dir");
+    let launches = record::launches_dir(&world.root.join("state"));
+    let launched_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_secs();
+    record::write(
+        &launches,
+        &record::LaunchRecord {
+            version: record::RECORD_VERSION,
+            repo: "alpha".into(),
+            repo_key: repo_key(&common),
+            slug: "p".into(),
+            ticket: "t1".into(),
+            session: session.into(),
+            driver: "d".into(),
+            pid: Some(pid),
+            started: None,
+            launcher_pid: None,
+            launched_at: i64::try_from(launched_at).expect("fits"),
+            actor: false,
+            resume: None,
+            heartbeat: None,
+            claimed_at: None,
+            cluster,
+            charged: Vec::new(),
+            by_tick: false,
+        },
+    )
+    .expect("record");
+    std::fs::write(record::exit_path(&launches, session), "").expect("exit");
+}
+
+#[test]
+fn a_running_session_without_a_claim_takes_a_host_place_until_it_ends() {
+    let world = World::new("unclaimed");
+    let mut child = start(Command::new("sleep").arg("300"));
+    let exit = record::exit_path(&record::launches_dir(&world.root.join("state")), ACTOR);
+    let sessions = || world.capacity_json().0["host"]["sessions"].clone();
+    running_record(&world, ACTOR, child.id(), true);
+    assert_eq!(sessions(), 0, "a cluster actor");
+    running_record(&world, ACTOR, child.id(), false);
+    assert_eq!(sessions(), 1, "its ticket is closed and nothing claims it");
+    world.claim("t2", ACTOR);
+    assert_eq!(sessions(), 1, "counted through its claim, once");
+    std::fs::remove_dir_all(world.root.join("state/claims")).expect("drop the claim");
+    std::fs::write(&exit, "0\n").expect("exit status");
+    assert_eq!(sessions(), 0, "it wrote its exit status");
+    std::fs::write(&exit, "").expect("empty exit");
+    assert_eq!(sessions(), 1);
+    child.kill().expect("kill the test's own sleep");
+    child.wait().expect("reap");
+    assert_eq!(sessions(), 0, "its process is gone");
+}

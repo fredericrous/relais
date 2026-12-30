@@ -3,17 +3,25 @@
 //! ended; with `--end-dead` the dead ones' claims freed, and with `--resume`
 //! a dead driver resumed. The judgement lives in
 //! [`greenlift_programme::programme::watch`], the resume rules in its `resume` module;
-//! this file gathers the evidence, prints the rows and acts.
+//! this file gathers the evidence, prints the rows and acts. A launched
+//! session whose process runs and that no claim names is listed with a mark
+//! (ADR-0026) and only listed.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use greenlift_programme::programme::claim;
+use greenlift_programme::programme::gitgate::Gate;
 use greenlift_programme::programme::launch::printable;
 use greenlift_programme::programme::launch::record as launch_record;
 use greenlift_programme::programme::launch::ClaudeCode;
+use greenlift_programme::programme::load;
 use greenlift_programme::programme::orchestrator::Stop;
+use greenlift_programme::programme::repos::Repos;
 use greenlift_programme::programme::watch::resume::{self as rules, Action};
-use greenlift_programme::programme::watch::{self, Evidence, RegistryAnswer, Role, State, Watched};
+use greenlift_programme::programme::watch::{
+    self, Evidence, Mark, RegistryAnswer, Role, State, Watched,
+};
 use serde_json::{json, Value};
 
 use super::{
@@ -52,25 +60,58 @@ struct Host {
     transcripts: std::cell::OnceCell<watch::Transcripts>,
     /// Sessions whose launch record says a cluster actor runs them.
     actors: std::collections::BTreeMap<String, Option<String>>,
+    /// Every launch record that read.
+    records: Vec<launch_record::LaunchRecord>,
+}
+
+/// Whether a watch only lists, or also frees and resumes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pass {
+    Listing,
+    Acting,
+}
+
+fn records_error(cause: std::io::Error) -> CliError {
+    CliError::Operational {
+        operation: "programme watch: the launch records",
+        cause: Box::new(cause),
+    }
 }
 
 impl Host {
-    fn locate() -> Result<Self, CliError> {
+    /// A record that does not read stops an acting watch: a session read as
+    /// no actor would be judged dead and freed. A listing skips it and says
+    /// so.
+    fn locate(pass: Pass) -> Result<Self, CliError> {
         let state = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
-        // Unreadable launch records stop the watch: a session read as no
-        // actor would be judged dead and freed.
-        let actors =
-            launch_record::read_actors(&launch_record::launches_dir(&state)).map_err(|cause| {
-                CliError::Operational {
-                    operation: "programme watch: the launch records",
-                    cause: Box::new(cause),
+        let launches = launch_record::launches_dir(&state);
+        let strict = match pass {
+            Pass::Acting => Some(launch_record::read_actors(&launches).map_err(records_error)?),
+            Pass::Listing => None,
+        };
+        let read = launch_record::read_all(&launches).map_err(records_error)?;
+        for why in &read.skipped {
+            let consequence = match pass {
+                Pass::Listing => {
+                    "; its session's row may be wrong, and --end-dead and --resume refuse until it reads"
                 }
-            })?;
+                Pass::Acting => "",
+            };
+            eprintln!("greenlift: warning: launch record not read: {why}{consequence}");
+        }
+        let actors = strict.unwrap_or_else(|| {
+            read.records
+                .iter()
+                .filter(|record| record.actor)
+                .map(|record| (record.session.clone(), record.resume.clone()))
+                .collect()
+        });
         Ok(Self {
             registry: watch::registry_dir(),
             projects: greenlift_core::paths::claude_projects_dir().ok(),
             transcripts: std::cell::OnceCell::new(),
             actors,
+            records: read.records,
         })
     }
 
@@ -129,6 +170,8 @@ struct Row {
     resume: Option<String>,
     /// What the session's own hooks last wrote, when it still holds.
     hook: Option<watch::Marker>,
+    /// Set on a running session that no claim names: it is only listed.
+    mark: Option<Mark>,
 }
 
 fn observe(host: &Host, store: &claim::Store, watched: Watched, now: i64) -> Row {
@@ -144,7 +187,163 @@ fn observe(host: &Host, store: &claim::Store, watched: Watched, now: i64) -> Row
         actor: evidence.actor,
         resume: host.actors.get(&watched.session).cloned().flatten(),
         hook: evidence.hook,
+        mark: None,
         watched,
+    }
+}
+
+/// The row of a running session that no claim names, from its launch record.
+fn observe_unclaimed(
+    host: &Host,
+    record: &launch_record::LaunchRecord,
+    mark: Mark,
+    now: i64,
+) -> Row {
+    let transcript_at = host
+        .transcript(&record.session)
+        .and_then(|main| watch::transcript_mtime(&main));
+    Row {
+        state: watch::running_state(transcript_at, now),
+        silent_min: transcript_at.map(|at| (now - at).max(0) / 60),
+        pid: record.pid,
+        actor: host.actors.contains_key(&record.session),
+        resume: record.resume.clone(),
+        hook: greenlift_core::paths::state_dir().ok().and_then(|state| {
+            session_state::marker(&state, &record.session, greenlift_core::procs::alive)
+        }),
+        mark: Some(mark),
+        watched: Watched {
+            session: record.session.clone(),
+            role: Role::Ticket,
+            tickets: vec![record.ticket.clone()],
+            last_claim_at: None,
+        },
+    }
+}
+
+/// The checkouts a record's ticket may be read in: the asked programme's own
+/// first, then those of `orchestrator/repos.json` that are on disk.
+fn known_checkouts(state_dir: &Path, asked: Option<&Path>) -> Vec<PathBuf> {
+    let listed = Repos::in_state_dir(state_dir)
+        .read()
+        .unwrap_or_else(|error| {
+            eprintln!(
+                "greenlift: warning: {error}; a ticket in another repository reads `no claim`"
+            );
+            BTreeMap::new()
+        });
+    let present = listed
+        .into_iter()
+        .filter(|(_, entry)| entry.removed.is_none())
+        .map(|(path, _)| path);
+    asked
+        .map(Path::to_path_buf)
+        .into_iter()
+        .chain(present)
+        .collect()
+}
+
+/// The checkout whose claim key is `record`'s. Those that bear the recorded
+/// name are asked first, so git is seldom run in more than one.
+fn checkout_of<'a>(
+    gate: &Gate,
+    checkouts: &'a [PathBuf],
+    record: &launch_record::LaunchRecord,
+) -> Option<&'a Path> {
+    let named = |path: &&PathBuf| {
+        path.file_name()
+            .is_some_and(|name| name == record.repo.as_str())
+    };
+    checkouts
+        .iter()
+        .filter(named)
+        .chain(checkouts.iter().filter(|path| !named(path)))
+        .find(|path| {
+            // A path that is no repository any more names no claim key.
+            load::git_common_dir(gate, path)
+                .is_ok_and(|common| claim::repo_key(&common) == record.repo_key)
+        })
+        .map(PathBuf::as_path)
+}
+
+/// A row for each running session that no listed claim names, in the
+/// programmes `scope` covers; `--all` adds a programme that has no claim
+/// left to `programmes`.
+fn unclaimed_rows(
+    gate: &Gate,
+    host: &Host,
+    scope: Scope,
+    asked: Option<&Path>,
+    programmes: &mut Vec<Programme>,
+    listed: &[Listed],
+    now: i64,
+) -> Result<Vec<Listed>, CliError> {
+    let claimed: BTreeSet<&str> = listed
+        .iter()
+        .filter(|listing| !listing.row.watched.tickets.is_empty())
+        .map(|listing| listing.row.watched.session.as_str())
+        .collect();
+    let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
+    let launches = launch_record::launches_dir(&state_dir);
+    let running: Vec<_> = host
+        .records
+        .iter()
+        .filter(|record| !claimed.contains(record.session.as_str()))
+        .filter(|record| {
+            scope == Scope::All
+                || programmes.iter().any(|programme| {
+                    programme.key.repo_key == record.repo_key && programme.slug == record.slug
+                })
+        })
+        .filter(|record| launch_record::runs_here(&launches, record, now))
+        .collect();
+    if running.is_empty() {
+        return Ok(Vec::new());
+    }
+    let checkouts = known_checkouts(&state_dir, asked);
+    let mut rows = Vec::new();
+    for record in running {
+        // A ticket that cannot be read is not known to be closed.
+        let closed = checkout_of(gate, &checkouts, record).is_some_and(|checkout| {
+            load::ticket_closed_in(gate, checkout, &record.slug, &record.ticket) == Ok(true)
+        });
+        let mark = if closed {
+            Mark::TicketClosed
+        } else {
+            Mark::NoClaim
+        };
+        let found = programmes.iter().position(|programme| {
+            programme.key.repo_key == record.repo_key && programme.slug == record.slug
+        });
+        let programme = found.unwrap_or_else(|| {
+            programmes.push(Programme {
+                slug: record.slug.clone(),
+                key: claim::ClaimKey {
+                    repo_key: record.repo_key.clone(),
+                    slug: record.slug.clone(),
+                },
+            });
+            programmes.len() - 1
+        });
+        rows.push(Listed {
+            programme,
+            row: observe_unclaimed(host, record, mark, now),
+        });
+    }
+    Ok(rows)
+}
+
+/// One stderr line per marked row: what it is and how to look at it.
+fn say_unclaimed(listed: &[Listed], programmes: &[Programme]) {
+    for listing in listed.iter().filter(|listing| listing.row.mark.is_some()) {
+        if let Some(pid) = listing.row.pid {
+            eprintln!(
+                "unclaimed {}: pid {pid} still runs for {} {} and takes a host place; look: ps -ww -o etime,command -p {pid}",
+                printable(&listing.row.watched.session),
+                printable(&programmes[listing.programme].slug),
+                printable(&listing.row.watched.tickets.join(",")),
+            );
+        }
     }
 }
 
@@ -158,6 +357,9 @@ fn row_json(row: &Row) -> Value {
         "pid": row.pid,
         "hook": row.hook.map(watch::Marker::as_str),
     });
+    if let Some(mark) = row.mark {
+        value["mark"] = json!(mark.as_str());
+    }
     if row.actor {
         value["actor"] = json!(true);
         if row.state == State::Unknown {
@@ -167,7 +369,7 @@ fn row_json(row: &Row) -> Value {
     value
 }
 
-/// One text row: five tab-separated fields, `-` for an empty one; a tab,
+/// One text row: six tab-separated fields, `-` for an empty one; a tab,
 /// newline or CR inside a field becomes a space.
 fn row_text(row: &Row) -> String {
     let field = |text: &str| printable(&text.replace(['\t', '\n', '\r'], " "));
@@ -177,13 +379,14 @@ fn row_text(row: &Row) -> String {
         row.watched.tickets.join(",")
     };
     format!(
-        "{}\t{}\t{}\t{}\t{}\n",
+        "{}\t{}\t{}\t{}\t{}\t{}\n",
         field(&row.watched.session),
         row.watched.role.as_str(),
         row.state.as_str(),
         row.silent_min
             .map_or_else(|| "-".to_string(), |min| min.to_string()),
         field(&tickets),
+        row.mark.map_or("-", Mark::words),
     )
 }
 
@@ -278,9 +481,13 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
     let gate = &greenlift_programme::programme::gitgate::Gate::for_open_files();
     let store = claim_store()?;
     let now = now_unix();
-    let (scope, programmes) = match args.slug {
+    // The checkout of the asked programme, to read its tickets from.
+    let mut asked: Option<PathBuf> = None;
+    let (scope, mut programmes) = match args.slug {
         Some(slug) => {
-            let Loaded { state, .. } = claim_target(gate, slug, args.dir, &store, now)?;
+            let Loaded { state, dir, .. } = claim_target(gate, slug, args.dir, &store, now)?;
+            // `<checkout>/docs/programmes/<slug>`.
+            asked = dir.ancestors().nth(3).map(Path::to_path_buf);
             let one = Programme {
                 slug: state.slug,
                 key: state.key,
@@ -300,8 +507,8 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
             (Scope::All, every)
         }
     };
-    let host = Host::locate()?;
     let acting = args.end_dead || args.resume;
+    let host = Host::locate(if acting { Pass::Acting } else { Pass::Listing })?;
     let mut listed: Vec<Listed> = Vec::new();
     let mut failed = false;
     for (at, programme) in programmes.iter().enumerate() {
@@ -322,6 +529,18 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
             Err(error) => return Err(error),
         }
     }
+    let unclaimed = unclaimed_rows(
+        gate,
+        &host,
+        scope,
+        asked.as_deref(),
+        &mut programmes,
+        &listed,
+        now,
+    )?;
+    listed.extend(unclaimed);
+    // Stable: a programme's claimed rows stay before its unclaimed ones.
+    listed.sort_by_key(|listing| listing.programme);
     say_unknown_actors(&listed);
     if let Err(error) = print_stdout(&render(&listed, &programmes, scope, args.format)) {
         // A closed stdout must not skip the actions the job exists for.
@@ -329,6 +548,9 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
             return Err(error);
         }
         eprintln!("greenlift: could not write the listing: {error}");
+    }
+    if !acting {
+        say_unclaimed(&listed, &programmes);
     }
     if listed.is_empty() && scope == Scope::One && args.format == Format::Text {
         eprintln!("no sessions hold a work claim in {}", programmes[0].slug);
@@ -414,8 +636,9 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
     if scope == Scope::All && args.resume && !signalled {
         // The root sessions (t21): every session the listing named is
         // judged above, never again here.
-        let claimed: std::collections::BTreeSet<String> = listed
+        let claimed: BTreeSet<String> = listed
             .iter()
+            .filter(|listing| listing.row.mark.is_none())
             .map(|listing| listing.row.watched.session.clone())
             .collect();
         let pass = roots::RootTick {
@@ -662,6 +885,7 @@ mod tests {
             actor: false,
             resume: None,
             hook: None,
+            mark: None,
         }
     }
 
@@ -680,7 +904,7 @@ mod tests {
     }
 
     #[test]
-    fn a_text_row_is_five_fields_with_dashes_for_empty_ones() {
+    fn a_text_row_is_six_fields_with_dashes_for_empty_ones() {
         let row = Row {
             watched: Watched {
                 session: "a\tb\nc".into(),
@@ -694,8 +918,9 @@ mod tests {
             actor: false,
             resume: None,
             hook: None,
+            mark: None,
         };
-        assert_eq!(row_text(&row), "a b c\tdriver\tended\t-\t-\n");
+        assert_eq!(row_text(&row), "a b c\tdriver\tended\t-\t-\t-\n");
         let row = Row {
             watched: Watched {
                 session: "s".into(),
@@ -709,8 +934,9 @@ mod tests {
             actor: false,
             resume: None,
             hook: None,
+            mark: None,
         };
-        assert_eq!(row_text(&row), "s\tticket\tsilent\t31\tt1,t2\n");
+        assert_eq!(row_text(&row), "s\tticket\tsilent\t31\tt1,t2\t-\n");
         assert_eq!(
             row_json(&row),
             json!({"session": "s", "role": "ticket", "state": "silent", "silent_min": 31, "tickets": ["t1", "t2"], "pid": 42, "hook": null})

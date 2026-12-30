@@ -21,8 +21,8 @@ pub use rules::{
     WORK_HOLD_SECS,
 };
 pub use store::{
-    now_unix, Acquired, ClaimError, Event, LockState, Pass, Released, SlugLock, Store, Taken,
-    LOCK_WAIT,
+    now_unix, Acquired, ClaimError, Event, HostLaunches, LockState, Pass, Released, SlugLock,
+    Store, Taken, LOCK_WAIT,
 };
 
 use rules::{eligible, order_destinations, unheld_afk, Destination};
@@ -808,12 +808,15 @@ mod tests {
         assert_eq!(
             fixture
                 .store
-                .live_work_claims(NOW, &BTreeSet::new())
+                .live_work_claims(NOW, &Default::default())
                 .unwrap(),
             2
         );
         // A session in a cluster actor is not one of this host's.
-        let cluster = BTreeSet::from(["s2".to_string()]);
+        let cluster = HostLaunches {
+            in_cluster: BTreeSet::from(["s2".to_string()]),
+            ..Default::default()
+        };
         assert_eq!(fixture.store.live_work_claims(NOW, &cluster).unwrap(), 1);
         assert_eq!(
             fixture
@@ -826,7 +829,7 @@ mod tests {
         assert_eq!(
             fixture
                 .store
-                .live_work_claims(expired, &BTreeSet::new())
+                .live_work_claims(expired, &Default::default())
                 .unwrap(),
             0
         );
@@ -834,10 +837,31 @@ mod tests {
         assert_eq!(
             fixture
                 .store
-                .live_work_claims(NOW, &BTreeSet::new())
+                .live_work_claims(NOW, &Default::default())
                 .unwrap(),
             1
         );
+    }
+
+    #[test]
+    fn a_running_session_takes_one_place_with_or_without_a_counted_claim() {
+        let fixture = fixture("host-running");
+        let running = HostLaunches {
+            running: BTreeSet::from(["s1".to_string()]),
+            ..Default::default()
+        };
+        let count = |now| fixture.store.live_work_claims(now, &running).unwrap();
+        assert_eq!(count(NOW), 1, "no claim");
+        write_work(&fixture.store, "p", "t1", "s1", NOW);
+        assert_eq!(count(NOW), 1, "its claim, counted once");
+        assert_eq!(count(NOW + WORK_HOLD_SECS + 1), 1, "an expired claim");
+        let without = fixture
+            .store
+            .live_work_claims_without(&key_of("p"), "t1", NOW, &running)
+            .unwrap();
+        assert_eq!(without, 1, "its only claim is the left-out one");
+        fixture.store.mark_ended("s1", NOW).unwrap();
+        assert_eq!(count(NOW), 1, "a tombstone");
     }
 
     #[test]
@@ -848,7 +872,7 @@ mod tests {
         let without = |id| {
             fixture
                 .store
-                .live_work_claims_without(&key_of("p"), id, NOW, &BTreeSet::new())
+                .live_work_claims_without(&key_of("p"), id, NOW, &Default::default())
                 .unwrap()
         };
         assert_eq!(without("t1"), 1);
@@ -867,7 +891,7 @@ mod tests {
             std::fs::set_permissions(repository, std::fs::Permissions::from_mode(mode)).unwrap();
         };
         chmod(0o600);
-        let counted = fixture.store.live_work_claims(NOW, &BTreeSet::new());
+        let counted = fixture.store.live_work_claims(NOW, &Default::default());
         chmod(0o700);
         assert!(counted.is_err(), "{counted:?}");
     }
