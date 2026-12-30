@@ -327,7 +327,6 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   [firm-flower](firm-flower-the-fence-s-already-ended-branch-is-worded-by-ca.md),
   [rapt-pocket](rapt-pocket-the-feature-files-agree-with-the-takeover-and-ow.md),
   [nutty-fawn](nutty-fawn-say-refused-says-its-line-once-across-drive-pass.md),
-  [muddy-ermine](muddy-ermine-the-plugin-lease-fence-reports-the-errors-it-swa.md),
   [tart-finch](tart-finch-the-stranded-pass-fenced-here-reports-the-launch.md) and
   [rural-nectar](rural-nectar-the-takeover-command-runs-end-to-end-under-a-sha.md)),
   [steep-quail](steep-quail-an-ended-session-is-folded-once-by-either-tick.md) and
@@ -408,6 +407,10 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   #1666): the size gate that warned on its first land, and which function it
   flags, is repo CI housekeeping, not drive work. Filed as relais follow-up
   [mellow-shield](../follow-ups/mellow-shield-close-gander-s-land-warned-on-the-size-gate-and.md).
+- Past the Destination, found by muddy-ermine's closure (closed, greenlift PR
+  #1671): the `greensummit/main-tests` status on main at 333190b7bc is repo CI
+  housekeeping, not drive work. Filed as relais follow-up
+  [wired-bottle](../follow-ups/wired-bottle-confirm-greensummit-main-tests-on-333190b7bc.md).
 
 2026-12-29: folded gentle-lens (relais-fabric PR #39, closed; the ticket on origin/main reads closed). The start-up lines now print the SQLSTATE and message. Filed dual-circle (release relais-fabric with #39 and roll it in homelab, `afk`). The orphan etcd it reported is already stern-sword. Nothing in Not yet specified or Out of scope changed.
 
@@ -444,3 +447,5 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
 2026-12-30: folded close-gander (greenlift PR #1666, merged as fb85a7cd9f; the ticket on origin/main reads closed). The launch-record-to-process mapping is `process_of` in `lease_fence.rs`, with injected probes and a unit test over its four arms; behaviour is unchanged. Filed from its leftovers: [mellow-shield](../follow-ups/mellow-shield-close-gander-s-land-warned-on-the-size-gate-and.md) (which size signal the first land's gate flagged; relais follow-up, Out of scope). Its leftovers were otherwise none. Removed its entry from the jade-grouse leftovers in Not yet specified. Its worktree is the drive's reap, not a fold step.
 
 2026-12-30: folded sacred-wigwam (greenlift PR #1668, merged as ea21c1b862; the ticket on origin/main reads closed). The refused-read message, the drive line and the pass children's message now pick their command by one rule, escape checkout paths and always give a cause; the origin-read clock is read under its lock. Filed from its leftovers, all afk: [elite-kernel](elite-kernel-test-an-unread-pass-checkout-whose-path-cannot-b.md) (a test of an unread pass checkout whose path cannot be copied) and [exact-radish](exact-radish-origin-read-review-nits-plan-notes-and-feature-f.md) (the plan notes and feature file delta); in the relais follow-ups map [stern-stork](../follow-ups/stern-stork-origin-exit-failure-message-escapes-control-char.md) (the exit-failure message prints paths raw), [fixed-quill](../follow-ups/fixed-quill-gate-is-inherited-unread-replaces-inherited-deta.md) (`Gate::is_inherited_unread`) and [casual-flame](../follow-ups/casual-flame-pause-and-frontier-lines-wrap-the-command-in-a-p.md) (the pause and frontier lines wrap the command in `)`). Nothing in Not yet specified or Out of scope changed.
+
+2026-12-30: folded muddy-ermine (greenlift PR #1671, merged as 333190b7bc; the ticket on origin/main reads closed). The lease fence logs one line with its cause for each check that fails and lets the call run, once per session per 30 minutes for each kind of cause; what runs and what is denied is unchanged. Filed from its leftovers, afk: [marine-otter](marine-otter-check-the-lease-fence-line-on-a-real-terminal-at.md) (the lease-fence line on an interactive terminal at 80 columns with a long cause; low). Past the Destination, filed in follow-ups: [wired-bottle](../follow-ups/wired-bottle-confirm-greensummit-main-tests-on-333190b7bc.md) (the `main-tests` run on 333190b7bc; Out of scope). Removed its entry from the jade-grouse leftovers in Not yet specified.
