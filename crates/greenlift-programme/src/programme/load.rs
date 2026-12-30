@@ -2318,6 +2318,38 @@ mod tests {
         assert_eq!(gate.spawned(&["--git-dir=.git"]), 0);
     }
 
+    /// Left not read with nothing timed out, or timed out itself: no command can
+    /// be copied for its path. Windows refuses such a name.
+    #[cfg(unix)]
+    #[test]
+    fn an_unread_checkout_whose_path_cannot_be_copied_is_offered_no_command() {
+        let root = greenlift_core::test_support::short_temp_dir("origins-odd");
+        let odd = checkout_at(&root, "b\n\u{1b}", Some("git@host:o/b-origin.git"));
+        let key = canonical(&odd);
+        let not_read = OriginsUnread {
+            timed_out: Vec::new(),
+            not_read: vec![key.clone()],
+        };
+        let timed_out = OriginsUnread {
+            timed_out: vec![key],
+            not_read: Vec::new(),
+        };
+        let slow = "this origin; slow origin reads used up the time they share";
+        for (unread, end) in [
+            (not_read, slow),
+            (timed_out, "the drive pass could not read this origin"),
+        ] {
+            let gate = Gate::new(2);
+            gate.inherit_unread(unread);
+            let why = checkout_named(&gate, &root, "b-origin").expect_err("unsure");
+            assert!(why.ends_with(end), "{why}");
+            assert!(why.contains(r"/b\n\u{1b}: not read"), "{why}");
+            assert!(!why.contains(char::is_control), "{why}");
+            assert!(!why.contains("run: git"), "{why}");
+            assert_eq!(gate.spawned(&[]), 0);
+        }
+    }
+
     #[test]
     fn the_git_error_prefix_escapes_control_characters() {
         let error = ProgrammeError::Git {
