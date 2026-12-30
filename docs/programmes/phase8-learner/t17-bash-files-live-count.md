@@ -62,6 +62,9 @@ Two of the six (`a3e5de91`, `e61e0801`) ran `git checkout stash@{0} --
 <paths>`, which puts stashed work back. They are recorded as reverts although
 nothing was thrown away.
 
+All six reverted hashes match the files their commands name, so none of the
+six is a path resolved from a wrong directory.
+
 **The 6 rows with no files**
 
 - A `$var` path, skipped by design: 2 (`781214b9`, `e7ec60f5`).
@@ -69,16 +72,20 @@ nothing was thrown away.
   the session started in: 3 (`1e923701` at 21:10, `bdb02cfe`, `4595493e`).
   `store.router.cwd` is set only at `session.start`
   (`claude-plugin/hooks/register.ts`), so these resolve against the wrong
-  directory. Inferred from the code and the transcripts' `cwd`, not replayed.
+  directory. Here the session started in a directory that is no repository,
+  so nothing was hashed; inside a repository it would give a wrong hash
+  instead. Inferred from the code and the transcripts' `cwd`, not replayed.
   `bashWrittenPaths` takes the same directory.
 - Command not isolated: 1 (`1e923701` at 20:56).
 
-**64-path Bash cap:** no task started since the cutoff holds 64 or more files
-(1817 tasks, 802 with files), so none reached it.
+**64-path Bash cap:** no task started since the cutoff holds 64 or more file
+hashes (1817 tasks, 802 with files). This does not prove none reached the cap:
+the cap counts paths, the ledger holds only the hashes of paths in a
+repository.
 
-**How gate 4 reads t02's miss bound:** as a floor, not a count. A miss on a
-file written by an interpreter or generator is still invisible to the file
-overlap. decided-by: agent (ADR-0080); reopen: set status = "open" in
+**How gate 4 reads t02's miss bound:** as a floor, not a count. The file
+overlap still cannot see a file written by an interpreter or generator, a
+`$var` path, or a relative path resolved from the wrong directory. decided-by: agent (ADR-0080); reopen: set status = "open" in
 docs/programmes/phase8-learner/t17-bash-files-live-count.md.
 
 **Recipe:** `router_reassess` rows with `event = 'revert'` and `recorded_at`
