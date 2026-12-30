@@ -560,11 +560,16 @@ fn running_sessions_are_renewed_and_a_lost_lease_is_said_once() {
 /// One tick on `mac` that finds its session `s1` running on `t1`, with
 /// `between` run after the rows are read and before the renewal.
 fn renewing_tick(scene: &Scene, between: impl FnOnce()) -> Vec<String> {
+    renewing_pass(scene, RunBy::Tick, between)
+}
+
+/// [`renewing_tick`] run by `by`.
+fn renewing_pass(scene: &Scene, by: RunBy, between: impl FnOnce()) -> Vec<String> {
     let greenlift = Calls {
         launches: json!([{"ticket": "t1", "session": "s1", "state": "running"}]).to_string(),
         ..Calls::default()
     };
-    let fleet = scene.fleet("mac", RunBy::Tick);
+    let fleet = scene.fleet("mac", by);
     scene.pass(&fleet, &greenlift, &["t1"], |pass| {
         between();
         pass.read_launches().expect("reads");
@@ -904,6 +909,45 @@ fn a_node_the_rows_did_not_name_yet_is_said_by_the_next_tick() {
         [LOST_TO_PEER, NEXT_ON_HOMELAB]
     );
     assert!(renewing_tick(&scene, || {}).is_empty());
+}
+
+#[test]
+fn a_hand_drive_says_once_the_lost_lease_the_tick_said() {
+    let scene = Scene::new("lost-hand");
+    scene.launched("t1", "homelab", "peer");
+    let lost = [LOST_TO_PEER, NEXT_ON_HOMELAB];
+    assert_eq!(renewing_tick(&scene, || {}), lost);
+    assert_eq!(renewing_pass(&scene, RunBy::Hand, || {}), lost);
+    assert!(renewing_pass(&scene, RunBy::Hand, || {}).is_empty());
+    assert!(renewing_tick(&scene, || {}).is_empty());
+}
+
+#[test]
+fn a_tick_does_not_repeat_the_lost_lease_a_hand_drive_said() {
+    let scene = Scene::new("lost-hand-first");
+    scene.launched("t1", "homelab", "peer");
+    assert_eq!(
+        renewing_pass(&scene, RunBy::Hand, || {}),
+        [LOST_TO_PEER, NEXT_ON_HOMELAB]
+    );
+    assert!(renewing_tick(&scene, || {}).is_empty());
+}
+
+#[test]
+fn a_renewed_lease_drops_both_lease_lost_markers() {
+    let scene = Scene::new("lost-renewed");
+    scene.launched("t1", "homelab", "peer");
+    assert_eq!(renewing_pass(&scene, RunBy::Hand, || {}).len(), 2);
+    let markers =
+        ["lease-lost-t1", "lease-lost-t1.hand"].map(|name| scene.dir.join("own").join(name));
+    assert!(markers.iter().all(|marker| marker.exists()));
+    scene
+        .fake
+        .release_tickets(&Principal::operator("peer"))
+        .expect("release");
+    scene.launched("t1", "mac", "s1");
+    assert!(renewing_pass(&scene, RunBy::Hand, || {}).is_empty());
+    assert!(!markers.iter().any(|marker| marker.exists()));
 }
 
 /// The rows read name `peer` of `homelab`; the lease is lost to a later
@@ -1958,6 +2002,7 @@ fn a_tick_says_a_refused_report_once() {
     assert!(refused_said(&scene, RunBy::Tick).is_empty());
     assert_eq!(refused_marker(&scene).as_deref(), Some("homelab"));
     assert_eq!(refused_said(&scene, RunBy::Hand), [REFUSED_ON_HOMELAB]);
+    assert!(refused_said(&scene, RunBy::Hand).is_empty());
     assert_eq!(
         would_refuse_said(&scene),
         ["greenlift: would refuse report of s1: t1 is on homelab; its commits stay unpushed on local branch prog/p/t1"]
@@ -1972,6 +2017,7 @@ fn a_hand_drive_marks_a_refused_report_and_a_dry_run_does_not() {
     assert_eq!(refused_marker(&scene), None);
     assert_eq!(refused_said(&scene, RunBy::Hand), [REFUSED_ON_HOMELAB]);
     assert!(refused_said(&scene, RunBy::Tick).is_empty());
+    assert!(refused_said(&scene, RunBy::Hand).is_empty());
 }
 
 #[test]
@@ -1996,6 +2042,15 @@ fn a_refused_report_that_named_no_other_node_is_said_again_with_it() {
         relaunched(&scene, "later", "mac", "s3");
         assert_eq!(refused_said(&scene, RunBy::Hand).len(), 1, "{tag}");
         assert_eq!(refused_marker(&scene).as_deref(), Some("homelab"), "{tag}");
+        assert!(refused_said(&scene, RunBy::Hand).is_empty(), "{tag}");
+        // Each audience is told the node first named after its own line.
+        relaunched(&scene, "s3", "homelab", "back");
+        assert_eq!(
+            refused_said(&scene, RunBy::Hand),
+            [REFUSED_ON_HOMELAB],
+            "{tag}"
+        );
+        assert!(refused_said(&scene, RunBy::Hand).is_empty(), "{tag}");
     }
 }
 
