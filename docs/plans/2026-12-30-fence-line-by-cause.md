@@ -94,8 +94,31 @@ with it, so no test signals a process it does not own.
   and the EPERM lines wrong.
 - `grep` of `docs/cli.md` for each line's fixed words → one row each.
 
+Observed 2026-12-30: `a_signal_that_fails_is_worded_by_its_cause` passes, and the 34
+`drive::fleet` tests pass; with the old wording put back in both arms it fails and its diff
+shows both lines; `docs/cli.md` has one row for each.
+
 ## Rollback
 
 Revert the pull request: two printed lines change, no state does.
+
+## Outcome
+
+The code, its test, the two rows and the release note are on the branch; the ticket stays open.
+The carried findings are in: the `NotOurs` line reads `<session> was not stopped; permission
+denied for pid <pid>` (codex#1, in place of Behaviour 2's wording), the test counts the `stop`
+calls over two passes (codex#2), and a revert changes three printed lines, not two
+(backend#1, tui#2). Added: a test-only `procs::signal_errno`, since only `procs.rs` may name
+`libc`.
+
+## Handoff
+
+2026-12-30: held on relais run `run-663cfef7393bf-12ac7`, `budget_exhausted` (wall clock,
+spent mostly in the host slot queue). Its candidate 2 is committed as it was. In that run
+fmt, clippy and the module checks passed on it; the full test suite was cut short, with one
+failure seen, `ipc::tests::a_missing_endpoint_is_not_found_and_a_stale_one_is_refused`,
+which passes 5 times out of 5 alone and is the open follow-up olive-reef; the plugin tests
+did not run. Next: a `verify` run of candidate `{run: run-663cfef7393bf-12ac7, index: 2}`,
+then the ticket's Resolution, the closing commit, the push, the pull request and the merge.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=8264016435a1 -->
