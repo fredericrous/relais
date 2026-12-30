@@ -813,7 +813,7 @@ fn a_signal_that_fails_is_worded_by_its_cause() {
             [
                 vec![
                     format!("greenlift: lease lost p t1: s1 was not stopped; permission denied for pid {not_ours}"),
-                    format!("next: check ps -o user,command -p {not_ours}; if it is s1, end it; homelab holds the ticket"),
+                    format!("next: check ps -ww -o user,command -p {not_ours}; if it is s1, end it; homelab holds the ticket"),
                 ],
                 Vec::new(),
             ],
@@ -848,7 +848,7 @@ fn a_denied_signal_with_no_node_known_names_the_holders_command() {
         said(&fleet),
         [
             format!("greenlift: lease lost p t1: s1 was not stopped; permission denied for pid {pid}"),
-            format!("next: check ps -o user,command -p {pid}; if it is s1, end it; greenlift programme holders names the holder"),
+            format!("next: check ps -ww -o user,command -p {pid}; if it is s1, end it; greenlift programme holders names the holder"),
         ]
     );
 }

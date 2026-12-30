@@ -962,7 +962,7 @@ impl Pass<'_> {
                             None => "greenlift programme holders names the holder".to_string(),
                         };
                         format!(
-                            "next: check ps -o user,command -p {pid}; if it is {session}, end it; {ticket}"
+                            "next: check ps -ww -o user,command -p {pid}; if it is {session}, end it; {ticket}"
                         )
                     },
                 ),
