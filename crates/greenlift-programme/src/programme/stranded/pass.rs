@@ -445,7 +445,7 @@ impl Pass<'_, '_> {
                 ..judged
             }),
             Step::Rerun => act::rerun(actor, branch, self.ledger).map(|()| judged),
-            Step::Merge => act::merge(actor, branch).map(|()| judged),
+            Step::Merge => act::merge(actor, branch, self.hooks.should_stop).map(|()| judged),
             Step::Leave | Step::Wait | Step::Report | Step::Hold | Step::NeedSession => Ok(judged),
         })
     }

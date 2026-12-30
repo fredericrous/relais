@@ -514,6 +514,30 @@ fn a_green_reviewed_pr_holding_the_base_is_shipped() {
 }
 
 #[test]
+fn a_signal_after_the_reads_starts_no_ship() {
+    let world = World::new();
+    let head = world.pushed("x", "x.txt");
+    world.review(&head);
+    let stub = stub();
+    stub.prs.borrow_mut().push(pr(5, "x", &head));
+    let mut ledger = Repository::default();
+    let found = probed(&world, &stub, &ledger, &["x"]);
+    let fetched = stub.calls_holding("git fetch origin").len();
+    // The signal lands once the step's reads are done: it is seen only when
+    // the merge step asks again, just before `ship`.
+    let stop = || stub.calls_holding("git fetch origin").len() > fetched;
+    let setup = Setup {
+        should_stop: &stop,
+        ..Setup::default()
+    };
+    let passed = pass_with(&world, &stub, &mut ledger, found, &setup);
+    assert_eq!(passed.row("x").outcome, Outcome::Deferred);
+    assert!(stub.calls_holding("greengate ship").is_empty());
+    assert!(passed.events.is_empty());
+    assert_eq!(stub.stored.borrow().in_flight, Some(5));
+}
+
+#[test]
 fn ship_exits_are_not_yet_a_session_or_a_failure() {
     let world = World::new();
     let head = world.pushed("x", "x.txt");
