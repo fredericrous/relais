@@ -165,6 +165,10 @@ Checks on the tree rebased on f625fb87e7, with the two carried nits fixed
   and `fetch_all` returns before its progress line when a signal came while
   origins were read. After them: `cargo clippy --workspace --all-targets`,
   `cargo test -p greenlift-programme`, `programme_drive` and `it`, all green.
+- Rebased again on 4c75b24d77 for the push gate: `programme_drive.rs`
+  conflicted where main and this branch each added tests at one place; both
+  kept. On that tree: `cargo clippy --workspace --all-targets -- -D warnings`,
+  `cargo test -p greenlift-programme`, `programme_drive` and `it`, all green.
 - Neither relais run is acceptance: `run-663d3cced5294-f81f` cancelled,
   `run-663d4a4660fa1-8912` needs_review (its `accepted_by_person` is a wrong
   record).
