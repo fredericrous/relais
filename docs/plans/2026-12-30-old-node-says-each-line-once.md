@@ -111,10 +111,11 @@ The ticket: across two passes of the old node, `lease lost` and `report of
 
 ## Implementation review
 
-- implementation-review: approve-with-changes; plan record and feature line fixed; 109k/46s, deltas 46k/24s, 45k/30s.
-- lang:rust: approve; `.hand` helper and `try_exists` fixed; deliberate: `said_markers` stays a `Vec`, both callers walk it; 50k/29s, 17k/13s.
-- unix: approve, no finding; 61k/47s.
-- tui: approve; release note wording fixed; 52k/33s, 20k/17s, 29k/21s.
+- implementation-review: approve on the rebased tree and after the note fixes; 101k/52s, confirming 30k/17s.
+- lang:rust: approve; `.hand` helper and `try_exists` fixed; deliberate: `said_markers` stays a `Vec`, both callers walk it; 47k/15s.
+- unix: approve, no finding; 57k/28s.
+- tui: approve; release note wording and fenced-session exception fixed; 54k/28s, confirming 25k/16s.
+- After the rebase onto a sibling merge: `programme::drive::` tests passed again.
 
 ## Full reviews (reference)
 
