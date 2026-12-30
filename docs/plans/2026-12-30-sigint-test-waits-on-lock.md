@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/sure-lark-the-sigint-listing-test-waits-on-the-lock-not-50
 repos: [relais]
 ticket: relais:fleet-orchestrator/sure-lark-the-sigint-listing-test-waits-on-the-lock-not-50
@@ -83,6 +83,15 @@ No change to the lock, its timeout or signal handling. No other sleeping test.
 - `scripts/under-load.sh 12`, 20 runs on 12 CPUs: 20 of 20, load 44.
 - `cargo clippy --workspace --all-targets -- -D warnings`,
   `--test programme_drive`, `cargo test -p greenlift-programme`: exit 0.
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes; same-line reason, the
+  silence assertion moved to a test that writes the list, `status: done` (102k).
+- backend: approve-with-changes; "once per wait", 250 ms is the 11th try; no
+  brief-contention test is deliberate, a timed one would be flaky (62k).
+- lang:rust: approve, `io::stderr()` taken (45k). unix: approve-with-changes,
+  wording fixed, its own Rule (48k).
 
 ## Full reviews (reference)
 
