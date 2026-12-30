@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 ticket: relais:fleet-orchestrator/brief-toad-driven-slugs-prefixes-every-line-of-a-load-error
 branch: prog/fleet-orchestrator/brief-toad-driven-slugs-prefixes-every-line-of-a-load-error
 repos: [relais]
@@ -11,7 +11,7 @@ plan-id: p-01MB2JV5QJWF1C1CD1T87755JQ
 ## Review panel
 
 📍 relais · 1 phase · 1 release · 481 words · next: implement phase 1. Panel: backend, lang:rust, tui, unix (sonnet-5-6); codex (gpt-6-astra).
-**Verdicts:** 4 approve; 0 carried; words 394 → 481 (×1.22).
+**Verdicts:** 4 approve, codex approve-with-changes; 1 carried (codex); words 394 → 481 (×1.22).
 👉 **Decide:** none — approve if a multi-line error may print as several prefixed lines.
 **Changed by review:** the listing note is tested too; blank lines are dropped; a bare carriage return ends a line.
 
@@ -60,7 +60,7 @@ command; what `ProgrammeError` displays.
 
 ## Phases
 
-- [ ] Phase 1 — a helper that turns a text into one prefixed entry per non-blank
+- [x] Phase 1 — a helper that turns a text into one prefixed entry per non-blank
   line, used for the three messages of `driven_maps` in `crates/greenlift/src/cli/programme/drive/intake.rs`;
   three tests in
   `crates/greenlift/src/cli/programme/drive/intake/tests.rs`; the
@@ -83,6 +83,19 @@ command; what `ProgrammeError` displays.
 
 - 2026-12-30 — prefix each line rather than join them into one: git's stderr
   stays readable as git wrote it, and the ticket asks for the prefix on each line.
+
+## Outcome
+
+- Map in `two\nlines`, not UTF-8 → before, one entry holding two newlines, `greenlift: follow-ups: map two\nlines cannot be read, … two\nlines/map.md: stream did not contain valid UTF-8`: test failed. After, several entries, each prefixed: passed.
+- The same directory name on an unborn head → before, the note `…/two\nlines: git failed in …: fatal: bad revision 'HEAD'; skipped` was one entry: test failed. After, each line prefixed and the driven set still holds the map: passed.
+- The helper on one line, `\n`, `\r\n`, a bare `\r` and blank lines → as expected.
+- `cargo test -p greenlift --bin greenlift drive::intake`: 29 passed, 0 failed. `cargo clippy -p greenlift --all-targets -- -D warnings` and `cargo fmt --check` exit 0.
+- Implemented by hand, not by a relais run: one helper and its three call sites. The failed listing has no multi-line test; both reviews read its call site.
+
+## Implementation review
+
+- Round 1 approve-with-changes (85k, 35 s): the note and a comment misnamed the prefix's map, fixed; the plan's record, made here.
+- Delta approve-with-changes (32k, 21 s): wording resolved, no new blocker; the plan's record, made here.
 
 ## Full reviews (reference)
 
