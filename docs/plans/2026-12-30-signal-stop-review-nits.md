@@ -134,6 +134,12 @@ lines, beyond the suffix left out under a signal.
   read under the permit, two comments fixed (91k, 96 s).
 - lang:rust: approve-with-changes; one owner of the stop signals (72k, 60 s).
   unix, tui: approve.
+- Delta: unix, tui approve; implementation-review, backend, lang:rust
+  approve-with-changes, all low. Carried to the closing session: `locks_before`
+  as a plain local instead of a `RefCell`, one comment line to rewrap in
+  `fetch.rs`. Deliberate: no test holds when the locks are read. The
+  queued-fetch test signals at `min(PARALLEL, 4)` logged fetches after 500 ms
+  with no new one, and `a_pending_signal_starts_no_fetch` is its guard.
 
 ## Full reviews (reference)
 
