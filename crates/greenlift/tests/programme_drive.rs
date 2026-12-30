@@ -6060,14 +6060,19 @@ fn a_list_that_cannot_be_written_is_still_said_under_sigint() {
         &["--no-fetch"],
     );
     drive.wait_until("the origins read", || world.reaped("listed"));
-    // `alpha` is the only checkout: the listing now waits for the lock.
-    std::thread::sleep(Duration::from_millis(500));
+    // `alpha` is the only checkout: the listing then waits for the lock.
+    let waiting = "greenlift: the list of repositories is in use; waiting up to 2 s";
+    let stderr = world.out.join("stderr");
+    drive.wait_until("the listing waiting for the lock", || {
+        std::fs::read_to_string(&stderr).is_ok_and(|said| said.contains(waiting))
+    });
 
     let said = drive.interrupted_within(Duration::from_secs(10));
     assert!(
         said.contains("greenlift: repositories not listed: ") && said.contains("stayed held"),
         "{said}"
     );
+    assert_eq!(said.matches(waiting).count(), 1, "{said}");
 }
 
 /// Signals the drive's pid alone while a fake hangs: it exits `code` within

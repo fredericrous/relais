@@ -8,7 +8,7 @@
 //! [`clone`] clones and recovers; `reclaim::repository` removes.
 
 use std::collections::BTreeMap;
-use std::io;
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -37,6 +37,9 @@ const PAGE_AFTER_SECS: i64 = 60 * 60;
 /// How long a writer waits for the list's lock.
 const LOCK_TRIES: u32 = 80;
 const LOCK_PAUSE: Duration = Duration::from_millis(25);
+/// The failed try at which a wait is said, 250 ms in: a momentary collision
+/// says nothing.
+const LOCK_SAY_AT: u32 = 11;
 const PROBE_WALL: Duration = Duration::from_secs(20);
 
 /// Whether a directory name under the root is one of greenlift's own temporary
@@ -236,10 +239,19 @@ impl Repos {
         std::fs::create_dir_all(&self.dir)?;
         let lock_path = self.dir.join("repos.lock");
         let mut lock = None;
-        for _ in 0..LOCK_TRIES {
+        for tried in 1..=LOCK_TRIES {
             lock = LockFile::try_acquire_private(&lock_path)?;
             if lock.is_some() {
                 break;
+            }
+            if tried == LOCK_SAY_AT {
+                // Not `eprintln!`: it panics when stderr is closed, and a
+                // removal waits here too.
+                let line = format!(
+                    "greenlift: the list of repositories is in use; waiting up to {} s",
+                    (LOCK_PAUSE * LOCK_TRIES).as_secs()
+                );
+                let _ = writeln!(io::stderr(), "{line}"); // stderr closed: nobody to tell
             }
             std::thread::sleep(LOCK_PAUSE);
         }
