@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -18,3 +18,15 @@ From jade-grouse (greenlift PR #1634): in `crates/greenlift/src/cli/native/lease
 ## Answer looks like
 
 The change lands with a test or check that fails without it.
+
+## Resolution
+
+gist: the launch-record-to-process mapping is `process_of` in lease_fence.rs, with injected probes and a unit test over its four arms.
+
+`process_of(record, alive, tty)` holds what was the inline closure in
+`command`; `command` passes `procs::same_process` and `session_state::has_tty`.
+`a_record_maps_to_its_process_state` covers no pid, a pid now another process,
+an unreadable terminal, and a terminal read as true and false, with a `Some`
+start time passed through to `alive`. Two mutations (an unreadable terminal
+read as gone; `None` passed as the start time) each fail it. Plan:
+`docs/plans/2026-12-30-launch-record-process-state.md`.

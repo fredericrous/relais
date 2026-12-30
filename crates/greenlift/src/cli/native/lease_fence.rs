@@ -180,12 +180,11 @@ pub(super) fn command(session: &str, cwd: &str) -> Result<CliOutcome, CliError> 
             node,
             deadline: DEADLINE,
             process: &|record: &LaunchRecord| {
-                let Some(pid) = record.pid.filter(|pid| {
-                    greenlift_core::procs::same_process(*pid, record.started.as_deref())
-                }) else {
-                    return Process::Gone;
-                };
-                session_state::has_tty(pid).map_or(Process::Unreadable, Process::Terminal)
+                process_of(
+                    record,
+                    greenlift_core::procs::same_process,
+                    session_state::has_tty,
+                )
             },
         },
     );
@@ -193,6 +192,23 @@ pub(super) fn command(session: &str, cwd: &str) -> Result<CliOutcome, CliError> 
         eprintln!("greenlift: {line}");
     }
     Ok(fenced.outcome)
+}
+
+/// What this host knows of a record's process: `alive` says whether the pid
+/// is still the process the record started, `tty` whether it has a terminal
+/// (`None` when that cannot be read).
+fn process_of(
+    record: &LaunchRecord,
+    alive: impl Fn(u32, Option<&str>) -> bool,
+    tty: impl Fn(u32) -> Option<bool>,
+) -> Process {
+    let Some(pid) = record
+        .pid
+        .filter(|pid| alive(*pid, record.started.as_deref()))
+    else {
+        return Process::Gone;
+    };
+    tty(pid).map_or(Process::Unreadable, Process::Terminal)
 }
 
 #[cfg(test)]
@@ -415,6 +431,40 @@ mod tests {
         assert_eq!(
             launch_record(&path).expect("read").map(|r| r.session),
             Some("s1".into())
+        );
+    }
+
+    #[test]
+    fn a_record_maps_to_its_process_state() {
+        let never = |_: u32| -> Option<bool> { panic!("no tty read for a gone process") };
+        let no_pid = record("s1", true, None);
+        assert_eq!(
+            process_of(
+                &no_pid,
+                |_, _| panic!("no liveness read without a pid"),
+                never
+            ),
+            Process::Gone
+        );
+        let mut started = record("s1", true, Some(7));
+        started.started = Some("Mon Dec 30 10:00:00 2026".into());
+        let alive = |pid: u32, at: Option<&str>| {
+            assert_eq!((pid, at), (7, Some("Mon Dec 30 10:00:00 2026")));
+            true
+        };
+        assert_eq!(
+            process_of(&started, |_, _| false, never),
+            Process::Gone,
+            "another process now holds the pid"
+        );
+        assert_eq!(process_of(&started, alive, |_| None), Process::Unreadable);
+        assert_eq!(
+            process_of(&started, alive, |pid| Some(pid == 7)),
+            Process::Terminal(true)
+        );
+        assert_eq!(
+            process_of(&started, alive, |_| Some(false)),
+            Process::Terminal(false)
         );
     }
 

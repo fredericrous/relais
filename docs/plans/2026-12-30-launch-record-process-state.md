@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 ticket: relais:fleet-orchestrator/close-gander-a-launch-record-maps-to-a-process-state-in-its-o
 branch: prog/fleet-orchestrator/close-gander-a-launch-record-maps-to-a-process-state-in-its-o
 repos: [relais]
@@ -63,6 +63,12 @@ No change to `fence`, to the exit codes or to how a pid is checked.
 
 ## Code review
 - relais: none — a pure extraction in one file; implementation-review covers it
+
+## Outcome
+
+- `cargo test -p greenlift --bin greenlift lease_fence`: 6 passed, 0 failed, `a_record_maps_to_its_process_state ... ok`.
+- Mutation `None` tty to `Gone`: exit 101; mutation `alive(pid, None)`: exit 101; both restored.
+- `cargo fmt --check`: exit 0. `cargo clippy -p greenlift --all-targets -- -D warnings`: exit 0.
 
 ## Full reviews (reference)
 
