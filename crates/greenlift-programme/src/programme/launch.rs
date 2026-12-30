@@ -20,6 +20,7 @@ use super::analysis::branch_name;
 use super::leftovers::LEFTOVERS_RULE;
 use super::plan_holder;
 
+pub mod catch_up;
 mod claude_code;
 pub mod record;
 pub use claude_code::{ClaudeCode, Resume};
@@ -131,6 +132,8 @@ pub struct BriefFacts<'a> {
     pub plan_missing: bool,
     /// The newest earlier launch that answered.
     pub earlier_report: Option<&'a EarlierReport>,
+    /// What the launch changed in this host's ticket branches, or could not.
+    pub catch_up: &'a [String],
 }
 
 /// The most characters of an earlier answer a brief carries.
@@ -215,6 +218,7 @@ pub fn brief(facts: &BriefFacts<'_>) -> String {
         driver,
         plan_missing,
         earlier_report,
+        catch_up,
     } = facts;
     let repo = repo_path.display();
     let ticket = plan_holder::ticket_key(repo_name, slug, id);
@@ -229,6 +233,14 @@ add it as the next commit, before any push, then land. A push-preview refusal is
     let earlier = earlier_report.map_or_else(String::new, |report| {
         earlier_paragraph(report, &branch_name(slug, id))
     });
+    let caught_up = if catch_up.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "What this host's ticket branches hold, as the launch found and left them:\n{}\n\n",
+            catch_up.join("\n")
+        )
+    };
     let heading = TICKET_PROTOCOL_HEADING.trim_start_matches('#').trim();
     format!(
         "You are a ticket agent in a greenlift programme drive, started by `greenlift programme launch` as your own session. \
@@ -239,7 +251,7 @@ a `greenlift programme claim` you run refreshes it. Never pass --steal, do not e
 Follow the \"{heading}\" section of the greenlift `programme` skill for a {kind} ticket, on the branch prog/{slug}/{id}. \
 When the ticket changes code or config, the first commit is the plan `docs/plans/<date>-<slug>.md` with `ticket: {ticket}` in its front matter: \
 the push guards recognise the ticket only by it.{missing}\n\n\
-{earlier}\
+{earlier}{caught_up}\
 You run as `claude -p`: when your turn ends the session exits and takes every greenlift run you started down with it (`driver_gone`). \
 While a greenlift run you started is open, never end your turn and never wait for its outcome in the background: wait in successive foreground calls \
 (a foreground Bash call that loops `sleep 60; greenlift status <run>`, which prints once and returns, until the state is one of accepted, accepted_by_person, needs_review, needs_decision, blocked, failed, budget_exhausted, cancelled or interrupted (any other state, such as prepared, running, verifying, repairing or escalating, means keep polling); end each call before 9 minutes, with the Bash timeout set to 600000 ms since the default is shorter, and start the next). \
@@ -797,6 +809,7 @@ mod tests {
             driver: "sess-d",
             plan_missing,
             earlier_report: None,
+            catch_up: &[],
         };
         let text = brief(&facts(false));
         let missing = "The branch prog/p/t2 already exists and carries no such plan: when the ticket \
@@ -829,6 +842,12 @@ the push guards recognise the ticket only by it.",
             assert!(text.contains(needle), "{needle} not in {text}");
         }
         assert!(!text.contains("<repo>:"), "an unfilled key in {text}");
+        let lines = ["greenlift: catch-up: alpha: moved".to_string()];
+        let told = brief(&BriefFacts {
+            catch_up: &lines,
+            ..facts(false)
+        });
+        assert!(told.contains(&lines[0]), "{told}");
         assert!(
             text.ends_with("`DONE <PR>` or `HELD <reason>`."),
             "last line in {text}"

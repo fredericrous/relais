@@ -15,7 +15,7 @@ use greenlift_programme::programme::bumps::waits::Waits;
 use greenlift_programme::programme::bumps::{Bumps, TicketRef};
 use greenlift_programme::programme::capacity::{LoadShut, Priority};
 use greenlift_programme::programme::drive::{self, Event, EventKind};
-use greenlift_programme::programme::launch::record;
+use greenlift_programme::programme::launch::{catch_up, record};
 use greenlift_programme::programme::model::MapStatus;
 use greenlift_programme::programme::place::StartPlace;
 use greenlift_programme::programme::repos::Held;
@@ -66,6 +66,27 @@ impl Start {
             Self::Unconfirmed => Some("its launch is unconfirmed"),
         }
     }
+}
+
+/// The launch's lines of what it changed in the ticket's branches, or could
+/// not.
+fn caught_up(stderr: &str) -> impl Iterator<Item = &str> {
+    stderr
+        .lines()
+        .filter(|line| line.starts_with(catch_up::PREFIX) && !line.starts_with(catch_up::READING))
+}
+
+/// Why a launch failed: that its session could not start, else its first line
+/// that is not the catch-up's.
+fn why_failed(ran: &std::io::Result<Ran>) -> String {
+    let said = ran.as_ref().ok().and_then(|ran| {
+        let mut lines = ran.stderr.lines();
+        lines
+            .clone()
+            .find(|line| line.starts_with(COULD_NOT_START))
+            .or_else(|| lines.find(|line| !line.starts_with(catch_up::PREFIX)))
+    });
+    said.map_or_else(|| first_line(ran), str::to_string)
 }
 
 impl Pass<'_> {
@@ -503,6 +524,11 @@ impl Pass<'_> {
         let started = self
             .greenlift
             .run_within(&command(&["programme", "launch"], &tail), START_WALL);
+        if let Ok(ran) = &started {
+            for line in caught_up(&ran.stderr) {
+                self.report.say(line.to_string());
+            }
+        }
         Ok(match &started {
             Ok(ran) if ran.code == 0 => self.note_launched(id, ran, place),
             Ok(ran) if ran.code == record::UNSTARTED_EXIT && place == StartPlace::Cluster => {
@@ -513,7 +539,7 @@ impl Pass<'_> {
             }
             _ => {
                 // A claim whose launch failed to start is released at once.
-                self.warn(format!("failed {id}: {}", first_line(&started)));
+                self.warn(format!("failed {id}: {}", why_failed(&started)));
                 self.release_unlaunched();
                 Start::Failed
             }
@@ -631,5 +657,29 @@ impl Pass<'_> {
             ticket: None,
             detail,
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn failed(stderr: &str) -> String {
+        why_failed(&Ok(Ran {
+            code: 1,
+            stdout: String::new(),
+            stderr: stderr.to_string(),
+        }))
+    }
+
+    #[test]
+    fn a_failed_launch_is_told_by_its_own_line_not_the_catch_ups() {
+        let moved = format!("{} alpha: moved", catch_up::PREFIX);
+        assert_eq!(failed(&format!("{moved}\nboom\n")), "boom");
+        let unstarted = format!("{COULD_NOT_START} claude");
+        assert_eq!(
+            failed(&format!("{moved}\nwarning\n{unstarted}\n")),
+            unstarted
+        );
     }
 }

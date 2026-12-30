@@ -638,6 +638,31 @@ fn a_started_child_does_not_hold_the_drive_lock() {
     assert!(!stdout.contains("launched t"), "{stdout}");
 }
 
+/// A ticket's branch this host holds behind origin is caught up by the pass's
+/// launch, and the pass relays the line.
+#[test]
+fn a_pass_relays_what_its_launch_caught_up() {
+    let world = World::new("catchup");
+    let repo = world.repo();
+    let peer = world.root.join("peer");
+    git(&repo, &["checkout", "-q", "-b", "prog/p/t1"]);
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "begun"]);
+    git(&repo, &["checkout", "-q", "main"]);
+    git(&repo, &["push", "-q", "origin", "prog/p/t1"]);
+    git(&world.root, &["clone", "-q", "origin.git", "peer"]);
+    git(&peer, &["checkout", "-q", "prog/p/t1"]);
+    git(&peer, &["commit", "-q", "--allow-empty", "-m", "peer"]);
+    git(&peer, &["push", "-q", "origin", "prog/p/t1"]);
+    let out = world.drive(&[]);
+    let (stdout, stderr) = (text(&out.stdout), text(&out.stderr));
+    assert!(out.status.success(), "{stdout}\n{stderr}");
+    assert!(stdout.contains("launched t1"), "{stdout}\n{stderr}");
+    assert!(
+        stdout.contains("greenlift: catch-up: alpha: fast-forwarded prog/p/t1"),
+        "{stdout}\n{stderr}"
+    );
+}
+
 #[test]
 fn a_launch_that_fails_to_start_leaves_no_claim() {
     let world = World::new("nolaunch");

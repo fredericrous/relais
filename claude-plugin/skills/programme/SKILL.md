@@ -527,10 +527,15 @@ launch` builds its brief from this section:
   1. starts `worktree-task` on `prog/<slug>/<id>` and writes the plan as
      `docs/plans/<date>-<slug>.md`, without plan mode, with
      `ticket: <map-repo>:<slug>/<id>` in its front matter. When that
-     branch already exists (a relaunch after a dead session), it continues
-     in the branch's worktree (`git worktree list`) instead of a new one; with
-     none on this node, it runs `git fetch origin` and makes the worktree
-     from `origin/prog/<slug>/<id>`, tracking it. When the map has a
+     branch already exists (a relaunch after a dead session), it first runs
+     `git fetch origin` and, where origin has the branch and the local one is
+     only behind it, fast-forwards; then it continues in the branch's worktree
+     (`git worktree list`) instead of a new one. It never continues in a
+     detached worktree (the launch detaches one whose branch it set aside,
+     keeping the old tip in `refs/set-aside/<slug>/<id>/`): for a local branch
+     that has no worktree it adds one, on a new path if the old directory
+     stands. With no local branch, it makes the worktree from
+     `origin/prog/<slug>/<id>`, tracking it. When the map has a
      `## Goal anchor`, the plan copies the text of each goal the ticket
      `serves` and its `invariant`, if any, into its Goal;
   2. runs the `plan-review` skill on that file. A `rework` that survives
