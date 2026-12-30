@@ -6,6 +6,7 @@
 mod listing;
 mod repository;
 
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -48,6 +49,9 @@ struct Context {
     effects: Effects,
     quiet: bool,
     from_tick: bool,
+    /// The launch-record lines said this pass: every repository reads one
+    /// launches directory, so each distinct line is said once.
+    said: RefCell<BTreeSet<String>>,
 }
 
 impl Context {
@@ -248,6 +252,7 @@ pub(crate) fn stranded_command(args: &StrandedArgs<'_>) -> Result<CliOutcome, Cl
         effects: args.effects,
         quiet: args.quiet,
         from_tick: args.from_tick,
+        said: RefCell::new(BTreeSet::new()),
     };
     let gate = &Gate::for_open_files();
     let repos = named(&repositories_root(gate, args.root)?, args.repos)?;

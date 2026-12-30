@@ -510,3 +510,65 @@ fn an_unreadable_claim_store_is_said_once_for_two_ticket_branches() {
     let said = text(&out.stderr);
     assert_eq!(said.matches("listing the claims").count(), 1, "{said}");
 }
+
+/// Two repositories, each with two pushed ticket branches.
+fn two_repositories_with_ticket_branches() -> World {
+    let world = World::new();
+    // A worktree is named after its branch alone: no two branches share a name.
+    for (repo, branches) in [
+        ("widget", ["prog/p/t1", "prog/p/t2"]),
+        ("gadget", ["prog/p/t3", "prog/p/t4"]),
+    ] {
+        let clone = world.repository(repo);
+        for branch in branches {
+            world.pushed(&clone, branch);
+        }
+        world.board(repo, &branches);
+    }
+    std::fs::create_dir_all(world.path("state")).expect("state");
+    world
+}
+
+/// How many whole lines of `said` are `wanted`.
+fn times_said(said: &str, wanted: &str) -> usize {
+    said.lines().filter(|line| *line == wanted).count()
+}
+
+#[test]
+fn each_skipped_launch_record_is_said_once_a_pass_whatever_quiet_says() {
+    let world = two_repositories_with_ticket_branches();
+    let launches = world.path("state/launches");
+    std::fs::create_dir_all(&launches).expect("launches");
+    let broken = ["aa01.launch.json", "aa02.launch.json"].map(|name| launches.join(name));
+    for record in &broken {
+        std::fs::write(record, "not json").expect("record");
+    }
+
+    let out = world.stranded(&["--quiet", "--dry-run"]);
+    let said = text(&out.stderr);
+    for record in &broken {
+        let wanted = format!(
+            "greenlift: stranded: skipped launch record {}: not read: expected ident at line 1 \
+             column 2; a ticket with no readable record waits",
+            record.display()
+        );
+        assert_eq!(times_said(&said, &wanted), 1, "{wanted}\n{said}");
+    }
+}
+
+#[test]
+fn a_launches_directory_that_cannot_be_read_is_said_once_a_pass() {
+    let world = two_repositories_with_ticket_branches();
+    // A file where the launches directory belongs.
+    let launches = world.path("state/launches");
+    std::fs::write(&launches, "").expect("launches");
+
+    let out = world.stranded(&["--quiet", "--dry-run"]);
+    let said = text(&out.stderr);
+    let wanted = format!(
+        "greenlift: stranded: launch records not read: {}: Not a directory (os error 20); \
+         ticket branches wait",
+        launches.display()
+    );
+    assert_eq!(times_said(&said, &wanted), 1, "{wanted}\n{said}");
+}

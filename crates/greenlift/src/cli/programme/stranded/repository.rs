@@ -205,17 +205,19 @@ struct Primary {
 /// launch session was fenced on this node, or the row on a shared primary
 /// names another node's session. The stranded pass then treats it as claimed
 /// and pushes nothing; it is asked after the drive released the claim.
-struct FleetHold {
+struct FleetHold<'a> {
     /// `Err` when the shared state could not be opened: every `prog/` branch
     /// is unknown.
     primary: Result<Option<Primary>, String>,
     state_dir: PathBuf,
     repo_key: String,
     seen: RefCell<BTreeMap<String, Option<bool>>>,
+    /// The lines of [`fenced_here`] already said, by any repository.
+    said: &'a RefCell<BTreeSet<String>>,
 }
 
-impl FleetHold {
-    fn open(context: &Context, selected: &Selected) -> Self {
+impl<'a> FleetHold<'a> {
+    fn open(context: &'a Context, selected: &Selected) -> Self {
         let primary = crate::cli::ctx::shared_state()
             .and_then(|state| {
                 if state.selection() == Selection::Local {
@@ -243,6 +245,7 @@ impl FleetHold {
             state_dir: context.state_dir.clone(),
             repo_key: selected.repo_key.clone(),
             seen: RefCell::new(BTreeMap::new()),
+            said: &context.said,
         }
     }
 
@@ -261,7 +264,14 @@ impl FleetHold {
         if let Some(seen) = self.seen.borrow().get(branch) {
             return *seen;
         }
-        let held = match fenced_here(&self.state_dir, &self.repo_key, slug, id) {
+        let (fenced, lines) = fenced_here(&self.state_dir, &self.repo_key, slug, id);
+        for line in lines {
+            // Whatever `--quiet` says, as the pass's other causes.
+            if self.said.borrow_mut().insert(line.clone()) {
+                eprintln!("{line}");
+            }
+        }
+        let held = match fenced {
             Some(false) => match &self.primary {
                 Ok(None) => Some(false),
                 Err(_) => None,
@@ -276,10 +286,36 @@ impl FleetHold {
 
 /// Whether the latest launch of ticket `id` on this node is a session its
 /// drive fenced (its `fenced-<session>` marker): a later launch here works
-/// the branch again. `None` when that cannot be read.
-fn fenced_here(state_dir: &Path, repo_key: &str, slug: &str, id: &str) -> Option<bool> {
+/// the branch again. `None` when that cannot be read. With the answer, the
+/// line of each thing that was not read; the caller says them.
+fn fenced_here(
+    state_dir: &Path,
+    repo_key: &str,
+    slug: &str,
+    id: &str,
+) -> (Option<bool>, Vec<String>) {
     use greenlift_programme::programme::launch::record;
-    let launches = record::read_programme(&record::launches_dir(state_dir), repo_key, slug).ok()?;
+    let dir = record::launches_dir(state_dir);
+    let launches = match record::read_programme(&dir, repo_key, slug) {
+        Ok(launches) => launches,
+        Err(error) => {
+            let line = format!(
+                "greenlift: stranded: launch records not read: {}: {error}; ticket branches wait",
+                dir.display()
+            );
+            return (None, vec![line]);
+        }
+    };
+    let mut lines: Vec<String> = launches
+        .skipped
+        .iter()
+        .map(|entry| {
+            format!(
+                "greenlift: stranded: skipped launch record {entry}; \
+                 a ticket with no readable record waits"
+            )
+        })
+        .collect();
     let Some(latest) = launches
         .records
         .iter()
@@ -287,15 +323,22 @@ fn fenced_here(state_dir: &Path, repo_key: &str, slug: &str, id: &str) -> Option
         .find(|launch| launch.ticket == id)
     else {
         // An unreadable record may be this ticket's latest launch.
-        return launches.skipped.is_empty().then_some(false);
+        return (launches.skipped.is_empty().then_some(false), lines);
     };
     let marker = greenlift_programme::programme::drive::programme_dir(state_dir, repo_key, slug)
         .join(format!("fenced-{}", latest.session));
-    match std::fs::symlink_metadata(&marker) {
+    let fenced = match std::fs::symlink_metadata(&marker) {
         Ok(_) => Some(true),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(false),
-        Err(_) => None,
-    }
+        Err(error) => {
+            lines.push(format!(
+                "greenlift: stranded: fence marker not read: {}: {error}; its ticket branch waits",
+                marker.display()
+            ));
+            None
+        }
+    };
+    (fenced, lines)
 }
 
 /// Whether the ticket's row names another node's session; `None` when the
