@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/rural-nectar-the-takeover-command-runs-end-to-end-under-a-sha
 repos: [relais]
 adrs: [ADR-0122]
@@ -79,7 +79,7 @@ before a hold or a size handoff, was out of the takeover's reach.
 
 ## Phases
 
-- [ ] Phase 1 — the rule, the forwarded line and their unit tests (live lease, lapsed peer
+- [x] Phase 1 — the rule, the forwarded line and their unit tests (live lease, lapsed peer
   row, lapsed row this node launched, merged head, kept-back ticket, due later, event run):
   `crates/greenlift/src/cli/programme/drive/read.rs`,
   `crates/greenlift/src/cli/programme/drive/fleet.rs`,
@@ -88,7 +88,7 @@ before a hold or a size handoff, was out of the takeover's reach.
   `crates/greenlift/src/cli/programme/hold.rs`,
   `crates/greenlift-programme/src/programme/frontier.rs`,
   `crates/greenlift/src/cli/programme/drive/fleet/tests.rs`
-- [ ] Phase 2 — docs and the ticket's Resolution: `docs/shared-state.md`,
+- [x] Phase 2 — docs and the ticket's Resolution: `docs/shared-state.md`,
   `features/share-state-between-nodes.md`, `changes/takeover-from-a-pushed-branch.md`,
   `docs/programmes/fleet-orchestrator/rural-nectar-the-takeover-command-runs-end-to-end-under-a-sha.md`
 
@@ -131,8 +131,41 @@ stranded rule. Nothing on disk or on the primary changes shape.
   stoic-brick's did: it needs the private client. The unit test is what guards the rule in
   CI. decided-by: agent (ADR-0080)
 
+- 2026-12-30 — carried from round 2: `kept_back` has its own test, a whole-pass test fails when
+  the pass leaves it empty, and a released hold has a case. Behaviour 3 also covers an unmet
+  wait. Codex's stale-worktree case is a leftover. decided-by: agent (ADR-0080)
+
+## Implementation review
+
+- implementation-review (opus), round 1: approve-with-changes, 5 findings, all fixed (147k, 104 s).
+  Delta: 1 low, fixed (55k, 33 s); confirming delta: approve (39k, 25 s).
+- backend (sonnet): approve, none (101k, 95 s). unix (sonnet): approve, none (72k, 57 s).
+- lang:rust (sonnet): approve-with-changes, 3 low, all fixed (68k, 33 s); delta: approve (24k, 12 s).
+
 ## Outcome
 
-(filled at the close)
+A peer takes over a lapsed ticket whose branch was pushed at its next pass, and says from whom.
+The takeover and the fence ran end to end on the deployed primary; details are in the ticket's
+Resolution.
+
+Checks, input → actual:
+
+- `drive::` tests: 294 passed. With the rule removed 3 fail, with `kept_back` left empty the
+  whole-pass test fails, with the line not forwarded its test fails.
+- Main's build at 333190b7bc, two leases lapsed 9 and 10 minutes, branches pushed → the peer
+  said `idle: nothing to start`. On run r2 its dry run said `would run drained drained:t1`.
+- This change, dry run → exit 0, `would take over` on stderr for each lapsed ticket; the real
+  pass that followed still found them lapsed.
+- This change, real pass → three tickets taken over once at epoch 6 from the pushed commit
+  301cb69, each with its `taken over from` line; second pass `idle: nothing to start`.
+- `lease-fence` → 0 while held, 27 with the primary unreachable, 26 once taken over, 28 with a
+  terminal; 0 for two of the new sessions.
+- A real `claude` session as the old one → its Bash call refused with the lost line.
+- The old node's pass → SIGTERM once to each of two sessions, the terminal one warned; next pass
+  → both `DONE` reports refused; their last commits are absent from origin.
+- 63d7d3d99f → `lease-fence` is an unknown command (exit 2); its peer's dry run
+  names no takeover.
+- The probed binary predates the review's refactor of where `kept_back` reads its inputs; the
+  tests ran again after it.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=3177fcb2dc37 -->
