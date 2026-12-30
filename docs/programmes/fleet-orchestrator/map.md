@@ -324,7 +324,6 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   [proper-cocoa](proper-cocoa-placement-builds-each-peer-s-repo-map-once.md)),
   [jade-grouse](jade-grouse-a-lapsed-lease-is-taken-over-and-the-old-session.md)
   (closed, greenlift PR #1634; its leftovers:
-  [close-gander](close-gander-a-launch-record-maps-to-a-process-state-in-its-o.md),
   [firm-flower](firm-flower-the-fence-s-already-ended-branch-is-worded-by-ca.md),
   [rapt-pocket](rapt-pocket-the-feature-files-agree-with-the-takeover-and-ow.md),
   [nutty-fawn](nutty-fawn-say-refused-says-its-line-once-across-drive-pass.md),
@@ -405,6 +404,10 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   #1662): the `test (macos-15-intel)` job of run 52645333316 on main at
   7f53bf0380 is repo CI housekeeping, not drive work. Filed as relais follow-up
   [brisk-sand](../follow-ups/brisk-sand-confirm-greenlift-test-macos-15-intel-on-main-at.md).
+- Past the Destination, found by close-gander's closure (closed, greenlift PR
+  #1666): the size gate that warned on its first land, and which function it
+  flags, is repo CI housekeeping, not drive work. Filed as relais follow-up
+  [mellow-shield](../follow-ups/mellow-shield-close-gander-s-land-warned-on-the-size-gate-and.md).
 
 2026-12-29: folded gentle-lens (relais-fabric PR #39, closed; the ticket on origin/main reads closed). The start-up lines now print the SQLSTATE and message. Filed dual-circle (release relais-fabric with #39 and roll it in homelab, `afk`). The orphan etcd it reported is already stern-sword. Nothing in Not yet specified or Out of scope changed.
 
@@ -437,3 +440,5 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
 2026-12-30: folded elated-stream (greenlift PR #1657, merged as f913d9d4; the ticket on origin/main reads closed). A Ctrl-C during a hung origin read now ends the drive within 0.1 s with no git left. Filed from its leftovers, all afk: [hollow-grape](hollow-grape-a-signal-during-the-drive-s-up-front-fetch-is-te.md) (a signal during the up-front fetch is untested), [primal-kelp](primal-kelp-the-ship-step-and-a-live-pass-read-origin-throug.md) (three reads still on the non-cancellable runner), [glad-cloud](glad-cloud-signal-stop-review-nits-repos-refresh-result-fet.md) (three low review findings) and, in follow-ups, [snowy-loom](../follow-ups/snowy-loom-a-closed-terminal-during-a-hung-read-leaves-no-g.md) (SIGHUP). Nothing in Not yet specified or Out of scope changed.
 
 2026-12-30: folded dapper-pillar (greenlift PR #1663, merged as 311c9e3c4a; the ticket on origin/main reads closed). Not checked live: the installed relais (0.125.0+fabric.1) predates the fix 9e4a346f81, no release tag contains it yet (v0.129.0 was cut before it), and no relais launchd job is loaded on this Mac. Filed from its leftovers, afk: [silver-teapot](silver-teapot-a-signalled-live-tick-stops-between-root-resumes.md) (the live check again, once a release with the fix is installed and the watcher job loaded; blocked by fluent-ferry) and [old-gopher](old-gopher-find-what-drives-the-relais-tick-on-this-mac-wit.md) (what drives the tick with no launchd job; reinstall it or correct the Notes). Nothing in Not yet specified or Out of scope changed.
+
+2026-12-30: folded close-gander (greenlift PR #1666, merged as fb85a7cd9f; the ticket on origin/main reads closed). The launch-record-to-process mapping is `process_of` in `lease_fence.rs`, with injected probes and a unit test over its four arms; behaviour is unchanged. Filed from its leftovers: [mellow-shield](../follow-ups/mellow-shield-close-gander-s-land-warned-on-the-size-gate-and.md) (which size signal the first land's gate flagged; relais follow-up, Out of scope). Its leftovers were otherwise none. Removed its entry from the jade-grouse leftovers in Not yet specified. Its worktree is the drive's reap, not a fold step.
