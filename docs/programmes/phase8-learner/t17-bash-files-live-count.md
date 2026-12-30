@@ -83,9 +83,12 @@ hashes (1817 tasks, 802 with files). This does not prove none reached the cap:
 the cap counts paths, the ledger holds only the hashes of paths in a
 repository.
 
-**How gate 4 reads t02's miss bound:** as a floor, not a count. The file
-overlap still cannot see a file written by an interpreter or generator, a
-`$var` path, or a relative path resolved from the wrong directory. decided-by: agent (ADR-0080); reopen: set status = "open" in
+**How gate 4 reads t02's miss bound:** not as a tight bound. The file
+overlap cannot see a file written by an interpreter or generator or by git
+itself, a `$var` path, a relative path resolved from the wrong directory, an
+`mv` source or a Bash path past the 64 cap. Each makes the observed miss
+count an undercount, so the upper bound can be too low. A stash restore
+recorded as a revert can add a false miss. decided-by: agent (ADR-0080); reopen: set status = "open" in
 docs/programmes/phase8-learner/t17-bash-files-live-count.md.
 
 **Recipe:** `router_reassess` rows with `event = 'revert'` and `recorded_at`
