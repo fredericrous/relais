@@ -286,6 +286,8 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
 
 2026-12-30: folded salty-harbor (greenlift PR #1731, merged as e8162d49f3; the ticket on origin/main reads closed). The job is `scripts/greenlift-cutover.py`, not armed; [shady-honey](shady-honey-arm-the-job-that-switches-this-mac-to-greenlift.md) arms it. Filed from its leftovers, afk: [hazy-glider](hazy-glider-test-a-cutover-revert-after-a-kill-during-the-pl.md) (revert after a kill during the plugin install) and [still-chalk](still-chalk-a-logout-during-the-cutover-drain-resumes-the-jo.md) (a logout during the drain ends the job `failed`), and in follow-ups [grand-lute](../follow-ups/grand-lute-no-feature-file-covers-the-cutover-scripts.md) (no feature file for the cutover scripts). The red `main-tests` is already in the repository inbox, and the worktree that cannot remove itself is already in follow-ups. Nothing in Not yet specified or Out of scope changed.
 
+2026-12-30: folded chalky-cactus (greenlift PR #1741, merged; the ticket on origin/main reads closed). Origin reads got their own ceiling of 64 from the same permit pool, so a healthy unlisted checkout after fewer hung ones is listed; ordinary git is unchanged. Filed from its Resolution, afk: [epic-star](epic-star-the-drive-s-list-still-stops-at-the-origin-ceili.md) (as many hung checkouts as the ceiling still spend the 30 s wall, and the checkouts after them are not listed on that pass). Its one leftover, the warn-only `greenspotter-size-tree` warning on the root-resume change, is already open as [gifted-plum](../follow-ups/gifted-plum-the-size-tree-push-gate-warned-on-the-root-resum.md) and reused, not filed again. Nothing in Not yet specified changed.
+
 ## Not yet specified
 
 - The cluster as a second target was charted on 2026-12-17, at the person's
@@ -373,6 +375,10 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
 
 ## Out of scope
 
+- Past the Destination, found by chalky-cactus's closure (closed, greenlift PR
+  #1741): the warn-only `greenspotter-size-tree` gate on the root-resume change
+  is repo code-size housekeeping, not drive work. Filed as relais follow-up
+  [gifted-plum](../follow-ups/gifted-plum-the-size-tree-push-gate-warned-on-the-root-resum.md).
 - Sessions of other agents than Claude Code (Codex, local models).
 - Supervisors for Windows hosts, or Linux hosts outside the cluster: the
   Mac and the homelab cluster are the places a tick runs.
