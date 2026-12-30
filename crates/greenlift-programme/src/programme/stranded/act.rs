@@ -44,8 +44,8 @@ pub enum Halt {
     Failed(String),
     /// No retry can help.
     NeedsSession(String),
-    /// A signal cut a read of origin: the step waits for the next pass and
-    /// nothing is recorded.
+    /// A signal cut a read of origin, or a stop or signal came before `ship`
+    /// started: the step waits for the next pass and nothing is recorded.
     Interrupted,
 }
 
@@ -471,8 +471,14 @@ fn rebase_in(
     actor.land(path, &branch.name, &["--force"])
 }
 
-/// Merges the branch's pull request with `greengate ship`.
-pub fn merge(actor: &Actor<'_>, branch: &Branch) -> Result<(), Halt> {
+/// Merges the branch's pull request with `greengate ship`. A stop or signal
+/// that arrived during the reads ends the step before `ship` starts, which
+/// would otherwise run to its end.
+pub fn merge(
+    actor: &Actor<'_>,
+    branch: &Branch,
+    should_stop: &dyn Fn() -> bool,
+) -> Result<(), Halt> {
     actor.still_free(branch)?;
     let Some((number, _)) = &branch.pr else {
         return Err(Halt::Refused("no pull request to merge".into()));
@@ -484,6 +490,9 @@ pub fn merge(actor: &Actor<'_>, branch: &Branch) -> Result<(), Halt> {
         0 => {}
         1 => return Err(Halt::Queued("behind the base".into())),
         _ => return Err(Halt::Failed(exit_line("git merge-base", &ancestor))),
+    }
+    if should_stop() {
+        return Err(Halt::Interrupted);
     }
     let number = number.to_string();
     let args = ["ship", &number, "--wait", "0", "--json"];
