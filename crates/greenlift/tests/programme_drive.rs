@@ -4677,6 +4677,7 @@ impl Transcript {
                 -1
             );
             let flags = libc::fcntl(master.as_raw_fd(), libc::F_GETFL);
+            assert_ne!(flags, -1);
             assert_ne!(
                 libc::fcntl(master.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK),
                 -1
@@ -4701,10 +4702,18 @@ impl Transcript {
                     buffer.len(),
                 )
             };
-            match usize::try_from(count) {
-                Ok(count) if count > 0 => self.read.extend_from_slice(&buffer[..count]),
-                _ => return text(&self.read),
+            if let Ok(count @ 1..) = usize::try_from(count) {
+                self.read.extend_from_slice(&buffer[..count]);
+                continue;
             }
+            // Nothing there now, or (EIO, Linux) the slave is closed.
+            let error = std::io::Error::last_os_error().raw_os_error();
+            assert!(
+                count == 0
+                    || [Some(libc::EAGAIN), Some(libc::EINTR), Some(libc::EIO)].contains(&error),
+                "read of the terminal: {error:?}"
+            );
+            return text(&self.read);
         }
     }
 
@@ -4775,8 +4784,7 @@ fn a_terminal_ctrl_c_during_an_ssh_fetch_says_only_interrupted() {
         .stdin(Stdio::from(slave.try_clone().expect("dup")))
         .stdout(std::fs::File::create(world.out.join("stdout")).expect("output"))
         .stderr(Stdio::from(slave));
-    // SAFETY: `signal` is async-signal-safe, and nothing else runs between
-    // the fork and the exec.
+    // SAFETY: `signal` is async-signal-safe.
     unsafe {
         command.pre_exec(|| {
             libc::signal(libc::SIGINT, libc::SIG_DFL);
@@ -4844,6 +4852,10 @@ fn a_terminal_ctrl_c_during_an_ssh_fetch_says_only_interrupted() {
     );
     assert!(!after.contains("alpha"), "{seen:?}");
     assert!(!after.contains("--no-fetch"), "{seen:?}");
+    // A person at the terminal reads stdout there too.
+    let printed = std::fs::read_to_string(world.out.join("stdout")).expect("stdout");
+    assert!(!printed.contains("fetch failed"), "{printed:?}: {seen:?}");
+    assert!(!printed.contains("--no-fetch"), "{printed:?}: {seen:?}");
 }
 
 /// How the hung checkouts sit under the root.
