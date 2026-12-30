@@ -210,7 +210,7 @@ impl Fleet {
         self.cluster_starts.set(self.cluster_starts.get() + 1);
     }
 
-    fn say(&self, line: String) {
+    pub(super) fn say(&self, line: String) {
         eprintln!("{line}");
         #[cfg(test)]
         self.said.borrow_mut().push(line);
@@ -327,6 +327,7 @@ impl Fleet {
                     now,
                     claimed,
                     elsewhere: BTreeSet::new(),
+                    kept_back: BTreeSet::new(),
                     first: None,
                 }
             }))
@@ -384,6 +385,9 @@ pub(super) struct PassRows {
     claimed: BTreeSet<String>,
     /// The open tickets whose work is another node's.
     elsewhere: BTreeSet<String>,
+    /// The open tickets the map itself keeps from starting (a blocker, a wait
+    /// or a hold): a parked branch of one is not taken over.
+    pub(super) kept_back: BTreeSet<String>,
     /// The launches the pass read first, to renew before anything else; the
     /// launch step reads them from here.
     pub(super) first: Option<Vec<greenlift_programme::programme::drive::LaunchRow>>,
@@ -433,15 +437,27 @@ impl Pass<'_> {
         )
     }
 
+    /// Whether a ticket parked on its branch starts here as a takeover
+    /// (ADR-0122): another node's lease on it lapsed, and nothing in the map
+    /// keeps it from starting. The frontier, which drops every ticket with a
+    /// branch, never judges it.
+    pub(super) fn takes_over_parked(&self, id: &str) -> bool {
+        self.lapsed_elsewhere(id).is_some() && !self.fleet_rows.kept_back.contains(id)
+    }
+
+    /// The session another node launched on the ticket whose lapsed lease a
+    /// start here takes over.
+    fn lapsed_elsewhere(&self, id: &str) -> Option<tick::NodeSession> {
+        let row = self
+            .fleet_rows
+            .row(id)
+            .filter(|row| tick::open_to_takeover(row, self.fleet_rows.now))?;
+        tick::launched_elsewhere(row, &self.fleet.setup.node)
+    }
+
     /// Rule 7: a dry run names the lapsed lease a start would take over.
     pub(super) fn say_would_take_over(&self, id: &str) {
-        let Some(row) = self.fleet_rows.row(id) else {
-            return;
-        };
-        if !tick::open_to_takeover(row, self.fleet_rows.now) {
-            return;
-        }
-        if let Some(from) = tick::launched_elsewhere(row, &self.fleet.setup.node) {
+        if let Some(from) = self.lapsed_elsewhere(id) {
             let slug = self.slug;
             self.fleet.say(format!(
                 "greenlift: would take over {slug} {id} from {}",

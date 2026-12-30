@@ -304,7 +304,11 @@ impl Pass<'_> {
             // frontier never lists a ticket parked on its branch, so it joins
             // `ready`, as a budget relaunch does, and its launch resumes the
             // branch. One due later keeps its release and waits for the date.
-            if self.events.released.contains_key(&head.ticket) {
+            // So does a ticket whose session on another node let its lease
+            // lapse: the start takes it over from the pushed branch
+            // (ADR-0122). Merged work is not redone: its event judges it.
+            let taken_over = !head.merged && self.takes_over_parked(&head.ticket);
+            if taken_over || self.events.released.contains_key(&head.ticket) {
                 if self.dues.later(&head.ticket).is_none() && !self.ready.contains(&head.ticket) {
                     self.ranks.resumed.insert(head.ticket.clone());
                     self.ready.push(head.ticket.clone());

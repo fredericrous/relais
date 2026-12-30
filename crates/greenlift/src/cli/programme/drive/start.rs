@@ -1,5 +1,6 @@
 //! The pass starts bumped and ready tickets within the budget.
 
+use super::super::hold::TAKEN_OVER_FROM;
 use super::super::launch::COULD_NOT_START;
 use super::super::repos::{Asker, Cloner};
 use super::super::CliError;
@@ -460,6 +461,11 @@ impl Pass<'_> {
         }
         self.unlaunched.insert(id.to_string());
         self.report.say(format!("claimed {id}"));
+        for line in claimed.stderr.lines() {
+            if line.contains(TAKEN_OVER_FROM) {
+                self.fleet.say(line.to_string());
+            }
+        }
         if (self.interrupted)() {
             return Ok(Start::Skipped);
         }
