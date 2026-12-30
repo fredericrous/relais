@@ -173,7 +173,7 @@ release checked against `SHA256SUMS`.
 
 | input | expected | actual |
 |---|---|---|
-| `test_greenlift_cutover.py` under 3.15 and `/usr/bin/python3` | passes | 19 tests OK under each |
+| `test_greenlift_cutover.py` under 3.15 and `/usr/bin/python3` | passes | 22 tests OK under each |
 | scratch `switch` | switched, every phase recorded | switched, stop to start; marker and leftover set aside |
 | scratch `clear` | reverted | dirty in-place tree: reverted, marker and stray state where they were |
 | scratch `migrate` | reverted | locked ref: `migrate` exit 1 after moving state, reverted |
@@ -192,7 +192,7 @@ release checked against `SHA256SUMS`.
 | staged `migrate --dry-run` and `doctor` on the real state, read-only | parseable refusals | run, claim, socket, stray, leftover, marker refusals; schema 53, 39 grants, no `shared_state` |
 | this Mac afterwards | nothing armed, loop running, no stop | no plist, label or cutover directory; loop running; no stop file |
 
-All 16 scratch cases passed together on the final code (tree `fe878f64f093`).
+All 16 scratch cases passed together on the final code (tree `b1dabe83bcbc`).
 
 The first scratch runs let their tick loop start in this worktree, so those ticks
 read the maps under `~/Developer`. Checked after: 0 worktrees reaped, no branch
@@ -200,11 +200,11 @@ listed as stranded, no launch or claim written, every map merge refused. The
 harness now sets the programme root to its own home and gives git no ssh.
 
 ## Implementation review
-- implementation-review: approve-with-changes, five passes; bounded drain, whole disarm, reported undo failures fixed (last 69k, 57 s).
-- backend: approve; lang:python, unix: approve-with-changes. One pass beyond the Delta bound, since the push needs the pushed tree.
-- Built beyond Design: a path `revert` cannot put back ends `revert_failed` and keeps the stop.
-- deliberate: low, after the Delta: `main` lacks `mac = None`, so Ctrl-C inside `mac_from_env()` under `arm` tracebacks; nothing armed yet.
-- deliberate: phases and outcomes stay bare strings (receipt values); unit and scratch runs stand in for launchd and the tick loop.
+- implementation-review: approve-with-changes, last pass plan wording only; drain fail-open, unbounded drain and silent undo fixed (65k, 68 s).
+- backend, lang:python, unix: approve (24k, 20k, 21k). More passes than F4b's bound: rebases changed rule files and tree.
+- Built beyond Design: a path `revert` cannot put back ends `revert_failed`; with no journal, `next` is an instruction.
+- deliberate: phases and outcomes stay bare strings (receipt values); the harness keeps `sh(check=True)`; no test for non-UTF-8 sums.
+- deliberate: unit and scratch runs stand in for launchd and the real tick loop.
 
 ## Code review
 
