@@ -325,7 +325,6 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   [jade-grouse](jade-grouse-a-lapsed-lease-is-taken-over-and-the-old-session.md)
   (closed, greenlift PR #1634; its leftovers:
   [firm-flower](firm-flower-the-fence-s-already-ended-branch-is-worded-by-ca.md),
-  [rapt-pocket](rapt-pocket-the-feature-files-agree-with-the-takeover-and-ow.md),
   [tart-finch](tart-finch-the-stranded-pass-fenced-here-reports-the-launch.md) and
   [rural-nectar](rural-nectar-the-takeover-command-runs-end-to-end-under-a-sha.md)),
   [steep-quail](steep-quail-an-ended-session-is-folded-once-by-either-tick.md) and
@@ -410,6 +409,13 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   #1671): the `greensummit/main-tests` status on main at 333190b7bc is repo CI
   housekeeping, not drive work. Filed as relais follow-up
   [wired-bottle](../follow-ups/wired-bottle-confirm-greensummit-main-tests-on-333190b7bc.md).
+- Past the Destination, found by rapt-pocket's closure (closed, greenlift PR
+  #1670): the `greencrag check` findings on main, two `code-overlap` errors on
+  `crates/greenlift-view/src/tui` and five `after-malformed` warnings in
+  `features/work-programme-tickets.md`, are feature-file lint, not drive work.
+  Reused the open relais follow-ups
+  [cobalt-pagoda](../follow-ups/cobalt-pagoda-greencrag-check-overlap-on-greenlift-view-tui.md)
+  and [peachy-oak](../follow-ups/peachy-oak-after-malformed-graph-bullets-in-work-programme.md).
 
 2026-12-29: folded gentle-lens (relais-fabric PR #39, closed; the ticket on origin/main reads closed). The start-up lines now print the SQLSTATE and message. Filed dual-circle (release relais-fabric with #39 and roll it in homelab, `afk`). The orphan etcd it reported is already stern-sword. Nothing in Not yet specified or Out of scope changed.
 
@@ -450,3 +456,5 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
 2026-12-30: folded muddy-ermine (greenlift PR #1671, merged as 333190b7bc; the ticket on origin/main reads closed). The lease fence logs one line with its cause for each check that fails and lets the call run, once per session per 30 minutes for each kind of cause; what runs and what is denied is unchanged. Filed from its leftovers, afk: [marine-otter](marine-otter-check-the-lease-fence-line-on-a-real-terminal-at.md) (the lease-fence line on an interactive terminal at 80 columns with a long cause; low). Past the Destination, filed in follow-ups: [wired-bottle](../follow-ups/wired-bottle-confirm-greensummit-main-tests-on-333190b7bc.md) (the `main-tests` run on 333190b7bc; Out of scope). Removed its entry from the jade-grouse leftovers in Not yet specified.
 
 2026-12-30: folded nutty-fawn (greenlift PR #1672, merged as 9f0fc27ba9; the ticket on origin/main reads closed). The tick says a refused report once per session through a `refused-<session>` marker in the drive's directory, and once more when the row first names another node; a drive run by hand or a dry run still says it each time, and a marker that cannot be read or written is warned about and the line said again. Its leftovers were none. Removed its entry from the jade-grouse leftovers in Not yet specified.
+
+2026-12-30: folded rapt-pocket (greenlift PR #1670, merged as 14b1d3a7c2; the ticket on origin/main reads closed). Rule 5 of `share-state-between-nodes` bars another node's ticket unless its hold is open to takeover, and `lease_fence.rs`, `lease-fence.ts`, `native.rs`, `fx.ts` and the README have owning feature files; `work-programme-tickets` says a `prog/` branch is not rebased under a shared primary; a test in `crates/greenlift/tests/it/feature_map.rs` fails when an entry, its file or its symbol is gone. Filed from its leftovers: [rare-fig](rare-fig-shared-state-md-s-renewal-paragraph-says-nothing.md) (the `docs/shared-state.md` Renewal paragraph says nothing is killed on a lost lease, against the Fence paragraph's SIGTERM; afk). Reused the open [cobalt-pagoda](../follow-ups/cobalt-pagoda-greencrag-check-overlap-on-greenlift-view-tui.md) and [peachy-oak](../follow-ups/peachy-oak-after-malformed-graph-bullets-in-work-programme.md) for the `greencrag check` findings (Out of scope). Main's CI run 52673612596 on 14b1d3a7c2 reads success for every job, the Intel macOS job included, so nothing is filed for it. Removed its entry from the jade-grouse leftovers in Not yet specified. Its worktree `relais-wt-rapt-pocket` is the drive's reap, not a fold step.
