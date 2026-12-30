@@ -106,6 +106,12 @@ with nothing left running.
 - `cli:greenlift programme reap` (changed): SIGINT and SIGTERM end a read and
   exit 130 or 143.
 
+## Implementation review
+
+- implementation-review (opus): approve; round 1 six findings, then one, all fixed; 119k/110s, 47k/46s, 25k/21s.
+- lang:rust (sonnet): approve; one low finding (test leak) fixed; 64k/52s, 27k/16s.
+- unix (sonnet): approve; acknowledgement and closed-stderr findings fixed; 66k/47s, 25k/25s.
+
 ## Decision log
 
 - 2026-12-30: defer in `reap_command`, not `reap_with` (the tick owns its own deferral).
