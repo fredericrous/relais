@@ -2842,6 +2842,11 @@ pub mod interrupt {
         &ASKED
     }
 
+    /// The signal of that number, when it is one [`defer`] records.
+    pub fn from_number(signal: i32) -> Option<Interrupt> {
+        imp::read(signal)
+    }
+
     /// The signal received since [`defer`], if one was.
     pub fn pending() -> Option<Interrupt> {
         imp::read(RECORDED.load(Ordering::SeqCst))

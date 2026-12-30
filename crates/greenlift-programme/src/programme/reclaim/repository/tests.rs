@@ -5,7 +5,7 @@ use super::super::{ledger_path, reclaim, Action, Host, Outcome, Refusal, Report}
 use super::*;
 use crate::programme::reap::{Out, Real};
 use crate::programme::repos::tests::sh;
-use crate::programme::repos::{origin_of, Absent, Entry as Listed};
+use crate::programme::repos::{origin_of, Absent, Entry as Listed, Listing};
 
 /// The real tools, but an `lsof` that names `open`, or fails.
 struct Probes {
@@ -967,10 +967,13 @@ fn an_unreadable_list_removes_nothing() {
 fn an_entry_survives_a_removal_that_is_refused() {
     let world = world();
     let alpha = world.alpha();
-    world
-        .repos()
-        .refresh(&|path| origin_of(&Real, path), std::slice::from_ref(&alpha))
-        .expect("refresh");
+    assert_eq!(
+        world
+            .repos()
+            .refresh(&|path| origin_of(&Real, path), std::slice::from_ref(&alpha))
+            .expect("refresh"),
+        Listing::Written
+    );
     let before: Listed = world.repos().read().expect("read")[&alpha].clone();
     let checkouts = world.checkouts(&QUIET);
     checkouts.gate(&Action::RemoveCheckout(alpha.clone()), Effects::Write);

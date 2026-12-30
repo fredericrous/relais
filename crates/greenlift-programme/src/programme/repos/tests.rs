@@ -87,9 +87,12 @@ impl World {
     /// Lists alpha, then takes it away as a removal does.
     fn remove(&self, removed: Removed) {
         let alpha = self.alpha();
-        self.repos
-            .refresh(&|path| origin_of(&Real, path), std::slice::from_ref(&alpha))
-            .expect("refresh");
+        assert_eq!(
+            self.repos
+                .refresh(&|path| origin_of(&Real, path), std::slice::from_ref(&alpha))
+                .expect("refresh"),
+            Listing::Written
+        );
         self.repos
             .update(|repos| repos.get_mut(&alpha).expect("listed").removed = Some(removed))
             .expect("update");
@@ -118,10 +121,13 @@ impl World {
 #[test]
 fn a_checkout_is_listed_with_its_origin() {
     let world = world();
-    world
-        .repos
-        .refresh(&|path| origin_of(&Real, path), &[world.alpha()])
-        .expect("refresh");
+    assert_eq!(
+        world
+            .repos
+            .refresh(&|path| origin_of(&Real, path), &[world.alpha()])
+            .expect("refresh"),
+        Listing::Written
+    );
     let listed = world.repos.read().expect("read");
     assert_eq!(
         listed.get(&world.alpha()),
@@ -138,10 +144,13 @@ fn a_checkout_is_listed_with_its_origin() {
 fn a_changed_origin_is_listed_again() {
     let world = world();
     let alpha = world.alpha();
-    world
-        .repos
-        .refresh(&|path| origin_of(&Real, path), std::slice::from_ref(&alpha))
-        .expect("refresh");
+    assert_eq!(
+        world
+            .repos
+            .refresh(&|path| origin_of(&Real, path), std::slice::from_ref(&alpha))
+            .expect("refresh"),
+        Listing::Written
+    );
     sh(&alpha, &["remote", "set-url", "origin", "/elsewhere.git"]);
     // Older than the list: a known checkout is read again all the same.
     std::fs::File::options()
@@ -151,10 +160,13 @@ fn a_changed_origin_is_listed_again() {
             file.set_modified(std::time::SystemTime::now() - Duration::from_secs(3600))
         })
         .expect("touch");
-    world
-        .repos
-        .refresh(&|path| origin_of(&Real, path), std::slice::from_ref(&alpha))
-        .expect("refresh");
+    assert_eq!(
+        world
+            .repos
+            .refresh(&|path| origin_of(&Real, path), std::slice::from_ref(&alpha))
+            .expect("refresh"),
+        Listing::Written
+    );
     assert_eq!(
         world.repos.read().expect("read")[&alpha].origin,
         "/elsewhere.git"
@@ -165,15 +177,21 @@ fn a_changed_origin_is_listed_again() {
 fn a_checkout_left_unread_keeps_its_entry() {
     let world = world();
     let alpha = world.alpha();
-    world
-        .repos
-        .refresh(&|path| origin_of(&Real, path), std::slice::from_ref(&alpha))
-        .expect("refresh");
+    assert_eq!(
+        world
+            .repos
+            .refresh(&|path| origin_of(&Real, path), std::slice::from_ref(&alpha))
+            .expect("refresh"),
+        Listing::Written
+    );
     let before = world.repos.read().expect("read")[&alpha].origin.clone();
-    world
-        .repos
-        .refresh(&|_| None, std::slice::from_ref(&alpha))
-        .expect("refresh");
+    assert_eq!(
+        world
+            .repos
+            .refresh(&|_| None, std::slice::from_ref(&alpha))
+            .expect("refresh"),
+        Listing::Written
+    );
     assert_eq!(world.repos.read().expect("read")[&alpha].origin, before);
 }
 
@@ -182,10 +200,13 @@ fn a_symlink_to_a_checkout_is_not_listed() {
     let world = world();
     let link = world.root.join("alias");
     std::os::unix::fs::symlink(world.alpha(), &link).expect("symlink");
-    world
-        .repos
-        .refresh(&|path| origin_of(&Real, path), &[link])
-        .expect("refresh");
+    assert_eq!(
+        world
+            .repos
+            .refresh(&|path| origin_of(&Real, path), &[link])
+            .expect("refresh"),
+        Listing::Written
+    );
     assert!(world.repos.read().expect("read").is_empty());
 }
 
@@ -417,10 +438,13 @@ fn what_a_killed_clone_left_does_not_stop_the_next() {
 fn a_removal_killed_before_the_record_is_undone() {
     let world = world();
     let alpha = world.alpha();
-    world
-        .repos
-        .refresh(&|path| origin_of(&Real, path), std::slice::from_ref(&alpha))
-        .expect("refresh");
+    assert_eq!(
+        world
+            .repos
+            .refresh(&|path| origin_of(&Real, path), std::slice::from_ref(&alpha))
+            .expect("refresh"),
+        Listing::Written
+    );
     std::fs::rename(&alpha, beside(&alpha, REMOVING)).expect("rename");
     {
         let _at_work = world.repos.hold(&alpha).expect("lock").expect("free");
@@ -513,10 +537,13 @@ fn a_removal_recorded_during_a_refresh_stands() {
         at: NOW,
         ..Removed::default()
     });
-    world
-        .repos
-        .refresh(&|path| origin_of(&Real, path), &[world.alpha()])
-        .expect("refresh");
+    assert_eq!(
+        world
+            .repos
+            .refresh(&|path| origin_of(&Real, path), &[world.alpha()])
+            .expect("refresh"),
+        Listing::Written
+    );
     assert_eq!(world.absent().removed.at, NOW);
 }
 
@@ -618,10 +645,13 @@ fn a_checkout_cloned_by_hand_gets_what_was_saved_of_it() {
     let (world, tasks) = cloned_by_hand(|world| world.origin.clone());
     let alpha = world.alpha();
     // The refresh alone never forgets where the copies are.
-    world
-        .repos
-        .refresh(&|path| origin_of(&Real, path), std::slice::from_ref(&alpha))
-        .expect("refresh");
+    assert_eq!(
+        world
+            .repos
+            .refresh(&|path| origin_of(&Real, path), std::slice::from_ref(&alpha))
+            .expect("refresh"),
+        Listing::Written
+    );
     let lines = recover(&world.repos, &world.root);
     assert!(
         lines[0].contains("is back, with what was saved"),

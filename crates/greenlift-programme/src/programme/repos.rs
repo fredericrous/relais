@@ -174,6 +174,16 @@ pub fn clone_command(path: &Path) -> String {
     )
 }
 
+/// What a [`Repos::refresh`] did with the list.
+#[must_use]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Listing {
+    /// The list says what was read.
+    Written,
+    /// A deferred signal came: the list is as it was.
+    Interrupted,
+}
+
 /// The list as one state directory holds it.
 #[derive(Debug, Clone)]
 pub struct Repos {
@@ -344,8 +354,8 @@ impl Repos {
     /// read). One that came back without greenlift keeps its record of the
     /// removal, which names what was saved of it ([`clone::recover`]). A
     /// symlink is another checkout's second name and is not listed. A
-    /// deferred signal pending ends it with `Ok(())` and the list unwritten:
-    /// the caller asks [`interrupt::pending`] after it.
+    /// deferred signal pending once the origins are read ends it with
+    /// [`Listing::Interrupted`]; a later one does not stop the write.
     ///
     /// Every checkout is read, up to [`PARALLEL`] at once: fewer hung
     /// checkouts than that do not hold the others back. A checkout left
@@ -355,17 +365,16 @@ impl Repos {
     /// A drive reads through its gate (`load::origin_url`), so these answers
     /// are the ones its name resolution reuses.
     ///
-    /// [`interrupt::pending`]: greenlift_core::procs::interrupt::pending
     /// [`PARALLEL`]: super::par::PARALLEL
     pub fn refresh(
         &self,
         origin: &(dyn Fn(&Path) -> Option<String> + Sync),
         present: &[PathBuf],
-    ) -> io::Result<()> {
+    ) -> io::Result<Listing> {
         // A list that is not understood is never overwritten.
         self.read()?;
         if greenlift_core::procs::interrupt::pending().is_some() {
-            return Ok(());
+            return Ok(Listing::Interrupted);
         }
         let checkouts: Vec<&PathBuf> = present
             .iter()
@@ -377,7 +386,7 @@ impl Repos {
         // A signal ends the listing, and nothing is written: what it cut is
         // not an answer.
         if greenlift_core::procs::interrupt::pending().is_some() {
-            return Ok(());
+            return Ok(Listing::Interrupted);
         }
         // A checkout git cannot read keeps the entry it has.
         let found: Vec<(PathBuf, String)> = checkouts
@@ -399,7 +408,8 @@ impl Repos {
                     };
                 }
             }
-        })
+        })?;
+        Ok(Listing::Written)
     }
 }
 

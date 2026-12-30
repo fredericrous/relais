@@ -10,7 +10,9 @@ use greenlift_core::procs::interrupt;
 use greenlift_programme::programme::gitgate::Gate;
 use greenlift_programme::programme::par::par_map;
 use greenlift_programme::programme::repos::clone;
-use greenlift_programme::programme::repos::{clone_command, Absent, Entry, Held, Repos, Tried};
+use greenlift_programme::programme::repos::{
+    clone_command, Absent, Entry, Held, Listing, Repos, Tried,
+};
 use greenlift_programme::programme::{load, orchestrator};
 use serde_json::json;
 
@@ -315,26 +317,37 @@ impl<'a> Cloner<'a> {
         for line in clone::recover(&self.repos, &self.root) {
             eprintln!("greenlift: {line}");
         }
+        // `None` when a signal left the list unwritten.
         let listed = load::repositories(&self.root)
             .map_err(|error| error.to_string())
             .and_then(|present| {
                 // Origin reads only: a deferred signal ends the one under way.
-                self.repos
+                let listing = self
+                    .repos
                     .refresh(&|path| load::origin_url(gate, path), &present)
-                    .and_then(|()| self.repos.absent(&self.root))
-                    .map_err(|error| error.to_string())
+                    .map_err(|error| error.to_string())?;
+                match listing {
+                    Listing::Written => self
+                        .repos
+                        .absent(&self.root)
+                        .map(Some)
+                        .map_err(|error| error.to_string()),
+                    Listing::Interrupted => Ok(None),
+                }
             });
-        // A signal is no failure: nothing more starts, and nothing is said.
-        if interrupt::pending().is_some() {
-            return Vec::new();
-        }
         let absent = match listed {
-            Ok(absent) => absent,
+            Ok(Some(absent)) => absent,
+            // A signal is no failure: nothing more starts, and nothing is said.
+            Ok(None) => return Vec::new(),
             Err(why) => {
                 eprintln!("greenlift: repositories not listed: {why}");
                 return vec!["the list of repositories".to_string()];
             }
         };
+        // A signal after the list was written still starts nothing.
+        if interrupt::pending().is_some() {
+            return Vec::new();
+        }
         if orchestrator::stopped(&self.state_dir).is_some() {
             return Vec::new();
         }

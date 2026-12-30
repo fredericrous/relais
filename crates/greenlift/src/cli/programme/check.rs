@@ -285,11 +285,17 @@ pub(super) fn stderr_is_terminal() -> bool {
 /// [`PARALLEL`](greenlift_programme::programme::par::PARALLEL) at once, and names each failure on stderr, in
 /// repository order, before anything else is printed (SPEC §31). A
 /// failure leaves the last fetch to be read and never changes the exit code.
-/// Once a deferred signal is pending, only the locks a stopped fetch left
-/// are named: nothing failed, and the command says it stopped.
+/// A fetch the signal ended did not fail: only the locks it left are named.
+/// Once a deferred signal is pending no fetch starts, and nothing more is
+/// read, so a failure is named without what is done instead.
 pub(super) fn fetch_all(gate: &greenlift_programme::programme::gitgate::Gate, repos: &[PathBuf]) {
+    let pending = || greenlift_core::procs::interrupt::pending().is_some();
+    if pending() {
+        return;
+    }
     let with_origin: Vec<&PathBuf> = repos.iter().filter(|r| load::has_origin(gate, r)).collect();
-    if with_origin.is_empty() {
+    // A signal that came while origins were read: nothing will be fetched.
+    if with_origin.is_empty() || pending() {
         return;
     }
     if stderr_is_terminal() {
@@ -309,14 +315,19 @@ pub(super) fn fetch_all(gate: &greenlift_programme::programme::gitgate::Gate, re
     .enumerate()
     .filter_map(|(index, fetched)| fetched.err().map(|failure| (index, failure)))
     .collect();
-    if greenlift_core::procs::interrupt::pending().is_some() {
-        for (index, failure) in &failures {
-            say_locks_left(with_origin[*index], &failure.locks, "stopped");
-        }
-        return;
-    }
-    let (mut out_of_files, mut cut) = (0, 0);
+    let stopping = pending();
+    let reading = if stopping {
+        ""
+    } else {
+        "; reading the last fetch"
+    };
+    let (mut out_of_files, mut cut, mut stopped) = (0, 0, 0);
     for (index, failure) in &failures {
+        if matches!(failure.kind, load::FetchFailureKind::Interrupted) {
+            stopped += 1;
+            say_locks_left(with_origin[*index], &failure.locks, "stopped");
+            continue;
+        }
         if failure.is_out_of_files() {
             out_of_files += 1;
             continue;
@@ -329,7 +340,7 @@ pub(super) fn fetch_all(gate: &greenlift_programme::programme::gitgate::Gate, re
             continue;
         }
         eprintln!(
-            "greenlift: {}: fetch failed ({failure}); reading the last fetch",
+            "greenlift: {}: fetch failed ({failure}){reading}",
             with_origin[*index].display()
         );
     }
@@ -337,11 +348,11 @@ pub(super) fn fetch_all(gate: &greenlift_programme::programme::gitgate::Gate, re
     if out_of_files > 0 {
         eprintln!(
             "greenlift: {out_of_files} of {} fetches failed: too many open files \
-             (raise ulimit -n); reading the last fetch",
+             (raise ulimit -n){reading}",
             with_origin.len()
         );
     }
-    if failures.len() > cut {
+    if !stopping && failures.len() > cut + stopped {
         eprintln!("greenlift: run with --no-fetch to skip fetching");
     }
 }
