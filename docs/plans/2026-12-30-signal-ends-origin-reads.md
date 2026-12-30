@@ -149,17 +149,10 @@ source; each unit test must fail with its call site put back to `run`.
 - `make check` as the commit gate.
 
 ## Implementation review
-- implementation-review: approve-with-changes (194k, 132 s); the rerun test's
-  vacuous log fixed, the stub mutations run, the feature map updated; `make
-  check` still to run.
-- backend: approve-with-changes; a read a group-wide signal ended is now
-  Interrupted, with a unit test. unix: approve.
-- lang:rust: approve-with-changes; the ship step matches `Interrupted`;
-  deliberate: the unreachable `MergeAfter` arm and the `keep_all` closure stay.
-- tui: approve-with-changes; "wall" gone from the release note.
-- Delta on a1fa66e93f: backend, lang:rust, unix and tui approve;
-  implementation-review approve-with-changes, with one blocker: `read_code`
-  took a `bool`. It now takes `Option<Interrupt>`. `make check` still to run.
+- Earlier rounds: approve-with-changes on the read; `read_code` takes `Option<Interrupt>`, the rerun test's log, a group-wide signal and the release note fixed.
+- After the rebase, implementation-review (opus, 156k, 75 s): approve; deliberate: ship tests may pass on an empty `ships` map, no Features section (ADR-0099 advisory).
+- backend (121k, 89 s): approve; deliberate: a timed-out push proof drops its reason (predates this change). tui (73k, 40 s): approve, no finding.
+- lang:rust (111k, 83 s): approve; deliberate: two doc comments undercount callers and causes. unix (81k, 49 s): approve, no finding.
 
 ## Outcome
 Implemented, 2026-12-30, by relais run `run-663d5bdce21b5-10474`. It ended
@@ -183,6 +176,8 @@ candidate was applied and verified by hand. Observed:
   host needs the room, and the child sleeps 30 s.
 - After the rebase onto `05121aadc0` (one conflict, two test blocks appended at
   the end of `programme_drive.rs`, both kept), `make check` exits 0 with
-  greenspotter 0.24.0, the pinned version.
+  greenspotter 0.24.0, the pinned version. The signal tests (20 in
+  `programme_drive`, 3 in `programme_stranded`, filter `a_sig`) passed five runs
+  in a row at load 11 to 13.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=7111c4274df9 -->
