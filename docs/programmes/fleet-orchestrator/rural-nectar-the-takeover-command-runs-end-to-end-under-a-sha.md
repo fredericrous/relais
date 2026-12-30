@@ -40,9 +40,10 @@ gist: run end to end on the deployed primary, the takeover missed every ticket w
 | peer's pass before the lapse | `idle: nothing to start` |
 | `lease-fence` while held; with the primary unreachable | exit 0; exit 27 |
 | `lease-fence` on a lapsed lease nobody took | exit 0, lease renewed |
-| peer's pass after the lapse, main's build, branch pushed | `idle: nothing to start`: **the bug** |
-| the same rows of run r2, this change, `--dry-run` | `would take over r2 t1 from probe-a` |
-| peer's pass, this change, three lapsed tickets | each `taken over from probe-a (<session>)`, epoch 3 to 6, started from the pushed commit |
+| run r1, peer's pass 9 and 10 minutes after two leases lapsed, main's build at 333190b7bc, branches pushed | `idle: nothing to start`: **the bug** |
+| run r2, one lapsed ticket, main's build, `--dry-run` | `would run drained drained:t1`, a judgement run and no takeover |
+| the same row of r2, this change, `--dry-run` | `would take over r2 t1 from probe-a` |
+| run r1 again, peer's pass, this change, three lapsed tickets | each `taken over from probe-a (<session>)`, epoch 3 to 6, started from the pushed commit |
 | peer's next pass | `idle: nothing to start` |
 | old session's `lease-fence`; one with a terminal | exit 26; exit 28 |
 | a real `claude` session with the plugin, as the old session | its tool call is refused: `lease lost: t1 is held by 51fc6ea1` |
@@ -65,5 +66,7 @@ gist: run end to end on the deployed primary, the takeover missed every ticket w
   were pushed in the 63d7d3d99f run too, so that run does not isolate the takeover
   of a ticket with nothing pushed. No node was switched to `external`; the
   person's `machine.toml` was neither read nor changed. Evidence:
-  `attestations/rural-nectar`.
+  `~/.claude/greenbelay/attestations/rural-nectar/`. In `r1.log` the build is
+  labelled `new` throughout; until 04:58 UTC that binary was main's, before
+  the first edit.
 - Plan: `docs/plans/2026-12-30-takeover-from-a-pushed-branch.md`.

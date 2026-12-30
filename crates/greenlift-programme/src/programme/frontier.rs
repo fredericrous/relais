@@ -41,7 +41,8 @@ fn is_unblocked(tickets: &BTreeMap<String, Ticket>, ticket: &Ticket) -> bool {
 }
 
 /// Whether nothing in the map keeps an unheld ticket from starting: its
-/// blockers are closed and its waits are met.
+/// blockers are closed and its waits are met. The caller checks the ticket's
+/// status, hold and due date.
 pub fn is_startable(tickets: &BTreeMap<String, Ticket>, ticket: &Ticket, waits: &Waits) -> bool {
     is_unblocked(tickets, ticket) && unmet_waits(ticket, waits).is_empty()
 }

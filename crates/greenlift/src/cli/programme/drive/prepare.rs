@@ -290,7 +290,11 @@ pub(super) fn prepare<'a>(
         held: awaiting,
         standing: awaiting_standing,
     } = Awaiting::read(gate, &loaded, &store, &state_dir, now)?;
-    fleet_rows.kept_back = kept_back(&loaded.tickets, &loaded.released_holds(gate), &state_dir);
+    // Read once: a hold lifted for one use and not for the other would start a
+    // ticket this pass also says is held.
+    let lifted = loaded.released_holds(gate);
+    let waits = waits::load(&waits::cache_dir(&state_dir));
+    fleet_rows.kept_back = kept_back(&loaded.tickets, &lifted, &waits);
     let (main_red_guard, cluster) = machine_parts(&loaded, &tickets, &state.open, &state.repo);
     let guard = main_red::Guard {
         ci,
@@ -336,7 +340,6 @@ pub(super) fn prepare<'a>(
         awaiting,
         // A hold whose causes have all closed counts like any other.
         held_on: {
-            let lifted = loaded.released_holds(gate);
             loaded
                 .tickets
                 .iter()
@@ -414,14 +417,13 @@ fn load_again(gate: &Gate, programme_dir: &Path) -> Result<Programme, CliError> 
 fn kept_back(
     tickets: &BTreeMap<String, Ticket>,
     lifted: &BTreeSet<String>,
-    state_dir: &Path,
+    waits: &waits::Waits,
 ) -> BTreeSet<String> {
-    let waits = waits::load(&waits::cache_dir(state_dir));
     tickets
         .values()
         .filter(|ticket| ticket.status == Status::Open)
         .filter(|ticket| {
-            !frontier::is_startable(tickets, ticket, &waits)
+            !frontier::is_startable(tickets, ticket, waits)
                 || (ticket.has_hold() && !lifted.contains(&ticket.id))
         })
         .map(|ticket| ticket.id.clone())
@@ -653,7 +655,6 @@ mod tests {
 
     #[test]
     fn a_blocked_waiting_or_held_ticket_is_kept_back() {
-        let root = greenlift_core::test_support::short_temp_dir("kept-back");
         let ticket = |id: &str, extra: &str, body: &str| {
             let text = format!(
                 "+++\ntype = \"task\"\nmode = \"afk\"\nstatus = \"open\"\n{extra}\n+++\n# T\n\n## Question\n\nq\n{body}"
@@ -670,7 +671,7 @@ mod tests {
             ticket("lifted", "held_on = [\"r:p/t2\"]", ""),
         ]);
         let lifted = BTreeSet::from(["lifted".to_string()]);
-        let kept = kept_back(&tickets, &lifted, &root);
+        let kept = kept_back(&tickets, &lifted, &waits::Waits::default());
         let kept: Vec<&str> = kept.iter().map(String::as_str).collect();
         assert_eq!(kept, ["blocked", "held", "held-on", "waits"]);
     }

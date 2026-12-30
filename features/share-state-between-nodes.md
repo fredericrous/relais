@@ -68,7 +68,7 @@ code:
 - Under `local` no ticket is left to a peer or refused for one: each step answers that the node decides and changes nothing shared.
 - A ticket whose row names a session another node launched does not start here unless that session's hold is open to takeover; a released hold never is.
 - A hold opens to takeover, by the primary's clock, when a tick launch's lease expires (30 minutes after its last renewal), and 8 hours after a hand launch's last renewal.
-- One peer takes an open ticket over: the row stops naming the old session, and a takeover whose launch then fails leaves the ticket startable.
+- One peer takes an open ticket over: the row stops naming the old session, and a takeover whose launch then fails leaves the ticket startable, or, when its branch is pushed, to the 24-hour rule for a parked branch (`work-programme-tickets`).
 - A ticket with a pushed branch is taken over too, ahead of new work and with no stranded event, unless that branch is merged, the ticket is due later, has an open blocker, an unmet wait or a hold, or an event run of this node is on it.
 - A pass that takes a ticket over names on stderr the node and the session it took it from.
 - A peer refused because the hold is not open leaves that hold as it was.
