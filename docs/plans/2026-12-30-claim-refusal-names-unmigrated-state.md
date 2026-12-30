@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/dusty-anvil-a-launched-ticket-session-s-own-claim-refresh-is
 repos: [relais]
 adrs: []
@@ -115,6 +115,7 @@ migrated, it says so instead of advising `pause`.
 | the built binary, scratch `HOME` holding relais state, `claim` | the five lines, exit 8 | as expected, stdout 0 bytes |
 | the printed `greenlift migrate --dry-run` in that `HOME` after the refusal | not refused for a directory the `claim` made | the `claim` made none; exit 3, only because that relais orchestrator is not stopped |
 | `programme_claims`, `programme_launch`, `programme_relaunch`, core tests | pass | 50, 41 and 19 pass; core 234 pass |
+| `cargo nextest run --workspace` on the rebased tree | pass | 5879 pass, 0 fail, 7 skipped |
 
 ## Non-goals
 
@@ -140,6 +141,9 @@ migrated, it says so instead of advising `pause`.
 - 2026-12-30: after the review the lines come before `rearm`, the retry line
   names the relais state, and `features/work-programme-tickets.md` says a
   refused claim names unmigrated state. The body edits follow those findings.
+- 2026-12-30: rebased, the ticket's Resolution written, the `launch` Outcome
+  added to the feature file and the full suite run: nothing is left of the
+  "Not done" list above.
 
 ## Implementation review
 
@@ -147,6 +151,6 @@ migrated, it says so instead of advising `pause`.
 - backend: approve-with-changes (67k, 394 s): the same assertion, fixed.
 - lang:rust (51k, 21 s) and unix (50k, 29 s): approve.
 - tui: approve-with-changes (51k, 27 s): lines moved before `rearm`; retry line reworded.
-- Delta: implementation-review approve-with-changes (62k, 41 s), backend and tui approve. Before the merge: the full suite, the ticket's closure, and the `launch` Outcome in the feature file.
+- Deltas: the closing one: implementation-review approve-with-changes (55k, 37 s), suite now recorded; backend, lang:rust, unix, tui approve; tick leftover reported to the fold.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=70d2c4e1058b -->
