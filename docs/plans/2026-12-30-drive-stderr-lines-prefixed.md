@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/tiny-falcon-drive-eprintln-calls-prefix-every-line-of-multi
 repos: [relais]
 adrs: []
@@ -79,6 +79,7 @@ thing added.
   `crates/greenlift/src/cli/programme/drive/api.rs`,
   `crates/greenlift/src/cli/programme/drive/eligible.rs`,
   `crates/greenlift/src/cli/programme/drive/tick.rs`,
+  `crates/greenlift/src/cli/programme/drive/in_process.rs`,
   with tests in `crates/greenlift/tests/programme_drive.rs` and the release
   note `changes/drive-stderr-lines-prefixed.md`.
 
@@ -95,11 +96,20 @@ same as routing some, and a later error text cannot regress a site.
 - Phase 1: the source test over the non-test sources of `cli/programme/drive*`
   → `only_the_head_functions_spell_a_drive_head` ok; its one exception is the
   `strip_prefix` in `steps.rs`.
-- Phase 1: the drive unit tests, `cargo test -p greenlift -- drive::` → 297
-  passed, 0 failed, the intake line tests among them.
-- The run's full `greenlift` suite: 4 signal tests failed (`programme_cli`,
-  `programme_ids`, `programme_file_inbox`, `programme_clear`), none on a path
-  this diff changes.
+- Phase 1: the drive unit tests, `cargo test -p greenlift -- drive::` after
+  the review fixes → 305 passed, 0 failed; `--test programme_drive` → 119
+  passed, 0 failed.
+- Signal tests that failed in the run's loaded full suite (`programme_cli`,
+  `programme_ids`, `programme_file_inbox`, `programme_clear`), rerun alone →
+  4 passed.
+
+## Implementation review
+
+- implementation-review: approve-with-changes, then Delta the same: output parameter and `say_failed` fixed; 164k+38k, 76+32 s.
+- backend: approve-with-changes, Delta approve: `say_failed` headed; 119k+27k, 87+29 s.
+- lang:rust: approve-with-changes, Delta approve: `headed_lines` tested; 88k+19k, 66+14 s.
+- unix: approve-with-changes, Delta approve: release note narrowed; 88k+25k, 50+26 s.
+- deliberate: no test of the `say_failed` call itself; `headed_lines` is tested and the call is one line.
 
 ## Full reviews (reference)
 
