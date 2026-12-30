@@ -119,6 +119,13 @@ A new test class `KilledInTheInstall` in the suite, run by CI's existing
   - settings restored before the old plugin's install: the foreign case fails
     the settings.json equality, the own case `3 != 1`.
 
+## Implementation review
+
+- implementation-review (opus): approve-with-changes, then approve on the Delta; fixed the unbounded `--version` call and the Verification results (95k + 43k, 39 s + 36 s).
+- backend (sonnet): approve, no finding (75k, 59 s).
+- lang:python (sonnet): approve, no finding (67k, 24 s).
+- unix (sonnet): approve, no finding (62k, 20 s). An earlier hand-briefed pass's fixes (half-written settings at the kill, docstring, patcher name) came first.
+
 ## Full reviews (reference)
 
 Round 1 (body e4818c9595c6):
