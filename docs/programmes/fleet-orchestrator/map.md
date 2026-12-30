@@ -288,6 +288,8 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
 
 2026-12-30: folded chalky-cactus (greenlift PR #1741, merged; the ticket on origin/main reads closed). Origin reads got their own ceiling of 64 from the same permit pool, so a healthy unlisted checkout after fewer hung ones is listed; ordinary git is unchanged. Filed from its Resolution, afk: [epic-star](epic-star-the-drive-s-list-still-stops-at-the-origin-ceili.md) (as many hung checkouts as the ceiling still spend the 30 s wall, and the checkouts after them are not listed on that pass). Its one leftover, the warn-only `greenspotter-size-tree` warning on the root-resume change, is already open as [gifted-plum](../follow-ups/gifted-plum-the-size-tree-push-gate-warned-on-the-root-resum.md) and reused, not filed again. Nothing in Not yet specified changed.
 
+2026-12-30: folded murky-hearth (greenlift PR #1743, merged as e8e50fc9a3; the ticket on origin/main reads closed). A parked `prog/` branch whose launch failed is started again at the next pass (`tick::start_never_ran`), and a retry that fails no longer stops the map's other tickets from starting. Filed from its leftovers, afk: [dizzy-dome](dizzy-dome-a-launch-that-always-fails-gets-a-bounded-retry.md) (a bounded retry for drive launches, `holds-until:` in `drive/fleet.rs`), [lofty-bean](lofty-bean-a-failed-takeover-is-checked-on-the-live-primary.md) (the takeover-then-launch failure on the live primary, with no `--steal`) and [glad-rose](glad-rose-say-restart-s-real-pass-wording-is-tested.md) (the real-pass wording of `say_restart`, a low review finding left open). Its red `main` note (Windows, `a_queue_does_not_spend_the_work_budget`) reuses the open follow-up [smart-belfry](../follow-ups/smart-belfry-the-queue-work-budget-test-is-flaky-on-windows.md), not refiled, and is Out of scope. The murky-hearth entry under Not yet specified now reads closed with its three leftovers; no other fog changed.
+
 ## Not yet specified
 
 - The cluster as a second target was charted on 2026-12-17, at the person's
@@ -348,7 +350,12 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   (closed, greenlift PR #1685; run on the deployed primary, the takeover now
   takes a ticket with a pushed branch; its leftovers:
   [honest-angel](honest-angel-a-retaken-ticket-s-old-worktree-takes-in-the-pus.md),
-  [murky-hearth](murky-hearth-a-takeover-whose-launch-fails-is-retried-at-the.md),
+  [murky-hearth](murky-hearth-a-takeover-whose-launch-fails-is-retried-at-the.md)
+  (closed, greenlift PR #1743; a parked branch whose launch failed is started
+  again at the next pass; its leftovers:
+  [dizzy-dome](dizzy-dome-a-launch-that-always-fails-gets-a-bounded-retry.md),
+  [lofty-bean](lofty-bean-a-failed-takeover-is-checked-on-the-live-primary.md) and
+  [glad-rose](glad-rose-say-restart-s-real-pass-wording-is-tested.md)),
   [shrewd-spruce](shrewd-spruce-a-timed-out-takeover-claim-still-names-the-node.md),
   [sheer-grove](sheer-grove-the-old-node-says-report-refused-and-lease-lost.md))),
   [steep-quail](steep-quail-an-ended-session-is-folded-once-by-either-tick.md) and
@@ -453,6 +460,11 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   #1728): the command's own top-level `greenlift: {e}` print in `cli/mod.rs` is
   the CLI's error output, not drive work. Filed as relais follow-up
   [pure-flute](../follow-ups/pure-flute-top-level-command-error-prints-unprefixed-contin.md).
+- Past the Destination, found by murky-hearth's closure (closed, greenlift PR
+  #1743): the Windows red on main since f6c570d, `runner::tests::budgets::a_queue_does_not_spend_the_work_budget`,
+  is repo CI housekeeping, not drive work. Reused the open relais follow-up
+  [smart-belfry](../follow-ups/smart-belfry-the-queue-work-budget-test-is-flaky-on-windows.md),
+  not refiled.
 
 2026-12-29: folded gentle-lens (relais-fabric PR #39, closed; the ticket on origin/main reads closed). The start-up lines now print the SQLSTATE and message. Filed dual-circle (release relais-fabric with #39 and roll it in homelab, `afk`). The orphan etcd it reported is already stern-sword. Nothing in Not yet specified or Out of scope changed.
 
