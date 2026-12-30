@@ -213,9 +213,8 @@ pub(crate) fn reap_command(args: &ReapArgs<'_>) -> Result<CliOutcome, CliError> 
     acknowledge_signal();
     let outcome = reap_with(args);
     if interrupt::pending().is_some() {
-        // Not `eprintln!`: the same Ctrl-C may have ended the reader of a
-        // piped stderr, and a panic would lose the exit code.
         let _ = writeln!(
+            // closed stderr: a panic would lose the exit code
             std::io::stderr(),
             "greenlift: reap: interrupted; this report is partial, run the same command again"
         );
@@ -231,8 +230,7 @@ fn acknowledge_signal() {
         while interrupt::pending().is_none() {
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
-        // As below: a closed stderr must not panic.
-        let _ = writeln!(
+        let _ = writeln!( // closed stderr: a panic would lose the exit code
             std::io::stderr(),
             "greenlift: reap: stopping after the step under way; a repeat of the signal kills at once"
         );
