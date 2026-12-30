@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/rapt-pocket-the-feature-files-agree-with-the-takeover-and-ow
 repos: [relais]
 adrs: [ADR-0099, ADR-0122]
@@ -10,7 +10,7 @@ plan-id: p-01MB2DSG12QB101T38JX0YWD0S
 
 ## Review panel
 
-📍 relais · 1 phase · 936 words · next: Phase 1. Panel: backend, lang:rust, tui, unix (sonnet-5-6), codex.
+📍 relais · 1 phase · 936 words · next: done. Panel: backend, lang:rust, tui, unix (sonnet-5-6), codex.
 👉 **Decide:** none — approve if one test naming five paths is enough to keep the fence in the map.
 **Changed by review:** the exact entry is required; one failure lists every path; one phase.
 **Verdicts:** 3 approve, 1 approve-with-changes; 2 carried (codex 1); words 809 → 936 (×1.16).
@@ -109,22 +109,26 @@ A pull request runs no `cargo test` in this repository (`rnd` mode); main's
 
 ## Phases
 
-- [ ] Phase 1 — the test and, in the same commit, the map it checks:
+- [x] Phase 1 — the test and, in the same commit, the map it checks:
   `crates/greenlift/tests/it/feature_map.rs`, `crates/greenlift/tests/it/main.rs`,
   `features/share-state-between-nodes.md`, `features/work-programme-tickets.md`
 
 ## Verification
 
 - `cargo test -p greenlift --test it feature_map` with the feature files as on main →
-  fails once and names the five paths.
+  fails once and names the five paths → exit 101, one panic with five lines, one per path.
 - The same with the feature edits → passes; and with one entry's symbol misspelled →
-  fails and names that entry.
-- `cargo test -p greenlift --test it` on the final head, before the merge → passes.
-- `greencrag for` on the five paths → each prints `share-state-between-nodes`.
-- `greencrag check` → the same two errors and five warnings as main, none new.
+  fails and names that entry → passed; with `fx.ts:launchedSesion`, exit 101, naming
+  `claude-plugin/hooks/fx.ts:launchedSession`.
+- `cargo test -p greenlift --test it` on the final head, before the merge → passes →
+  exit 0 (291 s), and clippy on that target exit 0.
+- `greencrag for` on the five paths → each prints `share-state-between-nodes` → all five do.
+- `greencrag check` → the same two errors and five warnings as main, none new → the same.
 - Each new Rule read against its code: `shared_state/tick.rs`, `shared_state/node.rs`,
   `drive/fleet.rs`, `lease_fence.rs`, `lease-fence.ts`, `stranded/pass.rs`,
-  `stranded/repository.rs` → no Rule the code does not hold.
+  `stranded/repository.rs` → no Rule the code does not hold → five corrected after the
+  implementation review (exit 26, when the plugin asks, a failed give-back, the next step
+  said, an unrecorded fence).
 
 ## Rollback
 
@@ -136,5 +140,18 @@ Revert the pull request: it holds documentation and one test.
   its actor and moment are that feature's renewal. decided-by: agent (ADR-0080)
 - 2026-12-30 — `fx.ts`, `native.rs` and the README are owned by symbol: many features
   use each file. decided-by: agent (ADR-0080)
+
+## Implementation review
+
+- implementation-review: round 1 approve-with-changes, 4 findings fixed (104k, 84 s); delta approve (48k, 32 s), its low plan wording is in Outcome.
+- backend: round 1 approve-with-changes, 2 findings fixed (61k, 80 s); delta approve (40k, 34 s).
+- lang:rust: round 1 approve-with-changes, 1 finding fixed (23k, 20 s); delta approve (14k, 8 s).
+
+## Outcome
+
+Implemented as planned, with the two carried findings: the test reads CRLF text, and both
+new Scenarios have their `After` entries. The next step "end that session" is said of any
+session that is only warned, one whose fence could not be recorded included, not only of
+one that may have a terminal.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=944095874c1a -->
