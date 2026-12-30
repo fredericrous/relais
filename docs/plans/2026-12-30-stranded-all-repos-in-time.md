@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/lunar-desert-stranded-dry-run-over-every-repository-finishes
 repos: [relais]
 adrs: []
@@ -175,17 +175,33 @@ call.
 | `homelab`, a full cache put back by a day (its last day's entries dropped, its date moved back): the incremental listing against the full one | the same numbers, states and branches, but for those updated during the two reads |
 
 ## Verification results
-2026-12-30, debug build, state of the live tick (`GREENLIFT_STATE_DIR`).
+2026-12-30, debug builds, state of the live tick (`GREENLIFT_STATE_DIR`). "First
+build" is the one before the import cycle split, the count on every page and the
+review's fixes; "final build" is commit `a233c72ba8`, the last code commit.
 | input | observed |
 |---|---|
-| the unit and test rows | pass, in the worker run's gate (run-663d072aaf7ed-f78d, accepted) and `cargo test stranded` after the launch records change |
-| all repositories, launch records still read per branch | empty cache 596 s, kept cache 472 s and 555 s; loads 9 to 15 |
-| all repositories, final build | empty cache 445 s, kept cache 459 s at loads 11 to 14; no repository unread, no count line. 0.125.0 had not ended at 590 s |
+| a kept file; a closed one stored once, the date advanced | `a_kept_file_asks_the_open_pages_and_one_recent_page`, `a_short_listing_stores_a_newly_merged_one_once_and_advances_the_date`: pass |
+| an open one kept earlier, now merged | `a_later_read_wins_over_a_kept_entry`: pass |
+| a recent page all newer; 59 and 61 minutes | `a_recent_page_newer_than_the_limit_asks_the_next_one`, `only_an_entry_more_than_an_hour_before_the_kept_date_ends_the_reading`: pass |
+| corrupt file, other version, failed page, unwritable path | `a_corrupt_file_is_named_and_every_page_read`, `another_versions_file_is_named_and_every_page_read`, `a_failed_page_is_an_error_and_leaves_the_file`, `a_cache_that_cannot_be_written_is_named_and_the_listing_stands`, `a_file_that_cannot_be_replaced_is_kept_and_named`: pass |
+| undated entry; deleted pull request; one number on two pages | `an_undated_entry_reads_every_page_and_keeps_nothing`, `a_count_the_server_does_not_hold_reads_every_page_and_replaces_the_file`, `one_number_on_two_pages_of_a_full_listing_is_listed_once`: pass |
+| file modes; stored fields | `the_stored_file_and_its_directories_are_private`, `version_1_stores_these_fields`: pass |
+| the stub `greenbelay` | `the_board_is_read_in_the_checkout_under_its_own_plan_root`, `an_empty_board_is_no_row_unless_words_come_with_it`, and the drive's in `programme_drive.rs`: pass |
+| launch records read once; unreadable ones | `a_branch_whose_latest_session_was_fenced_here_is_held_after_the_release` (a file added after the first read is met by the next pass only), `unreadable_launch_records_are_said_once_for_two_ticket_branches`: pass |
+| a claim taken after the branch was judged free | `a_busy_claimed_or_moved_branch_is_refused` (there before): pass |
+| all repositories, first build, launch records still read per branch | empty cache 596 s, kept cache 472 s and 555 s; loads 9 to 15 |
+| all repositories, first build, all three fixes | empty cache 445 s, kept cache 459 s at loads 11 to 14; no repository unread, no count line. 0.125.0 had not ended at 590 s |
+| all repositories, final build | kept cache 302 s at loads 7 to 11; exit 0, nothing on stderr |
 | `homelab`, `curl` | 117 to 143 s with an empty cache, about 4 s with a kept one |
 | `homelab`, kept cache, and cache put back a day (54 dropped) | the same 2305 rows as the empty cache; the 2729 kept entries equal the full listing's |
-| `homelab`, 0.125.0 beside the final build | the same 2305 rows: class, pull request, head, owner, outcome |
+| `homelab`, 0.125.0 beside the first build | the same 2305 rows: class, pull request, head, owner, outcome |
 | real `greenbelay`, both calls | `homelab` 78 and `relais` 47 rows, equal path, owner, sessions and push |
 | one board, scan of the siblings on and off | `blue-factory` 52 s and 1 s, `greengate` 39 s and 4 s, `decisions` 60 s and 9 s |
+
+## Implementation review
+- implementation-review: approve on the confirming delta; two rounds approve-with-changes before it, all findings fixed but one (277k, 176 s).
+- backend: approve (167k, 180 s); lang:rust: approve (132k, 101 s); unix: approve (149k, 81 s).
+- deliberate: `every_page(keep: Option<&Path>)` keeps its optional argument; it is documented and has three call sites in one file.
 
 ## Full reviews (reference)
 Each reviewer's text is in the session transcript and the plan-review ledger.
@@ -209,4 +225,4 @@ Carried into implementation; the implementation review holds the code to them.
 - tui: `probe::Inputs` carries a `say` callback, so the progress line and a
   load note come before the first page.
 
-<!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=0fddd31a10d5 -->
+<!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=5b9b806b2d15 -->
