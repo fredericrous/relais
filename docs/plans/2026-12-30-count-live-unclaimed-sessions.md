@@ -191,5 +191,14 @@ Observed, 2026-12-30:
   `programme_watch` and `slots_once` pass. One run of `programme_relaunch` from a
   detached shell failed its SIGINT test (exit 3 after the 60 s wait, which a
   shell that ignores SIGINT explains); in the foreground it passes.
+- After the Delta's fixes: clippy on `greenlift` clean; `programme_watch` (the
+  unreadable-claims test included) and `slots_once` pass.
+
+## Implementation review
+implementation-review: approve-with-changes, two Deltas approve-with-changes; file list, unread claims, checkout read, headroom name, missing test fixed (196k, 113 s; 73k, 44 s; 44k, 46 s).
+backend: approve-with-changes, Delta the same, then approve; unread-ticket reason, `ended` line, warning wording, test (85k, 84 s; 36k, 40 s; 27k, 39 s).
+lang:rust: approve-with-changes, then Delta approve; typed reason, mark with its pid, no clone, sleeper guard (92k, 72 s; 36k, 13 s).
+unix: approve-with-changes, then Delta approve; `--help` text, checkouts read only when needed (71k, 60 s; 27k, 13 s).
+tui: approve-with-changes, Delta the same, then approve; bad-record line, next steps in warnings, `kill` hint (62k, 30 s; 30k, 31 s; 28k, 21 s).
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=9568401cbb0d -->
