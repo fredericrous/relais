@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenlift"]
 +++
@@ -77,3 +77,28 @@ Next: rebase on origin/main; run the full suite, clippy and
 `make lint-windows` on that tree, and stop if one is red; the plan's Outcome
 and `status: done`; the Resolution, which names both runs as not accepted, with
 `status = "closed"`; the pull request, merged on green.
+
+## Resolution
+
+gist: a signal-stopped drive still names a fetch or a listing that failed by itself, and starts no queued fetch
+
+Landed by `docs/plans/2026-12-30-signal-stop-review-nits.md`:
+
+- `Repos::refresh` answers `Listing::Written | Interrupted`; `sync` matches on
+  it, and a real listing error is said even with a signal pending.
+- `fetch_process` answers `Interrupted` only when the signal ended git (it
+  records why it asked git to stop); `fetch_all` splits failures by that kind,
+  so a fetch that failed by itself is still named after a Ctrl-C, and a queued
+  fetch is not started once a signal is pending.
+- `fetch_origin`'s doc comment now says that a command that deferred its
+  signals (the drive, the tick) stops git when its own pid alone is signalled;
+  `list` and `check` do not, and git runs on there, bounded by the ssh and
+  HTTP limits. Its other callers were checked.
+- The changelog names the `greenlift: interrupted; nothing more was started`
+  stderr line beside the exit code.
+
+Neither relais run is acceptance: `run-663d3cced5294-f81f` ended `cancelled`,
+and `run-663d4a4660fa1-8912` ended `needs_review`; the `accepted_by_person` its
+ledger now shows is a wrong record. The change rests on the implementation
+review, the four declared profiles and the checks on the rebased tree, listed
+in the plan's Outcome.
