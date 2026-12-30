@@ -87,7 +87,7 @@ nothing was pushed (the frontier lists that one again).
   `crates/greenlift/src/cli/programme/drive/queue.rs`,
   `crates/greenlift/src/cli/programme/drive/start.rs`
 - [x] Phase 2 — docs, the release note and the ticket's Resolution:
-  `docs/shared-state.md`, `features/share-state-between-nodes.md`,
+  `docs/shared-state.md`, `features/share-state-between-nodes.md`, `features/work-programme-tickets.md`,
   `changes/retry-a-failed-takeover.md`,
   `docs/programmes/fleet-orchestrator/murky-hearth-a-takeover-whose-launch-fails-is-retried-at-the.md`
 
@@ -111,8 +111,8 @@ Actual, 2026-12-30:
   `a_parked_branch_whose_start_never_ran_is_started_again` failed
   (`(false, false, 1)` for `(true, true, 0)`).
 - `cargo test -p greenlift` in one go did not finish within the 20-minute tool
-  limit, so it ran in two halves: `--lib --bin greenlift`, and `--test '*'`.
-  The second failed once, on `only_the_head_functions_spell_a_drive_head` (the
+  limit, so it ran in two halves: `--lib --bin greenlift`, and
+  `--test '*' --no-fail-fast`, so every target ran. The second failed once, on `only_the_head_functions_spell_a_drive_head` (the
   new line was not built by a head function); after the fix,
   `--test programme_drive` passed (120 tests) and clippy was clean.
 - No run against a live shared primary: the public build has no client for one.
@@ -155,6 +155,13 @@ Nothing on disk or on the primary changes shape.
 - lang:rust (sonnet): approve-with-changes; open, low: names say takeover; "live hold" written thrice (49k, 23 s).
 - Fixed on relaunch: the map stall, the reason line, the `holds-until:` comment,
   the names, one `live_hold`, the feature rule, the actual results and the
-  Resolution. A Delta follows.
+  Resolution.
+- Delta (tree 41c32c553b9f): backend approve; lang:rust approve;
+  implementation-review approve-with-changes (flag argument, actual results,
+  stale plan, one name, one feature line), all fixed.
+- Confirming Delta (tree 895b9f2c6059): implementation-review
+  approve-with-changes, 2 plan lines fixed, and:
+  deliberate: after the last Delta — no test asserts the real-pass wording of
+  `say_restart`; the dry-run test covers the same predicate.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=3e455b2ae53d -->
