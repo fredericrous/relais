@@ -284,6 +284,8 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
 
 2026-12-30: folded old-gopher (greenlift PR #1702, merged as 30bcf0b7c8; the ticket on origin/main reads closed). The laptop's tick is the herdr-pane loop `~/.local/bin/relais-tick-loop`, not launchd, and the Notes now say so. Held for the person: [dulcet-dome](dulcet-dome-set-tick-pane-in-this-mac-s-machine-toml.md) (`tick = "pane"` in this Mac's `machine.toml`, so `relais install --watcher` refuses; `hitl`, since that file holds the trust grants). Nothing in Not yet specified or Out of scope changed.
 
+2026-12-30: folded exact-radish (greenlift PR #1708, merged as d6a8a27de8; the ticket on origin/main reads closed). The origin-read plan's notes on the `git failed in` prefix test read resolved by PR #1668, and `features/work-programme-tickets.md` says origin-read messages escape checkout paths and offer no command for a path that cannot be copied. Filed from its leftovers, afk: [onyx-hawk](onyx-hawk-unread-checkout-lists-drop-paths-containing-a-co.md) (`unread_env` drops checkout paths holding `:` from the children's unread lists; not reproduced) and, in follow-ups, [main-root](../follow-ups/main-root-a-timed-out-origin-read-s-git-error-prints-stder.md) (a timed-out read's `git_failed` prints git's stderr raw; beside the open stern-stork). Nothing in Not yet specified or Out of scope changed. Its worktree `relais-wt-exact-radish` is the drive's reap, not a fold step.
+
 ## Not yet specified
 
 - The cluster as a second target was charted on 2026-12-17, at the person's
