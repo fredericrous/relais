@@ -1561,24 +1561,28 @@ const REFUSED_ON_HOMELAB: &str = "greenlift: report of s1 refused: t1 is on home
 
 /// One pass that finds `s1` of `t1` ended: what it said, and its report's
 /// lines. It makes no event.
-fn refusing_pass(scene: &Scene, by: RunBy, dry_run: bool) -> (Vec<String>, Vec<String>) {
+fn refusing_pass(scene: &Scene, fleet: &Fleet) -> (Vec<String>, Vec<String>) {
     let greenlift = Calls {
         launches: json!([{"ticket": "t1", "session": "s1", "state": "ended"}]).to_string(),
         ..Calls::default()
     };
-    let mut fleet = scene.fleet("mac", by);
-    fleet.setup.dry_run = dry_run;
-    let lines = scene.pass(&fleet, &greenlift, &["t1"], |pass| {
+    let lines = scene.pass(fleet, &greenlift, &["t1"], |pass| {
         pass.read_launches().expect("reads");
         assert!(pass.pending.is_empty(), "no event");
         assert!(pass.over.is_empty(), "the report is refused");
         pass.report.lines.clone()
     });
-    (said(&fleet), lines)
+    (said(fleet), lines)
 }
 
 fn refused_said(scene: &Scene, by: RunBy) -> Vec<String> {
-    refusing_pass(scene, by, false).0
+    refusing_pass(scene, &scene.fleet("mac", by)).0
+}
+
+fn would_refuse_said(scene: &Scene) -> Vec<String> {
+    let mut fleet = scene.fleet("mac", RunBy::Tick);
+    fleet.setup.dry_run = true;
+    refusing_pass(scene, &fleet).0
 }
 
 fn refused_marker(scene: &Scene) -> Option<String> {
@@ -1609,7 +1613,7 @@ fn a_tick_says_a_refused_report_once() {
     assert_eq!(refused_marker(&scene).as_deref(), Some("homelab"));
     assert_eq!(refused_said(&scene, RunBy::Hand), [REFUSED_ON_HOMELAB]);
     assert_eq!(
-        refusing_pass(&scene, RunBy::Tick, true).0,
+        would_refuse_said(&scene),
         ["greenlift: would refuse report of s1: t1 is on homelab; its commits stay unpushed on local branch prog/p/t1"]
     );
 }
@@ -1618,7 +1622,7 @@ fn a_tick_says_a_refused_report_once() {
 fn a_hand_drive_marks_a_refused_report_and_a_dry_run_does_not() {
     let scene = Scene::new("refused-hand");
     scene.launched("t1", "homelab", "peer");
-    assert_eq!(refusing_pass(&scene, RunBy::Tick, true).0.len(), 1);
+    assert_eq!(would_refuse_said(&scene).len(), 1);
     assert_eq!(refused_marker(&scene), None);
     assert_eq!(refused_said(&scene, RunBy::Hand), [REFUSED_ON_HOMELAB]);
     assert!(refused_said(&scene, RunBy::Tick).is_empty());
@@ -1658,7 +1662,7 @@ fn an_unwritable_refused_marker_warns_and_the_line_is_said_again() {
     let marker = scene.dir.join("own").join("refused-s1");
     let warning = format!("could not write {}: ", marker.display());
     for _ in 0..2 {
-        let (said, lines) = refusing_pass(&scene, RunBy::Tick, false);
+        let (said, lines) = refusing_pass(&scene, &scene.fleet("mac", RunBy::Tick));
         assert_eq!(said, [REFUSED_ON_HOMELAB]);
         assert!(
             lines.iter().any(|line| line.starts_with(&warning)),
