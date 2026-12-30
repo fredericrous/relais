@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/firm-flower-the-fence-s-already-ended-branch-is-worded-by-ca
 repos: [relais]
 adrs: [ADR-0122]
@@ -99,13 +99,20 @@ Observed 2026-12-30: `a_signal_that_fails_is_worded_by_its_cause` and
 `drive::fleet` test, on the rebased branch; with the old wording put back in both arms it fails and its diff
 shows both lines; `docs/cli.md` has one row for each.
 
+Full suite, same day, on the rebased branch: every workspace test and the plugin tests
+passed. Three tests that send SIGINT (`a_ctrl_c_during_the_fetch_leaves_no_fetch_and_no_lock`,
+`a_signal_after_the_reservation_still_writes_the_ticket_and_exits_130_or_143`,
+`a_sigint_stops_a_hung_gh_and_the_rerun_opens_the_pull_request`) failed in the first run,
+started in the background with `nohup … &`, which ignores SIGINT; all three passed in the
+foreground.
+
 ## Rollback
 
 Revert the pull request: two printed lines change, no state does.
 
 ## Outcome
 
-The code, its test, the two rows and the release note are on the branch; the ticket stays open.
+The code, its test, the two rows and the release note are on the branch, and the ticket is closed with its Resolution.
 The carried findings are in: the `NotOurs` line reads
 `<session> was not stopped; permission denied for pid <pid>` (codex#1) and its next line
 `next: check ps -ww -o user,command -p <pid>; if it is <session>, end it; <node> holds the ticket`,
@@ -122,16 +129,5 @@ calls over two passes (codex#2), and a revert changes three printed lines, not t
 - backend: approve (66k, 47 s). lang:rust: approve (55k, 25 s).
 - unix: approve-with-changes, then approve; the retried row reworded (77k, 48 s).
 - tui: approve-with-changes twice; owner shown, holders command, `-ww` fixed (76k, 46 s).
-
-## Handoff
-
-2026-12-30: held on relais run `run-663cfef7393bf-12ac7`, `budget_exhausted` (wall clock,
-spent mostly in the host slot queue). Its candidate 2 is committed as it was, then
-reworded by hand after the code review. In that run
-fmt, clippy and the module checks passed on it; the full test suite was cut short, with one
-failure seen, `ipc::tests::a_missing_endpoint_is_not_found_and_a_stale_one_is_refused`,
-which passes 5 times out of 5 alone and is the open follow-up olive-reef; the plugin tests
-did not run. Next: the full suite and the plugin tests on the branch's
-head, then the ticket's Resolution, the closing commit, the push, the pull request and the merge.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=8264016435a1 -->
