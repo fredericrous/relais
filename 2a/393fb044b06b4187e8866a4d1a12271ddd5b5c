@@ -1,0 +1,18 @@
+greengate-provenance-v1
+commit 2a393fb044b06b4187e8866a4d1a12271ddd5b5c
+tree df3c50facee283a62b85b25918f3c197bbaaf71d
+canon 0a5091d7e000f1982859945c4ba9a6deb28b1a28
+patch 0d95349bd24cb931cffbf8d6abd14021921439d5
+plan docs/plans/2026-12-30-feature-files-own-lease-fence.md e407b026fa94a798cbcf9d8bb0f667fc3465562a16bed131044097394fa5a2da
+review reviewed 738c15bc21c622facf876f63a5091e48e75d9a8a1c4163e3845b522777540fd8
+code-review backend reviewed 738c15bc21c622facf876f63a5091e48e75d9a8a1c4163e3845b522777540fd8
+code-review lang:rust reviewed 738c15bc21c622facf876f63a5091e48e75d9a8a1c4163e3845b522777540fd8
+preview not-required
+producer greenbelay 6.39.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAaawcPXZrKqEUKGsPl6NeJBWxT7fiaX/5sYncrSu0AS
+SAPBeppJxzXOdDCSh4oez93DXI1yNrV8ULu7BELmvgAQ==
+-----END SSH SIGNATURE-----
