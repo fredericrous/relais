@@ -300,11 +300,14 @@ class Mac:
         for name in ("stranded", "sweep"):
             try:
                 pid = int((orchestrator / f"{name}.pid").read_text().split()[0])
-                os.kill(pid, 0)
-            except (FileNotFoundError, ProcessLookupError):  # no pass, or it has ended
+            except FileNotFoundError:  # no pass was ever started
                 continue
             except (OSError, ValueError, IndexError) as error:
                 found.append(f"{name}.pid cannot be read ({error})")
+                continue
+            try:
+                os.kill(pid, 0)
+            except (ProcessLookupError, PermissionError):  # ended; the pid may be another user's now
                 continue
             command = [text for row_pid, _, state, text in self.processes()
                        if row_pid == pid and not state.startswith("Z")]
@@ -858,9 +861,11 @@ class Job:
             "start_failed": ("switched, but the orchestrator did not start",
                              f"{mac.bin}/greenlift orchestrator start"),
             "revert_failed": ("the revert failed: the orchestrator stays stopped",
-                              f"{mac.new_bin} migrate --revert --dry-run" if mac.journal.exists()
-                              else f"{mac.old()} orchestrator start"),
+                              f"{mac.new_bin} migrate --revert --dry-run"),
         }[outcome]
+        if outcome == "revert_failed" and not mac.journal.exists():
+            after = (f"fix what `error` names, put back anything still set aside, then "
+                     f"`{mac.old()} orchestrator start`")
         if outcome == "revert_failed":
             moved = ", ".join(target for _, target in self.record.get("moved", [])) or "nothing"
             state = "greenlift's" if mac.migrated() else "relais's"
@@ -996,7 +1001,7 @@ def stage(mac, version, source):
     else:
         mac.run(["gh", "release", "download", f"v{version}", "-R", RELEASE_REPO,
                  "-p", archive, "-p", "SHA256SUMS", "-D", download])
-    rows = (line.split() for line in (download / "SHA256SUMS").read_text().splitlines())
+    rows = (line.split() for line in (download / "SHA256SUMS").read_text(errors="replace").splitlines())
     sums = {row[1].lstrip("*"): row[0] for row in rows if len(row) == 2}
     digest = hashlib.sha256((download / archive).read_bytes()).hexdigest()
     if sums.get(archive) != digest:

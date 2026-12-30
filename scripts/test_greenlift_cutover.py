@@ -207,6 +207,22 @@ class Ends(unittest.TestCase):
         self.assertIn("launchctl bootout gui/1/x", said.getvalue())
         self.assertIn("orchestrator start", said.getvalue())
 
+    def test_a_failed_revert_names_the_step_that_is_safe(self):
+        for journal, said in ((False, "put back"), (True, "migrate --revert --dry-run")):
+            job = self.job("revert")
+            job.mac.migrated = lambda: False
+            if journal:
+                job.mac.journal.parent.mkdir(parents=True, exist_ok=True)
+                job.mac.journal.write_text("{}")
+            job.finish("revert_failed", "why")
+            self.assertIn(said, job.record["next"], journal)
+
+    def test_a_pid_now_another_users_is_no_pass(self):
+        mac = self.job("drain").mac
+        (mac.state() / "orchestrator").mkdir(parents=True, exist_ok=True)
+        (mac.state() / "orchestrator" / "sweep.pid").write_text("1 0\n")  # launchd, root's
+        self.assertEqual(mac.detached_passes(), [])
+
     def test_a_finished_job_keeps_its_exit_code(self):
         job = self.job("revert")
         job.record["outcome"] = "revert_failed"
