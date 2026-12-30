@@ -798,14 +798,22 @@ impl Pass<'_> {
             .then(|| record.map(|record| record.node.clone()))
     }
 
+    /// Where the tick and where a hand drive record that they said `name`.
+    fn tick_and_hand_markers(&self, name: &str) -> [PathBuf; 2] {
+        [
+            self.own_dir.join(name),
+            self.own_dir.join(format!("{name}.hand")),
+        ]
+    }
+
     /// The markers of a line said once: this run reads the first and, on
     /// saying the line, writes all. A hand drive writes the tick's `<name>`
     /// too, so the tick does not repeat it.
     fn said_markers(&self, name: &str) -> Vec<PathBuf> {
-        let tick = self.own_dir.join(name);
+        let [tick, hand] = self.tick_and_hand_markers(name);
         match self.fleet.setup.by {
             RunBy::Tick => vec![tick],
-            RunBy::Hand => vec![self.own_dir.join(format!("{name}.hand")), tick],
+            RunBy::Hand => vec![hand, tick],
         }
     }
 
@@ -853,8 +861,15 @@ impl Pass<'_> {
         let partial = self.own_dir.join(format!(".refused-{session}.partial"));
         for marker in &markers {
             // A line naming no other node never empties a marker that names one.
-            if other.is_none() && marker.exists() {
-                continue;
+            if other.is_none() {
+                match marker.try_exists() {
+                    Ok(false) => {}
+                    Ok(true) => continue,
+                    Err(error) => {
+                        self.warn(format!("could not read {}: {error}", marker.display()));
+                        continue;
+                    }
+                }
             }
             let kept = std::fs::create_dir_all(&self.own_dir)
                 .and_then(|()| std::fs::write(&partial, other.unwrap_or_default()))
@@ -934,8 +949,7 @@ impl Pass<'_> {
                 }
             }
             Some(Renewal::Renewed | Renewal::Claimed) => {
-                for marker in [name.clone(), format!("{name}.hand")] {
-                    let marker = self.own_dir.join(marker);
+                for marker in self.tick_and_hand_markers(&name) {
                     match std::fs::remove_file(&marker) {
                         Ok(()) => {}
                         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}

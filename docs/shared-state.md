@@ -263,8 +263,8 @@ Diagnostics go to stderr, so `--format json` stays one document.
   session holds no lease, so the `next:` line names the node to drive the map on
   instead. A drive that lost the ticket before its rows named the node says the
   notice once more, with the node. A drive run by hand keeps its own record, so
-  it says once what only the tick printed, and the tick does not repeat what a
-  hand drive said. A renewed or claimed lease forgets both. A session holding no lease on such a row is
+  it still shows, once, a line the tick already printed, and the tick does not
+  repeat a line a hand drive showed. A renewed or claimed lease forgets both. A session holding no lease on such a row is
   said lost without a claim, so its node's later passes never hold the row while the
   session it names renews. A paused map
   renews nothing. A later pass gives back the hold of an ended session, with or
@@ -351,9 +351,9 @@ Diagnostics go to stderr, so `--format json` stays one document.
     session, makes no event, and its branch is not pushed: `report of <session>
     refused: <id> is on <node>; its commits stay unpushed on local branch
     prog/<slug>/<id>`. The tick and a drive run by hand each say it once per
-    session, and once more when another node is first named; a hand drive still
-    says once what only the tick printed, and the tick does not repeat what a
-    hand drive said. The stranded pass holds that branch too;
+    session, and once more when another node is first named; a drive run by hand
+    still shows, once, a line the tick already printed, and the tick does not
+    repeat a line a hand drive showed. The stranded pass holds that branch too;
   - no step force-pushes a `prog/` branch: under a shared primary the stranded
     pass does not rebase one and holds it for its next session (`a prog/ branch
     is never force-pushed; its next session merges the base into it`).

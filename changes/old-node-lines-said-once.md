@@ -1,4 +1,6 @@
 A `programme drive` run by hand now says each `lease lost` notice and each
-`report of <session> refused: …` line once, not on every pass. It still says once
-what only the tick printed, and the tick does not repeat what it said. The report
-is refused on every pass as before.
+`report of <session> refused: …` line once, not on every pass. A drive you run by
+hand still shows, once, a line the tick already printed, and the tick does not
+repeat a line your drive showed. A failed stop is retried on every pass but
+reported once; a later success is still reported. The report is refused on every
+pass as before.
