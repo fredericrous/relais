@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+pub mod idle;
 pub mod waits;
 
 const BUMPS_DIR: &str = "programme-bumps";
@@ -262,9 +263,7 @@ impl Bumps {
             why: why.to_string(),
             at_ms,
         };
-        let path = self
-            .dir
-            .join(format!("{at_ms:016}-{}{SUFFIX}", ticket.encoded()));
+        let path = self.dir.join(Self::entry_name(ticket, at_ms));
         let text = serde_json::to_string(&entry).map_err(|error| BumpError {
             operation: "encoding",
             path: path.clone(),
@@ -324,6 +323,7 @@ impl Bumps {
                 if entry.key().as_ref() == Some(ticket) {
                     match std::fs::remove_file(&path) {
                         Ok(()) => {
+                            self.forget_idle(&path);
                             removed.get_or_insert(entry);
                         }
                         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}

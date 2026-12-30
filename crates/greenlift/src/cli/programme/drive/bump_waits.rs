@@ -104,7 +104,7 @@ impl Pass<'_> {
     /// Judges every bump of the map that is still queued.
     pub(super) fn judge_bumps(&mut self) {
         for (key, entry) in self.queued_entries() {
-            // A live start removed its entry; a dry run's is still there.
+            // A started ticket keeps its entry but waits for nothing.
             if self
                 .report
                 .starts
@@ -127,6 +127,10 @@ impl Pass<'_> {
             Observed::Unread,
         );
         for (key, entry) in self.queued_entries() {
+            // A ticket a session runs waits for nothing.
+            if self.running.contains(&key.id) {
+                continue;
+            }
             self.record_wait(&key, &entry, &finding);
         }
     }

@@ -1,7 +1,8 @@
 //! `greenlift programme bump|unbump|bumps` (f205): the local queue of tickets
 //! named to start first at the next free slot. The queue lives in
 //! [`greenlift_programme::programme::bumps`]; this file is the verbs, and
-//! the drive pass reads and empties the queue (`drive.rs`).
+//! the drive pass reads and empties the queue (`drive.rs`): an entry leaves
+//! once a launch it covers has worked.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -143,7 +144,9 @@ enum BumpState {
     Blocked(Vec<String>),
     /// The `waits_on` conditions not yet met.
     Waiting(Vec<String>),
-    /// In flight, or held by its handoff.
+    /// A session or a branch works it.
+    InFlight,
+    /// Held by its handoff, or waiting for a review.
     Held,
     Closed,
     /// The map has no such ticket.
@@ -159,6 +162,7 @@ impl BumpState {
             Self::Ready => "ready",
             Self::Blocked(_) => "blocked",
             Self::Waiting(_) => "waiting",
+            Self::InFlight => "in-flight",
             Self::Held => "held",
             Self::Closed => "closed",
             Self::Gone => "gone",
@@ -192,7 +196,8 @@ fn state_of(programme: &Programme, id: &str, standing: Option<&Standing>) -> Bum
         Standing::Waiting(waits) => {
             BumpState::Waiting(waits.iter().map(|wait| wait.condition.clone()).collect())
         }
-        Standing::InFlight { .. } | Standing::Held(_) | Standing::Review(_) => BumpState::Held,
+        Standing::InFlight { .. } => BumpState::InFlight,
+        Standing::Held(_) | Standing::Review(_) => BumpState::Held,
         Standing::Closed | Standing::OutOfScope => BumpState::Closed,
     }
 }
@@ -256,8 +261,11 @@ pub(crate) fn bump_command(args: &BumpArgs<'_>) -> Result<CliOutcome, CliError> 
             "greenlift: warning: {ticket} waits on {}; it starts once met",
             conditions.join(", ")
         ),
+        BumpState::InFlight => eprintln!(
+            "greenlift: warning: {ticket} is in flight; the bump stays queued until a launch it covers has worked"
+        ),
         BumpState::Held => eprintln!(
-            "greenlift: warning: {ticket} is in flight or held; the drive starts it only once a hand launch frees it"
+            "greenlift: warning: {ticket} is held; the drive starts it only once a hand launch frees it"
         ),
         BumpState::NotEligible => eprintln!(
             "greenlift: warning: {}:{} is not approved or standing; only an eligible map acts on a bump",

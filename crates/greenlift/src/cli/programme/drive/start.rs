@@ -10,6 +10,7 @@ use super::steps::answer_of;
 use super::{alive, CapacityAnswer, Pass, Ran, Started, START_WALL};
 use greenlift_core::disk::DiskProbe;
 use greenlift_programme::programme::budget;
+use greenlift_programme::programme::bumps::waits::Waits;
 use greenlift_programme::programme::bumps::{Bumps, TicketRef};
 use greenlift_programme::programme::capacity::{LoadShut, Priority};
 use greenlift_programme::programme::drive::{self, Event, EventKind};
@@ -130,7 +131,7 @@ impl Pass<'_> {
             self.keep_start(&one.id, started, place);
         }
         let Some(unstarted) = started.unstarted() else {
-            self.settle_bump(&one.id, room.left());
+            self.note_bump_launched(&one.id, room.left());
             return Ok(started);
         };
         if bumped {
@@ -139,29 +140,36 @@ impl Pass<'_> {
         Ok(started)
     }
 
-    /// A launched ticket that was queued leaves the queue and its launch is
-    /// journalled with who bumped it, why, and the `free` places it found.
-    /// Any other ticket is a no-op.
-    fn settle_bump(&mut self, id: &str, free: u32) {
+    /// The launch of a queued ticket is journalled with who bumped it, why,
+    /// and the `free` places it found; its entry stays until a later pass
+    /// reads that the launch worked. Any other ticket is a no-op.
+    fn note_bump_launched(&mut self, id: &str, free: u32) {
         let key = self.queue_key(id);
         let Ok(ticket) = TicketRef::parse(&key) else {
             return;
         };
-        let removed = Bumps::in_state_dir(&self.state_dir).remove(&ticket);
-        match removed {
-            Ok(None) => {}
-            Err(error) => self.warn(format!(
-                "could not remove {key} from the bump queue: {error}"
-            )),
-            Ok(Some(entry)) => self.journal_bump(
-                "ticket_bump_launched",
-                &key,
-                &[
-                    ("by", entry.by.into()),
-                    ("why", entry.why.into()),
-                    ("free", free.into()),
-                ],
-            ),
+        let bumps = Bumps::in_state_dir(&self.state_dir);
+        match bumps.list() {
+            Err(error) => self.warn(format!("bump of {key} unread: {error}")),
+            Ok(entries) => {
+                let Some(entry) = entries
+                    .into_iter()
+                    .find(|entry| entry.key().as_ref() == Some(&ticket))
+                else {
+                    return;
+                };
+                // What it waited for is over.
+                Waits::in_state_dir(&self.state_dir).remove(&ticket);
+                self.journal_bump(
+                    "ticket_bump_launched",
+                    &key,
+                    &[
+                        ("by", entry.by.into()),
+                        ("why", entry.why.into()),
+                        ("free", free.into()),
+                    ],
+                );
+            }
         }
     }
 

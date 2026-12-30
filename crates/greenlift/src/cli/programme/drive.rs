@@ -43,6 +43,7 @@ pub(crate) use main_red::{GhMainCi, MainCi};
 pub(crate) use tick::{drive_command, driving, signal_outcome, tick_command, TickArgs};
 
 mod api;
+mod bump_spend;
 mod bump_waits;
 mod cause;
 mod eligible;
@@ -858,6 +859,9 @@ struct Ranks {
     interrupted: BTreeSet<String>,
     /// The queued bumps of open tickets, by Unix milliseconds of arrival.
     bumped: BTreeMap<String, u64>,
+    /// The bumped tickets an idle launch makes ready again, ranked by their
+    /// bump.
+    restarting: BTreeSet<String>,
     /// The open tickets in the factory lane.
     factory: BTreeSet<String>,
     /// Unix seconds since which each ready ticket has been ready.
@@ -3489,10 +3493,7 @@ mod tests {
             .cloned()
             .expect("a launch");
         assert_eq!(first_launch[3], "t2", "{first_launch:?}");
-        assert!(Bumps::in_state_dir(&state)
-            .list()
-            .expect("queue")
-            .is_empty());
+        assert_eq!(Bumps::in_state_dir(&state).list().expect("queue").len(), 1);
         let events = events_of(&state);
         assert!(events.contains("ticket_bump_launched"), "{events}");
         assert!(
@@ -3617,6 +3618,295 @@ mod tests {
         let events = events_of(&state);
         assert!(events.contains("ticket_bump_failed"), "{events}");
         assert!(!events.contains("ticket_bump_launched"), "{events}");
+    }
+
+    /// A host with one place whose `launches` answers the rows set last and
+    /// whose frontier is empty, so only the pass itself makes a ticket ready.
+    #[derive(Default)]
+    struct Launched {
+        rows: RefCell<String>,
+    }
+
+    impl Greenlift for Launched {
+        fn run(&self, args: &[String]) -> std::io::Result<Ran> {
+            let stdout = match args.get(1).map(String::as_str) {
+                Some("capacity") => capacity_answer(1),
+                Some("launch") => "started s".to_string(),
+                Some("launches") => self.rows.borrow().clone(),
+                Some("frontier") => "[]".to_string(),
+                _ => String::new(),
+            };
+            Ok(Ran {
+                code: 0,
+                stdout,
+                stderr: String::new(),
+            })
+        }
+    }
+
+    /// A launch of t2 as `launches --json` lists it.
+    fn launch_of_t2(session: &str, state: &str, launched_at: i64) -> Value {
+        json!({"ticket": "t2", "session": session, "state": state,
+            "launched_at": launched_at, "cluster": false, "unstarted": false})
+    }
+
+    /// Writes what the detaching shell left of `session`, dated now.
+    fn exit_file(state_dir: &Path, session: &str, text: &str) {
+        let launches = record::launches_dir(state_dir);
+        std::fs::create_dir_all(&launches).expect("launches");
+        std::fs::write(record::exit_path(&launches, session), text).expect("exit");
+    }
+
+    /// Reads `row` as a later pass would: what an earlier one decided about
+    /// its tickets is gone, its events stay.
+    fn read_row(pass: &mut Pass<'_>, mock: &Launched, row: Value) {
+        *mock.rows.borrow_mut() = Value::Array(vec![row]).to_string();
+        pass.ready.clear();
+        pass.evented.clear();
+        pass.running.clear();
+        pass.ranks = Ranks::default();
+        pass.read_launches().expect("launches");
+        pass.read_frontier().expect("frontier");
+    }
+
+    /// One pass over `row`, t2 bumped; `set` shapes the pass first.
+    fn covered_pass(
+        tag: &str,
+        row: Value,
+        set: impl FnOnce(&mut Pass<'_>),
+        check: impl FnOnce(&Pass<'_>),
+    ) -> greenlift_core::test_support::TempDir {
+        let mock = Launched::default();
+        bump_pass(
+            tag,
+            MapStatus::Approved,
+            &mock,
+            &["t2"],
+            &["t1", "t2"],
+            |pass| {
+                pass.now = now_unix();
+                pass.store_path = pass.own_dir.join("events.json");
+                set(pass);
+                read_row(pass, &mock, row);
+                check(pass);
+            },
+        )
+    }
+
+    fn queued(state: &Path) -> usize {
+        Bumps::in_state_dir(state).list().expect("queue").len()
+    }
+
+    #[test]
+    fn an_idle_bumped_launch_starts_again_twice_and_is_then_judged() {
+        let mock = Launched::default();
+        let state = bump_pass(
+            "bump-idle",
+            MapStatus::Approved,
+            &mock,
+            &["t2"],
+            &["t1", "t2"],
+            |pass| {
+                pass.now = now_unix();
+                pass.store_path = pass.own_dir.join("events.json");
+                let idle = |session| launch_of_t2(session, "ended", now_unix() - 10);
+                exit_file(&pass.state_dir, "s1", "1");
+                read_row(pass, &mock, idle("s1"));
+                assert_eq!(pass.ready, ["t2"]);
+                assert!(pass.pending.is_empty(), "{:?}", pass.pending);
+                assert_eq!(pass.events.counted_holds("t2"), 0);
+                start_ready(pass).expect("start");
+                assert_eq!(pass.report.starts[0].id, "t2");
+                assert_eq!(pass.report.starts[0].tier, "bumped");
+                // The same session, read again, is recorded once.
+                read_row(pass, &mock, idle("s1"));
+                read_row(pass, &mock, idle("s2"));
+                assert_eq!(pass.ready, ["t2"]);
+                assert!(pass.pending.is_empty(), "{:?}", pass.pending);
+                read_row(pass, &mock, idle("s3"));
+                assert!(pass.ready.is_empty(), "{:?}", pass.ready);
+                assert_eq!(pass.pending.len(), 1, "{:?}", pass.pending);
+            },
+        );
+        assert_eq!(queued(&state), 1);
+        let events = events_of(&state);
+        assert_eq!(events.matches("ticket_bump_kept").count(), 3, "{events}");
+        assert!(!events.contains("ticket_bump_spent"), "{events}");
+        let log = std::fs::read_to_string(state.join("own/pass.log")).expect("pass.log");
+        assert_eq!(log.matches("bump kept t2").count(), 3, "{log}");
+        assert!(log.contains("judged as any ended launch"), "{log}");
+    }
+
+    #[test]
+    fn a_report_or_five_minutes_alive_spends_the_bump() {
+        for (tag, state_word, age, why) in [
+            ("bump-done", "done", 10, "report"),
+            ("bump-held", "held", 10, "report"),
+            ("bump-lived", "ended", 3600, "lived"),
+        ] {
+            let mut row = launch_of_t2("s1", state_word, now_unix() - age);
+            if state_word != "ended" {
+                row["report"] = json!({"text": "HELD person: a key"});
+            }
+            let state = covered_pass(
+                tag,
+                row,
+                |pass| exit_file(&pass.state_dir, "s1", "0"),
+                |_| {},
+            );
+            assert_eq!(queued(&state), 0, "{tag}");
+            let events = events_of(&state);
+            assert!(
+                events.contains("ticket_bump_spent")
+                    && events.contains(&format!("\"why\":\"{why}\"")),
+                "{tag}: {events}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_undated_exit_or_a_launch_in_the_bumps_second_spends_nothing() {
+        let empty = covered_pass(
+            "bump-empty",
+            launch_of_t2("s1", "ended", now_unix() - 3600),
+            |pass| exit_file(&pass.state_dir, "s1", ""),
+            |pass| assert_eq!(pass.ready, ["t2"]),
+        );
+        assert_eq!(queued(&empty), 1);
+        assert!(!events_of(&empty).contains("ticket_bump_spent"));
+        // The bump arrived at 10 ms, the launch in that same second.
+        let same = covered_pass(
+            "bump-second",
+            launch_of_t2("s1", "ended", 0),
+            |pass| exit_file(&pass.state_dir, "s1", "0"),
+            |pass| assert_eq!(pass.pending.len(), 1),
+        );
+        assert_eq!(queued(&same), 1);
+        let events = events_of(&same);
+        assert!(
+            !events.contains("ticket_bump_spent") && !events.contains("ticket_bump_kept"),
+            "{events}"
+        );
+    }
+
+    #[test]
+    fn a_dry_run_says_what_a_launch_means_and_writes_nothing() {
+        for (tag, age) in [("bump-dry-idle", 10), ("bump-dry-lived", 3600)] {
+            let state = covered_pass(
+                tag,
+                launch_of_t2("s1", "ended", now_unix() - age),
+                |pass| {
+                    pass.dry_run = true;
+                    exit_file(&pass.state_dir, "s1", "0");
+                },
+                |pass| {
+                    assert_eq!(pass.ready == ["t2"], age == 10, "{:?}", pass.ready);
+                },
+            );
+            assert_eq!(queued(&state), 1);
+            assert_eq!(events_of(&state), "");
+            assert!(!state.join("programme-bumps/idle").exists());
+            assert!(!state.join("own/pass.log").exists());
+        }
+    }
+
+    #[test]
+    fn an_idle_launch_with_its_own_rule_is_not_restarted_by_the_bump() {
+        let idle = || launch_of_t2("s1", "ended", now_unix() - 10);
+        // An unmerged branch (ADR-0026 has it).
+        let branch = covered_pass(
+            "bump-branch",
+            idle(),
+            |pass| pass.parked = vec![parked("t2", "aaa", false, 0)],
+            |_| {},
+        );
+        // A release covers it.
+        let released = covered_pass(
+            "bump-released",
+            idle(),
+            |pass| {
+                pass.events.release("t2", now_unix() + 1);
+            },
+            |_| {},
+        );
+        // The network cut it off.
+        let cut_off = covered_pass(
+            "bump-cut",
+            idle(),
+            |pass| {
+                pass.api = api::PassApi::new(greenlift_programme::programme::outage::Target::At {
+                    host: "localhost".to_string(),
+                    port: 1,
+                });
+                let launches = record::launches_dir(&pass.state_dir);
+                std::fs::create_dir_all(&launches).expect("launches");
+                let result = json!({"type": "result", "subtype": "success", "is_error": true,
+                    "session_id": "s1", "result": "getaddrinfo ENOTFOUND"});
+                std::fs::write(record::result_path(&launches, "s1"), result.to_string())
+                    .expect("result");
+            },
+            |_| {},
+        );
+        for state in [branch, released, cut_off] {
+            assert_eq!(queued(&state), 1);
+            let events = events_of(&state);
+            assert!(!events.contains("ticket_bump_kept"), "{events}");
+        }
+        // One not due yet keeps its bump and waits for the date.
+        let not_due = covered_pass(
+            "bump-due",
+            idle(),
+            |pass| {
+                let (id, mut ticket) = ticket_with("t2", "open", "");
+                let today = chrono::Local::now().date_naive();
+                ticket.due = today.succ_opt();
+                pass.dues = Dues::of(&[(id, ticket)].into(), today);
+            },
+            |pass| {
+                assert!(pass.ready.is_empty(), "{:?}", pass.ready);
+                assert!(pass.pending.is_empty(), "{:?}", pass.pending);
+            },
+        );
+        assert_eq!(queued(&not_due), 1);
+    }
+
+    #[test]
+    fn a_cluster_launch_spends_the_bump_only_once_an_actor_started() {
+        for (tag, unstarted, left) in [("bump-actor", false, 0), ("bump-no-actor", true, 1)] {
+            let mut row = launch_of_t2("s1", "ended", now_unix() - 10);
+            row["cluster"] = json!(true);
+            row["unstarted"] = json!(unstarted);
+            let state = covered_pass(tag, row, |_| {}, |_| {});
+            assert_eq!(queued(&state), left, "{tag}");
+            let events = events_of(&state);
+            assert_eq!(
+                events.contains("\"why\":\"cluster\""),
+                !unstarted,
+                "{events}"
+            );
+            assert!(!events.contains("ticket_bump_kept"), "{events}");
+        }
+    }
+
+    #[test]
+    fn a_running_bumped_ticket_stays_queued_though_it_reads_closed_and_waits_for_nothing() {
+        let mock = Launched::default();
+        let state = bump_pass(
+            "bump-running",
+            MapStatus::Approved,
+            &mock,
+            &["t2"],
+            &["t1"],
+            |pass| {
+                read_row(pass, &mock, launch_of_t2("s1", "running", now_unix()));
+                pass.judge_bumps_under_the_floor();
+            },
+        );
+        assert_eq!(queued(&state), 1);
+        let events = events_of(&state);
+        assert!(!events.contains("ticket_unbumped"), "{events}");
+        assert!(!events.contains("ticket_bump_waiting"), "{events}");
+        assert!(!state.join("programme-bumps/waits").exists());
     }
 
     #[test]

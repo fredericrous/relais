@@ -337,6 +337,10 @@ One pass, under the programme's drive lock (a busy lock skips the pass):
   budget writes `ticket_bump_stuck` and pages once; `greenlift programme reap --all`
   is the remedy. The order does not change: the freed place goes to the next
   ticket whose repository can use it.
+  A bump is spent only once a launch made after it has worked (a report, 5
+  minutes alive with an exit status, or a cluster actor started). One that did
+  no work keeps the bump and is started again at most twice before it is
+  judged as any ended launch.
   A ticket session is never a subagent: it outlives the pass and has
   its own working directory. The panel and the implementation review still
   run on every ticket; their recorded verdicts are the audit record;
