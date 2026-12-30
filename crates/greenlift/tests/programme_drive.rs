@@ -84,6 +84,7 @@ case "$brief" in
     printf '{"type":"result","is_error":false,"session_id":"%s","result":"done\\nDONE none"}\n' "$sid"
     ;;
   *"Do ticket "*)
+    printf '%s' "$brief" > "$FAKE_DIR/brief-$sid"
     # With `FAKE_TICKET_NET` a ticket session never reaches the API.
     if [ -n "$FAKE_TICKET_NET" ]; then
       printf '{"type":"result","is_error":true,"session_id":"%s","result":"API Error: getaddrinfo ENOTFOUND api.anthropic.com"}\n' "$sid"
@@ -104,7 +105,7 @@ esac
 case "$brief" in
   "You are a model run of the greenlift tick"*) ;;
   *"Do ticket t1 "*) printf '{"type":"result","is_error":false,"session_id":"%s","result":"finished\\nDONE 11"}\n' "$sid" ;;
-  *"Do ticket t3 "*) printf '{"type":"result","is_error":false,"session_id":"%s","result":"stuck\\nHELD needs a secret"}\n' "$sid" ;;
+  *"Do ticket t3 "*) printf '{"type":"result","is_error":false,"session_id":"%s","result":"stuck\\n%s"}\n' "$sid" "${FAKE_T3:-HELD needs a secret}" ;;
   *) printf '{"type":"result","is_error":false,"session_id":"%s","result":"I stopped"}\n' "$sid" ;;
 esac
 exit 0
@@ -5480,4 +5481,258 @@ fn a_finish_run_starts_only_when_the_board_and_the_claims_say_gone() {
         "{unread}"
     );
     assert!(!unread.contains("would run finish"), "{unread}");
+}
+
+/// The variables of a host with one place for a ticket session.
+const ONE_PLACE: [(&str, &str); 2] = [
+    ("GREENGATE_HOST_SLOTS", "1"),
+    ("GREENLIFT_DRIVE_SESSION_HEADROOM", "0"),
+];
+
+const SPENT: (&str, &str) = ("FAKE_T3", "HELD run x budget_exhausted");
+
+impl World {
+    fn pass_with(&self, extra: &[&str], envs: &[(&str, &str)]) -> String {
+        let dir = self.map_dir();
+        let mut command = self.command(&["drive", "p", "--dir", dir.to_str().expect("utf8")]);
+        command.args(extra).envs(envs.iter().copied());
+        let out = command.output().expect("greenlift runs");
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        text(&out.stdout)
+    }
+
+    /// A pushed `prog/p/<id>` branch with work main does not have.
+    fn push_work(&self, id: &str) {
+        let repo = self.repo();
+        let branch = format!("prog/p/{id}");
+        git(&repo, &["checkout", "-q", "-b", &branch]);
+        std::fs::write(repo.join(format!("work-{id}")), "work").expect("work");
+        git(&repo, &["add", "-A"]);
+        git(&repo, &["commit", "-q", "-m", "work"]);
+        git(&repo, &["push", "-q", "origin", &branch]);
+        git(&repo, &["checkout", "-q", "main"]);
+    }
+
+    fn merge_work(&self, id: &str) {
+        let branch = format!("prog/p/{id}");
+        git(&self.repo(), &["merge", "-q", "--no-ff", &branch]);
+        git(&self.repo(), &["push", "-q", "origin", "main"]);
+        git(&self.repo(), &["fetch", "-q", "origin"]);
+    }
+
+    /// `(session, brief)` of every session of ticket `id` started so far.
+    fn briefs(&self, id: &str) -> Vec<(String, String)> {
+        std::fs::read_dir(&self.out)
+            .expect("out")
+            .flatten()
+            .filter_map(|file| {
+                let name = file.file_name().to_string_lossy().into_owned();
+                let session = name.strip_prefix("brief-")?.to_string();
+                let brief = std::fs::read_to_string(file.path()).ok()?;
+                brief
+                    .contains(&format!("Do ticket {id} "))
+                    .then_some((session, brief))
+            })
+            .collect()
+    }
+
+    fn salvaged_lines(&self) -> Vec<Value> {
+        std::fs::read_to_string(self.state.join("orchestrator/events.jsonl"))
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter(|line| line["kind"] == "ticket_salvaged")
+            .collect()
+    }
+}
+
+/// The three first sessions ended, t3 as `say` says.
+fn ended_world(tag: &str, say: (&str, &str)) -> World {
+    let world = World::new(tag);
+    world.pass_with(&[], &[say]);
+    world.wait_for_results(3);
+    world
+}
+
+#[test]
+fn a_spent_run_restarts_on_its_branch_ahead_of_the_factory_and_is_judged_when_held_again() {
+    let world = ended_world("salvage", SPENT);
+    world.push_work("t3");
+    let factory = ticket("open", "", "Five").replace("+++\n# ", "lane = \"factory\"\n+++\n# ");
+    std::fs::write(world.map_dir().join("t5.md"), factory).expect("t5");
+    world.commit("t5");
+    let (first, first_brief) = world.briefs("t3").remove(0);
+    assert!(!first_brief.contains("earlier session"), "{first_brief}");
+
+    // A dry run releases no claim, so it asks a host with room.
+    let dry = world.pass_with(&["--dry-run"], &[]);
+    assert!(dry.contains("salvage t3: starts from its branch"), "{dry}");
+    assert!(dry.contains("would launch t3 (salvage)"), "{dry}");
+    assert!(world.salvaged_lines().is_empty(), "{dry}");
+    let stored = std::fs::read_dir(world.state.join("drive"))
+        .expect("drive")
+        .flatten()
+        .filter_map(|dir| std::fs::read_to_string(dir.path().join("events.json")).ok())
+        .any(|store| store.contains("t3"));
+    assert!(!stored, "{dry}");
+
+    // The restarted session reports the same hold: only the count differs.
+    let said = world.pass_with(&[], &[ONE_PLACE[0], ONE_PLACE[1], SPENT]);
+    assert!(said.contains("launched t3 "), "{said}");
+    assert!(!said.contains("launched t5"), "{said}");
+    assert!(!said.contains("event held t3"), "{said}");
+    let line = "salvage t3: starts from its branch when a place is free; held: HELD run x";
+    assert!(said.contains(line), "{said}");
+    let salvaged = world.salvaged_lines();
+    assert_eq!(salvaged.len(), 1, "{salvaged:?}");
+    assert_eq!(salvaged[0]["session"], first.as_str());
+
+    world.wait_for_results(4);
+    let restarted = world.briefs("t3");
+    let (_, brief) = restarted
+        .iter()
+        .find(|(session, _)| *session != first)
+        .expect("the restarted brief");
+    assert!(brief.contains(&format!("{first}.json")), "{brief}");
+
+    // Held again: the second counted hold is judged.
+    let again = world.pass_with(&[], &[]);
+    assert!(again.contains("event held t3"), "{again}");
+    assert!(!again.contains("launched t3"), "{again}");
+}
+
+/// The pass after t3's end, once `arrange` shaped the world, judges it.
+fn assert_judged(tag: &str, say: (&str, &str), arrange: impl FnOnce(&World)) {
+    let world = ended_world(tag, say);
+    arrange(&world);
+    let said = world.pass_with(&[], &[]);
+    assert!(said.contains("event held t3"), "{tag}: {said}");
+    assert!(!said.contains("launched t3"), "{tag}: {said}");
+    assert!(!said.contains("salvage t3"), "{tag}: {said}");
+    assert!(world.salvaged_lines().is_empty(), "{tag}: {said}");
+}
+
+#[test]
+fn a_ticket_a_second_session_cannot_settle_is_judged() {
+    let pushed = |world: &World| world.push_work("t3");
+    assert_judged("s-person", ("FAKE_T3", "HELD person: a secret"), pushed);
+    assert_judged("s-second", SPENT, |world| {
+        world.push_work("t3");
+        // One earlier counted hold, as an older launch left it.
+        let dir = std::fs::read_dir(world.state.join("drive"))
+            .expect("drive")
+            .flatten()
+            .map(|entry| entry.path())
+            .find(|path| path.is_dir())
+            .expect("programme state dir");
+        let record = serde_json::json!(
+            {"event": "earlier", "reason": "HELD x", "at": 1, "counts": true}
+        );
+        let store = serde_json::json!({"events": {}, "holds": {"t3": {"records": [record]}}});
+        std::fs::write(dir.join("events.json"), store.to_string()).expect("seed");
+    });
+    assert_judged("s-handoff", SPENT, |world| {
+        world.push_work("t3");
+        let held = format!(
+            "{}\n## Handoff\n\nheld: person: pick one\n",
+            ticket("open", "", "Three")
+        );
+        std::fs::write(world.map_dir().join("t3.md"), held).expect("t3");
+        world.commit("held");
+    });
+    assert_judged("s-blocked", SPENT, |world| {
+        world.push_work("t3");
+        std::fs::write(
+            world.map_dir().join("t3.md"),
+            ticket("open", "\"t2\"", "Three"),
+        )
+        .expect("t3");
+        world.commit("blocked");
+    });
+    assert_judged("s-none", SPENT, |_| {});
+    assert_judged("s-merged", SPENT, |world| {
+        world.push_work("t3");
+        world.merge_work("t3");
+    });
+}
+
+/// Three running ticket sessions, of which t3's then ends with no report on
+/// a pushed branch; t1 and t2 still fill a host of one place.
+fn crashed_world(tag: &str) -> (World, String) {
+    let world = World::new(tag);
+    world.pass_with(&[], &[("FAKE_TICKETS", "1")]);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while world.briefs("t3").is_empty() {
+        assert!(Instant::now() < deadline, "t3 did not start");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    world.push_work("t3");
+    let (session, _) = world.briefs("t3").remove(0);
+    std::fs::write(world.out.join(format!("end-{session}")), "").expect("end");
+    // Its whole answer is on disk, so a test may rewrite it.
+    let result_file = world.state.join("launches").join(format!("{session}.json"));
+    while !std::fs::read_to_string(&result_file).is_ok_and(|said| said.ends_with("}\n")) {
+        assert!(Instant::now() < deadline, "t3 did not end");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    world.wait_for_results(1);
+    (world, session)
+}
+
+fn end_the_rest(world: &World) {
+    for id in ["t1", "t2"] {
+        for (session, _) in world.briefs(id) {
+            std::fs::write(world.out.join(format!("end-{session}")), "").expect("end");
+        }
+    }
+    world.wait_for_results(3);
+}
+
+#[test]
+fn a_full_host_only_delays_a_crashed_ticket_and_says_it_once() {
+    let (world, first) = crashed_world("s-full");
+    // An empty result file: a crash that answered nothing.
+    let result_file = world.state.join("launches").join(format!("{first}.json"));
+    std::fs::write(&result_file, "").expect("emptied");
+    let mut said = world.pass_with(&[], &ONE_PLACE);
+    said.push_str(&world.pass_with(&[], &ONE_PLACE));
+    assert!(!said.contains("launched t3"), "{said}");
+    assert_eq!(said.matches("salvage t3:").count(), 1, "{said}");
+    assert_eq!(world.salvaged_lines().len(), 1, "{said}");
+    end_the_rest(&world);
+    let later = world.pass_with(&[], &[]);
+    assert!(later.contains("launched t3 "), "{later}");
+    assert!(!later.contains("salvage t3:"), "{later}");
+    assert_eq!(world.salvaged_lines().len(), 1, "{later}");
+    world.wait_for_results(4);
+    for (session, brief) in world.briefs("t3") {
+        assert!(
+            !brief.contains("earlier session"),
+            "first {first}, {session}: {brief}"
+        );
+    }
+}
+
+#[test]
+fn a_branch_merged_while_the_ticket_waited_is_judged() {
+    let (world, _) = crashed_world("s-late");
+    let said = world.pass_with(&[], &ONE_PLACE);
+    assert!(said.contains("salvage t3:"), "{said}");
+    world.merge_work("t3");
+    let later = world.pass_with(&[], &[]);
+    assert!(later.contains("event ended t3"), "{later}");
+    assert!(!later.contains("launched t3"), "{later}");
+}
+
+#[test]
+fn a_restart_decided_after_the_hold_was_recorded_is_still_said() {
+    let (world, _) = crashed_world("s-later");
+    world.pass_with(&[], &ONE_PLACE);
+    // As a pass that recorded the hold and could not salvage leaves it.
+    edit_store(&world, |store| {
+        let record = &mut store["holds"]["t3"]["records"][0];
+        record.as_object_mut().expect("record").remove("salvaged");
+    });
+    let said = world.pass_with(&[], &ONE_PLACE);
+    assert!(said.contains("salvage t3:"), "{said}");
 }

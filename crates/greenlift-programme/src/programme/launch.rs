@@ -128,6 +128,8 @@ pub struct BriefFacts<'a> {
     pub driver: &'a str,
     /// The ticket's branch exists and no committed plan names the ticket.
     pub plan_missing: bool,
+    /// The result file of the newest earlier launch that answered.
+    pub earlier_result: Option<&'a Path>,
 }
 
 /// The prompt a ticket session starts on: where its ticket and map are,
@@ -143,6 +145,7 @@ pub fn brief(facts: &BriefFacts<'_>) -> String {
         session,
         driver,
         plan_missing,
+        earlier_result,
     } = facts;
     let repo = repo_path.display();
     let ticket = plan_holder::ticket_key(repo_name, slug, id);
@@ -154,6 +157,13 @@ add it as the next commit, before any push, then land. A push-preview refusal is
     } else {
         String::new()
     };
+    let earlier = earlier_result.map_or_else(String::new, |file| {
+        format!(
+            "An earlier session of this ticket left a final answer: read the `result` field of {}, \
+and carry each leftover it lists that is still open into your new report.\n\n",
+            file.display()
+        )
+    });
     let heading = TICKET_PROTOCOL_HEADING.trim_start_matches('#').trim();
     format!(
         "You are a ticket agent in a greenlift programme drive, started by `greenlift programme launch` as your own session. \
@@ -164,6 +174,7 @@ a `greenlift programme claim` you run refreshes it. Never pass --steal, do not e
 Follow the \"{heading}\" section of the greenlift `programme` skill for a {kind} ticket, on the branch prog/{slug}/{id}. \
 When the ticket changes code or config, the first commit is the plan `docs/plans/<date>-<slug>.md` with `ticket: {ticket}` in its front matter: \
 the push guards recognise the ticket only by it.{missing}\n\n\
+{earlier}\
 You run as `claude -p`: when your turn ends the session exits and takes every greenlift run you started down with it (`driver_gone`). \
 While a greenlift run you started is open, never end your turn and never wait for its outcome in the background: wait in successive foreground calls \
 (a foreground Bash call that loops `sleep 60; greenlift status <run>`, which prints once and returns, until the state is one of accepted, accepted_by_person, needs_review, needs_decision, blocked, failed, budget_exhausted, cancelled or interrupted (any other state, such as prepared, running, verifying, repairing or escalating, means keep polling); end each call before 9 minutes, with the Bash timeout set to 600000 ms since the default is shorter, and start the next). \
@@ -696,6 +707,7 @@ mod tests {
             session: "sess-u",
             driver: "sess-d",
             plan_missing,
+            earlier_result: None,
         };
         let text = brief(&facts(false));
         let missing = "The branch prog/p/t2 already exists and carries no such plan: when the ticket \

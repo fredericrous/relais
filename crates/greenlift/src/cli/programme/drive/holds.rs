@@ -3,9 +3,10 @@
 
 use super::super::rearm;
 use super::{finished_answer, Pass};
+use greenlift_programme::programme::budget;
 use greenlift_programme::programme::capacity::Priority;
 use greenlift_programme::programme::drive::{
-    self, Entry, HoldClass, HoldRecord, ReasonClass, NO_REASON, REASON_MAX,
+    self, Entry, HoldClass, HoldRecord, LaunchRow, ReasonClass, NO_REASON, REASON_MAX,
 };
 use greenlift_routing::router::capture::redact;
 use serde_json::json;
@@ -58,6 +59,75 @@ impl Pass<'_> {
         self.record_reason(ticket, key, said, detail, HoldSource::Launch);
     }
 
+    /// Makes the ticket of an ended Mac launch ready again on its unmerged
+    /// branch, as a budget relaunch is, when no judgement is needed
+    /// (ADR-0026). Decided afresh each pass; true when the launch needs no
+    /// event. `answer` is the session's last answer.
+    pub(super) fn salvage(&mut self, row: &LaunchRow, answer: Option<&str>) -> bool {
+        let ticket = row.ticket.as_str();
+        let report = row.report.as_ref().map(|report| report.text.as_str());
+        // A bare or emphasised `HELD` is no report line: read the answer too.
+        let held = answer.and_then(drive::held_line);
+        let judged = report
+            .into_iter()
+            .chain(held)
+            .any(|line| drive::needs_judgement(line) || budget::held_on_budget(line));
+        let unmerged = self
+            .parked
+            .iter()
+            .any(|head| head.ticket == ticket && !head.merged);
+        if judged
+            || !unmerged
+            || row.in_cluster()
+            || !self.open.contains(ticket)
+            || self.fleet_rows.kept_back.contains(ticket)
+            || self.events.counted_holds(ticket) != 1
+        {
+            return false;
+        }
+        let Some(record) = self
+            .events
+            .holds
+            .get_mut(ticket)
+            .and_then(|holds| holds.record_mut(&row.session))
+            .filter(|record| record.counts)
+        else {
+            return false;
+        };
+        let said = std::mem::replace(&mut record.salvaged, true);
+        let reason = record.reason.clone();
+        self.budget.relaunch.push(ticket.to_string());
+        if !said {
+            self.write_store();
+            self.say_salvaged(ticket, &row.session, &reason);
+        }
+        true
+    }
+
+    /// Says and journals one restart.
+    fn say_salvaged(&mut self, ticket: &str, session: &str, reason: &str) {
+        self.report.say(format!(
+            "salvage {ticket}: starts from its branch when a place is free; held: {reason}"
+        ));
+        if self.dry_run {
+            return;
+        }
+        let line = json!({
+            "at": greenlift_programme::programme::orchestrator::now_rfc3339(),
+            "kind": "ticket_salvaged",
+            "programme": self.slug,
+            "ticket": ticket,
+            "session": session,
+            "reason": reason,
+            "class": ReasonClass::of(reason).word(),
+        });
+        if let Err(error) =
+            greenlift_programme::programme::orchestrator::append_json(&self.state_dir, &line)
+        {
+            self.warn(format!("could not record ticket_salvaged: {error}"));
+        }
+    }
+
     /// Records the reason of a stranded branch or a size handoff, which never
     /// counts.
     pub(super) fn note_uncounted(&mut self, ticket: &str, key: &str, detail: &str) {
@@ -82,6 +152,7 @@ impl Pass<'_> {
             own: own.is_some(),
             at: self.now,
             counts: source == HoldSource::Launch && !waits && !self.held_on.contains(ticket),
+            salvaged: false,
         };
         if self.events.record_hold(ticket, record) {
             self.write_store();
@@ -214,6 +285,7 @@ mod tests {
             own,
             at: 1,
             counts: true,
+            salvaged: false,
         };
         let entry = Entry::pending("s".into(), drive::EventKind::Held, None, 1);
         let own = reason_of(Some(&record(true)), &entry, &runs);

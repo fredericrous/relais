@@ -3945,6 +3945,7 @@ mod tests {
                         own: true,
                         at: 1,
                         counts: true,
+                        salvaged: false,
                     };
                     pass.events.record_hold("t1", record);
                 }

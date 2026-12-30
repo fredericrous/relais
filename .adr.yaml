@@ -53,6 +53,8 @@ keys:
     description: Which ready tickets the drive starts in a cluster actor, when it falls back to the host, and how an actor's pull request is merged
   programme.refused-relaunch-is-queued:
     description: What becomes of a ticket whose event run was refused a host place, and who starts it next
+  programme.ended-session-restart:
+    description: Which ticket whose session ended without merging starts again with no model run, how often, and which end is judged first
   programme.launch-load-gate:
     description: At what load the drive starts no headless run, with and without a host slot held
   programme.stranded-work:

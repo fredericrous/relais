@@ -6,7 +6,7 @@
 
 use crate::cli::ctx::StartSwitch;
 use greenlift::shared_state::switch::Mirror;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use greenlift::shared_state::tick::RowChange;
@@ -696,6 +696,12 @@ fn launch(
     }
     drop(repositories.locks);
     let plan_missing = ticket_plan_missing(gate, &programme.repo_dir, &target.repo, slug, id);
+    // An actor cannot read this host's files.
+    let earlier_result = if target.place.is_elsewhere() {
+        None
+    } else {
+        earlier_result(&launches, &target.state.key.repo_key, slug, id, &session_id)
+    };
     let launch = Launch {
         session: session_id.clone(),
         driver: target.driver.clone(),
@@ -711,6 +717,7 @@ fn launch(
             session: &session_id,
             driver: &target.driver,
             plan_missing,
+            earlier_result: earlier_result.as_deref(),
         }),
         model: args.model.map(str::to_string),
         budget_cap: args.budget_cap.map(str::to_string),
@@ -735,6 +742,48 @@ fn launch(
         },
         now,
     )
+}
+
+/// The result file of the newest launch of `id` before `session` that holds a
+/// final answer. Records or a result that cannot be read are warned about and
+/// left out: a launch never fails for them.
+fn earlier_result(
+    launches: &Path,
+    repo_key: &str,
+    slug: &str,
+    id: &str,
+    session: &str,
+) -> Option<PathBuf> {
+    let found = match record::read_programme(launches, repo_key, slug) {
+        Ok(found) => found,
+        Err(error) => {
+            eprintln!("greenlift: warning: could not read the earlier launches: {error}");
+            return None;
+        }
+    };
+    for line in &found.skipped {
+        eprintln!("greenlift: warning: {line}");
+    }
+    // Sorted by ticket, then launch time.
+    found
+        .records
+        .iter()
+        .rev()
+        .filter(|earlier| earlier.ticket == id && earlier.session != session)
+        .find(
+            |earlier| match record::read_result_file(launches, &earlier.session) {
+                Ok(bytes) => bytes
+                    .is_some_and(|bytes| session::read_result(&bytes, &earlier.session).answered()),
+                Err(error) => {
+                    eprintln!(
+                        "greenlift: warning: could not read the answer of {}: {error}",
+                        earlier.session
+                    );
+                    false
+                }
+            },
+        )
+        .map(|earlier| record::result_path(launches, &earlier.session))
 }
 
 /// What the launch record of `id` keeps as charged: the keys the drive's
@@ -1864,6 +1913,43 @@ mod tests {
         git(&["add", "-A"]);
         git(&["commit", "-q", "-m", "plan"]);
         assert!(!missing(&temp), "the plan names the ticket");
+    }
+
+    #[test]
+    fn the_earlier_answer_is_the_newest_one_that_answered() {
+        let launches = greenlift_core::test_support::temp_dir("earlier-result");
+        let id = |last: char| format!("00000000-0000-4000-8000-00000000000{last}");
+        let write = |last: char, at: i64, answer: &str| {
+            let session = id(last);
+            let launched = LaunchRecord {
+                launched_at: at,
+                ..beat_record(&session)
+            };
+            record::write(&launches, &launched).expect("record");
+            std::fs::write(record::result_path(&launches, &session), answer).expect("result");
+        };
+        let answered = |last: char| {
+            serde_json::json!({"type": "result", "is_error": false,
+                "session_id": id(last), "result": "HELD x"})
+            .to_string()
+        };
+        write('a', 1, &answered('a'));
+        write('b', 2, &answered('b'));
+        write('c', 3, "");
+        write('d', 4, &answered('d'));
+        let launched = beat_record(&id('d'));
+        let earlier = |ticket: &str, session: &str| {
+            earlier_result(
+                &launches,
+                &launched.repo_key,
+                &launched.slug,
+                ticket,
+                session,
+            )
+        };
+        let newest = record::result_path(&launches, &id('b'));
+        assert_eq!(earlier(&launched.ticket, &id('d')), Some(newest));
+        assert_eq!(earlier("another", &id('d')), None);
     }
 
     fn beat_record(session: &str) -> LaunchRecord {

@@ -2,7 +2,7 @@
 //! `events.json` records per ticket. The third counted hold bounces the
 //! ticket: nothing relaunches it until the person rearms it.
 
-use super::Store;
+use super::{hold_class, names_preview, HoldClass, Store};
 use serde::{Deserialize, Serialize};
 
 /// The counted holds that bounce a ticket.
@@ -27,34 +27,44 @@ pub enum ReasonClass {
     Other,
 }
 
+/// Each class's needles, in the order [`ReasonClass::of`] reads them.
+const NEEDLES: [(ReasonClass, &[&str]); 7] = [
+    (ReasonClass::Dirty, &["dirty worktree"]),
+    (ReasonClass::Budget, &["budget"]),
+    (ReasonClass::Sudo, &["sudo"]),
+    (
+        ReasonClass::Secret,
+        &["secret", "token", "credential", "password"],
+    ),
+    (ReasonClass::Physical, &["physical", "hardware", "device"]),
+    (
+        ReasonClass::PushRefused,
+        &[
+            "push refused",
+            "push rejected",
+            "push failed",
+            "push-refused",
+        ],
+    ),
+    (ReasonClass::Rework, &["rework"]),
+];
+
 impl ReasonClass {
     /// The class of `reason`: the first whose needle it holds, in any case.
     pub fn of(reason: &str) -> Self {
-        const NEEDLES: [(ReasonClass, &[&str]); 7] = [
-            (ReasonClass::Dirty, &["dirty worktree"]),
-            (ReasonClass::Budget, &["budget"]),
-            (ReasonClass::Sudo, &["sudo"]),
-            (
-                ReasonClass::Secret,
-                &["secret", "token", "credential", "password"],
-            ),
-            (ReasonClass::Physical, &["physical", "hardware", "device"]),
-            (
-                ReasonClass::PushRefused,
-                &[
-                    "push refused",
-                    "push rejected",
-                    "push failed",
-                    "push-refused",
-                ],
-            ),
-            (ReasonClass::Rework, &["rework"]),
-        ];
         let reason = reason.to_lowercase();
         NEEDLES
             .iter()
             .find(|(_, needles)| needles.iter().any(|needle| reason.contains(needle)))
             .map_or(Self::Other, |(class, _)| *class)
+    }
+
+    /// Whether a second session cannot settle a hold of this class.
+    fn needs_judgement(self) -> bool {
+        match self {
+            Self::Sudo | Self::Secret | Self::Physical | Self::Rework => true,
+            Self::Dirty | Self::Budget | Self::PushRefused | Self::Other => false,
+        }
     }
 
     pub fn word(self) -> &'static str {
@@ -69,6 +79,29 @@ impl ReasonClass {
             Self::Other => "other",
         }
     }
+}
+
+/// Whether a `HELD` report needs a judgement run before its ticket starts
+/// again (ADR-0026): a wait, a bare `HELD`, one naming the person or a
+/// preview, or a cause a second session cannot settle. Each class is read on
+/// its own, since [`ReasonClass::of`] stops at the first that matches.
+// holds-until: a `HELD` report carries a typed reason instead of free text —
+// until then a missed one costs one restart, since the second hold is judged.
+pub fn needs_judgement(report: &str) -> bool {
+    let line = report.trim().trim_matches(|c| c == '`' || c == '*');
+    let bare = line.strip_prefix("HELD").is_some_and(|rest| {
+        rest.trim_matches(|c: char| c == ':' || c.is_whitespace())
+            .is_empty()
+    });
+    let lower = line.to_lowercase();
+    let judged_class = NEEDLES.iter().any(|(class, needles)| {
+        class.needs_judgement() && needles.iter().any(|needle| lower.contains(needle))
+    });
+    hold_class(line) == Some(HoldClass::Wait)
+        || bare
+        || lower.contains("person")
+        || names_preview(line)
+        || judged_class
 }
 
 /// The last `HELD` line of `answer`, without its backticks or emphasis.
@@ -97,6 +130,9 @@ pub struct HoldRecord {
     /// It counts toward [`HOLD_CAP`]; false for an exempt or forgiven one.
     #[serde(default)]
     pub counts: bool,
+    /// The restart it earned (ADR-0026) was said and journalled.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub salvaged: bool,
 }
 
 /// One ticket's recorded holds.
@@ -119,6 +155,10 @@ impl TicketHolds {
 
     pub fn record(&self, event: &str) -> Option<&HoldRecord> {
         self.records.iter().find(|record| record.event == event)
+    }
+
+    pub fn record_mut(&mut self, event: &str) -> Option<&mut HoldRecord> {
+        self.records.iter_mut().find(|record| record.event == event)
     }
 }
 
@@ -180,6 +220,7 @@ mod tests {
             own: true,
             at: 1,
             counts: true,
+            salvaged: false,
         }
     }
 
@@ -205,6 +246,27 @@ mod tests {
             ("sudo for a secret", "sudo"),
         ] {
             assert_eq!(ReasonClass::of(reason).word(), class, "{reason}");
+        }
+    }
+
+    #[test]
+    fn only_a_hold_a_second_session_may_settle_needs_no_judgement() {
+        for report in [
+            "HELD wait: x",
+            "HELD",
+            "`HELD:`",
+            "HELD person: x",
+            "HELD needs a preview approval",
+            "HELD needs sudo",
+            "HELD a secret",
+            "HELD a physical step",
+            "HELD needs rework",
+            "HELD budget_exhausted; needs sudo",
+        ] {
+            assert!(needs_judgement(report), "{report}");
+        }
+        for report in ["HELD run x budget_exhausted", "HELD CI is red"] {
+            assert!(!needs_judgement(report), "{report}");
         }
     }
 
