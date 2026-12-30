@@ -52,7 +52,7 @@ thing added.
 
 ## Phases
 
-- [ ] Phase 1 — `crates/greenlift/src/cli/programme/drive/pass.rs` (no new
+- [x] Phase 1 — `crates/greenlift/src/cli/programme/drive/pass.rs` (no new
   module) gets `under(head, text) -> Vec<String>` and the only functions that
   spell a head (`greenlift: ` and `greenlift: <slug>: `, each with or without
   `warning: `), so callers pass a slug and a message, never a head;
@@ -89,14 +89,17 @@ same as routing some, and a later error text cannot regress a site.
 
 - Phase 1: a test through the real binary, with `CLAUDE_CONFIG_DIR` naming a
   directory whose name holds a newline and whose `settings.json` is invalid
-  JSON → every stderr line of that message begins with its `greenlift: ` head;
-  the test fails before the change → pending.
-- Phase 1: a source test over the non-test sources of `cli/programme/drive*`,
-  each file read whole and recursively, finds no string literal starting with
-  `greenlift: ` outside those functions in `pass.rs` and a named list of exceptions
-  (`#[cfg(test)]` code skipped) → pending.
-- Phase 1: the existing `a_text_is_prefixed_line_by_line` and intake line tests
-  pass unchanged → pending.
+  JSON → every stderr line of that message begins with its `greenlift: ` head →
+  `every_line_of_a_multi_line_drive_message_is_headed` ok (not run against the
+  unchanged code by this session).
+- Phase 1: the source test over the non-test sources of `cli/programme/drive*`
+  → `only_the_head_functions_spell_a_drive_head` ok; its one exception is the
+  `strip_prefix` in `steps.rs`.
+- Phase 1: the drive unit tests, `cargo test -p greenlift -- drive::` → 297
+  passed, 0 failed, the intake line tests among them.
+- The run's full `greenlift` suite: 4 signal tests failed (`programme_cli`,
+  `programme_ids`, `programme_file_inbox`, `programme_clear`), none on a path
+  this diff changes.
 
 ## Full reviews (reference)
 
