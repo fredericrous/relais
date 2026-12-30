@@ -152,6 +152,36 @@ From this programme's research tickets:
 
 ## Handoff
 
+2026-12-31, programme drained: nothing runs and nothing is ready. Closed:
+t01–t07 and t09–t17, 16 of 17. Since the 12-14 entry:
+- t17 closed (#1759, folded in #1761): 6 of 20 revert rows since the install
+  name files the task never recorded. 5 of the 6 came from an interpreter or
+  a generator. Gate 4 therefore reads t02's miss bound as an undercount, not
+  a tight bound.
+- The plugin carrying t15 is installed (0.114.0, 2026-12-16).
+- [f174](../follow-ups/f174-hitl-grilling-decided-by-agent.md) is closed.
+
+t17's two findings are filed in follow-ups:
+[nifty-inlet](../follow-ups/nifty-inlet-bash-hooks-resolve-relative-paths-against-the-se.md)
+(relative Bash paths resolved against the session's start directory) and
+[zigzag-barrel](../follow-ups/zigzag-barrel-a-git-checkout-of-stash-paths-is-recorded-as-a-r.md)
+(a stash restore recorded as a revert).
+
+Filed by this run:
+- [velvet-flame](velvet-flame-recheck-the-question-stratum-at-20-drawn.md)
+  (afk, due 2027-01-07): t07's dated recheck of `main question d1-2 unknown`
+  at 20 drawn. It had no ticket.
+
+Open and held:
+- [t08](t08-price-foreign-models.md) (hitl), held because only the person
+  edits `machine.toml`. It needs `gpt-6.1-sol` and `qwen3.6:35b-a3b` priced
+  there. The exact entries and the check command are in the ticket's
+  Handoff. Until then, the savings gate stays inconclusive for any arm that
+  holds an unpriced session.
+
+Status stays `approved`: t08 and velvet-flame are open.
+Earlier entry:
+
 2026-12-14, programme drained: nothing runs and nothing is ready. Closed
 (15 of 17 then; t17 closed since): t01–t07, t09–t17. Open and held:
 - [t08](t08-price-foreign-models.md) (hitl), held on the person's step:

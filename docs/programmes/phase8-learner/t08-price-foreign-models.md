@@ -33,3 +33,27 @@ on each arm (or the remaining unpriced ids).
 
 held: the person must add the `[[pricing.models]]` entries for `gpt-6.1-sol` and `qwen3.6:35b-a3b` to their relais machine config (agent edits to that file are refused).
 No branch or PR exists for this ticket. Once the entries are in, run `relais report`, check no session is excluded from cost, then close the ticket.
+
+The commands (2026-12-31). Append to `~/.config/relais/machine.toml`, with
+the provider's current per-million rates for `gpt-6.1-sol` in micro-USD in
+place of each `<rate>`:
+
+```toml
+[[pricing.models]]
+ids = ["gpt-6.1-sol"]
+input = <rate>
+output = <rate>
+cache_read = <rate>
+
+[[pricing.models]]
+ids = ["qwen3.6:35b-a3b"]   # local model, no charge
+input = 0
+output = 0
+cache_read = 0
+```
+
+Then check:
+
+```sh
+set -o pipefail; relais report --since 2026-11-01 --no-import | grep -n 'excluded' || echo 'no session excluded'
+```
