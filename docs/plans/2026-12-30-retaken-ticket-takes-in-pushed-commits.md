@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/honest-angel-a-retaken-ticket-s-old-worktree-takes-in-the-pus
 repos: [relais]
 adrs: []
@@ -94,14 +94,14 @@ one (on a new path if the old directory stands) for a local branch that has none
 
 ## Phases
 
-- [ ] Phase 1 — the catch-up, the launch and drive calling it, the brief's lines,
+- [x] Phase 1 — the catch-up, the launch and drive calling it, the brief's lines,
   and tests:
   `crates/greenlift-programme/src/programme/launch/catch_up.rs`,
   `crates/greenlift-programme/src/programme/launch.rs`,
   `crates/greenlift/src/cli/programme/launch.rs`,
   `crates/greenlift/src/cli/programme/drive/start.rs`,
   `crates/greenlift/tests/programme_launch.rs`
-- [ ] Phase 2 — the wording, the release note and the ticket's Resolution:
+- [x] Phase 2 — the wording, the release note and the ticket's Resolution:
   `claude-plugin/skills/programme/SKILL.md`,
   `changes/retaken-ticket-takes-in-pushed-commits.md`,
   `docs/programmes/fleet-orchestrator/honest-angel-a-retaken-ticket-s-old-worktree-takes-in-the-pus.md`
@@ -117,5 +117,25 @@ one (on a new path if the old directory stands) for a local branch that has none
   a dirty, behind worktree and a fake launcher → the set-aside ref holds the old
   tip, the file is still in the worktree, the branch is at origin's tip.
 - Phase 2: `relais programme check docs/programmes/fleet-orchestrator` → exit 0.
+
+## Implementation review
+
+- implementation-review: approve on `dbd593594230` after fixing wildcard arms, a bool test helper, propagated errors, a dropped switch failure.
+- backend: approve-with-changes; kept: a gone worktree's failure line suggests `git -C <gone> status` (to file). 23k tokens, 34 s.
+- lang:rust, unix: approve; unix deliberate: no hint on the first Ctrl-C while local steps finish.
+
+## Outcome
+
+Observed on the final code unless said otherwise.
+
+- `cargo test -p greenlift-programme catch_up` → passed, the hook and gone-directory cases included.
+- `cargo test -p greenlift --test programme_launch` → passed; with the catch-up loop emptied,
+  42 passed and the 3 new launch tests failed.
+- `cargo test -p greenlift --test programme_drive`, `--bin greenlift drive::start` and
+  `programme::launch` → passed (before the last two review fixes, which touch `catch_up.rs` only).
+- Pilot, built binary, dirty and behind worktree, fake launcher → `refs/set-aside/p/t2/<old>` held
+  the old tip, the unsaved file stayed, the branch equalled origin's, the brief held the line.
+- `relais programme check docs/programmes/fleet-orchestrator` → exit 0.
+- The rebase onto main met the earlier-report brief change; both fields were kept.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=b7117f3e343d -->
