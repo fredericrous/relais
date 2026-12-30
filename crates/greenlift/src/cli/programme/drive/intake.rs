@@ -211,14 +211,18 @@ impl Pass<'_> {
             Err(error) => {
                 self.gate.note_cut_at("the driven maps");
                 let said = !error.is_out_of_time() && !error.is_interrupted();
-                let line = said.then(|| format!("greenlift: {}: {error}", self.slug));
-                return (None, line.into_iter().collect());
+                let lines = if said {
+                    prefixed(self.slug, &error.to_string())
+                } else {
+                    Vec::new()
+                };
+                return (None, lines);
             }
         };
         let notes = listed
             .notes
             .iter()
-            .map(|note| format!("greenlift: {}: {note}", self.slug));
+            .flat_map(|note| prefixed(self.slug, note));
         // Each unreadable map has one note or one out-of-files entry, and is
         // counted as driven below. A note beyond those is a worktree skipped or
         // origin's view not read: a map may be missing from the set.
@@ -253,10 +257,11 @@ impl Pass<'_> {
                     ) && programme.paused(self.gate, today).is_none()
                 }
                 Err(error) => {
-                    failed.push(format!(
-                        "greenlift: {}: map {} cannot be read, its branches wait: {error}",
-                        self.slug, found.slug
-                    ));
+                    let text = format!(
+                        "map {} cannot be read, its branches wait: {error}",
+                        found.slug
+                    );
+                    failed.extend(prefixed(self.slug, &text));
                     true
                 }
             };
@@ -278,6 +283,16 @@ impl Pass<'_> {
         }
         (Some(driven), lines)
     }
+}
+
+/// Each line of `text` as a line about map `slug` for stderr. An error can span
+/// lines, as git's stderr or a path does. Blank lines are dropped, and a bare
+/// carriage return ends a line, or a terminal would write over the prefix.
+fn prefixed(slug: &str, text: &str) -> Vec<String> {
+    text.split(['\n', '\r'])
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| format!("greenlift: {slug}: {line}"))
+        .collect()
 }
 
 #[cfg(test)]

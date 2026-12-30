@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -26,3 +26,16 @@ error carry the prefix, or show by a test that the error is always one line.
 A test feeds `driven_slugs` a load error that spans several lines and reads
 stderr: every line starts with the `greenlift:` prefix. Or the test shows the
 error is one line on every path, and the ticket says so.
+
+## Resolution
+
+gist: every line `driven_slugs` prints about a map it cannot read starts with `greenlift: <slug>: `, however many lines the error has.
+
+A multi-line error is possible, though not from TOML: a malformed map is a
+problem of the map with a one-line message, never a load error. Git's stderr and
+a path with a newline in it do span lines. The load error, the listing's notes
+and a failed listing now go through one helper, which also drops blank lines and
+ends a line at a bare carriage return. The tests read the entries of
+`driven_maps`, which `driven_slugs` prints one by one, and failed before the
+change. Design, review and verification:
+`docs/plans/2026-12-30-driven-maps-prefix-every-line.md`.
