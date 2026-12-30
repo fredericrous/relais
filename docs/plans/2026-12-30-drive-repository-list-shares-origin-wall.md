@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/lush-toad-the-drive-s-repository-list-reads-origins-outsid
 repos: [relais]
 adrs: []
@@ -71,7 +71,7 @@ the pass's gate: one wall for the pass, each checkout asked at most once.
   the interrupt flag) and writes no list.
 
 ## Phases
-- [ ] Phase 1 — `load::origin_url`, `Repos::refresh` takes a reader,
+- [x] Phase 1 — `load::origin_url`, `Repos::refresh` takes a reader,
   `Cloner::sync` takes the gate, tests, release note, ticket Resolution:
   `crates/greenlift-programme/src/programme/load.rs`,
   `crates/greenlift-programme/src/programme/load/origins.rs`,
@@ -94,6 +94,13 @@ the pass's gate: one wall for the pass, each checkout asked at most once.
   backend and tui raised without holding the list back. decided-by: agent
   (ADR-0080).
 
+- 2026-12-30 — Also changed beyond Phase 1's paths: `docs/SPEC.md` (the
+  list's paragraph) and `features/work-programme-tickets.md` (one rule), at
+  implementation review's request. Both, and the code comment, state the
+  limit the Behaviour leaves out: reads run eight at once (`par::PARALLEL`),
+  so eight hung checkouts sorting first spend the wall and the checkouts after
+  them keep their entries until a later pass reads them.
+
 ## Verification
 - Phase 1: `cargo test -p greenlift-programme --lib repos` → the refresh
   tests pass with the runner wrapped in a reader; a real-git test of
@@ -109,6 +116,33 @@ the pass's gate: one wall for the pass, each checkout asked at most once.
   longer assert that `h2` is never asked: the reads are side by side.
 - Clippy on both crates, `-D warnings`.
 
+Observed, 2026-12-30, on the branch rebased over 3b6bdf36f1:
+- `cargo test -p greenlift-programme --lib -- origin_url repos::
+  reclaim::repository` → 65 passed, among them
+  `origin_url_is_the_trimmed_url_read_once_per_command`; after the review
+  fixes `… repos::` → 30 passed, with `a_checkout_left_unread_keeps_its_entry`
+  and `a_changed_origin_is_listed_again` (config dated an hour before the
+  list).
+- `cargo test -p greenlift --test programme_drive -- origin hung_plain` → 7
+  passed: `a_drive_asks_each_hung_plain_checkout_once`, the symlink case, the
+  four signal tests and the dry-run wall test.
+- Before: with the listing reading through a gate of its own
+  (`Gate::new(4)`, outside the pass's wall), the plain-directory test fails:
+  `h1` asked twice, both times by `programme drive`.
+- `cargo clippy -p greenlift-programme -p greenlift --all-targets -- -D
+  warnings` → clean; `cargo doc -p greenlift-programme` → no warning in the
+  changed files.
+
+## Implementation review
+implementation-review: approve-with-changes, then Delta approve-with-changes; doc limit, test setup, SPEC and feature rule fixed; plan closed here (126k, 65 s; 51k, 25 s).
+backend: approve-with-changes, then Delta approve; limit named, `None` keeps-entry test added (95k, 47 s; 20k, 19 s).
+lang:rust: approve-with-changes, then Delta approve; doc reworded, private doc link removed (74k, 54 s; 17k, 14 s).
+unix: approve-with-changes, then Delta approve; limit stated; deliberate: no unlisted-first order, eight hung unlisted would still block (74k, 49 s; 20k, 8 s).
+
 ## Outcome
+The drive's list of repositories reads origins through the pass's gate, side
+by side, and no longer skips known checkouts: each hung checkout is asked once
+per pass, and healthy answers are reused by the name resolution. Not done:
+a listing that reaches checkouts behind eight hung ones.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=768db1a7c26b -->
