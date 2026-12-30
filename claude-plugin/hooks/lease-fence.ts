@@ -7,7 +7,7 @@
 // the call; a lost lease in a session with a terminal (28) is only warned.
 // Every other answer, a spawn failure or a run past the timeout lets the call
 // run: the command bounds the primary itself. A check that failed says why in
-// one `$.ui.log` line. The check never throws, since a throwing hook lets the
+// one `$.ui.log` line; the host puts the plugin's name before it. The check never throws, since a throwing hook lets the
 // call reach the tool.
 
 import { escapeDisplay } from './consent.ts'
@@ -17,13 +17,16 @@ import type { Fx } from './fx.ts'
 // lease's own TTL on the primary.
 export const CONFIRM_MS = 30 * 60 * 1000
 const CALL_TIMEOUT_MS = 10_000
-// A longer cause keeps its start and, mostly, its end, where the reason sits.
+// A longer cause keeps its start, where an error chain says what failed and
+// why, and some of its end. The fence's own words are never part of the cut.
 const CAUSE_CAP = 160
-const CAUSE_HEAD = 60
+const CAUSE_HEAD = 100
 const CAUSE_TAIL = CAUSE_CAP - CAUSE_HEAD - 1
 // CSI, OSC and two-character escape sequences.
 const ANSI = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-_])/g
 
+// How the command starts its own stderr lines.
+const OWN_LINE = /^greenlift(?: native lease-fence)?: /
 const LEASE_LOST = 26
 const LEASE_UNREAD = 27
 const LEASE_LOST_WARNED = 28
@@ -55,16 +58,18 @@ function flatten(text: string): string {
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 
-const notChecked = (cause: string): string =>
-  `greenlift · lease not checked: ${flatten(cause)}; the tool call runs, the next one asks again`
+// `words` are the fence's own, kept whole before the capped `cause`.
+const notChecked = (cause: string, words = ''): string =>
+  `lease not checked: ${words}${flatten(cause)}; the tool call runs, the next one asks again`
 
-// What an exit the fence does not know says: the command's own line, or else
-// the first line of a usage error or a panic.
-function exitCause(exitCode: unknown, stderr: unknown): string {
+// What an exit the fence does not know says, as `notChecked` takes it: the
+// command's own line, or else the first line of a usage error or a panic.
+function exitCause(exitCode: unknown, stderr: unknown): [cause: string, words: string] {
   const lines = typeof stderr === 'string' ? stderr.split('\n').map(line => line.trim()).filter(Boolean) : []
-  const own = lines.filter(line => line.startsWith('greenlift: ')).pop()
-  const line = own?.replace(/^greenlift: /, '') ?? lines[0]
-  return `greenlift native lease-fence exited ${String(exitCode)}${line === undefined ? '' : `: ${line}`}`
+  const own = lines.filter(line => OWN_LINE.test(line)).pop()
+  const line = own?.replace(OWN_LINE, '') ?? lines[0]
+  const words = `lease-fence exited ${String(exitCode)}`
+  return line === undefined ? ['', words] : [line, `${words}: `]
 }
 
 // The fence keeps, per session, when its lease was last confirmed by this
@@ -136,8 +141,8 @@ export function leaseFence(): LeaseFence {
       })
     } catch (error) {
       // Not spawned, or past the timeout: the call runs, and the next one asks.
-      const cause = () => `greenlift native lease-fence did not run to its end: ${messageOf(error)}`
-      await say(fx, 'did not run', () => notChecked(cause()), { session, now })
+      const line = () => notChecked(messageOf(error), 'lease-fence did not run to its end: ')
+      await say(fx, 'did not run', line, { session, now })
       return undefined
     }
     switch (call?.exitCode) {
@@ -155,14 +160,14 @@ export function leaseFence(): LeaseFence {
         try {
           await fx.ui.toast(`greenlift · ${warning}`)
         } catch {
-          const line = () => `greenlift · lease warning not shown: ${flatten(warning)}; the tool call runs`
+          const line = () => `lease warning not shown: ${flatten(warning)}; the tool call runs`
           await say(fx, 'toast', line, { session, now })
         }
         return undefined
       }
       default: {
         const { exitCode, stderr } = call ?? {}
-        await say(fx, `exit ${String(exitCode)}`, () => notChecked(exitCause(exitCode, stderr)), { session, now })
+        await say(fx, `exit ${String(exitCode)}`, () => notChecked(...exitCause(exitCode, stderr)), { session, now })
         return undefined
       }
     }
