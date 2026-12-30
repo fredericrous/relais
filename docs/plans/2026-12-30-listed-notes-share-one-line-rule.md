@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/ashen-garlic-stranded-and-list-print-later-lines-of-a-multi-l
 repos: [relais]
 adrs: []
@@ -47,11 +47,12 @@ Every note printed on the seven paths goes through one function in `check.rs`, w
 
 ## Phases
 
-- [x] Phase 1 — route the note loops through the shared rule, with a test that drives the binary on a multi-line note for `frontier` (`resolve_dir`), `stranded`, `list`, `next`, `reap` and `waits`: `crates/greenlift/src/cli/programme/check.rs`, `crates/greenlift/src/cli/programme/list.rs`, `crates/greenlift/src/cli/programme/stranded.rs`, `crates/greenlift/src/cli/programme/next.rs`, `crates/greenlift/src/cli/programme/reap.rs`, `crates/greenlift/src/cli/programme/waits.rs`, `crates/greenlift/tests/programme_claims.rs`, `changes/listed-notes-every-line.md`
+- [x] Phase 1 — route the note loops through the shared rule, with a test that drives the binary on a multi-line note for `frontier` (`resolve_dir`), `stranded`, `list`, `next`, `reap` and `waits`: `crates/greenlift/src/cli/programme/check.rs`, `crates/greenlift/src/cli/programme/list.rs`, `crates/greenlift/src/cli/programme/stranded.rs`, `crates/greenlift/src/cli/programme/next.rs`, `crates/greenlift/src/cli/programme/reap.rs`, `crates/greenlift/src/cli/programme/waits.rs`, `crates/greenlift/tests/programme_claims.rs`, `changes/listed-notes-every-line.md`, `features/work-programme-tickets.md`
 
 ## Decision log
 
 - 2026-12-30 — `next`, `reap` and `waits` are included, because they print the same `Listed::notes` with the same loop (agent, ADR-0080).
+- 2026-12-30 — the `programme list` scenario in `features/work-programme-tickets.md` says every note line is headed: a visible behaviour of that command (agent).
 
 ## Verification
 
@@ -64,8 +65,9 @@ The change is implemented and verified on this branch. A first session held it: 
 
 ## Implementation review
 
-- implementation-review: approve-with-changes; records finding fixed here; `deliberate:` no features/ bullet, filed as a leftover (93k, 50 s).
-- backend: approve (66k, 49 s). lang:rust: approve (54k, 31 s). unix: approve (48k, 19 s).
+- implementation-review: approve-with-changes, then delta approve-with-changes; both findings are these plan records, fixed here (122k 51 s, 30k 19 s).
+- backend: approve-with-changes, delta approve; wording narrowed; `deliberate:` `resolve_dir`'s view note has no own test (66k, 58k).
+- lang:rust: approve (52k, 26 s). unix: approve (49k, 24 s). The first session's round on the unrebased tree also passed.
 
 ## Full reviews (reference)
 
