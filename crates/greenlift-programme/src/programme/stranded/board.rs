@@ -4,10 +4,11 @@
 
 use std::fmt;
 use std::path::Path;
+use std::time::Duration;
 
 use serde::{Deserialize, Deserializer};
 
-use crate::programme::reap;
+use crate::programme::reap::{self, RealProbes};
 
 /// A session with no record of its own counts as gone only after this long.
 const UNRECORDED_GONE_SECS: u64 = 24 * 60 * 60;
@@ -15,6 +16,10 @@ const UNRECORDED_GONE_SECS: u64 = 24 * 60 * 60;
 /// Why a board could not be read.
 #[derive(Debug)]
 pub enum BoardError {
+    /// `greenbelay` did not run or did not end: the spawn or timeout text.
+    NotRun(String),
+    /// It exited non-zero, saying `last`.
+    Exit { code: i32, last: String },
     /// Not JSON, or a worktree entry of another shape.
     Shape(serde_json::Error),
     /// No entry with a `worktrees` list for the repository asked about.
@@ -24,6 +29,8 @@ pub enum BoardError {
 impl fmt::Display for BoardError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::NotRun(cause) => write!(f, "greenbelay: {cause}"),
+            Self::Exit { code, last } => write!(f, "greenbelay board exit {code}: {last}"),
             Self::Shape(cause) => write!(f, "board json: {cause}"),
             Self::NoRepository => f.write_str("board json: no worktrees for this repository"),
         }
@@ -34,7 +41,7 @@ impl std::error::Error for BoardError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Shape(cause) => Some(cause),
-            Self::NoRepository => None,
+            Self::NotRun(_) | Self::Exit { .. } | Self::NoRepository => None,
         }
     }
 }
@@ -107,6 +114,37 @@ where
     T: Deserialize<'de>,
 {
     Option::deserialize(deserializer)
+}
+
+/// The board of the repository whose main checkout is `dir`, without the
+/// scan of its siblings: `greenbelay` reads the repository of its working
+/// directory, and under that plan root it finds no other one.
+pub fn run_board(dir: &Path, wall: Duration) -> Result<Vec<BoardBranch>, BoardError> {
+    let out = RealProbes
+        .run_with_env(
+            ("greenbelay", &["board", "--since", "14d", "--json"]),
+            dir,
+            wall,
+            ("GREENBELAY_PLAN_ROOT", dir.as_os_str()),
+        )
+        .map_err(BoardError::NotRun)?;
+    if out.code != 0 {
+        let said = out.stderr.lines().chain(out.stdout.lines());
+        let last = said.map(str::trim).rfind(|line| !line.is_empty());
+        return Err(BoardError::Exit {
+            code: out.code,
+            last: last.unwrap_or_default().to_string(),
+        });
+    }
+    // Without `--repo`, a repository with no entry and nothing landed is left
+    // out; a `[]` that comes with words is not that.
+    let quiet = out.stderr.trim().is_empty();
+    let empty = serde_json::from_str::<Vec<serde_json::Value>>(&out.stdout)
+        .is_ok_and(|rows| rows.is_empty());
+    if quiet && empty {
+        return Ok(Vec::new());
+    }
+    parse_board(&out.stdout, dir)
 }
 
 /// The entries of `repo` in the output of `greenbelay board --json`.

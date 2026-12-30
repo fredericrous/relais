@@ -7,9 +7,12 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use chrono::{DateTime, FixedOffset, TimeDelta};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 
+pub use super::pull_request::{PrState, PullRequest};
+use super::pulls_cache::{self, Dated, Kept};
 use super::Checks;
 use crate::programme::reap::{Out, Runner, PROBE_WALL};
 
@@ -27,6 +30,10 @@ const GH_PR_FIELDS: &str = "number,state,headRefName,headRefOid,isDraft,mergeabl
 const LIST_WALL: Duration = Duration::from_secs(120);
 const FORGE_WALL: Duration = Duration::from_secs(60);
 const CHECKS_WALL: Duration = Duration::from_secs(120);
+
+/// How far before the kept date the recent pages are read: an update may be
+/// committed after the page that should have shown it.
+const RECENT_MARGIN: TimeDelta = TimeDelta::hours(1);
 
 /// The command a [`ForgeError`] failed at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -243,35 +250,6 @@ pub fn parse_remote(url: &str) -> Result<Remote, ForgeError> {
     })
 }
 
-/// Where a pull request stands.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PrState {
-    Open,
-    Merged,
-    /// Closed unmerged.
-    Closed,
-}
-
-/// One pull request as the forge lists it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PullRequest {
-    pub number: u64,
-    pub state: PrState,
-    pub head_branch: String,
-    pub head_sha: String,
-    /// The branch it merges into; `None` when the forge did not say.
-    pub base_branch: Option<String>,
-    pub draft: bool,
-    /// `None` when the forge has not decided.
-    pub conflicting: Option<bool>,
-    pub url: String,
-    pub body: String,
-    /// Its head is in another repository (a fork).
-    pub cross_repository: bool,
-    /// `owner/name` of the head's repository; `None` when it is gone.
-    pub head_repo: Option<String>,
-}
-
 #[derive(Deserialize)]
 enum GhState {
     #[serde(rename = "OPEN")]
@@ -377,6 +355,21 @@ struct FjPr {
     body: Option<String>,
     head: FjHead,
     base: FjBase,
+    #[serde(default)]
+    updated_at: Option<String>,
+}
+
+impl From<FjPr> for Dated {
+    fn from(pr: FjPr) -> Self {
+        let updated = pr
+            .updated_at
+            .as_deref()
+            .and_then(|at| DateTime::parse_from_rfc3339(at).ok());
+        Self {
+            updated,
+            pr: PullRequest::from(pr),
+        }
+    }
 }
 
 impl From<FjPr> for PullRequest {
@@ -558,6 +551,17 @@ impl<'a> Forge<'a> {
         path: &str,
         extra: &[&str],
     ) -> Result<T, ForgeError> {
+        let out = self.curl_out(operation, path, extra)?;
+        serde_json::from_str(&out.stdout).map_err(|cause| ForgeError::Response { operation, cause })
+    }
+
+    /// What a `curl` that exited 0 printed.
+    fn curl_out(
+        &self,
+        operation: Operation,
+        path: &str,
+        extra: &[&str],
+    ) -> Result<Out, ForgeError> {
         let netrc = self.auth.netrc.to_string_lossy();
         let url = format!("https://{}/api/v1/repos/{path}", self.remote.host);
         let mut args = vec![
@@ -577,7 +581,12 @@ impl<'a> Forge<'a> {
         }
         args.extend_from_slice(extra);
         args.push(&url);
-        self.json(operation, ("curl", &args), FORGE_WALL)
+        let command = ("curl", &args[..]);
+        let out = run(self.runner, operation, command, self.dir, FORGE_WALL)?;
+        if out.code != 0 {
+            return Err(failed(operation, &out));
+        }
+        Ok(out)
     }
 
     fn slug(&self) -> String {
@@ -585,11 +594,24 @@ impl<'a> Forge<'a> {
     }
 
     /// Every pull request of the repository, in every state. A list that
-    /// failed or may be cut is an error.
-    pub fn pull_requests(&self) -> Result<Vec<PullRequest>, ForgeError> {
+    /// failed or may be cut is an error. On Forgejo the closed ones are kept
+    /// under `cache`; `note` is told what that file could not do, which fails
+    /// nothing.
+    pub fn pull_requests(
+        &self,
+        cache: &Path,
+        note: &dyn Fn(&str),
+    ) -> Result<Vec<PullRequest>, ForgeError> {
         match self.remote.kind {
             ForgeKind::Github => self.gh_pull_requests(),
-            ForgeKind::Forgejo => self.forgejo_pull_requests(),
+            ForgeKind::Forgejo => {
+                let remote = &self.remote;
+                let file = cache
+                    .join(&remote.host)
+                    .join(&remote.owner)
+                    .join(format!("{}.json", remote.name));
+                self.forgejo_pull_requests(&file, note)
+            }
         }
     }
 
@@ -619,17 +641,103 @@ impl<'a> Forge<'a> {
         Ok(listed.into_iter().map(PullRequest::from).collect())
     }
 
-    fn forgejo_pull_requests(&self) -> Result<Vec<PullRequest>, ForgeError> {
+    /// The kept closed pull requests with the open and recently updated
+    /// ones over them; every page when there is nothing kept to go on.
+    fn forgejo_pull_requests(
+        &self,
+        file: &Path,
+        note: &dyn Fn(&str),
+    ) -> Result<Vec<PullRequest>, ForgeError> {
+        let kept = pulls_cache::load(file).unwrap_or_else(|cause| {
+            note(&pulls_cache::note(file, &cause, "reading every page"));
+            None
+        });
+        let Some(Kept { updated_at, pulls }) = kept else {
+            return self.every_page(Some(file), note);
+        };
+        let (open, _) = self.pages("state=open", false, &|_| false)?;
+        let limit = updated_at - RECENT_MARGIN;
+        let enough = |page: &[Dated]| {
+            page.iter()
+                .any(|read| read.updated.is_none_or(|at| at < limit))
+        };
+        let (recent, total) = self.pages("state=all&sort=recentupdate", true, &enough)?;
+        if recent.iter().any(|read| read.updated.is_none()) {
+            return self.every_page(None, note);
+        }
+        let read: Vec<Dated> = open.into_iter().chain(recent).collect();
+        let newest = pulls_cache::newest(&read, updated_at);
+        let merged = pulls_cache::by_number(
+            pulls
+                .into_iter()
+                .chain(read.into_iter().map(|read| read.pr)),
+        );
+        // A deleted pull request stays in the file, and a page shift can hide
+        // an open one: the server's count shows both.
+        if total != Some(merged.len()) {
+            let total = total.map_or_else(|| "no count".to_string(), |total| total.to_string());
+            let cause = format!("{} held, {total} on the server", merged.len());
+            note(&pulls_cache::note(file, &cause, "reading every page"));
+            return self.every_page(Some(file), note);
+        }
+        if let Some(newest) = newest {
+            pulls_cache::keep(file, &merged, newest, note);
+        }
+        Ok(merged)
+    }
+
+    /// Every page of the whole list, one entry per number; kept in `keep`
+    /// when every entry is dated.
+    fn every_page(
+        &self,
+        keep: Option<&Path>,
+        note: &dyn Fn(&str),
+    ) -> Result<Vec<PullRequest>, ForgeError> {
+        let (read, _) = self.pages("state=all", false, &|_| false)?;
+        let newest = pulls_cache::newest(&read, DateTime::<FixedOffset>::default());
+        let pulls = pulls_cache::by_number(read.into_iter().map(|read| read.pr));
+        if let Some((file, newest)) = keep.zip(newest) {
+            pulls_cache::keep(file, &pulls, newest, note);
+        }
+        Ok(pulls)
+    }
+
+    /// The pages of `query`, up to the last one or the first that is
+    /// `enough`; with `counted`, the count the server gave with the first.
+    fn pages(
+        &self,
+        query: &str,
+        counted: bool,
+        enough: &dyn Fn(&[Dated]) -> bool,
+    ) -> Result<(Vec<Dated>, Option<usize>), ForgeError> {
         let operation = Operation::ForgejoPullList;
         let slug = self.slug();
         let mut all = Vec::new();
+        let mut total = None;
         for page in 1..=MAX_PAGES {
-            let path = format!("{slug}/pulls?state=all&limit={PAGE_SIZE}&page={page}");
-            let listed: Vec<FjPr> = self.curl(operation, &path)?;
-            let last = listed.len() < PAGE_SIZE;
-            all.extend(listed.into_iter().map(PullRequest::from));
-            if last {
-                return Ok(all);
+            let path = format!("{slug}/pulls?{query}&limit={PAGE_SIZE}&page={page}");
+            let counts = counted && page == 1;
+            let extra: &[&str] = if counts {
+                &["-w", r"\n%header{x-total-count}"]
+            } else {
+                &[]
+            };
+            let out = self.curl_out(operation, &path, extra)?;
+            let mut body = out.stdout.as_str();
+            if counts {
+                if let Some((before, count)) = body.rsplit_once('\n') {
+                    body = before;
+                    total = count.trim().parse().ok();
+                }
+            }
+            let listed: Vec<FjPr> = serde_json::from_str(body)
+                .map_err(|cause| ForgeError::Response { operation, cause })?;
+            let short = listed.len() < PAGE_SIZE;
+            let listed: Vec<Dated> = listed.into_iter().map(Dated::from).collect();
+            let done = short || enough(&listed);
+            all.extend(listed);
+            if done {
+                return Ok((all, total));
             }
         }
         Err(ForgeError::Cut {

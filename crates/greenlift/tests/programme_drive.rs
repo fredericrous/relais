@@ -5253,8 +5253,8 @@ fn a_bounced_ticket_starts_nothing_until_rearmed_and_its_failed_page_is_retried(
     );
 }
 
-/// The fake `greenbelay`: logs its arguments, prints `board.json`.
-const BOARD: &str = "#!/bin/sh\necho \"$@\" >> \"$FAKE_DIR/board-calls\"\ncat \"$FAKE_DIR/board.json\"\nexit \"${FAKE_BOARD_EXIT:-0}\"\n";
+/// The fake `greenbelay`: logs its arguments and where it ran, prints `board.json`.
+const BOARD: &str = "#!/bin/sh\necho \"$@\" >> \"$FAKE_DIR/board-calls\"\necho \"$(pwd -P)|$GREENBELAY_PLAN_ROOT\" >> \"$FAKE_DIR/board-env\"\ncat \"$FAKE_DIR/board.json\"\nexit \"${FAKE_BOARD_EXIT:-0}\"\n";
 
 /// The `finish` event of a stranded branch asks the real board and the real
 /// claim store before it would start.
@@ -5335,10 +5335,17 @@ fn a_finish_run_starts_only_when_the_board_and_the_claims_say_gone() {
     let gone = said(world.drive(&["--dry-run"]));
     assert!(gone.contains("would run finish prog/p/t9"), "{gone}");
     let calls = std::fs::read_to_string(world.out.join("board-calls")).expect("calls");
-    assert!(
-        calls.contains("board --repo alpha --since 14d --json"),
-        "{calls}"
-    );
+    assert!(calls.contains("board --since 14d --json"), "{calls}");
+    assert!(!calls.contains("--repo"), "{calls}");
+    let env = std::fs::read_to_string(world.out.join("board-env")).expect("env");
+    let (cwd, root) = env
+        .lines()
+        .next()
+        .and_then(|line| line.split_once('|'))
+        .expect("both");
+    let checkout = repo.canonicalize().expect("repo");
+    assert_eq!(Path::new(cwd), checkout);
+    assert_eq!(Path::new(root).canonicalize().expect("root"), checkout);
 
     let mut failing = world.command(&["drive", "p", "--dir", dir, "--dry-run"]);
     let unread = said(failing.env("FAKE_BOARD_EXIT", "7").output().expect("runs"));

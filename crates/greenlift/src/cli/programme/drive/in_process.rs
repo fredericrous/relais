@@ -12,10 +12,9 @@ use greenlift_programme::programme::claim;
 use greenlift_programme::programme::drive::LaunchRow;
 use greenlift_programme::programme::gitgate::Gate;
 use greenlift_programme::programme::load::{self, Programme};
-use greenlift_programme::programme::reap::{RealProbes, Runner};
-use greenlift_programme::programme::stranded::board::{parse_board, BoardBranch};
+use greenlift_programme::programme::stranded::board::run_board;
 use greenlift_programme::programme::stranded::probe::ticket_of;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
 /// How long the board of one repository may take.
@@ -41,26 +40,6 @@ fn say_failed(diagnostics: &[String]) {
     }
 }
 
-impl InProcess<'_> {
-    /// `greenbelay board` for `repo`, whose main checkout is `dir`.
-    fn read_board(&self, repo: &str, dir: &Path) -> Result<Vec<BoardBranch>, String> {
-        let args = ["board", "--repo", repo, "--since", "14d", "--json"];
-        let out = RealProbes
-            .run("greenbelay", &args, dir, BOARD_WALL)
-            .map_err(|cause| format!("greenbelay: {cause}"))?;
-        if out.code != 0 {
-            let said = out.stderr.lines().chain(out.stdout.lines());
-            let last = said.map(str::trim).rfind(|line| !line.is_empty());
-            return Err(format!(
-                "greenbelay board exit {}: {}",
-                out.code,
-                last.unwrap_or_default()
-            ));
-        }
-        parse_board(&out.stdout, dir).map_err(|error| error.to_string())
-    }
-}
-
 impl MapReads for InProcess<'_> {
     fn board(&self, _branches: &[String]) -> Board {
         // A drive run from a linked worktree still asks about the repository.
@@ -71,7 +50,7 @@ impl MapReads for InProcess<'_> {
             .file_name()
             .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
         let read = match &checkout {
-            Ok(_) => self.read_board(&repo, dir),
+            Ok(_) => run_board(dir, BOARD_WALL).map_err(|error| error.to_string()),
             Err(error) => Err(error.to_string()),
         };
         // A read a signal ended is no failure of the board.

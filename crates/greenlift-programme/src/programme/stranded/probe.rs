@@ -48,6 +48,15 @@ impl fmt::Display for ProbeError {
 
 impl std::error::Error for ProbeError {}
 
+/// What the probe says while it reads.
+#[derive(Debug, Clone, Copy)]
+pub enum Notice<'a> {
+    /// The pull requests are about to be listed.
+    ReadingPulls,
+    /// What their cache file could not do.
+    PullsCache(&'a str),
+}
+
 /// What one repository's probe is told.
 pub struct Inputs<'a> {
     /// The main checkout.
@@ -66,6 +75,9 @@ pub struct Inputs<'a> {
     pub review_dir: &'a Path,
     /// `<home>/.netrc`.
     pub netrc: &'a Path,
+    /// Where the closed pull requests are kept between passes.
+    pub pulls_dir: &'a Path,
+    pub say: &'a dyn Fn(Notice<'_>),
     /// Unix seconds.
     pub now: i64,
 }
@@ -475,10 +487,12 @@ struct Listing<'a> {
 fn listing<'a>(
     runner: &'a dyn Runner,
     dir: &'a Path,
-    netrc: &Path,
+    inputs: &Inputs<'_>,
 ) -> Result<Listing<'a>, ForgeError> {
-    let forge = Forge::open(runner, dir, netrc)?;
-    let pulls = forge.pull_requests()?;
+    let forge = Forge::open(runner, dir, inputs.netrc)?;
+    (inputs.say)(Notice::ReadingPulls);
+    let note = |note: &str| (inputs.say)(Notice::PullsCache(note));
+    let pulls = forge.pull_requests(inputs.pulls_dir, &note)?;
     Ok(Listing { forge, pulls })
 }
 
@@ -897,7 +911,7 @@ pub fn probe(runner: &dyn Runner, inputs: &Inputs<'_>) -> Result<Probed, ProbeEr
         .map(|(name, tips)| owned(inputs, name, tips))
         .collect();
     let gone = branches.iter().any(|found| found.owner == Owner::Gone);
-    let (listing, forge_error) = match gone.then(|| listing(&runner, dir, inputs.netrc)) {
+    let (listing, forge_error) = match gone.then(|| listing(&runner, dir, inputs)) {
         Some(Ok(listing)) => (Some(listing), None),
         Some(Err(error)) => (None, Some(error)),
         None => (None, None),

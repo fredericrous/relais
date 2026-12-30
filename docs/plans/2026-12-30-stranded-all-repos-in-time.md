@@ -23,8 +23,9 @@ plan-id: p-01MB2B1SBX9J2B32C26MGNCFXV
                                              ▲
                        orchestrator/stranded-pulls/<repo>.json
                        (closed pull requests, kept between passes)
+ launch records  every prog/ branch       once per programme (FleetHold)
 ```
-Both cuts drop reads whose answer the pass never uses or already has.
+The cuts drop reads whose answer the pass never uses or already has.
 
 ## Goal
 `greenlift programme stranded --dry-run --quiet` over every repository ends
@@ -115,19 +116,33 @@ count to read, drops the kept entries: the listing is read again as
 in 1 and the file replaced. A pull request opened during the reads is on that
 first page and in its count, so it causes no second reading.
 
+**Launch records.** Added after the first timed runs: the empty-cache run took
+596 s, and a sample of the pass showed most of its own time in
+`FleetHold::fenced_here`, which read the 1900 launch files again for each
+`prog/` branch. `FleetHold` now keeps the records of each programme from the
+first read, for that repository's pass. The probe asks about every branch in
+one loop before any step, and that answer (fence marker included) was already
+kept for the pass, so only a launch made and fenced during that loop can be
+missed. A ticket launched since holds a live claim, which is read on every
+call.
+
 ## Phases
 ### Phase 1: both reads, in one pull request
-- [ ] `crates/greenlift-programme/src/programme/reap.rs`: a run of
+- [x] `crates/greenlift-programme/src/programme/reap.rs`: a run of
   `RealProbes` with one variable set for the child.
-- [ ] `crates/greenlift-programme/src/programme/stranded/board.rs`:
+- [x] `crates/greenlift-programme/src/programme/stranded/board.rs`:
   `run_board`; used by `crates/greenlift/src/cli/programme/stranded/repository.rs`
   and `crates/greenlift/src/cli/programme/drive/in_process.rs`.
-- [ ] `crates/greenlift-programme/src/programme/stranded/pulls_cache.rs`
+- [x] `crates/greenlift-programme/src/programme/stranded/pull_request.rs` (new: the
+  shared types, so the two modules make no cycle) and
+  `crates/greenlift-programme/src/programme/stranded/pulls_cache.rs`
   (new): the file, its load, merge and store.
-- [ ] `crates/greenlift-programme/src/programme/stranded/forge.rs` and
+- [x] `crates/greenlift-programme/src/programme/stranded/forge.rs` and
   `crates/greenlift-programme/src/programme/stranded/probe.rs`: the listing
   uses it; `Probed` carries the cache's note.
-- [ ] Tests in the same modules, `crates/greenlift/tests/programme_stranded.rs`
+- [x] `crates/greenlift/src/cli/programme/stranded/repository.rs`: the launch
+  records of a programme read once.
+- [x] Tests in the same modules, `crates/greenlift/tests/programme_stranded.rs`
   and `crates/greenlift/tests/programme_drive.rs`; a fragment under `changes/`.
 
 ## Decision log
@@ -150,10 +165,25 @@ first page and in its count, so it causes no second reading.
 | unit: a stored file (unix) | mode 0600, directory 0700 |
 | test: a stub `greenbelay` printing `[]`, exit 0 | no board error and no row; with a line on stderr, a board error |
 | test: the binary with a stub `greenbelay` | it sees no `--repo`, the checkout as working directory and as `GREENBELAY_PLAN_ROOT`, from the pass and from the drive |
+| unit: a launch file added after the first read | that pass answers from the first read; the next one meets the file |
+| unit: a claim taken after a branch was first judged free | the step is refused: `its ticket has a live claim` |
 | the built binary, all repositories, `--dry-run --quiet`, twice | the first (empty cache) timed; the second under 580 s; both read every repository (no repository unread on stderr, captured apart from stdout) |
 | real `greenbelay`, in `homelab` and `relais`: `board --repo <name> --since 14d --json` against `run_board`'s call | for every branch of the repository, equal `path`, `owner`, `sessions` ids and `pushed`, but for sessions active between the two |
 | `--repo homelab --dry-run --json`, empty cache then kept cache | the same rows, but for branches that moved between the two |
 | `homelab`, a full cache put back by a day (its last day's entries dropped, its date moved back): the incremental listing against the full one | the same numbers, states and branches, but for those updated during the two reads |
+
+## Verification results
+2026-12-30, debug build, state of the live tick (`GREENLIFT_STATE_DIR`).
+| input | observed |
+|---|---|
+| the unit and test rows | pass, in the worker run's gate (run-663d072aaf7ed-f78d, accepted) and `cargo test stranded` after the launch records change |
+| all repositories, launch records still read per branch | empty cache 596 s, kept cache 472 s and 555 s; loads 9 to 15 |
+| all repositories, final build | empty cache 445 s, kept cache 459 s at loads 11 to 14; no repository unread, no count line. 0.125.0 had not ended at 590 s |
+| `homelab`, `curl` | 117 to 143 s with an empty cache, about 4 s with a kept one |
+| `homelab`, kept cache, and cache put back a day (54 dropped) | the same 2305 rows as the empty cache; the 2729 kept entries equal the full listing's |
+| `homelab`, 0.125.0 beside the final build | the same 2305 rows: class, pull request, head, owner, outcome |
+| real `greenbelay`, both calls | `homelab` 78 and `relais` 47 rows, equal path, owner, sessions and push |
+| one board, scan of the siblings on and off | `blue-factory` 52 s and 1 s, `greengate` 39 s and 4 s, `decisions` 60 s and 9 s |
 
 ## Full reviews (reference)
 Each reviewer's text is in the session transcript and the plan-review ledger.
@@ -164,6 +194,7 @@ Each reviewer's text is in the session transcript and the plan-review ledger.
 - Codex: approve-with-changes, 2 applied (deleted pull requests; undated
   entries). The count check replaced the double read of the open list.
 - Backend after Codex: approve-with-changes, 2 carried.
+- Backend on the launch records paragraph: approve-with-changes, 3 low, applied.
 
 Carried into implementation; the implementation review holds the code to them.
 - backend Delta #1: the count fallback says one stderr line, whatever `--quiet`
@@ -176,4 +207,4 @@ Carried into implementation; the implementation review holds the code to them.
 - tui: `probe::Inputs` carries a `say` callback, so the progress line and a
   load note come before the first page.
 
-<!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=11697cf608c5 -->
+<!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=7e6f2d3beb8c -->
