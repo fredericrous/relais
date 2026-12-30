@@ -4314,7 +4314,8 @@ fn a_held_on_ticket_starts_once_its_cause_closes_and_a_due_hold_pages_once() {
 /// the process that asked, and hangs it in a checkout named `h<n>`. Every
 /// call's asking command line goes to `$FAKE_DIR/callers.log`, and to
 /// `$FAKE_DIR/told.log` with what the drive pass told that process: a tab, the
-/// pass's mark, a tab, and the checkouts it could not read, `:` between them.
+/// pass's mark, a tab, the checkouts that timed out, a tab, and those left
+/// unread, each list as the process got it.
 fn hang_the_origins_of_h(world: &World) {
     let path = std::env::var_os("PATH").expect("PATH");
     let real = std::env::split_paths(&path)
@@ -4326,8 +4327,8 @@ fn hang_the_origins_of_h(world: &World) {
         "#!/bin/sh\n\
          caller=$(ps -ww -o args= -p \"$PPID\")\n\
          echo \"$caller\" >> \"$FAKE_DIR/callers.log\"\n\
-         unread=\"$GREENLIFT_ORIGIN_TIMED_OUT:$GREENLIFT_ORIGIN_NOT_READ\"\n\
-         printf '%s\\t%s\\t%s\\n' \"$caller\" \"$GREENLIFT_DRIVE_PASS\" \"$unread\" \
+         printf '%s\\t%s\\t%s\\t%s\\n' \"$caller\" \"$GREENLIFT_DRIVE_PASS\" \
+         \"$GREENLIFT_ORIGIN_TIMED_OUT\" \"$GREENLIFT_ORIGIN_NOT_READ\" \
          >> \"$FAKE_DIR/told.log\"\n\
          case \"$*\" in\n\
          *'remote get-url origin'*)\n\
@@ -4656,8 +4657,9 @@ enum HungAs {
 }
 
 /// Every git `capacity` started, at least one, was told by the drive pass that
-/// `h1`, `h2` and `h3` could not be read.
-fn capacity_was_told_the_hung_checkouts(world: &World) {
+/// `h1`, `h2` and `h3` could not be read. Returns the two lists of one of them,
+/// as logged.
+fn capacity_was_told_the_hung_checkouts(world: &World) -> [String; 2] {
     let hung = ["h1", "h2", "h3"]
         .map(|name| std::fs::canonicalize(world.root.join(name)).expect("hung checkout"));
     let log = std::fs::read_to_string(world.out.join("told.log")).expect("told log");
@@ -4666,17 +4668,24 @@ fn capacity_was_told_the_hung_checkouts(world: &World) {
         .filter(|line| line.contains("programme capacity"))
         .collect();
     assert!(!told.is_empty(), "no git from capacity: {log}");
+    let mut lists = [String::new(), String::new()];
     for line in told {
-        let [_, pass, unread] = line.split('\t').collect::<Vec<_>>()[..] else {
-            panic!("three fields: {line}");
+        let [_, pass, timed_out, not_read] = line.split('\t').collect::<Vec<_>>()[..] else {
+            panic!("four fields: {line}");
         };
         // Without the pass's mark, `capacity` ignores the list.
         assert_eq!(pass, "1", "{line}");
-        let unread: Vec<PathBuf> = std::env::split_paths(unread).collect();
+        let unread: Vec<PathBuf> = [timed_out, not_read]
+            .iter()
+            .flat_map(|list| list.split(':'))
+            .map(|entry| PathBuf::from(entry.replace("%3A", ":").replace("%25", "%")))
+            .collect();
         for checkout in &hung {
             assert!(unread.contains(checkout), "capacity not told: {line}");
         }
+        lists = [timed_out.to_string(), not_read.to_string()];
     }
+    lists
 }
 
 /// A drive that starts `t3`: its `claim` and `launch` children resolve `t1`'s
@@ -4688,6 +4697,9 @@ fn capacity_was_told_the_hung_checkouts(world: &World) {
 /// after them, is still read by the list side by side with the hung ones: with
 /// plain directories there are nine of those, more than the listing once read
 /// at a time, and the pass names them all as timed out, none as not read.
+/// The symlinks' targets sit under a directory named with `:`, the lists'
+/// separator; a `claim` told those lists names the checkout there and starts
+/// no read at it.
 fn a_passs_children_ask_no_hung_checkout_again(hung_as: HungAs) {
     let world = world_with_hung_origins(match hung_as {
         HungAs::Symlinks => "origins-children",
@@ -4699,7 +4711,7 @@ fn a_passs_children_ask_no_hung_checkout_again(hung_as: HungAs) {
     };
     match hung_as {
         HungAs::Symlinks => {
-            let store = world.root.join("store");
+            let store = world.root.join("st:ore");
             std::fs::create_dir(&store).expect("store");
             for name in hung_names {
                 std::fs::rename(world.root.join(name), store.join(name)).expect("move");
@@ -4740,7 +4752,7 @@ fn a_passs_children_ask_no_hung_checkout_again(hung_as: HungAs) {
         let ran = format!("programme {child}");
         assert!(callers.contains(&ran), "{child} did not run: {callers}");
     }
-    capacity_was_told_the_hung_checkouts(&world);
+    let [timed_out, not_read] = capacity_was_told_the_hung_checkouts(&world);
     let log = std::fs::read_to_string(world.out.join("get-url.log")).expect("get-url log");
     let asked = |name: &str| -> Vec<String> {
         log.lines()
@@ -4774,6 +4786,49 @@ fn a_passs_children_ask_no_hung_checkout_again(hung_as: HungAs) {
         assert!(stopped[0].contains(", and 6 more; others"), "{stderr}");
         assert!(!stopped[0].contains("not read: "), "{stderr}");
     }
+    if let HungAs::Symlinks = hung_as {
+        a_claim_told_these_lists_starts_no_read_there(&world, &timed_out, &not_read);
+    }
+}
+
+/// A `claim` of the held `t1` that a pass tells `timed_out` and `not_read`.
+/// `t1` is given a repository only an origin names, which a claim must resolve
+/// and refuses on while a checkout is unread.
+fn a_claim_told_these_lists_starts_no_read_there(world: &World, timed_out: &str, not_read: &str) {
+    let hung_reads = || {
+        std::fs::read_to_string(world.out.join("get-url.log"))
+            .expect("get-url log")
+            .lines()
+            .filter_map(|line| line.split_once('\t'))
+            .filter(|(checkout, _)| {
+                ["/h1", "/h2", "/h3"]
+                    .iter()
+                    .any(|hung| checkout.ends_with(hung))
+            })
+            .count()
+    };
+    let t1 = world.map_dir().join("t1.md");
+    let held = std::fs::read_to_string(&t1)
+        .expect("t1")
+        .replace("blocked_by = []\n", "blocked_by = []\nrepos = [\"beta\"]\n");
+    std::fs::write(&t1, held).expect("t1");
+    git(&world.repo(), &["commit", "-q", "-am", "t1 works in beta"]);
+    git(&world.repo(), &["push", "-q", "origin", "main"]);
+    let before = hung_reads();
+    let claim = world
+        .command(&["claim", "p", "t1", "--session", "sess-told"])
+        .env("GREENLIFT_DRIVE_PASS", "1")
+        .env("GREENLIFT_ORIGIN_TIMED_OUT", timed_out)
+        .env("GREENLIFT_ORIGIN_NOT_READ", not_read)
+        .output()
+        .expect("greenlift runs");
+    let (stdout, stderr) = (text(&claim.stdout), text(&claim.stderr));
+    assert!(!claim.status.success(), "{stdout}\n{stderr}");
+    let checkout = std::fs::canonicalize(world.root.join("h1")).expect("hung checkout");
+    let checkout = checkout.to_str().expect("utf8");
+    assert!(checkout.contains("/st:ore/"), "{checkout}");
+    assert!(stderr.contains(checkout), "{checkout}: {stderr}");
+    assert_eq!(hung_reads(), before, "{stderr}");
 }
 
 #[test]
