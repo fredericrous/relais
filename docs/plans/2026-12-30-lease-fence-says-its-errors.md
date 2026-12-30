@@ -103,4 +103,10 @@ the cause. Each of these paths says what failed.
   tool call runs, the next one asks again`.
 - relais run `run-663d069c94cb7-7603`: accepted, one attempt.
 
+## Implementation review
+
+- implementation-review (opus): approve after two deltas; 4 findings fixed (plan closed, the real-`$` test, two wordings); 162k, 114 s.
+- lang:typescript (sonnet): approve after one delta; 3 findings fixed (`say`'s parameter, `FailureKind`, the test); 76k, 37 s.
+- deliberate: `claude-plugin/hooks/fx.ts` stays out of the feature map, since every hook shares it.
+
 <!-- panel: repos=relais adds= reviewers=backend,lang:typescript,tui,unix body-sha=8e158bcc2868 -->
