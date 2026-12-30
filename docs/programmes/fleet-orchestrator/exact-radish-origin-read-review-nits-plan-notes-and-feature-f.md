@@ -27,7 +27,7 @@ gist: the origin-read plan's test notes read resolved; the feature file states p
   on the `git failed in` prefix say PR #1668 resolved them; the backend note names the test,
   `the_git_error_prefix_escapes_control_characters`.
 - `features/work-programme-tickets.md`: a Rule after the one on the `drive`
-  line covers the messages of a cut or refused origin read. It was written from
+  line covers the messages about origin reads that were cut or refused. It was written from
   `shown_path`, `command_target` and `inherited_detail` in `load/origins.rs`.
   It leaves out the `could not read the origin of` line of an origin read that
   failed, which still prints its path unescaped; that is
