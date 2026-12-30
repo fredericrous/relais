@@ -2,7 +2,9 @@
 """The pure rules of greenlift-cutover.py, with no Mac, release or fleet: what
 counts as drained, whose a stop is, and what the plist runs. The job end to end
 is scripts/greenlift_cutover_scratch.py, run by hand on macOS."""
+import contextlib
 import importlib.util
+import io
 import json
 import plistlib
 import shutil
@@ -139,9 +141,28 @@ class Ends(unittest.TestCase):
         aside.write_text("x")
         blocked = job.mac.home / "file"
         blocked.write_text("")
-        job.record["moved"] = [[str(blocked / "gone"), str(aside)]]
+        back, kept = job.mac.home / "back", job.mac.home / "kept"
+        kept.write_text("y")
+        # Restored last to first: the one that fails must not end the loop.
+        job.record["moved"] = [[str(back), str(kept)], [str(blocked / "gone"), str(aside)]]
         job.give_up("cancelled")
         self.assertIn(str(aside), job.record["summary"])
+        self.assertTrue(back.exists())
+
+    def test_a_revert_that_cannot_put_back_keeps_the_stop(self):
+        job = self.job("revert", restore_settings=False)
+        lifted = []
+        job.lift = lifted.append
+        job.freeze = lambda *_args, **_kwargs: None
+        job.mac.migrated = lambda: False
+        aside = job.mac.home / "aside"
+        aside.write_text("x")
+        taken = job.mac.home / "taken"
+        taken.write_text("")
+        job.record["moved"] = [[str(taken), str(aside)]]
+        with self.assertRaisesRegex(cutover.Failed, "could not put back"):
+            cutover.Job.revert(job)
+        self.assertEqual(lifted, [])
 
     def test_an_interrupted_bootstrap_leaves_nothing_armed(self):
         job = self.job("stop")
@@ -149,12 +170,34 @@ class Ends(unittest.TestCase):
 
         def interrupted(argv, **_kwargs):
             if "bootstrap" in argv:
+                mac.run = unload_fails
                 raise KeyboardInterrupt
+
+        def unload_fails(argv, **_kwargs):
+            raise KeyboardInterrupt  # pressed again, inside the cleanup
+
 
         mac.run = interrupted
         with self.assertRaises(KeyboardInterrupt):
             cutover.load_agent(mac, b"plist")
         self.assertFalse(mac.plist.exists() or (mac.dir / "job.json").exists())
+
+    def test_a_stop_that_cannot_be_lifted_is_said(self):
+        mac = self.job("stop", own_stop=True).mac
+        mac.receipt.write_text(json.dumps({"own_stop": True}))
+        mac.stop_file().parent.mkdir(parents=True, exist_ok=True)
+        mac.stop_file().write_text(json.dumps({"reason": cutover.REASON}))
+
+        def fails(argv, **_kwargs):
+            raise cutover.Failed("no launchd here")
+
+        mac.run = fails
+        said = io.StringIO()
+        with contextlib.redirect_stderr(said):
+            cutover.unload_abandoned(mac, "launchctl", ["launchctl", "bootout", "gui/1/x"])
+            cutover.lift_abandoned_stop(mac)
+        self.assertIn("launchctl bootout gui/1/x", said.getvalue())
+        self.assertIn("orchestrator start", said.getvalue())
 
     def test_a_finished_job_keeps_its_exit_code(self):
         job = self.job("revert")

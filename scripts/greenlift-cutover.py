@@ -752,6 +752,8 @@ class Job:
                 and str(mac.bin / "greenlift") in settings.read_text():
             raise Failed(f"{settings} still names {mac.bin / 'greenlift'}")
         self.restore_moved()
+        if self.record.get("not_put_back"):  # the old fleet must not start without it
+            raise Failed(f"could not put back: {self.record['not_put_back']}")
         mac.run([mac.old(), "--version"])
         self.thaw()
         self.lift(mac.old())
@@ -760,13 +762,18 @@ class Job:
     def restore_moved(self):
         """Put back what `clear` moved, never over an existing path. Each path is
         tried; one that fails is recorded."""
+        self.record.pop("not_put_back", None)  # judged afresh on every attempt
         failures = []
         for source, target in reversed(self.record.get("moved", [])):
             path = Path(source)
             try:
-                if Path(target).exists() and not path.exists() and not path.is_symlink():
-                    path.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.move(target, source)
+                if not Path(target).exists():
+                    continue
+                if path.exists() or path.is_symlink():
+                    failures.append(f"{target}: {source} exists again")
+                    continue
+                path.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(target, source)
             except OSError as failure:
                 failures.append(f"{target} -> {source}: {failure}")
         if failures:
@@ -1011,10 +1018,21 @@ def load_agent(mac, plist):
         # The files first: `bootout` can itself fail, and works by label.
         mac.plist.unlink(missing_ok=True)
         (mac.dir / "job.json").unlink(missing_ok=True)
-        with contextlib.suppress(Failed):
-            mac.run(unload, check=False)
+        unload_abandoned(mac, launchctl, unload)
         lift_abandoned_stop(mac)
         raise
+
+
+def unload_abandoned(mac, launchctl, unload):
+    """Boot the abandoned job out, and say so when launchd may still hold it."""
+    try:
+        mac.run(unload, check=False)  # exits non-zero when nothing was loaded
+        loaded = mac.run([launchctl, "print", unload[-1]], check=False).returncode == 0
+    except Failed as failure:
+        say(str(failure))
+        loaded = True
+    if loaded:
+        say(f"the job may still be running; stop it: {' '.join(unload)}")
 
 
 def lift_abandoned_stop(mac):
@@ -1025,8 +1043,10 @@ def lift_abandoned_stop(mac):
     except (OSError, ValueError):
         return
     if ours:
-        with contextlib.suppress(Failed):
+        try:
             mac.run([mac.old(), "orchestrator", "start"])
+        except Failed as failure:
+            say(f"the orchestrator is still stopped; run `{mac.old()} orchestrator start`: {failure}")
 
 
 def arm(mac, version, source):
@@ -1162,7 +1182,7 @@ def main(argv=None):
         say(f"greenlift-cutover: {type(error).__name__}: {error}")
         return 3
     except KeyboardInterrupt:
-        armed = args.command == "arm" and mac.plist.exists()
+        armed = args.command == "arm" and mac is not None and mac.plist.exists()
         said = {"arm": "armed: run `cancel` to stop it" if armed else "nothing armed",
                 "cancel": "the job may still be armed or cancelling: read receipt.json"}
         say(f"greenlift-cutover: interrupted; {said.get(args.command, 'see receipt.json')}")
