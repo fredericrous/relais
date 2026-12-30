@@ -47,7 +47,7 @@ Every note printed on the seven paths goes through one function in `check.rs`, w
 
 ## Phases
 
-- [ ] Phase 1 — route the note loops through the shared rule, with a test that drives the binary on a multi-line note for `frontier` (`resolve_dir`), `stranded`, `list`, `next`, `reap` and `waits`: `crates/greenlift/src/cli/programme/check.rs`, `crates/greenlift/src/cli/programme/list.rs`, `crates/greenlift/src/cli/programme/stranded.rs`, `crates/greenlift/src/cli/programme/next.rs`, `crates/greenlift/src/cli/programme/reap.rs`, `crates/greenlift/src/cli/programme/waits.rs`, `crates/greenlift/tests/programme_claims.rs`, `changes/listed-notes-every-line.md`
+- [x] Phase 1 — route the note loops through the shared rule, with a test that drives the binary on a multi-line note for `frontier` (`resolve_dir`), `stranded`, `list`, `next`, `reap` and `waits`: `crates/greenlift/src/cli/programme/check.rs`, `crates/greenlift/src/cli/programme/list.rs`, `crates/greenlift/src/cli/programme/stranded.rs`, `crates/greenlift/src/cli/programme/next.rs`, `crates/greenlift/src/cli/programme/reap.rs`, `crates/greenlift/src/cli/programme/waits.rs`, `crates/greenlift/tests/programme_claims.rs`, `changes/listed-notes-every-line.md`
 
 ## Decision log
 
@@ -55,12 +55,17 @@ Every note printed on the seven paths goes through one function in `check.rs`, w
 
 ## Verification
 
-- Phase 1: a linked worktree whose directory name holds a newline (the repository path holds none, so no error line is involved) yields a `skipped` or set-aside note, then `frontier`, `stranded`, `list`, `next`, `reap` and `waits` (where the repository name heads the first line only) through the built binary → the note's second line appears on stderr as `greenlift: <that line>` (the assertion fails before the change), and no stderr line is that line without the head → pending
-- Phase 1: `cargo test -p greenlift` for the touched test targets → pass → pending
+- Phase 1: a linked worktree whose directory name holds a newline (the repository path holds none, so no error line is involved) yields a `skipped` or set-aside note, then `frontier`, `stranded`, `list`, `next`, `reap` and `waits` (where the repository name heads the first line only) through the built binary → the note's second line appears on stderr as `greenlift: <that line>` (the assertion fails before the change), and no stderr line is that line without the head → 2026-12-30: with the change both `heads_every_line` tests pass; with the six source files at 17b1d7c3b8 both fail, the continuation line printed bare
+- Phase 1: `cargo test -p greenlift` for the touched test targets → pass → 2026-12-30: `programme_claims` 52 passed, clippy on `greenlift` clean
 
 ## Outcome
 
-Held on 2026-12-30: relais run `run-663de62fd2785-10ceb` ended `cancelled` (the worker hit its wall time with its tests queued for a build slot). Its candidate is committed on this branch with two test expectations fixed by hand (`reap`'s summary line, `waits`' "no open ticket" line). Observed after the fix: `cargo test -p greenlift --test programme_claims` 52 passed, clippy on `greenlift` clean. Not yet done: showing the new tests fail without the change, implementation and profile reviews, the PR, the ticket's Resolution.
+The change is implemented, verified and reviewed on this branch. Held, with no PR and the ticket left open: relais run `run-663de62fd2785-10ceb` ended `cancelled` (the worker hit its wall time with its tests queued for a build slot). Its candidate was committed with two test expectations fixed by hand (`reap`'s summary line, `waits`' "no open ticket" line).
+
+## Implementation review
+
+- implementation-review: approve-with-changes; records finding fixed here; `deliberate:` no features/ bullet, filed as a leftover (93k, 50 s).
+- backend: approve (66k, 49 s). lang:rust: approve (54k, 31 s). unix: approve (48k, 19 s).
 
 ## Full reviews (reference)
 
