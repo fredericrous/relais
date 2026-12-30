@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/oaken-ranch-a-tick-on-unmigrated-state-sees-no-claims-and-co
 repos: [relais]
 adrs: []
@@ -113,5 +113,11 @@ Observed on 2026-12-30, debug build, scratch `HOME` holding only a real relais d
 - 2026-12-30: implementation review added to scope: a refused `tick` that is not a dry run
   empties a `watch/launchd.err` over 1 MiB (the one write), because `prune` is never reached;
   the unmigrated test moved to `greenlift::migrate`; `docs/cli.md` and the feature files say it.
+
+## Implementation review
+- implementation-review: approve-with-changes, 3 rounds; findings fixed; 1 low deliberate (leftover: dry-run cap test). 230k, 133 s.
+- backend: approve-with-changes, 3 rounds; log cap and doctor test fixed; same low deliberate. 119k, 96 s.
+- lang:rust: approve; constants, module move, placement fixed. 107k, 60 s.
+- unix: approve; exit 3 documented, log-cap exception stated; wording deliberate. 113k, 85 s.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=6f5632c727ec -->
