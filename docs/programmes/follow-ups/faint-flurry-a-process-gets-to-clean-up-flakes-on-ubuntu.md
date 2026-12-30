@@ -25,4 +25,10 @@ assertion that asserts too much, as nomad-lava found for its drive test?
 
 The test either waits on an observable event instead of a fixed time, or the
 race is named and fixed in `session_kill`. Rerun the test under load to confirm.
+
+## Occurrences
+
+- run 52702607945 (main push 79ce6b4ac0), job 163105726422, ubuntu-latest:
+  "still running after the kill: pid 205834", after the full 60 s grace. The
+  Ubuntu job passed on the next push.
 </content>
