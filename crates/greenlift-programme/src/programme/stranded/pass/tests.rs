@@ -357,6 +357,8 @@ fn probed(world: &World, stub: &Stub, ledger: &Repository, branches: &[&str]) ->
         ledger,
         review_dir: &world.root.join("by-tree"),
         netrc: &world.root.join("netrc"),
+        pulls_dir: &world.root.join("pulls-cache"),
+        say: &|_| {},
         now: NOW,
     };
     let mut found = probe(stub, &inputs).expect("probe").branches;

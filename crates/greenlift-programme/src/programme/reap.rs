@@ -14,6 +14,7 @@
 //! processes; the git cases of the tests run on real temporary repositories.
 
 use std::collections::BTreeSet;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
@@ -49,7 +50,7 @@ pub struct Real;
 
 impl Runner for Real {
     fn run(&self, program: &str, args: &[&str], cwd: &Path, wall: Duration) -> Result<Out, String> {
-        run_process((program, args), cwd, wall, None)
+        run_process((program, args), cwd, wall, None, None)
     }
 }
 
@@ -58,7 +59,20 @@ pub struct RealProbes;
 
 impl Runner for RealProbes {
     fn run(&self, program: &str, args: &[&str], cwd: &Path, wall: Duration) -> Result<Out, String> {
-        run_process((program, args), cwd, wall, Some(interrupt::flag()))
+        run_process((program, args), cwd, wall, Some(interrupt::flag()), None)
+    }
+}
+
+impl RealProbes {
+    /// [`Runner::run`] with one variable set for the child alone.
+    pub fn run_with_env(
+        &self,
+        command: (&str, &[&str]),
+        cwd: &Path,
+        wall: Duration,
+        variable: (&str, &OsStr),
+    ) -> Result<Out, String> {
+        run_process(command, cwd, wall, Some(interrupt::flag()), Some(variable))
     }
 }
 
@@ -67,9 +81,13 @@ fn run_process(
     cwd: &Path,
     wall: Duration,
     cancel: Option<&AtomicBool>,
+    variable: Option<(&str, &OsStr)>,
 ) -> Result<Out, String> {
     let mut command = std::process::Command::new(program);
     command.args(args).current_dir(cwd);
+    if let Some((key, value)) = variable {
+        command.env(key, value);
+    }
     let end = run_with_timeout(command, wall, None, cancel).map_err(|e| format!("{e:?}"))?;
     match end.ended {
         Ended::Exited(code) => Ok(Out {
