@@ -570,9 +570,9 @@ pub fn in_pass() -> bool {
     is_pass(std::env::var_os(PASS_ENV))
 }
 
-/// Whether `value`, read from [`PASS_ENV`], says so.
-pub fn is_pass(value: Option<std::ffi::OsString>) -> bool {
-    value.is_some_and(|value| value == "1")
+/// Whether `pass_marker`, read from [`PASS_ENV`], says so.
+pub fn is_pass(pass_marker: Option<std::ffi::OsString>) -> bool {
+    pass_marker.is_some_and(|marker| marker == "1")
 }
 
 /// The variable the launcher sets on an event run whose event names a ticket
