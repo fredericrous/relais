@@ -23,11 +23,12 @@ use super::{
 use greenlift_core::procs::LockFile;
 use greenlift_programme::programme::budget;
 use greenlift_programme::programme::drive::{self, EventPlaces, Store};
+use greenlift_programme::programme::frontier;
 use greenlift_programme::programme::gitgate::Gate;
 use greenlift_programme::programme::launch as session;
 use greenlift_programme::programme::load::{self, Programme, ProgrammeError};
-use greenlift_programme::programme::model::{Lane, Status};
-use greenlift_programme::programme::waits::ReleaseSource;
+use greenlift_programme::programme::model::{Lane, Status, Ticket};
+use greenlift_programme::programme::waits::{self, ReleaseSource};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -173,7 +174,7 @@ pub(super) fn prepare<'a>(
         report.skipped = Some(format!("busy: another pass holds {}", lock_path.display()));
         return Ok(Readied::Skipped);
     };
-    let Some(fleet_rows) = fleet.map_rows(&state, &store, now)? else {
+    let Some(mut fleet_rows) = fleet.map_rows(&state, &store, now)? else {
         report.skipped = Some(fleet.unread_reason());
         return Ok(Readied::Skipped);
     };
@@ -289,6 +290,7 @@ pub(super) fn prepare<'a>(
         held: awaiting,
         standing: awaiting_standing,
     } = Awaiting::read(gate, &loaded, &store, &state_dir, now)?;
+    fleet_rows.kept_back = kept_back(&loaded.tickets, &loaded.released_holds(gate), &state_dir);
     let (main_red_guard, cluster) = machine_parts(&loaded, &tickets, &state.open, &state.repo);
     let guard = main_red::Guard {
         ci,
@@ -405,6 +407,25 @@ fn load_again(gate: &Gate, programme_dir: &Path) -> Result<Programme, CliError> 
         eprintln!("greenlift: {note}");
     }
     resolved.found.load(gate).map_err(programme_error)
+}
+
+/// The open tickets their own map keeps from starting: a blocker still open, a
+/// wait unmet, or a hold no closed cause lifts.
+fn kept_back(
+    tickets: &BTreeMap<String, Ticket>,
+    lifted: &BTreeSet<String>,
+    state_dir: &Path,
+) -> BTreeSet<String> {
+    let waits = waits::load(&waits::cache_dir(state_dir));
+    tickets
+        .values()
+        .filter(|ticket| ticket.status == Status::Open)
+        .filter(|ticket| {
+            !frontier::is_startable(tickets, ticket, &waits)
+                || (ticket.has_hold() && !lifted.contains(&ticket.id))
+        })
+        .map(|ticket| ticket.id.clone())
+        .collect()
 }
 
 /// What the pass takes from machine.toml: the main-red guard's setting and
@@ -628,5 +649,29 @@ mod tests {
         );
         let outside = root.join("nowhere/docs/programmes/p");
         assert_eq!(own_dir_after_cut(&state, "p", &outside, None), None);
+    }
+
+    #[test]
+    fn a_blocked_waiting_or_held_ticket_is_kept_back() {
+        let root = greenlift_core::test_support::short_temp_dir("kept-back");
+        let ticket = |id: &str, extra: &str, body: &str| {
+            let text = format!(
+                "+++\ntype = \"task\"\nmode = \"afk\"\nstatus = \"open\"\n{extra}\n+++\n# T\n\n## Question\n\nq\n{body}"
+            );
+            let parsed = greenlift_programme::programme::parse::parse_ticket(id, &text);
+            (id.to_string(), parsed.0.expect("a ticket"))
+        };
+        let tickets = BTreeMap::from([
+            ticket("free", "", ""),
+            ticket("blocked", "blocked_by = [\"free\"]", ""),
+            ticket("waits", "waits_on = [\"github-release:o/r>=1\"]", ""),
+            ticket("held", "", "\n## Handoff\n\nheld: needs sudo\n"),
+            ticket("held-on", "held_on = [\"r:p/t1\"]", ""),
+            ticket("lifted", "held_on = [\"r:p/t2\"]", ""),
+        ]);
+        let lifted = BTreeSet::from(["lifted".to_string()]);
+        let kept = kept_back(&tickets, &lifted, &root);
+        let kept: Vec<&str> = kept.iter().map(String::as_str).collect();
+        assert_eq!(kept, ["blocked", "held", "held-on", "waits"]);
     }
 }

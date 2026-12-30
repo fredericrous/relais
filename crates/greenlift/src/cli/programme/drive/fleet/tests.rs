@@ -26,11 +26,12 @@ use greenlift_programme::programme::load::RefHead;
 use greenlift_programme::programme::main_ci::{CacheWrites, Verdict};
 use greenlift_programme::programme::model::MapStatus;
 use greenlift_programme::programme::orchestrator;
+use greenlift_programme::programme::parse::parse_ticket;
 use serde_json::json;
 
 use super::super::super::hold::{
-    give_back_shared, hand_over_core, no_state_warning, release_claim, take_ticket, ClaimSite,
-    Moved,
+    give_back_shared, hand_over_core, no_state_warning, release_claim, take_ticket,
+    taken_over_line, ClaimSite, Moved,
 };
 use super::super::super::launch::unspawned_change;
 use super::super::super::{now_unix, CliOutcome, Fetch, Format};
@@ -406,7 +407,7 @@ fn a_task_hold_reads_as_this_passs_own() {
     let fake = FakeState::new();
     fake.set_task_scope(Some("scope-1"));
     let mac = Node::new(&fake, "mac", HostKind::Mac, &["t1"]);
-    assert_eq!(mac.claim("t1", "driver"), 0);
+    assert_eq!(mac.claim("t1", "driver").code, 0);
     assert_eq!(mac.launch("t1", "driver", false).code, 0);
     let hold = mac.scene.row("t1").expect("a row").hold.expect("held");
     assert_eq!(hold.holder, Principal::task("scope-1"));
@@ -989,6 +990,221 @@ fn another_nodes_ticket_makes_no_stranded_and_no_drained_event() {
     assert!(made.is_empty(), "{made:?}");
 }
 
+/// What one pass of `mac` makes of `t1`, parked on its pushed branch: whether
+/// it is ready, resumed ahead of new work, and how many events it makes.
+fn parked_t1(scene: &Scene, merged: bool, set: impl FnOnce(&mut Pass<'_>)) -> (bool, bool, usize) {
+    let fleet = scene.fleet("mac", RunBy::Tick);
+    let calls = Calls {
+        frontier: "[]".to_string(),
+        ..Calls::default()
+    };
+    scene.pass(&fleet, &calls, &["t1"], |pass| {
+        pass.parked = vec![RefHead {
+            ticket: "t1".into(),
+            tip: "abc".into(),
+            committed_unix: 1,
+            merged,
+        }];
+        set(pass);
+        pass.join_elsewhere();
+        pass.read_stranded();
+        pass.read_frontier().expect("reads");
+        (
+            pass.ready == ["t1"],
+            pass.ranks.resumed.contains("t1"),
+            pass.pending.len(),
+        )
+    })
+}
+
+const TAKEN_OVER: (bool, bool, usize) = (true, true, 0);
+
+/// A ticket with a pushed branch is never on the frontier: the takeover
+/// starts it from the parked head, with no event.
+#[test]
+fn a_lapsed_ticket_with_a_pushed_branch_is_taken_over() {
+    let scene = Scene::new("lapsed-branch");
+    scene.launched("t1", "homelab", "peer");
+    let live = parked_t1(&scene, false, |_| ());
+    assert_eq!(live, (false, false, 0), "a live lease is kept");
+    scene.fake.advance(LAPSE_SECS);
+    assert_eq!(parked_t1(&scene, false, |_| ()), TAKEN_OVER);
+}
+
+#[test]
+fn a_lapsed_ticket_with_a_pushed_branch_is_left_when_it_may_not_start() {
+    let scene = Scene::new("lapsed-kept");
+    scene.launched("t1", "homelab", "peer");
+    scene.fake.advance(LAPSE_SECS);
+    let judged = (false, false, 1);
+    assert_eq!(parked_t1(&scene, true, |_| ()), judged, "merged work");
+    let blocked = parked_t1(&scene, false, |pass| {
+        pass.fleet_rows.kept_back.insert("t1".into());
+    });
+    assert_eq!(blocked, judged, "blocked, waiting or held");
+    let later = parked_t1(&scene, false, |pass| {
+        let text = "+++\ntype = \"task\"\nmode = \"afk\"\nstatus = \"open\"\ndue = \"2027-01-02\"\n+++\n# T\n\n## Question\n\nq\n";
+        let ticket = parse_ticket("t1", text).0.expect("a ticket");
+        let today = chrono::NaiveDate::from_ymd_opt(2027, 1, 1).expect("a day");
+        pass.dues = Dues::of(&BTreeMap::from([("t1".to_string(), ticket)]), today);
+    });
+    assert_eq!(later, (false, false, 0), "due later");
+    let judging = parked_t1(&scene, false, |pass| {
+        pass.evented.insert("t1".into());
+    });
+    assert_eq!(judging, (false, false, 0), "an event run is on it");
+
+    let released = Scene::new("lapsed-released");
+    released.launched("t1", "homelab", "peer");
+    let ticket = TicketRef {
+        repo_key: "owner:alpha".into(),
+        slug: "p".into(),
+        id: "t1".into(),
+    };
+    greenlift::shared_state::tick::release(
+        &released.fake,
+        &ticket,
+        "homelab",
+        "peer",
+        RowChange::Keep,
+    )
+    .expect("released");
+    released.fake.advance(LAPSE_SECS);
+    let ended = parked_t1(&released, false, |_| ());
+    assert_eq!(ended, (false, false, 0), "its report is on the other node");
+
+    let own = Scene::new("lapsed-own");
+    own.launched("t1", "mac", "s1");
+    own.fake.advance(LAPSE_SECS);
+    assert_eq!(parked_t1(&own, false, |_| ()), judged, "this node's row");
+}
+
+/// A whole pass over a repository: the map's own bars reach the takeover. The
+/// pass reads which state the machine selects, and its claims, from the
+/// process's own directories, so the pass runs in a child that has its own.
+#[test]
+fn a_pass_takes_over_the_free_pushed_ticket_and_leaves_the_blocked_one() {
+    const CHILD: &str = "GREENLIFT_TEST_WHOLE_PASS";
+    if std::env::var_os(CHILD).is_some() {
+        return whole_pass_over_pushed_tickets();
+    }
+    let root = greenlift_core::test_support::short_temp_dir("whole-pass");
+    let (config, state) = (root.join("config"), root.join("state"));
+    std::fs::create_dir_all(&config).expect("config");
+    std::fs::create_dir_all(&state).expect("state");
+    std::fs::write(
+        config.join("machine.toml"),
+        "schema_version = 1\nshared_state = \"external\"\n",
+    )
+    .expect("machine.toml");
+    let this = "a_pass_takes_over_the_free_pushed_ticket_and_leaves_the_blocked_one";
+    let module = module_path!().split_once("::").expect("a crate path").1;
+    let child = std::process::Command::new(std::env::current_exe().expect("the test binary"))
+        .args(["--exact", &format!("{module}::{this}"), "--nocapture"])
+        .env(CHILD, "1")
+        .env(greenlift_core::paths::CONFIG_DIR_ENV, &config)
+        .env(greenlift_core::paths::STATE_DIR_ENV, &state)
+        .output()
+        .expect("the child runs");
+    let stdout = String::from_utf8_lossy(&child.stdout);
+    let stderr = String::from_utf8_lossy(&child.stderr);
+    assert!(child.status.success(), "{stdout}{stderr}");
+    assert!(stdout.contains("1 passed"), "{stdout}{stderr}");
+}
+
+fn whole_pass_over_pushed_tickets() {
+    struct Green;
+    impl main_red::MainCi for Green {
+        fn verdict(&self, _: &Gate, _: &Path, _: CacheWrites) -> Verdict {
+            Verdict::Green
+        }
+        fn existing_repair(
+            &self,
+            _: &Gate,
+            _: &Path,
+            _: &str,
+            _: &[String],
+        ) -> Result<Option<String>, main_red::RepairLookUpError> {
+            Ok(None)
+        }
+        fn repo_key(&self, _: &Gate, _: &Path) -> Result<String, ProgrammeError> {
+            Ok("alpha".into())
+        }
+    }
+    let scene = Scene::new("pass-takes-over");
+    let repo = scene.dir.join("alpha");
+    let map = repo.join("docs/programmes/p");
+    std::fs::create_dir_all(&map).expect("programme");
+    std::fs::write(
+        map.join("map.md"),
+        "+++\nstatus = \"approved\"\napproved = \"2026-12-06\"\n+++\n## Destination\n\nx\n",
+    )
+    .expect("map");
+    for (id, blocked_by) in [("t1", ""), ("t2", "\"t1\"")] {
+        let text = format!(
+            "+++\ntype = \"task\"\nmode = \"afk\"\nstatus = \"open\"\nblocked_by = [{blocked_by}]\n+++\n# T\n\n## Question\n\nq\n"
+        );
+        std::fs::write(map.join(format!("{id}.md")), text).expect("ticket");
+    }
+    let git = |args: &[&str]| {
+        let out = greenlift_core::git::git_command(&repo)
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args([
+                "-c",
+                "core.hooksPath=/dev/null",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .output()
+            .expect("git runs");
+        assert!(out.status.success(), "git {args:?}");
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "init"]);
+    git(&["remote", "add", "origin", "git@h.invalid:owner/alpha.git"]);
+    git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    // An empty commit is no work, and leaves a ticket out of flight.
+    std::fs::write(repo.join("work"), "w").expect("work");
+    git(&["add", "work"]);
+    git(&["commit", "-q", "-m", "work"]);
+    for id in ["t1", "t2"] {
+        git(&[
+            "update-ref",
+            &format!("refs/remotes/origin/prog/p/{id}"),
+            "HEAD",
+        ]);
+        scene.launched(id, "homelab", &format!("peer-{id}"));
+    }
+    git(&["reset", "-q", "--hard", "origin/main"]);
+    scene.fake.advance(LAPSE_SECS);
+
+    let mut fleet = scene.fleet("mac", RunBy::Tick);
+    fleet.setup.dry_run = true;
+    let outcome = drive_under(
+        &DriveArgs {
+            slug: Some("p"),
+            root: None,
+            dir: Some(&map),
+            fetch: Fetch::LastFetch,
+            dry_run: true,
+            format: Format::Text,
+        },
+        &Node::new(&scene.fake, "mac", HostKind::Mac, &[]),
+        (&greenlift_core::disk::StatvfsProbe, 0),
+        &Green,
+        &fleet,
+        &StartSwitch::local(&scene.dir),
+    )
+    .expect("the drive ends");
+    assert_eq!(outcome, CliOutcome::Accepted);
+    assert_eq!(
+        said(&fleet),
+        ["greenlift: would take over p t1 from homelab"]
+    );
+}
+
 #[test]
 fn a_dry_run_writes_no_beat_row_marker_or_event() {
     let scene = Scene::new("dry");
@@ -1139,14 +1355,21 @@ impl Node {
         }
     }
 
-    fn claim(&self, id: &str, session: &str) -> i32 {
+    fn claim(&self, id: &str, session: &str) -> Ran {
         let taken = take_ticket(&self.site(), id, session, Contest::Refuse, now_unix())
             .expect("answered")
             .expect("claim store");
-        i32::from(matches!(
+        let refused = matches!(
             taken.taken,
             greenlift_programme::programme::claim::Taken::Refused { .. }
-        ))
+        );
+        Ran {
+            code: i32::from(refused),
+            stdout: String::new(),
+            stderr: taken.took_over.map_or_else(String::new, |from| {
+                taken_over_line(&self.scene.programme.slug, id, &from)
+            }),
+        }
     }
 
     fn launch(&self, id: &str, driver: &str, in_cluster: bool) -> Ran {
@@ -1220,10 +1443,7 @@ impl Greenlift for Node {
                 })
                 .to_string(),
             ),
-            "claim" => Ran {
-                code: self.claim(&args[3], after("--session")),
-                ..answer(String::new())
-            },
+            "claim" => self.claim(&args[3], after("--session")),
             "launch" => self.launch(
                 &args[3],
                 after("--driver"),
@@ -1292,6 +1512,20 @@ fn the_mac_leaves_a_ticket_to_a_fresh_peer_and_each_is_launched_once() {
     homelab.tick();
     assert_eq!(mac.launched(), ["t2"]);
     assert_eq!(homelab.launched(), ["t1"]);
+}
+
+#[test]
+fn a_takeover_says_the_node_and_session_it_took_the_ticket_from() {
+    let fake = FakeState::new();
+    let mac = Node::new(&fake, "mac", HostKind::Mac, &["t1"]);
+    mac.scene.launched("t1", "homelab", "peer");
+    fake.advance(LAPSE_SECS);
+    let said = mac.tick();
+    assert_eq!(mac.launched(), ["t1"]);
+    assert_eq!(
+        said,
+        ["greenlift: p t1 taken over from homelab (peer): its lease lapsed"]
+    );
 }
 
 #[test]
@@ -1543,7 +1777,7 @@ fn expiry(node: &Node) -> Option<i64> {
 #[test]
 fn a_kept_hold_bars_the_walk_until_the_release_works() {
     let mac = mac_that_cannot_give_back();
-    assert_eq!(mac.claim("t1", "s1"), 0);
+    assert_eq!(mac.claim("t1", "s1").code, 0);
     let claims = || {
         mac.scene
             .store
@@ -1600,7 +1834,7 @@ fn a_release_under_a_task_scope_clears_the_passs_hold() {
     let fake = FakeState::new();
     fake.set_task_scope(Some("scope-1"));
     let mac = Node::new(&fake, "mac", HostKind::Mac, &["t1"]);
-    assert_eq!(mac.claim("t1", "driver"), 0);
+    assert_eq!(mac.claim("t1", "driver").code, 0);
     assert_eq!(mac.launch("t1", "driver", false).code, 0);
     mac.end_sessions();
     let fleet = mac.fleet();

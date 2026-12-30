@@ -318,7 +318,11 @@ Diagnostics go to stderr, so `--format json` stays one document.
   epoch, the row stops naming the old session, and the claim says
   `<slug> <id> taken over from <node> (<session>): its lease lapsed`. The new
   session starts from `origin/prog/<slug>/<id>`, or from the base when nothing
-  was pushed. A hand launch's lease is left alone until 8 hours after its last
+  was pushed. A ticket with a pushed branch is in flight, so `programme frontier`
+  never lists it: the pass takes it from the parked branches, ahead of new work
+  and with no stranded event, unless its branch is merged, it is due later, it
+  has an open blocker, an unmet wait or a hold, or an event run of this node is
+  on it. The drive prints the claim's line on stderr. A hand launch's lease is left alone until 8 hours after its last
   renewal. Whether a row is open is judged on the row read before the claim, so
   a peer refused there changes neither its epoch nor its hold.
 - **Fence.** The old session is stopped four ways:

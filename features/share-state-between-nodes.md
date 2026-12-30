@@ -47,7 +47,7 @@ code:
 
 ### lapsed-ticket-takeover
 
-**Trigger.** A tick finds a ready ticket whose session on another node stopped renewing its lease.
+**Trigger.** A tick finds a ticket, ready or in flight on a pushed branch, whose session on another node stopped renewing its lease.
 **Outcome.** Once the lease is open to takeover, the ticket starts on this node from its pushed branch, or from the base when nothing was pushed, and the old session's node is named.
 
 ### cli:greenlift native lease-fence
@@ -69,6 +69,8 @@ code:
 - A ticket whose row names a session another node launched does not start here unless that session's hold is open to takeover; a released hold never is.
 - A hold opens to takeover, by the primary's clock, when a tick launch's lease expires (30 minutes after its last renewal), and 8 hours after a hand launch's last renewal.
 - One peer takes an open ticket over: the row stops naming the old session, and a takeover whose launch then fails leaves the ticket startable.
+- A ticket with a pushed branch is taken over too, ahead of new work and with no stranded event, unless that branch is merged, the ticket is due later, has an open blocker, an unmet wait or a hold, or an event run of this node is on it.
+- A pass that takes a ticket over names on stderr the node and the session it took it from.
 - A peer refused because the hold is not open leaves that hold as it was.
 - A ticket with a live hold does not start; a lapsed hold alone does not stop it.
 - The cluster host starts a ticket only when it is eligible for the cluster, none of its cluster starts failed today and a cluster seat is free.

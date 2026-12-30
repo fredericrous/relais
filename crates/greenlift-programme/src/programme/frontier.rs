@@ -40,9 +40,9 @@ fn is_unblocked(tickets: &BTreeMap<String, Ticket>, ticket: &Ticket) -> bool {
     })
 }
 
-/// Whether a ticket a claim holds is still listed: nothing else keeps it
-/// off the frontier.
-fn lists_claim_held(tickets: &BTreeMap<String, Ticket>, ticket: &Ticket, waits: &Waits) -> bool {
+/// Whether nothing in the map keeps an unheld ticket from starting: its
+/// blockers are closed and its waits are met.
+pub fn is_startable(tickets: &BTreeMap<String, Ticket>, ticket: &Ticket, waits: &Waits) -> bool {
     is_unblocked(tickets, ticket) && unmet_waits(ticket, waits).is_empty()
 }
 
@@ -194,7 +194,7 @@ pub fn ready_with_waits(
                         Some(Standing::Frontier) => None,
                         Some(Standing::InFlight {
                             holder: Holder::Claim(hold),
-                        }) if lists_claim_held(&programme.tickets, ticket, waits) => Some(HeldBy {
+                        }) if is_startable(&programme.tickets, ticket, waits) => Some(HeldBy {
                             holder: hold.holder.clone(),
                             age_secs: age_secs(now, hold.since),
                         }),
@@ -257,13 +257,13 @@ mod tests {
             .0
             .expect("a ticket");
         let tickets = BTreeMap::from([("W".to_string(), ticket.clone())]);
-        assert!(!lists_claim_held(&tickets, &ticket, &Waits::default()));
+        assert!(!is_startable(&tickets, &ticket, &Waits::default()));
         let met = Waits::from_iter([Entry {
             condition: "github-release:o/r>=1".into(),
             answer: Answer::Met { latest: "1".into() },
             checked_unix: 0,
         }]);
-        assert!(lists_claim_held(&tickets, &ticket, &met));
+        assert!(is_startable(&tickets, &ticket, &met));
     }
 
     #[test]

@@ -49,6 +49,19 @@ pub(crate) fn node_name(shared: &dyn SharedState) -> Result<String, CliError> {
 pub(super) const COULD_NOT_GIVE_BACK: &str =
     "greenlift: warning: could not give back the shared hold";
 
+/// What the line of a claim that took a lapsed lease over says; the drive
+/// looks for it in the output of its claims.
+pub(super) const TAKEN_OVER_FROM: &str = "taken over from";
+
+/// The line of a claim that took over the lapsed lease of another node's
+/// session.
+pub(super) fn taken_over_line(slug: &str, id: &str, from: &NodeSession) -> String {
+    format!(
+        "greenlift: {slug} {id} {TAKEN_OVER_FROM} {} ({}): its lease lapsed",
+        from.node, from.session
+    )
+}
+
 /// The warning of a release that has no shared state to act through.
 pub(super) fn no_state_warning(error: &CliError) -> String {
     format!("{COULD_NOT_GIVE_BACK}: {error}; it ends by itself")
@@ -132,10 +145,7 @@ pub(super) fn take_ticket(
                 );
             }
             if let (claim::Taken::Claimed { .. }, Some(from)) = (&grant.taken, &grant.took_over) {
-                eprintln!(
-                    "greenlift: {} {id} taken over from {} ({}): its lease lapsed",
-                    state.slug, from.node, from.session
-                );
+                eprintln!("{}", taken_over_line(&state.slug, id, from));
             }
             Ok(Ok(grant))
         }
