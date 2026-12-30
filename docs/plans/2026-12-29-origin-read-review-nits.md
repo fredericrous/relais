@@ -133,9 +133,9 @@ On the final code, rebased on main (urban-hound, PR #1662), 2026-12-30:
 - Rebased tree: all five approve-with-changes (inherited text outside the rules), fixed; delta: unix approve, the rest one low each (uncopyable timed-out path unnamed; another checkout's command unexplained), fixed. deliberate: left, `is_inherited_unread` membership helper (lang:rust, main's code); exit-failure command at `origins.rs` `display()` unescaped (unix, main's code, leftover).
 - Brief round on the final tree: unix and tui approve; lang:rust blocking, the new spent-wall test used unix-only setters (Windows lint): setters widened to `#[cfg(test)]`, `make lint-windows`'s clippy clean on the crate; backend low, a test of the escaped `git failed in` prefix: added. deliberate: left, no test of an inherited not-read path that cannot be copied (the key is a real checkout; right by reading).
 - implementation-review: approve-with-changes, then delta approve; write-error reason and plan results fixed (123k, 75 s).
-- backend: approve-with-changes; deliberate: left, no test of the escaped `Git` prefix (leftover); unix: approve.
+- backend: approve-with-changes; no test of the escaped `Git` prefix: resolved, PR #1668 added it (`the_git_error_prefix_escapes_control_characters`); unix: approve.
 - lang:rust: approve-with-changes; deliberate: no `CommandTarget` newtype, two command formatters (98k/57k).
-- tui: approve-with-changes; deliberate: left, pause and frontier wrap the command in `)`; `git failed in` prefix (leftovers).
+- tui: approve-with-changes; deliberate: left, pause and frontier wrap the command in `)` (leftover); `git failed in` prefix: resolved, escaped and tested in PR #1668.
 - First session held on relais run `run-663cd025f33dc-5ab1` (`budget_exhausted`); the relaunch rebased on main, resolved two conflicts with urban-hound (the inherited-unread check kept before `OriginReads::start`; `inherited_detail` first, else `spent_wall`), and its command now comes from `origin_command`.
 - The re-review on the rebased tree found main's `inherited_detail` (the pass
   children's message) outside these rules: it now picks through
