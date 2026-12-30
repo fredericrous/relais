@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 ticket: relais:fleet-orchestrator/nutty-fawn-say-refused-says-its-line-once-across-drive-pass
 branch: prog/fleet-orchestrator/nutty-fawn-say-refused-says-its-line-once-across-drive-pass
 repos: [relais]
@@ -59,7 +59,7 @@ What is refused and when; the `lease lost` lines; removing old markers
 
 ## Phases
 
-- [ ] Phase 1 — the marker in `say_refused` in
+- [x] Phase 1 — the marker in `say_refused` in
   `crates/greenlift/src/cli/programme/drive/fleet.rs`; tests through
   `read_launches` in `crates/greenlift/src/cli/programme/drive/fleet/tests.rs`;
   the line's description in `docs/cli.md` and `docs/shared-state.md`; the
@@ -77,6 +77,26 @@ What is refused and when; the `lease lost` lines; removing old markers
   line and puts a warning with the marker's path in the pass report.
 - The new test fails with the marker check taken out, then passes restored.
 - `cargo fmt --check` and `cargo clippy -p greenlift --all-targets -- -D warnings` exit 0.
+
+## Decision log
+
+- 2026-12-30 — `features/share-state-between-nodes.md` states the once-per-session rule too: it reached main during this work.
+- 2026-12-30 — a marker that exists but cannot be read is warned about and left alone, and the line is said again (implementation review).
+- 2026-12-30 — the failure test puts a directory at `.refused-s1.partial` (write) and at `refused-s1` (read), since a file as the pass's own directory now fails the read first.
+
+## Outcome
+
+- Two tick passes, row on `homelab` → one line, then none, no event → as expected (`a_tick_says_a_refused_report_once`), with the hand drive and the dry run saying it after the marker.
+- Fresh scene: dry run, hand drive, tick → no marker, marker, silence → as expected.
+- Unnamed or this-node row, then `homelab`, then `third` → said, said, silent; a hand line naming this node leaves `homelab` in the marker → as expected.
+- Unwritable or unreadable marker, two ticks → the line and a warning with the marker's path on each → as expected.
+- `cargo test -p greenlift --bin greenlift drive::fleet`: 37 passed, 0 failed. With the marker check taken out: exit 101, 3 of the new tests fail; restored.
+- `cargo fmt --check` exit 0; `cargo clippy -p greenlift --all-targets -- -D warnings` exit 0 (again in the commit gate). Implemented by relais run-663d0881ab11c-167cf, accepted.
+
+## Implementation review
+
+- Round 1 approve-with-changes (98k, 48 s): marker read errors swallowed, fixed; plan open and feature file unnamed, fixed here.
+- Delta approve-with-changes (34k, 29 s): read error resolved; the rest is this plan's text, fixed here.
 
 ## Full reviews (reference)
 
