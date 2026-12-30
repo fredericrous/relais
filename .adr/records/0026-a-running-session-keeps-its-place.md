@@ -3,7 +3,7 @@ id: ADR-0026
 status: accepted
 decisions:
   - key: programme.host-session-cap
-    choice: one count covers the host - the live `work` claims of every programme on the node, those of ended sessions and of sessions launched into a cluster actor left out, plus one for each launched local session whose process still runs with no exit status written and that no counted claim names - against the slot cap plus a headroom (`RELAIS_DRIVE_SESSION_HEADROOM`, else machine.toml `[drive] session_headroom`, else 2); with no slot manager the cap is 1 with no headroom; no session starts on the host while load shuts the host slots; a slot held by a session with no claim is reported and not subtracted. `[resources] cluster_seats` bounds the actors, counted as the larger of those listed and those launched and still live
+    choice: one count covers the host - the live `work` claims of every programme on the node, those of ended sessions and of sessions launched into a cluster actor left out, plus one for each launched local session whose process still runs with no exit status written and that no counted claim names - against the slot cap plus a headroom (`GREENLIFT_DRIVE_SESSION_HEADROOM`, else machine.toml `[drive] session_headroom`, else 2); with no slot manager the cap is 1 with no headroom; no session starts on the host while load shuts the host slots; a slot held by a session with no claim is reported and not subtracted. `[resources] cluster_seats` bounds the actors, counted as the larger of those listed and those launched and still live
     replaces: [ADR-0025]
     reason: a claim is a lease that expires while a session waits and refreshes nothing, so counting claims alone lost a running session and the host ran above its cap
 ---

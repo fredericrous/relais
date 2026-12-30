@@ -10,6 +10,8 @@ use std::time::{Duration, SystemTime};
 
 use greenlift_core::git::git_command;
 use greenlift_core::test_support::{short_temp_dir, TempDir};
+use greenlift_programme::programme::claim::repo_key;
+use greenlift_programme::programme::launch::record;
 use serde_json::Value;
 
 const BIN: &str = env!("CARGO_BIN_EXE_greenlift");
@@ -1888,9 +1890,6 @@ fn a_wait_run_with_no_report_stays_unjudged_and_one_done_is_judged_silently() {
     assert!(!world.log().contains("held wait"), "{}", world.log());
 }
 
-use greenlift_programme::programme::claim::repo_key;
-use greenlift_programme::programme::launch::record;
-
 impl World {
     /// A launch record of this test's session on `t2` of programme `p`, its
     /// process a `sleep` of the test's own, and an empty `.exit`.
@@ -1959,7 +1958,7 @@ fn a_running_session_with_no_claim_is_listed_with_a_mark_and_only_listed() {
     assert_eq!(found["pid"], pid);
     assert_eq!(found["mark"], "no_claim");
     let line = format!(
-        "unclaimed {}: pid {pid} still runs for p t2 and takes a host place; look: ps -ww -o etime,command -p {pid}",
+        "unclaimed {}: pid {pid} still runs for p t2 and takes a host place; look: ps -ww -o etime,command -p {pid}; if it hangs, `kill {pid}` frees the place",
         world.s()
     );
     assert!(text(&out.stderr).contains(&line), "{}", text(&out.stderr));
@@ -1999,6 +1998,11 @@ fn all_lists_a_programme_with_no_claim_left_and_reads_its_ticket_from_the_list()
         format!("p\t{}\tticket\talive\t-\tt2\tno claim\n", world.s()),
         "no listed checkout: the ticket is not read"
     );
+    let stderr = text(&out.stderr);
+    assert!(
+        stderr.contains("no checkout of alpha is known here"),
+        "{stderr}"
+    );
     world.list_repository();
     let out = world.run(&["watch", "--all"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
@@ -2023,6 +2027,14 @@ fn a_claimed_running_session_is_listed_once_with_no_mark() {
     );
     let (_, rows) = world.watch(&[]);
     assert!(row(&rows, world.s()).get("mark").is_none(), "{rows:?}");
+
+    let ended = world.state.join("claims").join("ended");
+    std::fs::create_dir_all(&ended).expect("ended dir");
+    std::fs::write(ended.join(world.s()), now().to_string()).expect("tombstone");
+    let (out, rows) = world.watch(&[]);
+    assert_eq!(row(&rows, world.s())["state"], "ended", "{rows:?}");
+    let line = format!("ended {}: pid {pid} still runs for p t2", world.s());
+    assert!(text(&out.stderr).contains(&line), "{}", text(&out.stderr));
 }
 
 #[test]
@@ -2037,7 +2049,10 @@ fn a_bad_record_is_named_by_a_listing_and_stops_an_acting_watch() {
     assert_eq!(row(&rows, world.s())["mark"], "no_claim");
     let stderr = text(&out.stderr);
     assert!(stderr.contains("bad.launch.json"), "{stderr}");
-    assert!(stderr.contains("refuse until it reads"), "{stderr}");
+    assert!(
+        stderr.contains("refuse until the file is repaired or removed"),
+        "{stderr}"
+    );
 
     let repo = world.repo();
     let out = world.run(&["watch", "p", "--dir", &repo, "--end-dead"]);

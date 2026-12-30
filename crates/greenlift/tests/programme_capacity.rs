@@ -1025,6 +1025,31 @@ impl Drop for StopOnDrop<'_> {
     }
 }
 
+/// A `sleep` of the test's own, killed when the test ends, however it ends.
+struct Sleeper(std::process::Child);
+
+impl Sleeper {
+    fn start() -> Self {
+        Self(
+            std::process::Command::new("sleep")
+                .arg("300")
+                .spawn()
+                .expect("sleep"),
+        )
+    }
+
+    fn end(&mut self) {
+        let _ = self.0.kill(); // the test's own sleep
+        let _ = self.0.wait(); // reaping only
+    }
+}
+
+impl Drop for Sleeper {
+    fn drop(&mut self) {
+        self.end();
+    }
+}
+
 /// A local launch record of [`ACTOR`] on the closed ticket `t1`, its session
 /// process `pid` with no start token.
 fn running_record(world: &World, pid: u32) -> record::LaunchRecord {
@@ -1058,10 +1083,10 @@ fn running_record(world: &World, pid: u32) -> record::LaunchRecord {
 #[test]
 fn a_running_session_without_a_claim_takes_a_host_place_until_it_ends() {
     let world = World::new("unclaimed");
-    let mut child = start(Command::new("sleep").arg("300"));
+    let mut child = Sleeper::start();
     let launches = record::launches_dir(&world.root.join("state"));
     let exit = record::exit_path(&launches, ACTOR);
-    let local = running_record(&world, child.id());
+    let local = running_record(&world, child.0.id());
     let in_cluster = record::LaunchRecord {
         cluster: true,
         ..local.clone()
@@ -1079,7 +1104,6 @@ fn a_running_session_without_a_claim_takes_a_host_place_until_it_ends() {
     assert_eq!(sessions(), 0, "it wrote its exit status");
     std::fs::write(&exit, "").expect("empty exit");
     assert_eq!(sessions(), 1);
-    child.kill().expect("kill the test's own sleep");
-    child.wait().expect("reap");
+    child.end();
     assert_eq!(sessions(), 0, "its process is gone");
 }

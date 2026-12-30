@@ -1546,12 +1546,33 @@ fn a_pause_set_during_the_wait_for_the_starts_lock_starts_nothing() {
     assert!(!world.fake_ran(), "nothing may start");
 }
 
+/// A `sleep` of the test's own, killed when the test ends, however it ends.
+struct Sleeper(std::process::Child);
+
+impl Sleeper {
+    fn start() -> Self {
+        Self(
+            std::process::Command::new("sleep")
+                .arg("300")
+                .spawn()
+                .expect("sleep"),
+        )
+    }
+}
+
+impl Drop for Sleeper {
+    fn drop(&mut self) {
+        let _ = self.0.kill(); // the test's own sleep
+        let _ = self.0.wait(); // reaping only
+    }
+}
+
 #[test]
 fn a_running_session_with_no_claim_fills_the_host() {
     use greenlift_programme::programme::launch::record;
     let world = World::new("hand-unclaimed");
     world.claim("t2", DRIVER);
-    let mut child = Command::new("sleep").arg("300").spawn().expect("sleep");
+    let child = Sleeper::start();
     let launches = record::launches_dir(&world.state);
     let session = "0a1b2c3d-0000-4000-8000-00000000beef";
     let now = chrono::Utc::now().timestamp();
@@ -1565,7 +1586,7 @@ fn a_running_session_with_no_claim_fills_the_host() {
             ticket: "t9".into(),
             session: session.into(),
             driver: "d".into(),
-            pid: Some(child.id()),
+            pid: Some(child.0.id()),
             started: None,
             launcher_pid: None,
             launched_at: now,
@@ -1587,8 +1608,6 @@ fn a_running_session_with_no_claim_fills_the_host() {
         ])
         .output()
         .expect("greenlift runs");
-    let _ = child.kill(); // the test's own sleep
-    let _ = child.wait(); // reaping only
     let stderr = text(&out.stderr);
     assert_eq!(out.status.code(), Some(3), "{stderr}");
     assert!(

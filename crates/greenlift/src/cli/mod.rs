@@ -1209,11 +1209,12 @@ pub(crate) enum ProgrammeCommand {
     /// (`$CLAUDE_CONFIG_DIR/sessions`), `pgrep -f <session>` and its
     /// transcript's age: `alive`, `silent` (transcript over 30 min old),
     /// `dead`, `ended` or `unknown`. Text: `<session> <role> <state>
-    /// <silent_min> <tickets>`, tab-separated, `-` for empty, no header;
+    /// <silent_min> <tickets> <mark>`, tab-separated, `-` for empty, no header;
     /// scripts read `--json`. `--end-dead` then frees the claims of each row
     /// still `dead` when read again, as SessionEnd would (in every programme
     /// the session holds), one line each on stderr. `--all` reads every
-    /// programme the claim store holds instead of one, each row led by its
+    /// programme the claim store holds, and any other with a running launched
+    /// session, instead of one, each row led by its
     /// programme's slug (`programme` in JSON). A launched session whose
     /// process runs and that no live `work` claim names is listed too, `alive`
     /// or `silent`: it takes a host place. The last text field is `ticket
@@ -1231,7 +1232,8 @@ pub(crate) enum ProgrammeCommand {
         /// The programme's slug (or `--all`)
         #[arg(required_unless_present = "all", value_parser = programme_slug)]
         slug: Option<String>,
-        /// Every programme with claims, instead of one
+        /// Every programme with claims or a running launched session, instead
+        /// of one
         #[arg(long, conflicts_with_all = ["slug", "dir"])]
         all: bool,
         /// A directory inside the map's repository (default: the current one)

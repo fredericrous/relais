@@ -108,6 +108,8 @@ status or its claim, and `watch` lists it with a mark.
   `crates/greenlift-programme/src/programme/claim.rs`,
   `crates/greenlift-programme/src/programme/capacity.rs`,
   `crates/greenlift-programme/src/programme/watch.rs`,
+  `crates/greenlift-programme/src/programme/load/origins.rs`,
+  `features/watch-host-slots.md`, `features/work-programme-tickets.md`,
   `crates/greenlift/src/cli/host_slots.rs`,
   `crates/greenlift/src/cli/slots/mod.rs`,
   `crates/greenlift/src/cli/mod.rs`,
@@ -116,7 +118,6 @@ status or its claim, and `watch` lists it with a mark.
   `crates/greenlift/src/cli/programme/drive/queue.rs`,
   `crates/greenlift/src/cli/programme/watch.rs`,
   `crates/greenlift/tests/programme_capacity.rs`,
-  `crates/greenlift/tests/programme_drive.rs`,
   `crates/greenlift/tests/programme_launch.rs`,
   `crates/greenlift/tests/programme_relaunch.rs`,
   `crates/greenlift/tests/programme_watch.rs`,
@@ -179,5 +180,11 @@ Observed, 2026-12-30:
   session's claim deleted: relais 0.125 counts 3, the built binary 4, and `watch
   --all` lists the session as `no claim`, or `ticket closed` with its record on
   a closed ticket.
+- After the review fixes: `cargo clippy -p greenlift -p greenlift-programme
+  --all-targets -- -D warnings` → clean; `programme_drive` 103 passed,
+  `programme_capacity` 30, `programme_launch` 42, `programme_relaunch`,
+  `programme_watch` and `slots_once` pass. One run of `programme_relaunch` from a
+  detached shell failed its SIGINT test (exit 3 after the 60 s wait, which a
+  shell that ignores SIGINT explains); in the foreground it passes.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=9568401cbb0d -->

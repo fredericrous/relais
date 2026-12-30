@@ -98,7 +98,7 @@ pub(crate) fn host_launches(state_dir: &std::path::Path) -> (HostLaunches, Optio
                 .iter()
                 .map(|why| {
                     format!(
-                        "greenlift: warning: launch record not read: {why}; its session is counted only through a claim, a cluster one's too"
+                        "greenlift: warning: launch record not read: {why}; its session is counted only if it holds a claim (also when it runs in the cluster); repair or remove the file"
                     )
                 })
                 .collect();
@@ -107,7 +107,7 @@ pub(crate) fn host_launches(state_dir: &std::path::Path) -> (HostLaunches, Optio
         Err(error) => (
             HostLaunches::default(),
             Some(format!(
-                "greenlift: warning: reading the launch records: {error}; counting claims alone, those of sessions in cluster actors too"
+                "greenlift: warning: reading the launch records: {error}; counting claims alone: a running session with no claim is not counted, one in a cluster actor is"
             )),
         ),
     }

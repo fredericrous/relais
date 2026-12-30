@@ -496,7 +496,10 @@ fn once_counts_a_running_session_with_no_claim_beside_an_unreadable_record() {
     assert!(frame.contains("ticket sessions: 1 of 3 running"), "{frame}");
     let stderr = text(&out.stderr);
     assert!(stderr.contains("bad.launch.json"), "{stderr}");
-    assert!(stderr.contains("counted only through a claim"), "{stderr}");
+    assert!(
+        stderr.contains("counted only if it holds a claim"),
+        "{stderr}"
+    );
 
     std::fs::remove_dir_all(&launches).expect("rm launches");
     std::fs::write(&launches, "a file").expect("launches as a file");
