@@ -9,6 +9,15 @@ pub const PARALLEL: usize = 8;
 /// the items' order. Every git call costs a process, so the repositories
 /// under a root are read side by side, as they are fetched.
 pub fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    par_map_wide(items, PARALLEL, f)
+}
+
+/// [`par_map`] on up to `width` threads (at least one).
+pub fn par_map_wide<T: Sync, R: Send>(
+    items: &[T],
+    width: usize,
+    f: impl Fn(&T) -> R + Sync,
+) -> Vec<R> {
     let next = std::sync::atomic::AtomicUsize::new(0);
     let results: std::sync::Mutex<Vec<(usize, R)>> = std::sync::Mutex::new(Vec::new());
     std::thread::scope(|scope| {
@@ -23,7 +32,7 @@ pub fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .push((index, mapped));
         };
-        let workers: Vec<_> = (0..PARALLEL.min(items.len()))
+        let workers: Vec<_> = (0..width.max(1).min(items.len()))
             .map(|_| spawn_worker(scope, work))
             .collect();
         for worker in workers {

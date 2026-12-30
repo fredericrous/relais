@@ -16,7 +16,7 @@ use chrono::NaiveDate;
 use greenlift_core::procs::LockFile;
 use serde::{Deserialize, Serialize};
 
-use super::par::par_map;
+use super::par::par_map_wide;
 use super::reap::{git, Runner};
 
 pub mod clone;
@@ -357,19 +357,21 @@ impl Repos {
     /// deferred signal pending once the origins are read ends it with
     /// [`Listing::Interrupted`]; a later one does not stop the write.
     ///
-    /// Every checkout is read, up to [`PARALLEL`] at once: fewer hung
-    /// checkouts than that do not hold the others back. A checkout left
-    /// unread keeps its entry and is asked again by the next refresh; it is
-    /// answered only once fewer than [`PARALLEL`] hung checkouts sort ahead of
-    /// it, since that many spend the wall a drive's reads share.
+    /// Every checkout is read, up to `width` at once: fewer hung checkouts
+    /// than that do not hold the others back. A drive passes its gate's origin
+    /// ceiling ([`Gate::origin_limit`]), so no thread only waits for a permit.
+    /// A checkout left unread keeps its entry and is asked again by the next
+    /// refresh; it is answered only once fewer than `width` hung checkouts sort
+    /// ahead of it, since that many spend the wall a drive's reads share.
     /// A drive reads through its gate (`load::origin_url`), so these answers
     /// are the ones its name resolution reuses.
     ///
-    /// [`PARALLEL`]: super::par::PARALLEL
+    /// [`Gate::origin_limit`]: super::gitgate::Gate::origin_limit
     pub fn refresh(
         &self,
         origin: &(dyn Fn(&Path) -> Option<String> + Sync),
         present: &[PathBuf],
+        width: usize,
     ) -> io::Result<Listing> {
         // A list that is not understood is never overwritten.
         self.read()?;
@@ -382,7 +384,7 @@ impl Repos {
                 std::fs::symlink_metadata(path).is_ok_and(|meta| !meta.file_type().is_symlink())
             })
             .collect();
-        let read = par_map(&checkouts, |path| origin(path));
+        let read = par_map_wide(&checkouts, width, |path| origin(path));
         // A signal ends the listing, and nothing is written: what it cut is
         // not an answer.
         if greenlift_core::procs::interrupt::pending().is_some() {

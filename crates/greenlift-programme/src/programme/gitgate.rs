@@ -18,6 +18,10 @@
 //! long its process may run, and a budget that ran out is remembered
 //! ([`Gate::was_cut`]) even where the caller's failure is read as an answer.
 //!
+//! An origin read waits on the disk and not the CPU, so its permit comes from
+//! the same pool under a higher ceiling ([`Ceiling::Origin`]), bounded by
+//! descriptors and not by cores: a hung one then holds back no other.
+//!
 //! A gate also holds the `git remote get-url origin` reads that resolve
 //! checkout names ([`OriginReads`]): each checkout's answer, and one wall on
 //! their busy time in sum, shared with every gate made from it.
@@ -42,10 +46,24 @@ const RESERVE: u64 = 32;
 /// Git calls here wait on process start, not on the CPU.
 const PER_CORE: usize = 4;
 
+/// The most origin reads that run at once where the core limit is lower.
+const ORIGIN_CEILING: usize = 64;
+
+/// Which limit a caller's permit is counted against.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::programme) enum Ceiling {
+    /// Ordinary git: the gate's limit.
+    Git,
+    /// A read of a checkout's origin.
+    Origin,
+}
+
 /// A counting semaphore over git spawns.
 #[derive(Debug)]
 pub struct Gate {
     limit: usize,
+    /// The ceiling of [`Ceiling::Origin`] permits, never under `limit`.
+    origin_limit: usize,
     /// The busy time all its processes share; `None` for no budget.
     budget: Option<Duration>,
     /// Shared with every gate [`Gate::budgeted`] makes from this one.
@@ -338,6 +356,7 @@ impl Gate {
     pub fn new(limit: usize) -> Self {
         Self {
             limit: limit.max(1),
+            origin_limit: limit.max(1),
             budget: None,
             permits: Arc::new(Permits::default()),
             state: Mutex::new(State::default()),
@@ -359,6 +378,7 @@ impl Gate {
     pub fn budgeted(&self, wall: Duration) -> Self {
         Self {
             budget: Some(wall),
+            origin_limit: self.origin_limit,
             permits: Arc::clone(&self.permits),
             memo: Arc::clone(&self.memo),
             common_dirs: Arc::clone(&self.common_dirs),
@@ -575,11 +595,30 @@ impl Gate {
         self.limit
     }
 
+    /// How many processes may run at once when one more origin read starts.
+    pub fn origin_limit(&self) -> usize {
+        self.origin_limit
+    }
+
+    #[cfg(test)]
+    pub(in crate::programme) fn set_origin_limit(&mut self, limit: usize) {
+        self.origin_limit = limit.max(self.limit);
+    }
+
     /// A permit for one process, held until the guard drops; waits while
     /// the permits are all held or draining.
     pub fn permit(&self) -> Permit<'_> {
+        self.permit_within(Ceiling::Git)
+    }
+
+    /// [`Gate::permit`] counted against `ceiling`.
+    fn permit_within(&self, ceiling: Ceiling) -> Permit<'_> {
+        let limit = match ceiling {
+            Ceiling::Git => self.limit,
+            Ceiling::Origin => self.origin_limit,
+        };
         let mut held = self.permits.lock();
-        while held.running >= self.limit || held.draining > 0 || held.alone {
+        while held.running >= limit || held.draining > 0 || held.alone {
             held = self.permits.wait(held);
         }
         self.enter(held)
@@ -616,11 +655,21 @@ impl Gate {
     /// `spawn` runs once more alone; its second answer is returned as it is.
     pub fn run<T, E>(
         &self,
+        spawn: impl FnMut() -> Result<T, E>,
+        out_of_files: impl Fn(&E) -> bool,
+    ) -> Result<T, E> {
+        self.run_within(Ceiling::Git, spawn, out_of_files)
+    }
+
+    /// [`Gate::run`] with its first permit counted against `ceiling`.
+    pub(in crate::programme) fn run_within<T, E>(
+        &self,
+        ceiling: Ceiling,
         mut spawn: impl FnMut() -> Result<T, E>,
         out_of_files: impl Fn(&E) -> bool,
     ) -> Result<T, E> {
         let first = {
-            let _permit = self.permit();
+            let _permit = self.permit_within(ceiling);
             spawn()
         };
         match first {
@@ -662,7 +711,18 @@ impl Gate {
     /// command's entry and passed to every git call of the scan.
     pub fn for_open_files() -> Self {
         let cores = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
-        Self::new(limit_for(cores, soft_limit(), open_descriptors()))
+        Self::sized_for(cores, soft_limit(), open_descriptors())
+    }
+
+    /// The gate for a machine of `cores` whose open-file limit is `soft`, with
+    /// `open` descriptors held. Its origin ceiling is [`ORIGIN_CEILING`] or
+    /// what the descriptors allow, and its limit where that is higher.
+    fn sized_for(cores: usize, soft: Option<u64>, open: u64) -> Self {
+        let mut gate = Self::new(limit_for(cores, soft, open));
+        gate.origin_limit = allowed_by_files(soft, open)
+            .min(ORIGIN_CEILING)
+            .max(gate.limit);
+        gate
     }
 }
 
@@ -670,11 +730,16 @@ impl Gate {
 /// least 1; with no known soft limit, the core term alone.
 pub fn limit_for(cores: usize, soft: Option<u64>, open: u64) -> usize {
     let by_cores = cores.max(1).saturating_mul(PER_CORE);
-    let by_files = soft.map_or(usize::MAX, |soft| {
+    by_cores.min(allowed_by_files(soft, open)).max(1)
+}
+
+/// How many git processes the descriptors left can start at once; no bound
+/// with no known soft limit.
+fn allowed_by_files(soft: Option<u64>, open: u64) -> usize {
+    soft.map_or(usize::MAX, |soft| {
         let free = soft.saturating_sub(open.saturating_add(RESERVE)) / FDS_PER_GIT;
         usize::try_from(free).unwrap_or(usize::MAX)
-    });
-    by_cores.min(by_files).max(1)
+    })
 }
 
 /// The soft `RLIMIT_NOFILE`, when the platform has one and it is finite.
@@ -1095,6 +1160,22 @@ pub(crate) mod tests {
         );
         assert_eq!(limit_for(8, Some(u64::MAX), u64::MAX), 1);
         assert_eq!(limit_for(0, None, 0), 4);
+    }
+
+    #[test]
+    fn the_origin_ceiling_follows_the_descriptors_and_never_falls_under_the_limit() {
+        let sized = |cores, soft| {
+            let gate = Gate::sized_for(cores, soft, 10);
+            (gate.limit(), gate.origin_limit())
+        };
+        assert_eq!(sized(2, Some(1_048_576)), (8, 64));
+        assert_eq!(sized(2, None), (8, 64));
+        // (256 - 10 open - 32 kept) / 8 a process.
+        assert_eq!(sized(2, Some(256)), (8, 26));
+        assert_eq!(sized(32, Some(1_048_576)), (128, 128));
+        let gate = Gate::sized_for(2, None, 10);
+        assert_eq!(gate.budgeted(SECOND).origin_limit(), 64);
+        assert_eq!(Gate::new(3).origin_limit(), 3);
     }
 
     #[test]

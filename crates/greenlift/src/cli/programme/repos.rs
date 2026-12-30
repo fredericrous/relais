@@ -324,7 +324,11 @@ impl<'a> Cloner<'a> {
                 // Origin reads only: a deferred signal ends the one under way.
                 let listing = self
                     .repos
-                    .refresh(&|path| load::origin_url(gate, path), &present)
+                    .refresh(
+                        &|path| load::origin_url(gate, path),
+                        &present,
+                        gate.origin_limit(),
+                    )
                     .map_err(|error| error.to_string())?;
                 match listing {
                     Listing::Written => self

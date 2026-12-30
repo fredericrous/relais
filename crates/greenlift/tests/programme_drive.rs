@@ -4685,18 +4685,35 @@ fn capacity_was_told_the_hung_checkouts(world: &World) {
 /// are plain directories, which reads origins through the pass's gate. The
 /// `capacity` child resolves no repository name, so that it was told of the
 /// hung ones is checked too. A healthy checkout `z1`, never listed and sorting
-/// after them, is still read by the list side by side with the hung ones.
+/// after them, is still read by the list side by side with the hung ones: with
+/// plain directories there are nine of those, more than the listing once read
+/// at a time, and the pass names them all as timed out, none as not read.
 fn a_passs_children_ask_no_hung_checkout_again(hung_as: HungAs) {
     let world = world_with_hung_origins(match hung_as {
         HungAs::Symlinks => "origins-children",
         HungAs::Directories => "origins-children-dirs",
     });
-    if let HungAs::Symlinks = hung_as {
-        let store = world.root.join("store");
-        std::fs::create_dir(&store).expect("store");
-        for name in ["h1", "h2", "h3"] {
-            std::fs::rename(world.root.join(name), store.join(name)).expect("move");
-            std::os::unix::fs::symlink(store.join(name), world.root.join(name)).expect("symlink");
+    let hung_names: &[&str] = match hung_as {
+        HungAs::Symlinks => &["h1", "h2", "h3"],
+        HungAs::Directories => &["h1", "h2", "h3", "h4", "h5", "h6", "h7", "h8", "h9"],
+    };
+    match hung_as {
+        HungAs::Symlinks => {
+            let store = world.root.join("store");
+            std::fs::create_dir(&store).expect("store");
+            for name in hung_names {
+                std::fs::rename(world.root.join(name), store.join(name)).expect("move");
+                std::os::unix::fs::symlink(store.join(name), world.root.join(name))
+                    .expect("symlink");
+            }
+        }
+        // `h1` to `h3` are the world's own.
+        HungAs::Directories => {
+            for name in &hung_names[3..] {
+                let checkout = world.root.join(name);
+                std::fs::create_dir_all(&checkout).expect("dir");
+                git(&checkout, &["init", "-q"]);
+            }
         }
     }
     let healthy = world.root.join("z1");
@@ -4732,7 +4749,7 @@ fn a_passs_children_ask_no_hung_checkout_again(hung_as: HungAs) {
             .map(|(_, caller)| caller.to_string())
             .collect()
     };
-    for hung in ["h1", "h2", "h3"] {
+    for hung in hung_names {
         let asked = asked(hung);
         assert_eq!(asked.len(), 1, "{hung}: {log}");
         assert!(asked[0].contains("programme drive"), "{hung}: {log}");
@@ -4747,6 +4764,16 @@ fn a_passs_children_ask_no_hung_checkout_again(hung_as: HungAs) {
         std::fs::read_to_string(world.state.join("orchestrator/repos.json")).expect("the list");
     let z1 = std::fs::canonicalize(&healthy).expect("z1");
     assert!(list.contains(z1.to_str().expect("utf8")), "{list}");
+    if let HungAs::Directories = hung_as {
+        let stopped: Vec<&str> = stderr
+            .lines()
+            .filter(|line| line.contains("origin reads stopped"))
+            .collect();
+        assert_eq!(stopped.len(), 1, "{stderr}");
+        assert!(stopped[0].contains("timed out: "), "{stderr}");
+        assert!(stopped[0].contains(", and 6 more; others"), "{stderr}");
+        assert!(!stopped[0].contains("not read: "), "{stderr}");
+    }
 }
 
 #[test]
