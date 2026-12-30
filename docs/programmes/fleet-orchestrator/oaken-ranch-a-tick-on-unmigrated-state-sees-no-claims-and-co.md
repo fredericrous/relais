@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -19,3 +19,18 @@ Filed from [dusty-anvil](dusty-anvil-a-launched-ticket-session-s-own-claim-refre
 ## Answer looks like
 
 A tick pass on unmigrated state starts nothing and says why, exit code stated, with a test on a state tree that has live claims only in the relais directory.
+
+## Resolution
+
+gist: tick and drive refuse a whole pass on unmigrated state, exit 3, writing nothing
+
+Refuse, not warn: `greenlift programme tick` and `drive`, `--dry-run` included, exit 3 before
+any write when a real `relais` state directory stands beside the default greenlift one and
+`GREENLIFT_STATE_DIR` is not set, whether the greenlift directory is empty or not. `doctor`'s
+`tick` line names it, and `migrate` sets aside a `watch/` holding at most launchd's
+`launchd.err`, which a refused launchd tick leaves.
+decided-by: agent (ADR-0080); reopen: set status = "open" in docs/programmes/fleet-orchestrator/oaken-ranch-a-tick-on-unmigrated-state-sees-no-claims-and-co.md.
+
+Plan: [docs/plans/2026-12-30-tick-refuses-unmigrated-state.md](../../plans/2026-12-30-tick-refuses-unmigrated-state.md).
+Runs: run-663dd45300087-15ecf (stopped on scope, revised), run-663ddaeb43805-6bd1 (accepted).
+

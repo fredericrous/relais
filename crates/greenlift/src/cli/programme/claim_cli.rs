@@ -223,12 +223,7 @@ pub(super) fn refuse_tick_driven(
 /// not seen, so the refusal may come from state that was not migrated. None
 /// under `GREENLIFT_STATE_DIR`, which `migrate` refuses.
 pub(super) fn unmigrated_state_lines() -> Option<[String; 5]> {
-    use greenlift_core::paths;
-    if paths::dir_override(paths::STATE_DIR_ENV).is_some() {
-        return None;
-    }
-    let state = paths::default_state_dir().ok()?;
-    let old = paths::relais_state_beside(&state)?;
+    let greenlift::migrate::Unmigrated { state, old } = greenlift::migrate::unmigrated_state()?;
     Some([
         format!("claims are read from {}", state.display()),
         format!("relais state is also at {}", old.display()),
@@ -236,6 +231,20 @@ pub(super) fn unmigrated_state_lines() -> Option<[String; 5]> {
         "once the relais state is migrated, retry this command".to_string(),
         "next: greenlift migrate --dry-run".to_string(),
     ])
+}
+
+/// The refusal of a whole `tick` or `drive` pass while relais state was not
+/// migrated: the claims made there are not seen, so a pass could start
+/// tickets already being worked. None when the pass may run.
+pub(super) fn refuse_unmigrated(pass: &str) -> Option<CliOutcome> {
+    let lines = unmigrated_state_lines()?;
+    eprintln!(
+        "greenlift: refused: programme {pass}: relais state is not migrated; nothing started"
+    );
+    for line in &lines {
+        eprintln!("{line}");
+    }
+    Some(CliOutcome::Blocked)
 }
 
 /// The drive store's full name (what `rearm` takes, unique where a slug is

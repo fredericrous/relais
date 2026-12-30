@@ -16,6 +16,7 @@ mod plan;
 mod revert;
 mod steps;
 mod stray;
+mod unmigrated;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -25,6 +26,7 @@ pub use leftovers::not_ready;
 use plan::plan;
 use revert::revert;
 pub(crate) use steps::Step;
+pub use unmigrated::{unmigrated_state, Unmigrated};
 
 /// Where the migration reads and writes.
 #[derive(Debug, Clone)]

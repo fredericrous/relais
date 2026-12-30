@@ -2,9 +2,10 @@
 //! binary run on a machine that still runs relais: a build from the tree
 //! resolves `~/.local/state/greenlift` by default, so a worktree's
 //! `target/debug/greenlift programme drive --dry-run` leaves empty drive
-//! locks there, and its `doctor` a ledger holding only its schema. Such a
-//! directory holds nothing to keep, so the state-dir step sets it aside
-//! instead of refusing; anything more in it still refuses.
+//! locks there, its `doctor` a ledger holding only its schema, and a refused
+//! tick under launchd the job's `watch/launchd.err`. Such a directory holds
+//! nothing to keep, so the state-dir step sets it aside instead of refusing;
+//! anything more in it still refuses.
 
 use std::path::{Path, PathBuf};
 
@@ -23,8 +24,9 @@ pub(super) enum Found {
 }
 
 /// Judge `dir`: scratch when it is a real directory holding only a `drive/`
-/// of empty `*.lock` files nobody holds, and a ledger (with its SQLite
-/// sidecars) whose tables hold no row beyond its schema.
+/// of empty `*.lock` files nobody holds, a `watch/` holding at most launchd's
+/// log, and a ledger (with its SQLite sidecars) whose tables hold no row
+/// beyond its schema.
 pub(super) fn judge(dir: &Path) -> Found {
     if !steps::is_real_dir(dir) {
         return Found::Kept;
@@ -48,6 +50,7 @@ pub(super) fn judge(dir: &Path) -> Found {
                 Found::Held(lock) => held = Some(lock),
                 Found::Kept => return Found::Kept,
             },
+            Some(greenlift_core::paths::WATCH_DIR) if holds_at_most_the_launchd_log(&path) => {}
             Some(name)
                 if name == journal_name || ledger_names.iter().any(|known| known == name) =>
             {
@@ -63,6 +66,23 @@ pub(super) fn judge(dir: &Path) -> Found {
         return Found::Kept;
     }
     held.map_or(Found::Scratch, Found::Held)
+}
+
+/// Whether `watch` is a real directory that is empty or holds only a regular
+/// file `launchd.err`; no symlink is followed.
+fn holds_at_most_the_launchd_log(watch: &Path) -> bool {
+    if !steps::is_real_dir(watch) {
+        return false;
+    }
+    let Ok(mut entries) = std::fs::read_dir(watch) else {
+        return false;
+    };
+    entries.all(|entry| {
+        entry.is_ok_and(|entry| {
+            entry.file_name() == greenlift_core::paths::LAUNCHD_ERR_FILE
+                && entry.file_type().is_ok_and(|kind| kind.is_file())
+        })
+    })
 }
 
 /// Whether `dir` can be set aside now.

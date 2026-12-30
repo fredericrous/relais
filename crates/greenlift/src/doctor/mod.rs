@@ -356,6 +356,7 @@ pub fn doctor(
             .and_then(greenlift_programme::programme::orchestrator::stopped)
             .as_ref(),
         driving,
+        crate::migrate::unmigrated_state().as_ref(),
     ));
     findings.push(plugin_finding(plugin));
     findings.push(hooks::hook_live_finding(hooks::merged_roots(

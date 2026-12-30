@@ -16,7 +16,7 @@ code:
 ### cli:greenlift doctor
 
 **Trigger.** A person asks for a diagnosis of the environment, integrations, coordinator, ledger and registry.
-**Outcome.** Each component is reported healthy or failing with the step that fixes it.
+**Outcome.** Each component is reported healthy or failing with the step that fixes it. A tick stale because relais state is not migrated names `greenlift migrate --dry-run`, not a restart.
 
 ### cli:greenlift init
 

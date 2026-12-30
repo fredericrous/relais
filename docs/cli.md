@@ -193,4 +193,9 @@ full for a task's hold. With an unread primary `drive` and `tick` exit 3, unless
 something else already failed. A hand `drive` prints the outage line every
 time; the tick prints it once per outage.
 
+While a real relais state directory stands beside the default greenlift one and
+`GREENLIFT_STATE_DIR` is not set, `drive` and `tick`, `--dry-run` included, exit 3
+and write nothing, except that `tick` without `--dry-run` empties a
+`watch/launchd.err` over 1 MiB. Run `greenlift migrate --dry-run`.
+
 `--dry-run` reads the primary and prints the same lines, and writes nothing.

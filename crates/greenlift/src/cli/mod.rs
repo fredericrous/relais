@@ -1317,7 +1317,8 @@ pub(crate) enum ProgrammeCommand {
     /// Holds the programme's drive lock for the pass (a busy lock skips it).
     /// Starts nothing while `greenlift orchestrator stop` is in force, the map
     /// is not approved or standing, or its `pause` holds. Exit 0 for a pass
-    /// or a refusal, 1 when a pass failed, 2 on a usage error.
+    /// or a refusal, 1 when a pass failed, 2 on a usage error, 3 when relais
+    /// state is not migrated (nothing is written).
     ///
     /// The host runs at most its slot cap plus a headroom of ticket sessions,
     /// counted over every map. The headroom is `GREENLIFT_DRIVE_SESSION_HEADROOM`,
@@ -1565,6 +1566,9 @@ pub(crate) enum ProgrammeCommand {
     },
     /// What the launchd job runs: `watch --all --end-dead --resume`, then
     /// `drive --all` even if the watch failed, then `notify`
+    ///
+    /// Exit 3 when relais state is not migrated: nothing is written, except
+    /// that an oversized `watch/launchd.err` is emptied.
     Tick {
         /// The directory whose repositories hold the maps
         #[arg(long)]

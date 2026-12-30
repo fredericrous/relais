@@ -109,7 +109,7 @@ code:
 ### cli:greenlift programme drive
 
 **Trigger.** The tick, or a person, runs one pass of the drive loop over a programme or every eligible one.
-**Outcome.** The ready tickets of every map stand in one order, the first ones the host has places for are claimed and started as sessions, and each new session report gets one model run that folds it into the map.
+**Outcome.** The ready tickets of every map stand in one order, the first ones the host has places for are claimed and started as sessions, and each new session report gets one model run that folds it into the map. While relais state is not migrated the pass is refused with exit 3 and writes nothing.
 
 ### cli:greenlift programme rearm
 
@@ -119,7 +119,7 @@ code:
 ### cli:greenlift programme tick
 
 **Trigger.** The scheduled job fires on the host.
-**Outcome.** Dead sessions are freed or resumed, root sessions are judged, every eligible programme is driven one pass, and the pager runs.
+**Outcome.** Dead sessions are freed or resumed, root sessions are judged, every eligible programme is driven one pass, and the pager runs. While relais state is not migrated the whole tick is refused with exit 3 and writes nothing, except that an oversized launchd log is emptied.
 
 ### cli:greenlift programme reap
 
