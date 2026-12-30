@@ -113,6 +113,7 @@ other callers.
 
 - implementation-review (opus): approve-with-changes, 86k, 26 s. Fixed: observed runs recorded, mutation wording, stale plan sections, status, two doc comments.
 - backend approve (61k, 29 s); lang:rust approve (49k, 19 s); unix approve (39k, 20 s): no finding.
+- Delta after the fixes and a merge of main (opus): approve, 33k, 23 s.
 - An earlier round, before the merge with main, had passed too.
 
 ## Outcome
