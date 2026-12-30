@@ -501,6 +501,7 @@ pub(crate) fn capacity_command(
     format: Format,
 ) -> Result<CliOutcome, CliError> {
     let gate = &greenlift_programme::programme::gitgate::Gate::for_open_files();
+    super::drive::inherit_unread(gate);
     let dir = match dir {
         Some(dir) => dir.to_path_buf(),
         None => std::env::current_dir().map_err(CliError::Cwd)?,

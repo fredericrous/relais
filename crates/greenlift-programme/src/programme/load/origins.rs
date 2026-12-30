@@ -76,7 +76,11 @@ pub(super) fn read_origins(gate: &Gate, root: &Path) -> Result<Origins, Programm
     let numbered: Vec<(usize, &PathBuf)> = checkouts.iter().enumerate().collect();
     // Only checkouts after a failed one are left out, so the first failing
     // path is always among those read.
-    let first_failed = AtomicUsize::new(usize::MAX);
+    // An inherited unread checkout is known to fail before any read starts.
+    let first_inherited = checkouts
+        .iter()
+        .position(|checkout| inherited_detail(gate, &checkout_key(checkout)).is_some());
+    let first_failed = AtomicUsize::new(first_inherited.unwrap_or(usize::MAX));
     let reads = par_map(&numbered, |&(index, checkout)| {
         if index > first_failed.load(Ordering::SeqCst) {
             return None;
@@ -123,13 +127,49 @@ pub(super) fn read_origins(gate: &Gate, root: &Path) -> Result<Origins, Programm
     Ok(origins)
 }
 
+/// The path the gate knows a checkout by.
+pub(super) fn checkout_key(checkout: &Path) -> PathBuf {
+    std::fs::canonicalize(checkout).unwrap_or_else(|_| checkout.to_path_buf())
+}
+
+/// [`inherited_detail`] for a checkout the pass timed out on, else `None`.
+pub(super) fn timed_out_detail(gate: &Gate, key: &Path) -> Option<String> {
+    let timed_out = gate.inherited_unread().timed_out;
+    let hung = timed_out.iter().any(|path| path == key);
+    hung.then(|| inherited_detail(gate, key)).flatten()
+}
+
+/// Why `key` is not read when the drive pass could not read it; `None` when
+/// the pass named no such checkout. The command shown reads a checkout that
+/// timed out: this one, else the first that did.
+pub(super) fn inherited_detail(gate: &Gate, key: &Path) -> Option<String> {
+    let inherited = gate.inherited_unread();
+    let shown = if inherited.timed_out.iter().any(|path| path == key) {
+        Some(key)
+    } else if inherited.not_read.iter().any(|path| path == key) {
+        inherited.timed_out.first().map(PathBuf::as_path)
+    } else {
+        return None;
+    };
+    let then = shown.map_or_else(
+        || "run again".to_string(),
+        |path| {
+            let git_dir = shell_quote(&path.join(".git").display().to_string());
+            format!("to see why, run: git --git-dir={git_dir} remote get-url origin")
+        },
+    );
+    Some(format!(
+        "not read: the drive pass could not read this origin; {then}"
+    ))
+}
+
 /// `git remote get-url origin` in `checkout`, run to an exit. A checkout
 /// is asked once per command (the gate remembers its answer), and the reads
 /// of every checkout share one wall in sum ([`Gate::origin_read`]): past it,
 /// no read starts and the checkout is unread. A checkout is known by its
 /// canonical path, so two spellings of one root ask it once.
 fn read_origin(gate: &Gate, checkout: &Path) -> Result<ProcessEnd, ProgrammeError> {
-    let key = std::fs::canonicalize(checkout).unwrap_or_else(|_| checkout.to_path_buf());
+    let key = checkout_key(checkout);
     let output = match gate.ask_origin(&key) {
         OriginAsk::Answered(answer) => answer,
         OriginAsk::Mine(ticket) => {
@@ -187,7 +227,7 @@ fn ask_origin(
         Some(output) => Ok((output, cut_short.get())),
         None => Err(ProgrammeError::Git {
             repo: checkout.to_path_buf(),
-            detail: spent_wall(gate),
+            detail: inherited_detail(gate, key).unwrap_or_else(|| spent_wall(gate)),
         }),
     }
 }
