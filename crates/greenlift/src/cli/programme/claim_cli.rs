@@ -198,6 +198,10 @@ pub(super) fn refuse_tick_driven(
     let repo = &state.repo;
     eprintln!("greenlift: refused: {repo} {slug} {id}: {slug} is driven by the tick");
     eprintln!("nothing claimed, nothing started");
+    let unmigrated = unmigrated_state_lines();
+    for line in unmigrated.iter().flatten() {
+        eprintln!("{line}");
+    }
     if let Some((name, store)) = held_in_store(slug, state, id) {
         eprintln!("next: greenlift programme rearm {name} --held --ticket {id}");
         if store.held_event(id).is_ok() {
@@ -208,9 +212,8 @@ pub(super) fn refuse_tick_driven(
             );
         }
     }
-    match unmigrated_state_lines() {
-        Some(lines) => lines.iter().for_each(|line| eprintln!("{line}")),
-        None => eprintln!("next: set `pause` in map.md to drive by hand"),
+    if unmigrated.is_none() {
+        eprintln!("next: set `pause` in map.md to drive by hand");
     }
     CliOutcome::NeedsDecision
 }
@@ -230,7 +233,7 @@ pub(super) fn unmigrated_state_lines() -> Option<[String; 5]> {
         format!("claims are read from {}", state.display()),
         format!("relais state is also at {}", old.display()),
         "a claim made there is not seen here".to_string(),
-        "retry this command once that directory is migrated or restored".to_string(),
+        "once the relais state is migrated, retry this command".to_string(),
         "next: greenlift migrate --dry-run".to_string(),
     ])
 }

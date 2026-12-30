@@ -698,6 +698,7 @@ fn a_session_the_tick_launched_refreshes_its_own_claim_and_no_other_session_may(
     assert!(own.contains("refreshed your claim"), "{own}");
     let other = recorded("other-claim.err");
     assert_eq!(recorded("other-claim.exit").trim(), "8", "{other}");
+    assert!(other.contains("p is driven by the tick"), "{other}");
 }
 
 #[test]

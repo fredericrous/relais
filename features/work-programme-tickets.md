@@ -59,7 +59,7 @@ code:
 ### cli:greenlift programme claim
 
 **Trigger.** A session takes a ticket as work.
-**Outcome.** The ticket is recorded as held by the session.
+**Outcome.** The ticket is recorded as held by the session. A claim refused by the tick or a pause names a relais state directory that was not migrated, when one stands beside the default greenlift one, and the command that previews the migration.
 
 ### cli:greenlift programme release
 

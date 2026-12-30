@@ -66,12 +66,12 @@ migrated, it says so instead of advising `pause`.
   claims are read from <home>/.local/state/greenlift
   relais state is also at <home>/.local/state/relais
   a claim made there is not seen here
-  retry this command once that directory is migrated or restored
+  once the relais state is migrated, retry this command
   next: greenlift migrate --dry-run
   ```
 
   For the tick refusal these replace the `pause` advice. A `rearm` line still
-  prints when the store in use holds the ticket's event (a `relais` directory
+  prints, after them, when the store in use holds the ticket's event (a `relais` directory
   can reappear after migration). Exit codes stay 8.
 - Everywhere else the output is byte for byte what it was.
 - Every other hand claim on a tick-driven map still exits 8.
@@ -114,7 +114,7 @@ migrated, it says so instead of advising `pause`.
 | the unmigrated-state test on the new code | passes | passes |
 | the built binary, scratch `HOME` holding relais state, `claim` | the five lines, exit 8 | as expected, stdout 0 bytes |
 | the printed `greenlift migrate --dry-run` in that `HOME` after the refusal | not refused for a directory the `claim` made | the `claim` made none; exit 3, only because that relais orchestrator is not stopped |
-| `programme_claims`, `programme_launch`, `programme_relaunch`, core tests | pass | 50, 41 and 19 pass; core tests not run on their own |
+| `programme_claims`, `programme_launch`, `programme_relaunch`, core tests | pass | 50, 41 and 19 pass; core 234 pass |
 
 ## Non-goals
 
@@ -137,5 +137,15 @@ migrated, it says so instead of advising `pause`.
   `budget_exhausted` in its verification (3792 s of the time limit, on a busy
   host). Its candidate is committed unchanged. Not done: the implementation
   review, the full suite, the ticket's Resolution.
+- 2026-12-30: after the review the lines come before `rearm`, the retry line
+  names the relais state, and `features/work-programme-tickets.md` says a
+  refused claim names unmigrated state. The body edits follow those findings.
+
+## Implementation review
+
+- implementation-review: approve-with-changes (121k, 56 s): other-session assertion and feature line fixed; core tests run; ticket closure waits for the held run.
+- backend: approve-with-changes (67k, 394 s): the same assertion, fixed.
+- lang:rust (51k, 21 s) and unix (50k, 29 s): approve.
+- tui: approve-with-changes (51k, 27 s): lines moved before `rearm`; retry line reworded.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=70d2c4e1058b -->

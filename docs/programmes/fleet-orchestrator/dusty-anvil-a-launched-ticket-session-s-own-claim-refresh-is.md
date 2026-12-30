@@ -41,8 +41,8 @@ still exits 8.
 
 ## Handoff
 
-2026-12-30 mid-phase: the code is written and committed on this branch; the
-review and the merge are left. Plan:
+2026-12-30 mid-phase: the code is written, reviewed and pushed on this
+branch; closing the ticket and the merge are left. Plan:
 `docs/plans/2026-12-30-claim-refusal-names-unmigrated-state.md`.
 
 - **Cause.** The holder check is right; the binary read the wrong store. The
@@ -57,9 +57,9 @@ review and the merge are left. Plan:
   0) and another session's (exit 8); it fails with the exception removed.
 - **Why it stopped.** relais run-663d3ae6233d7-4bf3 ended `budget_exhausted`:
   its verification ran out of time on a busy host. No test failed in its logs.
-- **Next.** Run F4b (implementation-review, and the profiles backend,
-  lang:rust, unix, tui), write the Resolution with `status = "closed"`, push
-  with `amont land`, and merge on green.
+- **Next.** Write the Resolution from the cause above with `status = "closed"`,
+  set the plan's `status: done`, push with `amont land`, open the pull request
+  and merge on green. The review verdicts are in the plan.
 - **Leftover for the fold.** A 0.129.0 tick on a machine whose state was not
   migrated still sees no claims, so it could start tickets already at work.
   Nothing refuses that pass today.

@@ -2009,7 +2009,7 @@ fn unmigrated_world(tag: &str, block: &str) -> (World, PathBuf) {
 fn unmigrated_lines(home: &Path) -> String {
     let state = home.join(".local/state");
     format!(
-        "claims are read from {}\nrelais state is also at {}\na claim made there is not seen here\nretry this command once that directory is migrated or restored\nnext: greenlift migrate --dry-run\n",
+        "claims are read from {}\nrelais state is also at {}\na claim made there is not seen here\nonce the relais state is migrated, retry this command\nnext: greenlift migrate --dry-run\n",
         state.join("greenlift").display(),
         state.join("relais").display()
     )
@@ -2102,10 +2102,12 @@ fn a_held_ticket_keeps_its_rearm_line_beside_unmigrated_relais_state() {
     .expect("events");
     let stderr = refused_from_home(&world, &home, None);
     assert!(
-        stderr.starts_with(&format!("{TICK_REFUSAL}next: greenlift programme rearm ")),
+        stderr.starts_with(&format!(
+            "{TICK_REFUSAL}{}next: greenlift programme rearm ",
+            unmigrated_lines(&home)
+        )),
         "{stderr}"
     );
     assert!(stderr.contains(" --held --ticket t1\n"), "{stderr}");
-    assert!(stderr.ends_with(&unmigrated_lines(&home)), "{stderr}");
     assert!(!stderr.contains(PAUSE_ADVICE), "{stderr}");
 }
