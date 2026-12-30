@@ -372,8 +372,10 @@ impl<'a> Ticket<'a> {
             // `switch`, never `checkout`: that cancels a merge in progress.
             // A failing `post-checkout` hook fails a switch that did detach.
             let failure = local(&holder.path, &["switch", "-q", "--detach"]).err();
-            let attached = local(&holder.path, &["symbolic-ref", "-q", "HEAD"]).is_ok();
-            if let Some(why) = failure.filter(|_| attached) {
+            // Exit 1 alone says detached: any other end leaves it unknown.
+            let detached_head = ended(&holder.path, &["symbolic-ref", "-q", "HEAD"])
+                .is_ok_and(|end| end.ended == Ended::Exited(1));
+            if let Some(why) = failure.filter(|_| !detached_head) {
                 return vec![self.failed(
                     &format!(
                         "detach {}, so {} is left unmoved (its tip is also in {kept}){detached}",
@@ -712,5 +714,38 @@ mod tests {
         let world = World::new("stopped");
         assert_eq!(world.run_until(&|| true), (CatchUp::default(), Vec::new()));
         assert_eq!(world.tip(), world.old);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failing_post_checkout_hook_does_not_stop_the_set_aside() {
+        use std::os::unix::fs::PermissionsExt;
+        let world = World::new("hook");
+        std::fs::write(world.tree.join("unsaved"), "x").expect("dirty");
+        let hooks = world.node.join("hooks");
+        std::fs::create_dir(&hooks).expect("hooks");
+        let hook = hooks.join("post-checkout");
+        std::fs::write(&hook, "#!/bin/sh\nexit 1\n").expect("hook");
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        git(
+            &world.node,
+            &["config", "core.hooksPath", hooks.to_str().expect("utf8")],
+        );
+        let caught = world.run();
+        world.assert_set_aside(&caught);
+        assert_eq!(world.tip(), world.pushed);
+    }
+
+    #[test]
+    fn a_holder_whose_directory_is_gone_is_not_called_detached() {
+        let world = World::new("gone");
+        commit(&world.tree, "own");
+        let own = world.tip();
+        std::fs::remove_dir_all(&world.tree).expect("remove");
+        let caught = world.run();
+        assert_eq!(world.tip(), own, "{caught:?}");
+        assert_eq!(caught.changes.len(), 1, "{caught:?}");
+        assert!(caught.changes[0].contains("could not detach"), "{caught:?}");
+        assert!(!caught.changes[0].contains("left detached"), "{caught:?}");
     }
 }
