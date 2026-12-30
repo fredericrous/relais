@@ -5576,13 +5576,20 @@ fn ended_world(tag: &str, say: (&str, &str)) -> World {
 
 #[test]
 fn a_spent_run_restarts_on_its_branch_ahead_of_the_factory_and_is_judged_when_held_again() {
-    let world = ended_world("salvage", SPENT);
+    let held = (
+        "FAKE_T3",
+        "hold: add the missing test\\nHELD run x budget_exhausted",
+    );
+    let world = ended_world("salvage", held);
     world.push_work("t3");
     let factory = ticket("open", "", "Five").replace("+++\n# ", "lane = \"factory\"\n+++\n# ");
     std::fs::write(world.map_dir().join("t5.md"), factory).expect("t5");
     world.commit("t5");
     let (first, first_brief) = world.briefs("t3").remove(0);
-    assert!(!first_brief.contains("earlier session"), "{first_brief}");
+    let resume = "continue from it and do not start the ticket again";
+    for absent in ["earlier session", "<previous-report>", resume] {
+        assert!(!first_brief.contains(absent), "{absent}: {first_brief}");
+    }
 
     // A dry run releases no claim, so it asks a host with room.
     let dry = world.pass_with(&["--dry-run"], &[]);
@@ -5597,7 +5604,7 @@ fn a_spent_run_restarts_on_its_branch_ahead_of_the_factory_and_is_judged_when_he
     assert!(!stored, "{dry}");
 
     // The restarted session reports the same hold: only the count differs.
-    let said = world.pass_with(&[], &[ONE_PLACE[0], ONE_PLACE[1], SPENT]);
+    let said = world.pass_with(&[], &[ONE_PLACE[0], ONE_PLACE[1], held]);
     assert!(said.contains("launched t3 "), "{said}");
     assert!(!said.contains("launched t5"), "{said}");
     assert!(!said.contains("event held t3"), "{said}");
@@ -5614,6 +5621,10 @@ fn a_spent_run_restarts_on_its_branch_ahead_of_the_factory_and_is_judged_when_he
         .find(|(session, _)| *session != first)
         .expect("the restarted brief");
     assert!(brief.contains(&format!("{first}.json")), "{brief}");
+    let report = "<previous-report>\nstuck\nhold: add the missing test\n\
+HELD run x budget_exhausted\n</previous-report>";
+    assert!(brief.contains(report), "{brief}");
+    assert!(brief.contains(resume), "{brief}");
 
     // Held again: the second counted hold is judged.
     let again = world.pass_with(&[], &[]);

@@ -17,8 +17,9 @@ use greenlift_programme::programme::launch::record::{
     self, Heartbeat, LaunchRecord, RECORD_VERSION,
 };
 use greenlift_programme::programme::launch::{
-    self as session, BriefFacts, ClaudeCode, Launch, Launcher, HEARTBEAT, POLL,
+    self as session, BriefFacts, ClaudeCode, EarlierReport, Launch, Launcher, HEARTBEAT, POLL,
 };
+use greenlift_routing::router::capture::redact;
 
 use super::super::ctx::out_line;
 use super::super::ctx::shared_state;
@@ -697,7 +698,7 @@ fn launch(
     drop(repositories.locks);
     let plan_missing = ticket_plan_missing(gate, &programme.repo_dir, &target.repo, slug, id);
     // An actor cannot read this host's files.
-    let earlier_result = if target.place.is_elsewhere() {
+    let earlier_report = if target.place.is_elsewhere() {
         None
     } else {
         earlier_result(&launches, &target.state.key.repo_key, slug, id, &session_id)
@@ -717,7 +718,7 @@ fn launch(
             session: &session_id,
             driver: &target.driver,
             plan_missing,
-            earlier_result: earlier_result.as_deref(),
+            earlier_report: earlier_report.as_ref(),
         }),
         model: args.model.map(str::to_string),
         budget_cap: args.budget_cap.map(str::to_string),
@@ -744,7 +745,45 @@ fn launch(
     )
 }
 
-/// The result file of the newest launch of `id` before `session` that holds a
+/// The most characters of an earlier answer a brief carries.
+const EARLIER_TAIL_CHARS: usize = 4000;
+
+/// `answer` as a brief may carry it. A prompt is one argument, so a NUL would
+/// fail the spawn; secrets are redacted; the end is kept, where the `HELD` line
+/// and the leftovers are, from a line start when the window holds one.
+fn earlier_tail(file: PathBuf, answer: &str) -> EarlierReport {
+    let lines: Vec<String> = answer.lines().map(session::printable).collect();
+    let (safe, _) = redact(&lines.join("\n"));
+    let start = safe
+        .char_indices()
+        .rev()
+        .nth(EARLIER_TAIL_CHARS - 1)
+        .map_or(0, |(at, _)| at);
+    if start == 0 {
+        return EarlierReport {
+            file,
+            tail: safe,
+            cut: false,
+        };
+    }
+    let (before, window) = safe.split_at(start);
+    let from_line_start = if before.ends_with('\n') {
+        window
+    } else {
+        window
+            .split_once('\n')
+            .map(|(_, rest)| rest)
+            .filter(|rest| !rest.trim().is_empty())
+            .unwrap_or(window)
+    };
+    EarlierReport {
+        file,
+        tail: format!("[earlier lines cut]\n{from_line_start}"),
+        cut: true,
+    }
+}
+
+/// The answer of the newest launch of `id` before `session` that holds a
 /// final answer. Records or a result that cannot be read are warned about and
 /// left out: a launch never fails for them.
 fn earlier_result(
@@ -753,7 +792,7 @@ fn earlier_result(
     slug: &str,
     id: &str,
     session: &str,
-) -> Option<PathBuf> {
+) -> Option<EarlierReport> {
     let found = match record::read_programme(launches, repo_key, slug) {
         Ok(found) => found,
         Err(error) => {
@@ -770,20 +809,23 @@ fn earlier_result(
         .iter()
         .rev()
         .filter(|earlier| earlier.ticket == id && earlier.session != session)
-        .find(
+        .find_map(
             |earlier| match record::read_result_file(launches, &earlier.session) {
-                Ok(bytes) => bytes
-                    .is_some_and(|bytes| session::read_result(&bytes, &earlier.session).answered()),
+                Ok(bytes) => {
+                    let read = session::read_result(&bytes?, &earlier.session);
+                    let answer = read.answered().then_some(read.result).flatten()?;
+                    let file = record::result_path(launches, &earlier.session);
+                    Some(earlier_tail(file, &answer))
+                }
                 Err(error) => {
                     eprintln!(
                         "greenlift: warning: could not read the answer of {}: {error}",
                         earlier.session
                     );
-                    false
+                    None
                 }
             },
         )
-        .map(|earlier| record::result_path(launches, &earlier.session))
 }
 
 /// What the launch record of `id` keeps as charged: the keys the drive's
@@ -1948,8 +1990,67 @@ mod tests {
             )
         };
         let newest = record::result_path(&launches, &id('b'));
-        assert_eq!(earlier(&launched.ticket, &id('d')), Some(newest));
+        assert_eq!(
+            earlier(&launched.ticket, &id('d')),
+            Some(EarlierReport {
+                file: newest,
+                tail: "HELD x".into(),
+                cut: false,
+            })
+        );
         assert_eq!(earlier("another", &id('d')), None);
+    }
+
+    fn tail_of(answer: &str) -> EarlierReport {
+        earlier_tail(PathBuf::from("r.json"), answer)
+    }
+
+    #[test]
+    fn an_earlier_answer_loses_control_characters_and_secrets() {
+        let token = format!("ghp_{}", "a1".repeat(12));
+        let report = tail_of(&format!(
+            "hold: a\0b \u{1b}[31mred\u{1b}[0m\r\ntoken={token}\nHELD x"
+        ));
+        assert!(!report.tail.contains(&token), "{}", report.tail);
+        assert!(
+            report.tail.starts_with("hold: ab red\ntoken="),
+            "{}",
+            report.tail
+        );
+        assert!(report.tail.ends_with("\nHELD x"), "{}", report.tail);
+        assert!(!report.cut);
+    }
+
+    #[test]
+    fn a_long_earlier_answer_is_cut_to_a_marked_tail_at_a_line_start() {
+        let line = "word ".repeat(20);
+        let answer = format!("{}HELD x", format!("{line}\n").repeat(60));
+        let report = tail_of(&answer);
+        assert!(report.cut);
+        let kept = report
+            .tail
+            .strip_prefix("[earlier lines cut]\n")
+            .expect("marked");
+        assert!(kept.starts_with(&line), "{kept}");
+        assert!(kept.ends_with("\nHELD x"), "{kept}");
+        assert!(kept.chars().count() <= 4000);
+        let exact = "é ".repeat(2000);
+        assert_eq!(tail_of(&exact).tail, exact);
+        assert!(!tail_of(&exact).cut);
+    }
+
+    #[test]
+    fn a_tail_with_no_line_start_is_kept_raw() {
+        let one_line = "é ".repeat(4000);
+        let trailing = format!("{one_line}\n\n");
+        for answer in [one_line, trailing] {
+            let report = tail_of(&answer);
+            let kept = report
+                .tail
+                .strip_prefix("[earlier lines cut]\n")
+                .expect("marked");
+            assert!(!kept.trim().is_empty(), "{kept:?}");
+        }
     }
 
     fn beat_record(session: &str) -> LaunchRecord {

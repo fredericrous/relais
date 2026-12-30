@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 lane = "factory"
 blocked_by = ["svelte-dingo-a-ticket-whose-session-ended-without-merging-is"]
 repos = ["relais"]
@@ -44,3 +44,21 @@ A decision on what a restart after a HELD carries and when it gives up, and a
 test: a ticket whose last report was `HELD` with only `hold:` steps of its own
 is relaunched with that report in its prompt; after N such ends in a row it
 is held for the person with the reports listed.
+
+## Resolution
+
+gist: a restarted ticket session reads the end of the earlier answer in its brief and resumes from the branch; the count stays one restart, one judgement, then the person.
+
+decided-by: agent (ADR-0080); reopen: set status = "open" in docs/programmes/follow-ups/twin-thorn-a-ticket-held-with-only-finishing-steps-left-res.md
+
+Plan: `docs/plans/2026-12-30-restarted-session-reads-the-report.md`.
+
+1. **What a restart carries.** The brief holds the last 4000 characters of the
+   earlier answer (its `HELD` line, so the run that stopped, and its `hold:`
+   lines), with control characters dropped, secrets and full shas redacted and
+   no way to close the tag around it. It names the result file for the whole
+   answer, says to resume from the `prog/` branch and to finish the ticket's own
+   steps. A cluster actor cannot read this host's files and gets none of it.
+2. **When it gives up.** Unchanged from ADR-0026: the first counted hold
+   restarts, the second is judged, the third bounces the ticket and pages the
+   person with the three reasons (`ticket_bounced`). N is 3.
