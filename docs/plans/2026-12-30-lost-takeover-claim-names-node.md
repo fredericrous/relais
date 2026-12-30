@@ -99,6 +99,16 @@ so and records `primary_unread`.
   the read back → the `may have been` and `next:` lines and `is_down()`. The
   first fails without the change → <result>
 
+## Implementation review
+
+Round 1, tree 3140f4ecc8fc, ticket held before the close. unix: approve.
+Open, to fix before the close (implementation, backend, lang:rust: approve-with-changes):
+- Fill Verification; tick Phase 1; close the ticket. Conformance: run the resume loop
+  before the release, name the later lease `after_release`; list the file in Phase 1.
+- Test a peer takeover with a claim that never lands (holder check); `was not taken
+  over` needs a `next:` line; feature delta in share-state-between-nodes.
+- Pure `LostTakeover` classifier; one const for the repeated `next:` line.
+
 ## Full reviews (reference)
 
 - Round 1, backend: approve-with-changes, 2 high, 2 medium, all applied (77k, 41 s).
