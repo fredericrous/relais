@@ -468,18 +468,16 @@ fn split_listed(list: &OsStr) -> Vec<PathBuf> {
 #[cfg(unix)]
 fn unescaped(mut entry: &[u8]) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(entry.len());
-    while let Some((&first, after)) = entry.split_first() {
-        let (byte, rest) = if let Some(rest) = entry.strip_prefix(b"%25") {
-            (b'%', rest)
-        } else if let Some(rest) = entry.strip_prefix(b"%3A") {
-            (b':', rest)
-        } else {
-            (first, after)
+    loop {
+        let (byte, rest) = match entry {
+            [b'%', b'2', b'5', rest @ ..] => (b'%', rest),
+            [b'%', b'3', b'A', rest @ ..] => (b':', rest),
+            [first, rest @ ..] => (*first, rest),
+            [] => return bytes,
         };
         bytes.push(byte);
         entry = rest;
     }
-    bytes
 }
 
 /// The paths joined by `join_paths`, which quotes `;` and refuses only `"`,
@@ -1091,7 +1089,7 @@ mod tests {
         let (odd, listed) = if cfg!(windows) {
             ("/r/a\"b", "/r/h")
         } else {
-            ("/r/a:b", "/r/h:/r/a%3Ab")
+            ("/r/50%:b", "/r/h:/r/50%25%3Ab")
         };
         let unread = OriginsUnread {
             timed_out: Vec::new(),
