@@ -66,5 +66,14 @@ passed 20 runs in a row, and `make lint-windows` exits 0. Not checked: a Ctrl-C
 typed at a real terminal during an ssh fetch, where git may exit 128 because
 its ssh died first and so be named as failed.
 
-Next: judge the hold; then the plan's Outcome and `status: done`, the
-Resolution with `status = "closed"`, the pull request.
+Hold judged 2026-12-30, decided-by: agent (ADR-0080): the work continues and
+no new relais run is needed. The change does not rest on
+`run-663d4a4660fa1-8912`: its `accepted_by_person` is a wrong record, never
+cite it as acceptance and do not answer that run again. It rests on the
+implementation review, the four profiles and the checks. The one gap is the
+full suite, which did not run on the rebased tree.
+
+Next: rebase on origin/main; run the full suite, clippy and
+`make lint-windows` on that tree, and stop if one is red; the plan's Outcome
+and `status: done`; the Resolution, which names both runs as not accepted, with
+`status = "closed"`; the pull request, merged on green.
