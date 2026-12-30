@@ -266,71 +266,74 @@ fn checkout_of<'a>(
         .map(PathBuf::as_path)
 }
 
-/// A row for each running session that no listed claim names, in the
-/// programmes `scope` covers; `--all` adds a programme that has no claim
-/// left to `programmes`.
-fn unclaimed_rows(
-    gate: &Gate,
-    host: &Host,
-    scope: Scope,
-    asked: Option<&Path>,
-    programmes: &mut Vec<Programme>,
-    listed: &[Listed],
-    now: i64,
-) -> Result<Vec<Listed>, CliError> {
-    let claimed: BTreeSet<&str> = listed
+/// The launch records whose session runs on this host now.
+fn running_records(host: &Host, state_dir: &Path, now: i64) -> Vec<launch_record::LaunchRecord> {
+    let launches = launch_record::launches_dir(state_dir);
+    host.records
         .iter()
-        .filter(|listing| !listing.row.watched.tickets.is_empty())
-        .map(|listing| listing.row.watched.session.as_str())
-        .collect();
-    let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
-    let launches = launch_record::launches_dir(&state_dir);
-    let running: Vec<_> = host
-        .records
-        .iter()
-        .filter(|record| !claimed.contains(record.session.as_str()))
-        .filter(|record| {
-            scope == Scope::All
-                || programmes.iter().any(|programme| {
-                    programme.key.repo_key == record.repo_key && programme.slug == record.slug
-                })
-        })
         .filter(|record| launch_record::runs_here(&launches, record, now))
-        .collect();
-    if running.is_empty() {
-        return Ok(Vec::new());
-    }
-    let checkouts = known_checkouts(&state_dir, asked);
-    let mut rows = Vec::new();
+        .cloned()
+        .collect()
+}
+
+/// `programmes` and those of `running` it lacks: a programme may have a
+/// running session and no claim left.
+fn with_running(
+    programmes: Vec<Programme>,
+    running: &[launch_record::LaunchRecord],
+) -> Vec<Programme> {
+    let mut every = programmes;
     for record in running {
-        // A ticket that cannot be read is not known to be closed.
-        let closed = checkout_of(gate, &checkouts, record).is_some_and(|checkout| {
-            load::ticket_closed_in(gate, checkout, &record.slug, &record.ticket) == Ok(true)
-        });
-        let mark = if closed {
-            Mark::TicketClosed
-        } else {
-            Mark::NoClaim
-        };
-        let found = programmes.iter().position(|programme| {
-            programme.key.repo_key == record.repo_key && programme.slug == record.slug
-        });
-        let programme = found.unwrap_or_else(|| {
-            programmes.push(Programme {
+        if !every.iter().any(|programme| programme.launched(record)) {
+            every.push(Programme {
                 slug: record.slug.clone(),
                 key: claim::ClaimKey {
                     repo_key: record.repo_key.clone(),
                     slug: record.slug.clone(),
                 },
             });
-            programmes.len() - 1
-        });
-        rows.push(Listed {
-            programme,
-            row: observe_unclaimed(host, record, mark, now),
-        });
+        }
     }
-    Ok(rows)
+    every
+}
+
+/// A row for each of `running` that no listed claim names, in `programmes`.
+fn unclaimed_rows(
+    gate: &Gate,
+    host: &Host,
+    checkouts: &[PathBuf],
+    programmes: &[Programme],
+    listed: &[Listed],
+    running: &[launch_record::LaunchRecord],
+    now: i64,
+) -> Vec<Listed> {
+    let claimed: BTreeSet<&str> = listed
+        .iter()
+        .filter(|listing| !listing.row.watched.tickets.is_empty())
+        .map(|listing| listing.row.watched.session.as_str())
+        .collect();
+    running
+        .iter()
+        .filter(|record| !claimed.contains(record.session.as_str()))
+        .filter_map(|record| {
+            let programme = programmes
+                .iter()
+                .position(|programme| programme.launched(record))?;
+            // A ticket that cannot be read is not known to be closed.
+            let closed = checkout_of(gate, checkouts, record).is_some_and(|checkout| {
+                load::ticket_closed_in(gate, checkout, &record.slug, &record.ticket) == Ok(true)
+            });
+            let mark = if closed {
+                Mark::TicketClosed
+            } else {
+                Mark::NoClaim
+            };
+            Some(Listed {
+                programme,
+                row: observe_unclaimed(host, record, mark, now),
+            })
+        })
+        .collect()
 }
 
 /// One stderr line per marked row: what it is and how to look at it.
@@ -416,6 +419,13 @@ struct Programme {
     key: claim::ClaimKey,
 }
 
+impl Programme {
+    /// Whether `record` is a launch of this programme.
+    fn launched(&self, record: &launch_record::LaunchRecord) -> bool {
+        self.key.repo_key == record.repo_key && self.slug == record.slug
+    }
+}
+
 /// A row and the programme it was listed in.
 struct Listed {
     programme: usize,
@@ -483,7 +493,7 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
     let now = now_unix();
     // The checkout of the asked programme, to read its tickets from.
     let mut asked: Option<PathBuf> = None;
-    let (scope, mut programmes) = match args.slug {
+    let (scope, claimed) = match args.slug {
         Some(slug) => {
             let Loaded { state, dir, .. } = claim_target(gate, slug, args.dir, &store, now)?;
             // `<checkout>/docs/programmes/<slug>`.
@@ -509,6 +519,12 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
     };
     let acting = args.end_dead || args.resume;
     let host = Host::locate(if acting { Pass::Acting } else { Pass::Listing })?;
+    let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
+    let running = running_records(&host, &state_dir, now);
+    let programmes = match scope {
+        Scope::One => claimed,
+        Scope::All => with_running(claimed, &running),
+    };
     let mut listed: Vec<Listed> = Vec::new();
     let mut failed = false;
     for (at, programme) in programmes.iter().enumerate() {
@@ -529,15 +545,8 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
             Err(error) => return Err(error),
         }
     }
-    let unclaimed = unclaimed_rows(
-        gate,
-        &host,
-        scope,
-        asked.as_deref(),
-        &mut programmes,
-        &listed,
-        now,
-    )?;
+    let checkouts = known_checkouts(&state_dir, asked.as_deref());
+    let unclaimed = unclaimed_rows(gate, &host, &checkouts, &programmes, &listed, &running, now);
     listed.extend(unclaimed);
     // Stable: a programme's claimed rows stay before its unclaimed ones.
     listed.sort_by_key(|listing| listing.programme);
@@ -558,7 +567,6 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
     if !acting {
         return Ok(CliOutcome::Accepted);
     }
-    let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
     let watch_dir = rules::watch_dir(&state_dir);
     greenlift_programme::programme::heartbeat::touch(&watch_dir);
     if args.resume {

@@ -1025,51 +1025,52 @@ impl Drop for StopOnDrop<'_> {
     }
 }
 
-/// A local launch record of `session` on the closed ticket `t1`, its session
-/// process `pid` with no start token, and an empty `.exit`.
-fn running_record(world: &World, session: &str, pid: u32, cluster: bool) {
+/// A local launch record of [`ACTOR`] on the closed ticket `t1`, its session
+/// process `pid` with no start token.
+fn running_record(world: &World, pid: u32) -> record::LaunchRecord {
     let common = std::fs::canonicalize(world.root.join("alpha/.git")).expect("git dir");
-    let launches = record::launches_dir(&world.root.join("state"));
     let launched_at = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .expect("clock")
         .as_secs();
-    record::write(
-        &launches,
-        &record::LaunchRecord {
-            version: record::RECORD_VERSION,
-            repo: "alpha".into(),
-            repo_key: repo_key(&common),
-            slug: "p".into(),
-            ticket: "t1".into(),
-            session: session.into(),
-            driver: "d".into(),
-            pid: Some(pid),
-            started: None,
-            launcher_pid: None,
-            launched_at: i64::try_from(launched_at).expect("fits"),
-            actor: false,
-            resume: None,
-            heartbeat: None,
-            claimed_at: None,
-            cluster,
-            charged: Vec::new(),
-            by_tick: false,
-        },
-    )
-    .expect("record");
-    std::fs::write(record::exit_path(&launches, session), "").expect("exit");
+    record::LaunchRecord {
+        version: record::RECORD_VERSION,
+        repo: "alpha".into(),
+        repo_key: repo_key(&common),
+        slug: "p".into(),
+        ticket: "t1".into(),
+        session: ACTOR.into(),
+        driver: "d".into(),
+        pid: Some(pid),
+        started: None,
+        launcher_pid: None,
+        launched_at: i64::try_from(launched_at).expect("fits"),
+        actor: false,
+        resume: None,
+        heartbeat: None,
+        claimed_at: None,
+        cluster: false,
+        charged: Vec::new(),
+        by_tick: false,
+    }
 }
 
 #[test]
 fn a_running_session_without_a_claim_takes_a_host_place_until_it_ends() {
     let world = World::new("unclaimed");
     let mut child = start(Command::new("sleep").arg("300"));
-    let exit = record::exit_path(&record::launches_dir(&world.root.join("state")), ACTOR);
+    let launches = record::launches_dir(&world.root.join("state"));
+    let exit = record::exit_path(&launches, ACTOR);
+    let local = running_record(&world, child.id());
+    let in_cluster = record::LaunchRecord {
+        cluster: true,
+        ..local.clone()
+    };
     let sessions = || world.capacity_json().0["host"]["sessions"].clone();
-    running_record(&world, ACTOR, child.id(), true);
+    record::write(&launches, &in_cluster).expect("record");
+    std::fs::write(&exit, "").expect("empty exit");
     assert_eq!(sessions(), 0, "a cluster actor");
-    running_record(&world, ACTOR, child.id(), false);
+    record::write(&launches, &local).expect("record");
     assert_eq!(sessions(), 1, "its ticket is closed and nothing claims it");
     world.claim("t2", ACTOR);
     assert_eq!(sessions(), 1, "counted through its claim, once");
