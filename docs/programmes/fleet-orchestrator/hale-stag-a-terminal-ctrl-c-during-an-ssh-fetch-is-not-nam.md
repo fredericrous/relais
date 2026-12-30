@@ -40,7 +40,8 @@ gist: a tty Ctrl-C during an ssh fetch is not named failed; a pty test holds it
 
 The suspected defect did not reproduce on Darwin (git 2.56.1, OpenSSH 10.2p1):
 in 1000 runs under a pseudo-terminal git ended by SIGINT, never exit 128. So
-`fetch.rs` is unchanged. The test `terminal_ctrl_c_*` in
+`fetch.rs` is unchanged. The test
+`a_terminal_ctrl_c_during_an_ssh_fetch_says_only_interrupted` in
 `crates/greenlift/tests/programme_drive.rs` types `^C` during an ssh fetch and
 asserts that only the `interrupted` line follows it. Rerun on 2026-12-31 after a
 rebase onto the second-interrupt work: 20 of 20 passed, and the whole file 126

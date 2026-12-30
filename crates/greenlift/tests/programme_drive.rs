@@ -4663,7 +4663,7 @@ exit 1
 
 /// The master of a pseudo-terminal, and everything read from it.
 struct Transcript {
-    master: std::os::fd::OwnedFd,
+    master: std::fs::File,
     read: Vec<u8>,
 }
 
@@ -4684,37 +4684,30 @@ impl Transcript {
             );
         }
         Self {
-            master,
+            master: master.into(),
             read: Vec::new(),
         }
     }
 
     /// Reads what is there now, then returns all that was ever read.
     fn drain(&mut self) -> String {
-        use std::os::fd::AsRawFd;
+        use std::io::{ErrorKind, Read};
         let mut buffer = [0u8; 4096];
         loop {
-            // SAFETY: the buffer is live and its length is passed.
-            let count = unsafe {
-                libc::read(
-                    self.master.as_raw_fd(),
-                    buffer.as_mut_ptr().cast(),
-                    buffer.len(),
-                )
-            };
-            if let Ok(count @ 1..) = usize::try_from(count) {
-                self.read.extend_from_slice(&buffer[..count]);
-                continue;
+            match self.master.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(count) => self.read.extend_from_slice(&buffer[..count]),
+                // Nothing there now, or (EIO, Linux) the slave is closed.
+                Err(error)
+                    if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted)
+                        || error.raw_os_error() == Some(libc::EIO) =>
+                {
+                    break
+                }
+                Err(error) => panic!("read of the terminal: {error}"),
             }
-            // Nothing there now, or (EIO, Linux) the slave is closed.
-            let error = std::io::Error::last_os_error().raw_os_error();
-            assert!(
-                count == 0
-                    || [Some(libc::EAGAIN), Some(libc::EINTR), Some(libc::EIO)].contains(&error),
-                "read of the terminal: {error:?}"
-            );
-            return text(&self.read);
         }
+        text(&self.read)
     }
 
     /// Drains until `done` answers, or panics with the transcript.
@@ -4734,11 +4727,10 @@ impl Transcript {
     }
 
     fn type_byte(&mut self, byte: u8) {
-        use std::os::fd::AsRawFd;
-        // SAFETY: one live byte, and its length is passed.
-        let written =
-            unsafe { libc::write(self.master.as_raw_fd(), std::ptr::from_ref(&byte).cast(), 1) };
-        assert_eq!(written, 1, "typed {byte:#x}: {:?}", self.drain());
+        use std::io::Write;
+        if let Err(error) = self.master.write_all(&[byte]) {
+            panic!("typed {byte:#x}: {error}: {:?}", self.drain());
+        }
     }
 }
 
@@ -4846,12 +4838,11 @@ fn a_terminal_ctrl_c_during_an_ssh_fetch_says_only_interrupted() {
         before.contains("greenlift: fetching alpha (--no-fetch skips)"),
         "{seen:?}"
     );
-    assert!(
-        after.contains("greenlift: interrupted; nothing more was started"),
+    assert_eq!(
+        after.trim(),
+        "greenlift: interrupted; nothing more was started",
         "{seen:?}"
     );
-    assert!(!after.contains("alpha"), "{seen:?}");
-    assert!(!after.contains("--no-fetch"), "{seen:?}");
     // A person at the terminal reads stdout there too.
     let printed = std::fs::read_to_string(world.out.join("stdout")).expect("stdout");
     assert!(!printed.contains("fetch failed"), "{printed:?}: {seen:?}");
