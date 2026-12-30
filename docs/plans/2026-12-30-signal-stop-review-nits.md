@@ -169,6 +169,12 @@ Checks on the tree rebased on f625fb87e7, with the two carried nits fixed
   conflicted where main and this branch each added tests at one place; both
   kept. On that tree: `cargo clippy --workspace --all-targets -- -D warnings`,
   `cargo test -p greenlift-programme`, `programme_drive` and `it`, all green.
+- Rebased once more on b449331e76, which changed only the map: the code
+  tree is the one checked above. The panel on that tree: lang:rust and tui
+  approve; implementation-review, backend and unix found SPEC §31 still
+  naming `timeout(1)`, fixed as in `fetch_origin`'s comment. Carried, not
+  fixed (backend, low): `a_list_that_cannot_be_written_is_still_said_under_sigint`
+  waits a fixed 500 ms for the listing to reach the lock wait.
 - Neither relais run is acceptance: `run-663d3cced5294-f81f` cancelled,
   `run-663d4a4660fa1-8912` needs_review (its `accepted_by_person` is a wrong
   record).
