@@ -92,23 +92,31 @@ other callers.
 
 - relais: backend, lang:rust, unix (tui left out: three stderr lines, no screen)
 
+## Decision log
+
+- 2026-12-30: relais run `run-663d21eef0dfd-14089` ended `budget_exhausted`. Its
+  candidate no longer applies: PR #1688 made `fenced_here` a method that reads a
+  programme's records once. The change was ported by hand while merging main, so
+  no `verify` run on the old candidate.
+- The directory line is main's own (`<repo>: launch records of <slug>: <error>`,
+  once per programme), kept as it is; this plan's wording and test for it are
+  dropped. `decided-by: agent (ADR-0080)`.
+- `fenced_here` no longer returns its lines: `FleetHold::say_once` is the one
+  place that prints, and the unit tests read the set it fills.
+
 ## Implementation review
 
-- implementation-review (opus): approve-with-changes, 94k, 37 s. Fixed: results recorded below, the Handoff brought up to date.
-- `deliberate:` the directory and marker lines also end with what waits (round 2 tui#1).
-- backend approve (61k, 41 s); unix approve (52k, 27 s).
-- lang:rust approve (49k, 30 s): 1 low, a clone before the set lookup, `deliberate:` a few short strings per pass.
+- Round 1 on the earlier tree (before the merge): approve-with-changes, its
+  profiles approve. The merged tree is reviewed afresh.
 
 ## Outcome
 
-Implemented, not accepted by relais: run `run-663d21eef0dfd-14089` ended
-`budget_exhausted`, so the status stays active.
+On the tree merged with main:
 
-- `cargo test -p greenlift --test programme_stranded`: 12 passed, 0 failed.
+- `cargo test -p greenlift --test programme_stranded`: 15 passed, 0 failed.
 - `cargo test -p greenlift --bin greenlift stranded`: 19 passed, 0 failed.
-- `fenced_here` returning no lines, answers kept: the two binary tests and the
-  two unit tests fail (exit 101 each), no other; restored.
-- fmt and clippy: stamped by the run on this candidate.
-- The full `cargo test` has no complete pass on this candidate.
+- `say_once` printing nothing: the binary test and both unit tests fail, no
+  other. `say_once` printing each time: the binary test fails. Restored.
+- `cargo fmt --check` and clippy with `-D warnings`: exit 0.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=efe9cdb670e2 -->
