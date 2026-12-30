@@ -484,8 +484,10 @@ impl Gate {
     /// this gate's own sets.
     /// Asked under the git permit, so a wait for one is not counted.
     pub(in crate::programme) fn origin_read(&self, checkout: &Path) -> Option<OriginRead<'_>> {
-        let now = Instant::now();
         let mut reads = self.origin_reads();
+        // Read under the lock, as `OriginRead::drop` does, so a read that ends
+        // while this one waits for the lock is not counted twice.
+        let now = Instant::now();
         let inherited = &reads.inherited;
         if inherited
             .timed_out

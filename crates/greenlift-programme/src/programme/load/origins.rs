@@ -141,24 +141,29 @@ pub(super) fn timed_out_detail(gate: &Gate, key: &Path) -> Option<String> {
 }
 
 /// Why `key` is not read when the drive pass could not read it; `None` when
-/// the pass named no such checkout. The command shown reads a checkout that
-/// timed out: this one, else the first that did.
+/// the pass named no such checkout. The command shown reads this checkout when
+/// it timed out, else the one [`command_target`] picks from the pass's lists,
+/// which the drive line picks too; none when its path cannot be copied.
 pub(super) fn inherited_detail(gate: &Gate, key: &Path) -> Option<String> {
     let inherited = gate.inherited_unread();
-    let shown = if inherited.timed_out.iter().any(|path| path == key) {
-        Some(key)
+    let target = if let Some(own) = inherited.timed_out.iter().find(|path| *path == key) {
+        command_target(std::slice::from_ref(own), &[])
     } else if inherited.not_read.iter().any(|path| path == key) {
-        inherited.timed_out.first().map(PathBuf::as_path)
+        command_target(&inherited.timed_out, &inherited.not_read)
     } else {
         return None;
     };
-    let then = shown.map_or_else(
-        || "run again".to_string(),
-        |path| format!("to see why, run: {}", origin_command(path)),
-    );
-    Some(format!(
-        "not read: the drive pass could not read this origin; {then}"
-    ))
+    let mut detail = "not read: the drive pass could not read this origin".to_string();
+    if let Some(target) = target {
+        if target != key && inherited.timed_out.iter().any(|path| path == target) {
+            detail.push_str(&format!("; {} timed out", shown_path(target)));
+        }
+        detail.push_str(&format!(
+            "; to see why (Ctrl-C if it hangs), run: {}",
+            origin_command(target)
+        ));
+    }
+    Some(detail)
 }
 
 /// `git remote get-url origin` in `checkout`, run to an exit. A checkout

@@ -28,7 +28,9 @@ plan-id: p-01MB1X6GKW6BCP8GRF4SKE956D
   "run: <cmd of    "run: <cmd of first
    timed out>"       not read>"
 ```
-One rule for the next step, so the two messages a person sees cannot disagree.
+One rule for the next step in both messages. They follow it on the lists each
+sees: a read refused before a later timeout is recorded can still name another
+checkout than the drive line.
 
 ## Goal
 
@@ -108,9 +110,11 @@ On the final code, rebased on main (urban-hound, PR #1662), 2026-12-30:
   refused read and the drive line. Passed.
 - Timed out: the refused read says `<path> timed out`, no `first by`. Passed.
 - Control-character path: escaped, one line, no command (unit tests). Passed.
+- Pass children (`inherited_detail`): same command rule, no "run again", an
+  uncopyable path gives no command; past a spent wall the inherited text stays. Passed.
 - `OriginsSaid` on an early `?` return writes one line; a failing writer does
   not panic and the error comes back. Passed.
-- `cargo test -p greenlift-programme --lib`: 934 passed, 1 ignored.
+- `cargo test -p greenlift-programme --lib`: 935 passed, 1 ignored (`outage` closed-port probe failed once under load, passed alone; untouched here).
 - `cargo test -p greenlift --bin greenlift`: 735 passed.
 - `cargo test -p greenlift --test programme_drive`: 101 passed.
 - `cargo clippy --workspace --all-targets -- -D warnings`: clean.
@@ -131,6 +135,12 @@ On the final code, rebased on main (urban-hound, PR #1662), 2026-12-30:
 - lang:rust: approve-with-changes; deliberate: no `CommandTarget` newtype, two command formatters (98k/57k).
 - tui: approve-with-changes; deliberate: left, pause and frontier wrap the command in `)`; `git failed in` prefix (leftovers).
 - First session held on relais run `run-663cd025f33dc-5ab1` (`budget_exhausted`); the relaunch rebased on main, resolved two conflicts with urban-hound (the inherited-unread check kept before `OriginReads::start`; `inherited_detail` first, else `spent_wall`), and its command now comes from `origin_command`.
+- The re-review on the rebased tree found main's `inherited_detail` (the pass
+  children's message) outside these rules: it now picks through
+  `command_target` (no command for an uncopyable path, no "run again"), says
+  `<path> timed out` when the command reads another checkout, and carries the
+  Ctrl-C hint; `origin_read` reads its clock under the lock. Tests: a
+  control-character inherited path, and an inherited checkout past a spent wall.
 
 ## Code review
 
