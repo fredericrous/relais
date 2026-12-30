@@ -108,13 +108,13 @@ migrated, it says so instead of advising `pause`.
 
 | Input | Expected | Actual |
 |---|---|---|
-| the launched-session test | own refresh 0, another session 8 | |
-| the launched-session test with the own-claim exception removed from the tick check in `take.rs` | fails: own refresh exits 8 | |
-| the unmigrated-state test on the old code | fails | |
-| the unmigrated-state test on the new code | passes | |
-| the built binary, scratch `HOME` holding relais state, `claim` | the five lines, exit 8 | |
-| the printed `greenlift migrate --dry-run` in that `HOME` after the refusal | not refused for a directory the `claim` made | |
-| `programme_claims`, `programme_launch`, `programme_relaunch`, core tests | pass | |
+| the launched-session test | own refresh 0, another session 8 | as expected |
+| the launched-session test with the own-claim exception removed from the tick check in `take.rs` | fails: own refresh exits 8 | fails: left 8, right 0, `driven by the tick` |
+| the unmigrated-state test on the old code | fails | fails, with the lines switched off |
+| the unmigrated-state test on the new code | passes | passes |
+| the built binary, scratch `HOME` holding relais state, `claim` | the five lines, exit 8 | as expected, stdout 0 bytes |
+| the printed `greenlift migrate --dry-run` in that `HOME` after the refusal | not refused for a directory the `claim` made | the `claim` made none; exit 3, only because that relais orchestrator is not stopped |
+| `programme_claims`, `programme_launch`, `programme_relaunch`, core tests | pass | 50, 41 and 19 pass; core tests not run on their own |
 
 ## Non-goals
 
@@ -133,5 +133,9 @@ migrated, it says so instead of advising `pause`.
 - 2026-12-30: name the cause at the refusal rather than block all claims on
   an unmigrated machine: a `relais` directory that came back by accident
   would otherwise stop the fleet. decided-by: agent (ADR-0080).
+- 2026-12-30: relais run-663d3ae6233d7-4bf3 wrote the change and ended
+  `budget_exhausted` in its verification (3792 s of the time limit, on a busy
+  host). Its candidate is committed unchanged. Not done: the implementation
+  review, the full suite, the ticket's Resolution.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=70d2c4e1058b -->
