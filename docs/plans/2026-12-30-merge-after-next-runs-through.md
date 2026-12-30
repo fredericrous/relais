@@ -57,10 +57,19 @@ No change to the pass or to the `next:` text.
 - `cargo test -p greenlift --test programme_stranded`: 11 passed.
 - `--repo` removed from `looked_up`: the new test failed at the `next:`
   assertion; restored.
+- The real `gh`: `gh pr view 1645 --repo greenharness/greenlift --json state`
+  -> exit 0, `{"state":"MERGED"}`: the printed shape is a valid command.
 - `cargo fmt --check` and `cargo clippy -p greenlift --tests -- -D warnings`: clean.
 
 ## Outcome
 One test, no product code. The ticket is closed in its own file.
+
+## Implementation review
+- implementation-review (opus): approve, no findings; 86k, 26 s.
+- backend (sonnet): approve, no findings; 64k, 21 s.
+- lang:rust (sonnet): approve, no findings; 44k, 19 s.
+- An earlier pass without brief headers flagged the clippy command text; fixed.
+  Two weak-name candidates (`data`, `l`) renamed before the round.
 
 ## Full reviews (reference)
 - backend (sonnet): round 1 approve-with-changes, 2 findings (high: calls.log
