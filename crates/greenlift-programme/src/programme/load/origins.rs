@@ -889,7 +889,9 @@ mod tests {
                 if repo.ends_with("held") {
                     started.send(()).expect("the test listens");
                     let released = released.lock().unwrap_or_else(PoisonError::into_inner);
-                    let _ = released.recv_timeout(3 * bound);
+                    released
+                        .recv_timeout(3 * bound)
+                        .expect("the test releases the held read");
                 }
                 Ok(None)
             })));

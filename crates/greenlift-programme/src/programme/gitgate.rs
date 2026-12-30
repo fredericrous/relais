@@ -20,7 +20,10 @@
 //!
 //! An origin read waits on the disk and not the CPU, so its permit comes from
 //! the same pool under a higher ceiling ([`Ceiling::Origin`]), bounded by
-//! descriptors and not by cores: a hung one then holds back no other.
+//! descriptors and not by cores: a hung one then holds back no other origin
+//! read. The pool is one, so ordinary git waits while the processes running,
+//! origin reads included, are at the gate's limit: the drive's wide listing
+//! ends before its other git starts.
 //!
 //! A gate also holds the `git remote get-url origin` reads that resolve
 //! checkout names ([`OriginReads`]): each checkout's answer, and one wall on
@@ -47,6 +50,8 @@ const RESERVE: u64 = 32;
 const PER_CORE: usize = 4;
 
 /// The most origin reads that run at once where the core limit is lower.
+// holds-until: fewer than this many checkouts hang at once (fewer under a low
+// open-file limit); past that, hung checkouts must be remembered across passes.
 const ORIGIN_CEILING: usize = 64;
 
 /// Which limit a caller's permit is counted against.
@@ -1160,6 +1165,27 @@ pub(crate) mod tests {
         );
         assert_eq!(limit_for(8, Some(u64::MAX), u64::MAX), 1);
         assert_eq!(limit_for(0, None, 0), 4);
+    }
+
+    #[test]
+    fn ordinary_git_stops_at_the_limit_under_a_higher_origin_ceiling() {
+        let mut gate = Gate::new(1);
+        gate.set_origin_limit(2);
+        let (entered, was_entered) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            let held = gate.permit();
+            scope.spawn(|| {
+                let _permit = gate.permit();
+                entered.send(()).expect("the test listens");
+            });
+            // A slow host only makes this wait pass.
+            let early = was_entered.recv_timeout(Duration::from_millis(200));
+            assert!(early.is_err(), "a second ordinary git entered");
+            drop(held);
+            was_entered
+                .recv_timeout(30 * SECOND)
+                .expect("the waiter enters once the permit is back");
+        });
     }
 
     #[test]
