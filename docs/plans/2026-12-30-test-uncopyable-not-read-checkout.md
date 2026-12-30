@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/elite-kernel-test-an-unread-pass-checkout-whose-path-cannot-b
 repos: [relais]
 adrs: []
@@ -61,7 +61,7 @@ timed out gives the same, ending with `could not read this origin`.
 
 ## Phases
 
-- [ ] Phase 1 — the test: `crates/greenlift-programme/src/programme/load.rs`
+- [x] Phase 1 — the test: `crates/greenlift-programme/src/programme/load.rs`
 
 ## Verification
 
@@ -74,5 +74,21 @@ timed out gives the same, ending with `could not read this origin`.
 - `cargo test -p greenlift-programme --lib programme::load` passes, and
   `cargo clippy -p greenlift-programme --all-targets -- -D warnings` is clean.
 - The push gates.
+
+## Verification results
+
+2026-12-30, on the committed test:
+
+- The new test by name: 1 passed, 954 filtered out.
+- Control-character filter dropped: fails, the message offers `run: git`.
+- Own-checkout target replaced by `Some(own.as_path())`: fails in the timed-out case, the same way.
+- `repo.display()` in the `Git` error: fails, the path is not escaped.
+- Files restored: `programme::load` 76 passed, clippy with `--all-targets` clean.
+
+## Implementation review
+
+- implementation-review: approve-with-changes (87k, 35 s); fixed: this plan is closed with its observed results.
+- backend: approve, no findings (56k, 22 s).
+- lang:rust: approve, no findings (53k, 15 s).
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=80f2d8fee45b -->
