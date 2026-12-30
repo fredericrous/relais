@@ -75,6 +75,15 @@ No change to the lock, its timeout or signal handling. No other sleeping test.
 - `cargo test -p greenlift-programme`, `--test programme_drive`, and
   `cargo clippy --workspace --all-targets -- -D warnings`.
 
+## Verification results
+
+- Line removed, new test: fails with `never the listing waiting for the lock`.
+- 1 s delay before the signal check: old test fails (no "not listed" line),
+  new test passes.
+- `scripts/under-load.sh 12`, 20 runs on 12 CPUs: 20 of 20, load 44.
+- `cargo clippy --workspace --all-targets -- -D warnings`,
+  `--test programme_drive`, `cargo test -p greenlift-programme`: exit 0.
+
 ## Full reviews (reference)
 
 Round 1 (sonnet), all approve-with-changes, every finding accepted:
