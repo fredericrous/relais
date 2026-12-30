@@ -94,6 +94,7 @@ const effects = ($: any): Fx => ({
   ui: {
     open: (pane: unknown) => $.ui.open(pane),
     toast: (text: string) => $.ui.toast(text),
+    log: (text: string) => $.ui.log(text),
     status: (text: string | undefined) => $.ui.status(text),
     resolve: (e: unknown) => $.ui.resolve(e),
     ask: (question: string, options: string[]) => $.ui.ask(question, options),

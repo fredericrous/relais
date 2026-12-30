@@ -93,7 +93,7 @@ code:
 - It exits 26 when another holder has the ticket and the session has no terminal, or is a tick launch whose process is gone; the plugin denies the tool call.
 - It exits 27 when the primary fails or does not answer within 5 s for a tick launch, and the plugin denies the tool call; a hand launch goes on with exit 0.
 - It exits 28 when the ticket is lost and the session has or may have a terminal, or is a hand launch whose process is gone; the plugin warns and the call runs.
-- Any other exit, a check that cannot be started and one that outlives 10 s let the tool call run.
+- Any other exit, a check that cannot be started and one that outlives 10 s let the tool call run, and the plugin says why in one transcript line, once per session per 30 minutes for each kind of cause.
 - A renewal that holds no lease on a row naming another node's session reports it lost without claiming it, so the session the row names is never told it lost the ticket because of that renewal.
 - A renewal whose row cannot be written keeps the hold, and the next renewal writes the row.
 - A lapsed hold of an ended session that nobody took is given back, so its finished work is not taken over; when the give-back fails after the hold was resumed, it lasts one more lease, and when the resume fails it stays lapsed.
