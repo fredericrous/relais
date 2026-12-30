@@ -56,11 +56,11 @@ Every note printed on the seven paths goes through one function in `check.rs`, w
 ## Verification
 
 - Phase 1: a linked worktree whose directory name holds a newline (the repository path holds none, so no error line is involved) yields a `skipped` or set-aside note, then `frontier`, `stranded`, `list`, `next`, `reap` and `waits` (where the repository name heads the first line only) through the built binary → the note's second line appears on stderr as `greenlift: <that line>` (the assertion fails before the change), and no stderr line is that line without the head → 2026-12-30: with the change both `heads_every_line` tests pass; with the six source files at 17b1d7c3b8 both fail, the continuation line printed bare
-- Phase 1: `cargo test -p greenlift` for the touched test targets → pass → 2026-12-30: `programme_claims` 52 passed, clippy on `greenlift` clean
+- Phase 1: `cargo test -p greenlift` for the touched test targets → pass → 2026-12-30: after the rebase `programme_claims` 56 passed, clippy on `greenlift` (all targets) clean
 
 ## Outcome
 
-The change is implemented, verified and reviewed on this branch. Held, with no PR and the ticket left open: relais run `run-663de62fd2785-10ceb` ended `cancelled` (the worker hit its wall time with its tests queued for a build slot). Its candidate was committed with two test expectations fixed by hand (`reap`'s summary line, `waits`' "no open ticket" line).
+The change is implemented and verified on this branch. A first session held it: relais run `run-663de62fd2785-10ceb` ended `cancelled` (the worker hit its wall time with its tests queued for a build slot), and its candidate was committed with two test expectations fixed by hand (`reap`'s summary line, `waits`' "no open ticket" line). The relaunched session rebased it onto `origin/main` (one conflict in `programme_claims.rs`: both sides appended tests, both kept), verified it again and closed the ticket, with no new relais run.
 
 ## Implementation review
 
