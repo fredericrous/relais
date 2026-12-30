@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/sacred-wigwam-origin-read-review-nits-refused-read-wording-pla
 repos: [relais]
 adrs: []
@@ -102,7 +102,7 @@ Close the eight low findings left by the review of the shared origin reads
 
 ## Verification results
 
-On the final code, 2026-12-30:
+On the final code, rebased on main (urban-hound, PR #1662), 2026-12-30:
 
 - Nothing timed out, one not read: unit tests pin the same command in the
   refused read and the drive line. Passed.
@@ -110,9 +110,9 @@ On the final code, 2026-12-30:
 - Control-character path: escaped, one line, no command (unit tests). Passed.
 - `OriginsSaid` on an early `?` return writes one line; a failing writer does
   not panic and the error comes back. Passed.
-- `cargo test -p greenlift-programme --lib`: 931 passed, 1 ignored.
-- `cargo test -p greenlift --bin greenlift`: 722 passed.
-- `cargo test -p greenlift --test programme_drive`: 96 passed.
+- `cargo test -p greenlift-programme --lib`: 934 passed, 1 ignored.
+- `cargo test -p greenlift --bin greenlift`: 735 passed.
+- `cargo test -p greenlift --test programme_drive`: 101 passed.
 - `cargo clippy --workspace --all-targets -- -D warnings`: clean.
 
 ## Implementation notes
@@ -130,7 +130,7 @@ On the final code, 2026-12-30:
 - backend: approve-with-changes; deliberate: left, no test of the escaped `Git` prefix (leftover); unix: approve.
 - lang:rust: approve-with-changes; deliberate: no `CommandTarget` newtype, two command formatters (98k/57k).
 - tui: approve-with-changes; deliberate: left, pause and frontier wrap the command in `)`; `git failed in` prefix (leftovers).
-- Ticket held: relais run `run-663cd025f33dc-5ab1` ended `budget_exhausted`; PR and merge not done.
+- First session held on relais run `run-663cd025f33dc-5ab1` (`budget_exhausted`); the relaunch rebased on main, resolved two conflicts with urban-hound (the inherited-unread check kept before `OriginReads::start`; `inherited_detail` first, else `spent_wall`), and its command now comes from `origin_command`.
 
 ## Code review
 
