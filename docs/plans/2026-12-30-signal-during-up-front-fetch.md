@@ -68,7 +68,7 @@ Unchanged. One test is added beside the hung origin read tests:
 
 ## Phases
 
-- [ ] Phase 1 — the test: `crates/greenlift/tests/programme_drive.rs`; the
+- [x] Phase 1 — the test: `crates/greenlift/tests/programme_drive.rs`; the
   ticket's Resolution:
   `docs/programmes/fleet-orchestrator/hollow-grape-a-signal-during-the-drive-s-up-front-fetch-is-te.md`
 
@@ -80,10 +80,10 @@ Unchanged. One test is added beside the hung origin read tests:
 
 ## Verification
 
-- Phase 1: run the new test 10 times → passes each time → pending
+- Phase 1: run the new test 10 times → passes each time → 10 of 10 passed, exit 93 to 161 ms after SIGINT
 - Phase 1: remove the `say_locks_left(…, "stopped")` call in `fetch_all`, run
-  it → fails on the lock line → pending
+  it → fails on the lock line → failed there: 0 lock lines, 1 expected
 - Phase 1: remove `|| interrupt::pending().is_some()` from `fetch_process`,
-  run it → fails on the 5 s limit → pending
+  run it → fails on the 5 s limit → failed there: exit after 10.07 s
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=135e19c18788 -->
