@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -24,3 +24,20 @@ over again at the next pass.
 
 After a failed launch the next pass takes the ticket over again (or names why
 not), with a test that fails without the change.
+
+## Resolution
+
+gist: a parked branch whose row records a start that never ran is started again at the next pass, not after 24 hours, and a retry that fails leaves the map's other tickets to start.
+
+- A takeover clears the old session before it launches, and a failed launch
+  leaves the row `running` with no session and no live hold. The drive now reads
+  that row as a start that never ran (`tick::start_never_ran`) and resumes the
+  `prog/` branch, whichever node the row names. A merged, later, blocked,
+  waiting or held ticket is left as before.
+- The retry is not counted: one a pass, as for a ticket with no branch. A
+  launch that always fails repeats its `failed <id>: ...` line and no longer
+  reaches the 24-hour judgement run (`holds-until:` in `drive/fleet.rs`).
+- A cluster spawn that fails is retried only by the Mac before the next UTC day.
+- Tests: `a_parked_branch_whose_start_never_ran_is_started_again` and
+  `a_parked_restart_whose_launch_fails_leaves_its_map_open`. Nothing was run
+  against a live primary.

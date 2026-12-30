@@ -104,7 +104,7 @@ impl Pass<'_> {
                 self.report.say(format!("released {id}: would launch"));
             }
             self.say_would_clone(id);
-            self.say_would_take_over(id);
+            self.say_would_start_parked(id);
             let tier = one.tier.word();
             self.report.say(format!(
                 "would launch {id} ({tier}){}",
@@ -491,6 +491,7 @@ impl Pass<'_> {
         }
         self.unlaunched.insert(id.to_string());
         self.report.say(format!("claimed {id}"));
+        self.say_restart(id);
         for line in claimed.stderr.lines() {
             if line.contains(TAKEN_OVER_FROM) {
                 self.fleet.say(line.to_string());

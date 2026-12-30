@@ -20,7 +20,7 @@ use greenlift_programme::programme::place;
 use super::node::{give_back, name_forbidden_holder, release_hold, session_holder};
 use super::{
     FleetNodes, FleetRecord, FleetRow, Launched, LeaseToken, NodeBeat, Principal, ResourceId,
-    RowState, Shared, SharedState, SharedStateError, TicketAnswer, TicketRequest, UtcDay,
+    RowHold, RowState, Shared, SharedState, SharedStateError, TicketAnswer, TicketRequest, UtcDay,
 };
 
 /// How old a peer's beat may be, by the primary's clock, for a ticket to be
@@ -129,6 +129,24 @@ pub fn open_to_takeover(row: &FleetRow, now: i64) -> bool {
     now >= open_at
 }
 
+/// Whether the start the row records never ran, at `now` (the primary's
+/// clock): the record says running, names no session, and no hold is live. A
+/// takeover clears the session before it launches, and a launch that cannot
+/// spawn clears it too; an ended session stays named. A hand-over given back to
+/// a previous session also leaves no session named, and is read the same way
+/// once its hold ends.
+pub fn start_never_ran(row: &FleetRow, now: i64) -> bool {
+    let unnamed_running = row.written.as_ref().is_some_and(|written| {
+        written.record.session.is_none() && written.record.state == RowState::Running
+    });
+    unnamed_running && live_hold(row, now).is_none()
+}
+
+/// The hold on `row` that is live at `now` (the primary's clock).
+fn live_hold(row: &FleetRow, now: i64) -> Option<&RowHold> {
+    row.hold.as_ref().filter(|hold| hold.expires_at > now)
+}
+
 /// The session another node launched on `row` that still keeps the ticket at
 /// `now`: [`launched_elsewhere`], unless the row is [`open_to_takeover`].
 pub fn kept_elsewhere(row: &FleetRow, node: &str, now: i64) -> Option<NodeSession> {
@@ -167,10 +185,7 @@ pub fn start_bar(row: Option<&FleetRow>, node: &str, now: i64) -> Option<Bar> {
     if let Some(launch) = kept_elsewhere(row, node, now) {
         return Some(Bar::OnNode(launch));
     }
-    row.hold
-        .as_ref()
-        .filter(|hold| hold.expires_at > now)
-        .map(|hold| Bar::Held(hold.holder.clone()))
+    live_hold(row, now).map(|hold| Bar::Held(hold.holder.clone()))
 }
 
 /// Under `lease`, just granted on a row read [`open_to_takeover`] before the

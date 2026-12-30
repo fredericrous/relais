@@ -889,7 +889,7 @@ fn a_dry_run_names_the_lease_it_would_take_over() {
     let mut fleet = scene.fleet("mac", RunBy::Tick);
     fleet.setup.dry_run = true;
     scene.pass(&fleet, &Calls::default(), &["t1"], |pass| {
-        pass.say_would_take_over("t1")
+        pass.say_would_start_parked("t1")
     });
     assert_eq!(
         said(&fleet),
@@ -1121,6 +1121,123 @@ fn a_lapsed_ticket_with_a_pushed_branch_is_left_when_it_may_not_start() {
     own.launched("t1", "mac", "s1");
     own.fake.advance(LAPSE_SECS);
     assert_eq!(parked_t1(&own, false, |_| ()), judged, "this node's row");
+}
+
+/// `mac`, whose claim took `t1` over from `homelab`: the row names no session
+/// and the driver holds the lease.
+fn mac_took_over_t1() -> Node {
+    let fake = FakeState::new();
+    let mac = Node::new(&fake, "mac", HostKind::Mac, &["t1"]);
+    mac.scene.launched("t1", "homelab", "peer");
+    fake.advance(LAPSE_SECS);
+    assert_eq!(mac.claim("t1", "driver").code, 0);
+    mac
+}
+
+/// The node and session the row of `t1` names, and whether it has a hold.
+fn named_on_t1(scene: &Scene) -> (String, Option<String>, bool) {
+    let row = scene.row("t1").expect("a row");
+    let record = row.written.expect("written").record;
+    (record.node, record.session, row.hold.is_some())
+}
+
+#[test]
+fn a_parked_branch_whose_start_never_ran_is_started_again() {
+    // The launch failed after the claim cleared the old session.
+    let claimed = mac_took_over_t1();
+    release_claim(&claimed.site(), "t1", "driver", RowChange::Keep, now_unix());
+    assert_eq!(
+        named_on_t1(&claimed.scene),
+        ("homelab".to_string(), None, false),
+        "the row names the peer"
+    );
+    assert_eq!(parked_t1(&claimed.scene, false, |_| ()), TAKEN_OVER);
+
+    // The spawn failed after the hand-over wrote the new session.
+    let handed = mac_took_over_t1();
+    let moved = hand_over_core(
+        &handed.site(),
+        "t1",
+        "driver",
+        "mac-t1",
+        Launched::Tick,
+        now_unix(),
+    )
+    .expect("answered");
+    assert!(matches!(moved, Moved::Session));
+    assert_eq!(named_on_t1(&handed.scene).1.as_deref(), Some("mac-t1"));
+    release_claim(
+        &handed.site(),
+        "t1",
+        "mac-t1",
+        RowChange::ClearSession,
+        now_unix(),
+    );
+    assert_eq!(
+        named_on_t1(&handed.scene),
+        ("mac".to_string(), None, false),
+        "the row names this node"
+    );
+    assert_eq!(parked_t1(&handed.scene, false, |_| ()), TAKEN_OVER);
+
+    let kept_back = parked_t1(&handed.scene, false, |pass| {
+        pass.fleet_rows.kept_back.insert("t1".into());
+    });
+    assert!(!kept_back.0, "blocked, waiting or held");
+}
+
+#[test]
+fn a_sessionless_row_with_a_live_hold_or_not_running_is_not_started() {
+    let held = mac_took_over_t1();
+    assert_eq!(
+        named_on_t1(&held.scene),
+        ("homelab".to_string(), None, true)
+    );
+    assert!(!parked_t1(&held.scene, false, |_| ()).0, "a live hold");
+
+    let scene = Scene::new("never-ran-folded");
+    let TicketAnswer::Granted(lease) = scene
+        .fake
+        .claim_ticket(&scene.request("t1", "driver"))
+        .expect("claim")
+    else {
+        panic!("granted");
+    };
+    let record = FleetRecord {
+        node: "homelab".into(),
+        session: None,
+        launched: Launched::Tick,
+        state: RowState::Folded,
+        report: None,
+        attempts: 0,
+        cluster_failed_on: None,
+    };
+    scene.fake.write_fleet_row(&lease, &record).expect("write");
+    scene
+        .fake
+        .release_tickets(&Principal::operator("driver"))
+        .expect("release");
+    assert!(!parked_t1(&scene, false, |_| ()).0, "not running");
+}
+
+#[test]
+fn a_dry_run_says_a_parked_start_never_ran() {
+    let claimed = mac_took_over_t1();
+    release_claim(&claimed.site(), "t1", "driver", RowChange::Keep, now_unix());
+    let fleet = claimed.scene.fleet("mac", RunBy::Tick);
+    let calls = Calls {
+        frontier: "[]".to_string(),
+        ..Calls::default()
+    };
+    claimed.scene.pass(&fleet, &calls, &["t1"], |pass| {
+        pass.join_elsewhere();
+        pass.ranks.resumed.insert("t1".into());
+        pass.say_would_start_parked("t1")
+    });
+    let slug = claimed.scene.programme.slug.clone();
+    let line = format!("would start {slug} t1 from its branch: its recorded start never ran");
+    let said = fleet.said.borrow();
+    assert!(said.iter().any(|one| one.ends_with(&line)), "{said:?}");
 }
 
 /// A whole pass over a repository: the map's own bars reach the takeover. The

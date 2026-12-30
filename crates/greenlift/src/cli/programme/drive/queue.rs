@@ -36,6 +36,9 @@ use std::collections::BTreeMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 
+/// Why a map waits after one of its launches failed.
+const LAUNCH_FAILED: &str = "a launch failed; see the lines above";
+
 /// A prepared map that is not finished yet.
 pub(super) struct Kept<'a> {
     pub(super) pass: Pass<'a>,
@@ -730,14 +733,10 @@ impl Walk {
                 };
                 self.lines[one.map].judged.push(cause);
             }
-            // What failed one launch fails its siblings': the other maps
-            // go on.
-            Ok(Start::Failed) => {
-                self.lines[one.map].over = Some(Cause::new(
-                    Reason::MapFailed,
-                    "a launch failed; see the lines above",
-                ));
+            Ok(Start::Failed) if pass.restarts_unstarted(&one.id) => {
+                self.restart_failed(one.map);
             }
+            Ok(Start::Failed) => self.close_after_failed_launch(one.map),
             Ok(Start::Unconfirmed) => {
                 self.take(place);
                 self.lines[one.map].over = Some(Cause::new(
@@ -754,6 +753,21 @@ impl Walk {
         let new = pass.report.walked(before);
         self.said
             .extend(new.into_iter().map(|text| (one.map, text)));
+    }
+
+    /// What failed one launch fails its siblings': its map starts no more, and
+    /// the other maps go on.
+    fn close_after_failed_launch(&mut self, map: usize) {
+        self.lines[map].over = Some(Cause::new(Reason::MapFailed, LAUNCH_FAILED));
+    }
+
+    /// A restart of a start that never ran is tried every pass, and ranks
+    /// first, so its failure closes nothing: a ticket that always fails would
+    /// hold its siblings back for good.
+    fn restart_failed(&mut self, map: usize) {
+        self.lines[map]
+            .judged
+            .push(Cause::new(Reason::Other, LAUNCH_FAILED));
     }
 
     /// The first of `named` with no worktree left for this walk.
@@ -1246,6 +1260,8 @@ mod tests {
         disk: Option<(&'static str, u64)>,
         /// The repositories its ready tickets name.
         names: &'static [&'static str],
+        /// The tickets whose row records a start that never ran.
+        unstarted: &'static [&'static str],
     }
 
     fn map(slug: &'static str, status: MapStatus, ready: &'static [&'static str]) -> Map {
@@ -1258,6 +1274,7 @@ mod tests {
             eligible: false,
             disk: None,
             names: &[],
+            unstarted: &[],
         }
     }
 
@@ -1387,7 +1404,7 @@ mod tests {
                 cluster,
                 api: Default::default(),
                 fleet: local_fleet(),
-                fleet_rows: Default::default(),
+                fleet_rows: super::super::fleet::PassRows::unstarted(map.unstarted),
                 report,
             }
         }
@@ -1669,6 +1686,30 @@ mod tests {
                 "pass: 0 launched, 0 events, 0 held, 1 failed; 2 ready, a launch failed; see the lines above",
                 "pass: 1 launched, 0 events, 0 held"
             ]
+        );
+    }
+
+    #[test]
+    fn a_parked_restart_whose_launch_fails_leaves_its_map_open() {
+        let state = state("restart-failed");
+        let host = FakeHost {
+            broken: Some("t1"),
+            ..FakeHost::new(capacity_answer(5))
+        };
+        let ranks = Ranks {
+            resumed: ids(&["t1"]),
+            ..Ranks::default()
+        };
+        let seen = live(&state, &host).walk(vec![Map {
+            ranks,
+            unstarted: &["t1"],
+            ..map("p", MapStatus::Approved, &["t1", "t3"])
+        }]);
+        assert_eq!(*host.launched.borrow(), ["t1", "t3"]);
+        assert_eq!(*host.released.borrow(), ["t1"]);
+        assert_eq!(
+            seen.waiting(),
+            ["pass: 1 launched, 0 events, 0 held, 1 failed; 1 ready, a launch failed; see the lines above"]
         );
     }
 

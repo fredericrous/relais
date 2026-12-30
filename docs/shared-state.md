@@ -327,7 +327,14 @@ Diagnostics go to stderr, so `--format json` stays one document.
   never lists it: the pass takes it from the parked branches, ahead of new work
   and with no stranded event, unless its branch is merged, it is due later, it
   has an open blocker, an unmet wait or a hold, or an event run of this node is
-  on it. The drive prints the claim's line on stderr. A hand launch's lease is left alone until 8 hours after its last
+  on it. The drive prints the claim's line on stderr. A parked branch whose row
+  says `running`, names no session and has no live hold joins them the same
+  way, whichever node the row names: its start never ran, as when a takeover's
+  launch fails. It is then tried again at the next pass, not after 24 hours,
+  and a retry that fails again leaves the map's other tickets to start. A
+  cluster launcher that cannot spawn leaves the day's failed start on the row,
+  so only the Mac retries before the next UTC day. A hand launch's lease is
+  left alone until 8 hours after its last
   renewal. Whether a row is open is judged on the row read before the claim, so
   a peer refused there changes neither its epoch nor its hold.
 - **Fence.** The old session is stopped four ways:

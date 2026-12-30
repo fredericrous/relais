@@ -411,6 +411,40 @@ pub(super) struct PassRows {
 }
 
 impl PassRows {
+    /// Rows whose recorded start never ran, one per ticket of `ids`.
+    #[cfg(test)]
+    pub(super) fn unstarted(ids: &[&str]) -> Self {
+        use greenlift::shared_state::{FleetRecord, Launched, RowState, WrittenRecord};
+        let read = ids
+            .iter()
+            .map(|id| FleetRow {
+                resource: ResourceId::Ticket {
+                    repo_key: "k".to_string(),
+                    slug: "p".to_string(),
+                    id: id.to_string(),
+                },
+                epoch: 1,
+                hold: None,
+                written: Some(WrittenRecord {
+                    record: FleetRecord {
+                        node: "mac".to_string(),
+                        session: None,
+                        launched: Launched::Tick,
+                        state: RowState::Running,
+                        report: None,
+                        attempts: 0,
+                        cluster_failed_on: None,
+                    },
+                    state_since: 0,
+                }),
+            })
+            .collect();
+        Self {
+            read,
+            ..Self::default()
+        }
+    }
+
     /// The row as it reads once a failed cluster start is written on it.
     fn note_failed_day(&mut self, id: &str, day: UtcDay) {
         if let Some(row) = self.row_mut(id) {
@@ -454,12 +488,29 @@ impl Pass<'_> {
         )
     }
 
-    /// Whether a ticket parked on its branch starts here as a takeover
-    /// (ADR-0122): another node's lease on it lapsed, and nothing in the map
-    /// keeps it from starting. The frontier, which drops every ticket with a
-    /// branch, never judges it.
-    pub(super) fn takes_over_parked(&self, id: &str) -> bool {
-        self.lapsed_elsewhere(id).is_some() && !self.fleet_rows.kept_back.contains(id)
+    /// Whether a ticket parked on its branch starts here (ADR-0122): another
+    /// node's lease on it lapsed, or the start its row records never ran
+    /// ([`tick::start_never_ran`], whichever node it names), and nothing in the
+    /// map keeps it from starting. The frontier, which drops every ticket with
+    /// a branch, never judges it.
+    pub(super) fn starts_parked(&self, id: &str) -> bool {
+        (self.never_ran(id) || self.lapsed_elsewhere(id).is_some())
+            && !self.fleet_rows.kept_back.contains(id)
+    }
+
+    /// Whether `id` is resumed from its branch because the start its row
+    /// records never ran.
+    // holds-until: a launch that always fails is tried once every pass, with no
+    // count and no 24-hour judgement, as a ticket with no branch is; drive
+    // launches get a bounded retry.
+    pub(super) fn restarts_unstarted(&self, id: &str) -> bool {
+        self.ranks.resumed.contains(id) && self.never_ran(id)
+    }
+
+    fn never_ran(&self, id: &str) -> bool {
+        self.fleet_rows
+            .row(id)
+            .is_some_and(|row| tick::start_never_ran(row, self.fleet_rows.now))
     }
 
     /// The session another node launched on the ticket whose lapsed lease a
@@ -472,10 +523,25 @@ impl Pass<'_> {
         tick::launched_elsewhere(row, &self.fleet.setup.node)
     }
 
-    /// Rule 7: a dry run names the lapsed lease a start would take over.
-    pub(super) fn say_would_take_over(&self, id: &str) {
-        if let Some(from) = self.lapsed_elsewhere(id) {
+    /// Says that a start about to run is one the row records and that never ran.
+    pub(super) fn say_restart(&self, id: &str) {
+        if self.restarts_unstarted(id) {
             let slug = self.slug;
+            self.fleet.say_drive(&format!(
+                "{slug} {id}: its recorded start never ran, starting from its branch"
+            ));
+        }
+    }
+
+    /// Rule 7: a dry run names the lapsed lease a start would take over, or
+    /// the start that never ran.
+    pub(super) fn say_would_start_parked(&self, id: &str) {
+        let slug = self.slug;
+        if self.restarts_unstarted(id) {
+            self.fleet.say_drive(&format!(
+                "would start {slug} {id} from its branch: its recorded start never ran"
+            ));
+        } else if let Some(from) = self.lapsed_elsewhere(id) {
             self.fleet
                 .say_drive(&format!("would take over {slug} {id} from {}", from.node));
         }
