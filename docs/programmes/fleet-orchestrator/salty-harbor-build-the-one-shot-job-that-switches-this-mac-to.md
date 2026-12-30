@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = ["lucid-rain-stop-the-0-129-0-processes-the-rolled-back-insta"]
 repos = ["relais"]
 +++
@@ -43,3 +43,29 @@ A merged script, plus a scratch-`HOME` run that shows:
 
 The job is done when those are in the PR. It must not arm itself and must not be loaded on
 this Mac.
+
+## Resolution
+
+gist: `scripts/greenlift-cutover.py` is the one-shot job; the person arms it with `/usr/bin/python3 scripts/greenlift-cutover.py arm`, and `cancel` stops it before it changes anything.
+
+The command, for the arming ticket, run from a terminal outside any Claude
+session, in a relais checkout on an up-to-date `main`:
+
+```bash
+/usr/bin/python3 scripts/greenlift-cutover.py arm
+```
+
+It asks, downloads v0.129.0 with `gh`, checks it, and loads the launchd agent. It
+refuses inside a Claude session, with a path override set, or on external
+coordination. The record is `~/.local/state/greenlift-cutover/receipt.json`.
+
+The scratch-`HOME` run is `python3 -I scripts/greenlift_cutover_scratch.py
+--release <dir with the archive and SHA256SUMS>`; its 16 cases are in the plan,
+`docs/plans/2026-12-30-greenlift-cutover-job.md`. Not tried: launchd itself,
+which the harness replaces with a stand-in, and the real tick loop.
+
+Two facts the arming should know. This Mac's `settings.json` is not in
+greenlift's canonical form, so the install exits 13 and the hooks keep saying
+`relais hook`, which greenlift serves, until `chezmoi apply`. The new
+`/usr/local/bin/relais` and `greenlift` are regular files, to remove before
+`brew install`.
