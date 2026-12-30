@@ -116,4 +116,11 @@ Nothing on disk or on the primary changes shape.
 - unix: approve-with-changes, 1 finding (66k, 67 s); delta approve (11k, 6 s).
 - codex: approve, no findings.
 
+## Implementation review
+
+- implementation-review (opus): approve-with-changes; open: actual results, ticket Resolution, `holds-until:` marker, feature rule (123k, 74 s).
+- backend (sonnet): approve-with-changes; open, high: a parked launch that always fails may end its map's walk (99k, 265 s).
+- lang:rust (sonnet): approve-with-changes; open, low: names say takeover; "live hold" written thrice (49k, 23 s).
+- All open: the ticket is held. Fix them, then run a Delta, before any pull request.
+
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=3e455b2ae53d -->
