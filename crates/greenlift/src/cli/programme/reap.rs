@@ -213,13 +213,15 @@ pub(crate) fn reap_command(args: &ReapArgs<'_>) -> Result<CliOutcome, CliError> 
     acknowledge_signal();
     let outcome = reap_with(args);
     if interrupt::pending().is_some() {
-        let _ = writeln!(
-            // closed stderr: a panic would lose the exit code
-            std::io::stderr(),
-            "greenlift: reap: interrupted; this report is partial, run the same command again"
-        );
+        say("greenlift: reap: interrupted; this report is partial, run the same command again");
     }
     outcome
+}
+
+/// One stderr line. Not `eprintln!`, which panics: the Ctrl-C may have ended
+/// the reader of a piped stderr.
+fn say(line: &str) {
+    let _ = writeln!(std::io::stderr(), "{line}"); // a panic would lose the exit code
 }
 
 /// Says at once that the first signal was taken: a removal under way, or the
@@ -230,10 +232,7 @@ fn acknowledge_signal() {
         while interrupt::pending().is_none() {
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
-        let _ = writeln!( // closed stderr: a panic would lose the exit code
-            std::io::stderr(),
-            "greenlift: reap: stopping after the step under way; a repeat of the signal kills at once"
-        );
+        say("greenlift: reap: stopping after the step under way; a repeat of the signal kills at once");
     });
 }
 
