@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 ticket: relais:fleet-orchestrator/muddy-ermine-the-plugin-lease-fence-reports-the-errors-it-swa
 branch: prog/fleet-orchestrator/muddy-ermine-the-plugin-lease-fence-reports-the-errors-it-swa
 repos: [relais]
@@ -62,7 +62,7 @@ the cause. Each of these paths says what failed.
 
 ## Phases
 
-- [ ] Phase 1: the lines and their tests. `claude-plugin/hooks/lease-fence.ts`,
+- [x] Phase 1: the lines and their tests. `claude-plugin/hooks/lease-fence.ts`,
   `claude-plugin/hooks/fx.ts` and `claude-plugin/hooks/register.ts` (the `log`
   effect), `claude-plugin/tests/lease-fence.test.ts`, `docs/cli.md` (the lease-fence
   paragraph), `changes/lease-fence-says-its-errors.md`
@@ -89,5 +89,18 @@ the cause. Each of these paths says what failed.
 
 ## Code review
 - relais: lang:typescript
+
+## Outcome
+
+- `make plugin` (validate and the suite) → passed in the relais run; again on the final
+  code: 675 passed, 0 failed.
+- Mutation, `lease-fence.ts` from `origin/main` → 12 tests fail, each one that expects a
+  line; `log` removed from `register.ts` → `on the real $, a failed check logs its line
+  and the call runs` fails. Both on a scratch copy.
+- Piloted, no `greenlift` on PATH, two Bash calls → both ran (`one`, `two`); the debug
+  log holds the line once: `$.ui.log: greenlift · lease not checked: greenlift native
+  lease-fence did not run to its end: … Executable not found in $PATH: "greenlift"; the
+  tool call runs, the next one asks again`.
+- relais run `run-663d069c94cb7-7603`: accepted, one attempt.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:typescript,tui,unix body-sha=8e158bcc2868 -->
