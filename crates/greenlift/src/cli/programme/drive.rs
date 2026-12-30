@@ -11,7 +11,7 @@
 //! decisions live in [`greenlift_programme::programme::drive`].
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -419,20 +419,85 @@ const TIMED_OUT_ENV: &str = "GREENLIFT_ORIGIN_TIMED_OUT";
 const NOT_READ_ENV: &str = "GREENLIFT_ORIGIN_NOT_READ";
 
 /// Each variable with its list of checkouts, or `None` to remove it, so that
-/// a stale value never reaches a child. A path `join_paths` refuses is left
-/// out: the child asks it again.
+/// a stale value never reaches a child.
 fn unread_env(unread: &OriginsUnread) -> [(&'static str, Option<OsString>); 2] {
     [
         (TIMED_OUT_ENV, &unread.timed_out),
         (NOT_READ_ENV, &unread.not_read),
     ]
     .map(|(name, paths)| {
-        let listed = paths
-            .iter()
-            .filter(|path| std::env::join_paths([path]).is_ok());
-        let list = std::env::join_paths(listed).ok();
-        (name, list.filter(|list| !list.is_empty()))
+        let list = join_listed(paths);
+        (name, Some(list).filter(|list| !list.is_empty()))
     })
+}
+
+/// The paths joined by `:`, over their raw bytes, each with `%` written `%25`
+/// and `:` written `%3A`: every path is carried.
+#[cfg(unix)]
+fn join_listed(paths: &[PathBuf]) -> OsString {
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+    let escaped: Vec<Vec<u8>> = paths
+        .iter()
+        .map(|path| {
+            let bytes = path.as_os_str().as_bytes();
+            bytes
+                .iter()
+                .flat_map(|byte| match byte {
+                    b'%' => b"%25".as_slice(),
+                    b':' => b"%3A".as_slice(),
+                    other => std::slice::from_ref(other),
+                })
+                .copied()
+                .collect()
+        })
+        .collect();
+    OsString::from_vec(escaped.join(&b':'))
+}
+
+/// The paths [`join_listed`] wrote.
+#[cfg(unix)]
+fn split_listed(list: &OsStr) -> Vec<PathBuf> {
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+    list.as_bytes()
+        .split(|byte| *byte == b':')
+        .filter(|entry| !entry.is_empty())
+        .map(|entry| PathBuf::from(OsString::from_vec(unescaped(entry))))
+        .collect()
+}
+
+#[cfg(unix)]
+fn unescaped(mut entry: &[u8]) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(entry.len());
+    while let Some((&first, after)) = entry.split_first() {
+        let (byte, rest) = if let Some(rest) = entry.strip_prefix(b"%25") {
+            (b'%', rest)
+        } else if let Some(rest) = entry.strip_prefix(b"%3A") {
+            (b':', rest)
+        } else {
+            (first, after)
+        };
+        bytes.push(byte);
+        entry = rest;
+    }
+    bytes
+}
+
+/// The paths joined by `join_paths`, which quotes `;` and refuses only `"`,
+/// which no Windows file name holds: such a path is left out.
+#[cfg(not(unix))]
+fn join_listed(paths: &[PathBuf]) -> OsString {
+    let listed = paths
+        .iter()
+        .filter(|path| std::env::join_paths([path]).is_ok());
+    std::env::join_paths(listed).unwrap_or_default()
+}
+
+/// The paths [`join_listed`] wrote.
+#[cfg(not(unix))]
+fn split_listed(list: &OsStr) -> Vec<PathBuf> {
+    std::env::split_paths(list)
+        .filter(|path| !path.as_os_str().is_empty())
+        .collect()
 }
 
 /// The checkouts `var` names as unread; none outside a drive pass.
@@ -441,13 +506,7 @@ fn handed_down(var: impl Fn(&str) -> Option<OsString>) -> OriginsUnread {
     if !drive::is_pass(var(drive::PASS_ENV)) {
         return OriginsUnread::default();
     }
-    let paths = |name: &str| {
-        var(name).map_or_else(Vec::new, |list| {
-            std::env::split_paths(&list)
-                .filter(|path| !path.as_os_str().is_empty())
-                .collect()
-        })
-    };
+    let paths = |name: &str| var(name).map_or_else(Vec::new, |list| split_listed(&list));
     OriginsUnread {
         timed_out: paths(TIMED_OUT_ENV),
         not_read: paths(NOT_READ_ENV),
@@ -1028,16 +1087,42 @@ mod tests {
 
     #[test]
     fn a_child_is_told_each_list_and_an_empty_one_is_removed() {
-        // Unix refuses the list separator; Windows quotes it and refuses `"`.
-        let refused = if cfg!(windows) { "/r/a\"b" } else { "/r/a:b" };
+        // Unix escapes the list separator; Windows refuses `"`, left out.
+        let (odd, listed) = if cfg!(windows) {
+            ("/r/a\"b", "/r/h")
+        } else {
+            ("/r/a:b", "/r/h:/r/a%3Ab")
+        };
         let unread = OriginsUnread {
             timed_out: Vec::new(),
-            not_read: vec![PathBuf::from("/r/h"), PathBuf::from(refused)],
+            not_read: vec![PathBuf::from("/r/h"), PathBuf::from(odd)],
         };
         let [timed_out, not_read] = unread_env(&unread);
         assert_eq!(timed_out, (TIMED_OUT_ENV, None));
-        // The refused path is left out.
-        assert_eq!(not_read, (NOT_READ_ENV, Some(OsString::from("/r/h"))));
+        assert_eq!(not_read, (NOT_READ_ENV, Some(OsString::from(listed))));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_child_reads_back_every_path_the_pass_listed() {
+        use std::os::unix::ffi::OsStringExt;
+        let unread = OriginsUnread {
+            timed_out: ["/r/a:b", "/r/50%", "/r/%3A"].map(PathBuf::from).to_vec(),
+            not_read: vec![
+                PathBuf::from("/r/%25"),
+                PathBuf::from(OsString::from_vec(b"/r/\xff:c".to_vec())),
+            ],
+        };
+        let told = unread_env(&unread);
+        let inside = |name: &str| {
+            if name == drive::PASS_ENV {
+                return Some(OsString::from("1"));
+            }
+            told.iter()
+                .find(|(listed, _)| *listed == name)
+                .and_then(|(_, list)| list.clone())
+        };
+        assert_eq!(handed_down(inside), unread);
     }
 
     #[test]
