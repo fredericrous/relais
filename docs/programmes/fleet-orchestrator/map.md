@@ -328,7 +328,14 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   (closed, greenlift PR #1634; its leftovers:
   [firm-flower](firm-flower-the-fence-s-already-ended-branch-is-worded-by-ca.md),
   [tart-finch](tart-finch-the-stranded-pass-fenced-here-reports-the-launch.md) and
-  [rural-nectar](rural-nectar-the-takeover-command-runs-end-to-end-under-a-sha.md)),
+  [rural-nectar](rural-nectar-the-takeover-command-runs-end-to-end-under-a-sha.md)
+  (closed, greenlift PR #1685; run on the deployed primary, the takeover now
+  takes a ticket with a pushed branch; its leftovers:
+  [honest-angel](honest-angel-a-retaken-ticket-s-old-worktree-takes-in-the-pus.md),
+  [murky-hearth](murky-hearth-a-takeover-whose-launch-fails-is-retried-at-the.md),
+  [shrewd-spruce](shrewd-spruce-a-timed-out-takeover-claim-still-names-the-node.md),
+  [sheer-grove](sheer-grove-the-old-node-says-report-refused-and-lease-lost.md) and
+  [creamy-stone](creamy-stone-prune-the-probe-rows-rural-nectar-left-on-the-pr.md))),
   [steep-quail](steep-quail-an-ended-session-is-folded-once-by-either-tick.md) and
   [icy-deer](icy-deer-one-kill-switch-and-one-spend-ceiling-for-both-t.md)
   (closed; one switch and one ceiling for nodes sharing a primary)),
