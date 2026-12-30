@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenlift"]
 +++
@@ -18,3 +18,15 @@ Left uncovered in primal-kelp's Resolution (greenlift PR #1721). `relais program
 ## Answer looks like
 
 A test signals a hand-run `programme reap` during a hung fetch; it exits 130 or 143 within 5 s with nothing left running.
+
+## Resolution
+
+gist: a hand-run `programme reap` defers SIGINT and SIGTERM, stops its git and starts no removal after one
+
+`programme reap` now defers both signals as the drive does. A signal during a
+fetch ends `git`, keeps the worktrees not yet judged and exits 130 or 143 with
+one "partial report" line. No removal is committed after a signal; one already
+journaled is finished, in the drive's reap too. `--all` stops at the map under
+way. Tests in `crates/greenlift/tests/programme_drive.rs` (`hand_run`) and
+`programme/reap.rs`. Plan:
+[2026-12-30-reap-by-hand-defers-signals](../../plans/2026-12-30-reap-by-hand-defers-signals.md).
