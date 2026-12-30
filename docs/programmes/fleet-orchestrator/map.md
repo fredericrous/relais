@@ -74,6 +74,8 @@ actor.
 
 ## Handoff
 
+2026-12-30: brief-toad closed (PR #1676, merged as 1c6639dfad): every line `driven_slugs` prints about an unreadable map carries `greenlift: <slug>: `. Filed from its leftovers: [frank-rain](frank-rain-load-listed-notes-prefix-every-line-of-a-multi-l.md) and [tiny-falcon](tiny-falcon-drive-eprintln-calls-prefix-every-line-of-multi.md).
+
 2026-12-27: alpine-ridge closed (PR #1528, merged as 3194d56d8a): a drive pass
 stopped by SIGINT or SIGTERM during the stranded reads now reports
 `skipped: interrupted`, with no fault-like line. Filed from its leftovers:
