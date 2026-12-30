@@ -113,6 +113,15 @@ From this programme's research tickets:
   charge is decided at read time: an earlier completed main task within
   24 h sharing a file is charged, and a B whose every correction is
   charged (and never flagged) counts with its `outcome_uncorrected`.
+- [t17](t17-bash-files-live-count.md): since the plugin carrying t15 was
+  installed (cutoff 2026-12-16T21:24:49Z), of 20 revert rows 8 overlap
+  their task's files, 6 have no files and 6 name files the task never
+  recorded (t13: 7 of 14). 4 were written by `python3`, 1 by a generator,
+  1 by git; none is an `mv` source or a plain Bash write. No task shows
+  the 64-path cap, which the ledger cannot rule out. Gate 4 does not read
+  t02's miss bound as tight. Filed from it:
+  [nifty-inlet](../follow-ups/nifty-inlet-bash-hooks-resolve-relative-paths-against-the-se.md),
+  [zigzag-barrel](../follow-ups/zigzag-barrel-a-git-checkout-of-stash-paths-is-recorded-as-a-r.md).
 - [t13](t13-revert-overlap-live-count.md): of 14 new `revert` rows, 3 overlap
   their task's files, 4 have no files and 7 name files the task never
   recorded editing. Memory-file false misses are 0. The misses are most
@@ -144,13 +153,10 @@ From this programme's research tickets:
 ## Handoff
 
 2026-12-14, programme drained: nothing runs and nothing is ready. Closed
-(15 of 17): t01–t07, t09–t16. Open and held:
+(15 of 17 then; t17 closed since): t01–t07, t09–t17. Open and held:
 - [t08](t08-price-foreign-models.md) (hitl), held on the person's step:
   price `gpt-6.1-sol` and `qwen3.6:35b-a3b` in `machine.toml`. The savings
   gate stays inconclusive for any arm that holds an unpriced session.
-- [t17](t17-bash-files-live-count.md) (afk, due 2026-12-28), held until the
-  person reinstalls the plugin that carries t15. Without the reinstall, its
-  count cannot be measured; re-date it then.
 
 The person's steps, in order:
 1. Add the two `[[pricing.models]]` entries (shape in
