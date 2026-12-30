@@ -57,11 +57,18 @@ actor.
     reused.
 - Read first: ADR-0092 (`decisions/docs/adr/0092-drive-is-the-only-mode.md`)
   and the "Drive a programme" section of `claude-plugin/skills/programme/SKILL.md`.
-- What exists: the watcher of drive-only t22, a launchd job
-  (`relais install --watcher --write`) that runs
-  `relais programme watch --all --end-dead --resume` every 60 s. It frees
-  the claims of dead sessions and resumes a dead driver. It sees only
-  sessions that hold a claim. It is the tick this map grows.
+- What exists: on the laptop, the tick is `~/.local/bin/relais-tick-loop`,
+  a supervised Python loop in a herdr pane that runs
+  `relais programme tick --quiet` every 60 s (checked 2026-12-30,
+  [old-gopher](old-gopher-find-what-drives-the-relais-tick-on-this-mac-wit.md)).
+  No launchd job runs it, on purpose: macOS Local Network privacy keeps a
+  launchd child from reaching the LAN API proxy (2026-12-11), so do not
+  reinstall one with `relais install --watcher --write`; a machine setting
+  `tick = "pane"` makes that command refuse. The tick's heartbeat is the mtime
+  of `<state>/watch/last-tick`, an empty file; `actions.log` records only
+  resumes and frees, so a quiet day adds no line. The tick started as the
+  watcher of drive-only t22 (`relais programme watch --all --end-dead
+  --resume`) and is what this map grows.
 - A pause today is prose at the top of a map's `## Handoff` (the relais
   and decisions follow-ups drives are paused until homelab
   agents-many-nodes an-t41 closes). No tool reads it, so the tick cannot
