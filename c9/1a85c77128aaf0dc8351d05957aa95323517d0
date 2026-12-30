@@ -1,0 +1,18 @@
+greengate-provenance-v1
+commit c4093374199ba5eb251b601be388f80145734ffc
+tree c91a85c77128aaf0dc8351d05957aa95323517d0
+canon 05b521c53e65bc35fd53a94fa5b0a0fd037fb621
+patch 17bfe98ccbf34693f35136b6268dcdedb64f3ccd
+plan docs/plans/2026-12-30-capacity-told-unread-origins.md 19fc0d4fe695d730efef615b0a1eb9a154ce8df65b16f4e12fd5b6f774185239
+review reviewed 3fccfd1be31d8aa01e2095019fcbf7ec6560b3d99d8e1a09e7703aa679f0667e
+code-review backend reviewed 3fccfd1be31d8aa01e2095019fcbf7ec6560b3d99d8e1a09e7703aa679f0667e
+code-review lang:rust reviewed 3fccfd1be31d8aa01e2095019fcbf7ec6560b3d99d8e1a09e7703aa679f0667e
+preview not-required
+producer greenbelay 6.39.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAQ5DjGm/8GXajkwDG2blv9ucxLcKBL3A7+LvWcReqFK
+C6F9lB3wvkfrwcOZwo/TLK0LB3QBOq/Y4gXqOSNYnBDg==
+-----END SSH SIGNATURE-----
