@@ -772,7 +772,12 @@ impl Pass<'_> {
         // The other node the line names; empty in the marker when it names none.
         let other = node.filter(|node| *node != self.fleet.setup.node);
         let marker = self.own_dir.join(format!("refused-{session}"));
-        let seen = std::fs::read_to_string(&marker).ok();
+        // One that cannot be read is warned about and left as it is.
+        let (seen, unread) = match std::fs::read_to_string(&marker) {
+            Ok(seen) => (Some(seen), None),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (None, None),
+            Err(error) => (None, Some(error)),
+        };
         let said = seen
             .as_deref()
             .is_some_and(|seen| !seen.is_empty() || other.is_none());
@@ -790,6 +795,10 @@ impl Pass<'_> {
         self.fleet.say(format!(
             "greenlift: {verb} {session}{end}: {id} is on {on}; its commits stay unpushed on local branch prog/{slug}/{id}"
         ));
+        if let Some(error) = unread {
+            self.warn(format!("could not read {}: {error}", marker.display()));
+            return;
+        }
         // A line naming no other node never empties a marker that names one.
         if self.dry_run || (other.is_none() && seen.is_some()) {
             return;

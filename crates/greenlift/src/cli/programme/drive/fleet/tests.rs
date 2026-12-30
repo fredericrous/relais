@@ -1654,19 +1654,26 @@ fn a_refused_report_that_named_no_other_node_is_said_again_with_it() {
 }
 
 #[test]
-fn an_unwritable_refused_marker_warns_and_the_line_is_said_again() {
-    let scene = Scene::new("refused-ro");
-    scene.launched("t1", "homelab", "peer");
-    // The pass's own directory is a file: no marker can be written in it.
-    std::fs::write(scene.dir.join("own"), "").expect("file");
-    let marker = scene.dir.join("own").join("refused-s1");
-    let warning = format!("could not write {}: ", marker.display());
-    for _ in 0..2 {
-        let (said, lines) = refusing_pass(&scene, &scene.fleet("mac", RunBy::Tick));
-        assert_eq!(said, [REFUSED_ON_HOMELAB]);
-        assert!(
-            lines.iter().any(|line| line.starts_with(&warning)),
-            "{lines:?}"
-        );
+fn a_refused_marker_that_fails_warns_and_the_line_is_said_again() {
+    for (tag, verb) in [("refused-ro", "write"), ("refused-unread", "read")] {
+        let scene = Scene::new(tag);
+        scene.launched("t1", "homelab", "peer");
+        let own = scene.dir.join("own");
+        if verb == "write" {
+            // A directory where the marker is prepared.
+            std::fs::create_dir_all(own.join(".refused-s1.partial")).expect("dir");
+        } else {
+            // The marker is a directory: it is there, and cannot be read.
+            std::fs::create_dir_all(own.join("refused-s1")).expect("dir");
+        }
+        let warning = format!("could not {verb} {}: ", own.join("refused-s1").display());
+        for _ in 0..2 {
+            let (said, lines) = refusing_pass(&scene, &scene.fleet("mac", RunBy::Tick));
+            assert_eq!(said, [REFUSED_ON_HOMELAB]);
+            assert!(
+                lines.iter().any(|line| line.starts_with(&warning)),
+                "{lines:?}"
+            );
+        }
     }
 }

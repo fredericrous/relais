@@ -30,7 +30,8 @@ gist: the tick says a refused report once per session, through a `refused-<sessi
   more when the row names one, since `lease lost` is said only of a session
   found running. A third node is not said.
 - A drive run by hand and a dry run still say it each time; a dry run writes
-  nothing. An unwritable marker is warned about and the line said again.
+  nothing. A marker that cannot be read or written is warned about, and the
+  line is said again.
 - Verified: four tests through `read_launches`; three fail with the marker check
   taken out.
 - Plan: `docs/plans/2026-12-30-say-refused-once.md`.
