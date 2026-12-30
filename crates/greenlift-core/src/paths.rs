@@ -202,16 +202,24 @@ pub fn hook_journal_path() -> Result<PathBuf, HomeUnset> {
     Ok(state_dir()?.join("hook_journal.jsonl"))
 }
 
+/// The real (not symlinked) `relais` directory beside a directory named
+/// `greenlift`, or none.
+pub fn relais_state_beside(dir: &Path) -> Option<PathBuf> {
+    if dir.file_name()? != "greenlift" {
+        return None;
+    }
+    let old = dir.with_file_name("relais");
+    std::fs::symlink_metadata(&old)
+        .is_ok_and(|m| m.file_type().is_dir())
+        .then_some(old)
+}
+
 /// Whether `dir` is a greenlift directory that does not exist yet beside a
 /// relais one that has not been migrated. A `relais hook` run by a machine's
 /// old settings reaches the new binary first; creating `dir` then would make
 /// `greenlift migrate` refuse ("greenlift ran before the migration").
 pub fn unmigrated_beside(dir: &Path) -> bool {
-    let named = |name: &str| dir.file_name().is_some_and(|n| n == name);
-    named("greenlift")
-        && std::fs::symlink_metadata(dir).is_err()
-        && std::fs::symlink_metadata(dir.with_file_name("relais"))
-            .is_ok_and(|m| m.file_type().is_dir())
+    std::fs::symlink_metadata(dir).is_err() && relais_state_beside(dir).is_some()
 }
 
 /// Claude Code's own config directory relocator (SPEC §11): a session's

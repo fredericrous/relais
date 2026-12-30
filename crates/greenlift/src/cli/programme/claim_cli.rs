@@ -187,7 +187,8 @@ pub(super) fn tick_driven(map: &MapDoc) -> bool {
 /// The refusal of a hand `claim` or `launch` on a map the tick drives: the
 /// tick is the one driver, nothing was claimed or started, and the way on:
 /// a ticket a held or ended launch pins is released with `rearm --held`
-/// (f280), else the map is paused to drive by hand.
+/// (f280), else the map is paused to drive by hand. Where relais state was
+/// not migrated, [`unmigrated_state_lines`] replace the pause advice.
 pub(super) fn refuse_tick_driven(
     slug: &str,
     state: &claim::ProgrammeState,
@@ -207,8 +208,31 @@ pub(super) fn refuse_tick_driven(
             );
         }
     }
-    eprintln!("next: set `pause` in map.md to drive by hand");
+    match unmigrated_state_lines() {
+        Some(lines) => lines.iter().for_each(|line| eprintln!("{line}")),
+        None => eprintln!("next: set `pause` in map.md to drive by hand"),
+    }
     CliOutcome::NeedsDecision
+}
+
+/// What follows a refusal when the claims were read from the default state
+/// directory while a real relais one stands beside it: a claim made there is
+/// not seen, so the refusal may come from state that was not migrated. None
+/// under `GREENLIFT_STATE_DIR`, which `migrate` refuses.
+pub(super) fn unmigrated_state_lines() -> Option<[String; 5]> {
+    use greenlift_core::paths;
+    if paths::dir_override(paths::STATE_DIR_ENV).is_some() {
+        return None;
+    }
+    let state = paths::default_state_dir().ok()?;
+    let old = paths::relais_state_beside(&state)?;
+    Some([
+        format!("claims are read from {}", state.display()),
+        format!("relais state is also at {}", old.display()),
+        "a claim made there is not seen here".to_string(),
+        "retry this command once that directory is migrated or restored".to_string(),
+        "next: greenlift migrate --dry-run".to_string(),
+    ])
 }
 
 /// The drive store's full name (what `rearm` takes, unique where a slug is
