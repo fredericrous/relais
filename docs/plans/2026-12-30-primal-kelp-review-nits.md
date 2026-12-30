@@ -76,10 +76,14 @@ signal tests prove a recorded ask survives.
 ## Verification
 | input | expected | actual |
 |---|---|---|
-| `make check` | exit 0 | fmt and clippy passed; focused tests pass (40 + 3); the full suite is left to CI on the pull request (ADR-0100) |
+| `make check` | exit 0 | fmt and clippy passed; focused tests pass (40 + 3); `make check` not run to the end (msrv, audit, plugin have no local result); the full suite runs on the push to main, not on the pull request |
 | `ask_to_ship` mutated to remove the memo and `write_store()` on an interrupt | the three ship signal tests fail | 3 failed, 0 passed |
 | `merged` with the early return removed | the new probe test fails | failed: `merge-after acme/other#7: interrupted` |
 | `Real.run` and `Real.read` of a missing program | each error starts with `spawn: `; with `{e:?}` restored in either function the new unit test fails | passes; failed with `{e:?}` restored in each |
+
+## Implementation review
+- implementation: approve-with-changes, then Delta approve-with-changes; release note and check row fixed (124k + 66k tokens).
+- backend, unix: approve (64k, 49k). lang:rust: approve-with-changes, two style lows fixed, Delta approve (60k + 14k).
 
 ## Handoff
 2026-12-30. Phase 1 is committed. relais run `run-663e040826786-e312` ended
