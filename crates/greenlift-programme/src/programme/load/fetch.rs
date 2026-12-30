@@ -127,9 +127,10 @@ pub(in crate::programme) fn telling_line(stderr: &str) -> Option<String> {
 /// backstop asks it to stop with SIGTERM, which git also cleans up after,
 /// and kills it when it did not stop within the grace period. A parent may
 /// signal greenlift's pid alone (`timeout --foreground`, a hook's limit that
-/// kills only its child). A command that deferred its signals
-/// ([`interrupt::defer`]: the drive, the tick) then stops git as the backstop
-/// does. Any other (`list`, `check`) dies, and its backstop with it: git runs
+/// sends SIGTERM to its child alone). A command that deferred its signals
+/// ([`interrupt::defer`]: the drive, the tick) then stops git as the
+/// backstop does; SIGKILL cannot be deferred, and leaves git running. Any
+/// other command (`list`, `check`) dies, and its backstop with it: git runs
 /// on, bounded only by the ssh and HTTP limits set here (about 5 s), and not
 /// at all over a local or `ext::` transport.
 ///
