@@ -2274,12 +2274,13 @@ mod tests {
         let own = shell_quote(&left_key.join(".git").display().to_string());
         assert!(
             why.contains(&format!(
-                "this origin; to see why (Ctrl-C if it hangs), run: git --git-dir={own} remote get-url origin"
+                "this origin; slow origin reads used up the time they share; \
+                 to see why (Ctrl-C if it hangs), run: git --git-dir={own} remote get-url origin"
             )),
             "{why}"
         );
         assert!(!why.contains("run again"), "{why}");
-        // Nothing timed out and another checkout is offered: say why.
+        // Nothing timed out and another checkout is offered: the same cause, for any not-read checkout.
         gate.inherit_unread(OriginsUnread {
             timed_out: Vec::new(),
             not_read: vec![PathBuf::from("/r/a"), left_key.clone()],

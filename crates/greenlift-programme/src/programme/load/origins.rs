@@ -162,7 +162,7 @@ pub(super) fn inherited_detail(gate: &Gate, key: &Path) -> Option<String> {
         if let Some(first) = inherited.timed_out.first() {
             let hung = target.unwrap_or(first);
             detail.push_str(&format!("; {} timed out", shown_path(hung)));
-        } else if target.is_some_and(|target| target != key) {
+        } else {
             detail.push_str("; slow origin reads used up the time they share");
         }
     }

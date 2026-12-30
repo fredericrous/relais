@@ -140,8 +140,7 @@ On the final code, rebased on main (urban-hound, PR #1662), 2026-12-30:
   children's message) outside these rules: it now picks through
   `command_target` (no command for an uncopyable path, no "run again"), and a
   checkout left unread says why: `<path> timed out` (escaped, even with no
-  command), else `slow origin reads used up the time they share` when another
-  checkout's command is offered; the Ctrl-C hint as elsewhere; `origin_read` reads its clock under the lock. Tests: a
+  command), else `slow origin reads used up the time they share`; the Ctrl-C hint as elsewhere; `origin_read` reads its clock under the lock. Tests: a
   control-character inherited path, and an inherited checkout past a spent wall.
 
 ## Code review
