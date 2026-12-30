@@ -13,6 +13,7 @@ use greenlift_core::procs::{Ended, ProcessEnd};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 /// The last path segment of a remote URL, without a trailing `.git`.
 pub(super) fn origin_name(url: &str) -> Option<&str> {
@@ -140,27 +141,38 @@ pub(super) fn timed_out_detail(gate: &Gate, key: &Path) -> Option<String> {
 }
 
 /// Why `key` is not read when the drive pass could not read it; `None` when
-/// the pass named no such checkout. The command shown reads a checkout that
-/// timed out: this one, else the first that did.
+/// the pass named no such checkout. The command shown reads this checkout when
+/// it timed out, else the one [`command_target`] picks from the pass's lists,
+/// which the drive line picks too; none when its path cannot be copied. A
+/// checkout left unread says why: which one timed out, escaped, else that slow
+/// reads used up the shared time.
 pub(super) fn inherited_detail(gate: &Gate, key: &Path) -> Option<String> {
     let inherited = gate.inherited_unread();
-    let shown = if inherited.timed_out.iter().any(|path| path == key) {
-        Some(key)
+    let own = inherited.timed_out.iter().find(|path| *path == key);
+    let target = if let Some(own) = own {
+        command_target(std::slice::from_ref(own), &[])
     } else if inherited.not_read.iter().any(|path| path == key) {
-        inherited.timed_out.first().map(PathBuf::as_path)
+        command_target(&inherited.timed_out, &inherited.not_read)
     } else {
         return None;
     };
-    let then = shown.map_or_else(
-        || "run again".to_string(),
-        |path| {
-            let git_dir = shell_quote(&path.join(".git").display().to_string());
-            format!("to see why, run: git --git-dir={git_dir} remote get-url origin")
-        },
-    );
-    Some(format!(
-        "not read: the drive pass could not read this origin; {then}"
-    ))
+    let mut detail = "not read: the drive pass could not read this origin".to_string();
+    if own.is_none() {
+        // With any timed out, the target comes from that group.
+        if let Some(first) = inherited.timed_out.first() {
+            let hung = target.unwrap_or(first);
+            detail.push_str(&format!("; {} timed out", shown_path(hung)));
+        } else {
+            detail.push_str("; slow origin reads used up the time they share");
+        }
+    }
+    if let Some(target) = target {
+        detail.push_str(&format!(
+            "; to see why (Ctrl-C if it hangs), run: {}",
+            origin_command(target)
+        ));
+    }
+    Some(detail)
 }
 
 /// `git remote get-url origin` in `checkout`, run to an exit. A checkout
@@ -227,25 +239,75 @@ fn ask_origin(
         Some(output) => Ok((output, cut_short.get())),
         None => Err(ProgrammeError::Git {
             repo: checkout.to_path_buf(),
-            detail: inherited_detail(gate, key).unwrap_or_else(|| spent_wall(gate)),
+            detail: inherited_detail(gate, key).unwrap_or_else(|| {
+                let unread = gate.origins_unread();
+                spent_wall(
+                    gate.origin_reads_wall(),
+                    &unread.timed_out,
+                    &unread.not_read,
+                )
+            }),
         }),
     }
 }
 
-/// Why a read did not start: the checkout that used up the shared wall
-/// first, with the command that shows why, else that slow reads did.
-fn spent_wall(gate: &Gate) -> String {
-    let wall = gate.origin_reads_wall().as_secs();
-    match gate.origins_unread().timed_out.first() {
+/// `path` for a message of one line: each control character is escaped, and
+/// every other character is printed as it is.
+pub fn shown_path(path: &Path) -> String {
+    let mut shown = String::new();
+    for c in path.display().to_string().chars() {
+        if c.is_control() {
+            shown.extend(c.escape_default());
+        } else {
+            shown.push(c);
+        }
+    }
+    shown
+}
+
+/// The checkout whose origin a message offers to read: the first timed-out one
+/// in path order, or the first not read when none timed out. A path whose
+/// command cannot be copied (a control character, or not UTF-8) is passed over.
+pub fn command_target<'a>(timed_out: &'a [PathBuf], not_read: &'a [PathBuf]) -> Option<&'a Path> {
+    let group = if timed_out.is_empty() {
+        not_read
+    } else {
+        timed_out
+    };
+    group.iter().map(PathBuf::as_path).find(|path| {
+        path.to_str()
+            .is_some_and(|text| !text.contains(char::is_control))
+    })
+}
+
+/// The command that shows why the origin of `checkout` was not read.
+pub fn origin_command(checkout: &Path) -> String {
+    let git_dir = shell_quote(&checkout.join(".git").display().to_string());
+    format!("git --git-dir={git_dir} remote get-url origin")
+}
+
+/// Why a read did not start: the shared wall was used up, by a checkout that
+/// timed out when there is one, else by slow reads; with the command that shows
+/// why, when a path allows one.
+fn spent_wall(wall: Duration, timed_out: &[PathBuf], not_read: &[PathBuf]) -> String {
+    let secs = wall.as_secs();
+    let target = command_target(timed_out, not_read);
+    let command = target
+        .map(|target| {
+            format!(
+                "; to see why (Ctrl-C if it hangs), run: {}",
+                origin_command(target)
+            )
+        })
+        .unwrap_or_default();
+    match timed_out.first() {
         Some(first) => format!(
-            "not read: the {wall} s the origin reads of one command share were used up, \
-             first by {}; to see why, run: git --git-dir={} remote get-url origin",
-            first.display(),
-            shell_quote(&first.join(".git").display().to_string())
+            "not read: the {secs} s the origin reads of one command share were used up; \
+             {} timed out{command}",
+            shown_path(target.unwrap_or(first))
         ),
         None => format!(
-            "not read: slow origin reads used up the {wall} s they share in one command; \
-             run again"
+            "not read: slow origin reads used up the {secs} s they share in one command{command}"
         ),
     }
 }
@@ -765,5 +827,77 @@ pub fn ticket_closed(
             Some(ticket) => Ok(ticket.status == super::super::model::Status::Closed),
             None => Err(format!("{looked}{path} does not parse")),
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn paths(names: &[&str]) -> Vec<PathBuf> {
+        names.iter().map(PathBuf::from).collect()
+    }
+
+    #[test]
+    fn only_control_characters_are_escaped_in_a_shown_path() {
+        assert_eq!(shown_path(Path::new("/r/a\nb\u{1b}c")), r"/r/a\nb\u{1b}c");
+        assert_eq!(shown_path(Path::new(r"/r/é '\")), r"/r/é '\");
+    }
+
+    #[test]
+    fn the_command_target_is_the_first_copyable_path_of_one_group() {
+        let timed_out = paths(&["/r/a\n", "/r/b", "/r/c"]);
+        let not_read = paths(&["/r/0"]);
+        assert_eq!(
+            command_target(&timed_out, &not_read),
+            Some(Path::new("/r/b"))
+        );
+        assert_eq!(command_target(&[], &not_read), Some(Path::new("/r/0")));
+        // A timed-out path with no command is not replaced by one not read.
+        assert_eq!(command_target(&paths(&["/r/a\n"]), &not_read), None);
+        assert_eq!(command_target(&[], &[]), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_path_that_is_not_utf_8_has_no_command() {
+        use std::os::unix::ffi::OsStrExt;
+        let odd = PathBuf::from(std::ffi::OsStr::from_bytes(b"/r/\xff"));
+        assert_eq!(command_target(&[odd], &[]), None);
+    }
+
+    #[test]
+    fn the_refused_read_names_what_used_the_wall_and_a_command_when_one_can_be_copied() {
+        let wall = Duration::from_secs(30);
+        // Built as production joins it: Windows adds a `\`, which gets quoted.
+        let command = |checkout: &str| {
+            let git_dir = shell_quote(&Path::new(checkout).join(".git").display().to_string());
+            format!("git --git-dir={git_dir} remote get-url origin")
+        };
+        assert_eq!(
+            spent_wall(wall, &paths(&["/r/h"]), &paths(&["/r/a"])),
+            format!(
+                "not read: the 30 s the origin reads of one command share were used up; \
+                 /r/h timed out; to see why (Ctrl-C if it hangs), run: {}",
+                command("/r/h")
+            )
+        );
+        assert_eq!(
+            spent_wall(wall, &[], &paths(&["/r/a"])),
+            format!(
+                "not read: slow origin reads used up the 30 s they share in one command; \
+                 to see why (Ctrl-C if it hangs), run: {}",
+                command("/r/a")
+            )
+        );
+        assert_eq!(
+            spent_wall(wall, &paths(&["/r/h\n\u{1b}"]), &paths(&["/r/a"])),
+            "not read: the 30 s the origin reads of one command share were used up; \
+             /r/h\\n\\u{1b} timed out"
+        );
+        assert_eq!(
+            spent_wall(wall, &[], &paths(&["/r/a\n"])),
+            "not read: slow origin reads used up the 30 s they share in one command"
+        );
     }
 }

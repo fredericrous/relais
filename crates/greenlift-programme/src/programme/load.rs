@@ -97,7 +97,7 @@ impl std::fmt::Display for ProgrammeError {
                 dir.display()
             ),
             Self::Git { repo, detail } => {
-                write!(f, "git failed in {}: {detail}", repo.display())
+                write!(f, "git failed in {}: {detail}", shown_path(repo))
             }
             Self::OutOfFiles {
                 repo,
@@ -2157,8 +2157,8 @@ mod tests {
         let error = read_origins(&pass, &second).map(drop).expect_err("spent");
         let first = canonical(&first.join("h"));
         let expected = format!(
-            "not read: the 1 s the origin reads of one command share were used up, first by {}; \
-             to see why, run: git --git-dir={}/.git remote get-url origin",
+            "not read: the 1 s the origin reads of one command share were used up; {} timed out; \
+             to see why (Ctrl-C if it hangs), run: git --git-dir={}/.git remote get-url origin",
             first.display(),
             first.display()
         );
@@ -2201,21 +2201,18 @@ mod tests {
     fn a_timeout_cut_short_by_the_shared_wall_is_listed_as_not_read() {
         let slow = greenlift_core::test_support::short_temp_dir("origins-short-a");
         checkout_at(&slow, "a", Some("git@host:o/a.git"));
-        // The healthy read takes 1.5 s of the 2 s wall.
-        let gate = probed(2, |repo, _| {
-            if repo.ends_with("a") {
-                std::thread::sleep(Duration::from_millis(1500));
-            }
-            Ok(None)
-        });
-        gate.set_origin_reads_wall(Duration::from_secs(2));
+        let gate = Gate::new(2);
         read_origins(&gate, &slow).expect("origins");
+        // As if the healthy read had taken 1.5 s of a 2 s wall.
+        gate.set_origin_reads_wall(Duration::from_secs(2));
+        gate.set_origin_reads_spent(Duration::from_millis(1500));
         let late = greenlift_core::test_support::short_temp_dir("origins-short-h");
         let hung = hung_checkout_at(&late, "h");
         read_origins(&gate, &late).map(drop).expect_err("it hangs");
         let unread = gate.origins_unread();
         assert_eq!(unread.timed_out, Vec::<PathBuf>::new());
         assert_eq!(unread.not_read, [canonical(&hung)]);
+        assert_eq!(gate.spawned(&["--git-dir=.git"]), 2);
     }
 
     #[cfg(unix)]
@@ -2235,8 +2232,8 @@ mod tests {
         });
         let why = checkout_named(&gate, &root, "a-origin").expect_err("unsure");
         let expected = format!(
-            "not read: the drive pass could not read this origin; to see why, run: \
-             git --git-dir={}/.git remote get-url origin",
+            "not read: the drive pass could not read this origin; to see why \
+             (Ctrl-C if it hangs), run: git --git-dir={}/.git remote get-url origin",
             hung.display()
         );
         assert!(why.contains(&expected), "{why}");
@@ -2261,15 +2258,82 @@ mod tests {
         });
         let why = checkout_named(&gate, &root, "b-origin").expect_err("unsure");
         assert!(
+            why.contains("this origin; /r/h timed out; to see why"),
+            "{why}"
+        );
+        assert!(
             why.contains(&format!("git --git-dir={shown} remote get-url origin")),
             "{why}"
         );
         gate.inherit_unread(OriginsUnread {
             timed_out: Vec::new(),
-            not_read: vec![left_key],
+            not_read: vec![left_key.clone()],
         });
         let why = checkout_named(&gate, &root, "b-origin").expect_err("unsure");
-        assert!(why.contains("this origin; run again"), "{why}");
+        // Nothing timed out: the first not read, as the drive line offers.
+        let own = shell_quote(&left_key.join(".git").display().to_string());
+        assert!(
+            why.contains(&format!(
+                "this origin; slow origin reads used up the time they share; \
+                 to see why (Ctrl-C if it hangs), run: git --git-dir={own} remote get-url origin"
+            )),
+            "{why}"
+        );
+        assert!(!why.contains("run again"), "{why}");
+        // Nothing timed out and another checkout is offered: the same cause, for any not-read checkout.
+        gate.inherit_unread(OriginsUnread {
+            timed_out: Vec::new(),
+            not_read: vec![PathBuf::from("/r/a"), left_key.clone()],
+        });
+        let why = checkout_named(&gate, &root, "b-origin").expect_err("unsure");
+        assert!(
+            why.contains("this origin; slow origin reads used up the time they share; to see why"),
+            "{why}"
+        );
+        // A timed-out path that cannot be copied: escaped, one line, no command.
+        gate.inherit_unread(OriginsUnread {
+            timed_out: vec![PathBuf::from("/r/h\n\u{1b}")],
+            not_read: vec![left_key.clone()],
+        });
+        let why = checkout_named(&gate, &root, "b-origin").expect_err("unsure");
+        assert!(
+            why.ends_with("could not read this origin; /r/h\\n\\u{1b} timed out"),
+            "{why}"
+        );
+        assert!(!why.contains('\n') && !why.contains('\u{1b}'), "{why}");
+        assert_eq!(gate.spawned(&["--git-dir=.git"]), 0);
+    }
+
+    #[test]
+    fn the_git_error_prefix_escapes_control_characters() {
+        let error = ProgrammeError::Git {
+            repo: PathBuf::from("/r/a\n\u{1b}"),
+            detail: "x".into(),
+        };
+        assert_eq!(error.to_string(), r"git failed in /r/a\n\u{1b}: x");
+    }
+
+    /// The inherited text, not the spent-wall one, once this gate's own wall
+    /// is used up; the inherited checkout joins neither of its sets.
+    #[test]
+    fn an_inherited_checkout_past_the_spent_wall_keeps_the_inherited_text() {
+        let root = greenlift_core::test_support::short_temp_dir("origins-inh-spent");
+        let left = checkout_at(&root, "b", Some("git@host:o/b-origin.git"));
+        let left_key = std::fs::canonicalize(&left).expect("canonical");
+        let gate = Gate::new(2);
+        gate.set_origin_reads_wall(Duration::from_secs(2));
+        gate.set_origin_reads_spent(Duration::from_secs(2));
+        gate.inherit_unread(OriginsUnread {
+            timed_out: vec![left_key],
+            not_read: Vec::new(),
+        });
+        let why = checkout_named(&gate, &root, "b-origin").expect_err("unsure");
+        assert!(
+            why.contains("the drive pass could not read this origin"),
+            "{why}"
+        );
+        assert!(!why.contains("used up"), "{why}");
+        assert_eq!(gate.origins_unread(), OriginsUnread::default());
         assert_eq!(gate.spawned(&["--git-dir=.git"]), 0);
     }
 

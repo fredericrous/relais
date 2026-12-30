@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenlift"]
 +++
@@ -34,3 +34,22 @@ Low findings left unfixed by the plan review and code review of fresh-apple (gre
 
 A merged change in greenlift in which each listed point is fixed or has a test, with the
 programme test suite and clippy clean.
+
+## Resolution
+
+gist: refused-read and drive line name one command; paths escaped; busy time and Drop tested
+
+Each of the eight points is fixed or tested, by plan
+`docs/plans/2026-12-29-origin-read-review-nits.md`:
+
+- The refused read names the checkout that timed out ("first by" is dropped:
+  path order is not time order).
+- Both messages pick the command the same way: the first timed-out path, else
+  the first not read, passing over a path whose command cannot be copied.
+- Control characters in listed paths are escaped (`shown_path`), in the drive
+  line, the refused read and the `git failed in` prefix.
+- `OriginsSaid::drop` writes with `writeln!` and ignores the error; a test
+  drops it on an early `?` return and over a failing writer.
+- The busy-time counting moved into `OriginReads::start`/`end`, with unit tests
+  on chosen instants; the under-half-wall test asserts two spawns.
+- The old plan's quoted texts are updated.
