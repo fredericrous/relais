@@ -157,6 +157,9 @@ source; each unit test must fail with its call site put back to `run`.
 - lang:rust: approve-with-changes; the ship step matches `Interrupted`;
   deliberate: the unreachable `MergeAfter` arm and the `keep_all` closure stay.
 - tui: approve-with-changes; "wall" gone from the release note.
+- Delta on a1fa66e93f: backend, lang:rust, unix and tui approve;
+  implementation-review approve-with-changes, with one blocker: `read_code`
+  took a `bool`. It now takes `Option<Interrupt>`. `make check` still to run.
 
 ## Outcome
 Implemented, 2026-12-30, by relais run `run-663d5bdce21b5-10474`. It ended
@@ -173,5 +176,11 @@ candidate was applied and verified by hand. Observed:
   ignored-SIGTERM one.
 - Each stub-runner test turns red, alone, with its own call site back on `run`.
 - The existing signal, ship and push tests (24 run) still pass.
+- After the review fixes: clippy on the three crates, all targets, exits 0;
+  `programme_drive` 109 passed, `programme_stranded` 18 passed, and the
+  `read_code` unit test passed.
+- The ignored-SIGTERM test allows 10 s, not the 2 s of Verification: a loaded
+  host needs the room, and the child sleeps 30 s.
+- Not run: `make check` and the full suite.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=7111c4274df9 -->

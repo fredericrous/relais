@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
+use greenlift_core::procs::interrupt::Interrupt;
 use greenlift_core::procs::{interrupt, run_read_with_timeout, run_with_timeout, Ended};
 use serde_json::json;
 
@@ -151,7 +152,7 @@ fn read_process(
     command.args(args).current_dir(cwd);
     let end = run_read_with_timeout(command, wall, interrupt::flag())
         .map_err(|e| ReadFailure::Failed(format!("{e:?}")))?;
-    let code = read_code(end.ended, interrupt::pending().is_some())?;
+    let code = read_code(end.ended, interrupt::pending())?;
     Ok(Out {
         code,
         stdout: end.stdout,
@@ -162,15 +163,17 @@ fn read_process(
 /// The exit code of a read that `ended` so. With a signal `pending`, anything
 /// but success is the signal's doing: one sent to the whole process group or
 /// cgroup ends the child before the cancel does.
-fn read_code(ended: Ended, pending: bool) -> Result<i32, ReadFailure> {
-    match ended {
-        Ended::Exited(0) => Ok(0),
-        Ended::Cancelled => Err(ReadFailure::Interrupted),
-        Ended::Exited(_) | Ended::TimedOut | Ended::Signalled if pending => {
+fn read_code(ended: Ended, pending: Option<Interrupt>) -> Result<i32, ReadFailure> {
+    match (ended, pending) {
+        (Ended::Exited(0), _) => Ok(0),
+        (Ended::Cancelled, _)
+        | (Ended::Exited(_) | Ended::TimedOut | Ended::Signalled, Some(_)) => {
             Err(ReadFailure::Interrupted)
         }
-        Ended::Exited(code) => Ok(code),
-        other @ (Ended::TimedOut | Ended::Signalled) => Err(ReadFailure::Failed(other.describe())),
+        (Ended::Exited(code), None) => Ok(code),
+        (other @ (Ended::TimedOut | Ended::Signalled), None) => {
+            Err(ReadFailure::Failed(other.describe()))
+        }
     }
 }
 
@@ -781,11 +784,12 @@ mod tests {
     #[test]
     fn a_read_that_a_group_wide_signal_ended_is_interrupted_and_not_failed() {
         for ended in [Ended::Signalled, Ended::Exited(130), Ended::Cancelled] {
-            assert_eq!(read_code(ended, true), Err(ReadFailure::Interrupted));
+            let read = read_code(ended, Some(Interrupt::Term));
+            assert_eq!(read, Err(ReadFailure::Interrupted));
         }
-        assert_eq!(read_code(Ended::Exited(0), true), Ok(0));
-        assert_eq!(read_code(Ended::Exited(1), false), Ok(1));
-        let died = read_code(Ended::Signalled, false);
+        assert_eq!(read_code(Ended::Exited(0), Some(Interrupt::Int)), Ok(0));
+        assert_eq!(read_code(Ended::Exited(1), None), Ok(1));
+        let died = read_code(Ended::Signalled, None);
         assert!(matches!(died, Err(ReadFailure::Failed(_))), "{died:?}");
     }
 
