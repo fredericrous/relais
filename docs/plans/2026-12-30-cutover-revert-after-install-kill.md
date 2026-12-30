@@ -105,11 +105,19 @@ A new test class `KilledInTheInstall` in the suite, run by CI's existing
 
 ## Verification
 
-- `python3 scripts/test_greenlift_cutover.py` passes.
-- Mutation check by hand, one at a time, each run then reverted: without the
-  killed-inside-the-install branch of `revert`, both cases fail (outcome is not
-  `reverted`); without the `is_our_stop` term in `lift`, the foreign-stop case
-  fails (an `orchestrator start` call is logged).
+- `python3 scripts/test_greenlift_cutover.py`: observed `Ran 24 tests`, `OK`
+  (both new tests included); also `OK` with `TMPDIR='/tmp/hazy a*b'`, and the
+  new class `OK` with its fakes run by `/bin/dash`.
+- Mutations of `scripts/greenlift-cutover.py`, one at a time, each reverted
+  after its run; observed:
+  - without the killed-inside-the-install branch of `revert`: the foreign case
+    fails the settings.json equality (the old install's settings kept), the own
+    case fails `3 != 1` (`revert_failed`: the fake `orchestrator start` refuses);
+  - without the `is_our_stop` term in `lift`: the foreign case fails
+    (`['relais orchestrator start'] is not false`);
+  - a lift right after `migrate --revert`: the own case fails `3 != 1`;
+  - settings restored before the old plugin's install: the foreign case fails
+    the settings.json equality, the own case `3 != 1`.
 
 ## Full reviews (reference)
 
