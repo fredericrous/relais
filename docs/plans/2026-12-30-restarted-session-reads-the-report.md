@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/twin-thorn-a-ticket-held-with-only-finishing-steps-left-res
 repos: [relais]
 adrs: [ADR-0026]
@@ -120,9 +120,16 @@ With no earlier answer the brief says nothing, as today.
 
 The gates also ran: fmt, clippy on the three crates, their unit tests, and the
 full `greenlift` suite before the review fixes; the tests the table names ran
-again on the final code. Five interrupt tests failed in
+again on the final code. After the last rebase the binary's 767 unit tests and
+all 117 of `programme_drive.rs` pass. Five interrupt tests failed in
 that suite only because it ran detached, where SIGINT is ignored; they pass in
 the foreground.
+
+## Implementation review
+
+- implementation-review (opus): approve after two Deltas; round 1's 4 findings and the Delta's 4 fixed (last round 35k, 17 s).
+- backend (sonnet): approve; 2 findings fixed: a done step is no longer held, "known secret shapes" (22k, 12 s).
+- lang:rust (sonnet): approve; 5 findings fixed: private fields behind one constructor, `FnOnce` (20k, 14 s).
 
 ## Full reviews (reference)
 
