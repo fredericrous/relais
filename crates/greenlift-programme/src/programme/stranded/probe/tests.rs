@@ -104,6 +104,8 @@ struct Stub {
     ci_stderr: &'static str,
     /// `gh pr view` exits 1 saying this.
     view_error: Option<&'static str>,
+    /// A signal ends the `gh pr view ... --json state` read.
+    state_view_interrupted: bool,
     merged_state: &'static str,
     tree: String,
     calls: RefCell<Vec<String>>,
@@ -156,6 +158,24 @@ impl Runner for Stub {
             "greenbelay" => answer(0, format!("{}\n", self.tree)),
             other => Err(format!("unexpected {other}")),
         }
+    }
+
+    fn read(
+        &self,
+        program: &str,
+        args: &[&str],
+        cwd: &Path,
+        wall: Duration,
+    ) -> Result<Out, ReadFailure> {
+        if self.state_view_interrupted
+            && program == "gh"
+            && args.starts_with(&["pr", "view"])
+            && args.ends_with(&["--json", "state"])
+        {
+            return Err(ReadFailure::Interrupted);
+        }
+        self.run(program, args, cwd, wall)
+            .map_err(ReadFailure::Failed)
     }
 }
 
@@ -725,4 +745,17 @@ fn a_failed_merge_after_read_of_a_holder_names_both_pull_requests() {
         causes_of(&probed, "small"),
         ["merge-after acme/other#7 of #2: gh pr view: exit 1: not found here"]
     );
+}
+
+#[test]
+fn a_cut_merge_after_read_says_interrupted_alone() {
+    let world = World::new();
+    let head = world.pushed("x", "x.txt");
+    let stub = Stub {
+        gh_list: gh_list(&[gh_pr(1, "OPEN", "x", &head, "merge-after: other#7")]),
+        state_view_interrupted: true,
+        ..stub()
+    };
+    let probed = gone(&world, &stub, &["x"]);
+    assert_eq!(causes_of(&probed, "x"), ["interrupted"]);
 }

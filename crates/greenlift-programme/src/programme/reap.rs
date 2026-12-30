@@ -45,12 +45,15 @@ pub struct Out {
 pub enum ReadFailure {
     /// A deferred signal ended it: nothing is known and nothing failed.
     Interrupted,
-    /// A spawn failure or a timeout.
+    /// A spawn or wait failure, lost output, a timeout, or a death by a
+    /// signal nobody deferred.
     Failed(String),
 }
 
-/// Runs one external command with a wall timeout; `Err` is a spawn failure
-/// or a timeout.
+/// Runs one external command with a wall timeout; `Err` is a spawn or wait
+/// failure, lost output, a timeout, or a death by a signal nobody deferred.
+/// For [`Runner::run`] on [`RealProbes`] it is also a run a deferred signal
+/// cancelled.
 pub trait Runner {
     fn run(&self, program: &str, args: &[&str], cwd: &Path, wall: Duration) -> Result<Out, String>;
 
@@ -131,7 +134,7 @@ fn run_process(
     if let Some((key, value)) = variable {
         command.env(key, value);
     }
-    let end = run_with_timeout(command, wall, None, cancel).map_err(|e| format!("{e:?}"))?;
+    let end = run_with_timeout(command, wall, None, cancel).map_err(|e| e.to_string())?;
     match end.ended {
         Ended::Exited(code) => Ok(Out {
             code,
@@ -151,7 +154,7 @@ fn read_process(
     let mut command = std::process::Command::new(program);
     command.args(args).current_dir(cwd);
     let end = run_read_with_timeout(command, wall, interrupt::flag())
-        .map_err(|e| ReadFailure::Failed(format!("{e:?}")))?;
+        .map_err(|e| ReadFailure::Failed(e.to_string()))?;
     let code = read_code(end.ended, interrupt::pending())?;
     Ok(Out {
         code,
@@ -787,6 +790,21 @@ pub(crate) fn remove_recorded(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_program_that_cannot_start_is_said_as_a_sentence() {
+        use super::{ReadFailure, Real, Runner};
+
+        let missing = "greenlift-no-such-program";
+        let cwd = std::env::temp_dir();
+        let wall = std::time::Duration::from_secs(5);
+        let run = Real.run(missing, &[], &cwd, wall).err().expect("no run");
+        assert!(run.starts_with("spawn: "), "{run}");
+        match Real.read(missing, &[], &cwd, wall).err().expect("no read") {
+            ReadFailure::Failed(why) => assert!(why.starts_with("spawn: "), "{why}"),
+            ReadFailure::Interrupted => panic!("no signal was sent"),
+        }
+    }
+
     use super::*;
 
     #[test]

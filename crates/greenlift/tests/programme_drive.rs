@@ -6117,6 +6117,22 @@ fn a_signal_during_a_hung_ship_read_defers(read: ShipRead, signal: libc::c_int, 
         ShipRead::PullView => "sig-ship-view",
         ShipRead::ForgejoPull => "sig-ship-curl",
     });
+    std::fs::write(world.out.join("ship-exit"), "11").expect("exit");
+    world.start_in_cluster();
+    // One ask that waits, then aged past the 2 h limit.
+    world.pass();
+    let path = world.store_path();
+    let mut store = store_of(path.parent().expect("programme dir"));
+    let ships = store["cluster"]["ships"].as_object_mut().expect("ships");
+    assert_eq!(ships.len(), 1, "one ask is recorded");
+    let mut first_asked = 0;
+    for memo in ships.values_mut() {
+        first_asked = memo["first_asked"].as_i64().expect("first") - 2 * 3600 - 1;
+        memo["first_asked"] = first_asked.into();
+        memo["last_asked"] = 0.into();
+    }
+    std::fs::write(&path, store.to_string()).expect("store");
+    std::fs::remove_file(world.out.join("ships")).expect("ships");
     if matches!(read, ShipRead::ForgejoPull) {
         git(
             &world.repo(),
@@ -6127,23 +6143,6 @@ fn a_signal_during_a_hung_ship_read_defers(read: ShipRead, signal: libc::c_int, 
                 "git@git.example.org:acme/alpha.git",
             ],
         );
-    }
-    std::fs::write(world.out.join("ship-exit"), "11").expect("exit");
-    world.start_in_cluster();
-    let overdue = matches!(read, ShipRead::OriginUrl);
-    if overdue {
-        // One ask that waits, then aged past the 2 h limit.
-        world.pass();
-        let path = world.store_path();
-        let mut store = store_of(path.parent().expect("programme dir"));
-        let ships = store["cluster"]["ships"].as_object_mut().expect("ships");
-        for memo in ships.values_mut() {
-            let first = memo["first_asked"].as_i64().expect("first");
-            memo["first_asked"] = (first - 2 * 3600 - 1).into();
-            memo["last_asked"] = 0.into();
-        }
-        std::fs::write(&path, store.to_string()).expect("store");
-        std::fs::remove_file(world.out.join("ships")).expect("ships");
     }
     let mut asked = String::new();
     match read {
@@ -6172,11 +6171,10 @@ fn a_signal_during_a_hung_ship_read_defers(read: ShipRead, signal: libc::c_int, 
     );
     assert!(!said.contains("not shipped"), "{said}");
     let store = store_of(world.store_path().parent().expect("programme dir"));
-    for memo in store["cluster"]["ships"]
-        .as_object()
-        .expect("ships")
-        .values()
-    {
+    let ships = store["cluster"]["ships"].as_object().expect("ships");
+    assert_eq!(ships.len(), 1, "{store}");
+    for memo in ships.values() {
+        assert_eq!(memo["first_asked"].as_i64(), Some(first_asked), "{store}");
         assert!(memo["outcome"].is_null(), "{store}");
     }
     assert_eq!(world.said("ships"), "", "{said}");

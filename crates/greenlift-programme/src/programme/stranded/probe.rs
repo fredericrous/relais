@@ -526,11 +526,15 @@ impl Listing<'_> {
     fn merged(&self, name: &PrName, candidate: Option<u64>) -> Result<bool, ForgeError> {
         self.forge
             .merged(name.repo.as_deref(), name.number)
-            .map_err(|cause| ForgeError::MergeAfter {
-                repo: self.forge.repository_of(name.repo.as_deref()),
-                number: name.number,
-                candidate,
-                cause: Box::new(cause),
+            .map_err(|cause| match cause {
+                // Nothing failed, so there is no read to name.
+                ForgeError::Interrupted => ForgeError::Interrupted,
+                cause => ForgeError::MergeAfter {
+                    repo: self.forge.repository_of(name.repo.as_deref()),
+                    number: name.number,
+                    candidate,
+                    cause: Box::new(cause),
+                },
             })
     }
 
