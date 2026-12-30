@@ -50,7 +50,7 @@ gist: run end to end on the deployed primary, the takeover missed every ticket w
 | old node's pass | SIGTERM once to each of two sessions; the one with a terminal is warned |
 | old node's next pass | both `DONE` reports refused; their unpushed commits are not on origin |
 | new sessions' `lease-fence` | exit 0 |
-| 63d7d3d99f | no `lease-fence` command (exit 2) and no takeover |
+| 63d7d3d99f | no `lease-fence` command (exit 2); after the lapse its peer's `--dry-run` names no takeover |
 
 - **Two defects, both fixed here.** A pushed branch puts a ticket in flight, so
   `programme frontier` does not list it and the takeover, which read only that
