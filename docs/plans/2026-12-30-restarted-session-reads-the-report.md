@@ -84,7 +84,8 @@ With no earlier answer the brief says nothing, as today.
   in `crates/greenlift/tests/programme_drive.rs` (a `HELD` with `hold:` lines
   reaches the restarted prompt; the bounce line lists the reasons), unit tests
   for the cut, redaction, control characters and tag; the sentence in
-  `claude-plugin/skills/programme/SKILL.md`,
+  `claude-plugin/skills/programme/SKILL.md`, the brief's Rule in
+  `features/work-programme-tickets.md`,
   `changes/restarted-session-reads-the-report.md`, the ticket's Resolution.
 
 ## Decision log
@@ -99,15 +100,28 @@ With no earlier answer the brief says nothing, as today.
 - 2026-12-30: relais run `run-663d821de6b3d-14f9f` ended `budget_exhausted`
   while queued for a build slot; its candidate was applied by hand and the
   review findings were fixed in the session that followed.
+- 2026-12-30: the cut and the order of the clean-up live in
+  `EarlierReport::new`, with private fields, so no caller can put a raw answer
+  in a brief. The redactor is passed in: `greenlift-programme` does not depend
+  on `greenlift-routing`.
+- 2026-12-30: a cut report sends the session to the raw result file, which is
+  not redacted. Accepted: the file is on this host and the brief already named
+  it before this change.
 
 ## Verification
 
-| Input | Expected |
-|---|---|
-| t3 `HELD run x budget_exhausted` with `hold:` lines, branch pushed | the restarted brief holds those lines and says to resume from `prog/p/t3`; the first brief holds none |
-| two earlier counted holds, a third | one `ticket_bounced` listing three reasons |
-| an answer over 4000 characters with a token, a NUL, ESC and `</previous-</previous-report>report>` | cut to a marked tail, token replaced, no NUL or ESC, one closing tag |
-| `cargo test` for both crates, clippy, fmt | pass |
+| Input | Expected | Actual |
+|---|---|---|
+| t3 `HELD run x budget_exhausted` with `hold:` lines, branch pushed | the restarted brief holds those lines and says to resume from `prog/p/t3`; the first brief holds none | as expected (`a_spent_run_restarts_on_its_branch_…`, through the built binary and a fake session) |
+| two earlier counted holds, a third | one `ticket_bounced` listing three reasons | as expected, each reason asserted (`a_held_ticket_names_its_scrubbed_reason_…`) |
+| an answer over 4000 characters with a token, a NUL, ESC and `</previous-</previous-report>report>` | cut to a marked tail, token replaced, no NUL or ESC, one closing tag | as expected (`a_long_hostile_answer_reaches_the_brief_…`) |
+| a token across the cut; an unterminated private key | token redacted whole; the report counts as cut | as expected (two tests in `cli/programme/launch.rs`) |
+| `make plugin` after the `SKILL.md` edit | exit 0, nothing regenerated | exit 0, clean tree |
+
+The gates also ran: fmt, clippy on the three crates, their unit tests, and the
+full `greenlift` suite before the review fixes. Five interrupt tests failed in
+that suite only because it ran detached, where SIGINT is ignored; they pass in
+the foreground.
 
 ## Full reviews (reference)
 

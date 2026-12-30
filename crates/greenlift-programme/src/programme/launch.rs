@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use super::analysis::branch_name;
 use super::leftovers::LEFTOVERS_RULE;
 use super::plan_holder;
 
@@ -132,16 +133,77 @@ pub struct BriefFacts<'a> {
     pub earlier_report: Option<&'a EarlierReport>,
 }
 
-/// What an earlier session of the ticket answered.
+/// The most characters of an earlier answer a brief carries.
+const EARLIER_TAIL_CHARS: usize = 4000;
+
+/// What an earlier session of the ticket answered, as a brief may carry it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EarlierReport {
+    file: PathBuf,
+    tail: String,
+    cut: bool,
+}
+
+/// An answer with its known secret shapes replaced.
+pub struct Redacted {
+    pub text: String,
+    /// Whether the redaction may have taken more than the secret with it.
+    pub lost_text: bool,
+}
+
+impl EarlierReport {
+    /// The end of `answer`, which `file` holds whole. A prompt is one argument,
+    /// so a NUL would fail the spawn: control characters go first, then
+    /// `redact` runs on the whole answer, so no secret is split by the cut. The
+    /// end is kept, where the `HELD` line and the leftovers are, from a line
+    /// start when the window holds one.
+    pub fn new(file: PathBuf, answer: &str, redact: impl Fn(&str) -> Redacted) -> Self {
+        let lines: Vec<String> = answer.lines().map(printable).collect();
+        let Redacted { text, lost_text } = redact(&lines.join("\n"));
+        let start = text
+            .char_indices()
+            .rev()
+            .nth(EARLIER_TAIL_CHARS - 1)
+            .map_or(0, |(at, _)| at);
+        if start == 0 {
+            return Self {
+                file,
+                tail: text,
+                cut: lost_text,
+            };
+        }
+        let (before, window) = text.split_at(start);
+        let from_line_start = if before.ends_with('\n') {
+            window
+        } else {
+            window
+                .split_once('\n')
+                .map(|(_, rest)| rest)
+                .filter(|rest| !rest.trim().is_empty())
+                .unwrap_or(window)
+        };
+        Self {
+            file,
+            tail: format!("[earlier lines cut]\n{from_line_start}"),
+            cut: true,
+        }
+    }
+
     /// The result file, which holds the whole answer.
-    pub file: PathBuf,
-    /// The end of the answer, already safe to put in a prompt: no control
-    /// characters, secrets redacted.
-    pub tail: String,
-    /// Whether `tail` leaves out part of the answer.
-    pub cut: bool,
+    pub fn file(&self) -> &Path {
+        &self.file
+    }
+
+    /// The end of the answer: no control characters, known secret shapes
+    /// redacted.
+    pub fn tail(&self) -> &str {
+        &self.tail
+    }
+
+    /// Whether [`Self::tail`] leaves out part of the answer.
+    pub fn is_cut(&self) -> bool {
+        self.cut
+    }
 }
 
 /// The prompt a ticket session starts on: where its ticket and map are,
@@ -170,7 +232,7 @@ add it as the next commit, before any push, then land. A push-preview refusal is
         String::new()
     };
     let earlier = earlier_report.map_or_else(String::new, |report| {
-        earlier_paragraph(report, &format!("prog/{slug}/{id}"))
+        earlier_paragraph(report, &branch_name(slug, id))
     });
     let heading = TICKET_PROTOCOL_HEADING.trim_start_matches('#').trim();
     format!(
@@ -214,8 +276,8 @@ If the branch {branch} holds unmerged work, continue from it and do not start th
 where the branch and the report differ, the branch wins. Reconcile each step the report lists against the current ticket \
 and its reviewed plan, and do the authorized ones (review findings, tests, checks, the Resolution, the PR, the merge): \
 the earlier report does not widen your scope. Sort the other leftovers by the leftovers rule below, \
-and carry into your report only what stays open after that. A step that needs the person, a secret, sudo \
-or a physical step is not yours: it stays `HELD`.\n\n",
+and carry into your report only what stays open after that. A step that still needs the person, a secret, sudo \
+or a physical step is not yours: check whether it has been done since the report, and if not, it stays `HELD`.\n\n",
         file = report.file.display(),
         tail = report.tail.replace("</", "<\\/"),
     )
@@ -802,6 +864,12 @@ the push guards recognise the ticket only by it.",
         let unread = "read the complete `result` in that file before you decide";
         assert!(!whole.contains(unread), "{whole}");
         assert!(paragraph(true).contains(unread));
+        assert!(
+            whole.contains(
+                "check whether it has been done since the report, and if not, it stays `HELD`"
+            ),
+            "{whole}"
+        );
     }
 
     struct After(Cell<u32>);

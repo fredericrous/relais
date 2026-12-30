@@ -55,7 +55,7 @@ Plan: `docs/plans/2026-12-30-restarted-session-reads-the-report.md`.
 
 1. **What a restart carries.** The brief holds the last 4000 characters of the
    earlier answer (its `HELD` line, so the run that stopped, and its `hold:`
-   lines), with control characters dropped, secrets and full shas redacted and
+   lines), with control characters dropped, known secret shapes and full shas redacted and
    no way to close the tag around it. It names the result file for the whole
    answer, says to resume from the `prog/` branch and to finish the ticket's own
    steps. A cluster actor cannot read this host's files and gets none of it.

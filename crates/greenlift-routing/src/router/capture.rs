@@ -110,6 +110,10 @@ const KEY_PREFIXES: [&str; 17] = [
 const KEY_BODY_MIN: usize = 8;
 const RUN_MIN: usize = 40;
 
+/// What [`redact`] writes for a private-key block. An unterminated block takes
+/// the rest of the text with it.
+pub const PRIVATE_KEY_MARKER: &str = "[REDACTED:private-key]";
+
 /// The text with the known secret shapes replaced, and how many were:
 /// private-key blocks, bearer tokens, provider API keys (`sk-`, `ghp_`,
 /// `xox…-` and kin) and base64 or hex runs of 40 characters or more.
@@ -139,7 +143,7 @@ fn redact_private_keys(text: &str) -> (String, usize) {
             continue;
         }
         out.push_str(&rest[..start]);
-        out.push_str("[REDACTED:private-key]");
+        out.push_str(PRIVATE_KEY_MARKER);
         count += 1;
         let body = &after[header_end.unwrap_or(0)..];
         rest = match body.find("-----END ") {
