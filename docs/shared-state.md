@@ -253,15 +253,18 @@ Diagnostics go to stderr, so `--format json` stays one document.
   nobody holds, or whose hold lapsed, is claimed for the session and written. A
   row another holder (a session, or a `task:<scope>`) has a live hold on is
   said, `lease lost <slug> <id>: the row names <session>; two sessions may be
-  on it` (the tick once per ticket and holder); the renewal itself stops no process;
+  on it` (the tick and a drive run by hand each say it, with its `next:` line,
+  once per ticket, holder and named node); the renewal itself stops no process;
   the **Fence** below says which lost sessions are sent SIGTERM and which are
   only warned. A
   row that names a session another node launched
   is said the same way, held or not, and the pass gives back any hold it resumed
   there; `greenlift programme holders` may list nothing for the ticket when that
   session holds no lease, so the `next:` line names the node to drive the map on
-  instead. A tick that lost the ticket before its rows named the node says the
-  notice once more, with the node. A session holding no lease on such a row is
+  instead. A drive that lost the ticket before its rows named the node says the
+  notice once more, with the node. A drive run by hand keeps its own record, so
+  it still shows, once, a line the tick already printed, and the tick does not
+  repeat a line a hand drive showed. A renewed or claimed lease forgets both. A session holding no lease on such a row is
   said lost without a claim, so its node's later passes never hold the row while the
   session it names renews. A paused map
   renews nothing. A later pass gives back the hold of an ended session, with or
@@ -334,7 +337,10 @@ Diagnostics go to stderr, so `--format json` stays one document.
     <session> (pid <pid>); <node> holds the ticket`. One with, or maybe with, a
     terminal is only warned (`... has or may have a terminal; it was not
     stopped`, then `next: end that session; <node> holds the ticket`); one whose
-    marker cannot be written is not signalled;
+    marker cannot be written is not signalled. `could not stop` and `fence marker
+    could not be written` are retried each pass but said once per holder and named
+    node. A session whose fence marker is there (stopped, already ended, or not
+    this user's to signal) is not said again, by a drive run by hand either;
   - the plugin's `tool.call` hook, in a session `programme launch` started,
     runs `greenlift native lease-fence` when 30 minutes of wall clock have passed
     since the last confirmed renewal. It denies the call on exit 26 (lost) and,
@@ -344,9 +350,10 @@ Diagnostics go to stderr, so `--format json` stays one document.
   - the report of a fenced session, or of one whose row names another node's
     session, makes no event, and its branch is not pushed: `report of <session>
     refused: <id> is on <node>; its commits stay unpushed on local branch
-    prog/<slug>/<id>`. The tick says it once per session, and once more when
-    another node is first named; a drive run by hand says it each time. The
-    stranded pass holds that branch too;
+    prog/<slug>/<id>`. The tick and a drive run by hand each say it once per
+    session, and once more when another node is first named; a drive run by hand
+    still shows, once, a line the tick already printed, and the tick does not
+    repeat a line a hand drive showed. The stranded pass holds that branch too;
   - no step force-pushes a `prog/` branch: under a shared primary the stranded
     pass does not rebase one and holds it for its next session (`a prog/ branch
     is never force-pushed; its next session merges the base into it`).

@@ -40,7 +40,9 @@ pub(super) const SHARED_CALL_DEADLINE: Duration = Duration::from_secs(5);
 /// The marker of an outage already recorded, beside `load_shut`.
 const OUTAGE_MARKER: &str = "primary_unread";
 
-/// Who runs the command: the tick says a thing once, a person every time.
+/// Who runs the command. Each is told a refused report and a lost lease once,
+/// by its own markers, so a person still hears what only the tick printed. An
+/// unread primary the tick says once per outage, a hand drive every time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RunBy {
     Tick,
@@ -796,15 +798,36 @@ impl Pass<'_> {
             .then(|| record.map(|record| record.node.clone()))
     }
 
+    /// Where the tick and where a hand drive record that they said `name`.
+    fn tick_and_hand_markers(&self, name: &str) -> [PathBuf; 2] {
+        [
+            self.own_dir.join(name),
+            self.own_dir.join(format!("{name}.hand")),
+        ]
+    }
+
+    /// The markers of a line said once: this run reads the first and, on
+    /// saying the line, writes all. A hand drive writes the tick's `<name>`
+    /// too, so the tick does not repeat it.
+    fn said_markers(&self, name: &str) -> Vec<PathBuf> {
+        let [tick, hand] = self.tick_and_hand_markers(name);
+        match self.fleet.setup.by {
+            RunBy::Tick => vec![tick],
+            RunBy::Hand => vec![hand, tick],
+        }
+    }
+
     /// Says a refused report: no event is made of it and its branch is not
-    /// pushed. The tick says it once per session, and once more when another
-    /// node is first named; a hand drive and a dry run always say it.
+    /// pushed. The tick and a hand drive each say it once per session, and
+    /// once more when another node is first named ([`Pass::said_markers`]);
+    /// a dry run always says it.
     pub(super) fn say_refused(&mut self, id: &str, session: &str, node: Option<&str>) {
         // The other node the line names; empty in the marker when it names none.
         let other = node.filter(|node| *node != self.fleet.setup.node);
-        let marker = self.own_dir.join(format!("refused-{session}"));
+        let markers = self.said_markers(&format!("refused-{session}"));
+        let marker = &markers[0];
         // One that cannot be read is warned about and left as it is.
-        let (seen, unread) = match std::fs::read_to_string(&marker) {
+        let (seen, unread) = match std::fs::read_to_string(marker) {
             Ok(seen) => (Some(seen), None),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => (None, None),
             Err(error) => (None, Some(error)),
@@ -812,7 +835,7 @@ impl Pass<'_> {
         let said = seen
             .as_deref()
             .is_some_and(|seen| !seen.is_empty() || other.is_none());
-        if self.fleet.setup.by == RunBy::Tick && !self.dry_run && said {
+        if !self.dry_run && said {
             return;
         }
         let slug = self.slug;
@@ -831,24 +854,38 @@ impl Pass<'_> {
             self.warn(format!("could not read {}: {error}", marker.display()));
             return;
         }
-        // A line naming no other node never empties a marker that names one.
-        if self.dry_run || (other.is_none() && seen.is_some()) {
+        if self.dry_run {
             return;
         }
         // Written whole or not at all, as the fence marker is.
         let partial = self.own_dir.join(format!(".refused-{session}.partial"));
-        let kept = std::fs::create_dir_all(&self.own_dir)
-            .and_then(|()| std::fs::write(&partial, other.unwrap_or_default()))
-            .and_then(|()| std::fs::rename(&partial, &marker));
-        if let Err(error) = kept {
-            self.warn(format!("could not write {}: {error}", marker.display()));
+        for marker in &markers {
+            // A line naming no other node never empties a marker that names one.
+            if other.is_none() {
+                match marker.try_exists() {
+                    Ok(false) => {}
+                    Ok(true) => continue,
+                    Err(error) => {
+                        self.warn(format!("could not read {}: {error}", marker.display()));
+                        continue;
+                    }
+                }
+            }
+            let kept = std::fs::create_dir_all(&self.own_dir)
+                .and_then(|()| std::fs::write(&partial, other.unwrap_or_default()))
+                .and_then(|()| std::fs::rename(&partial, marker));
+            if let Err(error) = kept {
+                self.warn(format!("could not write {}: {error}", marker.display()));
+            }
         }
     }
 
     /// Keeps the lease of a session found running, and says when its row
     /// names another holder: one with a live hold (a session or a task), or a
     /// session another node launched, which may hold no lease. A session of
-    /// this node whose lease is lost is fenced ([`Pass::fence`]).
+    /// this node whose lease is lost is fenced ([`Pass::fence`]). The tick and
+    /// a hand drive each say a lost lease once per ticket, holder and named
+    /// node ([`Pass::said_markers`]); a renewed or claimed one forgets both.
     pub(super) fn renew_lease(&mut self, id: &str, session: &str) {
         if self.dry_run {
             return;
@@ -865,7 +902,7 @@ impl Pass<'_> {
         let renewal = self
             .fleet
             .call(move |state| tick::renew(state, &ticket, &node, &held, Launched::Tick));
-        let marker = self.own_dir.join(format!("lease-lost-{id}"));
+        let name = format!("lease-lost-{id}");
         match renewal {
             Some(Renewal::Lost { holder }) => {
                 let on = self.launched_on(id, &holder);
@@ -897,23 +934,31 @@ impl Pass<'_> {
                     Some(node) => format!("{}\n{node}", holder.id),
                     None => holder.id.clone(),
                 };
-                let said = std::fs::read_to_string(&marker).is_ok_and(|seen| seen == mark);
-                if self.fleet.setup.by == RunBy::Tick && said {
+                let markers = self.said_markers(&name);
+                if std::fs::read_to_string(&markers[0]).is_ok_and(|seen| seen == mark) {
                     return;
                 }
                 self.fleet.say_drive(&notice);
                 self.fleet.say(step);
-                let kept = std::fs::create_dir_all(&self.own_dir)
-                    .and_then(|()| std::fs::write(&marker, &mark));
-                if let Err(error) = kept {
-                    self.warn(format!("could not write {}: {error}", marker.display()));
+                for marker in &markers {
+                    let kept = std::fs::create_dir_all(&self.own_dir)
+                        .and_then(|()| std::fs::write(marker, &mark));
+                    if let Err(error) = kept {
+                        self.warn(format!("could not write {}: {error}", marker.display()));
+                    }
                 }
             }
-            Some(Renewal::Renewed | Renewal::Claimed) => match std::fs::remove_file(&marker) {
-                Ok(()) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => self.warn(format!("could not drop {}: {error}", marker.display())),
-            },
+            Some(Renewal::Renewed | Renewal::Claimed) => {
+                for marker in self.tick_and_hand_markers(&name) {
+                    match std::fs::remove_file(&marker) {
+                        Ok(()) => {}
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(error) => {
+                            self.warn(format!("could not drop {}: {error}", marker.display()))
+                        }
+                    }
+                }
+            }
             Some(Renewal::NodeDecides) | None => {}
         }
     }
