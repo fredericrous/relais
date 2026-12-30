@@ -860,6 +860,69 @@ fn a_map_that_cannot_be_loaded_is_named_and_still_counts_as_driven() {
 }
 
 #[test]
+fn a_text_is_prefixed_line_by_line() {
+    let said = |text| super::prefixed("p", text);
+    assert_eq!(said("one"), ["greenlift: p: one"]);
+    for text in ["one\ntwo\n", "one\r\ntwo", "one\rtwo", "one\n\n  \ntwo"] {
+        assert_eq!(
+            said(text),
+            ["greenlift: p: one", "greenlift: p: two"],
+            "{text:?}"
+        );
+    }
+}
+
+/// Asserts that `lines` are several entries of one line each, all prefixed.
+#[cfg(unix)]
+fn assert_each_prefixed(lines: &[String]) {
+    assert!(lines.len() > 1, "{lines:?}");
+    for line in lines {
+        assert!(!line.contains(['\n', '\r']), "{lines:?}");
+        assert!(line.starts_with("greenlift: follow-ups: "), "{lines:?}");
+    }
+}
+
+// A directory name may hold a newline on Unix, and the messages name the path.
+#[cfg(unix)]
+#[test]
+fn every_line_of_a_load_error_carries_the_prefix() {
+    let world = World::new("intake-lines-many");
+    let dir = world.repo.join("docs/programmes/two\nlines");
+    std::fs::create_dir_all(&dir).expect("map dir");
+    // Not UTF-8: listed, and no load reads it.
+    std::fs::write(dir.join("map.md"), [0xff, 0xfe]).expect("map");
+    let (driven, lines) = world.pass("follow-ups", Store::default(), |pass| pass.driven_maps());
+    assert!(driven.expect("all listed").contains("two\nlines"));
+    assert!(
+        lines.iter().any(|line| line
+            .starts_with("greenlift: follow-ups: lines cannot be read, its branches wait: ")),
+        "{lines:?}"
+    );
+    assert_each_prefixed(&lines);
+}
+
+#[cfg(unix)]
+#[test]
+fn every_line_of_a_listing_note_carries_the_prefix() {
+    let world = World::new("intake-lines-note");
+    // An unborn head: the maps are on disk and git cannot date them.
+    git(&world.repo, &["checkout", "-q", "--orphan", "unborn"]);
+    let programmes = world.repo.join("docs/programmes");
+    std::fs::rename(programmes.join("p"), programmes.join("two\nlines")).expect("renamed");
+    let (driven, lines) = world.pass("follow-ups", Store::default(), |pass| pass.driven_maps());
+    // One note is one map, however many lines it prints.
+    assert!(driven.expect("all listed").contains("two\nlines"));
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.starts_with("greenlift: follow-ups: lines: ")
+                && line.ends_with("; skipped")),
+        "{lines:?}"
+    );
+    assert_each_prefixed(&lines);
+}
+
+#[test]
 fn an_unreadable_map_s_note_is_said_when_no_map_is_missing() {
     let world = World::new("intake-lines-unread");
     // An unborn head: the maps are on disk and git cannot date them.
