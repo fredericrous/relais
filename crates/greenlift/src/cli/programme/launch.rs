@@ -696,6 +696,16 @@ fn launch(
             return Err(error);
         }
     }
+    let caught_up = match catch_up_branches(gate, &programme, id, slug)? {
+        Ok(lines) => lines,
+        Err(signal) => {
+            target.release(&session_id, RowChange::ClearSession, now_unix());
+            forget_record(&launches, &session_id);
+            eprintln!("greenlift: {id} not launched: interrupted; no session was started");
+            eprintln!("next: {} && {}", target.reclaim, target.retry);
+            return Ok(super::drive::signal_outcome(signal));
+        }
+    };
     drop(repositories.locks);
     let plan_missing = ticket_plan_missing(gate, &programme.repo_dir, &target.repo, slug, id);
     // An actor cannot read this host's files.
@@ -720,6 +730,7 @@ fn launch(
             driver: &target.driver,
             plan_missing,
             earlier_report: earlier_report.as_ref(),
+            catch_up: &caught_up,
         }),
         model: args.model.map(str::to_string),
         budget_cap: args.budget_cap.map(str::to_string),
@@ -744,6 +755,54 @@ fn launch(
         },
         now,
     )
+}
+
+/// Brings this host's ticket branches up to origin's (the plan's catch-up),
+/// with SIGINT and SIGTERM deferred: the lines the brief tells the session, or
+/// the signal that came. A git failure is one of those lines, never an error.
+fn catch_up_branches(
+    gate: &greenlift_programme::programme::gitgate::Gate,
+    programme: &greenlift_programme::programme::load::Programme,
+    id: &str,
+    slug: &str,
+) -> Result<Result<Vec<String>, greenlift_core::procs::interrupt::Interrupt>, CliError> {
+    use greenlift_core::procs::interrupt;
+    use greenlift_programme::programme::launch::catch_up::{catch_up, Repository};
+    let interrupts = |error: std::io::Error| CliError::Operational {
+        operation: "programme launch: catching up the ticket branch",
+        cause: error.into(),
+    };
+    let own = programme.default_repo();
+    let mut repositories = vec![Repository {
+        name: own.clone(),
+        dir: programme.repo_dir.clone(),
+    }];
+    if let Some(ticket) = programme.tickets.get(id) {
+        match programme.repos_of(gate, ticket) {
+            Ok(names) => repositories.extend(names.into_iter().filter(|name| *name != own).map(
+                |name| Repository {
+                    dir: programme.root.join(&name),
+                    name,
+                },
+            )),
+            Err(error) => eprintln!(
+                "greenlift: warning: only {own} is caught up: could not read the ticket's repositories: {error}"
+            ),
+        }
+    }
+    interrupt::defer().map_err(interrupts)?;
+    let caught = catch_up(
+        &repositories,
+        slug,
+        id,
+        &|| interrupt::pending().is_some(),
+        &mut |line| eprintln!("{line}"),
+    );
+    interrupt::stop_deferring().map_err(interrupts)?;
+    Ok(match interrupt::pending() {
+        Some(signal) => Err(signal),
+        None => Ok(caught.changes.into_iter().chain(caught.kept).collect()),
+    })
 }
 
 /// `answer` as a brief may carry it, with the known secret shapes redacted.
@@ -2059,6 +2118,7 @@ mod tests {
             driver: "sess-d",
             plan_missing: false,
             earlier_report: Some(&report),
+            catch_up: &[],
         });
         assert!(
             text.contains("<previous-report>\n[earlier lines cut]\nearlier line\n"),

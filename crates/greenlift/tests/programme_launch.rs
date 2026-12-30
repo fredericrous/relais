@@ -1616,3 +1616,135 @@ fn a_running_session_with_no_claim_fills_the_host() {
     );
     assert!(!world.fake_ran(), "nothing may start");
 }
+
+/// `alpha` gets an origin, a worktree on the ticket's branch at the old tip,
+/// and a commit a peer pushed on top. Returns the worktree, the old tip and
+/// the pushed one.
+fn taken_over(world: &World) -> (PathBuf, String, String) {
+    let rev = |dir: &Path, name: &str| {
+        let out = git_command(dir)
+            .args(["rev-parse", name])
+            .output()
+            .expect("git runs");
+        text(&out.stdout).trim().to_string()
+    };
+    let repo = world.repo();
+    let tree = world.root.join("tree");
+    let peer = world.root.join("peer");
+    git(&world.root, &["init", "-q", "--bare", "origin.git"]);
+    git(&repo, &["remote", "add", "origin", "../origin.git"]);
+    let path = tree.to_str().expect("utf8");
+    git(&repo, &["worktree", "add", "-q", "-b", "prog/p/t2", path]);
+    git(&repo, &["push", "-q", "origin", "HEAD", "prog/p/t2"]);
+    git(&world.root, &["clone", "-q", "origin.git", "peer"]);
+    git(&peer, &["checkout", "-q", "prog/p/t2"]);
+    git(&peer, &["commit", "-q", "--allow-empty", "-m", "peer"]);
+    git(&peer, &["push", "-q", "origin", "prog/p/t2"]);
+    let (old, pushed) = (rev(&tree, "HEAD"), rev(&peer, "HEAD"));
+    (tree, old, pushed)
+}
+
+fn tip_of(world: &World, name: &str) -> String {
+    let out = git_command(&world.repo())
+        .args(["rev-parse", name])
+        .output()
+        .expect("git runs");
+    text(&out.stdout).trim().to_string()
+}
+
+#[test]
+fn a_launch_over_a_behind_worktree_leaves_it_at_origins_tip() {
+    let world = World::new("catchup-ff");
+    let (_tree, _old, pushed) = taken_over(&world);
+    world.claim("t2", DRIVER);
+    world.result("DONE x", false);
+    let out = world.launch(&["--json"], &[]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(tip_of(&world, "prog/p/t2"), pushed);
+    let stderr = text(&out.stderr);
+    assert!(
+        stderr.contains("greenlift: catch-up: alpha: fast-forwarded"),
+        "{stderr}"
+    );
+    serde_json::from_slice::<Value>(&out.stdout).expect("stdout is one JSON line");
+}
+
+#[test]
+fn a_launch_over_a_dirty_behind_worktree_sets_it_aside_and_says_so() {
+    let world = World::new("catchup-aside");
+    let (tree, old, pushed) = taken_over(&world);
+    std::fs::write(tree.join("unsaved"), "work").expect("unsaved");
+    world.claim("t2", DRIVER);
+    world.result("DONE x", false);
+    let out = world.launch(&[], &[]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let kept = format!("refs/set-aside/p/t2/{}", &old[..12]);
+    assert_eq!(tip_of(&world, "prog/p/t2"), pushed);
+    assert_eq!(tip_of(&world, &kept), old);
+    assert!(tree.join("unsaved").exists());
+    let stderr = text(&out.stderr);
+    let line = stderr
+        .lines()
+        .find(|line| line.starts_with("greenlift: catch-up: alpha: set aside"))
+        .unwrap_or_else(|| panic!("{stderr}"));
+    assert!(line.contains(&kept), "{line}");
+    let brief = &world.argv()[1];
+    assert!(brief.contains(line), "{brief}");
+
+    // A later launch's brief still lists the ref.
+    world.claim("t2", DRIVER);
+    let again = world.launch(&[], &[]);
+    assert_eq!(again.status.code(), Some(0), "{}", text(&again.stderr));
+    let brief = &world.argv()[1];
+    assert!(brief.contains(&format!("is kept in {kept}")), "{brief}");
+}
+
+/// A Ctrl-C while origin is being read: nothing is written, the claim is
+/// released and no session starts.
+#[test]
+fn a_signal_while_catching_up_releases_the_claim_and_starts_nothing() {
+    let world = World::new("catchup-signal");
+    let (_tree, old, _pushed) = taken_over(&world);
+    git(
+        &world.repo(),
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "git@unreachable.invalid:x.git",
+        ],
+    );
+    let asked = world.root.join("ssh-asked");
+    let ssh = world.root.join("ownerbin/ssh");
+    std::fs::write(
+        &ssh,
+        format!("#!/bin/sh\ntouch '{}'\nexec sleep 30\n", asked.display()),
+    )
+    .expect("fake ssh");
+    std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    world.claim("t2", DRIVER);
+    let args = world.launch_args();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let child = world
+        .command(&args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("greenlift runs");
+    assert!(
+        greenlift_core::test_support::wait_until(Duration::from_secs(20), || asked.exists()),
+        "origin was not asked"
+    );
+    let signalled = Command::new("kill")
+        .args(["-INT", &child.id().to_string()])
+        .status()
+        .expect("kill runs");
+    assert!(signalled.success());
+    let out = child.wait_with_output().expect("greenlift ends");
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(130), "{stderr}");
+    assert!(stderr.contains("not launched: interrupted"), "{stderr}");
+    assert!(!world.fake_ran(), "{stderr}");
+    assert_eq!(world.holds(DRIVER)["programme"], Value::Null);
+    assert_eq!(tip_of(&world, "prog/p/t2"), old);
+}
