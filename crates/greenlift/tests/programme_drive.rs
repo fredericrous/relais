@@ -4541,6 +4541,62 @@ fn a_sigterm_during_a_dry_run_s_origin_resolution_ends_the_drive_and_its_git() {
     a_signal_during_a_hung_origin_read_leaves(OriginRead::Resolution, libc::SIGTERM, 143);
 }
 
+/// A SIGINT to the drive alone while its up-front `git fetch` hangs: the
+/// drive ends that git itself, names the lock the fetch left and exits 130.
+#[test]
+fn a_sigint_during_the_up_front_fetch_ends_the_drive_and_names_the_lock_left() {
+    let world = World::new("sig-fetch");
+    let root = world.root.to_str().expect("utf8").to_string();
+    let git_dir = world.repo().join(".git");
+    let mut drive = world.held_on(
+        &["drive", "--all", "--root", &root],
+        "",
+        Some(("*fetch --prune -q origin*", git_dir.to_str().expect("utf8"))),
+        &world.root.join("no-sweep.py"),
+    );
+    // The drive listed the locks before it started the fetch: one that
+    // appears while the fetch hangs is one the fetch left.
+    std::fs::write(git_dir.join("refs/held.lock"), "").expect("lock");
+    let pids: Vec<i32> = std::fs::read_to_string(world.out.join("hung"))
+        .expect("hung")
+        .lines()
+        .map(|line| line.parse().expect("pid"))
+        .collect();
+    assert!(
+        pids.len() == 1 && alive(pids[0]),
+        "one fetch hangs: {pids:?}"
+    );
+
+    let signalled = Instant::now();
+    drive.signal(libc::SIGINT);
+    assert_eq!(drive.exit_code(Duration::from_secs(20)), Some(130));
+    // Under the fetch's own backstop, 10 s: the signal ended it.
+    let took = signalled.elapsed();
+    let said = drive.said();
+    eprintln!("drive exited {took:?} after SIGINT");
+    assert!(took < Duration::from_secs(5), "{took:?}: {said}");
+    // The drive reaps its fetch before it exits.
+    assert!(!alive(pids[0]), "git left running: {pids:?}\n{said}");
+    let stderr = std::fs::read_to_string(world.out.join("stderr")).expect("stderr");
+    let named = stderr
+        .lines()
+        .filter(|line| {
+            line.starts_with("greenlift: ")
+                && line.contains("/alpha: fetch stopped; lock left: ")
+                && line.ends_with("/alpha/.git/refs/held.lock (remove it if no git is running)")
+        })
+        .count();
+    assert_eq!(named, 1, "{said}");
+    assert!(
+        stderr.contains("greenlift: interrupted; nothing more was started"),
+        "{said}"
+    );
+    assert!(!said.contains("fetch failed"), "{said}");
+    assert!(!said.contains("--no-fetch"), "{said}");
+    assert!(!said.contains("launched "), "{said}");
+    assert_eq!(world.launch_files(), 0, "{said}");
+}
+
 /// A drive that starts `t3`: its `capacity`, `claim` and `launch` children
 /// resolve `t1`'s and `t2`'s causes too, and ask no checkout the pass could
 /// not read, so each hung one is asked once, by the pass.
@@ -5253,8 +5309,8 @@ fn a_bounced_ticket_starts_nothing_until_rearmed_and_its_failed_page_is_retried(
     );
 }
 
-/// The fake `greenbelay`: logs its arguments, prints `board.json`.
-const BOARD: &str = "#!/bin/sh\necho \"$@\" >> \"$FAKE_DIR/board-calls\"\ncat \"$FAKE_DIR/board.json\"\nexit \"${FAKE_BOARD_EXIT:-0}\"\n";
+/// The fake `greenbelay`: logs its arguments and where it ran, prints `board.json`.
+const BOARD: &str = "#!/bin/sh\necho \"$@\" >> \"$FAKE_DIR/board-calls\"\necho \"$(pwd -P)|$GREENBELAY_PLAN_ROOT\" >> \"$FAKE_DIR/board-env\"\ncat \"$FAKE_DIR/board.json\"\nexit \"${FAKE_BOARD_EXIT:-0}\"\n";
 
 /// The `finish` event of a stranded branch asks the real board and the real
 /// claim store before it would start.
@@ -5335,10 +5391,17 @@ fn a_finish_run_starts_only_when_the_board_and_the_claims_say_gone() {
     let gone = said(world.drive(&["--dry-run"]));
     assert!(gone.contains("would run finish prog/p/t9"), "{gone}");
     let calls = std::fs::read_to_string(world.out.join("board-calls")).expect("calls");
-    assert!(
-        calls.contains("board --repo alpha --since 14d --json"),
-        "{calls}"
-    );
+    assert!(calls.contains("board --since 14d --json"), "{calls}");
+    assert!(!calls.contains("--repo"), "{calls}");
+    let env = std::fs::read_to_string(world.out.join("board-env")).expect("env");
+    let (cwd, root) = env
+        .lines()
+        .next()
+        .and_then(|line| line.split_once('|'))
+        .expect("both");
+    let checkout = repo.canonicalize().expect("repo");
+    assert_eq!(Path::new(cwd), checkout);
+    assert_eq!(Path::new(root).canonicalize().expect("root"), checkout);
 
     let mut failing = world.command(&["drive", "p", "--dir", dir, "--dry-run"]);
     let unread = said(failing.env("FAKE_BOARD_EXIT", "7").output().expect("runs"));

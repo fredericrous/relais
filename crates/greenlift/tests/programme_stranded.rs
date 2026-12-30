@@ -43,13 +43,18 @@ impl World {
         world.script(
             "greenbelay",
             &format!(
-                "{record}case $1 in\nboard) cat '{data}/boards/'\"$3\" ;;\n\
+                "{record}case $1 in\n\
+                 board) echo \"board-env $(pwd -P)|$GREENBELAY_PLAN_ROOT\" >> '{log}'\n\
+                 cat '{data}/boards/'\"${{PWD##*/}}\" ;;\n\
                  tree-sha) printf '%064d\\n' 0 ;;\nesac\n"
             ),
         );
         world.script(
             "gh",
-            &format!("{record}[ \"$1 $2\" = 'pr list' ] && cat '{data}/pulls/'\"${{4##*/}}\"\n"),
+            &format!(
+                "{record}echo \"gh-env ${{GREENBELAY_PLAN_ROOT-unset}}\" >> '{log}'\n\
+                 [ \"$1 $2\" = 'pr list' ] && cat '{data}/pulls/'\"${{4##*/}}\"\n"
+            ),
         );
         world.script(
             "greengate",
@@ -73,6 +78,7 @@ impl World {
         let path = std::env::var("PATH").unwrap_or_default();
         let mut command = Command::new(program);
         command
+            .env_remove("GREENBELAY_PLAN_ROOT")
             .env("PATH", format!("{}:{path}", self.path("bin").display()))
             .env("HOME", self.path("home"))
             .env("GREENLIFT_STATE_DIR", self.path("state"))
@@ -333,7 +339,11 @@ fn json_is_whole_and_exits_1_when_one_repository_fails() {
     assert!(rows.iter().all(|row| row["repo"] == "widget"));
     let said = text(&out.stderr);
     assert!(said.contains("gadget: greenbelay board exit 1"), "{said}");
-    assert!(said.contains("next: greenbelay board --repo gadget --since 14d --json"));
+    let dir = world.path("repos").join("gadget").display().to_string();
+    let next = format!(
+        "next: (cd {dir} && GREENBELAY_PLAN_ROOT={dir} greenbelay board --since 14d --json)"
+    );
+    assert!(said.contains(&next), "{said}");
 
     // The third failed pass in a row is one event, and only the third.
     for _ in 0..4 {
@@ -511,6 +521,72 @@ fn an_unreadable_claim_store_is_said_once_for_two_ticket_branches() {
     assert_eq!(said.matches("listing the claims").count(), 1, "{said}");
 }
 
+/// The board is read in the main checkout, which alone is the plan root, so
+/// `greenbelay` scans no sibling; no other child is told of it.
+#[test]
+fn the_board_is_read_in_the_checkout_under_its_own_plan_root() {
+    let world = World::new();
+    let clone = world.widget();
+    let out = world.stranded(&["--dry-run"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let calls = world.read("calls.log");
+    assert!(
+        calls.contains("greenbelay board --since 14d --json\n"),
+        "{calls}"
+    );
+    assert!(!calls.contains("greenbelay board --repo"), "{calls}");
+    let env = calls
+        .lines()
+        .find_map(|line| line.strip_prefix("board-env "))
+        .expect("the board ran");
+    let (cwd, root) = env.split_once('|').expect("both");
+    let checkout = clone.canonicalize().expect("clone");
+    assert_eq!(Path::new(cwd), checkout);
+    assert_eq!(Path::new(root).canonicalize().expect("root"), checkout);
+    assert!(calls.contains("gh-env unset"), "{calls}");
+    let said = text(&out.stderr);
+    assert!(said.contains("widget: reading pull requests"), "{said}");
+}
+
+#[test]
+fn an_empty_board_is_no_row_unless_words_come_with_it() {
+    let world = World::new();
+    world.repository("widget");
+    let board = world.path("boards").join("widget");
+    std::fs::write(&board, "[]\n").expect("board");
+    let out = world.stranded(&["--json", "--dry-run"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let rows: Value = serde_json::from_slice(&out.stdout).expect("json");
+    assert_eq!(rows, json!([]));
+
+    world.script(
+        "greenbelay",
+        "#!/bin/sh\necho 'cannot read the repository' >&2\necho '[]'\n",
+    );
+    let out = world.stranded(&["--json", "--dry-run"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    let said = text(&out.stderr);
+    assert!(
+        said.contains("widget: greenbelay board: cannot read the repository"),
+        "{said}"
+    );
+}
+
+#[test]
+fn unreadable_launch_records_are_said_once_for_two_ticket_branches() {
+    let world = World::new();
+    let clone = world.repository("widget");
+    world.pushed(&clone, "prog/p/t1");
+    world.pushed(&clone, "prog/p/t2");
+    world.board("widget", &["prog/p/t1", "prog/p/t2"]);
+    std::fs::create_dir_all(world.path("state")).expect("state");
+    std::fs::write(world.path("state/launches"), "not a directory").expect("launches");
+    let out = world.stranded(&["--dry-run", "--quiet"]);
+    let said = text(&out.stderr);
+    let line = "greenlift: stranded: widget: launch records of p: ";
+    assert_eq!(said.matches(line).count(), 1, "{said}");
+}
+
 /// Two repositories, each with two pushed ticket branches.
 fn two_repositories_with_ticket_branches() -> World {
     let world = World::new();
@@ -554,21 +630,4 @@ fn each_skipped_launch_record_is_said_once_a_pass_whatever_quiet_says() {
         );
         assert_eq!(times_said(&said, &wanted), 1, "{wanted}\n{said}");
     }
-}
-
-#[test]
-fn a_launches_directory_that_cannot_be_read_is_said_once_a_pass() {
-    let world = two_repositories_with_ticket_branches();
-    // A file where the launches directory belongs.
-    let launches = world.path("state/launches");
-    std::fs::write(&launches, "").expect("launches");
-
-    let out = world.stranded(&["--quiet", "--dry-run"]);
-    let said = text(&out.stderr);
-    let wanted = format!(
-        "greenlift: stranded: launch records not read: {}: Not a directory (os error 20); \
-         ticket branches wait",
-        launches.display()
-    );
-    assert_eq!(times_said(&said, &wanted), 1, "{wanted}\n{said}");
 }
