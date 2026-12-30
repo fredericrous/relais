@@ -18,6 +18,7 @@ use greenlift::shared_state::{
     FleetRow, Launched, NodeBeat, Principal, ResourceId, Selection, Shared, SharedState,
     SharedStateError, UtcDay,
 };
+use greenlift_core::procs::{SignalError, SignalFailure};
 use greenlift_programme::programme::bumps::waits::Reason;
 use greenlift_programme::programme::claim;
 use greenlift_programme::programme::launch::record as launch_record;
@@ -79,6 +80,8 @@ pub(crate) struct Fleet {
     answered: Cell<bool>,
     /// Whether a process has a terminal (`None`: unknown).
     terminal: fn(u32) -> Option<bool>,
+    /// Asks a process to stop (SIGTERM).
+    stop: fn(u32) -> Result<(), SignalError>,
     #[cfg(test)]
     said: RefCell<Vec<String>>,
     /// Holding it keeps every shared call from answering.
@@ -97,6 +100,7 @@ impl Fleet {
             down: RefCell::new(None),
             answered: Cell::new(false),
             terminal: session_state::has_tty,
+            stop: greenlift_core::procs::terminate,
             #[cfg(test)]
             said: RefCell::new(Vec::new()),
             #[cfg(test)]
@@ -886,8 +890,10 @@ impl Pass<'_> {
 
     /// Rule 3: a session of this node whose lease another holder has. Its
     /// marker is written first, then the session's own process is sent
-    /// SIGTERM, once. A process with, or maybe with, a terminal is warned
-    /// only; one with no start time on record, not alive, or with no launch
+    /// SIGTERM, once. When the process is gone or is not ours, the fence
+    /// stands and the line says which; any other failed signal drops the
+    /// marker, and a later pass tries again. A process with, or maybe with,
+    /// a terminal is warned only; one with no start time on record, not alive, or with no launch
     /// record here is not this pass's to stop.
     fn fence(&self, id: &str, session: &str, on: Option<&str>) -> Fence {
         let marker = self.fence_marker(session);
@@ -930,27 +936,51 @@ impl Pass<'_> {
                 "greenlift: lease lost {slug} {id}: {session} was not stopped; its fence marker could not be written: {error}"
             ));
         }
-        match greenlift_core::procs::terminate(pid) {
-            Ok(()) => self.fleet.say(format!(
-                "greenlift: lease lost {slug} {id}: stopped {session} (pid {pid}); {holder} holds the ticket"
-            )),
-            // The process ended on its own: the fence stands.
-            Err(error) if !error.could_pass() => self.fleet.say(format!(
-                "greenlift: lease lost {slug} {id}: {session} (pid {pid}) had already ended: {error}"
-            )),
-            Err(error) => {
-                // No marker without the signal: the next pass tries again.
-                if let Err(kept) = std::fs::remove_file(&marker) {
-                    self.fleet.say(format!(
-                        "greenlift: warning: could not drop {}: {kept}",
-                        marker.display()
+        let (line, next) = match (self.fleet.stop)(pid) {
+            Ok(()) => (
+                format!(
+                    "greenlift: lease lost {slug} {id}: stopped {session} (pid {pid}); {holder} holds the ticket"
+                ),
+                next,
+            ),
+            Err(error) => match error.cause {
+                // The process ended on its own: the fence stands.
+                SignalFailure::Gone => (
+                    format!(
+                        "greenlift: lease lost {slug} {id}: {session} (pid {pid}) had already ended"
+                    ),
+                    next,
+                ),
+                // Not this user's to signal: the fence stands, and a person looks.
+                SignalFailure::NotOurs => (
+                    format!(
+                        "greenlift: lease lost {slug} {id}: {session} was not stopped; permission denied for pid {pid}"
+                    ),
+                    {
+                        let ticket = match on {
+                            Some(node) => format!("{node} holds the ticket"),
+                            None => "greenlift programme holders names the holder".to_string(),
+                        };
+                        format!(
+                            "next: check ps -ww -o user,command -p {pid}; if it is {session}, end it; {ticket}"
+                        )
+                    },
+                ),
+                SignalFailure::Refused => {
+                    // No marker without the signal: the next pass tries again.
+                    if let Err(kept) = std::fs::remove_file(&marker) {
+                        self.fleet.say(format!(
+                            "greenlift: warning: could not drop {}: {kept}",
+                            marker.display()
+                        ));
+                    }
+                    return Fence::Warned(format!(
+                        "greenlift: lease lost {slug} {id}: could not stop {session} (pid {pid}): {error}"
                     ));
                 }
-                return Fence::Warned(format!(
-                    "greenlift: lease lost {slug} {id}: could not stop {session} (pid {pid}): {error}"
-                ));
-            }
-        }
+            },
+        };
+        self.fleet.say(line);
         self.fleet.say(next);
         Fence::Stopped
     }

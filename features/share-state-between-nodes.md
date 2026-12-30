@@ -86,6 +86,7 @@ code:
 - A lost ticket whose row names another node's session is said with that node, where the map's drive is run next; when the session here is only warned, the next step said is to end that session.
 - Under a shared primary, a pass renews the leases of this node's running sessions before it does anything else.
 - A session that lost its ticket and runs with no terminal is sent SIGTERM once; one that has or may have a terminal, or whose fence cannot be recorded, is only warned.
+- When that signal cannot be delivered the pass says why: the process is gone, this user may not signal it (the next step said is to check whose process it is), or another error, after which the next pass tries again.
 - A pass that cannot identify the process of a session that lost its ticket signals nothing and says that two sessions may be on it.
 - The report of a session that was fenced, or whose ticket's row names another node's session, is refused: it makes no event, its branch is not pushed, and the pass says that its commits stay on the local branch. The tick says it once per session, and once more when another node is first named; a drive run by hand says it each time.
 - In a session `greenlift programme launch` started, the plugin runs `greenlift native lease-fence` before a tool call when it neither confirmed a renewal nor warned of a lost ticket in the last 30 minutes of wall clock.
