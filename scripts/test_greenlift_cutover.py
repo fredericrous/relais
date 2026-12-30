@@ -11,7 +11,6 @@ import os
 import plistlib
 import shlex
 import shutil
-import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -374,7 +373,7 @@ class KilledInTheInstall(unittest.TestCase):
         self.assertEqual(job.record["outcome"], "reverted", job.record.get("error"))
         self.assertTrue(mac.old_state.is_dir() and not mac.old_state.is_symlink())
         self.assertFalse(mac.new_state.exists() or mac.journal.exists())
-        version = subprocess.run([mac.old(), "--version"], capture_output=True, text=True)
+        version = mac.attempt([mac.old(), "--version"], timeout=30)
         self.assertEqual(version.stdout, "relais 0.125.0\n")
         self.assertFalse((mac.bin / "greenlift").exists())
         self.assertEqual((mac.claude / "settings.json").read_text(), self.BEFORE)
