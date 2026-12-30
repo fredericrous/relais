@@ -1935,9 +1935,13 @@ impl World {
     }
 
     fn list_repository(&self) {
+        self.list_checkout(&self.repo());
+    }
+
+    fn list_checkout(&self, path: &str) {
         let dir = self.state.join("orchestrator");
         std::fs::create_dir_all(&dir).expect("orchestrator");
-        let doc = serde_json::json!({"version": 1, "repos": {self.repo(): {"origin": "o"}}});
+        let doc = serde_json::json!({"version": 1, "repos": {path: {"origin": "o"}}});
         std::fs::write(dir.join("repos.json"), doc.to_string()).expect("repos.json");
     }
 }
@@ -2003,6 +2007,19 @@ fn all_lists_a_programme_with_no_claim_left_and_reads_its_ticket_from_the_list()
         stderr.contains("no checkout of alpha is known here"),
         "{stderr}"
     );
+    let broken = world.root.join("broken").join("alpha");
+    std::fs::create_dir_all(&broken).expect("broken checkout");
+    std::fs::write(broken.join(".git"), "not a git file").expect("broken .git");
+    world.list_checkout(&broken.display().to_string());
+    let stderr = text(&world.run(&["watch", "--all"]).stderr);
+    assert!(
+        stderr.contains(&format!(
+            "checkout {} of alpha not read: ",
+            broken.display()
+        )),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("no checkout of"), "{stderr}");
     world.list_repository();
     let out = world.run(&["watch", "--all"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));

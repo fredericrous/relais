@@ -268,7 +268,7 @@ fn known_checkouts(sources: &TicketSources<'_>) -> Vec<PathBuf> {
 
 /// The checkout whose claim key is `record`'s. Those that bear the recorded
 /// name are asked first, so git is seldom run in more than one. `Err` says
-/// none was found, and why git did not answer in one that bears the name.
+/// why git did not answer in one that bears the name, else that none was found.
 fn checkout_of<'a>(
     gate: &Gate,
     checkouts: &'a [PathBuf],
@@ -288,18 +288,23 @@ fn checkout_of<'a>(
             Ok(common) if claim::repo_key(&common) == record.repo_key => return Ok(path),
             Ok(_) => {}
             Err(why) if named(&path) && unread.is_none() => {
-                unread = Some(format!(" ({} not read: {why})", path.display()));
+                unread = Some(format!(
+                    "checkout {} of {} not read: {why}; repair it, then run greenlift programme watch {} again",
+                    path.display(),
+                    record.repo,
+                    record.slug
+                ));
             }
             // A path that is no repository any more names no claim key.
             Err(_) => {}
         }
     }
-    Err(format!(
-        "no checkout of {} is known here{}; to read it: greenlift programme watch {} --dir <its checkout>",
-        record.repo,
-        unread.unwrap_or_default(),
-        record.slug
-    ))
+    Err(unread.unwrap_or_else(|| {
+        format!(
+            "no checkout of {} is known here; to read it: greenlift programme watch {} --dir <its checkout>",
+            record.repo, record.slug
+        )
+    }))
 }
 
 /// The launch records whose session runs on this host now.

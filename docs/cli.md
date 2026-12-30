@@ -107,7 +107,8 @@ A listing also prints, on stderr, one line per marked row:
 unclaimed <session>: pid <pid> still runs for <slug> <ticket> and takes a host place; look: `ps -ww -o etime,command -p <pid>`; if it shows this session and it hangs, `kill <pid>` frees the place
 ```
 
-The line starts with `ended` for a session that wrote its end mark and still runs.
+The line starts with `ended` for a session that wrote its end mark, still holds a
+claim and still runs.
 When a ticket could not be read, a line says why its session is marked `no claim`.
 
 The row is only listed: `--end-dead` and `--resume` never free or resume it, and
