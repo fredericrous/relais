@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 ticket: relais:fleet-orchestrator/glad-cloud-signal-stop-review-nits-repos-refresh-result-fet
 branch: prog/fleet-orchestrator/glad-cloud-signal-stop-review-nits-repos-refresh-result-fet
 repos: [relais]
@@ -80,7 +80,7 @@ lines, beyond the suffix left out under a signal.
 
 ## Phases
 
-- [ ] Phase 1 — `crates/greenlift-programme/src/programme/repos.rs`
+- [x] Phase 1 — `crates/greenlift-programme/src/programme/repos.rs`
   (`Listing`, `refresh`) and its callers in
   `crates/greenlift-programme/src/programme/repos/tests.rs` and
   `crates/greenlift-programme/src/programme/reclaim/repository/tests.rs`;
@@ -140,6 +140,28 @@ lines, beyond the suffix left out under a signal.
   `fetch.rs`. Deliberate: no test holds when the locks are read. The
   queued-fetch test signals at `min(PARALLEL, 4)` logged fetches after 500 ms
   with no new one, and `a_pending_signal_starts_no_fetch` is its guard.
+
+## Outcome
+
+A drive cut by a signal still names a fetch or a listing that failed by
+itself, starts no queued fetch, and the changelog names its `interrupted`
+line. Details are in the ticket's Resolution.
+
+Checks on the tree rebased on b8d329c9dd, with the two carried nits fixed
+(`locks_before` a plain local, the doc line rewrapped):
+
+- `cargo clippy -p greenlift-programme --all-targets -- -D warnings` and
+  `make lint-windows`: exit 0.
+- `cargo test --workspace --locked --no-fail-fast`: every target green but
+  five SIGINT tests in `it`, `programme_clear` and `programme_relaunch`, which
+  ended with exit 0 instead of dying of SIGINT. The suite was started with `&`
+  from a non-interactive shell, which ignores SIGINT for its children (follow-up
+  nice-fiddle). The five in the foreground: pass. `it` in full in the
+  foreground: 459 passed.
+- The push-gate rehearsal: passed.
+- Neither relais run is acceptance: `run-663d3cced5294-f81f` cancelled,
+  `run-663d4a4660fa1-8912` needs_review (its `accepted_by_person` is a wrong
+  record).
 
 ## Full reviews (reference)
 
