@@ -128,9 +128,10 @@ pub(in crate::programme) fn telling_line(stderr: &str) -> Option<String> {
 /// and kills it when it did not stop within the grace period. A parent may
 /// signal greenlift's pid alone (a `timeout(1)`, a hook's limit). A command
 /// that deferred its signals ([`interrupt::defer`]: the drive, the tick)
-/// then stops git as the backstop does. Any other (`list`, `check`) dies, and its backstop with it: git runs on, bounded only by the
-/// ssh and HTTP limits set here (about 5 s), and not at all over a local or
-/// `ext::` transport.
+/// then stops git as the backstop does. Any other (`list`, `check`) dies,
+/// and its backstop with it: git runs on, bounded only by the ssh and HTTP
+/// limits set here (about 5 s), and not at all over a local or `ext::`
+/// transport.
 ///
 /// The fetch runs under a permit of the git gate (`super::super::gitgate`), held
 /// for the fetch process alone: [`common_dir`] runs git under its own
@@ -142,11 +143,11 @@ pub(in crate::programme) fn telling_line(stderr: &str) -> Option<String> {
 pub fn fetch_origin(gate: &Gate, repo: &Path, backstop: Duration) -> Result<(), FetchFailure> {
     let common = common_dir(gate, repo);
     let locks_of = || common.as_deref().map(locks_under).unwrap_or_default();
-    let locks_before = std::cell::RefCell::new(Vec::new());
+    let mut locks_before = Vec::new();
     let walled = || {
         // Read once the permit is held: a lock another git took during the
         // wait is not this fetch's.
-        locks_before.replace(locks_of());
+        locks_before = locks_of();
         let allowed = gate.wall(backstop).ok_or(FetchFailureKind::OutOfTime)?;
         match fetch_process(repo, allowed.limit, &|| interrupt::pending().is_some()) {
             Err(FetchFailureKind::TimedOut(after)) if allowed.shortened => {
@@ -162,7 +163,7 @@ pub fn fetch_origin(gate: &Gate, repo: &Path, backstop: Duration) -> Result<(), 
     )
     .map_err(|kind| {
         let mut locks = locks_of();
-        locks.retain(|lock| !locks_before.borrow().contains(lock));
+        locks.retain(|lock| !locks_before.contains(lock));
         FetchFailure { kind, locks }
     })
 }
