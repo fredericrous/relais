@@ -147,7 +147,7 @@ A drive cut by a signal still names a fetch or a listing that failed by
 itself, starts no queued fetch, and the changelog names its `interrupted`
 line. Details are in the ticket's Resolution.
 
-Checks on the tree rebased on b8d329c9dd, with the two carried nits fixed
+Checks on the tree rebased on f625fb87e7, with the two carried nits fixed
 (`locks_before` a plain local, the doc line rewrapped):
 
 - `cargo clippy -p greenlift-programme --all-targets -- -D warnings` and
@@ -159,6 +159,12 @@ Checks on the tree rebased on b8d329c9dd, with the two carried nits fixed
   nice-fiddle). The five in the foreground: pass. `it` in full in the
   foreground: 459 passed.
 - The push-gate rehearsal: passed.
+- Final review (implementation-review, backend, lang:rust, unix, tui):
+  backend and lang:rust approve; three fixed: this Outcome's base sha, the
+  `timeout(1)` example in `fetch_origin`'s comment (`timeout --foreground`),
+  and `fetch_all` returns before its progress line when a signal came while
+  origins were read. After them: `cargo clippy --workspace --all-targets`,
+  `cargo test -p greenlift-programme`, `programme_drive` and `it`, all green.
 - Neither relais run is acceptance: `run-663d3cced5294-f81f` cancelled,
   `run-663d4a4660fa1-8912` needs_review (its `accepted_by_person` is a wrong
   record).

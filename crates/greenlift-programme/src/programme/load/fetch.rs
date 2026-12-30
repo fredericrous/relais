@@ -126,12 +126,12 @@ pub(in crate::programme) fn telling_line(stderr: &str) -> Option<String> {
 /// reaches git and its ssh, and git removes its own lock files; the
 /// backstop asks it to stop with SIGTERM, which git also cleans up after,
 /// and kills it when it did not stop within the grace period. A parent may
-/// signal greenlift's pid alone (a `timeout(1)`, a hook's limit). A command
-/// that deferred its signals ([`interrupt::defer`]: the drive, the tick)
-/// then stops git as the backstop does. Any other (`list`, `check`) dies,
-/// and its backstop with it: git runs on, bounded only by the ssh and HTTP
-/// limits set here (about 5 s), and not at all over a local or `ext::`
-/// transport.
+/// signal greenlift's pid alone (`timeout --foreground`, a hook's limit that
+/// kills only its child). A command that deferred its signals
+/// ([`interrupt::defer`]: the drive, the tick) then stops git as the backstop
+/// does. Any other (`list`, `check`) dies, and its backstop with it: git runs
+/// on, bounded only by the ssh and HTTP limits set here (about 5 s), and not
+/// at all over a local or `ext::` transport.
 ///
 /// The fetch runs under a permit of the git gate (`super::super::gitgate`), held
 /// for the fetch process alone: [`common_dir`] runs git under its own

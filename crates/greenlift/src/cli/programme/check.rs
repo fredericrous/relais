@@ -294,7 +294,8 @@ pub(super) fn fetch_all(gate: &greenlift_programme::programme::gitgate::Gate, re
         return;
     }
     let with_origin: Vec<&PathBuf> = repos.iter().filter(|r| load::has_origin(gate, r)).collect();
-    if with_origin.is_empty() {
+    // A signal that came while origins were read: nothing will be fetched.
+    if with_origin.is_empty() || pending() {
         return;
     }
     if stderr_is_terminal() {
