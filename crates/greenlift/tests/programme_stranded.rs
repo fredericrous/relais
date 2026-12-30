@@ -442,6 +442,60 @@ fn a_ci_wait_still_pending_says_why_at_exit_11_and_nothing_at_75() {
 }
 
 #[test]
+fn the_next_line_of_an_unread_merge_after_runs_the_read_that_failed() {
+    let world = World::new();
+    world.widget();
+    let pulls = world.path("pulls/widget");
+    let mut listed: Value = serde_json::from_str(&world.read("pulls/widget")).expect("pulls");
+    listed[0]["body"] = "merge-after: other#7".into();
+    std::fs::write(&pulls, listed.to_string()).expect("pulls");
+    let (log, root) = (world.path("calls.log"), world.root.display().to_string());
+    world.script(
+        "gh",
+        &format!(
+            "#!/bin/sh\necho \"${{0##*/}} $*\" >> '{}'\ncase \"$*\" in\n\
+             'pr list '*) cat '{root}/pulls/'\"${{4##*/}}\" ;;\n\
+             *'--repo acme/other'*) echo 'not found here' >&2; exit 1 ;;\n\
+             *) exit 1 ;;\nesac\n",
+            log.display()
+        ),
+    );
+
+    let out = world.stranded(&["--quiet", "--dry-run"]);
+    let said = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    // The branch's own failure prints a second `next: gh pr view <url>`: take
+    // the line under the merge-after cause.
+    let cause = "greenlift: stranded: widget chore/green: \
+                 merge-after acme/other#7: gh pr view: exit 1: not found here";
+    let lines: Vec<&str> = said.lines().collect();
+    let at = lines.iter().position(|line| *line == cause).expect("cause");
+    let next = lines[at + 1].strip_prefix("next: ").expect("a next line");
+    let read = "gh pr view 7 --repo acme/other --json state";
+    assert_eq!(next, read, "{said}");
+    let calls = || {
+        world
+            .read("calls.log")
+            .lines()
+            .filter(|line| *line == read)
+            .count()
+    };
+    assert_eq!(calls(), 1);
+
+    // As the person runs it: a shell, the same PATH, from another directory.
+    let run = world
+        .command("sh")
+        .args(["-c", next])
+        .current_dir(world.path("home"))
+        .output()
+        .expect("sh runs");
+    assert_eq!(run.status.code(), Some(1), "{}", text(&run.stderr));
+    assert_eq!(text(&run.stderr), "not found here\n");
+    assert_eq!(text(&run.stdout), "");
+    assert_eq!(calls(), 2);
+}
+
+#[test]
 fn an_unreadable_claim_store_is_said_once_for_two_ticket_branches() {
     let world = World::new();
     let clone = world.repository("widget");
