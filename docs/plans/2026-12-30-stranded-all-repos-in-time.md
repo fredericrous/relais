@@ -1,0 +1,179 @@
+---
+status: active
+branch: prog/fleet-orchestrator/lunar-desert-stranded-dry-run-over-every-repository-finishes
+repos: [relais]
+adrs: []
+ticket: relais:fleet-orchestrator/lunar-desert-stranded-dry-run-over-every-repository-finishes
+plan-id: p-01MB2B1SBX9J2B32C26MGNCFXV
+---
+# The stranded pass reads every repository in time
+
+## Review panel
+👉 **Decide:** none — approve if a cache of closed pull requests is an acceptable price.
+📍 relais · 5 phases · 4 merge candidates · 1602 words · next: Phase 1. Panel: backend, lang:rust, tui, unix (sonnet-5-6), codex.
+**Changed by review:** `[]` boards; a server count guards the cache; `next:` repeats the failed read.
+**Verdicts:** last round 3 approve-with-changes, 1 approve; 6 carried; words 969 → 1602 (×1.65).
+
+## Picture
+```
+ per repository, today                      after
+ fetch            1-2 s                     1-2 s
+ board           35-85 s  own + 76 siblings 1-57 s  own rows only
+ pull requests   243 s    homelab, 56 pages ~8 s    open + recent pages
+                                             ▲
+                       orchestrator/stranded-pulls/<repo>.json
+                       (closed pull requests, kept between passes)
+```
+Both cuts drop reads whose answer the pass never uses or already has.
+
+## Goal
+`greenlift programme stranded --dry-run --quiet` over every repository ends
+under 580 s on this host, and the tick's pass, which makes the same reads
+every 10 minutes, costs as much less.
+
+Measured on 2026-12-30 with 0.125.0, load 11 to 55, repositories read one
+after another:
+- all repositories: stopped at 590 s in the tenth of about 19;
+- `greenbelay board --repo <name>`: 34 to 60 s for each small repository,
+  `blue-factory` (no row at all) included. The same board without its scan
+  of the other repositories under the plan root: `blue-factory` 1 s,
+  `greentopo` 1 s, `greengate` 4 s, `decisions` 9 s, `relais` 21 s,
+  `homelab` 57 s, with the same worktree rows;
+- `--repo homelab`: 393 s, of which 243 s in `curl`: 2758 pull requests, 56
+  pages of 50 (the server's maximum), about 4 s each. Eight pages at once
+  took 18 to 24 s each, so asking in parallel gains nothing;
+- `--repo relais`: 93 s, of which 49 s the board.
+
+Expected after, from the above: `homelab` about 130 s (393 − 243 + 8 − about 28 of board) and `relais` about 65 s, which leaves about 385 s for the other 17, 22 s each. This margin is thin. If the second run misses 580 s, the per-repository times are recorded and the ticket stays open.
+
+## Non-goals
+- No change to a class, a step, or what a branch is judged by.
+- No reading of repositories in parallel: the host is loaded and the forge
+  answers no faster.
+- No change in greenbelay. Its `--no-siblings` flag is ticket
+  greenbelay:follow-ups/t104.
+- `reclaim`'s own board call (`reclaim/host.rs`) is not changed.
+- GitHub's list stays one `gh pr list` call (13 s for `relais`).
+
+## Code review
+- relais: backend, lang:rust, unix (tui left out: one stderr line added)
+
+## Behaviour
+**Board.** The scan of the siblings yields rows named `<repo>:<branch>`. A
+git branch name holds no `:`, so the pass matches none of them. The stranded
+pass and the drive's board read (`drive/in_process.rs`) both call one new
+function, `stranded::board::run_board(dir, wall)`: it runs
+`greenbelay board --since 14d --json` in the main checkout `dir` with
+`GREENBELAY_PLAN_ROOT=<dir>` in that child's environment only. Without
+`--repo`, greenbelay reads the repository of its working directory; under
+that root it finds no sibling. Without `--repo`, greenbelay also leaves out a
+repository with no entry and nothing landed, and prints `[]`: `run_board` reads
+an exit-0 `[]` with an empty stderr as no rows. Any other document without the
+checkout stays an error. The `next:` command printed after a failure is the
+read that failed, `<dir>` shell-quoted:
+`(cd <dir> && GREENBELAY_PLAN_ROOT=<dir> greenbelay board --since 14d --json)`.
+
+**Pull requests on Forgejo.** `Forge::pull_requests` takes a cache directory,
+`<state>/orchestrator/stranded-pulls`. The file
+`<host>/<owner>/<name>.json` (mode 0600, directories 0700) holds a format
+version, the closed and merged pull requests read so far, and the newest
+`updated_at` the server gave. `updated_at` is parsed as a date, never
+compared as text (offsets change with daylight saving).
+1. No file, one that does not parse, or another version: every page of
+   `state=all` in the server's default order, as today (no `sort`), one entry
+   per number.
+2. With a file: every page of `state=open`, then pages of
+   `state=all&sort=recentupdate` until one holds an entry updated more than
+   an hour before the kept `updated_at`. The hour covers an update committed
+   after the page that should have shown it.
+3. Merged by number, the later read winning: kept closed ones, then the open
+   list, then the recent pages. An open pull request is never kept, so its
+   head and `mergeable` are always read now.
+4. The file is replaced atomically after a whole listing only, by a dry run
+   too: it is a cache under the state directory. A failed page is an error as
+   today and leaves the file as it was.
+5. A listing with an entry whose `updated_at` is absent or unreadable is not
+   kept. One met on a recent page ends the short way: every page is read as in
+   1, and the file stays as it was.
+6. A file that cannot be read, parsed (another version included) or written fails nothing: the listing goes on
+   and one line on stderr names the file and the cause
+   (`greenlift: stranded: <repo>: pull request cache <path>: <cause>`),
+   whatever `--quiet` says. An absent file is silent. A file that does not
+   parse is named the same way. The line ends with what follows: `; reading
+   every page` after a failed load, `; the next pass reads every page again`
+   after a failed write with no earlier file, `; the earlier file is kept`
+   otherwise.
+
+Before the listing, the pass says `greenlift: stranded: <repo>: reading pull requests` on stderr (silent under `--quiet`), since a first, uncached listing takes minutes.
+
+A pull request deleted on the server would stay in the file and go on naming a
+branch closed or merged. So the merged list has to hold as many pull requests
+as the `X-Total-Count` header of the first recent page says (`curl -w
+'\n%header{x-total-count}'`, the last line of the output). The same count catches
+one that a page shift hid from the open list. One count more or less, or no
+count to read, drops the kept entries: the listing is read again as
+in 1 and the file replaced. A pull request opened during the reads is on that
+first page and in its count, so it causes no second reading.
+
+## Phases
+### Phase 1: both reads, in one pull request
+- [ ] `crates/greenlift-programme/src/programme/reap.rs`: a run of
+  `RealProbes` with one variable set for the child.
+- [ ] `crates/greenlift-programme/src/programme/stranded/board.rs`:
+  `run_board`; used by `crates/greenlift/src/cli/programme/stranded/repository.rs`
+  and `crates/greenlift/src/cli/programme/drive/in_process.rs`.
+- [ ] `crates/greenlift-programme/src/programme/stranded/pulls_cache.rs`
+  (new): the file, its load, merge and store.
+- [ ] `crates/greenlift-programme/src/programme/stranded/forge.rs` and
+  `crates/greenlift-programme/src/programme/stranded/probe.rs`: the listing
+  uses it; `Probed` carries the cache's note.
+- [ ] Tests in the same modules, `crates/greenlift/tests/programme_stranded.rs`
+  and `crates/greenlift/tests/programme_drive.rs`; a fragment under `changes/`.
+
+## Decision log
+- 2026-12-30: the documented variable `GREENBELAY_PLAN_ROOT`, not a wait for
+  t104: it works with the installed greenbelay. decided-by: agent (ADR-0080).
+- 2026-12-30: a cache, not `pulls/{base}/{head}` per branch: that answers one
+  pull request for one base, and a branch can have several.
+
+## Verification
+| input | expected |
+|---|---|
+| unit: a stub forge with a kept file | the open pages and one recent page asked, no other; the closed ones kept are listed |
+| unit: an open one kept earlier, now merged | listed once, merged |
+| unit: a recent page all newer than the limit | the next page is asked |
+| unit: a corrupt file; a failed page | full listing and a note; an error and the file unchanged |
+| unit: a cache path that cannot be written | the listing succeeds, with the note |
+| unit: one entry with no `updated_at`, with and without a kept file | the whole listing; no file made, the kept one unchanged |
+| unit: a kept closed pull request the server deleted | the count differs: the whole listing, without it, and the file replaced |
+| unit: entries 59 and 61 minutes before the kept date, in another offset | only the second ends the reading |
+| unit: a stored file (unix) | mode 0600, directory 0700 |
+| test: a stub `greenbelay` printing `[]`, exit 0 | no board error and no row; with a line on stderr, a board error |
+| test: the binary with a stub `greenbelay` | it sees no `--repo`, the checkout as working directory and as `GREENBELAY_PLAN_ROOT`, from the pass and from the drive |
+| the built binary, all repositories, `--dry-run --quiet`, twice | the first (empty cache) timed; the second under 580 s; both read every repository (no repository unread on stderr, captured apart from stdout) |
+| real `greenbelay`, in `homelab` and `relais`: `board --repo <name> --since 14d --json` against `run_board`'s call | for every branch of the repository, equal `path`, `owner`, `sessions` ids and `pushed`, but for sessions active between the two |
+| `--repo homelab --dry-run --json`, empty cache then kept cache | the same rows, but for branches that moved between the two |
+| `homelab`, a full cache put back by a day (its last day's entries dropped, its date moved back): the incremental listing against the full one | the same numbers, states and branches, but for those updated during the two reads |
+
+## Full reviews (reference)
+Each reviewer's text is in the session transcript and the plan-review ledger.
+- Round 1 (sonnet): backend (5), lang:rust (3, one blocking: `[]` for a quiet
+  repository), tui (3), unix (3): approve-with-changes, all accepted.
+- Round 2: unix approve; backend (2 low), lang:rust (1 low), tui (1 low)
+  approve-with-changes, carried.
+- Codex: approve-with-changes, 2 applied (deleted pull requests; undated
+  entries). The count check replaced the double read of the open list.
+- Backend after Codex: approve-with-changes, 2 carried.
+
+Carried into implementation; the implementation review holds the code to them.
+- backend Delta #1: the count fallback says one stderr line, whatever `--quiet`
+  says: `greenlift: stranded: <repo>: pull request cache <path>: <held> held,
+  <total> on the server; reading every page`; the second timed run has none.
+- backend Delta #2: the file is replaced after every completed listing, short or
+  full (rule 5 excepted), and a unit test shows a short one stores a newly
+  closed pull request and advances the date.
+- lang:rust: a unit test for one number on two pages of a full listing.
+- tui: `probe::Inputs` carries a `say` callback, so the progress line and a
+  load note come before the first page.
+
+<!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=11697cf608c5 -->
