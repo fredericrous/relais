@@ -1986,3 +1986,128 @@ fn a_renamed_checkout_is_named_by_its_directory_to_the_board_and_the_frontier() 
     listed("old-name");
     asked("other", "old-name");
 }
+
+// --- a refusal names relais state that was not migrated ---
+
+const PAUSED: &str = "+++\nstatus = \"approved\"\napproved = \"2026-12-03\"\npause = { reason = \"laptop saturated\", until = \"2999-01-01\" }\n+++\n";
+const TICK_REFUSAL: &str =
+    "greenlift: refused: alpha p t1: p is driven by the tick\nnothing claimed, nothing started\n";
+const PAUSE_ADVICE: &str = "next: set `pause` in map.md to drive by hand\n";
+const PAUSE_REFUSAL: &str = "p is paused: laptop saturated (until 2999-01-01)\n";
+
+/// A world with one ticket on a map with front matter `block`, and a scratch
+/// `HOME` holding a real relais state directory.
+fn unmigrated_world(tag: &str, block: &str) -> (World, PathBuf) {
+    let world = World::new(tag);
+    world.programme("alpha", "p", &[("t1", "afk", None)]);
+    world.set_front_matter("alpha", "p", block);
+    let home = world.root.join("home");
+    std::fs::create_dir_all(home.join(".local/state/relais")).expect("relais state");
+    (world, home)
+}
+
+fn unmigrated_lines(home: &Path) -> String {
+    let state = home.join(".local/state");
+    format!(
+        "claims are read from {}\nrelais state is also at {}\na claim made there is not seen here\nonce the relais state is migrated, retry this command\nnext: greenlift migrate --dry-run\n",
+        state.join("greenlift").display(),
+        state.join("relais").display()
+    )
+}
+
+/// A hand claim of `alpha p t1` with `HOME` at `home`, and `state_dir` as
+/// `GREENLIFT_STATE_DIR` when given: its stderr, having exited 8 with an
+/// empty stdout.
+fn refused_from_home(world: &World, home: &Path, state_dir: Option<&Path>) -> String {
+    let dir = world.root.join("alpha");
+    let mut command = world.command(&[
+        "claim",
+        "p",
+        "t1",
+        "--dir",
+        dir.to_str().expect("utf8"),
+        "--session",
+        "aaaaaaaa-session",
+    ]);
+    command.env("HOME", home).env_remove("GREENLIFT_STATE_DIR");
+    if let Some(state_dir) = state_dir {
+        command.env("GREENLIFT_STATE_DIR", state_dir);
+    }
+    let out = command.output().expect("greenlift runs");
+    assert_eq!(out.status.code(), Some(8), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "");
+    text(&out.stderr)
+}
+
+#[test]
+fn a_refusal_names_relais_state_that_was_not_migrated() {
+    for (kind, block, refusal) in [
+        ("tick", APPROVED, TICK_REFUSAL),
+        ("pause", PAUSED, PAUSE_REFUSAL),
+    ] {
+        for greenlift_exists in [true, false] {
+            let tag = format!("unmigrated-{kind}-{greenlift_exists}");
+            let (world, home) = unmigrated_world(&tag, block);
+            let greenlift = home.join(".local/state/greenlift");
+            if greenlift_exists {
+                std::fs::create_dir_all(&greenlift).expect("greenlift state");
+            }
+            let stderr = refused_from_home(&world, &home, None);
+            assert_eq!(stderr, format!("{refusal}{}", unmigrated_lines(&home)));
+            if !greenlift_exists {
+                assert!(!greenlift.exists(), "the refusal created {greenlift:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_symlinked_relais_or_a_state_override_leaves_each_refusal_as_it_was() {
+    let tick = format!("{TICK_REFUSAL}{PAUSE_ADVICE}");
+    for (kind, block, before) in [
+        ("tick", APPROVED, tick.as_str()),
+        ("pause", PAUSED, PAUSE_REFUSAL),
+    ] {
+        let (world, home) = unmigrated_world(&format!("override-{kind}"), block);
+        let state_dir = home.join(".local/state/greenlift");
+        assert_eq!(
+            refused_from_home(&world, &home, Some(&state_dir)),
+            before,
+            "override"
+        );
+
+        let relais = home.join(".local/state/relais");
+        let elsewhere = home.join("elsewhere");
+        std::fs::rename(&relais, &elsewhere).expect("move");
+        std::os::unix::fs::symlink(&elsewhere, &relais).expect("symlink");
+        assert_eq!(
+            refused_from_home(&world, &home, None),
+            before,
+            "symlinked relais"
+        );
+    }
+}
+
+#[test]
+fn a_held_ticket_keeps_its_rearm_line_beside_unmigrated_relais_state() {
+    let (world, home) = unmigrated_world("unmigrated-held", APPROVED);
+    let state = home.join(".local/state/greenlift");
+    let key = world.claim_key("alpha", "p");
+    let drive = greenlift_programme::programme::drive::programme_dir(&state, &key.repo_key, "p");
+    std::fs::create_dir_all(&drive).expect("drive dir");
+    std::fs::write(
+        drive.join("events.json"),
+        r#"{"events":{"k":{"session":"00000000-0000-4000-8000-0000000000ef","state":"started","kind":"held","ticket":"t1","started_at":1000,"pid":null,"process_start":null,"attempts":3,"failed_said":true,"emitted":true}}}"#,
+    )
+    .expect("events");
+    let stderr = refused_from_home(&world, &home, None);
+    assert!(
+        stderr.starts_with(&format!(
+            "{TICK_REFUSAL}{}next: greenlift programme rearm ",
+            unmigrated_lines(&home)
+        )),
+        "{stderr}"
+    );
+    assert!(stderr.contains(" --held --ticket t1\n"), "{stderr}");
+    assert!(!stderr.contains(PAUSE_ADVICE), "{stderr}");
+}

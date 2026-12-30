@@ -63,6 +63,13 @@ for a in "$@"; do
   prev="$a"
 done
 "$GREENLIFT_BIN" programme session --no-fetch --session "$sid" --json > "$out/session.json" 2>/dev/null
+if [ -n "$FAKE_OWN_CLAIM" ]; then
+  printf '%s' "${GREENLIFT_DRIVE_PASS-absent}" > "$out/drive-pass"
+  "$GREENLIFT_BIN" programme claim p t2 > /dev/null 2> "$out/own-claim.err"
+  echo $? > "$out/own-claim.exit"
+  "$GREENLIFT_BIN" programme claim p t2 --session sess-other > /dev/null 2> "$out/other-claim.err"
+  echo $? > "$out/other-claim.exit"
+fi
 if [ -n "$FAKE_TRANSCRIPT" ]; then
   mkdir -p "$CLAUDE_CONFIG_DIR/projects/x"
   printf '%s\n' "$FAKE_TRANSCRIPT" > "$CLAUDE_CONFIG_DIR/projects/x/$sid.jsonl"
@@ -671,6 +678,27 @@ fn a_hand_launch_on_a_map_the_tick_drives_starts_nothing() {
     // The driver's claim is untouched: the pass's own launch still starts it.
     let out = world.launch(&[], &[]);
     assert!(world.fake_ran(), "{}", text(&out.stderr));
+}
+
+#[test]
+fn a_session_the_tick_launched_refreshes_its_own_claim_and_no_other_session_may() {
+    let world = World::new("own-claim");
+    world.front_matter(APPROVED);
+    // The pass claims and launches; the session then claims for itself.
+    world.claim("t2", DRIVER);
+    world.result("DONE https://example.com/pull/7", false);
+    let out = world.launch(&[], &[("FAKE_OWN_CLAIM", "1")]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let recorded = |name: &str| {
+        std::fs::read_to_string(world.out.join(name)).unwrap_or_else(|e| panic!("{name}: {e}"))
+    };
+    assert_eq!(recorded("drive-pass"), "absent");
+    let own = recorded("own-claim.err");
+    assert_eq!(recorded("own-claim.exit").trim(), "0", "{own}");
+    assert!(own.contains("refreshed your claim"), "{own}");
+    let other = recorded("other-claim.err");
+    assert_eq!(recorded("other-claim.exit").trim(), "8", "{other}");
+    assert!(other.contains("p is driven by the tick"), "{other}");
 }
 
 #[test]

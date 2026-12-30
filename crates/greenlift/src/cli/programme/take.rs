@@ -11,7 +11,7 @@ use std::sync::Arc;
 use super::claim_cli::{
     claim_io, claim_outcome, claim_refusal_line, claim_store, claim_target, dir_argument,
     heal_merge_driver, paused_line, refresh_session_best_effort, refuse_tick_driven, shell_quote,
-    tick_driven, writing_session, Loaded,
+    tick_driven, unmigrated_state_lines, writing_session, Loaded,
 };
 use super::hold::{holder_shown, node_name, take_ticket, ClaimSite};
 use super::now_unix;
@@ -83,6 +83,9 @@ pub(super) fn claim_on(
         // log), until the check and the write share one lock.
         if !holds_live_work_claim(&store, &state, id, &session, now)? {
             eprintln!("{}", paused_line(slug, &held));
+            for line in unmigrated_state_lines().into_iter().flatten() {
+                eprintln!("{line}");
+            }
             return Ok(CliOutcome::NeedsDecision);
         }
     }
