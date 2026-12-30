@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/azure-bottle-capacity-skips-the-checkouts-the-drive-pass-coul
 repos: [relais]
 adrs: []
@@ -52,11 +52,11 @@ shows only that it asked nothing, which holds even when it is told nothing.
   `GREENLIFT_ORIGIN_NOT_READ`; and each hung checkout is asked once, by
   `programme drive`. Both lists are split into paths and compared whole.
 - That `capacity` honours the list is proven once, by mutation (Verification),
-  and not by a lasting test. A later change that gives `capacity` an origin
-  read which ignores the list fails the drive test.
+  and not by a lasting test. A later change that makes `capacity` start a
+  `git remote get-url origin` in an unread checkout fails the drive test.
 
 ## Phases
-- [ ] Phase 1 — the fake git logs what its caller was told, and the shared
+- [x] Phase 1 — the fake git logs what its caller was told, and the shared
   drive test asserts it for `capacity`; ticket Resolution:
   `crates/greenlift/tests/programme_drive.rs`,
   `docs/programmes/fleet-orchestrator/azure-bottle-capacity-skips-the-checkouts-the-drive-pass-coul.md`
@@ -83,6 +83,20 @@ the product code, each reverted:
 - M3, the same read with `inherit_unread` kept → 3 passed: `capacity` honours
   the list.
 - Clippy on the test target, `-D warnings`.
+
+Observed, 2026-12-30:
+- No mutation, on the branch rebased over 30bcf0b7c8 → 3 passed (71 s).
+- M1 → the two children tests fail with `capacity not told`; with the test as
+  on main, 3 passed.
+- M2 → the children tests fail, `h2` asked by `programme capacity`; the dry-run
+  wall test fails too.
+- M3 → 3 passed. Every mutation is reverted: the diff touches no product code.
+- `cargo clippy -p greenlift --test programme_drive -- -D warnings` → exit 0.
+
+## Implementation review
+implementation-review: approve-with-changes, then Delta the same; plan closed, clippy recorded, one claim narrowed here (106301 tokens, 48 s; 36089, 15 s).
+backend: approve-with-changes, then Delta approve; gist narrowed to what the fake git sees (61965, 27 s; 20206, 14 s).
+lang:rust: approve, Delta approve (48898, 20 s; 11577, 4 s).
 
 ## Full reviews (reference)
 
