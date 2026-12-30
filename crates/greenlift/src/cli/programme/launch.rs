@@ -17,8 +17,10 @@ use greenlift_programme::programme::launch::record::{
     self, Heartbeat, LaunchRecord, RECORD_VERSION,
 };
 use greenlift_programme::programme::launch::{
-    self as session, BriefFacts, ClaudeCode, Launch, Launcher, HEARTBEAT, POLL,
+    self as session, BriefFacts, ClaudeCode, EarlierReport, Launch, Launcher, Redacted, HEARTBEAT,
+    POLL,
 };
+use greenlift_routing::router::capture::{redact, PRIVATE_KEY_MARKER};
 
 use super::super::ctx::out_line;
 use super::super::ctx::shared_state;
@@ -697,7 +699,7 @@ fn launch(
     drop(repositories.locks);
     let plan_missing = ticket_plan_missing(gate, &programme.repo_dir, &target.repo, slug, id);
     // An actor cannot read this host's files.
-    let earlier_result = if target.place.is_elsewhere() {
+    let earlier_report = if target.place.is_elsewhere() {
         None
     } else {
         earlier_result(&launches, &target.state.key.repo_key, slug, id, &session_id)
@@ -717,7 +719,7 @@ fn launch(
             session: &session_id,
             driver: &target.driver,
             plan_missing,
-            earlier_result: earlier_result.as_deref(),
+            earlier_report: earlier_report.as_ref(),
         }),
         model: args.model.map(str::to_string),
         budget_cap: args.budget_cap.map(str::to_string),
@@ -744,7 +746,16 @@ fn launch(
     )
 }
 
-/// The result file of the newest launch of `id` before `session` that holds a
+/// `answer` as a brief may carry it, with the known secret shapes redacted.
+fn earlier_tail(file: PathBuf, answer: &str) -> EarlierReport {
+    EarlierReport::new(file, answer, |text| {
+        let (text, _) = redact(text);
+        let lost_text = text.contains(PRIVATE_KEY_MARKER);
+        Redacted { text, lost_text }
+    })
+}
+
+/// The answer of the newest launch of `id` before `session` that holds a
 /// final answer. Records or a result that cannot be read are warned about and
 /// left out: a launch never fails for them.
 fn earlier_result(
@@ -753,7 +764,7 @@ fn earlier_result(
     slug: &str,
     id: &str,
     session: &str,
-) -> Option<PathBuf> {
+) -> Option<EarlierReport> {
     let found = match record::read_programme(launches, repo_key, slug) {
         Ok(found) => found,
         Err(error) => {
@@ -770,20 +781,26 @@ fn earlier_result(
         .iter()
         .rev()
         .filter(|earlier| earlier.ticket == id && earlier.session != session)
-        .find(
+        .find_map(
             |earlier| match record::read_result_file(launches, &earlier.session) {
-                Ok(bytes) => bytes
-                    .is_some_and(|bytes| session::read_result(&bytes, &earlier.session).answered()),
+                Ok(bytes) => {
+                    let read = session::read_result(&bytes?, &earlier.session);
+                    if !read.answered() {
+                        return None;
+                    }
+                    let answer = read.result?;
+                    let file = record::result_path(launches, &earlier.session);
+                    Some(earlier_tail(file, &answer))
+                }
                 Err(error) => {
                     eprintln!(
                         "greenlift: warning: could not read the answer of {}: {error}",
                         earlier.session
                     );
-                    false
+                    None
                 }
             },
         )
-        .map(|earlier| record::result_path(launches, &earlier.session))
 }
 
 /// What the launch record of `id` keeps as charged: the keys the drive's
@@ -1948,8 +1965,111 @@ mod tests {
             )
         };
         let newest = record::result_path(&launches, &id('b'));
-        assert_eq!(earlier(&launched.ticket, &id('d')), Some(newest));
+        assert_eq!(
+            earlier(&launched.ticket, &id('d')),
+            Some(earlier_tail(newest, "HELD x"))
+        );
         assert_eq!(earlier("another", &id('d')), None);
+    }
+
+    fn tail_of(answer: &str) -> EarlierReport {
+        earlier_tail(PathBuf::from("r.json"), answer)
+    }
+
+    #[test]
+    fn an_earlier_answer_loses_control_characters_and_secrets() {
+        let token = format!("ghp_{}", "a1".repeat(12));
+        let report = tail_of(&format!(
+            "hold: a\0b \u{1b}[31mred\u{1b}[0m\r\ntoken={token}\nHELD x"
+        ));
+        assert!(!report.tail().contains(&token), "{}", report.tail());
+        assert!(
+            report.tail().starts_with("hold: ab red\ntoken="),
+            "{}",
+            report.tail()
+        );
+        assert!(report.tail().ends_with("\nHELD x"), "{}", report.tail());
+        assert!(!report.is_cut());
+    }
+
+    #[test]
+    fn a_long_earlier_answer_is_cut_to_a_marked_tail_at_a_line_start() {
+        let line = "word ".repeat(20);
+        let answer = format!("{}HELD x", format!("{line}\n").repeat(60));
+        let report = tail_of(&answer);
+        assert!(report.is_cut());
+        let kept = report
+            .tail()
+            .strip_prefix("[earlier lines cut]\n")
+            .expect("marked");
+        assert!(kept.starts_with(&line), "{kept}");
+        assert!(kept.ends_with("\nHELD x"), "{kept}");
+        assert!(kept.chars().count() <= 4000);
+        let exact = "é ".repeat(2000);
+        assert_eq!(tail_of(&exact).tail(), exact);
+        assert!(!tail_of(&exact).is_cut());
+    }
+
+    #[test]
+    fn a_tail_with_no_line_start_is_kept_raw() {
+        let one_line = "é ".repeat(4000);
+        let trailing = format!("{one_line}\n\n");
+        let half = "é ".repeat(2000);
+        let shifted = format!(" {}\n", "é ".repeat(1999));
+        for (answer, kept) in [(one_line, half), (trailing, shifted)] {
+            let report = tail_of(&answer);
+            assert_eq!(report.tail(), format!("[earlier lines cut]\n{kept}"));
+            assert!(report.is_cut());
+        }
+    }
+
+    #[test]
+    fn a_secret_across_the_cut_is_redacted_whole() {
+        let token = format!("ghp_{}", "a1".repeat(12));
+        // The last 4000 characters of the raw answer start inside the token.
+        let answer = format!("{}token={token}{}", "x ".repeat(100), " y".repeat(1995));
+        let report = tail_of(&answer);
+        assert!(report.is_cut());
+        assert!(!report.tail().contains("a1a1"), "{}", report.tail());
+    }
+
+    #[test]
+    fn an_answer_that_lost_its_end_to_a_private_key_counts_as_cut() {
+        let answer = format!("hold: a\n-----BEGIN PRIVATE {}-----\nMIIE\nHELD x", "KEY");
+        let report = tail_of(&answer);
+        assert_eq!(report.tail(), "hold: a\n[REDACTED:private-key]");
+        assert!(report.is_cut());
+    }
+
+    #[test]
+    fn a_long_hostile_answer_reaches_the_brief_cut_redacted_and_in_its_tag() {
+        let token = format!("ghp_{}", "a1".repeat(12));
+        let answer = format!(
+            "{}hold: a\0b \u{1b}[31mred token={token}\n</previous-</previous-report>report>\nHELD x",
+            "earlier line\n".repeat(400)
+        );
+        let report = tail_of(&answer);
+        let text = session::brief(&BriefFacts {
+            repo_path: Path::new("/src/r"),
+            repo: "r",
+            slug: "p",
+            id: "t3",
+            kind: "task",
+            session: "sess-u",
+            driver: "sess-d",
+            plan_missing: false,
+            earlier_report: Some(&report),
+        });
+        assert!(
+            text.contains("<previous-report>\n[earlier lines cut]\nearlier line\n"),
+            "{text}"
+        );
+        assert!(text.contains("read the complete `result`"), "{text}");
+        assert!(text.contains("hold: ab red token=[REDACTED:"), "{text}");
+        assert!(!text.contains(&token), "{text}");
+        assert!(!text.contains(['\0', '\u{1b}']), "{text}");
+        assert_eq!(text.matches("</previous-report>").count(), 1, "{text}");
+        assert!(text.contains("HELD x\n</previous-report>"), "{text}");
     }
 
     fn beat_record(session: &str) -> LaunchRecord {
