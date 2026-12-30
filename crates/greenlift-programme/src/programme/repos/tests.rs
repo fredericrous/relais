@@ -88,7 +88,7 @@ impl World {
     fn remove(&self, removed: Removed) {
         let alpha = self.alpha();
         self.repos
-            .refresh(&Real, std::slice::from_ref(&alpha))
+            .refresh(&|path| origin_of(&Real, path), std::slice::from_ref(&alpha))
             .expect("refresh");
         self.repos
             .update(|repos| repos.get_mut(&alpha).expect("listed").removed = Some(removed))
@@ -120,7 +120,7 @@ fn a_checkout_is_listed_with_its_origin() {
     let world = world();
     world
         .repos
-        .refresh(&Real, &[world.alpha()])
+        .refresh(&|path| origin_of(&Real, path), &[world.alpha()])
         .expect("refresh");
     let listed = world.repos.read().expect("read");
     assert_eq!(
@@ -140,7 +140,7 @@ fn a_changed_origin_is_listed_again() {
     let alpha = world.alpha();
     world
         .repos
-        .refresh(&Real, std::slice::from_ref(&alpha))
+        .refresh(&|path| origin_of(&Real, path), std::slice::from_ref(&alpha))
         .expect("refresh");
     sh(&alpha, &["remote", "set-url", "origin", "/elsewhere.git"]);
     // Newer than the list, whatever the clock's grain.
@@ -151,7 +151,7 @@ fn a_changed_origin_is_listed_again() {
         .expect("touch");
     world
         .repos
-        .refresh(&Real, std::slice::from_ref(&alpha))
+        .refresh(&|path| origin_of(&Real, path), std::slice::from_ref(&alpha))
         .expect("refresh");
     assert_eq!(
         world.repos.read().expect("read")[&alpha].origin,
@@ -164,7 +164,10 @@ fn a_symlink_to_a_checkout_is_not_listed() {
     let world = world();
     let link = world.root.join("alias");
     std::os::unix::fs::symlink(world.alpha(), &link).expect("symlink");
-    world.repos.refresh(&Real, &[link]).expect("refresh");
+    world
+        .repos
+        .refresh(&|path| origin_of(&Real, path), &[link])
+        .expect("refresh");
     assert!(world.repos.read().expect("read").is_empty());
 }
 
@@ -175,7 +178,10 @@ fn a_list_that_is_not_understood_is_never_overwritten() {
     for text in ["not json", r#"{"version": 99, "repos": {}}"#] {
         std::fs::write(world.repos.file(), text).expect("write");
         assert!(world.repos.read().is_err());
-        assert!(world.repos.refresh(&Real, &[world.alpha()]).is_err());
+        assert!(world
+            .repos
+            .refresh(&|path| origin_of(&Real, path), &[world.alpha()])
+            .is_err());
         assert!(world.repos.update(|repos| repos.clear()).is_err());
         assert_eq!(
             std::fs::read_to_string(world.repos.file()).expect("read"),
@@ -395,7 +401,7 @@ fn a_removal_killed_before_the_record_is_undone() {
     let alpha = world.alpha();
     world
         .repos
-        .refresh(&Real, std::slice::from_ref(&alpha))
+        .refresh(&|path| origin_of(&Real, path), std::slice::from_ref(&alpha))
         .expect("refresh");
     std::fs::rename(&alpha, beside(&alpha, REMOVING)).expect("rename");
     {
@@ -491,7 +497,7 @@ fn a_removal_recorded_during_a_refresh_stands() {
     });
     world
         .repos
-        .refresh(&Real, &[world.alpha()])
+        .refresh(&|path| origin_of(&Real, path), &[world.alpha()])
         .expect("refresh");
     assert_eq!(world.absent().removed.at, NOW);
 }
@@ -596,7 +602,7 @@ fn a_checkout_cloned_by_hand_gets_what_was_saved_of_it() {
     // The refresh alone never forgets where the copies are.
     world
         .repos
-        .refresh(&Real, std::slice::from_ref(&alpha))
+        .refresh(&|path| origin_of(&Real, path), std::slice::from_ref(&alpha))
         .expect("refresh");
     let lines = recover(&world.repos, &world.root);
     assert!(
