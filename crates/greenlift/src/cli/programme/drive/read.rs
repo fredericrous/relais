@@ -576,6 +576,9 @@ impl Pass<'_> {
             let Some(key) = entry.key().filter(own) else {
                 continue;
             };
+            if self.ranks.spent.contains(&key.id) {
+                continue;
+            }
             if self.open.contains(&key.id) {
                 live.insert(key.id, entry.at_ms);
             } else if !self.dry_run && !self.running.contains(&key.id) {

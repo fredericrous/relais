@@ -14,8 +14,6 @@ pub(super) const IDLE_DIR: &str = "idle";
 /// The idle launches of one entry.
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Record {
-    /// The arrival of the bump the sessions did not spend.
-    at_ms: u64,
     /// In the order they were recorded.
     sessions: Vec<String>,
 }
@@ -71,10 +69,9 @@ impl Bumps {
         if !launch.new {
             return Ok(launch);
         }
-        record.at_ms = at_ms;
         record.sessions.push(session.to_string());
         let dir = self.dir.join(IDLE_DIR);
-        create_private(&dir)?;
+        super::create_private(&dir)?;
         let path = dir.join(&name);
         let text = serde_json::to_string(&record)
             .map_err(|error| failed("encoding", &path)(std::io::Error::other(error)))?;
@@ -94,9 +91,13 @@ impl Bumps {
     pub fn spend(&self, ticket: &TicketRef, at_ms: u64) -> Result<Option<Entry>, BumpError> {
         let name = Self::entry_name(ticket, at_ms);
         let path = self.dir.join(&name);
-        let Some(entry) = Self::parse_file(&path) else {
-            return Ok(None);
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(failed("reading", &path)(error)),
         };
+        let entry = serde_json::from_str::<Entry>(&text)
+            .map_err(|error| failed("parsing", &path)(std::io::Error::other(error)))?;
         match std::fs::remove_file(&path) {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -128,14 +129,6 @@ fn standing_of(sessions: &[String], session: &str) -> IdleLaunch {
             new: true,
         },
     }
-}
-
-fn create_private(dir: &std::path::Path) -> Result<(), BumpError> {
-    let mut builder = std::fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    builder.create(dir).map_err(failed("creating", dir))
 }
 
 #[cfg(test)]

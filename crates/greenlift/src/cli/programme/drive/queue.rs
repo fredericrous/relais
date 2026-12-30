@@ -1540,6 +1540,7 @@ mod tests {
             ready_since: BTreeMap::new(),
             interrupted: BTreeSet::new(),
             restarting: BTreeSet::new(),
+            spent: BTreeSet::new(),
         };
         vec![
             Map {

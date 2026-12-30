@@ -10,6 +10,7 @@ use greenlift_programme::programme::launch::record;
 use std::collections::BTreeMap;
 
 /// Seconds a session with no report lives for its launch to have worked.
+// holds-until: a session reports its first action, a cheaper proof of work than its lifetime
 const WORKED_SECS: i64 = 300;
 /// The idle launches of one bump after which the ticket starts again.
 const IDLE_RESTARTS: usize = 2;
@@ -69,7 +70,9 @@ impl Pass<'_> {
                 .map(|(key, at_ms)| (key.id, at_ms))
                 .collect(),
             Err(error) => {
-                self.warn(format!("bump queue unread, no bump spent: {error}"));
+                self.warn(format!(
+                    "bump queue unread, no bump spent and idle launches judged as ended: {error}"
+                ));
                 BTreeMap::new()
             }
         }
@@ -108,7 +111,9 @@ impl Pass<'_> {
         let Ok(ticket) = TicketRef::parse(&key) else {
             return;
         };
+        // What a live pass removes, this one leaves out of its order.
         if self.dry_run {
+            self.ranks.spent.insert(row.ticket.clone());
             return;
         }
         match Bumps::in_state_dir(&self.state_dir).spend(&ticket, at_ms) {
@@ -129,13 +134,17 @@ impl Pass<'_> {
     /// False leaves the launch to the rules of any ended one.
     pub(super) fn restart_idle_bump(&mut self, row: &LaunchRow, at_ms: u64) -> bool {
         let id = row.ticket.as_str();
-        // An unmerged branch is salvaged (ADR-0026), and an event already
-        // made decides the ticket.
+        // An unmerged branch is salvaged, a ticket the map keeps back is
+        // judged at once (ADR-0028), and an event already made decides it.
         let has_branch = self
             .parked
             .iter()
             .any(|head| head.ticket == id && !head.merged);
-        if !self.open.contains(id) || has_branch || self.events.events.contains_key(&row.session) {
+        if !self.open.contains(id)
+            || has_branch
+            || self.fleet_rows.kept_back.contains(id)
+            || self.events.events.contains_key(&row.session)
+        {
             return false;
         }
         let key = self.queue_key(id);
@@ -158,20 +167,19 @@ impl Pass<'_> {
         };
         let restarts = launch.nth <= IDLE_RESTARTS;
         if launch.new {
-            self.say_bump_kept(row, &key, launch.nth, restarts);
+            self.say_bump_kept(row, &key, launch.nth);
         }
-        // One the map keeps back starts from the frontier once it is free.
-        if restarts && !self.fleet_rows.kept_back.contains(id) {
+        if restarts {
             self.ranks.restarting.insert(id.to_string());
         }
         restarts
     }
 
-    fn say_bump_kept(&mut self, row: &LaunchRow, key: &str, nth: usize, restarts: bool) {
-        let next = if restarts {
+    fn say_bump_kept(&mut self, row: &LaunchRow, key: &str, nth: usize) {
+        let next = if nth <= IDLE_RESTARTS {
             format!("starts again ({nth} of {IDLE_RESTARTS})")
         } else {
-            format!("{nth} idle launches; judged as any ended launch")
+            format!("no restart after {nth}; judged as any ended launch")
         };
         let line = format!("bump kept {}: idle launch, {next}", row.ticket);
         self.report.say(line.clone());

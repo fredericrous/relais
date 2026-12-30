@@ -256,7 +256,7 @@ impl Bumps {
         {
             return Ok(Added::Already(entry));
         }
-        self.create_dir()?;
+        create_private(&self.dir)?;
         let entry = Entry {
             ticket: ticket.to_string(),
             by: by.to_string(),
@@ -337,21 +337,16 @@ impl Bumps {
         }
         Ok(removed)
     }
+}
 
+/// Makes `dir` and its parents, private to the person where the system has
+/// modes.
+fn create_private(dir: &Path) -> Result<(), BumpError> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
     #[cfg(unix)]
-    fn create_dir(&self) -> Result<(), BumpError> {
-        use std::os::unix::fs::DirBuilderExt;
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&self.dir)
-            .map_err(failed("creating", &self.dir))
-    }
-
-    #[cfg(not(unix))]
-    fn create_dir(&self) -> Result<(), BumpError> {
-        std::fs::create_dir_all(&self.dir).map_err(failed("creating", &self.dir))
-    }
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(dir).map_err(failed("creating", dir))
 }
 
 #[cfg(test)]

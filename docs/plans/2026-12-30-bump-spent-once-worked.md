@@ -2,7 +2,7 @@
 status: active
 branch: prog/follow-ups/trusty-drum-a-bump-is-spent-only-once-its-session-has-worked
 repos: [relais]
-adrs: []
+adrs: [ADR-0028]
 ticket: relais:follow-ups/trusty-drum-a-bump-is-spent-only-once-its-session-has-worked
 plan-id: p-01MB3ATD21TF689NRYRF0HAEA4
 ---
@@ -91,7 +91,7 @@ not spent by that session. The spending runs in `read_launches` before the
 
 ## Phases
 
-- [ ] Phase 1 — spend, keep and restart; output words and release note:
+- [x] Phase 1 — spend, keep and restart; output words and release note:
   `crates/greenlift-programme/src/programme/bumps.rs`,
   `crates/greenlift/src/cli/programme/drive/bump_spend.rs` (new),
   `crates/greenlift/src/cli/programme/drive.rs`,
@@ -110,15 +110,24 @@ not spent by that session. The spending runs in `read_launches` before the
 - 2026-12-30 — decided-by: agent (ADR-0080): 2 restarts, then judgement,
   because a session that dies every time (refused auth) must not relaunch
   every minute.
+- 2026-12-30 — implementation review: ADR-0028 replaces ADR-0026 for the
+  bumped idle launch; a ticket the map keeps back is judged at once, not
+  restarted.
 
 ## Verification
 
-- Phase 1, a test each: an idle launch → entry kept, ticket launched again, no
-  event; 3 idle sessions → 2 restarts then one event; `done` and 1 h launches
-  → `ticket_bump_spent`; an empty exit file → kept; a bump newer than the
-  launch untouched; a running closed ticket → no `ticket_unbumped`; `unbump`
-  clears the sidecar; a dry run writes nothing; `programme bumps` shows
-  `in-flight` → pending
+- Built binary, scratch repo and state, `bump alpha:p/t2`, then
+  `programme drive p` with a fake `claude` that exits 1 at once. Expected: t2
+  first, two restarts, then judgement, the bump kept. Observed: passes 2 and 3
+  launched t2 again (`bump kept t2 … 1 of 2`, `2 of 2`), pass 4 launched none
+  and ran `event ended t2`; `bumps` still listed t2; 3 `ticket_bump_kept`.
+- Same, the fake `claude` reporting `HELD person: a key`. Expected: spent.
+  Observed: `ticket_bump_spent` `why: report`, `no bumps queued`.
+- `bumps` while the launch ran: `in-flight`. `bumps --help` names it and says
+  when an entry leaves.
+- `cargo test -p greenlift-programme -p greenlift bump`: the cases above plus
+  1 h alive, empty exit file, same-second, dry run, branch, released, cut off,
+  kept back, not due, cluster, running closed ticket, two entry files.
 
 ## Full reviews (reference)
 

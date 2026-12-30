@@ -862,6 +862,9 @@ struct Ranks {
     /// The bumped tickets an idle launch makes ready again, ranked by their
     /// bump.
     restarting: BTreeSet<String>,
+    /// The tickets whose bump a live pass would spend: a dry run orders
+    /// them without it.
+    spent: BTreeSet<String>,
     /// The open tickets in the factory lane.
     factory: BTreeSet<String>,
     /// Unix seconds since which each ready ticket has been ready.
@@ -3674,7 +3677,7 @@ mod tests {
         tag: &str,
         row: Value,
         set: impl FnOnce(&mut Pass<'_>),
-        check: impl FnOnce(&Pass<'_>),
+        check: impl FnOnce(&mut Pass<'_>),
     ) -> greenlift_core::test_support::TempDir {
         let mock = Launched::default();
         bump_pass(
@@ -3801,6 +3804,7 @@ mod tests {
                 },
                 |pass| {
                     assert_eq!(pass.ready == ["t2"], age == 10, "{:?}", pass.ready);
+                    assert_eq!(pass.ranks.bumped.contains_key("t2"), age == 10);
                 },
             );
             assert_eq!(queued(&state), 1);
@@ -3852,6 +3856,30 @@ mod tests {
             let events = events_of(&state);
             assert!(!events.contains("ticket_bump_kept"), "{events}");
         }
+        // A merged branch is no salvage: the bump restarts it, and the
+        // parked head is not read as a stranded one.
+        let merged = covered_pass(
+            "bump-merged",
+            idle(),
+            |pass| pass.parked = vec![parked("t2", "aaa", true, 0)],
+            |pass| {
+                pass.read_stranded();
+                assert_eq!(pass.ready, ["t2"]);
+                assert!(pass.pending.is_empty(), "{:?}", pass.pending);
+            },
+        );
+        assert_eq!(queued(&merged), 1);
+        // One the map keeps back is judged at once.
+        let kept_back = covered_pass(
+            "bump-kept-back",
+            idle(),
+            |pass| {
+                pass.fleet_rows.kept_back.insert("t2".to_string());
+            },
+            |pass| assert_eq!(pass.pending.len(), 1, "{:?}", pass.pending),
+        );
+        assert_eq!(queued(&kept_back), 1);
+        assert!(!events_of(&kept_back).contains("ticket_bump_kept"));
         // One not due yet keeps its bump and waits for the date.
         let not_due = covered_pass(
             "bump-due",
