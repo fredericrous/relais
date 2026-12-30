@@ -4,6 +4,7 @@ use crate::cli::ctx::StartSwitch;
 use greenlift::shared_state::switch::Mirror;
 
 use super::super::capacity::HostNow;
+use super::super::claim_cli::refuse_unmigrated;
 use super::super::repos::{Asker, Cloner};
 use super::super::waits::GhReleaseSource;
 use super::super::{
@@ -76,6 +77,9 @@ fn driving_with_no_map(
 }
 
 pub(crate) fn drive_command(args: &DriveArgs<'_>) -> Result<CliOutcome, CliError> {
+    if let Some(refused) = refuse_unmigrated("drive") {
+        return Ok(refused);
+    }
     let floor =
         greenlift_programme::programme::disk_floor::floor_bytes(&|name| std::env::var(name).ok())
             .map_err(|error| CliError::Usage {
@@ -517,6 +521,11 @@ pub(crate) struct TickArgs<'a> {
 }
 
 pub(crate) fn tick_command(args: &TickArgs<'_>) -> Result<CliOutcome, CliError> {
+    // Before anything is written: a state directory made here would make
+    // `greenlift migrate` refuse.
+    if let Some(refused) = refuse_unmigrated("tick") {
+        return Ok(refused);
+    }
     // Deferred before the watch, which ends and resumes sessions: a stop
     // lets the step under way finish.
     interrupt::defer().map_err(io_error)?;

@@ -4,6 +4,7 @@
 //! here touches the real state directory.
 #![cfg(unix)]
 
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::{Arc, Barrier};
@@ -2110,4 +2111,166 @@ fn a_held_ticket_keeps_its_rearm_line_beside_unmigrated_relais_state() {
     );
     assert!(stderr.contains(" --held --ticket t1\n"), "{stderr}");
     assert!(!stderr.contains(PAUSE_ADVICE), "{stderr}");
+}
+
+// --- unmigrated relais state: a pass starts nothing ---
+
+/// Every entry under `dir`, with a file's bytes or a symlink's target.
+fn tree(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir).expect("dir") {
+        let path = entry.expect("entry").path();
+        let kind = std::fs::symlink_metadata(&path).expect("meta").file_type();
+        if kind.is_dir() {
+            found.extend(tree(&path));
+            found.push((path, Vec::new()));
+        } else if kind.is_symlink() {
+            let target = std::fs::read_link(&path).expect("link");
+            found.push((path, target.into_os_string().into_encoded_bytes()));
+        } else {
+            let bytes = std::fs::read(&path).expect("file");
+            found.push((path, bytes));
+        }
+    }
+    found.sort();
+    found
+}
+
+/// An approved map with a claimed ticket and a ready one, its claim in a
+/// real `~/.local/state/relais`, and a `claude` on `PATH` that logs calls.
+struct Unmigrated {
+    world: World,
+    home: PathBuf,
+    bin: PathBuf,
+}
+
+impl Unmigrated {
+    fn new(tag: &str) -> Self {
+        let mut world = World::new(tag);
+        world.programme("alpha", "p", &[("t1", "afk", None), ("t2", "afk", None)]);
+        world.set_front_matter("alpha", "p", APPROVED);
+        git(&world.root.join("alpha"), &["add", "docs"]);
+        git(&world.root.join("alpha"), &["commit", "-q", "-m", "map"]);
+        // A pass reads the map from a ref, so origin holds it.
+        let origin = world.root.join("origin.git");
+        std::fs::create_dir_all(&origin).expect("origin dir");
+        git(&origin, &["init", "-q", "--bare", "-b", "main"]);
+        let alpha = world.root.join("alpha");
+        let url = origin.to_str().expect("utf8");
+        git(&alpha, &["remote", "add", "origin", url]);
+        git(&alpha, &["push", "-q", "origin", "HEAD:main"]);
+        git(&alpha, &["fetch", "-q", "origin"]);
+        git(&alpha, &["remote", "set-head", "origin", "main"]);
+        let home = world.root.join("home");
+        world.state = home.join(".local/state/relais");
+        let out = world.pass_claim("alpha", "p", "t1", "aaaaaaaa-session");
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+        let bin = world.root.join("fakebin");
+        std::fs::create_dir_all(&bin).expect("fake bin");
+        let script = bin.join("claude");
+        std::fs::write(&script, "#!/bin/sh\necho \"$@\" >>\"$0.calls\"\n").expect("fake claude");
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("mode");
+        Unmigrated { world, home, bin }
+    }
+
+    fn greenlift_state(&self) -> PathBuf {
+        self.home.join(".local/state/greenlift")
+    }
+
+    /// `greenlift programme <args> --root <world>` with no state override.
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = self.world.command(args);
+        let path = std::env::var("PATH").unwrap_or_default();
+        command
+            .arg("--root")
+            .arg(&self.world.root)
+            .env_remove("GREENLIFT_STATE_DIR")
+            .env("HOME", &self.home)
+            // Its own slot pool, with room beside the claimed ticket.
+            .env("GREENGATE_HOST_SLOTS", "4")
+            .env("GREENHARNESS_SLOT_DIR", self.world.root.join("slots"))
+            .env("PATH", format!("{}:{path}", self.bin.display()));
+        command
+    }
+
+    fn assert_refused(&self) {
+        let passes: [(&str, &[&str]); 5] = [
+            ("tick", &["tick"]),
+            ("tick", &["tick", "--quiet"]),
+            ("tick", &["tick", "--dry-run"]),
+            ("drive", &["drive", "--all"]),
+            ("drive", &["drive", "--all", "--dry-run"]),
+        ];
+        let state = self.greenlift_state();
+        let relais = self.home.join(".local/state/relais");
+        for (pass, args) in passes {
+            let before = tree(&self.world.root);
+            let out = self.command(args).output().expect("greenlift runs");
+            let err = text(&out.stderr);
+            assert_eq!(out.status.code(), Some(3), "{args:?}: {err}");
+            assert_eq!(text(&out.stdout), "", "{args:?}");
+            assert_eq!(
+                err,
+                format!(
+                    "greenlift: refused: programme {pass}: relais state is not migrated; \
+                     nothing started\n\
+                     claims are read from {}\n\
+                     relais state is also at {}\n\
+                     a claim made there is not seen here\n\
+                     once the relais state is migrated, retry this command\n\
+                     next: greenlift migrate --dry-run\n",
+                    state.display(),
+                    relais.display()
+                ),
+                "{args:?}"
+            );
+            assert_eq!(tree(&self.world.root), before, "{args:?} wrote");
+            assert!(!self.bin.join("claude.calls").exists(), "{args:?} launched");
+        }
+    }
+
+    fn assert_runs(&self, mut command: Command) {
+        let out = command.output().expect("greenlift runs");
+        let said = format!("{}{}", text(&out.stdout), text(&out.stderr));
+        assert_ne!(out.status.code(), Some(3), "{said}");
+        assert!(!said.contains("not migrated"), "{said}");
+        assert!(said.contains("t2"), "{said}");
+    }
+}
+
+#[test]
+fn a_tick_or_drive_on_unmigrated_state_is_refused_and_writes_nothing() {
+    let absent = Unmigrated::new("unmigrated-absent");
+    absent.assert_refused();
+    assert!(!absent.greenlift_state().exists());
+
+    let empty = Unmigrated::new("unmigrated-empty");
+    std::fs::create_dir_all(empty.greenlift_state()).expect("state");
+    empty.assert_refused();
+    assert!(tree(&empty.greenlift_state()).is_empty());
+
+    let mut both = Unmigrated::new("unmigrated-both");
+    both.world.state = both.greenlift_state();
+    let out = both
+        .world
+        .pass_claim("alpha", "p", "t2", "bbbbbbbb-session");
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    both.assert_refused();
+}
+
+#[test]
+fn a_migrated_or_overridden_state_is_not_refused() {
+    let linked = Unmigrated::new("unmigrated-linked");
+    let relais = linked.home.join(".local/state/relais");
+    std::fs::rename(&relais, linked.greenlift_state()).expect("move");
+    std::os::unix::fs::symlink(linked.greenlift_state(), &relais).expect("link");
+    linked.assert_runs(linked.command(&["tick", "--dry-run"]));
+    linked.assert_runs(linked.command(&["drive", "--all", "--dry-run"]));
+
+    let named = Unmigrated::new("unmigrated-override");
+    for args in [&["tick", "--dry-run"][..], &["drive", "--all", "--dry-run"]] {
+        let mut command = named.command(args);
+        command.env("GREENLIFT_STATE_DIR", &named.world.state);
+        named.assert_runs(command);
+    }
 }

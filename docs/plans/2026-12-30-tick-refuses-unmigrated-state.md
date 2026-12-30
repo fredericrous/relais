@@ -66,7 +66,7 @@ whole pass, says why, and exits 3.
   relais ones are still unseen.
 
 ## Phases
-- [ ] Phase 1: the refusal and its test: `crates/greenlift/src/cli/programme/drive/tick.rs`,
+- [x] Phase 1: the refusal and its test: `crates/greenlift/src/cli/programme/drive/tick.rs`,
   `crates/greenlift/src/cli/programme/claim_cli.rs`, `crates/greenlift/tests/programme_claims.rs`,
   `crates/greenlift/src/doctor/tick.rs` (with a unit test of the unmigrated `tick` line),
   `crates/greenlift/src/migrate/stray.rs`, `crates/greenlift/src/migrate/tests.rs` (a greenlift
@@ -81,7 +81,7 @@ whole pass, says why, and exits 3.
   Controls on the same fixture, which has a ready ticket: with `relais` a symlink to the
   greenlift directory (as `migrate` leaves it), and with `GREENLIFT_STATE_DIR` set, the pass is
   not refused and `--dry-run` lists that ticket.
-- [ ] Phase 2: the drive's documentation and the release note:
+- [x] Phase 2: the drive's documentation and the release note:
   `claude-plugin/skills/programme/SKILL.md`, `changes/tick-refuses-unmigrated-state.md`; the
   ticket's Resolution in
   `docs/programmes/fleet-orchestrator/oaken-ranch-a-tick-on-unmigrated-state-sees-no-claims-and-co.md`.
@@ -91,6 +91,12 @@ whole pass, says why, and exits 3.
   refusal lines, file tree unchanged. Before the change the same input does not exit 3.
 - `relais` as a symlink, or `GREENLIFT_STATE_DIR` set → no refusal, the ready ticket is listed.
 - `make` gates of the repository through the commit and push hooks.
+
+Observed on 2026-12-30:
+- `a_tick_or_drive_on_unmigrated_state_is_refused_and_writes_nothing`: with the refusal
+  disabled it FAILED; with it, relais run-663ddaeb43805-6bd1 was accepted with the gates green.
+- `a_migrated_or_overridden_state_is_not_refused` and the `doctor` and `migrate` unit tests:
+  passed in the same run.
 
 ## Decision log
 - 2026-12-30: refuse, not warn and start nothing: a non-zero exit is what the tick loop and a

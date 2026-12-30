@@ -302,6 +302,10 @@ greenlift programme drive <slug> --dir <dir>      # one pass; --all for every ma
 greenlift programme drive <slug> --dry-run        # what a pass would do
 ```
 
+While a real relais state directory stands beside the default greenlift one (no
+`GREENLIFT_STATE_DIR`), `tick` and `drive`, `--dry-run` included, refuse the
+whole pass with exit 3 and start nothing: run `greenlift migrate --dry-run`.
+
 One pass, under the programme's drive lock (a busy lock skips the pass):
 
 - it starts nothing while `greenlift orchestrator stop` is in force, when the

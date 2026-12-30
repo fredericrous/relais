@@ -813,6 +813,67 @@ fn a_rollback_journal_beside_the_ledger_is_still_scratch() {
     assert_eq!(ended, Ended::Done, "{:?}", lines.err);
 }
 
+/// A refused tick under launchd leaves `watch/launchd.err`; an empty
+/// `watch/` is as much scratch.
+#[test]
+fn a_watch_directory_holding_at_most_the_launchd_log_is_set_aside() {
+    for log in [None, Some("greenlift: refused: programme tick\n")] {
+        let w = world();
+        let watch = w.layout.new_state.join("watch");
+        std::fs::create_dir_all(&watch).expect("watch");
+        if let Some(log) = log {
+            std::fs::write(watch.join("launchd.err"), log).expect("log");
+        }
+        let (ended, lines) = w.migrate(Mode::Apply);
+        assert_eq!(ended, Ended::Done, "{log:?}: {:?}", lines.err);
+        assert!(aside_of(&w, ".before-migrate").join("watch").is_dir());
+        assert!(steps::is_symlink(&w.layout.old_state), "{log:?}");
+    }
+}
+
+#[test]
+fn any_other_watch_entry_is_refused() {
+    use std::os::unix::fs::symlink;
+    for spoil in [
+        "another file",
+        "a symlinked watch",
+        "a symlinked log",
+        "a directory as the log",
+    ] {
+        let w = world();
+        let new = w.layout.new_state.clone();
+        let watch = new.join("watch");
+        std::fs::create_dir_all(&new).expect("new");
+        let elsewhere = new.with_file_name("elsewhere");
+        std::fs::create_dir_all(&elsewhere).expect("elsewhere");
+        std::fs::write(elsewhere.join("launchd.err"), "").expect("target");
+        if spoil == "a symlinked watch" {
+            symlink(&elsewhere, &watch).expect("link");
+        } else {
+            std::fs::create_dir(&watch).expect("watch");
+        }
+        match spoil {
+            "another file" => std::fs::write(watch.join("last-tick"), "").expect("beat"),
+            "a symlinked log" => {
+                symlink(elsewhere.join("launchd.err"), watch.join("launchd.err")).expect("link")
+            }
+            "a directory as the log" => {
+                std::fs::create_dir(watch.join("launchd.err")).expect("dir")
+            }
+            _ => {}
+        }
+        let (ended, lines) = w.migrate(Mode::Apply);
+        assert_eq!(ended, Ended::Refused, "{spoil}");
+        assert!(
+            lines.err.iter().any(|line| line.contains("move it aside")),
+            "{spoil}: {:?}",
+            lines.err
+        );
+        assert!(steps::is_real_dir(&w.layout.old_state), "{spoil}");
+        assert!(!aside_of(&w, ".before-migrate").exists(), "{spoil}");
+    }
+}
+
 /// The recheck before the journal: a run that wrote to the stray state
 /// since the plan fails the step with nothing renamed and nothing journalled.
 #[test]

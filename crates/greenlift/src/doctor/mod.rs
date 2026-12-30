@@ -20,7 +20,7 @@ mod machine;
 mod repository;
 pub mod state_health;
 mod tick;
-pub use tick::Driving;
+pub use tick::{unmigrated_state, Driving, Unmigrated};
 mod workspace;
 
 pub use effort::{
@@ -356,6 +356,7 @@ pub fn doctor(
             .and_then(greenlift_programme::programme::orchestrator::stopped)
             .as_ref(),
         driving,
+        unmigrated_state().as_ref(),
     ));
     findings.push(plugin_finding(plugin));
     findings.push(hooks::hook_live_finding(hooks::merged_roots(
