@@ -57,7 +57,7 @@ No change to the pass or to the `next:` text.
 - `cargo test -p greenlift --test programme_stranded`: 11 passed.
 - `--repo` removed from `looked_up`: the new test failed at the `next:`
   assertion; restored.
-- `cargo fmt --check` and `cargo clippy -p greenlift --tests -D warnings`: clean.
+- `cargo fmt --check` and `cargo clippy -p greenlift --tests -- -D warnings`: clean.
 
 ## Outcome
 One test, no product code. The ticket is closed in its own file.

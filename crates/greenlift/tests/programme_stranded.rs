@@ -449,12 +449,12 @@ fn the_next_line_of_an_unread_merge_after_runs_the_read_that_failed() {
     let mut listed: Value = serde_json::from_str(&world.read("pulls/widget")).expect("pulls");
     listed[0]["body"] = "merge-after: other#7".into();
     std::fs::write(&pulls, listed.to_string()).expect("pulls");
-    let (log, data) = (world.path("calls.log"), world.root.display().to_string());
+    let (log, root) = (world.path("calls.log"), world.root.display().to_string());
     world.script(
         "gh",
         &format!(
             "#!/bin/sh\necho \"${{0##*/}} $*\" >> '{}'\ncase \"$*\" in\n\
-             'pr list '*) cat '{data}/pulls/'\"${{4##*/}}\" ;;\n\
+             'pr list '*) cat '{root}/pulls/'\"${{4##*/}}\" ;;\n\
              *'--repo acme/other'*) echo 'not found here' >&2; exit 1 ;;\n\
              *) exit 1 ;;\nesac\n",
             log.display()
@@ -477,7 +477,7 @@ fn the_next_line_of_an_unread_merge_after_runs_the_read_that_failed() {
         world
             .read("calls.log")
             .lines()
-            .filter(|l| *l == read)
+            .filter(|line| *line == read)
             .count()
     };
     assert_eq!(calls(), 1);
