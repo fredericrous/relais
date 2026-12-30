@@ -28,6 +28,8 @@ enum Asked {
         why: String,
         next: NextStep,
     },
+    /// A signal is pending: nothing is settled and the next pass asks again.
+    Interrupted,
 }
 
 /// What a person is told to run for a pull request that did not merge.
@@ -163,6 +165,10 @@ impl Pass<'_> {
                 (format!("not shipped after 2 h: {why}"), next)
             }
             Asked::Wait { why, .. } => return self.say_waiting(&id, &pr, &why, Some(first_asked)),
+            Asked::Interrupted => {
+                let line = format!("ship of {id} deferred to the next pass: interrupted");
+                return self.report.say(line);
+            }
         };
         let next = match next {
             NextStep::Ship => format!(
@@ -218,6 +224,14 @@ impl Pass<'_> {
             why,
             next: NextStep::Nothing,
         };
+        // A signal cut the reads, or came while they ran: whatever they
+        // answered, nothing is settled and no merge starts.
+        if (self.interrupted)() {
+            return Answer {
+                asked: Asked::Interrupted,
+                url: None,
+            };
+        }
         let pr = match read {
             Ok(Some(pr)) => pr,
             Ok(None) => {

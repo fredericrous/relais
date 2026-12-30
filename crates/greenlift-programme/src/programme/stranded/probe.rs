@@ -17,7 +17,8 @@ use super::{after_failures, classify, judged_head, Class, Facts, OpenPr, Origin,
 use crate::programme::model::{Status, TicketRef};
 use crate::programme::parse::parse_ticket;
 use crate::programme::reap::{
-    base_of, git, junk_path, parse_worktrees, work_lines, Out, Runner, Worktree, PROBE_WALL,
+    base_of, git, junk_path, parse_worktrees, work_lines, Out, ReadFailure, Runner, Worktree,
+    PROBE_WALL,
 };
 use crate::programme::sections::{heading_title, prose_lines, HANDOFF_SECTION};
 use crate::programme::session_state;
@@ -181,13 +182,24 @@ struct LockFree<'a>(&'a dyn Runner);
 
 impl Runner for LockFree<'_> {
     fn run(&self, program: &str, args: &[&str], cwd: &Path, wall: Duration) -> Result<Out, String> {
-        if program != "git" {
-            return self.0.run(program, args, cwd, wall);
-        }
-        let mut lock_free = vec!["--no-optional-locks"];
-        lock_free.extend_from_slice(args);
-        self.0.run(program, &lock_free, cwd, wall)
+        self.0.run(program, &lock_free(program, args), cwd, wall)
     }
+
+    fn read(
+        &self,
+        program: &str,
+        args: &[&str],
+        cwd: &Path,
+        wall: Duration,
+    ) -> Result<Out, ReadFailure> {
+        self.0.read(program, &lock_free(program, args), cwd, wall)
+    }
+}
+
+/// `args` of `program`, with `--no-optional-locks` first for git.
+fn lock_free<'a>(program: &str, args: &[&'a str]) -> Vec<&'a str> {
+    let flag = (program == "git").then_some("--no-optional-locks");
+    flag.into_iter().chain(args.iter().copied()).collect()
 }
 
 /// A branch's tips.

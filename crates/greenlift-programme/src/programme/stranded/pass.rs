@@ -10,7 +10,7 @@ use serde::Serialize;
 use super::act::{self, Actor, Halt};
 use super::ledger::{Judged, LedgerError, Repository};
 use super::probe::{self, Branch};
-use super::turn::{self, Turn, Unread};
+use super::turn::{self, Left, Turn, Unread};
 use super::{after_failures, Class, Event, FailedStep, Step, WaitFor};
 
 /// Pushes and rebases together: each lands, and a land runs the push gates.
@@ -262,8 +262,11 @@ impl Pass<'_, '_> {
             if (self.hooks.should_stop)() {
                 return Ok(());
             }
-            if let Some(unread) = turn::leave(self.actor.checkout(), number) {
-                self.note(unread);
+            match turn::leave(self.actor.checkout(), number) {
+                Left::Gone => {}
+                Left::Unreadable(unread) => self.note(unread),
+                // Still in flight: the next pass leaves the line.
+                Left::Interrupted => return Ok(()),
             }
         }
         self.keep(None)
@@ -288,6 +291,7 @@ impl Pass<'_, '_> {
                 self.note(unread);
                 Outcome::Nothing
             }
+            Turn::Interrupted => Outcome::Deferred,
         })
     }
 
@@ -464,6 +468,7 @@ impl Pass<'_, '_> {
             Err(Halt::Refused(why)) => return Ok(Outcome::Refused(why)),
             Err(Halt::Unsafe(why)) => return Ok(Outcome::Unsafe(why)),
             Err(Halt::NotYet(_)) => return Ok(Outcome::Nothing),
+            Err(Halt::Interrupted) => return Ok(Outcome::Deferred),
             Err(Halt::Queued(why)) => return self.queued(branch, step, why),
             Err(Halt::Failed(why)) => {
                 self.ledger.step_failed(&branch.head, step, &why, now);

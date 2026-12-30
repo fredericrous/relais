@@ -3106,7 +3106,9 @@ fn a_wait_worded_otherwise_keeps_the_ordinary_backoff() {
 /// match `FAKE_HANG_SELF` while a file matches the glob `FAKE_HANG_LOCKS`.
 /// It logs every parent's arguments, and writes its pid before it hangs. A git
 /// whose arguments match the pattern in the file `mark` leaves the file
-/// `marked`, after that choice: a later git can hang on it.
+/// `marked`, after that choice: a later git can hang on it. With
+/// `FAKE_HANG_ASKED` set to a drive's `events.json`, the `remote get-url
+/// origin` made once a ship ask rewrote its `last_asked` of 0 hangs.
 const HANGING_GIT: &str = r#"#!/bin/sh
 args=$(ps -ww -o args= -p "$PPID")
 printf '%s\n' "$args" >> "$FAKE_DIR/parents"
@@ -3121,6 +3123,9 @@ if [ -n "$FAKE_HANG_SELF" ]; then
         [ -e "$lock" ] && hang=1
       done ;;
   esac
+fi
+if [ -n "$FAKE_HANG_ASKED" ] && [ "$*" = "remote get-url origin" ]; then
+  grep -q '"last_asked": *0[,}]' "$FAKE_HANG_ASKED" || hang=1
 fi
 if [ -f "$FAKE_DIR/mark" ]; then
   case "$*" in
@@ -3210,6 +3215,18 @@ impl World {
         own: Option<(&str, &str)>,
         sweep_script: &Path,
     ) -> Held {
+        self.held_under(args, pattern, own, sweep_script, &[])
+    }
+
+    /// [`World::held_on`] with `envs` set over the world's own.
+    fn held_under(
+        &self,
+        args: &[&str],
+        pattern: &str,
+        own: Option<(&str, &str)>,
+        sweep_script: &Path,
+        envs: &[(&str, &str)],
+    ) -> Held {
         use std::os::unix::process::CommandExt;
         let real = std::env::split_paths(&std::env::var_os("PATH").expect("PATH"))
             .map(|dir| dir.join("git"))
@@ -3227,6 +3244,7 @@ impl World {
             .env("FAKE_HANG_SELF", own.map_or("", |(own, _)| own))
             .env("FAKE_HANG_LOCKS", own.map_or("", |(_, locks)| locks))
             .env("GREENLIFT_SWEEP_SCRIPT", sweep_script)
+            .envs(envs.iter().copied())
             .stdin(Stdio::null())
             .stdout(file("stdout"))
             .stderr(file("stderr"));
@@ -5921,4 +5939,240 @@ fn a_list_that_cannot_be_written_is_still_said_under_sigint() {
         said.contains("greenlift: repositories not listed: ") && said.contains("stayed held"),
         "{said}"
     );
+}
+
+/// Signals the drive's pid alone while a fake hangs: it exits `code` within
+/// 5 s and no hung process is alive 2 s later.
+fn cut_by(held: &mut Held, signal: libc::c_int, code: i32) -> String {
+    held.signal(signal);
+    let exit = held.exit_code(Duration::from_secs(5));
+    let said = held.said();
+    assert_eq!(exit, Some(code), "{said}");
+    let hung = std::fs::read_to_string(held.out.join("hung")).expect("hung");
+    let deadline = Instant::now() + Duration::from_secs(2);
+    for pid in hung.lines().map(|line| line.parse::<i32>().expect("pid")) {
+        // SAFETY: signal 0 sends nothing.
+        while unsafe { libc::kill(pid, 0) } == 0 {
+            assert!(Instant::now() < deadline, "{pid} is still alive: {said}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    said
+}
+
+/// A fake that records its pid and hangs when its arguments match `pattern`,
+/// and else runs `otherwise`.
+fn hanging_on(pattern: &str, otherwise: &str) -> String {
+    format!(
+        "#!/bin/sh\ncase \"$*\" in\n{pattern}) echo $$ >> \"$FAKE_DIR/hung\"; exec sleep 60 ;;\nesac\n{otherwise}\n"
+    )
+}
+
+/// Which read of a ship step hangs.
+#[derive(Clone, Copy)]
+enum ShipRead {
+    OriginUrl,
+    PullView,
+    ForgejoPull,
+}
+
+fn a_signal_during_a_hung_ship_read_defers(read: ShipRead, signal: libc::c_int, code: i32) {
+    let world = World::clustered(match read {
+        ShipRead::OriginUrl => "sig-ship-url",
+        ShipRead::PullView => "sig-ship-view",
+        ShipRead::ForgejoPull => "sig-ship-curl",
+    });
+    if matches!(read, ShipRead::ForgejoPull) {
+        git(
+            &world.repo(),
+            &[
+                "remote",
+                "set-url",
+                "origin",
+                "git@git.example.org:acme/alpha.git",
+            ],
+        );
+    }
+    std::fs::write(world.out.join("ship-exit"), "11").expect("exit");
+    world.start_in_cluster();
+    let overdue = matches!(read, ShipRead::OriginUrl);
+    if overdue {
+        // One ask that waits, then aged past the 2 h limit.
+        world.pass();
+        let path = world.store_path();
+        let mut store = store_of(path.parent().expect("programme dir"));
+        let ships = store["cluster"]["ships"].as_object_mut().expect("ships");
+        for memo in ships.values_mut() {
+            let first = memo["first_asked"].as_i64().expect("first");
+            memo["first_asked"] = (first - 2 * 3600 - 1).into();
+            memo["last_asked"] = 0.into();
+        }
+        std::fs::write(&path, store.to_string()).expect("store");
+        std::fs::remove_file(world.out.join("ships")).expect("ships");
+    }
+    let mut asked = String::new();
+    match read {
+        ShipRead::OriginUrl => {
+            asked = world.store_path().to_str().expect("utf8").to_string();
+        }
+        ShipRead::PullView => {
+            world.script("gh", &hanging_on("'pr view'*", "exit 1"));
+        }
+        ShipRead::ForgejoPull => {
+            world.script("curl", &hanging_on("*/pulls/7", "exit 1"));
+        }
+    }
+    let dir = world.map_dir();
+    let mut held = world.held_under(
+        &["drive", "p", "--dir", dir.to_str().expect("utf8")],
+        "",
+        None,
+        &world.root.join("no-sweep.py"),
+        &[("FAKE_HANG_ASKED", &asked)],
+    );
+    let said = cut_by(&mut held, signal, code);
+    assert!(
+        said.contains("ship of t1 deferred to the next pass: interrupted"),
+        "{said}"
+    );
+    assert!(!said.contains("not shipped"), "{said}");
+    let store = store_of(world.store_path().parent().expect("programme dir"));
+    for memo in store["cluster"]["ships"]
+        .as_object()
+        .expect("ships")
+        .values()
+    {
+        assert!(memo["outcome"].is_null(), "{store}");
+    }
+    assert_eq!(world.said("ships"), "", "{said}");
+    assert!(world.event_kinds().is_empty(), "{:?}", world.event_kinds());
+    assert_eq!(world.held_lines(), 0, "{said}");
+}
+
+#[test]
+fn a_sigint_during_the_ship_s_origin_url_read_defers_the_ship() {
+    a_signal_during_a_hung_ship_read_defers(ShipRead::OriginUrl, libc::SIGINT, 130);
+}
+
+#[test]
+fn a_sigterm_during_the_ship_s_pull_request_view_defers_the_ship() {
+    a_signal_during_a_hung_ship_read_defers(ShipRead::PullView, libc::SIGTERM, 143);
+}
+
+#[test]
+fn a_sigint_during_the_ship_s_forgejo_read_defers_the_ship() {
+    a_signal_during_a_hung_ship_read_defers(ShipRead::ForgejoPull, libc::SIGINT, 130);
+}
+
+impl World {
+    /// A worktree of `prog/p/<id>` holding one commit origin has not seen.
+    fn ticket_worktree(&self, id: &str) -> PathBuf {
+        let path = self.root.join(format!("wt-{id}"));
+        let branch = format!("prog/p/{id}");
+        let at = path.to_str().expect("utf8");
+        git(
+            &self.repo(),
+            &["worktree", "add", "-q", "-b", &branch, at, "main"],
+        );
+        std::fs::write(path.join("work.txt"), "work\n").expect("work");
+        git(&path, &["add", "work.txt"]);
+        git(&path, &["commit", "-q", "-m", "work"]);
+        path
+    }
+
+    /// Launches the ready tickets and waits for their sessions to end.
+    fn end_the_sessions(&self) {
+        let output = self.drive(&[]);
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        self.wait_for_results(3);
+    }
+}
+
+#[test]
+fn a_sigint_during_the_reap_s_fetch_defers_the_reap_and_ends_the_pass() {
+    let world = World::new("sig-reap-fetch");
+    let closed = ticket("closed", "", "Done") + "\n## Resolution\n\nDone.\n";
+    std::fs::write(world.map_dir().join("t9.md"), closed).expect("ticket");
+    git(&world.repo(), &["add", "-A"]);
+    git(&world.repo(), &["commit", "-q", "-m", "closed"]);
+    git(&world.repo(), &["push", "-q", "origin", "main"]);
+    world.end_the_sessions();
+    let ended = world.ticket_worktree("t2");
+    git(&world.repo(), &["push", "-q", "origin", "prog/p/t2"]);
+    let done = world.ticket_worktree("t9");
+    let footprints = world.state.join("orchestrator/footprints.json");
+    let _ = std::fs::remove_file(&footprints); // none yet: nothing to remove
+    let dir = world.map_dir();
+    let lock = dir.join("map.md");
+    let mut held = world.held_on(
+        &["drive", "p", "--dir", dir.to_str().expect("utf8")],
+        "",
+        Some(("fetch origin", lock.to_str().expect("utf8"))),
+        &world.root.join("no-sweep.py"),
+    );
+    let said = cut_by(&mut held, libc::SIGINT, 130);
+    assert!(
+        said.contains("kept prog/p/t9: deferred to the next pass"),
+        "{said}"
+    );
+    assert!(!said.contains("fetch failed"), "{said}");
+    assert!(done.exists() && ended.exists(), "{said}");
+    assert!(!footprints.exists(), "{said}");
+}
+
+#[test]
+fn a_sigint_during_the_lossless_reap_s_fetch_skips_the_pass_as_interrupted() {
+    let world = World::new("sig-lossless");
+    world.end_the_sessions();
+    let kept = world.ticket_worktree("t2");
+    let dir = world.map_dir();
+    let lock = dir.join("map.md");
+    let mut held = world.held_under(
+        &["drive", "p", "--dir", dir.to_str().expect("utf8")],
+        "",
+        Some(("fetch --prune origin", lock.to_str().expect("utf8"))),
+        &world.root.join("no-sweep.py"),
+        &[("GREENLIFT_DISK_FLOOR_GIB", "1000000")],
+    );
+    let said = cut_by(&mut held, libc::SIGINT, 130);
+    assert!(said.contains("deferred to the next pass"), "{said}");
+    assert!(!said.contains("fetch failed"), "{said}");
+    assert!(kept.exists(), "{said}");
+    let log = world.pass_logs();
+    assert!(log.contains("skipped: interrupted"), "{log}\n{said}");
+    assert!(!log.contains("GiB free"), "{log}");
+}
+
+#[test]
+fn a_sigint_during_the_proof_of_a_push_records_nothing() {
+    let world = World::new("sig-push");
+    world.end_the_sessions();
+    world.ticket_worktree("t2");
+    world.script("greengate", "#!/bin/sh\nexit 0\n");
+    // No process works in any worktree.
+    world.script("lsof", "#!/bin/sh\nexit 1\n");
+    let dir = world.map_dir();
+    let lock = dir.join("map.md");
+    let mut held = world.held_on(
+        &["drive", "p", "--dir", dir.to_str().expect("utf8")],
+        "",
+        Some((
+            "ls-remote origin refs/heads/prog/p/t2",
+            lock.to_str().expect("utf8"),
+        )),
+        &world.root.join("no-sweep.py"),
+    );
+    let said = cut_by(&mut held, libc::SIGINT, 130);
+    assert!(
+        said.contains("push of t2 not confirmed: interrupted; the next pass checks it"),
+        "{said}"
+    );
+    assert!(
+        !world.state.join("orchestrator/push-failed/p.t2").exists(),
+        "{said}"
+    );
+    let events =
+        std::fs::read_to_string(world.state.join("orchestrator/events.jsonl")).unwrap_or_default();
+    assert!(!events.contains("push_failed"), "{events}");
+    assert!(!events.contains("\"pushed\""), "{events}");
 }

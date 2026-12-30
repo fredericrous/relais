@@ -7,7 +7,7 @@ use greenlift_core::test_support::{temp_dir, TempDir};
 
 use super::*;
 use crate::programme::reap::push::marker_path;
-use crate::programme::reap::{Out, Real, Runner};
+use crate::programme::reap::{Out, ReadFailure, Real, Runner};
 use crate::programme::stranded::board::{parse_board, SessionRecord};
 use crate::programme::stranded::ledger::Judged;
 use crate::programme::stranded::probe::{probe, Inputs};
@@ -136,6 +136,9 @@ impl World {
 /// Real git; the forge and the tools are scripted.
 #[derive(Default)]
 struct Stub {
+    /// `(after, mark)`: once a call holding `after` was made, a read holding
+    /// `mark` answers that a signal cut it.
+    cut: Cell<Option<(&'static str, &'static str)>>,
     remote: &'static str,
     prs: RefCell<Vec<serde_json::Value>>,
     /// The conclusion of the one check of a red PR.
@@ -292,6 +295,23 @@ impl Stub {
 }
 
 impl Runner for Stub {
+    fn read(
+        &self,
+        program: &str,
+        args: &[&str],
+        cwd: &Path,
+        wall: Duration,
+    ) -> Result<Out, ReadFailure> {
+        let call = format!("{program} {}", args.join(" "));
+        if let Some((after, mark)) = self.cut.get() {
+            if call.contains(mark) && !self.calls_holding(after).is_empty() {
+                return Err(ReadFailure::Interrupted);
+            }
+        }
+        self.run(program, args, cwd, wall)
+            .map_err(ReadFailure::Failed)
+    }
+
     fn run(&self, program: &str, args: &[&str], cwd: &Path, wall: Duration) -> Result<Out, String> {
         self.calls
             .borrow_mut()
@@ -1453,4 +1473,57 @@ fn a_push_of_another_branch_does_not_restart_the_wait_of_the_pr_in_flight() {
     let passed = run_pass(&world, &stub, &mut ledger, &branches);
     assert_eq!(passed.row("new").outcome, Outcome::Done);
     assert_eq!(ledger.queued_since, Some(since));
+}
+
+#[test]
+fn a_cut_read_of_the_merge_line_starts_no_rebase() {
+    let world = World::new();
+    let head = world.pushed("x", "x.txt");
+    world.review(&head);
+    world.advance_main("b.txt", "b\n");
+    std::fs::write(world.root.join("merge_turn.py"), "").expect("script");
+    let stub = stub();
+    stub.prs.borrow_mut().push(pr(5, "x", &head));
+    let mut ledger = Repository::default();
+    let found = probed(&world, &stub, &ledger, &["x"]);
+    stub.cut
+        .set(Some(("", "ls-remote origin refs/merge-turn/")));
+    let passed = pass_with(&world, &stub, &mut ledger, found, &Setup::default());
+    assert_eq!(passed.row("x").outcome, Outcome::Deferred);
+    assert!(stub.calls_holding(" rebase ").is_empty());
+    assert!(passed.report.line_errors.is_empty());
+    assert_eq!(ledger.attempt(&head, NOW), Attempt::Clear);
+    assert_eq!(ledger.in_flight, Some(5));
+}
+
+#[test]
+fn a_cut_read_of_the_origin_url_defers_the_pull_request_step() {
+    let world = World::new();
+    let head = world.pushed("x", "x.txt");
+    let stub = stub();
+    let mut ledger = Repository::default();
+    let found = probed(&world, &stub, &ledger, &["x"]);
+    stub.cut.set(Some(("", "remote get-url origin")));
+    let passed = pass_with(&world, &stub, &mut ledger, found, &Setup::default());
+    assert_eq!(passed.row("x").outcome, Outcome::Deferred);
+    assert!(stub.calls_holding("gh pr create").is_empty());
+    assert_eq!(ledger.attempt(&head, NOW), Attempt::Clear);
+}
+
+#[test]
+fn a_proof_cut_after_a_land_writes_no_marker() {
+    let world = World::new();
+    let head = world.branch("prog/p/t1", "t.txt");
+    let stub = stub();
+    let mut ledger = Repository::default();
+    let found = probed(&world, &stub, &ledger, &["prog/p/t1"]);
+    stub.cut.set(Some((
+        "greengate land --json",
+        "ls-remote origin refs/heads/prog/p/t1",
+    )));
+    let passed = pass_with(&world, &stub, &mut ledger, found, &Setup::default());
+    assert_eq!(passed.row("prog/p/t1").outcome, Outcome::Deferred);
+    assert!(!stub.calls_holding("greengate land --json").is_empty());
+    assert!(!marker_path(&world.root.join("markers"), "p", "t1").exists());
+    assert_eq!(ledger.attempt(&head, NOW), Attempt::Clear);
 }

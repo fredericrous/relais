@@ -463,7 +463,8 @@ fn looked_up(cause: &ForgeError) -> Option<String> {
                 shell_quote(repo)
             )
         }),
-        ForgeError::Remote { .. }
+        ForgeError::Interrupted
+        | ForgeError::Remote { .. }
         | ForgeError::Run { .. }
         | ForgeError::Response { .. }
         | ForgeError::Cut { .. }

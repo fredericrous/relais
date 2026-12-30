@@ -86,7 +86,7 @@ finishes what PR #1657 did for the checkouts' listing.
 - Exit codes stay 130 and 143, with each command's own last line.
 
 ## Phases
-- [ ] Phase 1 — reads of origin end on a signal and defer their step:
+- [x] Phase 1 — reads of origin end on a signal and defer their step:
   `crates/greenlift-core/src/procs.rs` (SIGTERM first on a cut read),
   `crates/greenlift-programme/src/programme/reap.rs` (`read`, `ReadFailure`,
   the reap fetch), `crates/greenlift-programme/src/programme/reap/lossless.rs`,
@@ -151,5 +151,18 @@ source; each unit test must fail with its call site put back to `run`.
 ## Implementation review
 
 ## Outcome
+Implemented, 2026-12-30, by relais run `run-663d5bdce21b5-10474`. It ended
+`budget_exhausted` while the full suite still ran, with no check red; its
+candidate was applied and verified by hand. Observed:
+- The nine signal tests pass: six in `programme_drive.rs` (ship `get-url`,
+  `gh pr view`, `curl`; reap; lossless reap; push proof), three in
+  `programme_stranded.rs` (base fetch, head listing, `gh run list`). Each exits
+  130 or 143 within 5 s, with no hung pid left. So do the three stub-runner
+  tests in `stranded/pass/tests.rs` and the two in `procs.rs`.
+- Mutations: `Real::read` calling `run` turns all nine red. Removing the stop
+  after the reap turns only the reap case red; after the lossless reap, only
+  the lossless one. No SIGTERM turns the lock case red, no SIGKILL the
+  ignored-SIGTERM one.
+- The existing signal, ship and push tests (24 run) still pass.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=7111c4274df9 -->

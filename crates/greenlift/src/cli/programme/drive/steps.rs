@@ -49,8 +49,11 @@ impl Pass<'_> {
         self.drop_idle_reruns();
         self.open_api_gate();
         self.reap_closed(repo_dir);
+        // A cut fetch deferred the reap: no later step starts.
+        self.stop_if_signalled()?;
         self.measure_and_give_back(repo_dir);
         self.remove_lossless(repo_dir);
+        self.stop_if_signalled()?;
         if let Some(low) = self.disk_low.clone() {
             // Under the floor the pass starts nothing and runs no event
             // model run; its events stay for when space is back.
@@ -529,6 +532,14 @@ impl Pass<'_> {
             let at = greenlift_programme::programme::orchestrator::now_rfc3339();
             let (line, say) = match pushed {
                 push::Pushed::Nothing => continue,
+                // Neither pushed nor failed: no event, and said without a
+                // failure counted.
+                push::Pushed::Unconfirmed => {
+                    self.report.say(format!(
+                        "push of {ticket} not confirmed: interrupted; the next pass checks it"
+                    ));
+                    return;
+                }
                 push::Pushed::Pushed { head } => {
                     let short: String = head.chars().take(7).collect();
                     (
