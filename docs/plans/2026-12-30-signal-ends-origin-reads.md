@@ -150,9 +150,9 @@ source; each unit test must fail with its call site put back to `run`.
 
 ## Implementation review
 - Earlier rounds: approve-with-changes; `read_code` takes `Option<Interrupt>`, the rerun test's log, a group-wide signal and the release note fixed.
-- On the rebased tree: implementation-review (opus, 224k, 94 s) approve; deliberate: empty-`ships` assertion, one doc comment, no Features section.
-- backend (118k, 147 s), unix (92k, 74 s), tui (73k, 58 s): approve, no finding.
-- lang:rust (118k, 148 s): approve-with-changes; deliberate, left to follow-up: `merged` wraps a cut read in `MergeAfter`, `RunError` printed with `Debug`.
+- Final tree: implementation-review (opus, 177k, 89 s) approve; deliberate: no Features section, the merge line's `config --get` also goes through `read`.
+- backend (140k, 119 s), unix (90k, 43 s), tui (88k, 61 s): approve, no finding.
+- lang:rust (106k, 81 s): approve-with-changes; deliberate, left to follow-up: `merged` wraps a cut read in `MergeAfter`, `RunError` printed with `Debug`.
 
 ## Outcome
 Implemented, 2026-12-30, by relais run `run-663d5bdce21b5-10474`. It ended
@@ -180,6 +180,8 @@ candidate was applied and verified by hand. Observed:
   `programme_drive`, 3 in `programme_stranded`, filter `a_sig`) passed five runs
   in a row at load 11 to 13. After the second rebase (clean), the tests of
   `greenlift-core`, `greenlift-programme`, `programme_drive` (114) and
-  `programme_stranded` (18) pass.
+  `programme_stranded` (18) pass. After the third rebase (conflicts in the two
+  appended test blocks and one feature-map rule, both sides kept),
+  `programme_drive` (117) and `programme_stranded` (18) pass.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=7111c4274df9 -->
