@@ -2359,6 +2359,7 @@ fn each_command_that_lists_maps_heads_every_line_of_a_skipped_note() {
         let mut expected = note.to_vec();
         if args[0] == "waits" {
             expected[0] = format!("greenlift: {}: {head}", root.join("alpha").display());
+            expected.push("no open ticket waits on an outside release".to_string());
         }
         let stderr = text(&out.stderr);
         let said: Vec<&str> = stderr
@@ -2381,6 +2382,7 @@ fn each_command_that_lists_maps_heads_every_line_of_a_skipped_note() {
                 stdout,
                 "stranded: no branch.\nBranches older than 14 days are not read.\n"
             ),
+            "reap" => assert_eq!(stdout, "reap: 0 removed (0.0 GiB freed), 0 kept\n"),
             _ => assert_eq!(stdout, "", "{args:?}"),
         }
     }

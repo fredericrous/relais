@@ -60,6 +60,8 @@ Every note printed on the seven paths goes through one function in `check.rs`, w
 
 ## Outcome
 
+Held on 2026-12-30: relais run `run-663de62fd2785-10ceb` ended `cancelled` (the worker hit its wall time with its tests queued for a build slot). Its candidate is committed on this branch with two test expectations fixed by hand (`reap`'s summary line, `waits`' "no open ticket" line). Observed after the fix: `cargo test -p greenlift --test programme_claims` 52 passed, clippy on `greenlift` clean. Not yet done: showing the new tests fail without the change, implementation and profile reviews, the PR, the ticket's Resolution.
+
 ## Full reviews (reference)
 
 Round 1: backend, lang:rust, tui, unix, each approve-with-changes (44k, 56k, 40k, 41k tokens).
