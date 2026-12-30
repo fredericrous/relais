@@ -36,6 +36,9 @@ use std::collections::BTreeMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 
+/// Why a map waits after one of its launches failed.
+const LAUNCH_FAILED: &str = "a launch failed; see the lines above";
+
 /// A prepared map that is not finished yet.
 pub(super) struct Kept<'a> {
     pub(super) pass: Pass<'a>,
@@ -730,9 +733,10 @@ impl Walk {
                 };
                 self.lines[one.map].judged.push(cause);
             }
-            Ok(Start::Failed) => {
-                self.launch_failed(one.map, pass.restarts_unstarted(&one.id));
+            Ok(Start::Failed) if pass.restarts_unstarted(&one.id) => {
+                self.restart_failed(one.map);
             }
+            Ok(Start::Failed) => self.close_after_failed_launch(one.map),
             Ok(Start::Unconfirmed) => {
                 self.take(place);
                 self.lines[one.map].over = Some(Cause::new(
@@ -752,16 +756,18 @@ impl Walk {
     }
 
     /// What failed one launch fails its siblings': its map starts no more, and
-    /// the other maps go on. A `restart` of a start that never ran is tried
-    /// every pass, and ranks first, so it closes nothing: a ticket that always
-    /// fails would hold its siblings back for good.
-    fn launch_failed(&mut self, map: usize, restart: bool) {
-        let said = "a launch failed; see the lines above";
-        if restart {
-            self.lines[map].judged.push(Cause::new(Reason::Other, said));
-        } else {
-            self.lines[map].over = Some(Cause::new(Reason::MapFailed, said));
-        }
+    /// the other maps go on.
+    fn close_after_failed_launch(&mut self, map: usize) {
+        self.lines[map].over = Some(Cause::new(Reason::MapFailed, LAUNCH_FAILED));
+    }
+
+    /// A restart of a start that never ran is tried every pass, and ranks
+    /// first, so its failure closes nothing: a ticket that always fails would
+    /// hold its siblings back for good.
+    fn restart_failed(&mut self, map: usize) {
+        self.lines[map]
+            .judged
+            .push(Cause::new(Reason::Other, LAUNCH_FAILED));
     }
 
     /// The first of `named` with no worktree left for this walk.

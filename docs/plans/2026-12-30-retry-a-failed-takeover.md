@@ -39,7 +39,7 @@ nothing was pushed (the frontier lists that one again).
 - A field on the primary's row, or any change to the shared-state client.
 - A bound on repeated launch failures: a ticket with no branch has none either.
   A parked ticket whose launch always fails therefore no longer reaches the 24-hour
-  judgement run; it shows as the "could not start" line on each pass.
+  judgement run; it shows as a `failed <id>: ...` line on each pass.
 - The stranded rule for rows that still name a session, and local shared state
   (no rows). This includes a launch that never ran but left its session on the
   row: the drive killed (SIGINT, SIGTERM, SIGKILL) between the hand-over and the
@@ -72,16 +72,20 @@ nothing was pushed (the frontier lists that one again).
    closing its map for the pass (what any other failed launch does) would let one
    ticket that always fails hold its siblings back for good. Found by the
    implementation review.
+5. A real pass says `its recorded start never ran, starting from its branch`
+   for such a ticket, and a dry run says it would.
 
 ## Phases
 
 - [x] Phase 1 — `tick::start_never_ran` beside `open_to_takeover`, used by
-  `takes_over_parked` (its doc comment, and the one at its call in
+  `starts_parked` (then named `takes_over_parked`) (its doc comment, and the one at its call in
   `drive/read.rs`, updated to cover a start that never ran), with a unit test
   that fails without it:
   `crates/greenlift/src/shared_state/tick.rs`,
   `crates/greenlift/src/cli/programme/drive/fleet.rs`,
-  `crates/greenlift/src/cli/programme/drive/fleet/tests.rs`
+  `crates/greenlift/src/cli/programme/drive/fleet/tests.rs`,
+  `crates/greenlift/src/cli/programme/drive/queue.rs`,
+  `crates/greenlift/src/cli/programme/drive/start.rs`
 - [x] Phase 2 — docs, the release note and the ticket's Resolution:
   `docs/shared-state.md`, `features/share-state-between-nodes.md`,
   `changes/retry-a-failed-takeover.md`,
@@ -103,9 +107,14 @@ Actual, 2026-12-30:
 - Input: a walk over `t1` (a parked restart whose launch exits 1) and `t3`.
   Expected: both launched, `t1`'s claim released. Actual: so. With the new arm in
   `drive/queue.rs` disabled, only `t1` was launched and the test failed.
-- `cargo test -p greenlift` in full did not finish within the 20-minute tool
-  limit (no failure printed before it was stopped); the integration tests are
-  left to the push gate and to CI.
+- With the never-ran condition removed from `drive/fleet.rs`,
+  `a_parked_branch_whose_start_never_ran_is_started_again` failed
+  (`(false, false, 1)` for `(true, true, 0)`).
+- `cargo test -p greenlift` in one go did not finish within the 20-minute tool
+  limit, so it ran in two halves: `--lib --bin greenlift`, and `--test '*'`.
+  The second failed once, on `only_the_head_functions_spell_a_drive_head` (the
+  new line was not built by a head function); after the fix,
+  `--test programme_drive` passed (120 tests) and clippy was clean.
 - No run against a live shared primary: the public build has no client for one.
 
 ## Rollback

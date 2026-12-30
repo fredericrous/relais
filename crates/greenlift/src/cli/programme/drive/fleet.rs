@@ -523,9 +523,19 @@ impl Pass<'_> {
         tick::launched_elsewhere(row, &self.fleet.setup.node)
     }
 
+    /// Says that a start about to run is one the row records and that never ran.
+    pub(super) fn say_restart(&self, id: &str) {
+        if self.restarts_unstarted(id) {
+            let slug = self.slug;
+            self.fleet.say_drive(&format!(
+                "{slug} {id}: its recorded start never ran, starting from its branch"
+            ));
+        }
+    }
+
     /// Rule 7: a dry run names the lapsed lease a start would take over, or
     /// the start that never ran.
-    pub(super) fn say_would_take_over(&self, id: &str) {
+    pub(super) fn say_would_start_parked(&self, id: &str) {
         let slug = self.slug;
         if self.restarts_unstarted(id) {
             self.fleet.say_drive(&format!(

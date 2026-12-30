@@ -889,7 +889,7 @@ fn a_dry_run_names_the_lease_it_would_take_over() {
     let mut fleet = scene.fleet("mac", RunBy::Tick);
     fleet.setup.dry_run = true;
     scene.pass(&fleet, &Calls::default(), &["t1"], |pass| {
-        pass.say_would_take_over("t1")
+        pass.say_would_start_parked("t1")
     });
     assert_eq!(
         said(&fleet),
@@ -1232,7 +1232,7 @@ fn a_dry_run_says_a_parked_start_never_ran() {
     claimed.scene.pass(&fleet, &calls, &["t1"], |pass| {
         pass.join_elsewhere();
         pass.ranks.resumed.insert("t1".into());
-        pass.say_would_take_over("t1")
+        pass.say_would_start_parked("t1")
     });
     let slug = claimed.scene.programme.slug.clone();
     let line = format!("would start {slug} t1 from its branch: its recorded start never ran");
