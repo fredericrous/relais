@@ -256,8 +256,8 @@ impl<'a> FleetHold<'a> {
         }
     }
 
-    /// Says a launch-record line once a pass, whatever `--quiet` says, as the
-    /// pass's other causes.
+    /// Says a skipped-record or fence-marker line once a pass, whatever
+    /// `--quiet` says, as the pass's other causes.
     fn say_once(&self, line: String) {
         let mut said = self.said.borrow_mut();
         if !said.contains(&line) {

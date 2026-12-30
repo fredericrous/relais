@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 ticket: relais:fleet-orchestrator/tart-finch-the-stranded-pass-fenced-here-reports-the-launch
 branch: prog/fleet-orchestrator/tart-finch-the-stranded-pass-fenced-here-reports-the-launch
 repos: [relais]
@@ -44,16 +44,15 @@ causes do):
   `greenlift: stranded: skipped launch record <entry>; a ticket with no readable record waits`,
   `<entry>` being the `skipped` string as `read_programme` wrote it (its path,
   then why);
-- a launches directory that cannot be read:
-  `greenlift: stranded: launch records not read: <dir>: <error>`;
+- a launches directory that cannot be read: main says it already (PR #1688),
+  once per programme, and this plan leaves that line as it is;
 - a fence marker that cannot be read:
-  `greenlift: stranded: fence marker not read: <path>: <error>`.
+  `greenlift: stranded: fence marker not read: <path>: <error>; its ticket branch waits`.
 
-The launches directory is shared by every repository and read once per ticket
-branch, so each distinct line is said once per pass: the set of lines said
+The launches directory is shared by every repository and read once per
+programme, so each distinct line is said once per pass: the set of lines said
 lives in `Context`, beside the state directory, and `FleetHold` borrows it.
-`fenced_here` prints nothing: it returns its lines beside its answer, and
-`FleetHold::holds` is the one place that drops those already said and prints
+`FleetHold::say_once` is the one place that drops a line already said and prints
 the rest.
 What `fenced_here` answers does not change, nor do stdout and the exit code.
 
@@ -73,13 +72,14 @@ What `fenced_here` answers does not change, nor do stdout and the exit code.
 - `cargo test -p greenlift --test programme_stranded`: a new test runs the
   binary with `--quiet --dry-run` over two repositories, two ticket branches
   each, with one broken `*.launch.json` in the state directory: the record's
-  path is on stderr exactly once. A second puts a file where the launches
-  directory belongs: `launch records not read` is said exactly once.
-- `cargo test -p greenlift --bin greenlift stranded`: a unit test of
-  `fenced_here` checks the lines it returns and that its answers are unchanged: a skipped
-  record beside a readable one (`Some(false)`, said), a skipped one alone
-  (`None`, said), a marker made unreadable by a file where the programme's
-  directory belongs (`None`, said; unix only), nothing wrong (silent).
+  path is on stderr exactly once.
+- `cargo test -p greenlift --bin greenlift stranded`: unit tests check the lines
+  said and that the answers are unchanged: a skipped record beside a readable one
+  (`Some(false)`, said), a skipped one alone (`None`, said), a marker made
+  unreadable by a file where the programme's directory belongs (`None`, said;
+  unix only), nothing wrong (silent).
+- The built binary over the real repositories with a throwaway state directory:
+  the two lines on stderr, none when nothing is wrong.
 - Without the change the new tests fail (the lines removed, then restored).
 - `cargo fmt --check`, `cargo clippy -p greenlift --all-targets -- -D warnings`.
 
@@ -101,22 +101,37 @@ other callers.
 - The directory line is main's own (`<repo>: launch records of <slug>: <error>`,
   once per programme), kept as it is; this plan's wording and test for it are
   dropped. `decided-by: agent (ADR-0080)`.
-- `fenced_here` no longer returns its lines: `FleetHold::say_once` is the one
-  place that prints, and the unit tests read the set it fills.
+- `fenced_here` does not return its lines, as the panel had asked: on main it is
+  a method that already prints its read error, and it reads the records once per
+  programme, so returned lines would need a second channel through that cache.
+  `FleetHold::say_once` is the one place that prints them, and the unit tests
+  read the set it fills. `decided-by: agent (ADR-0080)`.
+- A permanently broken record is named again on each pass, in `stranded.log` too,
+  as the pass's other causes are: it is what the ticket asks to see.
 
 ## Implementation review
 
-- Round 1 on the earlier tree (before the merge): approve-with-changes, its
-  profiles approve. The merged tree is reviewed afresh.
+- implementation-review (opus): approve-with-changes, 86k, 26 s. Fixed: observed runs recorded, mutation wording, stale plan sections, status, two doc comments.
+- backend approve (61k, 29 s); lang:rust approve (49k, 19 s); unix approve (39k, 20 s): no finding.
+- An earlier round, before the merge with main, had passed too.
 
 ## Outcome
 
-On the tree merged with main:
+The built `greenlift programme stranded --quiet --dry-run --repo relais`, state in
+a throwaway directory, each exit 0:
 
-- `cargo test -p greenlift --test programme_stranded`: 15 passed, 0 failed.
-- `cargo test -p greenlift --bin greenlift stranded`: 19 passed, 0 failed.
-- `say_once` printing nothing: the binary test and both unit tests fail, no
-  other. `say_once` printing each time: the binary test fails. Restored.
-- `cargo fmt --check` and clippy with `-D warnings`: exit 0.
+| Input | Expected on stderr | Actual on stderr |
+|---|---|---|
+| `launches/bb02.launch.json` holds `not json` | the record, once | `greenlift: stranded: skipped launch record <state>/launches/bb02.launch.json: not read: expected ident at line 1 column 2; a ticket with no readable record waits`, once |
+| a file at `drive/<key>-fleet-orchestrator` | the marker's path | `greenlift: stranded: fence marker not read: <state>/drive/<key>-fleet-orchestrator/fenced-aa07: Not a directory (os error 20); its ticket branch waits`, one line per ticket branch asked |
+| neither | nothing | nothing |
+
+- `cargo test -p greenlift --test programme_stranded`: 15 passed;
+  `--bin greenlift stranded`: 19 passed; fmt and clippy exit 0.
+- `say_once` made to neither print nor record: the binary test and both unit tests
+  fail, no other. Made to print a line already said: the binary test fails.
+  Restored.
+- The two crates' full `cargo test` was cut at 20 min with no failure, inside
+  `programme_clear`.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=efe9cdb670e2 -->

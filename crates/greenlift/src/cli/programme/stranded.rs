@@ -49,8 +49,9 @@ struct Context {
     effects: Effects,
     quiet: bool,
     from_tick: bool,
-    /// The launch-record lines said this pass: every repository reads one
-    /// launches directory, so each distinct line is said once.
+    /// The skipped-record and fence-marker lines said this pass: every
+    /// repository reads one launches directory, so each distinct line is said
+    /// once.
     said: RefCell<BTreeSet<String>>,
 }
 
