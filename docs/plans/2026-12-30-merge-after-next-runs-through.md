@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 branch: prog/fleet-orchestrator/smooth-jungle-a-test-runs-the-merge-after-next-command-through
 repos: [relais]
 adrs: []
@@ -31,7 +31,7 @@ PR is checked as the person would run it (jade-ermine leftover, PR #1645).
 
 ## Phases
 
-- [ ] Phase 1 — one test in `crates/greenlift/tests/programme_stranded.rs`. `widget`'s PR 7
+- [x] Phase 1 — one test in `crates/greenlift/tests/programme_stranded.rs`. `widget`'s PR 7
    gets the body `merge-after: other#7`; the `gh` stub fails `pr view` with
    `not found here`. Run `stranded --quiet --dry-run` and assert it exits 1.
    Take the `next:` line directly under the cause line `merge-after
@@ -52,6 +52,15 @@ No change to the pass or to the `next:` text.
 
 ## Code review
 - relais: backend, lang:rust (unix, tui, architect left out: one test, no output or module change)
+
+## Verification results
+- `cargo test -p greenlift --test programme_stranded`: 11 passed.
+- `--repo` removed from `looked_up`: the new test failed at the `next:`
+  assertion; restored.
+- `cargo fmt --check` and `cargo clippy -p greenlift --tests -D warnings`: clean.
+
+## Outcome
+One test, no product code. The ticket is closed in its own file.
 
 ## Full reviews (reference)
 - backend (sonnet): round 1 approve-with-changes, 2 findings (high: calls.log
