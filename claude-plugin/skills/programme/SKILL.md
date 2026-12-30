@@ -383,8 +383,8 @@ One pass, under the programme's drive lock (a busy lock skips the pass):
   `relaunch` always starts on the Mac;
 - a model runs only for an event, as one fresh `claude -p` with the ticket
   file and the event as its whole context: a `DONE` goes to the small model
-  (fold the closure, sort every leftover: file, decide or hold), a `HELD`, a session that ended with
-  no report and a drained map go to the larger one (read the branch and the PR,
+  (fold the closure, sort every leftover: file, decide or hold), a `HELD` or a session that ended with
+  no report, unless it is salvaged (below), and a drained map go to the larger one (read the branch and the PR,
   then relaunch, close or hold with a reason; write the closing `## Handoff`
   PR and, when every ticket is closed, `status = "done"`). Both are named by
   `GREENLIFT_DRIVE_SMALL_MODEL` and `GREENLIFT_DRIVE_LARGE_MODEL`. Every
@@ -402,8 +402,13 @@ One pass, under the programme's drive lock (a busy lock skips the pass):
   the free places, and the rest stay pending for the next passes. `ended` and
   `held` events reserve their places first, map by map in the order the drive
   visits them; `greenlift slots` shows the runs alive (`event runs: 4 of 5 running`);
-- a ticket whose newest launch ended held (or with no report) stays out of
-  the frontier until it is released. On a map the tick drives, release it
+- a ticket whose newest Mac launch ended held (or with no report) and left an
+  unmerged `prog/` branch starts again by itself, once, first in the order and
+  with no model run (`salvage <id>: …`, ADR-0026): the brief names the earlier
+  session's answer. A `HELD` that names the person, sudo, a secret, a physical
+  step, a wait, a rework or a preview, a bare `HELD`, a size handoff, a second
+  counted hold and a ticket the map keeps back are judged by an event run
+  instead, and stay out of the frontier until released. On a map the tick drives, release it
   with `greenlift programme rearm <slug> --held --ticket <id>`: the launches
   that ended before the release stop pinning it, and the next pass starts it
   (on its `prog/` branch when one exists) once it is due and no judgement run

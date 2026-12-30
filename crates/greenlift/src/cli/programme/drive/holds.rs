@@ -3,9 +3,10 @@
 
 use super::super::rearm;
 use super::{finished_answer, Pass};
+use greenlift_programme::programme::budget;
 use greenlift_programme::programme::capacity::Priority;
 use greenlift_programme::programme::drive::{
-    self, Entry, HoldClass, HoldRecord, ReasonClass, NO_REASON, REASON_MAX,
+    self, Entry, HoldClass, HoldRecord, LaunchRow, ReasonClass, NO_REASON, REASON_MAX,
 };
 use greenlift_routing::router::capture::redact;
 use serde_json::json;
@@ -54,8 +55,74 @@ enum HoldSource {
 impl Pass<'_> {
     /// Records the launch of `key`, which ended held or without a report.
     /// `said` is the session's report line, `detail` what the event says.
-    pub(super) fn note_hold(&mut self, ticket: &str, key: &str, said: Option<&str>, detail: &str) {
-        self.record_reason(ticket, key, said, detail, HoldSource::Launch);
+    /// True when this pass is the one that recorded it.
+    pub(super) fn note_hold(
+        &mut self,
+        ticket: &str,
+        key: &str,
+        said: Option<&str>,
+        detail: &str,
+    ) -> bool {
+        self.record_reason(ticket, key, said, detail, HoldSource::Launch)
+    }
+
+    /// Makes the ticket of an ended Mac launch ready again on its unmerged
+    /// branch, as a budget relaunch is, when no judgement is needed
+    /// (ADR-0026). Decided afresh each pass. The recorded reason when the
+    /// launch needs no event. `answer` is the session's last answer.
+    pub(super) fn salvage(&mut self, row: &LaunchRow, answer: Option<&str>) -> Option<String> {
+        let ticket = row.ticket.as_str();
+        let report = row.report.as_ref().map(|report| report.text.as_str());
+        // A bare or emphasised `HELD` is no report line: read the answer too.
+        let held = answer.and_then(drive::held_line);
+        let judged = report
+            .into_iter()
+            .chain(held)
+            .any(|line| drive::needs_judgement(line) || budget::held_on_budget(line));
+        let unmerged = self
+            .parked
+            .iter()
+            .any(|head| head.ticket == ticket && !head.merged);
+        if judged
+            || !unmerged
+            || row.in_cluster()
+            || !self.open.contains(ticket)
+            || self.fleet_rows.kept_back.contains(ticket)
+            || self.events.counted_holds(ticket) != 1
+        {
+            return None;
+        }
+        let record = self.events.holds.get(ticket)?.record(&row.session)?;
+        if !record.counts {
+            return None;
+        }
+        let reason = record.reason.clone();
+        self.budget.relaunch.push(ticket.to_string());
+        Some(reason)
+    }
+
+    /// Says and journals one restart.
+    pub(super) fn say_salvaged(&mut self, ticket: &str, session: &str, reason: &str) {
+        self.report.say(format!(
+            "salvage {ticket}: starts from its branch when a place is free; held: {reason}"
+        ));
+        if self.dry_run {
+            return;
+        }
+        let line = json!({
+            "at": greenlift_programme::programme::orchestrator::now_rfc3339(),
+            "kind": "ticket_salvaged",
+            "programme": self.slug,
+            "ticket": ticket,
+            "session": session,
+            "reason": reason,
+            "class": ReasonClass::of(reason).word(),
+        });
+        if let Err(error) =
+            greenlift_programme::programme::orchestrator::append_json(&self.state_dir, &line)
+        {
+            self.warn(format!("could not record ticket_salvaged: {error}"));
+        }
     }
 
     /// Records the reason of a stranded branch or a size handoff, which never
@@ -71,7 +138,7 @@ impl Pass<'_> {
         said: Option<&str>,
         detail: &str,
         source: HoldSource,
-    ) {
+    ) -> bool {
         let own = said.and_then(drive::held_line);
         let waits = said.and_then(drive::hold_class) == Some(HoldClass::Wait);
         let record = HoldRecord {
@@ -83,9 +150,11 @@ impl Pass<'_> {
             at: self.now,
             counts: source == HoldSource::Launch && !waits && !self.held_on.contains(ticket),
         };
-        if self.events.record_hold(ticket, record) {
+        let newly = self.events.record_hold(ticket, record);
+        if newly {
             self.write_store();
         }
+        newly
     }
 
     /// Appends `ticket_bounced` for each bounced ticket not yet paged. The

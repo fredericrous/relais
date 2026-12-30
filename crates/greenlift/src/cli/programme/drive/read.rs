@@ -197,14 +197,23 @@ impl Pass<'_> {
                     let detail = detail.or(row.reason.as_ref()).map_or("", String::as_str);
                     // A size handoff ends a session with no report: the
                     // work goes on, so it is no hold.
-                    if self
-                        .answer_of(&event)
-                        .as_deref()
-                        .is_some_and(holds::handed_off)
-                    {
+                    let answer = self.answer_of(&event);
+                    if answer.as_deref().is_some_and(holds::handed_off) {
                         self.note_uncounted(&row.ticket, &event.key, detail);
                     } else {
-                        self.note_hold(&row.ticket, &event.key, said, detail);
+                        let newly = self.note_hold(&row.ticket, &event.key, said, detail);
+                        // The 25th cut-off launch in a row is judged.
+                        let restarted = if cut_off {
+                            None
+                        } else {
+                            self.salvage(row, answer.as_deref())
+                        };
+                        if let Some(reason) = restarted {
+                            if newly {
+                                self.say_salvaged(&row.ticket, &row.session, &reason);
+                            }
+                            continue;
+                        }
                     }
                 }
                 self.offer(&row.ticket, event);

@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 lane = "factory"
 blocked_by = ["loyal-gem-the-tick-starts-ticket-sessions-while-the-api-is"]
 repos = ["relais"]
@@ -41,3 +41,29 @@ A decision on which endings make a ticket salvage, and a test: a ticket whose
 launch ended HELD with a pushed branch and no claim is started first at the
 next pass with free places, ahead of factory tickets; a HELD that names the
 person is not.
+
+## Resolution
+
+gist: a ticket whose session ended without `DONE` and left an unmerged `prog/` branch starts again first at the next pass, once, with no model run; its second counted hold is judged.
+
+decided-by: agent (ADR-0080); reopen: set status = "open" in docs/programmes/follow-ups/svelte-dingo-a-ticket-whose-session-ended-without-merging-is.md
+
+Plan: `docs/plans/2026-12-30-ended-session-is-salvage.md`. Record: ADR-0026.
+
+1. **Salvage, whatever the end.** A `HELD`, a crash, a session with no report and
+   a spent run budget all make the ticket ready in the `salvage` tier, ahead of
+   the factory lane. The pass says `salvage <id>: …` and appends
+   `ticket_salvaged`. Each pass decides again, so a full host only delays it.
+2. **What stays out.** A `HELD` that names the person, sudo, a secret, a physical
+   step, a wait, a rework or a preview, a bare `HELD`, a size handoff, an
+   actor's end, a merged or missing branch, and a ticket with a blocker, a wait
+   or a hold. A model run judges those, as before. So is a second counted hold;
+   the third still bounces the ticket.
+3. **Leftovers.** The judgement run used to sort the held report's leftovers. The
+   next session's brief now names the earlier answer.
+4. **What delayed wooden-sled.** Its judgement run was refused a place (03:58Z),
+   and it was released to the walk by the 04:04Z pass. At 04:11Z two other
+   tickets started while relais's worktree budget allowed 0 more; the other
+   passes had no free place. This change removes the judgement run. The budget
+   still charges a resumed ticket a whole new footprint, though its worktree is
+   already on disk.
