@@ -122,6 +122,16 @@ pub struct SignalError {
 }
 
 impl SignalError {
+    /// The OS's refusal to deliver `signal` to `pid`, its cause classified.
+    pub fn new(pid: u32, signal: SignalKind, source: io::Error) -> Self {
+        Self {
+            pid,
+            signal,
+            cause: imp::classify(pid, &source),
+            source,
+        }
+    }
+
     /// Could this delivery succeed if it were tried again? A process
     /// that is gone, or one that is not ours, never will — there is
     /// nothing left to deliver to in either case, and retrying `NotOurs`
@@ -188,12 +198,7 @@ fn deliver(pid: u32, signal: SignalKind) -> Result<(), SignalError> {
             source: io::Error::from(io::ErrorKind::NotFound),
         });
     }
-    imp::signal(pid, signal).map_err(|source| SignalError {
-        pid,
-        signal,
-        cause: imp::classify(pid, &source),
-        source,
-    })
+    imp::signal(pid, signal).map_err(|source| SignalError::new(pid, signal, source))
 }
 
 /// The monotonic clock that counts sleep: `CLOCK_MONOTONIC` on darwin (it
@@ -440,6 +445,15 @@ pub fn soft_open_file_limit() -> Option<u64> {
 #[cfg(all(any(test, feature = "testing"), unix))]
 pub fn out_of_files_error() -> io::Error {
     io::Error::from_raw_os_error(libc::EMFILE)
+}
+
+/// The OS error codes of a signal that was not delivered, one for each
+/// [`SignalFailure`], for the tests that word them.
+#[cfg(all(any(test, feature = "testing"), unix))]
+pub mod signal_errno {
+    pub const GONE: i32 = libc::ESRCH;
+    pub const NOT_OURS: i32 = libc::EPERM;
+    pub const REFUSED: i32 = libc::EINVAL;
 }
 
 /// A fresh pseudo-terminal for the verification terminal tests: its master

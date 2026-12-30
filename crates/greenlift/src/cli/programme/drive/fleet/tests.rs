@@ -13,6 +13,8 @@ use greenlift::shared_state::{
     FleetRecord, FleetRow, Launched, LocalState, Principal, RowState, Shared, SharedState,
     SharedStateError, TicketAnswer, TicketRequest,
 };
+#[cfg(unix)]
+use greenlift_core::procs::{signal_errno, SignalError, SignalKind};
 use greenlift_core::test_support::{short_temp_dir, TempDir};
 use greenlift_policy::policy::ClusterLauncher;
 use greenlift_programme::programme::bumps::{Bumps, TicketRef as BumpRef};
@@ -739,6 +741,95 @@ fn a_lost_session_with_a_terminal_is_warned_once_and_left_running() {
         "still running"
     );
     assert!(!scene.dir.join("own").join("fenced-s1").exists());
+}
+
+#[cfg(unix)]
+thread_local! {
+    /// The calls of [`failing_stop`] on this test's thread.
+    static STOPS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// A `stop` that signals nothing and fails with the OS error `ERRNO`.
+#[cfg(unix)]
+fn failing_stop<const ERRNO: i32>(pid: u32) -> Result<(), SignalError> {
+    STOPS.set(STOPS.get() + 1);
+    Err(SignalError::new(
+        pid,
+        SignalKind::Terminate,
+        std::io::Error::from_raw_os_error(ERRNO),
+    ))
+}
+
+#[cfg(unix)]
+#[test]
+fn a_signal_that_fails_is_worded_by_its_cause() {
+    type Stop = fn(u32) -> Result<(), SignalError>;
+    let causes: [(&str, Stop); 3] = [
+        ("esrch", failing_stop::<{ signal_errno::GONE }>),
+        ("eperm", failing_stop::<{ signal_errno::NOT_OURS }>),
+        ("einval", failing_stop::<{ signal_errno::REFUSED }>),
+    ];
+    let mut lines = Vec::new();
+    let mut pids = Vec::new();
+    let mut marked_and_stops = Vec::new();
+    for (cause, stop) in causes {
+        let scene = Scene::new(cause);
+        let launched = OwnProcess::record(&scene);
+        pids.push(launched.child.id());
+        scene.launched("t1", "homelab", "peer");
+        STOPS.set(0);
+        let marker = scene.dir.join("own").join("fenced-s1");
+        let pass = || {
+            let greenlift = Calls {
+                launches: json!([{"ticket": "t1", "session": "s1", "state": "running"}])
+                    .to_string(),
+                ..Calls::default()
+            };
+            let mut fleet = scene.fleet("mac", RunBy::Tick);
+            fleet.terminal = |_| Some(false);
+            fleet.stop = stop;
+            scene.pass(&fleet, &greenlift, &["t1"], |pass| {
+                pass.read_launches().expect("reads");
+            });
+            (said(&fleet), STOPS.get())
+        };
+        let (first, stops_after_first) = pass();
+        let (second, stops_after_second) = pass();
+        lines.push([first, second]);
+        marked_and_stops.push((marker.exists(), stops_after_first, stops_after_second));
+    }
+    let [gone, not_ours, refused] = [pids[0], pids[1], pids[2]];
+    let invalid = std::io::Error::from_raw_os_error(signal_errno::REFUSED);
+    assert_eq!(
+        lines,
+        [
+            [
+                vec![
+                    format!("greenlift: lease lost p t1: s1 (pid {gone}) had already ended"),
+                    NEXT_ON_HOMELAB.to_string(),
+                ],
+                Vec::new(),
+            ],
+            [
+                vec![
+                    format!("greenlift: lease lost p t1: s1 was not stopped; permission denied for pid {not_ours}"),
+                    format!("next: check ps -p {not_ours}; homelab holds the ticket"),
+                ],
+                Vec::new(),
+            ],
+            [
+                vec![
+                    format!("greenlift: lease lost p t1: could not stop s1 (pid {refused}): terminate could not be delivered to pid {refused}: {invalid}"),
+                    "next: end that session; homelab holds the ticket".to_string(),
+                ],
+                Vec::new(),
+            ],
+        ]
+    );
+    assert_eq!(
+        marked_and_stops,
+        [(true, 1, 1), (true, 1, 1), (false, 1, 2)]
+    );
 }
 
 #[cfg(unix)]
