@@ -142,6 +142,8 @@ call.
   uses it; `Probed` carries the cache's note.
 - [x] `crates/greenlift/src/cli/programme/stranded/repository.rs`: the launch
   records of a programme read once.
+- [x] `features/work-programme-tickets.md`: its rules for the board's `next:`
+  (PR #1677, landed meanwhile), the cache and its lines.
 - [x] Tests in the same modules, `crates/greenlift/tests/programme_stranded.rs`
   and `crates/greenlift/tests/programme_drive.rs`; a fragment under `changes/`.
 
@@ -207,4 +209,4 @@ Carried into implementation; the implementation review holds the code to them.
 - tui: `probe::Inputs` carries a `say` callback, so the progress line and a
   load note come before the first page.
 
-<!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=7e6f2d3beb8c -->
+<!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=0fddd31a10d5 -->
