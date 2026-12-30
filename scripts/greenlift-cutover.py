@@ -30,6 +30,7 @@ import subprocess
 import sys
 import tarfile
 import time
+import traceback
 from pathlib import Path
 
 LABEL = "greenlift.cutover"
@@ -838,14 +839,18 @@ class Job:
         except Interrupted:
             raise
         except Exception as again:  # whatever broke, the receipt must say so
+            traceback.print_exc()
             # A stopped fleet is safer than one split over two states.
             self.thaw()
-            return self.finish("revert_failed", f"{self.record['failure']}; revert: {again}")
+            return self.finish("revert_failed", f"{self.record['failure']}; revert: {type(again).__name__}: {again}")
         self.finish("reverted", self.record["failure"])
 
     def give_up(self, outcome, error=None, holders=None):
         """An end with nothing migrated or swapped."""
-        self.restore_moved()
+        try:
+            self.restore_moved()
+        except OSError as failure:  # the receipt lists what is still aside
+            self.record["not_put_back"] = str(failure)
         self.thaw()
         try:
             self.lift(self.mac.old())
@@ -890,6 +895,7 @@ class Job:
         except Interrupted:
             raise
         except Exception as error:  # whatever broke, no switch is left half done
+            traceback.print_exc()
             self.end_failed(f"{type(error).__name__}: {error}")
         return self.exit_code()
 
@@ -1020,14 +1026,16 @@ def arm(mac, version, source):
     extra = {}
     if mac.bin != Path("/usr/local/bin"):
         extra["GREENLIFT_CUTOVER_BIN_DIR"] = str(mac.bin)
-    mac.plist.parent.mkdir(parents=True, exist_ok=True)
-    write_atomic(mac.plist, render_plist(PYTHON, script, mac.home,
-                                         os.environ["PATH"], extra), 0o644)
     launchctl = os.environ.get("GREENLIFT_LAUNCHCTL", "launchctl")
-    mac.run([launchctl, "bootout", f"gui/{os.getuid()}/{LABEL}"], check=False)
+    unload = [launchctl, "bootout", f"gui/{os.getuid()}/{LABEL}"]
     try:
+        mac.plist.parent.mkdir(parents=True, exist_ok=True)
+        write_atomic(mac.plist, render_plist(PYTHON, script, mac.home,
+                                             os.environ["PATH"], extra), 0o644)
+        mac.run(unload, check=False)
         mac.run([launchctl, "bootstrap", f"gui/{os.getuid()}", mac.plist])
-    except BaseException:  # Ctrl-C too: RunAtLoad would start it at next login
+    except BaseException:  # Ctrl-C too: a loaded or login-loaded job would switch
+        mac.run(unload, check=False)
         mac.plist.unlink(missing_ok=True)
         (mac.dir / "job.json").unlink(missing_ok=True)
         raise
@@ -1058,8 +1066,12 @@ def run(mac):
 
     def interrupted(signum, _frame):
         # A logout or a reboot: only a mark, so a running command finishes.
-        say(f"signal {signum}: stopping after the running step")
         job.stopping = True
+        # `print` is not reentrant: a signal can land inside one.
+        try:
+            os.write(2, f"signal {signum}: stopping after the running step\n".encode())
+        except OSError:  # nobody reads stderr any more
+            pass
 
     for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(signum, interrupted)
@@ -1116,7 +1128,9 @@ def main(argv=None):
         say(f"greenlift-cutover: {type(error).__name__}: {error}")
         return 3
     except KeyboardInterrupt:
-        say("greenlift-cutover: interrupted; nothing armed")
+        said = {"arm": "nothing armed",
+                "cancel": "the job may still be armed or cancelling: read receipt.json"}
+        say(f"greenlift-cutover: interrupted; {said.get(args.command, 'see receipt.json')}")
         return 130
 
 

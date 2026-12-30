@@ -174,17 +174,26 @@ release checked against `SHA256SUMS`.
 
 | input | expected | actual |
 |---|---|---|
-| `test_greenlift_cutover.py` under 3.15 and `/usr/bin/python3` | passes | 14 tests OK under 3.9; the 9 first ones also under 3.15 |
-| scratch `switch` | switched, every phase in the receipt | switched; stop to start; marker and leftover set aside |
-| scratch `clear`, `migrate`, `swap`, `verify` | reverted, 0.125.0 reads its state, own stop lifted | all four reverted (dirty tree, locked ref, refused plugin install, wedged loop) |
-| scratch `wall` | `drain_timeout` with the holders | the held claim and busy slot named |
-| scratch `cancel`, `cancel_after_bounce` | cancelled, moved paths back; a second arm switches | as expected |
-| scratch `signals`, `term` | loop thawed, restart reverts | watchdog thawed after KILL; TERM kept the plist; both reverted |
-| scratch `hung` | revert ends the hung tick | reverted |
-| scratch `bounce`, `term_in_revert` | back to the drain on one deadline; revert resumes | switched; reverted, `migrate` run once |
-| scratch `revert_fails`, `start_fails`, `refuses` | stop kept; no revert; nothing armed | as expected (16 of 16) |
-| staged `migrate --dry-run` and `doctor` on the real state, read-only | refusals the drain parses; schema 53, no `shared_state` finding | run, claim, socket, stray, leftover and marker refusals; schema 53; 39 grants |
+| `test_greenlift_cutover.py` under 3.15 and `/usr/bin/python3` | passes | 14 tests OK under each |
+| scratch `switch` | switched, every phase recorded | switched, stop to start; marker and leftover set aside |
+| scratch `clear` | reverted | dirty in-place tree: reverted, marker and stray state where they were |
+| scratch `migrate` | reverted | locked ref: `migrate` exit 1 after moving state, reverted |
+| scratch `swap` | reverted, `settings.json` unchanged | refused plugin install: reverted, same bytes |
+| scratch `verify` | reverted, earlier `greenlift` kept | wedged loop: reverted, both binaries byte-identical |
+| scratch `wall` | `drain_timeout`, holders | the held claim and the busy ticket slot named |
+| scratch `cancel` | cancelled; a second arm switches | cancelled, then switched |
+| scratch `cancel_after_bounce` | cancelled, moved paths back | marker, leftover and stray state back |
+| scratch `signals` (KILL), `term` (TERM) | loop thawed, restart reverts | watchdog thawed; TERM kept the plist; both reverted |
+| scratch `hung` | revert ends the tick | tick ended, reverted |
+| scratch `bounce` | back to the drain, same deadline | drain twice, one deadline, switched |
+| scratch `term_in_revert` | revert resumes | reverted after restart, `migrate` entered once |
+| scratch `revert_fails` | stop kept | checkout moved away: `revert_failed`, exit 3, stop file kept |
+| scratch `start_fails` | no revert | `start_failed`, stop kept, `next` names `orchestrator start` |
+| scratch `refuses` | nothing armed | `CLAUDECODE`, an override, no terminal, `no`: no plist, no launchctl call |
+| staged `migrate --dry-run` and `doctor` on the real state, read-only | parseable refusals | run, claim, socket, stray, leftover, marker refusals; schema 53, 39 grants, no `shared_state` |
 | this Mac afterwards | nothing armed, loop running, no stop | no plist, label or cutover directory; loop running; no stop file |
+
+All 16 scratch cases passed together on the final code.
 
 The first scratch runs let their tick loop start in this worktree, so those ticks
 read the maps under `~/Developer`. Checked after: 0 worktrees reaped, no branch

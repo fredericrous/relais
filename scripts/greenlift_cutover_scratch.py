@@ -102,8 +102,8 @@ class Scratch:
         # relais edits only a settings.json in its own sorted form, which the
         # plugin step leaves. This Mac's file carries the hooks and is not in it.
         settings = self.home / ".claude" / "settings.json"
-        data = json.loads(settings.read_text())
-        settings.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
+        hook_settings = json.loads(settings.read_text())
+        settings.write_text(json.dumps(hook_settings, indent=2, sort_keys=True) + "\n")
         self.sh(*install, check=False)
         assert f"{self.bin / 'relais'} hook" in settings.read_text(), "no hooks seeded"
         settings.write_text(json.dumps(json.loads(settings.read_text()), indent=4) + "\n")
@@ -257,9 +257,9 @@ class Scratch:
                 self.sh(self.bin / binary, "coordinator", "stop", check=False)
 
 
-def show(s, title):
-    record = s.receipt()
-    print(f"--- {title}: outcome={record['outcome']} phases={' > '.join(s.phases())}")
+def show(scratch, title):
+    record = scratch.receipt()
+    print(f"--- {title}: outcome={record['outcome']} phases={' > '.join(scratch.phases())}")
     if record.get("error"):
         print(f"    error: {record['error'][:300]}")
     if record.get("holders"):
@@ -268,80 +268,80 @@ def show(s, title):
 
 
 
-def case_switch(s):
-    marker = s.marker()
-    s.armed()
-    code = s.run()
-    show(s, "switch")
-    assert code == 0 and s.receipt()["outcome"] == "switched"
-    assert s.phases() == ["stop", "drain", "freeze", "clear", "migrate", "swap", "verify",
+def case_switch(scratch):
+    marker = scratch.marker()
+    scratch.armed()
+    code = scratch.run()
+    show(scratch, "switch")
+    assert code == 0 and scratch.receipt()["outcome"] == "switched"
+    assert scratch.phases() == ["stop", "drain", "freeze", "clear", "migrate", "swap", "verify",
                           "start"]
-    assert (s.state / "relais").is_symlink()
-    assert (s.state / "greenlift.rolled-back" / "coordinator.log").exists()
-    assert not marker.exists() and not s.leftover.exists()
-    assert (s.cutover / "aside" / "gone-wt-canyon").is_dir()
-    assert f"greenlift {VERSION}" in s.sh(s.bin / "greenlift", "--version").stdout
-    assert not (s.state / "greenlift" / "orchestrator" / "stop.json").exists()
-    assert not s.stopped_processes()
+    assert (scratch.state / "relais").is_symlink()
+    assert (scratch.state / "greenlift.rolled-back" / "coordinator.log").exists()
+    assert not marker.exists() and not scratch.leftover.exists()
+    assert (scratch.cutover / "aside" / "gone-wt-canyon").is_dir()
+    assert f"greenlift {VERSION}" in scratch.sh(scratch.bin / "greenlift", "--version").stdout
+    assert not (scratch.state / "greenlift" / "orchestrator" / "stop.json").exists()
+    assert not scratch.stopped_processes()
 
 
-def case_clear(s):
+def case_clear(scratch):
     """A dead run's in-place marker over a dirty tree fails `clear`."""
-    marker = s.marker()
-    (s.home / "repo" / "dirty.txt").write_text("unsaved\n")
-    s.armed()
-    s.run()
-    show(s, "clear")
-    record = s.receipt()
+    marker = scratch.marker()
+    (scratch.home / "repo" / "dirty.txt").write_text("unsaved\n")
+    scratch.armed()
+    scratch.run()
+    show(scratch, "clear")
+    record = scratch.receipt()
     assert record["outcome"] == "reverted" and record["failed_in"] == "clear", record
-    s.assert_reads_relais()
-    assert marker.exists() and (s.state / "greenlift" / "coordinator.log").exists()
+    scratch.assert_reads_relais()
+    assert marker.exists() and (scratch.state / "greenlift" / "coordinator.log").exists()
 
 
-def case_migrate(s):
+def case_migrate(scratch):
     """A step that cannot move, after others moved: a ref is locked."""
-    s.sh("git", "update-ref", "refs/relais/x", "HEAD", cwd=s.home / "repo")
-    lock = s.home / "repo" / ".git" / "refs" / "greenlift" / "x.lock"
+    scratch.sh("git", "update-ref", "refs/relais/x", "HEAD", cwd=scratch.home / "repo")
+    lock = scratch.home / "repo" / ".git" / "refs" / "greenlift" / "x.lock"
     lock.parent.mkdir(parents=True)
     lock.touch()
-    s.armed()
-    s.run()
-    show(s, "migrate")
-    assert s.receipt()["failed_in"] == "migrate" and s.receipt()["outcome"] == "reverted"
-    s.assert_reads_relais()
+    scratch.armed()
+    scratch.run()
+    show(scratch, "migrate")
+    assert scratch.receipt()["failed_in"] == "migrate" and scratch.receipt()["outcome"] == "reverted"
+    scratch.assert_reads_relais()
 
 
-def case_swap(s):
+def case_swap(scratch):
     """The plugin install is refused."""
-    s.armed()
-    s.wrap_claude("echo refused >&2; exit 1")
-    s.run()
-    show(s, "swap")
-    assert s.receipt()["failed_in"] == "swap" and s.receipt()["outcome"] == "reverted"
-    s.assert_reads_relais()
-    assert sha(s.home / ".claude" / "settings.json") == s.before["settings"]
+    scratch.armed()
+    scratch.wrap_claude("echo refused >&2; exit 1")
+    scratch.run()
+    show(scratch, "swap")
+    assert scratch.receipt()["failed_in"] == "swap" and scratch.receipt()["outcome"] == "reverted"
+    scratch.assert_reads_relais()
+    assert sha(scratch.home / ".claude" / "settings.json") == scratch.before["settings"]
 
 
-def case_verify(s):
+def case_verify(scratch):
     """A wedged tick loop: no pass after the thaw. A `greenlift` that was
     already there comes back byte for byte."""
-    other = s.bin / "greenlift"
+    other = scratch.bin / "greenlift"
     other.write_text("#!/bin/sh\necho greenlift 0.0.0\n")
     other.chmod(0o755)
     before = sha(other)
-    s.armed()
-    (s.home / "wedge").touch()
-    s.run(env={"GREENLIFT_CUTOVER_TICK_SECS": "8"})
-    show(s, "verify")
-    assert s.receipt()["failed_in"] == "verify" and s.receipt()["outcome"] == "reverted"
+    scratch.armed()
+    (scratch.home / "wedge").touch()
+    scratch.run(env={"GREENLIFT_CUTOVER_TICK_SECS": "8"})
+    show(scratch, "verify")
+    assert scratch.receipt()["failed_in"] == "verify" and scratch.receipt()["outcome"] == "reverted"
     assert sha(other) == before, "the earlier greenlift is not back"
     other.unlink()
-    s.assert_reads_relais()
-    assert sha(s.home / ".claude" / "settings.json") == s.before["settings"]
+    scratch.assert_reads_relais()
+    assert sha(scratch.home / ".claude" / "settings.json") == scratch.before["settings"]
 
 
-def write_map(s):
-    repo = s.home / "repo"
+def write_map(scratch):
+    repo = scratch.home / "repo"
     maps = repo / "docs" / "programmes" / "p"
     maps.mkdir(parents=True)
     (maps / "map.md").write_text("# p\n\n## Destination\nx\n\n## Notes\nx\n\n"
@@ -352,209 +352,209 @@ def write_map(s):
     return maps
 
 
-def claim(s):
-    repo, maps = s.home / "repo", write_map(s)
-    s.sh(s.bin / "relais", "programme", "claim", "p", "t01-a", "--dir", maps, cwd=repo,
+def claim(scratch):
+    repo, maps = scratch.home / "repo", write_map(scratch)
+    scratch.sh(scratch.bin / "relais", "programme", "claim", "p", "t01-a", "--dir", maps, cwd=repo,
          env={"CLAUDE_CODE_SESSION_ID": "11111111-2222-3333-4444-555555555555"})
 
 
-def case_wall(s):
-    claim(s)
-    s.armed()
-    s.run(env={"GREENLIFT_CUTOVER_WALL_SECS": "5"})
-    show(s, "wall")
-    record = s.receipt()
+def case_wall(scratch):
+    claim(scratch)
+    scratch.armed()
+    scratch.run(env={"GREENLIFT_CUTOVER_WALL_SECS": "5"})
+    show(scratch, "wall")
+    record = scratch.receipt()
     assert record["outcome"] == "drain_timeout", record
     assert any("claim" in holder for holder in record["holders"]), record["holders"]
-    s.assert_reads_relais()
+    scratch.assert_reads_relais()
 
 
-def case_cancel(s):
-    claim(s)
-    s.armed()
-    job = s.start()
-    s.wait(lambda: (s.cutover / "receipt.json").exists() and s.receipt()["phase"] == "drain",
+def case_cancel(scratch):
+    claim(scratch)
+    scratch.armed()
+    job = scratch.start()
+    scratch.wait(lambda: (scratch.cutover / "receipt.json").exists() and scratch.receipt()["phase"] == "drain",
            "the drain")
-    done = s.sh("/usr/bin/python3", "-I", s.cutover / "greenlift-cutover.py", "cancel")
+    done = scratch.sh("/usr/bin/python3", "-I", scratch.cutover / "greenlift-cutover.py", "cancel")
     job.wait(timeout=60)
-    show(s, "cancel")
+    show(scratch, "cancel")
     print(f"    cancel said: {done.stdout.strip()[:200]}")
-    assert s.receipt()["outcome"] == "cancelled"
-    s.assert_reads_relais()
+    assert scratch.receipt()["outcome"] == "cancelled"
+    scratch.assert_reads_relais()
     # A second arm is not cancelled by the first one's flag.
-    s.sh("rm", "-rf", s.state / "relais" / "claims")
-    s.armed()
-    s.run()
-    show(s, "arm again after cancel")
-    assert s.receipt()["outcome"] == "switched"
+    scratch.sh("rm", "-rf", scratch.state / "relais" / "claims")
+    scratch.armed()
+    scratch.run()
+    show(scratch, "arm again after cancel")
+    assert scratch.receipt()["outcome"] == "switched"
 
 
-def case_signals(s):
+def case_signals(scratch):
     """KILL while the loop is frozen: the watchdog thaws it, and the next start
     reverts instead of swapping a second time."""
-    s.armed()
-    real = s.bin / "claude"
+    scratch.armed()
+    real = scratch.bin / "claude"
     target = real.resolve()
     real.unlink()
     real.write_text(
         '#!/bin/sh\ncase "$*" in "plugin install greenlift@greenlift-local") '
-        f'touch {s.root}/installing; sleep 8;; esac\nexec {target} "$@"\n')
+        f'touch {scratch.root}/installing; sleep 8;; esac\nexec {target} "$@"\n')
     real.chmod(0o755)
-    job = s.start()
-    s.wait((s.root / "installing").exists, "the plugin install", 180)
-    assert s.stopped_processes(), "the loop is not frozen during the swap"
+    job = scratch.start()
+    scratch.wait((scratch.root / "installing").exists, "the plugin install", 180)
+    assert scratch.stopped_processes(), "the loop is not frozen during the swap"
     job.send_signal(signal.SIGKILL)
     job.wait(timeout=60)
-    s.wait(lambda: not s.stopped_processes(), "the watchdog's thaw", 20)
+    scratch.wait(lambda: not scratch.stopped_processes(), "the watchdog's thaw", 20)
     print("    SIGKILL in swap: the watchdog thawed the loop")
     time.sleep(12)  # the orphaned install ends
-    s.run()
-    show(s, "signals (restart after SIGKILL)")
-    assert s.receipt()["outcome"] == "reverted" and s.receipt()["failed_in"] == "swap"
-    s.assert_reads_relais()
-    assert sha(s.home / ".claude" / "settings.json") == s.before["settings"]
+    scratch.run()
+    show(scratch, "signals (restart after SIGKILL)")
+    assert scratch.receipt()["outcome"] == "reverted" and scratch.receipt()["failed_in"] == "swap"
+    scratch.assert_reads_relais()
+    assert sha(scratch.home / ".claude" / "settings.json") == scratch.before["settings"]
 
 
-def case_term(s):
+def case_term(scratch):
     """TERM while the loop is frozen: the install finishes, the job thaws and
     keeps its plist, and the next start reverts."""
-    s.armed()
-    s.wrap_claude(f"touch {s.root}/installing; sleep 8")
-    job = s.start()
-    s.wait((s.root / "installing").exists, "the plugin install", 180)
+    scratch.armed()
+    scratch.wrap_claude(f"touch {scratch.root}/installing; sleep 8")
+    job = scratch.start()
+    scratch.wait((scratch.root / "installing").exists, "the plugin install", 180)
     job.send_signal(signal.SIGTERM)
     job.wait(timeout=120)
-    assert s.receipt()["outcome"] is None and not s.stopped_processes()
-    assert (s.home / "Library" / "LaunchAgents" / "greenlift.cutover.plist").exists()
+    assert scratch.receipt()["outcome"] is None and not scratch.stopped_processes()
+    assert (scratch.home / "Library" / "LaunchAgents" / "greenlift.cutover.plist").exists()
     print("    SIGTERM in swap: thawed, plist kept")
-    s.run()
-    show(s, "term (restart)")
-    assert s.receipt()["outcome"] == "reverted"
-    s.assert_reads_relais()
+    scratch.run()
+    show(scratch, "term (restart)")
+    assert scratch.receipt()["outcome"] == "reverted"
+    scratch.assert_reads_relais()
 
 
-def case_hung(s):
+def case_hung(scratch):
     """A tick that never ends after the thaw: verify fails, and the revert
     ends the tick."""
-    s.armed()
-    s.wrap_claude(f"touch {s.home}/hang")
-    s.run(env={"GREENLIFT_CUTOVER_TICK_SECS": "20"})
-    show(s, "hung tick")
-    assert s.receipt()["failed_in"] == "verify" and s.receipt()["outcome"] == "reverted"
-    (s.home / "hang").unlink()
-    s.assert_reads_relais()
+    scratch.armed()
+    scratch.wrap_claude(f"touch {scratch.home}/hang")
+    scratch.run(env={"GREENLIFT_CUTOVER_TICK_SECS": "20"})
+    show(scratch, "hung tick")
+    assert scratch.receipt()["failed_in"] == "verify" and scratch.receipt()["outcome"] == "reverted"
+    (scratch.home / "hang").unlink()
+    scratch.assert_reads_relais()
 
 
-def held_socket(s):
-    path = s.state / "relais" / "relais.sock"
-    s.sh(s.bin / "relais", "coordinator", "stop", check=False)
+def held_socket(scratch):
+    path = scratch.state / "relais" / "relais.sock"
+    scratch.sh(scratch.bin / "relais", "coordinator", "stop", check=False)
     path.unlink(missing_ok=True)
     holder = subprocess.Popen(["/usr/bin/python3", "-c",
-                               "import socket,sys,time;s=socket.socket(socket.AF_UNIX);"
-                               "s.bind(sys.argv[1]);s.listen(64);time.sleep(900)", str(path)])
-    s.wait(path.exists, "the socket")
+                               "import socket,sys,time;sock=socket.socket(socket.AF_UNIX);"
+                               "sock.bind(sys.argv[1]);sock.listen(64);time.sleep(900)", str(path)])
+    scratch.wait(path.exists, "the socket")
     return holder, path
 
 
-def case_cancel_after_bounce(s):
+def case_cancel_after_bounce(scratch):
     """Cancelled once back in the drain: what clear moved comes back."""
-    marker = s.marker()
-    s.armed()
-    holder, path = held_socket(s)
-    job = s.start(env={"GREENLIFT_CUTOVER_POLL_SECS": "20"})
+    marker = scratch.marker()
+    scratch.armed()
+    holder, path = held_socket(scratch)
+    job = scratch.start(env={"GREENLIFT_CUTOVER_POLL_SECS": "20"})
     try:
-        s.wait(lambda: (s.cutover / "receipt.json").exists() and any(
-            "draining again" in e["detail"] for e in s.receipt()["log"]), "the refusal", 600)
-        (s.cutover / "cancel").touch()
+        scratch.wait(lambda: (scratch.cutover / "receipt.json").exists() and any(
+            "draining again" in e["detail"] for e in scratch.receipt()["log"]), "the refusal", 600)
+        (scratch.cutover / "cancel").touch()
         job.wait(timeout=600)
     finally:
         holder.kill()
         path.unlink(missing_ok=True)
-    show(s, "cancel after a bounce")
-    assert s.receipt()["outcome"] == "cancelled"
-    assert marker.exists() and s.leftover.is_dir()
-    assert (s.state / "greenlift" / "coordinator.log").exists()
-    s.assert_reads_relais()
+    show(scratch, "cancel after a bounce")
+    assert scratch.receipt()["outcome"] == "cancelled"
+    assert marker.exists() and scratch.leftover.is_dir()
+    assert (scratch.state / "greenlift" / "coordinator.log").exists()
+    scratch.assert_reads_relais()
 
 
-def case_bounce(s):
+def case_bounce(scratch):
     """A socket that answers when `migrate` runs: back to the drain, not a
     failure, on the same deadline."""
-    s.armed()
-    holder, path = held_socket(s)
-    job = s.start()
+    scratch.armed()
+    holder, path = held_socket(scratch)
+    job = scratch.start()
     try:
-        s.wait(lambda: (s.cutover / "receipt.json").exists() and any(
-            "draining again" in e["detail"] for e in s.receipt()["log"]), "the refusal", 600)
-        deadline = s.receipt()["drain_deadline"]
+        scratch.wait(lambda: (scratch.cutover / "receipt.json").exists() and any(
+            "draining again" in e["detail"] for e in scratch.receipt()["log"]), "the refusal", 600)
+        deadline = scratch.receipt()["drain_deadline"]
     finally:
         holder.kill()
         path.unlink(missing_ok=True)
     job.wait(timeout=600)
-    show(s, "bounce")
-    assert s.receipt()["outcome"] == "switched" and s.receipt()["drain_deadline"] == deadline
+    show(scratch, "bounce")
+    assert scratch.receipt()["outcome"] == "switched" and scratch.receipt()["drain_deadline"] == deadline
 
 
-def case_term_in_revert(s):
+def case_term_in_revert(scratch):
     """TERM while the revert waits on a live claim: the loop is thawed, the
     plist kept, and the next start finishes the revert without migrating."""
-    s.armed()
-    maps = write_map(s)
+    scratch.armed()
+    maps = write_map(scratch)
     session = "11111111-2222-3333-4444-555555555555"
-    s.wrap_claude(f"cd {s.home}/repo && CLAUDE_CODE_SESSION_ID={session} "
-                  f"{s.bin}/relais programme claim p t01-a --dir {maps} >&2; exit 1")
-    job = s.start()
-    s.wait(lambda: (s.cutover / "receipt.json").exists() and any(
-        "the revert waits" in e["detail"] for e in s.receipt()["log"]), "the revert to wait", 600)
+    scratch.wrap_claude(f"cd {scratch.home}/repo && CLAUDE_CODE_SESSION_ID={session} "
+                  f"{scratch.bin}/relais programme claim p t01-a --dir {maps} >&2; exit 1")
+    job = scratch.start()
+    scratch.wait(lambda: (scratch.cutover / "receipt.json").exists() and any(
+        "the revert waits" in e["detail"] for e in scratch.receipt()["log"]), "the revert to wait", 600)
     job.send_signal(signal.SIGTERM)
     job.wait(timeout=300)
-    assert s.receipt()["outcome"] is None and s.receipt()["phase"] == "revert"
-    assert (s.home / "Library" / "LaunchAgents" / "greenlift.cutover.plist").exists()
-    assert not s.stopped_processes(), "the loop stayed frozen after TERM"
+    assert scratch.receipt()["outcome"] is None and scratch.receipt()["phase"] == "revert"
+    assert (scratch.home / "Library" / "LaunchAgents" / "greenlift.cutover.plist").exists()
+    assert not scratch.stopped_processes(), "the loop stayed frozen after TERM"
     print("    SIGTERM in the revert: thawed, plist kept, phase kept")
-    shutil.rmtree(s.state / "greenlift" / "claims")
-    s.run()
-    show(s, "term in revert")
-    assert s.receipt()["outcome"] == "reverted" and s.phases().count("migrate") == 1
-    s.assert_reads_relais()
-    assert sha(s.home / ".claude" / "settings.json") == s.before["settings"]
+    shutil.rmtree(scratch.state / "greenlift" / "claims")
+    scratch.run()
+    show(scratch, "term in revert")
+    assert scratch.receipt()["outcome"] == "reverted" and scratch.phases().count("migrate") == 1
+    scratch.assert_reads_relais()
+    assert sha(scratch.home / ".claude" / "settings.json") == scratch.before["settings"]
 
 
-def case_revert_fails(s):
+def case_revert_fails(scratch):
     """A checkout gone after its refs moved: `migrate --revert` exits 0 and
     keeps the step, so the stop stays."""
-    s.sh("git", "update-ref", "refs/relais/x", "HEAD", cwd=s.home / "repo")
-    s.armed()
-    s.wrap_claude(f"mv {s.home}/repo {s.home}/repo.away; exit 1")
-    code = s.run()
-    show(s, "revert fails")
-    record = s.receipt()
+    scratch.sh("git", "update-ref", "refs/relais/x", "HEAD", cwd=scratch.home / "repo")
+    scratch.armed()
+    scratch.wrap_claude(f"mv {scratch.home}/repo {scratch.home}/repo.away; exit 1")
+    code = scratch.run()
+    show(scratch, "revert fails")
+    record = scratch.receipt()
     assert code == 3 and record["outcome"] == "revert_failed", record
-    assert record["next"] and s.stop_file_anywhere().exists(), "the stop was lifted"
-    assert not s.stopped_processes()
+    assert record["next"] and scratch.stop_file_anywhere().exists(), "the stop was lifted"
+    assert not scratch.stopped_processes()
 
 
-def case_start_fails(s):
-    s.armed()
-    code = s.run(env={"GREENLIFT_CUTOVER_FAULT": "start"})
-    show(s, "start fails")
-    record = s.receipt()
-    assert code == 1 and record["outcome"] == "start_failed" and "revert" not in s.phases()
-    assert record["next"].endswith("orchestrator start") and s.stop_file().exists()
-    assert (s.state / "relais").is_symlink()
+def case_start_fails(scratch):
+    scratch.armed()
+    code = scratch.run(env={"GREENLIFT_CUTOVER_FAULT": "start"})
+    show(scratch, "start fails")
+    record = scratch.receipt()
+    assert code == 1 and record["outcome"] == "start_failed" and "revert" not in scratch.phases()
+    assert record["next"].endswith("orchestrator start") and scratch.stop_file().exists()
+    assert (scratch.state / "relais").is_symlink()
 
 
-def case_refuses(s):
-    code, out = s.arm(env={"CLAUDECODE": "1"}, answer=None)
+def case_refuses(scratch):
+    code, out = scratch.arm(env={"CLAUDECODE": "1"}, answer=None)
     assert code == 3 and "arming is the person's" in out, out
-    code, out = s.arm(env={"RELAIS_STATE_DIR": "/tmp/x"}, answer=None)
+    code, out = scratch.arm(env={"RELAIS_STATE_DIR": "/tmp/x"}, answer=None)
     assert code == 3 and "RELAIS_STATE_DIR" in out, out
-    piped = s.sh("/usr/bin/python3", "-I", JOB, "arm", check=False)
+    piped = scratch.sh("/usr/bin/python3", "-I", JOB, "arm", check=False)
     assert piped.returncode == 3, piped.stderr
-    code, out = s.arm(answer="no")
+    code, out = scratch.arm(answer="no")
     assert code == 3 and "not armed" in out, out
-    assert not (s.home / "Library" / "LaunchAgents").exists()
-    assert not (s.root / "launchctl.log").exists()
+    assert not (scratch.home / "Library" / "LaunchAgents").exists()
+    assert not (scratch.root / "launchctl.log").exists()
     print("--- refuses: CLAUDECODE, an override, no terminal, and 'no' each arm nothing")
 
 
