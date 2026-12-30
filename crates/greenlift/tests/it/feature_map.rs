@@ -2,6 +2,7 @@
 //! fence (ADR-0122): a change to it brings the feature's Rules into the
 //! review. Each row is one `code:` entry of the owning feature, as written.
 
+use std::io::{ErrorKind, Result};
 use std::path::Path;
 
 const OWNER: &str = "features/share-state-between-nodes.md";
@@ -27,8 +28,8 @@ fn code_entries(feature: &str) -> Vec<&str> {
 }
 
 /// One line per row the feature does not own, or whose file or symbol is gone.
-/// `read` gives a file's text by its repository path, `None` when absent.
-fn problems(feature: &str, rows: &[&str], read: impl Fn(&str) -> Option<String>) -> Vec<String> {
+/// `read` gives a file's text by its repository path.
+fn problems(feature: &str, rows: &[&str], read: impl Fn(&str) -> Result<String>) -> Vec<String> {
     let entries = code_entries(feature);
     rows.iter()
         .filter_map(|row| {
@@ -37,8 +38,11 @@ fn problems(feature: &str, rows: &[&str], read: impl Fn(&str) -> Option<String>)
                 .map_or((*row, None), |(path, symbol)| (path, Some(symbol)));
             let cause = match (entries.contains(row), read(path)) {
                 (false, _) => "no such entry; add it to `code:`".to_string(),
-                (true, None) => format!("{path} does not exist; name its new path"),
-                (true, Some(text)) => symbol
+                (true, Err(error)) if error.kind() == ErrorKind::NotFound => {
+                    format!("{path} does not exist; name its new path")
+                }
+                (true, Err(error)) => format!("{path} cannot be read: {error}"),
+                (true, Ok(text)) => symbol
                     .filter(|symbol| !text.contains(symbol))
                     .map(|symbol| format!("{path} does not hold `{symbol}`; name what it holds"))?,
             };
@@ -50,7 +54,7 @@ fn problems(feature: &str, rows: &[&str], read: impl Fn(&str) -> Option<String>)
 #[test]
 fn the_lease_fence_has_an_owner_in_the_feature_map() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let read = |path: &str| std::fs::read_to_string(root.join(path)).ok();
+    let read = |path: &str| std::fs::read_to_string(root.join(path));
     let feature = read(OWNER).expect("the owning feature file");
     let found = problems(&feature, &FENCE, read);
     assert!(found.is_empty(), "\n{}", found.join("\n"));
@@ -59,8 +63,12 @@ fn the_lease_fence_has_an_owner_in_the_feature_map() {
 #[test]
 fn a_missing_entry_file_or_symbol_is_named() {
     // CRLF, as a Windows checkout may have it.
-    let feature = "---\r\nid: x\r\ncode:\r\n  - a.rs\r\n  - b.rs:Gone\r\n  - b.rs:Kept\r\n  - gone.rs\r\n---\r\n# X\r\n  - after.rs\r\n";
-    let read = |path: &str| (path != "gone.rs").then(|| "fn Kept() {}".to_string());
+    let feature = "---\r\nid: x\r\ncode:\r\n  - a.rs\r\n  - b.rs:Gone\r\n  - b.rs:Kept\r\n  - gone.rs\r\n  - locked.rs\r\n---\r\n# X\r\n  - after.rs\r\n";
+    let read = |path: &str| match path {
+        "gone.rs" => Err(ErrorKind::NotFound.into()),
+        "locked.rs" => Err(ErrorKind::PermissionDenied.into()),
+        _ => Ok("fn Kept() {}".to_string()),
+    };
     let rows = [
         "a.rs",
         "b.rs:Kept",
@@ -68,6 +76,7 @@ fn a_missing_entry_file_or_symbol_is_named() {
         "after.rs",
         "b.rs:Gone",
         "gone.rs",
+        "locked.rs",
     ];
     assert_eq!(
         problems(feature, &rows, read),
@@ -76,6 +85,7 @@ fn a_missing_entry_file_or_symbol_is_named() {
             "after.rs: no such entry; add it to `code:`",
             "b.rs:Gone: b.rs does not hold `Gone`; name what it holds",
             "gone.rs: gone.rs does not exist; name its new path",
+            "locked.rs: locked.rs cannot be read: permission denied",
         ]
         .map(|problem| format!("{OWNER}: {problem}"))
     );
