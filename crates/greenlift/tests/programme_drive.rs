@@ -6204,18 +6204,20 @@ fn every_line_of_a_multi_line_drive_message_is_headed() {
 }
 
 /// The `.rs` files under `dir` that are not test files.
-fn sources_under(dir: &Path, found: &mut Vec<PathBuf>) {
+fn sources_under(dir: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
     for entry in std::fs::read_dir(dir).expect("source dir") {
         let path = entry.expect("source entry").path();
         let name = path.file_name().and_then(|name| name.to_str());
         if path.is_dir() {
-            sources_under(&path, found);
+            found.extend(sources_under(&path));
         } else if name.is_some_and(|name| {
             name.ends_with(".rs") && name != "tests.rs" && !name.ends_with("_tests.rs")
         }) {
             found.push(path);
         }
     }
+    found
 }
 
 /// `source` without its trailing `#[cfg(test)] mod` block.
@@ -6244,13 +6246,13 @@ fn only_the_head_functions_spell_a_drive_head() {
         "fn drive_warning_lines(",
         "fn map_lines(",
         "fn map_warning_lines(",
-        "fn tell_headed(",
+        "fn headed_lines(",
     ];
     // Literals elsewhere that read a head rather than write one.
     const EXCEPTIONS: [(&str, &str); 1] = [("steps.rs", ".strip_prefix(\"greenlift: warning: \")")];
     let programme = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/cli/programme");
     let mut files = vec![programme.join("drive.rs")];
-    sources_under(&programme.join("drive"), &mut files);
+    files.extend(sources_under(&programme.join("drive")));
     let mut unrouted = Vec::new();
     for file in files {
         let source = std::fs::read_to_string(&file).expect("source");

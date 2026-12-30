@@ -33,4 +33,5 @@ functions. Plan: docs/plans/2026-12-30-drive-stderr-lines-prefixed.md. Run:
 run-663d9f1c98fc8-b68 (accepted).
 
 Not covered: lines printed during a drive by helpers outside `drive*`
-(`cli/programme/capacity.rs`, `warn_unreadable_want`).
+(`cli/programme/capacity.rs`, `warn_unreadable_want`), and the command's own
+top-level `greenlift: {e}` in `cli/mod.rs`.

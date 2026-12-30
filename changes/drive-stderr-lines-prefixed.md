@@ -1,4 +1,4 @@
 ---
 type: fix
 ---
-Every line `greenlift programme drive` writes to stderr under a `greenlift: ` head now carries that head, also when the message holds newlines, as git's stderr or a path with a newline does.
+Lines the passes of `greenlift programme drive` write to stderr under a `greenlift: ` head now carry that head on every line, also when the message holds newlines, as git's stderr or a path with a newline does.

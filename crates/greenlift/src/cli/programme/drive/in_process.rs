@@ -6,6 +6,7 @@ use super::super::claim_cli::shell_quote;
 use super::super::{launches, now_unix, render, CliError, Listing};
 use super::eligible::{io_error, CutBySignal};
 use super::owner::{Board, BoardUnread};
+use super::pass;
 use super::reads;
 use super::{FrontierRow, MapReads};
 use greenlift_programme::programme::claim;
@@ -35,8 +36,8 @@ pub(super) struct InProcess<'a> {
 /// was kept then; those of a read that succeeds are dropped: the pass says
 /// what it does with each ticket itself.
 fn say_failed(diagnostics: &[String]) {
-    for line in diagnostics {
-        eprintln!("{line}");
+    for diagnostic in diagnostics {
+        pass::tell_headed(diagnostic);
     }
 }
 

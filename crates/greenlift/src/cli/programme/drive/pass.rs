@@ -63,10 +63,22 @@ pub(super) fn tell_map(slug: &str, text: &str) {
     tell(&map_lines(slug, text));
 }
 
-/// Prints a text that already opens with the drive's head, so that its later
-/// lines carry the head too.
+/// The stderr lines of a text built elsewhere: one that opens with the drive's
+/// head, or its warning head, carries it on every line; any other is kept as it
+/// is.
+fn headed_lines(text: &str) -> Vec<String> {
+    if let Some(rest) = text.strip_prefix("greenlift: warning: ") {
+        drive_warning_lines(rest)
+    } else if let Some(rest) = text.strip_prefix("greenlift: ") {
+        drive_lines(rest)
+    } else {
+        vec![text.to_string()]
+    }
+}
+
+/// Prints a text built elsewhere, see `headed_lines`.
 pub(super) fn tell_headed(text: &str) {
-    tell_drive(text.strip_prefix("greenlift: ").unwrap_or(text));
+    tell(&headed_lines(text));
 }
 
 /// Whether a retry of a dead-network run is free or counts as an attempt.
@@ -362,6 +374,22 @@ pub(super) fn read_parked(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_text_built_elsewhere_keeps_its_head_on_every_line() {
+        assert_eq!(
+            super::headed_lines("greenlift: warning: a\nb"),
+            ["greenlift: warning: a", "greenlift: warning: b"]
+        );
+        assert_eq!(super::headed_lines("plain"), ["plain"]);
+        let skipped = ["x".into(), "y".into()];
+        let summary = greenlift_programme::programme::gitgate::skipped_summary(&skipped, Some(256));
+        let lines = super::headed_lines(&summary);
+        assert!(lines.len() > 1, "{lines:?}");
+        for line in &lines {
+            assert_eq!(line.matches("greenlift: ").count(), 1, "{lines:?}");
+        }
+    }
+
     #[test]
     fn every_line_of_a_warning_carries_the_head() {
         assert_eq!(
