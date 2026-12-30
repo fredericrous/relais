@@ -4266,7 +4266,9 @@ fn a_held_on_ticket_starts_once_its_cause_closes_and_a_due_hold_pages_once() {
 /// A `git` on the world's `PATH` that logs each `remote get-url` it is asked
 /// in `$FAKE_DIR/get-url.log`, as the checkout, a tab and the command line of
 /// the process that asked, and hangs it in a checkout named `h<n>`. Every
-/// call's asking command line goes to `$FAKE_DIR/callers.log`.
+/// call's asking command line goes to `$FAKE_DIR/callers.log`, and to
+/// `$FAKE_DIR/told.log` with what the drive pass told that process: a tab, the
+/// pass's mark, a tab, and the checkouts it could not read, `:` between them.
 fn hang_the_origins_of_h(world: &World) {
     let path = std::env::var_os("PATH").expect("PATH");
     let real = std::env::split_paths(&path)
@@ -4278,6 +4280,9 @@ fn hang_the_origins_of_h(world: &World) {
         "#!/bin/sh\n\
          caller=$(ps -ww -o args= -p \"$PPID\")\n\
          echo \"$caller\" >> \"$FAKE_DIR/callers.log\"\n\
+         unread=\"$GREENLIFT_ORIGIN_TIMED_OUT:$GREENLIFT_ORIGIN_NOT_READ\"\n\
+         printf '%s\\t%s\\t%s\\n' \"$caller\" \"$GREENLIFT_DRIVE_PASS\" \"$unread\" \
+         >> \"$FAKE_DIR/told.log\"\n\
          case \"$*\" in\n\
          *'remote get-url origin'*)\n\
          \x20 printf '%s\\t%s\\n' \"$PWD\" \"$caller\" >> \"$FAKE_DIR/get-url.log\"\n\
@@ -4604,12 +4609,37 @@ enum HungAs {
     Directories,
 }
 
-/// A drive that starts `t3`: its `capacity`, `claim` and `launch` children
-/// resolve `t1`'s and `t2`'s causes too, and ask no checkout the pass could
-/// not read, so each hung one is asked once, by the pass: by its list of
-/// repositories when they are plain directories, which reads origins through
-/// the pass's gate. A healthy checkout `z1`, never listed and sorting after
-/// them, is still read by the list side by side with the hung ones.
+/// Every git `capacity` started, at least one, was told by the drive pass that
+/// `h1`, `h2` and `h3` could not be read.
+fn capacity_was_told_the_hung_checkouts(world: &World) {
+    let hung = ["h1", "h2", "h3"]
+        .map(|name| std::fs::canonicalize(world.root.join(name)).expect("hung checkout"));
+    let log = std::fs::read_to_string(world.out.join("told.log")).expect("told log");
+    let told: Vec<&str> = log
+        .lines()
+        .filter(|line| line.contains("programme capacity"))
+        .collect();
+    assert!(!told.is_empty(), "no git from capacity: {log}");
+    for line in told {
+        let [_, pass, unread] = line.split('\t').collect::<Vec<_>>()[..] else {
+            panic!("three fields: {line}");
+        };
+        // Without the pass's mark, `capacity` ignores the list.
+        assert_eq!(pass, "1", "{line}");
+        let unread: Vec<PathBuf> = std::env::split_paths(unread).collect();
+        for checkout in &hung {
+            assert!(unread.contains(checkout), "capacity not told: {line}");
+        }
+    }
+}
+
+/// A drive that starts `t3`: its `claim` and `launch` children resolve `t1`'s
+/// and `t2`'s causes too, and ask no checkout the pass could not read, so each
+/// hung one is asked once, by the pass: by its list of repositories when they
+/// are plain directories, which reads origins through the pass's gate. The
+/// `capacity` child resolves no repository name, so that it was told of the
+/// hung ones is checked too. A healthy checkout `z1`, never listed and sorting
+/// after them, is still read by the list side by side with the hung ones.
 fn a_passs_children_ask_no_hung_checkout_again(hung_as: HungAs) {
     let world = world_with_hung_origins(match hung_as {
         HungAs::Symlinks => "origins-children",
@@ -4647,6 +4677,7 @@ fn a_passs_children_ask_no_hung_checkout_again(hung_as: HungAs) {
         let ran = format!("programme {child}");
         assert!(callers.contains(&ran), "{child} did not run: {callers}");
     }
+    capacity_was_told_the_hung_checkouts(&world);
     let log = std::fs::read_to_string(world.out.join("get-url.log")).expect("get-url log");
     let asked = |name: &str| -> Vec<String> {
         log.lines()
