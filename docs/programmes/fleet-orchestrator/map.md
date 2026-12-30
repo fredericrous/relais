@@ -326,8 +326,7 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   [proper-cocoa](proper-cocoa-placement-builds-each-peer-s-repo-map-once.md)),
   [jade-grouse](jade-grouse-a-lapsed-lease-is-taken-over-and-the-old-session.md)
   (closed, greenlift PR #1634; its leftovers:
-  [firm-flower](firm-flower-the-fence-s-already-ended-branch-is-worded-by-ca.md),
-  [tart-finch](tart-finch-the-stranded-pass-fenced-here-reports-the-launch.md) and
+  [firm-flower](firm-flower-the-fence-s-already-ended-branch-is-worded-by-ca.md) and
   [rural-nectar](rural-nectar-the-takeover-command-runs-end-to-end-under-a-sha.md)
   (closed, greenlift PR #1685; run on the deployed primary, the takeover now
   takes a ticket with a pushed branch; its leftovers:
@@ -484,3 +483,5 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
 2026-12-30: folded hollow-grape (greenlift PR #1689, merged as 81098d5727; the ticket on origin/main reads closed). A test now sends SIGINT during the drive's up-front fetch and checks exit 130, no git left, and the "fetch stopped; lock left" line; no production code changed. Leftovers: the stale `fetch_origin` comment went into the open [glad-cloud](glad-cloud-signal-stop-review-nits-repos-refresh-result-fet.md), and the terminal Ctrl-C check into the open [trim-bird](trim-bird-ctrl-c-on-drive-and-drive-all-is-checked-under-a.md); filed in the greengate follow-ups map: bouncy-dish (`greengate commit` refuses with "could not set the unstaged changes aside", PR #901). Nothing in Not yet specified or Out of scope changed.
 
 2026-12-30: folded lush-toad (greenlift PR #1695, merged as 14ea7d6f7f; the ticket on origin/main reads closed). The drive's repository list reads each checkout's origin through the pass's gate, eight at a time under the shared 30 s wall, so a hung checkout is asked once per pass; a checkout left unread keeps its entry and is read again on the next pass. Filed from its leftovers: [chalky-cactus](chalky-cactus-the-drive-s-repository-list-reaches-checkouts-be.md) (with eight or more hung checkouts sorting first, the checkouts after them are never read, so a new one there is never listed; afk). Nothing in Not yet specified or Out of scope changed. Its worktree `relais-wt-lush-toad` is the drive's reap, not a fold step.
+
+2026-12-30: folded tart-finch (greenlift PR #1696, merged as 121b770e6e; the ticket on origin/main reads closed). The stranded pass says on stderr, with `--quiet` too, `skipped launch record <path>: <cause>` once a pass and `fence marker not read: <path>: <cause>`; which branches are held, stdout and the exit code are unchanged. Its leftovers were none; the full `cargo test` it stopped at 20 minutes is main's CI to run, not a leftover. Removed its entry from the jade-grouse leftovers in Not yet specified. Its worktree `relais-wt-tart-finch` is the drive's reap, not a fold step.
