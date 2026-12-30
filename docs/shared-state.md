@@ -336,7 +336,14 @@ Diagnostics go to stderr, so `--format json` stays one document.
   so only the Mac retries before the next UTC day. A hand launch's lease is
   left alone until 8 hours after its last
   renewal. Whether a row is open is judged on the row read before the claim, so
-  a peer refused there changes neither its epoch nor its hold.
+  a peer refused there changes neither its epoch nor its hold. A drive whose
+  claim on such a row reaches its wall reads the row back before releasing: the
+  claim was granted when the hold is the pass's and the epoch is one above the
+  pass's read. It then says the line above, or
+  `<slug> <id> was not taken over: the row still names <node> (<session>)` when
+  the old session was not cleared. When the row cannot be read, it says
+  `<slug> <id> may have been taken over from <node> (<session>): the claim did
+  not answer and the primary was not read`.
 - **Fence.** The old session is stopped four ways:
   - the first thing each pass does is resume this node's running sessions. One
     answered lost whose own process is alive is marked `fenced-<session>` in the

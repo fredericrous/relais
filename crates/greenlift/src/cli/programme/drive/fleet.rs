@@ -523,6 +523,62 @@ impl Pass<'_> {
         tick::launched_elsewhere(row, &self.fleet.setup.node)
     }
 
+    /// Says what became of the takeover a claim that reached its wall was
+    /// making, from the row read back before the pass releases the claim. The
+    /// claim's own line is lost with the process, or cut from its error.
+    pub(super) fn say_lost_takeover(&self, id: &str) {
+        let Some(from) = self.lapsed_elsewhere(id) else {
+            return;
+        };
+        let (Some(repo_key), Some(seen)) =
+            (self.fleet_rows.repo_key.clone(), self.fleet_rows.row(id))
+        else {
+            return;
+        };
+        // One grant since the pass's read, so the hold below is this claim's.
+        let one_grant_on = seen.epoch + 1;
+        let slug = self.slug;
+        let ticket = TicketRef {
+            repo_key,
+            slug: slug.to_string(),
+            id: id.to_string(),
+        };
+        let (node, session) = (&from.node, &from.session);
+        let Some(answer) = self
+            .fleet
+            .call(move |state| tick::read_row_at(state, &ticket))
+        else {
+            self.fleet.say_drive(&format!(
+                "{slug} {id} may have been taken over from {node} ({session}): \
+                 the claim did not answer and the primary was not read"
+            ));
+            self.fleet
+                .say("next: check the primary, then greenlift programme holders".to_string());
+            return;
+        };
+        let Shared::Shared((Some(row), _)) = answer else {
+            return;
+        };
+        let ours = self.holder_of(&self.pass_session);
+        let is_ours = row.epoch == one_grant_on && row.hold.is_some_and(|hold| hold.holder == ours);
+        let Some(record) = row
+            .written
+            .map(|written| written.record)
+            .filter(|_| is_ours)
+        else {
+            return;
+        };
+        match record.session {
+            None => self
+                .fleet
+                .say(super::super::hold::taken_over_line(slug, id, &from)),
+            Some(named) if named == *session => self.fleet.say_drive(&format!(
+                "{slug} {id} was not taken over: the row still names {node} ({session})"
+            )),
+            Some(_) => {}
+        }
+    }
+
     /// Says that a start about to run is one the row records and that never ran.
     pub(super) fn say_restart(&self, id: &str) {
         if self.restarts_unstarted(id) {
