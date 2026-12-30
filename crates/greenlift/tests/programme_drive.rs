@@ -6269,12 +6269,19 @@ fn closed_t9(tag: &str) -> World {
     world
 }
 
+/// Which maps a hand-run reap is asked for.
+#[derive(Clone, Copy)]
+enum Maps {
+    Named,
+    Every,
+}
+
 /// `programme reap` run by hand, signalled while a `git` call matching `own`
 /// hangs: it says once that the report is partial and no `git` is left
 /// running.
 fn a_hand_run_reap_cut(
     world: &World,
-    all: bool,
+    maps: Maps,
     own: &str,
     signal: libc::c_int,
     code: i32,
@@ -6285,7 +6292,10 @@ fn a_hand_run_reap_cut(
     let named = ["reap", "p", "--dir", dir.to_str().expect("utf8")];
     let every = ["reap", "--all", "--root", root];
     let mut held = world.held_on(
-        if all { &every } else { &named },
+        match maps {
+            Maps::Named => &named,
+            Maps::Every => &every,
+        },
         "",
         Some((own, lock.to_str().expect("utf8"))),
         &world.root.join("no-sweep.py"),
@@ -6300,7 +6310,7 @@ fn a_hand_run_reap_cut(
 fn a_sigint_during_a_hand_run_reap_s_fetch_defers_it() {
     let world = closed_t9("sig-hand-reap");
     let done = world.ticket_worktree("t9");
-    let said = a_hand_run_reap_cut(&world, false, "fetch origin", libc::SIGINT, 130);
+    let said = a_hand_run_reap_cut(&world, Maps::Named, "fetch origin", libc::SIGINT, 130);
     assert!(
         said.contains("kept prog/p/t9: deferred to the next pass"),
         "{said}"
@@ -6313,7 +6323,7 @@ fn a_sigterm_during_a_hand_run_reap_of_every_map_stops_at_the_first() {
     let world = closed_t9("sig-hand-reap-all");
     sibling_with_ticket(&world, "beta", "closed");
     let done = world.ticket_worktree("t9");
-    let said = a_hand_run_reap_cut(&world, true, "fetch origin", libc::SIGTERM, 143);
+    let said = a_hand_run_reap_cut(&world, Maps::Every, "fetch origin", libc::SIGTERM, 143);
     assert!(
         said.contains("kept prog/p/t9: deferred to the next pass"),
         "{said}"
@@ -6327,7 +6337,9 @@ fn a_sigint_while_a_hand_run_reap_lists_the_maps_is_no_failure() {
     let world = closed_t9("sig-hand-reap-list");
     sibling_with_ticket(&world, "beta", "closed");
     // The first `git` call of all.
-    let said = a_hand_run_reap_cut(&world, true, "*", libc::SIGINT, 130);
+    let said = a_hand_run_reap_cut(&world, Maps::Every, "*", libc::SIGINT, 130);
+    // The read the signal ended is not reported: the partial line is all.
+    assert!(!said.contains("git stopped in"), "{said}");
     assert!(!said.contains("greenlift: reap p"), "{said}");
     assert!(!said.contains("beta"), "{said}");
 }
@@ -6353,8 +6365,11 @@ fn a_group_sigint_during_a_hand_run_removal_finishes_it() {
         "git",
         &format!(
             "#!/bin/sh\ncase \"$*\" in\n'worktree remove'*)\n\
-             \x20 : > \"$FAKE_DIR/removing\"\n\
-             \x20 while [ ! -e \"$FAKE_DIR/release\" ]; do sleep 0.1; done ;;\n\
+             \x20 echo $$ >> \"$FAKE_DIR/hung\"; : > \"$FAKE_DIR/removing\"\n\
+             \x20 n=0\n\
+             \x20 while [ ! -e \"$FAKE_DIR/release\" ] && [ $n -lt 600 ]; do\n\
+             \x20   sleep 0.1; n=$((n+1))\n\
+             \x20 done ;;\n\
              esac\nexec '{}' \"$@\"\n",
             real.display()
         ),
@@ -6386,12 +6401,12 @@ fn a_group_sigint_during_a_hand_run_removal_finishes_it() {
     let group = i32::try_from(held.child.id()).expect("pid");
     // SAFETY: `kill` takes plain integers; the group is the child's own.
     assert_eq!(unsafe { libc::kill(-group, libc::SIGINT) }, 0);
-    std::thread::sleep(Duration::from_millis(1500));
-    assert!(
-        held.child.try_wait().expect("wait").is_none(),
-        "{}",
-        held.said()
-    );
+    // Said while the removal still waits.
+    let stderr = world.out.join("stderr");
+    held.wait_until("the signal acknowledged", || {
+        std::fs::read_to_string(&stderr)
+            .is_ok_and(|said| said.contains("stopping after the step under way"))
+    });
     std::fs::write(world.out.join("release"), "").expect("release");
     let exit = held.exit_code(Duration::from_secs(20));
     let said = held.said();

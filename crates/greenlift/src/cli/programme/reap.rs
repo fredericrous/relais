@@ -3,6 +3,7 @@
 //! through [`reap_step`].
 
 use std::collections::BTreeSet;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use greenlift_core::procs::interrupt;
@@ -209,13 +210,33 @@ pub(crate) fn reap_command(args: &ReapArgs<'_>) -> Result<CliOutcome, CliError> 
         detail: error.to_string(),
     })?;
     defer_signals("programme reap: handling signals")?;
+    acknowledge_signal();
     let outcome = reap_with(args);
     if interrupt::pending().is_some() {
-        eprintln!(
+        // Not `eprintln!`: the same Ctrl-C may have ended the reader of a
+        // piped stderr, and a panic would lose the exit code.
+        let _ = writeln!(
+            std::io::stderr(),
             "greenlift: reap: interrupted; this report is partial, run the same command again"
         );
     }
     outcome
+}
+
+/// Says at once that the first signal was taken: a removal under way, or the
+/// size walk before one, is silent for as long as it lasts. The thread ends
+/// with the process.
+fn acknowledge_signal() {
+    std::thread::spawn(|| {
+        while interrupt::pending().is_none() {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        // As below: a closed stderr must not panic.
+        let _ = writeln!(
+            std::io::stderr(),
+            "greenlift: reap: stopping after the step under way; a repeat of the signal kills at once"
+        );
+    });
 }
 
 /// The reap itself, for the subcommand and the tick (which tolerates a bad
