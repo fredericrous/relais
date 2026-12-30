@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/hollow-grape-a-signal-during-the-drive-s-up-front-fetch-is-te
 repos: [relais]
 adrs: []
@@ -10,7 +10,7 @@ plan-id: p-01MB2T2YDVSF3JJHCWHB54Y7YV
 
 ## Review panel
 
-📍 relais · 1 phase · 436 words · next: Phase 1. Panel: backend, lang:rust, tui, unix (sonnet-5-6).
+📍 relais · 1 phase · 436 words · next: none, done. Panel: backend, lang:rust, tui, unix (sonnet-5-6).
 **Verdicts:** 4 approve; 0 carried; words 421 → 436 (×1.04).
 👉 **Decide:** none — approved by the programme's approval (ticket session, ADR-0080).
 **Changed by review:** the two expected lines are read on stderr alone; `unix` joins the code review; the whole-suite check is gone.
@@ -85,5 +85,17 @@ Unchanged. One test is added beside the hung origin read tests:
   it → fails on the lock line → failed there: 0 lock lines, 1 expected
 - Phase 1: remove `|| interrupt::pending().is_some()` from `fetch_process`,
   run it → fails on the 5 s limit → failed there: exit after 10.07 s
+
+## Implementation review
+
+- implementation-review (opus): approve, no finding (93k, 30 s).
+- backend (sonnet): approve, no finding (62k, 36 s); the loaded run it asked for: 102 passed at load 58, exit 84 ms.
+- lang:rust (sonnet): approve; 1 low, `deliberate: style; the owned root string copies a neighbouring test` (62k, 100 s).
+- unix (sonnet): approve, no finding (45k, 20 s).
+
+## Outcome
+
+One test shipped, no production change. The shared fake git needed no edit:
+the test itself writes the lock while the fetch hangs.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=135e19c18788 -->
