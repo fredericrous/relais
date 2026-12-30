@@ -103,6 +103,9 @@ the cause. Each of these paths says what failed.
   tool call runs, the next one asks again`.
 - relais run `run-663d069c94cb7-7603`: accepted, one attempt.
 
+After a rebase onto PR #1670, which gave the fence its owner, the rule sits in
+`features/share-state-between-nodes.md`; the duplicate in `work-programme-tickets.md` is gone.
+
 ## Implementation review
 
 - implementation-review (opus): approve after two deltas; 4 findings fixed (plan closed, the real-`$` test, two wordings); 162k, 114 s.
