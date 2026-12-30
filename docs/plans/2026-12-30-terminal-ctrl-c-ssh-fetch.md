@@ -95,6 +95,22 @@ Unchanged. One new test in `crates/greenlift/tests/programme_drive.rs`:
 
 - 2026-12-30 — test only: the defect did not reproduce. decided-by: agent
   (ADR-0080)
+- 2026-12-30 — the fake ssh's foreground child writes the script's pid,
+  instead of the script writing it before `sleep`: 3 of 20 runs typed `^C`
+  while `sh` was still forking, and it never ran its trap. decided-by: agent
+  (ADR-0080)
+
+## Observed
+
+- Unchanged source, started with SIGINT ignored: 100 runs of 100 passed.
+- With the `None if pending` arm removed: 20 runs of 20 failed, each on
+  `<root>/alpha: fetch failed (git fetch failed)`. The source was restored.
+- `programme_drive` whole, `cargo clippy --workspace --all-targets -- -D
+  warnings`, `cargo fmt --check` and `make lint-windows`: exit 0.
+- Linux: not run.
+- relais run-663e0005127fe-722d (sonnet): blocked, `admission_wait_exhausted`;
+  its test gate never got a host slot, so it accepted nothing. The checks
+  above are the session's own.
 
 ## Verification
 

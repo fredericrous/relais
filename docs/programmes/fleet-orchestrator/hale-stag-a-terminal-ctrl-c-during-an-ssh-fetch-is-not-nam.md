@@ -33,3 +33,17 @@ signal, as interrupted; keep a fetch that failed by itself named.
 
 A test under a pty that sends SIGINT to the group during an ssh fetch, and
 the drive's stderr carries only the `interrupted` line for it.
+
+## Handoff
+
+2026-12-30, held: relais run-663e0005127fe-722d ended `blocked`
+(`admission_wait_exhausted`), so nothing was accepted by it.
+
+- Done: the defect did not reproduce (git dies of its own SIGINT), and the
+  guard test is committed on this branch. The plan
+  `docs/plans/2026-12-30-terminal-ctrl-c-ssh-fetch.md` holds the observed
+  results.
+- Next: review (worktree-task F4b) on the branch's head if the plan records
+  none, write `## Resolution` with `status = "closed"`, open the pull request,
+  merge on green, then check that the test passed in main's Linux CI job.
+
