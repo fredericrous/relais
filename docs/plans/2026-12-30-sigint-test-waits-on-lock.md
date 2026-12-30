@@ -33,7 +33,7 @@ unless the test stalls for over 1.7 s after seeing the line.
 
 ## Behaviour
 
-When `Repos::update` has found the list's lock held 10 times (250 ms), it
+When `Repos::update` has found the list's lock held 11 times (250 ms in), it
 writes one line to stderr, once per call:
 `greenlift: the list of repositories is in use; waiting up to 2 s`.
 The seconds come from `LOCK_TRIES * LOCK_PAUSE`. It is written with
@@ -50,7 +50,7 @@ who waits. The line matches the one `bring_back` prints for a held repository.
 ### Phase 1: the line and the test
 
 1. In `crates/greenlift-programme/src/programme/repos.rs`, write the line on
-   the 10th failed try. In `crates/greenlift/tests/programme_drive.rs`,
+   the 11th failed try. In `crates/greenlift/tests/programme_drive.rs`,
    replace the 500 ms sleep with `drive.wait_until` on that line, the closure
    reading `world.out.join("stderr")` (it cannot borrow `drive`). Assert the
    full line occurs exactly once, and that an existing drive with the lock
@@ -83,6 +83,8 @@ No change to the lock, its timeout or signal handling. No other sleeping test.
 - `scripts/under-load.sh 12`, 20 runs on 12 CPUs: 20 of 20, load 44.
 - `cargo clippy --workspace --all-targets -- -D warnings`,
   `--test programme_drive`, `cargo test -p greenlift-programme`: exit 0.
+- After the review fixes: clippy, `--test programme_repos` (which holds the
+  free-lock silence) and the SIGINT test: exit 0.
 
 ## Implementation review
 
@@ -92,6 +94,8 @@ No change to the lock, its timeout or signal handling. No other sleeping test.
   brief-contention test is deliberate, a timed one would be flaky (62k).
 - lang:rust: approve, `io::stderr()` taken (45k). unix: approve-with-changes,
   wording fixed, its own Rule (48k).
+- Delta: backend, unix approve; implementation-review approve-with-changes,
+  both plan-text findings corrected here (34k).
 
 ## Full reviews (reference)
 
