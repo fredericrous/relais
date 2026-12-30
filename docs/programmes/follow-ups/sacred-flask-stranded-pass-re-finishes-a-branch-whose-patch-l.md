@@ -62,3 +62,18 @@ commit and the base then changed the same lines classifies as `InBase`. The
 same branch with one more commit that is not on the base still classes
 `MergedWithMore`. A second test: the same landed copy on a branch with no PR
 on record and no branch on origin classes `InBase`, not `NoPr`.
+
+## Seen again, where `git cherry` does not help
+
+On 2026-12-30 the follow-ups tick sent `finish` for `docs/fold-svelte-dingo`
+(local head `5f7cbf6c87`, "unpushed commits, and origin's branch diverged").
+PR #1716 had merged a rebased copy, `7d705ed95f`, at about that time. The two
+commits add the same lines; only the context differs, because another
+Handoff paragraph had landed in between. So `git cherry origin/main` prints
+`+`, not `-`. `git merge-tree` merges cleanly but adds the `map.md` paragraph
+a second time, so `in_base()` says no and rebasing the branch would duplicate
+it. `greenbelay worktree finish` kept the worktree (owner claim; not merged).
+
+The fix must cover this case too, or say why it is left to a session: a
+local head whose only unpushed commit was rebased and merged, with a
+neighbouring line added on the base.
