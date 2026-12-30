@@ -200,7 +200,7 @@ fn read_origin(gate: &Gate, checkout: &Path) -> Result<ProcessEnd, ProgrammeErro
     }
 }
 
-/// `checkout`'s `origin` url, read as [`read_origin`] reads it: through the
+/// `checkout`'s `origin` url, read as the name resolution reads it: through the
 /// gate's shared wall, once per command, never in a checkout the drive pass
 /// could not read. `None` when it did not exit 0 or printed no url.
 pub fn origin_url(gate: &Gate, checkout: &Path) -> Option<String> {

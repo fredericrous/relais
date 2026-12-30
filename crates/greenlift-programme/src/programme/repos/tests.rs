@@ -143,11 +143,13 @@ fn a_changed_origin_is_listed_again() {
         .refresh(&|path| origin_of(&Real, path), std::slice::from_ref(&alpha))
         .expect("refresh");
     sh(&alpha, &["remote", "set-url", "origin", "/elsewhere.git"]);
-    // Newer than the list, whatever the clock's grain.
+    // Older than the list: a known checkout is read again all the same.
     std::fs::File::options()
         .append(true)
         .open(alpha.join(".git/config"))
-        .and_then(|file| file.set_modified(std::time::SystemTime::now() + Duration::from_secs(9)))
+        .and_then(|file| {
+            file.set_modified(std::time::SystemTime::now() - Duration::from_secs(3600))
+        })
         .expect("touch");
     world
         .repos
@@ -157,6 +159,22 @@ fn a_changed_origin_is_listed_again() {
         world.repos.read().expect("read")[&alpha].origin,
         "/elsewhere.git"
     );
+}
+
+#[test]
+fn a_checkout_left_unread_keeps_its_entry() {
+    let world = world();
+    let alpha = world.alpha();
+    world
+        .repos
+        .refresh(&|path| origin_of(&Real, path), std::slice::from_ref(&alpha))
+        .expect("refresh");
+    let before = world.repos.read().expect("read")[&alpha].origin.clone();
+    world
+        .repos
+        .refresh(&|_| None, std::slice::from_ref(&alpha))
+        .expect("refresh");
+    assert_eq!(world.repos.read().expect("read")[&alpha].origin, before);
 }
 
 #[test]

@@ -347,12 +347,16 @@ impl Repos {
     /// deferred signal pending ends it with `Ok(())` and the list unwritten:
     /// the caller asks [`interrupt::pending`] after it.
     ///
-    /// Every checkout is read, side by side: a hung one does not hold the
-    /// others back, and one left unread is read again by the next refresh.
+    /// Every checkout is read, up to [`PARALLEL`] at once: fewer hung
+    /// checkouts than that do not hold the others back. A checkout left
+    /// unread keeps its entry and is asked again by the next refresh; it is
+    /// answered only once fewer than [`PARALLEL`] hung checkouts sort ahead of
+    /// it, since that many spend the wall a drive's reads share.
     /// A drive reads through its gate (`load::origin_url`), so these answers
     /// are the ones its name resolution reuses.
     ///
     /// [`interrupt::pending`]: greenlift_core::procs::interrupt::pending
+    /// [`PARALLEL`]: super::par::PARALLEL
     pub fn refresh(
         &self,
         origin: &(dyn Fn(&Path) -> Option<String> + Sync),
