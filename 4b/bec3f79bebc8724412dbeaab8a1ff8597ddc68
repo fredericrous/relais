@@ -1,0 +1,19 @@
+greengate-provenance-v1
+commit ad308966a5f76d9e89aea3ef011a864658da9838
+tree 4bbec3f79bebc8724412dbeaab8a1ff8597ddc68
+canon 26a1450745f4a797b4f472feb645508779c792cb
+patch 0293501ba5b4243404ed90504eec45eb6c2afb8b
+plan docs/plans/2026-12-30-old-node-says-each-line-once.md de8f238f7920c5d0c80a05232f1534cc947df825f5fc5236efc2da150c5a2acf
+review by-patch a9d36d6bde787653659e7e17c9c91b0ea06d1d89ded1c50bbedac741f5d30018
+code-review lang:rust by-patch a9d36d6bde787653659e7e17c9c91b0ea06d1d89ded1c50bbedac741f5d30018
+code-review unix by-patch a9d36d6bde787653659e7e17c9c91b0ea06d1d89ded1c50bbedac741f5d30018
+code-review tui by-patch a9d36d6bde787653659e7e17c9c91b0ea06d1d89ded1c50bbedac741f5d30018
+preview not-required
+producer greenbelay 6.39.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAJs2YkfniqoWLqWOaUK4522LjkkfLKRtkbixp4GZJbc
+qiy18zKD7vLrtUQ2Lpo+pybPIQVLThICYRnnXjjhQqAA==
+-----END SSH SIGNATURE-----
