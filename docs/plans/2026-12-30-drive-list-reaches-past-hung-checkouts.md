@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/chalky-cactus-the-drive-s-repository-list-reaches-checkouts-be
 repos: [relais]
 adrs: []
@@ -18,11 +18,11 @@ plan-id: p-01MB3X6NFZ9WZKN89JXSH3N8AR
 ## Picture
 
 ```
-listing, h0..h8 hung, z1 healthy      origin wall: 30 s busy time, shared
-before  8 workers: h0..h7 ########################## 30 s
-        h8, z1 ................................... refused, never listed
+listing, h1..h9 hung, z1 healthy      origin wall: 30 s busy time, shared
+before  8 workers: h1..h8 ########################## 30 s
+        h9, z1 ................................... refused, never listed
 after   as many threads as the origin ceiling (at most 64)
-        h0..h8 ################################### 30 s
+        h1..h9 ################################### 30 s
         z1     # listed
 ```
 
@@ -67,7 +67,7 @@ longer holds another read back.
   then says `and N more`.
 
 ## Phases
-- [ ] Phase 1: `Gate` gets the origin ceiling
+- [x] Phase 1: `Gate` gets the origin ceiling
   (`crates/greenlift-programme/src/programme/gitgate.rs`);
   `run_git_refusable` takes which ceiling
   (`crates/greenlift-programme/src/programme/load/git.rs`,
@@ -80,7 +80,7 @@ longer holds another read back.
   (`changes/drive-list-reaches-past-hung-checkouts.md`); ticket Resolution.
 
 ## Verification
-- A `drive --all` over nine hung plain checkouts `h0`..`h8` and a healthy
+- A `drive --all` over nine hung plain checkouts `h1`..`h9` and a healthy
   unlisted `z1` after them lists `z1` and asks each hung one once. Its stderr
   has one `origin reads stopped` line with `timed out: ` ending in
   `and 6 more` and no `not read` group. It fails before the change.
@@ -99,5 +99,21 @@ longer holds another read back.
   healthy one. No shorter limit per read: a slow healthy checkout would be
   timed out and its name resolution would fail closed. decided-by: agent
   (ADR-0080).
+
+## Observed
+- Listing width forced back to 8: `a_drive_asks_each_hung_plain_checkout_once`
+  fails, `h9` is never asked. With the fix it passes: each of `h1`..`h9`
+  asked once, `z1` listed, one stop line with `and 6 more` and no `not read`.
+- Rebased on main: `cargo test -p greenlift-programme --lib -- gitgate
+  origins repos:: reclaim::repository origin_url` → 93 passed;
+  `programme_drive -- origin hung_plain` → 8 passed.
+- After the review fixes, under `ulimit -n 256`: the `gitgate origins` tests
+  (27) and `hung_plain` (1) pass; clippy on both crates, `-D warnings`, clean.
+
+## Implementation review
+implementation-review: approve-with-changes, then Delta approve-with-changes; test `expect` fixed, plan results and ticks written here (96k, 68 s; 38k, 29 s).
+backend: approve-with-changes, then Delta approve; limit test, module doc, holds-until added (85k, 88 s; 23k, 26 s).
+lang:rust: approve-with-changes, then Delta approve; module doc reworded (67k, 30 s; 25k, 20 s).
+unix: approve; no findings (44k, 38 s).
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=8b1ccc62c44c -->
