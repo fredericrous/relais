@@ -13,6 +13,13 @@ code:
   - crates/greenlift/src/shared_state/conformance.rs
   - crates/greenlift/src/shared_state/conformance/
   - crates/greenlift/tests/shared_state_cli.rs
+  - crates/greenlift/tests/fleet_takeover.rs
+  - crates/greenlift/src/cli/native/lease_fence.rs
+  - crates/greenlift/src/cli/native.rs:LeaseFence
+  - claude-plugin/hooks/lease-fence.ts
+  - claude-plugin/hooks/fx.ts:launchedSession
+  - claude-plugin/tests/lease-fence.test.ts
+  - README.md:lease-fence
 ---
 # Run several nodes on one shared state
 
@@ -36,7 +43,17 @@ code:
 ### shared-ticket-renewal
 
 **Trigger.** A drive pass finds a session of this node running on a ticket.
-**Outcome.** Under a shared primary, the session's lease is extended, or the pass says that another holder has the ticket.
+**Outcome.** Under a shared primary, the session's lease is extended, or the pass says that another holder has the ticket and stops or warns the session.
+
+### lapsed-ticket-takeover
+
+**Trigger.** A tick finds a ready ticket whose session on another node stopped renewing its lease.
+**Outcome.** Once the lease is open to takeover, the ticket starts on this node from its pushed branch, or from the base when nothing was pushed, and the old session's node is named.
+
+### cli:greenlift native lease-fence
+
+**Trigger.** The plugin asks, before a tool call of a session `greenlift programme launch` started, whether the session still holds its ticket.
+**Outcome.** The lease is renewed and the call runs, or the exit code says to deny the call or to warn only.
 
 ### shared-client-checked
 
@@ -49,7 +66,10 @@ code:
 - `greenlift doctor` reports that missing client as a failing finding.
 - `greenlift hook` still exits 0 under that refusal: it updates the local claims and says that the shared ones were skipped.
 - Under `local` no ticket is left to a peer or refused for one: each step answers that the node decides and changes nothing shared.
-- A ticket whose row names a session another node launched does not start here, even once its hold has lapsed or been released.
+- A ticket whose row names a session another node launched does not start here unless that session's hold is open to takeover; a released hold never is.
+- A hold opens to takeover, by the primary's clock, when a tick launch's lease expires (30 minutes after its last renewal), and 8 hours after a hand launch's last renewal.
+- One peer takes an open ticket over: the row stops naming the old session, and a takeover whose launch then fails leaves the ticket startable.
+- A peer refused because the hold is not open leaves that hold as it was.
 - A ticket with a live hold does not start; a lapsed hold alone does not stop it.
 - The cluster host starts a ticket only when it is eligible for the cluster, none of its cluster starts failed today and a cluster seat is free.
 - The Mac host leaves a ticket to a peer only when that peer's beat is at most 180 s old by the primary's clock, it has a free seat and it can run the ticket.
@@ -63,12 +83,24 @@ code:
 - Renewal takes back a hold that lapsed with no taker, and claims a row nobody holds.
 - Renewal never takes a live hold from another holder: it reports the ticket as lost to that holder or, when the row names another node's session, to that session.
 - Renewal also reports the ticket as lost when the row names another session launched on another node, held or not, and tries to give back the hold it had resumed or just claimed.
-- A lost ticket whose row names another node's session is said with that node, where the map's drive is run next.
+- A lost ticket whose row names another node's session is said with that node, where the map's drive is run next; when the session here has or may have a terminal, the next step said is to end that session.
+- Under a shared primary, a pass renews the leases of this node's running sessions before it does anything else.
+- A session that lost its ticket and runs with no terminal is sent SIGTERM once; one that has or may have a terminal is only warned, and one whose fence cannot be recorded is not signalled.
+- A pass that cannot identify the process of a session that lost its ticket signals nothing and says that two sessions may be on it.
+- The report of a session that was fenced, or whose ticket's row names another node's session, is refused: it makes no event, its branch is not pushed, and the pass says that its commits stay on the local branch.
+- In a session `greenlift programme launch` started, the plugin runs `greenlift native lease-fence` before a tool call when it confirmed no renewal in the last 30 minutes of wall clock.
+- `greenlift native lease-fence` exits 0 and prints nothing when the lease is renewed, under `local`, for a session with no launch record, and in a repository the primary has no key for.
+- It exits 26 when another holder has the ticket, and the plugin denies the tool call.
+- It exits 27 when the primary fails or does not answer within 5 s for a tick launch, and the plugin denies the tool call; a hand launch goes on with exit 0.
+- It exits 28 when the ticket is lost and the session has or may have a terminal, or is a hand launch whose process is gone; the plugin warns and the call runs.
+- Any other exit, a check that cannot be started and one that outlives 10 s let the tool call run.
 - A renewal that holds no lease on a row naming another node's session reports it lost without claiming it, so the session the row names is never told it lost the ticket because of that renewal.
 - A renewal whose row cannot be written keeps the hold, and the next renewal writes the row.
+- A lapsed hold of an ended session that nobody took is given back, so its finished work is not taken over; when that give-back fails, the hold lasts one more lease.
 - A release whose change to the row cannot be written keeps the hold, which ends by itself, so that a later pass can write the change.
 - A release leaves a hold that its own session claimed again while the release ran, and answers that the lease was lost.
-- A drive pass whose release of an ended session failed keeps the ticket as held, says so, and tries again at the next pass, without extending the hold.
+- A drive pass whose release of an ended session failed keeps the ticket as held, says so, and tries again at the next pass, without extending a live hold.
+- A dry run names the takeover it would make and the report it would refuse, and does neither.
 - When the node's own write is refused after a shared grant, one attempt is made to give the shared hold back.
 - A failed give-back is reported beside the local answer and never replaces it.
 - Under a task grant every hold is the task's, and no give-back above releases a ticket hold: the launcher or the TTL ends it.
@@ -86,4 +118,6 @@ After, per Scenario (the source of `depends_on`):
 - `shared-ticket-start`: work-programme-tickets
 - `shared-ticket-hand-over`: work-programme-tickets
 - `shared-ticket-renewal`: work-programme-tickets
+- `lapsed-ticket-takeover`: work-programme-tickets
+- `cli:greenlift native lease-fence`: work-programme-tickets
 - `shared-client-checked`: -

@@ -8,6 +8,7 @@ mod decide_actor;
 // Unix-only too.
 #[cfg(unix)]
 mod fake_bin;
+mod feature_map;
 mod feedback_cli;
 mod holdout_report;
 mod holdout_visibility;
