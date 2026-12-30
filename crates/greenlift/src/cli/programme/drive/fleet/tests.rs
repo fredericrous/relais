@@ -1556,3 +1556,113 @@ fn tickets_on_one_node_are_one_reason_and_a_bump_names_no_sibling() {
     assert_eq!(summary, "idle: 2 ready, already on homelab");
     assert_eq!(waits, ["bump waits t1: already on homelab"]);
 }
+
+const REFUSED_ON_HOMELAB: &str = "greenlift: report of s1 refused: t1 is on homelab; its commits stay unpushed on local branch prog/p/t1";
+
+/// One pass that finds `s1` of `t1` ended: what it said, and its report's
+/// lines. It makes no event.
+fn refusing_pass(scene: &Scene, by: RunBy, dry_run: bool) -> (Vec<String>, Vec<String>) {
+    let greenlift = Calls {
+        launches: json!([{"ticket": "t1", "session": "s1", "state": "ended"}]).to_string(),
+        ..Calls::default()
+    };
+    let mut fleet = scene.fleet("mac", by);
+    fleet.setup.dry_run = dry_run;
+    let lines = scene.pass(&fleet, &greenlift, &["t1"], |pass| {
+        pass.read_launches().expect("reads");
+        assert!(pass.pending.is_empty(), "no event");
+        assert!(pass.over.is_empty(), "the report is refused");
+        pass.report.lines.clone()
+    });
+    (said(&fleet), lines)
+}
+
+fn refused_said(scene: &Scene, by: RunBy) -> Vec<String> {
+    refusing_pass(scene, by, false).0
+}
+
+fn refused_marker(scene: &Scene) -> Option<String> {
+    std::fs::read_to_string(scene.dir.join("own").join("refused-s1")).ok()
+}
+
+/// The row of `t1` passes from `from` to `session` of `node`.
+fn relaunched(scene: &Scene, from: &str, node: &str, session: &str) {
+    scene
+        .fake
+        .release_tickets(&Principal::operator(from))
+        .expect("release");
+    scene.launched("t1", node, session);
+}
+
+/// Fences `s1`, so that its report is refused whatever the row names.
+fn fenced(scene: &Scene) {
+    std::fs::create_dir_all(scene.dir.join("own")).expect("own dir");
+    std::fs::write(scene.dir.join("own").join("fenced-s1"), "t1\n").expect("fence");
+}
+
+#[test]
+fn a_tick_says_a_refused_report_once() {
+    let scene = Scene::new("refused-once");
+    scene.launched("t1", "homelab", "peer");
+    assert_eq!(refused_said(&scene, RunBy::Tick), [REFUSED_ON_HOMELAB]);
+    assert!(refused_said(&scene, RunBy::Tick).is_empty());
+    assert_eq!(refused_marker(&scene).as_deref(), Some("homelab"));
+    assert_eq!(refused_said(&scene, RunBy::Hand), [REFUSED_ON_HOMELAB]);
+    assert_eq!(
+        refusing_pass(&scene, RunBy::Tick, true).0,
+        ["greenlift: would refuse report of s1: t1 is on homelab; its commits stay unpushed on local branch prog/p/t1"]
+    );
+}
+
+#[test]
+fn a_hand_drive_marks_a_refused_report_and_a_dry_run_does_not() {
+    let scene = Scene::new("refused-hand");
+    scene.launched("t1", "homelab", "peer");
+    assert_eq!(refusing_pass(&scene, RunBy::Tick, true).0.len(), 1);
+    assert_eq!(refused_marker(&scene), None);
+    assert_eq!(refused_said(&scene, RunBy::Hand), [REFUSED_ON_HOMELAB]);
+    assert!(refused_said(&scene, RunBy::Tick).is_empty());
+}
+
+#[test]
+fn a_refused_report_that_named_no_other_node_is_said_again_with_it() {
+    // Fenced with no row, then with a row naming this node.
+    for (tag, own_row) in [("refused-unnamed", false), ("refused-own", true)] {
+        let scene = Scene::new(tag);
+        fenced(&scene);
+        if own_row {
+            scene.launched("t1", "mac", "s2");
+        }
+        assert_eq!(refused_said(&scene, RunBy::Tick).len(), 1, "{tag}");
+        assert_eq!(refused_marker(&scene).as_deref(), Some(""), "{tag}");
+        assert!(refused_said(&scene, RunBy::Tick).is_empty(), "{tag}");
+
+        relaunched(&scene, "s2", "homelab", "peer");
+        assert_eq!(refused_said(&scene, RunBy::Tick), [REFUSED_ON_HOMELAB]);
+        assert!(refused_said(&scene, RunBy::Tick).is_empty(), "{tag}");
+        relaunched(&scene, "peer", "third", "later");
+        assert!(refused_said(&scene, RunBy::Tick).is_empty(), "{tag}");
+
+        relaunched(&scene, "later", "mac", "s3");
+        assert_eq!(refused_said(&scene, RunBy::Hand).len(), 1, "{tag}");
+        assert_eq!(refused_marker(&scene).as_deref(), Some("homelab"), "{tag}");
+    }
+}
+
+#[test]
+fn an_unwritable_refused_marker_warns_and_the_line_is_said_again() {
+    let scene = Scene::new("refused-ro");
+    scene.launched("t1", "homelab", "peer");
+    // The pass's own directory is a file: no marker can be written in it.
+    std::fs::write(scene.dir.join("own"), "").expect("file");
+    let marker = scene.dir.join("own").join("refused-s1");
+    let warning = format!("could not write {}: ", marker.display());
+    for _ in 0..2 {
+        let (said, lines) = refusing_pass(&scene, RunBy::Tick, false);
+        assert_eq!(said, [REFUSED_ON_HOMELAB]);
+        assert!(
+            lines.iter().any(|line| line.starts_with(&warning)),
+            "{lines:?}"
+        );
+    }
+}

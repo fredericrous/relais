@@ -766,8 +766,19 @@ impl Pass<'_> {
     }
 
     /// Says a refused report: no event is made of it and its branch is not
-    /// pushed.
-    pub(super) fn say_refused(&self, id: &str, session: &str, node: Option<&str>) {
+    /// pushed. The tick says it once per session, and once more when another
+    /// node is first named; a hand drive and a dry run always say it.
+    pub(super) fn say_refused(&mut self, id: &str, session: &str, node: Option<&str>) {
+        // The other node the line names; empty in the marker when it names none.
+        let other = node.filter(|node| *node != self.fleet.setup.node);
+        let marker = self.own_dir.join(format!("refused-{session}"));
+        let seen = std::fs::read_to_string(&marker).ok();
+        let said = seen
+            .as_deref()
+            .is_some_and(|seen| !seen.is_empty() || other.is_none());
+        if self.fleet.setup.by == RunBy::Tick && !self.dry_run && said {
+            return;
+        }
         let slug = self.slug;
         let on = node.unwrap_or("another holder");
         let verb = if self.dry_run {
@@ -779,6 +790,18 @@ impl Pass<'_> {
         self.fleet.say(format!(
             "greenlift: {verb} {session}{end}: {id} is on {on}; its commits stay unpushed on local branch prog/{slug}/{id}"
         ));
+        // A line naming no other node never empties a marker that names one.
+        if self.dry_run || (other.is_none() && seen.is_some()) {
+            return;
+        }
+        // Written whole or not at all, as the fence marker is.
+        let partial = self.own_dir.join(format!(".refused-{session}.partial"));
+        let kept = std::fs::create_dir_all(&self.own_dir)
+            .and_then(|()| std::fs::write(&partial, other.unwrap_or_default()))
+            .and_then(|()| std::fs::rename(&partial, &marker));
+        if let Err(error) = kept {
+            self.warn(format!("could not write {}: {error}", marker.display()));
+        }
     }
 
     /// Keeps the lease of a session found running, and says when its row

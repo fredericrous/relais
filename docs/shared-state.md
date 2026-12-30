@@ -338,7 +338,9 @@ Diagnostics go to stderr, so `--format json` stays one document.
   - the report of a fenced session, or of one whose row names another node's
     session, makes no event, and its branch is not pushed: `report of <session>
     refused: <id> is on <node>; its commits stay unpushed on local branch
-    prog/<slug>/<id>`. The stranded pass holds that branch too;
+    prog/<slug>/<id>`. The tick says it once per session, and once more when
+    another node is first named; a drive run by hand says it each time. The
+    stranded pass holds that branch too;
   - no step force-pushes a `prog/` branch: under a shared primary the stranded
     pass does not rebase one and holds it for its next session (`a prog/ branch
     is never force-pushed; its next session merges the base into it`).
