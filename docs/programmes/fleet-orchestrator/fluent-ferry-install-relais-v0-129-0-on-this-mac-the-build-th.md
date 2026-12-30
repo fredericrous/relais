@@ -2,7 +2,7 @@
 type = "task"
 mode = "afk"
 status = "open"
-blocked_by = []
+blocked_by = ["shady-honey-arm-the-job-that-switches-this-mac-to-greenlift"]
 repos = ["relais"]
 +++
 # install relais v0.129.0 on this Mac, the build that holds the lease-lost fix
