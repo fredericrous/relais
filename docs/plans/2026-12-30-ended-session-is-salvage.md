@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/svelte-dingo-a-ticket-whose-session-ended-without-merging-is
 repos: [relais]
 adrs: [ADR-0026]
@@ -12,7 +12,7 @@ plan-id: p-01MB2ZNWQWWMHY569N0K5AWQ9S
 
 👉 **Decide:** none; a ticket agent runs it (programme approval). Codex: 1 high, applied. 📄 Full reviews: [sidecar](2026-12-30-ended-session-is-salvage.reviews.md)
 **Changed by review:** decided again each pass instead of a stored release; person needles read on their own; tests for every judged case.
-📍 relais · 3 phases · 1 merge candidate · 1121 words · next: Phase 1. Panel: backend (sonnet-5-6).
+📍 relais · 3 phases · 1 merge candidate · 1121 words · done. Panel: backend (sonnet-5-6).
 **Verdicts:** 1 approve-with-changes; 2 carried; words 844 → 1121 (×1.33).
 
 ## Picture
@@ -77,11 +77,11 @@ all hold:
    the store. The second goes to a judgement run and the
    third bounces the ticket, as today; `rearm` restarts the count.
 
-Each pass decides again from the launch, and nothing but the hold is stored. So
+Each pass decides again from the launch, and nothing but the hold, and that its restart was said, is stored. So
 a full host or a full worktree budget only delays the ticket, and a branch that
 merged meanwhile, a new blocker or a new `held:` line sends it to judgement.
 
-The hold is still recorded and counted. The pass that records it says
+The hold is still recorded and counted. The first pass that restarts it says
 `salvage <id>: starts from its branch when a place is free; held: <reason>`,
 the reason being the recorded, scrubbed one, and appends one `ticket_salvaged`
 line (programme, ticket, session, reason, class) to `events.jsonl`. No event, no
@@ -103,15 +103,15 @@ rewritten to say which start again by themselves.
 
 ## Phases
 
-- [ ] Phase 1 — the rule and the restart:
+- [x] Phase 1 — the rule and the restart:
   `crates/greenlift-programme/src/programme/drive/holds.rs` (pure: does a
   report need judgement), `crates/greenlift/src/cli/programme/drive/holds.rs`,
   `crates/greenlift/src/cli/programme/drive/read.rs`,
   `crates/greenlift/tests/programme_drive.rs`
-- [ ] Phase 2 — the brief names the previous session's answer:
+- [x] Phase 2 — the brief names the previous session's answer:
   `crates/greenlift-programme/src/programme/launch.rs`,
   `crates/greenlift/src/cli/programme/launch.rs`
-- [ ] Phase 3 — the record, the feature Rule, the skill and the note:
+- [x] Phase 3 — the record, the feature Rule, the skill and the note:
   `.adr/records/0026-an-ended-session-is-salvage.md`,
   `.adr/records/HEADS.md`, `features/work-programme-tickets.md`,
   `claude-plugin/skills/programme/SKILL.md`,
@@ -132,26 +132,36 @@ rewritten to say which start again by themselves.
 
 ## Verification
 
-- Phase 1, `programme_drive.rs` with the real binary and fake sessions: t3
-  ends `HELD run x budget_exhausted` with `prog/p/t3` pushed; a factory ticket
-  is ready; one free place → the next pass launches t3 with tier `salvage`,
-  the factory ticket waits, no model run for t3.
-- Same world, `HELD person: a secret` → t3 not started, one `held` event run.
-- t3 with one earlier counted hold → a `held` event run, no release.
-- t3 with a `held:` Handoff on main, with an open blocker, with no branch, with
-  a merged one → a `held` event run and no start.
-- t2 crashes with no report, branch pushed → started, one
-  `ticket_salvaged` line.
-- A unit table for the pure rule: `HELD wait: x`, bare `HELD`, `person`,
-  `preview`, sudo, secret, physical, rework, `budget_exhausted; needs sudo` →
-  judged; `run x budget_exhausted`, `CI is red`, no report → not.
-- A `--dry-run` pass prints the `salvage t3:` line and leaves `events.json`
-  unchanged.
-- A full host → nothing starts, a second full pass says no second `salvage t3`
-  line, and a later pass starts t3; with the branch merged in between, a `held`
-  event run instead.
-- Phase 2: the restarted t3's brief names the first session's result file; a
-  first launch's brief, and one after a crash with an empty file, name none.
-- Before the change, the first test fails (a `held` event run, t3 not started).
+Tests of `programme_drive.rs` run the real binary, real git and fake sessions.
+
+| Input | Expected | Actual |
+|---|---|---|
+| t3 `HELD run x budget_exhausted`, branch pushed, factory t5 ready, one place | t3 starts, t5 waits, no model run | `salvage t3: starts from its branch …`, `launched t3`, no `launched t5`, no `event held t3` |
+| the same with the rule switched off | the test fails | fails: `would launch t5 (factory)`, `would run held` |
+| t3 held again with the same report | judged, no third start | `event held t3`; the test fails with the count check removed |
+| `HELD person: a secret`; one earlier counted hold; `held:` Handoff; open blocker; no branch; merged branch | judged, no start | `event held t3` in all six, no `ticket_salvaged` |
+| t3 (not t2, as first planned) crashes with an empty result, host full twice, then free | one line, a late start | one `salvage t3:` and one `ticket_salvaged`, then `launched t3` |
+| branch merged while the ticket waits | judged | `event ended t3`, no start |
+| the hold recorded by a pass that did not restart it | the restart is still said | `salvage t3:` on the next pass |
+| `--dry-run` | names it, writes nothing | `would launch t3 (salvage)`; no journal line, no store entry |
+| pure rule table | person-like holds judged | 10 judged, 2 not |
+| the restarted brief; a first one; one after an empty answer | names the first result file; none; none | as expected; the newest answered of four launches is picked |
+
+relais run-663d655baef67-12a2d checked the first candidate: every profile check
+passed, the full `cargo test` included. Its reviewer's three findings were fixed
+by hand.
+
+## Implementation review
+
+- implementation-review: approve-with-changes twice (133k, 81 s; 64k, 38 s). Names, plan record fixed. deliberate: a failed `ticket_salvaged` append is warned, not retried; nothing acts on that line.
+- backend: approve-with-changes, then approve (113k, 37k). Later restart said; newest-answer test added.
+- lang:rust: approve-with-changes, then approve (76k, 25k). Exhaustive match on the reason class.
+- unix: approve-with-changes, then approve (76k, 37k). Signal sentence in the skill.
+
+## Outcome
+
+Shipped as planned. A resumed ticket is still charged a whole new worktree
+footprint, which is what kept wooden-sled out at 04:11Z on 2026-12-27: left to a
+follow-up.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=a9ccb1086314 -->
