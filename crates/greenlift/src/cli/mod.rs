@@ -744,7 +744,8 @@ pub(crate) enum ProgrammeCommand {
     /// `<repo>:<slug>/<id>` names the ticket. The queue is local to this
     /// node; the tick's drive starts a bumped ticket ahead of every other
     /// ready ticket, approved maps included, but never over the host cap,
-    /// the worktree budget or the disk floor. The bump is journalled in
+    /// the worktree budget or the disk floor. It stays queued until a launch
+    /// made after it has worked (see `bumps`). The bump is journalled in
     /// `events.jsonl` with who and why. A repeat bump keeps its place.
     /// Data on stdout, warnings and refusals on stderr. Exit 0 queued or
     /// already queued, 1 an unknown, closed or out-of-scope ticket or an
@@ -783,8 +784,15 @@ pub(crate) enum ProgrammeCommand {
     },
     /// The bump queue, oldest first: position, ticket, who, age, state, why
     ///
-    /// State is one of ready, blocked, waiting, held, closed, gone, unknown
-    /// or map-not-eligible. `no bumps queued` when empty. Under a ready row, a
+    /// State is one of ready, blocked, waiting, in-flight, held, closed, gone,
+    /// unknown or map-not-eligible. in-flight: a session or a branch works it;
+    /// held: its handoff holds it, or it waits for a review. A launch leaves
+    /// the entry queued. It leaves the queue once a launch made after the
+    /// bump has worked: a DONE or HELD report, a session alive 5 minutes with
+    /// an exit status, or a cluster launch that started an actor. A launch
+    /// that did none of these is restarted at most twice before being judged
+    /// as usual. `unbump` takes it off too, as does a closed or out-of-scope
+    /// ticket with no session. `no bumps queued` when empty. Under a ready row, a
     /// `  waits:` line says why the drive has not started it, cut to 80
     /// columns. In JSON each row has `waits`: null, or `reason`, `detail`,
     /// `since_ms` and `judged_ms`. `reason` is what the last pass found:

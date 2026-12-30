@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 lane = "factory"
 blocked_by = []
 repos = ["relais"]
@@ -36,3 +36,13 @@ alive, or a report), and come back when the launch ended without one?
 A decision on when a bump is spent, and a test: a bumped ticket whose launch
 ended with no work keeps its place in the bump queue and is started first at
 the next pass; one whose session worked loses its bump as now.
+
+## Resolution
+
+gist: a bump is spent once a launch after it reports, lives 5 minutes or starts an actor
+
+A queued bump stays after the launch. It is spent by a `DONE` or `HELD`
+report, 5 minutes alive with an exit status, or a started cluster actor. A
+launch that did none of these keeps the bump and the ticket starts again, at
+most twice, before it is judged (ADR-0028, decided-by: agent (ADR-0080)).
+Plan: `docs/plans/2026-12-30-bump-spent-once-worked.md`.

@@ -442,3 +442,26 @@ fn bumps_shows_no_wait_under_a_blocked_row_and_warns_on_a_garbled_one() {
         text(&listed.stderr)
     );
 }
+
+#[test]
+fn a_ticket_a_branch_works_reads_in_flight_and_its_bump_says_it_stays_queued() {
+    let world = World::new("flight");
+    let repo = world.root.join("alpha");
+    git(&repo, &["branch", "prog/p/t1"]);
+    let out = world.with_root("bump", &["alpha:p/t1", "--why", "again"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stderr).contains("in flight; the bump stays queued"),
+        "{}",
+        text(&out.stderr)
+    );
+    let listed = world.with_root("bumps", &["--json"]);
+    let parsed: serde_json::Value = serde_json::from_slice(&listed.stdout).expect("json");
+    assert_eq!(parsed[0]["state"], "in-flight");
+    let help = world.run(&["bumps", "--help"]);
+    let said = text(&help.stdout);
+    assert!(
+        said.contains("in-flight") && said.contains("leaves the queue"),
+        "{said}"
+    );
+}

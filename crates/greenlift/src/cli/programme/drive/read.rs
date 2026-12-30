@@ -93,6 +93,7 @@ impl Pass<'_> {
             Some(rows) => rows,
             None => self.reads.launches(&self.pass_session)?,
         };
+        let queued = self.map_bumps();
         let mut cleared = false;
         let mut fork_prs = Vec::new();
         for row in &rows {
@@ -144,6 +145,8 @@ impl Pass<'_> {
                 self.say_refused(&row.ticket, &row.session, node.as_deref());
                 continue;
             }
+            // Before the `continue` below: a released launch still spends.
+            let idle_bump = self.settle_covered_bump(row, &queued);
             // Released: this launch no longer pins its ticket
             // to its event, so the frontier offers it again.
             if !covered && self.events.events.contains_key(&row.session) {
@@ -180,6 +183,11 @@ impl Pass<'_> {
             if row.held_fork_pr() {
                 fork_prs.push(row.clone());
                 continue;
+            }
+            if let Some(at_ms) = idle_bump {
+                if !cut_off && self.restart_idle_bump(row, at_ms) {
+                    continue;
+                }
             }
             if let Some(event) = row.event(self.open.contains(&row.ticket)) {
                 let event = if row.in_cluster() {
@@ -458,6 +466,7 @@ impl Pass<'_> {
             }
         }
         self.ready_interrupted();
+        self.ready_restarting();
         self.ranks.bumped = self.queued_bumps();
         for row in rows {
             let due_later = match row.due.as_deref().map(parse_due) {
@@ -543,7 +552,7 @@ impl Pass<'_> {
 
     /// This map's queued bumps of open tickets, with their arrival. An entry
     /// whose ticket is no longer open (closed, out of scope or gone) is dropped here and
-    /// journalled; a dry run only skips it. A queue that cannot be read is
+    /// journalled, unless a session still runs it; a dry run only skips it. A queue that cannot be read is
     /// said once and reads as empty.
     pub(super) fn queued_bumps(&mut self) -> BTreeMap<String, u64> {
         let bumps = Bumps::in_state_dir(&self.state_dir);
@@ -566,9 +575,12 @@ impl Pass<'_> {
             let Some(key) = entry.key().filter(own) else {
                 continue;
             };
+            if self.ranks.spent.contains(&key.id) {
+                continue;
+            }
             if self.open.contains(&key.id) {
                 live.insert(key.id, entry.at_ms);
-            } else if !self.dry_run {
+            } else if !self.dry_run && !self.running.contains(&key.id) {
                 match bumps.remove(&key) {
                     Ok(Some(entry)) => self.journal_bump(
                         "ticket_unbumped",

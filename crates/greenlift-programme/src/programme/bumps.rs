@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+pub mod idle;
 pub mod waits;
 
 const BUMPS_DIR: &str = "programme-bumps";
@@ -255,16 +256,14 @@ impl Bumps {
         {
             return Ok(Added::Already(entry));
         }
-        self.create_dir()?;
+        create_private(&self.dir)?;
         let entry = Entry {
             ticket: ticket.to_string(),
             by: by.to_string(),
             why: why.to_string(),
             at_ms,
         };
-        let path = self
-            .dir
-            .join(format!("{at_ms:016}-{}{SUFFIX}", ticket.encoded()));
+        let path = self.dir.join(Self::entry_name(ticket, at_ms));
         let text = serde_json::to_string(&entry).map_err(|error| BumpError {
             operation: "encoding",
             path: path.clone(),
@@ -324,6 +323,7 @@ impl Bumps {
                 if entry.key().as_ref() == Some(ticket) {
                     match std::fs::remove_file(&path) {
                         Ok(()) => {
+                            self.forget_idle(&path);
                             removed.get_or_insert(entry);
                         }
                         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -337,21 +337,16 @@ impl Bumps {
         }
         Ok(removed)
     }
+}
 
+/// Makes `dir` and its parents, private to the person where the system has
+/// modes.
+fn create_private(dir: &Path) -> Result<(), BumpError> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
     #[cfg(unix)]
-    fn create_dir(&self) -> Result<(), BumpError> {
-        use std::os::unix::fs::DirBuilderExt;
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&self.dir)
-            .map_err(failed("creating", &self.dir))
-    }
-
-    #[cfg(not(unix))]
-    fn create_dir(&self) -> Result<(), BumpError> {
-        std::fs::create_dir_all(&self.dir).map_err(failed("creating", &self.dir))
-    }
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(dir).map_err(failed("creating", dir))
 }
 
 #[cfg(test)]
