@@ -571,3 +571,18 @@ fn an_empty_board_is_no_row_unless_words_come_with_it() {
         "{said}"
     );
 }
+
+#[test]
+fn unreadable_launch_records_are_said_once_for_two_ticket_branches() {
+    let world = World::new();
+    let clone = world.repository("widget");
+    world.pushed(&clone, "prog/p/t1");
+    world.pushed(&clone, "prog/p/t2");
+    world.board("widget", &["prog/p/t1", "prog/p/t2"]);
+    std::fs::create_dir_all(world.path("state")).expect("state");
+    std::fs::write(world.path("state/launches"), "not a directory").expect("launches");
+    let out = world.stranded(&["--dry-run", "--quiet"]);
+    let said = text(&out.stderr);
+    let line = "greenlift: stranded: widget: launch records of p: ";
+    assert_eq!(said.matches(line).count(), 1, "{said}");
+}
