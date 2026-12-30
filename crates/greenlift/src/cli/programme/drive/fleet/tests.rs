@@ -813,7 +813,7 @@ fn a_signal_that_fails_is_worded_by_its_cause() {
             [
                 vec![
                     format!("greenlift: lease lost p t1: s1 was not stopped; permission denied for pid {not_ours}"),
-                    format!("next: check ps -p {not_ours}; homelab holds the ticket"),
+                    format!("next: check ps -o user,command -p {not_ours}; if it is s1, end it; homelab holds the ticket"),
                 ],
                 Vec::new(),
             ],
@@ -829,6 +829,27 @@ fn a_signal_that_fails_is_worded_by_its_cause() {
     assert_eq!(
         marked_and_stops,
         [(true, 1, 1), (true, 1, 1), (false, 1, 2)]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_denied_signal_with_no_node_known_names_the_holders_command() {
+    let scene = Scene::new("eperm-no-node");
+    let launched = OwnProcess::record(&scene);
+    let pid = launched.child.id();
+    let mut fleet = scene.fleet("mac", RunBy::Tick);
+    fleet.terminal = |_| Some(false);
+    fleet.stop = failing_stop::<{ signal_errno::NOT_OURS }>;
+    scene.pass(&fleet, &Calls::default(), &["t1"], |pass| {
+        pass.fence("t1", "s1", None);
+    });
+    assert_eq!(
+        said(&fleet),
+        [
+            format!("greenlift: lease lost p t1: s1 was not stopped; permission denied for pid {pid}"),
+            format!("next: check ps -o user,command -p {pid}; if it is s1, end it; greenlift programme holders names the holder"),
+        ]
     );
 }
 

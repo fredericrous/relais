@@ -956,7 +956,15 @@ impl Pass<'_> {
                     format!(
                         "greenlift: lease lost {slug} {id}: {session} was not stopped; permission denied for pid {pid}"
                     ),
-                    format!("next: check ps -p {pid}; {holder} holds the ticket"),
+                    {
+                        let ticket = match on {
+                            Some(node) => format!("{node} holds the ticket"),
+                            None => "greenlift programme holders names the holder".to_string(),
+                        };
+                        format!(
+                            "next: check ps -o user,command -p {pid}; if it is {session}, end it; {ticket}"
+                        )
+                    },
                 ),
                 SignalFailure::Refused => {
                     // No marker without the signal: the next pass tries again.

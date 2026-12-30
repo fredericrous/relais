@@ -126,9 +126,9 @@ The lines they add, on stderr:
 | `lease lost <slug> <id>: stopped <session> (pid <pid>); <node> holds the ticket` | this node's session lost its lease to a takeover; it was sent SIGTERM once; `next: on <node>, greenlift programme drive <slug>` |
 | `lease lost <slug> <id>: <session> has or may have a terminal; it was not stopped` | the same, for a session a person may be at; `next: end that session; <node> holds the ticket` |
 | `lease lost <slug> <id>: <session> (pid <pid>) had already ended` | the same, when the process was gone at the signal; no signal is sent again; `next: on <node>, greenlift programme drive <slug>`, or `next: greenlift programme holders` when the row names no node |
-| `lease lost <slug> <id>: <session> was not stopped; permission denied for pid <pid>` | the same, when the pid is not this user's to signal; no signal is sent again; `next: check ps -p <pid>; <node> holds the ticket` |
+| `lease lost <slug> <id>: <session> was not stopped; permission denied for pid <pid>` | the same, when the pid is not this user's to signal; no signal is sent again; `next: check ps -o user,command -p <pid>; if it is <session>, end it; <node> holds the ticket`, ending `greenlift programme holders names the holder` when the row names no node |
 | `report of <session> refused: <id> is on <node>; its commits stay unpushed on local branch prog/<slug>/<id>` | a fenced session ended, or one whose row names another node's session: no event is made of it and its branch is not pushed. The tick says it once per session, and once more when another node is first named; a drive run by hand says it each time |
-| `lease lost <slug> <id>: could not stop <session> (pid <pid>): <error>` | the signal failed; the next pass tries again |
+| `lease lost <slug> <id>: could not stop <session> (pid <pid>): <error>` | the signal failed for another reason; the next pass tries again |
 | `lease lost <slug> <id>: <session> was not stopped; its fence marker could not be written: <error>` | no signal is sent without its marker; the next pass tries again |
 
 `greenlift native lease-fence --session <id> --cwd <dir>` is the plugin's check
