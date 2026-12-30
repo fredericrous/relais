@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/salty-harbor-build-the-one-shot-job-that-switches-this-mac-to
 repos: [relais]
 ticket: relais:fleet-orchestrator/salty-harbor-build-the-one-shot-job-that-switches-this-mac-to
@@ -10,7 +10,6 @@ plan-id: p-01MB3JFGXSEF9KXFC3CYHH0W7Y
 ## Review panel
 📍 relais · 4 phases · 1 release · 2 merge candidates · 1440 words · next: implement Phase 1. Panel: backend (sonnet-5-6).
 **Verdicts:** 1 approve-with-changes; 19 carried; words 871 → 1440 (×1.65).
-pending
 👉 **Decide:** none; the programme's approval covers it, and arming stays the person's.
 **Changed by review:** resume and revert rules; fail-closed drain; `cancel`.
 
@@ -174,7 +173,7 @@ release checked against `SHA256SUMS`.
 
 | input | expected | actual |
 |---|---|---|
-| `test_greenlift_cutover.py` under 3.15 and `/usr/bin/python3` | passes | 14 tests OK under each |
+| `test_greenlift_cutover.py` under 3.15 and `/usr/bin/python3` | passes | 19 tests OK under each |
 | scratch `switch` | switched, every phase recorded | switched, stop to start; marker and leftover set aside |
 | scratch `clear` | reverted | dirty in-place tree: reverted, marker and stray state where they were |
 | scratch `migrate` | reverted | locked ref: `migrate` exit 1 after moving state, reverted |
@@ -193,12 +192,19 @@ release checked against `SHA256SUMS`.
 | staged `migrate --dry-run` and `doctor` on the real state, read-only | parseable refusals | run, claim, socket, stray, leftover, marker refusals; schema 53, 39 grants, no `shared_state` |
 | this Mac afterwards | nothing armed, loop running, no stop | no plist, label or cutover directory; loop running; no stop file |
 
-All 16 scratch cases passed together on the final code.
+All 16 scratch cases passed together on the final code (tree `fe878f64f093`).
 
 The first scratch runs let their tick loop start in this worktree, so those ticks
 read the maps under `~/Developer`. Checked after: 0 worktrees reaped, no branch
 listed as stranded, no launch or claim written, every map merge refused. The
 harness now sets the programme root to its own home and gives git no ssh.
+
+## Implementation review
+- implementation-review: approve-with-changes, five passes; bounded drain, whole disarm, reported undo failures fixed (last 69k, 57 s).
+- backend: approve; lang:python, unix: approve-with-changes. One pass beyond the Delta bound, since the push needs the pushed tree.
+- Built beyond Design: a path `revert` cannot put back ends `revert_failed` and keeps the stop.
+- deliberate: low, after the Delta: `main` lacks `mac = None`, so Ctrl-C inside `mac_from_env()` under `arm` tracebacks; nothing armed yet.
+- deliberate: phases and outcomes stay bare strings (receipt values); unit and scratch runs stand in for launchd and the tick loop.
 
 ## Code review
 
