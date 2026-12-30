@@ -17,3 +17,43 @@ says a signal to greenlift's pid alone leaves git running. The drive's test
 `a_sigint_during_the_up_front_fetch_ends_the_drive_and_names_the_lock_left`
 shows it does not. Check the other callers of `fetch_origin` and correct the
 comment.
+
+## Handoff
+
+2026-12-30, held. Phase 1 of
+`docs/plans/2026-12-30-signal-stop-review-nits.md` is implemented and committed
+as 8bf6e92489 on this ticket's branch; nothing is merged and no pull request is
+open.
+
+Why held: neither relais run ended accepted by itself.
+
+- `run-663d3cced5294-f81f` ended `cancelled`: its worker had finished, then
+  waited for the notice of a background `make lint-windows` (which exited 0)
+  until the 60 min wall. relais kept the candidate.
+- `run-663d4a4660fa1-8912`, the successor relais recorded, verified that
+  candidate and ended `needs_review` on one low finding: a changelog clause
+  that contradicted the new sentence. 8bf6e92489 is the candidate with that
+  clause fixed by hand.
+- Its ledger entry is wrong and relais refuses to amend it. The ticket session
+  answered `salvaged` with a sha that does not exist (`8bf6e9248983…`) and the
+  note "placeholder"; the right sha is
+  8bf6e9248909c46b9c0f9eb9099ef555d5769f00. The run now reads
+  `accepted_by_person`, but no person accepted it.
+
+Observed: every check of the second run exited 0 (the full suite on its second
+try, the first was cut at 30 min); `make lint-windows` exited 0 in the first
+run; the ten signal tests pass on 8bf6e92489. With the four source files of the
+parent commit, `a_fetch_that_failed_by_itself…` and `a_list_that_cannot…` fail;
+`a_sigint_leaves_the_queued_fetches_unstarted` passes there too, so the unit
+test `a_pending_signal_starts_no_fetch` is what pins that case.
+
+Rebased the same day on cdb75a53f6, which made `refresh` read origins through
+a closure, side by side. That conflict was resolved by hand: main's reading,
+this branch's `Listing` answer. The commit is now 5319ed4fe8; 8bf6e92489 above is
+its sha before the rebase. Clippy is clean on the result, and 20 drive tests
+(every signal test) and 94 unit tests of the touched modules pass; the full
+suite was not run on it.
+
+Next: judge the hold; then the implementation review and the declared profiles
+(backend, lang:rust, unix, tui) on the tree, the Resolution with
+`status = "closed"`, the plan's closing commit, the pull request.
