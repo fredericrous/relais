@@ -1,0 +1,19 @@
+greengate-provenance-v1
+commit d80c1693913ca7b6db79bc0dcd54e44b8177bd25
+tree 6c5a6c9e5b6b711f346ff63f7cc3648906767f91
+canon a28144a2d02663a00e34460809bc765766b831f1
+patch 35cc03a0f002cdcece2ba1e457569f9e3e69ca87
+plan docs/plans/2026-12-30-tick-refuses-unmigrated-state.md 62890638e9e7f25e83da43c6ff41fae5f0760113ed1fadd82bf5b2cf041646a8
+review by-patch fd9a62b63b8b7e7ccc68dc10e5ea5008e70fcfc3f2812f574d7b417287332381
+code-review backend by-patch fd9a62b63b8b7e7ccc68dc10e5ea5008e70fcfc3f2812f574d7b417287332381
+code-review lang:rust by-patch fd9a62b63b8b7e7ccc68dc10e5ea5008e70fcfc3f2812f574d7b417287332381
+code-review unix by-patch fd9a62b63b8b7e7ccc68dc10e5ea5008e70fcfc3f2812f574d7b417287332381
+preview not-required
+producer greenbelay 6.39.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAairCIraj/0/ilm3YW5wIvsz1R3mqHVsurW1rECcDPA
+ZjdugixCM/+2M3tE51NMxo75XCnFmj7Vj9e7wK7fYZCA==
+-----END SSH SIGNATURE-----
