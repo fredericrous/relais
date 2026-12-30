@@ -131,6 +131,7 @@ On the final code, rebased on main (urban-hound, PR #1662), 2026-12-30:
 ## Implementation review
 
 - Rebased tree: all five approve-with-changes (inherited text outside the rules), fixed; delta: unix approve, the rest one low each (uncopyable timed-out path unnamed; another checkout's command unexplained), fixed. deliberate: left, `is_inherited_unread` membership helper (lang:rust, main's code); exit-failure command at `origins.rs` `display()` unescaped (unix, main's code, leftover).
+- Brief round on the final tree: unix and tui approve; lang:rust blocking, the new spent-wall test used unix-only setters (Windows lint): setters widened to `#[cfg(test)]`, `make lint-windows`'s clippy clean on the crate; backend low, a test of the escaped `git failed in` prefix: added. deliberate: left, no test of an inherited not-read path that cannot be copied (the key is a real checkout; right by reading).
 - implementation-review: approve-with-changes, then delta approve; write-error reason and plan results fixed (123k, 75 s).
 - backend: approve-with-changes; deliberate: left, no test of the escaped `Git` prefix (leftover); unix: approve.
 - lang:rust: approve-with-changes; deliberate: no `CommandTarget` newtype, two command formatters (98k/57k).

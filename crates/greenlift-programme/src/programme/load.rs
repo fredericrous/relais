@@ -2304,6 +2304,15 @@ mod tests {
         assert_eq!(gate.spawned(&["--git-dir=.git"]), 0);
     }
 
+    #[test]
+    fn the_git_error_prefix_escapes_control_characters() {
+        let error = ProgrammeError::Git {
+            repo: PathBuf::from("/r/a\n\u{1b}"),
+            detail: "x".into(),
+        };
+        assert_eq!(error.to_string(), r"git failed in /r/a\n\u{1b}: x");
+    }
+
     /// The inherited text, not the spent-wall one, once this gate's own wall
     /// is used up; the inherited checkout joins neither of its sets.
     #[test]

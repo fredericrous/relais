@@ -534,13 +534,13 @@ impl Gate {
         }
     }
 
-    #[cfg(all(test, unix))]
+    #[cfg(test)]
     pub(in crate::programme) fn set_origin_reads_wall(&self, wall: Duration) {
         self.origin_reads().wall = wall;
     }
 
     /// Sets the busy time the origin reads have spent so far.
-    #[cfg(all(test, unix))]
+    #[cfg(test)]
     pub(in crate::programme) fn set_origin_reads_spent(&self, spent: Duration) {
         self.origin_reads().busy.spent = spent;
     }
