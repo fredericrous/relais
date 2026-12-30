@@ -150,6 +150,11 @@ status or its claim, and `watch` lists it with a mark.
   claims do not read gets no marked row. decided-by: agent (ADR-0080).
 - 2026-12-30 — The record was ADR-0026 until main landed another ADR-0026
   (`programme.ended-session-restart`); renumbered at the rebase, text unchanged.
+- 2026-12-30 — The rebase on a main with new rule files asked for a full review
+  again; the lines below replace the first session's rounds. One low finding is
+  kept after the confirming Delta, which ends the rounds: the `checkout <path> …
+  not read` warning no longer offers `--dir <its checkout>`. It is left for a
+  follow-up ticket. decided-by: agent (ADR-0080).
 
 ## Verification
 - Phase 1: a `capacity` test: ticket `t2` closed, no claim, a record whose pid
@@ -204,12 +209,17 @@ Observed, 2026-12-30:
   reads the real home and fails when a Claude Code plugin refresh lands during
   its run (`home files changed` line); it passes otherwise, and this branch does
   not touch it.
+- After the second rebase and the review fixes: `programme_watch` 39 passed (two
+  new cases), `programme_drive` 108 (before the fixes), `programme_capacity`,
+  `slots_once` and the `greenlift-programme` record and watch tests pass; clippy on
+  both crates clean. Real state, built binary: `watch --all` lists 5 ticket pids,
+  the 5 running `claude -p` ticket processes; `slots --once` → 5 of 5.
 
 ## Implementation review
-implementation-review: approve-with-changes, two Deltas approve-with-changes; file list, unread claims, checkout read, headroom name, missing test fixed (196k, 113 s; 73k, 44 s; 44k, 46 s).
-backend: approve-with-changes, Delta the same, then approve; unread-ticket reason, `ended` line, warning wording, test (85k, 84 s; 36k, 40 s; 27k, 39 s).
-lang:rust: approve-with-changes, then Delta approve; typed reason, mark with its pid, no clone, sleeper guard (92k, 72 s; 36k, 13 s).
-unix: approve-with-changes, then Delta approve; `--help` text, checkouts read only when needed (71k, 60 s; 27k, 13 s).
-tui: approve-with-changes, Delta the same, then approve; bad-record line, next steps in warnings, `kill` hint (62k, 30 s; 30k, 31 s; 28k, 21 s).
+implementation-review: approve-with-changes, Delta approve, confirming Delta approve-with-changes; `ended` line needs a claim, tested (171k, 109 s; 57k, 59 s; 52k, 45 s).
+backend: approve-with-changes, three times; git's reason shown and tested, pruned record not said (97k, 115 s; 33k, 37 s; 14k, 14 s).
+lang:rust: approve-with-changes, then approve; one silent-minutes function, `repos.json` warning on a listing only (75k, 51 s; 30k, 22 s).
+unix: approve-with-changes, then approve; `--help` exit codes, `kill` tied to what `ps` shows (72k, 73 s; 26k, 24 s).
+tui: approve-with-changes, three times; `ps` in backticks, warning wording, docs (72k, 66 s; 25k, 22 s; 18k, 14 s).
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=9568401cbb0d -->
