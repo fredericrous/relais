@@ -429,11 +429,14 @@ fn read_matching(
         else {
             continue;
         };
-        let parsed = std::fs::read_to_string(&path)
-            .map_err(|error| error.to_string())
-            .and_then(|text| {
-                serde_json::from_str::<LaunchRecord>(&text).map_err(|error| error.to_string())
-            });
+        let text = match std::fs::read_to_string(&path) {
+            // Pruned since the directory was listed: there is no record.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            read => read.map_err(|error| error.to_string()),
+        };
+        let parsed = text.and_then(|text| {
+            serde_json::from_str::<LaunchRecord>(&text).map_err(|error| error.to_string())
+        });
         let record = match parsed {
             Ok(record) if record.version > RECORD_VERSION => {
                 found.skipped.push(format!(
@@ -969,6 +972,17 @@ mod tests {
             .expect("read")
             .records
             .is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_record_gone_since_the_listing_is_not_said() {
+        let dir = greenlift_core::test_support::short_temp_dir("launch-gone");
+        // A dangling link is listed and reads `NotFound`, as a pruned file.
+        std::os::unix::fs::symlink(dir.join("gone"), dir.join("gone.launch.json")).expect("link");
+        let read = read_all(&dir).expect("read");
+        assert!(read.records.is_empty());
+        assert!(read.skipped.is_empty(), "{:?}", read.skipped);
     }
 
     #[test]

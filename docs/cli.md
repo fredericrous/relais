@@ -104,7 +104,7 @@ or cannot be read, and `-` on any other row. `--json` has `"mark":
 A listing also prints, on stderr, one line per marked row:
 
 ```
-unclaimed <session>: pid <pid> still runs for <slug> <ticket> and takes a host place; look: ps -ww -o etime,command -p <pid>; if it hangs, `kill <pid>` frees the place
+unclaimed <session>: pid <pid> still runs for <slug> <ticket> and takes a host place; look: `ps -ww -o etime,command -p <pid>`; if it shows this session and it hangs, `kill <pid>` frees the place
 ```
 
 The line starts with `ended` for a session that wrote its end mark and still runs.

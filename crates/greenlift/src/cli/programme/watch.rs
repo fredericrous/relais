@@ -196,7 +196,7 @@ fn observe(host: &Host, store: &claim::Store, watched: Watched, now: i64) -> Row
     };
     Row {
         state: watch::judge(&watched, &evidence, now),
-        silent_min: watch::silent_minutes(&evidence, now),
+        silent_min: watch::silent_minutes(evidence.transcript_at, now),
         pid,
         actor: evidence.actor,
         resume: host.actors.get(&watched.session).cloned().flatten(),
@@ -214,7 +214,7 @@ fn observe_unclaimed(host: &Host, running: &Running<'_>, mark: Mark, now: i64) -
         .and_then(|main| watch::transcript_mtime(&main));
     Row {
         state: watch::running_state(transcript_at, now),
-        silent_min: transcript_at.map(|at| (now - at).max(0) / 60),
+        silent_min: watch::silent_minutes(transcript_at, now),
         pid: Some(pid),
         actor: host.actors.contains_key(&record.session),
         resume: record.resume.clone(),
@@ -242,20 +242,24 @@ struct TicketSources<'a> {
 
 /// The checkouts a record's ticket may be read in: the asked programme's own
 /// first, then those of `orchestrator/repos.json` that are on disk.
-fn known_checkouts(state_dir: &Path, asked: Option<&Path>) -> Vec<PathBuf> {
-    let listed = Repos::in_state_dir(state_dir)
+fn known_checkouts(sources: &TicketSources<'_>) -> Vec<PathBuf> {
+    let listed = Repos::in_state_dir(sources.state_dir)
         .read()
         .unwrap_or_else(|error| {
-            eprintln!(
-                "greenlift: warning: {error}; a ticket in another repository reads `no claim`"
-            );
+            // An acting watch runs every minute: only a listing says it.
+            if sources.pass == Pass::Listing {
+                eprintln!(
+                    "greenlift: warning: {error}; a ticket in another repository reads `no claim`"
+                );
+            }
             BTreeMap::new()
         });
     let present = listed
         .into_iter()
         .filter(|(_, entry)| entry.removed.is_none())
         .map(|(path, _)| path);
-    asked
+    sources
+        .asked
         .map(Path::to_path_buf)
         .into_iter()
         .chain(present)
@@ -263,26 +267,39 @@ fn known_checkouts(state_dir: &Path, asked: Option<&Path>) -> Vec<PathBuf> {
 }
 
 /// The checkout whose claim key is `record`'s. Those that bear the recorded
-/// name are asked first, so git is seldom run in more than one.
+/// name are asked first, so git is seldom run in more than one. `Err` says
+/// none was found, and why git did not answer in one that bears the name.
 fn checkout_of<'a>(
     gate: &Gate,
     checkouts: &'a [PathBuf],
     record: &launch_record::LaunchRecord,
-) -> Option<&'a Path> {
+) -> Result<&'a Path, String> {
     let named = |path: &&PathBuf| {
         path.file_name()
             .is_some_and(|name| name == record.repo.as_str())
     };
-    checkouts
+    let mut unread = None;
+    for path in checkouts
         .iter()
         .filter(named)
         .chain(checkouts.iter().filter(|path| !named(path)))
-        .find(|path| {
+    {
+        match load::git_common_dir(gate, path) {
+            Ok(common) if claim::repo_key(&common) == record.repo_key => return Ok(path),
+            Ok(_) => {}
+            Err(why) if named(&path) && unread.is_none() => {
+                unread = Some(format!(" ({} not read: {why})", path.display()));
+            }
             // A path that is no repository any more names no claim key.
-            load::git_common_dir(gate, path)
-                .is_ok_and(|common| claim::repo_key(&common) == record.repo_key)
-        })
-        .map(PathBuf::as_path)
+            Err(_) => {}
+        }
+    }
+    Err(format!(
+        "no checkout of {} is known here{}; to read it: greenlift programme watch {} --dir <its checkout>",
+        record.repo,
+        unread.unwrap_or_default(),
+        record.slug
+    ))
 }
 
 /// The launch records whose session runs on this host now.
@@ -320,13 +337,7 @@ fn ticket_closed(
     checkouts: &[PathBuf],
     record: &launch_record::LaunchRecord,
 ) -> Result<bool, String> {
-    let checkout = checkout_of(gate, checkouts, record)
-        .ok_or_else(|| {
-        format!(
-            "no checkout of {} is known here; to read it: greenlift programme watch {} --dir <its checkout>",
-            record.repo, record.slug
-        )
-    })?;
+    let checkout = checkout_of(gate, checkouts, record)?;
     load::ticket_closed_in(gate, checkout, &record.slug, &record.ticket)
 }
 
@@ -360,7 +371,7 @@ fn unclaimed_rows(
     if unclaimed.is_empty() {
         return Vec::new();
     }
-    let checkouts = known_checkouts(sources.state_dir, sources.asked);
+    let checkouts = known_checkouts(sources);
     unclaimed
         .into_iter()
         .map(|(programme, one)| {
@@ -388,15 +399,16 @@ fn unclaimed_rows(
 }
 
 /// One stderr line per listed session that holds a host place without a
-/// counted claim: a marked row, or a row that reads `ended` (a tombstone)
-/// while its process runs.
+/// counted claim: a marked row, or a row that holds a claim and reads
+/// `ended` (a tombstone) while its process runs. A driver row with no claim
+/// left is not one: its running session has a marked row.
 fn say_running(listed: &[Listed], programmes: &[Programme], running: &[Running<'_>]) {
     for listing in listed {
         let row = &listing.row;
         let session = row.watched.session.as_str();
         let (what, pid) = match row.unclaimed {
             Some(unclaimed) => ("unclaimed", unclaimed.pid),
-            None if row.state == State::Ended => {
+            None if row.state == State::Ended && !row.watched.tickets.is_empty() => {
                 match running.iter().find(|one| one.record.session == session) {
                     Some(one) => ("ended", one.pid),
                     None => continue,
@@ -405,7 +417,7 @@ fn say_running(listed: &[Listed], programmes: &[Programme], running: &[Running<'
             None => continue,
         };
         eprintln!(
-            "{what} {}: pid {pid} still runs for {} {} and takes a host place; look: ps -ww -o etime,command -p {pid}; if it hangs, `kill {pid}` frees the place",
+            "{what} {}: pid {pid} still runs for {} {} and takes a host place; look: `ps -ww -o etime,command -p {pid}`; if it shows this session and it hangs, `kill {pid}` frees the place",
             printable(session),
             printable(&programmes[listing.programme].slug),
             printable(&row.watched.tickets.join(",")),

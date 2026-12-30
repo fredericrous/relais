@@ -1227,7 +1227,8 @@ pub(crate) enum ProgrammeCommand {
     /// exists. Each action of `--end-dead` or `--resume` is also a line of
     /// `<state>/watch/actions.log`. Exit 0 with a listing, 1 when the
     /// programme cannot be read or a free or resume failed, 2 on a usage
-    /// error.
+    /// error. A launch record that cannot be read leaves a listing at exit
+    /// 0, and stops `--end-dead` and `--resume` with exit 1.
     Watch {
         /// The programme's slug (or `--all`)
         #[arg(required_unless_present = "all", value_parser = programme_slug)]

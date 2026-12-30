@@ -98,7 +98,7 @@ pub(crate) fn host_launches(state_dir: &std::path::Path) -> (HostLaunches, Optio
                 .iter()
                 .map(|why| {
                     format!(
-                        "greenlift: warning: launch record not read: {why}; its session is counted only if it holds a claim (also when it runs in the cluster); repair or remove the file"
+                        "greenlift: warning: launch record not read: {why}; its session is counted only if it holds a claim, so the count may miss a running session or include a cluster one; repair or remove the file"
                     )
                 })
                 .collect();

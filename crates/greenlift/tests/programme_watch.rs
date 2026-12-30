@@ -1958,7 +1958,7 @@ fn a_running_session_with_no_claim_is_listed_with_a_mark_and_only_listed() {
     assert_eq!(found["pid"], pid);
     assert_eq!(found["mark"], "no_claim");
     let line = format!(
-        "unclaimed {}: pid {pid} still runs for p t2 and takes a host place; look: ps -ww -o etime,command -p {pid}; if it hangs, `kill {pid}` frees the place",
+        "unclaimed {}: pid {pid} still runs for p t2 and takes a host place; look: `ps -ww -o etime,command -p {pid}`; if it shows this session and it hangs, `kill {pid}` frees the place",
         world.s()
     );
     assert!(text(&out.stderr).contains(&line), "{}", text(&out.stderr));
@@ -2035,6 +2035,45 @@ fn a_claimed_running_session_is_listed_once_with_no_mark() {
     assert_eq!(row(&rows, world.s())["state"], "ended", "{rows:?}");
     let line = format!("ended {}: pid {pid} still runs for p t2", world.s());
     assert!(text(&out.stderr).contains(&line), "{}", text(&out.stderr));
+}
+
+#[test]
+fn a_running_driver_that_handed_its_claim_on_gets_one_line_naming_its_ticket() {
+    require_pgrep();
+    let mut world = World::new("handed-run");
+    world.claim_aged();
+    let path = world.claim_file().expect("claim file");
+    let handed: String = std::fs::read_to_string(&path)
+        .expect("claim")
+        .lines()
+        .filter(|line| !line.starts_with("session") && !line.starts_with("from"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    let holder = "0b9fcf4a-00b0-4ea6-a168-9a67e3c1069c";
+    std::fs::write(
+        &path,
+        format!("session = \"{holder}\"\nfrom = \"{}\"\n{handed}", world.s()),
+    )
+    .expect("hand on");
+    let pid = world.launched();
+    let ended = world.state.join("claims").join("ended");
+    std::fs::create_dir_all(&ended).expect("ended dir");
+    std::fs::write(ended.join(world.s()), now().to_string()).expect("tombstone");
+    let (out, rows) = world.watch(&[]);
+    assert!(
+        rows.iter().any(|row| row["session"] == world.s()
+            && row["role"] == "driver"
+            && row["state"] == "ended"),
+        "{rows:?}"
+    );
+    let stderr = text(&out.stderr);
+    let lines: Vec<&str> = stderr
+        .lines()
+        .filter(|line| line.contains("still runs for"))
+        .collect();
+    assert_eq!(lines.len(), 1, "{stderr}");
+    let line = format!("unclaimed {}: pid {pid} still runs for p t2 ", world.s());
+    assert!(lines[0].starts_with(&line), "{stderr}");
 }
 
 #[test]

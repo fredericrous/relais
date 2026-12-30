@@ -264,8 +264,8 @@ fn judge_here(watched: &Watched, evidence: &Evidence, now: i64) -> State {
 }
 
 /// The transcript's age in whole minutes, `None` without one.
-pub fn silent_minutes(evidence: &Evidence, now: i64) -> Option<i64> {
-    evidence.transcript_at.map(|at| (now - at).max(0) / 60)
+pub fn silent_minutes(transcript_at: Option<i64>, now: i64) -> Option<i64> {
+    transcript_at.map(|at| (now - at).max(0) / 60)
 }
 
 #[cfg(test)]
@@ -422,7 +422,7 @@ mod tests {
         );
         let silent = evidence(live, Argv::NoMatch, Some(NOW - 31 * 60));
         assert_eq!(judge(&old, &silent, NOW), State::Silent);
-        assert_eq!(silent_minutes(&silent, NOW), Some(31));
+        assert_eq!(silent_minutes(silent.transcript_at, NOW), Some(31));
         let by_argv = evidence(RegistryAnswer::Nowhere, Argv::Running, Some(NOW));
         assert_eq!(judge(&old, &by_argv, NOW), State::Alive);
     }
