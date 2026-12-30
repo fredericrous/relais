@@ -29,7 +29,7 @@ on main, with `capacity` run inside a real drive over hung checkouts.
 
 ## Resolution
 
-gist: `capacity` reads no origin today, so the drive tests now pin that it is told the unread checkouts; any origin read that ignores them turns those tests red.
+gist: `capacity` reads no origin today, so the drive tests now pin that it is told the unread checkouts; a `git remote get-url origin` it starts in one of them turns those tests red.
 
 `capacity` resolves its map, its claim key, the claims and the slots, and none
 of these reads an `origin`. A test in which it "would read" one therefore has
