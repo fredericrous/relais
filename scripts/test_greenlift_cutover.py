@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
 """The pure rules of greenlift-cutover.py, with no Mac, release or fleet: what
-counts as drained, whose a stop is, and what the plist runs. The job end to end
-is scripts/greenlift_cutover_scratch.py, run by hand on macOS."""
+counts as drained, whose a stop is, and what the plist runs; and, with fake
+binaries on a temporary home, the revert after a kill inside the install. The
+job end to end is scripts/greenlift_cutover_scratch.py, run by hand on macOS."""
 import contextlib
 import importlib.util
 import io
 import json
+import os
 import plistlib
+import shlex
 import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 SPEC = importlib.util.spec_from_file_location(
     "cutover", Path(__file__).resolve().parent / "greenlift-cutover.py")
@@ -227,6 +231,167 @@ class Ends(unittest.TestCase):
         job = self.job("revert")
         job.record["outcome"] = "revert_failed"
         self.assertEqual(job.run(), 3)
+
+
+class Killed(BaseException):
+    """What a SIGKILL leaves: nothing after the command runs, no handler either."""
+
+
+OLD_RELAIS = """#!/bin/sh
+echo "relais $*" >> {log}
+case "$*" in
+  "--version")
+    [ -d {state}/relais ] && [ ! -L {state}/relais ] && [ -f {state}/relais/ledger.sqlite ] || exit 1
+    echo "relais 0.125.0" ;;
+  "orchestrator start")
+    # Started only on a home put back whole: state, settings, plugins.
+    [ -d {state}/relais ] && [ ! -L {state}/relais ] && cmp -s {settings} {before} \
+      && [ "$(ls {plugins})" = relais@relais-local ] || exit 1
+    rm {state}/relais/orchestrator/stop.json ;;
+  "install --claude --user --write")
+    echo '{{"hooks": "relais hook", "written": "by the old install"}}' > {settings}
+    : > {plugins}/relais@relais-local ;;
+  *) exit 2 ;;
+esac
+"""
+
+NEW_GREENLIFT = """#!/bin/sh
+echo "greenlift $*" >> {log}
+case "$*" in
+  "migrate --revert --dry-run"|"coordinator stop") ;;
+  "migrate --revert")
+    rm {state}/relais && mv {state}/greenlift {state}/relais && rm {state}/greenlift-migrate.json ;;
+  "install --claude --hooks --user --write")
+    printf '{{"hooks": "%s/greenlift hook"}}\\n' {bin} > {settings}
+    rm -f {plugins}/relais@relais-local
+    : > {plugins}/greenlift@greenlift-local ;;
+  *) exit 2 ;;
+esac
+"""
+
+CLAUDE = """#!/bin/sh
+echo "claude $*" >> {log}
+case "$1 $2" in
+  "plugin list")
+    printf '['; sep=
+    for f in {plugins}/*; do
+      [ -e "$f" ] || continue
+      printf '%s{{"id": "%s", "version": "1", "enabled": true}}' "$sep" "${{f##*/}}"; sep=,
+    done
+    printf ']\\n' ;;
+  "plugin uninstall") rm -f {plugins}/"$3" ;;
+  "plugin marketplace") ;;
+  *) exit 2 ;;
+esac
+"""
+
+
+class KilledInTheInstall(unittest.TestCase):
+    """Step 7 killed inside `greenlift install`: the next start reverts to a
+    home relais 0.125.0 reads, and lifts the stop only when it is the job's."""
+
+    BEFORE = '{"hooks": "relais hook"}\n'
+
+    def home(self, stop_reason):
+        home = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, home)
+        mac = cutover.Mac(home, home / "bin")
+        fakes = home / "fakes"
+        plugins = home / "plugins"
+        for directory in (mac.bin, mac.staged, mac.claude, fakes, plugins):
+            directory.mkdir(parents=True)
+        self.log = home / "calls.log"
+        self.log.touch()
+        state = mac.old_state.parent
+        paths = {name: shlex.quote(str(path)) for name, path in (
+            ("log", self.log), ("state", state), ("plugins", plugins), ("bin", mac.bin),
+            ("settings", mac.claude / "settings.json"), ("before", home / "before.json"))}
+        for path, text in ((mac.saved_bin, OLD_RELAIS), (mac.new_bin, NEW_GREENLIFT),
+                           (fakes / "claude", CLAUDE)):
+            path.write_text(text.format(**paths))
+            path.chmod(0o755)
+        shutil.copy(mac.saved_bin, mac.old())
+        (plugins / "relais@relais-local").touch()
+        (mac.claude / "settings.json").write_text(self.BEFORE)
+        (home / "before.json").write_text(self.BEFORE)
+        # As `migrate` leaves it: greenlift's state, relais's a link to it.
+        (mac.new_state / "orchestrator").mkdir(parents=True)
+        (mac.new_state / "ledger.sqlite").write_text("")
+        (mac.new_state / "orchestrator" / "stop.json").write_text(
+            json.dumps({"reason": stop_reason}))
+        mac.old_state.symlink_to(mac.new_state)
+        mac.journal.write_text("{}")
+        (mac.dir / "job.json").write_text('{"version": "0.126.0", "had_greenlift": false}')
+        mac.receipt.write_text(json.dumps({
+            "version": "0.126.0", "phase": "migrate", "outcome": None, "log": [],
+            # The job stopped the fleet; in the foreign case someone replaced its stop.
+            "own_stop": True,
+            "before": {"grants": 1, "runs": 0}}))
+        patched_path = patch.dict(
+            os.environ, {"PATH": f"{fakes}{os.pathsep}{os.environ['PATH']}"})
+        patched_path.start()
+        self.addCleanup(patched_path.stop)
+        return mac
+
+    @staticmethod
+    def job(mac):
+        job = cutover.Job(mac)
+        job.signal_loop = lambda _signum: []
+        job.watch_over = lambda: None
+        mac.processes = lambda: []
+        return job
+
+    def kill_in_the_install(self, mac):
+        job = self.job(mac)
+
+        def attempt(argv, **options):
+            done = cutover.Mac.attempt(mac, argv, **options)
+            if "install" in argv and "--hooks" in argv:
+                # Killed mid-write: settings.json holds the first half of the new one.
+                settings = mac.claude / "settings.json"
+                written = settings.read_bytes()
+                settings.write_bytes(written[:len(written) // 2])
+                raise Killed()
+            return done
+
+        mac.attempt = attempt
+        with self.assertRaises(Killed):
+            job.swap()
+        return (mac.claude / "settings.json").read_bytes()
+
+    def revert(self, stop_reason):
+        mac = self.home(stop_reason)
+        half = self.kill_in_the_install(mac)
+        self.assertNotEqual(half.decode(), self.BEFORE)
+        # launchd starts the job again: a new process, the receipt its only memory.
+        mac = cutover.Mac(mac.home, mac.bin)
+        job = self.job(mac)
+        said = io.StringIO()
+        with contextlib.redirect_stderr(said):
+            code = job.run()
+        self.assertEqual(code, 1, said.getvalue())
+        self.assertEqual(job.record["outcome"], "reverted", job.record.get("error"))
+        self.assertTrue(mac.old_state.is_dir() and not mac.old_state.is_symlink())
+        self.assertFalse(mac.new_state.exists() or mac.journal.exists())
+        version = mac.attempt([mac.old(), "--version"], timeout=30)
+        self.assertEqual(version.stdout, "relais 0.125.0\n")
+        self.assertFalse((mac.bin / "greenlift").exists())
+        self.assertEqual((mac.claude / "settings.json").read_text(), self.BEFORE)
+        self.assertEqual((mac.staged / "settings.json.replaced").read_bytes(), half)
+        self.assertEqual(sorted(p.name for p in (mac.home / "plugins").iterdir()),
+                         ["relais@relais-local"])
+        return mac, self.log.read_text().splitlines()
+
+    def test_the_jobs_own_stop_is_lifted_by_the_old_binary(self):
+        mac, calls = self.revert(cutover.REASON)
+        self.assertEqual(calls.count("relais orchestrator start"), 1)
+        self.assertNotIn("greenlift orchestrator start", calls)
+        self.assertFalse(mac.stop_file().exists())
+
+    def test_a_stop_that_is_not_the_jobs_stays(self):
+        mac, calls = self.revert("lunch")
+        self.assertFalse([c for c in calls if c.endswith("orchestrator start")])
+        self.assertEqual(json.loads(mac.stop_file().read_text()), {"reason": "lunch"})
 
 
 class Plist(unittest.TestCase):
