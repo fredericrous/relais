@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use greenlift_core::disk::DiskProbe;
 use greenlift_core::procs::interrupt;
+use greenlift_programme::programme::gitgate::Gate;
 use greenlift_programme::programme::par::par_map;
-use greenlift_programme::programme::reap::RealProbes;
 use greenlift_programme::programme::repos::clone;
 use greenlift_programme::programme::repos::{clone_command, Absent, Entry, Held, Repos, Tried};
 use greenlift_programme::programme::{load, orchestrator};
@@ -308,8 +308,10 @@ impl<'a> Cloner<'a> {
 
     /// The first steps of a drive over every map: repairs what a kill left,
     /// lists the checkouts, and clones back each removed one whose programmes
-    /// may have work again. Answers what failed.
-    pub(super) fn sync(&self, fetch: Fetch) -> Vec<String> {
+    /// may have work again. Answers what failed. The origins are read
+    /// through `gate`, so the drive's listing shares the wall and the answers
+    /// of the pass's own origin reads.
+    pub(super) fn sync(&self, gate: &Gate, fetch: Fetch) -> Vec<String> {
         for line in clone::recover(&self.repos, &self.root) {
             eprintln!("greenlift: {line}");
         }
@@ -318,7 +320,7 @@ impl<'a> Cloner<'a> {
             .and_then(|present| {
                 // Origin reads only: a deferred signal ends the one under way.
                 self.repos
-                    .refresh(&RealProbes, &present)
+                    .refresh(&|path| load::origin_url(gate, path), &present)
                     .and_then(|()| self.repos.absent(&self.root))
                     .map_err(|error| error.to_string())
             });

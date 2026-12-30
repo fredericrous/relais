@@ -139,7 +139,7 @@ pub(super) fn targets(
                 notes.extend(cloner.due_today().iter().map(would_clone));
                 Vec::new()
             } else {
-                cloner.sync(args.fetch)
+                cloner.sync(gate, args.fetch)
             };
             // One fetch per repository for the whole round, before the maps
             // are read and ordered; every pass then reads that fetch (t52).

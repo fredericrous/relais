@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenlift"]
 +++
@@ -27,3 +27,19 @@ list use the same limit and the same unread checkouts?
 
 A merged change after urban-hound's, with a test that a drive asks each hung checkout once
 when the checkouts are plain directories.
+
+## Resolution
+
+gist: the drive's list of repositories reads origins through the pass's gate, side by side, so a hung checkout is asked once per pass.
+
+Yes. `Cloner::sync` now takes the pass's gate and `Repos::refresh` reads every
+checkout that is not a symlink through `load::origin_url` (the shared 30 s
+wall, one answer per command, the inherited unread checkouts), with `par_map`.
+It no longer skips a known checkout whose `.git/config` is older than the
+list: a checkout left unread is read again on the next pass, and the healthy
+answers are already in the gate when the name resolution asks. Test:
+`a_drive_asks_each_hung_plain_checkout_once` (plain directories, plus a
+healthy unlisted `z1`): each hung checkout is asked once, by `programme
+drive`, and `z1` is listed. With a reader on its own gate the same test fails
+(h1 asked twice by the drive). Plan:
+`docs/plans/2026-12-30-drive-repository-list-shares-origin-wall.md`.

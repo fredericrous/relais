@@ -961,6 +961,20 @@ mod tests {
     }
 
     #[test]
+    fn origin_url_is_the_trimmed_url_read_once_per_command() {
+        let root = greenlift_core::test_support::short_temp_dir("origin-url");
+        let alpha = checkout_at(&root, "alpha", Some("git@host:owner/alpha.git"));
+        let bare = checkout_at(&root, "bare", None);
+        let gate = Gate::new(2);
+        let url = origin_url(&gate, &alpha);
+        assert_eq!(url.as_deref(), Some("git@host:owner/alpha.git"));
+        assert_eq!(origin_url(&gate, &alpha), url, "the gate's answer");
+        assert_eq!(origin_url(&gate, &bare), None, "no origin");
+        let asked = gate.spawned(&["--git-dir=.git", "remote", "get-url", "origin"]);
+        assert_eq!(asked, 2, "each checkout asked once");
+    }
+
+    #[test]
     fn the_origin_is_the_one_git_reports() {
         let root = greenlift_core::test_support::short_temp_dir("origin-as-git");
         let included = checkout_at(&root, "included", None);
