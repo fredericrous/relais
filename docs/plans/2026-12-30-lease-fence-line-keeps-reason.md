@@ -64,7 +64,7 @@ After:
 
 ## Phases
 
-- [ ] Phase 1: `claude-plugin/hooks/lease-fence.ts`,
+- [x] Phase 1: `claude-plugin/hooks/lease-fence.ts`,
   `claude-plugin/tests/lease-fence.test.ts`, the two quoted lines and the cut
   in `docs/cli.md`, and the release note `changes/lease-fence-line.md`.
 
@@ -76,19 +76,14 @@ After:
 
 ## Verification
 
-- Phase 1, tests: exit 41 with stderr `greenlift: could not renew the lease:
-  ssh: connect to host homelab port 22: Operation timed out; `, 200 `x`, then
-  ` lapses in 4 minutes` logs the reason through `Operation timed out`; no logged
-  line starts with `greenlift`; a stderr of a warning line then
-  `greenlift native lease-fence: <reason>` logs `<reason>` alone as the cause;
-  `make plugin` passes. → pending
-- Phase 1, live: an 80-column tmux pane, `claude --plugin-dir` on the
-  worktree's `claude-plugin`, `GREENLIFT_SESSION_ID` set, and a stand-in
-  `greenlift` that exits 41 with that stderr, first on the `env.PATH` given
-  through `--settings` (a user-settings `PATH` overrides the shell's) →
-  `tmux capture-pane -p` shows the reason through `Operation timed out` (the host
-  wraps the line; wrapped rows count, a cut before it fails) and one
-  `greenlift`. → pending
+- Phase 1, tests: `make plugin` → 677 pass, 0 fail. The cases: the long ssh
+  failure keeps its reason; the usage error after a warning line logs the reason
+  alone; 160 characters stay and 161 are cut, for the command's line and a thrown
+  error (Codex's carried finding).
+- Phase 1, live: 80-column tmux, Claude Code 2.1.358, the worktree's plugin, a
+  stand-in `greenlift` exiting 41 → `greenlift: lease not checked: lease-fence
+  exited 41: could not renew / the lease: ssh: connect to host homelab port 22:
+  Operation timed out; / xx…`, wrapped, one `greenlift`; the tool call ran.
 
 ## Outcome
 

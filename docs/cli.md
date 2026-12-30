@@ -178,14 +178,14 @@ record or repository key is an ordinary error, which lets the call run
 unconfirmed.
 
 A check that fails lets the call run, and the plugin says why in one transcript
-line, not sent to the model: `greenlift · lease not checked: <cause>; the tool
-call runs, the next one asks again`. The cause is another exit code with the
+line, not sent to the model: `lease not checked: <cause>; the tool
+call runs, the next one asks again` (Claude Code puts `greenlift: ` before it). The cause is another exit code with the
 command's stderr line, a command that did not run to its end, a session whose
 directory is not known, or an environment or clock that could not be read. It is
-one line of at most 160 characters of cause (a longer one keeps its start and its
-end), said once per session per 30 minutes for each kind of cause; an environment or
+one line of at most 160 characters of the command's line or the error (a longer
+one keeps its first 100 and last 59), said once per session per 30 minutes for each kind of cause; an environment or
 clock that could not be read is said once per plugin load. A lost-lease warning
-(exit 28) that cannot be shown is logged as `greenlift · lease warning not shown: <the
+(exit 28) that cannot be shown is logged as `lease warning not shown: <the
 warning>; the tool call runs`.
 
 `<session>` is the first 8 characters of the holder's id, or `task:<scope>` in

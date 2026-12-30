@@ -132,9 +132,9 @@ test('in a launched session, a tool whose own hook answers alone is fenced too',
   expect(fenceRuns.length).toBe(2)
 })
 
-const notChecked = (cause: string) => `greenlift · lease not checked: ${cause}; the tool call runs, the next one asks again`
-const EXITED = 'greenlift native lease-fence exited'
-const NOT_RUN = 'greenlift native lease-fence did not run to its end:'
+const notChecked = (cause: string) => `lease not checked: ${cause}; the tool call runs, the next one asks again`
+const EXITED = 'lease-fence exited'
+const NOT_RUN = 'lease-fence did not run to its end:'
 const rejects = (message: string) => async () => {
   throw new Error(message)
 }
@@ -168,18 +168,34 @@ test('a command that did not run or timed out logs its error', async () => {
   ])
 })
 
-test('a long multi-line cause is one line of its first 60 and last 99 characters', async () => {
+test('the reason of a long ssh failure stays in the line', async () => {
+  const reason = 'could not renew the lease: ssh: connect to host homelab port 22: Operation timed out'
+  const [line] = await linesOf(exit(41, `greenlift: ${reason}; ${'x'.repeat(200)} lapses in 4 minutes\n`))
+  expect(line!.startsWith(`lease not checked: ${EXITED} 41: ${reason}`)).toBe(true)
+  expect(line!.includes('lapses in 4 minutes')).toBe(true)
+})
+
+test('the usage error that names the command logs its reason alone', async () => {
+  const stderr = 'warning: x\ngreenlift native lease-fence: invalid session id\n'
+  expect(await linesOf(exit(2, stderr))).toEqual([notChecked(`${EXITED} 2: invalid session id`)])
+})
+
+test('a long multi-line cause is one line of its first 100 and last 59 characters', async () => {
   const message = `\x1b[31m${'a'.repeat(2500)}\x1b[0m\n\n\t${'b'.repeat(2490)}\x07 the reason`
-  const start = `${NOT_RUN} `
   const end = '\\x07 the reason'
   expect(await linesOf(rejects(message))).toEqual([
-    notChecked(`${start}${'a'.repeat(60 - start.length)}…${'b'.repeat(99 - end.length)}${end}`),
+    notChecked(`${NOT_RUN} ${'a'.repeat(100)}…${'b'.repeat(59 - end.length)}${end}`),
   ])
 })
 
-test('a cause of 160 characters is not cut', async () => {
-  const message = 'm'.repeat(160 - `${NOT_RUN} `.length)
-  expect(await linesOf(rejects(message))).toEqual([notChecked(`${NOT_RUN} ${message}`)])
+test('only the cause is capped: 160 characters stay, 161 are cut', async () => {
+  const whole = `${'h'.repeat(100)}${'t'.repeat(60)}`
+  const over = `${'h'.repeat(100)}-${'t'.repeat(60)}`
+  const cut = `${'h'.repeat(100)}…${'t'.repeat(59)}`
+  for (const [cause, shown] of [[whole, whole], [over, cut]] as const) {
+    expect(await linesOf(rejects(cause))).toEqual([notChecked(`${NOT_RUN} ${shown}`)])
+    expect(await linesOf(exit(1, `greenlift: ${cause}\n`))).toEqual([notChecked(`${EXITED} 1: ${shown}`)])
+  }
 })
 
 test('a session with no known directory logs it once', async () => {
@@ -239,7 +255,7 @@ test('a throwing toast logs the warning it could not show', async () => {
     const scene = world(exit(28, 'greenlift: lease lost:\tt1 is held by s2\n'))
     scene.fx.ui.toast = toast
     expect(await leaseFence().check(scene.fx, CWD)).toBeUndefined()
-    expect(scene.logs).toEqual(['greenlift · lease warning not shown: lease lost: t1 is held by s2; the tool call runs'])
+    expect(scene.logs).toEqual(['lease warning not shown: lease lost: t1 is held by s2; the tool call runs'])
   }
 })
 
