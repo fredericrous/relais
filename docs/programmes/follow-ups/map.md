@@ -558,6 +558,8 @@ continued on the existing `prog/` branches.
 
 2026-12-29: folded quirky-button (PR #1643, merged as e88fdcde56; the ticket on origin/main reads closed). Three `fleet_claim` tests expected pre-#1634 behaviour; the fourth caught a real regression, where a release gave back a hold its own session had just claimed again. Ubuntu and Windows pass on push run 52588435408. Filed vast-cat (time a lapsed-hold release against the 3 s `SHARED_RELEASE_DEADLINE`), navy-cub (the release warning's "ends by itself" is wrong for a lapsed hold) and tall-shadow (a verified push gate skipped #1634's Linux and Windows test legs), all `afk`. The macOS failure of the same run (`ipc` missing-endpoint test) was added to olive-reef (open), reused rather than refiled. Nothing in Not yet specified or Out of scope changed.
 
+2026-12-30: folded lucid-pirate (PR #1694, merged as 1dc7ce56f9; the ticket on origin/main reads closed). #1690 had fixed the three `pulls_cache` tests that expected `/` where Windows prints `\`, so this ticket changed no code. `test (windows-latest)` passed on the main pushes d2de1ebd99, 79ce6b4ac0, df238cb67d and 3b6bdf36f1. The Ubuntu `a_process_gets_to_clean_up` panic of run 52702607945 (job 163105726422, "still running after the kill: pid 205834") is a new occurrence of faint-flurry (open), reused rather than refiled. Filed grown-arrow (the sweep removes nothing when the board is slow; it kept three merged worktrees, about 16 GB) and blond-crow (remove the lucid-pirate worktree once its claim ends), both `afk`. Nothing in Not yet specified or Out of scope changed.
+
 ## Not yet specified
 
 None.
