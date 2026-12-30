@@ -125,7 +125,7 @@ The lines they add, on stderr:
 | `<slug> <id> taken over from <node> (<session>): its lease lapsed` | the claim took a tick launch's lease that lapsed (30 minutes), or a hand launch's 8 hours after its last renewal |
 | `lease lost <slug> <id>: stopped <session> (pid <pid>); <node> holds the ticket` | this node's session lost its lease to a takeover; it was sent SIGTERM once; `next: on <node>, greenlift programme drive <slug>` |
 | `lease lost <slug> <id>: <session> has or may have a terminal; it was not stopped` | the same, for a session a person may be at; `next: end that session; <node> holds the ticket` |
-| `report of <session> refused: <id> is on <node>; its commits stay unpushed on local branch prog/<slug>/<id>` | a fenced session ended: no event is made of it and its branch is not pushed |
+| `report of <session> refused: <id> is on <node>; its commits stay unpushed on local branch prog/<slug>/<id>` | a fenced session ended, or one whose row names another node's session: no event is made of it and its branch is not pushed. The tick says it once per session, and once more when another node is first named; a drive run by hand says it each time |
 | `lease lost <slug> <id>: could not stop <session> (pid <pid>): <error>` | the signal failed; the next pass tries again |
 | `lease lost <slug> <id>: <session> was not stopped; its fence marker could not be written: <error>` | no signal is sent without its marker; the next pass tries again |
 
