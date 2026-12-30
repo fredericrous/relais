@@ -30,6 +30,9 @@ const LEASE_LOST_WARNED = 28
 
 type FenceAnswer = { deny: string } | undefined
 
+// Each kind of failure has its own throttle.
+type FailureKind = 'environment' | 'clock' | 'no directory' | 'did not run' | 'toast' | `exit ${string}`
+
 type LeaseFence = {
   // `undefined` lets the call run; `{ deny }` refuses it with the line.
   // `cwd` is the session's directory, from its `session.start`.
@@ -73,15 +76,15 @@ export function leaseFence(): LeaseFence {
   const inFlight = new Map<string, Promise<FenceAnswer>>()
   // When each kind of failure was last said. Kept apart from `confirmedAt`:
   // a line not said again never holds back a check.
-  const saidAt = new Map<string, number | undefined>()
+  const saidAt = new Map<string, number>()
 
-  // Says `line` once per session per `CONFIRM_MS` for each `kind`; with no
-  // session or no time to compare, once per kind.
-  async function say(fx: Fx, kind: string, line: () => string, session?: string, now?: number): Promise<void> {
-    const key = session === undefined || now === undefined ? kind : `${session} ${kind}`
+  // Says `line` once per `CONFIRM_MS` for each `kind` in the session of `at`,
+  // or once per module load where there is no session or no time to compare.
+  async function say(fx: Fx, kind: FailureKind, line: () => string, at: { session: string; now: number } | 'per load'): Promise<void> {
+    const key = at === 'per load' ? kind : `${at.session} ${kind}`
     const last = saidAt.get(key)
-    if (saidAt.has(key) && (last === undefined || now === undefined || now - last < CONFIRM_MS)) return
-    saidAt.set(key, now)
+    if (last !== undefined && (at === 'per load' || at.now - last < CONFIRM_MS)) return
+    saidAt.set(key, at === 'per load' ? 0 : at.now)
     try {
       await fx.ui.log(line())
     } catch {
@@ -96,7 +99,7 @@ export function leaseFence(): LeaseFence {
       // lease: it carries its id in the environment. Any other spawns nothing.
       session = await fx.env.launchedSession()
     } catch (error) {
-      await say(fx, 'environment', () => notChecked(messageOf(error)))
+      await say(fx, 'environment', () => notChecked(messageOf(error)), 'per load')
       return undefined
     }
     if (typeof session !== 'string' || session === '') return undefined
@@ -116,13 +119,13 @@ export function leaseFence(): LeaseFence {
     try {
       now = await fx.clock.now()
     } catch (error) {
-      await say(fx, 'clock', () => notChecked(messageOf(error)), session)
+      await say(fx, 'clock', () => notChecked(messageOf(error)), 'per load')
       return undefined
     }
     const last = confirmedAt.get(session)
     if (last !== undefined && now - last < CONFIRM_MS) return undefined
     if (typeof cwd !== 'string' || cwd === '') {
-      await say(fx, 'no directory', () => notChecked("this session's directory is not known"), session, now)
+      await say(fx, 'no directory', () => notChecked("this session's directory is not known"), { session, now })
       return undefined
     }
     let call: { exitCode?: unknown; stderr?: unknown } | undefined
@@ -134,7 +137,7 @@ export function leaseFence(): LeaseFence {
     } catch (error) {
       // Not spawned, or past the timeout: the call runs, and the next one asks.
       const cause = () => `greenlift native lease-fence did not run to its end: ${messageOf(error)}`
-      await say(fx, 'did not run', () => notChecked(cause()), session, now)
+      await say(fx, 'did not run', () => notChecked(cause()), { session, now })
       return undefined
     }
     switch (call?.exitCode) {
@@ -153,13 +156,13 @@ export function leaseFence(): LeaseFence {
           await fx.ui.toast(`greenlift · ${warning}`)
         } catch {
           const line = () => `greenlift · lease warning not shown: ${flatten(warning)}; the tool call runs`
-          await say(fx, 'toast', line, session, now)
+          await say(fx, 'toast', line, { session, now })
         }
         return undefined
       }
       default: {
         const { exitCode, stderr } = call ?? {}
-        await say(fx, `exit ${String(exitCode)}`, () => notChecked(exitCause(exitCode, stderr)), session, now)
+        await say(fx, `exit ${String(exitCode)}`, () => notChecked(exitCause(exitCode, stderr)), { session, now })
         return undefined
       }
     }

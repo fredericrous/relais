@@ -14,6 +14,7 @@ code:
   - crates/greenlift/src/hook/resume.rs
   - claude-plugin/hooks/programme.ts
   - claude-plugin/hooks/map.ts
+  - claude-plugin/hooks/lease-fence.ts
   - claude-plugin/hooks/register.ts
   - claude-plugin/hooks/store.ts
   - claude-plugin/README.md
@@ -336,6 +337,7 @@ code:
 - When main is red and git does not say whether a repair ticket exists (a timeout, a cut, an unexpected exit status), or `gh pr list` does not say whether a repair pull request exists (it fails, outlives its wall with its output, or prints unparsable JSON), the pass files no repair, keeps the tickets held back, says `repair not filed (<error>); the next pass looks again` on stderr and in `pass.log` (ending with `; check: gh pr list ...` when `gh` is what failed), and asks again on the next pass.
 - A SIGINT or SIGTERM to `programme tick` or `drive` ends at once the pass's own git reads (its launches and frontier are read in its process) and the read probe under way (`capacity`, and the hourly reap's `launches`), and the command exits 130 or 143. A read a signal stopped is never read as git's answer: a map cut while being prepared is `skipped: interrupted`, not failed, a round cut while it lists its maps drives none, the watch signalled while it judges claimed sessions starts on no further one and resumes no root session after, the watch signalled while it resumes root sessions resumes no further one, starts no relay or wait run after and leaves the herdr panes unswept, and a cut reap is `interrupted` in `reap.log`. A claim, launch or release under way finishes first, and nothing more is started; one still waiting for a busy claim lock gives up once it has waited 2 s.
 - A greenlift command that a drive pass or a reap ends at its wall or on a signal takes its `git` processes with it: the command and its own process group are killed at once, every other process of its session (each `git` has a group of its own) is asked to end and killed 500 ms later if still there, while a ticket session it launched, which has a session of its own, keeps running. What is still running after 2 s is named by pid on the line that reports the end. On Windows the tree kill does this; on a Unix other than Linux and macOS only the command's process group is killed.
+- A tool call of a launched ticket session is denied when its lease is lost or cannot be confirmed; a check that itself fails lets the call run and says why in one line.
 
 ## Notes
 
