@@ -1220,6 +1220,26 @@ fn a_sessionless_row_with_a_live_hold_or_not_running_is_not_started() {
     assert!(!parked_t1(&scene, false, |_| ()).0, "not running");
 }
 
+#[test]
+fn a_dry_run_says_a_parked_start_never_ran() {
+    let claimed = mac_took_over_t1();
+    release_claim(&claimed.site(), "t1", "driver", RowChange::Keep, now_unix());
+    let fleet = claimed.scene.fleet("mac", RunBy::Tick);
+    let calls = Calls {
+        frontier: "[]".to_string(),
+        ..Calls::default()
+    };
+    claimed.scene.pass(&fleet, &calls, &["t1"], |pass| {
+        pass.join_elsewhere();
+        pass.ranks.resumed.insert("t1".into());
+        pass.say_would_take_over("t1")
+    });
+    let slug = claimed.scene.programme.slug.clone();
+    let line = format!("would start {slug} t1 from its branch: its recorded start never ran");
+    let said = fleet.said.borrow();
+    assert!(said.iter().any(|one| one.ends_with(&line)), "{said:?}");
+}
+
 /// A whole pass over a repository: the map's own bars reach the takeover. The
 /// pass reads which state the machine selects, and its claims, from the
 /// process's own directories, so the pass runs in a child that has its own.

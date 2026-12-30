@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/murky-hearth-a-takeover-whose-launch-fails-is-retried-at-the
 repos: [relais]
 adrs: [ADR-0122]
@@ -68,16 +68,21 @@ nothing was pushed (the frontier lists that one again).
    cannot spawn is the exception: the row carries today's failed day, so only
    the Mac retries it before tomorrow UTC.
 
+4. A retry that fails again closes nothing: the parked ticket ranks first, so
+   closing its map for the pass (what any other failed launch does) would let one
+   ticket that always fails hold its siblings back for good. Found by the
+   implementation review.
+
 ## Phases
 
-- [ ] Phase 1 — `tick::start_never_ran` beside `open_to_takeover`, used by
+- [x] Phase 1 — `tick::start_never_ran` beside `open_to_takeover`, used by
   `takes_over_parked` (its doc comment, and the one at its call in
   `drive/read.rs`, updated to cover a start that never ran), with a unit test
   that fails without it:
   `crates/greenlift/src/shared_state/tick.rs`,
   `crates/greenlift/src/cli/programme/drive/fleet.rs`,
   `crates/greenlift/src/cli/programme/drive/fleet/tests.rs`
-- [ ] Phase 2 — docs, the release note and the ticket's Resolution:
+- [x] Phase 2 — docs, the release note and the ticket's Resolution:
   `docs/shared-state.md`, `features/share-state-between-nodes.md`,
   `changes/retry-a-failed-takeover.md`,
   `docs/programmes/fleet-orchestrator/murky-hearth-a-takeover-whose-launch-fails-is-retried-at-the.md`
@@ -90,6 +95,18 @@ nothing was pushed (the frontier lists that one again).
   the new one; it covers a row naming this node as well as a peer; and it
   refuses a row with a live hold, and a sessionless row that is not `Running`.
 - `cargo test -p greenlift` → green.
+
+Actual, 2026-12-30:
+
+- `cargo test -p greenlift --lib --bin greenlift --test fleet_takeover` → passed
+  (548 s).
+- Input: a walk over `t1` (a parked restart whose launch exits 1) and `t3`.
+  Expected: both launched, `t1`'s claim released. Actual: so. With the new arm in
+  `drive/queue.rs` disabled, only `t1` was launched and the test failed.
+- `cargo test -p greenlift` in full did not finish within the 20-minute tool
+  limit (no failure printed before it was stopped); the integration tests are
+  left to the push gate and to CI.
+- No run against a live shared primary: the public build has no client for one.
 
 ## Rollback
 
@@ -108,6 +125,12 @@ Nothing on disk or on the primary changes shape.
   attempt 2. Next: run the gates on a quieter host, then the implementation
   review and the pull request.
 
+- 2026-12-30 — relaunched: a failed retry no longer closes its map (finding of
+  the backend profile), rather than counting retries in the programme's store:
+  the retry rate is one a pass, as for a ticket with no branch, and the
+  `holds-until:` comment in `drive/fleet.rs` names the ceiling.
+  decided-by: agent (ADR-0080)
+
 ## Full reviews (reference)
 
 - backend: approve-with-changes, 4 findings (63k, 84 s); delta approve-with-changes, 1 low, task scope (54k, 80 s).
@@ -121,6 +144,8 @@ Nothing on disk or on the primary changes shape.
 - implementation-review (opus): approve-with-changes; open: actual results, ticket Resolution, `holds-until:` marker, feature rule (123k, 74 s).
 - backend (sonnet): approve-with-changes; open, high: a parked launch that always fails may end its map's walk (99k, 265 s).
 - lang:rust (sonnet): approve-with-changes; open, low: names say takeover; "live hold" written thrice (49k, 23 s).
-- All open: the ticket is held. Fix them, then run a Delta, before any pull request.
+- Fixed on relaunch: the map stall, the reason line, the `holds-until:` comment,
+  the names, one `live_hold`, the feature rule, the actual results and the
+  Resolution. A Delta follows.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=3e455b2ae53d -->

@@ -491,6 +491,12 @@ impl Pass<'_> {
         }
         self.unlaunched.insert(id.to_string());
         self.report.say(format!("claimed {id}"));
+        if self.restarts_unstarted(id) {
+            let slug = self.slug;
+            self.fleet.say(format!(
+                "greenlift: {slug} {id}: its recorded start never ran, starting from its branch"
+            ));
+        }
         for line in claimed.stderr.lines() {
             if line.contains(TAKEN_OVER_FROM) {
                 self.fleet.say(line.to_string());

@@ -69,6 +69,7 @@ code:
 - A ticket whose row names a session another node launched does not start here unless that session's hold is open to takeover; a released hold never is.
 - A hold opens to takeover, by the primary's clock, when a tick launch's lease expires (30 minutes after its last renewal), and 8 hours after a hand launch's last renewal.
 - One peer takes an open ticket over: the row stops naming the old session, and a takeover whose launch then fails leaves the ticket startable at the next pass, whether or not its branch is pushed.
+- A parked branch whose row records a start that never ran (this node's own failed relaunch included) is tried again at the next pass, and a failure there leaves the map's other tickets to start; a cluster spawn that fails is retried only by the Mac before the next UTC day.
 - A ticket with a pushed branch is taken over too, ahead of new work and with no stranded event, unless that branch is merged, the ticket is due later, has an open blocker, an unmet wait or a hold, or an event run of this node is on it.
 - A pass that takes a ticket over names on stderr the node and the session it took it from.
 - A peer refused because the hold is not open leaves that hold as it was.

@@ -20,7 +20,7 @@ use greenlift_programme::programme::place;
 use super::node::{give_back, name_forbidden_holder, release_hold, session_holder};
 use super::{
     FleetNodes, FleetRecord, FleetRow, Launched, LeaseToken, NodeBeat, Principal, ResourceId,
-    RowState, Shared, SharedState, SharedStateError, TicketAnswer, TicketRequest, UtcDay,
+    RowHold, RowState, Shared, SharedState, SharedStateError, TicketAnswer, TicketRequest, UtcDay,
 };
 
 /// How old a peer's beat may be, by the primary's clock, for a ticket to be
@@ -139,8 +139,12 @@ pub fn start_never_ran(row: &FleetRow, now: i64) -> bool {
     let unnamed_running = row.written.as_ref().is_some_and(|written| {
         written.record.session.is_none() && written.record.state == RowState::Running
     });
-    let held = row.hold.as_ref().is_some_and(|hold| hold.expires_at > now);
-    unnamed_running && !held
+    unnamed_running && live_hold(row, now).is_none()
+}
+
+/// The hold on `row` that is live at `now` (the primary's clock).
+fn live_hold(row: &FleetRow, now: i64) -> Option<&RowHold> {
+    row.hold.as_ref().filter(|hold| hold.expires_at > now)
 }
 
 /// The session another node launched on `row` that still keeps the ticket at
@@ -181,10 +185,7 @@ pub fn start_bar(row: Option<&FleetRow>, node: &str, now: i64) -> Option<Bar> {
     if let Some(launch) = kept_elsewhere(row, node, now) {
         return Some(Bar::OnNode(launch));
     }
-    row.hold
-        .as_ref()
-        .filter(|hold| hold.expires_at > now)
-        .map(|hold| Bar::Held(hold.holder.clone()))
+    live_hold(row, now).map(|hold| Bar::Held(hold.holder.clone()))
 }
 
 /// Under `lease`, just granted on a row read [`open_to_takeover`] before the
