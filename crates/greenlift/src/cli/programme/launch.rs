@@ -750,7 +750,9 @@ const EARLIER_TAIL_CHARS: usize = 4000;
 
 /// `answer` as a brief may carry it. A prompt is one argument, so a NUL would
 /// fail the spawn; secrets are redacted; the end is kept, where the `HELD` line
-/// and the leftovers are, from a line start when the window holds one.
+/// and the leftovers are, from a line start when the window holds one. An
+/// unterminated private key takes the rest of the answer with it, so an answer
+/// that held a key counts as cut.
 fn earlier_tail(file: PathBuf, answer: &str) -> EarlierReport {
     let lines: Vec<String> = answer.lines().map(session::printable).collect();
     let (safe, _) = redact(&lines.join("\n"));
@@ -762,8 +764,8 @@ fn earlier_tail(file: PathBuf, answer: &str) -> EarlierReport {
     if start == 0 {
         return EarlierReport {
             file,
+            cut: safe.contains("[REDACTED:private-key]"),
             tail: safe,
-            cut: false,
         };
     }
     let (before, window) = safe.split_at(start);
@@ -2043,14 +2045,31 @@ mod tests {
     fn a_tail_with_no_line_start_is_kept_raw() {
         let one_line = "é ".repeat(4000);
         let trailing = format!("{one_line}\n\n");
-        for answer in [one_line, trailing] {
+        let half = "é ".repeat(2000);
+        let shifted = format!(" {}\n", "é ".repeat(1999));
+        for (answer, kept) in [(one_line, half), (trailing, shifted)] {
             let report = tail_of(&answer);
-            let kept = report
-                .tail
-                .strip_prefix("[earlier lines cut]\n")
-                .expect("marked");
-            assert!(!kept.trim().is_empty(), "{kept:?}");
+            assert_eq!(report.tail, format!("[earlier lines cut]\n{kept}"));
+            assert!(report.cut);
         }
+    }
+
+    #[test]
+    fn a_secret_across_the_cut_is_redacted_whole() {
+        let token = format!("ghp_{}", "a1".repeat(12));
+        // The last 4000 characters of the raw answer start inside the token.
+        let answer = format!("{}token={token}{}", "x ".repeat(100), " y".repeat(1995));
+        let report = tail_of(&answer);
+        assert!(report.cut);
+        assert!(!report.tail.contains("a1a1"), "{}", report.tail);
+    }
+
+    #[test]
+    fn an_answer_that_lost_its_end_to_a_private_key_counts_as_cut() {
+        let answer = format!("hold: a\n-----BEGIN PRIVATE {}-----\nMIIE\nHELD x", "KEY");
+        let report = tail_of(&answer);
+        assert_eq!(report.tail, "hold: a\n[REDACTED:private-key]");
+        assert!(report.cut);
     }
 
     fn beat_record(session: &str) -> LaunchRecord {

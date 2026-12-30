@@ -80,34 +80,12 @@ With no earlier answer the brief says nothing, as today.
 
 ## Phases
 
-- [ ] Phase 1: the brief and its facts (the two `launch.rs`), the restart test
+- [x] Phase 1: the brief and its facts (the two `launch.rs`), the restart test
   in `crates/greenlift/tests/programme_drive.rs` (a `HELD` with `hold:` lines
   reaches the restarted prompt; the bounce line lists the reasons), unit tests
   for the cut, redaction, control characters and tag; the sentence in
   `claude-plugin/skills/programme/SKILL.md`,
   `changes/restarted-session-reads-the-report.md`, the ticket's Resolution.
-
-## Handoff
-
-2026-12-30. Code is committed (`1e405ac695`) and reviewed; no PR. Run
-`run-663d821de6b3d-14f9f` ended `budget_exhausted`: its verification spent the
-time limit, mostly queued for a host build slot. Its candidate was applied by
-hand. Passed since: fmt, `make plugin`, the `launch` tests of both crates, the
-restart test. Not passed yet: full `cargo test` and clippy (deferred by the
-commit gate, the host was busy).
-
-Next, then the PR, the Delta reviews and the merge. Open findings
-(implementation-review, backend, lang:rust, all approve-with-changes):
-
-- assert each reason in `bounced[0]["holds"]` (`programme_drive.rs:5183`);
-- update the brief's Rule in `features/work-programme-tickets.md:285`;
-- test that redaction runs before the cut (a token straddling the boundary);
-- set `cut` when the redacted text holds `[REDACTED:private-key]`, with a test;
-- assert the exact tail in `a_tail_with_no_line_start_is_kept_raw`;
-- low, optional: private `EarlierReport` fields behind a constructor;
-- record in the Decision log that the brief says "a physical step", not
-  "a preview approval" (ADR-0098);
-- tick Phase 1, record the Verification actuals, set `status: done`.
 
 ## Decision log
 
@@ -116,6 +94,11 @@ Next, then the PR, the Delta reviews and the merge. Open findings
   `decided-by: agent (ADR-0080)`.
 - 2026-12-30: keep ADR-0026's give-up count, because it already holds the
   ticket for the person with the reasons listed. `decided-by: agent (ADR-0080)`.
+- 2026-12-30: the brief says "a physical step", not "a preview approval",
+  because a preview is never a hold reason (ADR-0098).
+- 2026-12-30: relais run `run-663d821de6b3d-14f9f` ended `budget_exhausted`
+  while queued for a build slot; its candidate was applied by hand and the
+  review findings were fixed in the session that followed.
 
 ## Verification
 

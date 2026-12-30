@@ -5200,7 +5200,18 @@ fn a_held_ticket_names_its_scrubbed_reason_and_the_third_hold_bounces_it() {
 
     let bounced = held_events(&world, "ticket_bounced");
     assert_eq!(bounced.len(), 1, "{bounced:?}");
-    assert_eq!(bounced[0]["holds"].as_array().map(Vec::len), Some(3));
+    let reasons: Vec<&str> = bounced[0]["holds"]
+        .as_array()
+        .expect("holds")
+        .iter()
+        .filter_map(|hold| hold["reason"].as_str())
+        .collect();
+    assert_eq!(reasons.len(), 3, "{bounced:?}");
+    assert_eq!(reasons[..2], ["HELD needs sudo"; 2]);
+    assert!(
+        reasons[2].starts_with("HELD needs a secret token="),
+        "{reasons:?}"
+    );
     assert_eq!(bounced[0]["event"], t3.as_str());
     assert_eq!(
         bounced[0]["rearm"],

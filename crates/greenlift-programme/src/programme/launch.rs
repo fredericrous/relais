@@ -140,7 +140,7 @@ pub struct EarlierReport {
     /// The end of the answer, already safe to put in a prompt: no control
     /// characters, secrets redacted.
     pub tail: String,
-    /// Whether `tail` leaves out the start of the answer.
+    /// Whether `tail` leaves out part of the answer.
     pub cut: bool,
 }
 
