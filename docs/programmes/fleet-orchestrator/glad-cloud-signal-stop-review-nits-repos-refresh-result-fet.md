@@ -56,9 +56,15 @@ suite was not run on it.
 
 The `fetch_origin` comment the hollow-grape fold asked for is corrected too: a
 signal to greenlift's pid alone stops git only in a command that defers its
-signals (the drive, the tick, `programme wait`); `list`, `check` and the others
+signals (the drive, the tick); `list`, `check` and the others
 die of it and leave git running.
 
-Next: judge the hold; then the implementation review and the declared profiles
-(backend, lang:rust, unix, tui) on the tree, the Resolution with
-`status = "closed"`, the plan's closing commit, the pull request.
+The implementation review and the four declared profiles ran for the push, and
+their findings are fixed (the plan's `## Implementation review`); after the
+fixes the 20 drive tests and 94 unit tests pass, the three new drive tests
+passed 20 runs in a row, and `make lint-windows` exits 0. Not checked: a Ctrl-C
+typed at a real terminal during an ssh fetch, where git may exit 128 because
+its ssh died first and so be named as failed.
+
+Next: judge the hold; then the plan's Outcome and `status: done`, the
+Resolution with `status = "closed"`, the pull request.

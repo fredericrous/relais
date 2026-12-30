@@ -354,8 +354,8 @@ impl Repos {
     /// read). One that came back without greenlift keeps its record of the
     /// removal, which names what was saved of it ([`clone::recover`]). A
     /// symlink is another checkout's second name and is not listed. A
-    /// deferred signal pending before the write ends it with
-    /// [`Listing::Interrupted`].
+    /// deferred signal pending once the origins are read ends it with
+    /// [`Listing::Interrupted`]; a later one does not stop the write.
     ///
     /// Every checkout is read, up to [`PARALLEL`] at once: fewer hung
     /// checkouts than that do not hold the others back. A checkout left

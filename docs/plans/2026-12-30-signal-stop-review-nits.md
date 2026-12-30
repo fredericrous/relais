@@ -95,7 +95,8 @@ lines, beyond the suffix left out under a signal.
 - 2026-12-30 — classify in `fetch_process`, not in `fetch_all`: only it knows
   why the fetch was asked to stop. decided-by: agent (ADR-0080)
 - 2026-12-30 — `fetch_origin`'s doc comment is corrected in the same phase:
-  the hollow-grape fold added it to the ticket after this plan's review.
+  the hollow-grape fold added it to the ticket after this plan's review. The
+  implementation review added SPEC §31 and the feature map to the phase.
   decided-by: agent (ADR-0080)
 
 ## Verification
@@ -124,6 +125,15 @@ lines, beyond the suffix left out under a signal.
   programme_drive`, `cargo clippy` with the repository's flags and
   `make lint-windows`; the commit gate.
 - The three new drive tests, 20 runs each: no failure.
+
+## Implementation review
+
+- implementation-review: approve-with-changes; SPEC §31, the feature map and the
+  comment's `programme wait` fixed (157k, 159 s).
+- backend: approve-with-changes; the lock test waits for git's end, locks are
+  read under the permit, two comments fixed (91k, 96 s).
+- lang:rust: approve-with-changes; one owner of the stop signals (72k, 60 s).
+  unix, tui: approve.
 
 ## Full reviews (reference)
 

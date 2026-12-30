@@ -5763,6 +5763,17 @@ impl World {
             .map(String::from)
             .collect()
     }
+
+    /// Whether the process whose pid a fake wrote to `name` has ended and
+    /// been waited for.
+    fn reaped(&self, name: &str) -> bool {
+        self.fake_lines(name)
+            .first()
+            .and_then(|pid| pid.parse::<i32>().ok())
+            // SAFETY: `kill` with signal 0 takes plain integers and sends
+            // nothing.
+            .is_some_and(|pid| unsafe { libc::kill(pid, 0) } != 0)
+    }
 }
 
 impl Held {
@@ -5833,14 +5844,7 @@ fn a_fetch_that_failed_by_itself_is_named_though_sigint_cut_another() {
         &[],
     );
     drive.wait_until("alpha asked and beta reaped", || {
-        let reaped = world
-            .fake_lines("failed")
-            .first()
-            .and_then(|pid| pid.parse::<i32>().ok())
-            // SAFETY: `kill` with signal 0 takes plain integers and sends
-            // nothing.
-            .is_some_and(|pid| unsafe { libc::kill(pid, 0) } != 0);
-        reaped && !world.fake_lines("hung").is_empty()
+        world.reaped("failed") && !world.fake_lines("hung").is_empty()
     });
 
     let said = drive.interrupted_within(Duration::from_secs(10));
@@ -5856,6 +5860,9 @@ fn a_fetch_that_failed_by_itself_is_named_though_sigint_cut_another() {
     assert!(!said.contains("--no-fetch"), "{said}");
 }
 
+/// What the whole drive does with a queue. A fetch started and stopped at once
+/// may log nothing: that none is started is what `load::fetch`'s
+/// `a_pending_signal_starts_no_fetch` holds.
 #[test]
 fn a_sigint_leaves_the_queued_fetches_unstarted() {
     let world = World::new("sig-fetch-queued");
@@ -5901,13 +5908,11 @@ fn a_list_that_cannot_be_written_is_still_said_under_sigint() {
         .expect("free");
     let mut drive = world.signallable_drive(
         "case \"$*\" in\n\
-         *'--git-dir=.git remote get-url origin'*) echo \"$PWD\" >> \"$FAKE_DIR/listed\" ;;\n\
+         *'--git-dir=.git remote get-url origin'*) echo $$ > \"$FAKE_DIR/listed\" ;;\n\
          esac",
         &["--no-fetch"],
     );
-    drive.wait_until("the origins read", || {
-        !world.fake_lines("listed").is_empty()
-    });
+    drive.wait_until("the origins read", || world.reaped("listed"));
     // `alpha` is the only checkout: the listing now waits for the lock.
     std::thread::sleep(Duration::from_millis(500));
 

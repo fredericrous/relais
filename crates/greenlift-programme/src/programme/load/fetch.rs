@@ -127,9 +127,8 @@ pub(in crate::programme) fn telling_line(stderr: &str) -> Option<String> {
 /// backstop asks it to stop with SIGTERM, which git also cleans up after,
 /// and kills it when it did not stop within the grace period. A parent may
 /// signal greenlift's pid alone (a `timeout(1)`, a hook's limit). A command
-/// that deferred its signals ([`interrupt::defer`]: the drive, the tick,
-/// `programme wait`) then stops git as the backstop does. Any other (`list`,
-/// `check`) dies, and its backstop with it: git runs on, bounded only by the
+/// that deferred its signals ([`interrupt::defer`]: the drive, the tick)
+/// then stops git as the backstop does. Any other (`list`, `check`) dies, and its backstop with it: git runs on, bounded only by the
 /// ssh and HTTP limits set here (about 5 s), and not at all over a local or
 /// `ext::` transport.
 ///
@@ -143,8 +142,11 @@ pub(in crate::programme) fn telling_line(stderr: &str) -> Option<String> {
 pub fn fetch_origin(gate: &Gate, repo: &Path, backstop: Duration) -> Result<(), FetchFailure> {
     let common = common_dir(gate, repo);
     let locks_of = || common.as_deref().map(locks_under).unwrap_or_default();
-    let locks_before = locks_of();
+    let locks_before = std::cell::RefCell::new(Vec::new());
     let walled = || {
+        // Read once the permit is held: a lock another git took during the
+        // wait is not this fetch's.
+        locks_before.replace(locks_of());
         let allowed = gate.wall(backstop).ok_or(FetchFailureKind::OutOfTime)?;
         match fetch_process(repo, allowed.limit, &|| interrupt::pending().is_some()) {
             Err(FetchFailureKind::TimedOut(after)) if allowed.shortened => {
@@ -160,7 +162,7 @@ pub fn fetch_origin(gate: &Gate, repo: &Path, backstop: Duration) -> Result<(), 
     )
     .map_err(|kind| {
         let mut locks = locks_of();
-        locks.retain(|lock| !locks_before.contains(lock));
+        locks.retain(|lock| !locks_before.borrow().contains(lock));
         FetchFailure { kind, locks }
     })
 }
@@ -221,14 +223,11 @@ fn classify(asked: Option<Asked>, status: ExitStatus, pending: bool) -> Verdict 
     }
 }
 
-/// Whether `SIGINT` or `SIGTERM` killed the process.
+/// Whether a signal [`interrupt::defer`] records killed the process.
 #[cfg(unix)]
 fn ended_by_a_stop_signal(status: ExitStatus) -> bool {
     use std::os::unix::process::ExitStatusExt;
-    // The numbers POSIX fixes for `kill`.
-    const SIGINT: i32 = 2;
-    const SIGTERM: i32 = 15;
-    matches!(status.signal(), Some(SIGINT | SIGTERM))
+    status.signal().and_then(interrupt::from_number).is_some()
 }
 
 #[cfg(not(unix))]
