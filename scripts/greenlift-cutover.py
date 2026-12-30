@@ -1173,6 +1173,7 @@ def main(argv=None):
     commands.add_parser("run", help="the job itself; launchd starts it")
     commands.add_parser("cancel", help="end an armed job that has changed nothing yet")
     args = parser.parse_args(argv)
+    mac = None
     try:
         mac = mac_from_env()
         if args.command == "arm":
