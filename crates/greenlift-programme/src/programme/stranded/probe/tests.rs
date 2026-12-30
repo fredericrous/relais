@@ -209,6 +209,8 @@ fn run_closing(
         ledger,
         review_dir: &world.root.join("by-tree"),
         netrc: &world.root.join("netrc"),
+        pulls_dir: &world.root.join("pulls-cache"),
+        say: &|_| {},
         now: NOW,
     };
     probe(stub, &inputs).expect("probe")

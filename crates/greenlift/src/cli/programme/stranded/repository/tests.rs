@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use super::*;
 use greenlift_programme::programme::stranded::forge::parse_remote;
 
@@ -112,14 +114,15 @@ fn hold(dir: &Path, primary: Result<Option<Primary>, String>) -> FleetHold {
     FleetHold {
         primary,
         state_dir: dir.to_path_buf(),
+        name: "alpha".into(),
         repo_key: "path-key".into(),
         seen: RefCell::new(BTreeMap::new()),
+        launches: RefCell::new(BTreeMap::new()),
     }
 }
 
 #[test]
 fn a_branch_whose_latest_session_was_fenced_here_is_held_after_the_release() {
-    use greenlift_programme::programme::launch::record;
     let dir = greenlift_core::test_support::short_temp_dir("stranded-fenced");
     let launch = |session: &str, at: i64| record::LaunchRecord {
         version: 1,
@@ -151,6 +154,13 @@ fn a_branch_whose_latest_session_was_fenced_here_is_held_after_the_release() {
     assert_eq!(local.holds("prog/p/t2"), Some(false));
     assert_eq!(local.holds("feature"), Some(false));
     assert!(!local.shared_primary());
+
+    // A programme's records are read once: only a later pass meets this file.
+    let unreadable = launches.join("aa03.launch.json");
+    std::fs::write(&unreadable, "not json").expect("record");
+    assert_eq!(local.holds("prog/p/t3"), Some(false));
+    assert_eq!(hold(&dir, Ok(None)).holds("prog/p/t3"), None);
+    std::fs::remove_file(&unreadable).expect("remove");
 
     // The ticket came back here: its new session's branch is free again.
     record::write(&launches, &launch("aa02", 200)).expect("record");

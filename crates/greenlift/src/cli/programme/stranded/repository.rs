@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -14,13 +14,15 @@ use greenlift::shared_state::{Selection, Shared, SharedState};
 
 use greenlift_programme::programme::claim::{ClaimKey, Store};
 use greenlift_programme::programme::disk_floor;
+use greenlift_programme::programme::drive::programme_dir;
 use greenlift_programme::programme::gitgate::Gate;
+use greenlift_programme::programme::launch::record::{self, ProgrammeLaunches};
 use greenlift_programme::programme::load::{shared_repo_key_at, ticket_closed};
 use greenlift_programme::programme::model::TicketRef;
 use greenlift_programme::programme::orchestrator;
 use greenlift_programme::programme::reap::{Real, RealProbes, Runner};
 use greenlift_programme::programme::stranded::act::Actor;
-use greenlift_programme::programme::stranded::board::{parse_board, BoardBranch, BoardError};
+use greenlift_programme::programme::stranded::board::{run_board, BoardBranch, BoardError};
 use greenlift_programme::programme::stranded::forge::{ForgeError, Operation};
 use greenlift_programme::programme::stranded::ledger::{Ledger, LedgerError, Repository};
 use greenlift_programme::programme::stranded::pass::{self, Hooks, Line, Options, Outcome};
@@ -87,8 +89,7 @@ impl std::error::Error for CommandError {}
 #[derive(Debug)]
 enum ReadError<'a> {
     Fetch(CommandError),
-    Board(CommandError),
-    BoardShape(BoardError),
+    Board(BoardError),
     Probe(ProbeError),
     Forge(&'a ForgeError),
 }
@@ -96,8 +97,8 @@ enum ReadError<'a> {
 impl fmt::Display for ReadError<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Fetch(error) | Self::Board(error) => error.fmt(f),
-            Self::BoardShape(error) => error.fmt(f),
+            Self::Fetch(error) => error.fmt(f),
+            Self::Board(error) => error.fmt(f),
             Self::Probe(error) => error.fmt(f),
             Self::Forge(error) => error.fmt(f),
         }
@@ -107,8 +108,8 @@ impl fmt::Display for ReadError<'_> {
 impl std::error::Error for ReadError<'_> {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Fetch(error) | Self::Board(error) => error.source(),
-            Self::BoardShape(error) => error.source(),
+            Self::Fetch(error) => error.source(),
+            Self::Board(error) => error.source(),
             Self::Probe(error) => error.source(),
             Self::Forge(error) => error.source(),
         }
@@ -151,9 +152,7 @@ fn board(context: &Context, selected: &Selected) -> Result<Vec<BoardBranch>, Rea
     };
     output(selected, ("git", fetch), FETCH_WALL).map_err(ReadError::Fetch)?;
     context.say(&format!("{name}: reading the board"));
-    let args = ["board", "--repo", name, "--since", "14d", "--json"];
-    let printed = output(selected, ("greenbelay", &args), BOARD_WALL).map_err(ReadError::Board)?;
-    parse_board(&printed, &selected.dir).map_err(ReadError::BoardShape)
+    run_board(&selected.dir, BOARD_WALL).map_err(ReadError::Board)
 }
 
 /// Whether a branch's ticket has a live claim; `None` when that cannot be
@@ -210,8 +209,14 @@ struct FleetHold {
     /// is unknown.
     primary: Result<Option<Primary>, String>,
     state_dir: PathBuf,
+    /// What stderr calls the repository.
+    name: String,
     repo_key: String,
     seen: RefCell<BTreeMap<String, Option<bool>>>,
+    /// The launch records of each programme, read once: there are thousands
+    /// of files, and a repository can hold as many branches. `None` when they
+    /// could not be read.
+    launches: RefCell<BTreeMap<String, Option<ProgrammeLaunches>>>,
 }
 
 impl FleetHold {
@@ -241,8 +246,10 @@ impl FleetHold {
         Self {
             primary,
             state_dir: context.state_dir.clone(),
+            name: selected.name.clone(),
             repo_key: selected.repo_key.clone(),
             seen: RefCell::new(BTreeMap::new()),
+            launches: RefCell::new(BTreeMap::new()),
         }
     }
 
@@ -261,7 +268,7 @@ impl FleetHold {
         if let Some(seen) = self.seen.borrow().get(branch) {
             return *seen;
         }
-        let held = match fenced_here(&self.state_dir, &self.repo_key, slug, id) {
+        let held = match self.fenced_here(slug, id) {
             Some(false) => match &self.primary {
                 Ok(None) => Some(false),
                 Err(_) => None,
@@ -272,29 +279,42 @@ impl FleetHold {
         self.seen.borrow_mut().insert(branch.to_string(), held);
         held
     }
-}
 
-/// Whether the latest launch of ticket `id` on this node is a session its
-/// drive fenced (its `fenced-<session>` marker): a later launch here works
-/// the branch again. `None` when that cannot be read.
-fn fenced_here(state_dir: &Path, repo_key: &str, slug: &str, id: &str) -> Option<bool> {
-    use greenlift_programme::programme::launch::record;
-    let launches = record::read_programme(&record::launches_dir(state_dir), repo_key, slug).ok()?;
-    let Some(latest) = launches
-        .records
-        .iter()
-        .rev()
-        .find(|launch| launch.ticket == id)
-    else {
-        // An unreadable record may be this ticket's latest launch.
-        return launches.skipped.is_empty().then_some(false);
-    };
-    let marker = greenlift_programme::programme::drive::programme_dir(state_dir, repo_key, slug)
-        .join(format!("fenced-{}", latest.session));
-    match std::fs::symlink_metadata(&marker) {
-        Ok(_) => Some(true),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(false),
-        Err(_) => None,
+    /// Whether the latest launch of ticket `id` on this node is a session its
+    /// drive fenced (its `fenced-<session>` marker): a later launch here works
+    /// the branch again. `None` when that cannot be read.
+    fn fenced_here(&self, slug: &str, id: &str) -> Option<bool> {
+        let mut read = self.launches.borrow_mut();
+        let launches = read
+            .entry(slug.to_string())
+            .or_insert_with(|| {
+                let dir = record::launches_dir(&self.state_dir);
+                record::read_programme(&dir, &self.repo_key, slug)
+                    .inspect_err(|error| {
+                        eprintln!(
+                            "greenlift: stranded: {}: launch records of {slug}: {error}",
+                            self.name
+                        );
+                    })
+                    .ok()
+            })
+            .as_ref()?;
+        let Some(latest) = launches
+            .records
+            .iter()
+            .rev()
+            .find(|launch| launch.ticket == id)
+        else {
+            // An unreadable record may be this ticket's latest launch.
+            return launches.skipped.is_empty().then_some(false);
+        };
+        let marker = programme_dir(&self.state_dir, &self.repo_key, slug)
+            .join(format!("fenced-{}", latest.session));
+        match std::fs::symlink_metadata(&marker) {
+            Ok(_) => Some(true),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(false),
+            Err(_) => None,
+        }
     }
 }
 
@@ -373,10 +393,9 @@ fn read_again(context: &Context, selected: &Selected, error: &ReadError<'_>) -> 
         ReadError::Forge(error) if error.operation().is_some_and(Operation::is_gh) => {
             format!("(cd {dir} && gh pr list --state all --limit 5)")
         }
-        ReadError::Board(_) | ReadError::BoardShape(_) => format!(
-            "greenbelay board --repo {} --since 14d --json",
-            shell_quote(&selected.name)
-        ),
+        ReadError::Board(_) => {
+            format!("(cd {dir} && GREENBELAY_PLAN_ROOT={dir} greenbelay board --since 14d --json)")
+        }
         ReadError::Probe(_) | ReadError::Forge(_) => context.dry_run_again(&selected.name),
     }
 }
@@ -585,6 +604,16 @@ fn run(
         let gate = Gate::for_open_files();
         let root = selected.dir.parent().unwrap_or(&selected.dir);
         let cause_closed = |cause: &TicketRef| ticket_closed(&gate, root, cause).ok();
+        let pulls_dir = orchestrator::dir(&context.state_dir).join("stranded-pulls");
+        let say = |notice: probe::Notice<'_>| match notice {
+            probe::Notice::ReadingPulls => {
+                context.say(&format!("{}: reading pull requests", selected.name));
+            }
+            // Said whatever `--quiet` says.
+            probe::Notice::PullsCache(note) => {
+                eprintln!("greenlift: stranded: {}: {note}", selected.name);
+            }
+        };
         let inputs = probe::Inputs {
             repo_dir: &selected.dir,
             board: &board,
@@ -594,6 +623,8 @@ fn run(
             ledger: repository,
             review_dir: &review_dir,
             netrc: &netrc,
+            pulls_dir: &pulls_dir,
+            say: &say,
             now: now_unix(),
         };
         probe::probe(&RealProbes, &inputs).map_err(ReadError::Probe)
