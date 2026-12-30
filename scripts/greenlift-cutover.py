@@ -95,12 +95,16 @@ def only_transient(causes):
 
 
 def slot_holders(frame):
-    """The busy lines of `slots --once`."""
+    """What `slots --once` does not show as idle. Only `0 of N running` is:
+    "not counted", "over the cap", an unreadable map and a missing row hold."""
     found = []
-    for line in frame.splitlines():
-        match = re.match(r"(ticket sessions|event runs): (\d+) of \d+ running", line.strip())
-        if match and int(match.group(2)) > 0:
-            found.append(match.group(0))
+    for row in ("ticket sessions", "event runs"):
+        lines = [line.strip() for line in frame.splitlines()
+                 if line.strip().startswith(row + ":")]
+        if not lines:
+            found.append(f"`slots` shows no {row} line")
+        found += [line for line in lines
+                  if not re.fullmatch(row + r": 0 of \d+ running", line)]
     return found
 
 
@@ -235,7 +239,8 @@ class Mac:
     def stop_file(self):
         return self.state() / "orchestrator" / "stop.json"
 
-    def run(self, argv, check=True, timeout=STEP_TIMEOUT_SECS, env=None, cwd=None):
+    def attempt(self, argv, timeout=STEP_TIMEOUT_SECS, env=None, cwd=None):
+        """Run a command whose exit status the caller reads."""
         try:
             done = subprocess.run(
                 [str(a) for a in argv], cwd=cwd or self.home, stdin=subprocess.DEVNULL,
@@ -244,7 +249,12 @@ class Mac:
             )
         except (OSError, subprocess.TimeoutExpired) as error:
             raise Failed(f"{argv[0]} did not run: {error}")
-        if check and done.returncode != 0:
+        return done
+
+    def run(self, argv, **options):
+        """Run a command that must exit 0."""
+        done = self.attempt(argv, **options)
+        if done.returncode != 0:
             tail = (done.stderr or done.stdout).strip()[-600:]
             raise Failed(f"`{' '.join(str(a) for a in argv)}` exited {done.returncode}: {tail}")
         return done
@@ -254,7 +264,7 @@ class Mac:
         return self.bin / "relais"
 
     def doctor(self, binary, env=None):
-        return doctor_findings(self.run([binary, "doctor", "--json"], check=False, env=env).stdout)
+        return doctor_findings(self.attempt([binary, "doctor", "--json"], env=env).stdout)
 
     def version(self, binary):
         return parse_version(self.run([binary, "--version"]).stdout)
@@ -291,9 +301,13 @@ class Mac:
             try:
                 pid = int((orchestrator / f"{name}.pid").read_text().split()[0])
                 os.kill(pid, 0)
-            except (OSError, ValueError, IndexError):
+            except (FileNotFoundError, ProcessLookupError):  # no pass, or it has ended
                 continue
-            command = [c for p, _, s, c in self.processes() if p == pid and not s.startswith("Z")]
+            except (OSError, ValueError, IndexError) as error:
+                found.append(f"{name}.pid cannot be read ({error})")
+                continue
+            command = [text for row_pid, _, state, text in self.processes()
+                       if row_pid == pid and not state.startswith("Z")]
             if command and name in command[0]:
                 found.append(f"{name} pass (pid {pid})")
         lock = orchestrator / "reap.lock"
@@ -307,7 +321,7 @@ class Mac:
         return found
 
     def dry_run(self):
-        done = self.run([self.new_bin, "migrate", "--dry-run"], check=False)
+        done = self.attempt([self.new_bin, "migrate", "--dry-run"])
         causes = refusals(done.stderr)
         # Fail closed: an answer this cannot read never counts as drained.
         if done.returncode not in (0, 3) or (done.returncode == 3 and not causes):
@@ -424,8 +438,23 @@ class Job:
                 pass
         return pids
 
-    def freeze(self, binary, end_overdue=False):
+    def freeze(self, binary):
         """Stop the tick loop, let its running tick end, stop the coordinator."""
+        self.quiesce(binary, self.refuse_overdue)
+
+    def freeze_for_revert(self, binary):
+        """As `freeze`, with the stop in force: a hung tick is ended."""
+        self.quiesce(binary, self.end_ticks)
+
+    def refuse_overdue(self, _ticks):
+        raise Failed("the running tick did not end")
+
+    def end_ticks(self, ticks):
+        for pid in ticks:
+            self.end_group(pid)
+        self.note(f"ended the hung tick {ticks}")
+
+    def quiesce(self, binary, on_overdue):
         self.watch_over()
         pids = set(self.signal_loop(signal.SIGSTOP))
         deadline = time.time() + float(
@@ -437,17 +466,12 @@ class Job:
                 break
             self.checkpoint()
             if time.time() >= deadline:
-                if not end_overdue:
-                    raise Failed("the running tick did not end")
-                # Reverting, with the stop in force: a hung tick is ended.
-                for pid in ticks:
-                    self.end_group(pid)
-                self.note(f"ended the hung tick {ticks}")
+                on_overdue(ticks)
                 break
             time.sleep(min(self.poll, 2))
         socket = self.mac.state() / ("relais.sock" if not self.mac.migrated() else "greenlift.sock")
         if socket.exists():
-            self.mac.run([binary, "coordinator", "stop"], check=False)
+            self.mac.attempt([binary, "coordinator", "stop"])
         self.note(f"tick loop frozen ({len(pids)} process(es)), coordinator stopped")
 
     @staticmethod
@@ -491,7 +515,7 @@ class Job:
     def holders_of(self, directory):
         if not directory.is_dir():
             return []
-        done = self.mac.run(["lsof", "-t", "+D", directory], check=False)
+        done = self.mac.attempt(["lsof", "-t", "+D", directory])
         # lsof exits 1 both for "nothing open" and for an error: an error says so.
         errors = [line for line in done.stderr.splitlines()
                   if line.strip() and "WARNING" not in line
@@ -546,7 +570,7 @@ class Job:
                 self.note(f"refused, draining again: {'; '.join(causes)}"[:900])
                 return False
             raise Failed(f"`migrate --dry-run` refused: {'; '.join(causes)}")
-        done = self.mac.run([self.mac.new_bin, "migrate"], check=False)
+        done = self.mac.attempt([self.mac.new_bin, "migrate"])
         if done.returncode == 3 and only_transient(refusals(done.stderr)):
             return False
         if done.returncode != 0:
@@ -587,8 +611,8 @@ class Job:
         # A job killed inside the install leaves this mark with no hash after it.
         self.record["settings_write"] = "started"
         self.save()
-        done = mac.run([mac.bin / "greenlift", "install", "--claude", "--hooks", "--user",
-                        "--write"], check=False, cwd=mac.staged)
+        done = mac.attempt([mac.bin / "greenlift", "install", "--claude", "--hooks", "--user",
+                        "--write"], cwd=mac.staged)
         self.record["settings_after"] = self.settings_digest()
         self.save()
         if done.returncode not in (0, 13):
@@ -662,7 +686,7 @@ class Job:
         mac = self.mac
         deadline = time.time() + REVERT_WINDOW_SECS
         while True:
-            done = mac.run([mac.new_bin, "migrate", "--revert", "--dry-run"], check=False)
+            done = mac.attempt([mac.new_bin, "migrate", "--revert", "--dry-run"])
             if done.returncode == 0:
                 return
             causes = refusals(done.stderr)
@@ -672,7 +696,7 @@ class Job:
             self.checkpoint()
             self.thaw()
             time.sleep(self.poll)
-            self.freeze(mac.new_bin, end_overdue=True)
+            self.freeze_for_revert(mac.new_bin)
 
     def old_binary_back(self):
         mac, link = self.mac, self.record.get("link")
@@ -692,7 +716,7 @@ class Job:
     def revert(self):
         self.enter("revert")
         mac = self.mac
-        self.freeze(mac.new_bin if mac.migrated() else mac.old(), end_overdue=True)
+        self.freeze_for_revert(mac.new_bin if mac.migrated() else mac.old())
         settings = mac.claude / "settings.json"
         saved_settings = mac.saved_settings
         swapped = self.record.get("swapped")
@@ -725,12 +749,12 @@ class Job:
             self.note("migrate reverted")
         if swapped:
             # `claude`, not greenlift, which would write its state again.
-            mac.run(["claude", "plugin", "uninstall", "greenlift@greenlift-local"], check=False)
-            mac.run(["claude", "plugin", "marketplace", "remove", "greenlift-local"], check=False)
+            mac.attempt(["claude", "plugin", "uninstall", "greenlift@greenlift-local"])
+            mac.attempt(["claude", "plugin", "marketplace", "remove", "greenlift-local"])
             for agent in (mac.claude / "agents").glob("greenlift-*.md"):
                 agent.unlink()
-            done = mac.run([mac.old(), "install", "--claude", "--user", "--write"], check=False,
-                           cwd=mac.staged)
+            done = mac.attempt([mac.old(), "install", "--claude", "--user", "--write"],
+                               cwd=mac.staged)
             if done.returncode not in (0, 13):
                 raise Failed(f"the old plugin's install exited {done.returncode}: "
                              f"{done.stderr.strip()[-600:]}")
@@ -807,6 +831,7 @@ class Job:
             self.thaw()
             self.check_wall(["`migrate` still refuses; see the log"])
             self.record["phase"] = "drain"
+            self.save()  # `cancel` and a restart read the phase from the receipt
             time.sleep(self.poll)
         self.swap()
         self.verify()
@@ -833,7 +858,8 @@ class Job:
             "start_failed": ("switched, but the orchestrator did not start",
                              f"{mac.bin}/greenlift orchestrator start"),
             "revert_failed": ("the revert failed: the orchestrator stays stopped",
-                              f"{mac.new_bin} migrate --revert --dry-run"),
+                              f"{mac.new_bin} migrate --revert --dry-run" if mac.journal.exists()
+                              else f"{mac.old()} orchestrator start"),
         }[outcome]
         if outcome == "revert_failed":
             moved = ", ".join(target for _, target in self.record.get("moved", [])) or "nothing"
@@ -970,14 +996,15 @@ def stage(mac, version, source):
     else:
         mac.run(["gh", "release", "download", f"v{version}", "-R", RELEASE_REPO,
                  "-p", archive, "-p", "SHA256SUMS", "-D", download])
-    sums = dict(reversed(line.split(None, 1)) for line in
-                (download / "SHA256SUMS").read_text().splitlines() if line.strip())
-    sums = {name.lstrip("*").strip(): checksum for name, checksum in sums.items()}
+    rows = (line.split() for line in (download / "SHA256SUMS").read_text().splitlines())
+    sums = {row[1].lstrip("*"): row[0] for row in rows if len(row) == 2}
     digest = hashlib.sha256((download / archive).read_bytes()).hexdigest()
     if sums.get(archive) != digest:
         raise Failed(f"{archive} does not match SHA256SUMS")
     with tarfile.open(download / archive) as tar:
         member = tar.extractfile(f"{name}/greenlift")
+        if member is None:
+            raise Failed(f"{archive} holds no greenlift binary")
         write_atomic(mac.new_bin, member.read(), 0o755)
     if mac.version(mac.new_bin) != version:
         raise Failed(f"the staged binary does not read version {version}")
@@ -1012,7 +1039,7 @@ def load_agent(mac, plist):
     try:
         mac.plist.parent.mkdir(parents=True, exist_ok=True)
         write_atomic(mac.plist, plist, 0o644)
-        mac.run(unload, check=False)
+        mac.attempt(unload)
         mac.run([launchctl, "bootstrap", f"gui/{os.getuid()}", mac.plist])
     except BaseException:  # Ctrl-C too: a loaded or login-loaded job would switch
         # The files first: `bootout` can itself fail, and works by label.
@@ -1026,8 +1053,8 @@ def load_agent(mac, plist):
 def unload_abandoned(mac, launchctl, unload):
     """Boot the abandoned job out, and say so when launchd may still hold it."""
     try:
-        mac.run(unload, check=False)  # exits non-zero when nothing was loaded
-        loaded = mac.run([launchctl, "print", unload[-1]], check=False).returncode == 0
+        mac.attempt(unload)  # exits non-zero when nothing was loaded
+        loaded = mac.attempt([launchctl, "print", unload[-1]]).returncode == 0
     except Failed as failure:
         say(str(failure))
         loaded = True
@@ -1040,7 +1067,10 @@ def lift_abandoned_stop(mac):
     try:
         record = json.loads(mac.receipt.read_text())
         ours = record.get("own_stop") and is_our_stop(mac.stop_file().read_text())
-    except (OSError, ValueError):
+    except FileNotFoundError:  # the job never started, or stopped nothing
+        return
+    except (OSError, ValueError) as error:
+        say(f"cannot tell whether the job stopped the orchestrator: {error}")
         return
     if ours:
         try:

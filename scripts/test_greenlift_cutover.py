@@ -50,6 +50,14 @@ class Readings(unittest.TestCase):
         frame = "relais slots\nevent runs: 0 of 5 running\nticket sessions: 3 of 5 running\n"
         self.assertEqual(cutover.slot_holders(frame), ["ticket sessions: 3 of 5 running"])
 
+    def test_only_an_idle_slot_line_lets_the_drain_pass(self):
+        idle = "event runs: 0 of 5 running\nticket sessions: 0 of 5 running\n"
+        self.assertEqual(cutover.slot_holders(idle), [])
+        for busy in ("event runs: 0 of 5 (1 map unreadable)", "ticket sessions: 6 of 5, over the cap",
+                     "ticket sessions: not counted"):
+            self.assertIn(busy, cutover.slot_holders(idle + busy), busy)
+        self.assertEqual(len(cutover.slot_holders("relais slots")), 2)
+
     def test_only_the_jobs_own_reason_is_its_stop(self):
         self.assertTrue(cutover.is_our_stop(json.dumps({"reason": cutover.REASON})))
         self.assertFalse(cutover.is_our_stop(json.dumps({"reason": "lunch"})))
@@ -153,7 +161,7 @@ class Ends(unittest.TestCase):
         job = self.job("revert", restore_settings=False)
         lifted = []
         job.lift = lifted.append
-        job.freeze = lambda *_args, **_kwargs: None
+        job.freeze_for_revert = lambda _binary: None
         job.mac.migrated = lambda: False
         aside = job.mac.home / "aside"
         aside.write_text("x")
@@ -170,14 +178,14 @@ class Ends(unittest.TestCase):
 
         def interrupted(argv, **_kwargs):
             if "bootstrap" in argv:
-                mac.run = unload_fails
+                mac.attempt = unload_fails
                 raise KeyboardInterrupt
 
         def unload_fails(argv, **_kwargs):
             raise KeyboardInterrupt  # pressed again, inside the cleanup
 
 
-        mac.run = interrupted
+        mac.run, mac.attempt = interrupted, lambda _argv: None
         with self.assertRaises(KeyboardInterrupt):
             cutover.load_agent(mac, b"plist")
         self.assertFalse(mac.plist.exists() or (mac.dir / "job.json").exists())
@@ -191,7 +199,7 @@ class Ends(unittest.TestCase):
         def fails(argv, **_kwargs):
             raise cutover.Failed("no launchd here")
 
-        mac.run = fails
+        mac.run = mac.attempt = fails
         said = io.StringIO()
         with contextlib.redirect_stderr(said):
             cutover.unload_abandoned(mac, "launchctl", ["launchctl", "bootout", "gui/1/x"])
