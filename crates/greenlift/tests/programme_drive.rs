@@ -6467,8 +6467,15 @@ fn a_second_sigint_in_the_grace_kills_a_git_that_ignores_sigterm() {
     held.signal(libc::SIGINT);
     std::thread::sleep(Duration::from_millis(100));
     held.signal(libc::SIGINT);
+    let second = Instant::now();
     let code = held.exit_code(Duration::from_secs(10));
     assert_eq!(code, Some(130), "{}", held.said());
+    // At once: well inside the 1 s grace a first signal alone would wait out.
+    assert!(
+        second.elapsed() < Duration::from_millis(700),
+        "{:?}",
+        second.elapsed()
+    );
     let alive = |pid: i32| {
         // SAFETY: signal 0 only probes for the process.
         unsafe { libc::kill(pid, 0) == 0 }

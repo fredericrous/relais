@@ -2936,8 +2936,9 @@ pub mod interrupt {
     static ASKED: AtomicBool = AtomicBool::new(false);
     /// The signal number last recorded; 0 is none.
     static RECORDED: AtomicI32 = AtomicI32::new(0);
-    /// How many signals [`defer`]'s handlers recorded since it was called.
-    static COUNT: AtomicU32 = AtomicU32::new(0);
+    /// How many `SIGINT` and `SIGTERM` [`defer`]'s handlers recorded since it
+    /// was called.
+    static COUNT: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
     /// How many [`reading`] guards are alive: a second signal then ends the
     /// read at once instead of this process.
     static READS: AtomicU32 = AtomicU32::new(0);
@@ -2952,7 +2953,7 @@ pub mod interrupt {
     }
 
     /// Records `SIGINT` and `SIGTERM` from now on instead of dying of them. A
-    /// second signal, of either kind, kills this process as usual unless a
+    /// second signal of the same kind kills this process as usual unless a
     /// [`reading`] guard is alive: then it is only recorded, and the read ends
     /// its child at once ([`second_asked`]), so a child step in its own process
     /// group, which a signal does not reach, never outlives it. A signal the
@@ -2982,7 +2983,7 @@ pub mod interrupt {
     /// Whether a second signal came since [`defer`]: a read that was asked to
     /// end its child politely ends it by force instead.
     pub fn second_asked() -> bool {
-        COUNT.load(Ordering::SeqCst) >= 2
+        COUNT.iter().any(|seen| seen.load(Ordering::SeqCst) >= 2)
     }
 
     /// Held while a read supervises a child: a second signal then does not
@@ -3019,11 +3020,12 @@ pub mod interrupt {
         use std::sync::atomic::AtomicBool;
 
         /// Set once the handlers are installed: a second `defer` must not
-        /// re-arm a handler a first signal already reset.
+        /// install the handlers again.
         static DEFERRED: AtomicBool = AtomicBool::new(false);
 
         extern "C" fn record(signal: libc::c_int) {
-            let before = COUNT.fetch_add(1, Ordering::SeqCst);
+            let slot = usize::from(signal == libc::SIGTERM);
+            let before = COUNT[slot].fetch_add(1, Ordering::SeqCst);
             RECORDED.store(signal, Ordering::SeqCst);
             ASKED.store(true, Ordering::SeqCst);
             if before >= 1 && READS.load(Ordering::SeqCst) == 0 {
@@ -3040,9 +3042,14 @@ pub mod interrupt {
             if DEFERRED.load(Ordering::SeqCst) {
                 return Ok(());
             }
+            // Before the handlers exist, so no signal's count is lost.
+            for seen in &COUNT {
+                seen.store(0, Ordering::SeqCst);
+            }
             for signal in [libc::SIGINT, libc::SIGTERM] {
                 // SAFETY: a zeroed sigaction is a valid starting value; the
-                // handler only stores an atomic, which is async-signal-safe.
+                // handler only touches atomics, and `signal` and `raise`, which are
+                // async-signal-safe.
                 // `previous` is read only after `sigaction` filled it.
                 unsafe {
                     let mut previous: libc::sigaction = std::mem::zeroed();
@@ -3065,7 +3072,6 @@ pub mod interrupt {
                     }
                 }
             }
-            COUNT.store(0, Ordering::SeqCst);
             DEFERRED.store(true, Ordering::SeqCst);
             Ok(())
         }

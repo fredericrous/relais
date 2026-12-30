@@ -27,14 +27,14 @@ none: no script or service; the signal handler of `procs::interrupt` changes.
 ## Behaviour
 
 - `interrupt::defer` keeps its handler armed (no `SA_RESETHAND`) and counts
-  signals. A second signal kills the process as before (default action, raised
+  each of SIGINT and SIGTERM. A second signal of the same kind kills the process as before (default action, raised
   again) unless a `reading()` guard is alive; then it is only counted.
 - `run_read_with_timeout` holds that guard; `terminate_and_wait` ends its grace
   when `second_asked()`, so the SIGKILL of the group follows at once.
 
 ## Phases
 
-- [ ] Phase 1 — handler, guard, grace, test, change note:
+- [x] Phase 1 — handler, guard, grace, test, change note:
   `crates/greenlift-core/src/procs.rs`,
   `crates/greenlift/tests/programme_drive.rs`,
   `changes/second-interrupt-kills-the-read.md`
@@ -45,3 +45,12 @@ none: no script or service; the signal handler of `procs::interrupt` changes.
   ignores SIGTERM; two SIGINTs 100 ms apart → on the unchanged code the hung
   `git` is still running after the drive exits; after, none is.
 - The existing signalled-tick and drive tests still pass.
+
+## Outcome
+
+Observed: on the unchanged `procs.rs` the new test failed (the hung `git`
+survived or the tick was cut before the kill); with the change it passes, with
+`sig` tests of `programme_drive`, the `procs` tests of greenlift-core and
+clippy green. Implementation review: approve-with-changes; applied: count
+before arming, per-signal counts, an "at once" bound in the test, comments.
+Not added: a subprocess test of the re-raise branch (leftover).
