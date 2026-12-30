@@ -1,0 +1,17 @@
+greengate-provenance-v1
+commit 4a7423dbe8714db7d8240ddfaf64e9fcc7a7c729
+tree 33f3cdcafec4bea3515f1857ba803c03593c60e0
+canon 977f6c66ebb929f9c8a1f26641b118848af3650c
+patch 158b0e096588580bea9302495ae6b40845a50fde
+plan docs/plans/2026-12-30-lease-fence-says-its-errors.md 8e9e689cba46834996853599acfe8477471d68e64b8b77a9d370b1d9e346f5d8
+review reviewed 8a60ee0b5dff8acf5d74bf168740059a2cb02d4d521a075f856a8ff6ce3cf00e
+code-review lang:typescript reviewed 8a60ee0b5dff8acf5d74bf168740059a2cb02d4d521a075f856a8ff6ce3cf00e
+preview not-required
+producer greenbelay 6.39.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAsWr/xso7Ksp7qLG4r6UYwrr9DVdeMKusP6Ui+lF8nY
+JXpL+l02LKlqZZjXhPL8RfptwRvYO1duZqrdFcZJLXCA==
+-----END SSH SIGNATURE-----
