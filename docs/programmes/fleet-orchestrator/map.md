@@ -280,6 +280,8 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
 
 2026-12-30: folded dusty-anvil (PR #1700, closed; the ticket on origin/main reads closed). Filed oaken-ranch (a tick on unmigrated state sees no claims, `afk`) here, and in follow-ups merry-seal (macos-15-intel probe test red since 977b91e), topaz-foal (no feature file for paths.rs) and agile-stork (migrate --dry-run with a stopped orchestrator), all `afk`. The size-tree warning is already gifted-plum, reused. Nothing in Not yet specified or Out of scope changed.
 
+2026-12-30: folded old-gopher (greenlift PR #1702, merged as 30bcf0b7c8; the ticket on origin/main reads closed). The laptop's tick is the herdr-pane loop `~/.local/bin/relais-tick-loop`, not launchd, and the Notes now say so. Held for the person: [dulcet-dome](dulcet-dome-set-tick-pane-in-this-mac-s-machine-toml.md) (`tick = "pane"` in this Mac's `machine.toml`, so `relais install --watcher` refuses; `hitl`, since that file holds the trust grants). Nothing in Not yet specified or Out of scope changed.
+
 ## Not yet specified
 
 - The cluster as a second target was charted on 2026-12-17, at the person's
