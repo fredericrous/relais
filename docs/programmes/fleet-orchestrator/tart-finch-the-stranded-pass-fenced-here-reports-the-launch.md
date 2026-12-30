@@ -33,9 +33,10 @@ The change lands with a test or check that fails without it.
   alone (follow-ups `olive-reef`); attempt 2 was cut by the run's budget. The
   1800 s limit is follow-ups `great-cougar`. fmt, clippy, the module gates and
   the plugin tests passed.
-- Not done: the check that the new tests fail without the change, the
-  implementation review with the profiles backend, lang:rust and unix, the
-  plan's Outcome, this ticket's Resolution, the pull request.
+- Done since: the new tests fail without the change; the implementation review
+  and its profiles ran (the plan's Implementation review section).
+- Not done: a full `cargo test` pass, this ticket's Resolution, the plan's
+  `status: done`, the pull request.
 - Next: on this branch, one relais run of `kind = "verify"` with
   `candidate = { run = "run-663d21eef0dfd-14089" }`, best while the host is
   quiet; then the list above, `amont land` and the merge.

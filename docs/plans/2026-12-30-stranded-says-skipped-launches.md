@@ -92,4 +92,23 @@ other callers.
 
 - relais: backend, lang:rust, unix (tui left out: three stderr lines, no screen)
 
+## Implementation review
+
+- implementation-review (opus): approve-with-changes, 94k, 37 s. Fixed: results recorded below, the Handoff brought up to date.
+- `deliberate:` the directory and marker lines also end with what waits (round 2 tui#1).
+- backend approve (61k, 41 s); unix approve (52k, 27 s).
+- lang:rust approve (49k, 30 s): 1 low, a clone before the set lookup, `deliberate:` a few short strings per pass.
+
+## Outcome
+
+Implemented, not accepted by relais: run `run-663d21eef0dfd-14089` ended
+`budget_exhausted`, so the status stays active.
+
+- `cargo test -p greenlift --test programme_stranded`: 12 passed, 0 failed.
+- `cargo test -p greenlift --bin greenlift stranded`: 19 passed, 0 failed.
+- `fenced_here` returning no lines, answers kept: the two binary tests and the
+  two unit tests fail (exit 101 each), no other; restored.
+- fmt and clippy: stamped by the run on this candidate.
+- The full `cargo test` has no complete pass on this candidate.
+
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=efe9cdb670e2 -->
