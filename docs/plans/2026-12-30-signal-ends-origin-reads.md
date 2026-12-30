@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/primal-kelp-the-ship-step-and-a-live-pass-read-origin-throug
 repos: [relais]
 adrs: []
@@ -181,6 +181,8 @@ candidate was applied and verified by hand. Observed:
   `read_code` unit test passed.
 - The ignored-SIGTERM test allows 10 s, not the 2 s of Verification: a loaded
   host needs the room, and the child sleeps 30 s.
-- Not run: `make check` and the full suite.
+- After the rebase onto `05121aadc0` (one conflict, two test blocks appended at
+  the end of `programme_drive.rs`, both kept), `make check` exits 0 with
+  greenspotter 0.24.0, the pinned version.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=7111c4274df9 -->

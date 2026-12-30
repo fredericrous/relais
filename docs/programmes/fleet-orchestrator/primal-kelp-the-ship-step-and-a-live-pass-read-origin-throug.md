@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenlift"]
 +++
@@ -10,22 +10,6 @@ repos = ["greenlift"]
 ## Question
 
 Three reads still use the non-cancellable runner and wait out their time limits on a Ctrl-C: the ship step's `Forge::open` (`git remote get-url origin`, then the pull request read, `drive/ship.rs:216`), a live pass's `fetch origin`, and a live pass's `ls-remote origin`. Move them to the cancellable runner and test each with a signal (found by elated-stream, PR #1657).
-
-## Handoff
-
-2026-12-30: held because relais run `run-663d5bdce21b5-10474` ended
-`budget_exhausted` (its hour ran out in the full suite on a busy host; no check
-was red). Its candidate is committed on this branch, and the Resolution below
-is ready.
-
-- Done: the plan and its panel, the code, the targeted tests and the mutations
-  (the plan's Outcome).
-- The implementation review and its four profiles ran once; their findings are
-  fixed or named in the plan.
-- Next, in order: rebase on `origin/main`; `make check` (the full suite has not
-  finished once on this tree); a Delta of the reviews; set the plan `done`, set
-  this ticket `closed` and remove this section; `amont land`, open the pull
-  request, merge on green.
 
 ## Resolution
 
