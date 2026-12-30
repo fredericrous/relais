@@ -1,4 +1,4 @@
-use super::super::gitgate::{Gate, OriginAsk};
+use super::super::gitgate::{Ceiling, Gate, OriginAsk};
 use super::super::merge_driver::shell_quote;
 use super::super::model::MAP_FILE;
 use super::super::par::par_map;
@@ -222,7 +222,7 @@ fn ask_origin(
     // origin of a repository around it.
     let args = ["--git-dir=.git", "remote", "get-url", "origin"];
     let cut_short = std::cell::Cell::new(false);
-    let output = run_git_refusable(gate, checkout, |wall| {
+    let output = run_git_refusable(gate, Ceiling::Origin, checkout, |wall| {
         let Some(read) = gate.origin_read(key) else {
             return Ok(Started::Refused);
         };
@@ -855,6 +855,67 @@ mod tests {
 
     fn paths(names: &[&str]) -> Vec<PathBuf> {
         names.iter().map(PathBuf::from).collect()
+    }
+
+    /// A read that hangs holds one permit; a healthy one is read beside it on
+    /// a gate whose core limit is that one permit.
+    #[test]
+    fn a_held_origin_read_holds_no_other_back() {
+        use super::super::super::gitgate::tests::OnSpawn;
+        use std::sync::mpsc::{channel, Receiver};
+        use std::sync::{Arc, Mutex, PoisonError};
+
+        let scratch = greenlift_core::test_support::short_temp_dir("origin-ceiling");
+        let checkout = |name: &str| {
+            let path = scratch.join(name);
+            std::fs::create_dir_all(&path).expect("dir");
+            let url = format!("https://example.invalid/{name}.git");
+            for args in [&["init", "-q"][..], &["remote", "add", "origin", &url]] {
+                let mut git = greenlift_core::git::git_command(&path);
+                assert!(git.args(args).status().expect("git").success(), "{args:?}");
+            }
+            path
+        };
+        let (held, healthy) = (checkout("held"), checkout("healthy"));
+        let bound = Duration::from_secs(20);
+
+        for budgeted in [false, true] {
+            let (started, has_started) = channel::<()>();
+            let (release, released) = channel::<()>();
+            let released: Mutex<Receiver<()>> = Mutex::new(released);
+            let mut gate = Gate::new(1);
+            gate.set_origin_limit(2);
+            gate.on_spawn = Some(OnSpawn(Arc::new(move |repo: &Path, _: &[&str]| {
+                if repo.ends_with("held") {
+                    started.send(()).expect("the test listens");
+                    let released = released.lock().unwrap_or_else(PoisonError::into_inner);
+                    released
+                        .recv_timeout(3 * bound)
+                        .expect("the test releases the held read");
+                }
+                Ok(None)
+            })));
+            let gate = if budgeted {
+                gate.budgeted(3 * bound)
+            } else {
+                gate
+            };
+
+            let (read, was_read) = channel();
+            let first = std::thread::scope(|scope| {
+                scope.spawn(|| origin_url(&gate, &held));
+                has_started.recv_timeout(bound).expect("the held read");
+                scope.spawn(|| read.send(origin_url(&gate, &healthy)));
+                let first = was_read.recv_timeout(bound);
+                release.send(()).expect("the held read listens");
+                first
+            });
+            assert_eq!(
+                first.expect("the healthy read waited for the held one"),
+                Some("https://example.invalid/healthy.git".to_string()),
+                "budgeted: {budgeted}"
+            );
+        }
     }
 
     #[test]

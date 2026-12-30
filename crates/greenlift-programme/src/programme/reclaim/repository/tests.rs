@@ -1,3 +1,4 @@
+use crate::programme::par::PARALLEL;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -970,7 +971,11 @@ fn an_entry_survives_a_removal_that_is_refused() {
     assert_eq!(
         world
             .repos()
-            .refresh(&|path| origin_of(&Real, path), std::slice::from_ref(&alpha))
+            .refresh(
+                &|path| origin_of(&Real, path),
+                std::slice::from_ref(&alpha),
+                PARALLEL
+            )
             .expect("refresh"),
         Listing::Written
     );

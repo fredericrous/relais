@@ -1,3 +1,4 @@
+use crate::programme::par::PARALLEL;
 use std::path::{Path, PathBuf};
 
 use greenlift_core::disk::{DiskProbe, Volume};
@@ -89,7 +90,11 @@ impl World {
         let alpha = self.alpha();
         assert_eq!(
             self.repos
-                .refresh(&|path| origin_of(&Real, path), std::slice::from_ref(&alpha))
+                .refresh(
+                    &|path| origin_of(&Real, path),
+                    std::slice::from_ref(&alpha),
+                    PARALLEL
+                )
                 .expect("refresh"),
             Listing::Written
         );
@@ -124,7 +129,7 @@ fn a_checkout_is_listed_with_its_origin() {
     assert_eq!(
         world
             .repos
-            .refresh(&|path| origin_of(&Real, path), &[world.alpha()])
+            .refresh(&|path| origin_of(&Real, path), &[world.alpha()], PARALLEL)
             .expect("refresh"),
         Listing::Written
     );
@@ -147,7 +152,11 @@ fn a_changed_origin_is_listed_again() {
     assert_eq!(
         world
             .repos
-            .refresh(&|path| origin_of(&Real, path), std::slice::from_ref(&alpha))
+            .refresh(
+                &|path| origin_of(&Real, path),
+                std::slice::from_ref(&alpha),
+                PARALLEL
+            )
             .expect("refresh"),
         Listing::Written
     );
@@ -163,7 +172,11 @@ fn a_changed_origin_is_listed_again() {
     assert_eq!(
         world
             .repos
-            .refresh(&|path| origin_of(&Real, path), std::slice::from_ref(&alpha))
+            .refresh(
+                &|path| origin_of(&Real, path),
+                std::slice::from_ref(&alpha),
+                PARALLEL
+            )
             .expect("refresh"),
         Listing::Written
     );
@@ -180,7 +193,11 @@ fn a_checkout_left_unread_keeps_its_entry() {
     assert_eq!(
         world
             .repos
-            .refresh(&|path| origin_of(&Real, path), std::slice::from_ref(&alpha))
+            .refresh(
+                &|path| origin_of(&Real, path),
+                std::slice::from_ref(&alpha),
+                PARALLEL
+            )
             .expect("refresh"),
         Listing::Written
     );
@@ -188,7 +205,7 @@ fn a_checkout_left_unread_keeps_its_entry() {
     assert_eq!(
         world
             .repos
-            .refresh(&|_| None, std::slice::from_ref(&alpha))
+            .refresh(&|_| None, std::slice::from_ref(&alpha), PARALLEL)
             .expect("refresh"),
         Listing::Written
     );
@@ -203,7 +220,7 @@ fn a_symlink_to_a_checkout_is_not_listed() {
     assert_eq!(
         world
             .repos
-            .refresh(&|path| origin_of(&Real, path), &[link])
+            .refresh(&|path| origin_of(&Real, path), &[link], PARALLEL)
             .expect("refresh"),
         Listing::Written
     );
@@ -219,7 +236,7 @@ fn a_list_that_is_not_understood_is_never_overwritten() {
         assert!(world.repos.read().is_err());
         assert!(world
             .repos
-            .refresh(&|path| origin_of(&Real, path), &[world.alpha()])
+            .refresh(&|path| origin_of(&Real, path), &[world.alpha()], PARALLEL)
             .is_err());
         assert!(world.repos.update(|repos| repos.clear()).is_err());
         assert_eq!(
@@ -441,7 +458,11 @@ fn a_removal_killed_before_the_record_is_undone() {
     assert_eq!(
         world
             .repos
-            .refresh(&|path| origin_of(&Real, path), std::slice::from_ref(&alpha))
+            .refresh(
+                &|path| origin_of(&Real, path),
+                std::slice::from_ref(&alpha),
+                PARALLEL
+            )
             .expect("refresh"),
         Listing::Written
     );
@@ -540,7 +561,7 @@ fn a_removal_recorded_during_a_refresh_stands() {
     assert_eq!(
         world
             .repos
-            .refresh(&|path| origin_of(&Real, path), &[world.alpha()])
+            .refresh(&|path| origin_of(&Real, path), &[world.alpha()], PARALLEL)
             .expect("refresh"),
         Listing::Written
     );
@@ -648,7 +669,11 @@ fn a_checkout_cloned_by_hand_gets_what_was_saved_of_it() {
     assert_eq!(
         world
             .repos
-            .refresh(&|path| origin_of(&Real, path), std::slice::from_ref(&alpha))
+            .refresh(
+                &|path| origin_of(&Real, path),
+                std::slice::from_ref(&alpha),
+                PARALLEL
+            )
             .expect("refresh"),
         Listing::Written
     );

@@ -1,4 +1,4 @@
-use super::super::gitgate::{Gate, ReadKey};
+use super::super::gitgate::{Ceiling, Gate, ReadKey};
 use super::super::model::MAP_FILE;
 use super::{programme_path, read_error, ProgrammeError, GIT_TIMEOUT};
 use greenlift_core::procs::{Captured, Ended, ProcessEnd, RunError};
@@ -435,7 +435,8 @@ pub(super) fn run_git_ended(
     repo: &Path,
     mut run: impl FnMut(Duration) -> Result<ProcessEnd, RunError>,
 ) -> Result<ProcessEnd, ProgrammeError> {
-    match run_git_refusable(gate, repo, |wall| run(wall).map(Started::Ran))? {
+    let ran = run_git_refusable(gate, Ceiling::Git, repo, |wall| run(wall).map(Started::Ran))?;
+    match ran {
         Some(output) => Ok(output),
         // `run` above never refuses.
         None => Err(ProgrammeError::Git {
@@ -456,9 +457,10 @@ pub(super) enum Started {
 }
 
 /// [`run_git_ended`] for a run that may refuse to start under its permit,
-/// which answers `None`.
+/// which answers `None`; the permit is counted against `ceiling`.
 pub(super) fn run_git_refusable(
     gate: &Gate,
+    ceiling: Ceiling,
     repo: &Path,
     mut run: impl FnMut(Duration) -> Result<Started, RunError>,
 ) -> Result<Option<ProcessEnd>, ProgrammeError> {
@@ -490,17 +492,18 @@ pub(super) fn run_git_refusable(
     };
     let out_of_files =
         |why: &Unanswered| matches!(why, Unanswered::Failed(error) if run_out_of_files(error));
-    gate.run(walled, out_of_files).map_err(|why| match why {
-        Unanswered::Cut => ProgrammeError::OutOfTime {
-            repo: repo.to_path_buf(),
-            command: None,
-        },
-        Unanswered::Interrupted => ProgrammeError::Interrupted {
-            repo: repo.to_path_buf(),
-            command: None,
-        },
-        Unanswered::Failed(error) => run_failed(repo, &error),
-    })
+    gate.run_within(ceiling, walled, out_of_files)
+        .map_err(|why| match why {
+            Unanswered::Cut => ProgrammeError::OutOfTime {
+                repo: repo.to_path_buf(),
+                command: None,
+            },
+            Unanswered::Interrupted => ProgrammeError::Interrupted {
+                repo: repo.to_path_buf(),
+                command: None,
+            },
+            Unanswered::Failed(error) => run_failed(repo, &error),
+        })
 }
 
 /// Why a gated git run has no [`ProcessEnd`].

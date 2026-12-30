@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenlift"]
 +++
@@ -28,3 +28,15 @@ counting a hung read against the others, so every checkout is reached?
 
 A merged change with a test: eight or more hung plain checkouts sorting first, plus a
 healthy unlisted checkout after them, and one drive pass lists the healthy one.
+
+## Resolution
+
+gist: origin reads get their own higher permit ceiling, so hung checkouts no longer hold other reads of the list back.
+
+The listing was not reordered: an unlisted hung checkout looks like an unlisted healthy
+one. Origin reads are counted against a ceiling of 64 (less where the open-file limit
+allows fewer, the gate's limit where that is higher) from the same permit pool, and the
+drive lists that many checkouts at once. Ordinary git is unchanged.
+
+The limit that remains: as many hung checkouts as the origin ceiling still spend the
+30 s wall, and the checkouts after them are not listed on that pass.
