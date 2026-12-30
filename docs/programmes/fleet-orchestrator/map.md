@@ -49,7 +49,9 @@ actor.
   - Session state is read from hooks (t26) instead of transcript age and
     waits; t01 had read only signals from outside the process.
   - The pause tickets t13 to t15 are one ticket (t13).
-  - The cluster tickets (t11, t12, t25) waited in `## Not yet specified`
+  - The cluster tickets (t11, t12, t25) waited in `2026-12-30: folded marine-otter (greenlift PR #1707, merged; the ticket on origin/main reads closed). The lease-fence line wraps cleanly at 80 columns on a real terminal (tmux, Claude Code 2.1.358); not checked: the exit 28 toast, other terminals. Filed [even-bee](even-bee-the-lease-fence-line-keeps-the-failure-reason-an.md) (`afk`: the 60-character cut can drop the failure reason; the plugin name shows twice). Nothing in Not yet specified or Out of scope changed.
+
+## Not yet specified`
     until homelab agents-many-nodes an-t41 and homelab-offload t02 and t16
     landed; on 2026-12-17 the session path was charted as t55 to t58 (see
     there).
