@@ -317,6 +317,8 @@ jobs:
       - run: python3 scripts/test_ci_platform.py
       # The re-run of jobs that got no runner, on a fake `gh`.
       - run: python3 scripts/test_ci_rerun_unstarted.py
+      # The rules of the one-shot job that switches the Mac to greenlift.
+      - run: python3 scripts/test_greenlift_cutover.py
       # The main-tests action: the join, the labels, the post, on fixture legs.
       - run: python3 scripts/test_ci_main_tests.py
       # What the cli-probe gate builds and reuses, with a fake `cargo`.
