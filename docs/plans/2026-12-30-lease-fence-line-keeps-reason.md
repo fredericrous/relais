@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/even-bee-the-lease-fence-line-keeps-the-failure-reason-an
 repos: [relais]
 adrs: []
@@ -86,6 +86,16 @@ After:
   Operation timed out; / xx…`, wrapped, one `greenlift`; the tool call ran.
 
 ## Outcome
+
+Shipped in one phase; the live line at 80 columns shows the reason. Left undone:
+a multi-line command error still loses its later lines (the command prints one
+line by contract).
+
+## Implementation review
+
+- implementation-review: approve (98k, 39 s); plan closed here; header and docs rewrap deliberate: wording only.
+- backend: approve, no finding (59k, 27 s).
+- lang:typescript: approve-with-changes (46k, 27 s); deliberate: labelled tuple, whole-line tests catch a swap; `includes` asserts and wrap are style.
 
 ## Full reviews (reference)
 
