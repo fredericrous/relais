@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -21,3 +21,9 @@ Filed from the leftovers of [brief-toad](brief-toad-driven-slugs-prefixes-every-
 ## Answer looks like
 
 A test with a multi-line text reads the lines printed: every one starts with `greenlift: `, or the ticket shows by test that the text is one line on that path.
+
+## Resolution
+
+gist: `load_listed` prints every line of a multi-line note with the `greenlift: ` prefix.
+
+`listed_lines` in `check.rs` splits each note on `\n` and `\r`, drops blank lines and prefixes each one, as `prefixed` of `drive/intake.rs` does (that helper also carries a map slug this path lacks). Test: `listed_tests::every_line_of_a_note_is_prefixed`.
