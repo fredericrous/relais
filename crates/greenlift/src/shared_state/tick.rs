@@ -129,6 +129,20 @@ pub fn open_to_takeover(row: &FleetRow, now: i64) -> bool {
     now >= open_at
 }
 
+/// Whether the start the row records never ran, at `now` (the primary's
+/// clock): the record says running, names no session, and no hold is live. A
+/// takeover clears the session before it launches, and a launch that cannot
+/// spawn clears it too; an ended session stays named. A hand-over given back to
+/// a previous session also leaves no session named, and is read the same way
+/// once its hold ends.
+pub fn start_never_ran(row: &FleetRow, now: i64) -> bool {
+    let unnamed_running = row.written.as_ref().is_some_and(|written| {
+        written.record.session.is_none() && written.record.state == RowState::Running
+    });
+    let held = row.hold.as_ref().is_some_and(|hold| hold.expires_at > now);
+    unnamed_running && !held
+}
+
 /// The session another node launched on `row` that still keeps the ticket at
 /// `now`: [`launched_elsewhere`], unless the row is [`open_to_takeover`].
 pub fn kept_elsewhere(row: &FleetRow, node: &str, now: i64) -> Option<NodeSession> {

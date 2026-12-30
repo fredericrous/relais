@@ -101,6 +101,12 @@ Nothing on disk or on the primary changes shape.
 - 2026-12-30 — read the never-ran state from the row as it is, rather than
   adding a "takeover pending" field: no schema or client change.
   decided-by: agent (ADR-0080)
+- 2026-12-30 — held: relais run `run-663db10dea7d0-13d13` ended `failed`. Its
+  `cargo-test` gate failed on each attempt on a different test the change does not
+  touch: `a_work_stop_counts_a_gated_workers_time_under_workers`, then
+  `closing_the_terminal_ends_the_viewer_within_a_second`. The new test passed in
+  attempt 2. Next: run the gates on a quieter host, then the implementation
+  review and the pull request.
 
 ## Full reviews (reference)
 

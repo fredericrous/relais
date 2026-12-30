@@ -454,12 +454,18 @@ impl Pass<'_> {
         )
     }
 
-    /// Whether a ticket parked on its branch starts here as a takeover
-    /// (ADR-0122): another node's lease on it lapsed, and nothing in the map
-    /// keeps it from starting. The frontier, which drops every ticket with a
-    /// branch, never judges it.
+    /// Whether a ticket parked on its branch starts here (ADR-0122): another
+    /// node's lease on it lapsed, or the start its row records never ran
+    /// ([`tick::start_never_ran`], whichever node it names), and nothing in the
+    /// map keeps it from starting. The frontier, which drops every ticket with
+    /// a branch, never judges it.
     pub(super) fn takes_over_parked(&self, id: &str) -> bool {
-        self.lapsed_elsewhere(id).is_some() && !self.fleet_rows.kept_back.contains(id)
+        let never_ran = self
+            .fleet_rows
+            .row(id)
+            .is_some_and(|row| tick::start_never_ran(row, self.fleet_rows.now));
+        (never_ran || self.lapsed_elsewhere(id).is_some())
+            && !self.fleet_rows.kept_back.contains(id)
     }
 
     /// The session another node launched on the ticket whose lapsed lease a

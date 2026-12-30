@@ -315,7 +315,9 @@ impl Pass<'_> {
             // branch. One due later keeps its release and waits for the date.
             // So does a ticket whose session on another node let its lease
             // lapse: the start takes it over from the pushed branch
-            // (ADR-0122). Merged work is not redone: its event judges it.
+            // (ADR-0122). And so does one whose start never ran, such as a
+            // takeover whose launch failed, on whichever node. Merged work is
+            // not redone: its event judges it.
             let taken_over = !head.merged && self.takes_over_parked(&head.ticket);
             if taken_over || self.events.released.contains_key(&head.ticket) {
                 if self.dues.later(&head.ticket).is_none() && !self.ready.contains(&head.ticket) {
