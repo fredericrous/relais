@@ -3159,6 +3159,7 @@ if [ -f "$FAKE_DIR/mark" ]; then
 fi
 case "$hang" in
   1)
+    [ -n "$FAKE_HANG_IGNORE_TERM" ] && trap '' TERM
     echo $$ >> "$FAKE_DIR/hung"
     tries=0
     while [ ! -e "$FAKE_DIR/let-go" ] && [ -d "$FAKE_DIR" ] && [ "$tries" -lt 600 ]; do
@@ -6436,6 +6437,45 @@ fn a_sigint_during_the_lossless_reap_s_fetch_skips_the_pass_as_interrupted() {
     let log = world.pass_logs();
     assert!(log.contains("skipped: interrupted"), "{log}\n{said}");
     assert!(!log.contains("GiB free"), "{log}");
+}
+
+/// A second Ctrl-C inside the 1 s grace must not leave a `git` that ignores
+/// SIGTERM running: the read kills its group at once.
+#[test]
+fn a_second_sigint_in_the_grace_kills_a_git_that_ignores_sigterm() {
+    let world = World::new("sig-second");
+    world.end_the_sessions();
+    world.ticket_worktree("t2");
+    let dir = world.map_dir();
+    let lock = dir.join("map.md");
+    let mut held = world.held_under(
+        &["drive", "p", "--dir", dir.to_str().expect("utf8")],
+        "",
+        Some(("fetch --prune origin", lock.to_str().expect("utf8"))),
+        &world.root.join("no-sweep.py"),
+        &[
+            ("GREENLIFT_DISK_FLOOR_GIB", "1000000"),
+            ("FAKE_HANG_IGNORE_TERM", "1"),
+        ],
+    );
+    let hung: Vec<i32> = std::fs::read_to_string(world.out.join("hung"))
+        .expect("hung")
+        .lines()
+        .filter_map(|line| line.trim().parse().ok())
+        .collect();
+    assert!(!hung.is_empty());
+    held.signal(libc::SIGINT);
+    std::thread::sleep(Duration::from_millis(100));
+    held.signal(libc::SIGINT);
+    let code = held.exit_code(Duration::from_secs(10));
+    assert_eq!(code, Some(130), "{}", held.said());
+    let alive = |pid: i32| {
+        // SAFETY: signal 0 only probes for the process.
+        unsafe { libc::kill(pid, 0) == 0 }
+    };
+    // The drive has exited: nothing it started may still run.
+    let left: Vec<_> = hung.iter().filter(|pid| alive(**pid)).collect();
+    assert!(left.is_empty(), "still running: {left:?}\n{}", held.said());
 }
 
 #[test]

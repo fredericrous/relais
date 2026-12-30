@@ -1016,14 +1016,17 @@ pub fn run_with_timeout(
 
 /// [`run_with_timeout`] for a command that only reads: a cancel asks its
 /// process group to end first (SIGTERM), so git removes its own lock files,
-/// and kills what is left [`CANCEL_GRACE`] later. The wall still kills at
-/// once.
+/// and kills what is left [`CANCEL_GRACE`] later, or at once on a second
+/// interrupt ([`interrupt::second_asked`]). The wall still kills at once.
 pub fn run_read_with_timeout(
     mut command: Command,
     wall_timeout: Duration,
     cancel: &AtomicBool,
 ) -> Result<ProcessEnd, RunError> {
     own_process_group(&mut command);
+    // A second Ctrl-C during the grace must not end this process before the
+    // SIGKILL: `terminate_and_wait` kills at once instead.
+    let _reading = interrupt::reading();
     run_prepared(
         command,
         wall_timeout,
@@ -1059,7 +1062,7 @@ fn terminate_and_wait(
     imp::terminate_group(pgid);
     let asked = Instant::now();
     let mut reaped = None;
-    while asked.elapsed() < CANCEL_GRACE {
+    while asked.elapsed() < CANCEL_GRACE && !interrupt::second_asked() {
         // Reaped as soon as it ends: a zombie leader keeps its group.
         if reaped.is_none() {
             reaped = child.try_wait()?;
@@ -2927,12 +2930,17 @@ pub mod interrupt {
     //! a spawned child, so nothing it starts inherits the deferral.
 
     use std::io;
-    use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 
     /// Raised with [`RECORDED`]: what [`super::run_with_timeout`] watches.
     static ASKED: AtomicBool = AtomicBool::new(false);
     /// The signal number last recorded; 0 is none.
     static RECORDED: AtomicI32 = AtomicI32::new(0);
+    /// How many signals [`defer`]'s handlers recorded since it was called.
+    static COUNT: AtomicU32 = AtomicU32::new(0);
+    /// How many [`reading`] guards are alive: a second signal then ends the
+    /// read at once instead of this process.
+    static READS: AtomicU32 = AtomicU32::new(0);
 
     /// Which signal asked the command to stop.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2943,10 +2951,12 @@ pub mod interrupt {
         Term,
     }
 
-    /// Records `SIGINT` and `SIGTERM` from now on instead of dying of them. The
-    /// handler resets itself, so a second signal of the same kind kills this
-    /// process as usual (a child step in its own process group is not
-    /// signalled and runs on), and a signal the process inherited as ignored
+    /// Records `SIGINT` and `SIGTERM` from now on instead of dying of them. A
+    /// second signal, of either kind, kills this process as usual unless a
+    /// [`reading`] guard is alive: then it is only recorded, and the read ends
+    /// its child at once ([`second_asked`]), so a child step in its own process
+    /// group, which a signal does not reach, never outlives it. A signal the
+    /// process inherited as ignored
     /// stays ignored. Calling it again does nothing. On a platform without
     /// signals it does nothing, and [`pending`] stays `None`.
     pub fn defer() -> io::Result<()> {
@@ -2969,6 +2979,29 @@ pub mod interrupt {
         &ASKED
     }
 
+    /// Whether a second signal came since [`defer`]: a read that was asked to
+    /// end its child politely ends it by force instead.
+    pub fn second_asked() -> bool {
+        COUNT.load(Ordering::SeqCst) >= 2
+    }
+
+    /// Held while a read supervises a child: a second signal then does not
+    /// kill this process, which must first kill the child's group.
+    #[must_use]
+    pub fn reading() -> Reading {
+        READS.fetch_add(1, Ordering::SeqCst);
+        Reading(())
+    }
+
+    /// The guard of [`reading`].
+    pub struct Reading(());
+
+    impl Drop for Reading {
+        fn drop(&mut self) {
+            READS.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+
     /// The signal of that number, when it is one [`defer`] records.
     pub fn from_number(signal: i32) -> Option<Interrupt> {
         imp::read(signal)
@@ -2981,7 +3014,7 @@ pub mod interrupt {
 
     #[cfg(unix)]
     mod imp {
-        use super::{Interrupt, Ordering, ASKED, RECORDED};
+        use super::{Interrupt, Ordering, ASKED, COUNT, READS, RECORDED};
         use std::io;
         use std::sync::atomic::AtomicBool;
 
@@ -2990,8 +3023,17 @@ pub mod interrupt {
         static DEFERRED: AtomicBool = AtomicBool::new(false);
 
         extern "C" fn record(signal: libc::c_int) {
+            let before = COUNT.fetch_add(1, Ordering::SeqCst);
             RECORDED.store(signal, Ordering::SeqCst);
             ASKED.store(true, Ordering::SeqCst);
+            if before >= 1 && READS.load(Ordering::SeqCst) == 0 {
+                // SAFETY: `signal` and `raise` are async-signal-safe; the
+                // default action ends the process as it would have.
+                unsafe {
+                    libc::signal(signal, libc::SIG_DFL);
+                    libc::raise(signal);
+                }
+            }
         }
 
         pub(super) fn defer() -> io::Result<()> {
@@ -3015,7 +3057,7 @@ pub mod interrupt {
                     let mut action: libc::sigaction = std::mem::zeroed();
                     action.sa_sigaction =
                         record as extern "C" fn(libc::c_int) as libc::sighandler_t;
-                    action.sa_flags = libc::SA_RESTART | libc::SA_RESETHAND;
+                    action.sa_flags = libc::SA_RESTART;
                     if libc::sigemptyset(&mut action.sa_mask) != 0
                         || libc::sigaction(signal, &action, std::ptr::null_mut()) != 0
                     {
@@ -3023,6 +3065,7 @@ pub mod interrupt {
                     }
                 }
             }
+            COUNT.store(0, Ordering::SeqCst);
             DEFERRED.store(true, Ordering::SeqCst);
             Ok(())
         }
