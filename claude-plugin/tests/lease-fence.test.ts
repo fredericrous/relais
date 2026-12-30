@@ -10,11 +10,12 @@ const UNREAD = 'greenlift: lease unconfirmed: the shared state did not answer (d
 function world(answer: () => Promise<any>, launched: string | null = SESSION) {
   const runs: string[][] = []
   const toasts: string[] = []
+  const logs: string[] = []
   let now = Date.parse('2027-01-15T10:00:00Z')
   const fx = {
     env: { launchedSession: async () => launched ?? undefined },
     clock: { now: async () => now },
-    ui: { toast: (text: string) => toasts.push(text) },
+    ui: { toast: (text: string) => toasts.push(text), log: (text: string) => logs.push(text) },
     process: {
       run: async (argv: string[]) => {
         runs.push(argv)
@@ -22,7 +23,7 @@ function world(answer: () => Promise<any>, launched: string | null = SESSION) {
       },
     },
   } as any
-  return { fx, runs, toasts, advance: (ms: number) => (now += ms) }
+  return { fx, runs, toasts, logs, advance: (ms: number) => (now += ms) }
 }
 
 const exit = (exitCode: number, stderr = '') => async () => ({ exitCode, stdout: '', stderr })
@@ -129,4 +130,172 @@ test('in a launched session, a tool whose own hook answers alone is fenced too',
   const bash = await $.tool.call({ tool: 'Bash', command: 'ls' })
   expect(typeof bash.deny).toBe('string')
   expect(fenceRuns.length).toBe(2)
+})
+
+const notChecked = (cause: string) => `greenlift · lease not checked: ${cause}; the tool call runs, the next one asks again`
+const EXITED = 'greenlift native lease-fence exited'
+const NOT_RUN = 'greenlift native lease-fence did not run to its end:'
+const rejects = (message: string) => async () => {
+  throw new Error(message)
+}
+
+// The lines one call logs; the call is expected to run.
+async function linesOf(answer: () => Promise<any>): Promise<string[]> {
+  const scene = world(answer)
+  expect(await leaseFence().check(scene.fx, CWD)).toBeUndefined()
+  return scene.logs
+}
+
+test('another exit logs the command’s own line, the last one that starts greenlift:', async () => {
+  expect(await linesOf(exit(1, 'warning: x\ngreenlift: first\ngreenlift: shared state: no HOME\nhint\n'))).toEqual([
+    notChecked(`${EXITED} 1: shared state: no HOME`),
+  ])
+})
+
+test('an older binary’s usage error names itself with its first line', async () => {
+  const usage = "\nerror: unrecognized subcommand 'lease-fence'\n\nUsage: greenlift native <COMMAND>\n\nFor more information, try '--help'.\n"
+  expect(await linesOf(exit(2, usage))).toEqual([notChecked(`${EXITED} 2: error: unrecognized subcommand 'lease-fence'`)])
+})
+
+test('an exit without stderr logs its code alone', async () => {
+  expect(await linesOf(exit(3, ' \n'))).toEqual([notChecked(`${EXITED} 3`)])
+})
+
+test('a command that did not run or timed out logs its error', async () => {
+  expect(await linesOf(rejects('spawn greenlift ENOENT'))).toEqual([notChecked(`${NOT_RUN} spawn greenlift ENOENT`)])
+  expect(await linesOf(rejects('process timed out after 10000 ms'))).toEqual([
+    notChecked(`${NOT_RUN} process timed out after 10000 ms`),
+  ])
+})
+
+test('a long multi-line cause is one line of its first 60 and last 99 characters', async () => {
+  const message = `\x1b[31m${'a'.repeat(2500)}\x1b[0m\n\n\t${'b'.repeat(2490)}\x07 the reason`
+  const start = `${NOT_RUN} `
+  const end = '\\x07 the reason'
+  expect(await linesOf(rejects(message))).toEqual([
+    notChecked(`${start}${'a'.repeat(60 - start.length)}…${'b'.repeat(99 - end.length)}${end}`),
+  ])
+})
+
+test('a cause of 160 characters is not cut', async () => {
+  const message = 'm'.repeat(160 - `${NOT_RUN} `.length)
+  expect(await linesOf(rejects(message))).toEqual([notChecked(`${NOT_RUN} ${message}`)])
+})
+
+test('a session with no known directory logs it once', async () => {
+  const fence = leaseFence()
+  const scene = world(exit(0))
+  expect(await fence.check(scene.fx, undefined)).toBeUndefined()
+  expect(await fence.check(scene.fx, '')).toBeUndefined()
+  expect(scene.logs).toEqual([notChecked('this session\'s directory is not known')])
+  expect(scene.runs).toEqual([])
+})
+
+test('a throwing environment or clock, called twice, logs one line', async () => {
+  for (const broken of ['env', 'clock']) {
+    const fence = leaseFence()
+    const scene = world(exit(0))
+    if (broken === 'env') scene.fx.env.launchedSession = rejects('env unread')
+    else scene.fx.clock.now = rejects('clock unread')
+    expect(await fence.check(scene.fx, CWD)).toBeUndefined()
+    expect(await fence.check(scene.fx, CWD)).toBeUndefined()
+    expect(scene.logs).toEqual([notChecked(broken === 'env' ? 'env unread' : 'clock unread')])
+  }
+})
+
+test('one kind of cause is said once per 30 minutes, whatever its text', async () => {
+  const fence = leaseFence()
+  let answer = exit(1, 'greenlift: one\n')
+  const scene = world(() => answer())
+  await fence.check(scene.fx, CWD)
+  answer = exit(1, 'greenlift: two\n')
+  scene.advance(CONFIRM_MS - 1000)
+  await fence.check(scene.fx, CWD)
+  expect(scene.logs).toEqual([notChecked(`${EXITED} 1: one`)])
+  expect(scene.runs.length).toBe(2)
+  scene.advance(1000)
+  await fence.check(scene.fx, CWD)
+  expect(scene.logs).toEqual([notChecked(`${EXITED} 1: one`), notChecked(`${EXITED} 1: two`)])
+})
+
+test('alternating kinds are said once each', async () => {
+  const fence = leaseFence()
+  let answer = exit(1)
+  const scene = world(() => answer())
+  for (const next of [exit(1), exit(3), exit(1), exit(3), rejects('gone'), rejects('gone again')]) {
+    answer = next
+    await fence.check(scene.fx, CWD)
+  }
+  expect(scene.logs).toEqual([notChecked(`${EXITED} 1`), notChecked(`${EXITED} 3`), notChecked(`${NOT_RUN} gone`)])
+})
+
+test('a throwing toast logs the warning it could not show', async () => {
+  for (const toast of [
+    () => {
+      throw new Error('no surface')
+    },
+    rejects('no surface'),
+  ]) {
+    const scene = world(exit(28, 'greenlift: lease lost:\tt1 is held by s2\n'))
+    scene.fx.ui.toast = toast
+    expect(await leaseFence().check(scene.fx, CWD)).toBeUndefined()
+    expect(scene.logs).toEqual(['greenlift · lease warning not shown: lease lost: t1 is held by s2; the tool call runs'])
+  }
+})
+
+test('a log that throws lets the call run', async () => {
+  for (const log of [
+    () => {
+      throw new Error('no log')
+    },
+    rejects('no log'),
+  ]) {
+    const scene = world(exit(1))
+    scene.fx.ui.log = log
+    expect(await leaseFence().check(scene.fx, CWD)).toBeUndefined()
+  }
+})
+
+test('a throttled failure never holds back a denial, with a log that works or throws', async () => {
+  for (const isLogBroken of [false, true]) {
+    for (const [code, stderr] of [
+      [26, LOST],
+      [27, UNREAD],
+    ] as const) {
+      const fence = leaseFence()
+      let answer = exit(1)
+      const scene = world(() => answer())
+      if (isLogBroken) scene.fx.ui.log = rejects('no log')
+      await fence.check(scene.fx, CWD)
+      await fence.check(scene.fx, CWD)
+      answer = exit(code, stderr)
+      expect(await fence.check(scene.fx, CWD)).toEqual({ deny: stderr.slice('greenlift: '.length).trim() })
+      expect(scene.runs.length).toBe(3)
+    }
+  }
+})
+
+test('exits 0, 26, 27 and 28 log nothing', async () => {
+  for (const code of [0, 26, 27, 28]) {
+    const scene = world(exit(code))
+    await leaseFence().check(scene.fx, CWD)
+    expect(scene.logs).toEqual([])
+  }
+})
+
+test('on the real $, a failed check logs its line and the call runs', async ($: any, on: any) => {
+  mock.env(on, { HOME: '/Users/p', GREENLIFT_SESSION_ID: SESSION })
+  const logs: string[] = []
+  on('ui.log', (_$: any, e: any) => {
+    logs.push(e.text)
+    return { value: undefined }
+  })
+  on('process.run', async () => ({
+    value: { exitCode: 1, stdout: '', stderr: 'greenlift: shared state: no HOME\n', isStdoutTruncated: false, isStderrTruncated: false },
+  }))
+  mock.clock(on, { now: Date.parse('2027-01-15T10:00:00Z') })
+  on('tool.call', () => ({ result: 'ran' }))
+  const bash = await $.tool.call({ tool: 'Bash', command: 'ls' })
+  expect(bash.deny).toBeUndefined()
+  expect(logs).toEqual([notChecked("this session's directory is not known")])
 })

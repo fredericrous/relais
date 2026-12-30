@@ -142,6 +142,16 @@ also for a repository with no `origin` the primary keys. An unreadable launch
 record or repository key is an ordinary error, which lets the call run
 unconfirmed.
 
+A check that fails lets the call run, and the plugin says why in one transcript
+line, not sent to the model: `greenlift · lease not checked: <cause>; the tool
+call runs, the next one asks again`. The cause is another exit code with the
+command's stderr line, a command that did not run to its end, a session whose
+directory is not known, or an environment or clock that could not be read. It is
+one line of at most 160 characters of cause (a longer one keeps its start and its
+end), said once per session per 30 minutes for each kind of cause. A lost-lease
+warning (exit 28) that cannot be shown is logged as `greenlift · lease warning not
+shown: <the warning>; the tool call runs`.
+
 `<session>` is the first 8 characters of the holder's id, or `task:<scope>` in
 full for a task's hold. With an unread primary `drive` and `tick` exit 3, unless
 something else already failed. A hand `drive` prints the outage line every

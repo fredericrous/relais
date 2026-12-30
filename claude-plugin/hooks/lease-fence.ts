@@ -6,15 +6,23 @@
 // (26) or a shared state that did not answer for a tick launch (27) denies
 // the call; a lost lease in a session with a terminal (28) is only warned.
 // Every other answer, a spawn failure or a run past the timeout lets the call
-// run: the command bounds the primary itself. The check never throws, since a
-// throwing hook lets the call reach the tool.
+// run: the command bounds the primary itself. A check that failed says why in
+// one `$.ui.log` line. The check never throws, since a throwing hook lets the
+// call reach the tool.
 
+import { escapeDisplay } from './consent.ts'
 import type { Fx } from './fx.ts'
 
 // How long a confirmed renewal holds before the next call asks again: the
 // lease's own TTL on the primary.
 export const CONFIRM_MS = 30 * 60 * 1000
 const CALL_TIMEOUT_MS = 10_000
+// A longer cause keeps its start and, mostly, its end, where the reason sits.
+const CAUSE_CAP = 160
+const CAUSE_HEAD = 60
+const CAUSE_TAIL = CAUSE_CAP - CAUSE_HEAD - 1
+// CSI, OSC and two-character escape sequences.
+const ANSI = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-_])/g
 
 const LEASE_LOST = 26
 const LEASE_UNREAD = 27
@@ -35,6 +43,27 @@ function lineOf(stderr: unknown, fallback: string): string {
   return line === '' ? fallback : line
 }
 
+// One displayed line of at most `CAUSE_CAP` characters, whatever `text` holds.
+function flatten(text: string): string {
+  const flat = Array.from(escapeDisplay(text.replace(ANSI, '').replace(/\s+/g, ' ').trim()))
+  if (flat.length <= CAUSE_CAP) return flat.join('')
+  return `${flat.slice(0, CAUSE_HEAD).join('')}…${flat.slice(-CAUSE_TAIL).join('')}`
+}
+
+const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error))
+
+const notChecked = (cause: string): string =>
+  `greenlift · lease not checked: ${flatten(cause)}; the tool call runs, the next one asks again`
+
+// What an exit the fence does not know says: the command's own line, or else
+// the first line of a usage error or a panic.
+function exitCause(exitCode: unknown, stderr: unknown): string {
+  const lines = typeof stderr === 'string' ? stderr.split('\n').map(line => line.trim()).filter(Boolean) : []
+  const own = lines.filter(line => line.startsWith('greenlift: ')).pop()
+  const line = own?.replace(/^greenlift: /, '') ?? lines[0]
+  return `greenlift native lease-fence exited ${String(exitCode)}${line === undefined ? '' : `: ${line}`}`
+}
+
 // The fence keeps, per session, when its lease was last confirmed by this
 // module. A loaded module has confirmed nothing, so its first call asks.
 export function leaseFence(): LeaseFence {
@@ -42,61 +71,97 @@ export function leaseFence(): LeaseFence {
   // One check per session at a time: calls made while it runs (parallel tool
   // calls, subagents) take its answer instead of renewing the lease again.
   const inFlight = new Map<string, Promise<FenceAnswer>>()
+  // When each kind of failure was last said. Kept apart from `confirmedAt`:
+  // a line not said again never holds back a check.
+  const saidAt = new Map<string, number | undefined>()
+
+  // Says `line` once per session per `CONFIRM_MS` for each `kind`; with no
+  // session or no time to compare, once per kind.
+  async function say(fx: Fx, kind: string, line: () => string, session?: string, now?: number): Promise<void> {
+    const key = session === undefined || now === undefined ? kind : `${session} ${kind}`
+    const last = saidAt.get(key)
+    if (saidAt.has(key) && (last === undefined || now === undefined || now - last < CONFIRM_MS)) return
+    saidAt.set(key, now)
+    try {
+      await fx.ui.log(line())
+    } catch {
+      // Nowhere left to say it, and the fence never throws.
+    }
+  }
 
   async function check(fx: Fx, cwd: string | undefined): Promise<FenceAnswer> {
+    let session: unknown
     try {
       // Only a session `greenlift programme launch` started holds a ticket
       // lease: it carries its id in the environment. Any other spawns nothing.
-      const session = await fx.env.launchedSession()
-      if (typeof session !== 'string' || session === '') return undefined
-      const running = inFlight.get(session)
-      if (running) return await running
-      const asked = ask(fx, session, cwd)
-      inFlight.set(session, asked)
-      try {
-        return await asked
-      } finally {
-        inFlight.delete(session)
-      }
-    } catch {
+      session = await fx.env.launchedSession()
+    } catch (error) {
+      await say(fx, 'environment', () => notChecked(messageOf(error)))
       return undefined
+    }
+    if (typeof session !== 'string' || session === '') return undefined
+    const running = inFlight.get(session)
+    if (running) return running
+    const asked = ask(fx, session, cwd)
+    inFlight.set(session, asked)
+    try {
+      return await asked
+    } finally {
+      inFlight.delete(session)
     }
   }
 
   async function ask(fx: Fx, session: string, cwd: string | undefined): Promise<FenceAnswer> {
+    let now: number
     try {
-      const now = await fx.clock.now()
-      const last = confirmedAt.get(session)
-      if (last !== undefined && now - last < CONFIRM_MS) return undefined
-      if (typeof cwd !== 'string' || cwd === '') return undefined
-      let call: { exitCode?: unknown; stderr?: unknown } | undefined
-      try {
-        call = await fx.process.run(['greenlift', 'native', 'lease-fence', '--session', session, '--cwd', cwd], {
-          cwd,
-          timeoutMs: CALL_TIMEOUT_MS,
-        })
-      } catch {
-        // Not spawned, or past the timeout: the call runs, and the next one asks.
+      now = await fx.clock.now()
+    } catch (error) {
+      await say(fx, 'clock', () => notChecked(messageOf(error)), session)
+      return undefined
+    }
+    const last = confirmedAt.get(session)
+    if (last !== undefined && now - last < CONFIRM_MS) return undefined
+    if (typeof cwd !== 'string' || cwd === '') {
+      await say(fx, 'no directory', () => notChecked("this session's directory is not known"), session, now)
+      return undefined
+    }
+    let call: { exitCode?: unknown; stderr?: unknown } | undefined
+    try {
+      call = await fx.process.run(['greenlift', 'native', 'lease-fence', '--session', session, '--cwd', cwd], {
+        cwd,
+        timeoutMs: CALL_TIMEOUT_MS,
+      })
+    } catch (error) {
+      // Not spawned, or past the timeout: the call runs, and the next one asks.
+      const cause = () => `greenlift native lease-fence did not run to its end: ${messageOf(error)}`
+      await say(fx, 'did not run', () => notChecked(cause()), session, now)
+      return undefined
+    }
+    switch (call?.exitCode) {
+      case 0:
+        confirmedAt.set(session, now)
+        return undefined
+      case LEASE_LOST:
+        return { deny: lineOf(call?.stderr, 'lease lost: another holder has this ticket; this session must stop working on it') }
+      case LEASE_UNREAD:
+        return { deny: lineOf(call?.stderr, 'lease unconfirmed: the shared state did not answer') }
+      case LEASE_LOST_WARNED: {
+        // Warned once per 30 minutes: the person at the terminal decides.
+        confirmedAt.set(session, now)
+        const warning = lineOf(call?.stderr, 'lease lost')
+        try {
+          await fx.ui.toast(`greenlift · ${warning}`)
+        } catch {
+          const line = () => `greenlift · lease warning not shown: ${flatten(warning)}; the tool call runs`
+          await say(fx, 'toast', line, session, now)
+        }
         return undefined
       }
-      switch (call?.exitCode) {
-        case 0:
-          confirmedAt.set(session, now)
-          return undefined
-        case LEASE_LOST:
-          return { deny: lineOf(call?.stderr, 'lease lost: another holder has this ticket; this session must stop working on it') }
-        case LEASE_UNREAD:
-          return { deny: lineOf(call?.stderr, 'lease unconfirmed: the shared state did not answer') }
-        case LEASE_LOST_WARNED:
-          // Warned once per 30 minutes: the person at the terminal decides.
-          confirmedAt.set(session, now)
-          fx.ui.toast(`greenlift · ${lineOf(call?.stderr, 'lease lost')}`)
-          return undefined
-        default:
-          return undefined
+      default: {
+        const { exitCode, stderr } = call ?? {}
+        await say(fx, `exit ${String(exitCode)}`, () => notChecked(exitCause(exitCode, stderr)), session, now)
+        return undefined
       }
-    } catch {
-      return undefined
     }
   }
 
