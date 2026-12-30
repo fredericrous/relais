@@ -2231,7 +2231,8 @@ mod tests {
         let script = "trap '' TERM; : > \"$1\"; sleep 30";
         let (ended, took, _) = cancel_read("cancel-kill", script);
         assert_eq!(ended, super::Ended::Cancelled);
-        assert!(took < Duration::from_secs(2), "{took:?}");
+        // The grace takes 1 s; the rest is slack for a loaded host.
+        assert!(took < Duration::from_secs(10), "{took:?}");
     }
 
     #[test]

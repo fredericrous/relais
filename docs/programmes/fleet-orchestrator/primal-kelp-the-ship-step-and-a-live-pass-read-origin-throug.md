@@ -20,11 +20,12 @@ is ready.
 
 - Done: the plan and its panel, the code, the targeted tests and the mutations
   (the plan's Outcome).
-- Next, in order: rebase on `origin/main`; the implementation review and the
-  profiles backend, lang:rust, unix, tui; fill the plan's
-  `## Implementation review` and set it `done`; set this ticket `closed` and
-  remove this section; `amont land`, open the pull request, merge on green. The
-  full suite has not finished once on this tree.
+- The implementation review and its four profiles ran once; their findings are
+  fixed or named in the plan.
+- Next, in order: rebase on `origin/main`; `make check` (the full suite has not
+  finished once on this tree); a Delta of the reviews; set the plan `done`, set
+  this ticket `closed` and remove this section; `amont land`, open the pull
+  request, merge on green.
 
 ## Resolution
 

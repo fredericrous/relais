@@ -672,14 +672,18 @@ fn a_signal_during_a_hung_step_read_defers(read: StepRead) {
     } else {
         world.script(
             "greengate",
-            "#!/bin/sh\ncase $1 in\nci) exit 10 ;;\n*) exit 1 ;;\nesac\n",
+            &format!(
+                "#!/bin/sh\necho \"greengate $*\" >> '{}'\n\
+                 case $1 in\nci) exit 10 ;;\n*) exit 1 ;;\nesac\n",
+                world.path("calls.log").display()
+            ),
         );
         world.script(
             "gh",
             &format!(
                 "#!/bin/sh\ncase \"$1 $2\" in\n'pr list') cat '{}/pulls/'\"${{4##*/}}\" ;;\n\
                  'pr view') echo '{{\"statusCheckRollup\":[{{\"status\":\"COMPLETED\",\"conclusion\":\"CANCELLED\"}}]}}' ;;\n\
-                 'run list') {hang} ;;\n*) echo \"$*\" >> '{}' ;;\nesac\n",
+                 'run list') {hang} ;;\n*) echo \"gh $*\" >> '{}' ;;\nesac\n",
                 world.root.display(),
                 world.path("calls.log").display()
             ),

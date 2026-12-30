@@ -9,7 +9,7 @@ use greenlift_programme::programme::drive::{
     self, Decision, Event, EventKind, LaunchRow, ShipExit, ShipMemo, ShipOutcome,
 };
 use greenlift_programme::programme::reap::{self, Runner};
-use greenlift_programme::programme::stranded::forge::Forge;
+use greenlift_programme::programme::stranded::forge::{Forge, ForgeError};
 use std::time::Duration;
 
 /// `greengate ship --wait 0` ends by itself well before: a Forgejo merge takes
@@ -237,6 +237,12 @@ impl Pass<'_> {
             Ok(None) => {
                 return Answer {
                     asked: refused("the forge has no such pull request".to_string()),
+                    url: None,
+                }
+            }
+            Err(ForgeError::Interrupted) => {
+                return Answer {
+                    asked: Asked::Interrupted,
                     url: None,
                 }
             }

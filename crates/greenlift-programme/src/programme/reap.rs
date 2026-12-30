@@ -151,13 +151,25 @@ fn read_process(
     command.args(args).current_dir(cwd);
     let end = run_read_with_timeout(command, wall, interrupt::flag())
         .map_err(|e| ReadFailure::Failed(format!("{e:?}")))?;
-    match end.ended {
-        Ended::Exited(code) => Ok(Out {
-            code,
-            stdout: end.stdout,
-            stderr: end.stderr,
-        }),
+    let code = read_code(end.ended, interrupt::pending().is_some())?;
+    Ok(Out {
+        code,
+        stdout: end.stdout,
+        stderr: end.stderr,
+    })
+}
+
+/// The exit code of a read that `ended` so. With a signal `pending`, anything
+/// but success is the signal's doing: one sent to the whole process group or
+/// cgroup ends the child before the cancel does.
+fn read_code(ended: Ended, pending: bool) -> Result<i32, ReadFailure> {
+    match ended {
+        Ended::Exited(0) => Ok(0),
         Ended::Cancelled => Err(ReadFailure::Interrupted),
+        Ended::Exited(_) | Ended::TimedOut | Ended::Signalled if pending => {
+            Err(ReadFailure::Interrupted)
+        }
+        Ended::Exited(code) => Ok(code),
         other @ (Ended::TimedOut | Ended::Signalled) => Err(ReadFailure::Failed(other.describe())),
     }
 }
@@ -765,6 +777,17 @@ pub(crate) fn remove_recorded(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_read_that_a_group_wide_signal_ended_is_interrupted_and_not_failed() {
+        for ended in [Ended::Signalled, Ended::Exited(130), Ended::Cancelled] {
+            assert_eq!(read_code(ended, true), Err(ReadFailure::Interrupted));
+        }
+        assert_eq!(read_code(Ended::Exited(0), true), Ok(0));
+        assert_eq!(read_code(Ended::Exited(1), false), Ok(1));
+        let died = read_code(Ended::Signalled, false);
+        assert!(matches!(died, Err(ReadFailure::Failed(_))), "{died:?}");
+    }
 
     pub(super) fn sh(dir: &Path, args: &[&str]) -> String {
         let out = std::process::Command::new("git")

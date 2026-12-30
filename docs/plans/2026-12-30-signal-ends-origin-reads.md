@@ -149,6 +149,14 @@ source; each unit test must fail with its call site put back to `run`.
 - `make check` as the commit gate.
 
 ## Implementation review
+- implementation-review: approve-with-changes (194k, 132 s); the rerun test's
+  vacuous log fixed, the stub mutations run, the feature map updated; `make
+  check` still to run.
+- backend: approve-with-changes; a read a group-wide signal ended is now
+  Interrupted, with a unit test. unix: approve.
+- lang:rust: approve-with-changes; the ship step matches `Interrupted`;
+  deliberate: the unreachable `MergeAfter` arm and the `keep_all` closure stay.
+- tui: approve-with-changes; "wall" gone from the release note.
 
 ## Outcome
 Implemented, 2026-12-30, by relais run `run-663d5bdce21b5-10474`. It ended
@@ -163,6 +171,7 @@ candidate was applied and verified by hand. Observed:
   after the reap turns only the reap case red; after the lossless reap, only
   the lossless one. No SIGTERM turns the lock case red, no SIGKILL the
   ignored-SIGTERM one.
+- Each stub-runner test turns red, alone, with its own call site back on `run`.
 - The existing signal, ship and push tests (24 run) still pass.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=7111c4274df9 -->
