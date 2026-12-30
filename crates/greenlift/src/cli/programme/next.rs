@@ -8,7 +8,7 @@ use serde_json::json;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use super::check::{default_root, OutOfFiles};
+use super::check::{default_root, say_notes, OutOfFiles};
 use super::claim_cli::{
     claim_outcome, claim_store, programme_state, shell_quote, skipped, SkipKind, Skipped,
 };
@@ -54,9 +54,7 @@ pub(crate) fn next_command(
     {
         match listed {
             Ok(listed) => {
-                for note in &listed.notes {
-                    eprintln!("greenlift: {note}");
-                }
+                say_notes(&listed.notes);
                 load_failed |= !listed.unreadable.is_empty() || !listed.out_of_files.is_empty();
                 out_of_files.extend(&listed.out_of_files);
                 founds.extend(listed.found);

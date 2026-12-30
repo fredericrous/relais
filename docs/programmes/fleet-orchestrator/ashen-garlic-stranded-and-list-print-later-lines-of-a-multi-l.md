@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -24,3 +24,9 @@ In the greenlift repository (not in this checkout; the paths are as the source t
 ## Answer looks like
 
 A test with a multi-line note reads the lines printed by each of the three paths: every one starts with `greenlift: `, or the ticket shows by test that the text is one line on that path.
+
+## Resolution
+
+gist: every line of a listed or resolution note starts with `greenlift: `
+
+`resolve_dir`, `stranded` and `list` now print their notes through the line rule of `load_listed` in `check.rs`. `next`, `reap` and `waits` had the same loop and go through it too; `waits` names the repository on the first line only. Two tests in `crates/greenlift/tests/programme_claims.rs` drive the built binary on a linked worktree whose name holds a newline. Plan: [listed notes share one line rule](../../plans/2026-12-30-listed-notes-share-one-line-rule.md).

@@ -18,7 +18,7 @@ use greenlift_programme::programme::waits::{
 use serde::{Deserialize, Serialize};
 
 use super::super::outcome::{CliError, CliOutcome};
-use super::check::{load_listed, resolve_dir, stderr_is_terminal};
+use super::check::{load_listed, resolve_dir, say_notes, stderr_is_terminal};
 use super::ci_gh::{add_auth_hint, run_timed, AUTH_HINT};
 use super::drive::programme_root;
 use super::{now_unix, print_stdout, programme_error, short_line, Fetch, Format};
@@ -223,9 +223,12 @@ fn read_all_maps(gate: &Gate, fetch: Fetch) -> Result<Read, CliError> {
                 continue;
             }
         };
-        for note in &listed.notes {
-            eprintln!("greenlift: {}: {note}", repo.display());
-        }
+        let named: Vec<String> = listed
+            .notes
+            .iter()
+            .map(|note| format!("{}: {note}", repo.display()))
+            .collect();
+        say_notes(&named);
         read.unreadable |= !listed.unreadable.is_empty() || !listed.out_of_files.is_empty();
         for found in listed.found {
             match load_listed(gate, &found) {

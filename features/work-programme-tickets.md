@@ -29,7 +29,7 @@ code:
 ### cli:greenlift programme list
 
 **Trigger.** A person lists the programme maps under a root.
-**Outcome.** The programme maps under the root are listed.
+**Outcome.** The programme maps under the root are listed. Every line of a note about a map, a note spanning several lines included, starts with `greenlift: `; the other commands that read the listed maps (`next`, `stranded`, `reap`, `waits refresh`) and the ones that resolve one map head their notes the same way.
 
 ### cli:greenlift programme frontier
 
