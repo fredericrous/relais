@@ -730,21 +730,8 @@ impl Walk {
                 };
                 self.lines[one.map].judged.push(cause);
             }
-            // What failed one launch fails its siblings': the other maps
-            // go on. A restart of a start that never ran is tried every
-            // pass, and ranks first, so it closes nothing: a ticket that
-            // always fails would hold its siblings back for good.
-            Ok(Start::Failed) if pass.restarts_unstarted(&one.id) => {
-                self.lines[one.map].judged.push(Cause::new(
-                    Reason::Other,
-                    "a launch failed; see the lines above",
-                ));
-            }
             Ok(Start::Failed) => {
-                self.lines[one.map].over = Some(Cause::new(
-                    Reason::MapFailed,
-                    "a launch failed; see the lines above",
-                ));
+                self.launch_failed(one.map, pass.restarts_unstarted(&one.id));
             }
             Ok(Start::Unconfirmed) => {
                 self.take(place);
@@ -762,6 +749,19 @@ impl Walk {
         let new = pass.report.walked(before);
         self.said
             .extend(new.into_iter().map(|text| (one.map, text)));
+    }
+
+    /// What failed one launch fails its siblings': its map starts no more, and
+    /// the other maps go on. A `restart` of a start that never ran is tried
+    /// every pass, and ranks first, so it closes nothing: a ticket that always
+    /// fails would hold its siblings back for good.
+    fn launch_failed(&mut self, map: usize, restart: bool) {
+        let said = "a launch failed; see the lines above";
+        if restart {
+            self.lines[map].judged.push(Cause::new(Reason::Other, said));
+        } else {
+            self.lines[map].over = Some(Cause::new(Reason::MapFailed, said));
+        }
     }
 
     /// The first of `named` with no worktree left for this walk.
