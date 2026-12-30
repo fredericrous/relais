@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/urban-hound-the-origin-read-wall-is-per-process-so-claim-and
 repos: [relais]
 adrs: []
@@ -146,9 +146,10 @@ Observed, 2026-12-30, on the branch rebased over #1659:
 - Clippy on both crates, `-D warnings` → clean.
 
 ## Implementation review
-approve-with-changes: round 1 and two Deltas; flag, out-parameter, tests, Windows case fixed; open items in Handoff.
-backend, lang:rust: approve-with-changes, then Delta approve-with-changes; deliberate: no external-primary test, lists cloned, no Refusal enum.
-unix: approve-with-changes, then Delta approve, later approve-with-changes on wording (Handoff 2).
+implementation-review: rework, then Delta approve-with-changes; verification records, release note, Behaviour fixed (138745 tokens, 89 s; 57422, 39 s).
+backend: approve-with-changes, then Delta approve; Resolution says `capacity` is not proven (117220, 66 s; 24831, 12 s).
+lang:rust: approve-with-changes, then Delta approve; Windows test fixed; deliberate: two lists, `budgeted` handle (73130, 60 s; 39671, 24 s).
+unix: approve (72081, 48 s). An earlier pass on the tree before the rebase ended approve-with-changes, its items fixed.
 
 ## Full reviews (reference)
 
