@@ -61,7 +61,7 @@ already ended" for a process that belongs to another user. Each line has its row
    stopped; pid <pid> is not this user's process`. It does not claim that the session
    ended: the start time matched a moment before, so only the refusal was seen. Its second line is
    `next: check ps -p <pid>; <holder> holds the ticket`, with or without a named node, and
-   the `docs/cli.md` row quotes it.
+   the `docs/cli.md` row quotes it. (Both lines were reworded: see Outcome.)
 3. `SignalFailure::Refused` keeps its `could not stop` line and drops the marker.
 
 The match names all three causes, so that a fourth one does not compile until it has a
@@ -76,7 +76,7 @@ with it, so no test signals a process it does not own.
 
 ## Phases
 
-- [ ] Phase 1 — the lines, their rows and their test:
+- [x] Phase 1 — the lines, their rows and their test:
   `crates/greenlift-core/src/procs.rs`,
   `crates/greenlift/src/cli/programme/drive/fleet.rs`,
   `crates/greenlift/src/cli/programme/drive/fleet/tests.rs`, `docs/cli.md`,
@@ -94,8 +94,9 @@ with it, so no test signals a process it does not own.
   and the EPERM lines wrong.
 - `grep` of `docs/cli.md` for each line's fixed words → one row each.
 
-Observed 2026-12-30: `a_signal_that_fails_is_worded_by_its_cause` passes, and the 34
-`drive::fleet` tests pass; with the old wording put back in both arms it fails and its diff
+Observed 2026-12-30: `a_signal_that_fails_is_worded_by_its_cause` and
+`a_denied_signal_with_no_node_known_names_the_holders_command` pass, with every
+`drive::fleet` test, on the rebased branch; with the old wording put back in both arms it fails and its diff
 shows both lines; `docs/cli.md` has one row for each.
 
 ## Rollback
@@ -105,20 +106,32 @@ Revert the pull request: two printed lines change, no state does.
 ## Outcome
 
 The code, its test, the two rows and the release note are on the branch; the ticket stays open.
-The carried findings are in: the `NotOurs` line reads `<session> was not stopped; permission
-denied for pid <pid>` (codex#1, in place of Behaviour 2's wording), the test counts the `stop`
+The carried findings are in: the `NotOurs` line reads
+`<session> was not stopped; permission denied for pid <pid>` (codex#1) and its next line
+`next: check ps -ww -o user,command -p <pid>; if it is <session>, end it; <node> holds the ticket`,
+which ends `greenlift programme holders names the holder` when no node is known (code
+review), in place of Behaviour 2's wording. Run on this session's own process, the command
+shows the user and the `--session-id`. The test counts the `stop`
 calls over two passes (codex#2), and a revert changes three printed lines, not two
 (backend#1, tui#2). Added: a test-only `procs::signal_errno`, since only `procs.rs` may name
 `libc`.
 
+## Implementation review
+
+- implementation-review: approve-with-changes twice; feature rule, tick, observed count and Outcome fixed (134k, 61 s).
+- backend: approve (66k, 47 s). lang:rust: approve (55k, 25 s).
+- unix: approve-with-changes, then approve; the retried row reworded (77k, 48 s).
+- tui: approve-with-changes twice; owner shown, holders command, `-ww` fixed (76k, 46 s).
+
 ## Handoff
 
 2026-12-30: held on relais run `run-663cfef7393bf-12ac7`, `budget_exhausted` (wall clock,
-spent mostly in the host slot queue). Its candidate 2 is committed as it was. In that run
+spent mostly in the host slot queue). Its candidate 2 is committed as it was, then
+reworded by hand after the code review. In that run
 fmt, clippy and the module checks passed on it; the full test suite was cut short, with one
 failure seen, `ipc::tests::a_missing_endpoint_is_not_found_and_a_stale_one_is_refused`,
 which passes 5 times out of 5 alone and is the open follow-up olive-reef; the plugin tests
-did not run. Next: a `verify` run of candidate `{run: run-663cfef7393bf-12ac7, index: 2}`,
-then the ticket's Resolution, the closing commit, the push, the pull request and the merge.
+did not run. Next: the full suite and the plugin tests on the branch's
+head, then the ticket's Resolution, the closing commit, the push, the pull request and the merge.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=8264016435a1 -->
