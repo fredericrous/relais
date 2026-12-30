@@ -114,7 +114,7 @@ On the final code, rebased on main (urban-hound, PR #1662), 2026-12-30:
   uncopyable path gives no command; past a spent wall the inherited text stays. Passed.
 - `OriginsSaid` on an early `?` return writes one line; a failing writer does
   not panic and the error comes back. Passed.
-- `cargo test -p greenlift-programme --lib`: 935 passed, 1 ignored (`outage` closed-port probe failed once under load, passed alone; untouched here).
+- `cargo test -p greenlift-programme --lib`: 935 passed, 1 ignored (an earlier run lost the `outage` closed-port probe to load; it passed alone and on this run).
 - `cargo test -p greenlift --bin greenlift`: 735 passed.
 - `cargo test -p greenlift --test programme_drive`: 101 passed.
 - `cargo clippy --workspace --all-targets -- -D warnings`: clean.
@@ -130,6 +130,7 @@ On the final code, rebased on main (urban-hound, PR #1662), 2026-12-30:
 
 ## Implementation review
 
+- Rebased tree: all five approve-with-changes (inherited text outside the rules), fixed; delta: unix approve, the rest one low each (uncopyable timed-out path unnamed; another checkout's command unexplained), fixed. deliberate: left, `is_inherited_unread` membership helper (lang:rust, main's code); exit-failure command at `origins.rs` `display()` unescaped (unix, main's code, leftover).
 - implementation-review: approve-with-changes, then delta approve; write-error reason and plan results fixed (123k, 75 s).
 - backend: approve-with-changes; deliberate: left, no test of the escaped `Git` prefix (leftover); unix: approve.
 - lang:rust: approve-with-changes; deliberate: no `CommandTarget` newtype, two command formatters (98k/57k).
@@ -137,9 +138,10 @@ On the final code, rebased on main (urban-hound, PR #1662), 2026-12-30:
 - First session held on relais run `run-663cd025f33dc-5ab1` (`budget_exhausted`); the relaunch rebased on main, resolved two conflicts with urban-hound (the inherited-unread check kept before `OriginReads::start`; `inherited_detail` first, else `spent_wall`), and its command now comes from `origin_command`.
 - The re-review on the rebased tree found main's `inherited_detail` (the pass
   children's message) outside these rules: it now picks through
-  `command_target` (no command for an uncopyable path, no "run again"), says
-  `<path> timed out` when the command reads another checkout, and carries the
-  Ctrl-C hint; `origin_read` reads its clock under the lock. Tests: a
+  `command_target` (no command for an uncopyable path, no "run again"), and a
+  checkout left unread says why: `<path> timed out` (escaped, even with no
+  command), else `slow origin reads used up the time they share` when another
+  checkout's command is offered; the Ctrl-C hint as elsewhere; `origin_read` reads its clock under the lock. Tests: a
   control-character inherited path, and an inherited checkout past a spent wall.
 
 ## Code review

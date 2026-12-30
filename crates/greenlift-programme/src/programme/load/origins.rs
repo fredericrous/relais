@@ -143,10 +143,13 @@ pub(super) fn timed_out_detail(gate: &Gate, key: &Path) -> Option<String> {
 /// Why `key` is not read when the drive pass could not read it; `None` when
 /// the pass named no such checkout. The command shown reads this checkout when
 /// it timed out, else the one [`command_target`] picks from the pass's lists,
-/// which the drive line picks too; none when its path cannot be copied.
+/// which the drive line picks too; none when its path cannot be copied. A
+/// checkout left unread says why: which one timed out, escaped, else that slow
+/// reads used up the shared time.
 pub(super) fn inherited_detail(gate: &Gate, key: &Path) -> Option<String> {
     let inherited = gate.inherited_unread();
-    let target = if let Some(own) = inherited.timed_out.iter().find(|path| *path == key) {
+    let own = inherited.timed_out.iter().find(|path| *path == key);
+    let target = if let Some(own) = own {
         command_target(std::slice::from_ref(own), &[])
     } else if inherited.not_read.iter().any(|path| path == key) {
         command_target(&inherited.timed_out, &inherited.not_read)
@@ -154,10 +157,16 @@ pub(super) fn inherited_detail(gate: &Gate, key: &Path) -> Option<String> {
         return None;
     };
     let mut detail = "not read: the drive pass could not read this origin".to_string();
-    if let Some(target) = target {
-        if target != key && inherited.timed_out.iter().any(|path| path == target) {
-            detail.push_str(&format!("; {} timed out", shown_path(target)));
+    if own.is_none() {
+        // With any timed out, the target comes from that group.
+        if let Some(first) = inherited.timed_out.first() {
+            let hung = target.unwrap_or(first);
+            detail.push_str(&format!("; {} timed out", shown_path(hung)));
+        } else if target.is_some_and(|target| target != key) {
+            detail.push_str("; slow origin reads used up the time they share");
         }
+    }
+    if let Some(target) = target {
         detail.push_str(&format!(
             "; to see why (Ctrl-C if it hangs), run: {}",
             origin_command(target)

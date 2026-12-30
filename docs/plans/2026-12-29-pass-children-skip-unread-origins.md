@@ -51,8 +51,9 @@ in the pass and its children together.
   fails closed at once with its own error, not the spent-wall one: `not read:
   the drive pass could not read this origin; to see why (Ctrl-C if it
   hangs), run: git --git-dir=<path>/.git remote get-url origin` (path
-  shell-quoted; since origin-read-review-nits, `<path> timed out;` comes first
-  when the path is another checkout's, and "run again" is gone).
+  shell-quoted; since origin-read-review-nits, a checkout left unread first
+  says which timed out, or that slow reads used up the shared time, and "run
+  again" is gone).
   Names found on disk resolve as before; an origin match fails while any
   checkout is unread, as it does in the pass.
 - The child honours the variables only inside a pass (`GREENLIFT_DRIVE_PASS`),

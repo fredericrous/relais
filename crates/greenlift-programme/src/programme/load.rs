@@ -2279,13 +2279,26 @@ mod tests {
             "{why}"
         );
         assert!(!why.contains("run again"), "{why}");
+        // Nothing timed out and another checkout is offered: say why.
+        gate.inherit_unread(OriginsUnread {
+            timed_out: Vec::new(),
+            not_read: vec![PathBuf::from("/r/a"), left_key.clone()],
+        });
+        let why = checkout_named(&gate, &root, "b-origin").expect_err("unsure");
+        assert!(
+            why.contains("this origin; slow origin reads used up the time they share; to see why"),
+            "{why}"
+        );
         // A timed-out path that cannot be copied: escaped, one line, no command.
         gate.inherit_unread(OriginsUnread {
             timed_out: vec![PathBuf::from("/r/h\n\u{1b}")],
             not_read: vec![left_key.clone()],
         });
         let why = checkout_named(&gate, &root, "b-origin").expect_err("unsure");
-        assert!(why.ends_with("could not read this origin"), "{why}");
+        assert!(
+            why.ends_with("could not read this origin; /r/h\\n\\u{1b} timed out"),
+            "{why}"
+        );
         assert!(!why.contains('\n') && !why.contains('\u{1b}'), "{why}");
         assert_eq!(gate.spawned(&["--git-dir=.git"]), 0);
     }
