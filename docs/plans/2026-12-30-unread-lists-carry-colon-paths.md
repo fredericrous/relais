@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/onyx-hawk-unread-checkout-lists-drop-paths-containing-a-co
 repos: [greenlift]
 adrs: []
@@ -69,7 +69,7 @@ The encode and decode helpers are a `cfg(unix)` / `cfg(not(unix))` pair, so
 
 ## Phases
 
-- [ ] Phase 1 — encode and decode the lists, with tests:
+- [x] Phase 1 — encode and decode the lists, with tests:
   `crates/greenlift/src/cli/programme/drive.rs`,
   `crates/greenlift/tests/programme_drive.rs`,
   `changes/unread-lists-carry-colon-paths.md`
@@ -89,6 +89,35 @@ The encode and decode helpers are a `cfg(unix)` / `cfg(not(unix))` pair, so
   through `unread_env` and `handed_down` → the same lists.
   `a_child_is_told_each_list_and_an_empty_one_is_removed` is rewritten: on Unix
   `/r/a:b` is now carried encoded; on Windows `"` is still left out.
+
+## Outcome
+
+Shipped as planned; both `a_passs_children_…` variants kept a sibling's
+nine-directory cases after a rebase conflict.
+
+Observed (rebased tree unless said):
+
+- Red first, `drive.rs` of the base with the new test:
+  `a_passs_children_ask_no_checkout_whose_origin_it_could_not_read` failed with
+  `capacity not told` (empty lists), earlier than the predicted second read.
+  Green: `programme_drive -- hung origin`, 9 passed, that test and
+  `a_drive_asks_each_hung_plain_checkout_once` among them.
+- The `claim` of `t1`, inside the first of those tests: non-zero exit, stderr
+  named `…/st:ore/h1`, no new read of a hung checkout.
+- `a_child_reads_back_every_path_the_pass_listed` and
+  `a_child_is_told_each_list_and_an_empty_one_is_removed` passed, among 102
+  `cli::programme::drive` unit tests.
+- `make lint-windows`: exit 0.
+- relais `run-663ddf26e3a14-4ee9` ended `budget_exhausted` while queued in
+  verification; its candidate was applied and checked here, and the commit gate
+  passed on it.
+
+## Implementation review
+
+- implementation-review: approve-with-changes, three rounds; `%25` literal fixed, results recorded here; 92k/35 s, 46k/24 s, 36k/33 s.
+- backend: approve, then approve after rebase; 55k/37 s, 27k/19 s.
+- lang:rust: slice match fixed; approve, approve; 49k/21 s, 13k/7 s, 19k/13 s.
+- unix: approve, then approve after rebase; 49k/14 s, 23k/19 s.
 
 ## Full reviews (reference)
 
