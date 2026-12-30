@@ -9,7 +9,7 @@ plan-id: p-01MB4BWBQAJ1RC0AVY6KZ45K7E
 # A cut merge-after read says interrupted
 
 ## Review panel
-👉 **Decide:** none — approve if an interrupted `merge-after:` read should read as plain `interrupted`.
+👉 **Decide:** none — approve if an interrupted `merge-after:` cause should be plain `interrupted`.
 📍 relais · 6 phases · 1 release · 4 merge candidates · 463 words · next: Phase 1. Panel: backend, lang:rust, tui, unix (sonnet-5-6), codex (gpt-6-astra).
 📄 Full reviews: [2026-12-30-primal-kelp-review-nits.reviews.md](2026-12-30-primal-kelp-review-nits.reviews.md)
 **Changed by review:** both run paths tested; stub overrides `read`; mutation persists the dropped memo.
@@ -19,15 +19,16 @@ plan-id: p-01MB4BWBQAJ1RC0AVY6KZ45K7E
 
 ```
  Ctrl-C while `gh pr view` of a merge-after name hangs
- today:  greenlift: stranded: repo branch: merge-after o/r#7: interrupted
- after:  greenlift: stranded: repo branch: interrupted
+ today:  probe cause = MergeAfter(Interrupted)
+ after:  probe cause = Interrupted
+ (stderr is unchanged: a cut pass prints no cause)
 
  a probe that cannot start
  today:  greenlift: stranded: repo branch: gh pr view: Spawn(Os { code: 2, ... })
  after:  greenlift: stranded: repo branch: gh pr view: spawn: No such file or directory (os error 2)
 ```
 
-The picture shows the two messages a person reads, before and after this plan.
+The picture shows the cause a cut read records, and the one message a person reads.
 
 ## Goal
 The four review findings left on PR #1721 are fixed, so an interrupted read
@@ -70,7 +71,7 @@ signal tests prove a recorded ask survives.
   `a_signal_during_a_hung_ship_read_defers`, seed the ask for all three reads
   with one pass over the GitHub origin, then age it; point origin at Forgejo
   after that pass. Assert one memo, `first_asked` unchanged, `outcome` null.
-- `changes/cut-merge-after-says-interrupted.md`: the release note.
+- `changes/probe-spawn-failure-is-a-sentence.md`: the release note.
 
 ## Verification
 | input | expected | actual |

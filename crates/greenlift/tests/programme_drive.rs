@@ -6125,12 +6125,10 @@ fn a_signal_during_a_hung_ship_read_defers(read: ShipRead, signal: libc::c_int, 
     let mut store = store_of(path.parent().expect("programme dir"));
     let ships = store["cluster"]["ships"].as_object_mut().expect("ships");
     assert_eq!(ships.len(), 1, "one ask is recorded");
-    let mut first_asked = 0;
-    for memo in ships.values_mut() {
-        first_asked = memo["first_asked"].as_i64().expect("first") - 2 * 3600 - 1;
-        memo["first_asked"] = first_asked.into();
-        memo["last_asked"] = 0.into();
-    }
+    let memo = ships.values_mut().next().expect("memo");
+    let first_asked = memo["first_asked"].as_i64().expect("first") - 2 * 3600 - 1;
+    memo["first_asked"] = first_asked.into();
+    memo["last_asked"] = 0.into();
     std::fs::write(&path, store.to_string()).expect("store");
     std::fs::remove_file(world.out.join("ships")).expect("ships");
     if matches!(read, ShipRead::ForgejoPull) {

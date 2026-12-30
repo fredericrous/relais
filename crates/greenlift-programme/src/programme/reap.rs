@@ -790,10 +790,10 @@ pub(crate) fn remove_recorded(
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn a_program_that_cannot_start_is_said_as_a_sentence() {
-        use super::{ReadFailure, Real, Runner};
-
         let missing = "greenlift-no-such-program";
         let cwd = std::env::temp_dir();
         let wall = std::time::Duration::from_secs(5);
@@ -804,8 +804,6 @@ mod tests {
             ReadFailure::Interrupted => panic!("no signal was sent"),
         }
     }
-
-    use super::*;
 
     #[test]
     fn a_read_that_a_group_wide_signal_ended_is_interrupted_and_not_failed() {
