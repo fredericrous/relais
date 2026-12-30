@@ -1,5 +1,5 @@
 ---
-status: open
+status: done
 branch: prog/fleet-orchestrator/unbent-cradle-a-second-ctrl-c-within-the-1-s-grace-leaves-a-si
 repos: [greenlift]
 adrs: []
@@ -48,9 +48,10 @@ none: no script or service; the signal handler of `procs::interrupt` changes.
 
 ## Outcome
 
-Observed: on the unchanged `procs.rs` the new test failed (the hung `git`
-survived or the tick was cut before the kill); with the change it passes, with
+Observed: on the unchanged `procs.rs` the new test failed on its exit-code
+assertion (the second SIGINT killed the drive, no code; survivors not checked
+separately); with the change it passes, with
 `sig` tests of `programme_drive`, the `procs` tests of greenlift-core and
 clippy green. Implementation review: approve-with-changes; applied: count
 before arming, per-signal counts, an "at once" bound in the test, comments.
-Not added: a subprocess test of the re-raise branch (leftover).
+Not added: a subprocess test of the re-raise branch (leftover: filed by the fold).

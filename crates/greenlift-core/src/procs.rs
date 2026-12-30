@@ -1047,12 +1047,13 @@ const CANCEL_GRACE: Duration = Duration::from_secs(1);
 enum OnCancel {
     /// SIGKILL at once.
     Kill,
-    /// SIGTERM, then SIGKILL to what still runs [`CANCEL_GRACE`] later.
+    /// SIGTERM, then SIGKILL to what still runs [`CANCEL_GRACE`] later, or at
+    /// once on a second interrupt.
     TerminateThenKill,
 }
 
-/// SIGTERM to the group `child` leads, then a wait until it is empty or
-/// [`CANCEL_GRACE`] has passed. A refused or missed SIGTERM is left to the
+/// SIGTERM to the group `child` leads, then a wait until it is empty,
+/// [`CANCEL_GRACE`] has passed or a second interrupt came. A refused or missed SIGTERM is left to the
 /// SIGKILL that follows.
 fn terminate_and_wait(
     child: &mut std::process::Child,
