@@ -1,7 +1,7 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/wiry-plaza-programme-reap-run-by-hand-defers-no-signal-and
-repos: [greenlift]
+repos: [relais]
 ticket: relais:fleet-orchestrator/wiry-plaza-programme-reap-run-by-hand-defers-no-signal-and
 plan-id: p-01MB4E0TND2NN086KG25QA7JVY
 ---
@@ -62,7 +62,7 @@ with nothing left running.
 - `crates/greenlift/tests/programme_drive.rs`: one test per signal, one naming
   the programme and one `--all` with a second map, over a fake `git` that hangs
   on `fetch origin`. Both assert the partial-report line; `--all` asserts no
-  output and no `git` call for the second map. A removal test signals the whole
+  output for the second map. A removal test signals the whole
   process group while a fake `git worktree remove` waits.
 - `changes/ctrl-c-hand-run-reap.md` and the `programme reap` line of
   `features/work-programme-tickets.md`.
@@ -75,6 +75,8 @@ with nothing left running.
   process group, so a terminal Ctrl-C does not reach it), then exit 130 / 143.
 - During a short read probe (`lsof`, `git status`; 20 s wall): it finishes (the size
   walk has no wall) and no removal starts afterwards.
+- The first signal is acknowledged on stderr at once, from a thread of
+  `reap_command` (`cli.signals.ctrl-c-exits`).
 - A repeat of the same signal kills at once (`SA_RESETHAND`, per signal), as for
   the drive; the other signal is only recorded. A removal's git runs on.
 
@@ -87,18 +89,27 @@ with nothing left running.
 
 ## Code review
 
-- greenlift: lang:rust, unix (backend and tui left out: signal handling in one command, one new stderr line, and one interrupt check in the removal path both reaps share, covered by a unit test)
+- relais: lang:rust, unix (backend and tui left out: signal handling in one command, one new stderr line, and one interrupt check in the removal path both reaps share, covered by a unit test)
 
 ## Verification
 
 | check | expected | actual |
 |---|---|---|
-| new tests without the fix | both fail | both failed: no exit code (died of the signal) |
-| `cargo test -p greenlift --test programme_drive reap` | pass | pending |
-| `cargo test -p greenlift-programme reap`: signal during `rev-parse HEAD` | deferred, no journal line, worktree present | pending |
+| the two fetch tests without `defer_signals` | fail | both failed: no exit code, the reap died of the signal |
+| listing test without the two listing arms | fail | failed |
+| unit test without the check in `remove_recorded` | fail | failed |
+| `cargo test -p greenlift --test programme_drive` | hung fetch or listing: exit 130 / 143 within 5 s, no hung `git` alive, one partial line; group SIGINT during a removal: acknowledged, removal finished, exit 130 | 124 passed, 0 failed |
+| `cargo test -p greenlift-programme reap` | a signal during `rev-parse HEAD`: deferred, no journal line, worktree present | 71 passed, 0 failed |
+
+## Features
+
+- `cli:greenlift programme reap` (changed): SIGINT and SIGTERM end a read and
+  exit 130 or 143.
 
 ## Decision log
 
 - 2026-12-30: defer in `reap_command`, not `reap_with` (the tick owns its own deferral).
+- 2026-12-30: the acknowledgement thread rejected at plan review (tui#2) is
+  added after all: two code reviewers cite `cli.signals.ctrl-c-exits`.
 
 <!-- panel: repos=greenlift adds= reviewers=backend,lang:rust,tui,unix body-sha=f6b60479ddde -->
