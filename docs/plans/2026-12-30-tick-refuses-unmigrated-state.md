@@ -92,16 +92,26 @@ whole pass, says why, and exits 3.
 - `relais` as a symlink, or `GREENLIFT_STATE_DIR` set → no refusal, the ready ticket is listed.
 - `make` gates of the repository through the commit and push hooks.
 
-Observed on 2026-12-30:
-- `a_tick_or_drive_on_unmigrated_state_is_refused_and_writes_nothing`: with the refusal
-  disabled it FAILED; with it, relais run-663ddaeb43805-6bd1 was accepted with the gates green.
-- `a_migrated_or_overridden_state_is_not_refused` and the `doctor` and `migrate` unit tests:
-  passed in the same run.
+Observed on 2026-12-30, debug build, scratch `HOME` holding only a real relais directory:
+- `tick` and `drive --all --dry-run`: `rc=3`, first stderr line `greenlift: refused: programme
+  tick|drive: relais state is not migrated; nothing started`, ending `next: greenlift migrate
+  --dry-run`; afterwards the tree still held only `.local/state/relais/claims`.
+- With a live claim there, the same for `tick`, `tick --quiet`, `tick --dry-run`, `drive --all`
+  and `drive --all --dry-run`, the whole tree unchanged, no `claude` call; with `relais` a
+  symlink or `GREENLIFT_STATE_DIR` set, `t2` is listed and nothing is refused.
+- With the refusal disabled, that test failed at its exit-code assertion.
+- `doctor` with a driving map prints the refusal line and `next: greenlift migrate --dry-run`;
+  `migrate` sets aside an empty `watch/` or one holding `launchd.err`, and refuses the others;
+  a refused `tick` emptied a `launchd.err` over 1 MiB. `programme_claims` 54 passed, `migrate`
+  and `doctor` unit tests 149 passed.
 
 ## Decision log
 - 2026-12-30: refuse, not warn and start nothing: a non-zero exit is what the tick loop and a
   hand caller can see. decided-by: agent (ADR-0080)
 - 2026-12-30: exit 3, the code `migrate` itself uses for a refusal by the environment.
   decided-by: agent (ADR-0080)
+- 2026-12-30: implementation review added to scope: a refused `tick` that is not a dry run
+  empties a `watch/launchd.err` over 1 MiB (the one write), because `prune` is never reached;
+  the unmigrated test moved to `greenlift::migrate`; `docs/cli.md` and the feature files say it.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=6f5632c727ec -->

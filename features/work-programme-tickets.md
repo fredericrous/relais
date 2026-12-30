@@ -119,7 +119,7 @@ code:
 ### cli:greenlift programme tick
 
 **Trigger.** The scheduled job fires on the host.
-**Outcome.** Dead sessions are freed or resumed, root sessions are judged, every eligible programme is driven one pass, and the pager runs. While relais state is not migrated the whole tick is refused with exit 3 and writes nothing.
+**Outcome.** Dead sessions are freed or resumed, root sessions are judged, every eligible programme is driven one pass, and the pager runs. While relais state is not migrated the whole tick is refused with exit 3 and writes nothing, except that an oversized launchd log is emptied.
 
 ### cli:greenlift programme reap
 

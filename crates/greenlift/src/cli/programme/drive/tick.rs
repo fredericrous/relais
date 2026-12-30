@@ -524,6 +524,12 @@ pub(crate) fn tick_command(args: &TickArgs<'_>) -> Result<CliOutcome, CliError> 
     // Before anything is written: a state directory made here would make
     // `greenlift migrate` refuse.
     if let Some(refused) = refuse_unmigrated("tick") {
+        // The refused launchd job appends a few lines every minute and `prune`
+        // is never reached, so its log is capped here. A dry run writes nothing.
+        if let (false, Some(unmigrated)) = (args.dry_run, greenlift::migrate::unmigrated_state()) {
+            let watch = greenlift_programme::programme::watch::resume::watch_dir(&unmigrated.state);
+            greenlift_programme::programme::watch::resume::cap_launchd_log(&watch);
+        }
         return Ok(refused);
     }
     // Deferred before the watch, which ends and resumes sessions: a stop

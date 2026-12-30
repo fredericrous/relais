@@ -1567,7 +1567,8 @@ pub(crate) enum ProgrammeCommand {
     /// What the launchd job runs: `watch --all --end-dead --resume`, then
     /// `drive --all` even if the watch failed, then `notify`
     ///
-    /// Exit 3 when relais state is not migrated (nothing is written).
+    /// Exit 3 when relais state is not migrated: nothing is written, except
+    /// that an oversized `watch/launchd.err` is emptied.
     Tick {
         /// The directory whose repositories hold the maps
         #[arg(long)]

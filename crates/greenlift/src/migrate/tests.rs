@@ -840,8 +840,8 @@ fn any_other_watch_entry_is_refused() {
         "a symlinked log",
         "a directory as the log",
     ] {
-        let w = world();
-        let new = w.layout.new_state.clone();
+        let world_under_test = world();
+        let new = world_under_test.layout.new_state.clone();
         let watch = new.join("watch");
         std::fs::create_dir_all(&new).expect("new");
         let elsewhere = new.with_file_name("elsewhere");
@@ -862,15 +862,21 @@ fn any_other_watch_entry_is_refused() {
             }
             _ => {}
         }
-        let (ended, lines) = w.migrate(Mode::Apply);
+        let (ended, lines) = world_under_test.migrate(Mode::Apply);
         assert_eq!(ended, Ended::Refused, "{spoil}");
         assert!(
             lines.err.iter().any(|line| line.contains("move it aside")),
             "{spoil}: {:?}",
             lines.err
         );
-        assert!(steps::is_real_dir(&w.layout.old_state), "{spoil}");
-        assert!(!aside_of(&w, ".before-migrate").exists(), "{spoil}");
+        assert!(
+            steps::is_real_dir(&world_under_test.layout.old_state),
+            "{spoil}"
+        );
+        assert!(
+            !aside_of(&world_under_test, ".before-migrate").exists(),
+            "{spoil}"
+        );
     }
 }
 

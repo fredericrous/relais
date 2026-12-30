@@ -16,10 +16,10 @@ mod plan;
 mod revert;
 mod steps;
 mod stray;
+mod unmigrated;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-mod unmigrated;
 
 use journal::{Entry, EntryState, Journal};
 pub use leftovers::not_ready;
