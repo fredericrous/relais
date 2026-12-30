@@ -389,10 +389,22 @@ pub(super) fn load_listed(
     found: &Found,
 ) -> Result<load::Programme, load::ProgrammeError> {
     let (programme, notes) = found.load_or_main(gate)?;
-    for note in &notes {
-        eprintln!("greenlift: {note}");
+    for line in listed_lines(&notes) {
+        eprintln!("{line}");
     }
     Ok(programme)
+}
+
+/// Each line of each note as a stderr line. A note can span lines, as git's
+/// stderr or a path does; blank lines are dropped and a bare carriage return
+/// ends a line, as in `drive::intake::prefixed`.
+fn listed_lines(notes: &[String]) -> Vec<String> {
+    notes
+        .iter()
+        .flat_map(|note| note.split(['\n', '\r']))
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| format!("greenlift: {line}"))
+        .collect()
 }
 
 /// `(<ref>) ` before a message whose line numbers are the ref's, not the
@@ -401,5 +413,28 @@ fn ref_tag(source: &Source) -> String {
     match source {
         Source::WorkingTree => String::new(),
         Source::Ref(rev) => format!("({rev}) "),
+    }
+}
+
+#[cfg(test)]
+mod listed_tests {
+    use super::listed_lines;
+
+    #[test]
+    fn every_line_of_a_note_is_prefixed() {
+        let notes = vec![
+            "one".to_string(),
+            "first\nsecond\r\nthird\rfourth\n".to_string(),
+        ];
+        assert_eq!(
+            listed_lines(&notes),
+            [
+                "greenlift: one",
+                "greenlift: first",
+                "greenlift: second",
+                "greenlift: third",
+                "greenlift: fourth"
+            ]
+        );
     }
 }
