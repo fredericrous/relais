@@ -75,7 +75,8 @@ not spent by that session. The spending runs in `read_launches` before the
    - otherwise the launch is idle and the entry stays.
 3. An idle launch follows the existing rules, unchanged, when the network cut
    it off, when its ticket has an unmerged `prog/` branch (ADR-0026 restarts
-   it), or when it is released or already has an event.
+   it), or when it is released, kept back by the map (judged at once) or
+   already has an event.
 4. Any other idle launch of an open ticket is recorded in a sidecar,
    `programme-bumps/idle/`, written by rename and removed with the entry; the
    entry file is never rewritten, so an `unbump` cannot be undone.

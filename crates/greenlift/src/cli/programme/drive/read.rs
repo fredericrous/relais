@@ -306,7 +306,6 @@ impl Pass<'_> {
                 || self.api.interrupted.contains(&head.ticket)
                 || self.evented.contains(&head.ticket)
                 || self.budget.relaunch.contains(&head.ticket)
-                || self.ranks.restarting.contains(&head.ticket)
             {
                 continue;
             }

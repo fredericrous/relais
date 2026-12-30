@@ -3668,7 +3668,9 @@ mod tests {
         pass.evented.clear();
         pass.running.clear();
         pass.ranks = Ranks::default();
+        // The order of a pass (`steps.rs`).
         pass.read_launches().expect("launches");
+        pass.read_stranded();
         pass.read_frontier().expect("frontier");
     }
 
@@ -3793,7 +3795,7 @@ mod tests {
     }
 
     #[test]
-    fn a_dry_run_says_what_a_launch_means_and_writes_nothing() {
+    fn a_dry_run_says_what_a_bumped_launch_means_and_writes_nothing() {
         for (tag, age) in [("bump-dry-idle", 10), ("bump-dry-lived", 3600)] {
             let state = covered_pass(
                 tag,
@@ -3817,7 +3819,7 @@ mod tests {
     #[test]
     fn an_idle_launch_with_its_own_rule_is_not_restarted_by_the_bump() {
         let idle = || launch_of_t2("s1", "ended", now_unix() - 10);
-        // An unmerged branch (ADR-0026 has it).
+        // An unmerged branch (ADR-0028: salvaged).
         let branch = covered_pass(
             "bump-branch",
             idle(),
@@ -3863,7 +3865,6 @@ mod tests {
             idle(),
             |pass| pass.parked = vec![parked("t2", "aaa", true, 0)],
             |pass| {
-                pass.read_stranded();
                 assert_eq!(pass.ready, ["t2"]);
                 assert!(pass.pending.is_empty(), "{:?}", pass.pending);
             },
