@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 ticket: relais:fleet-orchestrator/sheer-grove-the-old-node-says-report-refused-and-lease-lost
 branch: prog/fleet-orchestrator/sheer-grove-the-old-node-says-report-refused-and-lease-lost
 repos: [relais]
@@ -91,6 +91,30 @@ The ticket: across two passes of the old node, `lease lost` and `report of
   three, still no event for `s1` and its report still refused.
 - That test fails on `origin/main`'s `fleet.rs` (pass 2 repeats the lines).
 - `cargo test -p greenlift drive::`: no failure.
+
+## Outcome
+
+- Phase 1 done. Verification, observed on 2026-12-30:
+  - Tick, then two hand passes over a lost lease
+    (`a_hand_drive_says_once_the_lost_lease_the_tick_said`): expected the
+    notice and `next:` line on hand pass 1 and nothing on pass 2; observed so.
+  - The refused report (`a_tick_says_a_refused_report_once`,
+    `a_hand_drive_marks_a_refused_report_and_a_dry_run_does_not`): expected one
+    line by hand, then none, with no event; observed so.
+  - With `origin/main`'s `fleet.rs`: expected failures; 41 passed, 5 failed
+    (those three, `a_refused_report_that_named_no_other_node_is_said_again_with_it`
+    and `a_renewed_lease_drops_both_lease_lost_markers`).
+  - `cargo test -p greenlift --bin greenlift programme::drive::`: 308 passed,
+    0 failed. Clippy on the package with `-D warnings`: clean.
+- The tests are separate ones, not the single test Phase 1 named.
+- `features/share-state-between-nodes.md` was updated too.
+
+## Implementation review
+
+- implementation-review: approve-with-changes; plan record and feature line fixed; 109k/46s, deltas 46k/24s, 45k/30s.
+- lang:rust: approve; `.hand` helper and `try_exists` fixed; deliberate: `said_markers` stays a `Vec`, both callers walk it; 50k/29s, 17k/13s.
+- unix: approve, no finding; 61k/47s.
+- tui: approve; release note wording fixed; 52k/33s, 20k/17s, 29k/21s.
 
 ## Full reviews (reference)
 
