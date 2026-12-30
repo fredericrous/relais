@@ -204,7 +204,7 @@ struct Primary {
 /// launch session was fenced on this node, or the row on a shared primary
 /// names another node's session. The stranded pass then treats it as claimed
 /// and pushes nothing; it is asked after the drive released the claim.
-struct FleetHold {
+struct FleetHold<'a> {
     /// `Err` when the shared state could not be opened: every `prog/` branch
     /// is unknown.
     primary: Result<Option<Primary>, String>,
@@ -217,10 +217,12 @@ struct FleetHold {
     /// of files, and a repository can hold as many branches. `None` when they
     /// could not be read.
     launches: RefCell<BTreeMap<String, Option<ProgrammeLaunches>>>,
+    /// [`Context::said`].
+    said: &'a RefCell<BTreeSet<String>>,
 }
 
-impl FleetHold {
-    fn open(context: &Context, selected: &Selected) -> Self {
+impl<'a> FleetHold<'a> {
+    fn open(context: &'a Context, selected: &Selected) -> Self {
         let primary = crate::cli::ctx::shared_state()
             .and_then(|state| {
                 if state.selection() == Selection::Local {
@@ -250,6 +252,17 @@ impl FleetHold {
             repo_key: selected.repo_key.clone(),
             seen: RefCell::new(BTreeMap::new()),
             launches: RefCell::new(BTreeMap::new()),
+            said: &context.said,
+        }
+    }
+
+    /// Says a skipped-record or fence-marker line once a pass, whatever
+    /// `--quiet` says, as the pass's other causes.
+    fn say_once(&self, line: String) {
+        let mut said = self.said.borrow_mut();
+        if !said.contains(&line) {
+            eprintln!("{line}");
+            said.insert(line);
         }
     }
 
@@ -282,7 +295,8 @@ impl FleetHold {
 
     /// Whether the latest launch of ticket `id` on this node is a session its
     /// drive fenced (its `fenced-<session>` marker): a later launch here works
-    /// the branch again. `None` when that cannot be read.
+    /// the branch again. `None` when that cannot be read. Each record skipped
+    /// and a marker that cannot be read are said.
     fn fenced_here(&self, slug: &str, id: &str) -> Option<bool> {
         let mut read = self.launches.borrow_mut();
         let launches = read
@@ -290,6 +304,14 @@ impl FleetHold {
             .or_insert_with(|| {
                 let dir = record::launches_dir(&self.state_dir);
                 record::read_programme(&dir, &self.repo_key, slug)
+                    .inspect(|launches| {
+                        for entry in &launches.skipped {
+                            self.say_once(format!(
+                                "greenlift: stranded: skipped launch record {entry}; \
+                                 a ticket with no readable record waits"
+                            ));
+                        }
+                    })
                     .inspect_err(|error| {
                         eprintln!(
                             "greenlift: stranded: {}: launch records of {slug}: {error}",
@@ -313,7 +335,14 @@ impl FleetHold {
         match std::fs::symlink_metadata(&marker) {
             Ok(_) => Some(true),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(false),
-            Err(_) => None,
+            Err(error) => {
+                self.say_once(format!(
+                    "greenlift: stranded: fence marker not read: {}: {error}; \
+                     its ticket branch waits",
+                    marker.display()
+                ));
+                None
+            }
         }
     }
 }

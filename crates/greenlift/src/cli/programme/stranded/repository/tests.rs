@@ -12,6 +12,7 @@ fn context() -> Context {
         effects: Effects::DryRun,
         quiet: true,
         from_tick: false,
+        said: RefCell::default(),
     }
 }
 
@@ -110,7 +111,11 @@ fn only_a_merge_after_gh_could_not_view_names_its_own_command() {
     assert_eq!(looked_up(&nowhere), None);
 }
 
-fn hold(dir: &Path, primary: Result<Option<Primary>, String>) -> FleetHold {
+fn hold<'a>(
+    said: &'a RefCell<BTreeSet<String>>,
+    dir: &Path,
+    primary: Result<Option<Primary>, String>,
+) -> FleetHold<'a> {
     FleetHold {
         primary,
         state_dir: dir.to_path_buf(),
@@ -118,13 +123,13 @@ fn hold(dir: &Path, primary: Result<Option<Primary>, String>) -> FleetHold {
         repo_key: "path-key".into(),
         seen: RefCell::new(BTreeMap::new()),
         launches: RefCell::new(BTreeMap::new()),
+        said,
     }
 }
 
-#[test]
-fn a_branch_whose_latest_session_was_fenced_here_is_held_after_the_release() {
-    let dir = greenlift_core::test_support::short_temp_dir("stranded-fenced");
-    let launch = |session: &str, at: i64| record::LaunchRecord {
+/// A tick launch of ticket `t1` of programme `p`.
+fn launch(session: &str, at: i64) -> record::LaunchRecord {
+    record::LaunchRecord {
         version: 1,
         repo: "alpha".into(),
         repo_key: "path-key".into(),
@@ -143,13 +148,67 @@ fn a_branch_whose_latest_session_was_fenced_here_is_held_after_the_release() {
         cluster: false,
         charged: Vec::new(),
         by_tick: true,
-    };
+    }
+}
+
+/// What `said` holds, in order.
+fn lines(said: &RefCell<BTreeSet<String>>) -> Vec<String> {
+    said.borrow().iter().cloned().collect()
+}
+
+#[test]
+fn a_skipped_launch_record_is_said_beside_an_unchanged_answer() {
+    let dir = greenlift_core::test_support::short_temp_dir("stranded-lines");
+    let launches = record::launches_dir(&dir);
+    record::write(&launches, &launch("aa01", 100)).expect("record");
+    let said = RefCell::default();
+    assert_eq!(hold(&said, &dir, Ok(None)).holds("prog/p/t1"), Some(false));
+    assert_eq!(lines(&said), Vec::<String>::new());
+
+    let broken = launches.join("bb02.launch.json");
+    std::fs::write(&broken, "not json").expect("broken");
+    let skipped = format!(
+        "greenlift: stranded: skipped launch record {}: not read: expected ident at line 1 \
+         column 2; a ticket with no readable record waits",
+        broken.display()
+    );
+    // Beside the ticket's readable record, then alone.
+    assert_eq!(hold(&said, &dir, Ok(None)).holds("prog/p/t1"), Some(false));
+    assert_eq!(lines(&said), std::slice::from_ref(&skipped));
+    let said = RefCell::default();
+    assert_eq!(hold(&said, &dir, Ok(None)).holds("prog/p/t2"), None);
+    assert_eq!(lines(&said), [skipped]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_fence_marker_that_cannot_be_read_is_said() {
+    let dir = greenlift_core::test_support::short_temp_dir("stranded-marker");
+    record::write(&record::launches_dir(&dir), &launch("aa01", 100)).expect("record");
+    let own = programme_dir(&dir, "path-key", "p");
+    std::fs::create_dir_all(own.parent().expect("parent")).expect("dirs");
+    // A file where the programme's directory belongs.
+    std::fs::write(&own, "").expect("file");
+    let said = RefCell::default();
+    assert_eq!(hold(&said, &dir, Ok(None)).holds("prog/p/t1"), None);
+    let wanted = format!(
+        "greenlift: stranded: fence marker not read: {}: Not a directory (os error 20); \
+         its ticket branch waits",
+        own.join("fenced-aa01").display()
+    );
+    assert_eq!(lines(&said), [wanted]);
+}
+
+#[test]
+fn a_branch_whose_latest_session_was_fenced_here_is_held_after_the_release() {
+    let dir = greenlift_core::test_support::short_temp_dir("stranded-fenced");
     let launches = record::launches_dir(&dir);
     record::write(&launches, &launch("aa01", 100)).expect("record");
     let own = greenlift_programme::programme::drive::programme_dir(&dir, "path-key", "p");
     std::fs::create_dir_all(&own).expect("dir");
     std::fs::write(own.join("fenced-aa01"), "t1\nhomelab\n").expect("marker");
-    let local = hold(&dir, Ok(None));
+    let said = RefCell::default();
+    let local = hold(&said, &dir, Ok(None));
     assert_eq!(local.holds("prog/p/t1"), Some(true));
     assert_eq!(local.holds("prog/p/t2"), Some(false));
     assert_eq!(local.holds("feature"), Some(false));
@@ -159,18 +218,19 @@ fn a_branch_whose_latest_session_was_fenced_here_is_held_after_the_release() {
     let unreadable = launches.join("aa03.launch.json");
     std::fs::write(&unreadable, "not json").expect("record");
     assert_eq!(local.holds("prog/p/t3"), Some(false));
-    assert_eq!(hold(&dir, Ok(None)).holds("prog/p/t3"), None);
+    assert_eq!(hold(&said, &dir, Ok(None)).holds("prog/p/t3"), None);
     std::fs::remove_file(&unreadable).expect("remove");
 
     // The ticket came back here: its new session's branch is free again.
     record::write(&launches, &launch("aa02", 200)).expect("record");
-    assert_eq!(hold(&dir, Ok(None)).holds("prog/p/t1"), Some(false));
+    assert_eq!(hold(&said, &dir, Ok(None)).holds("prog/p/t1"), Some(false));
 }
 
 #[test]
 fn an_unopened_primary_leaves_every_prog_branch_unknown_and_unrebased() {
     let dir = greenlift_core::test_support::short_temp_dir("stranded-unread");
-    let unread = hold(&dir, Err("no route".into()));
+    let said = RefCell::default();
+    let unread = hold(&said, &dir, Err("no route".into()));
     assert_eq!(unread.holds("prog/p/t1"), None);
     assert_eq!(unread.holds("feature"), Some(false));
     assert!(unread.shared_primary());
@@ -207,7 +267,9 @@ fn a_row_another_node_launched_holds_the_branch() {
     };
     fake.write_fleet_row(&lease, &record).expect("write");
     let state: Arc<dyn SharedState> = fake;
+    let said = RefCell::default();
     let shared = hold(
+        &said,
         &dir,
         Ok(Some(Primary {
             state,
