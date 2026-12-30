@@ -655,13 +655,13 @@ impl<'a> Forge<'a> {
         let Some(Kept { updated_at, pulls }) = kept else {
             return self.every_page(Some(file), note);
         };
-        let (open, _) = self.pages("state=open", false, &|_| false)?;
+        let (open, _) = self.pages("state=open", &|_| false)?;
         let limit = updated_at - RECENT_MARGIN;
         let enough = |page: &[Dated]| {
             page.iter()
                 .any(|read| read.updated.is_none_or(|at| at < limit))
         };
-        let (recent, total) = self.pages("state=all&sort=recentupdate", true, &enough)?;
+        let (recent, total) = self.pages("state=all&sort=recentupdate", &enough)?;
         if recent.iter().any(|read| read.updated.is_none()) {
             return self.every_page(None, note);
         }
@@ -693,7 +693,7 @@ impl<'a> Forge<'a> {
         keep: Option<&Path>,
         note: &dyn Fn(&str),
     ) -> Result<Vec<PullRequest>, ForgeError> {
-        let (read, _) = self.pages("state=all", false, &|_| false)?;
+        let (read, _) = self.pages("state=all", &|_| false)?;
         let newest = pulls_cache::newest(&read, DateTime::<FixedOffset>::default());
         let pulls = pulls_cache::by_number(read.into_iter().map(|read| read.pr));
         if let Some((file, newest)) = keep.zip(newest) {
@@ -703,11 +703,10 @@ impl<'a> Forge<'a> {
     }
 
     /// The pages of `query`, up to the last one or the first that is
-    /// `enough`; with `counted`, the count the server gave with the first.
+    /// `enough`, and the count the server gave with the first.
     fn pages(
         &self,
         query: &str,
-        counted: bool,
         enough: &dyn Fn(&[Dated]) -> bool,
     ) -> Result<(Vec<Dated>, Option<usize>), ForgeError> {
         let operation = Operation::ForgejoPullList;
@@ -716,19 +715,11 @@ impl<'a> Forge<'a> {
         let mut total = None;
         for page in 1..=MAX_PAGES {
             let path = format!("{slug}/pulls?{query}&limit={PAGE_SIZE}&page={page}");
-            let counts = counted && page == 1;
-            let extra: &[&str] = if counts {
-                &["-w", r"\n%header{x-total-count}"]
-            } else {
-                &[]
-            };
-            let out = self.curl_out(operation, &path, extra)?;
-            let mut body = out.stdout.as_str();
-            if counts {
-                if let Some((before, count)) = body.rsplit_once('\n') {
-                    body = before;
-                    total = count.trim().parse().ok();
-                }
+            let extra = ["-w", r"\n%header{x-total-count}"];
+            let out = self.curl_out(operation, &path, &extra)?;
+            let (body, count) = out.stdout.rsplit_once('\n').unwrap_or((&out.stdout, ""));
+            if page == 1 {
+                total = count.trim().parse().ok();
             }
             let listed: Vec<FjPr> = serde_json::from_str(body)
                 .map_err(|cause| ForgeError::Response { operation, cause })?;
