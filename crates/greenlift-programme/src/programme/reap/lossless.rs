@@ -541,6 +541,7 @@ fn decide(
         sweep_dir: request.sweep_dir,
         slug: request.slug,
         by: "greenlift-lossless",
+        interrupted: request.interrupted,
     };
     remove_recorded(&who, runner, wt, bytes)
 }

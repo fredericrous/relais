@@ -1466,7 +1466,8 @@ pub(crate) enum ProgrammeCommand {
     /// work is on `origin/<base>`: a clean tree, no process inside, never
     /// `--force`; a probe that cannot answer keeps the worktree. Prints
     /// each worktree kept or removed and the space freed. Exit 0 when the
-    /// pass ran, 1 when a removal failed or a gate read UNKNOWN, 2 on usage.
+    /// pass ran, 1 when a removal failed or a gate read UNKNOWN, 2 on usage,
+    /// 130 or 143 when SIGINT or SIGTERM stopped it.
     Reap {
         /// The programme to reap
         #[arg(required_unless_present = "all", value_parser = programme_slug)]
