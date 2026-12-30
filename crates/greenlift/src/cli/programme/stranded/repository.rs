@@ -209,6 +209,8 @@ struct FleetHold {
     /// is unknown.
     primary: Result<Option<Primary>, String>,
     state_dir: PathBuf,
+    /// What stderr calls the repository.
+    name: String,
     repo_key: String,
     seen: RefCell<BTreeMap<String, Option<bool>>>,
     /// The launch records of each programme, read once: there are thousands
@@ -244,6 +246,7 @@ impl FleetHold {
         Self {
             primary,
             state_dir: context.state_dir.clone(),
+            name: selected.name.clone(),
             repo_key: selected.repo_key.clone(),
             seen: RefCell::new(BTreeMap::new()),
             launches: RefCell::new(BTreeMap::new()),
@@ -286,7 +289,14 @@ impl FleetHold {
             .entry(slug.to_string())
             .or_insert_with(|| {
                 let dir = record::launches_dir(&self.state_dir);
-                record::read_programme(&dir, &self.repo_key, slug).ok()
+                record::read_programme(&dir, &self.repo_key, slug)
+                    .inspect_err(|error| {
+                        eprintln!(
+                            "greenlift: stranded: {}: launch records of {slug}: {error}",
+                            self.name
+                        );
+                    })
+                    .ok()
             })
             .as_ref()?;
         let Some(latest) = launches

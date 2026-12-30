@@ -3,7 +3,8 @@
 //! never kept. The file is only a cache: nothing it cannot do fails a listing.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::fmt;
+use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, FixedOffset};
 use greenlift_core::fsutil::{ensure_private_dir, write_atomic_with_mode};
@@ -11,7 +12,9 @@ use serde::{Deserialize, Serialize};
 
 use super::pull_request::{PrState, PullRequest};
 
-/// Another version's file is read as no file.
+/// Another version's file is read as no file. Bump it when a field of
+/// [`PullRequest`] or what a listed one is read as changes: a kept one is not
+/// read again.
 const VERSION: u32 = 1;
 
 #[derive(Serialize, Deserialize)]
@@ -33,6 +36,40 @@ pub(super) struct Kept {
 pub(super) struct Dated {
     pub(super) pr: PullRequest,
     pub(super) updated: Option<DateTime<FixedOffset>>,
+}
+
+/// Why a file cannot be used.
+#[derive(Debug)]
+pub(super) enum LoadError {
+    Read(std::io::Error),
+    Parse(serde_json::Error),
+    Version(u32),
+}
+
+impl fmt::Display for LoadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Read(cause) => cause.fmt(f),
+            Self::Parse(cause) => cause.fmt(f),
+            Self::Version(version) => write!(f, "version {version} is not {VERSION}"),
+        }
+    }
+}
+
+impl std::error::Error for LoadError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Read(cause) => Some(cause),
+            Self::Parse(cause) => Some(cause),
+            Self::Version(_) => None,
+        }
+    }
+}
+
+/// The file of repository `owner`/`name` of `host` under `cache`; [`store`]
+/// makes the directories these three name.
+pub(super) fn file_of(cache: &Path, host: &str, owner: &str, name: &str) -> PathBuf {
+    cache.join(host).join(owner).join(format!("{name}.json"))
 }
 
 /// The line said of `file`: why, and what follows.
@@ -57,15 +94,15 @@ pub(super) fn by_number(pulls: impl Iterator<Item = PullRequest>) -> Vec<PullReq
 }
 
 /// What `file` holds: `None` when there is none, else why it cannot be used.
-pub(super) fn load(file: &Path) -> Result<Option<Kept>, String> {
+pub(super) fn load(file: &Path) -> Result<Option<Kept>, LoadError> {
     let text = match std::fs::read_to_string(file) {
         Ok(text) => text,
         Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(cause) => return Err(cause.to_string()),
+        Err(cause) => return Err(LoadError::Read(cause)),
     };
-    let document: Document = serde_json::from_str(&text).map_err(|cause| cause.to_string())?;
+    let document: Document = serde_json::from_str(&text).map_err(LoadError::Parse)?;
     if document.version != VERSION {
-        return Err(format!("version {} is not {VERSION}", document.version));
+        return Err(LoadError::Version(document.version));
     }
     Ok(Some(Kept {
         updated_at: document.updated_at,

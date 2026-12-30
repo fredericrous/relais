@@ -566,5 +566,8 @@ fn an_empty_board_is_no_row_unless_words_come_with_it() {
     let out = world.stranded(&["--json", "--dry-run"]);
     assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
     let said = text(&out.stderr);
-    assert!(said.contains("widget: board json: no worktrees"), "{said}");
+    assert!(
+        said.contains("widget: greenbelay board: cannot read the repository"),
+        "{said}"
+    );
 }

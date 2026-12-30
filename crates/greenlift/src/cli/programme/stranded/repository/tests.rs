@@ -114,6 +114,7 @@ fn hold(dir: &Path, primary: Result<Option<Primary>, String>) -> FleetHold {
     FleetHold {
         primary,
         state_dir: dir.to_path_buf(),
+        name: "alpha".into(),
         repo_key: "path-key".into(),
         seen: RefCell::new(BTreeMap::new()),
         launches: RefCell::new(BTreeMap::new()),

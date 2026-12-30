@@ -1516,7 +1516,7 @@ pub(crate) enum ProgrammeCommand {
         #[arg(long)]
         root: Option<PathBuf>,
         /// List each branch's class; change no branch and take no lock (it
-        /// only fetches)
+        /// fetches, and keeps the Forgejo pull request cache)
         #[arg(long, conflicts_with = "yes")]
         dry_run: bool,
         /// Push, open pull requests and merge: a hand run needs it

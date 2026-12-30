@@ -11,7 +11,8 @@ pub enum PrState {
     Closed,
 }
 
-/// One pull request as the forge lists it.
+/// One pull request as the forge lists it. Closed ones are stored as these
+/// fields: a change bumps the version in `pulls_cache`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullRequest {
     pub number: u64,

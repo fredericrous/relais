@@ -20,6 +20,8 @@ pub enum BoardError {
     NotRun(String),
     /// It exited non-zero, saying `last`.
     Exit { code: i32, last: String },
+    /// It exited 0 with no repository, saying this on stderr.
+    Unread(String),
     /// Not JSON, or a worktree entry of another shape.
     Shape(serde_json::Error),
     /// No entry with a `worktrees` list for the repository asked about.
@@ -31,6 +33,7 @@ impl fmt::Display for BoardError {
         match self {
             Self::NotRun(cause) => write!(f, "greenbelay: {cause}"),
             Self::Exit { code, last } => write!(f, "greenbelay board exit {code}: {last}"),
+            Self::Unread(last) => write!(f, "greenbelay board: {last}"),
             Self::Shape(cause) => write!(f, "board json: {cause}"),
             Self::NoRepository => f.write_str("board json: no worktrees for this repository"),
         }
@@ -41,7 +44,7 @@ impl std::error::Error for BoardError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Shape(cause) => Some(cause),
-            Self::NotRun(_) | Self::Exit { .. } | Self::NoRepository => None,
+            Self::NotRun(_) | Self::Exit { .. } | Self::Unread(_) | Self::NoRepository => None,
         }
     }
 }
@@ -138,11 +141,14 @@ pub fn run_board(dir: &Path, wall: Duration) -> Result<Vec<BoardBranch>, BoardEr
     }
     // Without `--repo`, a repository with no entry and nothing landed is left
     // out; a `[]` that comes with words is not that.
-    let quiet = out.stderr.trim().is_empty();
     let empty = serde_json::from_str::<Vec<serde_json::Value>>(&out.stdout)
         .is_ok_and(|rows| rows.is_empty());
-    if quiet && empty {
-        return Ok(Vec::new());
+    if empty {
+        let mut said = out.stderr.lines().map(str::trim);
+        return match said.rfind(|line| !line.is_empty()) {
+            Some(last) => Err(BoardError::Unread(last.to_string())),
+            None => Ok(Vec::new()),
+        };
     }
     parse_board(&out.stdout, dir)
 }

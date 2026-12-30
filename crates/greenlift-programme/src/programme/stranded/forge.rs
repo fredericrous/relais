@@ -606,10 +606,7 @@ impl<'a> Forge<'a> {
             ForgeKind::Github => self.gh_pull_requests(),
             ForgeKind::Forgejo => {
                 let remote = &self.remote;
-                let file = cache
-                    .join(&remote.host)
-                    .join(&remote.owner)
-                    .join(format!("{}.json", remote.name));
+                let file = pulls_cache::file_of(cache, &remote.host, &remote.owner, &remote.name);
                 self.forgejo_pull_requests(&file, note)
             }
         }
@@ -649,7 +646,11 @@ impl<'a> Forge<'a> {
         note: &dyn Fn(&str),
     ) -> Result<Vec<PullRequest>, ForgeError> {
         let kept = pulls_cache::load(file).unwrap_or_else(|cause| {
-            note(&pulls_cache::note(file, &cause, "reading every page"));
+            note(&pulls_cache::note(
+                file,
+                &cause.to_string(),
+                "reading every page",
+            ));
             None
         });
         let Some(Kept { updated_at, pulls }) = kept else {

@@ -340,3 +340,82 @@ fn the_stored_file_and_its_directories_are_private() {
         assert_eq!(mode(world.cache().join(dir)), 0o700, "{dir}");
     }
 }
+
+#[test]
+fn a_later_read_wins_over_a_kept_entry() {
+    let world = World::seeded();
+    let server = Server {
+        open: vec![vec![pr(1, "open", NEW)]],
+        recent: vec![vec![pr(2, "merged", NEW), pr(1, "open", NEW)]],
+        total: 2,
+        ..Server::default()
+    };
+    let (listed, notes) = world.list(&server);
+    let read = [(1, PrState::Open), (2, PrState::Merged)];
+    assert_eq!(states(&listed.expect("listed")), read);
+    assert_eq!(notes, Vec::<String>::new());
+    let kept = load(&world.file()).expect("load").expect("file");
+    assert_eq!(states(&kept.pulls), [(2, PrState::Merged)]);
+}
+
+#[test]
+fn another_versions_file_is_named_and_every_page_read() {
+    let world = World::seeded();
+    let mut document: Value = serde_json::from_str(&world.read()).expect("json");
+    document["version"] = 0.into();
+    std::fs::write(world.file(), document.to_string()).expect("write");
+    let server = Server {
+        all: vec![vec![pr(1, "closed", OLD)]],
+        ..Server::default()
+    };
+    let (_, notes) = world.list(&server);
+    assert_eq!(asked(&server), ["state=all 1"]);
+    let expected = format!(
+        "pull request cache {}: version 0 is not 1; reading every page",
+        world.file().display()
+    );
+    assert_eq!(notes, [expected]);
+}
+
+#[test]
+fn a_file_that_cannot_be_replaced_is_kept_and_named() {
+    let world = World::new();
+    // Neither a read nor a rename takes a directory for the file.
+    std::fs::create_dir_all(world.file().join("in-the-way")).expect("dir");
+    let server = Server {
+        all: vec![vec![pr(1, "closed", OLD)]],
+        ..Server::default()
+    };
+    let (listed, notes) = world.list(&server);
+    assert_eq!(listed.expect("listed").len(), 1);
+    assert_eq!(notes.len(), 2, "{notes:?}");
+    assert!(notes[0].ends_with("; reading every page"), "{notes:?}");
+    assert!(
+        notes[1].ends_with("; the earlier file is kept"),
+        "{notes:?}"
+    );
+}
+
+/// The fields version 1 stores: another set is another version.
+#[test]
+fn version_1_stores_these_fields() {
+    let document: Value = serde_json::from_str(&World::seeded().read()).expect("json");
+    assert_eq!(document["version"], 1);
+    let kept = document["pulls"][0].as_object().expect("a pull request");
+    let mut fields: Vec<&str> = kept.keys().map(String::as_str).collect();
+    fields.sort_unstable();
+    let stored = [
+        "base_branch",
+        "body",
+        "conflicting",
+        "cross_repository",
+        "draft",
+        "head_branch",
+        "head_repo",
+        "head_sha",
+        "number",
+        "state",
+        "url",
+    ];
+    assert_eq!(fields, stored);
+}
