@@ -1,0 +1,19 @@
+greengate-provenance-v1
+commit fba2dc1f02c027ee4b7efcc5772ae2520c73d4c7
+tree 62b5c0620fecb79409b76c5c953871f8fd879f96
+canon 29aaa5786c08fb497cdae6e71b0da8bb98a23cc9
+patch ba6853a4023750e75205915d7151053e84cd6783
+plan docs/plans/2026-12-30-drive-stderr-lines-prefixed.md b32d650f9cd779101a2e3f4cf2c9bb1fe715a88c4c699fb9345b7bb49dbec7b7
+review reviewed c6b5664f85b42be87bafc2ac3b9b64633f7ead146b4909b3c548a1ac9271fed6
+code-review backend carried 18f13f80bda7fd7e4da8a6c6eeee52457915ac3f41985f075068ee49bb19e46b
+code-review lang:rust carried 18f13f80bda7fd7e4da8a6c6eeee52457915ac3f41985f075068ee49bb19e46b
+code-review unix carried 18f13f80bda7fd7e4da8a6c6eeee52457915ac3f41985f075068ee49bb19e46b
+preview not-required
+producer greenbelay 6.39.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAf+o9rpW+oX0CZwFx5vZSSgSio0oYXHYM6O4n02j/Sm
+TgSVREyzNj0Sac1I66qCBge5PbWtDPh2nJ3c0Y7uVzCw==
+-----END SSH SIGNATURE-----
