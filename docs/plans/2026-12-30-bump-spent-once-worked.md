@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/trusty-drum-a-bump-is-spent-only-once-its-session-has-worked
 repos: [relais]
 adrs: [ADR-0028]
@@ -129,6 +129,18 @@ not spent by that session. The spending runs in `read_launches` before the
 - `cargo test -p greenlift-programme -p greenlift bump`: the cases above plus
   1 h alive, empty exit file, same-second, dry run, branch, released, cut off,
   kept back, not due, cluster, running closed ticket, two entry files.
+  Observed: 36 + 8 + 1 + 13 passed, 0 failed.
+
+## Implementation review
+
+- implementation-review: approve-with-changes after rework (ADR-0028, verification, flag) and two deltas; opus, ~318k, 218 s.
+- backend: approve-with-changes; merged-head test fixed, the wrong `restarting` skip removed; sonnet, ~204k, 231 s.
+- lang:rust: approve; typed spend errors, one `create_private`, no flag; sonnet, ~114k, 74 s.
+- unix: approve; `held` change noted in the release note, dry-run order matches; sonnet, ~102k, 69 s.
+- deliberate: carried to a follow-up ticket: a stale-merged-head test and comment, the restart log wording, a feature line.
+
+A merged branch whose parked head makes an event (stale, or judged by the
+stranded pass) is judged, although the pass already said it starts again.
 
 ## Full reviews (reference)
 
