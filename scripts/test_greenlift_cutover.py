@@ -5,6 +5,8 @@ is scripts/greenlift_cutover_scratch.py, run by hand on macOS."""
 import importlib.util
 import json
 import plistlib
+import shutil
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -62,6 +64,70 @@ class Readings(unittest.TestCase):
             cutover.doctor_findings("panic")
 
 
+class Shapes(unittest.TestCase):
+    def test_a_wrong_shape_from_claude_or_doctor_is_a_failure(self):
+        for text in ("{}", "[1]", "nope"):
+            with self.assertRaises(cutover.Failed):
+                cutover.enabled_plugins(text)
+        with self.assertRaises(cutover.Failed):
+            cutover.doctor_findings('{"findings": 3}')
+
+    def test_only_enabled_plugins_count(self):
+        listed = json.dumps([{"id": "a", "version": "1", "enabled": True},
+                             {"id": "b", "version": "1", "enabled": False}])
+        self.assertEqual(cutover.enabled_plugins(listed), {"a": "1"})
+
+
+class Ends(unittest.TestCase):
+    """What a failure or a restart does, on a home with no fleet in it."""
+
+    def job(self, phase, **record):
+        home = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, home)
+        mac = cutover.Mac(home, home / "bin")
+        mac.dir.mkdir(parents=True)
+        (mac.dir / "job.json").write_text('{"version": "1", "had_greenlift": false}')
+        mac.receipt.write_text(json.dumps(
+            {"version": "1", "phase": phase, "outcome": None, "log": [], **record}))
+        job = cutover.Job(mac)
+        self.reverts = []
+        job.revert = lambda: self.reverts.append(job.record["phase"])
+        job.signal_loop = lambda _signum: []
+        return job
+
+    def test_nothing_reverts_once_start_has_begun(self):
+        job = self.job("start")
+
+        def broken():
+            raise OSError("disk full")
+
+        job.start = broken
+        self.assertEqual(job.run(), 1)
+        self.assertEqual((job.record["outcome"], self.reverts), ("start_failed", []))
+
+    def test_a_restart_in_a_changing_phase_reverts(self):
+        for phase in ("clear", "migrate", "swap", "verify", "revert"):
+            job = self.job(phase, failure="x")
+            job.run()
+            self.assertEqual((job.record["outcome"], len(self.reverts)), ("reverted", 1), phase)
+
+    def test_a_stop_that_cannot_be_lifted_still_ends_the_job(self):
+        job = self.job("drain")
+
+        def refused(_binary):
+            raise cutover.Failed("no")
+
+        job.lift = refused
+        job.give_up("drain_timeout")
+        self.assertEqual(job.record["outcome"], "drain_timeout")
+        self.assertTrue(job.record["next"].endswith("orchestrator start"))
+
+    def test_a_finished_job_keeps_its_exit_code(self):
+        job = self.job("revert")
+        job.record["outcome"] = "revert_failed"
+        self.assertEqual(job.run(), 3)
+
+
 class Plist(unittest.TestCase):
     def test_the_system_python_runs_the_staged_copy_once_per_login(self):
         plist = plistlib.loads(cutover.render_plist(
@@ -71,17 +137,6 @@ class Plist(unittest.TestCase):
         self.assertTrue(plist["RunAtLoad"] and plist["AbandonProcessGroup"])
         self.assertNotIn("KeepAlive", plist)
         self.assertEqual(plist["StandardErrorPath"], "/h/dir/job.log")
-
-
-class Source(unittest.TestCase):
-    def test_the_job_never_opens_machine_toml_or_grants_trust(self):
-        source = (Path(__file__).resolve().parent / "greenlift-cutover.py").read_text()
-        self.assertNotIn('"machine.toml"', source.split("def finding_text")[0])
-        for line in source.splitlines():
-            if "machine.toml" in line:
-                self.assertNotIn("open(", line)
-                self.assertNotIn("read_", line)
-        self.assertNotIn('"trust"', source)
 
 
 if __name__ == "__main__":

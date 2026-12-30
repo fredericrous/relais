@@ -33,8 +33,9 @@ from pathlib import Path
 if os.fork() == 0:
     os.setsid()
     while True:
-        wedge = Path(os.environ["HOME"], "wedge")
-        if not wedge.exists():
+        if Path(os.environ["HOME"], "hang").exists():
+            subprocess.run(["sleep", "900"], start_new_session=True)
+        if not Path(os.environ["HOME"], "wedge").exists():
             subprocess.run([os.environ["SCRATCH_BIN"] + "/relais", "programme", "tick", "--quiet"],
                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                            stderr=subprocess.DEVNULL)
@@ -241,7 +242,7 @@ class Scratch:
         if self.loop:
             try:
                 os.killpg(self.loop.pid, signal.SIGCONT)
-            except ProcessLookupError:
+            except ProcessLookupError:  # the loop already ended
                 pass
             out = subprocess.run(["ps", "-x", "-ww", "-o", "pid=,command="], capture_output=True,
                                  text=True).stdout
@@ -249,7 +250,7 @@ class Scratch:
                 if str(self.root) in line:
                     try:
                         os.kill(int(line.split()[0]), signal.SIGKILL)
-                    except ProcessLookupError:
+                    except ProcessLookupError:  # it ended since the listing
                         pass
         for binary in ("relais", "greenlift"):
             if (self.bin / binary).exists():
@@ -265,7 +266,6 @@ def show(s, title):
         print(f"    holders: {record['holders']}")
 
 
-# ---------------------------------------------------------------- cases
 
 
 def case_switch(s):
@@ -299,8 +299,13 @@ def case_clear(s):
 
 
 def case_migrate(s):
+    """A step that cannot move, after others moved: a ref is locked."""
+    s.sh("git", "update-ref", "refs/relais/x", "HEAD", cwd=s.home / "repo")
+    lock = s.home / "repo" / ".git" / "refs" / "greenlift" / "x.lock"
+    lock.parent.mkdir(parents=True)
+    lock.touch()
     s.armed()
-    s.run(env={"GREENLIFT_CUTOVER_FAULT": "migrate"})
+    s.run()
     show(s, "migrate")
     assert s.receipt()["failed_in"] == "migrate" and s.receipt()["outcome"] == "reverted"
     s.assert_reads_relais()
@@ -385,8 +390,8 @@ def case_cancel(s):
 
 
 def case_signals(s):
-    """TERM, then KILL, while the loop is frozen: it thaws both times, and the
-    next start reverts instead of swapping a second time."""
+    """KILL while the loop is frozen: the watchdog thaws it, and the next start
+    reverts instead of swapping a second time."""
     s.armed()
     real = s.bin / "claude"
     target = real.resolve()
@@ -410,10 +415,37 @@ def case_signals(s):
     assert sha(s.home / ".claude" / "settings.json") == s.before["settings"]
 
 
-def case_bounce(s):
-    """A socket that answers when `migrate` runs: back to the drain, not a
-    failure, on the same deadline."""
+def case_term(s):
+    """TERM while the loop is frozen: the install finishes, the job thaws and
+    keeps its plist, and the next start reverts."""
     s.armed()
+    s.wrap_claude(f"touch {s.root}/installing; sleep 8")
+    job = s.start()
+    s.wait((s.root / "installing").exists, "the plugin install", 180)
+    job.send_signal(signal.SIGTERM)
+    job.wait(timeout=120)
+    assert s.receipt()["outcome"] is None and not s.stopped_processes()
+    assert (s.home / "Library" / "LaunchAgents" / "greenlift.cutover.plist").exists()
+    print("    SIGTERM in swap: thawed, plist kept")
+    s.run()
+    show(s, "term (restart)")
+    assert s.receipt()["outcome"] == "reverted"
+    s.assert_reads_relais()
+
+
+def case_hung(s):
+    """A tick that never ends after the thaw: verify fails, and the revert
+    ends the tick."""
+    s.armed()
+    s.wrap_claude(f"touch {s.home}/hang")
+    s.run(env={"GREENLIFT_CUTOVER_TICK_SECS": "20"})
+    show(s, "hung tick")
+    assert s.receipt()["failed_in"] == "verify" and s.receipt()["outcome"] == "reverted"
+    (s.home / "hang").unlink()
+    s.assert_reads_relais()
+
+
+def held_socket(s):
     path = s.state / "relais" / "relais.sock"
     s.sh(s.bin / "relais", "coordinator", "stop", check=False)
     path.unlink(missing_ok=True)
@@ -421,6 +453,35 @@ def case_bounce(s):
                                "import socket,sys,time;s=socket.socket(socket.AF_UNIX);"
                                "s.bind(sys.argv[1]);s.listen(64);time.sleep(900)", str(path)])
     s.wait(path.exists, "the socket")
+    return holder, path
+
+
+def case_cancel_after_bounce(s):
+    """Cancelled once back in the drain: what clear moved comes back."""
+    marker = s.marker()
+    s.armed()
+    holder, path = held_socket(s)
+    job = s.start(env={"GREENLIFT_CUTOVER_POLL_SECS": "20"})
+    try:
+        s.wait(lambda: (s.cutover / "receipt.json").exists() and any(
+            "draining again" in e["detail"] for e in s.receipt()["log"]), "the refusal", 600)
+        (s.cutover / "cancel").touch()
+        job.wait(timeout=600)
+    finally:
+        holder.kill()
+        path.unlink(missing_ok=True)
+    show(s, "cancel after a bounce")
+    assert s.receipt()["outcome"] == "cancelled"
+    assert marker.exists() and s.leftover.is_dir()
+    assert (s.state / "greenlift" / "coordinator.log").exists()
+    s.assert_reads_relais()
+
+
+def case_bounce(s):
+    """A socket that answers when `migrate` runs: back to the drain, not a
+    failure, on the same deadline."""
+    s.armed()
+    holder, path = held_socket(s)
     job = s.start()
     try:
         s.wait(lambda: (s.cutover / "receipt.json").exists() and any(

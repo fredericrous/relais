@@ -75,7 +75,6 @@ class DrainTimeout(Exception):
         self.holders = holders
 
 
-# ---------------------------------------------------------------- pure rules
 
 
 def refusals(stderr):
@@ -120,9 +119,23 @@ def parse_version(text):
 def doctor_findings(stdout):
     try:
         report = json.loads(stdout)
-        return report.get("findings", report.get("checks", []))
+        findings = report.get("findings", report.get("checks"))
     except (ValueError, AttributeError):
+        findings = None
+    if not isinstance(findings, list) or not all(isinstance(f, dict) for f in findings):
         raise Failed("doctor --json printed no report")
+    return findings
+
+
+def enabled_plugins(stdout):
+    """`claude plugin list --json`, as {id: version} of the enabled ones."""
+    try:
+        entries = json.loads(stdout)
+    except ValueError:
+        entries = None
+    if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries):
+        raise Failed("`claude plugin list --json` printed no list")
+    return {e.get("id"): e.get("version") for e in entries if e.get("enabled")}
 
 
 def finding_text(findings, component):
@@ -156,7 +169,6 @@ def render_plist(python, script, home, path, extra_env):
     })
 
 
-# ---------------------------------------------------------------- the machine
 
 
 def now_stamp():
@@ -164,24 +176,28 @@ def now_stamp():
 
 
 def say(line):
-    print(f"{now_stamp()} {line}", flush=True)
+    """One line of progress, on stderr: stdout is for what was asked."""
+    try:
+        print(line, file=sys.stderr, flush=True)
+    except OSError:  # a reader that went away must not stop a revert
+        pass
 
 
-def write_atomic(path, data, mode=0o600):
-    tmp = path.with_name(path.name + ".tmp")
-    with open(tmp, "wb") as handle:
-        handle.write(data)
+def write_atomic(path, content, mode=0o600):
+    temporary = path.with_name(path.name + ".tmp")
+    with open(temporary, "wb") as handle:
+        handle.write(content)
         handle.flush()
         os.fsync(handle.fileno())
-    os.chmod(tmp, mode)
-    os.replace(tmp, path)
+    os.chmod(temporary, mode)
+    os.replace(temporary, path)
 
 
 def free_name(path):
-    candidate, n = path, 1
+    candidate, suffix = path, 1
     while candidate.exists() or candidate.is_symlink():
-        n += 1
-        candidate = path.with_name(f"{path.name}-{n}")
+        suffix += 1
+        candidate = path.with_name(f"{path.name}-{suffix}")
     return candidate
 
 
@@ -314,14 +330,13 @@ class Job:
         self.fault = os.environ.get("GREENLIFT_CUTOVER_FAULT", "")
         self.stopping = False
 
-    # -- record
 
     def save(self):
         self.record["updated_at"] = now_stamp()
         write_atomic(self.mac.receipt, (json.dumps(self.record, indent=2) + "\n").encode())
 
     def note(self, detail):
-        say(f"{self.record['phase']}: {detail}")
+        say(f"{now_stamp()} {self.record['phase']}: {detail}")
         self.record["log"].append({"phase": self.record["phase"], "at": now_stamp(),
                                    "detail": detail})
         self.save()
@@ -341,7 +356,6 @@ class Job:
         if self.fault == point:
             raise Failed(f"injected failure after {point}")
 
-    # -- phases
 
     def stop(self):
         self.enter("stop")
@@ -399,25 +413,45 @@ class Job:
         for pid in pids:
             try:
                 os.kill(pid, signum)
-            except ProcessLookupError:
+            except ProcessLookupError:  # it ended since the listing
                 pass
         return pids
 
-    def freeze(self, binary):
+    def freeze(self, binary, end_overdue=False):
         """Stop the tick loop, let its running tick end, stop the coordinator."""
         self.watch_over()
         pids = set(self.signal_loop(signal.SIGSTOP))
-        deadline = time.time() + TICK_TIMEOUT_SECS
-        while any(ppid in pids and pid not in pids and not state.startswith("Z")
-                  for pid, ppid, state, _ in self.mac.processes()):
+        deadline = time.time() + float(
+            os.environ.get("GREENLIFT_CUTOVER_TICK_SECS", TICK_TIMEOUT_SECS))
+        while True:
+            ticks = [pid for pid, ppid, state, _ in self.mac.processes()
+                     if ppid in pids and pid not in pids and not state.startswith("Z")]
+            if not ticks:
+                break
+            self.checkpoint()
             if time.time() >= deadline:
-                raise Failed("the running tick did not end")
+                if not end_overdue:
+                    raise Failed("the running tick did not end")
+                # Reverting, with the stop in force: a hung tick is ended.
+                for pid in ticks:
+                    self.end_group(pid)
+                self.note(f"ended the hung tick {ticks}")
+                break
             time.sleep(min(self.poll, 2))
-        say("the running tick ended")
         socket = self.mac.state() / ("relais.sock" if not self.mac.migrated() else "greenlift.sock")
         if socket.exists():
             self.mac.run([binary, "coordinator", "stop"], check=False)
         self.note(f"tick loop frozen ({len(pids)} process(es)), coordinator stopped")
+
+    @staticmethod
+    def end_group(pid):
+        try:
+            if os.getpgid(pid) == pid:  # the tick leads its own group
+                os.killpg(pid, signal.SIGKILL)
+            else:
+                os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:  # it ended on its own
+            pass
 
     def watch_over(self):
         """A child that thaws the loop when this process is gone, however it
@@ -527,12 +561,8 @@ class Job:
         except FileNotFoundError:
             return None
 
-    def plugin_version(self, plugin):
-        done = self.mac.run(["claude", "plugin", "list", "--json"])
-        for entry in json.loads(done.stdout):
-            if entry.get("id") == plugin and entry.get("enabled"):
-                return entry.get("version")
-        return None
+    def plugins(self):
+        return enabled_plugins(self.mac.run(["claude", "plugin", "list", "--json"]).stdout)
 
     def swap(self):
         self.enter("swap")
@@ -541,6 +571,7 @@ class Job:
         if settings.exists():
             shutil.copyfile(settings, mac.saved_settings)
         self.record["link"] = os.readlink(mac.old()) if mac.old().is_symlink() else None
+        self.record.setdefault("had_plugin", "relais@relais-local" in self.plugins())
         self.record["swapped"] = True
         self.save()
         for name in ("relais", "greenlift"):
@@ -556,9 +587,10 @@ class Job:
         if done.returncode not in (0, 13):
             raise Failed(f"install exited {done.returncode}: {done.stderr.strip()[-600:]}")
         # 13 also answers a failed plugin step, which would leave no workers.
-        if self.plugin_version("relais@relais-local") is not None:
+        installed = self.plugins()
+        if "relais@relais-local" in installed:
             raise Failed("the relais plugin is still enabled beside greenlift's")
-        found = self.plugin_version("greenlift@greenlift-local")
+        found = installed.get("greenlift@greenlift-local")
         if found != self.record["version"]:
             raise Failed(f"the greenlift plugin reads {found}, not {self.record['version']}: "
                          f"{done.stderr.strip()[-600:]}")
@@ -616,7 +648,6 @@ class Job:
         self.injected("start")
         self.lift(self.mac.bin / "greenlift")
 
-    # -- revert
 
     def await_revertible(self):
         """`migrate --revert` refuses while a claim or a run is live: wait for
@@ -634,7 +665,7 @@ class Job:
             self.checkpoint()
             self.thaw()
             time.sleep(self.poll)
-            self.freeze(mac.new_bin)
+            self.freeze(mac.new_bin, end_overdue=True)
 
     def old_binary_back(self):
         mac, link = self.mac, self.record.get("link")
@@ -654,7 +685,7 @@ class Job:
     def revert(self):
         self.enter("revert")
         mac = self.mac
-        self.freeze(mac.new_bin if mac.migrated() else mac.old())
+        self.freeze(mac.new_bin if mac.migrated() else mac.old(), end_overdue=True)
         settings = mac.claude / "settings.json"
         saved_settings = mac.saved_settings
         swapped = self.record.get("swapped")
@@ -696,8 +727,16 @@ class Job:
             if done.returncode not in (0, 13):
                 raise Failed(f"the old plugin's install exited {done.returncode}: "
                              f"{done.stderr.strip()[-600:]}")
+            installed = self.plugins()
+            if "greenlift@greenlift-local" in installed:
+                raise Failed("greenlift's plugin is still enabled")
+            if self.record.get("had_plugin") and "relais@relais-local" not in installed:
+                raise Failed("the relais plugin is not back: "
+                             f"{done.stderr.strip()[-600:]}")
             if self.record["restore_settings"]:
-                shutil.copyfile(saved_settings, settings)
+                real = settings.resolve()
+                mode = real.stat().st_mode & 0o777 if real.exists() else 0o600
+                write_atomic(real, saved_settings.read_bytes(), mode)
                 self.note("settings.json and the old plugin back")
             else:
                 self.note("old plugin back; settings.json changed since the swap, not restored "
@@ -710,7 +749,6 @@ class Job:
         self.thaw()
         self.lift(mac.old())
 
-    # -- the whole job
 
     def restore_moved(self):
         """Put back what `clear` moved, never over an existing path."""
@@ -722,8 +760,10 @@ class Job:
 
     def baseline(self):
         if "before" not in self.record:
-            findings = self.mac.doctor(self.mac.old())
-            self.record["before"] = {"grants": grant_count(findings), "runs": self.mac.run_count()}
+            grants = grant_count(self.mac.doctor(self.mac.old()))
+            if grants is None:
+                raise Failed("doctor names no repository grant count: nothing to compare with")
+            self.record["before"] = {"grants": grants, "runs": self.mac.run_count()}
             self.save()
 
     def switch(self):
@@ -747,6 +787,12 @@ class Job:
         self.swap()
         self.verify()
 
+    def old_binary_is_new(self):
+        try:
+            return self.mac.old().read_bytes() == self.mac.new_bin.read_bytes()
+        except OSError:
+            return False
+
     def finish(self, outcome, error=None, holders=None):
         mac = self.mac
         arm_again = f"{PYTHON} {mac.dir / 'greenlift-cutover.py'} arm"
@@ -765,19 +811,33 @@ class Job:
             "revert_failed": ("the revert failed: the orchestrator stays stopped",
                               f"{mac.new_bin} migrate --revert --dry-run"),
         }[outcome]
+        if outcome == "revert_failed":
+            moved = ", ".join(target for _, target in self.record.get("moved", [])) or "nothing"
+            state = "greenlift's" if mac.migrated() else "relais's"
+            summary += (f". The state directory is {state}; {mac.old()} "
+                        f"{'is still the new binary' if self.old_binary_is_new() else 'is the old binary'}; "
+                        f"set aside: {moved}")
+        if self.record.get("stop_not_lifted"):
+            summary += "; the orchestrator's stop could not be lifted"
+            after = f"{mac.old()} orchestrator start"
         self.record.update(outcome=outcome, summary=summary, next=after, error=error,
                            holders=holders or [])
         self.note(f"ended: {outcome}" + (f": {error}" if error else ""))
         mac.plist.unlink(missing_ok=True)
 
     def end_failed(self, error):
+        if self.record["phase"] == "start":
+            # Past the point of no return: no revert.
+            return self.finish("start_failed", error)
         if self.record["phase"] in UNTOUCHED:
             return self.give_up("failed", error)
         self.record.setdefault("failed_in", self.record["phase"])
         self.record.setdefault("failure", error)
         try:
             self.revert()
-        except (Failed, OSError, ValueError, sqlite3.Error) as again:
+        except Interrupted:
+            raise
+        except Exception as again:  # whatever broke, the receipt must say so
             # A stopped fleet is safer than one split over two states.
             self.thaw()
             return self.finish("revert_failed", f"{self.record['failure']}; revert: {again}")
@@ -787,7 +847,11 @@ class Job:
         """An end with nothing migrated or swapped."""
         self.restore_moved()
         self.thaw()
-        self.lift(self.mac.old())
+        try:
+            self.lift(self.mac.old())
+        except Failed as failure:
+            # The job ends anyway: a plist left behind would switch again at login.
+            self.record["stop_not_lifted"] = str(failure)
         self.finish(outcome, error, holders)
 
     def go(self):
@@ -799,14 +863,11 @@ class Job:
                 # Stopped in the middle of a change: back, never a second swap.
                 return self.end_failed(f"the job was interrupted in {phase}")
             self.switch()
-        try:
-            self.start()
-            self.finish("switched")
-        except Failed as error:
-            # Past the point of no return: no revert.
-            self.finish("start_failed", str(error))
+        self.start()
+        self.finish("switched")
 
     def run(self):
+        self.thaw()  # a job killed while the loop was frozen
         try:
             return self.attempt()
         except Interrupted:
@@ -819,19 +880,23 @@ class Job:
     def attempt(self):
         if self.record["outcome"]:
             self.mac.plist.unlink(missing_ok=True)
-            return 0
+            return self.exit_code()
         try:
             self.go()
         except Cancelled:
             self.give_up("cancelled")
         except DrainTimeout as wall:
             self.give_up("drain_timeout", holders=wall.holders)
-        except (Failed, OSError, ValueError, KeyError, sqlite3.Error) as error:
+        except Interrupted:
+            raise
+        except Exception as error:  # whatever broke, no switch is left half done
             self.end_failed(f"{type(error).__name__}: {error}")
+        return self.exit_code()
+
+    def exit_code(self):
         return {"switched": 0, "revert_failed": 3}.get(self.record["outcome"], 1)
 
 
-# ---------------------------------------------------------------- arming
 
 
 PLAN = """This job switches this Mac from relais to greenlift {version}. It:
@@ -879,7 +944,7 @@ def stage(mac, version, source):
                  "-p", archive, "-p", "SHA256SUMS", "-D", download])
     sums = dict(reversed(line.split(None, 1)) for line in
                 (download / "SHA256SUMS").read_text().splitlines() if line.strip())
-    sums = {key.lstrip("*").strip(): value for key, value in sums.items()}
+    sums = {name.lstrip("*").strip(): checksum for name, checksum in sums.items()}
     digest = hashlib.sha256((download / archive).read_bytes()).hexdigest()
     if sums.get(archive) != digest:
         raise Failed(f"{archive} does not match SHA256SUMS")
@@ -925,13 +990,14 @@ def arm(mac, version, source):
     if not os.access(mac.bin, os.W_OK):
         raise Failed(f"{mac.bin} is not writable: the swap would fail")
     print(PLAN.format(version=version, dir=mac.dir, home=mac.home, new_state=mac.new_state,
-                      bin=mac.bin, receipt=mac.receipt))
+                      bin=mac.bin, receipt=mac.receipt), file=sys.stderr)
     try:
-        answer = input("Arm it? Type yes: ").strip()
+        print("Arm it? Type yes: ", end="", file=sys.stderr, flush=True)
+        answer = input().strip()
     except (EOFError, KeyboardInterrupt):
         answer = ""
     if answer != "yes":
-        print("not armed")
+        say("not armed")
         return 3
     if mac.receipt.exists():
         os.replace(mac.receipt, free_name(mac.dir / "receipt.previous.json"))
@@ -939,9 +1005,9 @@ def arm(mac, version, source):
     os.chmod(mac.dir, 0o700)
     (mac.dir / "cancel").unlink(missing_ok=True)
     mac.saved_settings.unlink(missing_ok=True)
-    print(f"staging greenlift {version}…")
+    say(f"staging greenlift {version}…")
     stage(mac, version, source)
-    print("checking the ledger schema and the coordination…")
+    say("checking the ledger schema and the coordination…")
     check_compatible(mac)
     had_greenlift = (mac.bin / "greenlift").exists()
     shutil.copyfile(mac.old(), mac.saved_bin)
@@ -961,10 +1027,11 @@ def arm(mac, version, source):
     mac.run([launchctl, "bootout", f"gui/{os.getuid()}/{LABEL}"], check=False)
     try:
         mac.run([launchctl, "bootstrap", f"gui/{os.getuid()}", mac.plist])
-    except Failed:
+    except BaseException:  # Ctrl-C too: RunAtLoad would start it at next login
         mac.plist.unlink(missing_ok=True)
+        (mac.dir / "job.json").unlink(missing_ok=True)
         raise
-    print(f"armed: the job is running and drains for at most 12 hours.\n"
+    say(f"armed: the job is running and drains for at most 12 hours.\n"
           f"  record: {mac.receipt}\n"
           f"  log:    tail -f {mac.dir / 'job.log'}\n"
           f"  cancel: {PYTHON} {script} cancel")
@@ -989,8 +1056,9 @@ def run(mac):
 
     job = Job(mac)
 
-    def interrupted(_signum, _frame):
+    def interrupted(signum, _frame):
         # A logout or a reboot: only a mark, so a running command finishes.
+        say(f"signal {signum}: stopping after the running step")
         job.stopping = True
 
     for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
@@ -1003,12 +1071,13 @@ def cancel(mac):
         record = json.loads(mac.receipt.read_text())
     except FileNotFoundError:
         record = {"phase": "stop", "outcome": None}
-    if not (mac.dir / "job.json").exists() or record["outcome"]:
+    if not (mac.plist.exists() and (mac.dir / "job.json").exists()) or record["outcome"]:
         raise Failed("no job is armed")
     if record["phase"] not in UNTOUCHED:
         raise Failed(f"too late: the job is in {record['phase']}; it ends switched or reverted "
                      f"(see {mac.receipt})")
     (mac.dir / "cancel").touch()
+    say("cancel requested; waiting for the job…")
     deadline = time.time() + TICK_TIMEOUT_SECS
     while time.time() < deadline:
         lock = lock_job(mac)
@@ -1021,6 +1090,8 @@ def cancel(mac):
             if record["outcome"]:
                 print(f"{record['outcome']}: {record['summary']} ({mac.receipt})")
                 return 0 if record["outcome"] == "cancelled" else 3
+            if record["phase"] not in UNTOUCHED:
+                raise Failed(f"too late: the job went on to {record['phase']} (see {mac.receipt})")
         time.sleep(0.5)
     raise Failed(f"the job did not answer; see {mac.dir / 'job.log'}")
 
@@ -1041,9 +1112,12 @@ def main(argv=None):
         if args.command == "arm":
             return arm(mac, args.version, args.source)
         return cancel(mac) if args.command == "cancel" else run(mac)
-    except Failed as error:
-        print(f"greenlift-cutover: {error}", file=sys.stderr)
+    except (Failed, OSError, KeyError, tarfile.TarError) as error:
+        say(f"greenlift-cutover: {type(error).__name__}: {error}")
         return 3
+    except KeyboardInterrupt:
+        say("greenlift-cutover: interrupted; nothing armed")
+        return 130
 
 
 if __name__ == "__main__":

@@ -161,6 +161,36 @@ and the tap (raw-fabric keeps them); any change to `greenlift` itself.
 - On this Mac afterwards: no `greenlift.cutover` in `launchctl list`, no plist,
   the real tick loop not stopped.
 
+## Stock option
+
+`greenlift migrate`, `orchestrator stop|start`, `install`, `doctor`, `slots` and
+`claude plugin` do the work. None of them sequences the drain, the freeze, the
+swap and the revert: the job is only that sequence.
+
+## Verification results
+
+Run on 2026-12-30, this Mac, installed relais 0.125.0+fabric.1 and the v0.129.0
+release checked against `SHA256SUMS`.
+
+| input | expected | actual |
+|---|---|---|
+| `test_greenlift_cutover.py` under 3.15 and `/usr/bin/python3` | passes | 14 tests OK under 3.9; the 9 first ones also under 3.15 |
+| scratch `switch` | switched, every phase in the receipt | switched; stop to start; marker and leftover set aside |
+| scratch `clear`, `migrate`, `swap`, `verify` | reverted, 0.125.0 reads its state, own stop lifted | all four reverted (dirty tree, locked ref, refused plugin install, wedged loop) |
+| scratch `wall` | `drain_timeout` with the holders | the held claim and busy slot named |
+| scratch `cancel`, `cancel_after_bounce` | cancelled, moved paths back; a second arm switches | as expected |
+| scratch `signals`, `term` | loop thawed, restart reverts | watchdog thawed after KILL; TERM kept the plist; both reverted |
+| scratch `hung` | revert ends the hung tick | reverted |
+| scratch `bounce`, `term_in_revert` | back to the drain on one deadline; revert resumes | switched; reverted, `migrate` run once |
+| scratch `revert_fails`, `start_fails`, `refuses` | stop kept; no revert; nothing armed | as expected (16 of 16) |
+| staged `migrate --dry-run` and `doctor` on the real state, read-only | refusals the drain parses; schema 53, no `shared_state` finding | run, claim, socket, stray, leftover and marker refusals; schema 53; 39 grants |
+| this Mac afterwards | nothing armed, loop running, no stop | no plist, label or cutover directory; loop running; no stop file |
+
+The first scratch runs let their tick loop start in this worktree, so those ticks
+read the maps under `~/Developer`. Checked after: 0 worktrees reaped, no branch
+listed as stranded, no launch or claim written, every map merge refused. The
+harness now sets the programme root to its own home and gives git no ssh.
+
 ## Code review
 
 - relais: backend, lang:python, unix (platform left out: one CI line; tui left out: one printed prompt)
