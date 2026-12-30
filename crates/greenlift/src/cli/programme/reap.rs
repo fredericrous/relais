@@ -13,7 +13,7 @@ use greenlift_programme::programme::reap::{self, Reaped};
 use greenlift_programme::programme::sweep_spawn::rotate_log;
 use greenlift_programme::programme::Effects;
 
-use super::check::load_listed;
+use super::check::{load_listed, say_notes};
 use super::{
     default_root, print_stdout, programme_error, resolve_dir, CliError, CliOutcome, Fetch, Format,
 };
@@ -277,9 +277,7 @@ fn list_maps(
     for repo in load::repositories_with_programmes(root).map_err(programme_error)? {
         match list(gate, &repo) {
             Ok(listed) => {
-                for note in &listed.notes {
-                    eprintln!("greenlift: {note}");
-                }
+                say_notes(&listed.notes);
                 for skipped in &listed.out_of_files {
                     eprintln!(
                         "greenlift: {}: too many open files; skipped",

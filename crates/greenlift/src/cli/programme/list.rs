@@ -15,7 +15,7 @@ use crate::cli::outcome::{CliError, CliOutcome};
 use greenlift_programme::programme::analysis::{self, Counts};
 use std::path::PathBuf;
 
-use super::check::{default_root, fetch_all, OutOfFiles};
+use super::check::{default_root, fetch_all, say_notes, OutOfFiles};
 use super::ci_gh::repo_ref_for;
 use super::{now_unix, print_stdout, programme_error, view_store, view_waits, Fetch, Format};
 
@@ -150,9 +150,7 @@ pub(crate) fn list_command(
     {
         match found {
             Ok(listed) => {
-                for note in &listed.notes {
-                    eprintln!("greenlift: {note}");
-                }
+                say_notes(&listed.notes);
                 // A programme that could not be selected fails the listing's
                 // status as the whole repository used to, but not its rows.
                 if !listed.unreadable.is_empty() || !listed.out_of_files.is_empty() {

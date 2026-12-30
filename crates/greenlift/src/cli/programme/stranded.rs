@@ -22,7 +22,7 @@ use greenlift_programme::programme::stranded::spawn;
 use greenlift_programme::programme::watch::roots::shell_quote;
 use greenlift_programme::programme::Effects;
 
-use super::check::load_listed;
+use super::check::{load_listed, say_notes};
 use super::reap::repositories_root;
 use super::{print_stdout, programme_error, CliError, CliOutcome, Format};
 
@@ -153,9 +153,7 @@ fn select(context: &Context, gate: &Gate, repo: &Path) -> (Option<Selected>, boo
             return (None, true);
         }
     };
-    for note in &listed.notes {
-        eprintln!("greenlift: {note}");
-    }
+    say_notes(&listed.notes);
     let mut failed = !listed.unreadable.is_empty() || !listed.out_of_files.is_empty();
     let mut unread: BTreeSet<String> = listed.unreadable.iter().map(|dir| name_of(dir)).collect();
     unread.extend(listed.out_of_files.iter().map(|dir| name_of(dir)));

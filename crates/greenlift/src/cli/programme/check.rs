@@ -387,9 +387,8 @@ pub(super) fn resolve_dir(
         Fetch::LastFetch => {}
     }
     let resolved = load::resolve(gate, &located).map_err(programme_error)?;
-    for note in resolved.notes.iter().chain(&resolved.set_aside) {
-        eprintln!("greenlift: {note}");
-    }
+    say_notes(&resolved.notes);
+    say_notes(resolved.set_aside.as_slice());
     Ok(resolved.found)
 }
 
@@ -400,10 +399,15 @@ pub(super) fn load_listed(
     found: &Found,
 ) -> Result<load::Programme, load::ProgrammeError> {
     let (programme, notes) = found.load_or_main(gate)?;
-    for line in listed_lines(&notes) {
+    say_notes(&notes);
+    Ok(programme)
+}
+
+/// Names each of `notes` on stderr, every line of it headed `greenlift: `.
+pub(super) fn say_notes(notes: &[String]) {
+    for line in listed_lines(notes) {
         eprintln!("{line}");
     }
-    Ok(programme)
 }
 
 /// Each line of each note as a stderr line. A note can span lines, as git's

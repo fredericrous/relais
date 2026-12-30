@@ -2302,3 +2302,133 @@ fn a_migrated_or_overridden_state_is_not_refused() {
         named.assert_runs(command);
     }
 }
+
+// --- every line of a listed or resolution note is headed ---
+
+/// A world with one programme and a linked worktree of `alpha` whose directory
+/// name holds a newline; the second value is that worktree, resolved.
+fn newline_worktree(tag: &str) -> (World, PathBuf) {
+    let world = one_ticket_world(tag);
+    let alpha = world.root.join("alpha");
+    git(&alpha, &["add", "-A"]);
+    git(&alpha, &["commit", "-q", "-m", "programme"]);
+    let linked = world.root.join("wt\ntail");
+    git(
+        &alpha,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            linked.to_str().expect("utf8"),
+        ],
+    );
+    let linked = std::fs::canonicalize(linked).expect("worktree");
+    (world, linked)
+}
+
+#[test]
+fn each_command_that_lists_maps_heads_every_line_of_a_skipped_note() {
+    let (world, linked) = newline_worktree("note-skipped");
+    std::fs::write(linked.join(".git"), "broken\n").expect("break");
+    let root = std::fs::canonicalize(&world.root).expect("root");
+    let path = linked.to_str().expect("utf8");
+    let (head, tail) = path.split_once('\n').expect("newline");
+    let note = [
+        format!("greenlift: {head}"),
+        format!(
+            "greenlift: {tail}: git failed in {head}\\n{tail}: \
+             exit 128: fatal: invalid gitfile format: {head}"
+        ),
+        format!("greenlift: {tail}/.git; skipped"),
+    ];
+    let root_arg = root.to_str().expect("utf8");
+    let listed: &[&[&str]] = &[
+        &["stranded", "--root", root_arg, "--dry-run", "--quiet"],
+        &["list", "--root", root_arg, "--no-fetch"],
+        &["next", "--root", root_arg, "--session", "me"],
+        &["reap", "--all", "--root", root_arg, "--dry-run"],
+        &["waits", "refresh", "--all", "--no-fetch"],
+    ];
+    for args in listed {
+        let out = world
+            .command(args)
+            .env("GREENLIFT_PROGRAMME_ROOT", &root)
+            .output()
+            .expect("greenlift runs");
+        let mut expected = note.to_vec();
+        if args[0] == "waits" {
+            expected[0] = format!("greenlift: {}: {head}", root.join("alpha").display());
+        }
+        let stderr = text(&out.stderr);
+        let said: Vec<&str> = stderr
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .collect();
+        assert_eq!(said, expected, "{args:?}");
+        assert_eq!(out.status.code(), Some(0), "{args:?}");
+        let stdout = text(&out.stdout);
+        match args[0] {
+            "list" => assert_eq!(
+                stdout,
+                format!(
+                    "{}\tShip it.\topen 3 frontier 3 closed 0\tworking-tree\tlegacy\n",
+                    root.join("alpha/docs/programmes/p/map.md").display()
+                )
+            ),
+            "next" => assert_eq!(stdout, "alpha p drive\tt1 t2 t3\n"),
+            "stranded" => assert_eq!(
+                stdout,
+                "stranded: no branch.\nBranches older than 14 days are not read.\n"
+            ),
+            _ => assert_eq!(stdout, "", "{args:?}"),
+        }
+    }
+}
+
+#[test]
+fn frontier_heads_every_line_of_its_set_aside_note() {
+    let (world, linked) = newline_worktree("note-aside");
+    let alpha = world.root.join("alpha");
+    let origin = world.root.join("origin.git");
+    git(&world.root, &["init", "-q", "--bare", "origin.git"]);
+    git(
+        &alpha,
+        &["remote", "add", "origin", origin.to_str().expect("utf8")],
+    );
+    git(&alpha, &["push", "-q", "origin", "HEAD:main"]);
+    git(&alpha, &["fetch", "-q", "origin"]);
+    let dir = linked.join("docs/programmes/p");
+    let edited = std::fs::File::options()
+        .append(true)
+        .open(dir.join("t1.md"))
+        .expect("ticket");
+    std::io::Write::write_all(&mut &edited, b"\nAn old edit.\n").expect("edit");
+    edited
+        .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(946_684_800))
+        .expect("backdate");
+
+    let dir = dir.to_str().expect("utf8");
+    let (head, tail) = dir.split_once('\n').expect("newline");
+    let out = world.run(&["frontier", dir, "--no-fetch"]);
+    let stderr = text(&out.stderr);
+    let said: Vec<&str> = stderr
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    assert_eq!(
+        said,
+        [
+            format!("greenlift: {head}"),
+            format!(
+                "greenlift: {tail}: local work older than origin/main's last change; \
+                 reading origin/main (commit or edit the files to read yours)"
+            ),
+        ]
+    );
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        text(&out.stdout),
+        "t1\ttask/afk\talpha\tt1\nt2\ttask/afk\talpha\tt2\nt3\ttask/afk\talpha\tt3\n"
+    );
+}
