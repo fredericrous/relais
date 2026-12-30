@@ -55,3 +55,7 @@ separately); with the change it passes, with
 clippy green. Implementation review: approve-with-changes; applied: count
 before arming, per-signal counts, an "at once" bound in the test, comments.
 Not added: a subprocess test of the re-raise branch (leftover: filed by the fold).
+
+The 700 ms bound: exit after the second SIGINT took 22, 50, 28, 80 and 28 ms
+in 5 runs on the busy host, so the slowest, doubled, is 160 ms, under the 350 ms
+the grace leaves. Run: the `sig` tests of `programme_drive`, not the whole file.

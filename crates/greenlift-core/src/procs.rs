@@ -2981,7 +2981,7 @@ pub mod interrupt {
         &ASKED
     }
 
-    /// Whether a second signal came since [`defer`]: a read that was asked to
+    /// Whether a second signal of the same kind came since [`defer`]: a read that was asked to
     /// end its child politely ends it by force instead.
     pub fn second_asked() -> bool {
         COUNT.iter().any(|seen| seen.load(Ordering::SeqCst) >= 2)
