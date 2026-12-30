@@ -98,8 +98,8 @@ code:
 
 ### cli:greenlift programme watch
 
-**Trigger.** A driver asks which sessions holding a programme's claims are alive, silent, dead or ended.
-**Outcome.** Each session is shown with its state, and on request a dead session's claims are freed.
+**Trigger.** A driver asks which sessions holding a programme's claims are alive, silent, dead or ended, or what fills the host.
+**Outcome.** Each session is shown with its state, a launched one that still runs with no claim is marked `ticket closed` or `no claim`, and on request a dead session's claims are freed.
 
 ### cli:greenlift programme capacity
 
@@ -249,7 +249,7 @@ code:
 - The check reports a word-pair id that was never allocated (no reservation ref, or a ref recording another stem), a numbered ticket added after the allocator, and refs that were not fetched (`unverified`); in the CLI these stay warnings and leave the exit code alone; `scripts/check-programmes.sh`, run by the `programmes` CI job, fails on them (exit 2, or 23 when the refs were not fetched).
 - A drive pass starts nothing while the orchestrator is stopped, the map is not approved or standing, or its pause holds; a pass already running on the programme is not doubled.
 - A drive pass, and a reap over every programme, go on when a ticket worktree they read is removed under them: they use what the main checkout resolves. A copy still on disk that cannot be read is said and fails that programme.
-- `drive --all` starts at most the slot cap plus a headroom (2 unless `GREENLIFT_DRIVE_SESSION_HEADROOM` or machine.toml `[drive] session_headroom` says otherwise) ticket sessions on the host, counted over every programme.
+- `drive --all` starts at most the slot cap plus a headroom (2 unless `GREENLIFT_DRIVE_SESSION_HEADROOM` or machine.toml `[drive] session_headroom` says otherwise) ticket sessions on the host, counted over every programme; a launched session counts while its process runs, claim or not.
 - A ready ticket starts in a cluster actor when machine.toml has a `[drive.cluster.<repo>]` launcher for the map's repository, the ticket names no other repository and has no `place = "mac"`, no cluster start of it failed that UTC day, and `[resources] cluster_seats` leaves a seat; else on the host. A full or loaded host and a spent worktree budget stop host starts only (ADR-0025).
 - A session launched into a cluster actor is in no host count: not the session cap, not `greenlift slots`, not the worktree budget. The seats in use are the larger of the actors listed and the cluster launches still live, and they are listed at most once a drive, only for an eligible ready ticket.
 - A cluster launcher that exits 75 started no actor: the launch reads `ended`, `no actor started: <last stderr line>`, makes no event, keeps its claim until the pass starts the ticket on the host, and is said once with one `cluster_start_failed` line in `events.jsonl`. Any other exit is an ordinary end.

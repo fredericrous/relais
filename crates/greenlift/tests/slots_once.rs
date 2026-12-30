@@ -336,7 +336,7 @@ fn seed_claims(world: &World, count: u32) {
     for n in 0..count {
         lock.claim_work(
             &format!("t{n}"),
-            &format!("session-{n}"),
+            &format!("5e55-{n}"),
             "/r",
             Contest::Refuse,
             now,
@@ -399,11 +399,11 @@ fn once_leaves_out_a_session_launched_into_a_cluster_actor() {
     std::fs::create_dir_all(&launches).expect("launches");
     let launched = serde_json::json!({
         "version": record::RECORD_VERSION, "repo": "r", "repo_key": "r", "slug": "p",
-        "ticket": "t1", "session": "session-1", "driver": "d", "launched_at": 1,
+        "ticket": "t1", "session": "5e55-1", "driver": "d", "launched_at": 1,
         "actor": true, "cluster": true,
     });
     std::fs::write(
-        record::record_path(&launches, "session-1"),
+        record::record_path(&launches, "5e55-1"),
         launched.to_string(),
     )
     .expect("record");
@@ -448,4 +448,63 @@ fn once_says_why_the_ticket_sessions_are_not_counted() {
         stderr.contains("ticket sessions are not counted"),
         "{stderr}"
     );
+}
+
+#[test]
+fn once_counts_a_running_session_with_no_claim_beside_an_unreadable_record() {
+    use greenlift_programme::programme::launch::record;
+    let world = World::new();
+    let _busy = world.busy();
+    let launches = record::launches_dir(&world.root.join("state"));
+    let session = "0a1b2c3d-0000-4000-8000-00000000beef";
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_secs();
+    record::write(
+        &launches,
+        &record::LaunchRecord {
+            version: record::RECORD_VERSION,
+            repo: "alpha".into(),
+            repo_key: "k".into(),
+            slug: "p".into(),
+            ticket: "t1".into(),
+            session: session.into(),
+            driver: "d".into(),
+            // This process: it runs for as long as the test asks.
+            pid: Some(std::process::id()),
+            started: None,
+            launcher_pid: None,
+            launched_at: i64::try_from(now).expect("fits"),
+            actor: false,
+            resume: None,
+            heartbeat: None,
+            claimed_at: None,
+            cluster: false,
+            charged: Vec::new(),
+            by_tick: false,
+        },
+    )
+    .expect("record");
+    let out = world.run();
+    let frame = text(&out.stdout);
+    assert!(frame.contains("ticket sessions: 1 of 3 running"), "{frame}");
+
+    std::fs::write(launches.join("bad.launch.json"), "not json").expect("bad record");
+    let out = world.run();
+    let frame = text(&out.stdout);
+    assert!(frame.contains("ticket sessions: 1 of 3 running"), "{frame}");
+    let stderr = text(&out.stderr);
+    assert!(stderr.contains("bad.launch.json"), "{stderr}");
+    assert!(
+        stderr.contains("counted only if it holds a claim"),
+        "{stderr}"
+    );
+
+    std::fs::remove_dir_all(&launches).expect("rm launches");
+    std::fs::write(&launches, "a file").expect("launches as a file");
+    let out = world.run();
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(stderr.contains("reading the launch records"), "{stderr}");
 }

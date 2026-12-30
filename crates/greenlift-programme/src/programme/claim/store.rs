@@ -65,6 +65,19 @@ pub fn now_unix() -> i64 {
         .unwrap_or(0) // only a clock before 1970 lands here; every claim then reads as just made
 }
 
+/// What the launch records say about the sessions of this host, as the
+/// host's count takes it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HostLaunches {
+    /// Sessions launched into cluster actors: their claims are not this
+    /// host's.
+    pub in_cluster: BTreeSet<String>,
+    /// Launched sessions whose process runs here now, each of which takes a
+    /// place with or without a claim. A session `watch` resumed runs under a
+    /// pid its record does not hold, so only its claim counts it.
+    pub running: BTreeSet<String>,
+}
+
 /// What a writer that gave up on a programme's lock saw of its holders.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LockState {
@@ -362,18 +375,16 @@ impl Store {
     /// session with an `ended/` tombstone is left out; a claim file that
     /// does not parse counts while [`held`] says so. A directory that cannot
     /// be read is an error, never a count of 0.
-    /// A claim of a session in `leave_out` (those in a cluster actor) is
-    /// not one of this host's.
-    pub fn live_work_claims(
-        &self,
-        now: i64,
-        leave_out: &BTreeSet<String>,
-    ) -> Result<u32, ClaimError> {
-        self.count_live(now, None, leave_out)
+    /// A claim of a session in `launches.in_cluster` is not one of this
+    /// host's, and each session of `launches.running` that no counted claim
+    /// names counts once. Read `launches` before this call, so a claim
+    /// handed over in between is not counted twice.
+    pub fn live_work_claims(&self, now: i64, launches: &HostLaunches) -> Result<u32, ClaimError> {
+        self.count_live(now, None, launches)
     }
 
     /// The sessions of the claims that hold their ticket at `now`, over
-    /// every programme, read as [`Self::live_work_claims`] counts them.
+    /// every programme, those of ended sessions left out.
     pub fn live_work_sessions(&self, now: i64) -> Result<BTreeSet<String>, ClaimError> {
         let ended: BTreeSet<String> = self.ended_sessions()?.into_iter().collect();
         let mut sessions = BTreeSet::new();
@@ -397,19 +408,20 @@ impl Store {
         key: &ClaimKey,
         id: &str,
         now: i64,
-        leave_out: &BTreeSet<String>,
+        launches: &HostLaunches,
     ) -> Result<u32, ClaimError> {
-        self.count_live(now, Some((key, id)), leave_out)
+        self.count_live(now, Some((key, id)), launches)
     }
 
     fn count_live(
         &self,
         now: i64,
         without: Option<(&ClaimKey, &str)>,
-        leave_out: &BTreeSet<String>,
+        launches: &HostLaunches,
     ) -> Result<u32, ClaimError> {
         let ended: BTreeSet<String> = self.ended_sessions()?.into_iter().collect();
         let mut live = 0u32;
+        let mut counted = BTreeSet::new();
         for key in self.keys()? {
             for (id, record) in &read_all(&self.slug_dir(&key))? {
                 if without.is_some_and(|(left, ticket)| *left == key && ticket == id) {
@@ -418,14 +430,19 @@ impl Store {
                 let over = matches!(
                     record,
                     ClaimRecord::Parsed(claim)
-                        if ended.contains(&claim.session) || leave_out.contains(&claim.session)
+                        if ended.contains(&claim.session)
+                            || launches.in_cluster.contains(&claim.session)
                 );
                 if held(record, now) && !over {
                     live = live.saturating_add(1);
+                    if let ClaimRecord::Parsed(claim) = record {
+                        counted.insert(claim.session.clone());
+                    }
                 }
             }
         }
-        Ok(live)
+        let unclaimed = launches.running.difference(&counted).count();
+        Ok(live.saturating_add(u32::try_from(unclaimed).unwrap_or(u32::MAX)))
     }
 
     /// Every claim of a programme, without the lock.

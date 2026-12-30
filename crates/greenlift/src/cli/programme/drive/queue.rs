@@ -1622,7 +1622,7 @@ mod tests {
         assert_eq!(
             seen.waiting(),
             [
-                "pass: 3 launched, 0 events, 0 held; 2 ready, host full (5 of 5); see greenlift programme holders",
+                "pass: 3 launched, 0 events, 0 held; 2 ready, host full (5 of 5); see greenlift programme watch --all",
                 "pass: 2 launched, 0 events, 0 held"
             ]
         );
@@ -2280,7 +2280,7 @@ mod tests {
     }
 
     const BUDGET_WAIT: &str = "worktree budget (shared allows 0)";
-    const HOST_WAIT: &str = "host full (1 of 1); see greenlift programme holders";
+    const HOST_WAIT: &str = "host full (1 of 1); see greenlift programme watch --all";
 
     /// Walks one map of the repository `j`, which has no budget of its own,
     /// with `ready` in that order. The tickets of `named` name the

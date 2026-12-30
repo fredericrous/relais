@@ -57,8 +57,10 @@ stale.
 
 `ticket sessions: 4 of 5 running`, the row under it, counts the live ticket sessions of
 every programme against the host session cap. It is the count `greenlift programme capacity`
-uses and the number of `ticket` rows `greenlift programme holders` lists, less the sessions
-launched into a cluster actor, which use none of the host. Above the cap it
+uses: the live `work` claims, less those of sessions launched into a cluster actor, which
+use none of the host, plus each launched session whose process still runs and that no
+counted claim names. `greenlift programme holders` lists claims only; `greenlift programme
+watch --all` lists the running sessions too. Above the cap it
 reads `ticket sessions: 10 of 5, over the cap`. When the claims cannot be read it says
 `ticket sessions: not counted`, and `--once` gives the reason on stderr. Every command
 that starts a ticket session asks for a place under this cap: the drive,
@@ -87,6 +89,37 @@ A tab or pane of that space that the tick did not make is never touched.
 
 Exit codes: 0 done, 1 the slots could not be read, 2 usage, 128+n when a
 signal ended it (130 for Ctrl-C).
+
+## A running session with no claim
+
+A launched session takes a host place while its process lives, whatever its
+ticket's status or its claim (ADR-0027). `greenlift programme watch` lists one
+that no live `work` claim names as a `ticket` row of its programme, `alive`, or
+`silent` once its transcript is 30 minutes old. Every text row ends with a mark
+field (the sixth, the seventh under `--all`): `ticket closed` when the ticket
+reads closed on origin's last fetched default ref, `no claim` when it does not
+or cannot be read, and `-` on any other row. `--json` has `"mark":
+"ticket_closed"` or `"no_claim"` on such a row and no `mark` key on any other.
+
+A listing also prints, on stderr, one line per marked row:
+
+```
+unclaimed <session>: pid <pid> still runs for <slug> <ticket> and takes a host place; look: `ps -ww -o etime,command -p <pid>`; if it shows this session and it hangs, `kill <pid>` frees the place
+```
+
+The line starts with `ended` for a session that wrote its end mark, still holds a
+claim and still runs.
+When a ticket could not be read, a line says why its session is marked `no claim`.
+
+The row is only listed: `--end-dead` and `--resume` never free or resume it, and
+no session is stopped. A hung session keeps its place until a person ends its
+process. A session `watch` resumed runs under a pid its launch record does not
+hold, so only its claim counts it.
+
+A launch record that does not read is skipped and named on stderr by a plain
+`watch`, which lists the rest and exits 0. With `--end-dead` or `--resume` it
+stops with exit 1. The commands that count host places skip it too, and count
+its session only through a claim.
 
 ## greenlift programme drive and tick while the API is unreachable
 

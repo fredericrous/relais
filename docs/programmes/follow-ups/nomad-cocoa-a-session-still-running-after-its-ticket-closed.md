@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 lane = "factory"
 blocked_by = []
 repos = ["relais"]
@@ -44,3 +44,24 @@ ticket closed?
 A decision, and a test: a launch record whose pid lives and whose `.exit` is
 empty counts as one taken place even when its ticket is closed and unclaimed;
 `watch` shows that session with a mark saying its ticket closed.
+
+## Resolution
+
+gist: A launched session takes a host place while its process lives, claim or not, and `watch` marks it `ticket closed` or `no claim`.
+decided-by: agent (ADR-0080); reopen: set status = "open" in docs/programmes/follow-ups/nomad-cocoa-a-session-still-running-after-its-ticket-closed.md
+
+Yes to both. The count read only live `work` claims. topaz-dock's claim was last
+refreshed at 20:50Z, expired while the session waited, and was swept at 02:21Z;
+a closed ticket only made that likely, since nothing refreshes its claim. Any
+session that waits past its claim was lost the same way.
+
+- The host count (`capacity`, so the drive; `relaunch`; a hand `launch`;
+  `slots`) is the live claims plus each launched session whose recorded pid
+  lives, whose `.exit` is empty and that no counted claim names. Cluster actors
+  stay out. ADR-0027 replaces `programme.host-session-cap`.
+- `programme watch` lists such a session with a last field `ticket closed` or `no
+  claim` (`mark` in JSON) and only lists it. `host full` points to `watch --all`.
+- Known limit: a session `watch` resumed runs under a pid its record does not
+  hold, so only its claim counts it.
+
+Plan: docs/plans/2026-12-30-count-live-unclaimed-sessions.md.

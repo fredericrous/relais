@@ -2,6 +2,7 @@
 //! `greenlift programme capacity` and `greenlift slots`, so neither imports the
 //! other's internals.
 
+use greenlift_programme::programme::claim::{self, HostLaunches};
 use std::path::PathBuf;
 
 use greenlift_policy::policy::MachineSettings;
@@ -87,19 +88,27 @@ pub(crate) fn slot_settings() -> (SlotSettings, Option<String>) {
     }
 }
 
-/// The sessions launched into cluster actors, which the host's counts leave
-/// out, and, when the launch records cannot be read, the warning beside an
-/// empty set: nothing is then left out.
-pub(crate) fn cluster_sessions(
-    state_dir: &std::path::Path,
-) -> (std::collections::BTreeSet<String>, Option<String>) {
+/// What the launch records say for the host's counts, and what a person must
+/// know of records that could not be read, beside what did read.
+pub(crate) fn host_launches(state_dir: &std::path::Path) -> (HostLaunches, Option<String>) {
     let launches = record::launches_dir(state_dir);
-    match record::read_cluster_sessions(&launches) {
-        Ok(sessions) => (sessions, None),
+    match record::read_host_launches(&launches, claim::now_unix()) {
+        Ok((host, skipped)) => {
+            let lines: Vec<String> = skipped
+                .iter()
+                .map(|why| {
+                    format!(
+                        "greenlift: warning: launch record not read: {why}; its session is counted only if it holds a claim, so the count may miss a running session or include a cluster one; repair or remove the file"
+                    )
+                })
+                .collect();
+            (host, (!lines.is_empty()).then(|| lines.join("\n")))
+        }
         Err(error) => (
-            Default::default(),
+            HostLaunches::default(),
             Some(format!(
-                "greenlift: warning: reading the launch records: {error}; counting sessions in cluster actors too"
+                "greenlift: warning: reading the launch records: {error}; the host count may be wrong: it misses running sessions with no claim and includes claims held in cluster actors; check that {} is a readable directory",
+                launches.display()
             )),
         ),
     }

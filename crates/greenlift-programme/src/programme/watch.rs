@@ -78,6 +78,43 @@ impl State {
     }
 }
 
+/// Why a listed session holds a host place with no claim.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mark {
+    /// Its ticket reads closed on origin.
+    TicketClosed,
+    /// Its ticket does not read closed, or could not be read.
+    NoClaim,
+}
+
+impl Mark {
+    /// The `mark` of a JSON row.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::TicketClosed => "ticket_closed",
+            Self::NoClaim => "no_claim",
+        }
+    }
+
+    /// The last field of a text row.
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::TicketClosed => "ticket closed",
+            Self::NoClaim => "no claim",
+        }
+    }
+}
+
+/// What a session whose recorded process runs, and that no claim names, is
+/// now: by its transcript's age alone. [`judge`] would read it as `ended`.
+pub fn running_state(transcript_at: Option<i64>, now: i64) -> State {
+    if transcript_at.is_some_and(|at| now - at > SILENT_AFTER_SECS) {
+        State::Silent
+    } else {
+        State::Alive
+    }
+}
+
 /// A session the programme's claims name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Watched {
@@ -227,8 +264,8 @@ fn judge_here(watched: &Watched, evidence: &Evidence, now: i64) -> State {
 }
 
 /// The transcript's age in whole minutes, `None` without one.
-pub fn silent_minutes(evidence: &Evidence, now: i64) -> Option<i64> {
-    evidence.transcript_at.map(|at| (now - at).max(0) / 60)
+pub fn silent_minutes(transcript_at: Option<i64>, now: i64) -> Option<i64> {
+    transcript_at.map(|at| (now - at).max(0) / 60)
 }
 
 #[cfg(test)]
@@ -385,7 +422,7 @@ mod tests {
         );
         let silent = evidence(live, Argv::NoMatch, Some(NOW - 31 * 60));
         assert_eq!(judge(&old, &silent, NOW), State::Silent);
-        assert_eq!(silent_minutes(&silent, NOW), Some(31));
+        assert_eq!(silent_minutes(silent.transcript_at, NOW), Some(31));
         let by_argv = evidence(RegistryAnswer::Nowhere, Argv::Running, Some(NOW));
         assert_eq!(judge(&old, &by_argv, NOW), State::Alive);
     }

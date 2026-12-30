@@ -814,7 +814,6 @@ pub fn ticket_closed(
     ticket: &super::super::model::TicketRef,
 ) -> Result<bool, String> {
     let super::super::model::TicketRef { repo, slug, id } = ticket;
-    let path = format!("docs/programmes/{slug}/{id}.md");
     // Never hand git an unresolved directory: it would search the
     // ancestors and could read another repository's ticket.
     let dir = checkout_named(gate, root, repo)?;
@@ -830,12 +829,23 @@ pub fn ticket_closed(
     } else {
         format!("in `{dir}`, ")
     };
-    match super::read_at_origin(gate, &root.join(&dir), &path) {
-        Err(why) => Err(format!("{looked}{why}")),
-        Ok(text) => match super::super::parse::parse_ticket(id, &text).0 {
-            Some(ticket) => Ok(ticket.status == super::super::model::Status::Closed),
-            None => Err(format!("{looked}{path} does not parse")),
-        },
+    ticket_closed_in(gate, &root.join(&dir), slug, id).map_err(|why| format!("{looked}{why}"))
+}
+
+/// Whether ticket `id` of programme `slug` reads closed on the last fetched
+/// default ref of the checkout `checkout`; `Err` says why it could not be
+/// read.
+pub fn ticket_closed_in(
+    gate: &Gate,
+    checkout: &Path,
+    slug: &str,
+    id: &str,
+) -> Result<bool, String> {
+    let path = format!("docs/programmes/{slug}/{id}.md");
+    let text = super::read_at_origin(gate, checkout, &path)?;
+    match super::super::parse::parse_ticket(id, &text).0 {
+        Some(ticket) => Ok(ticket.status == super::super::model::Status::Closed),
+        None => Err(format!("{path} does not parse")),
     }
 }
 

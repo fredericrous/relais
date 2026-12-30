@@ -10,6 +10,8 @@ use std::time::{Duration, SystemTime};
 
 use greenlift_core::git::git_command;
 use greenlift_core::test_support::{short_temp_dir, TempDir};
+use greenlift_programme::programme::claim::repo_key;
+use greenlift_programme::programme::launch::record;
 use serde_json::Value;
 
 const BIN: &str = env!("CARGO_BIN_EXE_greenlift");
@@ -412,7 +414,7 @@ fn text_rows_and_an_empty_programme() {
     let out = world.run(&["watch", "p", "--dir", &repo]);
     assert_eq!(
         text(&out.stdout),
-        format!("{}\tdriver\tdead\t-\tt2\n", world.s())
+        format!("{}\tdriver\tdead\t-\tt2\t-\n", world.s())
     );
 }
 
@@ -953,7 +955,7 @@ fn all_lists_every_programme_with_its_slug_and_takes_no_slug() {
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     assert_eq!(
         text(&out.stdout),
-        format!("p\t{}\tdriver\talive\t-\tt2\n", world.s())
+        format!("p\t{}\tdriver\talive\t-\tt2\t-\n", world.s())
     );
     assert!(
         out.stderr.is_empty(),
@@ -1886,4 +1888,255 @@ fn a_wait_run_with_no_report_stays_unjudged_and_one_done_is_judged_silently() {
     assert!(world.events_jsonl().is_empty());
     assert_eq!(world.wait_entry().1["emitted"], true);
     assert!(!world.log().contains("held wait"), "{}", world.log());
+}
+
+impl World {
+    /// A launch record of this test's session on `t2` of programme `p`, its
+    /// process a `sleep` of the test's own, and an empty `.exit`.
+    fn launched(&mut self) -> u32 {
+        let pid = self.live_pid();
+        let common = std::fs::canonicalize(self.root.join("alpha/.git")).expect("git dir");
+        let launches = record::launches_dir(&self.state);
+        record::write(
+            &launches,
+            &record::LaunchRecord {
+                version: record::RECORD_VERSION,
+                repo: "alpha".into(),
+                repo_key: repo_key(&common),
+                slug: "p".into(),
+                ticket: "t2".into(),
+                session: self.session.clone(),
+                driver: "d".into(),
+                pid: Some(pid),
+                started: None,
+                launcher_pid: None,
+                launched_at: now(),
+                actor: false,
+                resume: None,
+                heartbeat: None,
+                claimed_at: None,
+                cluster: false,
+                charged: Vec::new(),
+                by_tick: false,
+            },
+        )
+        .expect("record");
+        std::fs::write(record::exit_path(&launches, &self.session), "").expect("exit");
+        pid
+    }
+
+    /// Origin's default branch, as last fetched, holds `t2` with `status`.
+    fn origin_holds_t2(&self, status: &str) {
+        let repo = self.root.join("alpha");
+        let ticket = TICKET.replace("\"open\"", &format!("\"{status}\""));
+        std::fs::write(repo.join("docs/programmes/p/t2.md"), ticket).expect("ticket");
+        git(&repo, &["commit", "-q", "--allow-empty", "-am", "t2"]);
+        git(&repo, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    }
+
+    fn list_repository(&self) {
+        self.list_checkout(&self.repo());
+    }
+
+    fn list_checkout(&self, path: &str) {
+        let dir = self.state.join("orchestrator");
+        std::fs::create_dir_all(&dir).expect("orchestrator");
+        let doc = serde_json::json!({"version": 1, "repos": {path: {"origin": "o"}}});
+        std::fs::write(dir.join("repos.json"), doc.to_string()).expect("repos.json");
+    }
+}
+
+#[test]
+fn a_running_session_with_no_claim_is_listed_with_a_mark_and_only_listed() {
+    require_pgrep();
+    let mut world = World::new("unclaimed");
+    let pid = world.launched();
+    world.origin_holds_t2("open");
+    let repo = world.repo();
+    let (out, rows) = world.watch(&[]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let found = row(&rows, world.s());
+    assert_eq!(found["state"], "alive", "{found}");
+    assert_eq!(found["role"], "ticket", "{found}");
+    assert_eq!(found["tickets"], serde_json::json!(["t2"]));
+    assert_eq!(found["pid"], pid);
+    assert_eq!(found["mark"], "no_claim");
+    let line = format!(
+        "unclaimed {}: pid {pid} still runs for p t2 and takes a host place; look: `ps -ww -o etime,command -p {pid}`; if it shows this session and it hangs, `kill {pid}` frees the place",
+        world.s()
+    );
+    assert!(text(&out.stderr).contains(&line), "{}", text(&out.stderr));
+
+    let ended = world.state.join("claims").join("ended");
+    std::fs::create_dir_all(&ended).expect("ended dir");
+    std::fs::write(ended.join(world.s()), now().to_string()).expect("tombstone");
+    world.origin_holds_t2("closed");
+    let (_, rows) = world.watch(&[]);
+    let found = row(&rows, world.s());
+    assert_eq!(found["state"], "alive", "a tombstone changes nothing");
+    assert_eq!(found["mark"], "ticket_closed");
+    let out = world.run(&["watch", "p", "--dir", &repo]);
+    assert_eq!(
+        text(&out.stdout),
+        format!("{}\tticket\talive\t-\tt2\tticket closed\n", world.s())
+    );
+
+    world.transcript(31 * 60 + 5);
+    let (out, rows) = world.watch(&["--end-dead"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(row(&rows, world.s())["state"], "silent");
+    let stderr = text(&out.stderr);
+    assert!(!stderr.contains("unclaimed"), "{stderr}");
+    assert!(!stderr.contains("freed"), "{stderr}");
+}
+
+#[test]
+fn all_lists_a_programme_with_no_claim_left_and_reads_its_ticket_from_the_list() {
+    require_pgrep();
+    let mut world = World::new("unclaimed-all");
+    world.launched();
+    world.origin_holds_t2("closed");
+    let out = world.run(&["watch", "--all"]);
+    assert_eq!(
+        text(&out.stdout),
+        format!("p\t{}\tticket\talive\t-\tt2\tno claim\n", world.s()),
+        "no listed checkout: the ticket is not read"
+    );
+    let stderr = text(&out.stderr);
+    assert!(
+        stderr.contains("no checkout of alpha is known here"),
+        "{stderr}"
+    );
+    let broken = world.root.join("broken").join("alpha");
+    std::fs::create_dir_all(&broken).expect("broken checkout");
+    std::fs::write(broken.join(".git"), "not a git file").expect("broken .git");
+    world.list_checkout(&broken.display().to_string());
+    let stderr = text(&world.run(&["watch", "--all"]).stderr);
+    assert!(
+        stderr.contains(&format!(
+            "checkout {} of alpha not read: ",
+            broken.display()
+        )),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("no checkout of"), "{stderr}");
+    world.list_repository();
+    let out = world.run(&["watch", "--all"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(
+        text(&out.stdout),
+        format!("p\t{}\tticket\talive\t-\tt2\tticket closed\n", world.s())
+    );
+}
+
+#[test]
+fn a_claimed_running_session_is_listed_once_with_no_mark() {
+    require_pgrep();
+    let mut world = World::new("claimed-run");
+    world.claim_aged();
+    let pid = world.launched();
+    world.register(pid, world.s());
+    let repo = world.repo();
+    let out = world.run(&["watch", "p", "--dir", &repo]);
+    assert_eq!(
+        text(&out.stdout),
+        format!("{}\tdriver\talive\t-\tt2\t-\n", world.s())
+    );
+    let (_, rows) = world.watch(&[]);
+    assert!(row(&rows, world.s()).get("mark").is_none(), "{rows:?}");
+
+    let ended = world.state.join("claims").join("ended");
+    std::fs::create_dir_all(&ended).expect("ended dir");
+    std::fs::write(ended.join(world.s()), now().to_string()).expect("tombstone");
+    let (out, rows) = world.watch(&[]);
+    assert_eq!(row(&rows, world.s())["state"], "ended", "{rows:?}");
+    let line = format!("ended {}: pid {pid} still runs for p t2", world.s());
+    assert!(text(&out.stderr).contains(&line), "{}", text(&out.stderr));
+}
+
+#[test]
+fn a_running_driver_that_handed_its_claim_on_gets_one_line_naming_its_ticket() {
+    require_pgrep();
+    let mut world = World::new("handed-run");
+    world.claim_aged();
+    let path = world.claim_file().expect("claim file");
+    let handed: String = std::fs::read_to_string(&path)
+        .expect("claim")
+        .lines()
+        .filter(|line| !line.starts_with("session") && !line.starts_with("from"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    let holder = "0b9fcf4a-00b0-4ea6-a168-9a67e3c1069c";
+    std::fs::write(
+        &path,
+        format!("session = \"{holder}\"\nfrom = \"{}\"\n{handed}", world.s()),
+    )
+    .expect("hand on");
+    let pid = world.launched();
+    let ended = world.state.join("claims").join("ended");
+    std::fs::create_dir_all(&ended).expect("ended dir");
+    std::fs::write(ended.join(world.s()), now().to_string()).expect("tombstone");
+    let (out, rows) = world.watch(&[]);
+    assert!(
+        rows.iter().any(|row| row["session"] == world.s()
+            && row["role"] == "driver"
+            && row["state"] == "ended"),
+        "{rows:?}"
+    );
+    let stderr = text(&out.stderr);
+    let lines: Vec<&str> = stderr
+        .lines()
+        .filter(|line| line.contains("still runs for"))
+        .collect();
+    assert_eq!(lines.len(), 1, "{stderr}");
+    let line = format!("unclaimed {}: pid {pid} still runs for p t2 ", world.s());
+    assert!(lines[0].starts_with(&line), "{stderr}");
+}
+
+#[test]
+fn a_bad_record_is_named_by_a_listing_and_stops_an_acting_watch() {
+    require_pgrep();
+    let mut world = World::new("bad-record");
+    world.launched();
+    let launches = record::launches_dir(&world.state);
+    std::fs::write(launches.join("bad.launch.json"), "not json").expect("bad record");
+    let (out, rows) = world.watch(&[]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(row(&rows, world.s())["mark"], "no_claim");
+    let stderr = text(&out.stderr);
+    assert!(stderr.contains("bad.launch.json"), "{stderr}");
+    assert!(
+        stderr.contains("refuse until the file is repaired or removed"),
+        "{stderr}"
+    );
+
+    let repo = world.repo();
+    let out = world.run(&["watch", "p", "--dir", &repo, "--end-dead"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert!(out.stdout.is_empty(), "{}", text(&out.stdout));
+    assert!(!text(&out.stderr).contains("freed"));
+}
+
+#[test]
+fn a_running_session_of_a_programme_whose_claims_do_not_read_gets_no_mark() {
+    use std::os::unix::fs::PermissionsExt;
+    require_pgrep();
+    let mut world = World::new("unread-claims");
+    world.claim_aged();
+    world.launched();
+    let common = std::fs::canonicalize(world.root.join("alpha/.git")).expect("git dir");
+    let claims = world.state.join("claims").join(repo_key(&common)).join("p");
+    let chmod = |mode| {
+        std::fs::set_permissions(&claims, std::fs::Permissions::from_mode(mode)).expect("chmod");
+    };
+    chmod(0o000);
+    let out = world.run(&["watch", "--all", "--end-dead"]);
+    chmod(0o700);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stderr).contains("greenlift: p: "),
+        "{}",
+        text(&out.stderr)
+    );
+    assert_eq!(text(&out.stdout), "", "its claim is unknown, not gone");
 }

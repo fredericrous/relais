@@ -12,7 +12,7 @@ use std::path::Path;
 
 use crate::cli::event_runs::{read_event_runs, uncounted_warnings};
 use crate::cli::host_slots::{
-    cluster_sessions, resolve_host_pool, session_headroom, slot_settings, NoSlots, SlotSettings,
+    host_launches, resolve_host_pool, session_headroom, slot_settings, NoSlots, SlotSettings,
 };
 use crate::cli::slots::{load_gate, SlotsReadError};
 use greenlift_programme::programme::capacity::{
@@ -521,8 +521,8 @@ pub(crate) fn capacity_command(
     let holds = store.holds(&key, now).map_err(claim_io)?;
     let flight = capacity::in_flight(&holds, &open);
     let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
-    let (in_cluster, records_warning) = cluster_sessions(&state_dir);
-    let sessions = store.live_work_claims(now, &in_cluster).map_err(claim_io)?;
+    let (launches, records_warning) = host_launches(&state_dir);
+    let sessions = store.live_work_claims(now, &launches).map_err(claim_io)?;
     let (settings, settings_warning) = slot_settings();
     let slots = read_slots(&settings);
     let (headroom, headroom_warning) = session_headroom(&settings);
