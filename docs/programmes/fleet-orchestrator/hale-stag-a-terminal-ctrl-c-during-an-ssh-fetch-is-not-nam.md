@@ -43,7 +43,7 @@ the drive's stderr carries only the `interrupted` line for it.
   guard test is committed on this branch. The plan
   `docs/plans/2026-12-30-terminal-ctrl-c-ssh-fetch.md` holds the observed
   results.
-- Next: review (worktree-task F4b) on the branch's head if the plan records
-  none, write `## Resolution` with `status = "closed"`, open the pull request,
+- Reviewed: every F4b seat approves (the plan's Implementation review).
+- Next: write `## Resolution` with `status = "closed"`, open the pull request,
   merge on green, then check that the test passed in main's Linux CI job.
 

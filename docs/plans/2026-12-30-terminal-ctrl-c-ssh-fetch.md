@@ -108,6 +108,8 @@ Unchanged. One new test in `crates/greenlift/tests/programme_drive.rs`:
 - `programme_drive` whole, `cargo clippy --workspace --all-targets -- -D
   warnings`, `cargo fmt --check` and `make lint-windows`: exit 0.
 - Linux: not run.
+- After the review fixes: 50 runs of 50 passed at host load 17 to 25, about
+  1.6 s each against limits of 5 to 10 s; clippy exit 0.
 - relais run-663e0005127fe-722d (sonnet): blocked, `admission_wait_exhausted`;
   its test gate never got a host slot, so it accepted nothing. The checks
   above are the session's own.
@@ -116,8 +118,8 @@ Unchanged. One new test in `crates/greenlift/tests/programme_drive.rs`:
 
 - `cargo test -p greenlift --test programme_drive terminal_ctrl_c` passes on
   the unchanged source, 20 runs of 20, each reporting `1 passed`, the runs
-  started as a background job (SIGINT inherited ignored); the Linux CI test
-  job's log shows the same test passed.
+  started as a background job (SIGINT inherited ignored). Linux is not run
+  here; main's CI runs it after the merge.
 - With the `None if pending && ended_by_a_stop_signal(status)` arm of
   `classify` removed (not committed), 20 runs are made and the number failing
   on the `alpha` line is recorded; most must fail. A run can still pass when
@@ -125,5 +127,12 @@ Unchanged. One new test in `crates/greenlift/tests/programme_drive.rs`:
 - `cargo test -p greenlift --test programme_drive`, `cargo clippy --workspace
   --all-targets -- -D warnings` and `make lint-windows`; the commit and push
   gates.
+
+## Implementation review
+
+- implementation-review: approve-with-changes; drain fixed, the Linux sentence reworded after the Delta; 102k, 49 s, delta 40k.
+- backend: approve; loaded runs recorded (64k, 51 s). unix, tui: approve; stdout now asserted (59k, 47k).
+- lang:rust: approve; two fixed (51k, 44 s). deliberate: the signal-reset `pre_exec` stays repeated, as in this file's other tests.
+
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=a505ec2a9722 -->
