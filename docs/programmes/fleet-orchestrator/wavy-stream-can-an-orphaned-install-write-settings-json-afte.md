@@ -23,7 +23,7 @@ heavy-barn's runs did not reproduce an orphaned `greenlift install` writing `set
 
 ## Resolution
 
-gist: the job on main cannot be overtaken by the orphan's late `settings.json` write, because its revert waits for the install before restoring; without that wait the write can land after `reverted` and leave hooks naming the removed `greenlift`.
+gist: the job on main cannot be overtaken by the orphan's late `settings.json` write, because its revert waits for the install before restoring; without that wait it can land after `reverted` and leave hooks naming the removed `greenlift` (seen once, in a pre-fix job changed to send the install's output to files).
 
 Checked on 2026-12-31 on this Mac (Darwin 25.5, x86_64) with the installed relais 0.125.0+fabric.1, the greenlift 0.129.0 release and `claude` 2.1.358, on scratch homes built by `Scratch`. A probe outside the repository SIGKILLed the job in the plugin install, restarted it at once, and held the orphan's `claude` wrapper until the restarted job had exited or a cap passed (45 s for the job on main, 150 s otherwise), then watched `settings.json` for 20 s after the orphan ended. `launchctl` is the harness's stand-in, so no launchd job ran.
 
@@ -44,8 +44,9 @@ Checked on 2026-12-31 on this Mac (Darwin 25.5, x86_64) with the installed relai
 No run ended `revert_failed`.
 
 - The write that lands is greenlift's own hooks write. `apply_hooks` (`crates/greenlift/src/install/mod.rs`) runs after the plugin step, re-reads the file just before writing, and so rewrites a restored file it can re-render: every `relais hook` became `greenlift hook`. On the seeded shape it refuses.
-- The job on main holds the revert while `install.lock` is held, so the orphan's hooks write happens before the restore, which then replaces it. Its three runs waited 46 to 53 s.
-- The job from before the fix gave the install pipes. In its four runs no late write came. Inferred from the code, not observed: with the job dead, a line `greenlift install` prints to stderr after the plugin step (`crates/greenlift/src/cli/install.rs`, the routing and learning notices) ends it before `apply_hooks`. The fix sends the output to files, so on main the wait is what stops the write.
+- The job on main holds the revert while `install.lock` is held. Its three runs waited 46 to 53 s. In all three the orphan's hooks write refused (`install.err`: the file as `claude` left it cannot be re-rendered), so no write by greenlift was timed there. That one which did write would come before the restore, and be replaced by it, is inferred from the lock order.
+- The row that failed is a copy of the pre-fix job whose one change sends the install's stdout and stderr to `install.out` and `install.err`, as main does. The unchanged pre-fix job gave the install pipes, and in its four runs no late write came. Inferred from the code, not observed: with the job dead, the install's first line to stderr after the plugin step ends it before `apply_hooks`. In the "after" rows that line is the routing or learning notice; in the "before" rows the plugin step fails and it is the failure line (`crates/greenlift/src/cli/install.rs`). The fix sends the output to files, so on main the wait is what stops the write.
+- heavy-barn's write 15 s after the kill was probably `claude plugin install`'s own, not greenlift's: its wrapper delayed that step, and the seeded shape makes the hooks write refuse. Inferred, not re-observed.
 
 So dusty-stag's fix already covers settings as well as the state directory, and no code changes here. The wait ends after 900 s by killing the lock's holders, so it does not leave an orphan to write later; that path was not run here.
 
