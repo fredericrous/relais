@@ -28,3 +28,13 @@ review.
 
 Two tests, each failing when the spawn-error arm of the count (or of its
 interrupt exclusion) is removed.
+
+## Handoff
+
+2026-12-31 held. Both tests are written and committed on this branch; the
+ticket stays open. relais run `run-663ec85fe3296-3b50` ended
+`budget_exhausted`: the full suite queued for a host slot past the wall
+budget. Its one gate failure before that was the known flaky
+`closing_the_terminal_ends_the_viewer_within_a_second` (dainty-foal).
+Run by hand after it: both new tests pass, and each of the two mutations
+fails its own test. Next: the full gates, implementation review, push, PR.
