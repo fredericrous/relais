@@ -68,8 +68,7 @@ named constant.
 
 ## Code review
 
-- relais: backend, lang:rust, unix (tui left out: no new output line; the
-  existing `failed` and `bounced` lines are unchanged)
+- relais: backend, lang:rust, unix (tui left out: no new output line)
 
 ## Phases
 
