@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/glib-cider-tidy-the-low-review-findings-of-the-launch-signa
 repos: [relais]
 adrs: []
@@ -23,9 +23,14 @@ with a stated reason; the launch tests still pass.
    Kept.
 4. `Launching` test helper: a `Drop` kills and reaps a child still running.
    Fixed.
-5. The hint does not name the 60 s limit: kept, the line stays within 80
-   columns and the first line already says it stops after this step.
+5. The second hint line (`REPEAT`) names the 60 s limit: "another Ctrl-C is
+   not needed (each step ends within 60 s)", 79 columns. Fixed.
+
+## Code review
+
+relais: none — a signal-handling tidy in one launch module and its test helper.
 
 ## Verification
 
-`cargo test -p greenlift --test programme_launch` and `cargo clippy`.
+`cargo test -p greenlift --test programme_launch`: passed, 53 s, with the new
+hint string; `cargo clippy -p greenlift --all-targets -D warnings`: clean.

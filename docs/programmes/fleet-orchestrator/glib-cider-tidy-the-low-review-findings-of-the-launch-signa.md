@@ -26,10 +26,10 @@ Each finding is fixed or kept with a stated reason, and the launch tests still p
 
 ## Resolution
 
-gist: two findings fixed, three kept with reasons (plan `docs/plans/2026-12-31-tidy-launch-signal-deferral.md`).
+gist: four findings fixed, one kept with reasons (plan `docs/plans/2026-12-31-tidy-launch-signal-deferral.md`).
 
 - Fixed: `Deferral::start` restores the signal handlers when its watcher thread cannot start.
 - Fixed: `Deferral::started` ends the watcher itself before restoring the handlers.
 - Fixed: the `Launching` test helper kills and reaps a still-running child on drop.
 - Kept: `STOPPING` and `REPEAT` stay public, since the `greenlift` crate reads them from `greenlift-programme`.
-- Kept: the hint does not name the 60 s limit, to stay within 80 columns.
+- Fixed: the second hint line names the 60 s limit (79 columns).

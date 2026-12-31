@@ -1866,7 +1866,9 @@ impl Launching {
         self.read_until(
             "greenlift: catch-up: stopping after this step, then releasing any claim taken\n",
         );
-        self.read_until("greenlift: catch-up: another Ctrl-C is not needed\n");
+        self.read_until(
+            "greenlift: catch-up: another Ctrl-C is not needed (each step ends within 60 s)\n",
+        );
     }
 
     fn runs_for(&mut self, time: Duration) -> bool {
@@ -1889,8 +1891,8 @@ impl Drop for Launching {
     /// A failed assertion must not leave the launch running.
     fn drop(&mut self) {
         if matches!(self.child.try_wait(), Ok(None)) {
-            let _ = self.child.kill();
-            let _ = self.child.wait();
+            let _ = self.child.kill(); // it may have ended since try_wait
+            let _ = self.child.wait(); // best effort: the test already failed
         }
     }
 }

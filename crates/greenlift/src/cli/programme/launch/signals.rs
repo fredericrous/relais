@@ -51,7 +51,11 @@ impl Deferral {
             Ok(thread) => thread,
             Err(error) => {
                 // The caller exits on the error: the handlers go back first.
-                let _ = interrupt::stop_deferring();
+                if let Err(restore) = interrupt::stop_deferring() {
+                    say(format_args!(
+                        "greenlift: warning: signals stay deferred: {restore}"
+                    ));
+                }
                 return Err(error);
             }
         };
