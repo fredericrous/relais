@@ -4828,7 +4828,7 @@ mod tests {
         launches: Cell<usize>,
         fault: LaunchFault,
         /// A signal arrives once a launch has run.
-        cut: Cell<bool>,
+        cut: bool,
     }
 
     thread_local! {
@@ -4845,21 +4845,21 @@ mod tests {
             Self {
                 launches: Cell::new(0),
                 fault,
-                cut: Cell::new(false),
+                cut: false,
             }
         }
 
         /// The same, with a signal arriving once each launch has run.
         fn cut_after_launch(fault: LaunchFault) -> Self {
             Self {
-                cut: Cell::new(true),
+                cut: true,
                 ..Self::failing(fault)
             }
         }
 
         fn launched(&self) {
             self.launches.set(self.launches.get() + 1);
-            if self.cut.get() {
+            if self.cut {
                 CUT.with(|signal| signal.set(true));
             }
         }
