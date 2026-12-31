@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenlift"]
 +++
@@ -26,3 +26,15 @@ the code does.
 ## Answer looks like
 
 Both sentences match the code's behaviour, and the feature-map test still passes.
+
+## Resolution
+
+gist: the feature file now says which `stranded` reads are guarded and what of a session probe gets SIGTERM.
+
+Both Rules of `features/stop-a-running-command.md` are narrowed. A guarded read
+is now the `git fetch` and `ls-remote` calls of `reap` and of `stranded` acting
+on a branch, the merge-line and forge client reads, and the launch's catch-up.
+`stranded`'s opening fetch, board read and its probes' own commands are killed
+at once. A session probe and its process group are killed at once; on Linux and
+macOS the rest of its session gets SIGTERM, and what still runs 500 ms after the
+probe is stopped is killed. No code changed; `feature_map` passes (3 tests).

@@ -66,11 +66,16 @@ The two sentences become:
   probe's session gets SIGTERM, and what still runs 500 ms later is killed."
 
 ## Phases
-- [ ] Phase 1 — rewrite the two Rules: `features/stop-a-running-command.md`
+- [x] Phase 1 — rewrite the two Rules: `features/stop-a-running-command.md`
 
 ## Verification
 - `cargo test -p greenlift --test it feature_map`: passes.
 - Each caller named above is read in the source.
+
+## Outcome
+- `greenbelay quiet -- cargo test -p greenlift --test it feature_map`: exit 0, 3 passed.
+- The callers named under Behaviour were read in the source.
+- The Rule says the 500 ms counts from the probe's stop (Codex's medium finding).
 
 ## Full reviews (reference)
 - backend, round 1: approve-with-changes; 1 high (probe forge reads are guarded), 1 low (500 ms and platform), both applied. 58k tokens, 84 s.
