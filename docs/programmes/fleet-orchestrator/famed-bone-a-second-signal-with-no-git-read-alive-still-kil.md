@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenlift"]
 +++
@@ -26,3 +26,12 @@ and assert the process ends by the second signal within a bound.
 
 A subprocess test sends two signals with no git read alive and asserts the
 process exits by the second signal within a stated bound. `make check` passes.
+
+## Resolution
+
+gist: a subprocess test shows a second SIGINT with no git read alive kills the process within 10 s
+`a_second_sigint_with_no_git_read_alive_kills_the_reap`
+(`crates/greenlift/tests/programme_drive.rs`) holds a hand `programme reap` in
+`git worktree remove`, sends SIGINT twice and asserts the process died of
+SIGINT within 10 s with the worktree left in place. It fails with the
+handler's `raise` removed. No product change.
