@@ -51,6 +51,8 @@ actor.
   - The pause tickets t13 to t15 are one ticket (t13).
   - The cluster tickets (t11, t12, t25) waited in `
 
+2026-12-31: folded keen-silo (greenlift PR #1858, merged as e4ba9769b5; the ticket on origin/main reads closed). Reproduced on a scratch repository: git removes its lock files on SIGTERM and SIGINT, never on SIGKILL. Only `stranded`'s board fetch was SIGKILLed on the first signal; it now stops with SIGTERM and a kill 1 s later, with two tests. Filed from its leftovers, afk: [zen-canyon](zen-canyon-stranded-fetch-gives-an-interrupted-stop-its-own.md) (a `CommandEnd::Interrupted` variant; low review finding), [spicy-jar](spicy-jar-the-board-fetch-can-still-be-sigkilled-past-its.md) (the three paths that still SIGKILL the fetch) and [zen-knoll](zen-knoll-a-ctrl-c-of-a-slow-fetch-from-a-real-ssh-remote.md) (a real SSH remote). Past the Destination, filed in follow-ups: [unseen-cake](../follow-ups/unseen-cake-confirm-greensummit-main-tests-on-e4ba9769b5.md) (the `main-tests` run on e4ba9769b5; Out of scope). Nothing in Not yet specified changed. Its worktree `relais-wt-keen-silo` is the drive's reap, not a fold step.
+
 2026-12-31: folded hazy-glider (greenlift PR #1756, merged as 66afc6fbf7; the ticket on origin/main reads closed). `KilledInTheInstall` kills the cutover job inside step 7 and checks the restart's revert; `scripts/greenlift-cutover.py` needed no change. Filed from its leftovers, afk: [sheer-belfry](sheer-belfry-killedintheinstall-points-home-at-the-temporary.md) (point `HOME` at the temporary home) and [heavy-barn](heavy-barn-check-a-real-kill-during-step-7-leaves-no-greenl.md) (a real kill's `greenlift install` child). Nothing in Not yet specified or Out of scope changed.
 
 2026-12-31: folded hale-stag (greenlift PR #1763, merged as 4f385d5163; the ticket on origin/main reads closed). The suspected defect did not reproduce, so `fetch.rs` is unchanged; a pseudo-terminal test holds that a terminal Ctrl-C during an ssh fetch says only `interrupted`. Filed in follow-ups, afk: [spry-gem](../follow-ups/spry-gem-repair-red-main-test-macos-15-intel-at-4f385d516.md) (`test (macos-15-intel)` ended `failure` on the merge commit, which the session had not waited for). Nothing in Not yet specified or Out of scope changed.
@@ -477,6 +479,7 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   #1741): the warn-only `greenspotter-size-tree` gate on the root-resume change
   is repo code-size housekeeping, not drive work. Filed as relais follow-up
   [gifted-plum](../follow-ups/gifted-plum-the-size-tree-push-gate-warned-on-the-root-resum.md).
+- Past the Destination, found by keen-silo's closure (closed, greenlift PR #1858): the `greensummit/main-tests` run on main at e4ba9769b5 is repo CI housekeeping, not drive work. Filed as relais follow-up [unseen-cake](../follow-ups/unseen-cake-confirm-greensummit-main-tests-on-e4ba9769b5.md).
 - Sessions of other agents than Claude Code (Codex, local models).
 - Supervisors for Windows hosts, or Linux hosts outside the cluster: the
   Mac and the homelab cluster are the places a tick runs.
