@@ -1112,7 +1112,8 @@ fn kill_session(_leader: u32) -> Option<String> {
     None
 }
 
-/// The body of both runs: `command` already has its group or session.
+/// The body of [`run_with_timeout`], [`run_read_with_timeout`] and
+/// [`run_session_with_timeout`]: `command` already has its group or session.
 /// `when_stopped` runs on a timeout or a cancel, and `pace` times the wait,
 /// as in [`wait_then_kill`]; the count beside the end is its polls.
 fn run_prepared(

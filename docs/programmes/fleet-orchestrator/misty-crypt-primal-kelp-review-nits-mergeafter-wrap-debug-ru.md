@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenlift"]
 +++
@@ -23,3 +23,20 @@ Four review findings primal-kelp (greenlift PR #1721) left unfixed. Fix each, or
 ## Answer looks like
 
 `make check` passes, and the ship signal test fails when the recorded ask is dropped.
+
+## Resolution
+
+gist: all four primal-kelp review findings are fixed; a cut `merge-after:` read is plain `interrupted`.
+
+- `Listing::merged` returns `ForgeError::Interrupted` unwrapped. A cut pass
+  prints no cause, so stderr is unchanged by this.
+- `run_process` and `read_process` print `RunError` with `Display`.
+- The doc comments on `ReadFailure::Failed`, `Runner` and `run_prepared` name
+  their causes and callers.
+- Each hung ship read signal test seeds an aged ask and asserts it survives.
+  All three failed with the memo removed on an interrupt.
+
+Plan: `docs/plans/2026-12-30-primal-kelp-review-nits.md`. The relais run
+`run-663e040826786-e312` ended `budget_exhausted` while its check waited for a
+host slot; its patch was applied by hand, verified with the focused tests and
+reviewed.
