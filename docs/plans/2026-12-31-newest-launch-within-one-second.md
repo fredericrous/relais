@@ -1,0 +1,140 @@
+---
+status: active
+branch: prog/follow-ups/heavy-denim-repair-red-main-test-ubuntu-latest-since-7b25daa
+repos: [relais]
+ticket: relais:follow-ups/heavy-denim-repair-red-main-test-ubuntu-latest-since-7b25daa
+plan-id: p-01MB52DW33XAM5A8TE4S929N88
+---
+# The newest launch is the newest within one second
+
+## Review panel
+
+👉 **Decide:** none; a ticket agent runs it (programme approval).
+📍 relais · 3 phases · 1 merge candidate · 895 words · next: Phase 1. Panel: backend, lang:rust, tui, unix (sonnet-5-6). Codex (high).
+**Changed by review:** a test on the record a real launch writes; opposite ids for `in_flight`; a red baseline for the Linux loops.
+**Verdicts:** 4 approve; 0 carried; words 729 → 895 (×1.23). Codex: 2 carried.
+
+## Picture
+
+```
+t3 launched twice in one second (launched_at = 100 for both)
+
+  today   sort by (ticket, launched_at, session id)
+          [ 100 0a1b.. second ] [ 100 f3c2.. FIRST ]  <- read as newest
+          the pass salvages the first again -> "skipped t3: is held by
+          0a1b", takes t5 instead, and never judges the second's hold
+
+  after   sort by (ticket, launched_at, launched_at_ms, session id)
+          [ 100 .120 first ] [ 100 .870 SECOND ]      <- the newest
+```
+
+A ticket restarted within the second of its last launch keeps its order.
+
+## Goal
+
+`test (ubuntu-latest)` is red on most main runs since 7b25daa7f, from two causes:
+
+1. **A drive bug.** Four of the six failing runs read (52876815987, 52887543773,
+   52890481938, 52891400086) fail in
+   `a_spent_run_restarts_on_its_branch_ahead_of_the_factory_and_is_judged_when_held_again`.
+   A launch record dates its launch in whole seconds, and equal seconds are ordered
+   by session id, which is random. When a restarted ticket launches in the second
+   of its first launch, the older launch may read as the newest. Reproduced on
+   macOS: with `launched_at` rounded down so that both launches share a second,
+   the test failed 9 of 10 runs with CI's own output.
+2. **A test race.** The other two (52883658109, 52888897233) fail in `ci_gh`'s
+   tests with "gh could not start: Text file busy": the tests write a `gh` shim
+   and exec it while a sibling test's forked child still holds its write handle.
+
+## Non-goals
+
+- No change to `launched_at`, to the fields `launches --json` prints, or to `RECORD_VERSION`.
+  Only which launch counts as a ticket's newest changes, when two share a second.
+- No change to `EventStore::covers`, which compares a release's second on purpose.
+- Scripts that other test binaries write and exec unprimed: not seen failing; the
+  report lists them as a leftover.
+
+## Code review
+
+- relais: backend, lang:rust, unix (tui left out: no output change)
+
+## Behaviour
+
+- `LaunchRecord` gains `launched_at_ms: Option<i64>` (unix milliseconds, optional
+  in the file, absent on a record of an older greenlift).
+- `LaunchRecord::launch_order()` returns `(launched_at, launched_at_ms, session)`.
+  A record without the milliseconds sorts before one with them in the same second:
+  the older greenlift wrote it first. Every reader that picks a ticket's newest
+  launch uses it: `read_matching`'s sort (so `launches`, `wait`, `stranded`, the
+  drive, the earlier report), `worktree_budget::in_flight` and herdr's reap.
+- `programme launch` reads the clock once for both fields, so they always agree,
+  and its second write of the record (with the pid) keeps the same time.
+- `test_support::shell_script(path, body)` writes an executable `/bin/sh` script
+  that exits at once when its first argument is `prime`, then primes it, so the
+  caller's exec is never refused as busy and the body does not run early.
+
+## Phases
+
+- [ ] Phase 1 — the order: `crates/greenlift-programme/src/programme/launch/record.rs`,
+  `crates/greenlift-programme/src/programme/worktree_budget.rs`,
+  `crates/greenlift-programme/src/programme/herdr/reap.rs`,
+  `crates/greenlift/src/cli/programme/launch.rs`; every test that builds a
+  `LaunchRecord` literal gets the new field. Unit tests, red first: two records of one ticket in one
+  second, through `read_programme` and herdr's reap with the older holding the greater
+  session id, and through `in_flight` with the older holding the smaller one (it keeps the
+  first of equal seconds, so the other ids pass today); a record with no milliseconds
+  sorts first. A test of `programme launch` reads the record left on disk after the pid
+  write: `launched_at_ms` is set and `launched_at_ms.div_euclid(1000) == launched_at`.
+- [ ] Phase 2 — the tests: `shell_script` in
+  `crates/greenlift-core/src/test_support.rs`, used by the `gh` shims of
+  `crates/greenlift/src/cli/programme/ci_gh.rs`,
+  `crates/greenlift/src/cli/programme/waits.rs`,
+  `crates/greenlift/src/cli/programme/drive/main_red.rs`,
+  `crates/greenlift/src/cli/programme/drive/main_red/read_tests.rs` and the herdr
+  fakes of `crates/greenlift/src/cli/programme/launch.rs`, all in the test binary
+  that failed; a Linux-only test opens a write handle on
+  the script's path before the call, releases it from another thread 200 ms after the
+  script landed (well inside the 10 s busy retry), and asserts that the next exec
+  succeeds; a unix test makes a script whose body creates a marker file and finds none.
+  In `crates/greenlift/tests/programme_drive.rs` the fake `claude` is primed, and
+  `wait_for_results` counts only exit files with text: the launcher creates them
+  empty, so today it waits for nothing. Its bound now takes effect, so it goes from 20 s
+  to 60 s, the bound of the fake's own waits.
+- [ ] Phase 3 — `changes/newest-launch-within-one-second.md`.
+
+## Verification
+
+| Check | Expected |
+|---|---|
+| The three order tests without the new key | red; green with it |
+| The salvage test, `launched_at` rounded down (mutation, not committed), 10 runs | 9 of 10 red before; 10 of 10 green after |
+| `cargo test -p greenlift --test programme_drive` | green |
+| `cargo test -p greenlift --bin greenlift` and `-p greenlift-programme` | green |
+| The held-handle test in a Linux container (podman), priming removed (mutation, not committed), then restored | "Text file busy" without; green with |
+| In the same container under load: the `ci_gh` tests, 200 runs on the base and on the branch; the salvage test, 50 runs on the branch | base: the busy count is recorded (0 proves nothing about the race); branch: no failure |
+| After the merge: the main run's `test (ubuntu-latest)` | `conclusion: success` |
+
+## Decision log
+
+- 2026-12-31: milliseconds in a new optional field, not a finer `launched_at`: an
+  older greenlift reads the seconds, and the board and `--json` print them.
+- 2026-12-31: not the record file's mtime: the launcher rewrites the file with the
+  pid and each heartbeat.
+
+## Full reviews (reference)
+
+Round 1: backend approve-with-changes (78k, 138 s): a test on the record a launch leaves;
+the held handle released from a second thread; counts for the Linux loops; size the wait
+bound. lang:rust approve-with-changes (66k, 73 s): opposite ids for `in_flight`; the
+writer's test; the body does not run early. tui approve (35k, 25 s): the non-goal's
+wording. unix approve-with-changes (49k, 53 s): the held handle; a base run of the loop.
+All accepted.
+
+Round 2: backend (39k, 62 s), lang:rust (34k, 66 s), tui (16k, 8 s), unix (22k, 19 s):
+approve, every finding resolved.
+
+Codex (high): approve-with-changes, 2 medium, carried into implementation: derive the
+`wait_for_results` bound from five measured full-suite runs under load; run
+`greenlift-core`'s `test_support::tests` on macOS and Linux.
+
+<!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=b0301292ae70 -->
