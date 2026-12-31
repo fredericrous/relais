@@ -589,6 +589,34 @@ impl Pass<'_> {
         }
     }
 
+    /// Deletes this pass's claim file of `id` and nothing shared, so that the
+    /// hold is left to lapse.
+    pub(super) fn drop_claim_file(&mut self, id: &str) {
+        let now = now_unix();
+        let store = claim::Store::in_state_dir(&self.state_dir);
+        let session = &self.pass_session;
+        let dropped = store.claims_of(session, now).and_then(|claims| {
+            // Under the local key the file was found under, not the shared one.
+            let own = claims
+                .live
+                .into_iter()
+                .find(|entry| entry.key.slug == self.slug && entry.id == id);
+            if let Some(entry) = own {
+                store
+                    .lock_for_release(&entry.key, claim::LOCK_WAIT, now)?
+                    .release(id, session, now)?;
+            }
+            Ok(())
+        });
+        if let Err(error) = dropped {
+            self.warn(format!(
+                "could not delete the claim file of {id}: {error}; \
+                 it counts against the host cap, and this node cannot claim the ticket, \
+                 until its hold ends, up to 8 hours"
+            ));
+        }
+    }
+
     /// Releases the claim and the hold of `session_id`; whether it worked. A
     /// release that exits 0 and warns that the primary kept the hold did not.
     pub(super) fn release(&mut self, id: &str, session_id: &str) -> bool {

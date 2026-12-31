@@ -475,7 +475,8 @@ impl Pass<'_> {
 
     /// Claims the ticket for this pass. A claim that reached its wall may
     /// have been written: the pass releases it when it finishes, unless the
-    /// takeover's clear was refused or did not answer; then its hold is kept.
+    /// takeover's clear was refused or did not answer, or its row could not be
+    /// read back; then its hold is kept and only its claim file is deleted.
     fn claim(&mut self, id: &str) -> Result<Ran, CliError> {
         let args = command(
             &["programme", "claim"],
@@ -492,11 +493,16 @@ impl Pass<'_> {
             .run_within(&args, START_WALL)
             .map_err(|error| {
                 let next = if error.kind() == std::io::ErrorKind::TimedOut {
-                    if self.settle_lost_takeover(id) == super::fleet::ClaimAfter::Release {
-                        self.unlaunched.insert(id.to_string());
-                        "; this pass releases the claim, the next one tries again"
-                    } else {
-                        "; its hold is kept until it lapses, then a pass tries again"
+                    match self.settle_lost_takeover(id) {
+                        super::fleet::ClaimAfter::Release => {
+                            self.unlaunched.insert(id.to_string());
+                            "; this pass releases the claim, the next one tries again"
+                        }
+                        super::fleet::ClaimAfter::Keep => {
+                            self.drop_claim_file(id);
+                            "; a pass tries again, after any hold it took lapses \
+                             (30 minutes, or 8 hours for a hand launch)"
+                        }
                     }
                 } else {
                     ""
