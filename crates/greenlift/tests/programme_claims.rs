@@ -2468,11 +2468,12 @@ fn frontier_heads_every_line_of_its_origin_view_note() {
     git(&alpha, &["commit", "-q", "-m", "programme"]);
     git(&alpha, &["remote", "add", "origin", "/nonexistent/origin"]);
     git(&alpha, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
-    let tree = git_command(&alpha)
+    let found = git_command(&alpha)
         .args(["rev-parse", "origin/main:docs/programmes"])
         .output()
         .expect("git runs");
-    let tree = text(&tree.stdout).trim().to_string();
+    assert!(found.status.success(), "{}", text(&found.stderr));
+    let tree = text(&found.stdout).trim().to_string();
     // HEAD moves to a sibling commit with its own trees, so git reads the
     // checkout and fails on origin's commit alone.
     std::fs::write(alpha.join("docs/programmes/p/notes.txt"), "local\n").expect("file");
