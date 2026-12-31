@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/dizzy-dome-a-launch-that-always-fails-gets-a-bounded-retry
 repos: [relais]
 adrs: []
@@ -73,7 +73,7 @@ named constant.
 
 ## Phases
 
-- [ ] Phase 1 — the counted hold, its tests, a release note and the ticket's
+- [x] Phase 1 — the counted hold, its tests, a release note and the ticket's
   Resolution: `crates/greenlift/src/cli/programme/drive/{holds,start,fleet}.rs`,
   `crates/greenlift/src/cli/programme/drive.rs` (tests),
   `crates/greenlift-programme/src/programme/drive/holds.rs` (doc comment),
@@ -112,6 +112,22 @@ named constant.
   143 and -1, and any failure in a signalled pass, leave no counted hold for
   more than `HOLD_CAP` passes.
 - `cargo test -p greenlift drive`, clippy with `-D warnings`, `cargo fmt --check`.
+
+Observed on 2026-12-31 (macOS):
+
+- the four new tests pass; with `note_failed_launch` made a no-op, the first
+  three fail (5 launches instead of 3; no hold recorded), and with the
+  exclusions removed, `a_refused_or_interrupted_launch_counts_nothing` fails at
+  exit 3 (bounced after 3 passes);
+- `cargo test -p greenlift --bins -- programme::drive` 324 passed,
+  `cargo test -p greenlift-programme --lib -- drive` 79 passed,
+  `cargo test -p greenlift --test programme_drive` 126 passed; clippy with
+  `-D warnings` and `cargo fmt --all --check` exit 0;
+- Linux and Windows: not run here.
+
+## Outcome
+
+Shipped as planned, with round 1's exclusions.
 
 ## Full reviews (reference)
 

@@ -89,6 +89,20 @@ fn why_failed(ran: &std::io::Result<Ran>) -> String {
     said.map_or_else(|| first_line(ran), str::to_string)
 }
 
+/// The launch exits that are a refusal or an interruption, not a failure: no
+/// place, the kill switch or a claim held elsewhere (3), a paused map (8),
+/// interrupted (6), a signal (129, 130, 143), or killed by one (-1).
+const NOT_A_FAILURE: [i32; 7] = [3, 6, 8, 129, 130, 143, -1];
+
+/// Whether a launch that did not start counts toward the hold cap: one that
+/// could not be run at all does, a refusal or an interruption does not.
+fn counts_as_failed(ran: &std::io::Result<Ran>) -> bool {
+    match ran {
+        Ok(ran) => !NOT_A_FAILURE.contains(&ran.code),
+        Err(error) => error.kind() != std::io::ErrorKind::Interrupted,
+    }
+}
+
 impl Pass<'_> {
     /// Starts one ticket of the walk, or says it would in a dry run.
     pub(super) fn start_candidate(
@@ -541,7 +555,11 @@ impl Pass<'_> {
             }
             _ => {
                 // A claim whose launch failed to start is released at once.
-                self.warn(format!("failed {id}: {}", why_failed(&started)));
+                let why = why_failed(&started);
+                self.warn(format!("failed {id}: {why}"));
+                if counts_as_failed(&started) && !(self.interrupted)() {
+                    self.note_failed_launch(id, &why);
+                }
                 self.release_unlaunched();
                 Start::Failed
             }
@@ -599,6 +617,9 @@ impl Pass<'_> {
         let released = self.run_release(id, &self.pass_session);
         if matches!(&released, Ok(ran) if ran.code == 0) {
             self.warn(format!("failed {id}: launch {error}; claim released"));
+            if !(self.interrupted)() {
+                self.note_failed_launch(id, &format!("launch {error}"));
+            }
             return Start::Failed;
         }
         // Counted as started: it holds a place, and is no more demand.

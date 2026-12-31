@@ -128,6 +128,16 @@ impl Pass<'_> {
         }
     }
 
+    /// Records a drive launch of `ticket` that failed to start, once per
+    /// pass. It counts toward [`drive::HOLD_CAP`] beside the ticket's held
+    /// sessions, so a launch that always fails bounces after that many
+    /// passes instead of running at every one.
+    pub(super) fn note_failed_launch(&mut self, ticket: &str, why: &str) {
+        let key = format!("launch-failed:{}", self.pass_session);
+        let detail = format!("launch failed: {why}");
+        self.record_reason(ticket, &key, None, &detail, HoldSource::Launch);
+    }
+
     /// Records the reason of a stranded branch or a size handoff, which never
     /// counts.
     pub(super) fn note_uncounted(&mut self, ticket: &str, key: &str, detail: &str) {

@@ -535,10 +535,9 @@ impl Pass<'_> {
     }
 
     /// Whether `id` is resumed from its branch because the start its row
-    /// records never ran.
-    // holds-until: a launch that always fails is tried once every pass, with no
-    // count and no 24-hour judgement, as a ticket with no branch is; drive
-    // launches get a bounded retry.
+    /// records never ran. Each failed launch counts as a hold, so one that
+    /// always fails bounces after `HOLD_CAP` passes, as a ticket with
+    /// no branch does.
     pub(super) fn restarts_unstarted(&self, id: &str) -> bool {
         self.ranks.resumed.contains(id) && self.never_ran(id)
     }
