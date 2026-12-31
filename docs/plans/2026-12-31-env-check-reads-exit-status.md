@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/direct-bud-killedintheinstall-env-check-reads-its-exit-stat
 repos: [relais]
 adrs: []
@@ -40,13 +40,22 @@ Every programme drives itself with no person in the loop (the map's Destination)
 
 ## Phases
 
-- [ ] Phase 1 — keep the `env` result and assert `returncode == 0` (with its `stderr` as the assertion message) before filtering its stdout: `scripts/test_greenlift_cutover.py`
+- [x] Phase 1 — keep the `env` result and assert `returncode == 0` (with its `stderr` as the assertion message) before filtering its stdout: `scripts/test_greenlift_cutover.py`
 
 ## Verification
 
 - `python3 scripts/test_greenlift_cutover.py` passes.
 - With `env` swapped for `false` in the call (temporary), the test fails at the new assertion; not committed.
 
+
+## Verification record
+
+- `python3 scripts/test_greenlift_cutover.py` → expected pass → 34 tests OK.
+- `env` swapped for `false` (temporary) → expected failure at the new assertion → 2 failures, `1 != 0`; swap removed, 34 tests OK.
+
+## Implementation review
+
+- implementation-review (opus): approve, no findings. Its advisory `unmapped` note (no feature file owns the cutover test path) is the open follow-up grand-lute; deliberate: not this ticket.
 
 ## Full reviews (reference)
 
