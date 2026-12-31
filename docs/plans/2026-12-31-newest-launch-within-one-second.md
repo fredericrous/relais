@@ -123,38 +123,40 @@ A ticket restarted within the second of its last launch keeps its order.
 
 ## Results
 
-macOS, before the rebase onto 2026-12-31's main unless said; Linux: podman, `rust` image,
-3 to 6 busy loops.
+On the final code, macOS unless said; Linux is podman's `rust` image, as root.
 
-- Salvage test with `launched_at` rounded down: 9 of 10 red before the fix, 10 of 10 green after.
-- The three order tests and the launch-record test: green. Their red was not run: only the
-  salvage mutation shows the old order failing.
-- `programme_drive`: 126 of 126 (620 s, slowest suite). `greenlift-core` lib 238,
-  `greenlift-programme` lib 991, `programme_capacity` 30, `programme_watch` 39, `slots_once` 13:
-  all green. After the rebase: `--bin greenlift` 792, `programme_launch` 52, green.
-- Held-handle test on Linux: "Text file busy" without the priming, green with it;
-  `test_support` 6 of 6 there.
-- `ci_gh` tests on Linux, 200 runs each: base 8 failed (6 "Text file busy"), branch 0.
+- Order tests, red: `launch_order` without the milliseconds fails the `read_programme` and
+  herdr tests; `in_flight` with its old comparison fails its own. All green with the fix.
+- Salvage test with `launched_at` rounded down: 9 of 10 red before the fix, 10 of 10 green
+  after (run before the rebase).
+- `greenlift-programme` lib 992, `--bin greenlift` 795, `programme_launch` 52,
+  `programme_capacity` 30: green. `greenlift-core` lib 238, `programme_watch` 39 and
+  `slots_once` 13: green, run before the rebase.
+- `programme_drive` on Linux with 4 busy loops: 126 of 126, five runs in a row. The slowest
+  `wait_for_results` took 125 ms, so 60 s is far above twice the measured maximum.
+- Held-handle test on Linux: "Text file busy" without the priming, green with it.
+- `ci_gh` tests on Linux under load, 200 runs each: base 8 failed (6 "Text file busy"; the
+  other 2 are `no_child_starts_after_a_signal_...`, fixed here: it now waits for the log's
+  line), branch 0.
 - Salvage test on Linux under load, unmutated: 0 of 50 failed.
+- `programme_capacity` on Linux as root: 2 of 30 fail, both by `chmod 000`, which root
+  ignores; the suite is green on macOS, and the CI runner is not root.
+
+## Implementation review
+
+- Round 1, implementation-review: approve-with-changes (127k, 74 s): measure the bound, run the reds, rerun after the rebase; all done.
+- backend: approve-with-changes (91k, 76 s): every fake of `programme_drive` primed, bound measured, launch test checks the time is recent.
+- lang:rust: approve-with-changes (65k, 37 s): `record` and `start` take a `DateTime<Utc>`. unix: approve (68k, 29 s).
 
 ## Handoff
 
 2026-12-31, held: the relais run that wrote the change, run-663e5bfb8e249-3568, ended
 `budget_exhausted` (its wall time passed while the full suite ran; no check had failed), and
 a drive session may not close a ticket on a run that was not accepted. Its candidate is
-committed here by hand, with two fixes: a doubled doc comment, and
-`no_child_starts_after_a_signal_...` waiting for the log's line, not the file.
+committed here by hand, then reviewed and corrected.
 
-Not done, in order:
-1. an accepted verdict: `kind: verify` on candidate run-663e5bfb8e249-3568 is stale since the
-   rebase, so verify this branch's head;
-2. F4b: implementation-review, and backend, lang:rust and unix profiles;
-3. Codex's carried finding: measure the `wait_for_results` bound over five loaded runs
-   (it is 60 s, unmeasured);
-4. the ticket's Resolution, the PR, the merge, and a green `test (ubuntu-latest)` on main.
-
-The rebase took in dc4eceda51, which split `launch::run` into `start` and `follow`: its call of
-`start` had to change from seconds to milliseconds by hand (both are `i64`).
+Next, in order: judge the hold; write the ticket's Resolution with `status = "closed"`; open
+the PR and merge it on green; read `test (ubuntu-latest)` on main as `conclusion: success`.
 
 ## Full reviews (reference)
 

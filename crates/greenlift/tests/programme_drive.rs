@@ -267,7 +267,8 @@ impl World {
     fn wait_for_results(&self, count: usize) {
         use greenlift_programme::programme::launch::record;
         let launches = record::launches_dir(&self.state);
-        // The bound of the fake's own waits.
+        // The slowest of 5 full runs on 4 busy Linux CPUs waited 125 ms
+        // (2026-12-31).
         let deadline = Instant::now() + Duration::from_secs(60);
         loop {
             let done = std::fs::read_dir(&launches)
