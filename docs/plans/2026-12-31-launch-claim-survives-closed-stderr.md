@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/cosmic-parlor-a-closed-stderr-cannot-panic-the-launch-s-claim
 repos: [relais]
 adrs: []
@@ -14,7 +14,6 @@ plan-id: p-01MB60DZEPEWAYS3M44AY06V1A
 👉 **Decide:** none — approve if a write that drops the error is enough on the hand-over and release paths.
 **Changed by review:** bounced-ticket path added; detach test writes under the claim; `append_trip` left alone.
 **Verdicts:** 2 approve, 2 approve-with-changes; 1 carried; words 510 → 623 (×1.22).
-(pending)
 
 ## Picture
 
@@ -76,7 +75,7 @@ and claim state are the same. The lines named in Non-goals are not covered.
 
 ## Phases
 
-- [ ] Phase 1: failing tests in `crates/greenlift/tests/programme_launch.rs`,
+- [x] Phase 1: failing tests in `crates/greenlift/tests/programme_launch.rs`,
   then route the writes: `ctx::say` in the CLI files (`crates/greenlift/src/cli/programme/`:
   `launch.rs`, `launch/transcript.rs`, `hold.rs` `release_state`, `claim_cli.rs`
   `refuse_tick_driven` and `held_in_store`, `rearm.rs` `refuse_bounced`), `let _ = writeln!(std::io::stderr(), …)`
@@ -86,6 +85,17 @@ and claim state are the same. The lines named in Non-goals are not covered.
   `refuse_tick_driven`, `held_in_store`, `refuse_bounced`, `Footprints::read`, and on the
   functions of `switch.rs` that hold those three calls. Add a `changes/`
   fragment.
+
+## Decision log
+
+- 2026-12-31: the deny on `mod launch;` converts every line of `launch.rs`,
+  the Non-goals ones included; those get no test.
+- 2026-12-31: `programme_argument` in `rearm.rs` prints under the claim too, so
+  it is converted and denied.
+- 2026-12-31: two size waivers, both until 2027-03-01: `launch.rs` is over the
+  200-line 30-day growth limit, and `release_command` in `rearm.rs` over the
+  100-line function limit. `greengate-size` refused the commit without them;
+  splitting either is outside this ticket.
 
 ## Verification
 
@@ -104,6 +114,29 @@ and claim state are the same. The lines named in Non-goals are not covered.
   unclaimed (before: 101, claim held).
 - Phase 1: `cargo clippy` passes with the denies and fails when an
   `eprintln!` is put back into `release_state`.
+
+## Outcome
+
+Observed on 2026-12-31:
+
+- Sources of the plan commit with the new tests, `cargo test -p greenlift
+  --test programme_launch closed`: the six new tests failed, each with
+  `left: Some(101)` against 8, 8, 8, 8 (paused, wait, bounced, no shared
+  state), 0 (detached) and 4 (no report).
+- New sources, same command: passed. They assert the claim state: the driver's
+  claim released, and the new session holding the ticket after `--detach`.
+- `cargo clippy -p greenlift -p greenlift-programme --all-targets -- -D
+  warnings`: exit 0. With `eprintln!` put back into `release_state`: exit 101,
+  `use of eprintln!`.
+- The whole `cargo test` gate passed in relais run `run-663ee28382d9e-71cd`.
+  An earlier run failed on `ipc::tests::a_missing_endpoint_is_not_found_and_a_stale_one_is_refused`,
+  which this diff does not touch.
+
+## Implementation review
+
+- implementation-review: approve-with-changes, four passes; reasons on the dropped writes added, no-shared-state test proves its warning, plan closed here (283k, 270 s).
+- backend: approve-with-changes, then approve twice; unix: approve, then approve (210k, 160 s).
+- lang:rust: approve-with-changes, then approve; deliberate: the two size waivers stay, recorded in the Decision log (137k, 145 s).
 
 ## Full reviews (reference)
 
