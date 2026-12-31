@@ -69,6 +69,8 @@ actor.
 
 2026-12-31: folded placid-bat (greenlift PR #1809, merged as 60723d9cc2; the ticket on origin/main reads closed). `features/stop-a-running-command.md` owns the stop signals of a command: the first signal, a repeat during a git read (the read's grace is cut short and its group killed) and a repeat with no read alive (the process ends by the signal); `crates/greenlift/tests/it/feature_map.rs` holds its seven `code:` rows. Filed from its leftovers, afk: [rosy-fennel](rosy-fennel-stop-a-running-command-wording-guarded-read-and.md) (two sentences of the feature file are slightly too broad; low), [keen-silo](keen-silo-programme-load-and-stranded-git-calls-sigkilled.md) (the first signal SIGKILLs the programme load's and `stranded`'s git calls, which may leave a lock file; not reproduced) and [brisk-lens](brisk-lens-second-signal-during-the-programme-load-s-git-re.md) (a second Ctrl-C during the load's git read can end greenlift and leave `git` running; not reproduced). The `make check` host gap is already [eerie-magpie](../follow-ups/eerie-magpie-greenlift-make-check-lint-tools-pins-greenspotte.md). Nothing in Not yet specified or Out of scope changed.
 
+2026-12-31: folded kind-camera (greenlift PR #1813, merged as f2f3281771; the ticket on origin/main reads closed). shrewd-spruce's epoch case passes against the live `relais-primary` (`main-9d92332`, relais v0.124.0), run from a scratch client test: epochs 1 to 4 across a real 1801 s lapse, then 5 after a release; the whole suite passes on that build against a scratch database. Its test rows under repo key `conf-kind-camera-conformance-68014-0` stay on the primary, unread by any node. Filed from its leftovers, afk: [tame-shadow](tame-shadow-fabric-conformance-run-carries-the-epoch-case-af.md) (relais-fabric's `RELAIS_VERSION` moves to a relais tag carrying 65a2b6e88f, so its regular conformance run includes the epoch case; beside the open [ample-delta](../follow-ups/ample-delta-relais-fabric-pr-21-bump-conflicts-on-fabric-n-a.md)). The kind-camera entry under Not yet specified now reads closed with its leftover. Nothing moved to Out of scope.
+
 ## Not yet specified`
     until homelab agents-many-nodes an-t41 and homelab-offload t02 and t16
     landed; on 2026-12-17 the session path was charted as t55 to t58 (see
@@ -394,7 +396,9 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   (closed, greenlift PR #1766; a timed-out takeover claim reads the row back
   and names the node and session it took from; its leftovers:
   [sinewy-tavern](sinewy-tavern-a-claim-killed-between-its-grant-and-the-clear-k.md),
-  [kind-camera](kind-camera-run-the-shared-state-conformance-suite-on-the-de.md) and
+  [kind-camera](kind-camera-run-the-shared-state-conformance-suite-on-the-de.md)
+  (closed, greenlift PR #1813; the epoch case passes on the live primary; its
+  leftover: [tame-shadow](tame-shadow-fabric-conformance-run-carries-the-epoch-case-af.md)) and
   [sparse-boot](sparse-boot-time-out-a-real-takeover-claim-on-the-deployed-p.md)),
   [sheer-grove](sheer-grove-the-old-node-says-report-refused-and-lease-lost.md))),
   [steep-quail](steep-quail-an-ended-session-is-folded-once-by-either-tick.md) and
