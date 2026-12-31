@@ -6894,6 +6894,45 @@ fn a_hand_run_reap_with_a_closed_stderr_exits_as_with_it_open() {
     }
 }
 
+/// The tick's reclaim step says its notes on stderr: with the reader gone the
+/// tick exits as with it open. The stubs keep a real reclaim off this machine:
+/// `find` fails, so no temp entry can pass for idle, and `pgrep` reports every
+/// tool as running, so no cleaner is run.
+#[test]
+fn a_tick_that_notes_a_reclaim_exits_the_same_with_a_closed_stderr() {
+    let world = World::new("reclaim-epipe");
+    world.script("find", "exit 1\n");
+    world.script("pgrep", "exit 0\n");
+    world.script("lsof", "exit 1\n");
+    world.script("greenbelay", "exit 1\n");
+    let dir = world.state.join("orchestrator");
+    std::fs::create_dir_all(&dir).expect("state");
+    // Stopped: nothing is launched, swept or posted.
+    std::fs::write(dir.join("stop.json"), "stop").expect("stop");
+    let root = world.root.to_str().expect("utf8");
+    let command = || {
+        // `--quiet`: notify's own line is not one of the reclaim step's.
+        let mut command = world.command(&["tick", "--root", root, "--quiet"]);
+        command
+            // A home that is not there: the temp source cannot be listed,
+            // which is a note of the report.
+            .env("HOME", world.root.join("no-home"))
+            .env("GREENLIFT_SWEEP_SCRIPT", world.root.join("no-sweep.py"))
+            .env("GREENLIFT_DISK_FLOOR_GIB", "1000000");
+        command
+    };
+    // The first run does what only happens once: compare the ones after it.
+    command().output().expect("greenlift runs");
+    let open = command().output().expect("greenlift runs");
+    let said = text(&open.stderr);
+    assert!(said.contains("greenlift: reclaim: tmp: "), "{said}");
+    let closed = command()
+        .stderr(closed_pipe())
+        .output()
+        .expect("greenlift runs");
+    assert_eq!(closed.status.code(), open.status.code(), "{said}");
+}
+
 /// A hand-run `reap` of `world` held in `git worktree remove`, in a process
 /// group of its own, and the worktree it is removing. The fake removes it
 /// once `$FAKE_DIR/release` exists; unreleased, it fails after 180 s without

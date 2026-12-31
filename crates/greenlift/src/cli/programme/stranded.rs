@@ -64,7 +64,7 @@ impl Context {
 
     fn say(&self, line: &str) {
         if !self.quiet {
-            eprintln!("greenlift: stranded: {line}");
+            crate::cli::ctx::say(format_args!("greenlift: stranded: {line}"));
         }
     }
 
@@ -100,7 +100,9 @@ fn say_failure(repo: &str, branch: Option<&str>, line: &str, next: &str) {
         .map(str::trim)
         .find(|line| !line.is_empty())
         .unwrap_or("failed");
-    eprintln!("greenlift: stranded: {what}: {line}\nnext: {next}");
+    crate::cli::ctx::say(format_args!(
+        "greenlift: stranded: {what}: {line}\nnext: {next}"
+    ));
 }
 
 fn name_of(dir: &Path) -> String {
@@ -205,11 +207,11 @@ fn lock(context: &Context) -> Result<Option<LockFile>, CliError> {
                 "" => "unknown",
                 pid => pid,
             };
-            eprintln!(
+            crate::cli::ctx::say(format_args!(
                 "greenlift: stranded: another pass is running (pid {pid}); wait for it, \
                  or list with --dry-run\nwhen the tick started it, its log is {}",
                 spawn::log_path(&context.state_dir).display()
-            );
+            ));
             Ok(None)
         }
     }
@@ -225,7 +227,9 @@ fn say_at_first_signal() {
         while interrupt::pending().is_none() {
             std::thread::sleep(std::time::Duration::from_millis(200));
         }
-        eprintln!("greenlift: stranded: stopping after this step; repeat quits once git ends");
+        crate::cli::ctx::say(
+            "greenlift: stranded: stopping after this step; repeat quits once git ends",
+        );
     });
 }
 
@@ -300,7 +304,7 @@ pub(crate) fn stranded_command(args: &StrandedArgs<'_>) -> Result<CliOutcome, Cl
         Format::Text => print_stdout(&listing::text(&rows, args.effects, read))?,
     }
     if let Some(signal) = interrupt::pending() {
-        eprintln!("greenlift: interrupted; no further step was started");
+        crate::cli::ctx::say("greenlift: interrupted; no further step was started");
         return Ok(super::drive::signal_outcome(signal));
     }
     Ok(if failed {

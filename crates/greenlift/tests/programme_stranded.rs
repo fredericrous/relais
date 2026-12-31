@@ -762,3 +762,65 @@ fn a_sigint_during_the_head_listing_before_a_step_defers_it() {
 fn a_sigint_during_a_rerun_step_s_run_list_defers_it() {
     a_signal_during_a_hung_step_read_defers(StepRead::RunList);
 }
+
+/// A stderr whose reader has gone: every write to it fails with `EPIPE`.
+fn closed_pipe() -> std::process::Stdio {
+    let (reader, writer) = std::io::pipe().expect("pipe");
+    drop(reader);
+    writer.into()
+}
+
+/// `stranded --dry-run` with `floor`, after `before`, once with stderr open and
+/// once closed: the same status and stdout. The open run's stderr.
+fn a_closed_stderr_changes_nothing(world: &World, floor: &str, before: &dyn Fn()) -> String {
+    let command = || {
+        before();
+        let mut command = world.command(BIN);
+        command
+            .args(["programme", "stranded", "--dry-run"])
+            .env("GREENLIFT_DISK_FLOOR_GIB", floor)
+            .current_dir(&*world.root);
+        command
+    };
+    let open = command().output().expect("greenlift runs");
+    let said = text(&open.stderr);
+    assert_eq!(open.status.code(), Some(0), "{said}");
+    let closed = command()
+        .stderr(closed_pipe())
+        .output()
+        .expect("greenlift runs");
+    assert_eq!(closed.status.code(), Some(0), "{said}");
+    assert_eq!(text(&closed.stdout), text(&open.stdout));
+    said
+}
+
+#[test]
+fn a_closed_stderr_does_not_change_a_pass_that_notes_the_pulls_cache() {
+    let world = World::new();
+    let clone = world.repository("widget");
+    world.pushed(&clone, "chore/x");
+    world.board("widget", &["chore/x"]);
+    let url = "git@git.example.org:acme/widget.git";
+    world.git(&clone, &["config", "remote.origin.url", url]);
+    // Forgejo's empty list, then the count `-w` adds.
+    world.script("curl", "#!/bin/sh\nprintf '[]\\n0'\n");
+    let cache = world.path("state/orchestrator/stranded-pulls/git.example.org/acme/widget.json");
+    std::fs::create_dir_all(cache.parent().expect("parent")).expect("dirs");
+
+    // A listing repairs the file: each run needs it corrupt again.
+    let said = a_closed_stderr_changes_nothing(&world, "1", &|| {
+        std::fs::write(&cache, "not json").expect("cache");
+    });
+    assert!(
+        said.contains("greenlift: stranded: widget: pull request cache "),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_closed_stderr_does_not_change_a_pass_under_a_bad_floor() {
+    let world = World::new();
+    world.widget();
+    let said = a_closed_stderr_changes_nothing(&world, "plenty", &|| {});
+    assert!(said.contains("GREENLIFT_DISK_FLOOR_GIB"), "{said}");
+}

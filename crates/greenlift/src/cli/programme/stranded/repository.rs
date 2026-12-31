@@ -182,7 +182,10 @@ fn live_claim(
         Err(error) => {
             let message = error.to_string();
             if said.borrow_mut().insert(message.clone()) {
-                eprintln!("greenlift: stranded: {}: {message}", selected.name);
+                crate::cli::ctx::say(format_args!(
+                    "greenlift: stranded: {}: {message}",
+                    selected.name
+                ));
             }
             None
         }
@@ -262,7 +265,7 @@ impl<'a> FleetHold<'a> {
     fn say_once(&self, line: String) {
         let mut said = self.said.borrow_mut();
         if !said.contains(&line) {
-            eprintln!("{line}");
+            crate::cli::ctx::say(&line);
             said.insert(line);
         }
     }
@@ -314,10 +317,10 @@ impl<'a> FleetHold<'a> {
                         }
                     })
                     .inspect_err(|error| {
-                        eprintln!(
+                        crate::cli::ctx::say(format_args!(
                             "greenlift: stranded: {}: launch records of {slug}: {error}",
                             self.name
-                        );
+                        ));
                     })
                     .ok()
             })
@@ -483,7 +486,7 @@ fn say_causes(selected: &Selected, name: &str, causes: &[ForgeError], mut ci_wai
         if !said.insert(line.clone()) {
             continue;
         }
-        eprintln!("{line}");
+        crate::cli::ctx::say(line);
         let next = match cause.operation() {
             Some(Operation::CiWait) => ci_wait.take(),
             Some(
@@ -501,7 +504,7 @@ fn say_causes(selected: &Selected, name: &str, causes: &[ForgeError], mut ci_wai
             | None => looked_up(cause),
         };
         if let Some(next) = next {
-            eprintln!("next: {next}");
+            crate::cli::ctx::say(format_args!("next: {next}"));
         }
     }
 }
@@ -643,7 +646,7 @@ fn run(
             // Said whatever `--quiet` says.
             probe::Notice::PullsCache(note) => {
                 for line in pulls_note_lines(&selected.name, note) {
-                    eprintln!("{line}");
+                    crate::cli::ctx::say(line);
                 }
             }
         };

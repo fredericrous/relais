@@ -53,3 +53,34 @@ fn a_bad_floor_is_a_usage_error() {
     assert_eq!(out.status.code(), Some(2), "{out:?}");
     assert!(String::from_utf8_lossy(&out.stderr).contains("GREENLIFT_DISK_FLOOR_GIB"));
 }
+
+#[cfg(unix)]
+#[test]
+fn a_held_lock_exits_1_with_stderr_closed_as_with_it_open() {
+    let home = short_temp_dir("reclaim-held");
+    let dir = home.join("state/orchestrator");
+    std::fs::create_dir_all(&dir).expect("state");
+    let _held = greenlift_core::procs::LockFile::try_acquire_private(&dir.join("reclaim.lock"))
+        .expect("lock")
+        .expect("free");
+    let command = || {
+        let mut command = Command::new(BIN);
+        command
+            .args(["programme", "reclaim"])
+            .env("HOME", &*home)
+            .env("GREENLIFT_STATE_DIR", home.join("state"))
+            .env("GREENLIFT_PROGRAMME_ROOT", &*home)
+            .env("GREENLIFT_DISK_FLOOR_GIB", "1");
+        command
+    };
+    let open = command().output().expect("greenlift runs");
+    assert_eq!(open.status.code(), Some(1), "{open:?}");
+    assert!(
+        String::from_utf8_lossy(&open.stderr).contains("reclaim.lock held"),
+        "{open:?}"
+    );
+    let (reader, writer) = std::io::pipe().expect("pipe");
+    drop(reader);
+    let closed = command().stderr(writer).output().expect("greenlift runs");
+    assert_eq!(closed.status.code(), Some(1), "{closed:?}");
+}
