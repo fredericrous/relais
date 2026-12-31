@@ -56,7 +56,7 @@ A person or supervisor who signals a drive twice while the programme load runs
   by `PIPE_DRAIN_GRACE` (5 s) each for stdout, stderr and stdin in turn: up to
   10 s (15 s with input), during which further Ctrl-C does nothing.
 - `stranded`'s first-signal line no longer promises that a repeat always quits:
-  `greenlift: stranded: stopping after this step; repeat quits, stopping git first`.
+  `greenlift: stranded: stopping after this step; repeat quits once git ends`.
 
 ## Phases
 - [ ] Phase 1: hold `interrupt::reading()` around each load `git`, cut the fetch
@@ -82,6 +82,9 @@ A person or supervisor who signals a drive twice while the programme load runs
 | `cargo test -p greenlift --test it feature_map` | pass | |
 
 ## Decision log
+- 2026-12-31: from the code review: a first signal now leaves a failed fetch's
+  stderr wait 2 s (`FETCH_GRACE`), and both repeat lines say `repeat quits once
+  git ends`.
 - 2026-12-31: carried from round 2, done in Phase 1: `reap`'s line and its change
   note drop the same promise as `stranded`'s (`reap.rs`,
   `changes/ctrl-c-hand-run-reap.md`); a fragment `changes/second-signal-load-git.md`.

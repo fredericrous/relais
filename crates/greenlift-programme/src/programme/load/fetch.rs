@@ -4,7 +4,7 @@ use super::git_stdout;
 use greenlift_core::procs::interrupt;
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
-use std::sync::mpsc::RecvTimeoutError;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 /// How long a fetch runs before greenlift asks it to stop; git's own ssh and
@@ -239,6 +239,40 @@ fn ended_by_a_stop_signal(_status: ExitStatus) -> bool {
     false
 }
 
+/// The stderr of a reaped fetch that failed, `None` when it cannot be had.
+/// What git left behind may hold the pipe: a second signal ends the wait,
+/// however early it came, since the caller's guard keeps it from ending this
+/// process. A first signal, before (`asked`) or during the wait, leaves it
+/// [`FETCH_GRACE`] more. A fetch not asked to stop whose wait is cut reads as
+/// interrupted.
+fn stderr_text(
+    said: &Receiver<String>,
+    asked: bool,
+    pending: &dyn Fn() -> bool,
+) -> Result<Option<String>, FetchFailureKind> {
+    let mut until = asked.then(|| Instant::now() + FETCH_GRACE);
+    loop {
+        match said.recv_timeout(Duration::from_millis(50)) {
+            Ok(text) => return Ok(Some(text)),
+            Err(RecvTimeoutError::Disconnected) => return Ok(None),
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+        if interrupt::second_asked() {
+            return Err(FetchFailureKind::Interrupted);
+        }
+        if until.is_none() && pending() {
+            until = Some(Instant::now() + FETCH_GRACE);
+        }
+        if until.is_some_and(|until| Instant::now() >= until) {
+            return if asked {
+                Ok(None)
+            } else {
+                Err(FetchFailureKind::Interrupted)
+            };
+        }
+    }
+}
+
 /// One `git fetch` process of [`fetch_origin`], spawned, watched and reaped.
 /// Once `pending` answers that a signal came, none is started.
 pub(super) fn fetch_process(
@@ -313,30 +347,7 @@ pub(super) fn fetch_process(
         Verdict::TimedOut => Err(FetchFailureKind::TimedOut(backstop)),
         Verdict::Interrupted => Err(FetchFailureKind::Interrupted),
         Verdict::Failed => {
-            // What git left behind may hold the pipe. The guard keeps a second
-            // signal from ending this process, so the wait ends on it, even one
-            // that came before the reap. A first signal, before or during the
-            // wait, leaves it `FETCH_GRACE` more.
-            let mut until = asked.map(|_| Instant::now() + FETCH_GRACE);
-            let text = loop {
-                match said.recv_timeout(Duration::from_millis(50)) {
-                    Ok(text) => break Some(text),
-                    Err(RecvTimeoutError::Disconnected) => break None,
-                    Err(RecvTimeoutError::Timeout) => {}
-                }
-                if interrupt::second_asked() {
-                    return Err(FetchFailureKind::Interrupted);
-                }
-                if until.is_none() && pending() {
-                    until = Some(Instant::now() + FETCH_GRACE);
-                }
-                if until.is_some_and(|until| Instant::now() >= until) {
-                    if asked.is_some() {
-                        break None;
-                    }
-                    return Err(FetchFailureKind::Interrupted);
-                }
-            };
+            let text = stderr_text(&said, asked.is_some(), pending)?;
             Err(FetchFailureKind::Git(
                 text.as_deref()
                     .and_then(telling_line)

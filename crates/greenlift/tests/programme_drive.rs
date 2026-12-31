@@ -4908,11 +4908,12 @@ fn a_second_ctrl_c_during_the_load_s_fetch_leaves_no_git() {
 }
 
 /// A fetch that failed by itself while something holds its stderr: the drive
-/// waits for that text without a bound, and two Ctrl-C end the wait.
+/// waits for that text, and the second Ctrl-C ends the wait at once, without
+/// the 2 s the first one leaves it.
 #[test]
 fn a_second_ctrl_c_ends_the_wait_for_a_failed_fetch_s_stderr() {
     let mut holder = None;
-    let (status, _, seen) = a_second_ctrl_c_leaves_no_git(
+    let (status, took, seen) = a_second_ctrl_c_leaves_no_git(
         "tty-twice-stderr",
         LEAKING_GIT,
         "*fetch --prune -q origin",
@@ -4926,6 +4927,7 @@ fn a_second_ctrl_c_ends_the_wait_for_a_failed_fetch_s_stderr() {
     );
     assert!(holder.is_some(), "no holder of the stderr: {seen:?}");
     assert_eq!(status.code(), Some(130), "{status:?}: {seen:?}");
+    assert!(took < Duration::from_millis(1500), "{took:?}: {seen:?}");
 }
 
 /// Another git of the load, in a group of its own, which no Ctrl-C reaches:
