@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/sour-snail-stranded-and-reclaim-notes-survive-a-closed-stde
 repos: [relais]
 adrs: []
@@ -58,7 +58,7 @@ their reclaim lines. With stderr open, every line is unchanged.
 
 ## Phases
 
-- [ ] Phase 1: failing tests, then every `eprintln!` in
+- [x] Phase 1: failing tests, then every `eprintln!` in
   `crates/greenlift/src/cli/programme/reclaim.rs`,
   `crates/greenlift/src/cli/programme/stranded.rs` and
   `crates/greenlift/src/cli/programme/stranded/repository.rs` goes through
@@ -97,6 +97,32 @@ their reclaim lines. With stderr open, every line is unchanged.
   with stderr open (101 before).
 - Phase 1: `cargo clippy` passes with the denies and fails when an `eprintln!`
   is put back in `reclaim.rs`.
+
+Observed (2026-12-31):
+
+- New tests on the sources of `635db3dfe3`: all four fail with `Some(101)`
+  against the open-stderr status (`stranded` pulls cache and bad floor, `tick`,
+  held lock).
+- New sources: the same command passes (stranded 3, reclaim 1, drive 4 selected).
+- Clippy with `eprintln!` put back in `reclaim.rs`: fails on `print_stderr`.
+- Clippy with the denies, unchanged sources: passed, both crates (commit gate).
+- Test command: `cargo test -p greenlift --test programme_stranded --test
+  programme_reclaim --test programme_drive -- closed_stderr reclaim_exits
+  held_lock`.
+- The tick's note in the test comes from a `HOME` that is not there, not from a
+  failing `find`; the `find` stub only keeps a real reclaim off the machine.
+
+## Outcome
+
+Phase 1 shipped on the branch. The relais run `run-663f097d9cf90-6107` ended
+`budget_exhausted` in its `plugin-test` gate, so its candidate was applied and
+verified by hand, and the ticket is held: no PR yet.
+
+## Implementation review
+
+- implementation-review: approve-with-changes, then delta approve-with-changes; reason comment and actual results added (117k+46k, 144 s).
+- backend: approve, no findings (90k, 135 s). unix: approve, no findings (52k, 30 s).
+- lang:rust: approve; deliberate: full `crate::cli::ctx::say` paths kept, since a local `say` closure exists (61k, 81 s).
 
 ## Full reviews (reference)
 
