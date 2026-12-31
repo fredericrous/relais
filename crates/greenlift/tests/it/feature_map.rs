@@ -1,11 +1,12 @@
 //! The feature map (`features/*.md`, ADR-0099) keeps an owner for the lease
-//! fence (ADR-0122): a change to it brings the feature's Rules into the
-//! review. Each row is one `code:` entry of the owning feature, as written.
+//! fence (ADR-0122) and for the stop signals of a command: a change to either
+//! brings the feature's Rules into the review. Each row is one `code:` entry
+//! of the owning feature, as written.
 
 use std::io::{ErrorKind, Result};
 use std::path::Path;
 
-const OWNER: &str = "features/share-state-between-nodes.md";
+const FENCE_OWNER: &str = "features/share-state-between-nodes.md";
 
 const FENCE: [&str; 5] = [
     "crates/greenlift/src/cli/native/lease_fence.rs",
@@ -13,6 +14,20 @@ const FENCE: [&str; 5] = [
     "claude-plugin/hooks/lease-fence.ts",
     "claude-plugin/hooks/fx.ts:launchedSession",
     "README.md:lease-fence",
+];
+
+const STOP_OWNER: &str = "features/stop-a-running-command.md";
+
+/// Each symbol is a definition or the one call, so that a comment naming the
+/// function does not stand in for it.
+const STOP: [&str; 7] = [
+    "crates/greenlift-core/src/procs.rs:fn run_read_with_timeout(",
+    "crates/greenlift-core/src/procs.rs:fn terminate_and_wait(",
+    "crates/greenlift-core/src/procs.rs:const CANCEL_GRACE",
+    "crates/greenlift-core/src/procs.rs:static READS",
+    "crates/greenlift-core/src/procs.rs:fn second_asked(",
+    "crates/greenlift-core/src/procs.rs:fn stop_deferring(",
+    "crates/greenlift/src/cli/programme/launch/signals.rs:interrupt::reading()",
 ];
 
 /// The `code:` entries of a feature file's front matter.
@@ -29,7 +44,12 @@ fn code_entries(feature: &str) -> Vec<&str> {
 
 /// One line per row the feature does not own, or whose file or symbol is gone.
 /// `read` gives a file's text by its repository path.
-fn problems(feature: &str, rows: &[&str], read: impl Fn(&str) -> Result<String>) -> Vec<String> {
+fn problems(
+    owner: &str,
+    feature: &str,
+    rows: &[&str],
+    read: impl Fn(&str) -> Result<String>,
+) -> Vec<String> {
     let entries = code_entries(feature);
     rows.iter()
         .filter_map(|row| {
@@ -46,18 +66,29 @@ fn problems(feature: &str, rows: &[&str], read: impl Fn(&str) -> Result<String>)
                     .filter(|symbol| !text.contains(symbol))
                     .map(|symbol| format!("{path} does not hold `{symbol}`; name what it holds"))?,
             };
-            Some(format!("{OWNER}: {row}: {cause}"))
+            Some(format!("{owner}: {row}: {cause}"))
         })
         .collect()
 }
 
-#[test]
-fn the_lease_fence_has_an_owner_in_the_feature_map() {
+/// Fails unless the feature file at `owner` holds every row and each row's
+/// file and symbol exist.
+fn assert_owned(owner: &str, rows: &[&str]) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let read = |path: &str| std::fs::read_to_string(root.join(path));
-    let feature = read(OWNER).expect("the owning feature file");
-    let found = problems(&feature, &FENCE, read);
+    let feature = read(owner).unwrap_or_else(|error| panic!("{owner}: {error}"));
+    let found = problems(owner, &feature, rows, read);
     assert!(found.is_empty(), "\n{}", found.join("\n"));
+}
+
+#[test]
+fn the_lease_fence_has_an_owner_in_the_feature_map() {
+    assert_owned(FENCE_OWNER, &FENCE);
+}
+
+#[test]
+fn the_stop_signals_have_an_owner_in_the_feature_map() {
+    assert_owned(STOP_OWNER, &STOP);
 }
 
 #[test]
@@ -79,7 +110,7 @@ fn a_missing_entry_file_or_symbol_is_named() {
         "locked.rs",
     ];
     assert_eq!(
-        problems(feature, &rows, read),
+        problems("o.md", feature, &rows, read),
         [
             "b.rs:Other: no such entry; add it to `code:`",
             "after.rs: no such entry; add it to `code:`",
@@ -87,6 +118,6 @@ fn a_missing_entry_file_or_symbol_is_named() {
             "gone.rs: gone.rs does not exist; name its new path",
             "locked.rs: locked.rs cannot be read: permission denied",
         ]
-        .map(|problem| format!("{OWNER}: {problem}"))
+        .map(|problem| format!("o.md: {problem}"))
     );
 }
