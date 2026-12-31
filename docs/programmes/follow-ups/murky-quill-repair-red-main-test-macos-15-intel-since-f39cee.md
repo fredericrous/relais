@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repairs_main = true
 repos = ["relais"]
@@ -34,3 +34,26 @@ makes main green again?
 
 `test (macos-15-intel)` reads `conclusion: success` on main in a run after the
 fix, or the failure is shown to be a runner fault and a ticket names its cause.
+
+## Resolution
+
+gist: a flaky test, not a product bug: t3 now records a pid no process holds, so the test never asks `pgrep`.
+
+The red job failed one test,
+`cli::programme::drive::tests::the_typed_launch_rows_are_the_rows_the_command_prints`
+(runs 52863998205 and 52866702737). The test reads the launch rows twice,
+typed and printed, and compares them. Its t3 record had no pid, so each read
+judged t3 by `session_in_argv`: a `pgrep -f` with a 2 s budget, where a
+failed probe reads as running so that no claim is released on a guess. On
+the loaded Intel runner one read's `pgrep` overran its budget and saw t3
+`Running`, and the other got no match and saw it `Ended`. A `pgrep` stub that
+fails once and then answers no-match reproduces the CI assertion exactly.
+The fix records `u32::MAX - 7` as t3's pid, which `procs` reads as dead on
+every platform, and pins t3's state to `Ended`. The test now passes under
+that stub, and a logging stub records zero `pgrep` calls.
+Plan: `docs/plans/2026-12-31-launch-rows-test-no-pgrep.md`.
+
+Main was also red on other tests in this window. They are not covered here:
+`a_pending_key_with_no_process_is_retried_once` and
+`quiet_watch::a_heartbeat_arrives_within_six_seconds` failed on the Intel
+job, and the ubuntu red is the hearty-pebble ticket.

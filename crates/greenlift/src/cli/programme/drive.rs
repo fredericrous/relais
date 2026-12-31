@@ -5571,7 +5571,13 @@ mod tests {
         let root = greenlift_core::test_support::short_temp_dir("t60-rows");
         let reads = in_process(&root, static_gate());
         claim_t1(&reads);
-        // A running launch of t2, and a cluster launch of t3 with no process.
+        // A running launch of t2, and a cluster launch of t3 whose process is
+        // gone. t3 records a pid no process holds (`procs::same_process` reads
+        // it as not running: it fits no Unix `pid_t`, and Windows has no such
+        // process): a record with no pid is judged by `pgrep -f`,
+        // and a `pgrep` past its budget reads as running, so the two reads
+        // below could disagree on a loaded runner.
+        let gone = u32::MAX - 7;
         for (ticket, session, pid, cluster) in [
             (
                 "t2",
@@ -5579,7 +5585,12 @@ mod tests {
                 Some(std::process::id()),
                 false,
             ),
-            ("t3", "0a000000-0000-4000-8000-0000000060a3", None, true),
+            (
+                "t3",
+                "0a000000-0000-4000-8000-0000000060a3",
+                Some(gone),
+                true,
+            ),
         ] {
             let launch = record::LaunchRecord {
                 version: record::RECORD_VERSION,
@@ -5622,6 +5633,7 @@ mod tests {
         assert_eq!(tickets, ["t1", "t2", "t3"]);
         assert_eq!(typed[1].state, drive::RowState::Running, "{typed:?}");
         assert_eq!(typed[2].cluster, Some(true), "{typed:?}");
+        assert_eq!(typed[2].state, drive::RowState::Ended, "{typed:?}");
         assert_eq!(typed, printed);
     }
 
