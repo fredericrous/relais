@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use greenlift::shared_state::tick::RowChange;
 use greenlift::shared_state::{Launched, SharedState, UtcDay};
+use greenlift_core::procs::interrupt;
 use greenlift_policy::policy::ClusterLauncher;
 use greenlift_programme::programme::claim;
 use greenlift_programme::programme::launch::record::{
@@ -26,8 +27,8 @@ use super::super::ctx::out_line;
 use super::super::ctx::shared_state;
 
 use super::hold::{
-    hand_over_core, holder_label, node_name, release_claim, release_state, short, ClaimSite, Moved,
-    NotMoved,
+    hand_over_core, holder_label, node_name, release_claim, release_state, say, short, ClaimSite,
+    Moved, NotMoved,
 };
 use super::host_place;
 use super::repos::Brought;
@@ -37,6 +38,7 @@ use super::{
     programme_error, resolve_dir, writing_session, CliError, CliOutcome, Fetch, Format, Loaded,
 };
 
+mod signals;
 mod transcript;
 mod viewer;
 use transcript::Pulse;
@@ -183,25 +185,25 @@ impl Target<'_> {
     }
 
     fn not_claimed(&self) -> CliOutcome {
-        eprintln!(
+        say(format_args!(
             "greenlift: {} {} {} is not claimed; the driver {} must claim it first",
             self.repo,
             self.slug,
             self.id,
             short(&self.driver)
-        );
-        eprintln!("next: {}", self.reclaim);
+        ));
+        say(format_args!("next: {}", self.reclaim));
         CliOutcome::Blocked
     }
 
     fn held_by(&self, holder: &str) -> CliOutcome {
-        eprintln!(
+        say(format_args!(
             "greenlift: {} {} {} is held by {holder}, not the driver {}",
             self.repo,
             self.slug,
             self.id,
             short(&self.driver)
-        );
+        ));
         CliOutcome::Blocked
     }
 
@@ -260,18 +262,20 @@ fn actor_resume(session: &str) -> Option<String> {
 /// on with its claim holding the ticket.
 fn write_record(launches: &Path, record: &LaunchRecord) {
     if let Err(error) = record::write(launches, record) {
-        eprintln!(
+        say(format_args!(
             "greenlift: warning: could not write {}: {error}; `greenlift programme launches` may not list session {} or its pid",
             record::record_path(launches, &record.session).display(),
             record.session
-        );
+        ));
     }
 }
 
 /// Deletes a record whose launch never started.
 fn forget_record(launches: &Path, session: &str) {
     if let Err(error) = record::remove(launches, session) {
-        eprintln!("greenlift: warning: could not delete the launch record of {session}: {error}");
+        say(format_args!(
+            "greenlift: warning: could not delete the launch record of {session}: {error}"
+        ));
     }
 }
 
@@ -433,9 +437,11 @@ fn interrupted(
     driver: &str,
     signal: greenlift_core::procs::interrupt::Interrupt,
 ) -> CliOutcome {
-    eprintln!("greenlift: {id} not launched: interrupted; no session was started");
+    say(format_args!(
+        "greenlift: {id} not launched: interrupted; no session was started"
+    ));
     for line in ways_on(args, id, driver) {
-        eprintln!("{line}");
+        say(line);
     }
     super::drive::signal_outcome(signal)
 }
@@ -675,6 +681,12 @@ fn launch(
         cause: Box::new(cause),
     })?;
     let launches = record::launches_dir(&state_dir);
+    // Deferred from here to the session's start, so every way out gives the
+    // claim back.
+    let mut deferred = signals::Deferral::start().map_err(|cause| CliError::Operational {
+        operation: "programme launch: deferring signals",
+        cause: cause.into(),
+    })?;
     // Recorded before the claim moves, so a launcher killed from here on
     // leaves a record the next driver reads.
     write_record(&launches, &target.record(&session_id, now));
@@ -689,23 +701,14 @@ fn launch(
         Ok(HandOver::Session) => release_drivers_record(&target),
         Ok(HandOver::Refused(refused)) => {
             forget_record(&launches, &session_id);
-            return Ok(refused);
+            return Ok(signals::refusal_outcome(refused, interrupt::pending()));
         }
         Err(error) => {
             forget_record(&launches, &session_id);
             return Err(error);
         }
     }
-    let caught_up = match catch_up_branches(gate, &programme, id, slug) {
-        Ok(lines) => lines,
-        Err(signal) => {
-            target.release(&session_id, RowChange::ClearSession, now_unix());
-            forget_record(&launches, &session_id);
-            eprintln!("greenlift: {id} not launched: interrupted; no session was started");
-            eprintln!("next: {} && {}", target.reclaim, target.retry);
-            return Ok(super::drive::signal_outcome(signal));
-        }
-    };
+    let caught_up = catch_up_branches(gate, &programme, id, slug);
     drop(repositories.locks);
     let plan_missing = ticket_plan_missing(gate, &programme.repo_dir, &target.repo, slug, id);
     // An actor cannot read this host's files.
@@ -742,31 +745,50 @@ fn launch(
         Some(entry) => ClaudeCode::at(entry.launcher.clone()),
         None => ClaudeCode::from_environment(),
     };
-    run(
+    if let Some(signal) = deferred.last_read() {
+        target.release(&session_id, RowChange::ClearSession, now_unix());
+        forget_record(&launches, &session_id);
+        say(format_args!(
+            "greenlift: {id} not launched: interrupted; no session was started"
+        ));
+        say(format_args!("next: {} && {}", target.reclaim, target.retry));
+        return Ok(super::drive::signal_outcome(signal));
+    }
+    let session = match start(&target, &launcher, &launch, &launches, now) {
+        Ok(session) => session,
+        Err(unstarted) => return Ok(unstarted),
+    };
+    let completion = if args.detach {
+        Completion::Detach
+    } else {
+        Completion::Wait
+    };
+    let signal = deferred.started();
+    if let Some((outcome, line)) =
+        signals::runs_on(signal, completion, &session_id, &launch.result_file)
+    {
+        say(line);
+        return Ok(outcome);
+    }
+    follow(
         &target,
-        &launcher,
+        session,
         &launch,
         &launches,
         args.format,
-        if args.detach {
-            Completion::Detach
-        } else {
-            Completion::Wait
-        },
-        now,
+        completion,
     )
 }
 
-/// Brings this host's ticket branches up to origin's (the plan's catch-up),
-/// with SIGINT and SIGTERM deferred: the lines the brief tells the session, or
-/// the signal that came. A git failure is one of those lines, never an error.
+/// Brings this host's ticket branches up to origin's (the plan's catch-up):
+/// the lines the brief tells the session. A git failure is one of those lines,
+/// never an error. A deferred signal stops it between git commands.
 fn catch_up_branches(
     gate: &greenlift_programme::programme::gitgate::Gate,
     programme: &greenlift_programme::programme::load::Programme,
     id: &str,
     slug: &str,
-) -> Result<Vec<String>, greenlift_core::procs::interrupt::Interrupt> {
-    use greenlift_core::procs::interrupt;
+) -> Vec<String> {
     use greenlift_programme::programme::launch::catch_up::{catch_up, Repository, PREFIX};
     let own = programme.default_repo();
     let mut repositories = vec![Repository {
@@ -775,7 +797,7 @@ fn catch_up_branches(
     }];
     let mut lines = Vec::new();
     let mut say = |line: String| {
-        eprintln!("{line}");
+        say(&line);
         lines.push(line);
     };
     if let Some(ticket) = programme.tickets.get(id) {
@@ -791,28 +813,16 @@ fn catch_up_branches(
             )),
         }
     }
-    // A failure here is said like any other: the claim has moved already.
-    if let Err(error) = interrupt::defer() {
-        say(format!("{PREFIX} signals are not deferred: {error}"));
-    }
     let caught = catch_up(
         &repositories,
         slug,
         id,
         &|| interrupt::pending().is_some(),
-        &mut |line| eprintln!("{line}"),
+        &mut |line| super::hold::say(line),
     );
-    if let Err(error) = interrupt::stop_deferring() {
-        say(format!("{PREFIX} signals stay deferred: {error}"));
-    }
-    match interrupt::pending() {
-        Some(signal) => Err(signal),
-        None => {
-            lines.extend(caught.changes);
-            lines.extend(caught.kept);
-            Ok(lines)
-        }
-    }
+    lines.extend(caught.changes);
+    lines.extend(caught.kept);
+    lines
 }
 
 /// `answer` as a brief may carry it, with the known secret shapes redacted.
@@ -837,12 +847,14 @@ fn earlier_result(
     let found = match record::read_programme(launches, repo_key, slug) {
         Ok(found) => found,
         Err(error) => {
-            eprintln!("greenlift: warning: could not read the earlier launches: {error}");
+            say(format_args!(
+                "greenlift: warning: could not read the earlier launches: {error}"
+            ));
             return None;
         }
     };
     for line in &found.skipped {
-        eprintln!("greenlift: warning: {line}");
+        say(format_args!("greenlift: warning: {line}"));
     }
     // Sorted by ticket, then launch time.
     found
@@ -862,10 +874,10 @@ fn earlier_result(
                     Some(earlier_tail(file, &answer))
                 }
                 Err(error) => {
-                    eprintln!(
+                    say(format_args!(
                         "greenlift: warning: could not read the answer of {}: {error}",
                         earlier.session
-                    );
+                    ));
                     None
                 }
             },
@@ -961,7 +973,6 @@ fn hold_repositories(
     state_dir: &Path,
 ) -> Result<Result<Brought, CliOutcome>, CliError> {
     use super::repos::{Asker, Cloner};
-    use greenlift_core::procs::interrupt;
     let id = target.id;
     let interrupts = |error: std::io::Error| CliError::Operational {
         operation: "programme launch",
@@ -1075,12 +1086,14 @@ fn ticket_plan_missing(
     let key = greenlift_programme::programme::plan_holder::ticket_key(repo, slug, id);
     match greenlift_programme::programme::load::branch_plan(gate, repo_dir, slug, id, &key) {
         Ok(plan) => plan == greenlift_programme::programme::load::BranchPlan::Missing,
+        // Cut by the signal, which the launch says itself.
+        Err(_) if interrupt::pending().is_some() => false,
         Err(error) => {
             let text = error.to_string();
             let line = text.lines().next().unwrap_or_default();
-            eprintln!(
+            say(format_args!(
                 "greenlift: warning: could not read the plans of prog/{slug}/{id}: {line}; the session is not told to add a plan"
-            );
+            ));
             false
         }
     }
@@ -1100,7 +1113,7 @@ fn release_drivers_record(target: &Target<'_>) {
     let key = owner_record::ticket_key(&target.repo, target.slug, target.id);
     let outcome = owner_record::release_ticket(&key, owner_record::OWNER_CLAIM_TIMEOUT);
     if let Some(warning) = outcome.release_warning(&key) {
-        eprintln!("greenlift: warning: {warning}");
+        say(format_args!("greenlift: warning: {warning}"));
     }
 }
 
@@ -1167,6 +1180,12 @@ fn hand_over(target: &Target<'_>, session_id: &str, now: i64) -> Result<HandOver
         Moved::NotMoved(why) => why,
     };
     Ok(HandOver::Refused(match why {
+        // Said here: `claim_outcome`'s lines panic on a closed stderr.
+        NotMoved::ClaimStore(error @ claim::ClaimError::LockTimeout { .. }) => {
+            say(format_args!("greenlift: {error}"));
+            say(format_args!("next: {}", target.retry));
+            CliOutcome::OperationalFailure
+        }
         NotMoved::ClaimStore(error) => claim_outcome(error, &target.retry)?,
         NotMoved::HeldBy(holder) => target.held_by(&holder),
         NotMoved::Vanished => target.not_claimed(),
@@ -1184,7 +1203,7 @@ fn hand_over(target: &Target<'_>, session_id: &str, now: i64) -> Result<HandOver
                 0,
                 Some(&launch),
             ) {
-                eprintln!("{line}");
+                say(line);
             }
             CliOutcome::Blocked
         }
@@ -1197,19 +1216,19 @@ fn say_not_started(
     launcher: &dyn Launcher,
     error: &std::io::Error,
 ) -> CliOutcome {
-    eprintln!(
+    say(format_args!(
         "{COULD_NOT_START}{}: {error}; the claim was released",
         launcher.describe()
-    );
+    ));
     if target.place.cluster().is_none() {
-        eprintln!("next: {}", target.reclaim);
+        say(format_args!("next: {}", target.reclaim));
         return CliOutcome::OperationalFailure;
     }
-    eprintln!(
+    say(format_args!(
         "check `launcher` under [drive.cluster.{}] in machine.toml",
         target.repo
-    );
-    eprintln!("next: {} && {}", target.reclaim, target.retry);
+    ));
+    say(format_args!("next: {} && {}", target.reclaim, target.retry));
     if launcher.can_spawn() {
         CliOutcome::OperationalFailure
     } else {
@@ -1228,29 +1247,34 @@ pub(super) fn unspawned_change(cluster: bool, can_spawn: bool) -> RowChange {
         .map_or(RowChange::ClearSession, RowChange::ClusterFailed)
 }
 
-/// Starts the session, waits for it, and says how it ended.
-fn run(
+/// A session that was started, with its record.
+struct Started {
+    running: Box<dyn session::Running>,
+    record: LaunchRecord,
+}
+
+/// Starts the session and records its process. A session that cannot be
+/// started has its claim released, and the outcome, once said, is the error.
+fn start(
     target: &Target<'_>,
     launcher: &dyn Launcher,
     launch: &Launch,
     launches: &Path,
-    format: Format,
-    completion: Completion,
     now: i64,
-) -> Result<CliOutcome, CliError> {
+) -> Result<Started, CliOutcome> {
     let (slug, id, session_id) = (target.slug, target.id, &launch.session);
-    eprintln!(
+    say(format_args!(
         "greenlift: launching {} {slug} {id} as session {session_id}; result in {}",
         target.repo,
         launch.result_file.display()
-    );
-    let mut running = match launcher.start(launch) {
+    ));
+    let running = match launcher.start(launch) {
         Ok(running) => running,
         Err(error) => {
             let change = unspawned_change(target.place.cluster().is_some(), launcher.can_spawn());
             target.release(session_id, change, now);
             forget_record(launches, session_id);
-            return Ok(say_not_started(target, launcher, &error));
+            return Err(say_not_started(target, launcher, &error));
         }
     };
     let mut started = target.record(session_id, now);
@@ -1259,6 +1283,26 @@ fn run(
         started.started = greenlift_core::procs::start_time(pid);
         write_record(launches, &started);
     }
+    Ok(Started {
+        running,
+        record: started,
+    })
+}
+
+/// Waits for the started session, unless detached, and says how it ended.
+fn follow(
+    target: &Target<'_>,
+    session: Started,
+    launch: &Launch,
+    launches: &Path,
+    format: Format,
+    completion: Completion,
+) -> Result<CliOutcome, CliError> {
+    let (id, session_id) = (target.id, &launch.session);
+    let Started {
+        mut running,
+        record,
+    } = session;
     if completion == Completion::Detach && !target.place.is_elsewhere() {
         open_viewer(&Viewed::of(target, launch), launches);
     }
@@ -1281,7 +1325,7 @@ fn run(
         }
         return Ok(CliOutcome::Accepted);
     }
-    let mut pulse = Pulse::new(started);
+    let mut pulse = Pulse::new(record);
     let waited = session::wait(&mut *running, POLL, HEARTBEAT, &mut |waited| {
         let heartbeat = pulse.beat(launches);
         still_running(id, session_id, waited, heartbeat.as_ref());
@@ -1290,11 +1334,11 @@ fn run(
         Ok(ended) => ended,
         Err(cause) => {
             // The session may still run and hold its claim: say where it is.
-            eprintln!(
+            say(format_args!(
                 "greenlift: lost sight of session {session_id}; it may still run and hold the claim, result in {}",
                 launch.result_file.display()
-            );
-            eprintln!("next: claude --resume {session_id}");
+            ));
+            say(format_args!("next: claude --resume {session_id}"));
             return Err(CliError::Operational {
                 operation: "programme launch: waiting for the session",
                 cause: Box::new(cause),
@@ -1314,7 +1358,9 @@ fn run(
     };
     let ending = settle(ending, ended.exit);
     if target.release(session_id, RowChange::Keep, now_unix()) {
-        eprintln!("greenlift: released leftover claim {session_id}");
+        say(format_args!(
+            "greenlift: released leftover claim {session_id}"
+        ));
     }
     print_end(&target.ending(session_id), format, ended.exit, ending, None)
 }
@@ -1393,10 +1439,10 @@ pub(super) fn still_running(
     waited: std::time::Duration,
     heartbeat: Option<&Heartbeat>,
 ) {
-    eprintln!(
+    say(format_args!(
         "{}",
         still_running_line(id, session_id, waited, heartbeat, now_unix())
-    );
+    ));
 }
 
 /// `greenlift: still running: <id> <session> (<n> min)[; last: <label>, <m> min ago]`.

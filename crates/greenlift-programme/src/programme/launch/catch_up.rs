@@ -22,6 +22,12 @@ pub const PREFIX: &str = "greenlift: catch-up:";
 /// How the line said before origin is asked starts: progress, not a change.
 pub const READING: &str = "greenlift: catch-up: reading origin";
 
+/// What a launch says on the first deferred signal; neither line is a change
+/// to a branch.
+pub const STOPPING: &str =
+    "greenlift: catch-up: stopping after the current step, then releasing the claim";
+pub const REPEAT: &str = "greenlift: catch-up: another Ctrl-C will not end it sooner";
+
 /// How long every repository's reads of origin may take together.
 const NETWORK_LIMIT: Duration = Duration::from_secs(60);
 
@@ -53,8 +59,9 @@ pub struct CatchUp {
 }
 
 /// Brings the ticket's branch up to date in each of `repositories` that has
-/// one. `say` gets each line as it happens; `stop` is asked before anything
-/// is written.
+/// one. `say` gets each line as it happens; `stop` is asked between git
+/// commands: once true, nothing more is written and no further repository is
+/// visited.
 pub fn catch_up(
     repositories: &[Repository],
     slug: &str,
@@ -65,6 +72,9 @@ pub fn catch_up(
     let deadline = Instant::now() + NETWORK_LIMIT;
     let mut caught = CatchUp::default();
     for repository in repositories {
+        if stop() {
+            break;
+        }
         if !repository.dir.join(".git").exists() {
             continue;
         }
@@ -77,7 +87,7 @@ pub fn catch_up(
             }
         }
         if stop() {
-            continue;
+            break;
         }
         for line in ticket.bring_up(deadline, stop, say) {
             say(&line);
@@ -240,7 +250,7 @@ impl<'a> Ticket<'a> {
         match self.held(&old, &target) {
             Ok(true) => {}
             Ok(false) if stop() => {}
-            Ok(false) => lines.extend(self.advance(&old, &target)),
+            Ok(false) => lines.extend(self.advance(&old, &target, stop)),
             Err(why) => lines.extend(read(why)),
         }
         lines
@@ -307,7 +317,7 @@ impl<'a> Ticket<'a> {
     }
 
     /// Moves the branch from `old` to `target`, which it never held.
-    fn advance(&self, old: &str, target: &str) -> Vec<String> {
+    fn advance(&self, old: &str, target: &str, stop: &dyn Fn() -> bool) -> Vec<String> {
         let checked = self
             .is_ancestor(old, target)
             .and_then(|behind| Ok((behind, self.holders()?)));
@@ -321,6 +331,9 @@ impl<'a> Ticket<'a> {
                 )]
             }
         };
+        if stop() {
+            return Vec::new();
+        }
         let forward = |place: String| {
             vec![self.line(&format!(
                 "fast-forwarded {} to origin's {} (was {}){place}",
@@ -344,14 +357,14 @@ impl<'a> Ticket<'a> {
                         forward(format!(" in {}", holder.path.display()))
                     }
                     Ok(end) if end.stderr.contains("would be overwritten") => {
-                        self.set_aside(old, target, &holders)
+                        self.set_aside(old, target, &holders, stop)
                     }
                     Ok(end) => vec![self.not_moved(&why_of(&end), "")],
                     Err(_) if is_gone(&holder.path) => vec![self.not_moved(GONE, "")],
                     Err(why) => vec![self.not_moved(&why, "")],
                 }
             }
-            _ => self.set_aside(old, target, &holders),
+            _ => self.set_aside(old, target, &holders, stop),
         }
     }
 
@@ -366,13 +379,26 @@ impl<'a> Ticket<'a> {
 
     /// Keeps `old` in a ref, detaches each holder and moves the branch. In
     /// that order, so any prefix of the steps loses nothing.
-    fn set_aside(&self, old: &str, target: &str, holders: &[Holder]) -> Vec<String> {
+    fn set_aside(
+        &self,
+        old: &str,
+        target: &str,
+        holders: &[Holder],
+        stop: &dyn Fn() -> bool,
+    ) -> Vec<String> {
         let kept = format!("{}/{}", self.aside, short(old));
         if let Err(why) = local(self.dir, &["update-ref", &kept, old]) {
             return vec![self.not_moved(&why, "")];
         }
         let mut detached = String::new();
+        let stopped = |detached: &str| {
+            let done = format!(" (its tip is also in {kept}){detached}");
+            vec![self.not_moved("interrupted", &done)]
+        };
         for holder in holders {
+            if stop() {
+                return stopped(&detached);
+            }
             // `switch`, never `checkout`: that cancels a merge in progress.
             // A failing `post-checkout` hook fails a switch that did detach.
             let failure = local(&holder.path, &["switch", "-q", "--detach"]).err();
@@ -401,6 +427,9 @@ impl<'a> Ticket<'a> {
                 "; {} is left detached with its files",
                 holder.path.display()
             ));
+        }
+        if stop() {
+            return stopped(&detached);
         }
         if let Err(why) = local(self.dir, &["branch", "-f", &self.branch, target]) {
             return vec![self.not_moved(&why, &format!(" (its tip is also in {kept}){detached}"))];

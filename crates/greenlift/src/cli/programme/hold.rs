@@ -2,6 +2,7 @@
 //! the shared primary's hold moved together. Each takes the state, the store,
 //! the programme and the node name, so a test runs it on a `FakeState`.
 
+use std::io::Write as _;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -24,6 +25,12 @@ pub(super) struct ClaimSite<'a> {
     pub(super) state: &'a claim::ProgrammeState,
     /// This node's name, as the rows name it.
     pub(super) node: &'a str,
+}
+
+/// One stderr line. Not `eprintln!`, which panics: the Ctrl-C may have ended
+/// the reader of a piped stderr, and the claim is still to be released.
+pub(super) fn say(line: impl std::fmt::Display) {
+    let _ = writeln!(std::io::stderr(), "{line}"); // nobody is left to tell
 }
 
 /// This node's name on the shared state.
@@ -139,13 +146,13 @@ pub(super) fn take_ticket(
         Ok(grant) => {
             if let (claim::Taken::Claimed { .. }, Some(scope)) = (&grant.taken, shared.task_scope())
             {
-                eprintln!(
+                say(format_args!(
                     "greenlift: {} {} {id} is held on the shared primary as {TASK_HOLDER_PREFIX}{scope}",
                     state.repo, state.slug
-                );
+                ));
             }
             if let (claim::Taken::Claimed { .. }, Some(from)) = (&grant.taken, &grant.took_over) {
-                eprintln!("{}", taken_over_line(&state.slug, id, from));
+                say(taken_over_line(&state.slug, id, from));
             }
             Ok(Ok(grant))
         }
@@ -155,7 +162,9 @@ pub(super) fn take_ticket(
         // retry command, and the release failure is one more line.
         Err(NodeError::Compensation { local, release }) => match *local {
             NodeError::Claim(error) => {
-                eprintln!("greenlift: the shared hold could not be given back: {release}");
+                say(format_args!(
+                    "greenlift: the shared hold could not be given back: {release}"
+                ));
                 Ok(Err(error))
             }
             local => {
@@ -242,7 +251,7 @@ pub(super) fn hand_over_core(
         )
         .map_err(|failed| {
             if let Some(warning) = failed.warning {
-                eprintln!("{warning}");
+                say(warning);
             }
             super::super::ctx::shared_state_error("handing the ticket over", failed.error)
         })?;
@@ -403,7 +412,7 @@ fn move_claim(
             if let Err(why) = given_back {
                 // Never leave the ticket with a session id nothing runs as.
                 let released = release_claim(site, id, session, RowChange::ClearSession, now);
-                eprintln!(
+                say(format_args!(
                     "greenlift: could not give {} {} {id} back to {}: {why}; {}",
                     site.state.repo,
                     site.state.slug,
@@ -413,7 +422,7 @@ fn move_claim(
                     } else {
                         "the claim ends at its hold"
                     }
-                );
+                ));
             }
             Moved::NotMoved(NotMoved::HeldBy(short(&previous)))
         }
@@ -491,7 +500,7 @@ pub(super) fn give_back_shared(
 /// [`give_back_shared`] within the release deadline, its warning said.
 fn drop_shared_hold(site: &ClaimSite<'_>, id: &str, session: &str, change: RowChange) {
     if let Some(warning) = give_back_shared(site, id, session, change, SHARED_RELEASE_DEADLINE) {
-        eprintln!("{warning}");
+        say(warning);
     }
 }
 
@@ -508,7 +517,7 @@ pub(super) fn release_core(
 ) -> Result<claim::Released, claim::ClaimError> {
     let released = site
         .store
-        .lock(&site.state.key, claim::LOCK_WAIT, now)
+        .lock_for_release(&site.state.key, claim::LOCK_WAIT, now)
         .and_then(|lock| {
             if sweep == Sweep::ClosedTickets {
                 lock.sweep(&site.state.closed, now)?;
@@ -533,7 +542,9 @@ pub(super) fn release_claim(
         Ok(claim::Released::Released) => true,
         Ok(claim::Released::Absent | claim::Released::NotHolder { .. }) => false,
         Err(error) => {
-            eprintln!("greenlift: warning: could not release the claim of {session}: {error}");
+            say(format_args!(
+                "greenlift: warning: could not release the claim of {session}: {error}"
+            ));
             false
         }
     }
