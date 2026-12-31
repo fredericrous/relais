@@ -114,23 +114,23 @@ launch cannot tell the two apart.
 
 | Check | Input | Expected | Actual |
 |---|---|---|---|
-| new tests | `cargo test -p greenlift --test programme_launch -- a_failed_release` | 3 tests (the 2 new ones and the older pause test) pass: record kept, line said at both exits, drive pass releases the claim | passed, within the 13-test run below, on `4b1decdc0` and after `b33a33622` (a feature-file line only) |
+| new tests | `cargo test -p greenlift --test programme_launch -- a_failed_release` | 3 tests (the 2 new ones and the older pause test) pass: record kept, line said at both exits, drive pass releases the claim | passed, within the 13-test run below, on `4b1decdc0`, after `b33a33622` (a feature-file line only), and again on the tree rebased onto `3a9658dc27` (glib-cider merged): 13 passed |
 | retry keeps the session | `cargo test -p greenlift --test programme_launch -- a_release_lock_timeout` | 1 test passes: the `next:` line ends `--session <s>` | passed, within the same run |
 | old signal tests | `cargo test -p greenlift --test programme_launch -- signal` | pass unchanged | passed: `-- a_failed_release a_release_lock_timeout signal` ran 13 tests, 13 passed, 42 filtered out |
-| hold unit tests | `cargo test -p greenlift --bin greenlift hold` | pass | 81 passed |
+| hold unit tests | `cargo test -p greenlift --bin greenlift hold` | pass | 81 passed; again passed on the rebased tree |
 | no-record wording | `cargo test -p greenlift --bin greenlift an_unconfirmed_release` | 1 test passes | 1 passed |
 | lint | `cargo clippy -p greenlift --all-targets -- -D warnings` | clean | clean; relais run `run-663edce655940-c252` also verified the full suite (accepted) |
 | piloted | the new tests drive the real binary on a fixture repository, with the real claim lock held | stderr shows the kept-record line and `next: greenlift programme release` | asserted verbatim: `t2 not launched: interrupted; no session was started; the release of the claim of <session> could not be confirmed; its launch record is kept for the next drive pass` and `next: greenlift programme release p t2 --dir <repo> --session <session> && greenlift programme claim p t2 …` |
 
 ## Implementation review
 
-- implementation-review (opus): round 1 approve-with-changes (1 blocking plan record, 2 medium plan, 1 low); Delta and confirming Delta approve-with-changes; plan items fixed here; feature drift fixed; feature line 226 clause filed as follow-up (deliberate: after the confirming Delta). ~214k tokens, ~165 s.
-- backend (sonnet): approve-with-changes, then approve; two medium (hand-over release sites; kept cluster record spends a bump) judged acceptable to ship, filed as follow-ups. ~155k, ~148 s.
+- implementation-review (opus): round 1 approve-with-changes (1 blocking plan record, 2 medium plan, 1 low); Delta and confirming Delta approve-with-changes; plan items fixed here; feature drift fixed; feature line 226 clause listed as a leftover for the fold to file (deliberate: after the confirming Delta). ~214k tokens, ~165 s.
+- backend (sonnet): approve-with-changes, then approve; two medium (hand-over release sites; kept cluster record spends a bump) judged acceptable to ship, listed as leftovers for the programme's fold to file as afk tickets. ~155k, ~148 s.
 - lang:rust (sonnet): approve-with-changes, then approve; forget in match arms and `try_exists` fixed. ~75k, ~50 s.
 - tui (sonnet): approve-with-changes, then approve; wording fixed; long line deliberate: keeps the one-line `; …` suffix slot. unix (sonnet): approve. ~130k, ~63 s.
 
 ## Outcome
 
-Implemented by relais run `run-663edce655940-c252` (sonnet, accepted), then review fixes by hand. Left for follow-up tickets: the hand-over take-back and `Vanished` releases in `hold.rs` still delete the record after a failed release; a kept cluster record after a failed spawn reads as a cluster start (spends a bump, counts as a seat until a pass frees it); `features/work-programme-tickets.md` line 226 should add "unless the release of the claim fails".
+Implemented by relais run `run-663edce655940-c252` (sonnet, accepted), then review fixes by hand. Left as leftovers for the fold to file as afk tickets: the hand-over take-back and `Vanished` releases in `hold.rs` still delete the record after a failed release; a kept cluster record after a failed spawn reads as a cluster start (spends a bump, counts as a seat until a pass frees it); `features/work-programme-tickets.md` line 226 should add "unless the release of the claim fails".
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=d2a5cceb8c21 -->
