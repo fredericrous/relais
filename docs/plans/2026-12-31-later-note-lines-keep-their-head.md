@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/brave-hazel-reap-stranded-take-and-reclaim-print-later-lines
 repos: [relais]
 adrs: []
@@ -36,14 +36,13 @@ Four note prints in `greenlift programme` head only the first line of a note: `r
 ```
 note "a\nb"  ──▶  check.rs: headed_lines(head, notes)  ──▶  <head>a
                   ▲                                         <head>b
-                  ├ listed_lines   head = "greenlift: "
+                  ├ listed_lines   head = "greenlift: " (say_notes, take included)
                   ├ reap           head = "greenlift: reap <slug>: "
                   ├ stranded       head = "greenlift: stranded: <repo>: "
-                  ├ take           through say_notes
                   └ reclaim        head = "greenlift: reclaim: "
 ```
 
-Five callers hand their notes and their head to one function, which puts the head on each line.
+Four callers hand their notes and their head to one function, which puts the head on each line; `take` reaches it through `say_notes`.
 
 ## Behaviour
 
@@ -51,7 +50,7 @@ Five callers hand their notes and their head to one function, which puts the hea
 
 ## Phases
 
-- [ ] Phase 1 — `headed_lines` and the four sites (`take` through `say_notes`; the other three each with a unit test on a multi-line note): `crates/greenlift/src/cli/programme/check.rs`, `crates/greenlift/src/cli/programme/reap.rs`, `crates/greenlift/src/cli/programme/stranded/repository.rs`, `crates/greenlift/src/cli/programme/take.rs`, `crates/greenlift/src/cli/programme/reclaim.rs`, `changes/later-note-lines-keep-their-head.md`
+- [x] Phase 1 — `headed_lines` and the four sites (`take` through `say_notes`; the other three each with a unit test on a multi-line note): `crates/greenlift/src/cli/programme/check.rs`, `crates/greenlift/src/cli/programme/reap.rs`, `crates/greenlift/src/cli/programme/stranded/repository.rs`, `crates/greenlift/src/cli/programme/take.rs`, `crates/greenlift/src/cli/programme/reclaim.rs`, `changes/later-note-lines-keep-their-head.md`
 
 ## Decision log
 
@@ -60,9 +59,19 @@ Five callers hand their notes and their head to one function, which puts the hea
 
 ## Verification
 
-- Phase 1: for `listed_lines` (the take site) and for the reap, stranded and reclaim functions, a note `"first\nsecond\r\nthird"` → every returned line starts with that site's head, and the lines are `first`, `second`, `third` under it, in order → pending
-- Phase 1: the same tests with the sites' old one-line format → fail on the second line → pending
-- Phase 1: `cargo test -p greenlift` for the touched modules and `cargo clippy --all-targets -- -D warnings` → pass (a helper no site calls is dead code there) → pending
-- Phase 1: search the four files for an `eprintln!` interpolating `{note}` → none left → pending
+- Phase 1: for `listed_lines` (the take site) and for the reap, stranded and reclaim functions, a note `"first\nsecond\r\nthird"` → every returned line starts with that site's head, and the lines are `first`, `second`, `third` under it, in order → 2026-12-31: `every_line_of_a_note_is_prefixed`, `every_line_of_a_reap_note_keeps_the_head`, `every_line_of_a_pulls_note_keeps_the_head`, `every_line_of_a_reclaim_note_keeps_the_head` pass (5 passed with a same-named drive test)
+- Phase 1: the same tests with the sites' old one-line format → fail on the second line → not run against the old source: the expected values are literal lines, and the old `format!` of a note `a\nb` left `b` bare (the implementation reviewer confirmed by reading)
+- Phase 1: `cargo test -p greenlift` for the touched modules and `cargo clippy --all-targets -- -D warnings` → pass (a helper no site calls is dead code there) → 2026-12-31: tests pass; `cargo clippy -p greenlift --all-targets -- -D warnings` clean; `cargo fmt --check` clean
+- Phase 1: search the four files for an `eprintln!` interpolating `{note}` → none left → 2026-12-31: `rg` exits 1, no match
+
+## Outcome
+
+The four note prints head every line; the ticket is closed with its Resolution. Carried from the panel: Codex's medium finding (a head can itself hold CR or LF, such as a repository name from a directory basename) is not handled here; it is listed as a leftover in the ticket report.
+
+## Implementation review
+
+- implementation-review: approve-with-changes; the pending plan rows fixed here; `deliberate:` the `headed_lines` name, `drive/pass.rs`'s private one is another module (92k, 41 s).
+- backend: approve (64k, 34 s). unix: approve (56k, 30 s).
+- lang:rust: approve-with-changes; `deliberate:` style only, `as_slice()` over `if let` and the `note_tests` module name (46k, 21 s).
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=06caf4cdada5 -->
