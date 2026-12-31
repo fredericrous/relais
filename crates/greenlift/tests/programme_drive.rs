@@ -6133,6 +6133,15 @@ impl Held {
         }
     }
 
+    /// Waits for a hand-run reap to say it took the first signal.
+    fn wait_for_the_acknowledgement(&mut self) {
+        let stderr = self.out.join("stderr");
+        self.wait_until("the signal acknowledged", || {
+            std::fs::read_to_string(&stderr)
+                .is_ok_and(|said| said.contains("stopping after the step under way"))
+        });
+    }
+
     /// Sends SIGINT, expects exit 130 within `limit` and the closing line,
     /// and answers what the run said.
     fn interrupted_within(&mut self, limit: Duration) -> String {
@@ -6639,15 +6648,6 @@ fn a_reap_held_in_removal(world: &World) -> (Held, PathBuf) {
     (held, done)
 }
 
-/// Waits for the reap to say it took the first signal.
-fn wait_for_the_acknowledgement(world: &World, held: &mut Held) {
-    let stderr = world.out.join("stderr");
-    held.wait_until("the signal acknowledged", || {
-        std::fs::read_to_string(&stderr)
-            .is_ok_and(|said| said.contains("stopping after the step under way"))
-    });
-}
-
 /// A Ctrl-C reaches the whole process group: the removal under way has its
 /// own, is finished, and the reap then exits as interrupted.
 #[test]
@@ -6658,7 +6658,7 @@ fn a_group_sigint_during_a_hand_run_removal_finishes_it() {
     // SAFETY: `kill` takes plain integers; the group is the child's own.
     assert_eq!(unsafe { libc::kill(-group, libc::SIGINT) }, 0);
     // Said while the removal still waits.
-    wait_for_the_acknowledgement(&world, &mut held);
+    held.wait_for_the_acknowledgement();
     std::fs::write(world.out.join("release"), "").expect("release");
     let exit = held.exit_code(Duration::from_secs(20));
     let said = held.said();
@@ -6676,7 +6676,7 @@ fn a_second_sigint_with_no_git_read_alive_kills_the_reap() {
     let (mut held, done) = a_reap_held_in_removal(&world);
     held.signal(libc::SIGINT);
     // Two pending signals of one number merge: the first is taken first.
-    wait_for_the_acknowledgement(&world, &mut held);
+    held.wait_for_the_acknowledgement();
     held.signal(libc::SIGINT);
     let status = held.ended(Duration::from_secs(10));
     let said = held.said();

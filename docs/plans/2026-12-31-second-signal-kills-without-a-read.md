@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/famed-bone-a-second-signal-with-no-git-read-alive-still-kil
 repos: [relais]
 ticket: relais:fleet-orchestrator/famed-bone-a-second-signal-with-no-git-read-alive-still-kil
@@ -8,7 +8,7 @@ plan-id: p-01MB5M47F4JRZN238QQMA9A1N7
 # A second signal with no git read alive kills
 
 ## Review panel
-📍 relais · 1 phase · 405 words · next: implement Phase 1. Panel: backend, lang:rust, tui, unix (sonnet-5-6), codex.
+📍 relais · 1 phase · 405 words · next: done. Panel: backend, lang:rust, tui, unix (sonnet-5-6), codex.
 **Verdicts:** 2 approve, 2 approve-with-changes; codex 1 carried; words 356 → 405 (×1.14).
 👉 **Decide:** none — approve if a hung `worktree remove` is a fair stand-in for any step with no read alive.
 **Changed by review:** a wait that returns the signal; the mutation's failure message named.
@@ -83,5 +83,6 @@ The test then drops `Held`, which kills the hung fake `git`.
 - `libc::raise` removed for a moment: the new test failed with `still running after 10s`; restored.
 - 10 of 10 passes under `scripts/under-load.sh 12`.
 - `make check` exit 0 (2866 s), with `GREENSPOTTER_VERSION=greenspotter 0.25.0`: this host has 0.25.0, the Makefile pins 0.24.0, which CI runs.
+- The shared fake holds the removal 180 s, not the 60 s of Behaviour step 3, then exits 1 without removing (the Codex finding carried into implementation).
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=70bd0134d71d -->
