@@ -416,7 +416,6 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_first_signal_leaves_a_held_stderr_the_grace_and_no_more() {
         // The sender stays alive: something git left holds the pipe.
@@ -428,8 +427,12 @@ mod tests {
         let asked = stderr_text(&said, Some(Asked::Signal), &|| true);
         assert!(matches!(asked, Ok(None)));
         assert!(started.elapsed() >= 2 * FETCH_GRACE);
+        // Generous, for a loaded host: it tells a wait that ends from one
+        // that outlasts the grace by far.
+        assert!(started.elapsed() < 10 * FETCH_GRACE);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_fetch_is_interrupted_only_when_the_signal_ended_it() {
         use std::os::unix::process::ExitStatusExt;
