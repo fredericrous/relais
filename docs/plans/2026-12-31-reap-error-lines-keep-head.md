@@ -62,6 +62,8 @@ The last three are the same defect in the same file; the ticket names only the f
 ## Decision log
 - 2026-12-31 — three sibling prints (list error, footprint, `reap --all failed`) are included, because they are the same defect in the same file and cost one call each.
 
+- 2026-12-31 — relais run `run-663ef173480a6-cefd` ended `cancelled` (worker wall time, `timed_out_verify_queued`); its candidate is committed here. Attempt 1 failed `plugin-test` on `closing_the_terminal_ends_the_viewer_within_a_second` (`programme_graph_tty.rs:320`), a test this patch does not touch. The ticket is held; F4b, the push checks and the merge are not done.
+
 ## Verification
 - Phase 1: unit, `skipped_map` with a two-line probe stderr and a two-line listing cause → every returned line starts `greenlift: reap p: ` → pending
 - Phase 1: the built binary, `programme reap p --dir` on a path holding a newline → the map does not load, exit 1, at least two stderr lines, every one starting `greenlift: reap p: ` (the test fails before the change) → pending

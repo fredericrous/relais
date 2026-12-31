@@ -119,12 +119,15 @@ fn skipped_map(
     closed: &BTreeSet<String>,
     probe: &ProbeFailure,
 ) -> (Vec<reap::Entry>, Vec<String>) {
-    let mut lines = vec![format!("greenlift: reap {slug}: {}", probe.line(slug))];
+    let mut lines = note_lines(slug, &[probe.line(slug)]);
     let kept = match reap::kept_unprobed(runner, repo_dir, slug, closed, probe.gate()) {
         Ok(kept) => kept,
         Err(cause) => {
-            lines.push(format!(
-                "greenlift: reap {slug}: could not list its worktrees to report them: {cause}"
+            lines.extend(note_lines(
+                slug,
+                &[format!(
+                    "could not list its worktrees to report them: {cause}"
+                )],
             ));
             Vec::new()
         }
@@ -222,6 +225,24 @@ pub(crate) fn reap_command(args: &ReapArgs<'_>) -> Result<CliOutcome, CliError> 
 /// directory's path, an error's cause), and each line keeps the head.
 fn note_lines(slug: &str, note: &[String]) -> Vec<String> {
     headed_lines(&format!("greenlift: reap {slug}: "), note)
+}
+
+/// The stderr lines of a footprint of map `slug` that cannot be recorded.
+fn footprint_lines(slug: &str, error: &str) -> Vec<String> {
+    note_lines(
+        slug,
+        &[format!("could not record the worktree footprint: {error}")],
+    )
+}
+
+/// The stderr lines of a repository whose maps cannot be listed.
+fn list_error_lines(repo: &Path, error: &str) -> Vec<String> {
+    headed_lines(&format!("greenlift: {}: ", repo.display()), &[error])
+}
+
+/// The stderr lines of a tick's `reap --all` that failed.
+fn reap_all_failed_lines(error: &str) -> Vec<String> {
+    headed_lines("greenlift: reap --all failed: ", &[error])
 }
 
 /// Says at once that the first signal was taken: a removal under way, or the
@@ -322,7 +343,9 @@ fn list_maps(
                 maps.extend(listed.found.into_iter().map(MapRef::Listed));
             }
             Err(error) => {
-                say(format_args!("greenlift: {}: {error}", repo.display()));
+                for line in list_error_lines(&repo, &error.to_string()) {
+                    say(line);
+                }
                 failed = true;
             }
         }
@@ -372,7 +395,9 @@ fn reap_collect_from(
             Ok(programme) => programme,
             Err(_) if interrupt::pending().is_some() => break,
             Err(error) => {
-                say(format_args!("greenlift: reap {slug}: {error}"));
+                for line in note_lines(&slug, &[error.to_string()]) {
+                    say(line);
+                }
                 failed = true;
                 continue;
             }
@@ -487,7 +512,9 @@ pub(super) fn log_reap(
             )
         }
         Err(error) => {
-            say(format_args!("greenlift: reap --all failed: {error}"));
+            for line in reap_all_failed_lines(&error.to_string()) {
+                say(line);
+            }
             format!("== {stamp} reap --all failed: {error}\n")
         }
     };
@@ -541,9 +568,9 @@ fn record_measures(
             .map_err(|error| error.to_string())
         });
     if let Err(error) = recorded {
-        say(format_args!(
-            "greenlift: reap {slug}: could not record the worktree footprint: {error}"
-        ));
+        for line in footprint_lines(slug, &error) {
+            say(line);
+        }
     }
 }
 
@@ -745,7 +772,10 @@ mod tests {
         assert!(text.ends_with("new\n"), "the record was appended anyway");
     }
 
-    use super::{note_lines, read_launches, skipped_map, Launches, ProbeFailure};
+    use super::{
+        footprint_lines, list_error_lines, note_lines, read_launches, reap_all_failed_lines,
+        skipped_map, Launches, ProbeFailure,
+    };
 
     #[test]
     fn every_line_of_a_reap_note_keeps_the_head() {
@@ -757,6 +787,73 @@ mod tests {
                 "greenlift: reap p: second",
                 "greenlift: reap p: third: busy"
             ]
+        );
+    }
+
+    #[test]
+    fn every_line_of_a_skipped_map_keeps_the_head() {
+        let runner = Git(Err("spawn failed:\r\nno such file".into()));
+        let (_, lines) = skipped_map(
+            &runner,
+            Path::new("/tmp/main"),
+            "p",
+            &closed(&["t1"]),
+            &ProbeFailure::TimedOut {
+                left: None,
+                stderr: "fatal: first\nsecond".into(),
+            },
+        );
+        assert_eq!(
+            lines,
+            [
+                "greenlift: reap p: launches p timed out: fatal: first",
+                "greenlift: reap p: second",
+                "greenlift: reap p: could not list its worktrees to report them: git worktree: spawn failed:",
+                "greenlift: reap p: no such file",
+            ]
+        );
+    }
+
+    #[test]
+    fn every_line_of_a_footprint_error_keeps_the_head() {
+        assert_eq!(
+            footprint_lines("p", "first\r\nsecond"),
+            [
+                "greenlift: reap p: could not record the worktree footprint: first",
+                "greenlift: reap p: second",
+            ]
+        );
+        assert_eq!(
+            footprint_lines("p", "locked"),
+            ["greenlift: reap p: could not record the worktree footprint: locked"]
+        );
+    }
+
+    #[test]
+    fn every_line_of_a_repository_list_error_keeps_the_head() {
+        let repo = Path::new("/r/alpha");
+        assert_eq!(
+            list_error_lines(repo, "first\nsecond"),
+            ["greenlift: /r/alpha: first", "greenlift: /r/alpha: second"]
+        );
+        assert_eq!(
+            list_error_lines(repo, "denied"),
+            ["greenlift: /r/alpha: denied"]
+        );
+    }
+
+    #[test]
+    fn every_line_of_a_failed_reap_all_keeps_the_head() {
+        assert_eq!(
+            reap_all_failed_lines("first\rsecond"),
+            [
+                "greenlift: reap --all failed: first",
+                "greenlift: reap --all failed: second",
+            ]
+        );
+        assert_eq!(
+            reap_all_failed_lines("no root"),
+            ["greenlift: reap --all failed: no root"]
         );
     }
 

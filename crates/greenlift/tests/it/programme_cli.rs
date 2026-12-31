@@ -2694,3 +2694,26 @@ fn list_is_silent_on_green_and_suspect_and_unread_without_a_cache() {
     seed_main_ci(&world, r#"{"state":"suspect","jobs":[["lint","abc"]]}"#);
     assert!(alpha_list_line(&world).ends_with("\tapproved"));
 }
+
+#[cfg(unix)]
+#[test]
+fn every_line_of_a_reap_load_error_keeps_the_head() {
+    let world = World::new("reap-heads");
+    let missing = world.root.join("no\nsuch");
+    let out = world.greenlift(&[
+        "programme",
+        "reap",
+        "p",
+        "--dir",
+        missing.to_str().expect("utf8"),
+    ]);
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(stderr.lines().count() >= 2, "{stderr}");
+    assert!(
+        stderr
+            .lines()
+            .all(|line| line.starts_with("greenlift: reap p: ")),
+        "{stderr}"
+    );
+}
