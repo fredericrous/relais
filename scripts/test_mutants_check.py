@@ -165,7 +165,8 @@ class Gate(unittest.TestCase):
             ("crates/greenlift/tests/it/main.rs", []),
             ("crates/greenlift/tests/it/release_scenarios.rs", ["release_scenarios"]),
             ("crates/greenlift/tests/it/common/mod.rs", ["common"]),
-            ("crates/greenlift/tests/other.rs", None),
+            ("crates/greenlift/tests/other.rs", []),
+            ("crates/greenlift/tests/fixtures/other.rs", None),
             ("crates/greenlift/build.rs", None),
         ]
         for path, want in cases:

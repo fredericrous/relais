@@ -6153,6 +6153,11 @@ impl Held {
     /// and answers what the run said.
     fn interrupted_within(&mut self, limit: Duration) -> String {
         self.signal(libc::SIGINT);
+        self.interrupted_exit(limit)
+    }
+
+    /// [`Held::interrupted_within`] for a run already sent SIGINT.
+    fn interrupted_exit(&mut self, limit: Duration) -> String {
         assert_eq!(self.exit_code(limit), Some(130), "{}", self.said());
         let said = self.said();
         assert!(
@@ -6256,34 +6261,76 @@ fn a_sigint_leaves_the_queued_fetches_unstarted() {
     assert!(!said.contains("fetch failed"), "{said}");
 }
 
+/// The drive blocks past its last signal check until this test writes, so no
+/// step depends on how fast the test runs.
 #[test]
 fn a_list_that_cannot_be_written_is_still_said_under_sigint() {
-    let world = World::new("sig-list-locked");
+    use std::io::Write as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let world = World::new("sig-list-unreadable");
+    let list = world.state.join("orchestrator/repos.json");
+    // The origins read precedes the signal check, and the listing reads the
+    // file again after it: opening a FIFO waits for a writer.
+    let mut drive = world.signallable_drive(
+        &format!(
+            "case \"$*\" in\n\
+             *'--git-dir=.git remote get-url origin'*)\n\
+             \x20 mkdir -p '{dir}'; [ -e '{list}' ] || mkfifo '{list}' ;;\n\
+             esac",
+            dir = list.parent().expect("parent").display(),
+            list = list.display(),
+        ),
+        &["--no-fetch"],
+    );
+    // Without a reader, a non-blocking open for writing fails (`ENXIO`).
+    let mut writer = None;
+    drive.wait_until("the listing reading the file", || {
+        writer = std::fs::OpenOptions::new()
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&list)
+            .ok();
+        writer.is_some()
+    });
+
+    // The drive reads the list again later, and that open would wait for a
+    // writer that is gone: it finds the same text in a plain file.
+    let plain = world.out.join("not-json");
+    std::fs::write(&plain, "not json").expect("plain");
+    std::fs::rename(&plain, &list).expect("rename");
+
+    drive.signal(libc::SIGINT);
+    let mut writer = writer.expect("open");
+    // `EPIPE` when SIGINT cut the drive's `open` short: tried again, it opened
+    // the plain file.
+    if let Err(error) = writer.write_all(b"not json") {
+        assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe, "{error}");
+    }
+    drop(writer);
+    let said = drive.interrupted_exit(Duration::from_secs(10));
+    let failure = format!("greenlift: repositories not listed: {}: ", list.display());
+    assert!(said.contains(&failure), "{said}");
+}
+
+#[test]
+fn a_held_list_lock_is_said_once() {
+    let world = World::new("list-locked");
     let orchestrator = world.state.join("orchestrator");
     std::fs::create_dir_all(&orchestrator).expect("orchestrator");
     let _held = LockFile::try_acquire_private(&orchestrator.join("repos.lock"))
         .expect("lock")
         .expect("free");
-    let mut drive = world.signallable_drive(
-        "case \"$*\" in\n\
-         *'--git-dir=.git remote get-url origin'*) echo $$ > \"$FAKE_DIR/listed\" ;;\n\
-         esac",
-        &["--no-fetch"],
-    );
-    drive.wait_until("the origins read", || world.reaped("listed"));
-    // `alpha` is the only checkout: the listing then waits for the lock.
-    let waiting = "greenlift: the list of repositories is in use; waiting up to 2 s";
-    let stderr = world.out.join("stderr");
-    drive.wait_until("the listing waiting for the lock", || {
-        std::fs::read_to_string(&stderr).is_ok_and(|said| said.contains(waiting))
-    });
+    let mut drive = world.signallable_drive("", &["--no-fetch"]);
 
-    let said = drive.interrupted_within(Duration::from_secs(10));
+    let exit = drive.exit_code(Duration::from_secs(60));
+    let said = drive.said();
+    assert_eq!(exit, Some(1), "{said}");
+    let waiting = "greenlift: the list of repositories is in use; waiting up to 2 s";
+    assert_eq!(said.matches(waiting).count(), 1, "{said}");
     assert!(
         said.contains("greenlift: repositories not listed: ") && said.contains("stayed held"),
         "{said}"
     );
-    assert_eq!(said.matches(waiting).count(), 1, "{said}");
 }
 
 /// Signals the drive's pid alone while a fake hangs: it exits `code` within
