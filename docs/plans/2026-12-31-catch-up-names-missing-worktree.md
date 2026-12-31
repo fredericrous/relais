@@ -45,13 +45,14 @@ Today it is `git -C <missing dir> status`, which cannot.
 
 In `Ticket::set_aside`, when a holder cannot be detached:
 
-- its path is not a directory (`!holder.path.is_dir()`): the line ends
+- nothing stands at its path, or what stands there is not a directory (one that
+  cannot be read is not called gone): the line ends
   `next: git -C <repo> worktree list`, which marks that worktree `prunable` (or
   `locked`, if it was locked);
 - otherwise: `next: git -C <worktree> status`, as today.
 
-In the first case the reason reads `its directory is gone` instead of the spawn
-error. The rest of the line
+In the first case the reason reads `its worktree's directory is gone` instead of
+the spawn error; so does the line for a branch that is only behind. The rest of the line
 (`could not detach <dir>, so <branch> is left unmoved …`),
 the kept ref and the unmoved branch do not change.
 `a_holder_whose_directory_is_gone_is_not_called_detached` asserts that reason.
@@ -70,6 +71,9 @@ the kept ref and the unmoved branch do not change.
 - 2026-12-31 — a directory that cannot be read (a permission error) keeps today's
   line: only a missing path, or one that is not a directory, is called gone
   (carried from unix, round 2). decided-by: agent (ADR-0080)
+- 2026-12-31 — from the code review: a path under a file is gone too, and a branch
+  only behind in a gone worktree names the same reason; its `next:` already ran.
+  decided-by: agent (ADR-0080)
 
 ## Verification
 
@@ -89,7 +93,8 @@ Observed on 2026-12-31 (macOS):
 
 - with the new branch disabled: 13 passed, 1 failed, the gone-directory test, on
   `spawn: No such file or directory (os error 2); next: git -C <missing dir> status`;
-- with it: 14 passed; clippy and `cargo fmt --check` exit 0;
+- with it: 14 passed; after the code review's fixes, 16 passed (two new tests);
+  clippy and `cargo fmt --check` exit 0;
 - Linux and Windows: not run here.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=b5db774b0c5e -->
