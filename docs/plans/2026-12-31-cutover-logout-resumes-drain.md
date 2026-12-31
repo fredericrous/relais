@@ -71,4 +71,10 @@ A command that traps the signal and exits non-zero before the job gets its own s
 
 ## Outcome
 
+Held on 2026-12-31. relais `run-663e2dd143632-8dbe` ended `budget_exhausted`:
+the `plugin-test` stamp ran 3686 s on a loaded host. Its candidate is committed
+here. Observed by hand: unit tests 35 of 35 pass (on the old script 7 fail and 2
+error); scratch `logout` passes with v0.129.0 (on the old script it fails).
+Not done: implementation and profile reviews, the PR, the ticket's Resolution.
+
 <!-- panel: repos=relais adds= reviewers=backend,lang:python,tui,unix body-sha=4ecb5ecb574c -->
