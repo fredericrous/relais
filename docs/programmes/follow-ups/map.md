@@ -571,6 +571,8 @@ continued on the existing `prog/` branches.
 
 2026-12-31: folded heavy-denim (PR #1800, merged as d97664e4d4; the ticket on origin/main reads closed). Two launches of one ticket within a second were ordered by random session id; launch records now hold milliseconds, and `ci_gh`'s test scripts wait out "Text file busy". `test (ubuntu-latest)` is green on main's run 52928987011. Filed stoic-tavern (other test binaries run scripts without waiting out a busy file, `afk`) and nutmeg-fire (`watch` orders claims of one second by session id, `afk`). The new ubuntu red on `a_work_stop_counts_a_gated_workers_time_under_workers` is sober-dish (open), reused rather than refiled. The worktree removal is left to the drive. Nothing in Not yet specified or Out of scope changed.
 
+2026-12-31: filed pale-ladder from decisions f493 (`afk`): 14 keys that greencrag's P6 surface list marks `| unmapped:` at relais `f51297b7c8` need Scenarios. Nothing in Not yet specified or Out of scope changed.
+
 ## Not yet specified
 
 None.
