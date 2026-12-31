@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -21,3 +21,12 @@ unfixed because changing the tree would have restarted every review.
 ## Answer looks like
 
 `cut` is a `bool`; the drive tests, clippy and fmt pass unchanged.
+
+## Resolution
+
+gist: `FailsToLaunch::cut` in the drive tests is a plain `bool`; test-only.
+
+`FailsToLaunch::cut` (`crates/greenlift/src/cli/programme/drive.rs`) is set only
+by the two constructors and read only in `launched`, so it is a `bool`. The
+drive tests (333 passed before and after), clippy on test targets and fmt pass.
+Plan: `docs/plans/2026-12-31-failstolaunch-cut-plain-bool.md`.
