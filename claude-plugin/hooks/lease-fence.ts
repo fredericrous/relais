@@ -42,7 +42,8 @@ type LeaseFence = {
   check: (fx: Fx, cwd: string | undefined) => Promise<FenceAnswer>
 }
 
-// The command's one stderr line, without its `greenlift: ` prefix.
+// A deny or warning line: the command writes it as one line (exits 26 to 28),
+// so its last line, without its `greenlift: ` prefix.
 function lineOf(stderr: unknown, fallback: string): string {
   const text = typeof stderr === 'string' ? stderr.trim().split('\n').pop() ?? '' : ''
   const line = text.replace(/^greenlift: /, '')
@@ -63,11 +64,14 @@ const notChecked = (cause: string, words = ''): string =>
   `lease not checked: ${words}${flatten(cause)}; the tool call runs, the next one asks again`
 
 // What an exit the fence does not know says, as `notChecked` takes it: the
-// command's own line, or else the first line of a usage error or a panic.
+// command's own line and the lines after it, or else the first line of a
+// usage error or a panic.
+// An ordinary error may continue below its first line (git's stderr from the
+// repository read); the lines before the command's own line are not its own.
 function exitCause(exitCode: unknown, stderr: unknown): [cause: string, words: string] {
   const lines = typeof stderr === 'string' ? stderr.split('\n').map(line => line.trim()).filter(Boolean) : []
-  const own = lines.filter(line => OWN_LINE.test(line)).pop()
-  const line = own?.replace(OWN_LINE, '') ?? lines[0]
+  const at = lines.findLastIndex(line => OWN_LINE.test(line))
+  const line = at < 0 ? lines[0] : [lines[at]!.replace(OWN_LINE, ''), ...lines.slice(at + 1)].join(' ')
   const words = `lease-fence exited ${String(exitCode)}`
   return line === undefined ? ['', words] : [line, `${words}: `]
 }

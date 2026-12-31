@@ -168,7 +168,7 @@ The lines they add, on stderr:
 
 `greenlift native lease-fence --session <id> --cwd <dir>` is the plugin's check
 before a tool call in a session `programme launch` started. It prints nothing on
-stdout and at most one stderr line: exit 0 when the lease is renewed, the state
+stdout; exits 26 to 28 write one stderr line. It exits 0 when the lease is renewed, the state
 is local, or the session has no launch record; 26 with `lease lost: <id> is held
 by <holder>; this session must stop working on it`; 27 with `lease unconfirmed:
 the shared state did not answer (<why>); this tool call waits until this node
@@ -177,14 +177,15 @@ and the session's process has a terminal, or its terminal cannot be read. A lost
 tick launch whose recorded process is gone exits 26; a hand launch's, 28. Exit 0
 also for a repository with no `origin` the primary keys. An unreadable launch
 record or repository key is an ordinary error, which lets the call run
-unconfirmed.
+unconfirmed; its `greenlift: ` line may continue on the lines below it (git's
+own stderr, when reading the repository's `origin` failed).
 
 A check that fails lets the call run, and the plugin says why in one transcript
 line, not sent to the model: `lease not checked: <cause>; the tool
 call runs, the next one asks again` (Claude Code puts `greenlift: ` before it). The cause is another exit code with the
-command's stderr line, a command that did not run to its end, a session whose
+command's own line joined with the lines below it, a command that did not run to its end, a session whose
 directory is not known, or an environment or clock that could not be read. It is
-one line of at most 160 characters of the command's line or the error (a longer
+one line of at most 160 characters of that text or the error (a longer
 one keeps its first 100 and last 59), said once per session per 30 minutes for each kind of cause; an environment or
 clock that could not be read is said once per plugin load. A lost-lease warning
 (exit 28) that cannot be shown is logged as `lease warning not shown: <the
