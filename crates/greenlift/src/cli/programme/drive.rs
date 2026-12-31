@@ -4878,7 +4878,7 @@ mod tests {
             Ok(Ran {
                 code: match self.fault {
                     LaunchFault::Exits(code) if launch => code,
-                    _ => 0,
+                    LaunchFault::Exits(_) | LaunchFault::TimesOut => 0,
                 },
                 stdout,
                 stderr: if launch {
