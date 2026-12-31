@@ -391,12 +391,12 @@ pub(crate) fn repo_ref_for(gate: &Gate, repo_dir: &Path) -> Result<RepoRef, Repo
 #[cfg(all(test, unix))]
 mod tests {
     use std::io::Read;
-    use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
     use std::process::Command;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
 
+    use greenlift_core::test_support::shell_script;
     use greenlift_programme::programme::main_ci::{CiSource, OpenPr, RepoRef};
 
     use super::{
@@ -416,8 +416,7 @@ mod tests {
 
     fn shim(dir: &Path, script: &str) -> PathBuf {
         let path = dir.join("gh");
-        std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        shell_script(&path, script);
         path
     }
 
@@ -516,7 +515,8 @@ mod tests {
         gh.slots = own_slots(1);
         std::thread::scope(|scope| {
             let holder = scope.spawn(|| gh.jobs(&repo(), 1));
-            wait_until(|| log.exists());
+            // Not `exists`: the shell creates the file before it writes the line.
+            wait_until(|| std::fs::read_to_string(&log).is_ok_and(|text| text == "start\n"));
             let waiter = scope.spawn(|| gh.jobs(&repo(), 2));
             wait_until(|| gh.slots.waiting.load(Ordering::SeqCst) > 0);
             SIGNALLED.store(true, Ordering::SeqCst);

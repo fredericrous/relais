@@ -145,6 +145,21 @@ pub fn prime_script(script: &Path) {
     run_once_waiting_out_busy(script, "prime");
 }
 
+/// Write an executable `/bin/sh` script at `path` that runs `body`, then
+/// [`prime_script`] it, so the caller's first exec is never refused with
+/// "Text file busy". The script exits at once when its first argument is
+/// `prime`, so `body` does not run while it is primed.
+#[cfg(unix)]
+pub fn shell_script(path: &Path, body: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let text = format!("#!/bin/sh\n[ \"$1\" = prime ] && exit 0\n{body}\n");
+    std::fs::write(path, text)
+        .unwrap_or_else(|e| panic!("write the script {}: {e}", path.display()));
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
+        .unwrap_or_else(|e| panic!("chmod {}: {e}", path.display()));
+    prime_script(path);
+}
+
 /// Copy an executable (the binary under test, say) to `to`, then run the
 /// copy once with `--version`, as [`prime_script`] does, so the caller's
 /// first exec of it is never refused with "Text file busy". A sibling test
@@ -310,6 +325,40 @@ mod tests {
         assert!(closer.join().unwrap(), "the copy never landed");
         let status = wait_bounded(ran.unwrap(), RUN_DEADLINE, "run the copy");
         assert!(status.success());
+    }
+
+    // The same race on a script: the handle is opened before the call and
+    // dropped 200 ms after the script has landed, so a `shell_script` that
+    // only wrote would meet it on the plain exec below.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_script_still_open_for_writing_elsewhere_runs_once_the_handle_closes() {
+        let dir = short_temp_dir("busy-script");
+        let script = dir.join("script");
+        let handle = std::fs::File::create(&script).unwrap();
+        let landed = script.clone();
+        let closer = std::thread::spawn(move || {
+            let written = wait_until(std::time::Duration::from_secs(10), || {
+                std::fs::read_to_string(&landed).is_ok_and(|text| text.ends_with(": landed\n"))
+            });
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            drop(handle);
+            written
+        });
+        shell_script(&script, ": landed");
+        let ran = std::process::Command::new(&script).spawn();
+        assert!(closer.join().unwrap(), "the script never landed");
+        let status = wait_bounded(ran.unwrap(), RUN_DEADLINE, "run the script");
+        assert!(status.success());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_script_body_does_not_run_while_it_is_primed() {
+        let dir = short_temp_dir("primed-script");
+        let marker = dir.join("ran");
+        shell_script(&dir.join("script"), &format!(": > '{}'", marker.display()));
+        assert!(!marker.exists());
     }
 
     // The bound of `wait_bounded` holds: a child still running at its

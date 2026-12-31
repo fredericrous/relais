@@ -632,6 +632,7 @@ impl OwnProcess {
             started: greenlift_core::procs::start_time(pid),
             launcher_pid: None,
             launched_at: now_unix(),
+            launched_at_ms: None,
             actor: false,
             resume: None,
             heartbeat: None,

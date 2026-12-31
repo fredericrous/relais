@@ -45,6 +45,10 @@ pub struct LaunchRecord {
     pub launcher_pid: Option<u32>,
     /// Unix seconds.
     pub launched_at: i64,
+    /// `launched_at` in unix milliseconds, from the same clock reading.
+    /// `None` on a record of an older greenlift.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launched_at_ms: Option<i64>,
     /// The session runs in a cluster actor: no registry entry, no
     /// transcript and no process on this host. `watch` never judges it
     /// `dead` (a missing record reads `false`).
@@ -84,6 +88,13 @@ pub struct LaunchRecord {
 }
 
 impl LaunchRecord {
+    /// What orders the launches of one ticket, newest greatest. Within one
+    /// second a record without milliseconds comes first: an older greenlift
+    /// wrote it. The session id only breaks an exact tie.
+    pub fn launch_order(&self) -> (i64, Option<i64>, &str) {
+        (self.launched_at, self.launched_at_ms, &self.session)
+    }
+
     /// Whether the launch's worktree counts against the repository
     /// `repo_key`.
     pub fn is_charged_to(&self, repo_key: &str) -> bool {
@@ -467,16 +478,8 @@ fn read_matching(
         }
     }
     found.records.sort_by(|left, right| {
-        (
-            left.ticket.as_str(),
-            left.launched_at,
-            left.session.as_str(),
-        )
-            .cmp(&(
-                right.ticket.as_str(),
-                right.launched_at,
-                right.session.as_str(),
-            ))
+        (left.ticket.as_str(), left.launch_order())
+            .cmp(&(right.ticket.as_str(), right.launch_order()))
     });
     Ok(found)
 }
@@ -733,6 +736,7 @@ mod tests {
             started: None,
             launcher_pid: None,
             launched_at: 1_000,
+            launched_at_ms: None,
             actor: false,
             resume: None,
             heartbeat: None,
@@ -972,6 +976,27 @@ mod tests {
             .expect("read")
             .records
             .is_empty());
+    }
+
+    #[test]
+    fn launches_of_one_second_are_ordered_by_their_milliseconds() {
+        let dir = greenlift_core::test_support::short_temp_dir("launch-order");
+        let launches = dir.join("launches");
+        let of = |session: &str, ms: Option<i64>| {
+            let mut one = record(None);
+            one.session = session.into();
+            one.launched_at_ms = ms;
+            one
+        };
+        // The older launch holds the greater session id.
+        let newer = of("0a000000-0000-4000-8000-000000000001", Some(1_000_870));
+        let older = of("f3000000-0000-4000-8000-000000000002", Some(1_000_120));
+        let unmarked = of("ff000000-0000-4000-8000-000000000003", None);
+        for one in [&newer, &older, &unmarked] {
+            write(&launches, one).expect("write");
+        }
+        let read = read_programme(&launches, "k", "p").expect("read");
+        assert_eq!(read.records, vec![unmarked, older, newer]);
     }
 
     #[cfg(unix)]

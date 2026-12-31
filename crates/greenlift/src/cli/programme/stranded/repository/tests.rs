@@ -141,6 +141,7 @@ fn launch(session: &str, at: i64) -> record::LaunchRecord {
         started: None,
         launcher_pid: None,
         launched_at: at,
+        launched_at_ms: None,
         actor: false,
         resume: None,
         heartbeat: None,

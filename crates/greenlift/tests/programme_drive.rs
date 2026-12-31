@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use greenlift_core::git::git_command;
 use greenlift_core::procs::LockFile;
-use greenlift_core::test_support::{short_temp_dir, TempDir};
+use greenlift_core::test_support::{shell_script, short_temp_dir, TempDir};
 use greenlift_programme::programme::par::PARALLEL;
 use greenlift_programme::programme::stranded::ledger::{Judged, Ledger};
 use greenlift_programme::programme::stranded::Class;
@@ -27,8 +27,7 @@ const MAP: &str = "+++\nstatus = \"approved\"\napproved = \"2026-12-06\"\n+++\n#
 /// event and answers `DONE none`. With `FAKE_GATE` set, a model run first waits
 /// for that file, so a test decides when the run ends; it gives up, with no
 /// answer, after 60 s or once the scratch directory is gone.
-const FAKE: &str = r#"#!/bin/sh
-if [ -n "$FAKE_SLEEP" ]; then sleep "$FAKE_SLEEP"; fi
+const FAKE: &str = r#"if [ -n "$FAKE_SLEEP" ]; then sleep "$FAKE_SLEEP"; fi
 brief=""
 model=""
 sid=""
@@ -192,8 +191,8 @@ impl World {
         git(&repo, &["fetch", "-q", "origin"]);
         git(&repo, &["remote", "set-head", "origin", "main"]);
         let fake = root.join("bin/claude");
-        std::fs::write(&fake, FAKE).expect("fake");
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        // Primed: a sibling test's forked child may still hold its write handle.
+        shell_script(&fake, FAKE);
         Self {
             out: root.join("fake-out"),
             bin_dir: root.join("bin"),
@@ -268,7 +267,9 @@ impl World {
     fn wait_for_results(&self, count: usize) {
         use greenlift_programme::programme::launch::record;
         let launches = record::launches_dir(&self.state);
-        let deadline = Instant::now() + Duration::from_secs(20);
+        // The slowest of 5 full runs on 4 busy Linux CPUs waited 125 ms
+        // (2026-12-31).
+        let deadline = Instant::now() + Duration::from_secs(60);
         loop {
             let done = std::fs::read_dir(&launches)
                 .map(|entries| {
@@ -380,12 +381,7 @@ fn a_pass_under_test_never_calls_herdr() {
     let world = World::new("noherdr");
     let called = world.root.join("herdr-called");
     let fake = world.bin_dir.join("herdr");
-    std::fs::write(
-        &fake,
-        format!("#!/bin/sh\necho \"$@\" >> '{}'\n", called.display()),
-    )
-    .expect("fake herdr");
-    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    shell_script(&fake, &format!("echo \"$@\" >> '{}'\n", called.display()));
     let out = world.drive(&[]);
     let stdout = text(&out.stdout);
     assert!(out.status.success(), "{stdout}\n{}", text(&out.stderr));
@@ -2348,11 +2344,11 @@ fn two_maps_share_one_cap_and_a_second_pass_starts_nothing() {
     // or for the scratch directory to go, 10 minutes at most.
     let release = world.root.join("release");
     let fake = format!(
-        "#!/bin/sh\ntries=0\nwhile [ -d '{}' ] && [ ! -e '{}' ] && [ \"$tries\" -lt 3000 ]; do\n  tries=$((tries + 1))\n  sleep 0.2\ndone\n",
+        "tries=0\nwhile [ -d '{}' ] && [ ! -e '{}' ] && [ \"$tries\" -lt 3000 ]; do\n  tries=$((tries + 1))\n  sleep 0.2\ndone\n",
         world.root.display(),
         release.display()
     );
-    std::fs::write(world.bin_dir.join("claude"), fake).expect("fake");
+    shell_script(&world.bin_dir.join("claude"), &fake);
     let four: &[(&str, &str)] = &[("t5", ""), ("t6", ""), ("t7", ""), ("t8", "")];
     world.set_maps(&[("p", APPROVED, four), ("q", APPROVED, four)]);
     let out = world.drive_all(&[]);
@@ -2589,6 +2585,7 @@ fn seed_ended_sessions(world: &World, slugs: &[&str], count: usize) -> Vec<Strin
                     started: Some("gone".into()),
                     launcher_pid: None,
                     launched_at,
+                    launched_at_ms: None,
                     actor: false,
                     resume: None,
                     heartbeat: None,
@@ -3053,6 +3050,7 @@ fn a_launch_after_the_refused_run_clears_its_release() {
             started: Some("gone".into()),
             launcher_pid: None,
             launched_at: now - 50,
+            launched_at_ms: None,
             actor: false,
             resume: None,
             heartbeat: None,
@@ -3143,8 +3141,7 @@ fn a_wait_worded_otherwise_keeps_the_ordinary_backoff() {
 /// `marked`, after that choice: a later git can hang on it. With
 /// `FAKE_HANG_ASKED` set to a drive's `events.json`, the `remote get-url
 /// origin` made once a ship ask rewrote its `last_asked` of 0 hangs.
-const HANGING_GIT: &str = r#"#!/bin/sh
-args=$(ps -ww -o args= -p "$PPID")
+const HANGING_GIT: &str = r#"args=$(ps -ww -o args= -p "$PPID")
 printf '%s\n' "$args" >> "$FAKE_DIR/parents"
 hang=
 case "$args" in
@@ -3268,8 +3265,7 @@ impl World {
             .find(|git| git.is_file())
             .expect("git on PATH");
         let fake = self.bin_dir.join("git");
-        std::fs::write(&fake, HANGING_GIT).expect("fake git");
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        shell_script(&fake, HANGING_GIT);
         let file = |name: &str| std::fs::File::create(self.out.join(name)).expect("output");
         let mut command = self.command(args);
         command
@@ -3607,8 +3603,7 @@ fn hang_the_branch_heads_of_p(world: &World) {
         .expect("git on PATH");
     let fake = world.bin_dir.join("git");
     let script = format!(
-        "#!/bin/sh\n\
-         case \"$*\" in\n\
+        "case \"$*\" in\n\
          *for-each-ref*refs/heads/prog/p/*)\n\
          \x20 if [ -z \"$GREENLIFT_DRIVE_PASS\" ]; then\n\
          \x20   for lock in '{}'/drive/*-p.lock; do\n\
@@ -3620,8 +3615,7 @@ fn hang_the_branch_heads_of_p(world: &World) {
         world.state.display(),
         real.display()
     );
-    std::fs::write(&fake, script).expect("fake git");
-    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    shell_script(&fake, &script);
 }
 
 #[test]
@@ -3671,8 +3665,7 @@ fn hang_an_ordering_read(world: &World, pattern: &str) {
         .expect("git on PATH");
     let fake = world.bin_dir.join("git");
     let script = format!(
-        "#!/bin/sh\n\
-         case \"$PWD $*\" in\n\
+        "case \"$PWD $*\" in\n\
          {pattern})\n\
          \x20 started=\n\
          \x20 for lock in '{}'/drive/*.lock; do [ -e \"$lock\" ] && started=1; done\n\
@@ -3682,8 +3675,7 @@ fn hang_an_ordering_read(world: &World, pattern: &str) {
         world.state.display(),
         real.display()
     );
-    std::fs::write(&fake, script).expect("fake git");
-    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    shell_script(&fake, &script);
 }
 
 #[test]
@@ -3907,8 +3899,7 @@ fn a_note_on_local_work_set_aside_is_said_once_a_pass() {
 
 /// The cluster launcher: it notes each start, then ends as `FAKE_LAUNCH` in
 /// its file says: `75` for an actor that never started, else a fork PR hold.
-const LAUNCHER: &str = r#"#!/bin/sh
-sid=""
+const LAUNCHER: &str = r#"sid=""
 prev=""
 for a in "$@"; do
   if [ "$prev" = "--session-id" ]; then sid="$a"; fi
@@ -3922,13 +3913,11 @@ fi
 printf '{"type":"result","is_error":false,"session_id":"%s","result":"pushed\\nHELD fork-pr: https://github.com/acme/alpha/pull/7"}\n' "$sid"
 "#;
 
-const GH: &str = r#"#!/bin/sh
-if [ "$1 $2" = "pr view" ]; then cat "$FAKE_DIR/pr.json"; exit 0; fi
+const GH: &str = r#"if [ "$1 $2" = "pr view" ]; then cat "$FAKE_DIR/pr.json"; exit 0; fi
 exit 1
 "#;
 
-const GREENGATE: &str = r#"#!/bin/sh
-if [ "$1" = "ship" ]; then
+const GREENGATE: &str = r#"if [ "$1" = "ship" ]; then
   echo "$*" >> "$FAKE_DIR/ships"
   printf 'greengate: ship: why: a check cannot be judged\ngreengate: ship: next: read it\n' >&2
   exit "$(cat "$FAKE_DIR/ship-exit" 2>/dev/null || echo 0)"
@@ -3939,8 +3928,7 @@ exit 1
 impl World {
     fn script(&self, name: &str, body: &str) -> PathBuf {
         let path = self.bin_dir.join(name);
-        std::fs::write(&path, body).expect("script");
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        shell_script(&path, body);
         path
     }
 
@@ -3964,7 +3952,7 @@ impl World {
         let launcher = world.script("launch.sh", LAUNCHER);
         world.script("gh", GH);
         world.script("greengate", GREENGATE);
-        world.script("kubectl-ate", "#!/bin/sh\necho 'NAME STATE'\n");
+        world.script("kubectl-ate", "echo 'NAME STATE'\n");
         // Each model run's brief, then the usual fake.
         std::fs::rename(
             world.bin_dir.join("claude"),
@@ -3973,7 +3961,7 @@ impl World {
         .expect("rename");
         world.script(
             "claude",
-            "#!/bin/sh\nprintf '%s\\n' \"$2\" >> \"$FAKE_DIR/briefs\"\n\
+            "printf '%s\\n' \"$2\" >> \"$FAKE_DIR/briefs\"\n\
              exec \"$(dirname \"$0\")/claude-fake\" \"$@\"\n",
         );
         std::fs::write(
@@ -4087,7 +4075,7 @@ fn an_actor_that_never_started_keeps_its_claim_until_the_mac_starts_the_ticket()
     // The Mac's start, with a launcher in the drive's own environment.
     let sentinel = world.script(
         "sentinel",
-        "#!/bin/sh\ncase \"$2\" in *'Do ticket '*) touch \"$FAKE_DIR/sentinel\";; esac\nexit 1\n",
+        "case \"$2\" in *'Do ticket '*) touch \"$FAKE_DIR/sentinel\";; esac\nexit 1\n",
     );
     let mut command = world.command(&["drive", "p", "--dir"]);
     command.arg(world.map_dir());
@@ -4334,8 +4322,7 @@ fn hang_the_origins_of_h(world: &World) {
         .expect("git on PATH");
     let fake = world.bin_dir.join("git");
     let script = format!(
-        "#!/bin/sh\n\
-         caller=$(ps -ww -o args= -p \"$PPID\")\n\
+        "caller=$(ps -ww -o args= -p \"$PPID\")\n\
          echo \"$caller\" >> \"$FAKE_DIR/callers.log\"\n\
          printf '%s\\t%s\\t%s\\t%s\\n' \"$caller\" \"$GREENLIFT_DRIVE_PASS\" \
          \"$GREENLIFT_ORIGIN_TIMED_OUT\" \"$GREENLIFT_ORIGIN_NOT_READ\" \
@@ -4348,8 +4335,7 @@ fn hang_the_origins_of_h(world: &World) {
          exec '{}' \"$@\"\n",
         real.display()
     );
-    std::fs::write(&fake, script).expect("fake git");
-    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    shell_script(&fake, &script);
 }
 
 /// Three hung checkouts, and `t1` and `t2` held on causes in repositories
@@ -4487,8 +4473,7 @@ fn a_signal_during_a_hung_origin_read_leaves(read: OriginRead, signal: libc::c_i
     // The hung git writes its pid, then becomes the `sleep`, so the pid in
     // `hung` is the process a cancel must end.
     let script = format!(
-        "#!/bin/sh\n\
-         case \"$*\" in\n\
+        "case \"$*\" in\n\
          *'remote get-url origin'*)\n\
          \x20 echo \"$PWD\" >> \"$FAKE_DIR/get-url.log\"\n\
          \x20 case \"$PWD\" in */h1) echo $$ >> \"$FAKE_DIR/hung\"; exec sleep 60 ;; esac ;;\n\
@@ -4497,8 +4482,7 @@ fn a_signal_during_a_hung_origin_read_leaves(read: OriginRead, signal: libc::c_i
         real.display()
     );
     let fake = world.bin_dir.join("git");
-    std::fs::write(&fake, script).expect("fake git");
-    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    shell_script(&fake, &script);
 
     let file = |name: &str| std::fs::File::create(world.out.join(name)).expect("output");
     let args: &[&str] = match read {
@@ -4663,8 +4647,7 @@ fn a_sigint_during_the_up_front_fetch_ends_the_drive_and_names_the_lock_left() {
 /// is written. The foreground child writes the script's pid, so that it exists
 /// when the `^C` is typed: a shell signalled before its child exists runs the
 /// trap only once that child ends. The child then sleeps 30 s at most.
-const INTERRUPTIBLE_SSH: &str = r#"#!/bin/sh
-trap '' HUP
+const INTERRUPTIBLE_SSH: &str = r#"trap '' HUP
 trap ': > "$FAKE_DIR/ssh-interrupted"; exit 255' INT
 sh -c 'echo $PPID > "$FAKE_DIR/hung"; exec sleep 30'
 exit 1
@@ -4773,8 +4756,7 @@ fn a_terminal_ctrl_c_during_an_ssh_fetch_says_only_interrupted() {
         ],
     );
     let ssh = world.bin_dir.join("ssh");
-    std::fs::write(&ssh, INTERRUPTIBLE_SSH).expect("fake ssh");
-    std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    shell_script(&ssh, INTERRUPTIBLE_SSH);
 
     let (master, slave) = greenlift_core::procs::open_test_pty();
     let mut terminal = Transcript::new(master);
@@ -5054,8 +5036,7 @@ fn a_drive_asks_each_hung_plain_checkout_once() {
 
 /// A `gh` whose `main` fails the same job on its two last runs, with no open
 /// pull request.
-const RED_GH: &str = r#"#!/bin/sh
-case "$1 $2" in
+const RED_GH: &str = r#"case "$1 $2" in
   "api "*/jobs*)
     echo '{"jobs":[{"name":"test","status":"completed","conclusion":"failure","run_attempt":1,"steps":[{"status":"completed","conclusion":"failure"}]}]}' ;;
   "api "*/actions/runs*)
@@ -5094,7 +5075,7 @@ impl World {
         self.script(
             "git",
             &format!(
-                "#!/bin/sh\ncase \"$*\" in\n{pattern}) {body} ;;\nesac\nexec '{}' \"$@\"\n",
+                "case \"$*\" in\n{pattern}) {body} ;;\nesac\nexec '{}' \"$@\"\n",
                 real.display()
             ),
         );
@@ -5171,7 +5152,7 @@ fn a_round_reads_the_main_ci_of_two_repositories_at_once() {
     world.script(
         "gh",
         &format!(
-            "#!/bin/sh\ncd '{}' || exit 1\n\
+            "cd '{}' || exit 1\n\
              case \"$2\" in\n\
              */alpha/*) me=alpha other=beta ;;\n\
              */beta/*) me=beta other=alpha ;;\n\
@@ -5730,7 +5711,7 @@ fn a_bounced_ticket_starts_nothing_until_rearmed_and_its_failed_page_is_retried(
 }
 
 /// The fake `greenbelay`: logs its arguments and where it ran, prints `board.json`.
-const BOARD: &str = "#!/bin/sh\necho \"$@\" >> \"$FAKE_DIR/board-calls\"\necho \"$(pwd -P)|$GREENBELAY_PLAN_ROOT\" >> \"$FAKE_DIR/board-env\"\ncat \"$FAKE_DIR/board.json\"\nexit \"${FAKE_BOARD_EXIT:-0}\"\n";
+const BOARD: &str = "echo \"$@\" >> \"$FAKE_DIR/board-calls\"\necho \"$(pwd -P)|$GREENBELAY_PLAN_ROOT\" >> \"$FAKE_DIR/board-env\"\ncat \"$FAKE_DIR/board.json\"\nexit \"${FAKE_BOARD_EXIT:-0}\"\n";
 
 /// The `finish` event of a stranded branch asks the real board and the real
 /// claim store before it would start.
@@ -5738,8 +5719,7 @@ const BOARD: &str = "#!/bin/sh\necho \"$@\" >> \"$FAKE_DIR/board-calls\"\necho \
 fn a_finish_run_starts_only_when_the_board_and_the_claims_say_gone() {
     let world = World::new("finish-owner");
     let script = world.bin_dir.join("greenbelay");
-    std::fs::write(&script, BOARD).expect("fake greenbelay");
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    shell_script(&script, BOARD);
     let repo = world.repo();
     let board = serde_json::json!([{
         "path": repo.canonicalize().expect("repo"),
@@ -6085,9 +6065,8 @@ impl World {
             .find(|git| git.is_file())
             .expect("git on PATH");
         let fake = self.bin_dir.join("git");
-        let script = format!("#!/bin/sh\n{intercept}\nexec '{}' \"$@\"\n", real.display());
-        std::fs::write(&fake, script).expect("fake git");
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        let script = format!("{intercept}\nexec '{}' \"$@\"\n", real.display());
+        shell_script(&fake, &script);
         let file = |name: &str| std::fs::File::create(self.out.join(name)).expect("output");
         let mut command = self.command(&["drive", "--all", "--root"]);
         command
@@ -6356,7 +6335,7 @@ fn cut_by(held: &mut Held, signal: libc::c_int, code: i32) -> String {
 /// and else runs `otherwise`.
 fn hanging_on(pattern: &str, otherwise: &str) -> String {
     format!(
-        "#!/bin/sh\ncase \"$*\" in\n{pattern}) echo $$ >> \"$FAKE_DIR/hung\"; exec sleep 60 ;;\nesac\n{otherwise}\n"
+        "case \"$*\" in\n{pattern}) echo $$ >> \"$FAKE_DIR/hung\"; exec sleep 60 ;;\nesac\n{otherwise}\n"
     )
 }
 
@@ -6610,7 +6589,7 @@ fn a_group_sigint_during_a_hand_run_removal_finishes_it() {
         &world.repo(),
         &["worktree", "add", "-q", "-b", "prog/p/t9", at, "main"],
     );
-    world.script("lsof", "#!/bin/sh\nexit 1\n");
+    world.script("lsof", "exit 1\n");
     let real = std::env::split_paths(&std::env::var_os("PATH").expect("PATH"))
         .map(|dir| dir.join("git"))
         .find(|git| git.is_file())
@@ -6618,7 +6597,7 @@ fn a_group_sigint_during_a_hand_run_removal_finishes_it() {
     world.script(
         "git",
         &format!(
-            "#!/bin/sh\ncase \"$*\" in\n'worktree remove'*)\n\
+            "case \"$*\" in\n'worktree remove'*)\n\
              \x20 echo $$ >> \"$FAKE_DIR/hung\"; : > \"$FAKE_DIR/removing\"\n\
              \x20 n=0\n\
              \x20 while [ ! -e \"$FAKE_DIR/release\" ] && [ $n -lt 600 ]; do\n\
@@ -6743,9 +6722,9 @@ fn a_sigint_during_the_proof_of_a_push_records_nothing() {
     let world = World::new("sig-push");
     world.end_the_sessions();
     world.ticket_worktree("t2");
-    world.script("greengate", "#!/bin/sh\nexit 0\n");
+    world.script("greengate", "exit 0\n");
     // No process works in any worktree.
-    world.script("lsof", "#!/bin/sh\nexit 1\n");
+    world.script("lsof", "exit 1\n");
     let dir = world.map_dir();
     let lock = dir.join("map.md");
     let mut held = world.held_on(

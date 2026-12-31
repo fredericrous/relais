@@ -94,6 +94,7 @@ impl Host {
             started: None,
             launcher_pid: None,
             launched_at: chrono::Utc::now().timestamp(),
+            launched_at_ms: None,
             actor: false,
             resume: None,
             heartbeat: None,

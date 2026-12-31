@@ -1,0 +1,1 @@
+A ticket launched twice within one second now always reads its later launch as the newest, in `programme launches`, `wait`, `stranded`, the drive, the worktree budget and herdr's pane cleanup. Before, the random session id decided, so the earlier launch could be read as the current one. A launch record now also holds `launched_at_ms`.

@@ -354,6 +354,22 @@ fn a_launch_hands_the_claim_to_the_session_and_prints_its_report() {
     assert_eq!(world.holds(&session)["programme"], Value::Null);
     assert_eq!(world.holds(DRIVER)["programme"], Value::Null);
 
+    // The record left on disk, after the write with the pid, is dated by one
+    // clock reading.
+    let records = launch_records(&world);
+    let [record] = records.as_slice() else {
+        panic!("one record: {records:?}");
+    };
+    assert!(record["pid"].is_u64(), "{record}");
+    let ms = record["launched_at_ms"].as_i64().expect("launched_at_ms");
+    assert_eq!(
+        Some(ms.div_euclid(1000)),
+        record["launched_at"].as_i64(),
+        "{record}"
+    );
+    let age = chrono::Utc::now().timestamp_millis() - ms;
+    assert!((0..3_600_000).contains(&age), "in milliseconds: {record}");
+
     let file = world.state.join("launches").join(format!("{session}.json"));
     let mode = std::fs::metadata(&file)
         .expect("result file")
@@ -1590,6 +1606,7 @@ fn a_running_session_with_no_claim_fills_the_host() {
             started: None,
             launcher_pid: None,
             launched_at: now,
+            launched_at_ms: None,
             actor: false,
             resume: None,
             heartbeat: None,

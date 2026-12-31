@@ -5,6 +5,7 @@
 //! steps and what the command prints.
 
 use crate::cli::ctx::StartSwitch;
+use chrono::{DateTime, Utc};
 use greenlift::shared_state::switch::Mirror;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -225,8 +226,9 @@ impl Target<'_> {
         }
     }
 
-    /// The launch's record, before the spawn (`pid` none) or after it.
-    fn record(&self, session: &str, now: i64) -> LaunchRecord {
+    /// The launch's record, before the spawn (`pid` none) or after it,
+    /// dated `launched`.
+    fn record(&self, session: &str, launched: DateTime<Utc>) -> LaunchRecord {
         LaunchRecord {
             version: RECORD_VERSION,
             repo: self.state.repo.clone(),
@@ -238,7 +240,8 @@ impl Target<'_> {
             pid: None,
             started: None,
             launcher_pid: Some(std::process::id()),
-            launched_at: now,
+            launched_at: launched.timestamp(),
+            launched_at_ms: Some(launched.timestamp_millis()),
             actor: self.place.is_elsewhere(),
             resume: self.place.resume(session),
             heartbeat: None,
@@ -675,7 +678,8 @@ fn launch(
     // After the repositories are held, so a removed one is back.
     target.charged = charged_keys(gate, &programme, &target.repo, id, &state_dir)?;
     // Read again: the record and the claim date the start, not the wait.
-    let now = now_unix();
+    let launched = Utc::now();
+    let now = launched.timestamp();
     let session_id = session::new_session_id().map_err(|cause| CliError::Operational {
         operation: "programme launch: a session id",
         cause: Box::new(cause),
@@ -689,7 +693,7 @@ fn launch(
     })?;
     // Recorded before the claim moves, so a launcher killed from here on
     // leaves a record the next driver reads.
-    write_record(&launches, &target.record(&session_id, now));
+    write_record(&launches, &target.record(&session_id, launched));
     if target.place.is_elsewhere() && !record::record_path(&launches, &session_id).exists() {
         // Without its record an actor would be judged dead and freed.
         return Err(CliError::Operational {
@@ -755,7 +759,7 @@ fn launch(
         say(format_args!("next: {} && {}", target.reclaim, target.retry));
         return Ok(super::drive::signal_outcome(signal));
     }
-    let session = match start(&target, &launcher, &launch, &launches, now) {
+    let session = match start(&target, &launcher, &launch, &launches, launched) {
         Ok(session) => session,
         Err(unstarted) => return Ok(unstarted),
     };
@@ -1259,7 +1263,7 @@ fn start(
     launcher: &dyn Launcher,
     launch: &Launch,
     launches: &Path,
-    now: i64,
+    launched: DateTime<Utc>,
 ) -> Result<Started, CliOutcome> {
     let (slug, id, session_id) = (target.slug, target.id, &launch.session);
     say(format_args!(
@@ -1271,12 +1275,12 @@ fn start(
         Ok(running) => running,
         Err(error) => {
             let change = unspawned_change(target.place.cluster().is_some(), launcher.can_spawn());
-            target.release(session_id, change, now);
+            target.release(session_id, change, launched.timestamp());
             forget_record(launches, session_id);
             return Err(say_not_started(target, launcher, &error));
         }
     };
-    let mut started = target.record(session_id, now);
+    let mut started = target.record(session_id, launched);
     if let Some(pid) = running.pid() {
         started.pid = Some(pid);
         started.started = greenlift_core::procs::start_time(pid);
@@ -1619,21 +1623,20 @@ mod tests {
         assert!(log.contains("herdr: could not run"), "{log}");
     }
     use super::*;
+    #[cfg(unix)]
+    use greenlift_core::test_support::shell_script;
 
     #[cfg(unix)]
     #[test]
     fn a_hung_herdr_costs_a_tick_one_wait_not_one_per_launch() {
-        use std::os::unix::fs::PermissionsExt;
         let state = greenlift_core::test_support::temp_dir("viewer-hung");
         let launches = state.join("launches");
         let calls = state.join("calls");
         let fake = state.join("herdr");
-        std::fs::write(
+        shell_script(
             &fake,
-            format!("#!/bin/sh\necho x >> {}\nexec sleep 30\n", calls.display()),
-        )
-        .unwrap();
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+            &format!("echo x >> {}\nexec sleep 30\n", calls.display()),
+        );
         let started = std::time::Instant::now();
         for _ in 0..3 {
             open_viewer_with(
@@ -1659,7 +1662,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_skipped_launch_is_logged_and_paned_once_herdr_answers() {
-        use std::os::unix::fs::PermissionsExt;
         let state = greenlift_core::test_support::temp_dir("viewer-pending");
         let launches = state.join("launches");
         let watch = state.join("watch");
@@ -1667,10 +1669,10 @@ mod tests {
         let fake = state.join("herdr");
         // Fails while `down` exists; otherwise answers one workspace, tab and
         // pane, and records each pane rename.
-        std::fs::write(
+        shell_script(
             &fake,
-            format!(
-                "#!/bin/sh\nif [ -e {d} ]; then exit 1; fi\ncase \"$1 $2\" in\n\
+            &format!(
+                "if [ -e {d} ]; then exit 1; fi\ncase \"$1 $2\" in\n\
                  'workspace list') echo '{{\"result\":{{\"workspaces\":[{{\"label\":\"greenlift\",\"workspace_id\":\"w\"}}]}}}}';;\n\
                  'tab list') echo '{{\"result\":{{\"tabs\":[{{\"label\":\"prog\",\"tab_id\":\"t\"}}]}}}}';;\n\
                  'pane list') echo '{{\"result\":{{\"panes\":[{{\"pane_id\":\"p1\",\"tab_id\":\"t\",\"label\":\"\"}}]}}}}';;\n\
@@ -1681,9 +1683,7 @@ mod tests {
                 d = state.join("down").display(),
                 c = calls.display()
             ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         std::fs::write(state.join("down"), "").unwrap();
         let launch = |ticket: &str| {
             open_viewer_with(
@@ -1793,21 +1793,18 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_failed_herdr_call_whose_queue_write_fails_is_logged_with_its_ticket() {
-        use std::os::unix::fs::PermissionsExt;
         let state = greenlift_core::test_support::temp_dir("viewer-failed-unqueued");
         let launches = state.join("launches");
         let watch = state.join("watch");
         std::fs::create_dir_all(&watch).unwrap();
         let fake = state.join("herdr");
-        std::fs::write(
+        shell_script(
             &fake,
-            format!(
-                "#!/bin/sh\nmkdir -p '{}'\nexit 1\n",
+            &format!(
+                "mkdir -p '{}'\nexit 1\n",
                 watch.join("herdr-pending").display()
             ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         open_viewer_with(
             Some(greenlift_programme::programme::herdr::Cli::with_program(
                 fake,
@@ -1832,15 +1829,14 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_queued_pane_that_cannot_be_requeued_is_logged_with_its_ticket() {
-        use std::os::unix::fs::PermissionsExt;
         let state = greenlift_core::test_support::temp_dir("viewer-requeue-unqueued");
         let launches = state.join("launches");
         let watch = state.join("watch");
         let fake = state.join("herdr");
-        std::fs::write(
+        shell_script(
             &fake,
-            format!(
-                "#!/bin/sh\nif [ \"$1 $2 $4\" = 'pane rename t11' ]; then mkdir -p '{}'; exit 1; fi\n\
+            &format!(
+                "if [ \"$1 $2 $4\" = 'pane rename t11' ]; then mkdir -p '{}'; exit 1; fi\n\
                  case \"$1 $2\" in\n\
                  'workspace list') echo '{{\"result\":{{\"workspaces\":[{{\"label\":\"greenlift\",\"workspace_id\":\"w\"}}]}}}}';;\n\
                  'tab list') echo '{{\"result\":{{\"tabs\":[{{\"label\":\"prog\",\"tab_id\":\"t\"}}]}}}}';;\n\
@@ -1850,9 +1846,7 @@ mod tests {
                  esac\n",
                 watch.join("herdr-pending").display()
             ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         greenlift_programme::programme::herdr::queue_pending(
             &watch,
             &greenlift_programme::programme::herdr::Pending {
@@ -1886,15 +1880,14 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_refused_queued_pane_stays_queued_and_the_launch_is_not() {
-        use std::os::unix::fs::PermissionsExt;
         let state = greenlift_core::test_support::temp_dir("viewer-refused");
         let launches = state.join("launches");
         let watch = state.join("watch");
         let fake = state.join("herdr");
         // Refuses to name the pane of t02 only.
-        std::fs::write(
+        shell_script(
             &fake,
-            "#!/bin/sh\nif [ \"$1 $2 $4\" = 'pane rename t02' ]; then exit 1; fi\n\
+            "if [ \"$1 $2 $4\" = 'pane rename t02' ]; then exit 1; fi\n\
              case \"$1 $2\" in\n\
              'workspace list') echo '{\"result\":{\"workspaces\":[{\"label\":\"greenlift\",\"workspace_id\":\"w\"}]}}';;\n\
              'tab list') echo '{\"result\":{\"tabs\":[{\"label\":\"prog\",\"tab_id\":\"t\"}]}}';;\n\
@@ -1902,9 +1895,7 @@ mod tests {
              'pane split') echo '{\"result\":{\"pane\":{\"pane_id\":\"p2\"}}}';;\n\
              *) echo '{\"result\":{}}';;\n\
              esac\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         greenlift_programme::programme::herdr::queue_pending(
             &watch,
             &greenlift_programme::programme::herdr::Pending {
@@ -2200,6 +2191,7 @@ mod tests {
             started: Some("token".into()),
             launcher_pid: Some(1),
             launched_at: 1_000,
+            launched_at_ms: None,
             actor: false,
             resume: None,
             heartbeat: None,

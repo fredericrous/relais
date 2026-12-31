@@ -447,8 +447,7 @@ mod tests {
         first_line, release_waits, waiting_line, Answer, Due, Duration, GhReleaseSource,
         ReleaseCondition, WaitState, WaitView, AUTH_HINT, PAGE_SIZE,
     };
-    use greenlift_core::test_support::{short_temp_dir, TempDir};
-    use std::os::unix::fs::PermissionsExt;
+    use greenlift_core::test_support::{shell_script, short_temp_dir, TempDir};
 
     const CONDITION: &str = "github-release:o/r>=2.0";
 
@@ -465,8 +464,7 @@ mod tests {
     fn shim(tag: &str, script: &str) -> (TempDir, GhReleaseSource) {
         let scratch = short_temp_dir(tag);
         let program = scratch.join("gh");
-        std::fs::write(&program, format!("#!/bin/sh\n{script}\n")).expect("shim");
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        shell_script(&program, script);
         let source = GhReleaseSource {
             program,
             ..GhReleaseSource::quiet(|| false)
