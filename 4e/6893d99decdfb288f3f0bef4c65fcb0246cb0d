@@ -1,0 +1,20 @@
+greengate-provenance-v1
+commit 8d986bc21a0f7e50d51eab7c71ed4c57bbfa76b7
+tree 4e6893d99decdfb288f3f0bef4c65fcb0246cb0d
+canon 524efd59416b5c2c15f6b5b5e5248c588e2978cf
+patch df28aae10afadefb944dfec4fa8870918650cdc6
+plan docs/plans/2026-12-31-failed-release-keeps-launch-record.md 59c744f11fd7339d29ad71189c47ae26cdc9b61ecebc398471ac6004d9798dbb
+review reviewed 187fb55d60b7ad3ecbf5451381fc4d777b0a8cc77fae35674444a340480ed7c9
+code-review backend reviewed 187fb55d60b7ad3ecbf5451381fc4d777b0a8cc77fae35674444a340480ed7c9
+code-review lang:rust reviewed 187fb55d60b7ad3ecbf5451381fc4d777b0a8cc77fae35674444a340480ed7c9
+code-review unix reviewed 187fb55d60b7ad3ecbf5451381fc4d777b0a8cc77fae35674444a340480ed7c9
+code-review tui reviewed 187fb55d60b7ad3ecbf5451381fc4d777b0a8cc77fae35674444a340480ed7c9
+preview not-required
+producer greenbelay 6.40.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAwIdN1R9lH1cJilc3Dz+wMOJuBJIB70CSd0dpQ6ickV
+S9zqNQAazVEhI/pn/2UuFBSsfG0+N4ybH8A30Bny7CCQ==
+-----END SSH SIGNATURE-----
