@@ -501,9 +501,10 @@ pub fn claim_ticket(
                 None => None,
                 Some(theirs) => match tick::clear_session_of(state, &ticket, &lease, theirs) {
                     Ok(cleared) => cleared.then(|| theirs.clone()),
-                    Err(unwritten) => {
-                        return Err(compensated(unwritten.into(), release_hold(state, &lease)))
-                    }
+                    // The hold is kept: given back with the lapsed session
+                    // still named, the row would bar the ticket on every node.
+                    // Kept, it lapses and the row is open to a takeover again.
+                    Err(unwritten) => return Err(unwritten.into()),
                 },
             };
             match ran_elsewhere(state, &ticket, claim) {

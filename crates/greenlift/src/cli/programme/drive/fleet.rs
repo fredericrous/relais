@@ -481,6 +481,18 @@ fn unstartable_words(why: Unstartable) -> &'static str {
     }
 }
 
+/// What became of the clear a lost takeover claim left undone.
+enum Finished {
+    /// The row names no session: the takeover is done.
+    Cleared,
+    /// The hold or the row changed since the read back.
+    Stale,
+    /// The primary refused the clear, for this reason.
+    Refused(String),
+    /// The clear did not answer: it may still land.
+    Unanswered,
+}
+
 /// What a claim that never answered did to a lapsed lease it was taking over.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LostTakeover {
@@ -561,15 +573,20 @@ impl Pass<'_> {
 
     /// Says what became of the takeover a claim that reached its wall was
     /// making, from the row read back before the pass releases the claim. The
-    /// claim's own line is lost with the process, or cut from its error.
-    pub(super) fn say_lost_takeover(&self, id: &str) {
+    /// claim's own line is lost with the process, or cut from its error. A
+    /// grant the claim got but whose clear it did not reach, the pass finishes
+    /// ([`Pass::finish_takeover`]). Whether the pass may release the claim:
+    /// not when that clear was refused or did not answer, since released with
+    /// the old session still named the row would bar the ticket on every node;
+    /// kept, the hold lapses and the row is open to a takeover again.
+    pub(super) fn say_lost_takeover(&self, id: &str) -> bool {
         let Some(from) = self.lapsed_elsewhere(id) else {
-            return;
+            return true;
         };
         let (Some(repo_key), Some(seen)) =
             (self.fleet_rows.repo_key.clone(), self.fleet_rows.row(id))
         else {
-            return;
+            return true;
         };
         let seen_epoch = seen.epoch;
         let slug = self.slug;
@@ -579,33 +596,78 @@ impl Pass<'_> {
             id: id.to_string(),
         };
         let (node, session) = (&from.node, &from.session);
+        let read = ticket.clone();
         let Some(answer) = self
             .fleet
-            .call(move |state| tick::read_row_at(state, &ticket))
+            .call(move |state| tick::read_row_at(state, &read))
         else {
             self.fleet.say_drive(&format!(
                 "{slug} {id} may have been taken over from {node} ({session}): \
                  the claim did not answer and the primary was not read"
             ));
             self.fleet.say(NEXT_CHECK_PRIMARY.to_string());
-            return;
+            return true;
         };
         let Shared::Shared((Some(row), _)) = answer else {
-            return;
+            return true;
         };
         let ours = self.holder_of(&self.pass_session);
-        match lost_takeover(&row, seen_epoch, &ours, session) {
-            Some(LostTakeover::Done) => self
+        let finished = match lost_takeover(&row, seen_epoch, &ours, session) {
+            Some(LostTakeover::Done) => Finished::Cleared,
+            Some(LostTakeover::NotCleared) => self.finish_takeover(ticket, row, &from),
+            None => return true,
+        };
+        match finished {
+            Finished::Cleared => self
                 .fleet
                 .say(super::super::hold::taken_over_line(slug, id, &from)),
-            Some(LostTakeover::NotCleared) => {
+            // The row read back is stale: as for a third session, nothing.
+            Finished::Stale => {}
+            Finished::Refused(error) => {
                 self.fleet.say_drive(&format!(
-                    "{slug} {id} was not taken over: the row still names {node} ({session})"
+                    "{slug} {id} was not taken over: the row still names {node} ({session}): \
+                     the clear could not be finished: {error}"
                 ));
-                self.fleet
-                    .say(format!("next: on {node}, greenlift programme drive {slug}"));
+                self.fleet.say(format!(
+                    "next: after the hold lapses, greenlift programme drive {slug}"
+                ));
+                return false;
             }
-            None => {}
+            Finished::Unanswered => {
+                self.fleet.say_drive(&format!(
+                    "{slug} {id} may have been taken over from {node} ({session}): \
+                     the clear did not answer"
+                ));
+                self.fleet.say(NEXT_CHECK_PRIMARY.to_string());
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Clears the old session the lost claim left on `row`, under the grant
+    /// the claim got, before the pass releases it. A refusal is no outage: the
+    /// primary answered the read back. An unreachable primary is one, as for
+    /// every shared call.
+    fn finish_takeover(
+        &self,
+        ticket: TicketRef,
+        row: FleetRow,
+        from: &tick::NodeSession,
+    ) -> Finished {
+        let (session, theirs) = (self.pass_session.clone(), from.clone());
+        let finished = self.fleet.call(move |state| {
+            match tick::finish_takeover(state, &ticket, &row, &session, &theirs) {
+                Ok(cleared) => Ok(Ok(cleared)),
+                Err(error @ SharedStateError::Unreachable { .. }) => Err(error),
+                Err(error) => Ok(Err(error.to_string())),
+            }
+        });
+        match finished {
+            Some(Ok(true)) => Finished::Cleared,
+            Some(Ok(false)) => Finished::Stale,
+            Some(Err(error)) => Finished::Refused(error),
+            None => Finished::Unanswered,
         }
     }
 

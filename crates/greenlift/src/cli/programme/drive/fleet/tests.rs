@@ -1754,15 +1754,21 @@ impl Greenlift for LostClaim<'_> {
 /// The Mac's walk over a lapsed ticket of `homelab`'s, its claim lost at the
 /// wall: what the fleet said, and whether the primary was left unread.
 fn lost_claim(mac: &Node, reached: &dyn Fn(&str)) -> (Vec<String>, bool) {
+    let (said, down, _) = lost_claim_released(mac, reached);
+    (said, down)
+}
+
+/// [`lost_claim`], and whether the pass is to release the claim.
+fn lost_claim_released(mac: &Node, reached: &dyn Fn(&str)) -> (Vec<String>, bool, bool) {
     mac.scene.launched("t1", "homelab", "peer");
     mac.scene.fake.advance(LAPSE_SECS);
     let fleet = mac.fleet();
     assert!(fleet.alive());
     let lost = LostClaim { node: mac, reached };
-    let (failures, ()) = mac.walk(&fleet, &lost, |_| ());
+    let (failures, released) = mac.walk(&fleet, &lost, |pass| pass.unlaunched.contains("t1"));
     assert_eq!(failures.len(), 1, "{failures:?}");
     assert!(failures[0].contains("programme claim t1"), "{failures:?}");
-    (said(&fleet), fleet.is_down())
+    (said(&fleet), fleet.is_down(), released)
 }
 
 #[test]
@@ -1829,21 +1835,226 @@ fn a_peers_live_takeover_is_not_said_as_this_nodes() {
     assert_eq!(said, Vec::<String>::new());
 }
 
+/// The release the pass makes of a claim lost at its wall, when it finishes.
+fn release_lost_claim(mac: &Node) {
+    release_claim(&mac.site(), "t1", "pass", RowChange::Keep, now_unix());
+}
+
+/// A claim granted on a lapsed lease of `homelab`'s, killed before it cleared
+/// the old session from the row.
+fn grant_only(mac: &Node) -> impl Fn(&str) + '_ {
+    move |id| {
+        let request = mac.scene.request(id, "pass");
+        let granted = mac.scene.fake.claim_ticket(&request).expect("claim");
+        assert!(matches!(granted, TicketAnswer::Granted(_)));
+    }
+}
+
 #[test]
-fn a_claim_lost_before_the_clear_says_the_row_still_names_the_peer() {
+fn a_claim_lost_before_the_clear_has_the_pass_finish_it() {
     let fake = FakeState::new();
     let mac = Node::new(&fake, "mac", HostKind::Mac, &["t1"]);
-    let (said, _) = lost_claim(&mac, &|id| {
-        let request = mac.scene.request(id, "pass");
-        let granted = fake.claim_ticket(&request).expect("claim");
-        assert!(matches!(granted, TicketAnswer::Granted(_)));
+    let (said, _, released) = lost_claim_released(&mac, &grant_only(&mac));
+    assert!(released, "the pass releases a finished takeover");
+    release_lost_claim(&mac);
+    assert_eq!(
+        said,
+        ["greenlift: p t1 taken over from homelab (peer): its lease lapsed"]
+    );
+    let row = mac.scene.row("t1").expect("a row");
+    assert_eq!(row.hold, None, "the pass released its claim");
+    let record = row.written.expect("written").record;
+    assert_eq!((record.node.as_str(), record.session), ("homelab", None));
+}
+
+#[test]
+fn a_claim_lost_before_the_clear_leaves_the_ticket_startable() {
+    let fake = FakeState::new();
+    let mac = Node::new(&fake, "mac", HostKind::Mac, &["t1"]);
+    let desk = Node::new(&fake, "desk", HostKind::Mac, &["t1"]);
+    lost_claim(&mac, &grant_only(&mac));
+    release_lost_claim(&mac);
+    desk.tick();
+    assert_eq!(
+        desk.launched(),
+        ["t1"],
+        "no node is barred by the old session"
+    );
+}
+
+#[test]
+fn a_clear_the_pass_cannot_finish_keeps_the_hold_until_it_lapses() {
+    let fake = FakeState::new();
+    let mac = Node::new(&fake, "mac", HostKind::Mac, &["t1"]);
+    let desk = Node::new(&fake, "desk", HostKind::Mac, &["t1"]);
+    let (said, down, released) = lost_claim_released(&mac, &|id| {
+        grant_only(&mac)(id);
+        fake.set_resumes_fail(Some("no resume"));
+    });
+    fake.set_resumes_fail(None);
+    assert_eq!(
+        said,
+        [
+            "greenlift: p t1 was not taken over: the row still names homelab (peer): \
+             the clear could not be finished: refused: no resume",
+            "next: after the hold lapses, greenlift programme drive p",
+        ]
+    );
+    assert!(!down, "a refused clear is no outage");
+    assert!(!released, "released, the row would bar the ticket for good");
+    let row = mac.scene.row("t1").expect("a row");
+    assert_eq!(
+        row.hold.map(|hold| hold.holder),
+        Some(Principal::operator("pass"))
+    );
+    assert_eq!(
+        row.written.expect("written").record.session.as_deref(),
+        Some("peer")
+    );
+    fake.advance(LAPSE_SECS);
+    desk.tick();
+    assert_eq!(
+        desk.launched(),
+        ["t1"],
+        "the lapsed hold opens the row again"
+    );
+}
+
+#[test]
+fn a_clear_that_does_not_answer_says_it_may_have_taken_over() {
+    let fake = FakeState::new();
+    let mac = Node::new(&fake, "mac", HostKind::Mac, &["t1"]);
+    let (said, down, released) = lost_claim_released(&mac, &|id| {
+        grant_only(&mac)(id);
+        fake.before_next_resume(|fake| fake.set_degraded(Some("primary down")));
     });
     assert_eq!(
         said,
         [
-            "greenlift: p t1 was not taken over: the row still names homelab (peer)",
-            "next: on homelab, greenlift programme drive p",
+            "greenlift: p t1 may have been taken over from homelab (peer): \
+             the clear did not answer",
+            "next: check the primary, then greenlift programme holders",
         ]
+    );
+    assert!(down);
+    assert!(!released);
+}
+
+#[test]
+fn a_row_taken_before_the_clear_leaves_nothing_to_say() {
+    let fake = FakeState::new();
+    let mac = Node::new(&fake, "mac", HostKind::Mac, &["t1"]);
+    let (said, down, released) = lost_claim_released(&mac, &|id| {
+        grant_only(&mac)(id);
+        let other = mac.scene.request(id, "other");
+        fake.before_next_resume(move |fake| {
+            fake.advance(LAPSE_SECS);
+            let taken = fake.claim_ticket(&other).expect("claim");
+            assert!(matches!(taken, TicketAnswer::Granted(_)));
+        });
+    });
+    assert_eq!(said, Vec::<String>::new());
+    assert!(!down);
+    assert!(
+        released,
+        "the release finds another holder and changes nothing"
+    );
+    let row = mac.scene.row("t1").expect("a row");
+    assert_eq!(
+        row.hold.map(|hold| hold.holder),
+        Some(Principal::operator("other"))
+    );
+    assert_eq!(
+        row.written.expect("written").record.session.as_deref(),
+        Some("peer")
+    );
+}
+
+#[test]
+fn a_row_taken_between_the_resume_and_the_clear_leaves_nothing_to_say() {
+    let fake = FakeState::new();
+    let mac = Node::new(&fake, "mac", HostKind::Mac, &["t1"]);
+    let (said, down, released) = lost_claim_released(&mac, &|id| {
+        grant_only(&mac)(id);
+        let other = mac.scene.request(id, "other");
+        fake.before_next_fleet_write(move |fake| {
+            fake.advance(LAPSE_SECS);
+            let taken = fake.claim_ticket(&other).expect("claim");
+            assert!(matches!(taken, TicketAnswer::Granted(_)));
+        });
+    });
+    assert_eq!(said, Vec::<String>::new());
+    assert!(!down, "a lost lease is no outage");
+    assert!(released);
+    let row = mac.scene.row("t1").expect("a row");
+    assert_eq!(
+        row.hold.map(|hold| hold.holder),
+        Some(Principal::operator("other"))
+    );
+}
+
+#[test]
+fn a_clear_the_killed_claim_lands_late_is_a_takeover() {
+    let fake = FakeState::new();
+    let mac = Node::new(&fake, "mac", HostKind::Mac, &["t1"]);
+    let (said, _, released) = lost_claim_released(&mac, &|id| {
+        grant_only(&mac)(id);
+        let ticket = mac.scene.request(id, "pass");
+        fake.before_next_resume(move |fake| {
+            let Ok(greenlift::shared_state::Shared::Shared(rows)) =
+                fake.fleet_rows(&ticket.repo_key, &ticket.slug)
+            else {
+                panic!("rows");
+            };
+            let row = rows.rows.into_iter().next().expect("a row");
+            let hold = row.hold.expect("held");
+            let lease = greenlift::shared_state::LeaseToken {
+                resource: row.resource,
+                holder: hold.holder,
+                epoch: row.epoch,
+                expires_at: Some(hold.expires_at),
+            };
+            let mut record = row.written.expect("written").record;
+            record.session = None;
+            fake.write_fleet_row(&lease, &record).expect("late clear");
+        });
+    });
+    assert_eq!(
+        said,
+        ["greenlift: p t1 taken over from homelab (peer): its lease lapsed"]
+    );
+    assert!(released);
+}
+
+#[test]
+fn a_takeover_claim_whose_own_clear_fails_keeps_its_hold() {
+    let fake = FakeState::new();
+    let mac = Node::new(&fake, "mac", HostKind::Mac, &["t1"]);
+    let desk = Node::new(&fake, "desk", HostKind::Mac, &["t1"]);
+    mac.scene.launched("t1", "homelab", "peer");
+    fake.advance(LAPSE_SECS);
+    fake.before_next_fleet_write(|fake| fake.set_degraded(Some("blip")));
+    fake.after_next_fleet_write(|fake| fake.set_degraded(None));
+    let answer = take_ticket(&mac.site(), "t1", "pass", Contest::Refuse, now_unix());
+    assert!(
+        !matches!(answer, Ok(Ok(_))),
+        "the clear's failure is the answer"
+    );
+    let row = mac.scene.row("t1").expect("a row");
+    assert_eq!(
+        row.hold.map(|hold| hold.holder),
+        Some(Principal::operator("pass"))
+    );
+    assert_eq!(
+        row.written.expect("written").record.session.as_deref(),
+        Some("peer")
+    );
+    fake.advance(LAPSE_SECS);
+    desk.tick();
+    assert_eq!(
+        desk.launched(),
+        ["t1"],
+        "the lapsed hold opens the row again"
     );
 }
 
