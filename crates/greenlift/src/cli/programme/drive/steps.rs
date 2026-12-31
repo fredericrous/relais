@@ -611,7 +611,8 @@ impl Pass<'_> {
         if let Err(error) = dropped {
             self.warn(format!(
                 "could not delete the claim file of {id}: {error}; \
-                 it counts against the host cap until its hold ends, up to 8 hours"
+                 it counts against the host cap, and this node cannot claim the ticket, \
+                 until its hold ends, up to 8 hours"
             ));
         }
     }

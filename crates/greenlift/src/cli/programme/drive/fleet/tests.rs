@@ -1774,7 +1774,7 @@ fn lost_claim_failing(mac: &Node, reached: &dyn Fn(&str)) -> (Vec<String>, bool,
     let (failures, released) = mac.walk(&fleet, &lost, |pass| pass.unlaunched.contains("t1"));
     assert_eq!(failures.len(), 1, "{failures:?}");
     assert!(failures[0].contains("programme claim t1"), "{failures:?}");
-    let failure = failures.concat();
+    let failure = failures[0].clone();
     (said(&fleet), fleet.is_down(), released, failure)
 }
 
@@ -2140,6 +2140,36 @@ fn an_unread_takeover_drops_only_the_passes_claim_file() {
         ),
         "{failure}"
     );
+}
+
+#[test]
+fn a_claim_file_that_cannot_be_deleted_is_warned_and_the_hold_kept() {
+    let fake = FakeState::new();
+    let mac = Node::new(&fake, "mac", HostKind::Mac, &["t1"]);
+    mac.scene.launched("t1", "homelab", "peer");
+    fake.advance(LAPSE_SECS);
+    let fleet = mac.fleet();
+    assert!(fleet.alive());
+    let reached = |id: &str| {
+        mac.claim(id, "pass");
+        let lock = mac.scene.dir.join("claims/path-key/p/.lock");
+        std::fs::remove_file(&lock).expect("the lock file");
+        std::fs::create_dir(&lock).expect("a directory in its place");
+        fake.set_degraded(Some("primary down"));
+    };
+    let lost = LostClaim {
+        node: &mac,
+        reached: &reached,
+    };
+    let (_, lines) = mac.walk(&fleet, &lost, |pass| pass.report.lines.clone());
+    fake.set_degraded(None);
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.starts_with("could not delete the claim file of t1: ")),
+        "{lines:?}"
+    );
+    assert_eq!(holder(&mac), Some(Principal::operator("pass")));
 }
 
 #[test]

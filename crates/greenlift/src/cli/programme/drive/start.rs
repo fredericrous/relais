@@ -493,13 +493,16 @@ impl Pass<'_> {
             .run_within(&args, START_WALL)
             .map_err(|error| {
                 let next = if error.kind() == std::io::ErrorKind::TimedOut {
-                    if self.settle_lost_takeover(id) == super::fleet::ClaimAfter::Release {
-                        self.unlaunched.insert(id.to_string());
-                        "; this pass releases the claim, the next one tries again"
-                    } else {
-                        self.drop_claim_file(id);
-                        "; a pass tries again, after any hold it took lapses \
-                         (30 minutes, or 8 hours for a hand launch)"
+                    match self.settle_lost_takeover(id) {
+                        super::fleet::ClaimAfter::Release => {
+                            self.unlaunched.insert(id.to_string());
+                            "; this pass releases the claim, the next one tries again"
+                        }
+                        super::fleet::ClaimAfter::Keep => {
+                            self.drop_claim_file(id);
+                            "; a pass tries again, after any hold it took lapses \
+                             (30 minutes, or 8 hours for a hand launch)"
+                        }
                     }
                 } else {
                     ""
