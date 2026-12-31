@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/rapid-walrus-lease-fence-keeps-every-line-of-a-multi-line-err
 repos: [relais]
 adrs: []
@@ -79,7 +79,7 @@ this path.
 
 ## Phases
 
-- [ ] Phase 1: `claude-plugin/hooks/lease-fence.ts`,
+- [x] Phase 1: `claude-plugin/hooks/lease-fence.ts`,
   `claude-plugin/tests/lease-fence.test.ts`, `docs/cli.md`, the release note.
 
 ## Decision log
@@ -100,5 +100,25 @@ this path.
   `greenlift: native lease-fence: git failed in …: exited 128: ` → expected the
   logged line ends `found: bogus; the tool call runs, the next one asks again`,
   also with a repository path of 60 characters or more.
+- Observed: `make plugin` → 679 pass, 0 fail. The same suite against the old
+  `lease-fence.ts` → 676 pass, 3 fail: the trailing-line case, the git stderr
+  case and the long-path case, so each new case fails without the change. The
+  git stderr was measured with git on this host (`git remote get-url origin`,
+  exit 128, two lines, the second `\tbogus`).
+- Observed, the real `leaseFence().check` under bun on that stderr (exit 1):
+  short path → `lease not checked: lease-fence exited 1: native lease-fence: git failed in /w/repo-wt-t1: exited 128: fatal: unknown repository extension found: bogus; the tool call runs, the next one asks again`;
+  a 90-character path → `lease not checked: lease-fence exited 1: native lease-fence: git failed in /Users/someone/Developer/deep/deep/deep/deep/deep/deep/deep/deep/d…xited 128: fatal: unknown repository extension found: bogus; the tool call runs, the next one asks again`.
+
+## Outcome
+
+Shipped in one phase. Only `exitCause` joins lines; deny and warning lines stay
+one line. No real-binary run reaches the repository read on this host (see the
+Decision log); the fence's input is git's measured stderr.
+
+## Implementation review
+
+- implementation-review: approve-with-changes (109k, 41 s), all three fixed (observed lines, plan closed, cli.md wording); Delta approve (36k, 24 s).
+- backend: approve-with-changes (52k, 50 s); deliberate: a long later line can push the first line's end into the cut; cwd is a worktree. Delta approve (12k, 5 s).
+- lang:typescript: approve, no finding (41k, 18 s).
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:typescript,tui,unix body-sha=ab558d5d36f1 -->
