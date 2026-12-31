@@ -166,24 +166,58 @@ pub fn copy_executable(from: &Path, to: &Path) {
 fn run_once_waiting_out_busy(path: &Path, arg: &str) {
     let busy = |e: &std::io::Error| e.kind() == std::io::ErrorKind::ExecutableFileBusy;
     let mut last = None;
-    let ran = wait_until(
-        std::time::Duration::from_secs(10),
-        || match std::process::Command::new(path)
-            .arg(arg)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-        {
-            Ok(_) => true,
-            Err(e) if busy(&e) => {
-                last = Some(e);
-                false
-            }
-            Err(e) => panic!("run {} {arg}: {e}", path.display()),
-        },
+    let mut child = None;
+    let spawned =
+        wait_until(
+            std::time::Duration::from_secs(10),
+            || match std::process::Command::new(path)
+                .arg(arg)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+            {
+                Ok(c) => {
+                    child = Some(c);
+                    true
+                }
+                Err(e) if busy(&e) => {
+                    last = Some(e);
+                    false
+                }
+                Err(e) => panic!("run {} {arg}: {e}", path.display()),
+            },
+        );
+    assert!(
+        spawned,
+        "run {} {arg}: still busy: {last:?}",
+        path.display()
     );
-    assert!(ran, "run {} {arg}: still busy: {last:?}", path.display());
+    let what = format!("run {} {arg}", path.display());
+    wait_bounded(child.expect("spawned"), &what);
+}
+
+/// Wait up to 10 s for `child` to exit; past that, kill it and fail the
+/// test, naming `what` (`reliability.every-wait-is-bounded`).
+#[cfg(unix)]
+fn wait_bounded(mut child: std::process::Child, what: &str) -> std::process::ExitStatus {
+    let mut status = None;
+    let exited = wait_until(std::time::Duration::from_secs(10), || {
+        match child.try_wait() {
+            Ok(Some(s)) => {
+                status = Some(s);
+                true
+            }
+            Ok(None) => false,
+            Err(e) => panic!("{what}: wait: {e}"),
+        }
+    });
+    if !exited {
+        child.kill().ok();
+        child.wait().ok();
+        panic!("{what}: still running after 10 s, killed");
+    }
+    status.expect("exited")
 }
 
 /// `true` if `holds` was still true at the end of `window`, sampled
@@ -259,8 +293,9 @@ mod tests {
             copied
         });
         copy_executable(source, &copy);
-        let ran = std::process::Command::new(&copy).status();
+        let ran = std::process::Command::new(&copy).spawn();
         assert!(closer.join().unwrap(), "the copy never landed");
-        assert!(ran.unwrap().success());
+        let status = wait_bounded(ran.unwrap(), "run the copy");
+        assert!(status.success());
     }
 }
