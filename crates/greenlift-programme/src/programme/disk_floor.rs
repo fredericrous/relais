@@ -5,7 +5,6 @@
 //! and the map's repository, read through a [`DiskProbe`] so tests stub it.
 //! An unmeasurable disk reads as not low.
 
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use greenlift_core::disk::{volumes, DiskProbe};
@@ -53,8 +52,9 @@ pub fn floor_bytes(env: &dyn Fn(&str) -> Option<String>) -> Result<u64, BadFloor
 pub fn floor_or_default() -> u64 {
     floor_bytes(&|name| std::env::var(name).ok()).unwrap_or_else(|error| {
         // Not `eprintln!`, which panics when the reader of stderr has gone.
-        let line = format!("greenlift: {error}; using {DEFAULT_FLOOR_GIB} GiB");
-        let _ = writeln!(std::io::stderr(), "{line}"); // nobody to tell; the default floor still applies
+        super::say::say(format_args!(
+            "greenlift: {error}; using {DEFAULT_FLOOR_GIB} GiB"
+        ));
         DEFAULT_FLOOR_GIB * GIB
     })
 }

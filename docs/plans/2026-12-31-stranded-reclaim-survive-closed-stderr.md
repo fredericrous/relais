@@ -79,6 +79,8 @@ their reclaim lines. With stderr open, every line is unchanged.
 
 - 2026-12-31: whole command paths, not the two notes alone, because the
   progress lines before them panic first.
+- 2026-12-31: `floor_or_default` says its line through the crate's
+  `programme::say`, which landed on main after the plan, not its own `writeln!`.
 
 ## Verification
 
@@ -116,12 +118,12 @@ Observed (2026-12-31):
 
 Phase 1 shipped on the branch. The relais run `run-663f097d9cf90-6107` ended
 `budget_exhausted` in its `plugin-test` gate, so its candidate was applied and
-verified by hand, and the ticket is held: no PR yet.
+verified by hand. The ticket was then held; a later session lifted the hold.
 
 A later session rebased the branch on main and resolved one conflict in
 `stranded.rs` by keeping main's new stop message, said through `ctx::say`.
 Clippy passed for both crates, and `programme_stranded`, `programme_reclaim`
-and `programme_drive` passed in full (135, 4 and 20 tests).
+and `programme_drive` passed in full (20, 4 and 135 tests).
 
 ## Implementation review
 
