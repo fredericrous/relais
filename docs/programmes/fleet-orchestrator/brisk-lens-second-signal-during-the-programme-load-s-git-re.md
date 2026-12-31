@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenlift"]
 +++
@@ -26,3 +26,13 @@ before greenlift exits.
 A pseudo-terminal test in which a second Ctrl-C leaves no `git` running after
 greenlift exits, and the test passes.
 
+## Resolution
+
+gist: a second Ctrl-C during a programme load's git no longer ends greenlift before that git is dead.
+
+Reproduced with pseudo-terminal tests: both the load's fetch and its other git
+calls outlived the drive. Each load git now holds `interrupt::reading()`, the
+fetch cuts its 2 s grace on the repeat, and the wait for a failed fetch's stderr
+ends on it (`crates/greenlift/tests/programme_drive.rs`, three
+`a_second_ctrl_c_*` tests). Plan:
+`docs/plans/2026-12-31-second-signal-leaves-no-load-git.md`.
