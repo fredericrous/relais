@@ -138,4 +138,28 @@ ignored.
 Then `cargo test -p greenlift --test programme_launch` and the
 `greenlift-programme` catch-up and claim tests pass.
 
+## Decision log
+
+- 2026-12-31: a second signal waits for the git step instead of leaving it:
+  a step left behind loses its output pipes and may move the branch after the
+  claim is free. decided-by: agent (ADR-0080)
+- 2026-12-31: relais run-663e38b91f4b6-ec62 ended `budget_exhausted` (its
+  2700 s of verification ran out in the plugin tests), so it accepted nothing.
+  Its candidate is the code commit, with the closed-stderr test tightened, one
+  test string tidied and the plans warning silenced after a signal.
+
+## Observed
+
+The session's own checks on macOS, not the run's:
+
+- `programme_launch`: 52 passed. Catch-up and claim unit tests: 123 passed.
+  Launch, hold and drive-start unit tests: 53 passed. Clippy on both crates:
+  exit 0.
+- On the old sources, 6 of the 7 new subprocess tests fail. The seventh, a
+  signal while the session starts, passes there too, as the plan expects.
+- At a pseudo-terminal, two typed `^C` 1 s apart while a hook held the merge:
+  the hint came at once, the launch ended with the step, exit 130, no session,
+  and the ticket could be claimed again.
+- Not run: the workspace test suite to its end, `make lint-windows`, Linux.
+
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=88ac2cae1ef7 -->
