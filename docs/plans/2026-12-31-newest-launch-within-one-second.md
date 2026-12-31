@@ -121,32 +121,38 @@ A ticket restarted within the second of its last launch keeps its order.
 - 2026-12-31: not the record file's mtime: the launcher rewrites the file with the
   pid and each heartbeat.
 
+## Beyond the plan
+
+- Every fake that `programme_drive.rs` execs goes through `shell_script`, not only `claude`.
+- `ci_gh`'s `no_child_starts_after_a_signal_...` waits for the log's line: it failed twice in
+  the base's 200 Linux runs.
+
 ## Results
 
-On the final code, macOS unless said; Linux is podman's `rust` image, as root.
+On the final code unless a line says otherwise; macOS unless said; Linux is podman's `rust`
+image, as root.
 
 - Order tests, red: `launch_order` without the milliseconds fails the `read_programme` and
   herdr tests; `in_flight` with its old comparison fails its own. All green with the fix.
 - Salvage test with `launched_at` rounded down: 9 of 10 red before the fix, 10 of 10 green
-  after (run before the rebase).
+  after. Run before the rebase and the typed time, and not again.
 - `greenlift-programme` lib 992, `--bin greenlift` 795, `programme_launch` 52,
-  `programme_capacity` 30: green. `greenlift-core` lib 238, `programme_watch` 39 and
-  `slots_once` 13: green, run before the rebase.
+  `programme_capacity` 30, `greenlift-core` lib, `programme_watch` and `slots_once`: green.
 - `programme_drive` on Linux with 4 busy loops: 126 of 126, five runs in a row. The slowest
   `wait_for_results` took 125 ms, so 60 s is far above twice the measured maximum.
 - Held-handle test on Linux: "Text file busy" without the priming, green with it.
 - `ci_gh` tests on Linux under load, 200 runs each: base 8 failed (6 "Text file busy"; the
   other 2 are `no_child_starts_after_a_signal_...`, fixed here: it now waits for the log's
-  line), branch 0.
-- Salvage test on Linux under load, unmutated: 0 of 50 failed.
+  line), branch 0 (before the rebase).
+- Salvage test on Linux under load, unmutated: 0 of 50 failed (before the rebase).
 - `programme_capacity` on Linux as root: 2 of 30 fail, both by `chmod 000`, which root
   ignores; the suite is green on macOS, and the CI runner is not root.
 
 ## Implementation review
 
-- Round 1, implementation-review: approve-with-changes (127k, 74 s): measure the bound, run the reds, rerun after the rebase; all done.
-- backend: approve-with-changes (91k, 76 s): every fake of `programme_drive` primed, bound measured, launch test checks the time is recent.
-- lang:rust: approve-with-changes (65k, 37 s): `record` and `start` take a `DateTime<Utc>`. unix: approve (68k, 29 s).
+- Round 1, implementation-review: approve-with-changes (127k, 74 s): measure the bound, run the reds, rerun after the rebase. Delta: approve-with-changes (77k, 41 s), plan wording, corrected.
+- backend: approve-with-changes (91k, 76 s): every fake of `programme_drive` primed, bound measured. Delta (33k, 45 s): a `start` test with a fixed time, deliberate: low, the single `DateTime` covers it; a leftover.
+- lang:rust: approve-with-changes (65k, 37 s): `record` and `start` take a `DateTime<Utc>`. unix: approve (68k, 29 s). Deltas: both approve.
 
 ## Handoff
 
