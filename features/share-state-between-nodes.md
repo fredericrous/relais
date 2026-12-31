@@ -72,6 +72,7 @@ code:
 - A parked branch whose row records a start that never ran (this node's own failed relaunch included) is tried again at the next pass, and a failure there leaves the map's other tickets to start; a cluster spawn that fails is retried only by the Mac before the next UTC day.
 - A ticket with a pushed branch is taken over too, ahead of new work and with no stranded event, unless that branch is merged, the ticket is due later, has an open blocker, an unmet wait or a hold, or an event run of this node is on it.
 - A pass that takes a ticket over names on stderr the node and the session it took it from.
+- When the claim of a takeover does not answer in time, the pass reads the row back and says that the ticket was taken over, that the row still names the old session, or, when the primary cannot be read, that it may have been taken over, each with that node and session; it says nothing when the claim was not granted.
 - A peer refused because the hold is not open leaves that hold as it was.
 - A ticket with a live hold does not start; a lapsed hold alone does not stop it.
 - The cluster host starts a ticket only when it is eligible for the cluster, none of its cluster starts failed today and a cluster seat is free.

@@ -40,6 +40,9 @@ pub(super) const SHARED_CALL_DEADLINE: Duration = Duration::from_secs(5);
 /// The marker of an outage already recorded, beside `load_shut`.
 const OUTAGE_MARKER: &str = "primary_unread";
 
+/// The next step when the primary was not read.
+const NEXT_CHECK_PRIMARY: &str = "next: check the primary, then greenlift programme holders";
+
 /// Who runs the command. Each is told a refused report and a lost lease once,
 /// by its own markers, so a person still hears what only the tick printed. An
 /// unread primary the tick says once per outage, a hand drive every time.
@@ -367,7 +370,7 @@ impl Fleet {
                 self.say_drive(&format!(
                     "shared primary unread: {error}; nothing is started, resumed or folded"
                 ));
-                self.say("next: check the primary, then greenlift programme holders".to_string());
+                self.say(NEXT_CHECK_PRIMARY.to_string());
             }
             if first && !self.setup.dry_run {
                 let at = orchestrator::now_rfc3339();
@@ -478,6 +481,39 @@ fn unstartable_words(why: Unstartable) -> &'static str {
     }
 }
 
+/// What a claim that never answered did to a lapsed lease it was taking over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LostTakeover {
+    /// Granted, and the old session cleared from the row.
+    Done,
+    /// Granted, and the row still names the old session.
+    NotCleared,
+}
+
+/// Judges the claim of `ours` from `row`, read back after it: `None` when it
+/// was not granted, or the row has no record or names a third session. An
+/// epoch goes up once per grant, so a hold of `ours` one above `seen_epoch` is
+/// this claim's, with no other grant in between.
+// holds-until: one read after the claim's wall, so a grant that commits later
+// is not named; the claim records its previous holder on the primary.
+fn lost_takeover(
+    row: &FleetRow,
+    seen_epoch: u64,
+    ours: &Principal,
+    old_session: &str,
+) -> Option<LostTakeover> {
+    let is_ours =
+        row.epoch == seen_epoch + 1 && row.hold.as_ref().is_some_and(|hold| hold.holder == *ours);
+    if !is_ours {
+        return None;
+    }
+    match row.written.as_ref()?.record.session.as_deref() {
+        None => Some(LostTakeover::Done),
+        Some(named) if named == old_session => Some(LostTakeover::NotCleared),
+        Some(_) => None,
+    }
+}
+
 impl Pass<'_> {
     /// What on the ticket's row keeps this node from starting it.
     fn bar_of(&self, id: &str) -> Option<Bar> {
@@ -521,6 +557,56 @@ impl Pass<'_> {
             .row(id)
             .filter(|row| tick::open_to_takeover(row, self.fleet_rows.now))?;
         tick::launched_elsewhere(row, &self.fleet.setup.node)
+    }
+
+    /// Says what became of the takeover a claim that reached its wall was
+    /// making, from the row read back before the pass releases the claim. The
+    /// claim's own line is lost with the process, or cut from its error.
+    pub(super) fn say_lost_takeover(&self, id: &str) {
+        let Some(from) = self.lapsed_elsewhere(id) else {
+            return;
+        };
+        let (Some(repo_key), Some(seen)) =
+            (self.fleet_rows.repo_key.clone(), self.fleet_rows.row(id))
+        else {
+            return;
+        };
+        let seen_epoch = seen.epoch;
+        let slug = self.slug;
+        let ticket = TicketRef {
+            repo_key,
+            slug: slug.to_string(),
+            id: id.to_string(),
+        };
+        let (node, session) = (&from.node, &from.session);
+        let Some(answer) = self
+            .fleet
+            .call(move |state| tick::read_row_at(state, &ticket))
+        else {
+            self.fleet.say_drive(&format!(
+                "{slug} {id} may have been taken over from {node} ({session}): \
+                 the claim did not answer and the primary was not read"
+            ));
+            self.fleet.say(NEXT_CHECK_PRIMARY.to_string());
+            return;
+        };
+        let Shared::Shared((Some(row), _)) = answer else {
+            return;
+        };
+        let ours = self.holder_of(&self.pass_session);
+        match lost_takeover(&row, seen_epoch, &ours, session) {
+            Some(LostTakeover::Done) => self
+                .fleet
+                .say(super::super::hold::taken_over_line(slug, id, &from)),
+            Some(LostTakeover::NotCleared) => {
+                self.fleet.say_drive(&format!(
+                    "{slug} {id} was not taken over: the row still names {node} ({session})"
+                ));
+                self.fleet
+                    .say(format!("next: on {node}, greenlift programme drive {slug}"));
+            }
+            None => {}
+        }
     }
 
     /// Says that a start about to run is one the row records and that never ran.

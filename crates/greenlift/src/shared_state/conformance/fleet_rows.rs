@@ -372,6 +372,12 @@ pub fn resume_after_the_holders_own_re_claim(
     let first = claim(state, fixture, "t1", &me);
     let second = claim(state, fixture, "t1", &me);
     let third = claim(state, fixture, "t1", &me);
+    // A grant is exactly one epoch above the row's last, so a reader one
+    // above what it saw knows of one grant since.
+    assert_eq!(first.epoch, theirs.epoch + 1, "a taker's grant");
+    assert_eq!(second.epoch, first.epoch + 1, "a re-claim");
+    assert_eq!(third.epoch, second.epoch + 1, "a re-claim");
+    assert_eq!(row_of(state, fixture, &third.resource).epoch, third.epoch);
     for lease in [&first, &second, &third] {
         assert_eq!(shared(state.resume(lease)).epoch, third.epoch);
     }
@@ -388,6 +394,10 @@ pub fn resume_after_the_holders_own_re_claim(
         state.resume(&before_tenure),
         "an epoch from before the holder's tenure",
     );
+    state.release_ticket(&third).expect("release");
+    assert_eq!(row_of(state, fixture, &third.resource).epoch, third.epoch);
+    let after_release = claim(state, fixture, "t1", &me);
+    assert_eq!(after_release.epoch, third.epoch + 1, "after a release");
 }
 
 /// A taker ends `resume` for the previous holder, while it holds the row and

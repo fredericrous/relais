@@ -462,6 +462,7 @@ impl Pass<'_> {
             .run_within(&args, START_WALL)
             .map_err(|error| {
                 let next = if error.kind() == std::io::ErrorKind::TimedOut {
+                    self.say_lost_takeover(id);
                     self.unlaunched.insert(id.to_string());
                     "; this pass releases the claim, the next one tries again"
                 } else {

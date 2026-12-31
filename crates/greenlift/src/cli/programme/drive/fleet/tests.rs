@@ -1491,16 +1491,33 @@ impl Node {
     fn tick_seeing<R>(&self, see: impl FnOnce(&Pass<'_>) -> R) -> (R, Vec<String>) {
         let fleet = self.fleet();
         assert!(fleet.alive());
-        let seen = self.scene.pass(&fleet, self, self.tickets, |pass| {
+        let (failures, seen) = self.walk(&fleet, self, see);
+        assert!(failures.is_empty());
+        (seen, said(&fleet))
+    }
+
+    /// One pass of this node's map and its walk, its commands answered by
+    /// `greenlift`: the walk's failures, and what `see` reads of the pass.
+    fn walk<R>(
+        &self,
+        fleet: &Fleet,
+        greenlift: &dyn Greenlift,
+        see: impl FnOnce(&Pass<'_>) -> R,
+    ) -> (Vec<String>, R) {
+        self.scene.pass(fleet, greenlift, self.tickets, |pass| {
             pass.cluster = cluster_of(self.tickets);
             pass.disk.repo_dir = self.scene.dir.to_path_buf();
             pass.prepare(&self.scene.dir).expect("prepares");
             let switch = StartSwitch::local(&pass.state_dir);
             let walked = queue::start_in_order(&mut [pass], &[], &switch);
-            assert!(walked.failures.into_iter().all(|failure| failure.is_none()));
-            see(pass)
-        });
-        (seen, said(&fleet))
+            let failures = walked
+                .failures
+                .into_iter()
+                .flatten()
+                .map(|failure| failure.to_string())
+                .collect();
+            (failures, see(pass))
+        })
     }
 
     fn launched(&self) -> Vec<String> {
@@ -1687,6 +1704,138 @@ fn a_takeover_says_the_node_and_session_it_took_the_ticket_from() {
         said,
         ["greenlift: p t1 taken over from homelab (peer): its lease lapsed"]
     );
+}
+
+/// A node whose `claim` child reaches its wall after `reached` did to the
+/// primary what the child got to.
+struct LostClaim<'a> {
+    node: &'a Node,
+    reached: &'a dyn Fn(&str),
+}
+
+impl Greenlift for LostClaim<'_> {
+    fn run(&self, args: &[String]) -> std::io::Result<Ran> {
+        if args[1] != "claim" {
+            return self.node.run(args);
+        }
+        (self.reached)(&args[3]);
+        Err(std::io::ErrorKind::TimedOut.into())
+    }
+}
+
+/// The Mac's walk over a lapsed ticket of `homelab`'s, its claim lost at the
+/// wall: what the fleet said, and whether the primary was left unread.
+fn lost_claim(mac: &Node, reached: &dyn Fn(&str)) -> (Vec<String>, bool) {
+    mac.scene.launched("t1", "homelab", "peer");
+    mac.scene.fake.advance(LAPSE_SECS);
+    let fleet = mac.fleet();
+    assert!(fleet.alive());
+    let lost = LostClaim { node: mac, reached };
+    let (failures, ()) = mac.walk(&fleet, &lost, |_| ());
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert!(failures[0].contains("programme claim t1"), "{failures:?}");
+    (said(&fleet), fleet.is_down())
+}
+
+#[test]
+fn a_claim_granted_then_lost_says_the_takeover() {
+    let fake = FakeState::new();
+    let mac = Node::new(&fake, "mac", HostKind::Mac, &["t1"]);
+    let (said, down) = lost_claim(&mac, &|id| {
+        mac.claim(id, "pass");
+    });
+    assert_eq!(
+        said,
+        ["greenlift: p t1 taken over from homelab (peer): its lease lapsed"]
+    );
+    assert!(!down);
+}
+
+#[test]
+fn a_claim_lost_before_its_grant_says_nothing() {
+    let fake = FakeState::new();
+    let mac = Node::new(&fake, "mac", HostKind::Mac, &["t1"]);
+    let (said, _) = lost_claim(&mac, &|_| {});
+    assert_eq!(said, Vec::<String>::new());
+}
+
+#[test]
+fn a_peers_takeover_before_the_lost_claim_leaves_nothing_to_say() {
+    let fake = FakeState::new();
+    let mac = Node::new(&fake, "mac", HostKind::Mac, &["t1"]);
+    let desk = Node::new(&fake, "desk", HostKind::Mac, &["t1"]);
+    let read_at = std::cell::Cell::new(0);
+    let (said, _) = lost_claim(&mac, &|id| {
+        read_at.set(mac.scene.row(id).expect("a row").epoch);
+        desk.claim(id, "desk-session");
+        release_claim(
+            &desk.site(),
+            id,
+            "desk-session",
+            RowChange::Keep,
+            now_unix(),
+        );
+        mac.claim(id, "pass");
+    });
+    let row = mac.scene.row("t1").expect("a row");
+    assert_eq!(row.epoch, read_at.get() + 2);
+    assert_eq!(
+        row.hold.map(|hold| hold.holder),
+        Some(Principal::operator("pass"))
+    );
+    assert_eq!(said, Vec::<String>::new());
+}
+
+#[test]
+fn a_peers_live_takeover_is_not_said_as_this_nodes() {
+    let fake = FakeState::new();
+    let mac = Node::new(&fake, "mac", HostKind::Mac, &["t1"]);
+    let desk = Node::new(&fake, "desk", HostKind::Mac, &["t1"]);
+    let read_at = std::cell::Cell::new(0);
+    let (said, _) = lost_claim(&mac, &|id| {
+        read_at.set(mac.scene.row(id).expect("a row").epoch);
+        desk.claim(id, "desk-session");
+    });
+    let row = mac.scene.row("t1").expect("a row");
+    assert_eq!(row.epoch, read_at.get() + 1, "only the holder tells");
+    assert_eq!(said, Vec::<String>::new());
+}
+
+#[test]
+fn a_claim_lost_before_the_clear_says_the_row_still_names_the_peer() {
+    let fake = FakeState::new();
+    let mac = Node::new(&fake, "mac", HostKind::Mac, &["t1"]);
+    let (said, _) = lost_claim(&mac, &|id| {
+        let request = mac.scene.request(id, "pass");
+        let granted = fake.claim_ticket(&request).expect("claim");
+        assert!(matches!(granted, TicketAnswer::Granted(_)));
+    });
+    assert_eq!(
+        said,
+        [
+            "greenlift: p t1 was not taken over: the row still names homelab (peer)",
+            "next: on homelab, greenlift programme drive p",
+        ]
+    );
+}
+
+#[test]
+fn a_lost_claim_under_an_unread_primary_says_it_may_have_taken_over() {
+    let fake = FakeState::new();
+    let mac = Node::new(&fake, "mac", HostKind::Mac, &["t1"]);
+    let (said, down) = lost_claim(&mac, &|id| {
+        mac.claim(id, "pass");
+        fake.set_degraded(Some("primary down"));
+    });
+    assert_eq!(
+        said,
+        [
+            "greenlift: p t1 may have been taken over from homelab (peer): \
+             the claim did not answer and the primary was not read",
+            "next: check the primary, then greenlift programme holders",
+        ]
+    );
+    assert!(down);
 }
 
 #[test]
