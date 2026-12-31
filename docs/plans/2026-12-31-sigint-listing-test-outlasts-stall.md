@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/true-pirate-the-sigint-listing-test-holds-when-it-stalls-pas
 repos: [relais]
 ticket: relais:fleet-orchestrator/true-pirate-the-sigint-listing-test-holds-when-it-stalls-pas
@@ -102,8 +102,25 @@ code in the product, and any number of seconds only moves the race.
 - Lock retry loop made 1000 times longer: the held-lock test fails at its 60 s
   bound and no drive is left running.
 - 20 of 20 under `scripts/under-load.sh 12`, load 35.
-- `cargo test -p greenlift --test programme_drive`: 127 passed, before the
-  lock test moved to `Held` and gained its exit code; both tests passed since.
-- `mutants.yaml` needs the branch on origin: its result is in the pull request.
+- On the final code (6ae8c83fdc before the rebase): `cargo test -p greenlift
+  --test programme_drive` 127 passed; `cargo clippy --workspace --all-targets
+  -- -D warnings` exit 0.
+- `mutants.yaml` can only run on a pushed branch: it is a check before the
+  merge, and the pull request quotes its summary.
+
+## Decision log
+
+- 2026-12-31: a SIGINT that lands during the lock wait itself is no longer
+  tested. The wait does not look at signals, and a held lock and an unreadable
+  list reach the same line; a test of it would race the 2 s again.
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes; write errors other than
+  `EPIPE` now fail the test; results and status recorded here (97k, 31 s).
+- backend: approve (63k, 44 s). lang:rust: approve-with-changes, the same
+  write error, fixed (58k, 28 s).
+- Delta: implementation-review approve-with-changes, plan text only, done in
+  this commit (25k, 16 s); lang:rust approve (13k, 7 s).
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=0d375fe3bb58 -->
