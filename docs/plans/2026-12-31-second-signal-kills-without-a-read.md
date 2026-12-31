@@ -85,4 +85,11 @@ The test then drops `Held`, which kills the hung fake `git`.
 - `make check` exit 0 (2866 s), with `GREENSPOTTER_VERSION=greenspotter 0.25.0`: this host has 0.25.0, the Makefile pins 0.24.0, which CI runs.
 - The shared fake holds the removal 180 s, not the 60 s of Behaviour step 3, then exits 1 without removing (the Codex finding carried into implementation).
 
+## Implementation review
+
+- implementation-review (opus): approve; two low plan-text findings fixed; delta approve (90k/39s, 22k/13s).
+- backend (sonnet): approve, no findings (55k, 26s).
+- lang:rust (sonnet): approve-with-changes, the wait moved onto `Held`; delta approve (43k/18s, 14k/7s).
+- Both loaded runs and `make check` predate that move; the two SIGINT tests and clippy re-ran after it.
+
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=70bd0134d71d -->
