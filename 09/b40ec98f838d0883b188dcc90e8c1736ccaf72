@@ -1,0 +1,18 @@
+greengate-provenance-v1
+commit ade8487283b575d06e11aeea3a29b3e6a45157fd
+tree 09b40ec98f838d0883b188dcc90e8c1736ccaf72
+canon 8277bfe1c2f65337efe3ac7b689dc7cd9b02316c
+patch 6e6e9d34b76ce2b868668561e440a761cfc778f8
+plan docs/plans/2026-12-31-catch-up-names-missing-worktree.md 21a80b5fa334b2d5949748ad4d3f5921da9b88a2dcbcebbf37656930aebe2861
+review reviewed 913464e6699b08639af0d3b63f26a0a35db71f8c15f5432950a5c2c91f60db87
+code-review backend reviewed 913464e6699b08639af0d3b63f26a0a35db71f8c15f5432950a5c2c91f60db87
+code-review lang:rust reviewed 913464e6699b08639af0d3b63f26a0a35db71f8c15f5432950a5c2c91f60db87
+preview not-required
+producer greenbelay 6.39.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAPpKtyYDmNbaGrNZsy/S/Nwb4JtSIhL82fI8PjeYRtJ
+0p21uRnH8Fdlo5jViJREa3DQyuy9n2PAMlhc9EKyR7AQ==
+-----END SSH SIGNATURE-----
