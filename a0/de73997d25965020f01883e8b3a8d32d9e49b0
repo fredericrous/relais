@@ -1,0 +1,16 @@
+greengate-provenance-v1
+commit 54088a1c2d0de643dda2880619d66bff859fcc25
+tree a0de73997d25965020f01883e8b3a8d32d9e49b0
+canon 793116b3b2abed36cc180fac4111dfec224b5c5e
+patch ce7658d6e58eb3d2d037143a23126ec627f30bb7
+plan docs/plans/2026-12-31-narrow-stop-signal-wording.md 461acd59f9b8a4b5dd2f1e48bd09c4abe531606dcdd636da41258f95c83be23a
+review reviewed a40c8a569b93db046b11e946124ce667556dec1f6bdf7bdf5ff05005b7536921
+preview not-required
+producer greenbelay 6.40.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABA0unGP8ohuma9qVx7RzGjCdBesrvkw+PbLILj4omn+z
+KwECgoRMFE05XY0dp30YCzvAnW6nZu5BEhg1eik3EMBw==
+-----END SSH SIGNATURE-----
