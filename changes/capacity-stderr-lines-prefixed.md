@@ -1,0 +1,1 @@
+Every line `greenlift programme capacity` writes to stderr now carries the `greenlift: ` head, also when the message holds newlines, as a `machine.toml` parse error or a path with a newline does; the drive's warnings from the same code do too.

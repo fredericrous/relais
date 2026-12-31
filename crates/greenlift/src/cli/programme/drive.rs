@@ -40,6 +40,7 @@ pub(super) use eligible::programme_root;
 use eligible::{pass_log, Dues};
 use greenlift_core::procs::{interrupt, GroupKill};
 pub(crate) use main_red::{GhMainCi, MainCi};
+pub(super) use pass::{drive_lines, tell_drive, tell_headed, tell_warning};
 pub(crate) use tick::{drive_command, driving, signal_outcome, tick_command, TickArgs};
 
 mod api;

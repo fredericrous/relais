@@ -22,3 +22,19 @@ The drive's own stderr sites now head every line through `cli/programme/drive/pa
 ## Answer looks like
 
 A test through the binary with a multi-line text from each helper reads the printed lines: every one starts with `greenlift: `, or the ticket shows by test that the text is one line on that path.
+
+## Handoff
+
+2026-12-31, held. relais run `run-663e18f57f1b1-6ddb` ended
+`budget_exhausted`: its 855 s of work left too little wall time, and the
+4007 s of verification was spent mostly queued for a host slot. Its candidate
+is committed on this branch.
+
+Checked by hand on that candidate, all passing: `cargo fmt --all --check`;
+`cargo test -p greenlift` for `--test programme_capacity` (30),
+`--test programme_drive` (120) and `--bin greenlift -- programme::` (529);
+`cargo clippy -p greenlift --all-targets -- -D warnings`.
+
+Not done: the full `cargo test`, `make lint-windows`, implementation-review and
+the declared profiles (backend, lang:rust, unix), the Resolution, the PR and
+the merge. Next: continue at worktree-task F2 in this branch's worktree.

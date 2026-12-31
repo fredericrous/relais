@@ -1059,6 +1059,52 @@ fn a_pending_ended_event_over_the_cap_holds_back_every_launch() {
     assert!(!stdout.contains("claimed t5"), "{stdout}");
 }
 
+/// The event-place tally reads machine.toml. A dry pass launches no ticket
+/// session, so the tally is what says the parse error.
+#[test]
+fn the_event_place_tally_heads_every_line_of_a_machine_toml_error() {
+    let world = World::new("headedtally");
+    assert!(world.drive(&[]).status.success());
+    world.wait_for_results(3);
+    std::fs::write(world.root.join("config/machine.toml"), "not toml [").expect("machine.toml");
+    let out = world.drive(&["--dry-run"]);
+    let stderr = text(&out.stderr);
+    assert!(out.status.success(), "{}\n{stderr}", text(&out.stdout));
+    let message: Vec<&str> = stderr
+        .lines()
+        .skip_while(|line| !line.contains("machine.toml"))
+        .collect();
+    assert!(message.len() >= 2, "{stderr}");
+    assert!(stderr.contains("not toml ["), "{stderr}");
+    for line in stderr.lines() {
+        assert!(line.starts_with("greenlift: "), "{line:?} in {stderr}");
+    }
+}
+
+#[test]
+fn the_queue_heads_every_line_of_an_unreadable_want_warning() {
+    let mut world = World::new("headedqueue");
+    world.state = world.root.join("st\nate");
+    std::fs::create_dir_all(world.state.join("programme-wants")).expect("dir");
+    std::fs::write(world.state.join("programme-wants/x-broken.json"), "{").expect("record");
+    let out = world.drive(&["--dry-run"]);
+    let stderr = text(&out.stderr);
+    assert!(out.status.success(), "{}\n{stderr}", text(&out.stdout));
+    let lines: Vec<&str> = stderr.lines().collect();
+    let at = lines
+        .iter()
+        .position(|line| line.contains("unreadable want record"))
+        .unwrap_or_else(|| panic!("no warning in {stderr}"));
+    // The path's newline splits the warning before and after that line.
+    assert!(at > 0 && at + 1 < lines.len(), "{stderr}");
+    for line in &lines[at - 1..=at + 1] {
+        assert!(
+            line.starts_with("greenlift: warning: "),
+            "{line:?} in {stderr}"
+        );
+    }
+}
+
 #[test]
 fn done_runs_leave_the_judgement_allowance_and_ended_runs_go_first() {
     let world = World::new("kinds");
