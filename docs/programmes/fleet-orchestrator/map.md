@@ -85,6 +85,8 @@ actor.
 
 2026-12-31: folded rosy-fennel (greenlift PR #1852, merged as 4cae36825c; the ticket on origin/main reads closed). `features/stop-a-running-command.md` now says which reads are guarded (`stranded`'s opening fetch, board read, probe commands and the wait for a pull request's checks are killed at once) and that a session probe and its process group are killed at once while the rest of its session gets SIGTERM on Linux and macOS, survivors killed 500 ms after the stop. Its leftovers: none. Nothing in Not yet specified or Out of scope changed.
 
+2026-12-31: folded sour-snail (greenlift PR #1853, merged as 9bb142b2c8; the ticket on origin/main reads closed). `programme stranded` and `programme reclaim` keep their own exit status when stderr is closed: their notes print through a closed-stderr-safe say, not `eprintln!`, and the closed-stderr tests of `stranded` pass. Filed from its leftovers, afk: [shy-walrus](shy-walrus-tick-path-and-stranded-spawn-eprintln-calls-pani.md) (the tick path and `stranded/spawn.rs` still have `eprintln!` lines that panic on a closed stderr; it skips the lines the open [bright-fiord](bright-fiord-programme-crate-eprintln-calls-left-panic-on-a-c.md) and [lush-monk](lush-monk-launch-lines-before-a-claim-release-survive-a-cl.md) already own) and [ruddy-pirate](ruddy-pirate-feature-file-states-stranded-and-reclaim-keep-ex.md) (no `features/` file states the closed-stderr exit status of stranded and reclaim; low) and [tame-kite](tame-kite-size-tree-gate-warned-on-the-closed-stderr-push.md) (the `pre-push-greenspotter-size-tree` gate warned on its push, warn-only, and its cause was not read). The `greensummit/main-tests` check on 9bb142b2c8 is past the Destination and reuses the open follow-up [cuddly-frog](../follow-ups/cuddly-frog-confirm-greensummit-main-tests-on-greenlift-main.md), listed under Out of scope. Nothing in Not yet specified changed. Its worktree `relais-wt-sour-snail` is the drive's reap, not a fold step.
+
 ## Not yet specified`
     until homelab agents-many-nodes an-t41 and homelab-offload t02 and t16
     landed; on 2026-12-17 the session path was charted as t55 to t58 (see
@@ -468,6 +470,7 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   #1776): the `greensummit/main-tests` status on main at 1ac4ce4b69 is repo CI
   housekeeping, not drive work. Filed as relais follow-up
   [cuddly-frog](../follow-ups/cuddly-frog-confirm-greensummit-main-tests-on-greenlift-main.md).
+- Past the Destination, found by sour-snail's closure (closed, greenlift PR #1853): the `greensummit/main-tests` status on main at 9bb142b2c8 is repo CI housekeeping, not drive work. It is the same check as the open follow-up [cuddly-frog](../follow-ups/cuddly-frog-confirm-greensummit-main-tests-on-greenlift-main.md), which is not refiled here.
 - Past the Destination, found by chalky-cactus's closure (closed, greenlift PR
   #1741): the warn-only `greenspotter-size-tree` gate on the root-resume change
   is repo code-size housekeeping, not drive work. Filed as relais follow-up
