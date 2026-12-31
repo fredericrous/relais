@@ -64,6 +64,8 @@ The last three are the same defect in the same file; the ticket names only the f
 
 - 2026-12-31 — relais run `run-663ef173480a6-cefd` ended `cancelled` (worker wall time, `timed_out_verify_queued`); its candidate is committed here. Attempt 1 failed `plugin-test` on `closing_the_terminal_ends_the_viewer_within_a_second` (`programme_graph_tty.rs:320`), a test this patch does not touch. Because that run did not end accepted, the ticket is held: no pull request and no merge.
 
+- 2026-12-31 — relaunched: the hold on the cancelled run is lifted, the branch rebased onto main (which now escapes control characters in a note head, `inland-nest`), and the checks re-run on the new base: `cargo test -p greenlift --bins programme::` 562 passed, `--test it programme_cli` 68 passed, clippy `-D warnings` and fmt clean.
+
 ## Verification
 - Phase 1: unit, `skipped_map` with a two-line probe stderr and a two-line listing cause → every returned line starts `greenlift: reap p: ` → observed: `cargo test -p greenlift --bins programme::reap`, 24 passed
 - Phase 1: the built binary, `programme reap p --dir` on a path holding a newline → the map does not load, exit 1, at least two stderr lines, every one starting `greenlift: reap p: ` (the test fails before the change) → observed: passes (exit 1, both lines headed); with the load-error print put back to one `say`, it fails on the bare second line `such is not a programme directory: …`
