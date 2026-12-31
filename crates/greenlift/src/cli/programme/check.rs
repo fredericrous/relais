@@ -404,9 +404,10 @@ pub(super) fn load_listed(
 }
 
 /// Names each of `notes` on stderr, every line of it headed `greenlift: `.
+#[deny(clippy::print_stderr)]
 pub(super) fn say_notes(notes: &[String]) {
     for line in listed_lines(notes) {
-        eprintln!("{line}");
+        crate::cli::ctx::say(line);
     }
 }
 

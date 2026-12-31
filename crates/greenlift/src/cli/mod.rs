@@ -2638,7 +2638,7 @@ pub(crate) fn main() {
             outcome
         }
         Ok(Err(e)) => {
-            eprintln!("greenlift: {e}");
+            ctx::say(format_args!("greenlift: {e}"));
             if channel.is_some() {
                 announce_unstarted(e.outcome(), Some(&e));
             }

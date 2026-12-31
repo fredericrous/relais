@@ -15,7 +15,7 @@
 //! capacity source.
 
 use std::collections::BTreeMap;
-use std::io;
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -226,6 +226,7 @@ impl Footprints {
 /// that finds it unseen. A file that does not parse is moved aside to
 /// `footprints.json.corrupt` first; one a newer greenlift wrote is never
 /// overwritten.
+#[deny(clippy::print_stderr)]
 pub fn record(
     state_dir: &Path,
     repo_key: &str,
@@ -257,11 +258,13 @@ pub fn record(
         Err(ReadError::Corrupt(why)) => {
             let aside = path(state_dir).with_extension("json.corrupt");
             std::fs::rename(path(state_dir), &aside)?;
-            eprintln!(
+            // Not `eprintln!`: it panics when stderr is closed.
+            let line = format!(
                 "greenlift: {} did not parse ({why}); moved to {}",
                 path(state_dir).display(),
                 aside.display()
             );
+            let _ = writeln!(io::stderr(), "{line}"); // stderr closed: nobody to tell
             Footprints::default()
         }
         Err(error) => return Err(io::Error::other(error)),

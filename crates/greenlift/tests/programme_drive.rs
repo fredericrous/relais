@@ -3264,6 +3264,20 @@ impl World {
         sweep_script: &Path,
         envs: &[(&str, &str)],
     ) -> Held {
+        let command = self.hanging(args, pattern, own, sweep_script, envs);
+        self.await_hang(command, pattern)
+    }
+
+    /// The command [`World::held_under`] starts, its output in files under
+    /// `out`, for a test that redirects a stream before it starts.
+    fn hanging(
+        &self,
+        args: &[&str],
+        pattern: &str,
+        own: Option<(&str, &str)>,
+        sweep_script: &Path,
+        envs: &[(&str, &str)],
+    ) -> Command {
         use std::os::unix::process::CommandExt;
         let real = std::env::split_paths(&std::env::var_os("PATH").expect("PATH"))
             .map(|dir| dir.join("git"))
@@ -3293,6 +3307,12 @@ impl World {
                 Ok(())
             });
         }
+        command
+    }
+
+    /// Starts `command` and waits for a `git` to hang. A run that ends first
+    /// fails the test with its status.
+    fn await_hang(&self, mut command: Command, pattern: &str) -> Held {
         let mut held = Held {
             child: command.spawn().expect("greenlift runs"),
             out: self.out.clone(),
@@ -6589,6 +6609,111 @@ fn a_sigint_while_a_hand_run_reap_lists_the_maps_is_no_failure() {
     assert!(!said.contains("git stopped in"), "{said}");
     assert!(!said.contains("greenlift: reap p"), "{said}");
     assert!(!said.contains("beta"), "{said}");
+}
+
+/// A stderr whose reader has gone: every write to it fails with `EPIPE`.
+fn closed_pipe() -> Stdio {
+    let (reader, writer) = std::io::pipe().expect("pipe");
+    drop(reader);
+    writer.into()
+}
+
+/// [`closed_t9`] with t1 edited long ago and origin ahead, so that a reap of
+/// `p` notes the local work it set aside before it reads or fetches anything.
+fn closed_t9_set_aside(tag: &str) -> World {
+    let world = closed_t9(tag);
+    let repo = world.repo();
+    let ahead = ticket("open", "", "Five, on origin only");
+    std::fs::write(world.map_dir().join("t5.md"), ahead).expect("ticket");
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "t5"]);
+    git(&repo, &["push", "-q", "origin", "main"]);
+    git(&repo, &["reset", "-q", "--hard", "HEAD~1"]);
+    let edited = world.map_dir().join("t1.md");
+    std::fs::write(&edited, ticket("open", "", "One, edited")).expect("edit");
+    let long_ago = std::time::UNIX_EPOCH + Duration::from_secs(946_684_800);
+    std::fs::File::options()
+        .write(true)
+        .open(&edited)
+        .and_then(|file| file.set_modified(long_ago))
+        .expect("mtime");
+    world
+}
+
+/// The reader of a hand-run reap's stderr goes away (`2>&1 | head`): a note
+/// is lost, and the signal still decides the exit status.
+fn a_signalled_reap_with_a_closed_stderr_exits(signal: libc::c_int, code: i32) {
+    let world = closed_t9_set_aside(&format!("reap-epipe-{signal}"));
+    world.ticket_worktree("t9");
+    let dir = world.map_dir();
+    let lock = dir.join("map.md");
+    let mut command = world.hanging(
+        &["reap", "p", "--dir", dir.to_str().expect("utf8")],
+        "",
+        Some(("fetch origin", lock.to_str().expect("utf8"))),
+        &world.root.join("no-sweep.py"),
+        &[],
+    );
+    command.stderr(closed_pipe());
+    let mut held = world.await_hang(command, "fetch origin");
+    let said = cut_by(&mut held, signal, code);
+    assert!(
+        said.contains("kept prog/p/t9: deferred to the next pass"),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_sigint_to_a_hand_run_reap_with_a_closed_stderr_exits_130() {
+    a_signalled_reap_with_a_closed_stderr_exits(libc::SIGINT, 130);
+}
+
+#[test]
+fn a_sigterm_to_a_hand_run_reap_with_a_closed_stderr_exits_143() {
+    a_signalled_reap_with_a_closed_stderr_exits(libc::SIGTERM, 143);
+}
+
+/// Unsignalled, a closed stderr changes neither the status nor the report:
+/// a note on the way, a map that does not load, and a usage error.
+#[test]
+fn a_hand_run_reap_with_a_closed_stderr_exits_as_with_it_open() {
+    let world = closed_t9_set_aside("reap-epipe");
+    world.ticket_worktree("t9");
+    let dir = world.map_dir();
+    let dir = dir.to_str().expect("utf8");
+    let missing = world.repo().join("docs/programmes/nope");
+    let missing = missing.to_str().expect("utf8");
+    let cases = [
+        (["reap", "p", "--dir", dir], "1", 0, "local work older than"),
+        (["reap", "nope", "--dir", missing], "1", 1, "reap nope: "),
+        (
+            ["reap", "p", "--dir", dir],
+            "plenty",
+            2,
+            "GREENLIFT_DISK_FLOOR_GIB",
+        ),
+    ];
+    for (args, floor, code, line) in cases {
+        let command = || {
+            let mut command = world.command(&args);
+            command
+                .env("HOME", &world.root)
+                .env("GREENLIFT_DISK_FLOOR_GIB", floor);
+            command
+        };
+        // The first run may remove the worktree: compare the ones after it.
+        command().output().expect("greenlift runs");
+        let open = command().output().expect("greenlift runs");
+        let stderr = text(&open.stderr);
+        assert_eq!(open.status.code(), Some(code), "{stderr}");
+        assert!(stderr.contains(line), "{stderr}");
+        let closed = command()
+            .stderr(closed_pipe())
+            .output()
+            .expect("greenlift runs");
+        assert_eq!(closed.status.code(), Some(code), "{args:?}");
+        assert_eq!(text(&closed.stdout), text(&open.stdout), "{args:?}");
+    }
 }
 
 /// A hand-run `reap` of `world` held in `git worktree remove`, in a process

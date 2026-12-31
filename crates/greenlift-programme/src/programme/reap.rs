@@ -15,6 +15,7 @@
 
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
@@ -717,6 +718,7 @@ fn remove(request: &Request<'_>, runner: &dyn Runner, wt: &Worktree, bytes: u64)
     remove_recorded(&who, runner, wt, bytes)
 }
 
+#[deny(clippy::print_stderr)]
 pub(crate) fn remove_recorded(
     request: &Removal<'_>,
     runner: &dyn Runner,
@@ -755,10 +757,12 @@ pub(crate) fn remove_recorded(
     let cleared = || {
         let line = json!({"path": path, "cleared": true, "time": now_secs()});
         if let Err(cause) = append(&removing, &line) {
-            eprintln!(
+            // Not `eprintln!`: it panics when stderr is closed.
+            let line = format!(
                 "greenlift: reap: could not clear the attempt on {}: {cause}",
                 path.display()
             );
+            let _ = writeln!(std::io::stderr(), "{line}"); // stderr closed: nobody to tell
         }
     };
     // A failed watch-del is ignored, as sweep.py ignores it (it logs only).
