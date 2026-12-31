@@ -409,7 +409,10 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   [kind-camera](kind-camera-run-the-shared-state-conformance-suite-on-the-de.md)
   (closed, greenlift PR #1813; the epoch case passes on the live primary; its
   leftover: [tame-shadow](tame-shadow-fabric-conformance-run-carries-the-epoch-case-af.md)) and
-  [sparse-boot](sparse-boot-time-out-a-real-takeover-claim-on-the-deployed-p.md)),
+  [sparse-boot](sparse-boot-time-out-a-real-takeover-claim-on-the-deployed-p.md)
+  (closed, greenlift PR #1822; a real takeover claim timed out on the deployed
+  primary prints `taken over from` on stderr, in the timeout error's tail only
+  when the claim had printed it itself)),
   [sheer-grove](sheer-grove-the-old-node-says-report-refused-and-lease-lost.md))),
   [steep-quail](steep-quail-an-ended-session-is-folded-once-by-either-tick.md) and
   [icy-deer](icy-deer-one-kill-switch-and-one-spend-ceiling-for-both-t.md)
@@ -638,3 +641,5 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
 2026-12-31: folded level-fork (greenlift PR #1821, merged as c99c44c259; the ticket on origin/main reads closed). On the deployed primary, with a client built from main, a peer with no session on the ticket started a never-ran row naming another node at its next pass, with a parked branch and without one: a failed start releases its lease, so there is no lapse to wait for. No `--steal`; the probe rows were pruned. Filed from its leftovers, afk: [sharp-orchid](sharp-orchid-cut-a-relais-release-that-holds-murky-hearth-s-f.md) (cut a release holding murky-hearth's e8e50fc9a3 and install it on the Mac; v0.129.0 and the installed 0.125.0+fabric.1 lack it, and fluent-ferry installs v0.129.0 only; blocked by fluent-ferry). The level-fork entry under Not yet specified now reads closed with its leftover. Out of scope is unchanged. Its worktree `relais-wt-level-fork` is the drive's reap, not a fold step.
 
 2026-12-31: folded pure-noodle (greenlift PR #1823, merged as 393c3c70ea; the ticket on origin/main reads closed). lofty-bean's one probe lease and one fleet row (`r1/t1` under `probe:lofty-bean`) are gone from the deployed primary in one transaction; the probe beats were already gone, and no other lease or fleet row changed. No leftovers. Nothing in Not yet specified or Out of scope changed.
+
+2026-12-31: folded sparse-boot (greenlift PR #1822, merged as 72da90db21; the ticket on origin/main reads closed). A real takeover claim held at the drive's 300 s wall on the deployed primary printed `taken over from` on stderr in both cases; the timeout error's tail (last three lines, 200 characters) holds it only when the claim had printed it before hanging, so the drive's own line, read back from the row, is the one to read. No `--steal`; the probe rows were pruned, and the `probe-a`/`probe-b` beats it deleted are the ones pure-noodle's Resolution already accounts for. Nothing filed: the session left nothing to file or hold. The sparse-boot entry under Not yet specified now reads closed. Out of scope is unchanged. Its worktree is the drive's reap, not a fold step.
