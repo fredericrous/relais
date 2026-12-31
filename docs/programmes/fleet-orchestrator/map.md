@@ -390,7 +390,8 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   [lofty-bean](lofty-bean-a-failed-takeover-is-checked-on-the-live-primary.md)
   (closed, greenlift PR #1785; on the deployed primary a refused takeover
   launch is started again at the next pass; its leftovers:
-  [pure-noodle](pure-noodle-prune-the-probe-rows-lofty-bean-left-on-the-prim.md),
+  [pure-noodle](pure-noodle-prune-the-probe-rows-lofty-bean-left-on-the-prim.md)
+  (closed, greenlift PR #1823; lofty-bean's probe lease and fleet row are gone from the primary),
   [level-fork](level-fork-a-peer-starts-a-never-ran-row-named-for-another.md)
   (closed, greenlift PR #1821; on the deployed primary a peer with no session
   on the ticket starts a never-ran row naming another node at its next pass;
@@ -635,3 +636,5 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
 2026-12-31: folded jolly-bale (greenlift PR #1820, merged as 4ebb1cac48; the ticket on origin/main reads closed). `FailsToLaunch::cut` in the drive tests is a plain `bool`, set only by its two constructors and read only in `launched`; test-only, no product change. Filed from its leftovers, afk: [pearly-magnet](pearly-magnet-the-full-greenlift-suite-on-main-at-4ebb1cac48-p.md) (the full suite on main at 4ebb1cac48, which the session did not run after the merge; in this map, inside the Destination). The size-tree warning on `migrate` and `actor_denials` reuses the open [avian-hawk](../follow-ups/avian-hawk-size-warnings-on-migrate-and-actor-denials-and-s.md), not filed again. The jolly-bale entry under Not yet specified now reads closed with its leftover. Out of scope is unchanged. Its worktree `relais-wt-jolly-bale` is the drive's reap, not a fold step.
 
 2026-12-31: folded level-fork (greenlift PR #1821, merged as c99c44c259; the ticket on origin/main reads closed). On the deployed primary, with a client built from main, a peer with no session on the ticket started a never-ran row naming another node at its next pass, with a parked branch and without one: a failed start releases its lease, so there is no lapse to wait for. No `--steal`; the probe rows were pruned. Filed from its leftovers, afk: [sharp-orchid](sharp-orchid-cut-a-relais-release-that-holds-murky-hearth-s-f.md) (cut a release holding murky-hearth's e8e50fc9a3 and install it on the Mac; v0.129.0 and the installed 0.125.0+fabric.1 lack it, and fluent-ferry installs v0.129.0 only; blocked by fluent-ferry). The level-fork entry under Not yet specified now reads closed with its leftover. Out of scope is unchanged. Its worktree `relais-wt-level-fork` is the drive's reap, not a fold step.
+
+2026-12-31: folded pure-noodle (greenlift PR #1823, merged as 393c3c70ea; the ticket on origin/main reads closed). lofty-bean's one probe lease and one fleet row (`r1/t1` under `probe:lofty-bean`) are gone from the deployed primary in one transaction; the probe beats were already gone, and no other lease or fleet row changed. No leftovers. Nothing in Not yet specified or Out of scope changed.
