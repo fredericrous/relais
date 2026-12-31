@@ -6303,7 +6303,9 @@ fn a_list_that_cannot_be_written_is_still_said_under_sigint() {
     let mut writer = writer.expect("open");
     // `EPIPE` when SIGINT cut the drive's `open` short: tried again, it opened
     // the plain file.
-    let _ = writer.write_all(b"not json");
+    if let Err(error) = writer.write_all(b"not json") {
+        assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe, "{error}");
+    }
     drop(writer);
     let said = drive.interrupted_exit(Duration::from_secs(10));
     let failure = format!("greenlift: repositories not listed: {}: ", list.display());
