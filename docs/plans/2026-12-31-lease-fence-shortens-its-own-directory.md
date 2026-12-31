@@ -38,7 +38,7 @@ the length comes from the session's own directory.
 ## Findings
 
 The cut keeps the cause's first 100 and last 59 characters. Run under bun with
-this ticket's own worktree path (57 characters) and git's measured
+this ticket's own worktree path (58 characters) and git's measured
 dubious-ownership stderr, the line reads
 `… git failed in /Users/…/relais-wt-viral-tavern: exit 1…/Users/…/relais-wt-viral-tavern'; …`:
 `detected dubious ownership` is gone, both with git's hint lines and with the
@@ -99,7 +99,7 @@ loses the reason.
 
 - Phase 1, tests: `make plugin` passes; the long-`cwd` cases fail against the old
   hook (the sibling and `/` cases guard against over-rewriting and pass on both).
-- Phase 1, input: exit 1, `cwd` = D (this ticket's 57-character worktree path),
+- Phase 1, input: exit 1, `cwd` = D (this ticket's 58-character worktree path),
   stderr `greenlift: native lease-fence: git failed in D: exited 128: fatal: detected dubious ownership in repository at 'D'`,
   then the lines `To add an exception for this directory, call:` and
   `git config --global --add safe.directory D` → expected `detected dubious ownership` in
@@ -115,5 +115,11 @@ loses the reason.
 
 Shipped in one phase. The cap and its split are unchanged; a long path still
 shortens git's `safe.directory` command in the line.
+
+## Implementation review
+
+- implementation-review: approve-with-changes (98k, 63 s): test flag and `q` split and renamed, plan recorded; `exit` wording deliberate.
+- implementation-review delta: approve-with-changes (33k, 30 s): path length 58, fixed here.
+- backend: approve, no finding (66k, 65 s). lang:typescript: approve, no finding (44k, 16 s).
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:typescript,tui,unix body-sha=2f37659f11dd -->
