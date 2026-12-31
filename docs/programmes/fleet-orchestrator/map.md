@@ -395,7 +395,10 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   [shrewd-spruce](shrewd-spruce-a-timed-out-takeover-claim-still-names-the-node.md)
   (closed, greenlift PR #1766; a timed-out takeover claim reads the row back
   and names the node and session it took from; its leftovers:
-  [sinewy-tavern](sinewy-tavern-a-claim-killed-between-its-grant-and-the-clear-k.md),
+  [sinewy-tavern](sinewy-tavern-a-claim-killed-between-its-grant-and-the-clear-k.md)
+  (closed, greenlift PR #1817; a drive finishes the clear under a lost grant, and
+  its leftover: [mystic-rabbit](mystic-rabbit-a-timed-out-takeover-whose-row-cannot-be-read-ba.md),
+  the row that cannot be read back still releases),
   [kind-camera](kind-camera-run-the-shared-state-conformance-suite-on-the-de.md)
   (closed, greenlift PR #1813; the epoch case passes on the live primary; its
   leftover: [tame-shadow](tame-shadow-fabric-conformance-run-carries-the-epoch-case-af.md)) and
@@ -620,3 +623,5 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
 2026-12-31: folded shy-rocket (greenlift PR #1789, merged as e2a87e3b41; the ticket on origin/main reads closed). `frontier_heads_every_line_of_its_origin_view_note` in `crates/greenlift/tests/programme_claims.rs` drives the built binary on an emptied origin tree, so every line of the origin-view note in `resolve_dir` keeps the `greenlift: ` prefix; PR #1794 (merged as fd5bf2df36) drops the test's assertion of git's exit status, which is 1 on Apple git. Filed nothing: the one leftover, closing follow-up [long-flame](../follow-ups/long-flame-repair-red-main-test-macos-15-intel-since-e2a87e.md), is already open and carries that step. Its worktree `relais-wt-shy-rocket` is the drive's reap, not a fold step. Nothing in Not yet specified or Out of scope changed.
 
 2026-12-31: folded famed-bone (greenlift PR #1808, merged as 16958099d3; the ticket on origin/main reads closed). A test runs a hand `programme reap` inside `git worktree remove`, sends SIGINT twice and asserts that the process dies of SIGINT within 10 s with the worktree left in place; it fails with the handler's re-raise removed. No product change. Filed nothing: both leftovers are already open in follow-ups, [eerie-magpie](../follow-ups/eerie-magpie-greenlift-make-check-lint-tools-pins-greenspotte.md) (greenspotter 0.25.0 installed on the Mac against the 0.24.0 pin) and [avian-hawk](../follow-ups/avian-hawk-size-warnings-on-migrate-and-actor-denials-and-s.md) (the size-tree warnings on migrate and actor_denials), reused rather than filed again. Nothing in Not yet specified or Out of scope changed. Its worktree `relais-wt-famed-bone-signal` is the drive's reap, not a fold step.
+
+2026-12-31: folded sinewy-tavern (greenlift PR #1817, merged as 5f10b876f2; the ticket on origin/main reads closed). A takeover claim killed after its grant and before its clear no longer leaves a row no node can take over: the drive finishes the clear under that grant (`taken over from <node> (<session>)`), or keeps its hold so it lapses, and a claim whose own clear fails keeps its hold too. Filed from its leftovers, afk: [mystic-rabbit](mystic-rabbit-a-timed-out-takeover-whose-row-cannot-be-read-ba.md) (a timed-out takeover whose row cannot be read back still releases, the `holds-until:` in `drive/fleet.rs`; the rust reviewer rated it high). The sinewy-tavern entry under Not yet specified now reads closed with its leftover. Out of scope is unchanged. Its worktree `relais-wt-sinewy-tavern` is the drive's reap, not a fold step.
