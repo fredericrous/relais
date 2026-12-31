@@ -31,8 +31,8 @@ A test through the binary with a multi-line text from each helper reads the prin
 is committed on this branch.
 
 Checked by hand on that candidate, all passing: `cargo fmt --all --check`;
-`cargo test -p greenlift` for `--test programme_capacity` (30),
-`--test programme_drive` (120) and `--bin greenlift -- programme::` (529);
+`cargo test -p greenlift` for `--test programme_capacity` (34),
+`--test programme_drive` (122) and `--bin greenlift -- programme::` (531);
 `cargo clippy -p greenlift --all-targets -- -D warnings`.
 
 Not done: the full `cargo test`, `make lint-windows`, implementation-review and
