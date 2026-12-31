@@ -4811,6 +4811,237 @@ mod tests {
         assert_eq!(greenlift.0.into_inner(), BTreeSet::from(expected));
     }
 
+    /// How a [`FailsToLaunch`] launch fails.
+    #[derive(Debug, Clone, Copy)]
+    enum LaunchFault {
+        /// It exits with this code, saying `boom`.
+        Exits(i32),
+        /// It reaches its wall.
+        TimesOut,
+    }
+
+    /// A greenlift whose every `launch` fails as its fault says; it counts
+    /// them.
+    struct FailsToLaunch {
+        launches: Cell<usize>,
+        fault: LaunchFault,
+        /// A signal arrives once a launch has run.
+        cut: Cell<bool>,
+    }
+
+    thread_local! {
+        /// The signal a [`FailsToLaunch`] sends once its launch ran.
+        static CUT: Cell<bool> = const { Cell::new(false) };
+    }
+
+    fn signalled() -> bool {
+        CUT.with(Cell::get)
+    }
+
+    impl FailsToLaunch {
+        fn failing(fault: LaunchFault) -> Self {
+            Self {
+                launches: Cell::new(0),
+                fault,
+                cut: Cell::new(false),
+            }
+        }
+
+        /// The same, with a signal arriving once each launch has run.
+        fn cut_after_launch(fault: LaunchFault) -> Self {
+            Self {
+                cut: Cell::new(true),
+                ..Self::failing(fault)
+            }
+        }
+
+        fn launched(&self) {
+            self.launches.set(self.launches.get() + 1);
+            if self.cut.get() {
+                CUT.with(|signal| signal.set(true));
+            }
+        }
+    }
+
+    impl Greenlift for FailsToLaunch {
+        fn run(&self, args: &[String]) -> std::io::Result<Ran> {
+            let name = args[1].as_str();
+            let stdout = match name {
+                "capacity" => capacity_answer(5),
+                "launches" | "frontier" => "[]".to_string(),
+                _ => String::new(),
+            };
+            let launch = name == "launch";
+            if launch {
+                self.launched();
+            }
+            Ok(Ran {
+                code: match self.fault {
+                    LaunchFault::Exits(code) if launch => code,
+                    LaunchFault::Exits(_) | LaunchFault::TimesOut => 0,
+                },
+                stdout,
+                stderr: if launch {
+                    "boom\n".to_string()
+                } else {
+                    String::new()
+                },
+            })
+        }
+
+        fn run_within(&self, args: &[String], wall: Duration) -> std::io::Result<Ran> {
+            let launch = args.get(1).map(String::as_str) == Some("launch");
+            if launch && matches!(self.fault, LaunchFault::TimesOut) {
+                self.launched();
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    timed_out_text(wall, "still reading", &GroupKill::Killed),
+                ));
+            }
+            self.run(args)
+        }
+    }
+
+    /// Runs `passes` passes whose one ready ticket `t1` fails every launch
+    /// as `greenlift` does, carrying `events.json` from one to the next.
+    /// Returns the store, each pass's lines and the `ticket_bounced` pages.
+    fn failing_passes(
+        greenlift: &FailsToLaunch,
+        passes: usize,
+    ) -> (Store, Vec<Vec<String>>, Vec<serde_json::Value>) {
+        let state = greenlift_core::test_support::short_temp_dir("failed-launch-cap");
+        let mut store = Store::default();
+        let mut said = Vec::new();
+        for pass_number in 0..passes {
+            let mut report = Report::default();
+            CUT.with(|signal| signal.set(false));
+            on_pass(
+                greenlift,
+                PassMode::Live,
+                (state.join("own"), state.to_path_buf()),
+                &mut report,
+                |pass: &mut Pass<'_>| {
+                    pass.interrupted = &signalled;
+                    pass.events = std::mem::take(&mut store);
+                    pass.store_path = state.join("events.json");
+                    pass.pass_session = format!("pass-{pass_number}");
+                    pass.read_launches()?;
+                    pass.read_frontier()?;
+                    pass.open.insert("t1".to_string());
+                    pass.ready = vec!["t1".to_string()];
+                    pass.page_bounced();
+                    pass.drop_bounced();
+                    let started = start_ready(pass);
+                    store = std::mem::take(&mut pass.events);
+                    started
+                },
+            )
+            .expect("the pass runs");
+            said.push(report.lines.iter().map(ToString::to_string).collect());
+        }
+        let pages = std::fs::read_to_string(orchestrator::events_path(&state))
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .filter(|event| event["kind"] == "ticket_bounced")
+            .collect();
+        (store, said, pages)
+    }
+
+    #[test]
+    fn a_launch_that_always_fails_is_tried_hold_cap_times_then_bounced() {
+        let greenlift = FailsToLaunch::failing(LaunchFault::Exits(1));
+        let (store, said, pages) = failing_passes(&greenlift, drive::HOLD_CAP + 2);
+        assert_eq!(greenlift.launches.get(), drive::HOLD_CAP, "{said:?}");
+        assert!(store.bounced("t1"));
+        let reasons: Vec<&str> = store.holds["t1"]
+            .counted()
+            .map(|record| record.reason.as_str())
+            .collect();
+        assert_eq!(reasons, ["launch failed: boom"; drive::HOLD_CAP]);
+        let bounced = said[drive::HOLD_CAP].join("\n");
+        assert!(bounced.contains("t1 bounced (held 3 times)"), "{bounced}");
+        assert!(!bounced.contains("failed t1"), "{bounced}");
+        // Paged once, on the pass after the cap, naming every failed launch.
+        assert_eq!(pages.len(), 1, "{pages:?}");
+        let holds = pages[0]["holds"].as_array().expect("holds");
+        assert_eq!(holds.len(), drive::HOLD_CAP);
+        assert!(holds
+            .iter()
+            .all(|hold| hold["reason"] == "launch failed: boom"));
+        let rearm = pages[0]["rearm"].as_str().unwrap_or_default();
+        assert!(rearm.contains("rearm p --held --ticket t1"), "{rearm}");
+    }
+
+    #[test]
+    fn the_launch_bound_is_the_hold_cap_and_a_pass_counts_once() {
+        // One pass short of the cap, the ticket is still tried.
+        let greenlift = FailsToLaunch::failing(LaunchFault::Exits(1));
+        let (store, _, pages) = failing_passes(&greenlift, drive::HOLD_CAP - 1);
+        assert_eq!(greenlift.launches.get(), drive::HOLD_CAP - 1);
+        assert!(!store.bounced("t1") && pages.is_empty());
+        assert_eq!(store.counted_holds("t1"), drive::HOLD_CAP - 1);
+        // Two failures in one pass add one hold.
+        let state = greenlift_core::test_support::short_temp_dir("failed-launch-once");
+        let mut report = Report::default();
+        on_pass(
+            &greenlift,
+            PassMode::Live,
+            (state.join("own"), state.to_path_buf()),
+            &mut report,
+            |pass: &mut Pass<'_>| {
+                pass.store_path = state.join("events.json");
+                pass.note_failed_launch("t1", "boom");
+                pass.note_failed_launch("t1", "boom again");
+                assert_eq!(pass.events.counted_holds("t1"), 1);
+                Ok(())
+            },
+        )
+        .expect("the pass runs");
+    }
+
+    #[test]
+    fn a_timed_out_launch_that_released_its_claim_counts() {
+        let greenlift = FailsToLaunch::failing(LaunchFault::TimesOut);
+        let (store, said, _) = failing_passes(&greenlift, 1);
+        assert_eq!(greenlift.launches.get(), 1, "{said:?}");
+        let reasons: Vec<&str> = store.holds["t1"]
+            .counted()
+            .map(|record| record.reason.as_str())
+            .collect();
+        assert_eq!(reasons.len(), 1, "{said:?}");
+        assert!(
+            reasons[0].starts_with("launch failed: launch timed out"),
+            "{reasons:?}"
+        );
+    }
+
+    #[test]
+    fn a_refused_or_interrupted_launch_counts_nothing() {
+        for code in [3, 6, 8, 129, 130, 143, -1] {
+            let greenlift = FailsToLaunch::failing(LaunchFault::Exits(code));
+            let (store, said, _) = failing_passes(&greenlift, drive::HOLD_CAP + 1);
+            assert_eq!(
+                greenlift.launches.get(),
+                drive::HOLD_CAP + 1,
+                "{code}: {said:?}"
+            );
+            assert_eq!(store.counted_holds("t1"), 0, "{code}");
+        }
+        // A signal that arrives once the launch ran counts no failure, on the
+        // exit path and on the timed-out one.
+        for fault in [LaunchFault::Exits(1), LaunchFault::TimesOut] {
+            let greenlift = FailsToLaunch::cut_after_launch(fault);
+            let (store, said, _) = failing_passes(&greenlift, drive::HOLD_CAP + 1);
+            assert_eq!(
+                greenlift.launches.get(),
+                drive::HOLD_CAP + 1,
+                "{fault:?}: {said:?}"
+            );
+            assert_eq!(store.counted_holds("t1"), 0, "{fault:?}");
+        }
+    }
+
     /// A greenlift whose every probe a signal cuts; it counts them.
     struct Cut(Cell<usize>);
 

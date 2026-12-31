@@ -1,11 +1,14 @@
 //! Why a ticket is held, and how often: the reason's class, and the holds
-//! `events.json` records per ticket. The third counted hold bounces the
-//! ticket: nothing relaunches it until the person rearms it.
+//! `events.json` records per ticket, a failed launch included. The third
+//! counted hold bounces the ticket: nothing relaunches it until the person
+//! rearms it.
 
 use super::{hold_class, names_preview, HoldClass, Store};
 use serde::{Deserialize, Serialize};
 
-/// The counted holds that bounce a ticket.
+/// The counted holds that bounce a ticket: its sessions' holds and its drive
+/// launches that failed to start add to one count, so this is also how many
+/// passes a launch that always fails is tried.
 pub const HOLD_CAP: usize = 3;
 
 /// The most characters a recorded reason keeps.
