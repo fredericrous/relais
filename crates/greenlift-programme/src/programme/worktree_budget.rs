@@ -353,7 +353,7 @@ pub fn in_flight(launches: &Path, repo_key: &str, now: i64) -> io::Result<usize>
     for one in found.records.into_iter().filter(|one| !one.cluster) {
         let key = (one.repo_key.clone(), one.slug.clone(), one.ticket.clone());
         match newest.get(&key) {
-            Some(kept) if kept.launched_at >= one.launched_at => {}
+            Some(kept) if kept.launch_order() >= one.launch_order() => {}
             _ => {
                 newest.insert(key, one);
             }
@@ -644,6 +644,7 @@ mod tests {
             started: None,
             launcher_pid: None,
             launched_at: at,
+            launched_at_ms: None,
             actor: false,
             resume: None,
             heartbeat: None,
@@ -652,6 +653,30 @@ mod tests {
             charged: Vec::new(),
             by_tick: false,
         }
+    }
+
+    #[test]
+    fn in_flight_reads_the_newer_of_two_launches_of_one_second() {
+        let dir = greenlift_core::test_support::short_temp_dir("footprints-second");
+        let launches: &Path = &dir;
+        let me = std::process::id();
+        let now = chrono::Utc::now().timestamp();
+        // The older launch holds the smaller session id, and it is over.
+        let over = "0a000000-0000-4000-8000-000000000001";
+        let mut older = launch("a", "t1", over, Some(me), now);
+        older.launched_at_ms = Some(now * 1000 + 120);
+        let running = "f3000000-0000-4000-8000-000000000002";
+        let mut newer = launch("a", "t1", running, Some(me), now);
+        newer.launched_at_ms = Some(now * 1000 + 870);
+        for one in [&older, &newer] {
+            record::write(launches, one).expect("write");
+        }
+        std::fs::write(
+            record::result_path(launches, over),
+            r#"{"type":"result","result":"HELD wait"}"#,
+        )
+        .expect("result");
+        assert_eq!(in_flight(launches, "k", now).expect("read"), 1);
     }
 
     #[test]

@@ -234,6 +234,7 @@ mod tests {
             started: None,
             launcher_pid: None,
             launched_at: 0,
+            launched_at_ms: None,
             actor: false,
             resume: None,
             heartbeat: None,

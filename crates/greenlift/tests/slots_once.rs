@@ -476,6 +476,7 @@ fn once_counts_a_running_session_with_no_claim_beside_an_unreadable_record() {
             started: None,
             launcher_pid: None,
             launched_at: i64::try_from(now).expect("fits"),
+            launched_at_ms: None,
             actor: false,
             resume: None,
             heartbeat: None,

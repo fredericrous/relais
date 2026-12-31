@@ -1144,6 +1144,7 @@ mod tests {
             started: None,
             launcher_pid: None,
             launched_at,
+            launched_at_ms: None,
             actor: false,
             resume: None,
             heartbeat: None,
@@ -1214,6 +1215,22 @@ mod tests {
                 launched_at: 400
             }
         );
+    }
+
+    #[test]
+    fn of_two_launches_of_one_second_the_later_millisecond_wins() {
+        let dir = greenlift_core::test_support::temp_dir("herdr-second");
+        // The older launch holds the greater session id, and it is dead.
+        let mut older = record_for("z-older", "t", 500);
+        older.launched_at_ms = Some(500_120);
+        older.pid = Some(2_000_000_000);
+        write_record(&dir, &older);
+        let mut newer = record_for("a-newer", "t", 500);
+        newer.launched_at_ms = Some(500_870);
+        newer.pid = Some(std::process::id());
+        write_record(&dir, &newer);
+        let found = sessions_from_records(&dir, 1_000);
+        assert!(!found[&key("t")].dead);
     }
 
     #[test]

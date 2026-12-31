@@ -257,6 +257,15 @@ fn now_unix() -> i64 {
         .unwrap_or(0) // only a clock before 1970 lands here; ages then clamp to 0 rather than fail a read-only listing
 }
 
+/// [`now_unix`] in milliseconds, for a launch record.
+fn now_unix_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
+        .unwrap_or(0) // as in `now_unix`
+}
+
 /// The claim store the read-only views look in, or `None` when there is no
 /// state directory.
 fn view_store() -> Option<claim::Store> {

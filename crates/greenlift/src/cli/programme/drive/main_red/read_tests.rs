@@ -1,13 +1,13 @@
 //! What [`GhMainCi`] remembers and reads at once, against a `/bin/sh` shim
 //! in place of `gh`.
 
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime};
 
+use greenlift_core::test_support::shell_script;
 use greenlift_programme::programme::gitgate::Gate;
 use greenlift_programme::programme::main_ci::{CacheWrites, Verdict};
 
@@ -28,9 +28,10 @@ fn scratch(name: &str) -> PathBuf {
 fn shim(dir: &Path, script: &str) -> PathBuf {
     let path = dir.join("gh");
     let log = dir.join("log");
-    let text = format!("#!/bin/sh\necho \"$2\" >> '{}'\n{script}\n", log.display());
-    std::fs::write(&path, text).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    shell_script(
+        &path,
+        &format!("echo \"$2\" >> '{}'\n{script}", log.display()),
+    );
     path
 }
 

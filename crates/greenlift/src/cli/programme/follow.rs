@@ -497,6 +497,7 @@ mod tests {
             launched_at: std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |elapsed| elapsed.as_secs() as i64),
+            launched_at_ms: None,
             actor: false,
             resume: None,
             heartbeat: None,

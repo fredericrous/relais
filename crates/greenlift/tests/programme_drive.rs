@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use greenlift_core::git::git_command;
 use greenlift_core::procs::LockFile;
-use greenlift_core::test_support::{short_temp_dir, TempDir};
+use greenlift_core::test_support::{shell_script, short_temp_dir, TempDir};
 use greenlift_programme::programme::par::PARALLEL;
 use greenlift_programme::programme::stranded::ledger::{Judged, Ledger};
 use greenlift_programme::programme::stranded::Class;
@@ -27,8 +27,7 @@ const MAP: &str = "+++\nstatus = \"approved\"\napproved = \"2026-12-06\"\n+++\n#
 /// event and answers `DONE none`. With `FAKE_GATE` set, a model run first waits
 /// for that file, so a test decides when the run ends; it gives up, with no
 /// answer, after 60 s or once the scratch directory is gone.
-const FAKE: &str = r#"#!/bin/sh
-if [ -n "$FAKE_SLEEP" ]; then sleep "$FAKE_SLEEP"; fi
+const FAKE: &str = r#"if [ -n "$FAKE_SLEEP" ]; then sleep "$FAKE_SLEEP"; fi
 brief=""
 model=""
 sid=""
@@ -192,8 +191,8 @@ impl World {
         git(&repo, &["fetch", "-q", "origin"]);
         git(&repo, &["remote", "set-head", "origin", "main"]);
         let fake = root.join("bin/claude");
-        std::fs::write(&fake, FAKE).expect("fake");
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        // Primed: a sibling test's forked child may still hold its write handle.
+        shell_script(&fake, FAKE);
         Self {
             out: root.join("fake-out"),
             bin_dir: root.join("bin"),
@@ -268,7 +267,8 @@ impl World {
     fn wait_for_results(&self, count: usize) {
         use greenlift_programme::programme::launch::record;
         let launches = record::launches_dir(&self.state);
-        let deadline = Instant::now() + Duration::from_secs(20);
+        // The bound of the fake's own waits.
+        let deadline = Instant::now() + Duration::from_secs(60);
         loop {
             let done = std::fs::read_dir(&launches)
                 .map(|entries| {
@@ -2589,6 +2589,7 @@ fn seed_ended_sessions(world: &World, slugs: &[&str], count: usize) -> Vec<Strin
                     started: Some("gone".into()),
                     launcher_pid: None,
                     launched_at,
+                    launched_at_ms: None,
                     actor: false,
                     resume: None,
                     heartbeat: None,
@@ -3053,6 +3054,7 @@ fn a_launch_after_the_refused_run_clears_its_release() {
             started: Some("gone".into()),
             launcher_pid: None,
             launched_at: now - 50,
+            launched_at_ms: None,
             actor: false,
             resume: None,
             heartbeat: None,

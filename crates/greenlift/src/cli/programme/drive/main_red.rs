@@ -1457,10 +1457,8 @@ mod tests {
     /// Writes `script` as the `gh` shim of `dir`.
     #[cfg(unix)]
     fn gh_shim(dir: &Path, script: &str) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         let path = dir.join("gh");
-        std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        greenlift_core::test_support::shell_script(&path, script);
         path
     }
 

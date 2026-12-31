@@ -322,7 +322,8 @@ pub fn sessions_from_records(
     now: i64,
 ) -> std::collections::HashMap<(String, String, String), Session> {
     use super::super::launch::record::{self, LaunchRecord};
-    let mut found: std::collections::HashMap<(String, String, String), (Session, String)> =
+    // Each ticket's newest session so far, with the record it came from.
+    let mut found: std::collections::HashMap<(String, String, String), (Session, LaunchRecord)> =
         std::collections::HashMap::new();
     for entry in std::fs::read_dir(launches).into_iter().flatten().flatten() {
         let path = entry.path();
@@ -349,14 +350,18 @@ pub fn sessions_from_records(
             dead,
             launched_at: launch.launched_at,
         };
-        let key = (launch.repo, launch.slug, launch.ticket);
-        // Ties on the launch time go to the greater session id, so the
-        // answer does not depend on the directory's listing order.
-        let newer = found.get(&key).is_none_or(|(older, older_id)| {
-            (session.launched_at, &launch.session) > (older.launched_at, older_id)
-        });
+        let key = (
+            launch.repo.clone(),
+            launch.slug.clone(),
+            launch.ticket.clone(),
+        );
+        // The greatest launch order wins, so the answer does not depend on
+        // the directory's listing order.
+        let newer = found
+            .get(&key)
+            .is_none_or(|(_, older)| launch.launch_order() > older.launch_order());
         if newer {
-            found.insert(key, (session, launch.session));
+            found.insert(key, (session, launch));
         }
     }
     found
