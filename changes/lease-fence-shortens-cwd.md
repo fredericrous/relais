@@ -1,0 +1,1 @@
+- A long `lease not checked` line now keeps git's reason: the session's own directory is written `<cwd>` before the line is cut.

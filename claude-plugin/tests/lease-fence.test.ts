@@ -140,9 +140,9 @@ const rejects = (message: string) => async () => {
 }
 
 // The lines one call logs; the call is expected to run.
-async function linesOf(answer: () => Promise<any>): Promise<string[]> {
+async function linesOf(answer: () => Promise<any>, cwd = CWD): Promise<string[]> {
   const scene = world(answer)
-  expect(await leaseFence().check(scene.fx, CWD)).toBeUndefined()
+  expect(await leaseFence().check(scene.fx, cwd)).toBeUndefined()
   return scene.logs
 }
 
@@ -167,6 +167,52 @@ test('a long repository path cuts the middle and keeps the git line’s end', as
   const [line] = await linesOf(exit(1, stderr))
   expect(line!.endsWith('repository extension found: bogus; the tool call runs, the next one asks again')).toBe(true)
   expect(line!.includes('…')).toBe(true)
+})
+
+// The line logged for git's dubious-ownership refusal of `cwd`, whose hint
+// quotes the path (`q`) when the shell needs it.
+async function dubious(cwd: string, hint: boolean, q = ''): Promise<string> {
+  const rest = `\nTo add an exception for this directory, call:\n\n\tgit config --global --add safe.directory ${q}${cwd}${q}\n`
+  const stderr = `greenlift: native lease-fence: git failed in ${cwd}: exit 128: fatal: detected dubious ownership in repository at '${cwd}'${hint ? rest : '\n'}`
+  const [line] = await linesOf(exit(1, stderr), cwd)
+  return line!
+}
+
+const LONG_CWD = '/Users/someone/Developer/Perso/greenlift-wt-viral-tavern'
+const TAIL = '; the tool call runs, the next one asks again'
+
+test('a long single error line keeps its reason: the session’s directory is written <cwd>', async () => {
+  for (const cwd of [LONG_CWD, `${LONG_CWD}+(2)`]) {
+    expect(await dubious(cwd, false)).toBe(
+      notChecked(`${EXITED} 1: native lease-fence: git failed in <cwd>: exit 128: fatal: detected dubious ownership in repository at '<cwd>'`),
+    )
+  }
+})
+
+test('a hint after it keeps the reason, and the command’s path stays literal', async () => {
+  for (const q of ['', "'"]) {
+    const line = await dubious(LONG_CWD, true, q)
+    expect(line.includes('git failed in <cwd>: exit 128: fatal: detected dubious ownership')).toBe(true)
+    expect(line.endsWith(`${LONG_CWD}${q}${TAIL}`)).toBe(true)
+  }
+  const short = '/w/repo-wt'
+  const long = `greenlift: ${'x'.repeat(200)} git config --global --add safe.directory '${short}'\n`
+  const [line] = await linesOf(exit(1, long), short)
+  expect(line!.endsWith(`safe.directory '${short}'${TAIL}`)).toBe(true)
+})
+
+test('only the whole directory is rewritten, in a cause over the cap', async () => {
+  const pad = 'x'.repeat(200)
+  const logged = async (end: string, cwd = '/w/repo') => (await linesOf(exit(1, `greenlift: ${pad} ${end}\n`), cwd))[0]!
+  expect((await logged('/w/repo/.git/config and "/w/repo"')).endsWith(`<cwd>/.git/config and "<cwd>"${TAIL}`)).toBe(true)
+  for (const other of ['/w/repo-old', '/w/repo+old', '/private/w/repo']) {
+    expect((await logged(other)).endsWith(`${other}${TAIL}`)).toBe(true)
+  }
+  expect((await logged('at /w', '/w')).endsWith(`at /w${TAIL}`)).toBe(true)
+  expect((await logged('at /', '/')).endsWith(`at /${TAIL}`)).toBe(true)
+  expect(await linesOf(exit(1, 'greenlift: git failed in /w/repo\n'), '/w/repo')).toEqual([
+    notChecked(`${EXITED} 1: git failed in /w/repo`),
+  ])
 })
 
 test('an older binary’s usage error names itself with its first line', async () => {

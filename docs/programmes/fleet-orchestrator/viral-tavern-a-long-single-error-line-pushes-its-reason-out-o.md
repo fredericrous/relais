@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -34,3 +34,14 @@ Resolution with the worktree reason.
 A test with a long single error line, which keeps the reason within the 80
 columns and passes, and the fence line still keeps the reason; or a Resolution
 that states the cut stays and why.
+
+## Resolution
+
+gist: a long `lease not checked` line keeps git's reason, since the fence writes the session's own directory as `<cwd>` before the cut.
+
+decided-by: agent (ADR-0080). The cut had to keep the reason: run with this ticket's own worktree
+path, git's dubious-ownership error lost `detected dubious ownership`, even as a single line, so
+the worktree path was no reason to leave it. The 160-character cut is unchanged; only a cause over
+it has the directory rewritten, and a `safe.directory` command keeps its path. Cutting from the
+front would have lost the reason of a long ssh failure. Plan:
+[lease-fence shortens its directory](../../plans/2026-12-31-lease-fence-shortens-its-own-directory.md).
