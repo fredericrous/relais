@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/quaint-nugget-catch-up-failure-line-names-a-missing-worktree-d
 repos: [relais]
 adrs: []
@@ -35,7 +35,9 @@ Today it is `git -C <missing dir> status`, which cannot.
 ## Non-goals
 
 - Pruning the worktree, or moving the branch: the launch still leaves both alone.
-- The other failure lines: they already name the repository.
+- The other failure lines: they already name the repository. Only the reason of the
+  one for a branch that is only behind changes. A file standing at the worktree's
+  path still reads `could not look at …`, with a `next:` that runs.
 
 ## Code review
 
@@ -45,8 +47,8 @@ Today it is `git -C <missing dir> status`, which cannot.
 
 In `Ticket::set_aside`, when a holder cannot be detached:
 
-- nothing stands at its path, or what stands there is not a directory (one that
-  cannot be read is not called gone): the line ends
+- nothing stands at its path (one that cannot be read is not called gone): the
+  line ends
   `next: git -C <repo> worktree list`, which marks that worktree `prunable` (or
   `locked`, if it was locked);
 - otherwise: `next: git -C <worktree> status`, as today.
@@ -96,5 +98,15 @@ Observed on 2026-12-31 (macOS):
 - with it: 14 passed; after the code review's fixes, 16 passed (two new tests);
   clippy and `cargo fmt --check` exit 0;
 - Linux and Windows: not run here.
+
+## Implementation review
+
+- implementation-review: approve-with-changes on the delta, plan wording corrected; test for a gone path added (88k, 35 s; delta 29k).
+- lang:rust: approve on the delta; `NotADirectory` counts as gone (47k, 23 s; delta 14k).
+- backend: approve; a branch only behind names the same reason (53k, 18 s; delta 16k).
+
+## Outcome
+
+Shipped as planned, plus the reason on the behind-only line.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=b5db774b0c5e -->
