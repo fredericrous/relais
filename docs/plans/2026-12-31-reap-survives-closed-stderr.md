@@ -101,6 +101,8 @@ Observed on the final sources (2026-12-31):
   equal to the open-stderr run.
 - `cargo clippy -D warnings` on both crates passes; with `eprintln!` back in
   `say_notes` it fails on `print_stderr`.
+- After the rebase onto `origin/main` (one test-file conflict): the same test
+  command 10 passed (main added one), clippy passes, delta review approve.
 
 ## Outcome
 
