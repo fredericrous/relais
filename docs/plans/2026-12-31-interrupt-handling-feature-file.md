@@ -67,8 +67,8 @@ Rules, as the code stands:
 - The first SIGINT or SIGTERM does not end a command that defers signals: it
   is recorded, and the command stops after its current step. A command that
   stops for the signal exits 130 (SIGINT) or 143 (SIGTERM).
-- A guarded read (`run_read_with_timeout`: the reap's reads and a launch's
-  catch-up calls to the remote) is asked to end (SIGTERM to its process group)
+- A guarded read (`run_read_with_timeout`: the reads of `reap`, `stranded` and
+  the forge client, and a launch's catch-up calls to the remote) is asked to end (SIGTERM to its process group)
   and what still runs is killed 1 s later. The load's fetch is sent SIGTERM
   alone and has 2 s.
 - Any other child that watches the signal is killed at once on the first one,

@@ -31,9 +31,9 @@ code:
 ## Rules
 
 - The first SIGINT or SIGTERM does not end a command that defers signals; a command that stops for it exits 130 (SIGINT) or 143 (SIGTERM).
-- A guarded read is one of the reap's reads or a launch's catch-up calls to the remote: its process group gets SIGTERM first, and what still runs 1 s later is killed.
+- A guarded read is a read that `reap`, `stranded` or the forge client (the drive's included) makes to be ended by a signal, or a launch's catch-up call to the remote: its process group gets SIGTERM first, and what still runs 1 s later is killed.
 - The programme load's fetch gets SIGTERM, sent to `git` alone, and is killed if it still runs 2 s later.
-- Every other child that watches the signal, the programme load's other `git` calls included, gets no SIGTERM and no grace: it is killed at once.
+- Every other child that watches the signal, the programme load's other `git` calls included, gets no SIGTERM and no grace: it is killed at once; what a session probe started gets SIGTERM, and is killed 500 ms later.
 - A child that does not watch the signal is not ended by it.
 - A second signal of the same kind during a guarded read kills the read's group without waiting out the 1 s.
 - A second signal of the same kind with no guarded read supervised and no launch under way ends the process by that signal, even while the load's fetch or another `git` call runs.
