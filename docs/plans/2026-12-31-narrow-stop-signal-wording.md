@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/rosy-fennel-stop-a-running-command-wording-guarded-read-and
 repos: [relais]
 adrs: []
@@ -46,7 +46,8 @@ Facts the new wording states, from the code:
   board read (`stranded/board.rs`) and its probes' own commands (`stranded/probe.rs`) call
   `Runner::run` on `RealProbes`: the signal kills their group at once. The
   forge client a probe opens (`probe.rs`, `Forge::open`) reads through
-  `Runner::read`, so those reads are guarded.
+  `Runner::read`, so those reads are guarded, except `Forge::checks`
+  (`greengate ci wait`), which calls `Runner::run`.
 - A session probe (`run_session_with_timeout`): the cancel sends SIGKILL to the
   probe's own process group (`wait_then_kill`, `OnCancel::Kill`), then
   `kill_session` sends SIGTERM to the other processes of its session and
@@ -74,8 +75,20 @@ The two sentences become:
 
 ## Outcome
 - `greenbelay quiet -- cargo test -p greenlift --test it feature_map`: exit 0, 3 passed.
-- The callers named under Behaviour were read in the source.
+- Read in the source; `read` means SIGTERM then SIGKILL after 1 s, `run` on
+  `RealProbes` means SIGKILL at once:
+  - `read`: `reap.rs:562`, `reap/lossless.rs:619`, `reap/push.rs:186`,
+    `stranded/act.rs:175,181`, `stranded/turn.rs:96`,
+    `stranded/forge.rs:514,528,561,747`, `launch/catch_up.rs:268`.
+  - `run`: `cli/programme/stranded/repository.rs:131` (opening fetch),
+    `stranded/board.rs:126`, `stranded/probe.rs:173,480`,
+    `stranded/forge.rs:921` (checks).
+- Implementation review found the checks wait missing from the Rule; the Rule
+  now excepts it. No code changes, per Non-goals.
 - The Rule says the 500 ms counts from the probe's stop (Codex's medium finding).
+
+## Implementation review
+- implementation-review: approve-with-changes; checks wait excepted, callers recorded, status done. 111k tokens, 50 s.
 
 ## Full reviews (reference)
 - backend, round 1: approve-with-changes; 1 high (probe forge reads are guarded), 1 low (500 ms and platform), both applied. 58k tokens, 84 s.
