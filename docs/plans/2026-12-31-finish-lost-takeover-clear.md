@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/sinewy-tavern-a-claim-killed-between-its-grant-and-the-clear-k
 repos: [relais]
 adrs: []
@@ -59,7 +59,7 @@ homelab` and launches nothing.
 
 ## Behaviour
 
-In `Pass::say_lost_takeover` (`drive/fleet.rs`), when the read-back row is
+In `Pass::settle_lost_takeover` (`drive/fleet.rs`, renamed from `say_lost_takeover` at implementation review), when the read-back row is
 this claim's grant and still names the old session (`LostTakeover::NotCleared`),
 the pass calls the new `tick::finish_takeover` before the pass's release:
 
@@ -71,7 +71,8 @@ the pass calls the new `tick::finish_takeover` before the pass's release:
 - Cleared: the drive says `hold::taken_over_line`, as for a claim that had
   cleared it.
 - Refused: `was not taken over: the row still names <node> (<session>): the
-  clear could not be finished: <error>`, then the `next:` line as before. A
+  clear could not be finished: <error>`, then `next: after the hold lapses,
+  greenlift programme drive <slug>` (the kept hold bars every node until then). A
   refusal is returned inside the call's `Ok`, so it does not mark the primary
   unread.
 - No answer (past the deadline, or `Unreachable`, which marks the primary
@@ -86,7 +87,7 @@ the pass calls the new `tick::finish_takeover` before the pass's release:
 
 ## Phases
 
-- [ ] Phase 1 — finish the clear, with tests:
+- [x] Phase 1 — finish the clear, with tests:
   `crates/greenlift/src/shared_state/tick.rs`,
   `crates/greenlift/src/shared_state/node.rs`,
   `crates/greenlift/src/cli/programme/drive/fleet.rs`,
@@ -110,21 +111,40 @@ the pass calls the new `tick::finish_takeover` before the pass's release:
 
 ## Verification
 
-- Phase 1: three tests in `drive/fleet/tests.rs`, on the in-memory primary,
-  a claim granted and then answered `TimedOut` before its clear:
-  `a_claim_lost_before_the_clear_has_the_pass_finish_it` (the `taken over`
-  line; after the pass's release, no hold and no session on the row),
-  `a_claim_lost_before_the_clear_leaves_the_ticket_startable` (another Mac's
-  tick launches it), `a_clear_the_pass_cannot_finish_says_the_row_still_names_the_peer`
-  (resumes refused → the line with its reason, no outage, the session kept;
-  then resumes restored and the clock past the TTL → another node's tick
-  launches it). Also: the clear unanswered (`may have been`, hold kept); a
-  peer takes the row between the read back and the resume
-  (`before_next_resume`): nothing said, its hold untouched; a takeover claim
-  whose own clear write fails keeps its hold, and after the TTL another Mac
-  launches it.
+- Input: `cargo test -p greenlift --bin greenlift -- fleet::tests` on 7ddfd1590.
+  Expected: every test passes, the eight new ones among them. Actual: 63 passed.
+  The new tests, on the in-memory primary with a claim granted and then answered
+  `TimedOut` before its clear: `a_claim_lost_before_the_clear_has_the_pass_finish_it`
+  (the `taken over` line; after the release no hold and no session),
+  `a_claim_lost_before_the_clear_leaves_the_ticket_startable` (another Mac
+  launches it), `a_clear_the_pass_cannot_finish_keeps_the_hold_until_it_lapses`
+  (resumes refused: the line with its reason, no outage, hold kept; past the TTL
+  another Mac launches it), `a_clear_that_does_not_answer_says_it_may_have_taken_over`,
+  `a_row_taken_before_the_clear_leaves_nothing_to_say`,
+  `a_row_taken_between_the_resume_and_the_clear_leaves_nothing_to_say`,
+  `a_clear_the_killed_claim_lands_late_is_a_takeover`,
+  `a_takeover_claim_whose_own_clear_fails_keeps_its_hold`.
+- Input: `cargo test -p greenlift --lib -- shared_state` on 7ddfd1590. Expected:
+  pass, with the three `unclear_takeover` line tests. Actual: 65 passed.
+- Red before the fix: the first three tests failed on the unchanged code; a
+  second Mac's tick said `p t1 is running on homelab` and launched nothing.
+- Mutations, each restored after: dropping the call to `finish_takeover` fails
+  three tests; the old `node.rs` give-back plus an always-releasing pass fail
+  three; removing `cleared_under` fails the late-clear test; removing the
+  `LeaseLost` arm fails the between-resume-and-clear test.
 - Limit: no real claim process killed at its wall, and nothing run against the
-  deployed primary (kind-camera and sparse-boot cover that).
+  deployed primary (kind-camera and sparse-boot cover that). A read back the
+  primary does not answer still releases (a claim file may exist on this node),
+  so a grant left uncleared there can still bar the ticket: a `holds-until:`
+  comment marks it and it is a leftover of this ticket. A hand-launched row
+  opens 8 hours after the claim, not after the 30-minute TTL.
+
+## Implementation review
+
+Round 1, tree bcf89dad74c4: implementation, backend, unix approve-with-changes, lang:rust approve-with-changes (116k/57 s, 82k/63 s, 71k/60 s, 67k/53 s); fixed: rename to `settle_lost_takeover` and `ClaimAfter`, `claim` doc, typed refusal, kept-hold line.
+Deliberate: overruled by agent — the unread read-back release stays (lang:rust high, backend, implementation): keeping it would strand a claim file; holds-until comment, leftover filed by the fold. Deliberate: a same-session retry waits for the kept hold (backend).
+Delta, tree 2bf5c87d1897: lang:rust approve (24k/28 s); implementation, backend, unix approve-with-changes, fixed: the claim's line carries its cause, `may have been` on `Unreachable`, none on `LeaseLost`, three unit tests.
+Confirming delta, tree b1941a80025d: backend, unix approve (29k/16 s, 25k/16 s); implementation approve-with-changes, 1 blocking (`_ =>` arm), fixed in 7ddfd1590; delta on tree 412cbe2324df approve-with-changes, resolved; plan record fixed here.
 
 ## Full reviews (reference)
 
