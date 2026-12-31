@@ -247,10 +247,10 @@ fn ended_by_a_stop_signal(_status: ExitStatus) -> bool {
 /// interrupted.
 fn stderr_text(
     said: &Receiver<String>,
-    asked: bool,
+    asked: Option<Asked>,
     pending: &dyn Fn() -> bool,
 ) -> Result<Option<String>, FetchFailureKind> {
-    let mut until = asked.then(|| Instant::now() + FETCH_GRACE);
+    let mut until = asked.map(|_| Instant::now() + FETCH_GRACE);
     loop {
         match said.recv_timeout(Duration::from_millis(50)) {
             Ok(text) => return Ok(Some(text)),
@@ -264,7 +264,7 @@ fn stderr_text(
             until = Some(Instant::now() + FETCH_GRACE);
         }
         if until.is_some_and(|until| Instant::now() >= until) {
-            return if asked {
+            return if asked.is_some() {
                 Ok(None)
             } else {
                 Err(FetchFailureKind::Interrupted)
@@ -347,7 +347,7 @@ pub(super) fn fetch_process(
         Verdict::TimedOut => Err(FetchFailureKind::TimedOut(backstop)),
         Verdict::Interrupted => Err(FetchFailureKind::Interrupted),
         Verdict::Failed => {
-            let text = stderr_text(&said, asked.is_some(), pending)?;
+            let text = stderr_text(&said, asked, pending)?;
             Err(FetchFailureKind::Git(
                 text.as_deref()
                     .and_then(telling_line)
