@@ -1,0 +1,18 @@
+greengate-provenance-v1
+commit 4140fb444ed1004928fff61e36a6bdf6a31cb783
+tree f1ead491cb4c7bb9b7a3172811bbc6e41c92f50c
+canon 7b6bee89d63dd148a4d2a5711cf391b4f662d1a6
+patch fcc2102aa65d768c7cbda08f7515a6a2abcfe701
+plan docs/plans/2026-12-31-second-signal-kills-without-a-read.md d9765e5b2f0b031d726fed8b7ed42a2bf464651077ecc520a50537fc82076021
+review reviewed 15042ea01e9889dfcd807d00ac804e8560dbab29f4da55f8c16bce81cc1ec147
+code-review backend reviewed 15042ea01e9889dfcd807d00ac804e8560dbab29f4da55f8c16bce81cc1ec147
+code-review lang:rust by-patch ef2b4f035bdd1e59c35e8f38d93b8501ce16d3db26c9a4608fa91e4483ed5c15
+preview not-required
+producer greenbelay 6.40.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAZVSXNDL4atc3jrnIO0iuz3WDD8wzy7hHzBtb1z61dk
+a8dVvNB1zL0QH4roIcoccHwrYZ/nupYfcVyyRAtHWDAQ==
+-----END SSH SIGNATURE-----
