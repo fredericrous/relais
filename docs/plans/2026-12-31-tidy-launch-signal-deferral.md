@@ -35,7 +35,10 @@ relais: none — a signal-handling tidy in one launch module and its test helper
 - `cargo test -p greenlift --test programme_launch`: the SIGTERM-during-a-held-
   fast-forward tests read both hint lines (the new `REPEAT` text), the exit
   code 143 and the claim released: passed.
-- `cargo test -p greenlift --lib` and `-p greenlift-programme catch_up`: passed.
+- `cargo test -p greenlift --lib start` (the drive's filter drops both hint
+  lines) and `-p greenlift-programme catch_up`: passed.
+- Checked by reading only: the watcher-spawn failure path and the helper's
+  `Drop` on a failed assertion.
 - `cargo clippy -p greenlift -p greenlift-programme --all-targets -- -D warnings`: clean.
 
 The earlier plan's decision to keep these findings (Decision log of
