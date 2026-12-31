@@ -328,7 +328,8 @@ class KilledInTheInstall(unittest.TestCase):
             "own_stop": True,
             "before": {"grants": 1, "runs": 0}}))
         patched_path = patch.dict(
-            os.environ, {"PATH": f"{fakes}{os.pathsep}{os.environ['PATH']}"})
+            os.environ, {"PATH": f"{fakes}{os.pathsep}{os.environ['PATH']}",
+                         "HOME": str(home)})
         patched_path.start()
         self.addCleanup(patched_path.stop)
         return mac
@@ -375,6 +376,9 @@ class KilledInTheInstall(unittest.TestCase):
         self.assertFalse(mac.new_state.exists() or mac.journal.exists())
         version = mac.attempt([mac.old(), "--version"], timeout=30)
         self.assertEqual(version.stdout, "relais 0.125.0\n")
+        # A command the test does not fake acts on the temporary home, not ~/.claude.
+        self.assertEqual(mac.attempt(["printenv", "HOME"], timeout=30).stdout,
+                         f"{mac.home}\n")
         self.assertFalse((mac.bin / "greenlift").exists())
         self.assertEqual((mac.claude / "settings.json").read_text(), self.BEFORE)
         self.assertEqual((mac.staged / "settings.json.replaced").read_bytes(), half)
