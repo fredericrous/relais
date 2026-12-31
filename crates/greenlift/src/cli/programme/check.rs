@@ -414,11 +414,18 @@ pub(super) fn say_notes(notes: &[String]) {
 /// stderr or a path does; blank lines are dropped and a bare carriage return
 /// ends a line, as in `drive::intake::prefixed`.
 fn listed_lines(notes: &[String]) -> Vec<String> {
+    headed_lines("greenlift: ", notes)
+}
+
+/// Each line of each note under `head`, by the rule of `listed_lines`: a
+/// later line of a note keeps the whole head, so a line read alone still
+/// names its command.
+pub(super) fn headed_lines<S: AsRef<str>>(head: &str, notes: &[S]) -> Vec<String> {
     notes
         .iter()
-        .flat_map(|note| note.split(['\n', '\r']))
+        .flat_map(|note| note.as_ref().split(['\n', '\r']))
         .filter(|line| !line.trim().is_empty())
-        .map(|line| format!("greenlift: {line}"))
+        .map(|line| format!("{head}{line}"))
         .collect()
 }
 
