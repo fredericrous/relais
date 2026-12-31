@@ -71,6 +71,8 @@ actor.
 
 2026-12-31: folded kind-camera (greenlift PR #1813, merged as f2f3281771; the ticket on origin/main reads closed). shrewd-spruce's epoch case passes against the live `relais-primary` (`main-9d92332`, relais v0.124.0), run from a scratch client test: epochs 1 to 4 across a real 1801 s lapse, then 5 after a release; the whole suite passes on that build against a scratch database. Its test rows under repo key `conf-kind-camera-conformance-68014-0` stay on the primary, unread by any node. Filed from its leftovers, afk: [tame-shadow](tame-shadow-fabric-conformance-run-carries-the-epoch-case-af.md) (relais-fabric's `RELAIS_VERSION` moves to a relais tag carrying 65a2b6e88f, so its regular conformance run includes the epoch case; beside the open [ample-delta](../follow-ups/ample-delta-relais-fabric-pr-21-bump-conflicts-on-fabric-n-a.md)). The kind-camera entry under Not yet specified now reads closed with its leftover. Nothing moved to Out of scope.
 
+2026-12-31: folded misty-circle (greenlift PR #1831, merged as 36449a1f21; the ticket on origin/main reads closed). When `greenlift programme launch` cannot release the claim it took for the new session, a store error from the release keeps that session's launch record, so the next drive pass frees the claim; the launch says the release could not be confirmed and names the `programme release … --session` command. Its leftovers: none; the run correction (`run-663edce655940-c252`, magnitude 0.1) is the commit already merged in the PR. Nothing in Not yet specified or Out of scope changed.
+
 ## Not yet specified`
     until homelab agents-many-nodes an-t41 and homelab-offload t02 and t16
     landed; on 2026-12-17 the session path was charted as t55 to t58 (see
