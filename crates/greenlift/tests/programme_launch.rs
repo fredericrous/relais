@@ -2221,3 +2221,163 @@ fn a_signal_while_the_session_starts_leaves_it_the_claim() {
     let session = session_of(&world.argv());
     assert_eq!(world.holds(&session)["programme"]["ticket"], "t2");
 }
+
+// --- A closed stderr cannot panic a launch's claim hand-over or release ---
+
+impl World {
+    /// A launch whose stderr has no reader, so every write to it fails.
+    fn launch_closed(&self, extra: &[&str]) -> Output {
+        let (reader, writer) = std::io::pipe().expect("a pipe");
+        drop(reader);
+        let mut args = self.launch_args();
+        args.extend(extra.iter().map(|s| (*s).to_string()));
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        self.command(&args)
+            .stdout(Stdio::piped())
+            .stderr(writer)
+            .spawn()
+            .expect("greenlift runs")
+            .wait_with_output()
+            .expect("greenlift ends")
+    }
+
+    /// That the driver no longer holds any ticket.
+    fn assert_driver_released(&self) {
+        let held = self.holds(DRIVER);
+        assert!(held["programme"].is_null(), "{held}");
+    }
+}
+
+#[test]
+fn a_paused_map_with_stderr_closed_releases_the_claim() {
+    let world = World::new("closed-paused");
+    world.front_matter(APPROVED);
+    world.claim("t2", DRIVER);
+    world.front_matter(PAUSED_UNTIL_2999);
+    let out = world.launch_closed(&[]);
+    assert_eq!(out.status.code(), Some(8));
+    assert!(!world.fake_ran());
+    world.assert_driver_released();
+}
+
+#[test]
+fn an_unmet_wait_with_stderr_closed_releases_the_claim() {
+    let world = World::new("closed-waits");
+    world.claim("t2", DRIVER);
+    let waiting = ticket("open", "", "Second").replace(
+        "blocked_by = []\n",
+        "blocked_by = []\nwaits_on = [\"github-release:o/r~2.0\"]\n",
+    );
+    std::fs::write(world.repo().join("docs/programmes/p/t2.md"), waiting).expect("ticket");
+    let out = world.launch_closed(&[]);
+    assert_eq!(out.status.code(), Some(8));
+    assert!(!world.fake_ran());
+    world.assert_driver_released();
+}
+
+#[test]
+fn a_bounced_ticket_with_stderr_closed_releases_the_claim() {
+    use greenlift_programme::programme::{claim, drive, gitgate, load};
+
+    let world = World::new("closed-bounced");
+    world.claim("t2", DRIVER);
+    let gate = gitgate::Gate::for_open_files();
+    let common = load::git_common_dir(&gate, &world.repo()).expect("common dir");
+    let dir = drive::programme_dir(&world.state, &claim::repo_key(&common), "p");
+    std::fs::create_dir_all(&dir).expect("drive dir");
+    let records: Vec<Value> = ["a", "b", "c"]
+        .iter()
+        .map(|event| {
+            serde_json::json!({"event": event, "reason": "HELD needs sudo",
+                "own": true, "at": 1000, "counts": true})
+        })
+        .collect();
+    let store = serde_json::json!({"events": {}, "holds": {"t2": {"records": records}}});
+    std::fs::write(dir.join("events.json"), store.to_string()).expect("seed");
+
+    let out = world.launch_closed(&[]);
+    assert_eq!(out.status.code(), Some(8));
+    let facts: Value = serde_json::from_slice(&out.stdout).expect("one JSON line");
+    assert_eq!(facts["stopped"], "bounced");
+    assert!(!world.fake_ran());
+    world.assert_driver_released();
+}
+
+#[test]
+fn a_paused_map_with_no_shared_state_and_stderr_closed_releases_the_claim() {
+    let world = World::new("closed-no-state");
+    world.front_matter(APPROVED);
+    world.claim("t2", DRIVER);
+    world.front_matter(PAUSED_UNTIL_2999);
+    let config = world.root.join("config");
+    std::fs::create_dir_all(&config).expect("config");
+    let machine = config.join("machine.toml");
+    std::fs::write(
+        &machine,
+        "schema_version = 1\nshared_state = \"external\"\n",
+    )
+    .expect("machine");
+
+    // With stderr open this launch warns that it has no shared state.
+    let open = world.launch(&[], &[]);
+    assert_eq!(open.status.code(), Some(8));
+    let said = text(&open.stderr);
+    assert!(said.contains("it ends by itself"), "{said}");
+    std::fs::remove_file(&machine).expect("machine removed");
+    world.front_matter(APPROVED);
+    world.claim("t2", DRIVER);
+    world.front_matter(PAUSED_UNTIL_2999);
+    std::fs::write(
+        &machine,
+        "schema_version = 1\nshared_state = \"external\"\n",
+    )
+    .expect("machine");
+
+    let out = world.launch_closed(&[]);
+    assert_eq!(out.status.code(), Some(8));
+    std::fs::remove_file(&machine).expect("machine removed");
+    world.assert_driver_released();
+}
+
+#[test]
+fn a_detached_launch_with_stderr_closed_keeps_the_new_sessions_claim() {
+    let world = World::new("closed-detach");
+    world.claim("t2", DRIVER);
+    let charged = ticket("open", "", "Second").replace(
+        "blocked_by = []\n",
+        "blocked_by = []\nrepos = [\"alpha\"]\n",
+    );
+    std::fs::write(world.repo().join("docs/programmes/p/t2.md"), charged).expect("ticket");
+    // A store that does not parse is warned about under the confirmed claim.
+    let orchestrator = world.state.join("orchestrator");
+    std::fs::create_dir_all(&orchestrator).expect("orchestrator");
+    std::fs::write(orchestrator.join("footprints.json"), "{").expect("footprints");
+    world.result("DONE https://example.com/pull/7", false);
+
+    let out = world.launch_closed(&["--detach"]);
+    assert_eq!(out.status.code(), Some(0));
+    let stdout = text(&out.stdout);
+    let session = stdout
+        .strip_prefix("started ")
+        .and_then(|rest| rest.split(' ').next())
+        .unwrap_or_else(|| panic!("{stdout}"));
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !world.out.join("done").exists() {
+        assert!(Instant::now() < deadline, "the session never ended");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(world.holds(session)["programme"]["ticket"], "t2");
+    world.assert_driver_released();
+}
+
+#[test]
+fn a_launch_with_no_report_and_stderr_closed_leaves_no_claim() {
+    let world = World::new("closed-noreport");
+    world.claim("t2", DRIVER);
+    world.result("I did things", false);
+    let out = world.launch_closed(&[]);
+    assert_eq!(out.status.code(), Some(4));
+    let session = session_of(&world.argv());
+    assert_eq!(world.holds(&session)["programme"], Value::Null);
+    world.assert_driver_released();
+}

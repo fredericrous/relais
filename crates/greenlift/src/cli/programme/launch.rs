@@ -1,3 +1,4 @@
+// holds-until: 2027-03-01 — over the 200-line 30-day growth limit; the file is split before this date
 //! `greenlift programme launch`: hand a driver's claim on a ticket to a fresh
 //! session id and run the ticket there as an independent session
 //! (drive-only t05). The session's start, its brief and how its result is
@@ -310,12 +311,12 @@ fn forget_record(launches: &Path, session: &str) {
 /// The kill switch's refusal, said, when it is set.
 fn stopped_refusal(switch: &StartSwitch) -> Option<CliOutcome> {
     let stop = switch.stopped()?;
-    eprintln!(
+    say(format_args!(
         "orchestrator stopped ({}): {}",
         stop.source.word(),
         stop.reason
-    );
-    eprintln!("{}", stop.hint());
+    ));
+    say(stop.hint());
     Some(CliOutcome::Blocked)
 }
 
@@ -499,12 +500,15 @@ fn say_no_place(
     reason: &str,
     facts: &serde_json::Value,
 ) -> Result<CliOutcome, CliError> {
-    eprintln!(
+    say(format_args!(
         "greenlift: {} {} {}: {reason}",
         target.repo, target.slug, target.id
-    );
-    eprintln!("next: {}", retry_as_given(args, target.id, &target.driver));
-    eprintln!("{}", give_back(args, target.id, &target.driver));
+    ));
+    say(format_args!(
+        "next: {}",
+        retry_as_given(args, target.id, &target.driver)
+    ));
+    say(give_back(args, target.id, &target.driver));
     if args.format == Format::Json {
         super::print_stdout(&format!("{facts}\n"))?;
     }
@@ -693,7 +697,10 @@ fn launch(
         {
             // Kept, the driver's claim would hold the ticket from the tick.
             if target.release(&target.driver, RowChange::Keep, now_unix()) {
-                eprintln!("greenlift: released the claim of {}", target.driver);
+                say(format_args!(
+                    "greenlift: released the claim of {}",
+                    target.driver
+                ));
             }
             return Ok(super::refuse_tick_driven(slug, &again.state, id, dir));
         }
@@ -978,7 +985,9 @@ fn keys_charged(
     let footprints = Footprints::read(state_dir);
     let charge = Charge::of(Some(names), repo, |name| {
         budget_key(gate, root, &footprints, name).unwrap_or_else(|error| {
-            eprintln!("greenlift: {error}; this launch is charged to {repo}");
+            say(format_args!(
+                "greenlift: {error}; this launch is charged to {repo}"
+            ));
             None
         })
     });
@@ -1050,7 +1059,7 @@ fn hold_repositories(
         Ok(held) => Ok(Ok(held)),
         Err(unmet) => {
             for line in unmet_lines(args, id, &target.driver, &unmet) {
-                eprintln!("{line}");
+                say(line);
             }
             Ok(Err(CliOutcome::OperationalFailure))
         }
@@ -1069,16 +1078,16 @@ pub(super) fn refuse_paused(
     now: i64,
 ) -> CliOutcome {
     let (state, slug) = (site.state, &site.state.slug);
-    eprintln!("{}", paused_line(slug, held));
+    say(paused_line(slug, held));
     let released = if release_claim(site, id, driver, RowChange::Keep, now) {
         format!("; released the claim of {driver}")
     } else {
         String::new()
     };
-    eprintln!(
+    say(format_args!(
         "greenlift: {} {slug} {id}: nothing started{released}; do not retry until the pause lifts",
         state.repo
-    );
+    ));
     CliOutcome::NeedsDecision
 }
 
@@ -1099,17 +1108,17 @@ impl Waiting<'_> {
             slug, id, driver, ..
         } = *self;
         for wait in self.unmet {
-            eprintln!("{}", super::waits::waiting_line(id, wait, now));
+            say(super::waits::waiting_line(id, wait, now));
         }
         let released = if release_claim(site, id, driver, RowChange::Keep, now) {
             format!("; released the claim of {driver}")
         } else {
             String::new()
         };
-        eprintln!(
+        say(format_args!(
             "greenlift: {} {slug} {id}: nothing started{released}",
             site.state.repo
-        );
+        ));
         let dir = super::shell_quote(&self.programme_dir.to_string_lossy());
         let invalid = self.unmet.iter().any(|wait| {
             matches!(
@@ -1118,9 +1127,11 @@ impl Waiting<'_> {
             )
         });
         if invalid {
-            eprintln!("next: greenlift programme check {dir}");
+            say(format_args!("next: greenlift programme check {dir}"));
         } else {
-            eprintln!("next: greenlift programme waits refresh {dir}, then run this command again");
+            say(format_args!(
+                "next: greenlift programme waits refresh {dir}, then run this command again"
+            ));
         }
         CliOutcome::NeedsDecision
     }
@@ -1538,7 +1549,9 @@ pub(super) fn still_running_line(
 /// The live heartbeat needs the Claude projects directory; without it a
 /// row keeps its recorded heartbeat, or none.
 pub(super) fn warn_no_live_heartbeat(error: &dyn std::fmt::Display) {
-    eprintln!("greenlift: warning: cannot read live heartbeats ({error}); check CLAUDE_CONFIG_DIR");
+    say(format_args!(
+        "greenlift: warning: cannot read live heartbeats ({error}); check CLAUDE_CONFIG_DIR"
+    ));
 }
 
 #[cfg(test)]

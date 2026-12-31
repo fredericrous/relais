@@ -26,6 +26,7 @@ pub(crate) mod hold;
 mod holders;
 mod host_place;
 mod inbox;
+#[deny(clippy::print_stderr)]
 mod launch;
 mod launches;
 mod list;

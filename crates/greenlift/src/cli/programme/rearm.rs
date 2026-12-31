@@ -17,6 +17,7 @@ use serde_json::{json, Value};
 use super::claim_cli::{claim_io, claim_target, dir_argument, paused_line};
 use super::take::held_line;
 use super::{claim_store, now_unix, print_stdout, CliError, CliOutcome, Format};
+use crate::cli::ctx::say;
 use crate::cli::event_runs::alive;
 use greenlift_core::procs::LockFile;
 
@@ -285,6 +286,7 @@ fn one_store<'a>(
 
 /// How `rearm` names the programme: its slug, or its state directory's name
 /// when several repositories have a map of that slug.
+#[deny(clippy::print_stderr)]
 fn programme_argument(state_dir: &Path, repo_key: &str, slug: &str) -> String {
     let dir = drive::programme_dir(state_dir, repo_key, slug);
     let full = || {
@@ -298,7 +300,9 @@ fn programme_argument(state_dir: &Path, repo_key: &str, slug: &str) -> String {
         Ok(_) => slug.to_string(),
         // Whether the slug is shared is unknown: the full name is never ambiguous.
         Err(error) => {
-            eprintln!("greenlift: {slug}: could not list the programmes: {error}");
+            say(format_args!(
+                "greenlift: {slug}: could not list the programmes: {error}"
+            ));
             full()
         }
     }
@@ -314,6 +318,7 @@ pub(super) fn held_command(state_dir: &Path, repo_key: &str, slug: &str, id: &st
 
 /// The refusal of an automatic launch of a bounced ticket, said: exit 8 and
 /// one JSON line. A store that cannot be read is an error, so nothing starts.
+#[deny(clippy::print_stderr)]
 pub(super) fn refuse_bounced(
     state_dir: &Path,
     key: &claim::ClaimKey,
@@ -323,10 +328,10 @@ pub(super) fn refuse_bounced(
 ) -> Result<Option<CliOutcome>, CliError> {
     let path = drive::programme_dir(state_dir, &key.repo_key, slug).join("events.json");
     let store = Store::read(&path).map_err(|error| {
-        eprintln!(
+        say(format_args!(
             "next: repair {} and retry; deleting it loses the recorded holds",
             path.display()
-        );
+        ));
         CliError::Operational {
             operation: "programme: reading the recorded holds",
             cause: Box::new(std::io::Error::other(format!(
@@ -343,11 +348,14 @@ pub(super) fn refuse_bounced(
         .get(id)
         .and_then(|holds| holds.counted().last())
         .map_or("", |record| record.reason.as_str());
-    eprintln!(
+    say(format_args!(
         "greenlift: {repo} {slug} {id}: bounced after {} holds: {last}",
         store.counted_holds(id)
-    );
-    eprintln!("next: {}", held_command(state_dir, &key.repo_key, slug, id));
+    ));
+    say(format_args!(
+        "next: {}",
+        held_command(state_dir, &key.repo_key, slug, id)
+    ));
     let facts = json!({"repo": repo, "slug": slug, "ticket": id, "stopped": "bounced"});
     print_stdout(&format!("{facts}\n"))?;
     Ok(Some(CliOutcome::NeedsDecision))
@@ -398,6 +406,7 @@ fn run_under_way(store: &Store, ticket: &str, runs_dir: &Path) -> bool {
     })
 }
 
+// holds-until: 2027-03-01 — `release_command` is over the 100-line function limit; split before this date
 /// `rearm <slug> --held --ticket <id>`: records the release under the drive
 /// lock (f280). Refusals go to stderr only; the result line to stdout.
 fn release_command(args: &RearmArgs<'_>) -> Result<CliOutcome, CliError> {

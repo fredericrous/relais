@@ -163,12 +163,15 @@ impl Footprints {
 
     /// The store for reading the budget: one that cannot be read is empty,
     /// said on stderr. The budget is then off, and the floor still stands.
+    #[deny(clippy::print_stderr)]
     pub fn read(state_dir: &Path) -> Self {
         Self::read_checked(state_dir).unwrap_or_else(|error| {
-            eprintln!(
+            let file = path(state_dir);
+            let line = format!(
                 "greenlift: {}: {error}; the worktree budget reads it as empty",
-                path(state_dir).display()
+                file.display()
             );
+            let _ = writeln!(io::stderr(), "{line}"); // stderr closed: nobody to tell
             Self::default()
         })
     }

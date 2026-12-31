@@ -1,5 +1,6 @@
 //! The claim plumbing the claiming commands share: the writing session, the claim store, and the lines a refused claim prints.
 
+use crate::cli::ctx::say;
 use crate::cli::outcome::{CliError, CliOutcome};
 use greenlift::shared_state::Selection;
 use greenlift_programme::programme::analysis::{Holder, Standing};
@@ -189,6 +190,7 @@ pub(super) fn tick_driven(map: &MapDoc) -> bool {
 /// a ticket a held or ended launch pins is released with `rearm --held`
 /// (f280), else the map is paused to drive by hand. Where relais state was
 /// not migrated, [`unmigrated_state_lines`] replace the pause advice.
+#[deny(clippy::print_stderr)]
 pub(super) fn refuse_tick_driven(
     slug: &str,
     state: &claim::ProgrammeState,
@@ -196,24 +198,28 @@ pub(super) fn refuse_tick_driven(
     dir: Option<&Path>,
 ) -> CliOutcome {
     let repo = &state.repo;
-    eprintln!("greenlift: refused: {repo} {slug} {id}: {slug} is driven by the tick");
-    eprintln!("nothing claimed, nothing started");
+    say(format_args!(
+        "greenlift: refused: {repo} {slug} {id}: {slug} is driven by the tick"
+    ));
+    say("nothing claimed, nothing started");
     let unmigrated = unmigrated_state_lines();
     for line in unmigrated.iter().flatten() {
-        eprintln!("{line}");
+        say(line);
     }
     if let Some((name, store)) = held_in_store(slug, state, id) {
-        eprintln!("next: greenlift programme rearm {name} --held --ticket {id}");
+        say(format_args!(
+            "next: greenlift programme rearm {name} --held --ticket {id}"
+        ));
         if store.held_event(id).is_ok() {
-            eprintln!("or, to judge it again instead of starting it:");
-            eprintln!(
+            say("or, to judge it again instead of starting it:");
+            say(format_args!(
                 "next: greenlift programme rearm {slug} --rerun --ticket {id}{}",
                 dir_argument(dir)
-            );
+            ));
         }
     }
     if unmigrated.is_none() {
-        eprintln!("next: set `pause` in map.md to drive by hand");
+        say("next: set `pause` in map.md to drive by hand");
     }
     CliOutcome::NeedsDecision
 }
@@ -250,6 +256,7 @@ pub(super) fn refuse_unmigrated(pass: &str) -> Option<CliOutcome> {
 /// The drive store's full name (what `rearm` takes, unique where a slug is
 /// not) and the store, when it holds a `Held` or `Ended` event for `id`. A
 /// store that cannot be read holds nothing, and says why on stderr.
+#[deny(clippy::print_stderr)]
 fn held_in_store(
     slug: &str,
     state: &claim::ProgrammeState,
@@ -261,7 +268,10 @@ fn held_in_store(
     let store = match drive::Store::read(&path) {
         Ok(store) => store,
         Err(error) => {
-            eprintln!("greenlift: could not read {}: {error}", path.display());
+            say(format_args!(
+                "greenlift: could not read {}: {error}",
+                path.display()
+            ));
             return None;
         }
     };

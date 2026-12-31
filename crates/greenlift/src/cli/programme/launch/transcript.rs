@@ -1,5 +1,7 @@
 //! The transcript a launch follows, its pulse and its last line.
 
+use crate::cli::ctx::say;
+
 use super::super::{print_stdout, CliError, CliOutcome, Format};
 use super::warn_no_live_heartbeat;
 use greenlift_programme::programme::launch as session;
@@ -78,10 +80,11 @@ impl Pulse {
         if let Err(error) = record::write(launches, &self.record) {
             if self.warnings == 0 {
                 self.warnings += 1;
-                eprintln!(
-                    "greenlift: warning: could not write the heartbeat to {}: {error}; the wait goes on",
+                say(format_args!(
+                    "greenlift: warning: could not write the heartbeat to {}: {error}; \
+                     the wait goes on",
                     record::record_path(launches, &self.record.session).display()
-                );
+                ));
             }
         }
     }
@@ -199,13 +202,15 @@ pub(in crate::cli::programme) fn print_end(
         Some(exit) => format!("the session exited {exit}"),
         None => "the session ended".to_string(),
     });
-    eprintln!("greenlift: {slug}/{id} session {session_id} ended without a report: {why}");
+    say(format_args!(
+        "greenlift: {slug}/{id} session {session_id} ended without a report: {why}"
+    ));
     for line in session::tail_lines(ending.result.as_deref().unwrap_or(""), 5) {
-        eprintln!("  {line}");
+        say(format_args!("  {line}"));
     }
-    eprintln!("next: claude --resume {session_id}");
-    eprintln!(
+    say(format_args!("next: claude --resume {session_id}"));
+    say(format_args!(
         "next: check the branch prog/{slug}/{id} and its PR before the ticket is claimed again"
-    );
+    ));
     Ok(outcome)
 }

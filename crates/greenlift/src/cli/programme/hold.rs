@@ -71,6 +71,7 @@ pub(super) fn no_state_warning(error: &CliError) -> String {
 /// The shared state and node name a release acts through. A release never
 /// fails on the shared half: with no state to give the hold back to, one
 /// warning says it ends by itself and the claim file alone is deleted.
+#[deny(clippy::print_stderr)]
 pub(super) fn release_state(
     built: Result<Arc<dyn SharedState>, CliError>,
 ) -> (Arc<dyn SharedState>, String) {
@@ -79,7 +80,7 @@ pub(super) fn release_state(
         Ok((shared, node))
     });
     named.unwrap_or_else(|error| {
-        eprintln!("{}", no_state_warning(&error));
+        say(no_state_warning(&error));
         (Arc::new(LocalState::new()), "local".to_string())
     })
 }
