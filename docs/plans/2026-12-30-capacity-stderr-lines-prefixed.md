@@ -83,6 +83,14 @@ it is no longer one paste: accepted, the head is what the ticket asks.
 - Phase 1: the `no_slots_lines` unit test fails if the lines are not split.
 - Phase 1: `cargo test -p greenlift` → pass.
 
+## Implementation review
+
+- implementation-review, backend, lang:rust, unix: all approve-with-changes (111k/81k/53k/57k tokens); findings open, the ticket is held.
+- Open: narrow the release note (a failed run's final error stays unheaded); record Verification results, tick Phase 1.
+- Open: add the capacity head Rule to the feature map; `#![deny(clippy::print_stderr)]` or keep the source test.
+- Checked before the rebase: capacity 34, drive 122, unit 531, clippy, fmt, all passing. Supersedes the ticket Handoff's review line.
+- Follow-up to file: `host_place.rs` prints the multi-line `machine.toml` warning raw during a ticket launch.
+
 ## Full reviews (reference)
 
 Round 1: backend (55k, 35 s), lang:rust (47k, 41 s), tui (47k, 32 s) and unix
