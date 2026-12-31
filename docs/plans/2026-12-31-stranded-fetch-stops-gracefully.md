@@ -89,7 +89,7 @@ Which first-signal kills write something:
    leave a lock.
 
 ## Phases
-- [ ] Phase 1: the board fetch becomes a guarded read, with its test, its
+- [x] Phase 1: the board fetch becomes a guarded read, with its test, its
   change note and the feature file's rule (steps 1 to 4):
   `crates/greenlift/src/cli/programme/stranded/repository.rs`,
   `crates/greenlift/tests/programme_stranded.rs`,
@@ -100,6 +100,17 @@ Which first-signal kills write something:
 
 - The new test fails on `origin/main` (lock left) and passes after step 1.
 - `cargo test -p greenlift --test programme_stranded`, then `make check`.
+
+Results (2026-12-31, rebased on 4cae36825c):
+
+- `a_sigint_…` and `a_sigterm_while_the_board_fetch_holds_its_ref_locks_leaves_no_lock`
+  on the old `repository.rs`: both fail, `refs/remotes/origin/chore/green.lock`
+  left. After step 1: both pass; the SIGINT test passed 20 runs of 20.
+- `cargo test -p greenlift --test programme_stranded`: 20 passed.
+- `make check`: stops at `lint-tools` on this host (greenspotter 0.25.0 found,
+  0.24.0 pinned; the open eerie-magpie). Its gates run one by one instead:
+  `cargo fmt --all --check`, `cargo clippy --all-targets -- -D warnings` and
+  `cargo test -p greenlift` all exit 0 (2705 s).
 
 ## Non-goals
 
