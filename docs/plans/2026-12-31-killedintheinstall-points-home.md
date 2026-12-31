@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/sheer-belfry-killedintheinstall-points-home-at-the-temporary
 repos: [relais]
 adrs: []
@@ -45,11 +45,15 @@ No product code change.
 
 ## Phases
 
-- [ ] Phase 1: `scripts/test_greenlift_cutover.py`, the patch; `python3 -m unittest scripts.test_greenlift_cutover`
+- [x] Phase 1: `scripts/test_greenlift_cutover.py`, the patch; `python3 -m unittest scripts.test_greenlift_cutover`
   stays green (24 tests); `revert` asserts a child process sees `HOME` as the temporary home, so removing the patch fails the tests; close the ticket with a Resolution.
 
 ## Full reviews (reference)
 
 Round 1: backend approve-with-changes, python approve-with-changes (both: assert HOME, accepted), tui approve, unix approve. Round 2: all four approve.
+
+## Verification
+
+`python3 -m unittest scripts.test_greenlift_cutover`: 24 pass; with the `HOME` entry removed, the two `KilledInTheInstall` tests fail. `CLAUDE_CONFIG_DIR` and the other `OVERRIDES` are cleared from the environment too (code review finding).
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:python,tui,unix body-sha=c8c142eef61c -->

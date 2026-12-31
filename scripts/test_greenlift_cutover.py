@@ -332,6 +332,9 @@ class KilledInTheInstall(unittest.TestCase):
                          "HOME": str(home)})
         patched_path.start()
         self.addCleanup(patched_path.stop)
+        # Nor may an inherited directory override lead out of the temporary home.
+        for name in cutover.OVERRIDES:
+            os.environ.pop(name, None)
         return mac
 
     @staticmethod
