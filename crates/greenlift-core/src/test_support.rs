@@ -213,9 +213,12 @@ fn wait_bounded(mut child: std::process::Child, what: &str) -> std::process::Exi
         }
     });
     if !exited {
-        child.kill().ok();
-        child.wait().ok();
-        panic!("{what}: still running after 10 s, killed");
+        // The kill and the reap are reported, not checked: the test fails
+        // here either way, and a child that exited meanwhile makes the kill
+        // fail harmlessly.
+        let killed = child.kill();
+        let reaped = child.wait();
+        panic!("{what}: still running after 10 s; kill: {killed:?}, reap: {reaped:?}");
     }
     status.expect("exited")
 }
