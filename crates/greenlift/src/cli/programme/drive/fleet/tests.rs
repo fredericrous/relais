@@ -1787,6 +1787,21 @@ fn a_peers_takeover_before_the_lost_claim_leaves_nothing_to_say() {
 }
 
 #[test]
+fn a_peers_live_takeover_is_not_said_as_this_nodes() {
+    let fake = FakeState::new();
+    let mac = Node::new(&fake, "mac", HostKind::Mac, &["t1"]);
+    let desk = Node::new(&fake, "desk", HostKind::Mac, &["t1"]);
+    let read_at = std::cell::Cell::new(0);
+    let (said, _) = lost_claim(&mac, &|id| {
+        read_at.set(mac.scene.row(id).expect("a row").epoch);
+        desk.claim(id, "desk-session");
+    });
+    let row = mac.scene.row("t1").expect("a row");
+    assert_eq!(row.epoch, read_at.get() + 1, "only the holder tells");
+    assert_eq!(said, Vec::<String>::new());
+}
+
+#[test]
 fn a_claim_lost_before_the_clear_says_the_row_still_names_the_peer() {
     let fake = FakeState::new();
     let mac = Node::new(&fake, "mac", HostKind::Mac, &["t1"]);
@@ -1797,7 +1812,10 @@ fn a_claim_lost_before_the_clear_says_the_row_still_names_the_peer() {
     });
     assert_eq!(
         said,
-        ["greenlift: p t1 was not taken over: the row still names homelab (peer)"]
+        [
+            "greenlift: p t1 was not taken over: the row still names homelab (peer)",
+            "next: on homelab, greenlift programme drive p",
+        ]
     );
 }
 
