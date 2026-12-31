@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/famed-rudder-a-refused-tick-dry-run-leaves-a-large-launchd-er
 repos: [relais]
 adrs: []
@@ -65,6 +65,11 @@ shared with the existing cap test, so both use the same size.
 - With the `dry_run` guard in `tick_command` removed, the new test fails on `tick --dry-run`.
 - With a `cap_launchd_log` call added to the refusal in `drive_command`, it fails on `drive --all --dry-run`.
 - `git diff --merge-base origin/main --name-only` names no product file.
+
+## Implementation review
+
+- implementation-review (opus): approve, no findings, no candidates (81k, 25 s).
+- code-review lang:rust (sonnet): approve, no findings (40k, 11 s).
 
 ## Outcome
 
