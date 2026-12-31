@@ -142,12 +142,35 @@ pub fn wait_until(patience: std::time::Duration, mut ready: impl FnMut() -> bool
 /// clears within milliseconds, so the exec is retried for up to 10 s.
 #[cfg(unix)]
 pub fn prime_script(script: &Path) {
+    run_once_waiting_out_busy(script, "prime");
+}
+
+/// Copy an executable (the binary under test, say) to `to`, then run the
+/// copy once with `--version`, as [`prime_script`] does, so the caller's
+/// first exec of it is never refused with "Text file busy". A sibling test
+/// that forks while `fs::copy` holds the copy's write handle keeps that
+/// handle until its child execs (CI run 52792837791).
+#[cfg(unix)]
+pub fn copy_executable(from: &Path, to: &Path) {
+    std::fs::copy(from, to)
+        .unwrap_or_else(|e| panic!("copy {} to {}: {e}", from.display(), to.display()));
+    run_once_waiting_out_busy(to, "--version");
+}
+
+/// Run `path` once with `arg`, output discarded and exit code ignored,
+/// retrying for up to 10 s while the exec fails with "Text file busy".
+/// Once one exec succeeds, the write handle that made it busy is gone for
+/// good: the file's own handle was closed before, and every fork that
+/// inherited it has exec'd.
+#[cfg(unix)]
+fn run_once_waiting_out_busy(path: &Path, arg: &str) {
     let busy = |e: &std::io::Error| e.kind() == std::io::ErrorKind::ExecutableFileBusy;
     let mut last = None;
-    let primed = wait_until(
+    let ran = wait_until(
         std::time::Duration::from_secs(10),
-        || match std::process::Command::new(script)
-            .arg("prime")
+        || match std::process::Command::new(path)
+            .arg(arg)
+            .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .status()
@@ -157,10 +180,10 @@ pub fn prime_script(script: &Path) {
                 last = Some(e);
                 false
             }
-            Err(e) => panic!("prime {}: {e}", script.display()),
+            Err(e) => panic!("run {} {arg}: {e}", path.display()),
         },
     );
-    assert!(primed, "prime {}: still busy: {last:?}", script.display());
+    assert!(ran, "run {} {arg}: still busy: {last:?}", path.display());
 }
 
 /// `true` if `holds` was still true at the end of `window`, sampled
@@ -210,5 +233,34 @@ mod tests {
         let long = PathBuf::from("/var/folders/zz/0123456789abcdefghijklmnopqrstuv/T");
         assert!(long.as_os_str().len() > SHORT_ROOT_MAX);
         assert_eq!(short_root(long), PathBuf::from("/tmp"));
+    }
+
+    // The race of CI run 52792837791, held open on purpose: a write handle
+    // on the copy's destination that outlives the copy (a sibling test's
+    // forked child holds it until it execs). Opened here, before the copy,
+    // and dropped 200 ms after the copy has landed, so a `copy_executable`
+    // that only copied would meet it on the plain exec below, which runs
+    // before the closer is joined.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_copy_still_open_for_writing_elsewhere_runs_once_the_handle_closes() {
+        let dir = short_temp_dir("busy-copy");
+        let copy = dir.to_path_buf().join("true");
+        let source = Path::new("/bin/true");
+        let size = std::fs::metadata(source).unwrap().len();
+        let handle = std::fs::File::create(&copy).unwrap();
+        let landed = copy.clone();
+        let closer = std::thread::spawn(move || {
+            let copied = wait_until(std::time::Duration::from_secs(10), || {
+                std::fs::metadata(&landed).is_ok_and(|m| m.len() == size)
+            });
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            drop(handle);
+            copied
+        });
+        copy_executable(source, &copy);
+        let ran = std::process::Command::new(&copy).status();
+        assert!(closer.join().unwrap(), "the copy never landed");
+        assert!(ran.unwrap().success());
     }
 }

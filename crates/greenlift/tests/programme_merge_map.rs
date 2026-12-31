@@ -9,7 +9,7 @@ use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 use greenlift_core::git::git_command;
-use greenlift_core::test_support::{short_temp_dir, TempDir};
+use greenlift_core::test_support::{copy_executable, short_temp_dir, TempDir};
 
 const BIN: &str = env!("CARGO_BIN_EXE_greenlift");
 const MAP_PATH: &str = "docs/programmes/follow-ups/map.md";
@@ -316,7 +316,7 @@ fn spaced_binary(tag: &str) -> (TempDir, String) {
     let dir = scratch.to_path_buf().join("with space");
     std::fs::create_dir_all(&dir).unwrap();
     let target = dir.join("greenlift");
-    std::fs::copy(BIN, &target).unwrap();
+    copy_executable(Path::new(BIN), &target);
     let path = target.to_string_lossy().into_owned();
     (scratch, path)
 }
