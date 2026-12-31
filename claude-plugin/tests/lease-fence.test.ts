@@ -169,31 +169,36 @@ test('a long repository path cuts the middle and keeps the git line’s end', as
   expect(line!.includes('…')).toBe(true)
 })
 
-// The line logged for git's dubious-ownership refusal of `cwd`, whose hint
-// quotes the path (`q`) when the shell needs it.
-async function dubious(cwd: string, hint: boolean, q = ''): Promise<string> {
-  const rest = `\nTo add an exception for this directory, call:\n\n\tgit config --global --add safe.directory ${q}${cwd}${q}\n`
-  const stderr = `greenlift: native lease-fence: git failed in ${cwd}: exit 128: fatal: detected dubious ownership in repository at '${cwd}'${hint ? rest : '\n'}`
+// The line logged for git's dubious-ownership refusal of `cwd`, `after` being
+// what git writes below its first line.
+async function dubiousLine(cwd: string, after: string): Promise<string> {
+  const stderr = `greenlift: native lease-fence: git failed in ${cwd}: exit 128: fatal: detected dubious ownership in repository at '${cwd}'\n${after}`
   const [line] = await linesOf(exit(1, stderr), cwd)
   return line!
 }
+
+const dubiousFirstLine = (cwd: string): Promise<string> => dubiousLine(cwd, '')
+
+// Git's hint quotes the path when the shell needs it.
+const dubiousWithHint = (cwd: string, quote: string): Promise<string> =>
+  dubiousLine(cwd, `To add an exception for this directory, call:\n\n\tgit config --global --add safe.directory ${quote}${cwd}${quote}\n`)
 
 const LONG_CWD = '/Users/someone/Developer/Perso/greenlift-wt-viral-tavern'
 const TAIL = '; the tool call runs, the next one asks again'
 
 test('a long single error line keeps its reason: the session’s directory is written <cwd>', async () => {
   for (const cwd of [LONG_CWD, `${LONG_CWD}+(2)`]) {
-    expect(await dubious(cwd, false)).toBe(
+    expect(await dubiousFirstLine(cwd)).toBe(
       notChecked(`${EXITED} 1: native lease-fence: git failed in <cwd>: exit 128: fatal: detected dubious ownership in repository at '<cwd>'`),
     )
   }
 })
 
 test('a hint after it keeps the reason, and the command’s path stays literal', async () => {
-  for (const q of ['', "'"]) {
-    const line = await dubious(LONG_CWD, true, q)
+  for (const quote of ['', "'"]) {
+    const line = await dubiousWithHint(LONG_CWD, quote)
     expect(line.includes('git failed in <cwd>: exit 128: fatal: detected dubious ownership')).toBe(true)
-    expect(line.endsWith(`${LONG_CWD}${q}${TAIL}`)).toBe(true)
+    expect(line.endsWith(`${LONG_CWD}${quote}${TAIL}`)).toBe(true)
   }
   const short = '/w/repo-wt'
   const long = `greenlift: ${'x'.repeat(200)} git config --global --add safe.directory '${short}'\n`
