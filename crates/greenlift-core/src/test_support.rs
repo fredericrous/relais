@@ -245,7 +245,7 @@ mod tests {
     #[test]
     fn a_copy_still_open_for_writing_elsewhere_runs_once_the_handle_closes() {
         let dir = short_temp_dir("busy-copy");
-        let copy = dir.to_path_buf().join("true");
+        let copy = dir.join("true");
         let source = Path::new("/bin/true");
         let size = std::fs::metadata(source).unwrap().len();
         let handle = std::fs::File::create(&copy).unwrap();

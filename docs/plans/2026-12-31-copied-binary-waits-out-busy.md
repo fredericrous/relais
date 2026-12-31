@@ -77,7 +77,7 @@ race, with git as the exec'ing process.
 
 ## Phases
 
-- [ ] Phase 1: the helper and its Linux regression test in
+- [x] Phase 1: the helper and its Linux regression test in
   `crates/greenlift-core/src/test_support.rs`; its use in
   `crates/greenlift/tests/programme_merge_install.rs` and
   `crates/greenlift/tests/programme_merge_map.rs`; the ticket's Resolution in
@@ -96,6 +96,22 @@ race, with git as the exec'ing process.
   count of each; expected 0 after. A "before" count of 0 is recorded as not
   reproduced, and the regression test is then the proof.
 - After merge, `test (ubuntu-latest)` green on the merge's CI run on `main`.
+
+## Results
+
+Linux: podman, `rust` image, kernel 6.17.7, as root; six busy loops for load.
+
+- Red first: with `copy_executable` reduced to the copy, the regression test
+  failed with `ExecutableFileBusy` (test_support.rs, the plain exec); with the
+  wait, it passes.
+- 200 loaded runs of the `programme_merge_install` test binary: 3 failed with
+  "Text file busy" before, 0 after.
+- `programme_merge_install`: 9 of 9 pass on Linux. `programme_merge_map`: the
+  same 4 tests fail on this branch and on `origin/main` in the container
+  (the driver exits 70 there, root in a container); the two tests that use
+  the copied binary pass. CI's ubuntu job passes all nine.
+- macOS: both suites and the core tests pass; clippy `-D warnings` and fmt
+  clean.
 
 ## Full reviews (reference)
 
