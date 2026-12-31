@@ -77,6 +77,8 @@ actor.
 
 2026-12-31: folded cosmic-parlor (greenlift PR #1836, merged as 4e993eb65d; the ticket on origin/main reads closed). A `programme launch` with a closed stderr no longer panics while it hands over or releases the ticket's claim: the lines `launch.rs` and `switch.rs` write before the release drop their write error under `clippy::print_stderr` denies, and six tests close stderr; `node.rs` needed no change. Filed from its leftovers, afk: [lush-monk](lush-monk-launch-lines-before-a-claim-release-survive-a-cl.md) (the lines in `repos.rs`, `host_place.rs`, `capacity.rs`, `disk_floor.rs` and the `claim`, `release` and `wait` commands, written while only the driver holds the claim). The session's final answer reached this fold only in part. Nothing in Not yet specified or Out of scope changed.
 
+2026-12-31: folded dusty-stag (greenlift PR #1840, merged as f9c1dfe26d; the ticket on origin/main reads closed). A restarted cutover job waits for the killed job's `greenlift install`, which runs in a session of its own behind a `/bin/sh` gate holding `install.lock`, before it reverts; the cutover receipt records that session before the install starts, and after 900 s the revert kills the holders. The `overlap` scratch case in `scripts/greenlift_cutover_scratch.py` ends `reverted`, not `revert_failed`. The session's final answer reached this fold only in part, so its leftovers are not read here and nothing is filed. Nothing in Not yet specified or Out of scope changed.
+
 ## Not yet specified`
     until homelab agents-many-nodes an-t41 and homelab-offload t02 and t16
     landed; on 2026-12-17 the session path was charted as t55 to t58 (see
