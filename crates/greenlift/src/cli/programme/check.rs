@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+use super::holders::escaped;
 use super::{print_stdout, programme_error, Fetch, Format};
 
 /// The id checks of `check`: each word-id ticket against its reservation
@@ -420,8 +421,10 @@ fn listed_lines(notes: &[String]) -> Vec<String> {
 
 /// Each line of each note under `head`, by the rule of `listed_lines`: a
 /// later line of a note keeps the whole head, so a line read alone still
-/// names its command.
+/// names its command. A head can carry a directory's name, so its control
+/// characters are escaped: a line break there would leave the rest bare.
 pub(super) fn headed_lines<S: AsRef<str>>(head: &str, notes: &[S]) -> Vec<String> {
+    let head = escaped(head);
     notes
         .iter()
         .flat_map(|note| note.as_ref().split(['\n', '\r']))
@@ -441,7 +444,7 @@ fn ref_tag(source: &Source) -> String {
 
 #[cfg(test)]
 mod listed_tests {
-    use super::listed_lines;
+    use super::{headed_lines, listed_lines};
 
     #[test]
     fn every_line_of_a_note_is_prefixed() {
@@ -459,5 +462,24 @@ mod listed_tests {
                 "greenlift: fourth"
             ]
         );
+    }
+
+    #[test]
+    fn a_line_break_in_the_head_is_escaped() {
+        for (head, shown) in [
+            ("reap a\nb: ", r"reap a\nb: "),
+            ("reap a\rb: ", r"reap a\rb: "),
+        ] {
+            assert_eq!(
+                headed_lines(head, &["x\ny"]),
+                [format!("{shown}x"), format!("{shown}y")]
+            );
+        }
+    }
+
+    #[test]
+    fn a_head_without_control_characters_is_kept_as_is() {
+        let head = r"reap é\b: ";
+        assert_eq!(headed_lines(head, &["x"]), [format!("{head}x")]);
     }
 }
