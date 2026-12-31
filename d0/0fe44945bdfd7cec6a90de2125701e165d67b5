@@ -1,0 +1,18 @@
+greengate-provenance-v1
+commit 49555e020bac0c07cb54b86b3aa3577b423f5b45
+tree d00fe44945bdfd7cec6a90de2125701e165d67b5
+canon 933d69349dea5cc7179428778dd5015b54de5e28
+patch 7639bf68d067fb650ae58c7833fc880c01d48b86
+plan docs/plans/2026-12-31-lease-fence-shortens-its-own-directory.md b73051a8ba332062cb4c0b5e8b0d9c7591330c20e2e24ce406e2ef36e7a4c6e7
+review reviewed 7f1d9910d51019215e62ccb651ab036c7563100edbed902c2d594c270508af2a
+code-review backend carried 71ca21d14f634989c17ad15d97d7e7dd6e7c7bee3e50ce57fc82d71317ad27e0
+code-review lang:typescript carried 71ca21d14f634989c17ad15d97d7e7dd6e7c7bee3e50ce57fc82d71317ad27e0
+preview not-required
+producer greenbelay 6.40.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABApXkaNL7hQZ+mFL+/A8dUSGwUf7I3IXa3+rEsJiSqqn
+3OTwnH8A2WoTON3vtKyo5Rtq33HHj9eNm0XxM+eJ32CA==
+-----END SSH SIGNATURE-----
