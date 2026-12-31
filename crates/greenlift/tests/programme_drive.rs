@@ -4648,6 +4648,207 @@ fn a_sigint_during_the_up_front_fetch_ends_the_drive_and_names_the_lock_left() {
     assert_eq!(world.launch_files(), 0, "{said}");
 }
 
+/// An `ssh` that does on SIGINT what OpenSSH does: it catches it, leaves the
+/// marker `ssh-interrupted` and exits 255. It ignores SIGHUP, which the drive,
+/// its session's leader, may bring on the group by exiting before the marker
+/// is written. The foreground child writes the script's pid, so that it exists
+/// when the `^C` is typed: a shell signalled before its child exists runs the
+/// trap only once that child ends. The child then sleeps 30 s at most.
+const INTERRUPTIBLE_SSH: &str = r#"#!/bin/sh
+trap '' HUP
+trap ': > "$FAKE_DIR/ssh-interrupted"; exit 255' INT
+sh -c 'echo $PPID > "$FAKE_DIR/hung"; exec sleep 30'
+exit 1
+"#;
+
+/// The master of a pseudo-terminal, and everything read from it.
+struct Transcript {
+    master: std::fs::File,
+    read: Vec<u8>,
+}
+
+impl Transcript {
+    fn new(master: std::os::fd::OwnedFd) -> Self {
+        use std::os::fd::AsRawFd;
+        // SAFETY: flag changes on a descriptor this value owns.
+        unsafe {
+            assert_ne!(
+                libc::fcntl(master.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC),
+                -1
+            );
+            let flags = libc::fcntl(master.as_raw_fd(), libc::F_GETFL);
+            assert_ne!(flags, -1);
+            assert_ne!(
+                libc::fcntl(master.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK),
+                -1
+            );
+        }
+        Self {
+            master: master.into(),
+            read: Vec::new(),
+        }
+    }
+
+    /// Reads what is there now, then returns all that was ever read.
+    fn drain(&mut self) -> String {
+        use std::io::{ErrorKind, Read};
+        let mut buffer = [0u8; 4096];
+        loop {
+            match self.master.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(count) => self.read.extend_from_slice(&buffer[..count]),
+                // Nothing there now, or (EIO, Linux) the slave is closed.
+                Err(error)
+                    if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted)
+                        || error.raw_os_error() == Some(libc::EIO) =>
+                {
+                    break
+                }
+                Err(error) => panic!("read of the terminal: {error}"),
+            }
+        }
+        text(&self.read)
+    }
+
+    /// Drains until `done` answers, or panics with the transcript.
+    fn wait_for(&mut self, what: &str, limit: Duration, mut done: impl FnMut(&str) -> bool) {
+        let deadline = Instant::now() + limit;
+        loop {
+            let seen = self.drain();
+            if done(&seen) {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "no {what} after {limit:?}: {seen:?}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn type_byte(&mut self, byte: u8) {
+        use std::io::Write;
+        if let Err(error) = self.master.write_all(&[byte]) {
+            panic!("typed {byte:#x}: {error}: {:?}", self.drain());
+        }
+    }
+}
+
+/// Kills the group a session leader leads when the test fails, so that no
+/// `git`, `ssh` or `sleep` of it is left.
+struct GroupOnFailure(i32);
+
+impl Drop for GroupOnFailure {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            // SAFETY: `kill` takes plain integers and touches no memory.
+            unsafe { libc::kill(-self.0, libc::SIGKILL) };
+        }
+    }
+}
+
+/// A Ctrl-C typed at the drive's terminal while its `git fetch` talks to an
+/// ssh that exits 255 on it: the drive says it was interrupted and names no
+/// failed fetch.
+#[test]
+fn a_terminal_ctrl_c_during_an_ssh_fetch_says_only_interrupted() {
+    use std::os::unix::process::CommandExt;
+    let world = World::new("tty-fetch");
+    git(
+        &world.repo(),
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "ssh://example.invalid/alpha.git",
+        ],
+    );
+    let ssh = world.bin_dir.join("ssh");
+    std::fs::write(&ssh, INTERRUPTIBLE_SSH).expect("fake ssh");
+    std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+
+    let (master, slave) = greenlift_core::procs::open_test_pty();
+    let mut terminal = Transcript::new(master);
+    let mut command = world.command(&["drive", "--all", "--root"]);
+    command
+        .arg(&world.root)
+        .env("HOME", &world.root)
+        .stdin(Stdio::from(slave.try_clone().expect("dup")))
+        .stdout(std::fs::File::create(world.out.join("stdout")).expect("output"))
+        .stderr(Stdio::from(slave));
+    // SAFETY: `signal` is async-signal-safe.
+    unsafe {
+        command.pre_exec(|| {
+            libc::signal(libc::SIGINT, libc::SIG_DFL);
+            libc::signal(libc::SIGTERM, libc::SIG_DFL);
+            Ok(())
+        });
+    }
+    let mut command = greenlift_core::procs::take_terminal_on_spawn(command);
+    let mut drive = Held {
+        child: command.spawn().expect("greenlift runs"),
+        out: world.out.clone(),
+    };
+    // Declared after `drive`, so dropped before it: the group is killed
+    // before `Held` kills and reaps the leader.
+    let _group = GroupOnFailure(i32::try_from(drive.child.id()).expect("pid"));
+    drop(command); // the test's ends of the slave
+
+    let mut ssh_pid = None;
+    terminal.wait_for(
+        "hung ssh and fetching line",
+        Duration::from_secs(60),
+        |seen| {
+            ssh_pid = std::fs::read_to_string(world.out.join("hung"))
+                .ok()
+                .and_then(|pid| pid.strip_suffix('\n')?.parse::<i32>().ok());
+            ssh_pid.is_some() && seen.contains("greenlift: fetching alpha (--no-fetch skips)")
+        },
+    );
+    let ssh_pid = ssh_pid.expect("waited for");
+
+    terminal.type_byte(0x03);
+    let mut status = None;
+    terminal.wait_for("exit of the drive", Duration::from_secs(10), |_| {
+        status = drive.child.try_wait().expect("wait");
+        status.is_some()
+    });
+    let status = status.expect("waited for");
+    let seen = terminal.drain();
+    assert_eq!(status.code(), Some(130), "{status:?}: {seen:?}");
+
+    terminal.wait_for("interrupted line", Duration::from_secs(5), |seen| {
+        seen.contains("greenlift: interrupted; nothing more was started")
+    });
+    // The whole group was signalled, not the drive alone.
+    let marker = world.out.join("ssh-interrupted");
+    terminal.wait_for("marker of the ssh's trap", Duration::from_secs(5), |_| {
+        marker.exists()
+    });
+    // The drive waits for git only.
+    terminal.wait_for("end of the ssh", Duration::from_secs(5), |_| {
+        !alive(ssh_pid)
+    });
+
+    let seen = terminal.drain();
+    let (before, after) = seen
+        .split_once("^C")
+        .unwrap_or_else(|| panic!("no ^C echoed: {seen:?}"));
+    assert!(
+        before.contains("greenlift: fetching alpha (--no-fetch skips)"),
+        "{seen:?}"
+    );
+    assert_eq!(
+        after.trim(),
+        "greenlift: interrupted; nothing more was started",
+        "{seen:?}"
+    );
+    // A person at the terminal reads stdout there too.
+    let printed = std::fs::read_to_string(world.out.join("stdout")).expect("stdout");
+    assert!(!printed.contains("fetch failed"), "{printed:?}: {seen:?}");
+    assert!(!printed.contains("--no-fetch"), "{printed:?}: {seen:?}");
+}
+
 /// How the hung checkouts sit under the root.
 #[derive(Clone, Copy)]
 enum HungAs {
