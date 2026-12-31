@@ -36,7 +36,8 @@ in the registry pointer's `heal`, which a launch does not call. Six tests in
 on the old sources.
 
 Lines a launch writes while its claim is only the driver's and no release
-follows (repository waits and clones, host place, load gate, disk floor) are
-unchanged.
+follows are not all covered: those in `launch.rs` were converted, those of
+repository waits and clones, host place, load gate and disk floor elsewhere
+were not.
 
 Plan: `docs/plans/2026-12-31-launch-claim-survives-closed-stderr.md`.
