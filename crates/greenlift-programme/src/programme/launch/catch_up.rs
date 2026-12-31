@@ -28,6 +28,9 @@ const NETWORK_LIMIT: Duration = Duration::from_secs(60);
 /// How long one local git command may take.
 const LOCAL_LIMIT: Duration = Duration::from_secs(60);
 
+/// Why git cannot run in a worktree deleted without `git worktree prune`.
+const GONE: &str = "its worktree's directory is gone";
+
 /// git's status for `ls-remote --exit-code` when origin has no such ref.
 const NO_SUCH_REF: i32 = 2;
 
@@ -344,6 +347,7 @@ impl<'a> Ticket<'a> {
                         self.set_aside(old, target, &holders)
                     }
                     Ok(end) => vec![self.not_moved(&why_of(&end), "")],
+                    Err(_) if is_gone(&holder.path) => vec![self.not_moved(GONE, "")],
                     Err(why) => vec![self.not_moved(&why, "")],
                 }
             }
@@ -376,6 +380,13 @@ impl<'a> Ticket<'a> {
             let detached_head = ended(&holder.path, &["symbolic-ref", "-q", "HEAD"])
                 .is_ok_and(|end| end.ended == Ended::Exited(1));
             if let Some(why) = failure.filter(|_| !detached_head) {
+                // No command runs in a directory that is gone: name the
+                // repository's own list, which shows the stale worktree.
+                let (why, next) = if is_gone(&holder.path) {
+                    (GONE.to_string(), self.git_line(self.dir, "worktree list"))
+                } else {
+                    (why, self.git_line(&holder.path, "status"))
+                };
                 return vec![self.failed(
                     &format!(
                         "detach {}, so {} is left unmoved (its tip is also in {kept}){detached}",
@@ -383,7 +394,7 @@ impl<'a> Ticket<'a> {
                         self.branch
                     ),
                     &why,
-                    &self.git_line(&holder.path, "status"),
+                    &next,
                 )];
             }
             detached.push_str(&format!(
@@ -425,6 +436,18 @@ fn local(dir: &Path, args: &[&str]) -> Result<String, String> {
     match end.ended.succeeded() {
         true => Ok(end.stdout),
         false => Err(why_of(&end)),
+    }
+}
+
+/// Whether no directory stands at `path`. One that cannot be read is not
+/// called gone.
+fn is_gone(path: &Path) -> bool {
+    match std::fs::metadata(path) {
+        Ok(found) => !found.is_dir(),
+        Err(error) => matches!(
+            error.kind(),
+            std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+        ),
     }
 }
 
@@ -667,6 +690,10 @@ mod tests {
         let caught = world.run();
         assert_eq!(world.tip(), world.old);
         assert!(caught.changes[0].contains("left unmoved"), "{caught:?}");
+        // git's own spelling of the path: macOS resolves `/tmp`.
+        let tree = git(&world.tree, &["rev-parse", "--show-toplevel"]);
+        let next = format!("; next: git -C {} status", shell_quote(&tree));
+        assert!(caught.changes[0].ends_with(&next), "{caught:?}");
         git(&world.tree, &["rev-parse", "--verify", "MERGE_HEAD"]);
     }
 
@@ -747,5 +774,34 @@ mod tests {
         assert_eq!(caught.changes.len(), 1, "{caught:?}");
         assert!(caught.changes[0].contains("could not detach"), "{caught:?}");
         assert!(!caught.changes[0].contains("left detached"), "{caught:?}");
+        let next = format!(
+            ": its worktree's directory is gone; next: git -C {} worktree list",
+            shell_quote(&world.node.to_string_lossy())
+        );
+        assert!(caught.changes[0].ends_with(&next), "{caught:?}");
+        let listed = git(&world.node, &["worktree", "list"]);
+        assert!(listed.contains("prunable"), "{listed}");
+    }
+
+    #[test]
+    fn a_branch_only_behind_in_a_gone_worktree_says_so() {
+        let world = World::new("gone-behind");
+        std::fs::remove_dir_all(&world.tree).expect("remove");
+        let caught = world.run();
+        assert_eq!(world.tip(), world.old, "{caught:?}");
+        assert_eq!(caught.changes.len(), 1, "{caught:?}");
+        let why = "left unmoved: its worktree's directory is gone; next: ";
+        assert!(caught.changes[0].contains(why), "{caught:?}");
+    }
+
+    #[test]
+    fn only_a_path_with_no_directory_is_gone() {
+        let scratch = short_temp_dir("catch-up-is-gone");
+        let file = scratch.join("file");
+        std::fs::write(&file, "x").expect("file");
+        assert!(!is_gone(&scratch));
+        assert!(is_gone(&scratch.join("missing")));
+        assert!(is_gone(&file));
+        assert!(is_gone(&file.join("under")));
     }
 }
