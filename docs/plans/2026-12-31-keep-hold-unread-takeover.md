@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/mystic-rabbit-a-timed-out-takeover-whose-row-cannot-be-read-ba
 repos: [relais]
 adrs: []
@@ -60,7 +60,9 @@ needs a hold.
   pass session, then `lock_for_release` and `release` under the local key the
   file was found under (never the shared repo key, which would find none). A
   store error is one warning, `could not delete the claim file of <id>:
-  <error>; it counts against the host cap until its hold ends`: the file then
+  <error>; it counts against the host cap,
+  and this node cannot claim the ticket, until its hold ends, up to 8 hours`:
+  the file then
   holds for 8 hours, and until then this node cannot claim the ticket, though
   another can once the shared hold lapses.
 - A hold the claim took lapses (30 minutes; 8 hours from the claim for a
@@ -76,9 +78,14 @@ needs a hold.
   read` says that any hold the claim took is kept until it lapses, and only
   this pass's claim file is deleted.
 
+## Features
+
+- `features/share-state-between-nodes.md`: the takeover rule gains the kept
+  hold on an unread primary and the claim-file delete.
+
 ## Phases
 
-- [ ] Phase 1 — `crates/greenlift/src/cli/programme/drive/fleet.rs`,
+- [x] Phase 1 — `crates/greenlift/src/cli/programme/drive/fleet.rs`,
   `crates/greenlift/src/cli/programme/drive/start.rs`,
   `crates/greenlift/src/cli/programme/drive/steps.rs`, tests in
   `crates/greenlift/src/cli/programme/drive/fleet/tests.rs`, a fragment
@@ -107,6 +114,19 @@ needs a hold.
      the claim error ends with the new suffix;
   3. claim file written, old session still named, clear refused: no claim file
      left for the pass, the shared hold kept.
+
+Actual, on the final code:
+
+- `cargo test -p greenlift --bin greenlift -- fleet::tests`: 67 passed. `-- programme::drive`: 339 passed.
+- Unread path returning `Release` again: 3 failed (`an_unread_takeover_keeps_its_hold_until_it_lapses`, `..._drops_only_the_passes_claim_file`, `a_claim_file_that_cannot_be_deleted_is_warned_and_the_hold_kept`).
+- Claim-file delete removed: 3 failed (`a_refused_clear_drops_the_passes_claim_file_and_keeps_the_hold` and the last two above).
+- Four tests, not three: the fourth covers the failed delete. Nothing run against the deployed primary.
+
+## Implementation review
+
+Round 1, tree 68fc673d661b: implementation, backend, lang:rust, unix approve-with-changes (109k/75 s, 77k/55 s, 55k/41 s, 62k/36 s).
+Fixed: exhaustive match, warning wording, failed-delete test, plan records. Delta, tree 21623a47fb7f: backend, lang:rust, unix approve.
+Delta implementation approve-with-changes (49k/41 s): plan records only, written here (results, tick, Features, warning text).
 
 ## Full reviews (reference)
 
