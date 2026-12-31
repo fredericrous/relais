@@ -157,11 +157,19 @@ pub fn copy_executable(from: &Path, to: &Path) {
     run_once_waiting_out_busy(to, "--version");
 }
 
+/// How long a primed run may take before it is killed and the test fails.
+/// macOS checks a new executable on its first exec: 15–27 s measured under
+/// load (`crates/greenlift/tests/it/fake_bin/mod.rs`), so the bound is that
+/// file's `WARM_DEADLINE`, well past it.
+#[cfg(unix)]
+const RUN_DEADLINE: std::time::Duration = std::time::Duration::from_secs(300);
+
 /// Run `path` once with `arg`, output discarded and exit code ignored,
 /// retrying for up to 10 s while the exec fails with "Text file busy".
 /// Once one exec succeeds, the write handle that made it busy is gone for
 /// good: the file's own handle was closed before, and every fork that
-/// inherited it has exec'd.
+/// inherited it has exec'd. The run itself is bounded by [`RUN_DEADLINE`]:
+/// past it the child is killed, reaped and the test fails.
 #[cfg(unix)]
 fn run_once_waiting_out_busy(path: &Path, arg: &str) {
     let busy = |e: &std::io::Error| e.kind() == std::io::ErrorKind::ExecutableFileBusy;
@@ -194,23 +202,25 @@ fn run_once_waiting_out_busy(path: &Path, arg: &str) {
         path.display()
     );
     let what = format!("run {} {arg}", path.display());
-    wait_bounded(child.expect("spawned"), &what);
+    wait_bounded(child.expect("spawned"), RUN_DEADLINE, &what);
 }
 
-/// Wait up to 10 s for `child` to exit; past that, kill it and fail the
-/// test, naming `what` (`reliability.every-wait-is-bounded`).
+/// Wait up to `patience` for `child` to exit; past that, kill it and fail
+/// the test, naming `what` (`reliability.every-wait-is-bounded`).
 #[cfg(unix)]
-fn wait_bounded(mut child: std::process::Child, what: &str) -> std::process::ExitStatus {
+fn wait_bounded(
+    mut child: std::process::Child,
+    patience: std::time::Duration,
+    what: &str,
+) -> std::process::ExitStatus {
     let mut status = None;
-    let exited = wait_until(std::time::Duration::from_secs(10), || {
-        match child.try_wait() {
-            Ok(Some(s)) => {
-                status = Some(s);
-                true
-            }
-            Ok(None) => false,
-            Err(e) => panic!("{what}: wait: {e}"),
+    let exited = wait_until(patience, || match child.try_wait() {
+        Ok(Some(s)) => {
+            status = Some(s);
+            true
         }
+        Ok(None) => false,
+        Err(e) => panic!("{what}: wait: {e}"),
     });
     if !exited {
         // The kill and the reap are reported, not checked: the test fails
@@ -218,7 +228,7 @@ fn wait_bounded(mut child: std::process::Child, what: &str) -> std::process::Exi
         // fail harmlessly.
         let killed = child.kill();
         let reaped = child.wait();
-        panic!("{what}: still running after 10 s; kill: {killed:?}, reap: {reaped:?}");
+        panic!("{what}: still running after {patience:?}; kill: {killed:?}, reap: {reaped:?}");
     }
     status.expect("exited")
 }
@@ -298,7 +308,34 @@ mod tests {
         copy_executable(source, &copy);
         let ran = std::process::Command::new(&copy).spawn();
         assert!(closer.join().unwrap(), "the copy never landed");
-        let status = wait_bounded(ran.unwrap(), "run the copy");
+        let status = wait_bounded(ran.unwrap(), RUN_DEADLINE, "run the copy");
         assert!(status.success());
+    }
+
+    // The bound of `wait_bounded` holds: a child still running at its
+    // patience is killed and reaped, and the test fails naming it.
+    #[cfg(unix)]
+    #[test]
+    fn a_run_past_its_patience_is_killed_and_fails() {
+        let child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let outcome = std::panic::catch_unwind(|| {
+            wait_bounded(child, std::time::Duration::from_millis(50), "run sleep")
+        });
+        let message = *outcome.unwrap_err().downcast::<String>().unwrap();
+        assert!(
+            message.starts_with("run sleep: still running after"),
+            "{message}"
+        );
+        assert!(message.contains("kill: Ok(())"), "{message}");
+        let alive = std::process::Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(!alive.success(), "sleep {pid} still alive");
     }
 }

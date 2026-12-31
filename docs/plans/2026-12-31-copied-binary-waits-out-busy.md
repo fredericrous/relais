@@ -62,6 +62,10 @@ race, with git as the exec'ing process.
   `#[cfg(unix)] pub fn copy_executable(from, to)` copies, then runs
   `to --version` through it. Stdin is null, output is discarded and the exit
   code ignored, as for `prime_script`; a non-busy exec error panics with the path. Both panic messages (the non-busy error and "still busy" after 10 s) name the path, the argument actually run (`prime` or `--version`) and the error, not a fixed `prime`.
+- Added at implementation review (`reliability.every-wait-is-bounded`): the
+  run is spawned and its wait bounded by `RUN_DEADLINE`, 300 s (macOS's
+  first-exec check measured 15–27 s under load), then the child is killed,
+  reaped and the test fails; a unix test covers that branch.
 - The two `std::fs::copy(BIN, …)` in the merge-driver tests become
   `copy_executable(BIN, …)`.
 - Regression check, `#[cfg(target_os = "linux")]` in test_support's tests:
