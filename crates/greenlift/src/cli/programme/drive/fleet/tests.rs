@@ -1505,19 +1505,23 @@ impl Node {
         see: impl FnOnce(&Pass<'_>) -> R,
     ) -> (Vec<String>, R) {
         self.scene.pass(fleet, greenlift, self.tickets, |pass| {
-            pass.cluster = cluster_of(self.tickets);
-            pass.disk.repo_dir = self.scene.dir.to_path_buf();
-            pass.prepare(&self.scene.dir).expect("prepares");
-            let switch = StartSwitch::local(&pass.state_dir);
-            let walked = queue::start_in_order(&mut [pass], &[], &switch);
-            let failures = walked
-                .failures
-                .into_iter()
-                .flatten()
-                .map(|failure| failure.to_string())
-                .collect();
-            (failures, see(pass))
+            (self.prepare_and_start(pass), see(pass))
         })
+    }
+
+    /// Prepares `pass` and walks it: the walk's failures.
+    fn prepare_and_start(&self, pass: &mut Pass<'_>) -> Vec<String> {
+        pass.cluster = cluster_of(self.tickets);
+        pass.disk.repo_dir = self.scene.dir.to_path_buf();
+        pass.prepare(&self.scene.dir).expect("prepares");
+        let switch = StartSwitch::local(&pass.state_dir);
+        let walked = queue::start_in_order(&mut [pass], &[], &switch);
+        walked
+            .failures
+            .into_iter()
+            .flatten()
+            .map(|failure| failure.to_string())
+            .collect()
     }
 
     fn launched(&self) -> Vec<String> {
@@ -1703,6 +1707,29 @@ fn a_takeover_says_the_node_and_session_it_took_the_ticket_from() {
     assert_eq!(
         said,
         ["greenlift: p t1 taken over from homelab (peer): its lease lapsed"]
+    );
+}
+
+#[test]
+fn a_real_pass_says_a_parked_start_never_ran() {
+    let mac = mac_took_over_t1();
+    release_claim(&mac.site(), "t1", "driver", RowChange::Keep, now_unix());
+    let fleet = mac.fleet();
+    assert!(fleet.alive());
+    let failures = mac.scene.pass(&fleet, &mac, &["t1"], |pass| {
+        pass.parked = vec![RefHead {
+            ticket: "t1".into(),
+            tip: "abc".into(),
+            committed_unix: 1,
+            merged: false,
+        }];
+        mac.prepare_and_start(pass)
+    });
+    assert_eq!(failures, Vec::<String>::new());
+    assert_eq!(mac.launched(), ["t1"]);
+    assert_eq!(
+        said(&fleet),
+        ["greenlift: p t1: its recorded start never ran, starting from its branch"]
     );
 }
 

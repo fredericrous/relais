@@ -37,7 +37,7 @@ of its one call in `drive/start.rs`, passes unseen.
 
 ## Phases
 
-- [ ] Phase 1 — the test and the ticket's Resolution:
+- [x] Phase 1 — the test and the ticket's Resolution:
   `crates/greenlift/src/cli/programme/drive/fleet/tests.rs`,
   `docs/programmes/fleet-orchestrator/glad-rose-say-restart-s-real-pass-wording-is-tested.md`
 
@@ -67,6 +67,19 @@ of its one call in `drive/start.rs`, passes unseen.
 - With the wording in `say_restart` changed, the new test fails.
 - With the `say_restart` call removed from `drive/start.rs`, the new test fails.
 - `git diff --merge-base origin/main --name-only` names no product file.
+
+## Outcome
+
+Observed on 2026-12-31, before the push:
+
+- `cargo test -p greenlift --bin greenlift drive::fleet`: 56 passed, the new test
+  and the dry-run test named among them.
+- Wording changed to `starting again`: the new test alone fails, on the line
+  assertion (`left: [".. starting again"]`).
+- `say_restart` call removed: the new test fails on the same assertion
+  (`left: []`).
+- `git diff --merge-base origin/main --name-only`: the test file, this plan and
+  the ticket.
 
 ## Full reviews (reference)
 
