@@ -562,7 +562,17 @@ fn unclear_takeover_line(
         SharedStateError::Unreachable { .. } => {
             format!("may have been taken over from {node} ({session}): the clear did not answer")
         }
-        _ => format!("was not taken over from {node} ({session})"),
+        SharedStateError::ClaimLost { .. }
+        | SharedStateError::CasConflict { .. }
+        | SharedStateError::SliceExhausted { .. }
+        | SharedStateError::Refused { .. }
+        | SharedStateError::ExternalAbsent { .. }
+        | SharedStateError::Home(_)
+        | SharedStateError::Read { .. }
+        | SharedStateError::SettingsWrite { .. }
+        | SharedStateError::Invalid { .. } => {
+            format!("was not taken over from {node} ({session})")
+        }
     };
     Some(format!(
         "greenlift: {resource} {said}: {error}; the hold is kept until it lapses"
