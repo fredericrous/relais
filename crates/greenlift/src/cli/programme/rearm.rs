@@ -406,7 +406,7 @@ fn run_under_way(store: &Store, ticket: &str, runs_dir: &Path) -> bool {
     })
 }
 
-// holds-until: 2027-03-01 — `release_command` is split once the fleet-orchestrator tickets settle
+// holds-until: 2027-03-01 — `release_command` is over the 100-line function limit; split before this date
 /// `rearm <slug> --held --ticket <id>`: records the release under the drive
 /// lock (f280). Refusals go to stderr only; the result line to stdout.
 fn release_command(args: &RearmArgs<'_>) -> Result<CliOutcome, CliError> {

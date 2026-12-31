@@ -421,10 +421,8 @@ impl FleetSwitch {
             Mirror::ReadOnly => None,
             Mirror::Write => orch::lock(state_dir)
                 .inspect_err(|error| {
-                    let _ = writeln!(
-                        std::io::stderr(),
-                        "greenlift: the shared switch was not mirrored: {error}"
-                    );
+                    let line = format!("greenlift: the shared switch was not mirrored: {error}");
+                    let _ = writeln!(std::io::stderr(), "{line}"); // stderr closed: nobody to tell
                 })
                 .ok(),
         };
@@ -444,17 +442,13 @@ impl FleetSwitch {
                 Settle::Leave => Ok(()),
             };
             if let Err(error) = written {
-                let _ = writeln!(
-                    std::io::stderr(),
-                    "greenlift: the shared stop was not mirrored: {error}"
-                );
+                let line = format!("greenlift: the shared stop was not mirrored: {error}");
+                let _ = writeln!(std::io::stderr(), "{line}"); // stderr closed: nobody to tell
             }
             if snapshot(orch::lift_path(state_dir)) == lift_before {
                 if let Err(error) = mirror_lift(state_dir, &settings) {
-                    let _ = writeln!(
-                        std::io::stderr(),
-                        "greenlift: the shared lift was not mirrored: {error}"
-                    );
+                    let line = format!("greenlift: the shared lift was not mirrored: {error}");
+                    let _ = writeln!(std::io::stderr(), "{line}"); // stderr closed: nobody to tell
                 }
             }
         }

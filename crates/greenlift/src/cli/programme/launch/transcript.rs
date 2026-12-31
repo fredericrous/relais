@@ -80,8 +80,11 @@ impl Pulse {
         if let Err(error) = record::write(launches, &self.record) {
             if self.warnings == 0 {
                 self.warnings += 1;
-                say(format_args!("greenlift: warning: could not write the heartbeat to {}: {error}; the wait goes on",
-                    record::record_path(launches, &self.record.session).display()));
+                say(format_args!(
+                    "greenlift: warning: could not write the heartbeat to {}: {error}; \
+                     the wait goes on",
+                    record::record_path(launches, &self.record.session).display()
+                ));
             }
         }
     }

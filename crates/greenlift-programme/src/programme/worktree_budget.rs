@@ -166,11 +166,12 @@ impl Footprints {
     #[deny(clippy::print_stderr)]
     pub fn read(state_dir: &Path) -> Self {
         Self::read_checked(state_dir).unwrap_or_else(|error| {
-            let _ = writeln!(
-                io::stderr(),
+            let file = path(state_dir);
+            let line = format!(
                 "greenlift: {}: {error}; the worktree budget reads it as empty",
-                path(state_dir).display()
+                file.display()
             );
+            let _ = writeln!(io::stderr(), "{line}"); // stderr closed: nobody to tell
             Self::default()
         })
     }

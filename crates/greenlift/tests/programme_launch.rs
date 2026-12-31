@@ -2319,6 +2319,20 @@ fn a_paused_map_with_no_shared_state_and_stderr_closed_releases_the_claim() {
     .expect("machine");
 
     // With stderr open this launch warns that it has no shared state.
+    let open = world.launch(&[], &[]);
+    assert_eq!(open.status.code(), Some(8));
+    let said = text(&open.stderr);
+    assert!(said.contains("it ends by itself"), "{said}");
+    std::fs::remove_file(&machine).expect("machine removed");
+    world.front_matter(APPROVED);
+    world.claim("t2", DRIVER);
+    world.front_matter(PAUSED_UNTIL_2999);
+    std::fs::write(
+        &machine,
+        "schema_version = 1\nshared_state = \"external\"\n",
+    )
+    .expect("machine");
+
     let out = world.launch_closed(&[]);
     assert_eq!(out.status.code(), Some(8));
     std::fs::remove_file(&machine).expect("machine removed");
