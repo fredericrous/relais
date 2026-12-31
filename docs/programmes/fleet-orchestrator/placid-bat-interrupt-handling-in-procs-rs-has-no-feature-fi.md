@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenlift"]
 +++
@@ -26,3 +26,15 @@ process ends by the signal). Link it so the feature-map test covers it.
 
 The feature file states the three cases with the behaviour each one keeps, and
 the feature-map test passes with it. `make check` passes.
+
+## Resolution
+
+gist: `features/stop-a-running-command.md` owns the stop signals of a command, and the feature-map test holds its rows.
+
+The file states the first signal, a repeat during a git read and a repeat with no
+read, and two facts found on the way: a launch holds the read guard from its
+record to its session's start, so a repeat there is only recorded, and only a
+second signal of the same kind counts. `crates/greenlift/tests/it/feature_map.rs`
+checks seven `code:` rows. It fails when the file is moved away or when
+`terminate_and_wait` is renamed. `make check` passes with `lint-tools` skipped:
+the host has greenspotter 0.25.0, the pin is 0.24.0.
