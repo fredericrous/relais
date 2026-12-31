@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """The pure rules of greenlift-cutover.py, with no Mac, release or fleet: what
 counts as drained, whose a stop is, and what the plist runs; and, with fake
-binaries on a temporary home, the revert after a kill inside the install. The
+binaries on a temporary home, the revert after a kill inside the install; and,
+with real processes, the install's lock and session. The
 job end to end is scripts/greenlift_cutover_scratch.py, run by hand on macOS."""
 import contextlib
+import fcntl
 import importlib.util
 import io
 import json
@@ -11,7 +13,11 @@ import os
 import plistlib
 import shlex
 import shutil
+import signal
+import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -350,17 +356,15 @@ class KilledInTheInstall(unittest.TestCase):
     def kill_in_the_install(self, mac):
         job = self.job(mac)
 
-        def attempt(argv, **options):
-            done = cutover.Mac.attempt(mac, argv, **options)
-            if "install" in argv and "--hooks" in argv:
-                # Killed mid-write: settings.json holds the first half of the new one.
-                settings = mac.claude / "settings.json"
-                written = settings.read_bytes()
-                settings.write_bytes(written[:len(written) // 2])
-                raise Killed()
-            return done
+        def install(argv, record_session):
+            cutover.Mac.install(mac, argv, record_session)
+            # Killed mid-write: settings.json holds the first half of the new one.
+            settings = mac.claude / "settings.json"
+            written = settings.read_bytes()
+            settings.write_bytes(written[:len(written) // 2])
+            raise Killed()
 
-        mac.attempt = attempt
+        mac.install = install
         with self.assertRaises(Killed):
             job.swap()
         return (mac.claude / "settings.json").read_bytes()
@@ -403,6 +407,184 @@ class KilledInTheInstall(unittest.TestCase):
         mac, calls = self.revert("lunch")
         self.assertFalse([c for c in calls if c.endswith("orchestrator start")])
         self.assertEqual(json.loads(mac.stop_file().read_text()), {"reason": "lunch"})
+
+
+class Frozen(BaseException):
+    """Ends a revert where it would freeze the tick loop."""
+
+
+class Install(unittest.TestCase):
+    """The install's lock and session, with real processes."""
+
+    def job(self, install="exit 0", **record):
+        home = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, home)
+        mac = cutover.Mac(home, home / "bin")
+        for directory in (mac.bin, mac.staged):
+            directory.mkdir(parents=True)
+        (mac.dir / "job.json").write_text('{"version": "1", "had_greenlift": false}')
+        mac.receipt.write_text(json.dumps(
+            {"version": "1", "phase": "swap", "outcome": None, "log": [], **record}))
+        mac.new_bin.write_text(f"#!/bin/sh\n{install}\n")
+        mac.new_bin.chmod(0o755)
+        job = cutover.Job(mac)
+        job.poll = 0.02
+        job.plugins = lambda: {}
+        self.addCleanup(self.end_recorded_session, job)
+        return job
+
+    @staticmethod
+    def members(job):
+        session = job.record["install_session"]
+        return [pid for pid, _, state, _ in job.mac.processes()
+                if not state.startswith("Z") and cutover.in_session(pid, session)]
+
+    def end_recorded_session(self, job):
+        """What a failed test would leave running."""
+        session = job.record.get("install_session")
+        if session is not None:
+            job.mac.end_session(session)
+
+    def spawn(self, argv, **options):
+        """A process in a session of its own, ended with the test."""
+        process = subprocess.Popen(argv, start_new_session=True, **options)
+
+        def end():
+            # macOS answers EPERM for a group that holds only zombies.
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(process.pid, signal.SIGKILL)
+            process.wait(timeout=30)
+            if process.stdout:
+                process.stdout.close()
+
+        self.addCleanup(end)
+        return process
+
+    def recorded_bystander(self, job):
+        """An unrelated session that reused the recorded number."""
+        bystander = self.spawn(["sleep", "60"])
+        job.record["install_session"] = bystander.pid
+        # `spawn` ends it: the session cleanup must not race it to the reap.
+        self.addCleanup(job.record.pop, "install_session")
+        return bystander
+
+    def holder(self, mac, argv, **options):
+        """`argv`, holding install.lock as an orphaned install does."""
+        with open(mac.install_lock, "ab") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return self.spawn(argv, pass_fds=(lock.fileno(),), **options)
+
+    def test_the_install_never_runs_when_its_session_cannot_be_saved(self):
+        job = self.job("touch ran")
+        save = job.save
+
+        def full_disk():
+            if "install_session" in job.record:
+                raise OSError("disk full")
+            save()
+
+        job.save = full_disk
+        with self.assertRaisesRegex(OSError, "disk full"):
+            job.swap()
+        self.assertFalse((job.mac.staged / "ran").exists())
+        self.assertFalse(job.mac.install_running())
+
+    def test_a_step_timeout_leaves_no_process_of_the_session(self):
+        # The grandchild leads its own group, as a `claude` step does.
+        python = shlex.quote(sys.executable)
+        job = self.job(f"{python} -c 'import os, time; os.setpgrp(); "
+                       "open(\"grandchild\", \"w\").close(); time.sleep(60)' &\nsleep 60")
+        with patch.object(cutover, "STEP_TIMEOUT_SECS", 3), \
+                self.assertRaisesRegex(cutover.Failed, "did not end within"):
+            job.swap()
+        self.assertTrue((job.mac.staged / "grandchild").exists())
+        self.assertEqual(self.members(job), [])
+        self.assertFalse(job.mac.install_running())
+
+    def test_a_refused_install_leaves_no_process_of_the_session(self):
+        job = self.job("sleep 60 &\necho boom >&2\nexit 1")
+        with self.assertRaisesRegex(cutover.Failed, "install exited 1: boom"):
+            job.swap()
+        self.assertEqual(self.members(job), [])
+        self.assertFalse(job.mac.install_running())
+        for name in ("install.out", "install.err"):
+            self.assertEqual((job.mac.dir / name).stat().st_mode & 0o777, 0o600, name)
+
+    def test_an_install_is_refused_while_the_lock_is_held(self):
+        job = self.job("touch ran")
+        self.holder(job.mac, ["sleep", "60"])
+        with self.assertRaisesRegex(cutover.Failed, "install.lock"):
+            job.swap()
+        self.assertFalse((job.mac.staged / "ran").exists())
+
+    def test_the_revert_waits_for_what_a_returned_install_left(self):
+        job = self.job("(while [ ! -e release ]; do sleep 0.02; done) &\nexit 0",
+                       settings_write="started", settings_after=None)
+        job.mac.install([job.mac.new_bin], job.record_install_session)
+        self.assertTrue(job.mac.install_running())
+        note, held_at_freeze = job.note, []
+
+        def release_once_waiting(detail):
+            note(detail)
+            if "waits for the install" in detail:
+                (job.mac.staged / "release").touch()
+
+        def freeze(_binary):
+            held_at_freeze.append(job.mac.install_running())
+            raise Frozen()
+
+        job.note, job.freeze_for_revert = release_once_waiting, freeze
+        with self.assertRaises(Frozen):
+            job.revert()
+        self.assertEqual(held_at_freeze, [False])
+        self.assertIn("the install has ended", [e["detail"] for e in job.record["log"]])
+
+    def test_a_free_lock_signals_nothing(self):
+        job = self.job(settings_write="started")
+        bystander = self.recorded_bystander(job)
+        job.mac.install_lock.touch()
+        with patch.object(cutover.os, "kill") as kill:
+            job.await_install()
+        kill.assert_not_called()
+        self.assertIsNone(bystander.poll())
+        self.assertEqual(job.record["log"], [])
+
+    def test_a_holder_outside_the_recorded_session_is_killed_alone(self):
+        job = self.job()
+        bystander = self.recorded_bystander(job)
+        holder = self.holder(job.mac, ["sleep", "60"])
+        began = time.monotonic()
+        with patch.object(cutover, "STEP_TIMEOUT_SECS", 0.3):
+            job.await_install()
+        self.assertGreaterEqual(time.monotonic() - began, 0.3)
+        self.assertEqual(holder.wait(timeout=30), -signal.SIGKILL)
+        self.assertIsNone(bystander.poll())
+        self.assertEqual(len(job.record["log"]), 3)
+
+    def test_a_holder_in_the_recorded_session_ends_the_whole_session(self):
+        job = self.job()
+        # The leader holds the lock; its child, in the same session, does not.
+        leader = self.holder(job.mac, [sys.executable, "-c",
+                             "import subprocess, time; subprocess.Popen(['sleep', '60']); "
+                             "print('up', flush=True); time.sleep(60)"],
+                             stdout=subprocess.PIPE)
+        self.assertEqual(leader.stdout.readline(), b"up\n")
+        job.record["install_session"] = leader.pid
+        self.assertEqual(len(self.members(job)), 2)
+        with patch.object(cutover, "STEP_TIMEOUT_SECS", 0):
+            job.await_install()
+        self.assertEqual(self.members(job), [])
+
+    def test_a_lock_that_stays_held_names_the_kill_first(self):
+        job = self.job(settings_write="started")
+        self.holder(job.mac, ["sleep", "60"])
+        job.end_install = lambda: None
+        with patch.object(cutover, "STEP_TIMEOUT_SECS", 0), \
+                patch.object(cutover, "KILLED_WAIT_SECS", 0), \
+                self.assertRaisesRegex(cutover.Failed, "still held"):
+            job.await_install()
+        job.finish("revert_failed", "why")
+        self.assertTrue(job.record["next"].startswith("first `kill -9 $(/usr/sbin/lsof -t "))
 
 
 class Plist(unittest.TestCase):

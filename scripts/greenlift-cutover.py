@@ -23,6 +23,7 @@ import os
 import plistlib
 import pwd
 import re
+import shlex
 import shutil
 import signal
 import sqlite3
@@ -45,6 +46,11 @@ REASON = "greenlift cutover"
 DRAIN_WALL_SECS = 12 * 3600
 POLL_SECS = 60
 STEP_TIMEOUT_SECS = 900
+# How long a SIGKILLed process has to be gone, and its lock free.
+KILLED_WAIT_SECS = 30
+# The install starts only once the job has recorded its session and says go: a
+# job that dies first leaves EOF, and nothing installs.
+INSTALL_GATE = 'read -r go || exit 1; exec "$@" </dev/null'
 REVERT_WINDOW_SECS = 12 * 3600
 TICK_TIMEOUT_SECS = 600
 # What a directory left of a removed worktree may hold and still be moved aside.
@@ -188,6 +194,28 @@ def say(line):
         pass
 
 
+def in_session(pid, session):
+    try:
+        return os.getsid(pid) == session
+    except (ProcessLookupError, PermissionError):  # ended, or another user's now
+        return False
+
+
+def kill_each(pids):
+    for pid in pids:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:  # it ended since the listing
+            pass
+
+
+def private_file(path):
+    """`path`, emptied, open for writing and readable by this user alone."""
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.fchmod(descriptor, 0o600)
+    return open(descriptor, "wb")
+
+
 def write_atomic(path, content, mode=0o600):
     temporary = path.with_name(path.name + ".tmp")
     with open(temporary, "wb") as handle:
@@ -225,6 +253,8 @@ class Mac:
         self.saved_settings = self.staged / "settings.json.before"
         self.aside = self.dir / "aside"
         self.receipt = self.dir / "receipt.json"
+        # Held by the install, and by all it starts, for as long as it runs.
+        self.install_lock = self.dir / "install.lock"
         self.claude = self.home / ".claude"
         self.plist = self.home / "Library" / "LaunchAgents" / f"{LABEL}.plist"
 
@@ -258,6 +288,83 @@ class Mac:
             tail = (done.stderr or done.stdout).strip()[-600:]
             raise Failed(f"`{' '.join(str(a) for a in argv)}` exited {done.returncode}: {tail}")
         return done
+
+    def install(self, argv, record_session):
+        """Run `argv` in a session of its own, holding install.lock, and give its
+        session to `record_session` before it starts. Its output goes to files:
+        it may outlive this job, and a pipe with no reader would break it."""
+        errors = self.dir / "install.err"
+        with open(self.install_lock, "ab") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise Failed(f"another install holds {self.install_lock}")
+            with private_file(self.dir / "install.out") as out, private_file(errors) as err:
+                gate = subprocess.Popen(
+                    ["/bin/sh", "-c", INSTALL_GATE, "sh", *(str(a) for a in argv)],
+                    cwd=self.staged, stdin=subprocess.PIPE, stdout=out, stderr=err,
+                    bufsize=0, start_new_session=True, pass_fds=(lock.fileno(),))
+        # The lock is the gate's alone from here: this descriptor is closed.
+        try:
+            record_session(gate.pid)
+            gate.stdin.write(b"go\n")
+            gate.stdin.close()
+            try:
+                code = gate.wait(timeout=STEP_TIMEOUT_SECS)
+            except subprocess.TimeoutExpired:
+                self.end_session(gate.pid)
+                raise Failed(f"the install did not end within {STEP_TIMEOUT_SECS}s; "
+                             "its session was ended")
+            if code not in (0, 13):
+                self.end_session(gate.pid)
+        finally:
+            # However this ends, the gate is gone before anything reverts.
+            gate.stdin.close()
+            try:
+                gate.wait(timeout=KILLED_WAIT_SECS)
+            except subprocess.TimeoutExpired:
+                self.end_session(gate.pid)
+                gate.wait(timeout=KILLED_WAIT_SECS)
+        return subprocess.CompletedProcess(argv, code, "", errors.read_text(errors="replace"))
+
+    def install_running(self):
+        """Whether an install, or anything it started, still holds its lock."""
+        try:
+            handle = open(self.install_lock, "rb")
+        except FileNotFoundError:  # no install was ever started
+            return False
+        with handle:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
+        return False
+
+    def end_session(self, session):
+        """SIGKILL every process of `session`, those it forks meanwhile too."""
+        deadline = time.time() + KILLED_WAIT_SECS
+        while True:
+            members = [pid for pid, _, state, _ in self.processes()
+                       if pid != os.getpid() and not state.startswith("Z")
+                       and in_session(pid, session)]
+            if not members:
+                return
+            if time.time() >= deadline:
+                raise Failed(f"processes of session {session} survived SIGKILL: {members}")
+            kill_each(members)
+            time.sleep(0.05)
+
+    def open_by(self, *what):
+        """The other processes `lsof` shows with `what` open."""
+        lsof = shutil.which("lsof") or "/usr/sbin/lsof"
+        done = self.attempt([lsof, "-t", *what])
+        # lsof exits 1 both for "nothing open" and for an error: an error says so.
+        errors = [line for line in done.stderr.splitlines()
+                  if line.strip() and "WARNING" not in line
+                  and "Output information may be incomplete" not in line]
+        if done.returncode not in (0, 1) or (errors and not done.stdout.strip()):
+            raise Failed(f"lsof: {done.stderr.strip()[-600:]}")
+        return sorted({int(p) for p in done.stdout.split()} - {os.getpid()})
 
     def old(self):
         """The binary that reads relais's state: the installed one."""
@@ -518,14 +625,7 @@ class Job:
     def holders_of(self, directory):
         if not directory.is_dir():
             return []
-        done = self.mac.attempt(["lsof", "-t", "+D", directory])
-        # lsof exits 1 both for "nothing open" and for an error: an error says so.
-        errors = [line for line in done.stderr.splitlines()
-                  if line.strip() and "WARNING" not in line
-                  and "Output information may be incomplete" not in line]
-        if done.returncode not in (0, 1) or (errors and not done.stdout.strip()):
-            raise Failed(f"lsof: {done.stderr.strip()[-600:]}")
-        return sorted({int(p) for p in done.stdout.split()} - {os.getpid()})
+        return self.mac.open_by("+D", directory)
 
     def clear(self):
         """What would make `migrate` refuse, and a drain would not fix."""
@@ -614,8 +714,8 @@ class Job:
         # A job killed inside the install leaves this mark with no hash after it.
         self.record["settings_write"] = "started"
         self.save()
-        done = mac.attempt([mac.bin / "greenlift", "install", "--claude", "--hooks", "--user",
-                        "--write"], cwd=mac.staged)
+        done = mac.install([mac.bin / "greenlift", "install", "--claude", "--hooks", "--user",
+                            "--write"], self.record_install_session)
         self.record["settings_after"] = self.settings_digest()
         self.save()
         if done.returncode not in (0, 13):
@@ -630,6 +730,10 @@ class Job:
                          f"{done.stderr.strip()[-600:]}")
         self.note(f"plugin installed (install exit {done.returncode})")
         self.injected("swap")
+
+    def record_install_session(self, session):
+        self.record["install_session"] = session
+        self.save()
 
     def heartbeat(self):
         try:
@@ -701,6 +805,38 @@ class Job:
             time.sleep(self.poll)
             self.freeze_for_revert(mac.new_bin)
 
+    def await_install(self):
+        """A job killed inside the install leaves it running: wait while its lock
+        is held, and end what holds it once a step's time has passed."""
+        mac = self.mac
+        if not mac.install_running():
+            return
+        self.note(f"the revert waits for the install: {mac.install_lock} is held")
+        deadline = time.time() + STEP_TIMEOUT_SECS
+        killed = False
+        while mac.install_running():
+            self.checkpoint()
+            if time.time() >= deadline:
+                if killed:
+                    raise Failed(f"{mac.install_lock} is still held after SIGKILL")
+                self.end_install()
+                killed = True
+                deadline = time.time() + KILLED_WAIT_SECS
+            time.sleep(min(self.poll, 2))
+        self.note("the install has ended")
+
+    def end_install(self):
+        """SIGKILL what holds the lock. The recorded session's number may have
+        been reused, so it is ended only when a holder is in it."""
+        holders = self.mac.open_by(self.mac.install_lock)
+        session = self.record.get("install_session")
+        ours = session is not None and any(in_session(pid, session) for pid in holders)
+        self.note(f"the install did not end in time: SIGKILL of {holders}"
+                  + (f" and of session {session}" if ours else ""))
+        kill_each(holders)
+        if ours:
+            self.mac.end_session(session)
+
     def old_binary_back(self):
         mac, link = self.mac, self.record.get("link")
         if link:
@@ -719,6 +855,10 @@ class Job:
     def revert(self):
         self.enter("revert")
         mac = self.mac
+        # An install that returned can leave a `claude` step behind, so this does
+        # not ask whether the install was seen to end.
+        if self.record.get("settings_write") == "started":
+            self.await_install()
         self.freeze_for_revert(mac.new_bin if mac.migrated() else mac.old())
         settings = mac.claude / "settings.json"
         saved_settings = mac.saved_settings
@@ -877,6 +1017,9 @@ class Job:
         if self.record.get("stop_not_lifted"):
             summary += "; the orchestrator's stop could not be lifted"
             after = f"{mac.old()} orchestrator start"
+        if outcome == "revert_failed" and mac.install_running():
+            lock = shlex.quote(str(mac.install_lock))
+            after = f"first `kill -9 $(/usr/sbin/lsof -t {lock})`, then: {after}"
         self.record.update(outcome=outcome, summary=summary, next=after, error=error,
                            holders=holders or [])
         self.note(f"ended: {outcome}" + (f": {error}" if error else ""))

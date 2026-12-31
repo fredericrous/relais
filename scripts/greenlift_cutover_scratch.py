@@ -9,6 +9,7 @@ the plugin installs are real. Only `launchctl` and the tick loop are stand-ins.
 Every case gets its own HOME under /tmp, and nothing reaches this user's.
 """
 import argparse
+import fcntl
 import hashlib
 import json
 import os
@@ -26,6 +27,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 JOB = HERE / "greenlift-cutover.py"
 VERSION = "0.129.0"
+# The longest `overlap`'s install is held after its plugin step.
+OVERLAP_SECS = 45
 
 LOOP = """#!/usr/bin/env python3
 import os, subprocess, sys, time
@@ -413,6 +416,53 @@ def case_signals(scratch):
     assert scratch.receipt()["outcome"] == "reverted" and scratch.receipt()["failed_in"] == "swap"
     scratch.assert_reads_relais()
     assert sha(scratch.home / ".claude" / "settings.json") == scratch.before["settings"]
+
+
+def lock_held(path):
+    if not path.exists():
+        return False
+    with open(path, "rb") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+    return False
+
+
+def files_under(directory):
+    return sorted(str(path.relative_to(directory)) for path in directory.rglob("*"))
+
+
+def case_overlap(scratch):
+    """KILL in the install, restarted at once, as `launchctl kickstart` does:
+    the revert waits for the orphaned install before it freezes the loop."""
+    seeded = files_under(scratch.state / "greenlift")
+    scratch.armed()
+    real = Path(shutil.which("claude")).resolve()
+    # The install is held until the revert has moved the state back, which is when
+    # its next write does the damage, or until the cap: a revert that waits for
+    # the install moves nothing while it is held.
+    old = scratch.state / "relais"
+    scratch.wrap_claude(f'{real} "$@"; rc=$?; touch {scratch.root}/installing; n=0\n'
+                        f'while [ -L {old} ] && [ $n -lt {OVERLAP_SECS * 5} ]; do '
+                        f'sleep 0.2; n=$((n+1)); done; exit $rc')
+    job = scratch.start()
+    scratch.wait((scratch.root / "installing").exists, "the plugin install", 180)
+    job.send_signal(signal.SIGKILL)
+    job.wait(timeout=60)
+    held = lock_held(scratch.cutover / "install.lock")
+    scratch.run()
+    show(scratch, "overlap (restart at once)")
+    record = scratch.receipt()
+    assert record["outcome"] == "reverted" and record["failed_in"] == "swap", record["outcome"]
+    assert held, "the install's lock was not held at the restart"
+    details = [entry["detail"] for entry in record["log"] if entry["phase"] == "revert"]
+    waited = next(i for i, d in enumerate(details) if d.startswith("the revert waits for the install"))
+    frozen = next(i for i, d in enumerate(details) if d.startswith("tick loop frozen"))
+    assert waited < frozen, details
+    scratch.assert_reads_relais()
+    left = files_under(scratch.state / "greenlift")
+    assert left == seeded, f"the greenlift state holds {left}, seeded {seeded}"
 
 
 def case_term(scratch):
