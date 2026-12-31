@@ -245,6 +245,10 @@ fn reap_all_failed_lines(error: &str) -> Vec<String> {
     headed_lines("greenlift: reap --all failed: ", &[error])
 }
 
+fn say_lines(lines: Vec<String>) {
+    lines.into_iter().for_each(say);
+}
+
 /// Says at once that the first signal was taken: a removal under way, or the
 /// size walk before one, is silent for as long as it lasts. The thread ends
 /// with the process.
@@ -343,9 +347,7 @@ fn list_maps(
                 maps.extend(listed.found.into_iter().map(MapRef::Listed));
             }
             Err(error) => {
-                for line in list_error_lines(&repo, &error.to_string()) {
-                    say(line);
-                }
+                say_lines(list_error_lines(&repo, &error.to_string()));
                 failed = true;
             }
         }
@@ -395,9 +397,7 @@ fn reap_collect_from(
             Ok(programme) => programme,
             Err(_) if interrupt::pending().is_some() => break,
             Err(error) => {
-                for line in note_lines(&slug, &[error.to_string()]) {
-                    say(line);
-                }
+                say_lines(note_lines(&slug, &[error.to_string()]));
                 failed = true;
                 continue;
             }
@@ -424,9 +424,7 @@ fn reap_collect_from(
             Err(probe) => {
                 let (kept, lines) =
                     skipped_map(&reap::Real, &programme.repo_dir, &slug, &closed, &probe);
-                for line in lines {
-                    say(line);
-                }
+                say_lines(lines);
                 all.entries.extend(kept);
                 failed = true;
                 continue;
@@ -442,9 +440,7 @@ fn reap_collect_from(
             &|| interrupt::pending().is_some(),
         );
         if one.note.is_some() {
-            for line in note_lines(&slug, one.note.as_slice()) {
-                say(&line);
-            }
+            say_lines(note_lines(&slug, one.note.as_slice()));
             failed |= one.note_is_unknown();
         }
         if args.effects == Effects::Write {
@@ -512,9 +508,7 @@ pub(super) fn log_reap(
             )
         }
         Err(error) => {
-            for line in reap_all_failed_lines(&error.to_string()) {
-                say(line);
-            }
+            say_lines(reap_all_failed_lines(&error.to_string()));
             format!("== {stamp} reap --all failed: {error}\n")
         }
     };
@@ -568,9 +562,7 @@ fn record_measures(
             .map_err(|error| error.to_string())
         });
     if let Err(error) = recorded {
-        for line in footprint_lines(slug, &error) {
-            say(line);
-        }
+        say_lines(footprint_lines(slug, &error));
     }
 }
 
