@@ -4764,6 +4764,181 @@ impl Drop for GroupOnFailure {
     }
 }
 
+/// A `git` whose command matching `$FAKE_STUCK` writes its pid to `hung` and
+/// stays, at most 60 s. It ignores SIGINT, and SIGHUP, which the drive, its
+/// session's leader, may bring on the group by exiting; it answers a SIGTERM
+/// only with the marker `asked`. So only a SIGKILL ends it.
+const STUCK_GIT: &str = r#"case "$*" in
+  $FAKE_STUCK)
+    if mkdir "$FAKE_DIR/taken" 2>/dev/null; then
+      trap '' HUP INT
+      trap ': > "$FAKE_DIR/asked"' TERM
+      echo $$ > "$FAKE_DIR/hung"
+      tries=0
+      while [ -d "$FAKE_DIR" ] && [ "$tries" -lt 600 ]; do
+        tries=$((tries + 1))
+        sleep 0.1
+      done
+      exit 1
+    fi ;;
+esac
+exec "$REAL_GIT" "$@"
+"#;
+
+/// A `git` whose command matching `$FAKE_STUCK` fails at once and leaves a
+/// child that holds its stderr, at most 30 s, its pid in `holder`.
+const LEAKING_GIT: &str = r#"case "$*" in
+  $FAKE_STUCK)
+    if mkdir "$FAKE_DIR/taken" 2>/dev/null; then
+      trap '' HUP INT
+      sleep 30 >/dev/null </dev/null &
+      echo $! > "$FAKE_DIR/holder"
+      echo $$ > "$FAKE_DIR/hung"
+      exit 1
+    fi ;;
+esac
+exec "$REAL_GIT" "$@"
+"#;
+
+/// Kills the stuck `git` when dropped, so a failed test leaves none behind.
+struct StuckGit(i32);
+
+impl Drop for StuckGit {
+    fn drop(&mut self) {
+        if alive(self.0) {
+            // SAFETY: `kill` takes plain integers and touches no memory.
+            unsafe { libc::kill(self.0, libc::SIGKILL) };
+        }
+    }
+}
+
+/// Types a Ctrl-C at a drive's terminal while its `git` matching `stuck` hangs
+/// under `script`, then, once `between` returns, a second one. The drive
+/// must end and leave that `git` dead.
+fn a_second_ctrl_c_leaves_no_git(
+    tag: &str,
+    script: &str,
+    stuck: &str,
+    between: impl FnOnce(&mut Transcript, &Path),
+) -> (std::process::ExitStatus, Duration, String) {
+    use std::os::unix::process::CommandExt;
+    let world = World::new(tag);
+    let real = std::env::split_paths(&std::env::var_os("PATH").expect("PATH"))
+        .map(|dir| dir.join("git"))
+        .find(|git| git.is_file())
+        .expect("git on PATH");
+    shell_script(&world.bin_dir.join("git"), script);
+
+    let (master, slave) = greenlift_core::procs::open_test_pty();
+    let mut terminal = Transcript::new(master);
+    let mut command = world.command(&["drive", "--all", "--root"]);
+    command
+        .arg(&world.root)
+        .env("HOME", &world.root)
+        .env("REAL_GIT", real)
+        .env("FAKE_STUCK", stuck)
+        .stdin(Stdio::from(slave.try_clone().expect("dup")))
+        .stdout(std::fs::File::create(world.out.join("stdout")).expect("output"))
+        .stderr(Stdio::from(slave));
+    // SAFETY: `signal` is async-signal-safe.
+    unsafe {
+        command.pre_exec(|| {
+            libc::signal(libc::SIGINT, libc::SIG_DFL);
+            libc::signal(libc::SIGTERM, libc::SIG_DFL);
+            Ok(())
+        });
+    }
+    let mut command = greenlift_core::procs::take_terminal_on_spawn(command);
+    let mut drive = Held {
+        child: command.spawn().expect("greenlift runs"),
+        out: world.out.clone(),
+    };
+    let _group = GroupOnFailure(i32::try_from(drive.child.id()).expect("pid"));
+    drop(command); // the test's ends of the slave
+
+    let mut git_pid = None;
+    terminal.wait_for("hung git", Duration::from_secs(60), |_| {
+        git_pid = std::fs::read_to_string(world.out.join("hung"))
+            .ok()
+            .and_then(|pid| pid.strip_suffix('\n')?.parse::<i32>().ok());
+        git_pid.is_some()
+    });
+    let git_pid = git_pid.expect("waited for");
+    let _git = StuckGit(git_pid);
+    // Past the first polls of the wait, so it is at its slowest pace.
+    std::thread::sleep(Duration::from_millis(200));
+
+    terminal.type_byte(0x03);
+    between(&mut terminal, &world.out);
+    terminal.type_byte(0x03);
+    let repeated = Instant::now();
+
+    let mut status = None;
+    terminal.wait_for("exit of the drive", Duration::from_secs(10), |_| {
+        status = drive.child.try_wait().expect("wait");
+        status.is_some()
+    });
+    let status = status.expect("waited for");
+    let took = repeated.elapsed();
+    let seen = terminal.drain();
+    terminal.wait_for("end of the git", Duration::from_secs(5), |_| {
+        !alive(git_pid)
+    });
+    (status, took, seen)
+}
+
+/// The load's fetch, asked with SIGTERM by the first Ctrl-C and still running:
+/// the second one kills it without the 2 s grace, and the drive ends after it.
+#[test]
+fn a_second_ctrl_c_during_the_load_s_fetch_leaves_no_git() {
+    let (status, took, seen) = a_second_ctrl_c_leaves_no_git(
+        "tty-twice-fetch",
+        STUCK_GIT,
+        "*fetch --prune -q origin",
+        |terminal, out| {
+            let asked = out.join("asked");
+            terminal.wait_for("SIGTERM of the fetch", Duration::from_secs(5), |_| {
+                asked.exists()
+            });
+        },
+    );
+    assert_eq!(status.code(), Some(130), "{status:?}: {seen:?}");
+    assert!(took < Duration::from_millis(1500), "{took:?}: {seen:?}");
+}
+
+/// A fetch that failed by itself while something holds its stderr: the drive
+/// waits for that text without a bound, and two Ctrl-C end the wait.
+#[test]
+fn a_second_ctrl_c_ends_the_wait_for_a_failed_fetch_s_stderr() {
+    let mut holder = None;
+    let (status, _, seen) = a_second_ctrl_c_leaves_no_git(
+        "tty-twice-stderr",
+        LEAKING_GIT,
+        "*fetch --prune -q origin",
+        |_, out| {
+            holder = std::fs::read_to_string(out.join("holder"))
+                .ok()
+                .and_then(|pid| pid.trim().parse::<i32>().ok())
+                .map(StuckGit);
+            std::thread::sleep(Duration::from_millis(100));
+        },
+    );
+    assert!(holder.is_some(), "no holder of the stderr: {seen:?}");
+    assert_eq!(status.code(), Some(130), "{status:?}: {seen:?}");
+}
+
+/// Another git of the load, in a group of its own, which no Ctrl-C reaches:
+/// the second one comes before the wait has killed it. 2 ms is under the
+/// wait's 20 ms pace, so most runs land in that window. A run that misses it
+/// types the second one after the read ended, which may end the drive by the
+/// signal: only the git is asserted.
+#[test]
+fn a_second_ctrl_c_during_a_load_read_leaves_no_git() {
+    a_second_ctrl_c_leaves_no_git("tty-twice-read", STUCK_GIT, "*for-each-ref*", |_, _| {
+        std::thread::sleep(Duration::from_millis(2));
+    });
+}
+
 /// A Ctrl-C typed at the drive's terminal while its `git fetch` talks to an
 /// ssh that exits 255 on it: the drive says it was interrupted and names no
 /// failed fetch.

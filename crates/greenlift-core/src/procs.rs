@@ -2988,7 +2988,7 @@ pub mod interrupt {
         COUNT.iter().any(|seen| seen.load(Ordering::SeqCst) >= 2)
     }
 
-    /// Held while a read supervises a child: a second signal then does not
+    /// Held while a read, or a git of a programme load, supervises a child: a second signal then does not
     /// kill this process, which must first kill the child's group.
     #[must_use]
     pub fn reading() -> Reading {

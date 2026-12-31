@@ -472,6 +472,10 @@ pub(super) fn run_git_refusable(
         });
     }
     let walled = || {
+        // Each git of a load leads a group of its own, which no Ctrl-C
+        // reaches: a second signal must not end this process before the
+        // wait has killed it.
+        let _reading = greenlift_core::procs::interrupt::reading();
         if interrupted() {
             return Err(Unanswered::Interrupted);
         }

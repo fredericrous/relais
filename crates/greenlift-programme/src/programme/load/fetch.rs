@@ -4,6 +4,7 @@ use super::git_stdout;
 use greenlift_core::procs::interrupt;
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
+use std::sync::mpsc::RecvTimeoutError;
 use std::time::Duration;
 
 /// How long a fetch runs before greenlift asks it to stop; git's own ssh and
@@ -129,7 +130,8 @@ pub(in crate::programme) fn telling_line(stderr: &str) -> Option<String> {
 /// signal greenlift's pid alone (`timeout --foreground`, a hook's limit that
 /// sends SIGTERM to its child alone). A command that deferred its signals
 /// ([`interrupt::defer`]: the drive, the tick) then stops git as the
-/// backstop does; SIGKILL cannot be deferred, and leaves git running. Any
+/// backstop does, and a second signal kills git without the grace; SIGKILL
+/// cannot be deferred, and leaves git running. Any
 /// other command (`list`, `check`) dies, and its backstop with it: git runs
 /// on, bounded only by the ssh and HTTP limits set here (about 5 s), and not
 /// at all over a local or `ext::` transport.
@@ -245,6 +247,9 @@ pub(super) fn fetch_process(
     pending: &dyn Fn() -> bool,
 ) -> Result<(), FetchFailureKind> {
     use std::io::Read;
+    // A second signal must not end this process while git still runs: it
+    // cuts the grace short instead.
+    let _reading = interrupt::reading();
     if pending() {
         return Err(FetchFailureKind::Interrupted);
     }
@@ -292,7 +297,9 @@ pub(super) fn fetch_process(
                     asked = Some((why, std::time::Instant::now()));
                 }
             }
-            Some((_, at)) if !killed && at.elapsed() >= FETCH_GRACE => {
+            Some((_, at))
+                if !killed && (at.elapsed() >= FETCH_GRACE || interrupt::second_asked()) =>
+            {
                 drop(child.kill()); // already reaped: the next try_wait says so
                 killed = true;
             }
@@ -307,7 +314,19 @@ pub(super) fn fetch_process(
         Verdict::Interrupted => Err(FetchFailureKind::Interrupted),
         Verdict::Failed => {
             let text = match asked {
-                None => said.recv().ok(),
+                // Unbounded: what git left behind may hold the pipe. The
+                // guard keeps a second signal from ending this process, so
+                // the wait ends on it, even one that came before the reap.
+                None => loop {
+                    match said.recv_timeout(Duration::from_millis(50)) {
+                        Ok(text) => break Some(text),
+                        Err(RecvTimeoutError::Disconnected) => break None,
+                        Err(RecvTimeoutError::Timeout) if interrupt::second_asked() => {
+                            return Err(FetchFailureKind::Interrupted)
+                        }
+                        Err(RecvTimeoutError::Timeout) => {}
+                    }
+                },
                 Some(_) => said.recv_timeout(FETCH_GRACE).ok(),
             };
             Err(FetchFailureKind::Git(
