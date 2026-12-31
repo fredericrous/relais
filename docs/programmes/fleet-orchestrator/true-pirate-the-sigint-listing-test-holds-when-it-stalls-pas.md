@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenlift"]
 +++
@@ -35,3 +35,23 @@ something that does not depend on the signal landing inside the wait.
 
 With a forced delay of 3 s between seeing the line and sending SIGINT, the
 test still passes; it passes 20 runs in a row with the host loaded.
+
+## Resolution
+
+gist: the test signals a drive blocked on a FIFO, so no stall can outlast it.
+
+`a_list_that_cannot_be_written_is_still_said_under_sigint` no longer races
+the 2 s lock wait. Its fake git makes `repos.json` a FIFO, so the listing
+blocks after its last signal check until the test has sent SIGINT and written
+text that is not JSON. No product code and no test-only setting was added.
+The lock's own lines moved to a second test, `a_held_list_lock_is_said_once`,
+which sends no signal and expects exit 1.
+
+Checks: with a forced stall of 3 s and of 20 s before SIGINT the new test
+passes; the old one failed at 20 s (at 3 s it passed on this host, since the
+drive still ran). 20 of 20 runs passed with 12 CPU burners on 12 CPUs (load
+35). Plan: `docs/plans/2026-12-31-sigint-listing-test-outlasts-stall.md`.
+
+Not covered: a signal that lands during the lock wait itself. The failure
+under a signal is now a list that cannot be read; both failures take the same
+path to the same line.

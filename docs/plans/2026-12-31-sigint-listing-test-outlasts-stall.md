@@ -69,7 +69,7 @@ code in the product, and any number of seconds only moves the race.
 
 ## Phases
 
-- [ ] Phase 1 — the two tests: `crates/greenlift/tests/programme_drive.rs`.
+- [x] Phase 1 — the two tests: `crates/greenlift/tests/programme_drive.rs`.
 
 ## Verification
 
@@ -89,5 +89,21 @@ code in the product, and any number of seconds only moves the race.
   `verdict` is `exit=0`, and the pull request quotes the summary.
 - `cargo test -p greenlift --test programme_drive` and
   `cargo clippy --workspace --all-targets -- -D warnings`: exit 0.
+
+## Verification results
+
+- 3 s and 20 s stall before SIGINT: the new test passes both. The old test
+  passed at 3 s and failed at 20 s (exit 1, the wait long over).
+- `repositories not listed` line removed: both tests fail. Printed only with
+  no signal pending: the first fails, the second passes.
+- Signal check after the origins read forced to true: the first test fails, on
+  its message; a later reader (`removed repositories not listed`) opens the
+  FIFO instead, so the assertion, not the wait, is what tells them apart.
+- Lock retry loop made 1000 times longer: the held-lock test fails at its 60 s
+  bound and no drive is left running.
+- 20 of 20 under `scripts/under-load.sh 12`, load 35.
+- `cargo test -p greenlift --test programme_drive`: 127 passed, before the
+  lock test moved to `Held` and gained its exit code; both tests passed since.
+- `mutants.yaml` needs the branch on origin: its result is in the pull request.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=0d375fe3bb58 -->
