@@ -327,10 +327,16 @@ class KilledInTheInstall(unittest.TestCase):
             # The job stopped the fleet; in the foreign case someone replaced its stop.
             "own_stop": True,
             "before": {"grants": 1, "runs": 0}}))
-        patched_path = patch.dict(
-            os.environ, {"PATH": f"{fakes}{os.pathsep}{os.environ['PATH']}"})
-        patched_path.start()
-        self.addCleanup(patched_path.stop)
+        patched_env = patch.dict(
+            os.environ, {"PATH": f"{fakes}{os.pathsep}{os.environ['PATH']}",
+                         "HOME": str(home),
+                         **{name: str(home / "leak") for name in cutover.OVERRIDES}})
+        patched_env.start()
+        self.addCleanup(patched_env.stop)
+        # An override the job would honour must not lead out of the temporary home:
+        # set above so the loop always has one to clear (patch.dict's stop restores).
+        for name in cutover.OVERRIDES:
+            os.environ.pop(name, None)
         return mac
 
     @staticmethod
@@ -375,6 +381,11 @@ class KilledInTheInstall(unittest.TestCase):
         self.assertFalse(mac.new_state.exists() or mac.journal.exists())
         version = mac.attempt([mac.old(), "--version"], timeout=30)
         self.assertEqual(version.stdout, "relais 0.125.0\n")
+        # A command the test does not fake acts on the temporary home, not ~/.claude.
+        self.assertEqual(mac.attempt(["printenv", "HOME"], timeout=30).stdout,
+                         f"{mac.home}\n")
+        env = mac.attempt(["env"], timeout=30).stdout.splitlines()
+        self.assertEqual([line for line in env if line.split("=")[0] in cutover.OVERRIDES], [])
         self.assertFalse((mac.bin / "greenlift").exists())
         self.assertEqual((mac.claude / "settings.json").read_text(), self.BEFORE)
         self.assertEqual((mac.staged / "settings.json.replaced").read_bytes(), half)
