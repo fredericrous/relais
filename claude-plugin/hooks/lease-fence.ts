@@ -50,9 +50,25 @@ function lineOf(stderr: unknown, fallback: string): string {
   return line === '' ? fallback : line
 }
 
+// The characters `text` shows as, on one line.
+const shown = (text: string): string[] => Array.from(escapeDisplay(text.replace(ANSI, '').replace(/\s+/g, ' ').trim()))
+
+// What the session's directory is written as in a cause too long to show whole.
+const CWD_MARK = '<cwd>'
+
+// `cause` with each whole path `cwd` written `CWD_MARK` when it would be cut:
+// git names the directory more than once, and a long one pushes the reason
+// into the cut. The path of a `safe.directory` command stays, to be run.
+function shortenCwd(cause: string, cwd: string): string {
+  if (cwd.length <= CWD_MARK.length || shown(cause).length <= CAUSE_CAP) return cause
+  const path = cwd.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const whole = new RegExp(`(?<=^|[\\s'"(=:])(?<!safe\\.directory '?)${path}(?=$|[/\\s'"):,;])`, 'g')
+  return cause.replace(whole, CWD_MARK)
+}
+
 // One displayed line of at most `CAUSE_CAP` characters, whatever `text` holds.
 function flatten(text: string): string {
-  const flat = Array.from(escapeDisplay(text.replace(ANSI, '').replace(/\s+/g, ' ').trim()))
+  const flat = shown(text)
   if (flat.length <= CAUSE_CAP) return flat.join('')
   return `${flat.slice(0, CAUSE_HEAD).join('')}…${flat.slice(-CAUSE_TAIL).join('')}`
 }
@@ -68,12 +84,12 @@ const notChecked = (cause: string, words = ''): string =>
 // usage error or a panic.
 // An ordinary error may continue below its first line (git's stderr from the
 // repository read); the lines before the command's own line are not its own.
-function exitCause(exitCode: unknown, stderr: unknown): [cause: string, words: string] {
+function exitCause(exitCode: unknown, stderr: unknown, cwd: string): [cause: string, words: string] {
   const lines = typeof stderr === 'string' ? stderr.split('\n').map(line => line.trim()).filter(Boolean) : []
   const at = lines.findLastIndex(line => OWN_LINE.test(line))
   const line = at < 0 ? lines[0] : [lines[at]!.replace(OWN_LINE, ''), ...lines.slice(at + 1)].join(' ')
   const words = `lease-fence exited ${String(exitCode)}`
-  return line === undefined ? ['', words] : [line, `${words}: `]
+  return line === undefined ? ['', words] : [shortenCwd(line, cwd), `${words}: `]
 }
 
 // The fence keeps, per session, when its lease was last confirmed by this
@@ -171,7 +187,7 @@ export function leaseFence(): LeaseFence {
       }
       default: {
         const { exitCode, stderr } = call ?? {}
-        await say(fx, `exit ${String(exitCode)}`, () => notChecked(...exitCause(exitCode, stderr)), { session, now })
+        await say(fx, `exit ${String(exitCode)}`, () => notChecked(...exitCause(exitCode, stderr, cwd)), { session, now })
         return undefined
       }
     }

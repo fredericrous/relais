@@ -188,7 +188,8 @@ call runs, the next one asks again` (Claude Code puts `greenlift: ` before it). 
 command's own line joined with the lines below it, a command that did not run to its end, a session whose
 directory is not known, or an environment or clock that could not be read. It is
 one line of at most 160 characters of that text or the error (a longer
-one keeps its first 100 and last 59), said once per session per 30 minutes for each kind of cause; an environment or
+one keeps its first 100 and last 59; in a long exit-code cause the session's directory is first written `<cwd>`,
+except in a `safe.directory` command), said once per session per 30 minutes for each kind of cause; an environment or
 clock that could not be read is said once per plugin load. A lost-lease warning
 (exit 28) that cannot be shown is logged as `lease warning not shown: <the
 warning>; the tool call runs`.
