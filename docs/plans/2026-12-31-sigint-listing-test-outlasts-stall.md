@@ -113,6 +113,10 @@ code in the product, and any number of seconds only moves the race.
 - 2026-12-31: a SIGINT that lands during the lock wait itself is no longer
   tested. The wait does not look at signals, and a held lock and an unreadable
   list reach the same line; a test of it would race the 2 s again.
+- 2026-12-31: scope grew by `scripts/mutants_check.py` and its test. The first
+  `mutants.yaml` run refused the manifest: the checker did not know a test
+  binary at `crates/<pkg>/tests/x.rs`, so no test of `programme_drive.rs`
+  could be checked, and the evidence this plan asks for was out of reach.
 
 ## Implementation review
 

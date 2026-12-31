@@ -289,7 +289,8 @@ def module_path(path: str) -> Optional[List[str]]:
 
     `crates/<pkg>/src/a/b.rs` is `a::b`, `a/mod.rs` is `a`, `lib.rs` and
     `main.rs` are the root; `crates/<pkg>/tests/it/x.rs` is `x` in the `it`
-    binary, whose `main.rs` is the root.
+    binary, whose `main.rs` is the root; `crates/<pkg>/tests/x.rs` is the
+    root of its own binary.
     """
     parts = path.split("/")
     if len(parts) < 4 or parts[0] != "crates" or not path.endswith(".rs"):
@@ -298,6 +299,8 @@ def module_path(path: str) -> Optional[List[str]]:
         rest = parts[3:]
     elif parts[2] == "tests" and len(parts) >= 5 and parts[3] == "it":
         rest = parts[4:]
+    elif parts[2] == "tests" and len(parts) == 4:
+        return []
     else:
         return None
     rest[-1] = rest[-1][: -len(".rs")]
