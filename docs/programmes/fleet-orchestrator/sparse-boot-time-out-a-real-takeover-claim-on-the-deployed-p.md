@@ -35,14 +35,15 @@ gist: a real takeover claim killed at the drive's 300 s wall on the deployed pri
 - **What ran.** The deployed `relais-primary`
   (`main-9d92332@sha256:348ea1dd040081ec…`, 0 restarts), from two nodes on this
   Mac, `probe-a` and `probe-b`, on 2026-12-31, set up as rural-nectar's were: a
-  private build of origin/main (f2f3281771 or one merge later) linked to the
-  relais-fabric client at origin/main, two scratch programmes `r1` and `r2`
+  private build of origin/main (dbf46d2119) linked to the relais-fabric client
+  at 0edc574, two scratch programmes `r1` and `r2`
   under the key `probe:sparse-boot`, stand-in ticket sessions. `probe-a`
   started each `t1` and pushed its branch; the leases lapsed by their own
   30 minutes. `probe-b`'s `programme drive` then took each over, and its
   `programme claim` child reached the wall. No `--steal`.
-- **How the claim was held.** A library injected into the `claim` child alone
-  stopped it for good: the primary, the grant, the drive and its wall were
+- **How the claim was held.** A library loaded into the node's greenlift
+  processes (beside the one that fakes the host name) stops only a
+  `programme claim`, for good: the primary, the grant and the drive's wall were
   real, the hang was not a slow primary.
 - **Both cases.** In both, the row went from epoch 3 to 4 with its session
   cleared, the drive's own line reached stderr, and the pass released the hold
@@ -54,12 +55,13 @@ gist: a real takeover claim killed at the drive's 300 s wall on the deployed pri
 | `r2`: done, its lines printed, never exiting | the same line for `r2`, from `probe-a (0512757f-…)` | `timed out after 300 s (greenlift: r2 t1 taken over from probe-a (0512757f-…): its lease lapsed \| greenlift: claimed alpha r2 t1); …` |
 
 - **The tail is not where to read it.** It holds what the child wrote, cut to
-  its last 200 characters, so it is empty in the first case and, with long
-  slugs and ids, can lose the head of the line in the second. The drive's own
+  its last three lines, cut to their last 200 characters, so it is empty in the
+  first case, and a longer output or long slugs and ids can lose part or all of
+  the takeover line in the second. The drive's own
   line, read back from the row, is whole in both.
 - **Afterwards.** A `--dry-run` of `probe-b` said `would start r1 t1 from its
   branch: its recorded start never ran` (and the same for `r2`), so the next
-  pass does try again.
+  pass would try again (dry run only).
 - **Not run.** `was not taken over` and `may have been taken over from`: the
   ticket asks for one of the three lines, and the unit tests hold the other two.
 - **Probe rows.** Two lease rows, two fleet rows and the beats of `probe-a` and
