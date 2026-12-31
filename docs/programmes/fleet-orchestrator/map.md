@@ -437,8 +437,11 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   and names the node and session it took from; its leftovers:
   [sinewy-tavern](sinewy-tavern-a-claim-killed-between-its-grant-and-the-clear-k.md)
   (closed, greenlift PR #1817; a drive finishes the clear under a lost grant, and
-  its leftover: [mystic-rabbit](mystic-rabbit-a-timed-out-takeover-whose-row-cannot-be-read-ba.md),
-  the row that cannot be read back still releases),
+  its leftover: [mystic-rabbit](mystic-rabbit-a-timed-out-takeover-whose-row-cannot-be-read-ba.md)
+  (closed, greenlift PR #1861; a timed-out takeover whose row cannot be read back
+  keeps its hold and deletes its claim file; its leftover:
+  [cosmic-cairn](cosmic-cairn-time-out-a-takeover-claim-whose-row-cannot-be-re.md),
+  a real timed-out claim on the deployed primary)),
   [kind-camera](kind-camera-run-the-shared-state-conformance-suite-on-the-de.md)
   (closed, greenlift PR #1813; the epoch case passes on the live primary; its
   leftover: [tame-shadow](tame-shadow-fabric-conformance-run-carries-the-epoch-case-af.md)) and
@@ -680,3 +683,5 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
 2026-12-31: folded sparse-boot (greenlift PR #1822, merged as 72da90db21; the ticket on origin/main reads closed). A real takeover claim held at the drive's 300 s wall on the deployed primary printed `taken over from` on stderr in both cases; the timeout error's tail (last three lines, 200 characters) holds it only when the claim had printed it before hanging, so the drive's own line, read back from the row, is the one to read. No `--steal`; the probe rows were pruned, and the `probe-a`/`probe-b` beats it deleted are the ones pure-noodle's Resolution already accounts for. Nothing filed: the session left nothing to file or hold. The sparse-boot entry under Not yet specified now reads closed. Out of scope is unchanged. Its worktree is the drive's reap, not a fold step.
 
 2026-12-31: folded lanky-dingo (greenlift PR #1833, merged as 936c8fcd36; the ticket on origin/main reads closed). The drive's `FailsToLaunch` fake takes a `LaunchFault::CannotSpawn(kind)` fault: a launch whose spawn fails with `NotFound` bounces the ticket after `drive::HOLD_CAP` launches, and one whose spawn fails with `Interrupted` records no hold. Mutating the spawn-error arm of `counts_as_failed` fails the first test, and the reverse mutation fails the second. No product code changed. Nothing filed or held: the session's leftovers were none, with nothing past the Destination. The lanky-dingo leftover under the dizzy-dome entry in Not yet specified now reads closed. Out of scope is unchanged. Its worktree `relais-wt-lanky-dingo` is the drive's reap, not a fold step.
+
+2027-01-01: folded mystic-rabbit (greenlift PR #1861, merged as 85ac029557; the ticket on origin/main reads closed). A takeover claim that timed out while its row could not be read back no longer releases: the hold is kept so it lapses (30 minutes, 8 hours for a hand launch), and the drive deletes only its own claim file, on the other two kept-hold paths too. Decided by the agent (ADR-0080). Filed from its leftovers, afk: [cosmic-cairn](cosmic-cairn-time-out-a-takeover-claim-whose-row-cannot-be-re.md) (one real takeover claim timed out on the deployed primary with the read-back failing; nothing was run there). The mystic-rabbit entry under Not yet specified now reads closed with its leftover. Out of scope is unchanged. Its worktree `relais-wt-mystic-rabbit` is the drive's reap, not a fold step.
