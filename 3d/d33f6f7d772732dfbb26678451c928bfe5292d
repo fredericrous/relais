@@ -1,0 +1,19 @@
+greengate-provenance-v1
+commit 3dd33f6f7d772732dfbb26678451c928bfe5292d
+tree 5d188f0ed09ed302e701d23128b4d0b644bce714
+canon 5dd1c534179252163cc4d8a028e115aa07b65066
+patch 773621fb87a95e91142b2401bcaddee9c7e5a077
+plan docs/plans/2026-12-31-reap-error-lines-keep-head.md a489aea65b1194cbcc1b586bce39d2104b916192e9d871dab7238f9afc3bd067
+review reviewed 4dcf6ce3314909e28de5bce04aacad360a99b98ef4e543926543584de2db29f0
+code-review backend carried d35b91681814f98d2470aa0ae07ac74e48970eb13539b9ae140d14a83b524070
+code-review lang:rust carried d35b91681814f98d2470aa0ae07ac74e48970eb13539b9ae140d14a83b524070
+code-review unix carried d35b91681814f98d2470aa0ae07ac74e48970eb13539b9ae140d14a83b524070
+preview not-required
+producer greenbelay 6.40.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAEN6Vb1FOMRXvxxgiENeT/DcSk5jEd4rOwPX7MibNA8
+KeafmlZWoi8MROHpTQ6TGJfHRvggMM9V0qma3/IdqSAA==
+-----END SSH SIGNATURE-----
