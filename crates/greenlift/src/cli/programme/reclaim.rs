@@ -14,7 +14,7 @@ use greenlift_programme::programme::reclaim::{self, Outcome, RealHost, Report, S
 use greenlift_programme::programme::repos::clone_command;
 use greenlift_programme::programme::Effects;
 
-use super::super::ctx::out_line;
+use super::super::ctx::{out_line, say};
 use super::check::headed_lines;
 use super::{default_root, programme_error, CliError, CliOutcome, Format};
 
@@ -67,8 +67,8 @@ fn pass(
         }
     };
     let mut checkouts = Checkouts::new(&RealProbes, gate, &root, &state_dir, &home);
-    let say = || eprintln!("greenlift: checking which checkouts are idle and safe to free");
-    checkouts.on_check = Some(&say);
+    let checking = || say("greenlift: checking which checkouts are idle and safe to free");
+    checkouts.on_check = Some(&checking);
     checkouts.removals = removals;
     checkouts.projects_dir =
         greenlift_core::paths::claude_projects_dir().map_err(CliError::Home)?;
@@ -117,7 +117,7 @@ pub(crate) fn reclaim_command(args: &ReclaimArgs<'_>) -> Result<CliOutcome, CliE
     // A step under way ends whole: a removal is never cut between two moves.
     interrupt::defer().map_err(io_error)?;
     let Some(report) = pass(args.root, (args.effects, args.removals), floor)? else {
-        eprintln!("greenlift: reclaim already running (reclaim.lock held), skipped; retry shortly");
+        say("greenlift: reclaim already running (reclaim.lock held), skipped; retry shortly");
         return Ok(CliOutcome::OperationalFailure);
     };
     match args.format {
@@ -133,10 +133,10 @@ pub(crate) fn reclaim_command(args: &ReclaimArgs<'_>) -> Result<CliOutcome, CliE
         (entry.source, &entry.outcome) == (Source::Repository, &Outcome::WouldFree)
     };
     if args.removals == Removals::NotConfirmed && report.entries.iter().any(whole) {
-        eprintln!("greenlift: the whole checkouts above (repository) go only with --yes");
+        say("greenlift: the whole checkouts above (repository) go only with --yes");
     }
     if let Some(signal) = interrupt::pending() {
-        eprintln!("greenlift: interrupted; what was not reached stays");
+        say("greenlift: interrupted; what was not reached stays");
         return Ok(super::drive::signal_outcome(signal));
     }
     Ok(if report.ok() {
@@ -150,12 +150,12 @@ pub(crate) fn reclaim_command(args: &ReclaimArgs<'_>) -> Result<CliOutcome, CliE
 fn say_removed(report: &Report) {
     for entry in &report.entries {
         if let (Source::Repository, Outcome::Removed(_)) = (entry.source, &entry.outcome) {
-            eprintln!(
+            say(format_args!(
                 "greenlift: removed {} ({}), whose work is all on origin; bring it back: {}",
                 entry.label,
                 disk_floor::human(entry.estimate),
                 clone_command(Path::new(&entry.label))
-            );
+            ));
         }
     }
 }
@@ -163,7 +163,7 @@ fn say_removed(report: &Report) {
 /// The tick's part, run only when the disk reads under the floor: reclaim
 /// quietly on stdout, one line each on stderr, and never fail the tick.
 pub(crate) fn reclaim_for_tick(root: Option<&Path>, floor: u64) {
-    eprintln!("greenlift: disk under the floor; reclaiming regenerable space");
+    say("greenlift: disk under the floor; reclaiming regenerable space");
     reclaim_for(root, floor);
 }
 
@@ -174,7 +174,7 @@ pub(crate) fn reclaim_for(root: Option<&Path>, floor: u64) {
             let ledger = greenlift_core::paths::state_dir()
                 .map(|state| reclaim::ledger_path(&state).display().to_string())
                 .unwrap_or_else(|_| "reclaimed.jsonl".into());
-            eprintln!(
+            say(format_args!(
                 "greenlift: reclaim freed {}, free now {} ({}; ledger {ledger})",
                 disk_floor::human(report.freed()),
                 report
@@ -187,14 +187,14 @@ pub(crate) fn reclaim_for(root: Option<&Path>, floor: u64) {
                 } else {
                     "still below target"
                 },
-            );
+            ));
             say_removed(&report);
             for line in note_lines(&report.notes) {
-                eprintln!("{line}");
+                say(line);
             }
         }
-        Ok(None) => eprintln!("greenlift: reclaim skipped: reclaim.lock held"),
-        Err(error) => eprintln!("greenlift: reclaim failed: {error}"),
+        Ok(None) => say("greenlift: reclaim skipped: reclaim.lock held"),
+        Err(error) => say(format_args!("greenlift: reclaim failed: {error}")),
     }
 }
 

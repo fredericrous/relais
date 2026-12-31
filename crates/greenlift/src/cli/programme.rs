@@ -37,6 +37,7 @@ mod notify;
 #[deny(clippy::print_stderr)]
 mod reap;
 mod rearm;
+#[deny(clippy::print_stderr)]
 mod reclaim;
 mod relaunch;
 mod rename_ticket;
@@ -44,6 +45,7 @@ mod replay;
 mod repos;
 mod reservations;
 mod signals;
+#[deny(clippy::print_stderr)]
 mod stranded;
 mod ticket;
 pub(crate) use bump::{bump_command, bumps_command, unbump_command, BumpArgs};

@@ -48,9 +48,13 @@ pub fn floor_bytes(env: &dyn Fn(&str) -> Option<String>) -> Result<u64, BadFloor
 
 /// The floor, with a bad value reported on stderr and the default used:
 /// the tick must keep guarding the disk whatever the environment says.
+#[deny(clippy::print_stderr)]
 pub fn floor_or_default() -> u64 {
     floor_bytes(&|name| std::env::var(name).ok()).unwrap_or_else(|error| {
-        eprintln!("greenlift: {error}; using {DEFAULT_FLOOR_GIB} GiB");
+        // Not `eprintln!`, which panics when the reader of stderr has gone.
+        super::say::say(format_args!(
+            "greenlift: {error}; using {DEFAULT_FLOOR_GIB} GiB"
+        ));
         DEFAULT_FLOOR_GIB * GIB
     })
 }
