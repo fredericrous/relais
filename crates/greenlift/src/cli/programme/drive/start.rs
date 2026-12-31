@@ -95,6 +95,8 @@ fn why_failed(ran: &std::io::Result<Ran>) -> String {
 /// (needs a decision), interrupted, a signal (SIGHUP is 129, a code only unix
 /// names), or killed by one (-1). A launch that crashes on a signal every time
 /// reads -1 too, so it is not counted: `Ran` carries no signal number.
+// holds-until: a launch that dies on a signal at every pass is observed; then
+// `Ran` carries the signal number and crash signals count.
 const NOT_A_FAILURE: [i32; 7] = [
     exit_code(&CliOutcome::Blocked),
     exit_code(&CliOutcome::Interrupted),

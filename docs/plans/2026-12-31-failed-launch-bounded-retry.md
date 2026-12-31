@@ -60,6 +60,13 @@ named constant.
 - The `holds-until:` on `restarts_unstarted` in `drive/fleet.rs` goes: it named
   this ticket.
 
+## Features
+
+- `features/work-programme-tickets.md`, the bounce Rule: failed drive launches
+  count toward it, refusals and interruptions do not.
+- `features/share-state-between-nodes.md`, the parked-restart Rule: a failed
+  retry counts as a hold, so a launch that always fails bounces after 3 passes.
+
 ## Non-goals
 
 - A count that resets on a launch that starts: holds never reset but by rearming,
