@@ -386,7 +386,8 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   [dizzy-dome](dizzy-dome-a-launch-that-always-fails-gets-a-bounded-retry.md)
   (closed, greenlift PR #1781; a failed drive launch counts as a hold against
   `HOLD_CAP`; its leftovers:
-  [lanky-dingo](lanky-dingo-a-launch-that-cannot-be-spawned-is-tested.md) and
+  [lanky-dingo](lanky-dingo-a-launch-that-cannot-be-spawned-is-tested.md)
+  (closed, greenlift PR #1833) and
   [jolly-bale](jolly-bale-the-failstolaunch-fake-s-cut-is-a-plain-bool.md)
   (closed, greenlift PR #1820; `FailsToLaunch::cut` is a plain `bool`, and the
   full suite on main is [pearly-magnet](pearly-magnet-the-full-greenlift-suite-on-main-at-4ebb1cac48-p.md))),
@@ -650,3 +651,5 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
 2026-12-31: folded pure-noodle (greenlift PR #1823, merged as 393c3c70ea; the ticket on origin/main reads closed). lofty-bean's one probe lease and one fleet row (`r1/t1` under `probe:lofty-bean`) are gone from the deployed primary in one transaction; the probe beats were already gone, and no other lease or fleet row changed. No leftovers. Nothing in Not yet specified or Out of scope changed.
 
 2026-12-31: folded sparse-boot (greenlift PR #1822, merged as 72da90db21; the ticket on origin/main reads closed). A real takeover claim held at the drive's 300 s wall on the deployed primary printed `taken over from` on stderr in both cases; the timeout error's tail (last three lines, 200 characters) holds it only when the claim had printed it before hanging, so the drive's own line, read back from the row, is the one to read. No `--steal`; the probe rows were pruned, and the `probe-a`/`probe-b` beats it deleted are the ones pure-noodle's Resolution already accounts for. Nothing filed: the session left nothing to file or hold. The sparse-boot entry under Not yet specified now reads closed. Out of scope is unchanged. Its worktree is the drive's reap, not a fold step.
+
+2026-12-31: folded lanky-dingo (greenlift PR #1833, merged as 936c8fcd36; the ticket on origin/main reads closed). The drive's `FailsToLaunch` fake takes a `LaunchFault::CannotSpawn(kind)` fault: a launch whose spawn fails with `NotFound` bounces the ticket after `drive::HOLD_CAP` launches, and one whose spawn fails with `Interrupted` records no hold. Mutating the spawn-error arm of `counts_as_failed` fails the first test, and the reverse mutation fails the second. No product code changed. Nothing filed or held: the session's leftovers were none, with nothing past the Destination. The lanky-dingo leftover under the dizzy-dome entry in Not yet specified now reads closed. Out of scope is unchanged. Its worktree `relais-wt-lanky-dingo` is the drive's reap, not a fold step.
