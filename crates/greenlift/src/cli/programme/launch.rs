@@ -1,3 +1,4 @@
+// holds-until: 2027-03-01 — the file is split once the fleet-orchestrator tickets settle
 //! `greenlift programme launch`: hand a driver's claim on a ticket to a fresh
 //! session id and run the ticket there as an independent session
 //! (drive-only t05). The session's start, its brief and how its result is
