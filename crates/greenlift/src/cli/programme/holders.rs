@@ -296,7 +296,7 @@ fn kind_name(kind: HoldKind) -> &'static str {
 
 /// A field with its control characters (tab and newline included) escaped,
 /// so one row stays one line.
-fn escaped(text: &str) -> String {
+pub(super) fn escaped(text: &str) -> String {
     text.chars()
         .map(|c| {
             if c.is_control() {
