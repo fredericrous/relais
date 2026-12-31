@@ -23,4 +23,4 @@ One helper in `greenlift-programme` used by the three sites, `clippy::print_stde
 
 ## Resolution
 
-gist: `greenlift-programme` has one `programme::say` (closed-stderr safe); `claim/store.rs`, `reap.rs`, `worktree_budget.rs` (two lines) and `repos.rs` use it, `clippy::print_stderr` stays denied, and the closed-stderr tests in `programme_drive.rs` pass.
+gist: `greenlift-programme` has one `programme::say` (closed-stderr safe); `claim/store.rs`, `reap.rs`, `worktree_budget.rs` (two lines), `repos.rs`, `herdr/open.rs` and `herdr/sweep.rs` use it, `clippy::print_stderr` stays denied, and the closed-stderr tests in `programme_drive.rs` pass.

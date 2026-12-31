@@ -31,9 +31,11 @@ it at every site. Behaviour does not change.
   implementation review), so no inline `writeln!` to stderr is left.
 - `cargo clippy -p greenlift-programme --all-targets`: expected no warning;
   observed 0 warnings after the import cleanup.
-- `cargo test -p greenlift-programme -p greenlift --test programme_drive closed`:
-  expected the closed-stderr tests pass; observed exit 0 (before the herdr
-  conversion, rerun below).
+- `cargo test -p greenlift --test programme_drive -- closed a_held_list_lock_is_said_once`
+  on the final tree (after the herdr conversion and import cleanup):
+  expected the closed-stderr tests and the `repos.rs` line (said once)
+  pass; observed `7 passed; 0 failed`. `cargo test -p greenlift-programme herdr`
+  also passed, and clippy ran after the import cleanup.
 - The tests reach `say` only through sites they already exercise; the
   message texts are unchanged, so no new test is added (review finding 3,
   low risk, behaviour identical to the inline code it replaces).
