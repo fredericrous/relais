@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -21,3 +21,9 @@ Filed from the leftovers of [brave-hazel](brave-hazel-reap-stranded-take-and-rec
 ## Answer looks like
 
 The feature file states the rule once for every programme note, naming the heads (`greenlift: reap <slug>: `, `greenlift: stranded: <repo>: `, `greenlift: reclaim: `, `greenlift: `), and `relais programme check` still exits 0.
+
+## Resolution
+
+gist: the feature file states the every-line rule once, under Rules, with each note's head.
+
+`features/work-programme-tickets.md` holds one rule naming `greenlift: reap <slug>: `, `greenlift: stranded: <repo>: `, `greenlift: reclaim: ` and `greenlift: `; the copy in the `programme list` outcome is gone. The rule names note kinds rather than every stderr line: the line `skipped_map` prints for a failed launches probe (`reap.rs`) is not split per line. `relais programme check` exits 0.
