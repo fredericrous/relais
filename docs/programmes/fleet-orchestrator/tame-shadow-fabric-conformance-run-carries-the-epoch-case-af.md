@@ -2,7 +2,7 @@
 type = "task"
 mode = "afk"
 status = "open"
-blocked_by = []
+blocked_by = ["sharp-orchid-cut-a-relais-release-that-holds-murky-hearth-s-f"]
 repos = ["relais", "relais-fabric"]
 +++
 # fabric conformance run carries the epoch case after the next relais tag
@@ -31,3 +31,18 @@ case, and confirm that run passes.
 relais-fabric's `RELAIS_VERSION` names a relais tag that contains 65a2b6e88f,
 and `scripts/conformance.sh` at that commit exits 0 with the epoch case listed
 among the cases run. If no such tag exists yet, say so and hold.
+
+## Handoff
+
+Held on 2026-12-31: no relais tag contains 65a2b6e88f. `git tag --contains
+65a2b6e88f` prints nothing, and the newest tag on origin is v0.129.0
+(2026-12-29). relais-fabric's `RELAIS_VERSION` is v0.125.0 and was not changed.
+
+The open [sharp-orchid](sharp-orchid-cut-a-relais-release-that-holds-murky-hearth-s-f.md)
+cuts the next release from main, which holds 65a2b6e88f, so `blocked_by` names
+it. If sharp-orchid cuts the tag but stays held on its install, this ticket
+needs only the tag: drop the blocker then.
+
+Once the tag exists: move `RELAIS_VERSION` to it in relais-fabric (with
+`locks/<tag>.Cargo.lock`, see `scripts/refresh-lock.sh` and `FABRIC_N`), run
+`scripts/conformance.sh <scratch-dir>` and check the epoch case is listed.
