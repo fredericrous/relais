@@ -111,6 +111,8 @@ actor.
 
 ## Handoff
 
+2026-12-31: folded [direct-bud](direct-bud-killedintheinstall-env-check-reads-its-exit-stat.md) (greenlift PR #1844, merged as 52d1a66e83; the ticket on origin/main reads closed). `KilledInTheInstall.revert` keeps the `env` result and asserts `returncode == 0`, with stderr as the message, before it filters stdout, so a failed `env` no longer passes the no-override check. Its leftovers were none: the advisory note that no feature file owns the cutover test path is the open [grand-lute](../follow-ups/grand-lute-no-feature-file-covers-the-cutover-scripts.md), reused, not refiled. Its worktree `relais-wt-direct-bud` is the drive's reap, not a fold step. Nothing in Not yet specified or Out of scope changed.
+
 2026-12-30: brief-toad closed (PR #1676, merged as 1c6639dfad): every line `driven_slugs` prints about an unreadable map carries `greenlift: <slug>: `. Filed from its leftovers: [frank-rain](frank-rain-load-listed-notes-prefix-every-line-of-a-multi-l.md) and [tiny-falcon](tiny-falcon-drive-eprintln-calls-prefix-every-line-of-multi.md).
 
 2026-12-27: alpine-ridge closed (PR #1528, merged as 3194d56d8a): a drive pass
