@@ -49,7 +49,7 @@ and exited 1. Rows were read with a read-only `psql` transaction.
 | 22:35:53 | `programme launches` on `dapper-b` | `ended`, `gone with no result; its claim is still held` |
 | 22:36:00 | **`dapper-b`, next pass** | `event ended t1 -> opus 84459e9d`, no launch; lease `released: true`, fleet row unchanged |
 | 22:36:30, 22:36:51 | two more passes; each judgement run dies too | `the last run failed, starting another` |
-| 22:37:13 | fourth pass after the takeover | `3 runs failed … nothing starts it again`, `held t1` |
+| 22:37:13 | fourth pass after the takeover | `3 runs failed … nothing starts it again`, `held t1`, exit 1; a `drained` run starts, dies and is retried once |
 | 22:37:46 | `dapper-a`, real pass | `lease lost r1 t1: stopped d5bb4b12; dapper-b holds the ticket` |
 | 22:38:19 | `dapper-a`, next real pass | report refused, `r1 t1 is on dapper-b`; nothing starts |
 
@@ -67,9 +67,10 @@ and exited 1. Rows were read with a read-only `psql` transaction.
 - **Not tested.** What a working judgement run decides: the stand-in died every
   time, so no relaunch, close or hold was chosen by a model. `rearm --held` was
   not run. Both nodes ran on one Mac with faked host names. No `--steal`;
-  `machine.toml` was neither read nor changed.
+  this Mac's own `machine.toml` was neither read nor changed.
 - **One wrong line.** `dapper-a`'s refused report says `its commits stay
-  unpushed on local branch prog/r1/t1`; that checkout had no such branch.
+  unpushed on local branch prog/r1/t1`; the stand-in creates no branch, and the
+  checkout listed `main` alone.
 - **Probe rows.** `dapper-a`'s stand-in was stopped by its own pass, then one
   lease row, one fleet row and two beats were deleted in one transaction; the
   other 34 lease rows and 3 fleet rows hashed the same before and after.
