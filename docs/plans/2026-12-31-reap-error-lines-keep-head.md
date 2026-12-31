@@ -57,7 +57,7 @@ In `crates/greenlift/src/cli/programme/reap.rs`, each of these prints goes throu
 The last three are the same defect in the same file; the ticket names only the first two. Exit statuses, stdout and `reap.log` do not change.
 
 ## Phases
-- [ ] Phase 1 — `skipped_map` returns `note_lines(slug, …)`; the four `{error}` prints (load, footprint, repository list, `reap --all failed`) use `note_lines` or small line functions over `headed_lines`; tests: `crates/greenlift/src/cli/programme/reap.rs`, `crates/greenlift/tests/it/programme_cli.rs`, release note `changes/reap-error-lines-keep-their-head.md`
+- [x] Phase 1 — `skipped_map` returns `note_lines(slug, …)`; the four `{error}` prints (load, footprint, repository list, `reap --all failed`) use `note_lines` or small line functions over `headed_lines`; tests: `crates/greenlift/src/cli/programme/reap.rs`, `crates/greenlift/tests/it/programme_cli.rs`, release note `changes/reap-error-lines-keep-their-head.md`
 
 ## Decision log
 - 2026-12-31 — three sibling prints (list error, footprint, `reap --all failed`) are included, because they are the same defect in the same file and cost one call each.
@@ -65,9 +65,9 @@ The last three are the same defect in the same file; the ticket names only the f
 - 2026-12-31 — relais run `run-663ef173480a6-cefd` ended `cancelled` (worker wall time, `timed_out_verify_queued`); its candidate is committed here. Attempt 1 failed `plugin-test` on `closing_the_terminal_ends_the_viewer_within_a_second` (`programme_graph_tty.rs:320`), a test this patch does not touch. Because that run did not end accepted, the ticket is held: no pull request and no merge.
 
 ## Verification
-- Phase 1: unit, `skipped_map` with a two-line probe stderr and a two-line listing cause → every returned line starts `greenlift: reap p: ` → pending
-- Phase 1: the built binary, `programme reap p --dir` on a path holding a newline → the map does not load, exit 1, at least two stderr lines, every one starting `greenlift: reap p: ` (the test fails before the change) → pending
-- Phase 1: unit, the line functions of the repository-list, footprint and `reap --all failed` prints, each called by its print site, given a two-line error → every line starts with its whole head → pending
+- Phase 1: unit, `skipped_map` with a two-line probe stderr and a two-line listing cause → every returned line starts `greenlift: reap p: ` → observed: `cargo test -p greenlift --bins programme::reap`, 24 passed
+- Phase 1: the built binary, `programme reap p --dir` on a path holding a newline → the map does not load, exit 1, at least two stderr lines, every one starting `greenlift: reap p: ` (the test fails before the change) → observed: passes (exit 1, both lines headed); with the load-error print put back to one `say`, it fails on the bare second line `such is not a programme directory: …`
+- Phase 1: unit, the line functions of the repository-list, footprint and `reap --all failed` prints, each called by its print site, given a two-line error → every line starts with its whole head → observed: in the same 24 passing tests
 
 ## Full reviews (reference)
 
@@ -76,5 +76,13 @@ The last three are the same defect in the same file; the ticket names only the f
 - tui round 1 approve-with-changes (3, 31k, 40 s); round 2 approve (22k, 14 s).
 - unix round 1 approve-with-changes (4, 47k, 51 s); round 2 approve (20k, 15 s).
 - codex: approve-with-changes, 1 medium, carried into implementation: unit tests assert the exact expected vectors (order, every payload segment, no embedded newline or CR, a one-line message unchanged), since a starts-with check passes on the unfixed `skipped_map`.
+
+## Implementation review
+
+- implementation-review: approve-with-changes, verification rows filled; feature delta deliberate: `snug-cymbal` carries the wording. 94k, 53 s.
+- backend: approve, no findings. 57k, 41 s.
+- lang:rust: approve, no findings. 50k, 19 s.
+- unix: approve, no findings. 49k, 14 s.
+- Next: the ticket is held; relaunch opens the pull request and merges on green.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=c31c265d3009 -->
