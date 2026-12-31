@@ -58,11 +58,14 @@ A command that traps the signal and exits non-zero before the job gets its own s
 
 ## Phases
 
-- [ ] Phase 1: a `Signalled(Failed)` raised by `Mac.run`, `Mac.dry_run` and `Mac.doctor` (not by `Mac.attempt`), and the retry around `stop` to `migrate` in `Job.switch`: an `except Failed` that re-raises when the phase is not in `UNTOUCHED` (so `clear` and `migrate` still revert), raises `Interrupted` when `stopping`, re-raises unless `Signalled`, and otherwise retries: `scripts/greenlift-cutover.py`; unit tests of the three cases and the wall: `scripts/test_greenlift_cutover.py`; a `logout` case: `scripts/greenlift_cutover_scratch.py`.
+- [x] Phase 1: a `Signalled(Failed)` raised by `Mac.run`, `Mac.dry_run` and `Mac.doctor` (not by `Mac.attempt`), and the retry around `stop` to `migrate` in `Job.switch`: an `except Failed` that re-raises when the phase is not in `UNTOUCHED` (so `clear` and `migrate` still revert), raises `Interrupted` when `stopping`, re-raises unless `Signalled`, and otherwise retries: `scripts/greenlift-cutover.py`; unit tests of the three cases and the wall: `scripts/test_greenlift_cutover.py`; a `logout` case: `scripts/greenlift_cutover_scratch.py`.
 
 ## Decision log
 
 - 2026-12-31: retry on the child's signal death rather than wait a grace period for the job's own signal, because the order of the two is not guaranteed and a lone killed command should not park the job until the next login.
+- 2026-12-31: the interruption is two `job.log` lines (`interrupted: <error>`, then `run`'s), not the one Behaviour quotes (tui#1 of the panel).
+- 2026-12-31: the command-alone scratch run checks the end state and the two `drain: started`; "outcome null, plist kept" meanwhile is checked by the unit tests only.
+- 2026-12-31: deliberate: a wall hit on the retry names the killed command in `holders`, not `error`; the retry waits a fixed poll, as the drain does.
 
 ## Verification
 
@@ -71,10 +74,12 @@ A command that traps the signal and exits non-zero before the job gets its own s
 
 ## Outcome
 
-Held on 2026-12-31. relais `run-663e2dd143632-8dbe` ended `budget_exhausted`:
-the `plugin-test` stamp ran 3686 s on a loaded host. Its candidate is committed
-here. Observed by hand: unit tests 35 of 35 pass (on the old script 7 fail and 2
-error); scratch `logout` passes with v0.129.0 (on the old script it fails).
-Not done: implementation and profile reviews, the PR, the ticket's Resolution.
+Observed on 2026-12-31: unit tests 39 of 39 pass (the run's first 35 against the
+old script: 7 fail, 2 error); scratch `logout`, `cancel` and `wall` pass with
+v0.129.0 (`logout` against the old script fails).
+
+Held: relais `run-663e2dd143632-8dbe` ended `budget_exhausted` (the
+`plugin-test` stamp ran 3686 s on a loaded host). Its candidate is on this
+branch. Left: the PR, the merge and the ticket's Resolution.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:python,tui,unix body-sha=4ecb5ecb574c -->

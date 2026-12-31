@@ -779,6 +779,42 @@ class Logout(unittest.TestCase):
         self.assertEqual((code, record["outcome"]), (1, "drain_timeout"), record.get("error"))
         self.assertEqual(len(self.lines(record, "draining again")), 3)
 
+    def test_a_freeze_command_that_always_dies_ends_at_the_wall(self):
+        self.fault("doctor", "kill -KILL $$\n")
+        os.environ["GREENLIFT_CUTOVER_WALL_SECS"] = "150"
+        code, record = self.run_job()
+        self.assertEqual((code, record["outcome"]), (1, "drain_timeout"), record.get("error"))
+        said = self.lines(record, "draining again")
+        self.assertEqual([line.split(":")[0] for line in said], ["freeze"] * 3)
+        self.assertFalse(self.mac.plist.exists())
+
+    def test_a_failed_thaw_is_made_again_by_the_next_drain(self):
+        broken = shlex.quote(str(self.faults / "ps"))
+        self.once("slots", f"printf 'rm %s\\nexit 1\\n' {broken} > {broken}\nkill -TERM $$\n")
+        job_thaws = []
+        with patch.object(cutover.Job, "thaw", autospec=True,
+                          side_effect=cutover.Job.thaw) as thaw:
+            code, record = self.run_job()
+            job_thaws = thaw.call_count
+        self.assertEqual((code, record["outcome"]), (0, "switched"), record.get("error"))
+        self.assertEqual(len(self.lines(record, "the thaw failed")), 1, record["log"])
+        # `run`'s first and last, the retry's, and the one the drain owed.
+        self.assertEqual(job_thaws, 4)
+
+    def test_a_thaw_that_keeps_failing_still_ends_the_job(self):
+        broken = shlex.quote(str(self.faults / "ps"))
+        self.fault("slots", f"echo 'exit 1' > {broken}\nkill -TERM $$\n")
+        os.environ["GREENLIFT_CUTOVER_WALL_SECS"] = "0"
+        code, record = self.run_job()
+        self.assertEqual((code, record["outcome"]), (1, "drain_timeout"), record.get("error"))
+        self.assertFalse(self.mac.plist.exists())
+
+    def test_a_cancel_during_a_stop_that_always_dies_is_heeded(self):
+        cancel = shlex.quote(str(self.mac.dir / "cancel"))
+        self.fault("stop", f"touch {cancel}\nkill -TERM $$\n")
+        code, record = self.run_job()
+        self.assertEqual((code, record["outcome"]), (1, "cancelled"), record.get("error"))
+
     def test_a_dry_run_killed_past_the_freeze_reverts_without_a_second_drain(self):
         for number, phase in ((2, "clear"), (3, "migrate")):
             with self.subTest(phase):

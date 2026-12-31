@@ -637,13 +637,25 @@ class Job:
         self.signal_loop(signal.SIGCONT)
 
     def guarded_thaw(self):
-        """A thaw that cannot end the job; the watchdog still thaws on exit."""
+        """A thaw that cannot end the job. Once `freeze` has started the
+        watchdog, that one thaws on exit too."""
         try:
             self.thaw()
             self.thaw_owed = False
         except Failed as failure:
             self.thaw_owed = True
             self.note(f"the thaw failed: {failure}")
+
+    def pause(self, seconds):
+        """Sleep, acting on a signal within a second: `time.sleep` resumes
+        after a handler returns."""
+        deadline = time.time() + seconds
+        while True:
+            self.checkpoint()
+            left = deadline - time.time()
+            if left <= 0:
+                return
+            time.sleep(min(left, 1))
 
     def move_aside(self, path, name):
         self.mac.aside.mkdir(parents=True, exist_ok=True)
@@ -1004,8 +1016,7 @@ class Job:
                     raise
                 self.note(f"{error}; draining again in {self.poll:g} s")
                 self.guarded_thaw()
-                time.sleep(self.poll)
-                self.checkpoint()
+                self.pause(self.poll)
                 self.heed_cancel()
                 self.check_wall([str(error)])
         self.swap()
@@ -1101,7 +1112,7 @@ class Job:
     def give_up(self, outcome, error=None, holders=None):
         """An end with nothing migrated or swapped."""
         self.restore_moved()
-        self.thaw()
+        self.guarded_thaw()  # `ps` may still fail: the receipt must get its outcome
         try:
             self.lift(self.mac.old())
         except Failed as failure:
