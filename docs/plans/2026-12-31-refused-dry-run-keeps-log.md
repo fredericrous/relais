@@ -55,7 +55,7 @@ shared with the existing cap test, so both use the same size.
 
 ## Phases
 
-- [ ] Phase 1: the test and the ticket's Resolution:
+- [x] Phase 1: the test and the ticket's Resolution:
   `crates/greenlift/tests/programme_claims.rs`,
   `docs/programmes/fleet-orchestrator/famed-rudder-a-refused-tick-dry-run-leaves-a-large-launchd-er.md`
 
@@ -65,6 +65,15 @@ shared with the existing cap test, so both use the same size.
 - With the `dry_run` guard in `tick_command` removed, the new test fails on `tick --dry-run`.
 - With a `cap_launchd_log` call added to the refusal in `drive_command`, it fails on `drive --all --dry-run`.
 - `git diff --merge-base origin/main --name-only` names no product file.
+
+## Outcome
+
+Observed on 2026-12-31, before the push:
+
+- `cargo test -p greenlift --test programme_claims refused`: 11 passed, the new test among them.
+- Guard removed from `tick_command`: only the new test fails, `["tick", "--dry-run"] changed the log`.
+- Cap added to the refusal in `drive_command`: only the new test fails, `["drive", "--all", "--dry-run"] changed the log`.
+- Restored: 11 passed. The branch changes no product file.
 
 ## Full reviews (reference)
 
