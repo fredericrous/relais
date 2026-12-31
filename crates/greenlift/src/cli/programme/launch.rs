@@ -288,10 +288,12 @@ fn write_record(launches: &Path, record: &LaunchRecord) {
 /// What a launch says after a release of `session`'s claim that failed: the
 /// record is what lets a later drive pass free a claim still held.
 fn unconfirmed_release(launches: &Path, session: &str) -> String {
-    let record = if record::record_path(launches, session).exists() {
-        "its launch record is kept for the next drive pass"
-    } else {
-        "no launch record was written, so any claim left ends at its hold"
+    let record = match record::record_path(launches, session).try_exists() {
+        Ok(true) => "its launch record is kept for the next drive pass".to_string(),
+        Ok(false) => "no launch record was written; a claim still held expires on its own".to_string(),
+        Err(error) => format!(
+            "its launch record could not be checked ({error}); a claim still held expires on its own"
+        ),
     };
     format!("the release of the claim of {session} could not be confirmed; {record}")
 }
@@ -779,16 +781,19 @@ fn launch(
     if let Some(signal) = deferred.last_read() {
         let released = target.release_said(&session_id, RowChange::ClearSession, now_unix());
         let (claim, first) = match released {
-            ClaimRelease::Released => ("; claim released".to_string(), String::new()),
-            ClaimRelease::NotHeld => (String::new(), String::new()),
+            ClaimRelease::Released => {
+                forget_record(&launches, &session_id);
+                ("; claim released".to_string(), String::new())
+            }
+            ClaimRelease::NotHeld => {
+                forget_record(&launches, &session_id);
+                (String::new(), String::new())
+            }
             ClaimRelease::Failed => (
                 format!("; {}", unconfirmed_release(&launches, &session_id)),
                 format!("{} && ", target.release_of(&session_id)),
             ),
         };
-        if released != ClaimRelease::Failed {
-            forget_record(&launches, &session_id);
-        }
         say(format_args!(
             "greenlift: {id} not launched: interrupted; no session was started{claim}"
         ));
@@ -1686,6 +1691,26 @@ mod tests {
         );
         let log = std::fs::read_to_string(state.join("watch").join("actions.log")).expect("log");
         assert!(log.contains("herdr: could not run"), "{log}");
+    }
+
+    #[test]
+    fn an_unconfirmed_release_says_whether_the_record_is_there() {
+        let state = greenlift_core::test_support::temp_dir("unconfirmed-release");
+        let launches = state.join("launches");
+        let none = unconfirmed_release(&launches, "s1");
+        assert!(
+            none.ends_with("could not be confirmed; no launch record was written; a claim still held expires on its own"),
+            "{none}"
+        );
+        std::fs::create_dir_all(&launches).expect("launches dir");
+        std::fs::write(record::record_path(&launches, "s1"), "{}").expect("record");
+        let kept = unconfirmed_release(&launches, "s1");
+        assert!(
+            kept.ends_with(
+                "could not be confirmed; its launch record is kept for the next drive pass"
+            ),
+            "{kept}"
+        );
     }
     use super::*;
     #[cfg(unix)]
