@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/cosmic-cart-ctrl-c-during-launch-catch-up-gives-no-hint
 repos: [relais]
 adrs: []
@@ -155,6 +155,15 @@ Then `cargo test -p greenlift --test programme_launch` and the
   2700 s of verification ran out in the plugin tests), so it accepted nothing.
   Its candidate is the code commit, with the closed-stderr test tightened, one
   test string tidied and the plans warning silenced after a signal.
+- 2026-12-31: the low findings on the rebased tree are kept as deliberate. A
+  watcher that cannot start leaves the handlers installed: the launch exits at
+  once and nothing moved. `started` does not end the watcher: its one caller
+  ran `last_read`. `STOPPING` and `REPEAT` sit beside `PREFIX` and `READING`,
+  which the drive filters with them. A failed test leaves its launch for 30 s
+  at most, the hook's own limit. The hint does not name the 60 s limit, to stay
+  in 80 columns. decided-by: agent (ADR-0080)
+- 2026-12-31: asked by the review, checked in the source: a terminal Ctrl-C
+  does not reach a started session, which `own_session` gives its own.
 
 ## Observed
 
@@ -177,14 +186,21 @@ onto 5f27bcf449 with the review fixes:
   the workspace: exit 0. Claim, catch-up, launch and hold unit tests pass.
 - At a pseudo-terminal, two typed `^C` 1 s apart while a hook held the merge:
   the hint came at once, exit 130, no session, the ticket claimable again.
-- Not run: the workspace test suite to its end, `make lint-windows`, Linux.
+- Rebased onto c1c317f371, same patch: the workspace suite passes in the
+  foreground, as do `make lint-windows`, clippy and fmt. A first run started
+  with `nohup … &` failed three SIGINT tests in `tests/it`: such a shell starts
+  its children with SIGINT ignored. The three fail again that way and pass in
+  the foreground.
+- Rebased again onto main (`drive/start.rs` moved): `programme_launch`,
+  `programme_claims`, `programme_drive` and the `programme::` unit tests pass.
+- Not run: Linux; CI runs it on main.
 
 ## Implementation review
 
 - implementation-review: approve-with-changes, then on the delta; every finding fixed (138k, 100 s; delta 82k, 40 s).
 - backend: approve-with-changes twice; half-done set-aside fixed (116k, 173 s; delta 59k, 59 s).
-- lang:rust, unix: approve on the delta, all findings fixed (90k and 97k; deltas 30k and 38k).
+- lang:rust, unix: approve on the delta. On the rebased tree e59b60d5: approve-with-changes (89k, 78 s) and approve (96k, 102 s), low findings only.
 - tui: approve-with-changes twice; lines cut to 80 columns (63k, 51 s; delta 32k, 24 s).
-- deliberate: a failed release still deletes the record, as before; in the ticket's leftovers.
+- deliberate: a failed release still deletes the record, as before; in the ticket's leftovers. The rebased tree's five low findings: Decision log.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=88ac2cae1ef7 -->
