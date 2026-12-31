@@ -133,7 +133,8 @@ Observed on 2026-12-31 (macOS):
   exclusions removed, `a_refused_or_interrupted_launch_counts_nothing` fails at
   exit 3 (bounced after 3 passes); with either `interrupted` guard removed, it
   fails on the signalled pass of that path;
-- `cargo test -p greenlift --bins -- programme::drive` 324 passed,
+- `cargo test -p greenlift --bins -- programme::drive` 324 passed (325 after
+  the rebase onto origin/main, on the final tree),
   `cargo test -p greenlift-programme --lib -- drive` 79 passed,
   `cargo test -p greenlift --test programme_drive` 126 passed; clippy with
   `-D warnings` and `cargo fmt --all --check` exit 0;
@@ -149,6 +150,11 @@ Observed on 2026-12-31 (macOS):
 - lang:rust: approve-with-changes; exit codes built from `exit_code` (48k, 38 s).
 - unix: approve-with-changes; lock-timeout and crash-signal limits recorded
   (57k, 63 s).
+- After the rebase, briefed deltas: implementation-review asked for no flag
+  argument, `pass_number`, a `## Features` section and an exhaustive match in
+  the fake; backend for a `holds-until:` marker on the crash-signal limit;
+  lang:rust for a `LaunchFault` enum. All fixed; final tree approved by all
+  four.
 
 ## Outcome
 
