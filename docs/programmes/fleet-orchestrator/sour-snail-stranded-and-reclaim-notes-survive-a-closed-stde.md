@@ -21,3 +21,18 @@ The stranded pulls-cache note (`crates/greenlift/src/cli/programme/stranded/repo
 ## Answer looks like
 
 A test runs each command with stderr a pipe closed by the reader and a note to print: it exits with its usual status, not 101, and prints no panic.
+
+## Handoff
+
+2026-12-31, held: relais run `run-663f097d9cf90-6107` ended `budget_exhausted`
+(work budget) during the `plugin-test` gate of attempt 2, whose log is empty.
+
+- Committed on this branch: the plan, then its Phase 1 (`04b2143240`), which is
+  the run's candidate patch.
+- Checked by hand on that commit: `programme_stranded closed_stderr` 2 passed,
+  `programme_reclaim` 4 passed, `programme_drive reclaim_exits` 1 passed; the
+  commit gates, clippy included, passed. Attempt 1's one test failure was
+  `ipc::tests::a_missing_endpoint_is_not_found_and_a_stale_one_is_refused`,
+  in a file this change does not touch.
+- Not done: the new tests run against the old sources, the clippy check with an
+  `eprintln!` put back, implementation review, PR, merge, Resolution.
