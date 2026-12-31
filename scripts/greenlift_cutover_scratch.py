@@ -286,6 +286,9 @@ def case_switch(scratch):
     assert f"greenlift {VERSION}" in scratch.sh(scratch.bin / "greenlift", "--version").stdout
     assert not (scratch.state / "greenlift" / "orchestrator" / "stop.json").exists()
     assert not scratch.stopped_processes()
+    # A real install leaves nothing holding its lock, or a later revert would wait on it.
+    assert (scratch.cutover / "install.lock").exists()
+    assert not lock_held(scratch.cutover / "install.lock")
 
 
 def case_clear(scratch):

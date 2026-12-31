@@ -22,7 +22,7 @@ job --> sh gate (own session, holds install.lock)
   |       sh execs `greenlift install` --> claude (own group)
   X SIGKILL: install and claude run on, lock held
 restart --> revert: wait while lock held
-              (after 900 s: SIGKILL the session)
+              (after 900 s: SIGKILL the lock holders)
             --> freeze_for_revert --> revert
 ```
 The restarted job reverts only once the killed job's install has ended.
@@ -95,6 +95,6 @@ Resolution, `status = "closed"`.
 - `KeepAlive` or any change to the launchd plist.
 
 ## Code review
-- relais: backend, lang:rust, unix (tui left out: no output a person types or reads changes beyond one log line; architect left out: no contract or module added)
+- relais: backend, lang:python, unix (tui left out: the person-facing changes are a few log notes and one command in the receipt's `next`; architect left out: no contract or module added)
 
 <!-- panel: repos=relais adds= reviewers=architect,backend,lang:rust,po,tui,unix body-sha=1d3ea30f23fd -->

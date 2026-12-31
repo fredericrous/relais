@@ -494,7 +494,8 @@ class Install(unittest.TestCase):
         python = shlex.quote(sys.executable)
         job = self.job(f"{python} -c 'import os, time; os.setpgrp(); "
                        "open(\"grandchild\", \"w\").close(); time.sleep(60)' &\nsleep 60")
-        with patch.object(cutover, "STEP_TIMEOUT_SECS", 3), \
+        # Room for a shell and a Python to start on a loaded host.
+        with patch.object(cutover, "STEP_TIMEOUT_SECS", 15), \
                 self.assertRaisesRegex(cutover.Failed, "did not end within"):
             job.swap()
         self.assertTrue((job.mac.staged / "grandchild").exists())
@@ -574,6 +575,14 @@ class Install(unittest.TestCase):
         with patch.object(cutover, "STEP_TIMEOUT_SECS", 0):
             job.await_install()
         self.assertEqual(self.members(job), [])
+
+    def test_a_signal_is_honoured_while_the_revert_waits(self):
+        job = self.job()
+        holder = self.holder(job.mac, ["sleep", "60"])
+        job.stopping = True
+        with self.assertRaises(cutover.Interrupted):
+            job.await_install()
+        self.assertIsNone(holder.poll())
 
     def test_a_lock_that_stays_held_names_the_kill_first(self):
         job = self.job(settings_write="started")

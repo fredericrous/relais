@@ -342,14 +342,14 @@ class Mac:
 
     def end_session(self, session):
         """SIGKILL every process of `session`, those it forks meanwhile too."""
-        deadline = time.time() + KILLED_WAIT_SECS
+        deadline = time.monotonic() + KILLED_WAIT_SECS
         while True:
             members = [pid for pid, _, state, _ in self.processes()
                        if pid != os.getpid() and not state.startswith("Z")
                        and in_session(pid, session)]
             if not members:
                 return
-            if time.time() >= deadline:
+            if time.monotonic() >= deadline:
                 raise Failed(f"processes of session {session} survived SIGKILL: {members}")
             kill_each(members)
             time.sleep(0.05)
@@ -713,7 +713,7 @@ class Job:
         self.note(f"binaries in {mac.bin}")
         # A job killed inside the install leaves this mark with no hash after it.
         self.record["settings_write"] = "started"
-        self.save()
+        self.note(f"installing: a signal waits for it, up to {STEP_TIMEOUT_SECS}s")
         done = mac.install([mac.bin / "greenlift", "install", "--claude", "--hooks", "--user",
                             "--write"], self.record_install_session)
         self.record["settings_after"] = self.settings_digest()
@@ -812,16 +812,16 @@ class Job:
         if not mac.install_running():
             return
         self.note(f"the revert waits for the install: {mac.install_lock} is held")
-        deadline = time.time() + STEP_TIMEOUT_SECS
+        deadline = time.monotonic() + STEP_TIMEOUT_SECS
         killed = False
         while mac.install_running():
             self.checkpoint()
-            if time.time() >= deadline:
+            if time.monotonic() >= deadline:
                 if killed:
                     raise Failed(f"{mac.install_lock} is still held after SIGKILL")
                 self.end_install()
                 killed = True
-                deadline = time.time() + KILLED_WAIT_SECS
+                deadline = time.monotonic() + KILLED_WAIT_SECS
             time.sleep(min(self.poll, 2))
         self.note("the install has ended")
 
