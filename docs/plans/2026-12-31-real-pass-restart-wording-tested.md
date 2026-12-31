@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/glad-rose-say-restart-s-real-pass-wording-is-tested
 repos: [relais]
 adrs: []
@@ -67,6 +67,11 @@ of its one call in `drive/start.rs`, passes unseen.
 - With the wording in `say_restart` changed, the new test fails.
 - With the `say_restart` call removed from `drive/start.rs`, the new test fails.
 - `git diff --merge-base origin/main --name-only` names no product file.
+
+## Implementation review
+
+- implementation-review (opus): approve, no findings; its one candidate ruled fine (84k, 23 s).
+- code-review lang:rust (sonnet): approve, no findings (49k, 18 s).
 
 ## Outcome
 
