@@ -124,6 +124,8 @@ implementation approve-with-changes, 3 low, fixed (112k, 67 s); backend
 approve-with-changes, 1 low, fixed (93k, 114 s).
 Delta, tree e1a46167eaeb: implementation approve (43k, 32 s), 1 low kept, deliberate: wording
 of the `holds-until:` note, after the Delta; backend approve (14k, 9 s).
+Rebased tree 16b48c0c1851: unix approve (46k, 10 s); lang:rust approve-with-changes (44k, 18 s),
+1 low kept, deliberate: wording; the epoch sentence covers the second-grant case.
 
 ## Full reviews (reference)
 
