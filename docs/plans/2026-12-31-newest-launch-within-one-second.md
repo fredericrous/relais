@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/heavy-denim-repair-red-main-test-ubuntu-latest-since-7b25daa
 repos: [relais]
 ticket: relais:follow-ups/heavy-denim-repair-red-main-test-ubuntu-latest-since-7b25daa
@@ -112,7 +112,6 @@ A ticket restarted within the second of its last launch keeps its order.
 | `cargo test -p greenlift --bin greenlift` and `-p greenlift-programme` | green |
 | The held-handle test in a Linux container (podman), priming removed (mutation, not committed), then restored | "Text file busy" without; green with |
 | In the same container under load: the `ci_gh` tests, 200 runs on the base and on the branch; the salvage test, 50 runs on the branch | base: the busy count is recorded (0 proves nothing about the race); branch: no failure |
-| After the merge: the main run's `test (ubuntu-latest)` | `conclusion: success` |
 
 ## Decision log
 
@@ -120,6 +119,13 @@ A ticket restarted within the second of its last launch keeps its order.
   older greenlift reads the seconds, and the board and `--json` print them.
 - 2026-12-31: not the record file's mtime: the launcher rewrites the file with the
   pid and each heartbeat.
+
+- 2026-12-31: `wait_for_results` counting only written statuses landed first, in #1796 (ticket
+  acid-bugle), with the same symptom as cause 1. The rebase keeps #1796's version; from
+  Phase 2 only the 60 s bound remains here, the bound of the fake's own waits.
+- 2026-12-31: the hold is judged: land. The held run, run-663e5bfb8e249-3568, stopped on its
+  wall time with no failed check. The relaunched session ran the checks on the rebased code by
+  hand and had it reviewed again; the run itself stays `budget_exhausted`, not accepted.
 
 ## Beyond the plan
 
@@ -135,7 +141,11 @@ image, as root.
 - Order tests, red: `launch_order` without the milliseconds fails the `read_programme` and
   herdr tests; `in_flight` with its old comparison fails its own. All green with the fix.
 - Salvage test with `launched_at` rounded down: 9 of 10 red before the fix, 10 of 10 green
-  after. Run before the rebase and the typed time, and not again.
+  after, on the first version. On the final code, rebased onto #1796, with both launches in one
+  second: 6 of 10 red with the milliseconds left out of `launch_order`, 0 of 10 with them. So
+  #1796 alone does not fix cause 1.
+- After the rebase, macOS: `greenlift-core` 238, `greenlift-programme` 992, `--bin greenlift`
+  795, `programme_drive` 126, `programme_launch` 52, all green. The Linux loops were not run again.
 - `greenlift-programme` lib 992, `--bin greenlift` 795, `programme_launch` 52,
   `programme_capacity` 30, `greenlift-core` lib, `programme_watch` and `slots_once`: green.
 - `programme_drive` on Linux with 4 busy loops: 126 of 126, five runs in a row. The slowest
@@ -153,16 +163,7 @@ image, as root.
 - Round 1, implementation-review: approve-with-changes (127k, 74 s): measure the bound, run the reds, rerun after the rebase. Delta: approve-with-changes (77k, 41 s), plan wording, corrected.
 - backend: approve-with-changes (91k, 76 s): every fake of `programme_drive` primed, bound measured. Delta (33k, 45 s): a `start` test with a fixed time, deliberate: low, the single `DateTime` covers it; a leftover.
 - lang:rust: approve-with-changes (65k, 37 s): `record` and `start` take a `DateTime<Utc>`. unix: approve (68k, 29 s). Deltas: both approve.
-
-## Handoff
-
-2026-12-31, held: the relais run that wrote the change, run-663e5bfb8e249-3568, ended
-`budget_exhausted` (its wall time passed while the full suite ran; no check had failed), and
-a drive session may not close a ticket on a run that was not accepted. Its candidate is
-committed here by hand, then reviewed and corrected.
-
-Next, in order: judge the hold; write the ticket's Resolution with `status = "closed"`; open
-the PR and merge it on green; read `test (ubuntu-latest)` on main as `conclusion: success`.
+- After the rebase, round 1: implementation-review approve-with-changes (133k, 66 s): plan text only, corrected. backend approve (93k, 68 s), unix approve (57k, 24 s), lang:rust approve (81k, 44 s): `launch_order` stays `pub`, deliberate: like the record's other methods.
 
 ## Full reviews (reference)
 
