@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/inland-nest-a-head-holding-a-newline-splits-a-headed-note-li
 repos: [relais]
 adrs: []
@@ -45,7 +45,7 @@ note "x⏎y"        ──▶ split on \n \r  ──▶ "reap a\nb: x"
 
 ## Phases
 
-- [ ] Phase 1 — escape the head in `headed_lines`, with a test on a head holding `\n` and one holding `\r`: `crates/greenlift/src/cli/programme/check.rs`, `crates/greenlift/src/cli/programme/holders.rs`, `changes/head-line-breaks-are-escaped.md`
+- [x] Phase 1 — escape the head in `headed_lines`, with a test on a head holding `\n` and one holding `\r`: `crates/greenlift/src/cli/programme/check.rs`, `crates/greenlift/src/cli/programme/holders.rs`, `changes/head-line-breaks-are-escaped.md`, `features/work-programme-tickets.md`
 
 ## Decision log
 
@@ -54,8 +54,14 @@ note "x⏎y"        ──▶ split on \n \r  ──▶ "reap a\nb: x"
 
 ## Verification
 
-- Phase 1: `headed_lines` with head `"a\nb: "` and with `"a\rb: "`, note `"x\ny"` → two lines each, each starting with the escaped head, none holding `\n` or `\r`
-- Phase 1: `cargo test -p greenlift` for the touched modules, `cargo clippy -p greenlift --all-targets -- -D warnings`, `cargo fmt --check` → pass
+- Phase 1: `headed_lines` with head `"a\nb: "` and with `"a\rb: "`, note `"x\ny"` → two lines each, each starting with the escaped head, none holding `\n` or `\r` → 2026-12-31: `a_line_break_in_the_head_is_escaped` passes, lines `reap a\nb: x`, `reap a\nb: y` (same for `\r`); with the escape removed it fails on the raw break (exit 101)
+- Phase 1: `cargo test -p greenlift` for the touched modules, `cargo clippy -p greenlift --all-targets -- -D warnings`, `cargo fmt --check` → pass → 2026-12-31: `cargo test -p greenlift _tests::` exit 0, `every_line` and head tests ok; clippy exit 0; fmt exit 0
+
+## Implementation review
+
+- implementation-review: approve-with-changes, then Delta approve-with-changes; plan rows and file list fixed here; feature Rule added (134k, 57 s).
+- tui: approve-with-changes, release note narrowed; Delta `deliberate:` wording, after the Delta ("pulls-cache") (83k, 38 s).
+- backend: approve (48k, 15 s). lang:rust: approve (46k, 23 s). unix: approve (55k, 22 s).
 
 ## Full reviews (reference)
 
