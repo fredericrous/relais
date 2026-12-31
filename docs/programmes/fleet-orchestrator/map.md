@@ -73,6 +73,8 @@ actor.
 
 2026-12-31: folded misty-circle (greenlift PR #1831, merged as 36449a1f21; the ticket on origin/main reads closed). When `greenlift programme launch` cannot release the claim it took for the new session, a store error from the release keeps that session's launch record, so the next drive pass frees the claim; the launch says the release could not be confirmed and names the `programme release … --session` command. Its leftovers: none; the run correction (`run-663edce655940-c252`, magnitude 0.1) is the commit already merged in the PR. Nothing in Not yet specified or Out of scope changed.
 
+2026-12-31: folded inland-nest (greenlift PR #1835, merged as e514068cf1; the ticket on origin/main reads closed). `headed_lines` escapes the control characters of the head through `holders::escaped`, so a directory name holding a line break cannot split a headed note line; a head without one prints as before. Filed from its leftovers, afk: [chalky-lodge](chalky-lodge-headless-reap-and-stranded-prints-escape-control.md) (the other `reap <slug>` and `stranded: <repo>` prints bypass `headed_lines` and print the raw name) and [nutmeg-bison](nutmeg-bison-note-bodies-escape-control-characters.md) (note bodies are split on line breaks but not escaped, so an ESC in a quoted path reaches the terminal raw). Nothing in Not yet specified or Out of scope changed. Its worktree `relais-wt-inland-nest-head-newline` is the drive's reap, not a fold step.
+
 ## Not yet specified`
     until homelab agents-many-nodes an-t41 and homelab-offload t02 and t16
     landed; on 2026-12-17 the session path was charted as t55 to t58 (see
