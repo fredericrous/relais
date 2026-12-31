@@ -17,6 +17,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
+use super::super::say::say;
 use super::rules::{
     held, is_work_of, Claim, ClaimKey, ClaimRecord, Hold, Kind, SessionClaim, SessionClaims,
 };
@@ -157,11 +158,6 @@ fn io_error(operation: &'static str, path: &Path) -> impl FnOnce(std::io::Error)
         path,
         cause,
     }
-}
-
-/// One stderr line. Not `eprintln!`: it panics when stderr is closed.
-fn say(line: std::fmt::Arguments<'_>) {
-    let _ = writeln!(std::io::stderr(), "{line}"); // a wait nobody can be told of goes on
 }
 
 /// What a claim write did, as the log names it.

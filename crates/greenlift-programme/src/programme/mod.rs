@@ -39,6 +39,7 @@ pub mod reap;
 pub mod reclaim;
 pub mod rename;
 pub mod repos;
+pub(crate) mod say;
 pub(crate) mod sections;
 pub mod session_state;
 pub mod start_order;

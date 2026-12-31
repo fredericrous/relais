@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenlift"]
 +++
@@ -20,3 +20,7 @@ Filed from the leftovers of [arctic-cave](arctic-cave-reap-path-eprintln-calls-p
 ## Answer looks like
 
 One helper in `greenlift-programme` used by the three sites, `clippy::print_stderr` still denied there, and the closed-stderr signal tests in `crates/greenlift/tests/programme_drive.rs` still green.
+
+## Resolution
+
+gist: `greenlift-programme` has one `programme::say` (closed-stderr safe); `claim/store.rs`, `reap.rs`, `worktree_budget.rs` (two lines), `repos.rs`, `herdr/open.rs` and `herdr/sweep.rs` use it, `clippy::print_stderr` stays denied, and the closed-stderr tests in `programme_drive.rs` pass.

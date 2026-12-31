@@ -1,6 +1,6 @@
+use super::super::say::say;
 use super::{id_of, is_ticket_pane, panes_in_tab, text, Api, ENDED_MARK, MAP_PANE, WORKSPACE};
 use serde_json::Value;
-use std::io::Write;
 
 /// Where a tab label lives: `<repo>/<slug>` is the tab `slug` of the space
 /// named `repo`; a label with no `/` (the `sessions` tab) stays in the
@@ -246,11 +246,9 @@ pub(super) fn start_map(api: &dyn Api, pane: &str, command: &str) {
 }
 
 pub(super) fn note_map_failure(step: &str, cause: &str) {
-    // Not `eprintln!`: it panics when stderr is closed.
-    let _ = writeln!(
-        std::io::stderr(),
+    say(format_args!(
         "greenlift: herdr: map pane {step} failed: {cause}"
-    ); // stderr closed too: nobody is left to tell
+    ));
 }
 
 pub(super) fn split_down(api: &dyn Api, from: &str) -> Result<String, String> {

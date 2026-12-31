@@ -15,7 +15,6 @@
 
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
@@ -24,6 +23,7 @@ use greenlift_core::procs::interrupt::Interrupt;
 use greenlift_core::procs::{interrupt, run_read_with_timeout, run_with_timeout, Ended};
 use serde_json::json;
 
+use super::say::say;
 use super::Effects;
 
 mod gates;
@@ -757,12 +757,10 @@ pub(crate) fn remove_recorded(
     let cleared = || {
         let line = json!({"path": path, "cleared": true, "time": now_secs()});
         if let Err(cause) = append(&removing, &line) {
-            // Not `eprintln!`: it panics when stderr is closed.
-            let line = format!(
+            say(format_args!(
                 "greenlift: reap: could not clear the attempt on {}: {cause}",
                 path.display()
-            );
-            let _ = writeln!(std::io::stderr(), "{line}"); // stderr closed: nobody to tell
+            ));
         }
     };
     // A failed watch-del is ignored, as sweep.py ignores it (it logs only).

@@ -8,7 +8,7 @@
 //! [`clone`] clones and recovers; `reclaim::repository` removes.
 
 use std::collections::BTreeMap;
-use std::io::{self, Write as _};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use super::par::par_map_wide;
 use super::reap::{git, Runner};
+use super::say::say;
 
 pub mod clone;
 
@@ -245,13 +246,11 @@ impl Repos {
                 break;
             }
             if tried == LOCK_SAY_AT {
-                // Not `eprintln!`: it panics when stderr is closed, and a
-                // removal waits here too.
-                let line = format!(
+                // A removal waits here too.
+                say(format_args!(
                     "greenlift: the list of repositories is in use; waiting up to {} s",
                     (LOCK_PAUSE * LOCK_TRIES).as_secs()
-                );
-                let _ = writeln!(io::stderr(), "{line}"); // stderr closed: nobody to tell
+                ));
             }
             std::thread::sleep(LOCK_PAUSE);
         }
