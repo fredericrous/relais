@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/arctic-cave-reap-path-eprintln-calls-panic-on-a-closed-stder
 repos: [relais]
 adrs: []
@@ -56,7 +56,7 @@ line is unchanged.
 
 ## Phases
 
-- [ ] Phase 1: failing test, then route the reap path's stderr writes through
+- [x] Phase 1: failing test, then route the reap path's stderr writes through
   `ctx::say` (CLI) or `let _ = writeln!(std::io::stderr(), …)` (programme
   crate): `crates/greenlift/src/cli/programme/reap.rs` (its private `say` goes;
   all its `eprintln!` calls), `crates/greenlift/src/cli/programme/check.rs`
@@ -91,6 +91,27 @@ line is unchanged.
 - Phase 1: `cargo clippy` passes with the `print_stderr` denies and fails when
   an `eprintln!` is put back into `say_notes`; it covers the sites no run
   reaches.
+
+Observed on the final sources (2026-12-31):
+
+- Old sources, new tests: all three fail, the unsignalled one with `Some(101)`
+  against `Some(0)`.
+- New sources: `cargo test -p greenlift --test programme_drive reap` 9 passed,
+  among them SIGINT → 130, SIGTERM → 143, and unsignalled 0, 1, 2 with stdout
+  equal to the open-stderr run.
+- `cargo clippy -D warnings` on both crates passes; with `eprintln!` back in
+  `say_notes` it fails on `print_stderr`.
+
+## Outcome
+
+Shipped Phase 1 as planned. The relais run stopped on its work budget while its
+test gate queued for a host slot; its patch was applied and verified by hand.
+
+## Implementation review
+
+- implementation-review: approve-with-changes, then delta approve-with-changes; both reason comments added, plan closed here (123k+34k, 100 s).
+- backend: approve, no findings (84k, 81 s). unix: approve, no findings (80k, 57 s).
+- lang:rust: approve; deliberate: two inline `writeln!` kept, as `repos.rs` does, no shared helper (62k, 86 s).
 
 ## Full reviews (reference)
 
