@@ -1748,3 +1748,314 @@ fn a_signal_while_catching_up_releases_the_claim_and_starts_nothing() {
     assert_eq!(world.holds(DRIVER)["programme"], Value::Null);
     assert_eq!(tip_of(&world, "prog/p/t2"), old);
 }
+
+/// A git hook that holds its command until [`Hold::let_go`], 30 s at most.
+struct Hold {
+    held: PathBuf,
+    go: PathBuf,
+    ended: PathBuf,
+}
+
+impl Hold {
+    fn in_hook(world: &World, name: &str) -> Self {
+        let hold = Self {
+            held: world.root.join("held"),
+            go: world.root.join("go"),
+            ended: world.root.join("hook-ended"),
+        };
+        let hooks = world.repo().join(".git/hooks");
+        std::fs::create_dir_all(&hooks).expect("hooks");
+        // The repository's own default, whatever the host's global config says.
+        git(
+            &world.repo(),
+            &["config", "core.hooksPath", hooks.to_str().expect("utf8")],
+        );
+        let hook = hooks.join(name);
+        std::fs::write(
+            &hook,
+            format!(
+                "#!/bin/sh\ntouch '{}'\nn=0\nwhile [ ! -e '{}' ] && [ \"$n\" -lt 600 ]; do sleep 0.05; n=$((n+1)); done\ntouch '{}'\n",
+                hold.held.display(),
+                hold.go.display(),
+                hold.ended.display()
+            ),
+        )
+        .expect("hook");
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        hold
+    }
+
+    fn wait_held(&self) {
+        assert!(
+            greenlift_core::test_support::wait_until(Duration::from_secs(20), || self
+                .held
+                .exists()),
+            "the step was never held"
+        );
+    }
+
+    fn still_holds(&self) -> bool {
+        !self.ended.exists()
+    }
+
+    fn let_go(&self) {
+        std::fs::write(&self.go, "").expect("go");
+    }
+}
+
+/// A launch under way, its stderr read line by line.
+struct Launching {
+    child: std::process::Child,
+    stderr: Option<std::io::BufReader<std::process::ChildStderr>>,
+    said: String,
+}
+
+impl Launching {
+    fn start(world: &World, env: &[(&str, &str)]) -> Self {
+        let args = world.launch_args();
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let mut child = world
+            .command(&args)
+            .envs(env.iter().copied())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("greenlift runs");
+        let stderr = child.stderr.take().map(std::io::BufReader::new);
+        Self {
+            child,
+            stderr,
+            said: String::new(),
+        }
+    }
+
+    /// SIGTERM: a background run inherits SIGINT ignored.
+    fn terminate(&self) {
+        let sent = Command::new("kill")
+            .args(["-TERM", &self.child.id().to_string()])
+            .status();
+        assert!(sent.expect("kill runs").success());
+    }
+
+    fn read_until(&mut self, expected: &str) {
+        let stderr = self.stderr.as_mut().expect("stderr is read");
+        while !self.said.contains(expected) {
+            let read = std::io::BufRead::read_line(stderr, &mut self.said).expect("stderr");
+            assert!(read > 0, "never said {expected:?}: {}", self.said);
+        }
+    }
+
+    fn read_hint(&mut self) {
+        self.read_until(
+            "greenlift: catch-up: stopping after this step, then releasing any claim taken\n",
+        );
+        self.read_until("greenlift: catch-up: another Ctrl-C is not needed\n");
+    }
+
+    fn runs_for(&mut self, time: Duration) -> bool {
+        !greenlift_core::test_support::wait_until(time, || {
+            self.child.try_wait().expect("try_wait").is_some()
+        })
+    }
+
+    /// Its exit code and everything it said.
+    fn end(mut self) -> (Option<i32>, String) {
+        if let Some(mut stderr) = self.stderr.take() {
+            std::io::Read::read_to_string(&mut stderr, &mut self.said).expect("stderr");
+        }
+        let status = self.child.wait().expect("greenlift ends");
+        (status.code(), self.said)
+    }
+}
+
+/// No claim on the ticket, no launch record and no session.
+fn assert_nothing_left(world: &World) {
+    assert_eq!(world.launch_files(), 0);
+    assert!(!world.fake_ran(), "nothing may start");
+    // Refused while anyone holds the ticket.
+    world.claim("t2", "sess-next");
+}
+
+/// A launch held in the fast-forward of a behind worktree.
+fn held_fast_forward(tag: &str) -> (World, Hold, Launching) {
+    let world = World::new(tag);
+    taken_over(&world);
+    world.claim("t2", DRIVER);
+    let hold = Hold::in_hook(&world, "post-merge");
+    let launching = Launching::start(&world, &[]);
+    hold.wait_held();
+    (world, hold, launching)
+}
+
+#[test]
+fn a_signal_in_a_held_local_step_is_said_at_once_and_releases_the_claim() {
+    let (world, hold, mut launching) = held_fast_forward("sig-step");
+    launching.terminate();
+    launching.read_hint();
+    assert!(hold.still_holds(), "said only after the step");
+    hold.let_go();
+    let (code, said) = launching.end();
+    assert_eq!(code, Some(143), "{said}");
+    assert!(
+        said.contains("t2 not launched: interrupted; no session was started; claim released"),
+        "{said}"
+    );
+    assert!(!said.contains("could not read the plans"), "{said}");
+    assert_nothing_left(&world);
+}
+
+#[test]
+fn a_repeated_signal_neither_kills_the_launch_nor_keeps_the_claim() {
+    let (world, hold, mut launching) = held_fast_forward("sig-twice");
+    launching.terminate();
+    launching.read_hint();
+    launching.terminate();
+    assert!(launching.runs_for(Duration::from_secs(1)), "it was killed");
+    hold.let_go();
+    let (code, said) = launching.end();
+    assert_eq!(code, Some(143), "{said}");
+    assert_nothing_left(&world);
+}
+
+#[test]
+fn a_signal_while_greenbelay_is_asked_is_said_and_releases_the_claim() {
+    let world = World::new("sig-owner");
+    let (_tree, old, _pushed) = taken_over(&world);
+    world.claim("t2", DRIVER);
+    let mut launching = Launching::start(
+        &world,
+        &[
+            ("CLAUDE_CODE_SESSION_ID", DRIVER),
+            ("FAKE_OWNER_SLEEP", "30"),
+        ],
+    );
+    let pid_file = PathBuf::from(format!("{}.pid", world.owner_log().display()));
+    let mut pid = String::new();
+    assert!(
+        greenlift_core::test_support::wait_until(Duration::from_secs(20), || {
+            pid = std::fs::read_to_string(&pid_file).unwrap_or_default();
+            pid.ends_with('\n')
+        }),
+        "greenbelay was never asked"
+    );
+    launching.terminate();
+    launching.read_hint();
+    let held = Command::new("kill").args(["-0", pid.trim()]).status();
+    assert!(held.expect("kill runs").success(), "said only after it");
+    let (code, said) = launching.end();
+    assert_eq!(code, Some(143), "{said}");
+    assert_eq!(tip_of(&world, "prog/p/t2"), old);
+    assert_nothing_left(&world);
+}
+
+#[test]
+fn a_release_after_a_signal_waits_for_a_busy_claim_lock() {
+    use greenlift_programme::programme::claim;
+    let (world, hold, mut launching) = held_fast_forward("sig-busy");
+    launching.terminate();
+    launching.read_hint();
+
+    let gate = greenlift_programme::programme::gitgate::Gate::new(1);
+    let common = greenlift_programme::programme::load::git_common_dir(&gate, &world.repo());
+    let key = claim::ClaimKey {
+        repo_key: claim::repo_key(&common.expect("common dir")),
+        slug: "p".into(),
+    };
+    let store = claim::Store::in_state_dir(&world.state);
+    let (locked, is_locked) = std::sync::mpsc::channel();
+    let (let_go, asked) = std::sync::mpsc::channel::<()>();
+    let writers = std::thread::spawn(move || {
+        let now = chrono::Utc::now().timestamp();
+        let lock = store.lock(&key, claim::LOCK_WAIT, now).expect("lock");
+        // Claims keep being written, so the lock reads as busy, not stuck.
+        loop {
+            lock.claim_work("t1", "writer", "/r", claim::Contest::Refuse, now)
+                .expect("claim");
+            let _ = locked.send(()); // only the first is waited for
+            if asked.recv_timeout(Duration::from_millis(50))
+                != Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+            {
+                return;
+            }
+        }
+    });
+    is_locked.recv().expect("the writers hold the lock");
+    hold.let_go();
+    // Said once the release has waited past the point a signal used to end it.
+    launching.read_until("waiting for the claim lock");
+    drop(let_go);
+    writers.join().expect("writers");
+    let (code, said) = launching.end();
+    assert_eq!(code, Some(143), "{said}");
+    assert_nothing_left(&world);
+}
+
+#[test]
+fn a_signal_with_stderr_closed_still_releases_the_claim() {
+    let world = World::new("sig-closed");
+    taken_over(&world);
+    world.claim("t2", DRIVER);
+    let hold = Hold::in_hook(&world, "post-merge");
+    // greenbelay refuses, so its warning is written while the claim is held.
+    let mut launching = Launching::start(
+        &world,
+        &[("CLAUDE_CODE_SESSION_ID", DRIVER), ("FAKE_OWNER_EXIT", "3")],
+    );
+    launching.stderr = None;
+    hold.wait_held();
+    assert_eq!(world.owner_calls().len(), 1);
+    launching.terminate();
+    hold.let_go();
+    let (code, _) = launching.end();
+    assert_eq!(code, Some(143));
+    assert_nothing_left(&world);
+}
+
+#[test]
+fn a_signal_in_a_held_set_aside_detach_lets_the_set_aside_finish() {
+    let world = World::new("sig-aside");
+    let (tree, old, pushed) = taken_over(&world);
+    std::fs::write(tree.join("unsaved"), "work").expect("unsaved");
+    world.claim("t2", DRIVER);
+    let hold = Hold::in_hook(&world, "post-checkout");
+    let mut launching = Launching::start(&world, &[]);
+    hold.wait_held();
+    launching.terminate();
+    launching.read_hint();
+    hold.let_go();
+    let (code, said) = launching.end();
+    assert_eq!(code, Some(143), "{said}");
+    let kept = format!("refs/set-aside/p/t2/{}", &old[..12]);
+    assert_eq!(tip_of(&world, "prog/p/t2"), pushed, "{said}");
+    assert_eq!(tip_of(&world, &kept), old);
+    assert!(tree.join("unsaved").exists());
+    let line = said
+        .lines()
+        .find(|line| line.starts_with("greenlift: catch-up: alpha: set aside"))
+        .unwrap_or_else(|| panic!("{said}"));
+    assert!(line.contains(&kept), "{line}");
+    assert!(line.contains("left detached with its files"), "{line}");
+    assert_nothing_left(&world);
+}
+
+/// The signal may land before the session is recorded or after: the claim is
+/// the session's either way.
+#[test]
+fn a_signal_while_the_session_starts_leaves_it_the_claim() {
+    let world = World::new("sig-start");
+    world.claim("t2", DRIVER);
+    let launching = Launching::start(&world, &[("FAKE_SLEEP", "3")]);
+    assert!(
+        greenlift_core::test_support::wait_until(Duration::from_secs(20), || world
+            .out
+            .join("env")
+            .exists()),
+        "the session never started"
+    );
+    launching.terminate();
+    let (code, said) = launching.end();
+    // None: it came once the usual effect was back.
+    assert!(matches!(code, Some(143) | None), "{code:?} {said}");
+    let session = session_of(&world.argv());
+    assert_eq!(world.holds(&session)["programme"]["ticket"], "t2");
+}

@@ -72,9 +72,11 @@ impl Start {
 /// The launch's lines of what it changed in the ticket's branches, or could
 /// not.
 fn caught_up(stderr: &str) -> impl Iterator<Item = &str> {
-    stderr
-        .lines()
-        .filter(|line| line.starts_with(catch_up::PREFIX) && !line.starts_with(catch_up::READING))
+    stderr.lines().filter(|line| {
+        line.starts_with(catch_up::PREFIX)
+            && !line.starts_with(catch_up::READING)
+            && ![catch_up::STOPPING, catch_up::REPEAT].contains(line)
+    })
 }
 
 /// Why a launch failed: that its session could not start, else its first line
@@ -706,6 +708,15 @@ mod tests {
             stdout: String::new(),
             stderr: stderr.to_string(),
         }))
+    }
+
+    #[test]
+    fn the_signal_hint_is_neither_relayed_nor_a_reason() {
+        let moved = format!("{} alpha: moved", catch_up::PREFIX);
+        let hint = format!("{}\n{}", catch_up::STOPPING, catch_up::REPEAT);
+        let stderr = format!("{hint}\n{moved}\nboom\n");
+        assert_eq!(caught_up(&stderr).collect::<Vec<_>>(), [moved.as_str()]);
+        assert_eq!(failed(&stderr), "boom");
     }
 
     #[test]

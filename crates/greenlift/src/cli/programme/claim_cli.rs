@@ -69,8 +69,8 @@ pub(super) fn heal_merge_driver(dir: &Path) {
 pub(super) fn claim_outcome(error: claim::ClaimError, retry: &str) -> Result<CliOutcome, CliError> {
     match error {
         claim::ClaimError::LockTimeout { .. } => {
-            eprintln!("greenlift: {error}");
-            eprintln!("next: {retry}");
+            crate::cli::ctx::say(format_args!("greenlift: {error}"));
+            crate::cli::ctx::say(format_args!("next: {retry}"));
             Ok(CliOutcome::OperationalFailure)
         }
         claim::ClaimError::Io { .. } | claim::ClaimError::Encode { .. } => Err(claim_io(error)),

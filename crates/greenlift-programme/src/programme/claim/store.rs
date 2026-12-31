@@ -159,6 +159,11 @@ fn io_error(operation: &'static str, path: &Path) -> impl FnOnce(std::io::Error)
     }
 }
 
+/// One stderr line. Not `eprintln!`: it panics when stderr is closed.
+fn say(line: std::fmt::Arguments<'_>) {
+    let _ = writeln!(std::io::stderr(), "{line}"); // a wait nobody can be told of goes on
+}
+
 /// What a claim write did, as the log names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Event {
@@ -498,6 +503,17 @@ impl Store {
         })
     }
 
+    /// [`Store::lock`] for a release: a pending signal does not end the wait,
+    /// since the claim would stay held.
+    pub fn lock_for_release(
+        &self,
+        key: &ClaimKey,
+        stall: Duration,
+        now: i64,
+    ) -> Result<SlugLock<'_>, ClaimError> {
+        self.lock_within(key, stall, QUEUE_WAIT, now, || false)
+    }
+
     /// [`Store::lock`] with the wait in all given, and what ends a wait that
     /// outlasted `stall`.
     fn lock_within(
@@ -525,10 +541,10 @@ impl Store {
                     dir,
                 };
                 if let Err(error) = locked.apply_tombstones(now) {
-                    eprintln!(
+                    say(format_args!(
                         "greenlift: claims {}/{}: applying the ended sessions failed: {error}",
                         key.repo_key, key.slug
-                    );
+                    ));
                 }
                 return Ok(locked);
             }
@@ -552,12 +568,10 @@ impl Store {
             }
             if !announced && outlasted && patience.state() == LockState::Busy {
                 announced = true;
-                // Not `eprintln!`: it panics when stderr is closed.
-                let _ = writeln!(
-                    std::io::stderr(),
+                say(format_args!(
                     "greenlift: waiting for the claim lock {}: other claims are being written",
                     path.display()
-                ); // a wait nobody can be told of goes on
+                ));
             }
             // The last sleep stops at the deadline, so `total` bounds the wait.
             std::thread::sleep(LOCK_POLL.min(left));
@@ -958,6 +972,21 @@ mod tests {
             let (taken, waited) = waiter.join().expect("waiter");
             assert!(taken.is_ok(), "{:?}", taken.err());
             assert!(waited > STALL);
+        });
+    }
+
+    #[test]
+    fn a_release_waits_past_the_stall_for_a_busy_lock() {
+        let scratch = short_temp_dir("claim-release");
+        let store = Store::in_state_dir(&scratch);
+        let holder = BusyHolder::start(&store);
+        std::thread::scope(|scope| {
+            let waiter = scope.spawn(|| store.lock_for_release(&key(), STALL, 1_000).map(drop));
+            std::thread::sleep(STALL * 5 / 4);
+            assert!(!waiter.is_finished(), "it still waits past the stall");
+            holder.stop();
+            let taken = waiter.join().expect("waiter");
+            assert!(taken.is_ok(), "{:?}", taken.err());
         });
     }
 
