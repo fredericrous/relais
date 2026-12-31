@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -28,3 +28,15 @@ review.
 
 Two tests, each failing when the spawn-error arm of the count (or of its
 interrupt exclusion) is removed.
+
+## Resolution
+
+gist: tests hold both sides of the spawn-error arm of a drive launch's count
+
+Two tests in `crates/greenlift/src/cli/programme/drive.rs`, with a
+`LaunchFault::CannotSpawn(kind)` fault on the `FailsToLaunch` fake:
+`a_launch_that_cannot_be_spawned_is_bounced_after_hold_cap` (`NotFound`) and
+`a_launch_whose_spawn_is_interrupted_records_no_hold` (`Interrupted`). Making
+the `Err` arm of `counts_as_failed` answer `false` fails the first; making it
+answer `true` fails the second. No product code changed. Plan:
+`docs/plans/2026-12-31-unspawnable-launch-tested.md`.

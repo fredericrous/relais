@@ -4820,6 +4820,8 @@ mod tests {
         Exits(i32),
         /// It reaches its wall.
         TimesOut,
+        /// It cannot be spawned, with this kind of error.
+        CannotSpawn(std::io::ErrorKind),
     }
 
     /// A greenlift whose every `launch` fails as its fault says; it counts
@@ -4880,7 +4882,9 @@ mod tests {
             Ok(Ran {
                 code: match self.fault {
                     LaunchFault::Exits(code) if launch => code,
-                    LaunchFault::Exits(_) | LaunchFault::TimesOut => 0,
+                    LaunchFault::Exits(_) | LaunchFault::TimesOut | LaunchFault::CannotSpawn(_) => {
+                        0
+                    }
                 },
                 stdout,
                 stderr: if launch {
@@ -4893,14 +4897,18 @@ mod tests {
 
         fn run_within(&self, args: &[String], wall: Duration) -> std::io::Result<Ran> {
             let launch = args.get(1).map(String::as_str) == Some("launch");
-            if launch && matches!(self.fault, LaunchFault::TimesOut) {
-                self.launched();
-                return Err(std::io::Error::new(
+            let error = match self.fault {
+                LaunchFault::TimesOut if launch => std::io::Error::new(
                     std::io::ErrorKind::TimedOut,
                     timed_out_text(wall, "still reading", &GroupKill::Killed),
-                ));
-            }
-            self.run(args)
+                ),
+                LaunchFault::CannotSpawn(kind) if launch => kind.into(),
+                LaunchFault::Exits(_) | LaunchFault::TimesOut | LaunchFault::CannotSpawn(_) => {
+                    return self.run(args)
+                }
+            };
+            self.launched();
+            Err(error)
         }
     }
 
@@ -5042,6 +5050,30 @@ mod tests {
             );
             assert_eq!(store.counted_holds("t1"), 0, "{fault:?}");
         }
+    }
+
+    #[test]
+    fn a_launch_that_cannot_be_spawned_is_bounced_after_hold_cap() {
+        let kind = std::io::ErrorKind::NotFound;
+        let greenlift = FailsToLaunch::failing(LaunchFault::CannotSpawn(kind));
+        let (store, said, _) = failing_passes(&greenlift, drive::HOLD_CAP + 2);
+        assert_eq!(greenlift.launches.get(), drive::HOLD_CAP, "{said:?}");
+        assert!(store.bounced("t1"));
+        let reasons: Vec<&str> = store.holds["t1"]
+            .counted()
+            .map(|record| record.reason.as_str())
+            .collect();
+        let failed = format!("launch failed: {}", std::io::Error::from(kind));
+        assert_eq!(reasons, [failed.as_str(); drive::HOLD_CAP]);
+    }
+
+    #[test]
+    fn a_launch_whose_spawn_is_interrupted_records_no_hold() {
+        let greenlift =
+            FailsToLaunch::failing(LaunchFault::CannotSpawn(std::io::ErrorKind::Interrupted));
+        let (store, said, _) = failing_passes(&greenlift, drive::HOLD_CAP + 1);
+        assert_eq!(greenlift.launches.get(), drive::HOLD_CAP + 1, "{said:?}");
+        assert!(!store.holds.contains_key("t1"));
     }
 
     /// A greenlift whose every probe a signal cuts; it counts them.
