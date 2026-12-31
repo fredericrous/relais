@@ -504,7 +504,17 @@ pub fn claim_ticket(
                     // The hold is kept: given back with the lapsed session
                     // still named, the row would bar the ticket on every node.
                     // Kept, it lapses and the row is open to a takeover again.
-                    Err(unwritten) => return Err(unwritten.into()),
+                    Err(unwritten) => {
+                        let _ = writeln!(
+                            std::io::stderr(),
+                            "greenlift: {} was not taken over from {} ({}): the hold is kept \
+                             until it lapses",
+                            lease.resource,
+                            theirs.node,
+                            theirs.session
+                        ); // stderr closed: the error is still the answer
+                        return Err(unwritten.into());
+                    }
                 },
             };
             match ran_elsewhere(state, &ticket, claim) {
