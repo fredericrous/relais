@@ -403,7 +403,9 @@ impl FleetSwitch {
     /// (under [`Mirror::Write`]) and answers the stop in force. A primary
     /// that does not answer is a stop of source [`Source::Unread`] and no
     /// file is touched.
+    #[deny(clippy::print_stderr)]
     pub fn stopped(&self, state_dir: &Path, mirror: Mirror) -> Option<Stop> {
+        use std::io::Write as _;
         if !self.is_shared() {
             return orch::stopped(state_dir);
         }
@@ -419,7 +421,10 @@ impl FleetSwitch {
             Mirror::ReadOnly => None,
             Mirror::Write => orch::lock(state_dir)
                 .inspect_err(|error| {
-                    eprintln!("greenlift: the shared switch was not mirrored: {error}");
+                    let _ = writeln!(
+                        std::io::stderr(),
+                        "greenlift: the shared switch was not mirrored: {error}"
+                    );
                 })
                 .ok(),
         };
@@ -439,11 +444,17 @@ impl FleetSwitch {
                 Settle::Leave => Ok(()),
             };
             if let Err(error) = written {
-                eprintln!("greenlift: the shared stop was not mirrored: {error}");
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "greenlift: the shared stop was not mirrored: {error}"
+                );
             }
             if snapshot(orch::lift_path(state_dir)) == lift_before {
                 if let Err(error) = mirror_lift(state_dir, &settings) {
-                    eprintln!("greenlift: the shared lift was not mirrored: {error}");
+                    let _ = writeln!(
+                        std::io::stderr(),
+                        "greenlift: the shared lift was not mirrored: {error}"
+                    );
                 }
             }
         }
