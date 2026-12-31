@@ -105,6 +105,8 @@ code in the product, and any number of seconds only moves the race.
 - On the final code (6ae8c83fdc before the rebase): `cargo test -p greenlift
   --test programme_drive` 127 passed; `cargo clippy --workspace --all-targets
   -- -D warnings` exit 0.
+- `python3 scripts/test_mutants_check.py`: 33 passed; its gate accepts this
+  branch's diff with the old test in the manifest.
 - `mutants.yaml` can only run on a pushed branch: it is a check before the
   merge, and the pull request quotes its summary.
 
@@ -126,5 +128,8 @@ code in the product, and any number of seconds only moves the race.
   write error, fixed (58k, 28 s).
 - Delta: implementation-review approve-with-changes, plan text only, done in
   this commit (25k, 16 s); lang:rust approve (13k, 7 s).
+- After the rebase, all three approve. Checker fix: implementation-review
+  approve (46k), backend approve-with-changes (28k). One low, deliberate: the
+  checker matches names without their package, as before; left to a ticket.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=0d375fe3bb58 -->
