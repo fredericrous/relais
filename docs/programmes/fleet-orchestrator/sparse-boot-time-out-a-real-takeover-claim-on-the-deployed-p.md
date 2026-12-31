@@ -54,8 +54,8 @@ gist: a real takeover claim killed at the drive's 300 s wall on the deployed pri
 | `r1`: after the grant and the clear, at the claim file's rename, before it printed | `greenlift: r1 t1 taken over from probe-a (86d9b1a6-…): its lease lapsed` | `programme claim t1: timed out after 300 s; this pass releases the claim, the next one tries again`: no tail |
 | `r2`: done, its lines printed, never exiting | the same line for `r2`, from `probe-a (0512757f-…)` | `timed out after 300 s (greenlift: r2 t1 taken over from probe-a (0512757f-…): its lease lapsed \| greenlift: claimed alpha r2 t1); …` |
 
-- **The tail is not where to read it.** It holds what the child wrote, cut to
-  its last three lines, cut to their last 200 characters, so it is empty in the
+- **The tail is not where to read it.** It holds the last three lines the
+  child wrote to stderr, cut to their last 200 characters, so it is empty in the
   first case, and a longer output or long slugs and ids can lose part or all of
   the takeover line in the second. The drive's own
   line, read back from the row, is whole in both.
