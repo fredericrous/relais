@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/brisk-lens-second-signal-during-the-programme-load-s-git-re
 repos: [greenlift]
 adrs: []
@@ -59,7 +59,7 @@ A person or supervisor who signals a drive twice while the programme load runs
   `greenlift: stranded: stopping after this step; repeat quits once git ends`.
 
 ## Phases
-- [ ] Phase 1: hold `interrupt::reading()` around each load `git`, cut the fetch
+- [x] Phase 1: hold `interrupt::reading()` around each load `git`, cut the fetch
   grace on `interrupt::second_asked()`, reword the `stranded` and `reap` lines, state the rule
   in the feature file, with pseudo-terminal tests (the fetch one also asserts
   an exit under 1.5 s after the second Ctrl-C, below the 2 s grace):
@@ -71,15 +71,26 @@ A person or supervisor who signals a drive twice while the programme load runs
   `changes/ctrl-c-hand-run-reap.md`, `changes/second-signal-load-git.md`,
   `crates/greenlift/tests/programme_drive.rs`,
   `features/stop-a-running-command.md`,
-  `crates/greenlift/tests/it/feature_map.rs`
+  `crates/greenlift/tests/it/feature_map.rs`,
+  `features/work-programme-tickets.md`
 
 ## Verification
 | Check | Expected | Actual |
 |---|---|---|
-| `cargo test -p greenlift --test programme_drive a_second_ctrl_c` | 3 pass | |
-| each test 20 times with its guard removed | fetch: 20 fail; read: most fail (it can miss its window), count recorded | |
-| the fetch test with the `second_asked()` cut removed | fails on the 1.5 s bound | |
-| `cargo test -p greenlift --test it feature_map` | pass | |
+| `cargo test -p greenlift --test programme_drive a_second_ctrl_c` | 3 pass | 3 pass; 0 of 20 repeat runs failed |
+| each test 20 times with its guard removed | fetch and stderr: 20 fail; read: most fail | fetch 20, stderr 20, read 19 of 20 failed |
+| the fetch test with the `second_asked()` cut removed | fails on the 1.5 s bound | failed (exit 101) |
+| the stderr test with the wait's `second_asked()` arm removed | fails on the 1.5 s bound | failed at 2.02 s |
+| 20 runs under 24 busy processes on 12 cores | pass | 0 failed; second Ctrl-C to exit at most 148 ms (fetch test) |
+| `cargo test -p greenlift --test programme_drive` | pass | passed |
+| `cargo test -p greenlift --test it feature_map` | pass | passed |
+| `make lint-windows` | pass | passed |
+
+## Implementation review
+- implementation-review (opus): approve-with-changes; findings fixed, plan results recorded here; ~45–115k tokens a round.
+- backend, lang:rust: approve; unix, tui: approve at an earlier tree.
+- deliberate: a survivor holding a killed git's pipes still ignores Ctrl-C up to 15 s (follow-up).
+- deliberate: the 2 s limit test uses the real grace, not an injected one.
 
 ## Decision log
 - 2026-12-31: from the code review: a first signal now leaves a failed fetch's
