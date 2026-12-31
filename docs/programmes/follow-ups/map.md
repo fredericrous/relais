@@ -563,6 +563,8 @@ continued on the existing `prog/` branches.
 
 2026-12-30: folded svelte-dingo (PR #1709, merged as 83a850557d; the ticket on origin/main reads closed). Its session ended DONE, with the restart of an ended session's ticket (`5c0ea97775`) merged. Filed normal-ark (the worktree budget charges a resumed ticket a whole new footprint, `afk`), cheery-mouse (`read_launches` is 132 lines and `launch.rs` is past the size limit, `afk`), tasty-dahlia (a ticket session cannot remove its own worktree after its claim is released, `afk`) and cyan-cloak (remove the svelte-dingo worktree once its claim ends, `afk`). The macOS occurrence of the flaky test is added to glib-mango (open), reused rather than refiled. Nothing in Not yet specified or Out of scope changed.
 
+2026-12-31: folded hearty-pebble (PR #1771, merged as e868f5547d; the ticket on origin/main reads closed). The ubuntu "Text file busy" flake is fixed by `copy_executable`. `main` stays red on `test (ubuntu-latest)` for a different test (`programme_drive.rs:5951`), which heavy-denim (open) already covers, so nothing was refiled. Filed super-yarn (4 `programme_merge_map` tests fail with merge-driver exit 70 as root in a `rust:latest` container, `afk`). Nothing in Not yet specified or Out of scope changed.
+
 ## Not yet specified
 
 None.
