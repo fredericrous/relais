@@ -505,14 +505,11 @@ pub fn claim_ticket(
                     // still named, the row would bar the ticket on every node.
                     // Kept, it lapses and the row is open to a takeover again.
                     Err(unwritten) => {
-                        let _ = writeln!(
-                            std::io::stderr(),
-                            "greenlift: {} was not taken over from {} ({}): the hold is kept \
-                             until it lapses",
-                            lease.resource,
-                            theirs.node,
-                            theirs.session
-                        ); // stderr closed: the error is still the answer
+                        if let Some(line) =
+                            unclear_takeover_line(&lease.resource, theirs, &unwritten)
+                        {
+                            let _ = writeln!(std::io::stderr(), "{line}"); // stderr closed: the error is still the answer
+                        }
                         return Err(unwritten.into());
                     }
                 },
@@ -547,6 +544,29 @@ pub fn claim_ticket(
             }
         }
     }
+}
+
+/// What a takeover claim whose own clear of `theirs` failed with `error`
+/// says first, cause included, since a drive keeps a failed claim's first
+/// stderr line: the hold is kept, so it lapses and opens the row again.
+/// `None` when the hold is no longer this claim's.
+fn unclear_takeover_line(
+    resource: &ResourceId,
+    theirs: &NodeSession,
+    error: &SharedStateError,
+) -> Option<String> {
+    let (node, session) = (&theirs.node, &theirs.session);
+    let said = match error {
+        SharedStateError::LeaseLost { .. } => return None,
+        // The write may still land.
+        SharedStateError::Unreachable { .. } => {
+            format!("may have been taken over from {node} ({session}): the clear did not answer")
+        }
+        _ => format!("was not taken over from {node} ({session})"),
+    };
+    Some(format!(
+        "greenlift: {resource} {said}: {error}; the hold is kept until it lapses"
+    ))
 }
 
 /// What a pass over a session's claims did: the shared half's answer and
@@ -1483,6 +1503,65 @@ mod daily_spent_tests {
             let listed = local_holds(&Store::in_state_dir(&dir), 5).expect("read");
             assert!(listed.holds.is_empty() && listed.unreadable.is_empty());
             std::fs::remove_dir_all(&dir).ok(); // best-effort temp cleanup
+        }
+    }
+
+    mod unclear_takeover {
+        use super::super::*;
+
+        fn said(error: &SharedStateError) -> Option<String> {
+            let ticket = ResourceId::Ticket {
+                repo_key: "k".into(),
+                slug: "p".into(),
+                id: "t1".into(),
+            };
+            let theirs = NodeSession {
+                node: "homelab".into(),
+                session: "peer".into(),
+            };
+            unclear_takeover_line(&ticket, &theirs, error).map(|line| {
+                let tail = line.split_once(" from ").expect("names the node").1;
+                format!("{}|{tail}", line.contains("may have been"))
+            })
+        }
+
+        #[test]
+        fn a_refused_clear_says_its_cause_and_the_kept_hold() {
+            let refused = SharedStateError::Refused {
+                reason: "no write".into(),
+            };
+            let line = said(&refused).expect("a line");
+            assert!(line.starts_with("false|homelab (peer): "), "{line}");
+            assert!(line.contains(&refused.to_string()), "{line}");
+            assert!(
+                line.ends_with("; the hold is kept until it lapses"),
+                "{line}"
+            );
+        }
+
+        #[test]
+        fn an_unanswered_clear_may_have_landed() {
+            let down = SharedStateError::Unreachable {
+                detail: "no route".into(),
+            };
+            let line = said(&down).expect("a line");
+            assert!(
+                line.starts_with("true|homelab (peer): the clear did not answer: "),
+                "{line}"
+            );
+        }
+
+        #[test]
+        fn a_lost_lease_says_nothing_of_a_hold() {
+            let lost = SharedStateError::LeaseLost {
+                resource: ResourceId::Ticket {
+                    repo_key: "k".into(),
+                    slug: "p".into(),
+                    id: "t1".into(),
+                },
+                epoch: 2,
+            };
+            assert_eq!(said(&lost), None);
         }
     }
 }
