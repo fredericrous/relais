@@ -53,6 +53,8 @@ actor.
 
 2026-12-31: folded hazy-glider (greenlift PR #1756, merged as 66afc6fbf7; the ticket on origin/main reads closed). `KilledInTheInstall` kills the cutover job inside step 7 and checks the restart's revert; `scripts/greenlift-cutover.py` needed no change. Filed from its leftovers, afk: [sheer-belfry](sheer-belfry-killedintheinstall-points-home-at-the-temporary.md) (point `HOME` at the temporary home) and [heavy-barn](heavy-barn-check-a-real-kill-during-step-7-leaves-no-greenl.md) (a real kill's `greenlift install` child). Nothing in Not yet specified or Out of scope changed.
 
+2026-12-31: folded hale-stag (greenlift PR #1763, merged as 4f385d5163; the ticket on origin/main reads closed). The suspected defect did not reproduce, so `fetch.rs` is unchanged; a pseudo-terminal test holds that a terminal Ctrl-C during an ssh fetch says only `interrupted`. Filed in follow-ups, afk: [spry-gem](../follow-ups/spry-gem-repair-red-main-test-macos-15-intel-at-4f385d516.md) (`test (macos-15-intel)` ended `failure` on the merge commit, which the session had not waited for). Nothing in Not yet specified or Out of scope changed.
+
 ## Not yet specified`
     until homelab agents-many-nodes an-t41 and homelab-offload t02 and t16
     landed; on 2026-12-17 the session path was charted as t55 to t58 (see
