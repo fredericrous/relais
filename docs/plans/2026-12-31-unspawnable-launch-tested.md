@@ -57,7 +57,7 @@ another branch of `start_one`. Hold both sides of it.
 
 ## Verification
 
-- `cargo test -p greenlift -- cannot_be_spawned spawn_is_interrupted` reports the
+- `cargo test -p greenlift -- a_launch_that_cannot_be_spawned spawn_is_interrupted` reports the
   two new tests by name, 2 passed.
 - Mutation: `Err(_) => false` in `counts_as_failed` fails the `NotFound`
   test; `Err(_) => true` fails the `Interrupted` test; then restored.
@@ -67,6 +67,23 @@ another branch of `start_one`. Hold both sides of it.
 ## Code review
 
 - relais: lang:rust (the others left out: test-only, no behaviour or output change)
+
+## Outcome
+
+Held, Phase 1 open. Observed:
+
+- The named tests (`--bin greenlift`): 2 passed.
+- `Err(_) => false`: the `NotFound` test failed, the other passed.
+  `Err(_) => true`: the `Interrupted` test failed, the other passed. Restored.
+- `cargo fmt --check` and `cargo clippy -p greenlift --all-targets -- -D
+  warnings`: clean.
+- Full gates: not green yet. relais run `run-663ec85fe3296-3b50` ended
+  `budget_exhausted` while queued for a host slot.
+
+## Implementation review
+
+- implementation-review: approve-with-changes. Verification filter and results fixed; ticket Resolution deliberate: held until the full gates pass.
+- code-review lang:rust: approve, 1 low, fixed: the assertion that could not fail is gone.
 
 ## Full reviews (reference)
 
