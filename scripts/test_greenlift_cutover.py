@@ -388,8 +388,10 @@ class KilledInTheInstall(unittest.TestCase):
         # A command the test does not fake acts on the temporary home, not ~/.claude.
         self.assertEqual(mac.attempt(["printenv", "HOME"], timeout=30).stdout,
                          f"{mac.home}\n")
-        env = mac.attempt(["env"], timeout=30).stdout.splitlines()
-        self.assertEqual([line for line in env if line.split("=")[0] in cutover.OVERRIDES], [])
+        env = mac.attempt(["env"], timeout=30)
+        self.assertEqual(env.returncode, 0, env.stderr)
+        leaked = [line for line in env.stdout.splitlines() if line.split("=")[0] in cutover.OVERRIDES]
+        self.assertEqual(leaked, [])
         self.assertFalse((mac.bin / "greenlift").exists())
         self.assertEqual((mac.claude / "settings.json").read_text(), self.BEFORE)
         self.assertEqual((mac.staged / "settings.json.replaced").read_bytes(), half)
