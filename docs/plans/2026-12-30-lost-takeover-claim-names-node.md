@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/shrewd-spruce-a-timed-out-takeover-claim-still-names-the-node
 repos: [relais]
 adrs: []
@@ -122,6 +122,8 @@ approve-with-changes, every finding fixed on 2026-12-31.
 Round 1, rebased tree 1d371ef3697b: lang:rust and unix approve (59k, 23 s; 53k, 20 s).
 implementation approve-with-changes, 3 low, fixed (112k, 67 s); backend
 approve-with-changes, 1 low, fixed (93k, 114 s).
+Delta, tree e1a46167eaeb: implementation approve (43k, 32 s), 1 low kept, deliberate: wording
+of the `holds-until:` note, after the Delta; backend approve (14k, 9 s).
 
 ## Full reviews (reference)
 
