@@ -15,13 +15,14 @@
 //! capacity source.
 
 use std::collections::BTreeMap;
-use std::io::{self, Write as _};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use super::disk_floor::human;
 use super::launch::record;
+use super::say::say;
 
 /// The measures kept per repository; the footprint is their largest.
 pub const KEEP: usize = 5;
@@ -167,11 +168,10 @@ impl Footprints {
     pub fn read(state_dir: &Path) -> Self {
         Self::read_checked(state_dir).unwrap_or_else(|error| {
             let file = path(state_dir);
-            let line = format!(
+            say(format_args!(
                 "greenlift: {}: {error}; the worktree budget reads it as empty",
                 file.display()
-            );
-            let _ = writeln!(io::stderr(), "{line}"); // stderr closed: nobody to tell
+            ));
             Self::default()
         })
     }
@@ -261,13 +261,11 @@ pub fn record(
         Err(ReadError::Corrupt(why)) => {
             let aside = path(state_dir).with_extension("json.corrupt");
             std::fs::rename(path(state_dir), &aside)?;
-            // Not `eprintln!`: it panics when stderr is closed.
-            let line = format!(
+            say(format_args!(
                 "greenlift: {} did not parse ({why}); moved to {}",
                 path(state_dir).display(),
                 aside.display()
-            );
-            let _ = writeln!(io::stderr(), "{line}"); // stderr closed: nobody to tell
+            ));
             Footprints::default()
         }
         Err(error) => return Err(io::Error::other(error)),
