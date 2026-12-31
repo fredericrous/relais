@@ -65,6 +65,8 @@ actor.
 
 2026-12-31: folded sheer-belfry (greenlift PR #1807, merged; the ticket on origin/main reads closed). `KilledInTheInstall` patches `HOME` to the temporary home beside `PATH` and pops each `cutover.OVERRIDES` variable; `revert` asserts a child process sees the temporary home and none of the overrides. Filed from its leftovers, afk: [direct-bud](direct-bud-killedintheinstall-env-check-reads-its-exit-stat.md) (the `env` check reads its exit status; low unix review finding). The advisory feature file for `scripts/test_greenlift_cutover.py` reuses the open [grand-lute](../follow-ups/grand-lute-no-feature-file-covers-the-cutover-scripts.md). Nothing in Not yet specified or Out of scope changed.
 
+2026-12-31: folded arctic-cave (greenlift PR #1810, merged as 6b7d57429d; the ticket on origin/main reads closed). A hand-run `programme reap` with a closed stderr keeps its own exit status (130, 143, 0, 1 or 2) instead of 101: every stderr line on the reap path drops its write error (`ctx::say` in the CLI, `say_notes` and the top-level print included; `writeln!` in the two programme-crate lines), and `clippy::print_stderr` is denied there. Filed from its leftovers, afk: [handy-kernel](handy-kernel-one-closed-stderr-safe-say-helper-in-greenlift-p.md) (one shared closed-stderr-safe `say` helper in `greenlift-programme` for `reap.rs`, `worktree_budget.rs` and `claim/store.rs`; low). Nothing in Not yet specified or Out of scope changed.
+
 ## Not yet specified`
     until homelab agents-many-nodes an-t41 and homelab-offload t02 and t16
     landed; on 2026-12-17 the session path was charted as t55 to t58 (see
