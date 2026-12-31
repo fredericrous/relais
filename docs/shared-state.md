@@ -339,9 +339,18 @@ Diagnostics go to stderr, so `--format json` stays one document.
   a peer refused there changes neither its epoch nor its hold. A drive whose
   claim on such a row reaches its wall reads the row back before releasing: the
   claim was granted when the hold is the pass's and the epoch is one above the
-  pass's read. It then says the line above, or
-  `<slug> <id> was not taken over: the row still names <node> (<session>)` when
-  the old session was not cleared. When the row cannot be read, it says
+  pass's read. When the claim was killed before it cleared the old session, the
+  drive resumes that grant at the same epoch and clears the session itself, so
+  the release leaves the ticket startable rather than barred on every node by a
+  session nothing runs, and says the line above. When the primary refuses that
+  clear it says `<slug> <id> was not taken over: the row still names <node>
+  (<session>): the clear could not be finished: <error>`, and when the clear
+  does not answer, `<slug> <id> may have been taken over from <node>
+  (<session>): the clear did not answer`; either way the pass keeps the hold
+  rather than release it, so it lapses and the row is open to a takeover again
+  (a hand-launched row 8 hours after the claim, as for any hand lease).
+  A row that changed hands before the clear is said nothing of. A claim whose
+  own clear fails keeps its hold the same way. When the row cannot be read, it says
   `<slug> <id> may have been taken over from <node> (<session>): the claim did
   not answer and the primary was not read`.
 - **Fence.** The old session is stopped four ways:

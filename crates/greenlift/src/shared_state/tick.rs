@@ -211,6 +211,55 @@ pub fn clear_session_of(
     Ok(true)
 }
 
+/// Finish a takeover whose claim was granted to `session` on `row`, read back
+/// after it, and lost before [`clear_session_of`]: the hold is resumed, at the
+/// row's epoch so that no later grant is moved, and the row stops naming
+/// `theirs`. True too when, under that hold, the row already names no session
+/// on `theirs`'s node: the killed claim's own clear landed late. False when the
+/// hold is not `session`'s or was taken since (`LeaseLost`), or the row names
+/// another session.
+pub fn finish_takeover(
+    state: &dyn SharedState,
+    ticket: &TicketRef,
+    row: &FleetRow,
+    session: &str,
+    theirs: &NodeSession,
+) -> Result<bool, SharedStateError> {
+    let Some(lease) = lease_of(state, row, session)? else {
+        return Ok(false);
+    };
+    if lease.epoch != row.epoch {
+        return Ok(false);
+    }
+    match clear_session_of(state, ticket, &lease, theirs) {
+        Ok(false) => cleared_under(state, ticket, &lease, theirs),
+        Err(SharedStateError::LeaseLost { .. }) => Ok(false),
+        cleared => cleared,
+    }
+}
+
+/// Whether the row, still held under `lease`, names no session on `theirs`'s
+/// node.
+fn cleared_under(
+    state: &dyn SharedState,
+    ticket: &TicketRef,
+    lease: &LeaseToken,
+    theirs: &NodeSession,
+) -> Result<bool, SharedStateError> {
+    let Shared::Shared(Some(row)) = read_row(state, ticket)? else {
+        return Ok(false);
+    };
+    let held = row.epoch == lease.epoch
+        && row
+            .hold
+            .as_ref()
+            .is_some_and(|hold| hold.holder == lease.holder);
+    Ok(held
+        && row.written.is_some_and(|written| {
+            written.record.node == theirs.node && written.record.session.is_none()
+        }))
+}
+
 /// Which of the two hosts that tick this is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HostKind {
