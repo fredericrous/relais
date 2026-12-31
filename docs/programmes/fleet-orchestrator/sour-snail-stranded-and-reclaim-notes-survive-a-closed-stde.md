@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -22,16 +22,8 @@ The stranded pulls-cache note (`crates/greenlift/src/cli/programme/stranded/repo
 
 A test runs each command with stderr a pipe closed by the reader and a note to print: it exits with its usual status, not 101, and prints no panic.
 
-## Handoff
+## Resolution
 
-2026-12-31, held: relais run `run-663f097d9cf90-6107` ended `budget_exhausted`
-(work budget) during the `plugin-test` gate of attempt 2, whose log is empty.
+gist: `programme stranded` and `programme reclaim` keep their own exit status when stderr is closed.
 
-- Committed on this branch: the plan and its Phase 1, which is the run's
-  candidate patch plus one same-line reason asked by the implementation review.
-- Checked by hand: the new tests pass, fail with 101 on the old sources, and
-  clippy fails with an `eprintln!` put back; results are in the plan.
-  Attempt 1's one test failure was
-  `ipc::tests::a_missing_endpoint_is_not_found_and_a_stale_one_is_refused`,
-  in a file this change does not touch.
-- Left: PR, merge, Resolution with `status = "closed"` and a `gist:` line.
+Yes. Every stderr line in `reclaim.rs`, `stranded.rs`, `stranded/repository.rs`, the drive's `tell` and `floor_or_default` drops its write error (`ctx::say`, `writeln!` in the programme crate), and `clippy::print_stderr` is denied there. Plan: [stranded and reclaim survive a closed stderr](../../plans/2026-12-31-stranded-reclaim-survive-closed-stderr.md).

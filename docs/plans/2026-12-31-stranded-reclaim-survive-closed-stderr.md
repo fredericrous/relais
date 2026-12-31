@@ -118,6 +118,11 @@ Phase 1 shipped on the branch. The relais run `run-663f097d9cf90-6107` ended
 `budget_exhausted` in its `plugin-test` gate, so its candidate was applied and
 verified by hand, and the ticket is held: no PR yet.
 
+A later session rebased the branch on main and resolved one conflict in
+`stranded.rs` by keeping main's new stop message, said through `ctx::say`.
+Clippy passed for both crates, and `programme_stranded`, `programme_reclaim`
+and `programme_drive` passed in full (135, 4 and 20 tests).
+
 ## Implementation review
 
 - implementation-review: approve-with-changes, then delta approve-with-changes; reason comment and actual results added (117k+46k, 144 s).
