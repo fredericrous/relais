@@ -300,6 +300,7 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
 2026-12-30: folded oaken-ranch (greenlift PR #1747, merged; the ticket on origin/main reads closed). `greenlift programme tick` and `drive`, `--dry-run` included, refuse a whole pass on unmigrated state with exit 3, writing nothing but the cap of an over-1 MiB `watch/launchd.err`; `doctor`'s `tick` line names it and `migrate` sets that log aside. Filed from its implementation review's one low finding left open, afk: [famed-rudder](famed-rudder-a-refused-tick-dry-run-leaves-a-large-launchd-er.md) (no test that a refused dry run leaves a large `launchd.err` untouched). Nothing in Not yet specified or Out of scope changed.
 2026-12-31: folded famed-rudder (greenlift PR #1782, merged as ea3d51c1c7; the ticket on origin/main reads closed). A test holds that a refused `tick --dry-run` or `drive --all --dry-run` on unmigrated state leaves an oversized `watch/launchd.err` byte for byte; no product file changed. No leftovers. Nothing in Not yet specified or Out of scope changed.
 2026-12-30: folded sure-lark (greenlift PR #1746, merged; the ticket on origin/main reads closed). After 250 ms waiting on the list's lock, `Repos::update` writes `greenlift: the list of repositories is in use; waiting up to 2 s` to stderr once, and the SIGINT listing test signals only once it sees that line (20 of 20 runs under 12 CPU burners). Filed from its Resolution, afk: [true-pirate](true-pirate-the-sigint-listing-test-holds-when-it-stalls-pas.md) (a test stalled more than about 1.7 s after the line still signals a drive that gave up the wait). Its warn-only `greenspotter-size-tree` warning, on files the change does not touch, reuses the open [gifted-plum](../follow-ups/gifted-plum-the-size-tree-push-gate-warned-on-the-root-resum.md). Its worktree `relais-wt-sigint-lock-wait` is the drive's reap, not a fold step. Nothing in Not yet specified or Out of scope changed.
+2026-12-31: folded lofty-bean (greenlift PR #1785, merged as 8d20b1c773; the ticket on origin/main reads closed). On the deployed primary, a takeover whose launch was refused (no `claude` on PATH) left the row `running` with no session and its lease released, and the same node's next pass started the ticket again from its branch, `attempts` still 0; the peer stopped its own old session at its next pass. No `--steal`. Filed from its leftovers, afk: [pure-noodle](pure-noodle-prune-the-probe-rows-lofty-bean-left-on-the-prim.md) (prune the `probe:lofty-bean` rows and the two probe beats), [level-fork](level-fork-a-peer-starts-a-never-ran-row-named-for-another.md) (a peer with no session alive starts a never-ran row naming another node) and [sparse-daisy](sparse-daisy-a-takeover-whose-session-dies-at-once-on-the-pri.md) (a takeover whose session spawns then dies at once). The lofty-bean entry under Not yet specified now reads closed with its three leftovers; nothing moved to Out of scope.
 
 ## Not yet specified
 
@@ -369,7 +370,12 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   `HOLD_CAP`; its leftovers:
   [lanky-dingo](lanky-dingo-a-launch-that-cannot-be-spawned-is-tested.md) and
   [jolly-bale](jolly-bale-the-failstolaunch-fake-s-cut-is-a-plain-bool.md)),
-  [lofty-bean](lofty-bean-a-failed-takeover-is-checked-on-the-live-primary.md) and
+  [lofty-bean](lofty-bean-a-failed-takeover-is-checked-on-the-live-primary.md)
+  (closed, greenlift PR #1785; on the deployed primary a refused takeover
+  launch is started again at the next pass; its leftovers:
+  [pure-noodle](pure-noodle-prune-the-probe-rows-lofty-bean-left-on-the-prim.md),
+  [level-fork](level-fork-a-peer-starts-a-never-ran-row-named-for-another.md) and
+  [sparse-daisy](sparse-daisy-a-takeover-whose-session-dies-at-once-on-the-pri.md)) and
   [glad-rose](glad-rose-say-restart-s-real-pass-wording-is-tested.md)),
   [shrewd-spruce](shrewd-spruce-a-timed-out-takeover-claim-still-names-the-node.md)
   (closed, greenlift PR #1766; a timed-out takeover claim reads the row back
