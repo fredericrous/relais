@@ -142,25 +142,95 @@ pub fn wait_until(patience: std::time::Duration, mut ready: impl FnMut() -> bool
 /// clears within milliseconds, so the exec is retried for up to 10 s.
 #[cfg(unix)]
 pub fn prime_script(script: &Path) {
+    run_once_waiting_out_busy(script, "prime");
+}
+
+/// Copy an executable (the binary under test, say) to `to`, then run the
+/// copy once with `--version`, as [`prime_script`] does, so the caller's
+/// first exec of it is never refused with "Text file busy". A sibling test
+/// that forks while `fs::copy` holds the copy's write handle keeps that
+/// handle until its child execs (CI run 52792837791).
+#[cfg(unix)]
+pub fn copy_executable(from: &Path, to: &Path) {
+    std::fs::copy(from, to)
+        .unwrap_or_else(|e| panic!("copy {} to {}: {e}", from.display(), to.display()));
+    run_once_waiting_out_busy(to, "--version");
+}
+
+/// How long a primed run may take before it is killed and the test fails.
+/// macOS checks a new executable on its first exec: 15–27 s measured under
+/// load (`crates/greenlift/tests/it/fake_bin/mod.rs`), so the bound is that
+/// file's `WARM_DEADLINE`, well past it.
+#[cfg(unix)]
+const RUN_DEADLINE: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// Run `path` once with `arg`, output discarded and exit code ignored,
+/// retrying for up to 10 s while the exec fails with "Text file busy".
+/// Once one exec succeeds, the write handle that made it busy is gone for
+/// good: the file's own handle was closed before, and every fork that
+/// inherited it has exec'd. The run itself is bounded by [`RUN_DEADLINE`]:
+/// past it the child is killed, reaped and the test fails.
+#[cfg(unix)]
+fn run_once_waiting_out_busy(path: &Path, arg: &str) {
     let busy = |e: &std::io::Error| e.kind() == std::io::ErrorKind::ExecutableFileBusy;
     let mut last = None;
-    let primed = wait_until(
-        std::time::Duration::from_secs(10),
-        || match std::process::Command::new(script)
-            .arg("prime")
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-        {
-            Ok(_) => true,
-            Err(e) if busy(&e) => {
-                last = Some(e);
-                false
-            }
-            Err(e) => panic!("prime {}: {e}", script.display()),
-        },
+    let mut child = None;
+    let spawned =
+        wait_until(
+            std::time::Duration::from_secs(10),
+            || match std::process::Command::new(path)
+                .arg(arg)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+            {
+                Ok(c) => {
+                    child = Some(c);
+                    true
+                }
+                Err(e) if busy(&e) => {
+                    last = Some(e);
+                    false
+                }
+                Err(e) => panic!("run {} {arg}: {e}", path.display()),
+            },
+        );
+    assert!(
+        spawned,
+        "run {} {arg}: still busy: {last:?}",
+        path.display()
     );
-    assert!(primed, "prime {}: still busy: {last:?}", script.display());
+    let what = format!("run {} {arg}", path.display());
+    wait_bounded(child.expect("spawned"), RUN_DEADLINE, &what);
+}
+
+/// Wait up to `patience` for `child` to exit; past that, kill it and fail
+/// the test, naming `what` (`reliability.every-wait-is-bounded`).
+#[cfg(unix)]
+fn wait_bounded(
+    mut child: std::process::Child,
+    patience: std::time::Duration,
+    what: &str,
+) -> std::process::ExitStatus {
+    let mut status = None;
+    let exited = wait_until(patience, || match child.try_wait() {
+        Ok(Some(s)) => {
+            status = Some(s);
+            true
+        }
+        Ok(None) => false,
+        Err(e) => panic!("{what}: wait: {e}"),
+    });
+    if !exited {
+        // The kill and the reap are reported, not checked: the test fails
+        // here either way, and a child that exited meanwhile makes the kill
+        // fail harmlessly.
+        let killed = child.kill();
+        let reaped = child.wait();
+        panic!("{what}: still running after {patience:?}; kill: {killed:?}, reap: {reaped:?}");
+    }
+    status.expect("exited")
 }
 
 /// `true` if `holds` was still true at the end of `window`, sampled
@@ -210,5 +280,63 @@ mod tests {
         let long = PathBuf::from("/var/folders/zz/0123456789abcdefghijklmnopqrstuv/T");
         assert!(long.as_os_str().len() > SHORT_ROOT_MAX);
         assert_eq!(short_root(long), PathBuf::from("/tmp"));
+    }
+
+    // The race of CI run 52792837791, held open on purpose: a write handle
+    // on the copy's destination that outlives the copy (a sibling test's
+    // forked child holds it until it execs). Opened here, before the copy,
+    // and dropped 200 ms after the copy has landed, so a `copy_executable`
+    // that only copied would meet it on the plain exec below, which runs
+    // before the closer is joined.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_copy_still_open_for_writing_elsewhere_runs_once_the_handle_closes() {
+        let dir = short_temp_dir("busy-copy");
+        let copy = dir.join("true");
+        let source = Path::new("/bin/true");
+        let size = std::fs::metadata(source).unwrap().len();
+        let handle = std::fs::File::create(&copy).unwrap();
+        let landed = copy.clone();
+        let closer = std::thread::spawn(move || {
+            let copied = wait_until(std::time::Duration::from_secs(10), || {
+                std::fs::metadata(&landed).is_ok_and(|m| m.len() == size)
+            });
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            drop(handle);
+            copied
+        });
+        copy_executable(source, &copy);
+        let ran = std::process::Command::new(&copy).spawn();
+        assert!(closer.join().unwrap(), "the copy never landed");
+        let status = wait_bounded(ran.unwrap(), RUN_DEADLINE, "run the copy");
+        assert!(status.success());
+    }
+
+    // The bound of `wait_bounded` holds: a child still running at its
+    // patience is killed and reaped, and the test fails naming it.
+    #[cfg(unix)]
+    #[test]
+    fn a_run_past_its_patience_is_killed_and_fails() {
+        let child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let outcome = std::panic::catch_unwind(|| {
+            wait_bounded(child, std::time::Duration::from_millis(50), "run sleep")
+        });
+        let message = *outcome.unwrap_err().downcast::<String>().unwrap();
+        assert!(
+            message.starts_with("run sleep: still running after"),
+            "{message}"
+        );
+        assert!(message.contains("kill: Ok(())"), "{message}");
+        let probe = std::process::Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let alive = wait_bounded(probe, RUN_DEADLINE, "kill -0");
+        assert!(!alive.success(), "sleep {pid} still alive");
     }
 }

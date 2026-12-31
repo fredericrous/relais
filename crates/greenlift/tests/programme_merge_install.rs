@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use greenlift_core::git::git_command;
-use greenlift_core::test_support::{short_temp_dir, TempDir};
+use greenlift_core::test_support::{copy_executable, short_temp_dir, TempDir};
 
 const BIN: &str = env!("CARGO_BIN_EXE_greenlift");
 const LINE: &str = "docs/programmes/*/map.md merge=programme-map";
@@ -190,7 +190,7 @@ fn an_install_path_with_a_space_is_quoted_and_a_second_run_is_idempotent() {
     let bin_dir = clone._scratch.to_path_buf().join("with space");
     std::fs::create_dir_all(&bin_dir).unwrap();
     let binary = bin_dir.join("greenlift");
-    std::fs::copy(BIN, &binary).unwrap();
+    copy_executable(Path::new(BIN), &binary);
     let binary = binary.to_str().unwrap().to_string();
     for _ in 0..2 {
         let out = clone
