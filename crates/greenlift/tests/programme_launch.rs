@@ -1907,11 +1907,16 @@ fn assert_nothing_left(world: &World) {
 
 /// A launch held in the fast-forward of a behind worktree.
 fn held_fast_forward(tag: &str) -> (World, Hold, Launching) {
+    held_fast_forward_with(tag, &[])
+}
+
+/// [`held_fast_forward`] with `env` set on the launch.
+fn held_fast_forward_with(tag: &str, env: &[(&str, &str)]) -> (World, Hold, Launching) {
     let world = World::new(tag);
     taken_over(&world);
     world.claim("t2", DRIVER);
     let hold = Hold::in_hook(&world, "post-merge");
-    let launching = Launching::start(&world, &[]);
+    let launching = Launching::start(&world, env);
     hold.wait_held();
     (world, hold, launching)
 }
@@ -1931,6 +1936,134 @@ fn a_signal_in_a_held_local_step_is_said_at_once_and_releases_the_claim() {
     );
     assert!(!said.contains("could not read the plans"), "{said}");
     assert_nothing_left(&world);
+}
+
+/// The claim store's lock, held by the test: no claim can be released.
+fn claim_lock(world: &World) -> greenlift_core::procs::LockFile {
+    let lock = find_lock(&world.state.join("claims")).expect("a programme lock file");
+    greenlift_core::procs::LockFile::try_acquire(&lock)
+        .expect("lock opens")
+        .expect("lock is free")
+}
+
+/// The session the one launch record left names.
+fn the_kept_record(world: &World) -> String {
+    let records = launch_records(world);
+    assert_eq!(records.len(), 1, "{records:?}");
+    let session = records[0]["session"].as_str().expect("session");
+    assert_ne!(session, DRIVER);
+    session.to_string()
+}
+
+fn release_line(world: &World, session: &str) -> String {
+    format!(
+        "next: greenlift programme release p t2 --dir {} --session {session}",
+        world.repo().display()
+    )
+}
+
+#[test]
+fn a_failed_release_at_a_signal_keeps_the_record() {
+    // No launcher of the environment: the record is of a session of this
+    // host, which a drive pass can read as ended.
+    let (world, hold, mut launching) =
+        held_fast_forward_with("sig-locked", &[("GREENLIFT_LAUNCHER", "")]);
+    let held = claim_lock(&world);
+    launching.terminate();
+    launching.read_hint();
+    hold.let_go();
+    let (code, said) = launching.end();
+    drop(held);
+    assert_eq!(code, Some(143), "{said}");
+    let session = the_kept_record(&world);
+    assert!(
+        said.contains(&format!(
+            "greenlift: warning: could not release the claim of {session}: "
+        )),
+        "{said}"
+    );
+    assert!(
+        said.contains(&format!(
+            "t2 not launched: interrupted; no session was started; the release of the claim of {session} could not be confirmed; its launch record is kept for the next drive pass\n"
+        )),
+        "{said}"
+    );
+    assert!(said.contains(&release_line(&world, &session)), "{said}");
+    assert_eq!(world.holds(&session)["programme"]["ticket"], "t2");
+    let (row, plain) = launches_row(&world);
+    assert_eq!(row["session"], session.as_str(), "{row} {plain}");
+
+    // A hand drive runs an approved map once it is on origin, and not under
+    // the tick's mark.
+    world.front_matter(APPROVED);
+    let repo = world.repo();
+    git(&repo, &["commit", "-q", "-am", "approve"]);
+    git(&repo, &["push", "-q", "origin", "HEAD"]);
+    let drive = world
+        .command(&["drive", "p", "--dir", repo.to_str().expect("utf8")])
+        .env_remove("GREENLIFT_DRIVE_PASS")
+        .output()
+        .expect("greenlift runs");
+    assert_eq!(
+        world.holds(&session)["programme"],
+        Value::Null,
+        "{}{}",
+        text(&drive.stdout),
+        text(&drive.stderr)
+    );
+}
+
+#[test]
+fn a_failed_release_at_a_failed_spawn_keeps_the_record() {
+    let missing = "/nonexistent/no-such-claude";
+    let (world, hold, launching) =
+        held_fast_forward_with("spawn-locked", &[("GREENLIFT_LAUNCHER", missing)]);
+    let held = claim_lock(&world);
+    hold.let_go();
+    let (code, said) = launching.end();
+    drop(held);
+    assert_eq!(code, Some(1), "{said}");
+    let session = the_kept_record(&world);
+    assert!(said.contains("could not start "), "{said}");
+    assert!(
+        said.contains(&format!(
+            "; the release of the claim of {session} could not be confirmed; its launch record is kept for the next drive pass\n"
+        )),
+        "{said}"
+    );
+    assert!(!said.contains("the claim was released"), "{said}");
+    assert!(
+        said.contains(&format!(
+            "{} && greenlift programme claim p t2",
+            release_line(&world, &session)
+        )),
+        "{said}"
+    );
+    assert_eq!(world.holds(&session)["programme"]["ticket"], "t2");
+}
+
+#[test]
+fn a_release_lock_timeout_keeps_the_session_in_its_retry() {
+    let world = World::new("release-locked");
+    world.claim("t2", DRIVER);
+    let _held = claim_lock(&world);
+    let repo = world.repo();
+    let out = world.run(&[
+        "release",
+        "p",
+        "t2",
+        "--dir",
+        repo.to_str().expect("utf8"),
+        "--session",
+        DRIVER,
+    ]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    let stderr = text(&out.stderr);
+    let next = stderr
+        .lines()
+        .find(|line| line.starts_with("next: "))
+        .expect("a next line");
+    assert!(next.ends_with(&format!(" --session {DRIVER}")), "{stderr}");
 }
 
 #[test]

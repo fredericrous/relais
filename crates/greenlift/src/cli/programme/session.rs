@@ -430,9 +430,11 @@ pub(crate) fn release_command(
     };
     let id = id.as_str();
     let repo = &state.repo;
+    // The session named, so the retry releases that claim and no other.
     let retry = format!(
-        "greenlift programme release {slug} {id}{}",
-        dir_argument(dir)
+        "greenlift programme release {slug} {id}{} --session {}",
+        dir_argument(dir),
+        shell_quote(&session)
     );
     let (shared, node) = release_state(crate::cli::ctx::shared_state());
     let site = ClaimSite {

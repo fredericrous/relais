@@ -522,9 +522,41 @@ pub(super) fn release_core(
     released
 }
 
-/// Deletes `session`'s claim on ticket `id`, best effort: whether one was
-/// released. A failure is one stderr line; the claim then ends at its hold.
-/// A claim already gone (SessionEnd deleted it) is not a failure.
+/// What the best-effort release of a claim came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ClaimRelease {
+    Released,
+    /// No claim was there, or another session holds it.
+    NotHeld,
+    /// A store error. It can follow the claim file's deletion, so whether the
+    /// claim is still held is not known.
+    Failed,
+}
+
+/// Deletes `session`'s claim on ticket `id`, best effort. A failure is one
+/// stderr line; a claim left then ends at its hold. A claim already gone
+/// (SessionEnd deleted it) is not a failure.
+pub(super) fn release_claim_said(
+    site: &ClaimSite<'_>,
+    id: &str,
+    session: &str,
+    change: RowChange,
+    now: i64,
+) -> ClaimRelease {
+    match release_core(site, id, session, change, Sweep::Nothing, now) {
+        Ok(claim::Released::Released) => ClaimRelease::Released,
+        Ok(claim::Released::Absent | claim::Released::NotHolder { .. }) => ClaimRelease::NotHeld,
+        Err(error) => {
+            say(format_args!(
+                "greenlift: warning: could not release the claim of {session}: {error}"
+            ));
+            ClaimRelease::Failed
+        }
+    }
+}
+
+/// [`release_claim_said`] for a caller that asks only whether one was
+/// released.
 pub(super) fn release_claim(
     site: &ClaimSite<'_>,
     id: &str,
@@ -532,16 +564,7 @@ pub(super) fn release_claim(
     change: RowChange,
     now: i64,
 ) -> bool {
-    match release_core(site, id, session, change, Sweep::Nothing, now) {
-        Ok(claim::Released::Released) => true,
-        Ok(claim::Released::Absent | claim::Released::NotHolder { .. }) => false,
-        Err(error) => {
-            say(format_args!(
-                "greenlift: warning: could not release the claim of {session}: {error}"
-            ));
-            false
-        }
-    }
+    release_claim_said(site, id, session, change, now) == ClaimRelease::Released
 }
 
 #[cfg(test)]
