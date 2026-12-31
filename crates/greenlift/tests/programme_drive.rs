@@ -263,7 +263,10 @@ impl World {
     }
 
     /// Waits until `count` launch results exist and their sessions ended.
+    /// A launch's `.exit` file is created empty before its session starts:
+    /// a session has ended only once its shell wrote the status into it.
     fn wait_for_results(&self, count: usize) {
+        use greenlift_programme::programme::launch::record;
         let launches = self.state.join("launches");
         let deadline = Instant::now() + Duration::from_secs(20);
         loop {
@@ -271,14 +274,20 @@ impl World {
                 .map(|entries| {
                     entries
                         .flatten()
-                        .filter(|e| e.path().extension().is_some_and(|x| x == "exit"))
+                        .map(|e| e.path())
+                        .filter(|path| path.extension().is_some_and(|x| x == "exit"))
+                        .filter(|path| record::read_exit(path).is_some())
                         .count()
                 })
                 .unwrap_or(0);
             if done >= count {
                 return;
             }
-            assert!(Instant::now() < deadline, "the fake sessions did not end");
+            assert!(
+                Instant::now() < deadline,
+                "the fake sessions did not end: {done} of {count} exit statuses written in {}",
+                launches.display()
+            );
             std::thread::sleep(Duration::from_millis(100));
         }
     }
