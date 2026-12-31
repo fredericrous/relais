@@ -4,7 +4,8 @@ use super::git_stdout;
 use greenlift_core::procs::interrupt;
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
-use std::time::Duration;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::time::{Duration, Instant};
 
 /// How long a fetch runs before greenlift asks it to stop; git's own ssh and
 /// HTTP limits (5 s) normally end it first.
@@ -129,7 +130,8 @@ pub(in crate::programme) fn telling_line(stderr: &str) -> Option<String> {
 /// signal greenlift's pid alone (`timeout --foreground`, a hook's limit that
 /// sends SIGTERM to its child alone). A command that deferred its signals
 /// ([`interrupt::defer`]: the drive, the tick) then stops git as the
-/// backstop does; SIGKILL cannot be deferred, and leaves git running. Any
+/// backstop does, and a second signal kills git without the grace; SIGKILL
+/// cannot be deferred, and leaves git running. Any
 /// other command (`list`, `check`) dies, and its backstop with it: git runs
 /// on, bounded only by the ssh and HTTP limits set here (about 5 s), and not
 /// at all over a local or `ext::` transport.
@@ -237,6 +239,40 @@ fn ended_by_a_stop_signal(_status: ExitStatus) -> bool {
     false
 }
 
+/// The stderr of a reaped fetch that failed, `None` when it cannot be had.
+/// What git left behind may hold the pipe: a second signal ends the wait,
+/// however early it came, since the caller's guard keeps it from ending this
+/// process. A first signal, before (`asked`) or during the wait, leaves it
+/// [`FETCH_GRACE`] more. A fetch not asked to stop whose wait is cut reads as
+/// interrupted.
+fn stderr_text(
+    said: &Receiver<String>,
+    asked: Option<Asked>,
+    pending: &dyn Fn() -> bool,
+) -> Result<Option<String>, FetchFailureKind> {
+    let mut until = asked.map(|_| Instant::now() + FETCH_GRACE);
+    loop {
+        match said.recv_timeout(Duration::from_millis(50)) {
+            Ok(text) => return Ok(Some(text)),
+            Err(RecvTimeoutError::Disconnected) => return Ok(None),
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+        if interrupt::second_asked() {
+            return Err(FetchFailureKind::Interrupted);
+        }
+        if until.is_none() && pending() {
+            until = Some(Instant::now() + FETCH_GRACE);
+        }
+        if until.is_some_and(|until| Instant::now() >= until) {
+            return if asked.is_some() {
+                Ok(None)
+            } else {
+                Err(FetchFailureKind::Interrupted)
+            };
+        }
+    }
+}
+
 /// One `git fetch` process of [`fetch_origin`], spawned, watched and reaped.
 /// Once `pending` answers that a signal came, none is started.
 pub(super) fn fetch_process(
@@ -245,6 +281,9 @@ pub(super) fn fetch_process(
     pending: &dyn Fn() -> bool,
 ) -> Result<(), FetchFailureKind> {
     use std::io::Read;
+    // A second signal must not end this process while git still runs: it
+    // cuts the grace short instead.
+    let _reading = interrupt::reading();
     if pending() {
         return Err(FetchFailureKind::Interrupted);
     }
@@ -267,8 +306,8 @@ pub(super) fn fetch_process(
         }
         drop(send.send(text)); // nobody listens for a fetch that was stopped
     });
-    let started = std::time::Instant::now();
-    let mut asked: Option<(Asked, std::time::Instant)> = None;
+    let started = Instant::now();
+    let mut asked: Option<(Asked, Instant)> = None;
     let mut killed = false;
     let status = loop {
         match child.try_wait() {
@@ -289,10 +328,12 @@ pub(super) fn fetch_process(
                 };
                 if let Some(why) = why {
                     drop(greenlift_core::procs::terminate(child.id())); // already gone: the next try_wait says so
-                    asked = Some((why, std::time::Instant::now()));
+                    asked = Some((why, Instant::now()));
                 }
             }
-            Some((_, at)) if !killed && at.elapsed() >= FETCH_GRACE => {
+            Some((_, at))
+                if !killed && (at.elapsed() >= FETCH_GRACE || interrupt::second_asked()) =>
+            {
                 drop(child.kill()); // already reaped: the next try_wait says so
                 killed = true;
             }
@@ -306,10 +347,7 @@ pub(super) fn fetch_process(
         Verdict::TimedOut => Err(FetchFailureKind::TimedOut(backstop)),
         Verdict::Interrupted => Err(FetchFailureKind::Interrupted),
         Verdict::Failed => {
-            let text = match asked {
-                None => said.recv().ok(),
-                Some(_) => said.recv_timeout(FETCH_GRACE).ok(),
-            };
+            let text = stderr_text(&said, asked, pending)?;
             Err(FetchFailureKind::Git(
                 text.as_deref()
                     .and_then(telling_line)
@@ -376,6 +414,22 @@ mod tests {
             matches!(fetched, Err(FetchFailureKind::Interrupted)),
             "{fetched:?}"
         );
+    }
+
+    #[test]
+    fn a_first_signal_leaves_a_held_stderr_the_grace_and_no_more() {
+        // The sender stays alive: something git left holds the pipe.
+        let (_held, said) = std::sync::mpsc::channel::<String>();
+        let started = Instant::now();
+        let unasked = stderr_text(&said, None, &|| true);
+        assert!(matches!(unasked, Err(FetchFailureKind::Interrupted)));
+        assert!(started.elapsed() >= FETCH_GRACE);
+        let asked = stderr_text(&said, Some(Asked::Signal), &|| true);
+        assert!(matches!(asked, Ok(None)));
+        assert!(started.elapsed() >= 2 * FETCH_GRACE);
+        // Generous, for a loaded host: it tells a wait that ends from one
+        // that outlasts the grace by far.
+        assert!(started.elapsed() < 10 * FETCH_GRACE);
     }
 
     #[cfg(unix)]
