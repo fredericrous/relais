@@ -485,7 +485,7 @@ fn unstartable_words(why: Unstartable) -> &'static str {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ClaimAfter {
     Release,
-    /// Its hold is left to lapse.
+    /// Its hold is left to lapse; only this pass's claim file is deleted.
     Keep,
 }
 
@@ -584,9 +584,10 @@ impl Pass<'_> {
     /// became of it: the claim's own line is lost with the process, or cut
     /// from its error. A grant the claim got but whose clear it did not reach,
     /// the pass finishes ([`Pass::finish_takeover`]). The claim is kept, not
-    /// released, when that clear was refused or did not answer: released with
-    /// the old session still named, the row would bar the ticket on every
-    /// node; kept, the hold lapses and the row is open to a takeover again.
+    /// released, when that clear was refused or did not answer, or the row
+    /// could not be read back: released with the old session still named, the
+    /// row would bar the ticket on every node; kept, the hold lapses and the
+    /// row is open to a takeover again.
     pub(super) fn settle_lost_takeover(&self, id: &str) -> ClaimAfter {
         let Some(from) = self.lapsed_elsewhere(id) else {
             return ClaimAfter::Release;
@@ -614,10 +615,7 @@ impl Pass<'_> {
                  the claim did not answer and the primary was not read"
             ));
             self.fleet.say(NEXT_CHECK_PRIMARY.to_string());
-            // holds-until: sinewy-tavern's leftover; a release that reaches a
-            // recovered primary after an uncleared grant still bars the ticket,
-            // but kept, a claim file the claim may have written stays behind.
-            return ClaimAfter::Release;
+            return ClaimAfter::Keep;
         };
         let Shared::Shared((Some(row), _)) = answer else {
             return ClaimAfter::Release;

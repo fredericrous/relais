@@ -475,7 +475,8 @@ impl Pass<'_> {
 
     /// Claims the ticket for this pass. A claim that reached its wall may
     /// have been written: the pass releases it when it finishes, unless the
-    /// takeover's clear was refused or did not answer; then its hold is kept.
+    /// takeover's clear was refused or did not answer, or its row could not be
+    /// read back; then its hold is kept and only its claim file is deleted.
     fn claim(&mut self, id: &str) -> Result<Ran, CliError> {
         let args = command(
             &["programme", "claim"],
@@ -496,7 +497,9 @@ impl Pass<'_> {
                         self.unlaunched.insert(id.to_string());
                         "; this pass releases the claim, the next one tries again"
                     } else {
-                        "; its hold is kept until it lapses, then a pass tries again"
+                        self.drop_claim_file(id);
+                        "; a pass tries again, after any hold it took lapses \
+                         (30 minutes, or 8 hours for a hand launch)"
                     }
                 } else {
                     ""

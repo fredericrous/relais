@@ -1760,6 +1760,12 @@ fn lost_claim(mac: &Node, reached: &dyn Fn(&str)) -> (Vec<String>, bool) {
 
 /// [`lost_claim`], and whether the pass is to release the claim.
 fn lost_claim_released(mac: &Node, reached: &dyn Fn(&str)) -> (Vec<String>, bool, bool) {
+    let (said, down, released, _) = lost_claim_failing(mac, reached);
+    (said, down, released)
+}
+
+/// [`lost_claim_released`], and the claim's error.
+fn lost_claim_failing(mac: &Node, reached: &dyn Fn(&str)) -> (Vec<String>, bool, bool, String) {
     mac.scene.launched("t1", "homelab", "peer");
     mac.scene.fake.advance(LAPSE_SECS);
     let fleet = mac.fleet();
@@ -1768,7 +1774,8 @@ fn lost_claim_released(mac: &Node, reached: &dyn Fn(&str)) -> (Vec<String>, bool
     let (failures, released) = mac.walk(&fleet, &lost, |pass| pass.unlaunched.contains("t1"));
     assert_eq!(failures.len(), 1, "{failures:?}");
     assert!(failures[0].contains("programme claim t1"), "{failures:?}");
-    (said(&fleet), fleet.is_down(), released)
+    let failure = failures.concat();
+    (said(&fleet), fleet.is_down(), released, failure)
 }
 
 #[test]
@@ -2075,6 +2082,83 @@ fn a_lost_claim_under_an_unread_primary_says_it_may_have_taken_over() {
         ]
     );
     assert!(down);
+}
+
+/// Whether the pass's session still has a claim file.
+fn has_claim_file(mac: &Node) -> bool {
+    let claims = mac
+        .scene
+        .store
+        .claims_of("pass", now_unix())
+        .expect("claim store");
+    !claims.live.is_empty()
+}
+
+fn holder(mac: &Node) -> Option<Principal> {
+    mac.scene.row("t1").expect("a row").hold.map(|h| h.holder)
+}
+
+#[test]
+fn an_unread_takeover_keeps_its_hold_until_it_lapses() {
+    let fake = FakeState::new();
+    let mac = Node::new(&fake, "mac", HostKind::Mac, &["t1"]);
+    let desk = Node::new(&fake, "desk", HostKind::Mac, &["t1"]);
+    let (_, _, released) = lost_claim_released(&mac, &|id| {
+        grant_only(&mac)(id);
+        fake.set_degraded(Some("primary down"));
+    });
+    fake.set_degraded(None);
+    // The test walk never releases what the pass would when it finishes.
+    if released {
+        release_lost_claim(&mac);
+    }
+    fake.advance(LAPSE_SECS);
+    desk.tick();
+    assert_eq!(
+        desk.launched(),
+        ["t1"],
+        "the lapsed hold opens the row again"
+    );
+}
+
+#[test]
+fn an_unread_takeover_drops_only_the_passes_claim_file() {
+    let fake = FakeState::new();
+    let mac = Node::new(&fake, "mac", HostKind::Mac, &["t1"]);
+    let (_, _, released, failure) = lost_claim_failing(&mac, &|id| {
+        mac.claim(id, "pass");
+        fake.set_degraded(Some("primary down"));
+    });
+    fake.set_degraded(None);
+    assert!(!released);
+    assert!(!has_claim_file(&mac));
+    assert_eq!(holder(&mac), Some(Principal::operator("pass")));
+    assert!(
+        failure.ends_with(
+            "; a pass tries again, after any hold it took lapses \
+             (30 minutes, or 8 hours for a hand launch)"
+        ),
+        "{failure}"
+    );
+}
+
+#[test]
+fn a_refused_clear_drops_the_passes_claim_file_and_keeps_the_hold() {
+    let fake = FakeState::new();
+    let mac = Node::new(&fake, "mac", HostKind::Mac, &["t1"]);
+    lost_claim(&mac, &|id| {
+        grant_only(&mac)(id);
+        let now = now_unix();
+        mac.scene
+            .store
+            .lock(&mac.scene.programme.key, LOCK_WAIT, now)
+            .and_then(|lock| lock.claim_work(id, "pass", "alpha", Contest::Refuse, now))
+            .expect("claim store");
+        assert!(has_claim_file(&mac));
+        fake.set_resumes_fail(Some("no resume"));
+    });
+    assert!(!has_claim_file(&mac));
+    assert_eq!(holder(&mac), Some(Principal::operator("pass")));
 }
 
 #[test]

@@ -300,7 +300,9 @@ Diagnostics go to stderr, so `--format json` stays one document.
   it is there, and says so in one warning. Another holder's ticket is left alone.
   When the primary answers neither, the warning says the row may still name the
   session until this node starts the ticket again.
-- **Release.** Every path that deletes a claim file gives the lease back. When
+- **Release.** Every path that deletes a claim file gives the lease back, except
+  a drive whose takeover claim reached its wall and keeps the hold (see
+  Takeover): it deletes its own claim file and nothing shared. When
   the primary cannot take it, one warning says the hold ends by itself; when the
   row was to stop naming the session, it also says the ticket stays with this
   node until this node starts it again. A release that changes nothing on the
@@ -352,7 +354,9 @@ Diagnostics go to stderr, so `--format json` stays one document.
   A row that changed hands before the clear is said nothing of. A claim whose
   own clear fails keeps its hold the same way. When the row cannot be read, it says
   `<slug> <id> may have been taken over from <node> (<session>): the claim did
-  not answer and the primary was not read`.
+  not answer and the primary was not read`, and keeps any hold the claim took
+  until it lapses. Whenever the drive keeps the hold it deletes this pass's
+  claim file.
 - **Fence.** The old session is stopped four ways:
   - the first thing each pass does is resume this node's running sessions. One
     answered lost whose own process is alive is marked `fenced-<session>` in the
