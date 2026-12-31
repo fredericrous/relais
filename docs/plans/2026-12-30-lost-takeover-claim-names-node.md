@@ -96,12 +96,12 @@ so and records `primary_unread`.
 
 ## Verification
 
-- Phase 1: five tests in `drive/fleet/tests.rs` drive a real claim core
+- Phase 1: six tests in `drive/fleet/tests.rs` drive a real claim core
   against the fake primary and answer the drive with a `TimedOut` error,
   through a helper that returns the walk's failures (`Node::tick` asserts there
   are none), so each also asserts the claim's error is still returned: claim
   granted then lost → one `taken over from` line; claim never made → no line; a peer's grant and release between the pass's
-  read and the claim → no line;
+  read and the claim → no line; a peer's live takeover → no line;
   grant made but the row not cleared → `was not taken over`; primary unread on
   the read back → the `may have been` and `next:` lines and `is_down()`. The
   first fails without the change → 55 `fleet::tests` pass, the six lost-claim
@@ -109,6 +109,9 @@ so and records `primary_unread`.
   the first included.
 - Holder check: with it removed, `a_peers_live_takeover_is_not_said_as_this_nodes`
   fails, alone.
+- Limit: no real claim process was killed at its wall, and no claim was timed out
+  against the deployed primary; the tests answer `TimedOut` from a stub over the
+  in-memory primary, and the epoch case ran against that one only.
 - Conformance: `shared_state` lib tests, 62 pass, `the_fake_passes_every_fleet_rows_check`
   (which runs the epoch case) among them.
 
@@ -116,6 +119,9 @@ so and records `primary_unread`.
 
 Round 1, tree 3140f4ecc8fc: unix approve; implementation, backend and lang:rust
 approve-with-changes, every finding fixed on 2026-12-31.
+Round 1, rebased tree 1d371ef3697b: lang:rust and unix approve (59k, 23 s; 53k, 20 s).
+implementation approve-with-changes, 3 low, fixed (112k, 67 s); backend
+approve-with-changes, 1 low, fixed (93k, 114 s).
 
 ## Full reviews (reference)
 

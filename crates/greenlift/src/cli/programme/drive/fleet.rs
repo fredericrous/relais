@@ -491,8 +491,11 @@ enum LostTakeover {
 }
 
 /// Judges the claim of `ours` from `row`, read back after it: `None` when it
-/// was not granted. An epoch goes up once per grant, so a hold of `ours` one
-/// above `seen_epoch` is this claim's, with no other grant in between.
+/// was not granted, or the row has no record or names a third session. An
+/// epoch goes up once per grant, so a hold of `ours` one above `seen_epoch` is
+/// this claim's, with no other grant in between.
+// holds-until: one read after the claim's wall, so a grant that commits later
+// is not named; the claim records its previous holder on the primary.
 fn lost_takeover(
     row: &FleetRow,
     seen_epoch: u64,
