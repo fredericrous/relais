@@ -3,7 +3,6 @@
 //! through [`reap_step`].
 
 use std::collections::BTreeSet;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use greenlift_core::procs::interrupt;
@@ -20,6 +19,7 @@ use super::signals::defer_signals;
 use super::{
     default_root, print_stdout, programme_error, resolve_dir, CliError, CliOutcome, Fetch, Format,
 };
+use crate::cli::ctx::say;
 
 /// How long `programme launches` may take for one programme.
 const LAUNCHES_WALL: std::time::Duration = std::time::Duration::from_secs(120);
@@ -224,12 +224,6 @@ fn note_lines(slug: &str, note: &[String]) -> Vec<String> {
     headed_lines(&format!("greenlift: reap {slug}: "), note)
 }
 
-/// One stderr line. Not `eprintln!`, which panics: the Ctrl-C may have ended
-/// the reader of a piped stderr.
-fn say(line: &str) {
-    let _ = writeln!(std::io::stderr(), "{line}"); // a panic would lose the exit code
-}
-
 /// Says at once that the first signal was taken: a removal under way, or the
 /// size walk before one, is silent for as long as it lasts. The thread ends
 /// with the process.
@@ -319,16 +313,16 @@ fn list_maps(
             Ok(listed) => {
                 say_notes(&listed.notes);
                 for skipped in &listed.out_of_files {
-                    eprintln!(
+                    say(format_args!(
                         "greenlift: {}: too many open files; skipped",
                         skipped.display()
-                    );
+                    ));
                 }
                 failed |= !listed.unreadable.is_empty() || !listed.out_of_files.is_empty();
                 maps.extend(listed.found.into_iter().map(MapRef::Listed));
             }
             Err(error) => {
-                eprintln!("greenlift: {}: {error}", repo.display());
+                say(format_args!("greenlift: {}: {error}", repo.display()));
                 failed = true;
             }
         }
@@ -378,7 +372,7 @@ fn reap_collect_from(
             Ok(programme) => programme,
             Err(_) if interrupt::pending().is_some() => break,
             Err(error) => {
-                eprintln!("greenlift: reap {slug}: {error}");
+                say(format_args!("greenlift: reap {slug}: {error}"));
                 failed = true;
                 continue;
             }
@@ -396,7 +390,9 @@ fn reap_collect_from(
             Ok(Launches::AtWork(rows)) => rows,
             Ok(Launches::Cut { left }) => {
                 if let Some(detail) = left {
-                    eprintln!("greenlift: launches {slug} interrupted; {detail}");
+                    say(format_args!(
+                        "greenlift: launches {slug} interrupted; {detail}"
+                    ));
                 }
                 break;
             }
@@ -404,7 +400,7 @@ fn reap_collect_from(
                 let (kept, lines) =
                     skipped_map(&reap::Real, &programme.repo_dir, &slug, &closed, &probe);
                 for line in lines {
-                    eprintln!("{line}");
+                    say(line);
                 }
                 all.entries.extend(kept);
                 failed = true;
@@ -475,7 +471,7 @@ pub(super) fn log_reap(
         Ok((outcome, all)) => {
             let exit = crate::cli::outcome::exit_code(outcome);
             if exit != 0 {
-                eprintln!("greenlift: reap --all ended with exit {exit}");
+                say(format_args!("greenlift: reap --all ended with exit {exit}"));
             }
             if all.entries.is_empty() && matches!(outcome, CliOutcome::Accepted) {
                 return;
@@ -491,15 +487,15 @@ pub(super) fn log_reap(
             )
         }
         Err(error) => {
-            eprintln!("greenlift: reap --all failed: {error}");
+            say(format_args!("greenlift: reap --all failed: {error}"));
             format!("== {stamp} reap --all failed: {error}\n")
         }
     };
     if let Err(error) = append_record(state_dir, &record) {
-        eprintln!(
+        say(format_args!(
             "greenlift: reap.log write or rotation failed at {}: {error}",
             log_path(state_dir).display()
-        );
+        ));
     }
 }
 
@@ -545,7 +541,9 @@ fn record_measures(
             .map_err(|error| error.to_string())
         });
     if let Err(error) = recorded {
-        eprintln!("greenlift: reap {slug}: could not record the worktree footprint: {error}");
+        say(format_args!(
+            "greenlift: reap {slug}: could not record the worktree footprint: {error}"
+        ));
     }
 }
 

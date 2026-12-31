@@ -33,6 +33,7 @@ mod merge_map;
 mod new_ticket;
 mod next_id;
 mod notify;
+#[deny(clippy::print_stderr)]
 mod reap;
 mod rearm;
 mod reclaim;
