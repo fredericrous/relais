@@ -120,4 +120,11 @@ Rules, as the code stands:
   Rules and Behaviour now say "guarded read", and state the fetch and the other
   `git` calls apart.
 
+## Implementation review
+
+- approve (opus, confirming Delta, 59k, 42 s): guarded reads and probe grace resolved; earlier plan-closure findings fixed. Low nit deliberate.
+- backend approve-with-changes (54k, 66 s): deliberate: "stranded" also has fetch and board calls killed at once; filed as follow-up.
+- lang:rust approve (45k, 17 s); unix approve after its Delta (36k, 39 s): "guarded read" matches the runners.
+- Both deliberate wordings are in the report's leftovers: a fix after the confirming Delta would go unreviewed.
+
 <!-- panel: repos=greenlift adds= reviewers=backend,lang:rust,tui,unix body-sha=a092c1955d80 -->
