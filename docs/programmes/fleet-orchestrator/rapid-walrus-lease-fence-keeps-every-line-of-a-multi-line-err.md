@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -29,3 +29,16 @@ one-line contract.
 
 A PR with a test that holds for a multi-line failure (or a test of the
 one-line contract), and the fence line still keeps the reason.
+
+## Resolution
+
+gist: a multi-line `greenlift native lease-fence` error now keeps its later lines in the `lease not checked` line, since git's stderr from the repository read can span lines.
+
+One path writes more than one line: an unreadable repository key. `shared_repo_key_at` puts git's
+whole stderr into the error, and `cli::main` prints it as `greenlift: {e}`. Measured: an unknown
+repository extension makes `git remote get-url origin` write `fatal: unknown repository extension
+found:` then `\tbogus`, and the fence kept only the first. `exitCause` now joins the command's own
+line with the lines after it, before the 160-character cut. The deny and warning lines (exits 26 to
+28) are one line by construction (`unread` joins whitespace), so `lineOf` is unchanged. Tests: the
+measured git stderr, the same with a long repository path, and the trailing-line case.
+Plan: [lease-fence keeps every line](../../plans/2026-12-31-lease-fence-keeps-every-line.md).

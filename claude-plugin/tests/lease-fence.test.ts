@@ -146,10 +146,27 @@ async function linesOf(answer: () => Promise<any>): Promise<string[]> {
   return scene.logs
 }
 
-test('another exit logs the command’s own line, the last one that starts greenlift:', async () => {
-  expect(await linesOf(exit(1, 'warning: x\ngreenlift: first\ngreenlift: shared state: no HOME\nhint\n'))).toEqual([
-    notChecked(`${EXITED} 1: shared state: no HOME`),
+test('another exit logs the command’s own line, the last one that starts greenlift:, and the lines after it', async () => {
+  expect(await linesOf(exit(1, 'warning: x\ngreenlift: first\ngreenlift: shared state: no HOME\n\n  hint\n'))).toEqual([
+    notChecked(`${EXITED} 1: shared state: no HOME hint`),
   ])
+})
+
+test('an error whose git stderr spans two lines keeps the second', async () => {
+  // What `git remote get-url origin` writes for an unknown repository extension.
+  const git = 'fatal: unknown repository extension found:\n\tbogus'
+  const stderr = `greenlift: native lease-fence: git failed in /w/repo-wt-t1: exited 128: ${git}\n`
+  expect(await linesOf(exit(1, stderr))).toEqual([
+    notChecked(`${EXITED} 1: native lease-fence: git failed in /w/repo-wt-t1: exited 128: fatal: unknown repository extension found: bogus`),
+  ])
+})
+
+test('a long repository path cuts the middle and keeps the git line’s end', async () => {
+  const repo = `/Users/someone/Developer/${'deep/'.repeat(10)}repo-wt-t1`
+  const stderr = `greenlift: native lease-fence: git failed in ${repo}: exited 128: fatal: unknown repository extension found:\n\tbogus\n`
+  const [line] = await linesOf(exit(1, stderr))
+  expect(line!.endsWith('repository extension found: bogus; the tool call runs, the next one asks again')).toBe(true)
+  expect(line!.includes('…')).toBe(true)
 })
 
 test('an older binary’s usage error names itself with its first line', async () => {

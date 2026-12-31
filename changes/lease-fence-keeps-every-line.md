@@ -1,0 +1,1 @@
+- The lease-fence line keeps the lines that continue a multi-line command error, such as git's second line naming an unknown repository extension.
