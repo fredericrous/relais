@@ -367,6 +367,8 @@ fn a_launch_hands_the_claim_to_the_session_and_prints_its_report() {
         record["launched_at"].as_i64(),
         "{record}"
     );
+    let age = chrono::Utc::now().timestamp_millis() - ms;
+    assert!((0..3_600_000).contains(&age), "in milliseconds: {record}");
 
     let file = world.state.join("launches").join(format!("{session}.json"));
     let mode = std::fs::metadata(&file)

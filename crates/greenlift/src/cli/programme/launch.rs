@@ -5,6 +5,7 @@
 //! steps and what the command prints.
 
 use crate::cli::ctx::StartSwitch;
+use chrono::{DateTime, Utc};
 use greenlift::shared_state::switch::Mirror;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -34,9 +35,8 @@ use super::host_place;
 use super::repos::Brought;
 use super::take::{refusal_lines, States};
 use super::{
-    claim_io, claim_outcome, claim_store, claim_target, dir_argument, now_unix, now_unix_ms,
-    paused_line, programme_error, resolve_dir, writing_session, CliError, CliOutcome, Fetch,
-    Format, Loaded,
+    claim_io, claim_outcome, claim_store, claim_target, dir_argument, now_unix, paused_line,
+    programme_error, resolve_dir, writing_session, CliError, CliOutcome, Fetch, Format, Loaded,
 };
 
 mod signals;
@@ -227,8 +227,8 @@ impl Target<'_> {
     }
 
     /// The launch's record, before the spawn (`pid` none) or after it,
-    /// dated `now_ms`, unix milliseconds.
-    fn record(&self, session: &str, now_ms: i64) -> LaunchRecord {
+    /// dated `launched`.
+    fn record(&self, session: &str, launched: DateTime<Utc>) -> LaunchRecord {
         LaunchRecord {
             version: RECORD_VERSION,
             repo: self.state.repo.clone(),
@@ -240,8 +240,8 @@ impl Target<'_> {
             pid: None,
             started: None,
             launcher_pid: Some(std::process::id()),
-            launched_at: now_ms.div_euclid(1000),
-            launched_at_ms: Some(now_ms),
+            launched_at: launched.timestamp(),
+            launched_at_ms: Some(launched.timestamp_millis()),
             actor: self.place.is_elsewhere(),
             resume: self.place.resume(session),
             heartbeat: None,
@@ -678,8 +678,8 @@ fn launch(
     // After the repositories are held, so a removed one is back.
     target.charged = charged_keys(gate, &programme, &target.repo, id, &state_dir)?;
     // Read again: the record and the claim date the start, not the wait.
-    let now_ms = now_unix_ms();
-    let now = now_ms.div_euclid(1000);
+    let launched = Utc::now();
+    let now = launched.timestamp();
     let session_id = session::new_session_id().map_err(|cause| CliError::Operational {
         operation: "programme launch: a session id",
         cause: Box::new(cause),
@@ -693,7 +693,7 @@ fn launch(
     })?;
     // Recorded before the claim moves, so a launcher killed from here on
     // leaves a record the next driver reads.
-    write_record(&launches, &target.record(&session_id, now_ms));
+    write_record(&launches, &target.record(&session_id, launched));
     if target.place.is_elsewhere() && !record::record_path(&launches, &session_id).exists() {
         // Without its record an actor would be judged dead and freed.
         return Err(CliError::Operational {
@@ -759,7 +759,7 @@ fn launch(
         say(format_args!("next: {} && {}", target.reclaim, target.retry));
         return Ok(super::drive::signal_outcome(signal));
     }
-    let session = match start(&target, &launcher, &launch, &launches, now_ms) {
+    let session = match start(&target, &launcher, &launch, &launches, launched) {
         Ok(session) => session,
         Err(unstarted) => return Ok(unstarted),
     };
@@ -1263,7 +1263,7 @@ fn start(
     launcher: &dyn Launcher,
     launch: &Launch,
     launches: &Path,
-    launched_ms: i64,
+    launched: DateTime<Utc>,
 ) -> Result<Started, CliOutcome> {
     let (slug, id, session_id) = (target.slug, target.id, &launch.session);
     say(format_args!(
@@ -1275,12 +1275,12 @@ fn start(
         Ok(running) => running,
         Err(error) => {
             let change = unspawned_change(target.place.cluster().is_some(), launcher.can_spawn());
-            target.release(session_id, change, launched_ms.div_euclid(1000));
+            target.release(session_id, change, launched.timestamp());
             forget_record(launches, session_id);
             return Err(say_not_started(target, launcher, &error));
         }
     };
-    let mut started = target.record(session_id, launched_ms);
+    let mut started = target.record(session_id, launched);
     if let Some(pid) = running.pid() {
         started.pid = Some(pid);
         started.started = greenlift_core::procs::start_time(pid);
