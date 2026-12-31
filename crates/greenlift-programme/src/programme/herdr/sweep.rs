@@ -1,6 +1,6 @@
+use super::super::say::say;
 use super::{disabled, reap, sessions_from_records, text, Api, Cli, SKIP_WINDOW};
 use serde_json::Value;
-use std::io::Write;
 use std::path::Path;
 
 /// The slot viewer the sweep keeps open in the `orchestrator` space, as the
@@ -105,12 +105,10 @@ pub(super) fn append_watch_line(watch_dir: &Path, now: i64, what: &str) {
     );
     let path = super::super::watch::resume::log_path(watch_dir);
     if let Err(error) = super::super::watch::resume::append_log(&path, &[line]) {
-        // Not `eprintln!`: it panics when stderr is closed.
-        let _ = writeln!(
-            std::io::stderr(),
+        say(format_args!(
             "greenlift: could not write {}: {error}",
             path.display()
-        ); // stderr closed too: nobody is left to tell
+        ));
     }
 }
 

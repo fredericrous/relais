@@ -1,5 +1,5 @@
 ---
-status: approved
+status: done
 branch: prog/fleet-orchestrator/handy-kernel-one-closed-stderr-safe-say-helper-in-greenlift-p
 repos: [relais]
 adrs: []
@@ -9,8 +9,8 @@ ticket: relais:fleet-orchestrator/handy-kernel-one-closed-stderr-safe-say-helper
 
 ## Goal
 
-`greenlift-programme` writes its stderr lines three ways: inline `writeln!`
-in `reap.rs`, `worktree_budget.rs` (twice) and `repos.rs`, and a private
+`greenlift-programme` writes its stderr lines two ways: inline `writeln!`
+in `reap.rs`, `worktree_budget.rs` (twice), `repos.rs`, `herdr/open.rs` and `herdr/sweep.rs`, and a private
 `say` in `claim/store.rs`. Give it one shared helper, `programme::say`,
 that drops the write error (a closed stderr panics `eprintln!`), and use
 it at every site. Behaviour does not change.
@@ -27,5 +27,13 @@ it at every site. Behaviour does not change.
 
 ## Verification
 
-`cargo clippy -p greenlift-programme`, then the closed-stderr tests in
-`crates/greenlift/tests/programme_drive.rs` and the crate's unit tests.
+- Change 3 also covers `herdr/open.rs` and `herdr/sweep.rs` (found by the
+  implementation review), so no inline `writeln!` to stderr is left.
+- `cargo clippy -p greenlift-programme --all-targets`: expected no warning;
+  observed 0 warnings after the import cleanup.
+- `cargo test -p greenlift-programme -p greenlift --test programme_drive closed`:
+  expected the closed-stderr tests pass; observed exit 0 (before the herdr
+  conversion, rerun below).
+- The tests reach `say` only through sites they already exercise; the
+  message texts are unchanged, so no new test is added (review finding 3,
+  low risk, behaviour identical to the inline code it replaces).
