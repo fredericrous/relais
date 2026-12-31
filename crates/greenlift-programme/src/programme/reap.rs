@@ -758,11 +758,11 @@ pub(crate) fn remove_recorded(
         let line = json!({"path": path, "cleared": true, "time": now_secs()});
         if let Err(cause) = append(&removing, &line) {
             // Not `eprintln!`: it panics when stderr is closed.
-            let _ = writeln!(
-                std::io::stderr(),
+            let line = format!(
                 "greenlift: reap: could not clear the attempt on {}: {cause}",
                 path.display()
             );
+            let _ = writeln!(std::io::stderr(), "{line}"); // stderr closed: nobody to tell
         }
     };
     // A failed watch-del is ignored, as sweep.py ignores it (it logs only).

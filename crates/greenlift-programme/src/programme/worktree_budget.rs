@@ -259,12 +259,12 @@ pub fn record(
             let aside = path(state_dir).with_extension("json.corrupt");
             std::fs::rename(path(state_dir), &aside)?;
             // Not `eprintln!`: it panics when stderr is closed.
-            let _ = writeln!(
-                io::stderr(),
+            let line = format!(
                 "greenlift: {} did not parse ({why}); moved to {}",
                 path(state_dir).display(),
                 aside.display()
             );
+            let _ = writeln!(io::stderr(), "{line}"); // stderr closed: nobody to tell
             Footprints::default()
         }
         Err(error) => return Err(io::Error::other(error)),
