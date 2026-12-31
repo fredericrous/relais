@@ -27,12 +27,11 @@ A test runs each command with stderr a pipe closed by the reader and a note to p
 2026-12-31, held: relais run `run-663f097d9cf90-6107` ended `budget_exhausted`
 (work budget) during the `plugin-test` gate of attempt 2, whose log is empty.
 
-- Committed on this branch: the plan, then its Phase 1 (`04b2143240`), which is
-  the run's candidate patch.
-- Checked by hand on that commit: `programme_stranded closed_stderr` 2 passed,
-  `programme_reclaim` 4 passed, `programme_drive reclaim_exits` 1 passed; the
-  commit gates, clippy included, passed. Attempt 1's one test failure was
+- Committed on this branch: the plan and its Phase 1, which is the run's
+  candidate patch plus one same-line reason asked by the implementation review.
+- Checked by hand: the new tests pass, fail with 101 on the old sources, and
+  clippy fails with an `eprintln!` put back; results are in the plan.
+  Attempt 1's one test failure was
   `ipc::tests::a_missing_endpoint_is_not_found_and_a_stale_one_is_refused`,
   in a file this change does not touch.
-- Not done: the new tests run against the old sources, the clippy check with an
-  `eprintln!` put back, implementation review, PR, merge, Resolution.
+- Left: PR, merge, Resolution with `status = "closed"` and a `gist:` line.
