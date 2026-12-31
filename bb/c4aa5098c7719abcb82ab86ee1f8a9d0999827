@@ -1,0 +1,19 @@
+greengate-provenance-v1
+commit 5f03d2caa9d06c3671f92c977f9be6314d8157fe
+tree bbc4aa5098c7719abcb82ab86ee1f8a9d0999827
+canon 63f4ef6f4892464a6cde672c6006f1f9c243f8b7
+patch f2825a8df3f05f4fb29e26699182d68c1502d463
+plan docs/plans/2026-12-31-killedintheinstall-points-home.md 674e154b39ef32d4abf834642a14975010087f9caf5c4f07beb107f91f919f4d
+review by-patch b01d99e243078ce1caec506134139093ef7f8656ca7b6eb6169b7a9386bdc196
+code-review backend by-patch b01d99e243078ce1caec506134139093ef7f8656ca7b6eb6169b7a9386bdc196
+code-review lang:python by-patch b01d99e243078ce1caec506134139093ef7f8656ca7b6eb6169b7a9386bdc196
+code-review unix by-patch b01d99e243078ce1caec506134139093ef7f8656ca7b6eb6169b7a9386bdc196
+preview not-required
+producer greenbelay 6.40.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAwQTSNlQc3tyrSDj9y/uZYCLuSj3TorcVR0bCrkk3aQ
+ER0GBFh+GnzKGHewian/gCG7hRO2OAYbA230QAiv/DAw==
+-----END SSH SIGNATURE-----
