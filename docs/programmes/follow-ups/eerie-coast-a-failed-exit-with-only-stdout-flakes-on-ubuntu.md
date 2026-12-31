@@ -18,6 +18,10 @@ writer wait out the busy file, as `copy_executable` now does for the copied
 binary, or prime the script the way `prime_script` does for the owner-record
 test (f197). Decide the fix from the code; the test's behaviour does not change.
 
+A second test of the same module, `a_failed_exit_with_stderr_held_says_the_status`,
+failed on `test (ubuntu-latest)` in main's CI run 52888897233; check it for
+the same race and fix it with this one.
+
 ## Look at
 
 - `crates/greenlift/src/cli/programme/ci_gh.rs:612` and the fake `gh` script

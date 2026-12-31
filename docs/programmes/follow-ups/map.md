@@ -565,6 +565,8 @@ continued on the existing `prog/` branches.
 
 2026-12-31: folded hearty-pebble (PR #1771, merged as e868f5547d; the ticket on origin/main reads closed). The ubuntu "Text file busy" flake is fixed by `copy_executable`. `main` stays red on `test (ubuntu-latest)` for a different test (`programme_drive.rs:5951`), which heavy-denim (open) already covers, so nothing was refiled. Filed super-yarn (4 `programme_merge_map` tests fail with merge-driver exit 70 as root in a `rust:latest` container, `afk`). Nothing in Not yet specified or Out of scope changed.
 
+2026-12-31: folded murky-quill (PR #1772, merged as 5ad309ec1d; the ticket on origin/main reads closed). The Intel red was a flaky test that asked `pgrep`; t3 now records a pid no process holds. Filed noble-rocket (mark the launch-rows plan done, `afk`). The ubuntu `ci_gh` reds are eerie-coast (open; its second failing test added), the Intel `a_pending_key_with_no_process_is_retried_once` is glib-mango (open) and `quiet_watch::a_heartbeat_arrives_within_six_seconds` is marine-timber (open), reused rather than refiled. Nothing in Not yet specified or Out of scope changed.
+
 ## Not yet specified
 
 None.
