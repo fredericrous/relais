@@ -267,7 +267,7 @@ impl World {
     /// a session has ended only once its shell wrote the status into it.
     fn wait_for_results(&self, count: usize) {
         use greenlift_programme::programme::launch::record;
-        let launches = self.state.join("launches");
+        let launches = record::launches_dir(&self.state);
         let deadline = Instant::now() + Duration::from_secs(20);
         loop {
             let done = std::fs::read_dir(&launches)

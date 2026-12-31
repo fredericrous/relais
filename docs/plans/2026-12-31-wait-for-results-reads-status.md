@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/acid-bugle-repair-red-main-test-ubuntu-latest-since-12d3551
 repos: [relais]
 adrs: []
@@ -77,7 +77,7 @@ No product code changes.
 
 ## Phases
 
-- [ ] Phase 1: the helper and the ticket's Resolution:
+- [x] Phase 1: the helper and the ticket's Resolution:
   `crates/greenlift/tests/programme_drive.rs`,
   `docs/programmes/follow-ups/acid-bugle-repair-red-main-test-ubuntu-latest-since-12d3551.md`
 
