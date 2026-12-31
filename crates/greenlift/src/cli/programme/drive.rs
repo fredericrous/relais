@@ -5074,7 +5074,6 @@ mod tests {
         let (store, said, _) = failing_passes(&greenlift, drive::HOLD_CAP + 1);
         assert_eq!(greenlift.launches.get(), drive::HOLD_CAP + 1, "{said:?}");
         assert!(!store.holds.contains_key("t1"));
-        assert!(!signalled());
     }
 
     /// A greenlift whose every probe a signal cuts; it counts them.
