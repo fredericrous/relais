@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/lanky-dingo-a-launch-that-cannot-be-spawned-is-tested
 repos: [relais]
 adrs: []
@@ -35,7 +35,7 @@ another branch of `start_one`. Hold both sides of it.
 
 ## Phases
 
-- [ ] Phase 1 — two tests and one fake fault, then the ticket's Resolution:
+- [x] Phase 1 — two tests and one fake fault, then the ticket's Resolution:
   `crates/greenlift/src/cli/programme/drive.rs`,
   `docs/programmes/fleet-orchestrator/lanky-dingo-a-launch-that-cannot-be-spawned-is-tested.md`
 
@@ -70,20 +70,19 @@ another branch of `start_one`. Hold both sides of it.
 
 ## Outcome
 
-Held, Phase 1 open. Observed:
+Done. Observed on the branch rebased onto main:
 
 - The named tests (`--bin greenlift`): 2 passed.
 - `Err(_) => false`: the `NotFound` test failed, the other passed.
   `Err(_) => true`: the `Interrupted` test failed, the other passed. Restored.
-- `cargo fmt --check` and `cargo clippy -p greenlift --all-targets -- -D
-  warnings`: clean.
-- Full gates: not green yet. relais run `run-663ec85fe3296-3b50` ended
-  `budget_exhausted` while queued for a host slot.
+- The push gates, `cargo fmt` and clippy among them: rehearsal passed.
+- relais run `run-663ec85fe3296-3b50` had ended `budget_exhausted` while queued
+  for a host slot; the gates were then run by the ticket session.
 
 ## Implementation review
 
-- implementation-review: approve-with-changes. Verification filter and results fixed; ticket Resolution deliberate: held until the full gates pass.
-- code-review lang:rust: approve, 1 low, fixed: the assertion that could not fail is gone.
+- implementation-review: approve-with-changes; plan closed as its finding asked. 86k tokens, 31 s.
+- code-review lang:rust: approve, none. 44k tokens, 14 s.
 
 ## Full reviews (reference)
 
