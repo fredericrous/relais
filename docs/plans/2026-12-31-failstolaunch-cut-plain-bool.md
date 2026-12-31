@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/jolly-bale-the-failstolaunch-fake-s-cut-is-a-plain-bool
 repos: [relais]
 adrs: []
@@ -47,18 +47,26 @@ No behaviour change. The drive tests pass as before.
 
 ## Phases
 
-- [ ] Phase 1 — in `crates/greenlift/src/cli/programme/drive.rs`, make
+- [x] Phase 1 — in `crates/greenlift/src/cli/programme/drive.rs`, make
   `FailsToLaunch::cut` a `bool`: the field, the two constructors and the read in
   `launched`.
 
 ## Verification
 
 - Phase 1: `cargo test -p greenlift drive::`, clippy with `-D warnings` on tests
-  and `cargo fmt --check` → all pass, the same test count as before → pending.
+  and `cargo fmt --check` → all pass, the same test count as before → observed:
+  `cargo test -p greenlift drive::` 333 passed, 0 failed, before and after the
+  edit; `cargo clippy -p greenlift --all-targets -- -D warnings` finished with
+  no warning; `cargo fmt --check` exit 0.
 
 ## Decision log
 
 - 2026-12-31 — no changelog fragment, because only a test fake changes.
+
+## Implementation review
+
+- approve-with-changes (implementation-review, opus): plan closed and commands recorded, both fixed; 72k tokens, 18 s.
+- approve (lang:rust, sonnet): no findings; 35k tokens, 8 s.
 
 ## Full reviews (reference)
 
