@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/blue-atlas-reap-error-and-skipped-map-lines-head-every-line
 repos: [relais]
 adrs: []
@@ -65,6 +65,7 @@ The last three are the same defect in the same file; the ticket names only the f
 - 2026-12-31 — relais run `run-663ef173480a6-cefd` ended `cancelled` (worker wall time, `timed_out_verify_queued`); its candidate is committed here. Attempt 1 failed `plugin-test` on `closing_the_terminal_ends_the_viewer_within_a_second` (`programme_graph_tty.rs:320`), a test this patch does not touch. Because that run did not end accepted, the ticket is held: no pull request and no merge.
 
 - 2026-12-31 — relaunched: the hold on the cancelled run is lifted, the branch rebased onto main (which now escapes control characters in a note head, `inland-nest`), and the checks re-run on the new base: `cargo test -p greenlift --bins programme::` 562 passed, `--test it programme_cli` 68 passed, clippy `-D warnings` and fmt clean.
+- 2026-12-31 — `snug-cymbal` closed without covering these prints, so the Non-goal on the feature file's wording is dropped and the rule in `features/work-programme-tickets.md` now names them.
 
 ## Verification
 - Phase 1: unit, `skipped_map` with a two-line probe stderr and a two-line listing cause → every returned line starts `greenlift: reap p: ` → observed: `cargo test -p greenlift --bins programme::reap`, 24 passed
@@ -85,6 +86,7 @@ The last three are the same defect in the same file; the ticket names only the f
 - backend: approve, no findings. 57k, 41 s.
 - lang:rust: approve, no findings. 50k, 19 s.
 - unix: approve, no findings. 49k, 14 s.
-- Next: the ticket is held; relaunch opens the pull request and merges on green.
+- Relaunch, on the rebased tree: implementation-review approve-with-changes, both fixed (feature rule extended; plan closed). 107k, 118 s.
+- Relaunch: backend, lang:rust, unix approve, no findings. 60k, 24 s; 51k, 14 s; 53k, 28 s.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=c31c265d3009 -->
