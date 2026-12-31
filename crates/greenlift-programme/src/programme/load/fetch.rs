@@ -418,6 +418,19 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn a_first_signal_leaves_a_held_stderr_the_grace_and_no_more() {
+        // The sender stays alive: something git left holds the pipe.
+        let (_held, said) = std::sync::mpsc::channel::<String>();
+        let started = Instant::now();
+        let unasked = stderr_text(&said, None, &|| true);
+        assert!(matches!(unasked, Err(FetchFailureKind::Interrupted)));
+        assert!(started.elapsed() >= FETCH_GRACE);
+        let asked = stderr_text(&said, Some(Asked::Signal), &|| true);
+        assert!(matches!(asked, Ok(None)));
+        assert!(started.elapsed() >= 2 * FETCH_GRACE);
+    }
+
+    #[test]
     fn a_fetch_is_interrupted_only_when_the_signal_ended_it() {
         use std::os::unix::process::ExitStatusExt;
         // A raw wait status: a signal's number, or an exit code shifted by 8.
