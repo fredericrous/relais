@@ -168,7 +168,7 @@ The lines they add, on stderr:
 
 `greenlift native lease-fence --session <id> --cwd <dir>` is the plugin's check
 before a tool call in a session `programme launch` started. It prints nothing on
-stdout, and one stderr line for exits 26 to 28: exit 0 when the lease is renewed, the state
+stdout; exits 26 to 28 write one stderr line. It exits 0 when the lease is renewed, the state
 is local, or the session has no launch record; 26 with `lease lost: <id> is held
 by <holder>; this session must stop working on it`; 27 with `lease unconfirmed:
 the shared state did not answer (<why>); this tool call waits until this node
