@@ -569,6 +569,8 @@ continued on the existing `prog/` branches.
 
 2026-12-31: folded light-moss (PR #1797, merged as e96296122e; the ticket on origin/main reads closed). Its answer was a duplicate of acid-bugle (#1796), which landed the same test fix first, so no code changed. `test (ubuntu-latest)` is ok on main's run 52916998814. Filed docile-ledge (remove the light-moss repair worktree once its claim ends, `afk`). Nothing in Not yet specified or Out of scope changed.
 
+2026-12-31: folded heavy-denim (PR #1800, merged as d97664e4d4; the ticket on origin/main reads closed). Two launches of one ticket within a second were ordered by random session id; launch records now hold milliseconds, and `ci_gh`'s test scripts wait out "Text file busy". `test (ubuntu-latest)` is green on main's run 52928987011. Filed stoic-tavern (other test binaries run scripts without waiting out a busy file, `afk`) and nutmeg-fire (`watch` orders claims of one second by session id, `afk`). The new ubuntu red on `a_work_stop_counts_a_gated_workers_time_under_workers` is sober-dish (open), reused rather than refiled. The worktree removal is left to the drive. Nothing in Not yet specified or Out of scope changed.
+
 ## Not yet specified
 
 None.
