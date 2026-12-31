@@ -1,0 +1,19 @@
+greengate-provenance-v1
+commit 786b80fb4820eaa79bfca193da2ca30bb35c1ff1
+tree 782d9dc75d7faa9b026778e9f3204d4cef56cee0
+canon 1d7b73da1687e39fd69ef6590b25eb80222baf39
+patch a45ebac45a5c5f240e5d7c66fd6174ab9f7df3ab
+plan docs/plans/2026-12-31-stranded-reclaim-survive-closed-stderr.md 21dcc6e3985e8c31ce63001f29849053227ed01e4ce3c50eaa40e788b5fcd816
+review reviewed e53bc7d1a925161b8e916092a87948bda8e9a79c469f6b5cf6c054874b5a5d97
+code-review backend carried f8dc590c40eea9103daccbb9788aa61ca58713fe844a2085913a1e4da14b5d2d
+code-review lang:rust carried f8dc590c40eea9103daccbb9788aa61ca58713fe844a2085913a1e4da14b5d2d
+code-review unix carried f8dc590c40eea9103daccbb9788aa61ca58713fe844a2085913a1e4da14b5d2d
+preview not-required
+producer greenbelay 6.40.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAJgtvBM3VcOeGikovoNOwuWXnhHNQSDn2zxYQiIt3/O
+TkGY3Z4R9iJo8YwqQgKy6QmP4UJiUkHi08j7ntv6BfBQ==
+-----END SSH SIGNATURE-----
