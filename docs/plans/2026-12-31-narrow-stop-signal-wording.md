@@ -89,6 +89,7 @@ The two sentences become:
 
 ## Implementation review
 - implementation-review: approve-with-changes; checks wait excepted, callers recorded, status done. 111k tokens, 50 s.
+- implementation-review delta: approve; all three resolved. 40k tokens, 36 s.
 
 ## Full reviews (reference)
 - backend, round 1: approve-with-changes; 1 high (probe forge reads are guarded), 1 low (500 ms and platform), both applied. 58k tokens, 84 s.
