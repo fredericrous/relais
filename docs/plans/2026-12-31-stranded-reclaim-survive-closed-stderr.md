@@ -127,9 +127,10 @@ and `programme_drive` passed in full (20, 4 and 135 tests).
 
 ## Implementation review
 
-- implementation-review: approve-with-changes, then delta approve-with-changes; reason comment and actual results added (117k+46k, 144 s).
-- backend: approve, no findings (90k, 135 s). unix: approve, no findings (52k, 30 s).
-- lang:rust: approve; deliberate: full `crate::cli::ctx::say` paths kept, since a local `say` closure exists (61k, 81 s).
+- implementation-review: approve after two deltas; counts, outcome wording, `programme::say`, Resolution fixed (207k, 110 s).
+- backend: approve-with-changes, `programme::say` used, delta approve (88k, 81 s). unix: approve (67k, 119 s).
+- lang:rust: approve, no findings (52k, 23 s).
+- Before the rebase: all four seats approved the earlier tree; lang:rust kept the full `ctx::say` paths as deliberate.
 
 ## Full reviews (reference)
 
