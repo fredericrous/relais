@@ -72,7 +72,7 @@ so and records `primary_unread`.
 
 ## Phases
 
-- [ ] Phase 1 — read the row back on a timed-out claim, with tests:
+- [x] Phase 1 — read the row back on a timed-out claim, with tests:
   `crates/greenlift/src/cli/programme/drive/fleet.rs`,
   `crates/greenlift/src/cli/programme/drive/start.rs`,
   `crates/greenlift/src/cli/programme/drive/fleet/tests.rs`,
@@ -86,6 +86,13 @@ so and records `primary_unread`.
 - 2026-12-30 — the drive reads the row it already holds and reads it back,
   rather than the claim writing the previous holder somewhere: no new state,
   and the pass already knows the node and session.
+- 2026-12-31 — after review round 1 the change also touches
+  `crates/greenlift/src/shared_state/conformance/fleet_rows.rs` (a grant adds one
+  epoch) and `features/share-state-between-nodes.md`, and `was not taken over`
+  carries `next: on <node>, greenlift programme drive <slug>`, since the row keeps
+  the ticket on that node.
+- 2026-12-31 — rebased on main; one conflict, two functions added at one place in
+  `drive/fleet.rs`, both kept.
 
 ## Verification
 
@@ -97,17 +104,18 @@ so and records `primary_unread`.
   read and the claim → no line;
   grant made but the row not cleared → `was not taken over`; primary unread on
   the read back → the `may have been` and `next:` lines and `is_down()`. The
-  first fails without the change → <result>
+  first fails without the change → 55 `fleet::tests` pass, the six lost-claim
+  tests among them. With the call to `say_lost_takeover` removed, three fail,
+  the first included.
+- Holder check: with it removed, `a_peers_live_takeover_is_not_said_as_this_nodes`
+  fails, alone.
+- Conformance: `shared_state` lib tests, 62 pass, `the_fake_passes_every_fleet_rows_check`
+  (which runs the epoch case) among them.
 
 ## Implementation review
 
-Round 1, tree 3140f4ecc8fc, ticket held before the close. unix: approve.
-Open, to fix before the close (implementation, backend, lang:rust: approve-with-changes):
-- Fill Verification; tick Phase 1; close the ticket. Conformance: run the resume loop
-  before the release, name the later lease `after_release`; list the file in Phase 1.
-- Test a peer takeover with a claim that never lands (holder check); `was not taken
-  over` needs a `next:` line; feature delta in share-state-between-nodes.
-- Pure `LostTakeover` classifier; one const for the repeated `next:` line.
+Round 1, tree 3140f4ecc8fc: unix approve; implementation, backend and lang:rust
+approve-with-changes, every finding fixed on 2026-12-31.
 
 ## Full reviews (reference)
 
