@@ -32,7 +32,7 @@ impl Deferral {
         interrupt::defer()?;
         let reading = interrupt::reading();
         let (end, ended) = channel();
-        let thread = std::thread::Builder::new().spawn(move || loop {
+        let spawned = std::thread::Builder::new().spawn(move || loop {
             let last = !matches!(
                 ended.recv_timeout(WATCH_POLL),
                 Err(RecvTimeoutError::Timeout)
@@ -46,7 +46,19 @@ impl Deferral {
             if last {
                 return;
             }
-        })?;
+        });
+        let thread = match spawned {
+            Ok(thread) => thread,
+            Err(error) => {
+                // The caller exits on the error: the handlers go back first.
+                if let Err(restore) = interrupt::stop_deferring() {
+                    say(format_args!(
+                        "greenlift: warning: signals stay deferred: {restore}"
+                    ));
+                }
+                return Err(error);
+            }
+        };
         Ok(Self {
             _reading: reading,
             watcher: Some((end, thread)),
@@ -62,7 +74,8 @@ impl Deferral {
 
     /// Once the session is started and recorded: the usual effect comes back,
     /// unless a signal is pending, and the signal that came is returned.
-    pub(super) fn started(self) -> Option<Interrupt> {
+    pub(super) fn started(mut self) -> Option<Interrupt> {
+        self.end_watcher();
         if let Err(error) = interrupt::stop_deferring() {
             say(format_args!(
                 "greenlift: warning: signals stay deferred: {error}"

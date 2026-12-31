@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenlift"]
 +++
@@ -23,3 +23,13 @@ Filed from the leftovers of [cosmic-cart](cosmic-cart-ctrl-c-during-launch-catch
 ## Answer looks like
 
 Each finding is fixed or kept with a stated reason, and the launch tests still pass.
+
+## Resolution
+
+gist: four findings fixed, one kept with reasons (plan `docs/plans/2026-12-31-tidy-launch-signal-deferral.md`).
+
+- Fixed: `Deferral::start` restores the signal handlers when its watcher thread cannot start.
+- Fixed: `Deferral::started` ends the watcher itself before restoring the handlers.
+- Fixed: the `Launching` test helper kills and reaps a still-running child on drop.
+- Kept: `STOPPING` and `REPEAT` stay public, since the `greenlift` crate reads them from `greenlift-programme`.
+- Fixed: the second hint line names the 60 s limit (78 columns).
