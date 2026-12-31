@@ -20,7 +20,7 @@ use greenlift_programme::programme::launch::record::{self, ProgrammeLaunches};
 use greenlift_programme::programme::load::{shared_repo_key_at, ticket_closed};
 use greenlift_programme::programme::model::TicketRef;
 use greenlift_programme::programme::orchestrator;
-use greenlift_programme::programme::reap::{Real, RealProbes, Runner};
+use greenlift_programme::programme::reap::{ReadFailure, Real, RealProbes, Runner};
 use greenlift_programme::programme::stranded::act::Actor;
 use greenlift_programme::programme::stranded::board::{run_board, BoardBranch, BoardError};
 use greenlift_programme::programme::stranded::forge::{ForgeError, Operation};
@@ -117,7 +117,10 @@ impl std::error::Error for ReadError<'_> {
     }
 }
 
-/// Runs a command that has to exit 0; its stdout.
+/// Runs a command that has to exit 0; its stdout. It is a guarded read: a
+/// deferred signal sends its process group SIGTERM and kills what still
+/// runs 1 s later, so a `git fetch` removes the ref locks it holds instead
+/// of leaving them to fail the next fetch.
 fn output(
     selected: &Selected,
     (program, args): (&'static str, &[&str]),
@@ -129,8 +132,13 @@ fn output(
         end,
     };
     let out = RealProbes
-        .run(program, args, &selected.dir, wall)
-        .map_err(|cause| failed(CommandEnd::NotRun(cause)))?;
+        .read(program, args, &selected.dir, wall)
+        .map_err(|failure| {
+            failed(CommandEnd::NotRun(match failure {
+                ReadFailure::Interrupted => "interrupted".to_string(),
+                ReadFailure::Failed(cause) => cause,
+            }))
+        })?;
     if out.code != 0 {
         let said = out.stderr.lines().chain(out.stdout.lines());
         let last = said.map(str::trim).rfind(|line| !line.is_empty());

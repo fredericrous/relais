@@ -640,14 +640,75 @@ enum StepRead {
     RunList,
 }
 
-/// `programme stranded --yes` signalled by its pid alone while the step's
-/// `read` hangs: it exits 130 within 5 s, leaves no hung process, starts
-/// neither ship nor rerun and records no failure.
-fn a_signal_during_a_hung_step_read_defers(read: StepRead) {
+/// Runs `programme stranded --yes`, waits until a stub has written its pid
+/// to `hung`, calls `before_signal`, sends `signal` to greenlift alone, and
+/// asserts it exits 128 + `signal` within 5 s and every pid in `hung` is gone within
+/// 2 s more; greenlift's stderr.
+fn signal_once_hung(world: &World, signal: libc::c_int, before_signal: impl FnOnce()) -> String {
     use std::os::unix::process::CommandExt;
     use std::process::Stdio;
     use std::time::{Duration, Instant};
 
+    let file = |name: &str| std::fs::File::create(world.path(name)).expect("output");
+    let mut command = world.command(BIN);
+    command
+        .args(["programme", "stranded", "--yes"])
+        .current_dir(&*world.root)
+        .stdin(Stdio::null())
+        .stdout(file("stdout"))
+        .stderr(file("stderr"));
+    // SAFETY: `signal` is async-signal-safe, and nothing else runs between
+    // the fork and the exec.
+    unsafe {
+        command.pre_exec(|| {
+            libc::signal(libc::SIGINT, libc::SIG_DFL);
+            libc::signal(libc::SIGTERM, libc::SIG_DFL);
+            Ok(())
+        });
+    }
+    let mut child = command.spawn().expect("greenlift runs");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while world.read("hung").is_empty() {
+        assert!(
+            child.try_wait().expect("wait").is_none() && Instant::now() < deadline,
+            "nothing hung: {}",
+            world.read("stderr")
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    before_signal();
+    let pid = i32::try_from(child.id()).expect("pid");
+    // SAFETY: `kill` takes plain integers and touches no memory.
+    assert_eq!(unsafe { libc::kill(pid, signal) }, 0);
+    let signalled = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("wait") {
+            break status;
+        }
+        if signalled.elapsed() > Duration::from_secs(5) {
+            let _ = child.kill(); // the assertion below reports it
+            break child.wait().expect("wait");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let said = world.read("stderr");
+    assert_eq!(status.code(), Some(128 + signal), "{said}");
+    let deadline = Instant::now() + Duration::from_secs(2);
+    for pid in world.read("hung").lines() {
+        let pid: i32 = pid.parse().expect("pid");
+        // SAFETY: signal 0 sends nothing.
+        while unsafe { libc::kill(pid, 0) } == 0 {
+            assert!(Instant::now() < deadline, "{pid} is still alive: {said}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    said
+}
+
+/// `programme stranded --yes` signalled by its pid alone while the step's
+/// `read` hangs: it exits 130 within 5 s, leaves no hung process, starts
+/// neither ship nor rerun and records no failure.
+fn a_signal_during_a_hung_step_read_defers(read: StepRead) {
     let world = World::new();
     world.widget();
     let hung = world.path("hung");
@@ -689,58 +750,7 @@ fn a_signal_during_a_hung_step_read_defers(read: StepRead) {
             ),
         );
     }
-    let file = |name: &str| std::fs::File::create(world.path(name)).expect("output");
-    let mut command = world.command(BIN);
-    command
-        .args(["programme", "stranded", "--yes"])
-        .current_dir(&*world.root)
-        .stdin(Stdio::null())
-        .stdout(file("stdout"))
-        .stderr(file("stderr"));
-    // SAFETY: `signal` is async-signal-safe, and nothing else runs between
-    // the fork and the exec.
-    unsafe {
-        command.pre_exec(|| {
-            libc::signal(libc::SIGINT, libc::SIG_DFL);
-            libc::signal(libc::SIGTERM, libc::SIG_DFL);
-            Ok(())
-        });
-    }
-    let mut child = command.spawn().expect("greenlift runs");
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while world.read("hung").is_empty() {
-        assert!(
-            child.try_wait().expect("wait").is_none() && Instant::now() < deadline,
-            "nothing hung: {}",
-            world.read("stderr")
-        );
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    let pid = i32::try_from(child.id()).expect("pid");
-    // SAFETY: `kill` takes plain integers and touches no memory.
-    assert_eq!(unsafe { libc::kill(pid, libc::SIGINT) }, 0);
-    let signalled = Instant::now();
-    let status = loop {
-        if let Some(status) = child.try_wait().expect("wait") {
-            break status;
-        }
-        if signalled.elapsed() > Duration::from_secs(5) {
-            let _ = child.kill(); // the assertion below reports it
-            break child.wait().expect("wait");
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    };
-    let said = world.read("stderr");
-    assert_eq!(status.code(), Some(130), "{said}");
-    let deadline = Instant::now() + Duration::from_secs(2);
-    for pid in world.read("hung").lines() {
-        let pid: i32 = pid.parse().expect("pid");
-        // SAFETY: signal 0 sends nothing.
-        while unsafe { libc::kill(pid, 0) } == 0 {
-            assert!(Instant::now() < deadline, "{pid} is still alive: {said}");
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    }
+    let said = signal_once_hung(&world, libc::SIGINT, || {});
     world.assert_nothing_mutated();
     assert!(!said.contains("failed"), "{said}");
     let ledger: Value =
@@ -823,4 +833,84 @@ fn a_closed_stderr_does_not_change_a_pass_under_a_bad_floor() {
     world.widget();
     let said = a_closed_stderr_changes_nothing(&world, "plenty", &|| {});
     assert!(said.contains("GREENLIFT_DISK_FLOOR_GIB"), "{said}");
+}
+
+/// The `*.lock` files under `git_dir`'s top level and its `refs/`, where a
+/// fetch takes its locks.
+fn locks_under(git_dir: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut pending = vec![(git_dir.to_path_buf(), false), (git_dir.join("refs"), true)];
+    while let Some((dir, recurse)) = pending.pop() {
+        for path in std::fs::read_dir(&dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+        {
+            if path.is_dir() {
+                if recurse {
+                    pending.push((path, true));
+                }
+            } else if path.extension().is_some_and(|e| e == "lock") {
+                found.push(path);
+            }
+        }
+    }
+    found
+}
+
+/// A first `signal` while the board fetch holds its ref locks (a
+/// `reference-transaction` hook holds them at `prepared`): greenlift exits
+/// 128 + `signal`, git removes its locks, and the next fetch works. A SIGKILL
+/// there leaves `refs/remotes/origin/<branch>.lock`.
+fn a_signal_while_the_board_fetch_holds_its_ref_locks_leaves_no_lock(signal: libc::c_int) {
+    let world = World::new();
+    let clone = world.widget();
+    // The fetch must write a ref, so it takes that ref's lock.
+    world.git(
+        &clone,
+        &["update-ref", "-d", "refs/remotes/origin/chore/green"],
+    );
+    let hung = world.path("hung");
+    let hook = clone.join(".git/hooks/reference-transaction");
+    std::fs::create_dir_all(hook.parent().expect("hooks")).expect("hooks dir");
+    std::fs::write(
+        &hook,
+        format!(
+            "#!/bin/sh\n[ \"$1\" = prepared ] || exit 0\necho $$ >> '{}'\nexec sleep 60\n",
+            hung.display()
+        ),
+    )
+    .expect("hook");
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    let git_dir = clone.join(".git");
+    let said = signal_once_hung(&world, signal, || {
+        let held = locks_under(&git_dir);
+        assert!(
+            held.iter().any(|lock| lock.ends_with("chore/green.lock")),
+            "the hook runs while the fetch holds the ref's lock: {held:?}"
+        );
+    });
+    assert!(
+        said.contains("greenlift: interrupted; no further step was started"),
+        "{said}"
+    );
+    assert!(
+        !said.contains("next:") && !said.contains("failed"),
+        "{said}"
+    );
+    assert_eq!(locks_under(&git_dir), Vec::<PathBuf>::new(), "{said}");
+    std::fs::remove_file(&hook).expect("hook removed");
+    world.git(&clone, &["fetch", "-q", "origin"]);
+    world.assert_nothing_mutated();
+}
+
+#[test]
+fn a_sigint_while_the_board_fetch_holds_its_ref_locks_leaves_no_lock() {
+    a_signal_while_the_board_fetch_holds_its_ref_locks_leaves_no_lock(libc::SIGINT);
+}
+
+#[test]
+fn a_sigterm_while_the_board_fetch_holds_its_ref_locks_leaves_no_lock() {
+    a_signal_while_the_board_fetch_holds_its_ref_locks_leaves_no_lock(libc::SIGTERM);
 }
