@@ -112,6 +112,8 @@ Unchanged. One new test in `crates/greenlift/tests/programme_drive.rs`:
   `programme_drive` whole, 126 passed.
 - After the review fixes: 50 runs of 50 passed at host load 17 to 25, about
   1.6 s each against limits of 5 to 10 s; clippy exit 0.
+- 2026-12-31, after the exact-tail and `File` changes: `terminal_ctrl_c` 20 of
+  20 passed, clippy and `make lint-windows` exit 0.
 - relais run-663e0005127fe-722d (sonnet): blocked, `admission_wait_exhausted`;
   its test gate never got a host slot, so it accepted nothing. The checks
   above are the session's own.
@@ -132,9 +134,11 @@ Unchanged. One new test in `crates/greenlift/tests/programme_drive.rs`:
 
 ## Implementation review
 
-- implementation-review: approve-with-changes; drain fixed, the Linux sentence reworded after the Delta; 102k, 49 s, delta 40k.
-- backend: approve; loaded runs recorded (64k, 51 s). unix, tui: approve; stdout now asserted (59k, 47k).
-- lang:rust: approve; two fixed (51k, 44 s). deliberate: the signal-reset `pre_exec` stays repeated, as in this file's other tests.
+- implementation-review: approve on the delta; two findings fixed (test name, exact tail); 99k, 48 s, delta 36k.
+- backend, unix: approve, carried across the delta (73k, 55 s; 44k, 15 s).
+- lang:rust: approve on the delta; `File` replaces libc read and write (41k, delta 18k).
+- tui: approve on the delta; exact tail asserted (45k, delta 17k).
+- deliberate: the signal-reset `pre_exec` stays repeated, as in this file's other tests.
 
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=a505ec2a9722 -->
