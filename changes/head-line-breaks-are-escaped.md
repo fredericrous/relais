@@ -1,3 +1,3 @@
-A `programme reap` or `programme stranded` note about a map or repository
-whose directory name holds a line break now keeps its head on every line: the
-break is written as `\n` or `\r` in the head.
+A `programme reap` map note, or a `programme stranded` pulls-cache note, now
+keeps its whole head on every line when the directory name in that head holds a
+line break: the break is shown as `\n` or `\r`.
