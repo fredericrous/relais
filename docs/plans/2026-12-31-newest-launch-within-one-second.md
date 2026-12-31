@@ -75,7 +75,7 @@ A ticket restarted within the second of its last launch keeps its order.
 
 ## Phases
 
-- [ ] Phase 1 — the order: `crates/greenlift-programme/src/programme/launch/record.rs`,
+- [x] Phase 1 — the order: `crates/greenlift-programme/src/programme/launch/record.rs`,
   `crates/greenlift-programme/src/programme/worktree_budget.rs`,
   `crates/greenlift-programme/src/programme/herdr/reap.rs`,
   `crates/greenlift/src/cli/programme/launch.rs`; every test that builds a
@@ -85,7 +85,7 @@ A ticket restarted within the second of its last launch keeps its order.
   first of equal seconds, so the other ids pass today); a record with no milliseconds
   sorts first. A test of `programme launch` reads the record left on disk after the pid
   write: `launched_at_ms` is set and `launched_at_ms.div_euclid(1000) == launched_at`.
-- [ ] Phase 2 — the tests: `shell_script` in
+- [x] Phase 2 — the tests: `shell_script` in
   `crates/greenlift-core/src/test_support.rs`, used by the `gh` shims of
   `crates/greenlift/src/cli/programme/ci_gh.rs`,
   `crates/greenlift/src/cli/programme/waits.rs`,
@@ -100,7 +100,7 @@ A ticket restarted within the second of its last launch keeps its order.
   `wait_for_results` counts only exit files with text: the launcher creates them
   empty, so today it waits for nothing. Its bound now takes effect, so it goes from 20 s
   to 60 s, the bound of the fake's own waits.
-- [ ] Phase 3 — `changes/newest-launch-within-one-second.md`.
+- [x] Phase 3 — `changes/newest-launch-within-one-second.md`.
 
 ## Verification
 
@@ -120,6 +120,41 @@ A ticket restarted within the second of its last launch keeps its order.
   older greenlift reads the seconds, and the board and `--json` print them.
 - 2026-12-31: not the record file's mtime: the launcher rewrites the file with the
   pid and each heartbeat.
+
+## Results
+
+macOS, before the rebase onto 2026-12-31's main unless said; Linux: podman, `rust` image,
+3 to 6 busy loops.
+
+- Salvage test with `launched_at` rounded down: 9 of 10 red before the fix, 10 of 10 green after.
+- The three order tests and the launch-record test: green. Their red was not run: only the
+  salvage mutation shows the old order failing.
+- `programme_drive`: 126 of 126 (620 s, slowest suite). `greenlift-core` lib 238,
+  `greenlift-programme` lib 991, `programme_capacity` 30, `programme_watch` 39, `slots_once` 13:
+  all green. After the rebase: `--bin greenlift` 792, `programme_launch` 52, green.
+- Held-handle test on Linux: "Text file busy" without the priming, green with it;
+  `test_support` 6 of 6 there.
+- `ci_gh` tests on Linux, 200 runs each: base 8 failed (6 "Text file busy"), branch 0.
+- Salvage test on Linux under load, unmutated: 0 of 50 failed.
+
+## Handoff
+
+2026-12-31, held: the relais run that wrote the change, run-663e5bfb8e249-3568, ended
+`budget_exhausted` (its wall time passed while the full suite ran; no check had failed), and
+a drive session may not close a ticket on a run that was not accepted. Its candidate is
+committed here by hand, with two fixes: a doubled doc comment, and
+`no_child_starts_after_a_signal_...` waiting for the log's line, not the file.
+
+Not done, in order:
+1. an accepted verdict: `kind: verify` on candidate run-663e5bfb8e249-3568 is stale since the
+   rebase, so verify this branch's head;
+2. F4b: implementation-review, and backend, lang:rust and unix profiles;
+3. Codex's carried finding: measure the `wait_for_results` bound over five loaded runs
+   (it is 60 s, unmeasured);
+4. the ticket's Resolution, the PR, the merge, and a green `test (ubuntu-latest)` on main.
+
+The rebase took in dc4eceda51, which split `launch::run` into `start` and `follow`: its call of
+`start` had to change from seconds to milliseconds by hand (both are `i64`).
 
 ## Full reviews (reference)
 
