@@ -2941,8 +2941,8 @@ pub mod interrupt {
     /// How many `SIGINT` and `SIGTERM` [`defer`]'s handlers recorded since it
     /// was called.
     static COUNT: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
-    /// How many [`reading`] guards are alive: a second signal then ends the
-    /// read at once instead of this process.
+    /// How many [`reading`] guards are alive: a second signal is then only
+    /// recorded, and does not end this process.
     static READS: AtomicU32 = AtomicU32::new(0);
 
     /// Which signal asked the command to stop.
@@ -2956,10 +2956,10 @@ pub mod interrupt {
 
     /// Records `SIGINT` and `SIGTERM` from now on instead of dying of them. A
     /// second signal of the same kind kills this process as usual unless a
-    /// [`reading`] guard is alive: then it is only recorded, and the read ends
-    /// its child at once ([`second_asked`]), so a child step in its own process
-    /// group, which a signal does not reach, never outlives it. A signal the
-    /// process inherited as ignored
+    /// [`reading`] guard is alive: then it is only recorded, and the guard's
+    /// holder ends its child (at once on [`second_asked`], or already on
+    /// [`flag`]), so a child step in its own process group, which a signal does
+    /// not reach, never outlives it. A signal the process inherited as ignored
     /// stays ignored. Calling it again does nothing. On a platform without
     /// signals it does nothing, and [`pending`] stays `None`.
     pub fn defer() -> io::Result<()> {
@@ -2988,8 +2988,9 @@ pub mod interrupt {
         COUNT.iter().any(|seen| seen.load(Ordering::SeqCst) >= 2)
     }
 
-    /// Held while a read, or a git of a programme load, supervises a child: a second signal then does not
-    /// kill this process, which must first kill the child's group.
+    /// Held while a read, or a git of a programme load, supervises a child: a
+    /// second signal then does not kill this process, which must first kill the
+    /// child (a read's whole group, a load fetch's git alone).
     #[must_use]
     pub fn reading() -> Reading {
         READS.fetch_add(1, Ordering::SeqCst);

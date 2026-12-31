@@ -56,7 +56,7 @@ A person or supervisor who signals a drive twice while the programme load runs
   by `PIPE_DRAIN_GRACE` (5 s) each for stdout, stderr and stdin in turn: up to
   10 s (15 s with input), during which further Ctrl-C does nothing.
 - `stranded`'s first-signal line no longer promises that a repeat always quits:
-  `greenlift: stranded: stopping after this step; repeat quits unless git is ending`.
+  `greenlift: stranded: stopping after this step; repeat quits, stopping git first`.
 
 ## Phases
 - [ ] Phase 1: hold `interrupt::reading()` around each load `git`, cut the fetch

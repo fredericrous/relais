@@ -226,7 +226,7 @@ fn say_at_first_signal() {
             std::thread::sleep(std::time::Duration::from_millis(200));
         }
         eprintln!(
-            "greenlift: stranded: stopping after this step; repeat quits unless git is ending"
+            "greenlift: stranded: stopping after this step; repeat quits, stopping git first"
         );
     });
 }

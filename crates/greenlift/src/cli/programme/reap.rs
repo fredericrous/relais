@@ -257,7 +257,7 @@ fn acknowledge_signal() {
         while interrupt::pending().is_none() {
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
-        say("greenlift: reap: stopping after the step under way; a repeat kills unless git is ending");
+        say("greenlift: reap: stopping after the step under way; repeat quits, git first");
     });
 }
 

@@ -4903,6 +4903,7 @@ fn a_second_ctrl_c_during_the_load_s_fetch_leaves_no_git() {
         },
     );
     assert_eq!(status.code(), Some(130), "{status:?}: {seen:?}");
+    eprintln!("from the second Ctrl-C to the exit: {took:?}");
     assert!(took < Duration::from_millis(1500), "{took:?}: {seen:?}");
 }
 
