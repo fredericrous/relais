@@ -331,11 +331,12 @@ mod tests {
             "{message}"
         );
         assert!(message.contains("kill: Ok(())"), "{message}");
-        let alive = std::process::Command::new("kill")
+        let probe = std::process::Command::new("kill")
             .args(["-0", &pid.to_string()])
             .stderr(std::process::Stdio::null())
-            .status()
+            .spawn()
             .unwrap();
+        let alive = wait_bounded(probe, RUN_DEADLINE, "kill -0");
         assert!(!alive.success(), "sleep {pid} still alive");
     }
 }
