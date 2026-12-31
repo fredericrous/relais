@@ -26,4 +26,4 @@ A test runs each command with stderr a pipe closed by the reader and a note to p
 
 gist: `programme stranded` and `programme reclaim` keep their own exit status when stderr is closed.
 
-Yes. Every stderr line in `reclaim.rs`, `stranded.rs`, `stranded/repository.rs`, the drive's `tell` and `floor_or_default` drops its write error (`ctx::say`, `writeln!` in the programme crate), and `clippy::print_stderr` is denied there. Plan: [stranded and reclaim survive a closed stderr](../../plans/2026-12-31-stranded-reclaim-survive-closed-stderr.md).
+Yes. Every stderr line in `reclaim.rs`, `stranded.rs`, `stranded/repository.rs`, the drive's `tell` and `floor_or_default` drops its write error (`ctx::say`, `programme::say` in the programme crate), and `clippy::print_stderr` is denied there. Plan: [stranded and reclaim survive a closed stderr](../../plans/2026-12-31-stranded-reclaim-survive-closed-stderr.md).
