@@ -23,12 +23,12 @@ use greenlift_programme::programme::launch::{
 };
 use greenlift_routing::router::capture::{redact, PRIVATE_KEY_MARKER};
 
-use super::super::ctx::out_line;
 use super::super::ctx::shared_state;
+use super::super::ctx::{out_line, say};
 
 use super::hold::{
-    hand_over_core, holder_label, node_name, release_claim, release_state, say, short, ClaimSite,
-    Moved, NotMoved,
+    hand_over_core, holder_label, node_name, release_claim, release_state, short, ClaimSite, Moved,
+    NotMoved,
 };
 use super::host_place;
 use super::repos::Brought;
@@ -746,10 +746,15 @@ fn launch(
         None => ClaudeCode::from_environment(),
     };
     if let Some(signal) = deferred.last_read() {
-        target.release(&session_id, RowChange::ClearSession, now_unix());
+        let released = target.release(&session_id, RowChange::ClearSession, now_unix());
         forget_record(&launches, &session_id);
+        let claim = if released {
+            "; the claim was released"
+        } else {
+            ""
+        };
         say(format_args!(
-            "greenlift: {id} not launched: interrupted; no session was started"
+            "greenlift: {id} not launched: interrupted; no session was started{claim}"
         ));
         say(format_args!("next: {} && {}", target.reclaim, target.retry));
         return Ok(super::drive::signal_outcome(signal));
@@ -764,9 +769,13 @@ fn launch(
         Completion::Wait
     };
     let signal = deferred.started();
-    if let Some((outcome, line)) =
-        signals::runs_on(signal, completion, &session_id, &launch.result_file)
-    {
+    if let Some((outcome, line)) = signals::runs_on(
+        signal,
+        completion,
+        &session_id,
+        &launch.result_file,
+        &format!("greenlift programme launches {slug}{}", dir_argument(dir)),
+    ) {
         say(line);
         return Ok(outcome);
     }
@@ -796,7 +805,7 @@ fn catch_up_branches(
         dir: programme.repo_dir.clone(),
     }];
     let mut lines = Vec::new();
-    let mut say = |line: String| {
+    let mut tell = |line: String| {
         say(&line);
         lines.push(line);
     };
@@ -808,7 +817,7 @@ fn catch_up_branches(
                     name,
                 },
             )),
-            Err(error) => say(format!(
+            Err(error) => tell(format!(
                 "{PREFIX} only {own} is caught up: could not read the ticket's repositories: {error}"
             )),
         }
@@ -818,7 +827,7 @@ fn catch_up_branches(
         slug,
         id,
         &|| interrupt::pending().is_some(),
-        &mut |line| super::hold::say(line),
+        &mut |line| say(line),
     );
     lines.extend(caught.changes);
     lines.extend(caught.kept);
@@ -1180,12 +1189,6 @@ fn hand_over(target: &Target<'_>, session_id: &str, now: i64) -> Result<HandOver
         Moved::NotMoved(why) => why,
     };
     Ok(HandOver::Refused(match why {
-        // Said here: `claim_outcome`'s lines panic on a closed stderr.
-        NotMoved::ClaimStore(error @ claim::ClaimError::LockTimeout { .. }) => {
-            say(format_args!("greenlift: {error}"));
-            say(format_args!("next: {}", target.retry));
-            CliOutcome::OperationalFailure
-        }
         NotMoved::ClaimStore(error) => claim_outcome(error, &target.retry)?,
         NotMoved::HeldBy(holder) => target.held_by(&holder),
         NotMoved::Vanished => target.not_claimed(),

@@ -19,6 +19,7 @@
 //! This module is public because the CLI is a separate binary target. It
 //! is greenlift's own: a closed client implements [`SharedState`], never these.
 
+use std::io::Write as _;
 use std::path::PathBuf;
 
 use super::tick::{self, NodeSession, TicketRef};
@@ -190,7 +191,10 @@ fn compensated<E: Into<NodeError>>(local: NodeError, release: Result<(), E>) -> 
 /// failed release is said on stderr, never dropped.
 pub(super) fn give_back<E: std::fmt::Display>(what: &str, release: Result<(), E>) {
     if let Err(e) = release {
-        eprintln!("greenlift: the shared hold on {what} could not be given back: {e}");
+        let _ = writeln!(
+            std::io::stderr(),
+            "greenlift: the shared hold on {what} could not be given back: {e}"
+        ); // stderr closed: a panic would skip the caller's own clean-up
     }
 }
 

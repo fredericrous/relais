@@ -79,7 +79,7 @@ code:
 ### cli:greenlift programme launch
 
 **Trigger.** A driver starts a ticket it claimed as an independent session and waits for its report.
-**Outcome.** The ticket's claim passes to a new session working the ticket, and its report line is printed when it ends. A launch refused by the tick names a relais state directory that was not migrated, as `claim` does. A ticket branch this host holds behind origin is brought up to origin's tip first, keeping any old tip of its own in `refs/set-aside/`.
+**Outcome.** The ticket's claim passes to a new session working the ticket, and its report line is printed when it ends. A launch refused by the tick names a relais state directory that was not migrated, as `claim` does. A ticket branch this host holds behind origin is brought up to origin's tip first, keeping any old tip of its own in `refs/set-aside/`. A Ctrl-C or SIGTERM before the session starts is said at once, ends the launch after the current step with exit 130 or 143, and releases the claim.
 
 ### cli:greenlift programme launches
 
@@ -223,6 +223,8 @@ code:
 - A cleared session's claims are handed off or dropped, never left held.
 - A claim of the calling session's own is also recorded in greenbelay's owner store when greenbelay is installed; nothing greenbelay answers changes the claim's exit status.
 - A launched ticket session holds the ticket's claim, and keeps it when the launcher stops waiting.
+- From the claim's move to the session's start, no signal and no repeat of it leaves the claim with a session that never ran; a set-aside under way is finished first.
+- A release of a claim waits for a busy claim lock even with a signal pending.
 - The launch brief tells a ticket session that, when the ticket changes code or config, the first commit is the plan `docs/plans/<date>-<slug>.md` with the ticket's filled `ticket: <repo>:<slug>/<id>` key in its front matter, and that the push guards recognise the ticket only by it; the brief test `the_brief_names_the_ticket_both_sessions_and_the_last_line` asserts that sentence and that no key is left unfilled.
 - A waited-on session's report is printed with its exit status once the status is written, for a bounded time; a report left without a status, because the session ended without one or still ran at the bound, is said to be unchecked; a session with no detaching shell to write a status (a remote session, a non-Unix host) is not waited on and nothing is said for it.
 - A waiting `greenlift programme launch` records the session's last tool call as the launch record's `heartbeat` (`tool`, `at`) whenever it changes and prints `greenlift: still running: …[; last: <tool>, <m> min ago]` on stderr; `greenlift programme launches` reads the heartbeat live from the transcript for a detached session, and from the record for a pod actor.

@@ -11,9 +11,9 @@ use greenlift_core::procs::interrupt::{self, Interrupt};
 use greenlift_programme::programme::launch::catch_up::{REPEAT, STOPPING};
 
 use super::super::drive::signal_outcome;
-use super::super::hold::say;
 use super::super::CliOutcome;
 use super::Completion;
+use crate::cli::ctx::say;
 
 /// How often the watcher looks for the first signal.
 const WATCH_POLL: Duration = Duration::from_millis(50);
@@ -83,8 +83,7 @@ impl Deferral {
 impl Drop for Deferral {
     fn drop(&mut self) {
         self.end_watcher();
-        // For a caller that goes on in this process; nothing to do on failure.
-        let _ = interrupt::stop_deferring();
+        let _ = interrupt::stop_deferring(); // on failure a repeat still ends the process
     }
 }
 
@@ -95,13 +94,14 @@ pub(super) fn refusal_outcome(refused: CliOutcome, signal: Option<Interrupt>) ->
 }
 
 /// How a launch ends for a signal seen after its session started, with the
-/// line to say; `None` when the launch goes on as usual, as a detached one
+/// lines to say, the last one the `launches` command that shows it; `None` when the launch goes on as usual, as a detached one
 /// does: it is over anyway.
 pub(super) fn runs_on(
     signal: Option<Interrupt>,
     completion: Completion,
     session: &str,
-    result: &Path,
+    result_file: &Path,
+    launches: &str,
 ) -> Option<(CliOutcome, String)> {
     let signal = signal?;
     match completion {
@@ -109,8 +109,8 @@ pub(super) fn runs_on(
         Completion::Wait => Some((
             signal_outcome(signal),
             format!(
-                "greenlift: interrupted; session {session} runs on, its result in {}",
-                result.display()
+                "greenlift: interrupted; session {session} runs on, its result in {}\nnext: {launches}",
+                result_file.display()
             ),
         )),
     }
@@ -122,8 +122,16 @@ mod tests {
 
     #[test]
     fn a_signal_after_the_start_ends_only_a_waiting_launch() {
-        let result = Path::new("/state/r.json");
-        let after = |signal, completion| runs_on(signal, completion, "s1", result);
+        let result_file = Path::new("/state/r.json");
+        let after = |signal, completion| {
+            runs_on(
+                signal,
+                completion,
+                "s1",
+                result_file,
+                "greenlift programme launches p",
+            )
+        };
         for (signal, outcome) in [
             (Interrupt::Int, CliOutcome::Sigint),
             (Interrupt::Term, CliOutcome::Sigterm),
@@ -132,7 +140,8 @@ mod tests {
             assert_eq!(ended, outcome);
             assert_eq!(
                 line,
-                "greenlift: interrupted; session s1 runs on, its result in /state/r.json"
+                "greenlift: interrupted; session s1 runs on, its result in /state/r.json\n\
+                 next: greenlift programme launches p"
             );
             assert_eq!(after(Some(signal), Completion::Detach), None);
         }

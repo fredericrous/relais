@@ -76,11 +76,12 @@ and the deferral, a window that holds a call to greenbelay
   step or in greenbelay:
 
   ```
-  greenlift: catch-up: stopping after the current step
-  greenlift: catch-up: a second Ctrl-C does not cut it; the claim is released
+  greenlift: catch-up: stopping after the current step, then releasing any claim taken
+  greenlift: catch-up: another Ctrl-C is not needed
   ```
 
-- No further repository is caught up once a signal is pending, as today.
+- No move of a branch is begun and no further repository is caught up once a
+  signal is pending; a set-aside under way is finished.
 - Just before it starts the session the launch reads `pending()`, with the
   deferral still in force. With a signal pending it releases the claim, removes
   the launch record, prints
@@ -107,7 +108,7 @@ and the deferral, a window that holds a call to greenbelay
 
 ## Phases
 
-- [ ] Phase 1: the deferral, the hint and the release, with their tests:
+- [x] Phase 1: the deferral, the hint and the release, with their tests:
   `crates/greenlift/src/cli/programme/launch.rs`,
   `crates/greenlift/src/cli/programme/launch/signals.rs`,
   `crates/greenlift/src/cli/programme/hold.rs`,
@@ -142,7 +143,13 @@ Then `cargo test -p greenlift --test programme_launch` and the
 
 - 2026-12-31: a second signal waits for the git step instead of leaving it:
   a step left behind loses its output pipes and may move the branch after the
-  claim is free. decided-by: agent (ADR-0080)
+  claim is free. decided-by: agent (ADR-0080). This is a chosen exception to
+  `cli.signals.ctrl-c-exits` (a second Ctrl-C skips the clean-up): the clean-up
+  is bounded (60 s a git command, 20 s for a busy lock), and the first signal
+  says a repeat is not needed.
+- 2026-12-31: a set-aside under way is finished after a signal, against
+  Codex's second finding: stopped between its commands, it leaves a worktree
+  detached that the retry never names. decided-by: agent (ADR-0080)
 - 2026-12-31: relais run-663e38b91f4b6-ec62 ended `budget_exhausted` (its
   2700 s of verification ran out in the plugin tests), so it accepted nothing.
   Its candidate is the code commit, with the closed-stderr test tightened, one
@@ -150,16 +157,25 @@ Then `cargo test -p greenlift --test programme_launch` and the
 
 ## Observed
 
-The session's own checks on macOS, not the run's:
+The session's own checks on macOS, not the relais run's, on the tree rebased
+onto 5f27bcf449 with the review fixes:
 
-- `programme_launch`: 52 passed. Catch-up and claim unit tests: 123 passed.
-  Launch, hold and drive-start unit tests: 53 passed. Clippy on both crates:
-  exit 0.
-- On the old sources, 6 of the 7 new subprocess tests fail. The seventh, a
-  signal while the session starts, passes there too, as the plan expects.
+| check | observed |
+|---|---|
+| one signal in a held step | hint read while the hook held; exit 143, no claim, record or session |
+| a second signal | launch alive 1 s later; same end |
+| one signal while greenbelay is held | hint read with greenbelay alive; exit 143, branch untouched |
+| a claim lock kept busy | the release said it waits, then exit 143, no claim |
+| stderr closed, greenbelay failing | exit 143, no claim |
+| one signal in a held set-aside | the set-aside finished: branch at origin's tip, old tip kept, files there; exit 143 |
+| one signal while the session starts | the session holds the claim |
+| the drive over the hint lines | neither relayed nor taken as the reason |
+| on the old sources | 6 of the 7 new subprocess tests fail; the session-start one passes, as planned |
+
+- `programme_launch` whole: 52 passed; its signal tests 10 runs of 10. Clippy on
+  the workspace: exit 0. Claim, catch-up, launch and hold unit tests pass.
 - At a pseudo-terminal, two typed `^C` 1 s apart while a hook held the merge:
-  the hint came at once, the launch ended with the step, exit 130, no session,
-  and the ticket could be claimed again.
+  the hint came at once, exit 130, no session, the ticket claimable again.
 - Not run: the workspace test suite to its end, `make lint-windows`, Linux.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=88ac2cae1ef7 -->

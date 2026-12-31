@@ -25,8 +25,8 @@ pub const READING: &str = "greenlift: catch-up: reading origin";
 /// What a launch says on the first deferred signal; neither line is a change
 /// to a branch.
 pub const STOPPING: &str =
-    "greenlift: catch-up: stopping after the current step, then releasing the claim";
-pub const REPEAT: &str = "greenlift: catch-up: another Ctrl-C will not end it sooner";
+    "greenlift: catch-up: stopping after the current step, then releasing any claim taken";
+pub const REPEAT: &str = "greenlift: catch-up: another Ctrl-C is not needed";
 
 /// How long every repository's reads of origin may take together.
 const NETWORK_LIMIT: Duration = Duration::from_secs(60);
@@ -59,9 +59,9 @@ pub struct CatchUp {
 }
 
 /// Brings the ticket's branch up to date in each of `repositories` that has
-/// one. `say` gets each line as it happens; `stop` is asked between git
-/// commands: once true, nothing more is written and no further repository is
-/// visited.
+/// one. `say` gets each line as it happens; `stop` is asked before anything
+/// is written: once true, no move is begun and no further repository is
+/// visited, but a move under way is finished.
 pub fn catch_up(
     repositories: &[Repository],
     slug: &str,
@@ -378,7 +378,9 @@ impl<'a> Ticket<'a> {
     }
 
     /// Keeps `old` in a ref, detaches each holder and moves the branch. In
-    /// that order, so any prefix of the steps loses nothing.
+    /// that order, so any prefix of the steps loses nothing. Once begun it is
+    /// finished whatever signal comes: a retry would not say which worktree a
+    /// half-done one left detached.
     fn set_aside(
         &self,
         old: &str,
@@ -386,19 +388,15 @@ impl<'a> Ticket<'a> {
         holders: &[Holder],
         stop: &dyn Fn() -> bool,
     ) -> Vec<String> {
+        if stop() {
+            return Vec::new();
+        }
         let kept = format!("{}/{}", self.aside, short(old));
         if let Err(why) = local(self.dir, &["update-ref", &kept, old]) {
             return vec![self.not_moved(&why, "")];
         }
         let mut detached = String::new();
-        let stopped = |detached: &str| {
-            let done = format!(" (its tip is also in {kept}){detached}");
-            vec![self.not_moved("interrupted", &done)]
-        };
         for holder in holders {
-            if stop() {
-                return stopped(&detached);
-            }
             // `switch`, never `checkout`: that cancels a merge in progress.
             // A failing `post-checkout` hook fails a switch that did detach.
             let failure = local(&holder.path, &["switch", "-q", "--detach"]).err();
@@ -427,9 +425,6 @@ impl<'a> Ticket<'a> {
                 "; {} is left detached with its files",
                 holder.path.display()
             ));
-        }
-        if stop() {
-            return stopped(&detached);
         }
         if let Err(why) = local(self.dir, &["branch", "-f", &self.branch, target]) {
             return vec![self.not_moved(&why, &format!(" (its tip is also in {kept}){detached}"))];

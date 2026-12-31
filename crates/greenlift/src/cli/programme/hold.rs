@@ -2,7 +2,6 @@
 //! the shared primary's hold moved together. Each takes the state, the store,
 //! the programme and the node name, so a test runs it on a `FakeState`.
 
-use std::io::Write as _;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -14,6 +13,7 @@ use greenlift::shared_state::{
 };
 use greenlift_programme::programme::claim;
 
+use super::super::ctx::say;
 use super::claim_cli::claim_io;
 use super::CliError;
 
@@ -25,12 +25,6 @@ pub(super) struct ClaimSite<'a> {
     pub(super) state: &'a claim::ProgrammeState,
     /// This node's name, as the rows name it.
     pub(super) node: &'a str,
-}
-
-/// One stderr line. Not `eprintln!`, which panics: the Ctrl-C may have ended
-/// the reader of a piped stderr, and the claim is still to be released.
-pub(super) fn say(line: impl std::fmt::Display) {
-    let _ = writeln!(std::io::stderr(), "{line}"); // nobody is left to tell
 }
 
 /// This node's name on the shared state.

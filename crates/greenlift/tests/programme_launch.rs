@@ -1847,9 +1847,9 @@ impl Launching {
 
     fn read_hint(&mut self) {
         self.read_until(
-            "greenlift: catch-up: stopping after the current step, then releasing the claim\n",
+            "greenlift: catch-up: stopping after the current step, then releasing any claim taken\n",
         );
-        self.read_until("greenlift: catch-up: another Ctrl-C will not end it sooner\n");
+        self.read_until("greenlift: catch-up: another Ctrl-C is not needed\n");
     }
 
     fn runs_for(&mut self, time: Duration) -> bool {
@@ -1896,7 +1896,12 @@ fn a_signal_in_a_held_local_step_is_said_at_once_and_releases_the_claim() {
     hold.let_go();
     let (code, said) = launching.end();
     assert_eq!(code, Some(143), "{said}");
-    assert!(said.contains("t2 not launched: interrupted"), "{said}");
+    assert!(
+        said.contains(
+            "t2 not launched: interrupted; no session was started; the claim was released"
+        ),
+        "{said}"
+    );
     assert!(!said.contains("could not read the plans"), "{said}");
     assert_nothing_left(&world);
 }
@@ -2009,9 +2014,9 @@ fn a_signal_with_stderr_closed_still_releases_the_claim() {
 }
 
 #[test]
-fn a_signal_in_a_held_set_aside_detach_leaves_the_branch_unmoved() {
+fn a_signal_in_a_held_set_aside_detach_lets_the_set_aside_finish() {
     let world = World::new("sig-aside");
-    let (tree, old, _pushed) = taken_over(&world);
+    let (tree, old, pushed) = taken_over(&world);
     std::fs::write(tree.join("unsaved"), "work").expect("unsaved");
     world.claim("t2", DRIVER);
     let hold = Hold::in_hook(&world, "post-checkout");
@@ -2023,12 +2028,12 @@ fn a_signal_in_a_held_set_aside_detach_leaves_the_branch_unmoved() {
     let (code, said) = launching.end();
     assert_eq!(code, Some(143), "{said}");
     let kept = format!("refs/set-aside/p/t2/{}", &old[..12]);
-    assert_eq!(tip_of(&world, "prog/p/t2"), old, "{said}");
+    assert_eq!(tip_of(&world, "prog/p/t2"), pushed, "{said}");
     assert_eq!(tip_of(&world, &kept), old);
     assert!(tree.join("unsaved").exists());
     let line = said
         .lines()
-        .find(|line| line.contains("left unmoved"))
+        .find(|line| line.starts_with("greenlift: catch-up: alpha: set aside"))
         .unwrap_or_else(|| panic!("{said}"));
     assert!(line.contains(&kept), "{line}");
     assert!(line.contains("left detached with its files"), "{line}");

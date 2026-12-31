@@ -414,6 +414,13 @@ pub(crate) fn print_document<T: serde::Serialize>(document: &T) -> Result<(), Cl
     )
 }
 
+/// One stderr line. Not `eprintln!`, which panics: the Ctrl-C may have ended
+/// the reader of a piped stderr, and the claim is still to be released.
+pub(crate) fn say(line: impl std::fmt::Display) {
+    use std::io::Write as _;
+    let _ = writeln!(std::io::stderr(), "{line}"); // nobody is left to tell
+}
+
 /// The one stdout rule of the CLI's documents and objects: `text` and a
 /// newline, flushed. A closed pipe (`BrokenPipe`, from the write or the
 /// flush) is `Ok`: the reader left, and the exit code still says what the
