@@ -16,26 +16,28 @@ code:
 ### first-stop-signal
 
 **Trigger.** A person or a supervisor sends SIGINT or SIGTERM to a command that finishes its current step before it stops.
-**Outcome.** The command does not die of the signal: it stops after its current step, and a git read it is waiting on is ended.
+**Outcome.** The command does not die of the signal: it stops after its current step, and a child that watches the signal is ended.
 
 ### second-stop-signal-during-a-git-read
 
-**Trigger.** The same signal comes again while a cancelled git read has not ended yet.
+**Trigger.** The same signal comes again while a cancelled guarded read has not ended yet.
 **Outcome.** The read's whole process group is killed at once, and the command lives on to stop.
 
 ### second-stop-signal-with-no-git-read
 
-**Trigger.** The same signal comes again while no git read is supervised and no launch is under way.
+**Trigger.** The same signal comes again while no guarded read is supervised and no launch is under way.
 **Outcome.** The process ends by that signal.
 
 ## Rules
 
 - The first SIGINT or SIGTERM does not end a command that defers signals; a command that stops for it exits 130 (SIGINT) or 143 (SIGTERM).
-- A cancelled git read's process group gets SIGTERM first, and what still runs 1 s later is killed.
-- A step that watches the signal and is not a git read gets no SIGTERM and no grace: it is killed at once.
-- A second signal of the same kind during a git read kills the read's group without waiting out the 1 s.
-- A second signal of the same kind with no git read supervised and no launch under way ends the process by that signal.
-- From a launch's record to its session's start, a repeated signal does not end the process, git read or not.
+- A guarded read is one of the reap's reads or a launch's catch-up calls to the remote: its process group gets SIGTERM first, and what still runs 1 s later is killed.
+- The programme load's fetch gets SIGTERM, sent to `git` alone, and is killed if it still runs 2 s later.
+- Every other child that watches the signal, the programme load's other `git` calls included, gets no SIGTERM and no grace: it is killed at once.
+- A child that does not watch the signal is not ended by it.
+- A second signal of the same kind during a guarded read kills the read's group without waiting out the 1 s.
+- A second signal of the same kind with no guarded read supervised and no launch under way ends the process by that signal, even while the load's fetch or another `git` call runs.
+- From a launch's record to its session's start, a repeated signal does not end the process, guarded read or not.
 - One SIGINT and one SIGTERM are two first signals, not a repeat.
 - A signal the process inherited as ignored stays ignored.
 - On a platform without Unix signals nothing is deferred.
