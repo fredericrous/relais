@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/viral-tavern-a-long-single-error-line-pushes-its-reason-out-o
 repos: [relais]
 adrs: []
@@ -81,7 +81,7 @@ loses the reason.
 
 ## Phases
 
-- [ ] Phase 1: `claude-plugin/hooks/lease-fence.ts`,
+- [x] Phase 1: `claude-plugin/hooks/lease-fence.ts`,
   `claude-plugin/tests/lease-fence.test.ts`, `docs/cli.md`, the release note.
 
 ## Decision log
@@ -89,6 +89,11 @@ loses the reason.
 - 2026-12-31: written by the ticket session; the programme's approval covers it.
 - 2026-12-31: the cut must keep the reason, by shortening the known directory
   rather than moving the cut. decided-by: agent (ADR-0080).
+
+- 2026-12-31: a `cwd` of 5 characters or fewer is left alone (the mark would not
+  be shorter), which covers `/` (Codex's plan finding).
+- 2026-12-31: git's exit reads `exit 128`, not `exited 128` as the input below
+  words it; the new fixture uses the binary's wording.
 
 ## Verification
 
@@ -99,5 +104,16 @@ loses the reason.
   then the lines `To add an exception for this directory, call:` and
   `git config --global --add safe.directory D` → expected `detected dubious ownership` in
   the logged line, with and without the hint lines.
+- Observed, tests: `make plugin` → 682 pass, 0 fail. The same suite against the
+  old hook → 679 pass, 3 fail: the three new cases.
+- Observed, input, with git's hint: `… git failed in <cwd>: exit 128: fatal: detected dubious ownership in repository a… /Users/fredericrous/Developer/Perso/relais-wt-viral-tavern; …`;
+  first line only: `… fatal: detected dubious ownership in repository at '<cwd>'; …`.
+  git's stderr was measured with `GIT_TEST_ASSUME_DIFFERENT_OWNER=1`; no real
+  `greenlift` run reaches this read on this host, as in rapid-walrus.
+
+## Outcome
+
+Shipped in one phase. The cap and its split are unchanged; a long path still
+shortens git's `safe.directory` command in the line.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:typescript,tui,unix body-sha=2f37659f11dd -->
