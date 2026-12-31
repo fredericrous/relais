@@ -43,7 +43,7 @@ claim. The test is the flake.
 
 ## Phases
 
-- [ ] Phase 1 — t3 records a dead pid, and the ticket's Resolution:
+- [x] Phase 1 — t3 records a dead pid, and the ticket's Resolution:
   `crates/greenlift/src/cli/programme/drive.rs`,
   `docs/programmes/follow-ups/murky-quill-repair-red-main-test-macos-15-intel-since-f39cee.md`
 
@@ -80,6 +80,26 @@ claim. The test is the flake.
 ## Code review
 
 - relais: lang:rust (the others left out: a test-only fixture change, no behaviour, output or contract)
+
+## Implementation review
+
+- implementation-review: approve-with-changes, 2 low, both fixed: Phase 1
+  ticked, observed results recorded below.
+- code-review lang:rust: approve-with-changes, 1 low, fixed: the comment
+  names `procs::same_process` and says why each platform reads the pid dead.
+
+## Outcome
+
+Observed before the push, on the rebased tree:
+
+- Old test, `pgrep` stub exiting 3 once then 1: fails at the `typed ==
+  printed` assertion with t3 `Running` against `Ended`, "gone before the
+  session started", as on CI.
+- New test, the same stub: passes, and a logging stub records 0 `pgrep`
+  calls. With a stub that always exits 3: passes. With the real `pgrep`:
+  passes.
+- `cargo fmt --check` and `cargo clippy -p greenlift --tests -- -D warnings`:
+  clean. The pre-commit gates passed on both commits.
 
 ## Full reviews (reference)
 

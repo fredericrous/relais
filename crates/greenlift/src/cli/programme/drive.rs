@@ -5572,8 +5572,9 @@ mod tests {
         let reads = in_process(&root, static_gate());
         claim_t1(&reads);
         // A running launch of t2, and a cluster launch of t3 whose process is
-        // gone. t3 records a pid no process can hold (`procs::alive` refuses
-        // it on every platform): a record with no pid is judged by `pgrep -f`,
+        // gone. t3 records a pid no process holds (`procs::same_process` reads
+        // it as not running: it fits no Unix `pid_t`, and Windows has no such
+        // process): a record with no pid is judged by `pgrep -f`,
         // and a `pgrep` past its budget reads as running, so the two reads
         // below could disagree on a loaded runner.
         let gone = u32::MAX - 7;
