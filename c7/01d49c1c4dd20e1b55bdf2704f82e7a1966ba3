@@ -1,0 +1,16 @@
+greengate-provenance-v1
+commit c701d49c1c4dd20e1b55bdf2704f82e7a1966ba3
+tree 8731dc6adaa7e57476c718bcc5f1188c0294533a
+canon dcc209b6b90bdf44d1a1b71598dd6e2631182dce
+patch 7ff3180b3a6db772d3a28e0569613d103c2c1a9d
+plan docs/plans/2026-12-31-tidy-launch-signal-deferral.md 1ebef3abf4983dffeeef0f9ffad0bdca07ba203c0c6346654eb46b28838d13a3
+review reviewed 969db93e52f4fa438c023e5472e3c351f84290ae5974274249956edd520bcf2a
+preview not-required
+producer greenbelay 6.40.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAL/DTFhyJCUaQWskUVuK58YpbFg/5V4/ThvQKC1Rf/U
+vus2UZRJ+6fV8OYpsFLymAhfcs0nDyww2l0B1m8sELAA==
+-----END SSH SIGNATURE-----
