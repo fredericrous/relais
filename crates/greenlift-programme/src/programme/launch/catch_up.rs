@@ -25,7 +25,7 @@ pub const READING: &str = "greenlift: catch-up: reading origin";
 /// What a launch says on the first deferred signal; neither line is a change
 /// to a branch.
 pub const STOPPING: &str =
-    "greenlift: catch-up: stopping after the current step, then releasing any claim taken";
+    "greenlift: catch-up: stopping after this step, then releasing any claim taken";
 pub const REPEAT: &str = "greenlift: catch-up: another Ctrl-C is not needed";
 
 /// How long every repository's reads of origin may take together.

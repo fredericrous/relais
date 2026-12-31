@@ -94,8 +94,8 @@ pub(super) fn refusal_outcome(refused: CliOutcome, signal: Option<Interrupt>) ->
 }
 
 /// How a launch ends for a signal seen after its session started, with the
-/// lines to say, the last one the `launches` command that shows it; `None` when the launch goes on as usual, as a detached one
-/// does: it is over anyway.
+/// lines to say, the last one the `launches` command that shows it. `None`
+/// when the launch goes on as usual, as a detached one does: it is over anyway.
 pub(super) fn runs_on(
     signal: Option<Interrupt>,
     completion: Completion,

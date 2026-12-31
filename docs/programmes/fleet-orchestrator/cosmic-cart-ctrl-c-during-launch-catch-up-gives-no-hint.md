@@ -27,9 +27,13 @@ with a test that fails without the change.
 
 ## Handoff
 
-2026-12-31, held: the code is committed on this branch and its tests pass, but
-relais run-663e38b91f4b6-ec62 ended `budget_exhausted` in verification. Next:
-continue in the worktree `relais-wt-cosmic-cart`; verify the branch (a relais
-`verify` run, or the checks the plan's Observed lists as not run); run the
-implementation review with the backend, lang:rust, unix and tui profiles; write
-the Resolution, close the ticket and land. Nothing needs redesign.
+2026-12-31, held: the code is done and reviewed on this branch (the reviews are
+in the plan's Implementation review), but relais run-663e38b91f4b6-ec62 ended
+`budget_exhausted` in verification, so no run accepted it. Next, in the worktree
+`relais-wt-cosmic-cart`: verify the branch (a relais `verify` run, or the checks
+the plan's Observed lists as not run), write the Resolution, close the ticket,
+land and merge. Nothing needs redesign.
+
+Leftover to file: a launch whose claim release fails still deletes its launch
+record (`crates/greenlift/src/cli/programme/launch.rs`, after `last_read`), so
+the claim stays with a session that has none. It was so before this change.

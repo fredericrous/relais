@@ -1847,7 +1847,7 @@ impl Launching {
 
     fn read_hint(&mut self) {
         self.read_until(
-            "greenlift: catch-up: stopping after the current step, then releasing any claim taken\n",
+            "greenlift: catch-up: stopping after this step, then releasing any claim taken\n",
         );
         self.read_until("greenlift: catch-up: another Ctrl-C is not needed\n");
     }
@@ -1897,9 +1897,7 @@ fn a_signal_in_a_held_local_step_is_said_at_once_and_releases_the_claim() {
     let (code, said) = launching.end();
     assert_eq!(code, Some(143), "{said}");
     assert!(
-        said.contains(
-            "t2 not launched: interrupted; no session was started; the claim was released"
-        ),
+        said.contains("t2 not launched: interrupted; no session was started; claim released"),
         "{said}"
     );
     assert!(!said.contains("could not read the plans"), "{said}");

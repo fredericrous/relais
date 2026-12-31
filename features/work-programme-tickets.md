@@ -79,7 +79,7 @@ code:
 ### cli:greenlift programme launch
 
 **Trigger.** A driver starts a ticket it claimed as an independent session and waits for its report.
-**Outcome.** The ticket's claim passes to a new session working the ticket, and its report line is printed when it ends. A launch refused by the tick names a relais state directory that was not migrated, as `claim` does. A ticket branch this host holds behind origin is brought up to origin's tip first, keeping any old tip of its own in `refs/set-aside/`. A Ctrl-C or SIGTERM before the session starts is said at once, ends the launch after the current step with exit 130 or 143, and releases the claim.
+**Outcome.** The ticket's claim passes to a new session working the ticket, and its report line is printed when it ends. A launch refused by the tick names a relais state directory that was not migrated, as `claim` does. A ticket branch this host holds behind origin is brought up to origin's tip first, keeping any old tip of its own in `refs/set-aside/`. A Ctrl-C or SIGTERM after the claim moves and before the session starts is said at once, ends the launch after the current step with exit 130 or 143, and releases the claim.
 
 ### cli:greenlift programme launches
 

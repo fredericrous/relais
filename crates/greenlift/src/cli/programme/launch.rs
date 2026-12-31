@@ -748,11 +748,7 @@ fn launch(
     if let Some(signal) = deferred.last_read() {
         let released = target.release(&session_id, RowChange::ClearSession, now_unix());
         forget_record(&launches, &session_id);
-        let claim = if released {
-            "; the claim was released"
-        } else {
-            ""
-        };
+        let claim = if released { "; claim released" } else { "" };
         say(format_args!(
             "greenlift: {id} not launched: interrupted; no session was started{claim}"
         ));
@@ -791,7 +787,7 @@ fn launch(
 
 /// Brings this host's ticket branches up to origin's (the plan's catch-up):
 /// the lines the brief tells the session. A git failure is one of those lines,
-/// never an error. A deferred signal stops it between git commands.
+/// never an error. A deferred signal lets no further move begin.
 fn catch_up_branches(
     gate: &greenlift_programme::programme::gitgate::Gate,
     programme: &greenlift_programme::programme::load::Programme,

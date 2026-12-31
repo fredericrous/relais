@@ -76,7 +76,7 @@ and the deferral, a window that holds a call to greenbelay
   step or in greenbelay:
 
   ```
-  greenlift: catch-up: stopping after the current step, then releasing any claim taken
+  greenlift: catch-up: stopping after this step, then releasing any claim taken
   greenlift: catch-up: another Ctrl-C is not needed
   ```
 
@@ -85,15 +85,16 @@ and the deferral, a window that holds a call to greenbelay
 - Just before it starts the session the launch reads `pending()`, with the
   deferral still in force. With a signal pending it releases the claim, removes
   the launch record, prints
-  `<id> not launched: interrupted; no session was started` and the `next:`
-  line, and exits 130 or 143. The hand-over's own refusal with a signal
+  `<id> not launched: interrupted; no session was started; claim released`
+  and the `next:` line, and exits 130 or 143. The hand-over's own refusal with a signal
   pending is said as today and exits 130 or 143 too; its failure keeps its
   error and exit code.
 - The usual effect comes back only once the session is started and its record
   written: from there the claim is the session's and there is nothing to
   release, so no clean-up ever runs with the default handlers. A signal that
   came while the session was being started ends a waiting launch with 130 or
-  143 and one line saying that the session runs on; a `--detach` launch
+  143 and one line saying that the session runs on, then a `next:` line with
+  the `programme launches` command; a `--detach` launch
   prints its `started` line and exits 0, as it is over anyway. A session that
   could not be started has its claim released under the deferral.
 - A release (`release_core`) waits for a busy claim lock as if no signal were
@@ -177,5 +178,13 @@ onto 5f27bcf449 with the review fixes:
 - At a pseudo-terminal, two typed `^C` 1 s apart while a hook held the merge:
   the hint came at once, exit 130, no session, the ticket claimable again.
 - Not run: the workspace test suite to its end, `make lint-windows`, Linux.
+
+## Implementation review
+
+- implementation-review: approve-with-changes, then on the delta; every finding fixed (138k, 100 s; delta 82k, 40 s).
+- backend: approve-with-changes twice; half-done set-aside fixed (116k, 173 s; delta 59k, 59 s).
+- lang:rust, unix: approve on the delta, all findings fixed (90k and 97k; deltas 30k and 38k).
+- tui: approve-with-changes twice; lines cut to 80 columns (63k, 51 s; delta 32k, 24 s).
+- deliberate: a failed release still deletes the record, as before; in the ticket's leftovers.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=88ac2cae1ef7 -->
