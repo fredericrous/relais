@@ -82,4 +82,12 @@ Held: relais `run-663e2dd143632-8dbe` ended `budget_exhausted` (the
 `plugin-test` stamp ran 3686 s on a loaded host). Its candidate is on this
 branch. Left: the PR, the merge and the ticket's Resolution.
 
+## Implementation review
+
+- implementation-review: approve-with-changes, then Delta the same; round 1 fixed. 110k 67 s, 54k 64 s.
+- backend: approve-with-changes twice; give_up thaw fixed; wall-error wording deliberate. 71k, 29k.
+- lang:python: approve-with-changes twice; give_up thaw, thaw_owed test fixed. 70k, 23k.
+- unix: approve-with-changes, then approve; retry wait sliced. 58k, 19k.
+- deliberate, after the Delta: no test pins the 1 s slice; dead `job_thaws = []`; `give_up`'s guarded thaw unlogged above.
+
 <!-- panel: repos=relais adds= reviewers=backend,lang:python,tui,unix body-sha=4ecb5ecb574c -->
