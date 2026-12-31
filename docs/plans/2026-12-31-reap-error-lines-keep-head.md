@@ -86,7 +86,7 @@ The last three are the same defect in the same file; the ticket names only the f
 - backend: approve, no findings. 57k, 41 s.
 - lang:rust: approve, no findings. 50k, 19 s.
 - unix: approve, no findings. 49k, 14 s.
-- Relaunch, on the rebased tree: implementation-review approve-with-changes, both fixed (feature rule extended; plan closed). 107k, 118 s.
+- Relaunch, on the rebased tree: implementation-review approve-with-changes, both fixed (feature rule extended; plan closed). 107k, 118 s. Delta: approve. 41k, 15 s.
 - Relaunch: backend, lang:rust, unix approve, no findings. 60k, 24 s; 51k, 14 s; 53k, 28 s.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=c31c265d3009 -->
