@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/dusty-stag-a-restarted-cutover-job-can-revert-while-a-kille
 repos: [relais]
 adrs: []
@@ -74,20 +74,30 @@ SIGKILL the job, restart at once (the `launchctl kickstart` stand-in). Then the 
 Resolution, `status = "closed"`.
 
 ## Verification
-| Check | Expected |
-|---|---|
-| `overlap` against the unfixed job | `revert_failed` |
-| `overlap` with the fix | lock held at restart, the log shows the wait before `tick loop frozen` |
-| `overlap` with the fix, end state | `reverted`; `~/.local/state/greenlift` holds only what was seeded |
-| `overlap` once on a real launchd job over a scratch home, `launchctl kickstart` | the same |
-| record save fails after the gate starts | the install never runs |
-| `swap` step timeout, a grandchild in its own group | `Failed`, no process of the session left |
-| lock holder outside the recorded session | the revert waits, then kills the holder only |
-| lock free | the revert proceeds and signals nothing |
-| install returned, a descendant still holds the lock | the revert waits for it |
-| `KilledInTheInstall` | `job.run()` returns 1 and the home reads as relais |
-| `signals`, `term`, `swap` scratch cases | pass |
-| `relais programme check` | exit 0 |
+| Check | Expected | Actual |
+|---|---|---|
+| `overlap` against the unfixed job | `revert_failed` | `revert_failed`: the greenlift state "exists again" |
+| `overlap` with the fix | lock held at restart, the log shows the wait before `tick loop frozen` | lock held; wait logged before the freeze (PASS) |
+| `overlap` with the fix, end state | `reverted`; `~/.local/state/greenlift` holds only what was seeded | `reverted`, only the seeded files (PASS) |
+| `overlap` once on a real launchd job over a scratch home, `launchctl kickstart` | the same | `reverted`; lock held at kickstart, free after |
+| record save fails after the gate starts | the install never runs | unit test passes |
+| `swap` step timeout, a grandchild in its own group | `Failed`, no process of the session left | unit test passes |
+| lock holder outside the recorded session | the revert waits, then kills the holder only | unit test passes |
+| lock free | the revert proceeds and signals nothing | unit test passes: holder killed alone |
+| install returned, a descendant still holds the lock | the revert waits for it | unit test passes |
+| `KilledInTheInstall` | `job.run()` returns 1 and the home reads as relais | unit test passes |
+| `signals`, `term`, `swap` scratch cases | pass | PASS, all three, on 785d61d62 |
+| `relais programme check` | exit 0 | exit 0 |
+
+Run on 2026-12-31 on this Mac with relais 0.125.0+fabric.1 and the greenlift 0.129.0 release.
+`scripts/test_greenlift_cutover.py`: 34 tests pass. The `overlap` sleep became a hold that ends
+when the state moves back, or after 45 s: a fixed 90 s sleep outlasted the whole unfixed revert.
+
+## Implementation review
+- implementation: approve-with-changes twice; findings fixed, rows recorded here; 182k, 150 s.
+- backend and unix: approve-with-changes, then approve; all fixed.
+- lang:rust was the wrong seat for Python; its monotonic-clock finding fixed; redeclared lang:python.
+- lang:python: approve-with-changes; 4 low deliberate, left as ticket leftovers (chaining, stdout, loop).
 
 ## Non-goals
 - The `claude` settings write after a restore (ticket wavy-stream).
