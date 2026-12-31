@@ -9,6 +9,7 @@ use super::pass;
 use super::pass::{command, first_line};
 use super::steps::answer_of;
 use super::{alive, CapacityAnswer, Pass, Ran, Started, START_WALL};
+use crate::cli::outcome::{exit_code, CliOutcome};
 use greenlift_core::disk::DiskProbe;
 use greenlift_programme::programme::budget;
 use greenlift_programme::programme::bumps::waits::Waits;
@@ -90,9 +91,19 @@ fn why_failed(ran: &std::io::Result<Ran>) -> String {
 }
 
 /// The launch exits that are a refusal or an interruption, not a failure: no
-/// place, the kill switch or a claim held elsewhere (3), a paused map (8),
-/// interrupted (6), a signal (129, 130, 143), or killed by one (-1).
-const NOT_A_FAILURE: [i32; 7] = [3, 6, 8, 129, 130, 143, -1];
+/// place, the kill switch or a claim held elsewhere (blocked), a paused map
+/// (needs a decision), interrupted, a signal (SIGHUP is 129, a code only unix
+/// names), or killed by one (-1). A launch that crashes on a signal every time
+/// reads -1 too, so it is not counted: `Ran` carries no signal number.
+const NOT_A_FAILURE: [i32; 7] = [
+    exit_code(&CliOutcome::Blocked),
+    exit_code(&CliOutcome::Interrupted),
+    exit_code(&CliOutcome::NeedsDecision),
+    129,
+    exit_code(&CliOutcome::Sigint),
+    exit_code(&CliOutcome::Sigterm),
+    -1,
+];
 
 /// Whether a launch that did not start counts toward the hold cap: one that
 /// could not be run at all does, a refusal or an interruption does not.

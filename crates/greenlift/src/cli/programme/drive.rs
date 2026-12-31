@@ -4816,6 +4816,17 @@ mod tests {
     struct FailsToLaunch {
         launches: Cell<usize>,
         code: Option<i32>,
+        /// A signal arrives once a launch has run.
+        cut: Cell<bool>,
+    }
+
+    thread_local! {
+        /// The signal a [`FailsToLaunch`] sends once its launch ran.
+        static CUT: Cell<bool> = const { Cell::new(false) };
+    }
+
+    fn signalled() -> bool {
+        CUT.with(Cell::get)
     }
 
     impl FailsToLaunch {
@@ -4823,6 +4834,16 @@ mod tests {
             Self {
                 launches: Cell::new(0),
                 code,
+                cut: Cell::new(false),
+            }
+        }
+    }
+
+    impl FailsToLaunch {
+        fn launched(&self) {
+            self.launches.set(self.launches.get() + 1);
+            if self.cut.get() {
+                CUT.with(|signal| signal.set(true));
             }
         }
     }
@@ -4837,7 +4858,7 @@ mod tests {
             };
             let launch = name == "launch";
             if launch {
-                self.launches.set(self.launches.get() + 1);
+                self.launched();
             }
             Ok(Ran {
                 code: if launch { self.code.unwrap_or(1) } else { 0 },
@@ -4852,7 +4873,7 @@ mod tests {
 
         fn run_within(&self, args: &[String], wall: Duration) -> std::io::Result<Ran> {
             if self.code.is_none() && args.get(1).map(String::as_str) == Some("launch") {
-                self.launches.set(self.launches.get() + 1);
+                self.launched();
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::TimedOut,
                     timed_out_text(wall, "still reading", &GroupKill::Killed),
@@ -4862,32 +4883,29 @@ mod tests {
         }
     }
 
-    fn signalled() -> bool {
-        true
-    }
-
     /// Runs `passes` passes whose one ready ticket `t1` fails every launch
-    /// as `greenlift` does, carrying `events.json` from one to the next, the
-    /// passes signalled when `cut`; returns the store and each pass's lines.
+    /// as `greenlift` does, carrying `events.json` from one to the next; when
+    /// `cut`, a signal arrives once the pass's launch has run. Returns the
+    /// store, each pass's lines and the `ticket_bounced` pages.
     fn failing_passes(
         greenlift: &FailsToLaunch,
         passes: usize,
         cut: bool,
-    ) -> (Store, Vec<Vec<String>>) {
+    ) -> (Store, Vec<Vec<String>>, Vec<serde_json::Value>) {
         let state = greenlift_core::test_support::short_temp_dir("failed-launch-cap");
         let mut store = Store::default();
         let mut said = Vec::new();
+        greenlift.cut.set(cut);
         for n in 0..passes {
             let mut report = Report::default();
+            CUT.with(|signal| signal.set(false));
             on_pass(
                 greenlift,
                 PassMode::Live,
                 (state.join("own"), state.to_path_buf()),
                 &mut report,
                 |pass: &mut Pass<'_>| {
-                    if cut {
-                        pass.interrupted = &signalled;
-                    }
+                    pass.interrupted = &signalled;
                     pass.events = std::mem::take(&mut store);
                     pass.store_path = state.join("events.json");
                     pass.pass_session = format!("pass-{n}");
@@ -4905,19 +4923,19 @@ mod tests {
             .expect("the pass runs");
             said.push(report.lines.iter().map(ToString::to_string).collect());
         }
-        let bounced = std::fs::read_to_string(orchestrator::events_path(&state))
+        let pages = std::fs::read_to_string(orchestrator::events_path(&state))
             .unwrap_or_default()
             .lines()
-            .filter(|line| line.contains(r#""kind":"ticket_bounced""#))
-            .count();
-        said.push(vec![format!("ticket_bounced: {bounced}")]);
-        (store, said)
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .filter(|event| event["kind"] == "ticket_bounced")
+            .collect();
+        (store, said, pages)
     }
 
     #[test]
     fn a_launch_that_always_fails_is_tried_hold_cap_times_then_bounced() {
         let greenlift = FailsToLaunch::exiting(Some(1));
-        let (store, said) = failing_passes(&greenlift, drive::HOLD_CAP + 2, false);
+        let (store, said, pages) = failing_passes(&greenlift, drive::HOLD_CAP + 2, false);
         assert_eq!(greenlift.launches.get(), drive::HOLD_CAP, "{said:?}");
         assert!(store.bounced("t1"));
         let reasons: Vec<&str> = store.holds["t1"]
@@ -4928,38 +4946,48 @@ mod tests {
         let bounced = said[drive::HOLD_CAP].join("\n");
         assert!(bounced.contains("t1 bounced (held 3 times)"), "{bounced}");
         assert!(!bounced.contains("failed t1"), "{bounced}");
-        // Paged once, on the pass after the cap, and never again.
-        assert_eq!(
-            said.last().map(Vec::as_slice),
-            Some(&["ticket_bounced: 1".to_string()][..])
-        );
+        // Paged once, on the pass after the cap, naming every failed launch.
+        assert_eq!(pages.len(), 1, "{pages:?}");
+        let holds = pages[0]["holds"].as_array().expect("holds");
+        assert_eq!(holds.len(), drive::HOLD_CAP);
+        assert!(holds
+            .iter()
+            .all(|hold| hold["reason"] == "launch failed: boom"));
+        let rearm = pages[0]["rearm"].as_str().unwrap_or_default();
+        assert!(rearm.contains("rearm p --held --ticket t1"), "{rearm}");
     }
 
     #[test]
     fn the_launch_bound_is_the_hold_cap_and_a_pass_counts_once() {
         // One pass short of the cap, the ticket is still tried.
         let greenlift = FailsToLaunch::exiting(Some(1));
-        let (mut store, _) = failing_passes(&greenlift, drive::HOLD_CAP - 1, false);
+        let (store, _, pages) = failing_passes(&greenlift, drive::HOLD_CAP - 1, false);
         assert_eq!(greenlift.launches.get(), drive::HOLD_CAP - 1);
-        assert!(!store.bounced("t1"));
+        assert!(!store.bounced("t1") && pages.is_empty());
         assert_eq!(store.counted_holds("t1"), drive::HOLD_CAP - 1);
-        // A second failure under the same pass adds no hold.
-        let again = drive::HoldRecord {
-            event: "launch-failed:pass-0".into(),
-            reason: "launch failed: boom".into(),
-            own: false,
-            at: 1,
-            counts: true,
-            salvaged: false,
-        };
-        assert!(!store.record_hold("t1", again));
-        assert_eq!(store.counted_holds("t1"), drive::HOLD_CAP - 1);
+        // Two failures in one pass add one hold.
+        let state = greenlift_core::test_support::short_temp_dir("failed-launch-once");
+        let mut report = Report::default();
+        on_pass(
+            &greenlift,
+            PassMode::Live,
+            (state.join("own"), state.to_path_buf()),
+            &mut report,
+            |pass: &mut Pass<'_>| {
+                pass.store_path = state.join("events.json");
+                pass.note_failed_launch("t1", "boom");
+                pass.note_failed_launch("t1", "boom again");
+                assert_eq!(pass.events.counted_holds("t1"), 1);
+                Ok(())
+            },
+        )
+        .expect("the pass runs");
     }
 
     #[test]
     fn a_timed_out_launch_that_released_its_claim_counts() {
         let greenlift = FailsToLaunch::exiting(None);
-        let (store, said) = failing_passes(&greenlift, 1, false);
+        let (store, said, _) = failing_passes(&greenlift, 1, false);
         assert_eq!(greenlift.launches.get(), 1, "{said:?}");
         let reasons: Vec<&str> = store.holds["t1"]
             .counted()
@@ -4976,7 +5004,7 @@ mod tests {
     fn a_refused_or_interrupted_launch_counts_nothing() {
         for code in [3, 6, 8, 129, 130, 143, -1] {
             let greenlift = FailsToLaunch::exiting(Some(code));
-            let (store, said) = failing_passes(&greenlift, drive::HOLD_CAP + 1, false);
+            let (store, said, _) = failing_passes(&greenlift, drive::HOLD_CAP + 1, false);
             assert_eq!(
                 greenlift.launches.get(),
                 drive::HOLD_CAP + 1,
@@ -4984,10 +5012,18 @@ mod tests {
             );
             assert_eq!(store.counted_holds("t1"), 0, "{code}");
         }
-        // A pass a signal cut counts no failure, whatever its exit.
-        let greenlift = FailsToLaunch::exiting(Some(1));
-        let (store, _) = failing_passes(&greenlift, drive::HOLD_CAP + 1, true);
-        assert_eq!(store.counted_holds("t1"), 0);
+        // A signal that arrives once the launch ran counts no failure, on the
+        // exit path and on the timed-out one.
+        for code in [Some(1), None] {
+            let greenlift = FailsToLaunch::exiting(code);
+            let (store, said, _) = failing_passes(&greenlift, drive::HOLD_CAP + 1, true);
+            assert_eq!(
+                greenlift.launches.get(),
+                drive::HOLD_CAP + 1,
+                "{code:?}: {said:?}"
+            );
+            assert_eq!(store.counted_holds("t1"), 0, "{code:?}");
+        }
     }
 
     /// A greenlift whose every probe a signal cuts; it counts them.

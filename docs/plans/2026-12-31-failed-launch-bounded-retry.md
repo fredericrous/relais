@@ -94,6 +94,12 @@ named constant.
   decided-by: agent (ADR-0080)
 - 2026-12-31 — a salvage restart whose launch fails reaches two counted holds, so
   a judgement run takes over instead of a further try. decided-by: agent (ADR-0080)
+- 2026-12-31 — from the code review: a refusal that exits 1 counts (a busy
+  claim-store lock, a repository in use), and a launch that crashes on a signal
+  every time reads -1 and is not counted, since `Ran` carries no signal number.
+  Accepted: the first is rare while the drive holds the repositories, the
+  second keeps a killed launch uncounted. The exit codes come from
+  `cli::outcome::exit_code`. decided-by: agent (ADR-0080)
 - 2026-12-31 — made by hand, not through a relais run: one helper, two call sites
   and tests inside the drive's own test harness. decided-by: agent (ADR-0080)
 
@@ -102,15 +108,16 @@ named constant.
 - `a_launch_that_always_fails_is_tried_hold_cap_times_then_bounced`: passes with
   a fake whose every launch fails, carrying the store; the launch is tried
   `HOLD_CAP` times, then the ticket leaves ready, and each counted reason names
-  the failed launch. A further pass appends one `ticket_bounced` line with
-  `HOLD_CAP` reasons and the rearm command, and the next appends none. Fails
+  the failed launch. Over `HOLD_CAP + 2` passes one `ticket_bounced` line is
+  appended, its `holds` the `HOLD_CAP` reasons and its `rearm` the command. Fails
   without the change (the launch runs every pass).
 - `the_launch_bound_is_the_hold_cap_and_a_pass_counts_once`: one pass short of
-  `HOLD_CAP` still tries; a second failure under the same pass adds no hold.
+  `HOLD_CAP` still tries; `note_failed_launch` called twice in one pass adds one
+  hold.
 - `a_timed_out_launch_that_released_its_claim_counts`: one counted hold.
 - `a_refused_or_interrupted_launch_counts_nothing`: exits 3, 6, 8, 129, 130,
-  143 and -1, and any failure in a signalled pass, leave no counted hold for
-  more than `HOLD_CAP` passes.
+  143 and -1, and a signal that arrives once the launch ran (exit and timeout
+  paths), leave no counted hold for more than `HOLD_CAP` passes.
 - `cargo test -p greenlift drive`, clippy with `-D warnings`, `cargo fmt --check`.
 
 Observed on 2026-12-31 (macOS):
@@ -118,16 +125,29 @@ Observed on 2026-12-31 (macOS):
 - the four new tests pass; with `note_failed_launch` made a no-op, the first
   three fail (5 launches instead of 3; no hold recorded), and with the
   exclusions removed, `a_refused_or_interrupted_launch_counts_nothing` fails at
-  exit 3 (bounced after 3 passes);
+  exit 3 (bounced after 3 passes); with either `interrupted` guard removed, it
+  fails on the signalled pass of that path;
 - `cargo test -p greenlift --bins -- programme::drive` 324 passed,
   `cargo test -p greenlift-programme --lib -- drive` 79 passed,
   `cargo test -p greenlift --test programme_drive` 126 passed; clippy with
   `-D warnings` and `cargo fmt --all --check` exit 0;
 - Linux and Windows: not run here.
 
+## Implementation review
+
+- implementation-review: approve-with-changes; the signalled-pass test could not
+  fail (fixed: the signal comes after the launch, both paths), the page's
+  content asserted, the feature map updated (99k, 80 s).
+- backend: approve-with-changes; same test fix, `note_failed_launch` tested
+  directly, exit-1 refusals recorded as accepted (92k, 82 s).
+- lang:rust: approve-with-changes; exit codes built from `exit_code` (48k, 38 s).
+- unix: approve-with-changes; lock-timeout and crash-signal limits recorded
+  (57k, 63 s).
+
 ## Outcome
 
-Shipped as planned, with round 1's exclusions.
+Shipped as planned, with round 1's exclusions and the code review's tests,
+typed exit codes and feature-map lines.
 
 ## Full reviews (reference)
 
