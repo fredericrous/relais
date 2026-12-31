@@ -53,10 +53,8 @@ pub fn floor_bytes(env: &dyn Fn(&str) -> Option<String>) -> Result<u64, BadFloor
 pub fn floor_or_default() -> u64 {
     floor_bytes(&|name| std::env::var(name).ok()).unwrap_or_else(|error| {
         // Not `eprintln!`, which panics when the reader of stderr has gone.
-        let _ = writeln!(
-            std::io::stderr(),
-            "greenlift: {error}; using {DEFAULT_FLOOR_GIB} GiB"
-        );
+        let line = format!("greenlift: {error}; using {DEFAULT_FLOOR_GIB} GiB");
+        let _ = writeln!(std::io::stderr(), "{line}"); // nobody to tell; the default floor still applies
         DEFAULT_FLOOR_GIB * GIB
     })
 }
