@@ -281,3 +281,15 @@ fn a_row_another_node_launched_holds_the_branch() {
     assert_eq!(shared.holds("prog/p/t2"), Some(false));
     assert!(shared.shared_primary());
 }
+
+#[test]
+fn every_line_of_a_pulls_note_keeps_the_head() {
+    assert_eq!(
+        pulls_note_lines("widget", "pulls cache /state/first\nsecond\r\nthird"),
+        [
+            "greenlift: stranded: widget: pulls cache /state/first",
+            "greenlift: stranded: widget: second",
+            "greenlift: stranded: widget: third"
+        ]
+    );
+}

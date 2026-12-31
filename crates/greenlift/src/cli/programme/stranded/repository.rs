@@ -32,6 +32,7 @@ use greenlift_programme::programme::watch::roots::shell_quote;
 use greenlift_programme::programme::Effects;
 use serde_json::json;
 
+use super::super::check::headed_lines;
 use super::super::now_unix;
 use super::listing::Row;
 use super::{say_failure, Context, Selected};
@@ -641,7 +642,9 @@ fn run(
             }
             // Said whatever `--quiet` says.
             probe::Notice::PullsCache(note) => {
-                eprintln!("greenlift: stranded: {}: {note}", selected.name);
+                for line in pulls_note_lines(&selected.name, note) {
+                    eprintln!("{line}");
+                }
             }
         };
         let inputs = probe::Inputs {
@@ -849,6 +852,12 @@ fn steps(
     done.rows = listed;
     done.failed |= failed;
     done
+}
+
+/// The stderr lines of repository `name`'s pulls-cache note: a note can span
+/// lines (a cache path, an error's cause), and each line keeps the head.
+fn pulls_note_lines(name: &str, note: &str) -> Vec<String> {
+    headed_lines(&format!("greenlift: stranded: {name}: "), &[note])
 }
 
 #[cfg(test)]

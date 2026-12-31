@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -25,3 +25,9 @@ In the greenlift repository (not in this checkout; the paths are as the source t
 ## Answer looks like
 
 For each of the four sites, either a test with a multi-line note that reads every printed line and finds each one starting with `greenlift: `, or a note showing by test that the text is one line on that path (then no change).
+
+## Resolution
+
+gist: the reap, stranded pulls-cache, plan-holder (claim) and reclaim notes head every line; each site has a test with a multi-line note.
+
+The paths are in this repository (`crates/greenlift`), not a separate checkout. Each of the four notes can span lines, since each carries a path or an error cause (`UNKNOWN: {lock_dir}: {cause}` in the reap, the plan path in `plan_holder::holders_of`, `{source}: {why}` in the reclaim report, the pulls-cache note of the stranded probe), so all four changed rather than being shown one-line. `check.rs` gains `headed_lines(head, notes)`, the rule of `listed_lines` with any head; every later line repeats its site's whole head (`greenlift: reap <slug>: `, `greenlift: stranded: <repo>: `, `greenlift: reclaim: `), and the claim's plan-holder notes go through the existing `say_notes`. The reap now prints its note through `say`, so a closed stderr cannot panic it. Tests: `every_line_of_a_reap_note_keeps_the_head`, `every_line_of_a_pulls_note_keeps_the_head`, `every_line_of_a_reclaim_note_keeps_the_head`, and `every_line_of_a_note_is_prefixed` for `say_notes`. Plan: `docs/plans/2026-12-31-later-note-lines-keep-their-head.md`.

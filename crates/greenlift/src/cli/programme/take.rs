@@ -8,6 +8,7 @@ use greenlift_programme::programme::{claim, plan_holder};
 use std::path::Path;
 use std::sync::Arc;
 
+use super::check::say_notes;
 use super::claim_cli::{
     claim_io, claim_outcome, claim_refusal_line, claim_store, claim_target, dir_argument,
     heal_merge_driver, paused_line, refresh_session_best_effort, refuse_tick_driven, shell_quote,
@@ -339,9 +340,7 @@ fn first_holder(
 ) -> Option<plan_holder::Entry> {
     let cwd = std::env::current_dir().ok()?;
     let holders = plan_holder::holders_of(entries, key, own_branch, &cwd);
-    for note in &holders.notes {
-        eprintln!("greenlift: {note}");
-    }
+    say_notes(&holders.notes);
     holders.held.first().map(|entry| (*entry).clone())
 }
 

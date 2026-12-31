@@ -15,6 +15,7 @@ use greenlift_programme::programme::repos::clone_command;
 use greenlift_programme::programme::Effects;
 
 use super::super::ctx::out_line;
+use super::check::headed_lines;
 use super::{default_root, programme_error, CliError, CliOutcome, Format};
 
 /// The worktree, cache and temp sources stop listing and starting steps after
@@ -188,11 +189,39 @@ pub(crate) fn reclaim_for(root: Option<&Path>, floor: u64) {
                 },
             );
             say_removed(&report);
-            for note in &report.notes {
-                eprintln!("greenlift: reclaim: {note}");
+            for line in note_lines(&report.notes) {
+                eprintln!("{line}");
             }
         }
         Ok(None) => eprintln!("greenlift: reclaim skipped: reclaim.lock held"),
         Err(error) => eprintln!("greenlift: reclaim failed: {error}"),
+    }
+}
+
+/// The stderr lines of the reclaim report's notes: a note can span lines (a
+/// source's error cause), and each line keeps the head.
+fn note_lines(notes: &[String]) -> Vec<String> {
+    headed_lines("greenlift: reclaim: ", notes)
+}
+
+#[cfg(test)]
+mod note_tests {
+    use super::note_lines;
+
+    #[test]
+    fn every_line_of_a_reclaim_note_keeps_the_head() {
+        let notes = vec![
+            "cache: one".to_string(),
+            "worktrees: first\nsecond\r\nthird".to_string(),
+        ];
+        assert_eq!(
+            note_lines(&notes),
+            [
+                "greenlift: reclaim: cache: one",
+                "greenlift: reclaim: worktrees: first",
+                "greenlift: reclaim: second",
+                "greenlift: reclaim: third"
+            ]
+        );
     }
 }

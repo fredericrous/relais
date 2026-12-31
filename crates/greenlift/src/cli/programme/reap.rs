@@ -15,7 +15,7 @@ use greenlift_programme::programme::reap::{self, Reaped};
 use greenlift_programme::programme::sweep_spawn::rotate_log;
 use greenlift_programme::programme::Effects;
 
-use super::check::{load_listed, say_notes};
+use super::check::{headed_lines, load_listed, say_notes};
 use super::signals::defer_signals;
 use super::{
     default_root, print_stdout, programme_error, resolve_dir, CliError, CliOutcome, Fetch, Format,
@@ -218,6 +218,12 @@ pub(crate) fn reap_command(args: &ReapArgs<'_>) -> Result<CliOutcome, CliError> 
     outcome
 }
 
+/// The stderr lines of map `slug`'s reap note: a note can span lines (a lock
+/// directory's path, an error's cause), and each line keeps the head.
+fn note_lines(slug: &str, note: &[String]) -> Vec<String> {
+    headed_lines(&format!("greenlift: reap {slug}: "), note)
+}
+
 /// One stderr line. Not `eprintln!`, which panics: the Ctrl-C may have ended
 /// the reader of a piped stderr.
 fn say(line: &str) {
@@ -414,8 +420,10 @@ fn reap_collect_from(
             &state_dir,
             &|| interrupt::pending().is_some(),
         );
-        if let Some(note) = &one.note {
-            eprintln!("greenlift: reap {slug}: {note}");
+        if one.note.is_some() {
+            for line in note_lines(&slug, one.note.as_slice()) {
+                say(&line);
+            }
             failed |= one.note_is_unknown();
         }
         if args.effects == Effects::Write {
@@ -739,7 +747,20 @@ mod tests {
         assert!(text.ends_with("new\n"), "the record was appended anyway");
     }
 
-    use super::{read_launches, skipped_map, Launches, ProbeFailure};
+    use super::{note_lines, read_launches, skipped_map, Launches, ProbeFailure};
+
+    #[test]
+    fn every_line_of_a_reap_note_keeps_the_head() {
+        let note = vec!["UNKNOWN: /state/first\nsecond\r\nthird: busy".to_string()];
+        assert_eq!(
+            note_lines("p", &note),
+            [
+                "greenlift: reap p: UNKNOWN: /state/first",
+                "greenlift: reap p: second",
+                "greenlift: reap p: third: busy"
+            ]
+        );
+    }
 
     /// Answers every `git` call with one fixed result: an exit code and its
     /// stdout, or a spawn failure.
