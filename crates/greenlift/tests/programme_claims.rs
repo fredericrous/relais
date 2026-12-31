@@ -2459,3 +2459,48 @@ fn frontier_heads_every_line_of_its_set_aside_note() {
         "t1\ttask/afk\talpha\tt1\nt2\ttask/afk\talpha\tt2\nt3\ttask/afk\talpha\tt3\n"
     );
 }
+
+#[test]
+fn frontier_heads_every_line_of_its_origin_view_note() {
+    let world = one_ticket_world("note-origin-view");
+    let alpha = std::fs::canonicalize(world.root.join("alpha")).expect("alpha");
+    git(&alpha, &["add", "-A"]);
+    git(&alpha, &["commit", "-q", "-m", "programme"]);
+    git(&alpha, &["remote", "add", "origin", "/nonexistent/origin"]);
+    git(&alpha, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    let tree = git_command(&alpha)
+        .args(["rev-parse", "origin/main:docs/programmes"])
+        .output()
+        .expect("git runs");
+    let tree = text(&tree.stdout).trim().to_string();
+    // HEAD moves to a sibling commit with its own trees, so git reads the
+    // checkout and fails on origin's commit alone.
+    std::fs::write(alpha.join("docs/programmes/p/notes.txt"), "local\n").expect("file");
+    git(&alpha, &["add", "-A"]);
+    git(&alpha, &["commit", "-q", "--amend", "-m", "local"]);
+    let (fan, rest) = tree.split_at(2);
+    let object = alpha.join(".git/objects").join(fan).join(rest);
+    std::fs::remove_file(&object).expect("a loose object");
+    std::fs::write(&object, "").expect("empty it");
+
+    let dir = alpha.join("docs/programmes/p");
+    let out = world.run(&["frontier", dir.to_str().expect("utf8"), "--no-fetch"]);
+    let stderr = text(&out.stderr);
+    let said: Vec<&str> = stderr.lines().collect();
+    assert!(said.len() > 1, "git's error spans lines: {stderr}");
+    for line in &said {
+        assert!(line.starts_with("greenlift: "), "{line:?} in {stderr}");
+    }
+    let repo = alpha.display();
+    let head = format!("greenlift: {repo}: git failed in {repo}: exit 128: ");
+    assert!(said[0].starts_with(&head), "{stderr}");
+    assert!(
+        said[said.len() - 1].ends_with("; reading the files instead"),
+        "{stderr}"
+    );
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        text(&out.stdout),
+        "t1\ttask/afk\talpha\tt1\nt2\ttask/afk\talpha\tt2\nt3\ttask/afk\talpha\tt3\n"
+    );
+}

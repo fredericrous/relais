@@ -46,12 +46,17 @@ Only origin's tree is broken, so the files are still read and `frontier` exits 0
 
 ## Phases
 
-- [ ] Phase 1 — add that test beside the two `heads_every_line` tests: `crates/greenlift/tests/programme_claims.rs`
+- [x] Phase 1 — add that test beside the two `heads_every_line` tests: `crates/greenlift/tests/programme_claims.rs`
 
 ## Verification
 
-- Phase 1: `cargo test -p greenlift --test programme_claims heads_every_line` → the three tests pass
-- Phase 1: with `say_notes` changed to print `greenlift: {note}` once per note → the new test fails on git's second line; the change is then undone
+- Phase 1: `cargo test -p greenlift --test programme_claims heads_every_line` → the three tests pass → 2026-12-31: 3 passed
+- Phase 1: with `say_notes` changed to print `greenlift: {note}` once per note → the new test fails on git's second line; the change is then undone → 2026-12-31: it failed on `fatal: loose object … is corrupt`, printed bare; `check.rs` restored
+
+## Decision log
+
+- 2026-12-31 — done by hand, not through a relais run: one test in one file and one check (agent).
+- 2026-12-31 — no release note: nothing a user sees changes (agent).
 
 ## Full reviews (reference)
 
