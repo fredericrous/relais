@@ -376,6 +376,16 @@ impl<'a> Ticket<'a> {
             let detached_head = ended(&holder.path, &["symbolic-ref", "-q", "HEAD"])
                 .is_ok_and(|end| end.ended == Ended::Exited(1));
             if let Some(why) = failure.filter(|_| !detached_head) {
+                // No command runs in a directory that is gone: name the
+                // repository's own list, which shows the stale worktree.
+                let (why, next) = if is_gone(&holder.path) {
+                    (
+                        "its directory is gone".to_string(),
+                        self.git_line(self.dir, "worktree list"),
+                    )
+                } else {
+                    (why, self.git_line(&holder.path, "status"))
+                };
                 return vec![self.failed(
                     &format!(
                         "detach {}, so {} is left unmoved (its tip is also in {kept}){detached}",
@@ -383,7 +393,7 @@ impl<'a> Ticket<'a> {
                         self.branch
                     ),
                     &why,
-                    &self.git_line(&holder.path, "status"),
+                    &next,
                 )];
             }
             detached.push_str(&format!(
@@ -425,6 +435,15 @@ fn local(dir: &Path, args: &[&str]) -> Result<String, String> {
     match end.ended.succeeded() {
         true => Ok(end.stdout),
         false => Err(why_of(&end)),
+    }
+}
+
+/// Whether no directory stands at `path`. One that cannot be read is not
+/// called gone.
+fn is_gone(path: &Path) -> bool {
+    match std::fs::metadata(path) {
+        Ok(found) => !found.is_dir(),
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
     }
 }
 
@@ -667,6 +686,10 @@ mod tests {
         let caught = world.run();
         assert_eq!(world.tip(), world.old);
         assert!(caught.changes[0].contains("left unmoved"), "{caught:?}");
+        // git's own spelling of the path: macOS resolves `/tmp`.
+        let tree = git(&world.tree, &["rev-parse", "--show-toplevel"]);
+        let next = format!("; next: git -C {} status", shell_quote(&tree));
+        assert!(caught.changes[0].ends_with(&next), "{caught:?}");
         git(&world.tree, &["rev-parse", "--verify", "MERGE_HEAD"]);
     }
 
@@ -747,5 +770,12 @@ mod tests {
         assert_eq!(caught.changes.len(), 1, "{caught:?}");
         assert!(caught.changes[0].contains("could not detach"), "{caught:?}");
         assert!(!caught.changes[0].contains("left detached"), "{caught:?}");
+        let next = format!(
+            ": its directory is gone; next: git -C {} worktree list",
+            shell_quote(&world.node.to_string_lossy())
+        );
+        assert!(caught.changes[0].ends_with(&next), "{caught:?}");
+        let listed = git(&world.node, &["worktree", "list"]);
+        assert!(listed.contains("prunable"), "{listed}");
     }
 }

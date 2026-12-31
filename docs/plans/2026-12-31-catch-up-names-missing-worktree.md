@@ -58,7 +58,7 @@ the kept ref and the unmoved branch do not change.
 
 ## Phases
 
-- [ ] Phase 1 — the hint, its test, the release note and the ticket's Resolution:
+- [x] Phase 1 — the hint, its test, the release note and the ticket's Resolution:
   `crates/greenlift-programme/src/programme/launch/catch_up.rs`,
   `changes/catch-up-names-missing-worktree.md`,
   `docs/programmes/fleet-orchestrator/quaint-nugget-catch-up-failure-line-names-a-missing-worktree-d.md`
@@ -67,6 +67,9 @@ the kept ref and the unmoved branch do not change.
 
 - 2026-12-31 — made by hand, not through a relais run: one expression and two
   assertions, which the relais skill says not to route. decided-by: agent (ADR-0080)
+- 2026-12-31 — a directory that cannot be read (a permission error) keeps today's
+  line: only a missing path, or one that is not a directory, is called gone
+  (carried from unix, round 2). decided-by: agent (ADR-0080)
 
 ## Verification
 
@@ -81,5 +84,12 @@ the kept ref and the unmoved branch do not change.
   resolved path (`/private/tmp` on macOS, `C:/…` on Windows, where
   `std::fs::canonicalize` would give `\\?\C:\…`).
 - `cargo test -p greenlift-programme catch_up`, clippy with `-D warnings`, `cargo fmt --check`.
+
+Observed on 2026-12-31 (macOS):
+
+- with the new branch disabled: 13 passed, 1 failed, the gone-directory test, on
+  `spawn: No such file or directory (os error 2); next: git -C <missing dir> status`;
+- with it: 14 passed; clippy and `cargo fmt --check` exit 0;
+- Linux and Windows: not run here.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=b5db774b0c5e -->

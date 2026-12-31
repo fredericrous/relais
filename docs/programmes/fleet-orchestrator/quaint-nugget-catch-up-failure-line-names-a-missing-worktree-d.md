@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -24,3 +24,14 @@ suggests `git -C <missing dir> status`, which cannot run. It should suggest
 
 The failure line for a gone (unpruned) worktree names a command that runs from
 the repository, with a test that fails without the change.
+
+## Resolution
+
+gist: the catch-up's failure line for a deleted, unpruned worktree says its directory is gone and suggests `git -C <repo> worktree list`
+
+In `set_aside`, a holder whose directory is gone now ends the line with
+`its directory is gone; next: git -C <repo> worktree list`, in place of git's
+spawn error and a `status` in the missing directory. A standing worktree keeps
+`git -C <worktree> status`. The gone-directory test asserts the line and fails
+without the change.
+Plan: `docs/plans/2026-12-31-catch-up-names-missing-worktree.md`.
