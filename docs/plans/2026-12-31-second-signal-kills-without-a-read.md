@@ -64,7 +64,7 @@ The test then drops `Held`, which kills the hung fake `git`.
 
 ## Phases
 
-- [ ] Phase 1 — the helper and the test: `crates/greenlift/tests/programme_drive.rs`.
+- [x] Phase 1 — the helper and the test: `crates/greenlift/tests/programme_drive.rs`.
 
 ## Verification
 
@@ -76,5 +76,12 @@ The test then drops `Held`, which kills the hung fake `git`.
   --test programme_drive a_second_sigint_with_no_git_read_alive_kills_the_reap`:
   10 passes, 1 test run each.
 - `make check`: exit 0.
+
+## Verification results
+
+- Both tests (`sigint_with_no_git_read`, `during_a_hand_run_removal`): 2 passed.
+- `libc::raise` removed for a moment: the new test failed with `still running after 10s`; restored.
+- 10 of 10 passes under `scripts/under-load.sh 12`.
+- `make check` exit 0 (2866 s), with `GREENSPOTTER_VERSION=greenspotter 0.25.0`: this host has 0.25.0, the Makefile pins 0.24.0, which CI runs.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=70bd0134d71d -->

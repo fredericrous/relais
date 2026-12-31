@@ -3208,10 +3208,15 @@ impl Held {
 
     /// The exit code, once it ends within `limit`.
     fn exit_code(&mut self, limit: Duration) -> Option<i32> {
+        self.ended(limit).code()
+    }
+
+    /// How it ended, once it ends within `limit`.
+    fn ended(&mut self, limit: Duration) -> std::process::ExitStatus {
         let deadline = Instant::now() + limit;
         loop {
             if let Some(status) = self.child.try_wait().expect("wait") {
-                return status.code();
+                return status;
             }
             assert!(
                 Instant::now() < deadline,
@@ -6577,12 +6582,12 @@ fn a_sigint_while_a_hand_run_reap_lists_the_maps_is_no_failure() {
     assert!(!said.contains("beta"), "{said}");
 }
 
-/// A Ctrl-C reaches the whole process group: the removal under way has its
-/// own, is finished, and the reap then exits as interrupted.
-#[test]
-fn a_group_sigint_during_a_hand_run_removal_finishes_it() {
+/// A hand-run `reap` of `world` held in `git worktree remove`, in a process
+/// group of its own, and the worktree it is removing. The fake removes it
+/// once `$FAKE_DIR/release` exists; unreleased, it fails after 180 s without
+/// removing.
+fn a_reap_held_in_removal(world: &World) -> (Held, PathBuf) {
     use std::os::unix::process::CommandExt;
-    let world = closed_t9("sig-hand-reap-remove");
     let done = world.root.join("wt-t9");
     let at = done.to_str().expect("utf8");
     git(
@@ -6600,8 +6605,8 @@ fn a_group_sigint_during_a_hand_run_removal_finishes_it() {
             "case \"$*\" in\n'worktree remove'*)\n\
              \x20 echo $$ >> \"$FAKE_DIR/hung\"; : > \"$FAKE_DIR/removing\"\n\
              \x20 n=0\n\
-             \x20 while [ ! -e \"$FAKE_DIR/release\" ] && [ $n -lt 600 ]; do\n\
-             \x20   sleep 0.1; n=$((n+1))\n\
+             \x20 while [ ! -e \"$FAKE_DIR/release\" ]; do\n\
+             \x20   [ $n -lt 1800 ] || exit 1; sleep 0.1; n=$((n+1))\n\
              \x20 done ;;\n\
              esac\nexec '{}' \"$@\"\n",
             real.display()
@@ -6631,21 +6636,53 @@ fn a_group_sigint_during_a_hand_run_removal_finishes_it() {
     };
     let removing = world.out.join("removing");
     held.wait_until("the removal under way", || removing.exists());
-    let group = i32::try_from(held.child.id()).expect("pid");
-    // SAFETY: `kill` takes plain integers; the group is the child's own.
-    assert_eq!(unsafe { libc::kill(-group, libc::SIGINT) }, 0);
-    // Said while the removal still waits.
+    (held, done)
+}
+
+/// Waits for the reap to say it took the first signal.
+fn wait_for_the_acknowledgement(world: &World, held: &mut Held) {
     let stderr = world.out.join("stderr");
     held.wait_until("the signal acknowledged", || {
         std::fs::read_to_string(&stderr)
             .is_ok_and(|said| said.contains("stopping after the step under way"))
     });
+}
+
+/// A Ctrl-C reaches the whole process group: the removal under way has its
+/// own, is finished, and the reap then exits as interrupted.
+#[test]
+fn a_group_sigint_during_a_hand_run_removal_finishes_it() {
+    let world = closed_t9("sig-hand-reap-remove");
+    let (mut held, done) = a_reap_held_in_removal(&world);
+    let group = i32::try_from(held.child.id()).expect("pid");
+    // SAFETY: `kill` takes plain integers; the group is the child's own.
+    assert_eq!(unsafe { libc::kill(-group, libc::SIGINT) }, 0);
+    // Said while the removal still waits.
+    wait_for_the_acknowledgement(&world, &mut held);
     std::fs::write(world.out.join("release"), "").expect("release");
     let exit = held.exit_code(Duration::from_secs(20));
     let said = held.said();
     assert_eq!(exit, Some(130), "{said}");
     assert!(!done.exists(), "{said}");
     assert_eq!(said.matches(PARTIAL).count(), 1, "{said}");
+}
+
+/// The removal is a write, so no read is alive: a second Ctrl-C does what an
+/// unhandled one does and kills the reap at once.
+#[test]
+fn a_second_sigint_with_no_git_read_alive_kills_the_reap() {
+    use std::os::unix::process::ExitStatusExt;
+    let world = closed_t9("sig-second-no-read");
+    let (mut held, done) = a_reap_held_in_removal(&world);
+    held.signal(libc::SIGINT);
+    // Two pending signals of one number merge: the first is taken first.
+    wait_for_the_acknowledgement(&world, &mut held);
+    held.signal(libc::SIGINT);
+    let status = held.ended(Duration::from_secs(10));
+    let said = held.said();
+    assert_eq!(status.signal(), Some(libc::SIGINT), "{status:?}: {said}");
+    assert!(done.exists(), "{said}");
+    assert!(!said.contains(PARTIAL), "{said}");
 }
 
 #[test]
