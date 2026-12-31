@@ -1881,7 +1881,17 @@ impl Launching {
             std::io::Read::read_to_string(&mut stderr, &mut self.said).expect("stderr");
         }
         let status = self.child.wait().expect("greenlift ends");
-        (status.code(), self.said)
+        (status.code(), std::mem::take(&mut self.said))
+    }
+}
+
+impl Drop for Launching {
+    /// A failed assertion must not leave the launch running.
+    fn drop(&mut self) {
+        if matches!(self.child.try_wait(), Ok(None)) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
     }
 }
 
