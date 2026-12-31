@@ -37,4 +37,5 @@ ticket stays open. relais run `run-663ec85fe3296-3b50` ended
 budget. Its one gate failure before that was the known flaky
 `closing_the_terminal_ends_the_viewer_within_a_second` (dainty-foal).
 Run by hand after it: both new tests pass, and each of the two mutations
-fails its own test. Next: the full gates, implementation review, push, PR.
+fails its own test. Implementation and Rust review ran; the branch is pushed.
+Next: a green full gate run, the Resolution with `status = "closed"`, PR, merge.
