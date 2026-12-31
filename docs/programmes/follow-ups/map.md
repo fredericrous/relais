@@ -567,6 +567,8 @@ continued on the existing `prog/` branches.
 
 2026-12-31: folded murky-quill (PR #1772, merged as 5ad309ec1d; the ticket on origin/main reads closed). The Intel red was a flaky test that asked `pgrep`; t3 now records a pid no process holds. Filed noble-rocket (mark the launch-rows plan done, `afk`). The ubuntu `ci_gh` reds are eerie-coast (open; its second failing test added), the Intel `a_pending_key_with_no_process_is_retried_once` is glib-mango (open) and `quiet_watch::a_heartbeat_arrives_within_six_seconds` is marine-timber (open), reused rather than refiled. Nothing in Not yet specified or Out of scope changed.
 
+2026-12-31: folded light-moss (PR #1797, merged as e96296122e; the ticket on origin/main reads closed). Its answer was a duplicate of acid-bugle (#1796), which landed the same test fix first, so no code changed. `test (ubuntu-latest)` is ok on main's run 52916998814. Filed docile-ledge (remove the light-moss repair worktree once its claim ends, `afk`). Nothing in Not yet specified or Out of scope changed.
+
 ## Not yet specified
 
 None.
