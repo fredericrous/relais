@@ -55,6 +55,8 @@ actor.
 
 2026-12-31: folded hale-stag (greenlift PR #1763, merged as 4f385d5163; the ticket on origin/main reads closed). The suspected defect did not reproduce, so `fetch.rs` is unchanged; a pseudo-terminal test holds that a terminal Ctrl-C during an ssh fetch says only `interrupted`. Filed in follow-ups, afk: [spry-gem](../follow-ups/spry-gem-repair-red-main-test-macos-15-intel-at-4f385d516.md) (`test (macos-15-intel)` ended `failure` on the merge commit, which the session had not waited for). Nothing in Not yet specified or Out of scope changed.
 
+2026-12-31: folded shrewd-spruce (greenlift PR #1766, merged as 65a2b6e88f; the ticket on origin/main reads closed). When a takeover claim times out, the drive reads the row back from the primary before it releases the claim and says `taken over from`, `was not taken over: the row still names` or `may have been taken over from` the old node and session; it says nothing when its own grant is not confirmed. Filed from its leftovers, afk: [sinewy-tavern](sinewy-tavern-a-claim-killed-between-its-grant-and-the-clear-k.md) (a claim killed between its grant and the clear leaves the row naming the old session), [kind-camera](kind-camera-run-the-shared-state-conformance-suite-on-the-de.md) (the conformance suite, its epoch case included, against the deployed primary) and [sparse-boot](sparse-boot-time-out-a-real-takeover-claim-on-the-deployed-p.md) (a real takeover claim timed out on the deployed primary). Past the Destination, filed in follow-ups: [spicy-igloo](../follow-ups/spicy-igloo-confirm-greensummit-main-tests-on-65a2b6e88f.md) (the `main-tests` run on 65a2b6e88f; Out of scope). The shrewd-spruce entry under Not yet specified now reads closed with its leftovers. The two low wording findings kept in its plan stay there. Its worktree `relais-wt-shrewd-spruce` is the drive's reap, not a fold step.
+
 ## Not yet specified`
     until homelab agents-many-nodes an-t41 and homelab-offload t02 and t16
     landed; on 2026-12-17 the session path was charted as t55 to t58 (see
@@ -364,7 +366,12 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   [dizzy-dome](dizzy-dome-a-launch-that-always-fails-gets-a-bounded-retry.md),
   [lofty-bean](lofty-bean-a-failed-takeover-is-checked-on-the-live-primary.md) and
   [glad-rose](glad-rose-say-restart-s-real-pass-wording-is-tested.md)),
-  [shrewd-spruce](shrewd-spruce-a-timed-out-takeover-claim-still-names-the-node.md),
+  [shrewd-spruce](shrewd-spruce-a-timed-out-takeover-claim-still-names-the-node.md)
+  (closed, greenlift PR #1766; a timed-out takeover claim reads the row back
+  and names the node and session it took from; its leftovers:
+  [sinewy-tavern](sinewy-tavern-a-claim-killed-between-its-grant-and-the-clear-k.md),
+  [kind-camera](kind-camera-run-the-shared-state-conformance-suite-on-the-de.md) and
+  [sparse-boot](sparse-boot-time-out-a-real-takeover-claim-on-the-deployed-p.md)),
   [sheer-grove](sheer-grove-the-old-node-says-report-refused-and-lease-lost.md))),
   [steep-quail](steep-quail-an-ended-session-is-folded-once-by-either-tick.md) and
   [icy-deer](icy-deer-one-kill-switch-and-one-spend-ceiling-for-both-t.md)
@@ -481,6 +488,10 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   #1753): the full greenlift suite on main at c4e0157a59 is repo CI
   housekeeping, not drive work. Filed as relais follow-up
   [sleepy-cocoon](../follow-ups/sleepy-cocoon-confirm-greenlift-main-tests-on-main-at-c4e0157a.md).
+- Past the Destination, found by shrewd-spruce's closure (closed, greenlift PR
+  #1766): the `greensummit/main-tests` run on main at 65a2b6e88f is repo CI
+  housekeeping, not drive work. Filed as relais follow-up
+  [spicy-igloo](../follow-ups/spicy-igloo-confirm-greensummit-main-tests-on-65a2b6e88f.md).
 
 2026-12-29: folded gentle-lens (relais-fabric PR #39, closed; the ticket on origin/main reads closed). The start-up lines now print the SQLSTATE and message. Filed dual-circle (release relais-fabric with #39 and roll it in homelab, `afk`). The orphan etcd it reported is already stern-sword. Nothing in Not yet specified or Out of scope changed.
 
