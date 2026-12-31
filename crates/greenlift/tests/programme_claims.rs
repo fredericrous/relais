@@ -2193,6 +2193,16 @@ impl Unmigrated {
         command
     }
 
+    /// A `watch/launchd.err` one byte over the 1 MiB cap: its path and bytes.
+    fn oversized_launchd_log(&self) -> (PathBuf, Vec<u8>) {
+        let watch = self.greenlift_state().join("watch");
+        std::fs::create_dir_all(&watch).expect("watch");
+        let log = watch.join("launchd.err");
+        let bytes = vec![b'x'; (1 << 20) + 1];
+        std::fs::write(&log, &bytes).expect("log");
+        (log, bytes)
+    }
+
     fn assert_refused(&self) {
         let passes: [(&str, &[&str]); 5] = [
             ("tick", &["tick"]),
@@ -2261,13 +2271,28 @@ fn a_tick_or_drive_on_unmigrated_state_is_refused_and_writes_nothing() {
 #[test]
 fn a_refused_tick_caps_an_oversized_launchd_log() {
     let world = Unmigrated::new("unmigrated-log");
-    let watch = world.greenlift_state().join("watch");
-    std::fs::create_dir_all(&watch).expect("watch");
-    let log = watch.join("launchd.err");
-    std::fs::write(&log, vec![b'x'; (1 << 20) + 1]).expect("log");
+    let (log, _) = world.oversized_launchd_log();
     let out = world.command(&["tick"]).output().expect("greenlift runs");
     assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
     assert_eq!(std::fs::metadata(&log).expect("log").len(), 0);
+}
+
+#[test]
+fn a_refused_dry_run_leaves_an_oversized_launchd_log() {
+    let world = Unmigrated::new("unmigrated-log-dry");
+    let (log, written) = world.oversized_launchd_log();
+    for args in [&["tick", "--dry-run"][..], &["drive", "--all", "--dry-run"]] {
+        let out = world.command(args).output().expect("greenlift runs");
+        assert_eq!(
+            out.status.code(),
+            Some(3),
+            "{args:?}: {}",
+            text(&out.stderr)
+        );
+        // Not `assert_eq!`, which would print the whole log.
+        let kept = std::fs::read(&log).expect("log") == written;
+        assert!(kept, "{args:?} changed the log");
+    }
 }
 
 #[test]
