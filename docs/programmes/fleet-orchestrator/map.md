@@ -391,7 +391,11 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   (closed, greenlift PR #1785; on the deployed primary a refused takeover
   launch is started again at the next pass; its leftovers:
   [pure-noodle](pure-noodle-prune-the-probe-rows-lofty-bean-left-on-the-prim.md),
-  [level-fork](level-fork-a-peer-starts-a-never-ran-row-named-for-another.md) and
+  [level-fork](level-fork-a-peer-starts-a-never-ran-row-named-for-another.md)
+  (closed, greenlift PR #1821; on the deployed primary a peer with no session
+  on the ticket starts a never-ran row naming another node at its next pass;
+  its leftover:
+  [sharp-orchid](sharp-orchid-cut-a-relais-release-that-holds-murky-hearth-s-f.md)) and
   [sparse-daisy](sparse-daisy-a-takeover-whose-session-dies-at-once-on-the-pri.md)) and
   [glad-rose](glad-rose-say-restart-s-real-pass-wording-is-tested.md)),
   [shrewd-spruce](shrewd-spruce-a-timed-out-takeover-claim-still-names-the-node.md)
@@ -629,3 +633,5 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
 2026-12-31: folded sinewy-tavern (greenlift PR #1817, merged as 5f10b876f2; the ticket on origin/main reads closed). A takeover claim killed after its grant and before its clear no longer leaves a row no node can take over: the drive finishes the clear under that grant (`taken over from <node> (<session>)`), or keeps its hold so it lapses, and a claim whose own clear fails keeps its hold too. Filed from its leftovers, afk: [mystic-rabbit](mystic-rabbit-a-timed-out-takeover-whose-row-cannot-be-read-ba.md) (a timed-out takeover whose row cannot be read back still releases, the `holds-until:` in `drive/fleet.rs`; the rust reviewer rated it high). The sinewy-tavern entry under Not yet specified now reads closed with its leftover. Out of scope is unchanged. Its worktree `relais-wt-sinewy-tavern` is the drive's reap, not a fold step.
 
 2026-12-31: folded jolly-bale (greenlift PR #1820, merged as 4ebb1cac48; the ticket on origin/main reads closed). `FailsToLaunch::cut` in the drive tests is a plain `bool`, set only by its two constructors and read only in `launched`; test-only, no product change. Filed from its leftovers, afk: [pearly-magnet](pearly-magnet-the-full-greenlift-suite-on-main-at-4ebb1cac48-p.md) (the full suite on main at 4ebb1cac48, which the session did not run after the merge; in this map, inside the Destination). The size-tree warning on `migrate` and `actor_denials` reuses the open [avian-hawk](../follow-ups/avian-hawk-size-warnings-on-migrate-and-actor-denials-and-s.md), not filed again. The jolly-bale entry under Not yet specified now reads closed with its leftover. Out of scope is unchanged. Its worktree `relais-wt-jolly-bale` is the drive's reap, not a fold step.
+
+2026-12-31: folded level-fork (greenlift PR #1821, merged as c99c44c259; the ticket on origin/main reads closed). On the deployed primary, with a client built from main, a peer with no session on the ticket started a never-ran row naming another node at its next pass, with a parked branch and without one: a failed start releases its lease, so there is no lapse to wait for. No `--steal`; the probe rows were pruned. Filed from its leftovers, afk: [sharp-orchid](sharp-orchid-cut-a-relais-release-that-holds-murky-hearth-s-f.md) (cut a release holding murky-hearth's e8e50fc9a3 and install it on the Mac; v0.129.0 and the installed 0.125.0+fabric.1 lack it, and fluent-ferry installs v0.129.0 only; blocked by fluent-ferry). The level-fork entry under Not yet specified now reads closed with its leftover. Out of scope is unchanged. Its worktree `relais-wt-level-fork` is the drive's reap, not a fold step.
