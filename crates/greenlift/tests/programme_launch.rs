@@ -1867,7 +1867,7 @@ impl Launching {
             "greenlift: catch-up: stopping after this step, then releasing any claim taken\n",
         );
         self.read_until(
-            "greenlift: catch-up: another Ctrl-C is not needed (each step ends within 60 s)\n",
+            "greenlift: catch-up: another Ctrl-C is not needed (60 s limit per git command)\n",
         );
     }
 

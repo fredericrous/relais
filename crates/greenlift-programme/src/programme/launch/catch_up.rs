@@ -27,7 +27,7 @@ pub const READING: &str = "greenlift: catch-up: reading origin";
 pub const STOPPING: &str =
     "greenlift: catch-up: stopping after this step, then releasing any claim taken";
 pub const REPEAT: &str =
-    "greenlift: catch-up: another Ctrl-C is not needed (each step ends within 60 s)";
+    "greenlift: catch-up: another Ctrl-C is not needed (60 s limit per git command)";
 
 /// How long every repository's reads of origin may take together.
 const NETWORK_LIMIT: Duration = Duration::from_secs(60);

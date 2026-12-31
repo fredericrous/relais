@@ -32,4 +32,4 @@ gist: four findings fixed, one kept with reasons (plan `docs/plans/2026-12-31-ti
 - Fixed: `Deferral::started` ends the watcher itself before restoring the handlers.
 - Fixed: the `Launching` test helper kills and reaps a still-running child on drop.
 - Kept: `STOPPING` and `REPEAT` stay public, since the `greenlift` crate reads them from `greenlift-programme`.
-- Fixed: the second hint line names the 60 s limit (79 columns).
+- Fixed: the second hint line names the 60 s limit (78 columns).
