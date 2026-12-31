@@ -2493,7 +2493,8 @@ fn frontier_heads_every_line_of_its_origin_view_note() {
         assert!(line.starts_with("greenlift: "), "{line:?} in {stderr}");
     }
     let repo = alpha.display();
-    let head = format!("greenlift: {repo}: git failed in {repo}: exit 128: ");
+    // git's exit status differs between versions: 128, or 1 for Apple's 2.50.
+    let head = format!("greenlift: {repo}: git failed in {repo}: exit ");
     assert!(said[0].starts_with(&head), "{stderr}");
     assert!(
         said[said.len() - 1].ends_with("; reading the files instead"),
