@@ -1,0 +1,16 @@
+greengate-provenance-v1
+commit f14f27ff851d7c51e4bc0c05eefd5304e9b551c8
+tree 1bf6be54b82af608850d6a1be1a50fca90a2d03f
+canon c6d708176fb87351b26db169ac27bc79b8173fe1
+patch 87f756db61bba14853463531edc36e5e6d65fb16
+plan docs/plans/2027-01-01-refused-report-local-branch.md 09c124bfd08c03baab9180c33018bb1ccede3958691ccf3c7f984492d9bab13f
+review by-patch a0fe3efb40890470cfaa7b9f6262186a3982905fa4fab11e59b55c057ba4b29f
+preview not-required
+producer greenbelay 6.40.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABArMNN2LCYjG43qLRwWSs+RpAPSH/rnQ6iUGq3gu4mnn
+/j/8OmD9JFkF17I69oKk74iGdYheiW46kIWJUvQyhqDw==
+-----END SSH SIGNATURE-----
