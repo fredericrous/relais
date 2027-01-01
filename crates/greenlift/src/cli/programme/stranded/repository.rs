@@ -155,7 +155,7 @@ fn output(
 const CLOCK_SLACK: Duration = Duration::from_secs(2);
 
 /// How long each of the search for a stopped fetch's locks and their removal
-/// may take: a repeated signal waits for them.
+/// may take, so a stalled filesystem does not hold the pass.
 const SWEEP_WALL: Duration = Duration::from_secs(5);
 
 /// The board's fetch. When it ended without git's own exit (a signal's kill,
@@ -163,8 +163,7 @@ const SWEEP_WALL: Duration = Duration::from_secs(5);
 /// a signal pending reads the same), git may not have removed its ref locks: SIGKILL
 /// gives it no chance, and the group is dead by now. The ref locks modified
 /// since the fetch started (a concurrent git's in the same checkout included)
-/// are removed, so the next fetch does not trip on them. A second signal
-/// during the removal is held back, as during the fetch.
+/// are removed, so the next fetch does not trip on them.
 fn fetch_board(
     context: &Context,
     selected: &Selected,
@@ -172,7 +171,6 @@ fn fetch_board(
     wall: Duration,
 ) -> Result<(), CommandError> {
     let git_dir = common_git_dir(&selected.dir);
-    let _reading = greenlift_core::procs::interrupt::reading();
     let since = std::time::SystemTime::now()
         .checked_sub(CLOCK_SLACK)
         .unwrap_or(std::time::UNIX_EPOCH);
@@ -217,7 +215,11 @@ fn common_git_dir(dir: &std::path::Path) -> Result<PathBuf, String> {
     if out.code == 0 {
         Ok(dir.join(out.stdout.trim()))
     } else {
-        Err(format!("git rev-parse exit {}", out.code))
+        Err(format!(
+            "git rev-parse exit {}: {}",
+            out.code,
+            out.stderr.trim()
+        ))
     }
 }
 
@@ -282,7 +284,7 @@ fn clear_fetch_locks(
             failures.push("the removal of ref locks ran out of time".to_string());
             break;
         }
-        let fresh = match std::fs::metadata(&file).and_then(|meta| meta.modified()) {
+        let fresh = match std::fs::symlink_metadata(&file).and_then(|meta| meta.modified()) {
             Ok(modified) => modified >= since,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
             Err(error) => {

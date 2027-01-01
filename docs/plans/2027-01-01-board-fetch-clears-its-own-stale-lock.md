@@ -36,10 +36,9 @@ board fetch ends without git's own cleanup (grace out | 2nd signal | wall)
    review named: that git's rename could publish an unfinished file). The
    sweep also runs for a git that exited non-zero with a signal pending; it
    removes nothing of git's own then. It starts 2 s before the fetch (file
-   times trail the clock), resolves the git directory first, holds a second
-   signal during the removal, also clears `packed-refs.new`, does not follow
+   times trail the clock), resolves the git directory first, also clears `packed-refs.new`, does not follow
    symlinks and says every lock it could not remove. The search and the removal each
-   get 5 s (`SWEEP_WALL`), so a repeated signal waits 10 s at most; the
+   get 5 s (`SWEEP_WALL`), so a stalled filesystem holds the pass 10 s at most; the
    limits are untested, and what stays after them is said.
 2. `crates/greenlift/src/cli/programme/stranded/repository/tests.rs`: a unit
    test for the wall: a fake `git` takes a ref lock and ignores SIGTERM; with a
