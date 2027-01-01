@@ -63,6 +63,30 @@ fn a_fetch_that_git_never_answered_is_run_again_as_git() {
 }
 
 #[test]
+fn an_interrupted_fetch_is_its_own_end_and_is_run_again_as_git() {
+    let error = ReadError::Fetch(CommandError {
+        program: "git",
+        argument: "fetch".into(),
+        end: ReadFailure::Interrupted.into(),
+    });
+    assert!(matches!(
+        &error,
+        ReadError::Fetch(CommandError {
+            end: CommandEnd::Interrupted,
+            ..
+        })
+    ));
+    assert_eq!(error.to_string(), "git: interrupted");
+    assert_eq!(next(&error), "git -C /repos/widget fetch origin");
+}
+
+#[test]
+fn a_failed_read_keeps_its_cause() {
+    let end = CommandEnd::from(ReadFailure::Failed("interrupted".into()));
+    assert!(matches!(end, CommandEnd::NotRun(cause) if cause == "interrupted"));
+}
+
+#[test]
 fn a_gh_operation_lists_the_pull_requests_and_the_others_run_dry() {
     let run = |operation| ForgeError::Run {
         operation,

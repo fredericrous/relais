@@ -65,10 +65,31 @@ struct CommandError {
 enum CommandEnd {
     /// The spawn or timeout text.
     NotRun(String),
+    /// A deferred signal ended it.
+    Interrupted,
     Exit {
         code: i32,
         last: String,
     },
+}
+
+impl From<ReadFailure> for CommandEnd {
+    fn from(failure: ReadFailure) -> Self {
+        match failure {
+            ReadFailure::Interrupted => Self::Interrupted,
+            ReadFailure::Failed(cause) => Self::NotRun(cause),
+        }
+    }
+}
+
+impl CommandEnd {
+    /// Ended without the command's own exit status.
+    fn without_exit(&self) -> bool {
+        match self {
+            Self::NotRun(_) | Self::Interrupted => true,
+            Self::Exit { .. } => false,
+        }
+    }
 }
 
 impl fmt::Display for CommandError {
@@ -76,6 +97,7 @@ impl fmt::Display for CommandError {
         let program = self.program;
         match &self.end {
             CommandEnd::NotRun(cause) => write!(f, "{program}: {cause}"),
+            CommandEnd::Interrupted => write!(f, "{program}: interrupted"),
             CommandEnd::Exit { code, last } => {
                 write!(f, "{program} {} exit {code}: {last}", self.argument)
             }
@@ -133,12 +155,7 @@ fn output(
     };
     let out = RealProbes
         .read(program, args, &selected.dir, wall)
-        .map_err(|failure| {
-            failed(CommandEnd::NotRun(match failure {
-                ReadFailure::Interrupted => "interrupted".to_string(),
-                ReadFailure::Failed(cause) => cause,
-            }))
-        })?;
+        .map_err(|failure| failed(failure.into()))?;
     if out.code != 0 {
         let said = out.stderr.lines().chain(out.stdout.lines());
         let last = said.map(str::trim).rfind(|line| !line.is_empty());
@@ -176,13 +193,7 @@ fn fetch_board(
         .checked_sub(CLOCK_SLACK)
         .unwrap_or(std::time::UNIX_EPOCH);
     let fetched = output(selected, command, wall);
-    if matches!(
-        fetched,
-        Err(CommandError {
-            end: CommandEnd::NotRun(_),
-            ..
-        })
-    ) {
+    if matches!(&fetched, Err(error) if error.end.without_exit()) {
         let name = &selected.name;
         match &git_dir {
             Err(cause) => context.say(&format!(
