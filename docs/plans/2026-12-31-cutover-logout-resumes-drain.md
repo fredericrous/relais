@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/still-chalk-a-logout-during-the-cutover-drain-resumes-the-jo
 repos: [relais]
 adrs: []
@@ -86,14 +86,15 @@ this branch. A second session rebased it on 2027-01-01 over the install-lock
 change (the conflict was two added test classes, both kept) and added one fix:
 the thaw after a failed revert is guarded too, with a test that errors without
 it. Observed on the result, review fixes included: 52 of 52 unit tests pass (the old script was run only against the first 35); the scratch `logout`,
-`cancel` and `wall` cases pass with v0.129.0. No real logout was run.
+`cancel` and `wall` cases pass with v0.129.0. The `pkill` the receipt
+prints woke a stopped `relais-tick-loop` process. No real logout was run.
 
 ## Implementation review
 
-- implementation-review: approve-with-changes, then Delta the same; round 1 fixed. 110k 67 s, 54k 64 s.
-- backend: approve-with-changes twice; give_up thaw fixed; wall-error wording deliberate. 71k, 29k.
-- lang:python: approve-with-changes twice; give_up thaw, thaw_owed test fixed. 70k, 23k.
-- unix: approve-with-changes, then approve; retry wait sliced. 58k, 19k.
-- deliberate, after the Delta: no test pins the 1 s slice; dead `job_thaws = []`; `give_up`'s guarded thaw unlogged above.
+- 2026-12-31, before the rebase: all four seats passed after one Delta; findings fixed since.
+- implementation-review: approve-with-changes, then Delta the same; plan text only, fixed here. 108k 128 s, 52k 38 s.
+- backend: approve-with-changes, then approve; stopped-loop receipt and exit-1 test added. 70k 67 s, 27k 31 s.
+- lang:python: approve-with-changes, then approve; monotonic pause, chained raise, quoted paths. 65k 51 s, 21k 15 s.
+- unix: approve-with-changes, then approve; same stopped-loop finding. 63k 31 s, 19k 14 s.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:python,tui,unix body-sha=4ecb5ecb574c -->
