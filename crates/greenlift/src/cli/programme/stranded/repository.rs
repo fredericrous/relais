@@ -154,6 +154,10 @@ fn output(
 /// lock taken this recently before the start is cleared too.
 const CLOCK_SLACK: Duration = Duration::from_secs(2);
 
+/// How long the removal of a stopped fetch's locks may take: a repeated signal
+/// waits for it.
+const SWEEP_WALL: Duration = Duration::from_secs(5);
+
 /// The board's fetch. When it ended without git's own exit (a signal's kill,
 /// its wall, a death by a signal; a git that exited non-zero on its own with
 /// a signal pending reads the same), git may not have removed its ref locks: SIGKILL
@@ -233,7 +237,12 @@ fn clear_fetch_locks(
         git_dir.join("packed-refs.new"),
     ];
     let mut failures = Vec::new();
+    let deadline = std::time::Instant::now() + SWEEP_WALL;
     while let Some(directory) = pending.pop() {
+        if std::time::Instant::now() >= deadline {
+            failures.push("the search for ref locks ran out of time".to_string());
+            return (0, failures);
+        }
         let entries = match std::fs::read_dir(&directory) {
             Ok(entries) => entries,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
@@ -264,6 +273,10 @@ fn clear_fetch_locks(
     }
     let mut removed = 0;
     for file in files {
+        if std::time::Instant::now() >= deadline {
+            failures.push("the removal of ref locks ran out of time".to_string());
+            break;
+        }
         let fresh = match std::fs::metadata(&file).and_then(|meta| meta.modified()) {
             Ok(modified) => modified >= since,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
