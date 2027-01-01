@@ -49,8 +49,7 @@ The test's own `sh` stub must still answer within that budget.
   Ctrl-C, the quiet watch heartbeat).
 
 ## Code review
-- relais: backend, lang:rust (no tui: no terminal output changes; no unix: the
-  only shell is a test stub of a few lines, read by lang:rust)
+- relais: backend, lang:rust (tui and unix left out: test only, no output change)
 
 ## Behaviour
 
@@ -84,6 +83,8 @@ exists after the second pass.
 
 - 2027-01-01: fix the test, not `session_in_argv`, because the cautious
   reading is what protects a live session's claim.
+- 2027-01-01: joined the wrapped `## Code review` line, which greenbelay
+  could not parse; same profiles.
 
 ## Verification
 
