@@ -17,8 +17,14 @@ In `crates/greenlift/src/cli/programme/drive/fleet/tests.rs`, replace that asser
 
 ## Verification
 
-`cargo test -p greenlift a_dry_run_starts_a_salvaged_ticket` passes.
+- Input: `cargo test -p greenlift --bins a_dry_run_starts_a_salvaged_ticket`.
+- Expected: one matching test runs and passes; it fails if the dry run drops t1's claim.
+- Actual: `a_dry_run_starts_a_salvaged_ticket_whose_ended_session_holds_it ... ok`, `test result: ok. 1 passed; 0 failed; 834 filtered out`.
 
 ## Code review
 
 Declared code review for relais: none — one test assertion.
+
+## Implementation review
+
+- implementation-review: approve-with-changes; the one finding (record the observed Verification result) fixed above; about 71k tokens, 48 s.
