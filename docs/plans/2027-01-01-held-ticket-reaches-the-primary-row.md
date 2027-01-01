@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/zesty-ladder-a-hold-recorded-on-one-node-leaves-the-row-runni
 repos: [relais]
 adrs: [ADR-0122]
@@ -117,5 +117,36 @@ marks a row that keeps the session's own hold. Fourth:
 Verify: `cargo test -p greenlift fleet` and
 `cargo test -p greenlift --test fleet_takeover` green; the new pass test fails
 with the call in `settle` removed.
+
+## Verification
+
+- Input: node `b` holds `t1`, its pass settles, the lease lapses, `b` runs no
+  more. Expected: node `a` says `p t1 is held on b` and the `next:` line, and
+  starts nothing, branch pushed or not. Actual: as expected
+  (`a_ticket_held_on_a_gone_node_is_said_held_there_and_not_started`).
+- `cargo test -p greenlift fleet`, `--test fleet_takeover` and
+  `cargo clippy -p greenlift --all-targets -- -D warnings`: exit 0.
+- The same `fleet` tests with `mark_held_rows()` removed from `settle`: 69
+  passed, 4 failed (the four pass tests).
+- Not observed: two real nodes on one primary.
+
+## Decision log
+
+- Phase 1 done. `hold_on_record` also accepts an emitted or given-up entry of a
+  later run of the ticket (a stranded run), not only the session's own.
+- `mark_held` claims with `claim_for`, not `lease_to_change`, and never claims a
+  row with another holder's hold, lapsed included.
+- `rearm --held` also refuses a dirty-worktree hold with no held or ended event.
+- The relais run `run-663ffcbbfee30-16075` wrote the first candidate and ended
+  `budget_exhausted` during the full suite; the session checked and finished it.
+
+## Implementation review
+
+- implementation-review: approve-with-changes; release side effect reverted,
+  plan record added here. Confirming delta clean on code.
+- backend: approve; later-run holds and failed-write test added.
+- lang:rust: approve; exhaustive match, no claim over another hold.
+  `read_row?` in `lease_to_change` deliberate: main's behaviour.
+- unix: approve; deliberate: refused `next:` for a fold or dirty hold, documented.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=2534780c1b70 -->
