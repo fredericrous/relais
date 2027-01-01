@@ -190,6 +190,15 @@ fn fetch_board(
     wall: Duration,
 ) -> Result<(), CommandError> {
     let git_dir = common_git_dir(&selected.dir);
+    // A signal that cancelled the `rev-parse`, or landed since, stops the run
+    // here: no fetch starts.
+    if greenlift_core::procs::interrupt::pending().is_some() {
+        return Err(CommandError {
+            program: "git",
+            argument: "fetch".to_string(),
+            end: CommandEnd::Interrupted,
+        });
+    }
     let since = std::time::SystemTime::now()
         .checked_sub(CLOCK_SLACK)
         .unwrap_or(std::time::UNIX_EPOCH);

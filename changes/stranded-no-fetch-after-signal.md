@@ -1,0 +1,1 @@
+A Ctrl-C or SIGTERM that lands while `greenlift programme stranded` runs `git rev-parse --git-common-dir`, just before the board fetch, no longer starts that fetch. Before, the cancelled `rev-parse` was read as "no git directory", the fetch started anyway, and stderr said `could not look for ref locks the stopped fetch left`.

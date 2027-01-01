@@ -1072,6 +1072,52 @@ fn a_lock_that_stays_is_said_under_quiet() {
     assert_eq!(locks_under(&git_dir), Vec::<PathBuf>::new(), "{said}");
 }
 
+/// `signal` while the `git rev-parse --git-common-dir` before the board fetch
+/// hangs: greenlift exits 128 + `signal` and starts no fetch.
+fn a_signal_during_the_board_fetch_s_rev_parse_starts_no_fetch(signal: libc::c_int) {
+    let world = World::new();
+    world.widget();
+    let real = std::env::split_paths(&std::env::var_os("PATH").expect("PATH"))
+        .map(|dir| dir.join("git"))
+        .find(|git| git.is_file())
+        .expect("git on PATH");
+    world.script(
+        "git",
+        &format!(
+            "#!/bin/sh\nif [ \"$*\" = 'rev-parse --git-common-dir' ]; then\n\
+             echo $$ >> '{hung}'; exec sleep 60\nfi\n\
+             case \" $* \" in *' fetch '*) echo \"$*\" >> '{fetches}' ;; esac\n\
+             exec '{real}' \"$@\"\n",
+            hung = world.path("hung").display(),
+            fetches = world.path("fetches").display(),
+            real = real.display()
+        ),
+    );
+    let said = signal_once_hung(&world, signal, || {});
+    for wanted in [
+        // The hung call is the one before the board fetch.
+        "widget: fetching origin",
+        "greenlift: interrupted; no further step was started",
+    ] {
+        assert!(said.contains(wanted), "{wanted}: {said}");
+    }
+    for unwanted in ["failed", "next:", "could not look for ref locks"] {
+        assert!(!said.contains(unwanted), "{unwanted}: {said}");
+    }
+    assert_eq!(world.read("fetches"), "", "{said}");
+    world.assert_nothing_mutated();
+}
+
+#[test]
+fn a_sigint_during_the_board_fetch_s_rev_parse_starts_no_fetch() {
+    a_signal_during_the_board_fetch_s_rev_parse_starts_no_fetch(libc::SIGINT);
+}
+
+#[test]
+fn a_sigterm_during_the_board_fetch_s_rev_parse_starts_no_fetch() {
+    a_signal_during_the_board_fetch_s_rev_parse_starts_no_fetch(libc::SIGTERM);
+}
+
 #[test]
 fn a_repository_name_with_control_characters_splits_no_stderr_line() {
     let world = World::new();
