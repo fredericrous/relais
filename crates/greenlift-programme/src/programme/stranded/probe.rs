@@ -194,6 +194,10 @@ impl Runner for LockFree<'_> {
     ) -> Result<Out, ReadFailure> {
         self.0.read(program, &lock_free(program, args), cwd, wall)
     }
+
+    fn fetch(&self, args: &[&str], cwd: &Path, wall: Duration) -> Result<Out, ReadFailure> {
+        self.0.fetch(&lock_free("git", args), cwd, wall)
+    }
 }
 
 /// `args` of `program`, with `--no-optional-locks` first for git.

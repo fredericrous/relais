@@ -12,8 +12,14 @@ pub(crate) fn say(line: std::fmt::Arguments<'_>) {
 /// `path` for a message of one line: each control character is escaped, and
 /// every other character is printed as it is.
 pub fn shown_path(path: &Path) -> String {
+    shown(&path.display().to_string())
+}
+
+/// `text` for a message of one line: each control character is escaped, and
+/// every other character is printed as it is.
+pub(crate) fn shown(text: &str) -> String {
     let mut shown = String::new();
-    for c in path.display().to_string().chars() {
+    for c in text.chars() {
         if c.is_control() {
             shown.extend(c.escape_default());
         } else {

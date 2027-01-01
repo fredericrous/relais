@@ -20,7 +20,7 @@ const STOP_OWNER: &str = "features/stop-a-running-command.md";
 
 /// Each symbol is a definition or the one call, so that a comment naming the
 /// function does not stand in for it.
-const STOP: [&str; 17] = [
+const STOP: [&str; 18] = [
     "crates/greenlift-core/src/procs.rs:fn run_read_with_timeout(",
     "crates/greenlift-core/src/procs.rs:fn run_interruptible(",
     "crates/greenlift-core/src/procs.rs:fn terminate_and_wait(",
@@ -38,6 +38,7 @@ const STOP: [&str; 17] = [
     "crates/greenlift-programme/src/programme/reclaim/repository/git.rs:run_interruptible(",
     "crates/greenlift/src/cli/programme/stranded/repository.rs:fn fetch_board(",
     "crates/greenlift/src/cli/programme/stranded/repository.rs:interrupt::reading()",
+    "crates/greenlift-programme/src/programme/reap/fetch.rs:fn fetch_process(",
 ];
 
 /// The `code:` entries of a feature file's front matter.

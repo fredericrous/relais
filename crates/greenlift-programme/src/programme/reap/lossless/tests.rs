@@ -12,6 +12,9 @@ struct Stub {
     /// On the second `ls-files` call, write this ignored file first.
     write_on_second_listing: Option<PathBuf>,
     listings: std::cell::Cell<u32>,
+    /// `git fetch` runs through [`Runner::fetch`], and through `read` alone.
+    fetched: std::cell::Cell<u32>,
+    read_fetches: std::cell::Cell<u32>,
 }
 
 impl Runner for Stub {
@@ -42,6 +45,25 @@ impl Runner for Stub {
             }
         }
         Real.run(program, args, cwd, wall)
+    }
+
+    fn read(
+        &self,
+        program: &str,
+        args: &[&str],
+        cwd: &Path,
+        wall: Duration,
+    ) -> Result<Out, ReadFailure> {
+        if args.first() == Some(&"fetch") {
+            self.read_fetches.set(self.read_fetches.get() + 1);
+        }
+        self.run(program, args, cwd, wall)
+            .map_err(ReadFailure::Failed)
+    }
+
+    fn fetch(&self, args: &[&str], cwd: &Path, wall: Duration) -> Result<Out, ReadFailure> {
+        self.fetched.set(self.fetched.get() + 1);
+        self.read("git", args, cwd, wall)
     }
 }
 
@@ -240,6 +262,16 @@ fn a_process_inside_keeps_it_and_an_unreadable_probe_is_unknown() {
         "UNKNOWN",
     );
     assert!(path.exists());
+}
+
+#[test]
+fn the_fetch_goes_through_the_lock_sweep() {
+    let f = fx("lossless-routed");
+    pushed_tree(&f, "t1");
+    let stub = Stub::default();
+    let _ = pass(&f, &["t1"], Effects::Write, idle(), &stub);
+    assert_eq!(stub.fetched.get(), 1);
+    assert_eq!(stub.read_fetches.get(), 1, "only the fetch's own read");
 }
 
 #[test]
