@@ -384,6 +384,7 @@ fn signalled_or(error: CliError) -> Result<CliOutcome, CliError> {
     }
 }
 
+// holds-until: 2027-03-01 — `wait_command` is split into its reads and its release once the fleet-orchestrator tickets settle
 pub(crate) fn wait_command(
     slug: &str,
     id: &str,

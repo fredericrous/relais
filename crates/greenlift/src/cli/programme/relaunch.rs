@@ -86,6 +86,7 @@ fn held_by_another(
     }))
 }
 
+// holds-until: 2027-03-01 — `relaunch_command` is split into its reads and its release once the fleet-orchestrator tickets settle
 pub(crate) fn relaunch_command(args: &RelaunchArgs<'_>) -> Result<CliOutcome, CliError> {
     let gate = &greenlift_programme::programme::gitgate::Gate::for_open_files();
     let session = writing_session(args.session)?;
