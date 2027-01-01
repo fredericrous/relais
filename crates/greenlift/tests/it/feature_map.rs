@@ -25,6 +25,7 @@ const STOP: [&str; 14] = [
     "crates/greenlift-core/src/procs.rs:fn run_interruptible(",
     "crates/greenlift-core/src/procs.rs:fn terminate_and_wait(",
     "crates/greenlift-core/src/procs.rs:const CANCEL_GRACE",
+    "crates/greenlift-core/src/procs.rs:fn receive_unless_stopped",
     "crates/greenlift-core/src/procs.rs:static READS",
     "crates/greenlift-core/src/procs.rs:fn second_asked(",
     "crates/greenlift-core/src/procs.rs:fn stop_deferring(",
