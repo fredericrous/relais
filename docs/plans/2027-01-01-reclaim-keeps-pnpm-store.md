@@ -49,7 +49,7 @@ From the build that carries this change, the programme's disk reclaim no longer 
 
 ## Phases
 
-- [ ] Phase 1 — drop the `pnpm` entry from `tool_caches` and say why in a comment: `crates/greenlift-programme/src/programme/reclaim/host.rs`; a test in `crates/greenlift/tests/programme_repos.rs` (see Verification); the `reclaim` help text says the pnpm store is never pruned: `crates/greenlift/src/cli/mod.rs`; the release note `changes/reclaim-keeps-pnpm-store.md`.
+- [x] Phase 1 — drop the `pnpm` entry from `tool_caches` and say why in a comment: `crates/greenlift-programme/src/programme/reclaim/host.rs`; a test in `crates/greenlift/tests/programme_repos.rs` (see Verification); the `reclaim` help text says the pnpm store is never pruned: `crates/greenlift/src/cli/mod.rs`; the release note `changes/reclaim-keeps-pnpm-store.md`.
 
 ## Decision log
 
@@ -58,7 +58,14 @@ From the build that carries this change, the programme's disk reclaim no longer 
 
 ## Verification
 
-- Phase 1: after `keep_off_the_machine` (its `find` stub is required: `/private/tmp` is a tmp root whatever `HOME` and `TMPDIR` say), with its `npm` and `pnpm` stubs overwritten to record their calls, `pgrep` stubbed to exit 1, and a temporary `HOME` and `TMPDIR`, `reclaim --yes` under an unreachable floor runs `npm` (positive control: the source was reached) and never `pnpm`, and prints no `pnpm store prune`. It fails before the change and passes after; the push gates pass.
+- Phase 1: after `keep_off_the_machine` (its `find` stub is required: `/private/tmp` is a tmp root whatever `HOME` and `TMPDIR` say), with its `npm` and `pnpm` stubs overwritten to record their calls, `pgrep` stubbed to exit 1, and a temporary `HOME` and `TMPDIR`, `reclaim --yes` under an unreachable floor runs `npm` (positive control: the source was reached) and never `pnpm`, and prints no `pnpm store prune`. It fails before the change and passes after; the push gates pass. → 2027-01-01: fails with `host.rs` at the plan commit (rc 101), passes with the change; commit gate 33 checks passed, its `cargo test` skipped by mode rnd.
 - Acceptance: in greenrack-lexical, two lands in a row run its offline `snapshotPrepare` with no `ERR_PNPM_NO_OFFLINE_TARBALL` → to observe. This shows the store is whole, not that the installed build stopped pruning; that check (no `pnpm store prune` in `reclaimed.jsonl` after the install) is a follow-up ticket.
+
+
+## Implementation review
+
+- approve-with-changes (implementation-review, opus): plan not yet closed; Phase 1 ticked, acceptance still open; no code defect. 90k, 63 s.
+- approve: backend (53k, 56 s), lang:rust (47k, 42 s; low test-name shadow, deliberate: cosmetic), unix (51k, 28 s).
+- approve-with-changes, tui: help sentence sits inside the checkout passage; deliberate: low, cosmetic. 40k, 49 s.
 
 <!-- panel: repos=relais,decisions adds= reviewers=backend,lang:rust,tui,unix body-sha=11a11ea85902 -->
