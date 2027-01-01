@@ -341,9 +341,7 @@ fn start(
     };
     let lock = orch::lock(state_dir);
     if lock.is_err() {
-        crate::cli::ctx::say(format_args!(
-            "greenlift: the start is in force, but did not finish on this node"
-        ));
+        crate::cli::ctx::say("greenlift: the start is in force, but did not finish on this node");
         crate::cli::ctx::say(format_args!("run again: {}", start_line(ceiling)));
     }
     let _lock = operational(lock, "orchestrator start: the lock")?;
@@ -505,9 +503,9 @@ fn reset_or_say(
         ),
     };
     if reset.is_err() {
-        crate::cli::ctx::say(format_args!(
-            "greenlift: the new figure is in force, but today's step was not reset"
-        ));
+        crate::cli::ctx::say(
+            "greenlift: the new figure is in force, but today's step was not reset",
+        );
         crate::cli::ctx::say(format_args!("run again: {}", start_line(ceiling)));
     }
     operational(reset, "orchestrator start: budget.json")
@@ -826,9 +824,7 @@ fn measure_now(
     prices: PriceLoader,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Result<Spend, CliError> {
-    crate::cli::ctx::say(format_args!(
-        "greenlift: measuring spend (Ctrl-C is safe)..."
-    ));
+    crate::cli::ctx::say("greenlift: measuring spend (Ctrl-C is safe)...");
     measure(state_dir, prices, now)
 }
 
@@ -880,7 +876,7 @@ pub(crate) fn measure(
     complete &= runs_complete;
     let resumed = resumed::resumed_sessions(state_dir, &floor, SystemTime::from(now));
     for (path, error) in &resumed.unread {
-        crate::cli::ctx::say(format_args!("{}", resumed::Resumed::line(path, error)));
+        crate::cli::ctx::say(resumed::Resumed::line(path, error));
     }
     complete &= resumed.unread.is_empty();
     let measured = measured_sessions(launches, runs, resumed.bounds, &floor);
@@ -1282,7 +1278,7 @@ fn trip(state_dir: &Path, switch: &FleetSwitch, spend: &Spend, limit: i64) -> Op
                 "orchestrator stopped (ceiling): {}",
                 stop.reason
             ));
-            crate::cli::ctx::say(format_args!("{}", stop.hint()));
+            crate::cli::ctx::say(stop.hint());
             None
         }
         Err(error @ SwitchError::Local { .. }) if switch.is_shared() => {
@@ -1314,9 +1310,7 @@ fn trip(state_dir: &Path, switch: &FleetSwitch, spend: &Spend, limit: i64) -> Op
             crate::cli::ctx::say(format_args!(
                 "greenlift: the ceiling's stop is not confirmed on the primary: {error}; no resumes this pass"
             ));
-            crate::cli::ctx::say(format_args!(
-                "to stop this node now: greenlift orchestrator stop"
-            ));
+            crate::cli::ctx::say("to stop this node now: greenlift orchestrator stop");
             Some(Stop::unread(&error.to_string()))
         }
     }
@@ -1442,9 +1436,9 @@ fn step_notional(
         budget::Stored::Read(state) => state.days.clone(),
         budget::Stored::Absent => std::collections::BTreeMap::new(),
         budget::Stored::Unreadable(_) => {
-            crate::cli::ctx::say(format_args!(
-                "greenlift: budget.json unreadable: the week's pace restarts from today"
-            ));
+            crate::cli::ctx::say(
+                "greenlift: budget.json unreadable: the week's pace restarts from today",
+            );
             std::collections::BTreeMap::new()
         }
     };

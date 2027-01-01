@@ -721,7 +721,7 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
             }]
         });
         for action in actions {
-            crate::cli::ctx::say(format_args!("{}", action.line()));
+            crate::cli::ctx::say(action.line());
             failed |= action.failed();
             if action.logged() {
                 let at = now_unix();
@@ -757,7 +757,7 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
             budget_step,
         };
         for action in roots::tick(&pass) {
-            crate::cli::ctx::say(format_args!("{}", action.line()));
+            crate::cli::ctx::say(action.line());
             failed |= action.failed();
             if action.logged() {
                 log.push(rules::log_line(now_unix(), "-", &action, &[]));
@@ -767,7 +767,7 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
         // non-zero (f68): read under `--all` alone, since the files name no
         // programme and a `watch <slug>` must not take another's.
         for action in exited_resumes(&host, &watch_dir) {
-            crate::cli::ctx::say(format_args!("{}", action.line()));
+            crate::cli::ctx::say(action.line());
             log.push(rules::log_line(now_unix(), "-", &action, &[]));
         }
     }

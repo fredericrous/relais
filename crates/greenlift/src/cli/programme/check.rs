@@ -144,9 +144,7 @@ pub(crate) fn check_command(
     let allocation = id_allocation_warnings(gate, dir, fetch, with_ref)?;
     if allocation.unverified {
         // scripts/check-programmes.sh greps this line: keep its wording.
-        crate::cli::ctx::say(format_args!(
-            "unverified: id refs not fetched; run git fetch origin '+refs/programmes/ids/*:refs/programmes/ids/*'"
-        ));
+        crate::cli::ctx::say("unverified: id refs not fetched; run git fetch origin '+refs/programmes/ids/*:refs/programmes/ids/*'");
     }
     warnings.extend(allocation.problems);
     for warning in &warnings {
@@ -357,9 +355,7 @@ pub(super) fn fetch_all(gate: &greenlift_programme::programme::gitgate::Gate, re
         ));
     }
     if !stopping && failures.len() > cut + stopped {
-        crate::cli::ctx::say(format_args!(
-            "greenlift: run with --no-fetch to skip fetching"
-        ));
+        crate::cli::ctx::say("greenlift: run with --no-fetch to skip fetching");
     }
 }
 

@@ -174,9 +174,9 @@ impl<'a> Notifier<'a> {
         let mut posts = 0;
         for line in rules::scan(&self.bytes, from) {
             let Some(event) = &line.value else {
-                crate::cli::ctx::say(format_args!(
-                    "notify: events.jsonl: a line that is not a JSON object, skipped"
-                ));
+                crate::cli::ctx::say(
+                    "notify: events.jsonl: a line that is not a JSON object, skipped",
+                );
                 cursor = line.end;
                 continue;
             };
@@ -275,9 +275,9 @@ impl<'a> Notifier<'a> {
     fn signalled(&mut self) -> bool {
         match interrupt::pending() {
             Some(signal) => {
-                crate::cli::ctx::say(format_args!(
-                    "notify: stopped on a signal; the rest waits for the next run"
-                ));
+                crate::cli::ctx::say(
+                    "notify: stopped on a signal; the rest waits for the next run",
+                );
                 self.ran.stopped = Some(Stopped::Signal(signal));
                 true
             }

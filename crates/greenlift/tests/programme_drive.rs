@@ -6913,6 +6913,16 @@ fn a_tick_that_warns_from_the_programme_crate_exits_the_same_with_a_closed_stder
     assert_eq!(text(&closed.stdout), text(&open.stdout), "{said}");
 }
 
+/// Removes `path`; one that is not there is removed already.
+fn remove_if_there(path: &Path) {
+    match std::fs::remove_file(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            panic!("{}: {error}", path.display())
+        }
+        _ => {}
+    }
+}
+
 /// The tick's budget, drive and notify lines are lost with a closed stderr,
 /// and nothing else: the pass still runs and the exit status stays.
 #[test]
@@ -6941,7 +6951,7 @@ fn a_tick_that_says_budget_drive_and_notify_lines_exits_the_same_with_a_closed_s
     let budget = world.state.join("orchestrator/budget.json");
     let command = || {
         // The budget warning is said once a day.
-        let _ = std::fs::remove_file(&budget);
+        remove_if_there(&budget);
         let mut command = world.command(&["tick", "--root", root]);
         command
             .env("HOME", world.root.join("no-home"))
@@ -7001,8 +7011,8 @@ fn a_tick_that_cannot_rotate_the_stranded_log_exits_the_same_with_a_closed_stder
     let root = world.root.to_str().expect("utf8");
     let command = || {
         // Due again, and no pass stands for one that still runs.
-        let _ = std::fs::remove_file(dir.join("stranded.stamp"));
-        let _ = std::fs::remove_file(dir.join("stranded.pid"));
+        remove_if_there(&dir.join("stranded.stamp"));
+        remove_if_there(&dir.join("stranded.pid"));
         let mut command = world.command(&["tick", "--root", root, "--quiet"]);
         command
             .env("HOME", world.root.join("no-home"))

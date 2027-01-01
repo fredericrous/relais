@@ -339,9 +339,7 @@ struct Relay {
 /// id the relay's `/clear` left the process under, is not either.
 fn stuck_relays(pass: &RootTick<'_>, judged: &[Judged]) -> Vec<Relay> {
     let Ok(home) = greenlift_core::paths::home_dir() else {
-        crate::cli::ctx::say(format_args!(
-            "greenlift: no home directory: the clear-relay logs are not read"
-        ));
+        crate::cli::ctx::say("greenlift: no home directory: the clear-relay logs are not read");
         return Vec::new();
     };
     let env = |name: &str| std::env::var(name).ok();

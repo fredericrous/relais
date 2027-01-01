@@ -360,13 +360,12 @@ fn opened(eligible: Eligible, format: Format) -> (Vec<Target>, Driven) {
         ));
         failed.push(format!("{} skipped for too many open files", skipped.len()));
     }
-    let notes: String = notes.iter().map(|note| format!("{note}\n")).collect();
     let out = match format {
-        Format::Text => notes,
+        Format::Text => notes.iter().map(|note| format!("{note}\n")).collect(),
         Format::Json => {
-            // stdout is one document; `say` adds the last newline back.
-            if let Some(text) = notes.strip_suffix('\n') {
-                crate::cli::ctx::say(text);
+            // stdout is one document
+            for note in &notes {
+                crate::cli::ctx::say(note);
             }
             String::new()
         }
@@ -437,10 +436,7 @@ impl Driven {
     ) {
         if let Some(error) = failure {
             self.failed.push(target.label.clone());
-            crate::cli::ctx::say(format_args!(
-                "{}",
-                failure_text(prefix, error, &target.slug)
-            ));
+            crate::cli::ctx::say(failure_text(prefix, error, &target.slug));
             return;
         }
         self.out
