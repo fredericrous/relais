@@ -10,7 +10,7 @@ plan-id: p-01MB7GWVB48BGYJ6VAK9RND8Q0
 
 ## Review panel
 
-📍 greenlift · 1 phase · 827 words · next: Phase 1. Panel: backend, lang:rust, tui, unix (sonnet); codex (high).
+📍 greenlift · 1 phase · 827 words · next: done. Panel: backend, lang:rust, tui, unix (sonnet); codex (high).
 **Verdicts:** 3 approve-with-changes, 1 approve; 2 carried; words 624 → 827 (×1.33); codex: 1 medium carried.
 👉 **Decide:** none, approved with the programme.
 **Changed by review:** reap dropped (no flag-cancelled git); one test per guard site; wider RealProbes scope stated.
@@ -105,8 +105,8 @@ ticket ample-magnet of the fleet-orchestrator map, from brisk-lens's leftovers.
 | the three new tests, each 20 times, with the guard removed (today's code) | each fails at least 15 of 20 (git left running) | 11, 14, 15 of 20 (probe, fed, clone): two below 15; the 2 ms second Ctrl-C lands inside the wait's 20 ms pace only most of the time |
 | the three new tests, each 20 times, with the guard | 20 pass | 20 of 20 each; 10 of 10 each again after the review fixes |
 | `cargo test -p greenlift --test programme_repos` | pass | passed (worker; relais verify run-663f9f827d80c-e3f0 accepted) |
-| `cargo test -p greenlift --test programme_drive a_second_ctrl_c` | pass | passed, after the review fixes |
-| `cargo test -p greenlift --test it feature_map` | pass | passed, after the review fixes |
+| `cargo test -p greenlift --test programme_drive a_second_ctrl_c` | pass | passed (3 tests), after the review fixes |
+| `cargo test -p greenlift --test it feature_map` | pass | passed (3 tests) after the review fixes and again on the rebased tree; the 3 new tests also passed there |
 | `cargo test -p greenlift-core -p greenlift-programme` | pass | passed in the relais verify run (one unrelated `outage` test flaked once for the worker, passed on rerun) |
 | `make lint-windows` | pass | passed (worker run) |
 
