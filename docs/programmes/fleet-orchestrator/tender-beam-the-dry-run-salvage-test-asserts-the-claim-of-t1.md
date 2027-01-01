@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -24,3 +24,9 @@ ticket's claim would satisfy. Make it name `t1`.
 
 The test asserts that the claims hold `t1` (`claims.contains_key("t1")` or the
 equivalent), and passes.
+
+## Resolution
+
+gist: the dry-run salvage test now asserts `claims.contains_key("t1")`, so only t1's claim satisfies it.
+
+The test passes (`cargo test -p greenlift --bins a_dry_run_starts_a_salvaged_ticket`). Leftovers: none.
