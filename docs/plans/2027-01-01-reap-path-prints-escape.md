@@ -64,6 +64,12 @@ Observed on 2027-01-01, before the rebase onto 8717aec509:
 - `pre-commit-clippy` and `module-cycles`: pass.
 - `display()` search: no hit is the path of one of the four messages.
 
+## Implementation review
+- implementation-review: approve-with-changes on tree a2f71b097eac, open: close the plan; record observed input and output on the final tree (89k, 46 s).
+- open: limit the changelog's line-break claim (`parse_worktrees` cuts such a path); add a Rule to `features/work-programme-tickets.md` for these messages.
+- lang:rust: approve-with-changes, open: re-export `shown_path` from `load.rs`; move its direct test to `say.rs` (46k, 23 s).
+- unix: approve (56k, 26 s).
+
 ## Full reviews (reference)
 
 Round 1: backend approve-with-changes (1 low, 45k, 29 s); lang:rust approve-with-changes (1 medium, 1 low, 32k, 37 s); tui approve (1 low, 37k, 22 s); unix approve-with-changes (1 medium, 57k, 52 s). All applied.
