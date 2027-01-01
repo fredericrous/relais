@@ -27,4 +27,4 @@ A test with a note body holding an ESC and a tab finds both escaped in every lin
 
 gist: `under` and the unheaded fallback of `headed_lines` in the drive pass escape control characters through `holders::escaped`; test `control_characters_of_a_body_are_escaped_in_every_line`.
 
-The head of each line is a fixed string or a map slug and stays unescaped.
+The head of each line (a map slug included) is escaped too; the unheaded fallback stays one line.
