@@ -1105,7 +1105,7 @@ class Job:
         except Exception as again:  # whatever broke, the receipt must say so
             say(traceback.format_exc().rstrip())
             # A stopped fleet is safer than one split over two states.
-            self.thaw()
+            self.guarded_thaw()
             return self.finish("revert_failed", f"{self.record['failure']}; revert: {type(again).__name__}: {again}")
         self.finish("reverted", self.record["failure"])
 

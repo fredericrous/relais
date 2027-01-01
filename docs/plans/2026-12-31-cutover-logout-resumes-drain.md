@@ -78,9 +78,13 @@ Observed on 2026-12-31: unit tests 39 of 39 pass (the run's first 35 against the
 old script: 7 fail, 2 error); scratch `logout`, `cancel` and `wall` pass with
 v0.129.0 (`logout` against the old script fails).
 
-Held: relais `run-663e2dd143632-8dbe` ended `budget_exhausted` (the
-`plugin-test` stamp ran 3686 s on a loaded host). Its candidate is on this
-branch. Left: the PR, the merge and the ticket's Resolution.
+The relais run `run-663e2dd143632-8dbe` ended `budget_exhausted` (the
+`plugin-test` stamp ran 3686 s on a loaded host); its candidate, reviewed, is
+this branch. A second session rebased it on 2027-01-01 over the install-lock
+change (the conflict was two added test classes, both kept) and added one fix:
+the thaw after a failed revert is guarded too, with a test that errors without
+it. Observed on the result: 50 of 50 unit tests pass; the scratch `logout`,
+`cancel` and `wall` cases pass with v0.129.0. No real logout was run.
 
 ## Implementation review
 

@@ -697,13 +697,13 @@ class Logout(unittest.TestCase):
         self.fault("dry-run", f'echo >> {count}\n'
                    f'if [ "$(wc -l < {count})" -eq {number} ]; then kill -TERM $$; fi\n')
 
-    def run_job(self):
+    def run_job(self, revert=None):
         """`run`, with its signal handlers; only what follows `migrate` is faked."""
         job = cutover.Job(self.mac)
         job.watch_over = lambda: None
         job.swap = job.verify = job.start = lambda: None
         self.reverts = []
-        job.revert = lambda: self.reverts.append(job.record["phase"])
+        job.revert = revert or (lambda: self.reverts.append(job.record["phase"]))
         with patch.object(cutover, "Job", lambda _mac: job), \
                 contextlib.redirect_stderr(io.StringIO()):
             code = cutover.run(self.mac)
@@ -791,7 +791,6 @@ class Logout(unittest.TestCase):
     def test_a_failed_thaw_is_made_again_by_the_next_drain(self):
         broken = shlex.quote(str(self.faults / "ps"))
         self.once("slots", f"printf 'rm %s\\nexit 1\\n' {broken} > {broken}\nkill -TERM $$\n")
-        job_thaws = []
         with patch.object(cutover.Job, "thaw", autospec=True,
                           side_effect=cutover.Job.thaw) as thaw:
             code, record = self.run_job()
@@ -826,6 +825,18 @@ class Logout(unittest.TestCase):
                 self.assertEqual((code, record["outcome"], record.get("failed_in")),
                                  (1, "reverted", phase), record.get("error"))
                 self.assertEqual((self.reverts, self.drains(record)), ([phase], 1))
+
+    def test_a_thaw_that_fails_after_a_failed_revert_still_ends_the_job(self):
+        self.nth_dry_run(2)
+
+        def revert():
+            self.fault("ps", "exit 1\n")
+            raise cutover.Failed("the revert broke")
+
+        code, record = self.run_job(revert)
+        self.assertEqual((code, record["outcome"]), (3, "revert_failed"), record["log"])
+        self.assertIn("the revert broke", record["error"])
+        self.assertTrue(self.lines(record, "the thaw failed"), record["log"])
 
     def test_a_cancel_is_heeded_between_retries(self):
         cancel = shlex.quote(str(self.mac.dir / "cancel"))
