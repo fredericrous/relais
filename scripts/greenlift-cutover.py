@@ -62,10 +62,20 @@ TRANSIENT = WORK + ("a process answers on",)
 BLIND = re.compile(r"^(the ledger|the claims under) .* cannot be read")
 # The phases that leave nothing to undo.
 UNTOUCHED = ("stop", "drain", "freeze")
+# What a logout or a reboot sends to the commands the job is running.
+LOGOUT_SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT, signal.SIGKILL)
 
 
 class Failed(Exception):
     """A phase could not be done; the message says why."""
+
+
+class Signalled(Failed):
+    """A command died of one of `LOGOUT_SIGNALS`."""
+
+    def __init__(self, argv, signum):
+        command = " ".join(str(a) for a in argv)
+        super().__init__(f"`{command}` was killed by {signal.Signals(signum).name}")
 
 
 class Cancelled(Exception):
@@ -281,9 +291,15 @@ class Mac:
             raise Failed(f"{argv[0]} did not run: {error}")
         return done
 
+    @staticmethod
+    def check_signal(argv, done):
+        if -done.returncode in LOGOUT_SIGNALS:
+            raise Signalled(argv, -done.returncode)
+
     def run(self, argv, **options):
         """Run a command that must exit 0."""
         done = self.attempt(argv, **options)
+        self.check_signal(argv, done)
         if done.returncode != 0:
             tail = (done.stderr or done.stdout).strip()[-600:]
             raise Failed(f"`{' '.join(str(a) for a in argv)}` exited {done.returncode}: {tail}")
@@ -371,7 +387,10 @@ class Mac:
         return self.bin / "relais"
 
     def doctor(self, binary, env=None):
-        return doctor_findings(self.attempt([binary, "doctor", "--json"], env=env).stdout)
+        argv = [binary, "doctor", "--json"]
+        done = self.attempt(argv, env=env)
+        self.check_signal(argv, done)  # before its output, which may be cut short
+        return doctor_findings(done.stdout)
 
     def version(self, binary):
         return parse_version(self.run([binary, "--version"]).stdout)
@@ -431,7 +450,9 @@ class Mac:
         return found
 
     def dry_run(self):
-        done = self.attempt([self.new_bin, "migrate", "--dry-run"])
+        argv = [self.new_bin, "migrate", "--dry-run"]
+        done = self.attempt(argv)
+        self.check_signal(argv, done)
         causes = refusals(done.stderr)
         # Fail closed: an answer this cannot read never counts as drained.
         if done.returncode not in (0, 3) or (done.returncode == 3 and not causes):
@@ -454,7 +475,7 @@ class Job:
         self.poll = float(os.environ.get("GREENLIFT_CUTOVER_POLL_SECS", POLL_SECS))
         self.fault = os.environ.get("GREENLIFT_CUTOVER_FAULT", "")
         self.stopping = False
-
+        self.thaw_owed = False
 
     def save(self):
         self.record["updated_at"] = now_stamp()
@@ -515,12 +536,13 @@ class Job:
 
     def drain(self):
         self.enter("drain")
-        wall = float(os.environ.get("GREENLIFT_CUTOVER_WALL_SECS", DRAIN_WALL_SECS))
-        deadline = self.record.setdefault("drain_deadline", time.time() + wall)
+        deadline = self.record["drain_deadline"]
         last = None
         while True:
             self.checkpoint()
             self.heed_cancel()
+            if self.thaw_owed:
+                self.guarded_thaw()
             held = self.holders()
             if not held:
                 self.note("drained")
@@ -531,7 +553,7 @@ class Job:
                 last = held
             if time.time() >= deadline:
                 raise DrainTimeout(held)
-            time.sleep(self.poll)
+            self.pause(self.poll)
 
     def check_wall(self, holders):
         """`drain` judges the wall only while something holds it: a refusal it
@@ -613,6 +635,27 @@ class Job:
 
     def thaw(self):
         self.signal_loop(signal.SIGCONT)
+        self.thaw_owed = False
+
+    def guarded_thaw(self):
+        """A thaw that cannot end the job. Once `freeze` has started the
+        watchdog, that one thaws on exit too."""
+        try:
+            self.thaw()
+        except Failed as failure:
+            self.thaw_owed = True
+            self.note(f"the thaw failed: {failure}")
+
+    def pause(self, seconds):
+        """Sleep, acting on a signal within a second: `time.sleep` resumes
+        after a handler returns."""
+        deadline = time.monotonic() + seconds
+        while True:
+            self.checkpoint()
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return
+            time.sleep(min(left, 1))
 
     def move_aside(self, path, name):
         self.mac.aside.mkdir(parents=True, exist_ok=True)
@@ -955,7 +998,31 @@ class Job:
             self.save()
 
     def switch(self):
-        self.stop()
+        # Set before the first `stop`: the wall bounds the retries too.
+        wall = float(os.environ.get("GREENLIFT_CUTOVER_WALL_SECS", DRAIN_WALL_SECS))
+        self.record.setdefault("drain_deadline", time.time() + wall)
+        while True:
+            try:
+                self.stop()
+                self.drain_and_migrate()
+                break
+            except Failed as error:
+                if self.record["phase"] not in UNTOUCHED:
+                    raise
+                if self.stopping:  # the logout took the command too
+                    self.note(f"interrupted: {error}")
+                    raise Interrupted() from error
+                if not isinstance(error, Signalled):
+                    raise
+                self.note(f"{error}; draining again in {self.poll:g} s")
+                self.guarded_thaw()
+                self.pause(self.poll)
+                self.heed_cancel()
+                self.check_wall([str(error)])
+        self.swap()
+        self.verify()
+
+    def drain_and_migrate(self):
         while True:
             self.drain()
             self.enter("freeze")
@@ -970,14 +1037,12 @@ class Job:
             self.baseline()
             self.clear()
             if self.migrate():
-                break
+                return
             self.thaw()
             self.check_wall(["`migrate` still refuses; see the log"])
             self.record["phase"] = "drain"
             self.save()  # `cancel` and a restart read the phase from the receipt
-            time.sleep(self.poll)
-        self.swap()
-        self.verify()
+            self.pause(self.poll)
 
     def old_binary_is_new(self):
         try:
@@ -1020,6 +1085,10 @@ class Job:
         if outcome == "revert_failed" and mac.install_running():
             lock = shlex.quote(str(mac.install_lock))
             after = f"first `kill -9 $(/usr/sbin/lsof -t {lock})`, then: {after}"
+        if self.thaw_owed:  # no later login thaws it: the plist goes below
+            summary += "; the tick loop may still be stopped"
+            thaw = "`/usr/bin/pkill -CONT -f tick-loop`"
+            after = f"first {thaw}, then: {after}" if after else thaw
         self.record.update(outcome=outcome, summary=summary, next=after, error=error,
                            holders=holders or [])
         self.note(f"ended: {outcome}" + (f": {error}" if error else ""))
@@ -1040,14 +1109,14 @@ class Job:
         except Exception as again:  # whatever broke, the receipt must say so
             say(traceback.format_exc().rstrip())
             # A stopped fleet is safer than one split over two states.
-            self.thaw()
+            self.guarded_thaw()
             return self.finish("revert_failed", f"{self.record['failure']}; revert: {type(again).__name__}: {again}")
         self.finish("reverted", self.record["failure"])
 
     def give_up(self, outcome, error=None, holders=None):
         """An end with nothing migrated or swapped."""
         self.restore_moved()
-        self.thaw()
+        self.guarded_thaw()  # `ps` may still fail: the receipt must get its outcome
         try:
             self.lift(self.mac.old())
         except Failed as failure:
@@ -1068,7 +1137,7 @@ class Job:
         self.finish("switched")
 
     def run(self):
-        self.thaw()  # a job killed while the loop was frozen
+        self.guarded_thaw()  # a job killed while the loop was frozen
         try:
             return self.attempt()
         except Interrupted:
@@ -1076,7 +1145,7 @@ class Job:
             self.note("stopped by a signal; the next login picks the job up")
             return 1
         finally:
-            self.thaw()
+            self.guarded_thaw()
 
     def attempt(self):
         if self.record["outcome"]:

@@ -598,6 +598,283 @@ class Install(unittest.TestCase):
         self.assertTrue(job.record["next"].startswith("first `kill -9 $(/usr/sbin/lsof -t "))
 
 
+# `fault NAME` runs what a test put in `faults/NAME`: the shell that runs it is
+# the command the job started, so `$$` is the command and `$PPID` the job.
+FAULT = """#!/bin/sh
+fault() {{ if [ -f {faults}/"$1" ]; then . {faults}/"$1"; fi; }}
+"""
+
+DRAINED_RELAIS = FAULT + """case "$1 $2" in
+  "orchestrator stop")
+    fault stop
+    printf '{{"reason": "%s"}}' "$4" > {state}/relais/orchestrator/stop.json ;;
+  "orchestrator start") rm -f {state}/relais/orchestrator/stop.json ;;
+  "slots --once")
+    fault slots
+    printf 'ticket sessions: 0 of 5 running\\nevent runs: 0 of 5 running\\n' ;;
+  "doctor --json")
+    printf '{{"findings": [{{"component": "machine.toml", "detail": "1 repository grant"}}]}}\\n'
+    fault doctor
+    exit 1 ;;
+  *) exit 2 ;;
+esac
+"""
+
+IDLE_GREENLIFT = FAULT + """case "$*" in
+  "migrate --dry-run") fault dry-run ;;
+  "migrate") ;;
+  *) exit 2 ;;
+esac
+"""
+
+PS = FAULT + """fault ps
+exec /bin/ps "$@"
+"""
+
+LOGOUT = 'kill -TERM "$PPID"\nkill -TERM $$\n'
+
+
+class Clock:
+    """`time` as the job sees it: a sleep moves it, and nothing waits."""
+
+    strftime, gmtime = staticmethod(time.strftime), staticmethod(time.gmtime)
+
+    def __init__(self):
+        self.now = 1000.0
+        self.on_sleep = lambda: None
+
+    def time(self):
+        return self.now
+
+    monotonic = time
+
+    def sleep(self, seconds):
+        self.now += seconds
+        self.on_sleep()
+
+
+class Logout(unittest.TestCase):
+    """Commands that die of a signal before the switch, through the real `Mac`
+    methods and the real `drain`."""
+
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.home)
+        self.mac = mac = cutover.Mac(self.home, self.home / "bin")
+        self.faults = self.home / "faults"
+        fakes = self.home / "fakes"
+        for directory in (mac.bin, mac.staged, self.faults, fakes, mac.plist.parent,
+                          mac.old_state / "orchestrator"):
+            directory.mkdir(parents=True)
+        paths = {"faults": shlex.quote(str(self.faults)),
+                 "state": shlex.quote(str(mac.old_state.parent))}
+        for path, text in ((mac.old(), DRAINED_RELAIS), (mac.new_bin, IDLE_GREENLIFT),
+                           (fakes / "ps", PS)):
+            path.write_text(text.format(**paths))
+            path.chmod(0o755)
+        (mac.dir / "job.json").write_text('{"version": "1", "had_greenlift": false}')
+        mac.plist.write_text("armed")
+        self.clock = Clock()
+        clocked = patch.object(cutover, "time", self.clock)
+        clocked.start()
+        self.addCleanup(clocked.stop)
+        environment = patch.dict(os.environ, {
+            "PATH": f"{fakes}{os.pathsep}{os.environ['PATH']}",
+            "GREENLIFT_CUTOVER_POLL_SECS": "60", "GREENLIFT_CUTOVER_WALL_SECS": "3600",
+            "GREENLIFT_CUTOVER_FAULT": ""})
+        environment.start()
+        self.addCleanup(environment.stop)
+        for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            self.addCleanup(signal.signal, signum, signal.getsignal(signum))
+
+    def fault(self, name, script):
+        (self.faults / name).write_text(script)
+
+    def once(self, name, script):
+        self.fault(name, f'rm {shlex.quote(str(self.faults / name))}\n{script}')
+
+    def nth_dry_run(self, number):
+        """The drain runs the first, `clear` the second, `migrate` the third."""
+        count = shlex.quote(str(self.home / "dry-runs"))
+        self.fault("dry-run", f'echo >> {count}\n'
+                   f'if [ "$(wc -l < {count})" -eq {number} ]; then kill -TERM $$; fi\n')
+
+    def run_job(self, revert=None):
+        """`run`, with its signal handlers; only what follows `migrate` is faked."""
+        job = cutover.Job(self.mac)
+        job.watch_over = lambda: None
+        job.swap = job.verify = job.start = lambda: None
+        self.reverts = []
+        job.revert = revert or (lambda: self.reverts.append(job.record["phase"]))
+        with patch.object(cutover, "Job", lambda _mac: job), \
+                contextlib.redirect_stderr(io.StringIO()):
+            code = cutover.run(self.mac)
+        return code, job.record
+
+    def lines(self, record, part):
+        return [f"{e['phase']}: {e['detail']}" for e in record["log"] if part in e["detail"]]
+
+    def drains(self, record):
+        return len([e for e in record["log"]
+                    if (e["phase"], e["detail"]) == ("drain", "started")])
+
+    def assert_resumes(self, code, record, phase):
+        self.assertEqual((code, record["outcome"], record["phase"]), (1, None, phase), record)
+        self.assertTrue(self.mac.plist.exists())
+        self.assertEqual(json.loads(self.mac.receipt.read_text())["phase"], phase)
+
+    def test_only_the_four_signals_are_signalled_and_never_by_attempt(self):
+        signal.signal(signal.SIGINT, signal.default_int_handler)  # not ignored in the child
+        for name in ("TERM", "HUP", "INT", "KILL"):
+            self.fault("slots", f"kill -{name} $$\n")
+            argv = [self.mac.old(), "slots", "--once"]
+            with self.assertRaisesRegex(cutover.Signalled, f"killed by SIG{name}"):
+                self.mac.run(argv)
+            self.assertEqual(self.mac.attempt(argv).returncode, -getattr(signal, f"SIG{name}"))
+        self.fault("slots", "kill -USR1 $$\n")
+        with self.assertRaises(cutover.Failed) as failed:
+            self.mac.run(argv)
+        self.assertNotIsInstance(failed.exception, cutover.Signalled)
+
+    def test_a_job_signalled_with_its_command_keeps_its_plist_and_phase(self):
+        self.fault("slots", LOGOUT)
+        code, record = self.run_job()
+        self.assert_resumes(code, record, "drain")
+        self.assertEqual(len(self.lines(record, "interrupted: `")), 1, record["log"])
+        self.assertEqual(len(self.lines(record, "the next login picks the job up")), 1)
+
+    def test_a_job_signal_during_the_retry_wait_keeps_plist_and_phase(self):
+        self.once("slots", "kill -TERM $$\n")
+        self.clock.on_sleep = lambda: os.kill(os.getpid(), signal.SIGTERM)
+        # The wall passed during the same wait: the signal still wins.
+        os.environ["GREENLIFT_CUTOVER_WALL_SECS"] = "1"
+        code, record = self.run_job()
+        self.assert_resumes(code, record, "drain")
+        self.assertEqual(self.clock.now, 1001)  # not the whole 60 s poll
+
+    def test_a_job_signal_while_the_drain_waits_is_acted_on_within_a_second(self):
+        self.fault("slots", "echo 'ticket sessions: 1 of 5 running'\nexit 0\n")
+        self.clock.on_sleep = lambda: os.kill(os.getpid(), signal.SIGTERM)
+        code, record = self.run_job()
+        self.assert_resumes(code, record, "drain")
+        self.assertEqual(self.clock.now, 1001)
+
+    def test_a_signalled_job_resumes_when_its_command_exits_non_zero(self):
+        self.fault("slots", 'kill -TERM "$PPID"\nexit 1\n')
+        code, record = self.run_job()
+        self.assert_resumes(code, record, "drain")
+
+    def test_a_lone_killed_command_is_tried_again(self):
+        self.once("slots", "kill -TERM $$\n")
+        code, record = self.run_job()
+        self.assertEqual((code, record["outcome"]), (0, "switched"), record.get("error"))
+        self.assertEqual(self.drains(record), 2)
+        said = self.lines(record, "slots --once` was killed by SIGTERM; draining again in 60 s")
+        self.assertEqual(len(said), 1, record["log"])
+
+    def test_a_doctor_killed_in_freeze_is_tried_again(self):
+        self.once("doctor", "kill -KILL $$\n")  # after its whole report
+        code, record = self.run_job()
+        self.assertEqual((code, record["outcome"]), (0, "switched"), record.get("error"))
+        self.assertEqual(self.drains(record), 2)
+        self.assertTrue(self.lines(record, "doctor --json` was killed by SIGKILL")[0]
+                        .startswith("freeze: "))
+
+    def test_a_command_that_always_dies_ends_at_the_wall(self):
+        self.fault("slots", "kill -TERM $$\n")
+        os.environ["GREENLIFT_CUTOVER_WALL_SECS"] = "0"
+        code, record = self.run_job()
+        self.assertEqual((code, record["outcome"]), (1, "drain_timeout"), record.get("error"))
+        self.assertFalse(self.mac.plist.exists())
+
+    def test_a_stop_that_always_dies_ends_at_the_wall(self):
+        self.fault("stop", "kill -HUP $$\n")
+        os.environ["GREENLIFT_CUTOVER_WALL_SECS"] = "150"
+        code, record = self.run_job()
+        self.assertEqual((code, record["outcome"]), (1, "drain_timeout"), record.get("error"))
+        self.assertEqual(len(self.lines(record, "draining again")), 3)
+
+    def test_a_freeze_command_that_always_dies_ends_at_the_wall(self):
+        self.fault("doctor", "kill -KILL $$\n")
+        os.environ["GREENLIFT_CUTOVER_WALL_SECS"] = "150"
+        code, record = self.run_job()
+        self.assertEqual((code, record["outcome"]), (1, "drain_timeout"), record.get("error"))
+        said = self.lines(record, "draining again")
+        self.assertEqual([line.split(":")[0] for line in said], ["freeze"] * 3)
+        self.assertFalse(self.mac.plist.exists())
+
+    def test_a_failed_thaw_is_made_again_by_the_next_drain(self):
+        broken = shlex.quote(str(self.faults / "ps"))
+        self.once("slots", f"printf 'rm %s\\nexit 1\\n' {broken} > {broken}\nkill -TERM $$\n")
+        with patch.object(cutover.Job, "thaw", autospec=True,
+                          side_effect=cutover.Job.thaw) as thaw:
+            code, record = self.run_job()
+            job_thaws = thaw.call_count
+        self.assertEqual((code, record["outcome"]), (0, "switched"), record.get("error"))
+        self.assertEqual(len(self.lines(record, "the thaw failed")), 1, record["log"])
+        # `run`'s first and last, the retry's, and the one the drain owed.
+        self.assertEqual(job_thaws, 4)
+
+    def test_a_thaw_that_keeps_failing_still_ends_the_job(self):
+        broken = shlex.quote(str(self.faults / "ps"))
+        self.fault("slots", f"echo 'exit 1' > {broken}\nkill -TERM $$\n")
+        os.environ["GREENLIFT_CUTOVER_WALL_SECS"] = "0"
+        code, record = self.run_job()
+        self.assertEqual((code, record["outcome"]), (1, "drain_timeout"), record.get("error"))
+        self.assertFalse(self.mac.plist.exists())
+        self.assertIn("the tick loop may still be stopped", record["summary"])
+        self.assertRegex(record["next"], r"^first `/usr/bin/pkill -CONT -f tick-loop`, then: .* arm$")
+
+    def test_a_cancel_during_a_stop_that_always_dies_is_heeded(self):
+        cancel = shlex.quote(str(self.mac.dir / "cancel"))
+        self.fault("stop", f"touch {cancel}\nkill -TERM $$\n")
+        code, record = self.run_job()
+        self.assertEqual((code, record["outcome"]), (1, "cancelled"), record.get("error"))
+
+    def test_a_dry_run_killed_past_the_freeze_reverts_without_a_second_drain(self):
+        for number, phase in ((2, "clear"), (3, "migrate")):
+            with self.subTest(phase):
+                self.mac.receipt.unlink(missing_ok=True)
+                (self.home / "dry-runs").unlink(missing_ok=True)
+                self.mac.plist.write_text("armed")
+                self.nth_dry_run(number)
+                code, record = self.run_job()
+                self.assertEqual((code, record["outcome"], record.get("failed_in")),
+                                 (1, "reverted", phase), record.get("error"))
+                self.assertEqual((self.reverts, self.drains(record)), ([phase], 1))
+
+    def test_a_thaw_that_fails_after_a_failed_revert_still_ends_the_job(self):
+        self.nth_dry_run(2)
+
+        def revert():
+            self.fault("ps", "exit 1\n")
+            raise cutover.Failed("the revert broke")
+
+        code, record = self.run_job(revert)
+        self.assertEqual((code, record["outcome"]), (3, "revert_failed"), record["log"])
+        self.assertIn("the revert broke", record["error"])
+        self.assertTrue(self.lines(record, "the thaw failed"), record["log"])
+
+    def test_a_cancel_is_heeded_between_retries(self):
+        cancel = shlex.quote(str(self.mac.dir / "cancel"))
+        self.fault("slots", f"touch {cancel}\nkill -TERM $$\n")
+        code, record = self.run_job()
+        self.assertEqual((code, record["outcome"]), (1, "cancelled"), record.get("error"))
+
+    def test_an_ordinary_exit_143_is_still_a_failure(self):
+        self.fault("slots", "exit 143\n")
+        code, record = self.run_job()
+        self.assertEqual((code, record["outcome"]), (1, "failed"))
+        self.assertIn("exited 143", record["error"])
+
+    def test_a_thaw_that_fails_after_the_job_signal_keeps_the_plist(self):
+        broken = shlex.quote(str(self.faults / "ps"))
+        self.fault("slots", f"echo 'exit 1' > {broken}\n{LOGOUT}")
+        code, record = self.run_job()
+        self.assert_resumes(code, record, "drain")
+        self.assertTrue(self.lines(record, "the thaw failed"), record["log"])
+
+
 class Plist(unittest.TestCase):
     def test_the_system_python_runs_the_staged_copy_once_per_login(self):
         plist = plistlib.loads(cutover.render_plist(

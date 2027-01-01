@@ -15,6 +15,7 @@ import json
 import os
 import pty
 import pwd
+import shlex
 import shutil
 import signal
 import sqlite3
@@ -57,6 +58,7 @@ class Scratch:
         self.home = self.root / "h"
         self.bin = self.root / "bin"
         self.release = release
+        self.old = old
         for directory in (self.home / ".local" / "bin", self.home / ".claude", self.bin):
             directory.mkdir(parents=True)
         shutil.copyfile(old, self.bin / "relais")
@@ -595,6 +597,77 @@ def case_start_fails(scratch):
     assert code == 1 and record["outcome"] == "start_failed" and "revert" not in scratch.phases()
     assert record["next"].endswith("orchestrator start") and scratch.stop_file().exists()
     assert (scratch.state / "relais").is_symlink()
+
+
+def kill_in_slots(scratch, kills):
+    """A wrapper on the old binary's `slots`: once, it puts the binary back and
+    then runs `kills`, where `$$` is the command and `$PPID` the job."""
+    real = scratch.root / "real" / "relais"
+    real.parent.mkdir(exist_ok=True)
+    shutil.copy2(scratch.bin / "relais", real)
+    wrapper = scratch.root / "wrapper"
+    kept, used = shlex.quote(str(real)), shlex.quote(str(scratch.bin / "relais"))
+    wrapper.write_text(f'#!/bin/sh\nif [ "$*" = "slots --once" ]; then\n'
+                       f'  mv {kept} {used}\n  {kills}\nfi\nexec {kept} "$@"\n')
+    wrapper.chmod(0o755)
+    os.replace(wrapper, scratch.bin / "relais")  # in one step: the tick loop calls it
+
+
+def assert_waits_for_login(scratch, code):
+    record = scratch.receipt()
+    assert code != 0 and record["outcome"] is None and record["phase"] == "drain", (code, record)
+    assert (scratch.home / "Library" / "LaunchAgents" / "greenlift.cutover.plist").exists()
+    assert not scratch.stopped_processes()
+
+
+def logout_of_the_job(scratch):
+    """The job gets the signal too, after its command and then before it."""
+    scratch.armed()
+    log = scratch.cutover / "job.log"
+    # The command first: the job is signalled once it says it is waiting.
+    kill_in_slots(scratch, "kill -TERM $$")
+    job = scratch.start(env={"GREENLIFT_CUTOVER_POLL_SECS": "30"})
+    scratch.wait(lambda: "was killed by SIGTERM; draining again in 30 s" in log.read_text(),
+                 "the retry wait")
+    job.send_signal(signal.SIGTERM)
+    assert_waits_for_login(scratch, job.wait(timeout=120))
+    print("    command, then job: plist and phase kept")
+    kill_in_slots(scratch, "kill -TERM $PPID; kill -TERM $$")
+    assert_waits_for_login(scratch, scratch.run())
+    said = log.read_text()
+    assert "drain: interrupted: `" in said and "slots --once` was killed by SIGTERM" in said, said
+    assert "the next login picks the job up" in said, said
+    print("    job, then command: plist and phase kept")
+    scratch.run()
+    show(scratch, "logout (next login)")
+    assert scratch.receipt()["outcome"] == "switched"
+
+
+def logout_of_a_command(scratch):
+    """The command alone is killed: the same process drains again."""
+    scratch.armed()
+    kill_in_slots(scratch, "kill -TERM $$")
+    code = scratch.run()
+    show(scratch, "logout (command alone)")
+    said = (scratch.cutover / "job.log").read_text()
+    assert code == 0 and scratch.receipt()["outcome"] == "switched", said
+    assert "slots --once` was killed by SIGTERM; draining again in 1 s" in said, said
+    assert said.count("drain: started") == 2, said
+
+
+def case_logout(scratch):
+    """A logout during the drain does not end the job."""
+    logout_of_the_job(scratch)
+    other = Scratch("logout-alone", scratch.release, scratch.old)
+    try:
+        logout_of_a_command(other)
+        other.assert_stayed_home()
+    except BaseException:
+        print(f"    second home: {other.root}")
+        raise
+    finally:
+        other.close()
+    shutil.rmtree(other.root, ignore_errors=True)
 
 
 def case_refuses(scratch):
