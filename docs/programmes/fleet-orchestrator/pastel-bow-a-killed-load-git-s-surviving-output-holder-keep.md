@@ -36,7 +36,10 @@ committed on this branch, and the plan
 `docs/plans/2027-01-01-second-signal-ends-output-drain.md` holds the focused
 checks, all as expected.
 
+The branch is rebased on ample-magnet, whose feature rule about this delay it
+replaces, and the round 1 review findings are fixed.
+
 Next, in order: a whole `pre-commit-cargo-test` pass on this tree (none has
-finished yet); the implementation review with the backend, lang:rust and unix
-profiles; the Resolution with `status = "closed"`; the land and the merge. The
-code needs no new worker run unless one of these finds something.
+finished yet); the push gates and `amont land`; the Resolution with
+`status = "closed"`, `status: done` in the plan, and the merge. The code needs no
+new worker run unless one of these finds something.
