@@ -54,7 +54,6 @@ fn world(tag: &str) -> World {
 impl World {
     /// A stub `git`, by path, that takes the ref lock of `chore` and then
     /// runs `rest`.
-    #[cfg(unix)]
     fn stub(&self, rest: &str) -> String {
         use std::os::unix::fs::PermissionsExt;
         let stub = self.bin.join("git");
@@ -107,7 +106,6 @@ fn run(
     (fetched, said.into_inner().expect("said"))
 }
 
-#[cfg(unix)]
 #[test]
 fn a_fetch_past_its_wall_leaves_no_ref_lock() {
     let world = world("fetch-wall");
@@ -140,7 +138,6 @@ fn a_fetch_past_its_wall_leaves_no_ref_lock() {
     );
 }
 
-#[cfg(unix)]
 #[test]
 fn a_fetch_that_outlasts_the_grace_leaves_no_ref_lock() {
     let world = world("fetch-grace");
@@ -168,7 +165,6 @@ fn a_fetch_that_outlasts_the_grace_leaves_no_ref_lock() {
     );
 }
 
-#[cfg(unix)]
 #[test]
 fn a_fetch_that_exits_by_itself_keeps_its_locks_and_says_nothing() {
     let world = world("fetch-own-exit");
@@ -185,7 +181,6 @@ fn a_fetch_that_exits_by_itself_keeps_its_locks_and_says_nothing() {
     assert!(said.is_empty(), "{said:?}");
 }
 
-#[cfg(unix)]
 #[test]
 fn a_signal_pending_once_the_fetch_exited_sweeps_it() {
     let world = world("fetch-late-signal");
@@ -204,7 +199,6 @@ fn a_signal_pending_once_the_fetch_exited_sweeps_it() {
     assert!(!world.lock(), "{said:?}");
 }
 
-#[cfg(unix)]
 #[test]
 fn a_signal_pending_before_the_fetch_starts_none() {
     let world = world("fetch-early-signal");
@@ -303,8 +297,8 @@ fn only_a_dead_group_that_did_not_exit_by_itself_is_swept() {
     ));
 }
 
-/// Both real runners clear the lock a real `git fetch` killed at its wall
-/// left: the fetch hangs in its upload-pack, which sleeps.
+/// Both real runners clear the ref lock a real `git fetch` killed at its
+/// wall left: the fetch's upload-pack takes the lock, then sleeps.
 #[test]
 fn the_real_runners_fetch_through_the_sweep() {
     use super::super::{Real, RealProbes, Runner};
@@ -320,20 +314,20 @@ fn the_real_runners_fetch_through_the_sweep() {
             &world.repo,
             &["remote", "add", "origin", &origin.display().to_string()],
         );
+        let uploadpack = format!(
+            "touch '{}'; touch '{}'; sleep 30; git-upload-pack",
+            world.refs.join("chore.lock").display(),
+            world.taken.display()
+        );
         git(
             &world.repo,
-            &[
-                "config",
-                "remote.origin.uploadpack",
-                "sleep 30; git-upload-pack",
-            ],
+            &["config", "remote.origin.uploadpack", &uploadpack],
         );
-        // Stands for the lock the killed fetch took: fresh, under its ref.
-        std::fs::File::create(world.refs.join("chore.lock")).expect("lock");
         let started = Instant::now();
-        let fetched = runner.fetch(&["fetch", "origin"], &world.repo, Duration::from_secs(2));
+        let fetched = runner.fetch(&["fetch", "origin"], &world.repo, Duration::from_secs(5));
         assert!(matches!(fetched, Err(ReadFailure::Failed(_))), "{tag}");
         assert!(started.elapsed() < Duration::from_secs(20), "{tag}");
+        assert!(world.taken.exists(), "{tag}: the fetch took the lock");
         assert!(!world.lock(), "{tag}: the lock stays");
         assert!(world.old_lock(), "{tag}");
     }
