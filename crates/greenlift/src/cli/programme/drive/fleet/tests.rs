@@ -2619,7 +2619,10 @@ fn a_dry_run_starts_a_salvaged_ticket_whose_ended_session_holds_it() {
         .store
         .holds(&mac.scene.programme.key, now_unix())
         .expect("holds");
-    assert!(!claims.is_empty(), "the claim file of s1 remains");
+    assert!(
+        claims.contains_key("t1"),
+        "the claim file of s1 remains: {claims:?}"
+    );
     assert!(!events_written, "no events.json");
 }
 

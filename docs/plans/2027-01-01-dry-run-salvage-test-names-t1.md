@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/tender-beam-the-dry-run-salvage-test-asserts-the-claim-of-t1
 repos: [relais]
 adrs: []
