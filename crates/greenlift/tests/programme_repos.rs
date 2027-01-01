@@ -1183,6 +1183,34 @@ fn keep_off_the_machine(world: &World) {
     std::fs::create_dir_all(world.base.join("tmp")).expect("dir");
 }
 
+/// A prune deletes store files that an offline install needs, so not even a
+/// reclaim that cannot reach its floor runs `pnpm`.
+#[test]
+fn a_reclaim_short_of_its_floor_never_runs_pnpm() {
+    let world = World::new("keep-pnpm");
+    keep_off_the_machine(&world);
+    let bin = world.base.join("bin");
+    let calls = |tool: &str| world.base.join(format!("{tool}.calls"));
+    for tool in ["npm", "pnpm"] {
+        let record = format!("echo \"$*\" >> '{}'\n", calls(tool).display());
+        shell_script(&bin.join(tool), &record);
+    }
+    // No tool is running, whatever this machine is doing.
+    shell_script(&bin.join("pgrep"), "exit 1\n");
+    let mut command = world.command(&["reclaim", "--yes"]);
+    command
+        .env("HOME", &world.base)
+        .env("TMPDIR", world.base.join("tmp"))
+        .env("GREENLIFT_DISK_FLOOR_GIB", "1000000");
+    let (code, stdout, stderr) = said(command.output().expect("greenlift runs"));
+    assert_eq!(code, 1, "{stdout}{stderr}");
+    let npm = std::fs::read_to_string(calls("npm")).unwrap_or_default();
+    assert_eq!(npm, "cache clean --force\n", "{stdout}{stderr}");
+    assert!(!calls("pnpm").exists(), "{stdout}{stderr}");
+    let said = format!("{stdout}{stderr}");
+    assert!(!said.contains("pnpm store prune"), "{said}");
+}
+
 /// `reclaim --yes` of `alpha`, idle long enough for `reclaim` to check whether
 /// it can go, stuck in its `git` whose arguments match `stuck`.
 fn a_second_ctrl_c_during_reclaim_leaves_no_git(tag: &str, stuck: &str) {

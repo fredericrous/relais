@@ -1493,7 +1493,8 @@ pub(crate) enum ProgrammeCommand {
     /// its margin: `target/` of worktrees whose owner is gone, then each
     /// tool's own cache cleaner, then aged entries of the temp directories,
     /// then the build output of checkouts idle for a day, then those
-    /// checkouts whole. A checkout goes only when nothing works in it and
+    /// checkouts whole. It never prunes the pnpm store: offline installs
+    /// need files a prune deletes. A checkout goes only when nothing works in it and
     /// origin has all of its work; `greenlift programme repos clone <name>`
     /// brings it back, and a drive does when a ticket needs it. By hand it
     /// goes only with `--yes`; the tick, and a drive that needs the room for

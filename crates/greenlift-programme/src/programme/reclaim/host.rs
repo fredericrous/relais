@@ -323,7 +323,10 @@ impl<'a> RealHost<'a> {
 
     fn tool_caches(&self) -> Plan {
         let in_home = |rel: &str| self.home.join(rel);
-        let tools: [(&str, &[&str], PathBuf); 6] = [
+        // No `pnpm store prune`: it deletes the store files that have one hard
+        // link, esbuild's `bin/esbuild` after its postinstall among them, and
+        // offline installs then fail.
+        let tools: [(&str, &[&str], PathBuf); 5] = [
             (
                 "cargo-cache",
                 &["cargo", "cache", "--autoclean"],
@@ -344,11 +347,6 @@ impl<'a> RealHost<'a> {
                 "brew",
                 &["brew", "cleanup", "-s"],
                 in_home("Library/Caches/Homebrew"),
-            ),
-            (
-                "pnpm",
-                &["pnpm", "store", "prune"],
-                in_home(".local/share/pnpm/store"),
             ),
         ];
         let mut plan = Plan::default();
