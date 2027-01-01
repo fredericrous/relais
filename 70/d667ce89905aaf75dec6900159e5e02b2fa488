@@ -1,0 +1,19 @@
+greengate-provenance-v1
+commit 70d667ce89905aaf75dec6900159e5e02b2fa488
+tree ed926e4b591e6694b95e00a33a56e296ed853c52
+canon 3a25091ae0c04efa8bf9485cf3d43de554433b46
+patch a34990d5a7d9a3ecb4ea25ea44f168e330f4722c
+plan docs/plans/2027-01-01-programme-crate-survives-closed-stderr.md 7eb3f776323a2c9f96150e910a4a690ef47629b40e4fee56b732ad3e8163737e
+review by-patch 73fb9e9677618c3a79f627c2afd12b0b17d762ec46acfff14e40fcab65a6b7dd
+code-review backend by-patch 7a18cd9ec78fdb97ba2b654d725496b022cd0e13825b3c7ca1ed48f222744111
+code-review lang:rust by-patch 73fb9e9677618c3a79f627c2afd12b0b17d762ec46acfff14e40fcab65a6b7dd
+code-review unix by-patch 7a18cd9ec78fdb97ba2b654d725496b022cd0e13825b3c7ca1ed48f222744111
+preview not-required
+producer greenbelay 6.40.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABA3mB5TGfYfHrS9jHMvegpgDA/2c3oGaUtdTgBQh5TBP
+ehcx3TTAFLL/TlHKhJssd/SeNiokovvLrXikHgU0niCw==
+-----END SSH SIGNATURE-----
