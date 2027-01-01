@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -22,3 +22,12 @@ inland-nest made `headed_lines` escape the control characters of its head, throu
 ## Answer looks like
 
 Each of those prints writes the slug or repository name through the same escape; a test passes a name holding `\n`, `\r` and ESC and finds each printed line whole, with the control characters escaped.
+
+## Resolution
+
+gist: reap and stranded stderr lines spell out the control characters of the repository, branch and slug names they print
+
+Done on branch `prog/fleet-orchestrator/chalky-lodge-headless-reap-and-stranded-prints-escape-control`, plan `docs/plans/2027-01-01-reap-stranded-escape-names.md`.
+Every `greenlift: stranded:` line is escaped whole; the `reap` prints that did not go through `headed_lines` escape the slug or directory; a `next:` command that escaping changed ends with `# escaped, not runnable as pasted`.
+A test runs a dry run over a repository named with `\n`, `\r` and ESC; it fails on the old code.
+Note bodies stay with [nutmeg-bison](nutmeg-bison-note-bodies-escape-control-characters.md).
