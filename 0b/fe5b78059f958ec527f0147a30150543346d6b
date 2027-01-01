@@ -1,0 +1,16 @@
+greengate-provenance-v1
+commit dbaa4a7d6243fc2fc562f8745e986f14c66cd8f9
+tree 0bfe5b78059f958ec527f0147a30150543346d6b
+canon 9232e9fc81a021bd3089815491cefe30489ad376
+patch 85369e9311cfd7182ac35ae09d561a41fc7083b9
+plan docs/plans/2027-01-01-drive-lines-escape-control-characters.md 5c27af186530372d0b789a62ba49d4d0826b75ba365b35d8d3cabfc5a414c21a
+review reviewed 745bedd51da8a97bb5b95d37eec25c17eb90226fa1a3cc2b48ca6be7f98d3cbf
+preview not-required
+producer greenbelay 6.40.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAZKv2OUAAh8603X40jlfSIaoKB0nNnKfC14zEeeXckR
+00B2zO6D4MuJjRNJtUVAN9DOzg0E9lgD3pfr6u4BdWAg==
+-----END SSH SIGNATURE-----
