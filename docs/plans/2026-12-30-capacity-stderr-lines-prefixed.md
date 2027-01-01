@@ -104,6 +104,7 @@ Observed 2027-01-01 on the branch rebased onto eed99a6fd3:
 
 - Round 1 (2027-01-01, rebased tree): implementation-review approve-with-changes (102k, 43 s), backend approve-with-changes (71k, 57 s), lang:rust approve-with-changes (69k, 47 s), unix approve (68k, 28 s).
 - Fixed: the source test also catches a path-qualified `say(`; results recorded, phase ticked. The 2026-12-31 findings (release note, feature Rule) are fixed too.
+- Delta: implementation-review (80k, 16 s), backend (27k, 9 s) and lang:rust (45k, 11 s) approve, no new finding.
 - deliberate: `host_place.rs` stays a non-goal; listed as a leftover of the ticket.
 
 ## Full reviews (reference)
