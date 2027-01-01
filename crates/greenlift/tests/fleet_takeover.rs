@@ -416,3 +416,20 @@ fn a_held_row_renewed_by_its_session_reads_running_again() {
     assert_eq!(written.launched, Launched::Hand);
     assert_eq!(written.report.as_deref(), Some("HELD needs sudo"));
 }
+
+#[test]
+fn a_held_row_that_cannot_be_written_keeps_no_hold_and_is_written_later() {
+    let state = FakeState::new();
+    let mac = Node::mac("unwritten");
+    let session = mac.tick(&state, 1).expect("started");
+    release(&state, &shared(), "mac", &session, RowChange::Keep).expect("released");
+    state.before_next_fleet_write(|state| state.set_degraded(Some("gone")));
+    state.after_next_fleet_write(|state| state.set_degraded(None));
+
+    mark_held(&state, &shared(), "mac", &session).expect_err("not written");
+    assert_eq!(record(&state).state, RowState::Running);
+    assert!(row_at(&state).0.expect("a row").hold.is_none());
+
+    assert!(mark_held(&state, &shared(), "mac", &session).expect("answered"));
+    assert_eq!(record(&state).state, RowState::Held);
+}

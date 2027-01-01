@@ -2950,6 +2950,26 @@ fn a_hold_already_on_record_is_written_by_the_next_pass() {
     assert_eq!(b.scene.row("t1").expect("a row").hold, None);
 }
 
+/// A stranded run of the ticket holds it: its key names no session.
+#[test]
+fn a_hold_of_a_later_run_of_the_ticket_marks_the_row() {
+    for (started, state) in [(100, RowState::Running), (300, RowState::Held)] {
+        let fake = FakeState::new();
+        let b = ended_on_b(&fake);
+        settling_pass(&b, |pass| {
+            pass.over.push(("s1".into(), "t1".into(), 200));
+            let entry = drive::Entry {
+                started_at: started,
+                ..held_entry(true)
+            };
+            pass.events
+                .events
+                .insert(drive::stranded_key("t1", "abc"), entry);
+        });
+        assert_eq!(state_of_t1(&b), state, "a run started at {started}");
+    }
+}
+
 #[test]
 fn a_dirty_held_marker_alone_marks_the_row() {
     let fake = FakeState::new();

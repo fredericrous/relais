@@ -150,7 +150,7 @@ The lines they add, on stderr:
 | Line | Meaning |
 |---|---|
 | `<slug> left <id> to <node>` | a peer has a cluster seat for the ticket |
-| `<slug> <id> is held on <node>` | another node's session ended held; `next: on <node>, fix what held it, then greenlift programme rearm <slug> --held --ticket <id>` (the programme's full name when several repositories share the slug). The lines stay until `<node>` starts the ticket. When the only hold is the one a `DONE` report's fold left, or a dirty worktree's with no held or ended event, `rearm --held` refuses the ticket, so that command does not release it (do not run it for the other ticket its refusal suggests) |
+| `<slug> <id> is held on <node>` | another node's session ended held; `next: on <node>, fix what held it, then greenlift programme rearm <slug> --held --ticket <id>` (the programme's full name when several repositories share the slug, as the printing node sees them; if `rearm` calls the slug ambiguous on `<node>`, use a name it lists). The lines stay until `<node>` starts the ticket. When the only hold is the one a `DONE` report's fold left, or a dirty worktree's with no held or ended event, `rearm --held` refuses the ticket, so that command does not release it (do not run it for the other ticket its refusal suggests) |
 | `<slug> <id> is on <node>` | another node's session worked it; `next: on <node>, greenlift programme drive <slug>` |
 | `<slug> <id> is running on <node>` | another node's session holds it now |
 | `<slug> <id> is held by <session>` | the primary holds it; `next: greenlift programme holders` |

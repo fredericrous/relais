@@ -778,15 +778,11 @@ fn lease_to_change(
     let TicketAnswer::Granted(lease) = claim_for(state, ticket, session)? else {
         return Ok(None);
     };
-    Ok(match read_row(state, ticket) {
-        Ok(Shared::Shared(Some(row))) => Some((row, lease)),
-        Ok(Shared::Shared(None) | Shared::NodeDecides) => {
+    Ok(match read_row(state, ticket)? {
+        Shared::Shared(Some(row)) => Some((row, lease)),
+        Shared::Shared(None) | Shared::NodeDecides => {
             give_back_lease(state, &lease);
             None
-        }
-        Err(error) => {
-            give_back_lease(state, &lease);
-            return Err(error);
         }
     })
 }
@@ -812,9 +808,10 @@ pub fn mark_held(
     }
     let lease = match lease_of(state, &row, session)? {
         Some(lease) => lease,
-        None => match lease_to_change(state, ticket, &row, node, session)? {
-            Some((_, lease)) => lease,
-            None => return Ok(false),
+        // `write_held` reads the row again under the grant.
+        None => match claim_for(state, ticket, session)? {
+            TicketAnswer::Granted(lease) => lease,
+            TicketAnswer::NodeDecides | TicketAnswer::Held { .. } => return Ok(false),
         },
     };
     let written = write_held(state, ticket, &lease, node, session);
@@ -974,12 +971,14 @@ fn write_missing(
         .filter(|record| record.node == node && record.session.as_deref() == Some(session));
     let missing = match named {
         None => Some(running_record(row, node, session, launched)),
-        // Found running again after its hold was written.
-        Some(record) if record.state == RowState::Held => Some(FleetRecord {
-            state: RowState::Running,
-            ..record.clone()
-        }),
-        Some(_) => None,
+        Some(record) => match record.state {
+            // Found running again after its hold was written.
+            RowState::Held => Some(FleetRecord {
+                state: RowState::Running,
+                ..record.clone()
+            }),
+            RowState::Running | RowState::Reported | RowState::Folding | RowState::Folded => None,
+        },
     };
     if let Some(record) = missing {
         state.write_fleet_row(lease, &record)?;

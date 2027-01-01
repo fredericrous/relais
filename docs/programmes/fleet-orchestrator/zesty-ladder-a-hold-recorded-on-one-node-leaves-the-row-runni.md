@@ -48,8 +48,8 @@ pass), rather than a released `running` row opening to takeover: that session
 ended and its report is on its node, so a takeover would redo the work. A peer
 says `<slug> <id> is held on <node>` and how to release it. Tests:
 `a_ticket_held_on_a_gone_node_is_said_held_there_and_not_started` and its
-neighbours in `drive/fleet/tests.rs`, both new pass tests red with the call
-removed. Plan: `docs/plans/2027-01-01-held-ticket-reaches-the-primary-row.md`.
+neighbours in `drive/fleet/tests.rs`; with the call in `settle` removed, that
+test and `a_dirty_held_marker_alone_marks_the_row` fail. Plan: `docs/plans/2027-01-01-held-ticket-reaches-the-primary-row.md`.
 
 Limits, stated in that plan and `docs/cli.md`: with the holding node gone the
 ticket stays held; `rearm --held` refuses a ticket whose only hold is a `Done`

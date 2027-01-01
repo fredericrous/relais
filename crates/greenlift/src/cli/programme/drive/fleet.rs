@@ -773,7 +773,7 @@ impl Pass<'_> {
                 let waits = self.open.contains(id)
                     && !self.running.contains(id)
                     && !self.events.released.contains_key(id);
-                (stale && waits && self.hold_on_record(session))
+                (stale && waits && self.hold_on_record(id, session))
                     .then(|| (id.clone(), session.to_string()))
             })
             .collect();
@@ -796,14 +796,21 @@ impl Pass<'_> {
         }
     }
 
-    /// Whether this node recorded that `session` ended held: its event was
+    /// Whether this node recorded that `session`'s ticket ended held: its
+    /// event, or a later one of the ticket (a stranded or finish run), was
     /// paged as held or given up, or its dirty worktree holds it.
-    fn hold_on_record(&self, session: &str) -> bool {
-        self.events
-            .events
-            .get(session)
-            .is_some_and(|entry| entry.emitted || entry.failed_said)
-            || self.own_dir.join("dirty-held").join(session).exists()
+    fn hold_on_record(&self, id: &str, session: &str) -> bool {
+        let launched_at = self
+            .over
+            .iter()
+            .find(|(over, ..)| over == session)
+            .map(|(.., at)| *at);
+        self.events.events.iter().any(|(key, entry)| {
+            (entry.emitted || entry.failed_said)
+                && (key == session
+                    || (entry.ticket.as_deref() == Some(id)
+                        && launched_at.is_some_and(|at| entry.started_at >= at)))
+        }) || self.own_dir.join("dirty-held").join(session).exists()
     }
 
     fn has_live_hold(&self, id: &str) -> bool {
