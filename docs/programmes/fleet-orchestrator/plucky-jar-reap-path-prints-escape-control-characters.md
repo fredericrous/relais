@@ -22,3 +22,12 @@ chalky-lodge escaped the slug and repository names of the `reap` and `stranded` 
 
 A test gives each print a path holding `\n`, `\r` and ESC and finds the line whole, with the control characters escaped.
 
+
+## Handoff
+
+2027-01-01: held, not closed. The change is committed on `prog/fleet-orchestrator/plucky-jar-reap-path-prints-escape-control-characters` ("fix(programme): escape paths in reap messages"). No pull request is open.
+
+- relais run `run-663fffded5cc2-c80` ended `blocked` (`admission_wait_exhausted`). Its candidate failed `pre-commit-cargo-test` on `ipc::tests::a_missing_endpoint_is_not_found_and_a_stale_one_is_refused` (the open ticket olive-reef), and the base-tree check then waited too long for a host slot.
+- The candidate was applied by hand, with `shown_path` moved to `say.rs` because importing `load` from `reap` closed a module cycle.
+- Observed: `pre-commit-clippy` and `module-cycles` pass; `cargo test -p greenlift-programme --lib -- programme::reap only_control_characters_are_escaped` passed 62 of 62 before the rebase onto 8717aec509.
+- Next: the full suite, the implementation review with the `lang:rust` and `unix` profiles, the Resolution with `status = "closed"`, the pull request and the merge.

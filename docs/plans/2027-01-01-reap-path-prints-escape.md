@@ -59,6 +59,11 @@ A path that reaches these messages holding a line break, a carriage return or an
 - `cargo test -p greenlift-programme --lib programme::reap`: each builder, given a path holding `\n`, `\r` and ESC, returns exactly one line with `\n`, `\r`, `\u{1b}` spelled out, compared whole. The same run keeps the existing reap and give-back tests green.
 - `pre-commit-clippy` passes on the commit.
 
+Observed on 2027-01-01, before the rebase onto 8717aec509:
+- the reap tests and the three builder tests: 62 passed, 0 failed.
+- `pre-commit-clippy` and `module-cycles`: pass.
+- `display()` search: no hit is the path of one of the four messages.
+
 ## Full reviews (reference)
 
 Round 1: backend approve-with-changes (1 low, 45k, 29 s); lang:rust approve-with-changes (1 medium, 1 low, 32k, 37 s); tui approve (1 low, 37k, 22 s); unix approve-with-changes (1 medium, 57k, 52 s). All applied.
