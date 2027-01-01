@@ -28,6 +28,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 JOB = HERE / "greenlift-cutover.py"
 VERSION = "0.129.0"
+OLD_VERSION = "0.125.0"
+# The signals of a logout that a command could trap.
+PROBED_SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
 # The longest `overlap`'s install is held after its plugin step.
 OVERLAP_SECS = 45
 
@@ -655,19 +658,142 @@ def logout_of_a_command(scratch):
     assert said.count("drain: started") == 2, said
 
 
-def case_logout(scratch):
-    """A logout during the drain does not end the job."""
-    logout_of_the_job(scratch)
-    other = Scratch("logout-alone", scratch.release, scratch.old)
+def reset_logout_signals():
+    """In the child: the probe must not inherit what the run ignores or blocks."""
+    for signum in PROBED_SIGNALS:
+        signal.signal(signum, signal.SIG_DFL)
+    signal.pthread_sigmask(signal.SIG_UNBLOCK, PROBED_SIGNALS)
+
+
+def full_pipe():
+    """A pipe filled until a one-byte write fails: the next writer blocks."""
+    reader, writer = os.pipe()
+    os.set_blocking(writer, False)
+    for chunk in (b"x" * 4096, b"x"):
+        try:
+            while True:
+                os.write(writer, chunk)
+        except BlockingIOError:  # full at this write size
+            pass
+    os.set_blocking(writer, True)
+    return reader, writer
+
+
+def probe(argv, signum, env, cwd, settle=2):
+    """`argv`, blocked on its output, must die of `signum`."""
+    argv = [str(a) for a in argv]
+    name = signal.Signals(signum).name
+    reader, writer = full_pipe()
     try:
-        logout_of_a_command(other)
+        process = subprocess.Popen(argv, env=env, cwd=cwd, stdin=subprocess.DEVNULL,
+                                   stdout=writer, stderr=writer,
+                                   preexec_fn=reset_logout_signals)
+        try:
+            time.sleep(settle)  # past startup: the signal lands on the command itself
+            code = process.poll()
+            assert code is None, f"{argv}: {name}: exited by itself, return code {code}"
+            process.send_signal(signum)
+            try:
+                code = process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                raise AssertionError(f"{argv}: {name}: still running") from None
+            assert code == -signum, f"{argv}: {name}: return code {code}"
+        finally:
+            process.kill()
+            process.wait(timeout=10)
+    finally:
+        os.close(reader)
+        os.close(writer)
+
+
+def settle_for(argv, env, cwd):
+    """How long `argv` gets to reach its write: well past what it takes
+    unblocked, so that a loaded Mac does not turn the probe into a pass."""
+    began = time.monotonic()
+    subprocess.run([str(a) for a in argv], env=env, cwd=cwd, stdin=subprocess.DEVNULL,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
+    return max(2.0, 3 * (time.monotonic() - began))
+
+
+def check_probed_binaries(scratch, old, new):
+    for binary, wanted in ((old, OLD_VERSION), (new, VERSION)):
+        said = scratch.sh(binary, "--version").stdout.split()
+        found = said[1] if len(said) > 1 else ""
+        release = found.split("+")[0] if binary == old else found
+        assert release == wanted, f"{binary} reports {found!r}, not {wanted}"
+        print(f"    {binary.name} {found} sha256 {sha(binary)}", flush=True)
+
+
+def logout_of_each_command(scratch):
+    """No command of `stop`, `drain` and `freeze` traps a logout signal."""
+    scratch.armed()
+    old = scratch.bin / "relais"
+    new = scratch.cutover / "staged" / "greenlift"
+    check_probed_binaries(scratch, old, new)
+    stop = [old, "orchestrator", "stop", "--reason", "greenlift cutover"]
+    start = [old, "orchestrator", "start"]
+    daemon = None
+
+    def serving():
+        said = scratch.sh(old, "coordinator", "status", "--json").stdout
+        return json.loads(said)["coordinator"] == "serving"
+
+    def coordinator_up():
+        nonlocal daemon
+        # A daemon told to stop may still answer: end it before starting one.
+        scratch.sh(old, "coordinator", "stop", check=False)
+        if daemon:
+            daemon.wait(timeout=30)
+        with open(scratch.root / "coordinator-daemon.log", "ab") as log:
+            daemon = subprocess.Popen([str(old), "coordinator", "daemon"], env=scratch.env,
+                                      cwd=scratch.home, stdin=subprocess.DEVNULL,
+                                      stdout=log, stderr=log)
+        scratch.wait(serving, "the scratch coordinator", 30)
+
+    commands = (
+        (stop, lambda: scratch.sh(*start)),
+        ([old, "slots", "--once"], None),
+        ([old, "coordinator", "stop"], coordinator_up),
+        ([old, "doctor", "--json"], None),
+        (start, lambda: scratch.sh(*stop)),
+        ([new, "migrate", "--dry-run"], None),
+    )
+    try:
+        names = ", ".join(signum.name for signum in PROBED_SIGNALS)
+        for argv, restore in commands:
+            if restore:
+                restore()
+            settle = settle_for(argv, scratch.env, scratch.home)
+            for signum in PROBED_SIGNALS:
+                if restore:
+                    restore()
+                probe(argv, signum, scratch.env, scratch.home, settle)
+            print(f"    dies of {names} (settle {settle:.1f} s): {argv[0].name} "
+                  f"{' '.join(argv[1:])}", flush=True)
+    finally:
+        if daemon:
+            daemon.kill()
+            daemon.wait(timeout=10)
+
+
+def in_another_home(name, label, scratch, part):
+    other = Scratch(name, scratch.release, scratch.old)
+    try:
+        part(other)
         other.assert_stayed_home()
     except BaseException:
-        print(f"    second home: {other.root}")
+        print(f"    {label} home: {other.root}")
         raise
     finally:
         other.close()
     shutil.rmtree(other.root, ignore_errors=True)
+
+
+def case_logout(scratch):
+    """A logout during the drain does not end the job."""
+    logout_of_the_job(scratch)
+    in_another_home("logout-alone", "second", scratch, logout_of_a_command)
+    in_another_home("logout-probe", "third", scratch, logout_of_each_command)
 
 
 def case_refuses(scratch):
