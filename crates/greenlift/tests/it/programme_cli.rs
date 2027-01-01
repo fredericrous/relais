@@ -2717,3 +2717,21 @@ fn every_line_of_a_reap_load_error_keeps_the_head() {
         "{stderr}"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn an_ending_error_escapes_the_control_characters_it_quotes() {
+    let world = World::new("reap-ending-escape");
+    let missing = world.root.join("no\u{1b}[31msuch");
+    let out = world.greenlift(&[
+        "programme",
+        "reap",
+        "--all",
+        "--root",
+        missing.to_str().expect("utf8"),
+    ]);
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{stderr}");
+    assert!(!stderr.contains('\u{1b}'), "{stderr:?}");
+    assert!(stderr.contains("no\\u{1b}[31msuch"), "{stderr:?}");
+}

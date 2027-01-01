@@ -2618,7 +2618,7 @@ pub(crate) fn main() {
     let channel = match open_protocol(&cli.command) {
         Ok(channel) => channel,
         Err(e) => {
-            eprintln!("greenlift: {e}");
+            ctx::say(ctx::ending_error(&e));
             std::process::exit(exit_code(&e.outcome()));
         }
     };
@@ -2640,7 +2640,7 @@ pub(crate) fn main() {
             outcome
         }
         Ok(Err(e)) => {
-            ctx::say(format_args!("greenlift: {e}"));
+            ctx::say(ctx::ending_error(&e));
             if channel.is_some() {
                 announce_unstarted(e.outcome(), Some(&e));
             }

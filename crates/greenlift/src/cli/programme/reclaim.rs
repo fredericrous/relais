@@ -194,7 +194,11 @@ pub(crate) fn reclaim_for(root: Option<&Path>, floor: u64) {
             }
         }
         Ok(None) => say("greenlift: reclaim skipped: reclaim.lock held"),
-        Err(error) => say(format_args!("greenlift: reclaim failed: {error}")),
+        Err(error) => {
+            for line in failed_lines(&error.to_string()) {
+                say(line);
+            }
+        }
     }
 }
 
@@ -204,9 +208,26 @@ fn note_lines(notes: &[String]) -> Vec<String> {
     headed_lines("greenlift: reclaim: ", notes)
 }
 
+/// The stderr lines of a reclaim that failed: the cause can quote a path or
+/// git's stderr.
+fn failed_lines(error: &str) -> Vec<String> {
+    headed_lines("greenlift: reclaim failed: ", &[error])
+}
+
 #[cfg(test)]
 mod note_tests {
-    use super::note_lines;
+    use super::{failed_lines, note_lines};
+
+    #[test]
+    fn every_line_of_a_reclaim_failure_is_headed_and_escaped() {
+        assert_eq!(
+            failed_lines("a\u{1b}b\nc"),
+            [
+                r"greenlift: reclaim failed: a\u{1b}b",
+                "greenlift: reclaim failed: c"
+            ]
+        );
+    }
 
     #[test]
     fn every_line_of_a_reclaim_note_keeps_the_head() {

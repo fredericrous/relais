@@ -421,6 +421,36 @@ pub(crate) fn say(line: impl std::fmt::Display) {
     let _ = writeln!(std::io::stderr(), "{line}"); // nobody is left to tell
 }
 
+/// A field with its control characters (tab and newline included) escaped,
+/// so one row stays one line.
+pub(crate) fn escaped(text: &str) -> String {
+    text.chars()
+        .map(|c| {
+            if c.is_control() {
+                c.escape_default().to_string()
+            } else {
+                c.to_string()
+            }
+        })
+        .collect()
+}
+
+/// The stderr text of an error that ends a command. Its line breaks (`\r\n`
+/// counts as one) and tabs are its own layout and are kept; every other
+/// control character is escaped, since the error can quote a path or git's
+/// stderr.
+pub(crate) fn ending_error(error: impl std::fmt::Display) -> String {
+    let text = error.to_string().replace("\r\n", "\n");
+    let lines: Vec<String> = text
+        .split('\n')
+        .map(|line| {
+            let fields: Vec<String> = line.split('\t').map(escaped).collect();
+            fields.join("\t")
+        })
+        .collect();
+    format!("greenlift: {}", lines.join("\n"))
+}
+
 /// The one stdout rule of the CLI's documents and objects: `text` and a
 /// newline, flushed. A closed pipe (`BrokenPipe`, from the write or the
 /// flush) is `Ok`: the reader left, and the exit code still says what the
@@ -1320,5 +1350,19 @@ mod home_drift_warning_tests {
             write_document(&mut out, "{\"a\":1}").expect("a vec takes it");
             assert_eq!(out, b"{\"a\":1}\n");
         }
+    }
+
+    #[test]
+    fn control_characters_are_escaped_and_the_layout_is_kept() {
+        assert_eq!(
+            super::ending_error("a\u{1b}[2J:\r\n\tfile\rb\u{7}\n"),
+            "greenlift: a\\u{1b}[2J:\n\tfile\\rb\\u{7}\n"
+        );
+    }
+
+    #[test]
+    fn a_text_without_control_characters_is_kept_as_is() {
+        let text = "é \\n is invalid:\n\n  one\n";
+        assert_eq!(super::ending_error(text), format!("greenlift: {text}"));
     }
 }

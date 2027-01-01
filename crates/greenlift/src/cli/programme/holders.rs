@@ -17,6 +17,7 @@ use greenlift_programme::programme::gitgate::Gate;
 use greenlift_programme::programme::load::shared_repo_key_at;
 use serde_json::{json, Value};
 
+pub(super) use super::super::ctx::escaped;
 use super::super::decision_record::print_error_object;
 use super::{print_stdout, CliError, CliOutcome, Format};
 
@@ -292,20 +293,6 @@ fn kind_name(kind: HoldKind) -> &'static str {
         HoldKind::Event => "event",
         HoldKind::Decision => "decision",
     }
-}
-
-/// A field with its control characters (tab and newline included) escaped,
-/// so one row stays one line.
-pub(super) fn escaped(text: &str) -> String {
-    text.chars()
-        .map(|c| {
-            if c.is_control() {
-                c.escape_default().to_string()
-            } else {
-                c.to_string()
-            }
-        })
-        .collect()
 }
 
 fn rfc3339(seconds: Option<i64>) -> String {
