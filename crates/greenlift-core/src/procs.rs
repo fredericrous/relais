@@ -767,8 +767,8 @@ pub enum Captured {
     /// Both pipes reached end of file: this is everything that was written.
     Complete,
     /// A pipe was still open after the process group was killed and the
-    /// drain grace elapsed — something inherited it and survived — or a
-    /// read failed. What was read is kept; the rest is lost.
+    /// drain grace elapsed or a second signal ended the wait — something
+    /// inherited it and survived — or a read failed. What was read is kept; the rest is lost.
     Partial { detail: String },
 }
 
@@ -986,8 +986,55 @@ pub struct ProcessEnd {
 /// How long a pipe may keep being drained after the child ended and its
 /// process group was killed. Readers stop at end of file, which normally
 /// arrives the instant the last writer goes; a descendant that survived
-/// the kill and holds the pipe open must not hold the run open with it.
+/// the kill and holds the pipe open must not hold the run open with it. It
+/// bounds each wait, for stdout, stderr and stdin in turn; after greenlift
+/// killed the child, a second signal ends a wait sooner
+/// ([`receive_unless_stopped`]).
 const PIPE_DRAIN_GRACE: Duration = Duration::from_secs(5);
+
+/// How long [`receive_unless_stopped`] receives between two looks at its stop.
+const PIPE_DRAIN_STEP: Duration = Duration::from_millis(50);
+
+/// Why a pipe's thread sent nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Unreceived {
+    /// [`PIPE_DRAIN_GRACE`] passed.
+    GraceElapsed,
+    /// The stop was raised after greenlift killed the child.
+    Stopped,
+    /// The thread ended without sending: it panicked.
+    Disconnected,
+}
+
+/// Wait up to [`PIPE_DRAIN_GRACE`] for what a pipe's thread sends. After
+/// greenlift killed the child, `stop` also ends the wait; it is asked only
+/// after a step of receiving, so a result already sent is still taken. A child
+/// that ended by itself has the full grace: its output may be the answer.
+fn receive_unless_stopped<T>(
+    done: &Receiver<T>,
+    ended: Ended,
+    stop: fn() -> bool,
+) -> Result<T, Unreceived> {
+    let killed = match ended {
+        Ended::TimedOut | Ended::Cancelled => true,
+        Ended::Exited(_) | Ended::Signalled => false,
+    };
+    let started = Instant::now();
+    loop {
+        let left = PIPE_DRAIN_GRACE.saturating_sub(started.elapsed());
+        match done.recv_timeout(left.min(PIPE_DRAIN_STEP)) {
+            Ok(sent) => return Ok(sent),
+            Err(RecvTimeoutError::Disconnected) => return Err(Unreceived::Disconnected),
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+        if killed && stop() {
+            return Err(Unreceived::Stopped);
+        }
+        if started.elapsed() >= PIPE_DRAIN_GRACE {
+            return Err(Unreceived::GraceElapsed);
+        }
+    }
+}
 
 /// Runs a command with a wall timeout, streaming stdout+stderr into one
 /// captured buffer. Reader threads own the pipes (a blocking read in the
@@ -1186,8 +1233,8 @@ fn run_prepared(
     // The group is already dead (`wait_then_kill` kills it before reaping),
     // so a pipe still open is held by a survivor: give it the grace, then
     // take what was read.
-    let stdout = stdout.collect()?;
-    let stderr = stderr.collect()?;
+    let stdout = stdout.collect(supervised.ended, interrupt::second_asked)?;
+    let stderr = stderr.collect(supervised.ended, interrupt::second_asked)?;
     let captured = match (stdout.captured, stderr.captured) {
         (Captured::Complete, Captured::Complete) => Captured::Complete,
         (Captured::Partial { detail }, Captured::Complete)
@@ -1197,7 +1244,7 @@ fn run_prepared(
         },
     };
     if let Some(done) = prompt {
-        prompt_delivered(done, supervised.ended)?;
+        prompt_delivered(done, supervised.ended, interrupt::second_asked)?;
     }
     let end = ProcessEnd {
         ended: supervised.ended,
@@ -1216,16 +1263,17 @@ fn run_prepared(
 fn prompt_delivered(
     done: std::sync::mpsc::Receiver<io::Result<()>>,
     ended: Ended,
+    stop: fn() -> bool,
 ) -> Result<(), RunError> {
-    let outcome = match done.recv_timeout(PIPE_DRAIN_GRACE) {
+    let outcome = match receive_unless_stopped(&done, ended, stop) {
         Ok(written) => written,
-        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(io::Error::new(
+        Err(Unreceived::GraceElapsed) => Err(io::Error::new(
             io::ErrorKind::TimedOut,
             format!("the process never read it (waited {PIPE_DRAIN_GRACE:?} after it ended)"),
         )),
-        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-            return Err(RunError::ReaderPanicked("stdin"))
-        }
+        // Only after greenlift killed the process, so the kill is the outcome.
+        Err(Unreceived::Stopped) => return Ok(()),
+        Err(Unreceived::Disconnected) => return Err(RunError::ReaderPanicked("stdin")),
     };
     match (outcome, ended) {
         (Ok(()), _) => Ok(()),
@@ -1272,24 +1320,30 @@ fn drain(
 }
 
 impl Draining {
-    /// Wait out the drain grace, then take whatever was read. A reader
-    /// that panicked loses its pipe entirely, which is a runner failure.
-    fn collect(self) -> Result<Drained, RunError> {
-        let captured = match self.done.recv_timeout(PIPE_DRAIN_GRACE) {
+    /// Wait for the pipe's end ([`receive_unless_stopped`]), then take
+    /// whatever was read. A reader that panicked loses its pipe entirely,
+    /// which is a runner failure.
+    fn collect(self, ended: Ended, stop: fn() -> bool) -> Result<Drained, RunError> {
+        let captured = match receive_unless_stopped(&self.done, ended, stop) {
             Ok(Ok(())) => Captured::Complete,
             Ok(Err(e)) => Captured::Partial {
                 detail: format!("{} could not be read in full: {e}", self.name),
             },
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Captured::Partial {
+            Err(Unreceived::GraceElapsed) => Captured::Partial {
                 detail: format!(
                     "{} was still open {PIPE_DRAIN_GRACE:?} after the process group was killed; \
                      a surviving descendant holds it",
                     self.name
                 ),
             },
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                return Err(RunError::ReaderPanicked(self.name))
-            }
+            Err(Unreceived::Stopped) => Captured::Partial {
+                detail: format!(
+                    "{} was still open when a second signal ended the wait after the process \
+                     group was killed; a surviving descendant may hold it",
+                    self.name
+                ),
+            },
+            Err(Unreceived::Disconnected) => return Err(RunError::ReaderPanicked(self.name)),
         };
         // Poisoning means the reader panicked mid-write; the bytes it did
         // append are still the child's output, and the panic is reported
@@ -2614,6 +2668,105 @@ mod tests {
         );
     }
 
+    /// A pipe that gives `said`, reports that on `taken`, then stays open
+    /// until the sender of `open` is dropped.
+    struct HeldPipe {
+        said: Option<&'static [u8]>,
+        taken: Sender<()>,
+        open: Receiver<()>,
+    }
+
+    impl std::io::Read for HeldPipe {
+        fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+            if let Some(said) = self.said.take() {
+                into[..said.len()].copy_from_slice(said);
+                return Ok(said.len());
+            }
+            // Asked again, so what was said is kept.
+            let _ = self.taken.send(()); // the test may have stopped waiting
+            let _ = self.open.recv(); // an error is the expected end: the holder was dropped
+            Ok(0)
+        }
+    }
+
+    fn held_pipe() -> (Draining, Sender<()>) {
+        let (taken, was_taken) = std::sync::mpsc::channel();
+        let (holder, open) = std::sync::mpsc::channel();
+        let pipe = HeldPipe {
+            said: Some(b"so far"),
+            taken,
+            open,
+        };
+        let draining = drain(pipe, "stdout", std::sync::mpsc::channel().0);
+        was_taken
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the pipe was read");
+        (draining, holder)
+    }
+
+    #[test]
+    fn a_pipe_that_ended_is_complete_even_when_the_stop_is_raised() {
+        let (reading, output_ended) = std::sync::mpsc::channel();
+        let draining = drain(io::Cursor::new(b"all of it"), "stdout", reading);
+        // Dropped after the result is sent, so that result is there to take.
+        assert_eq!(
+            output_ended.recv_timeout(Duration::from_secs(30)),
+            Err(RecvTimeoutError::Disconnected)
+        );
+        let drained = draining
+            .collect(Ended::Cancelled, || true)
+            .expect("collects");
+        assert_eq!(drained.captured, Captured::Complete);
+        assert_eq!(drained.bytes, b"all of it");
+    }
+
+    #[test]
+    fn the_stop_cuts_a_held_pipe_of_a_killed_child_and_keeps_what_was_read() {
+        let (draining, _holder) = held_pipe();
+        let started = Instant::now();
+        let drained = draining
+            .collect(Ended::TimedOut, || true)
+            .expect("collects");
+        let took = started.elapsed();
+        assert!(took < Duration::from_secs(1), "{took:?}");
+        assert_eq!(drained.bytes, b"so far");
+        assert_eq!(
+            drained.captured,
+            Captured::Partial {
+                detail: "stdout was still open when a second signal ended the wait after the \
+                         process group was killed; a surviving descendant may hold it"
+                    .to_string()
+            }
+        );
+    }
+
+    #[test]
+    fn the_stop_leaves_a_child_that_ended_by_itself_the_full_grace() {
+        let (draining, _holder) = held_pipe();
+        let started = Instant::now();
+        let drained = draining
+            .collect(Ended::Exited(0), || true)
+            .expect("collects");
+        assert!(started.elapsed() >= Duration::from_secs(5));
+        assert_eq!(
+            drained.captured,
+            Captured::Partial {
+                detail: "stdout was still open 5s after the process group was killed; \
+                         a surviving descendant holds it"
+                    .to_string()
+            }
+        );
+    }
+
+    #[test]
+    fn the_stop_ends_the_wait_for_a_killed_childs_unread_stdin() {
+        let (_writer, done) = std::sync::mpsc::channel();
+        let started = Instant::now();
+        prompt_delivered(done, Ended::Cancelled, || true).expect("the kill is the outcome");
+        let took = started.elapsed();
+        assert!(took < Duration::from_secs(1), "{took:?}");
+    }
+
     /// …but a broken pipe caused by greenlift's own kill is the kill, not a
     /// prompt failure: the cancellation stays the outcome.
     #[test]
@@ -2997,7 +3150,8 @@ pub mod interrupt {
 
     /// Whether a second signal of the same kind came since [`defer`]: the holder
     /// of a [`reading`] guard then stops waiting, and kills its child if one
-    /// still runs.
+    /// still runs. The runner also stops waiting for the pipes of a child it
+    /// killed.
     pub fn second_asked() -> bool {
         COUNT.iter().any(|seen| seen.load(Ordering::SeqCst) >= 2)
     }
@@ -3005,7 +3159,8 @@ pub mod interrupt {
     /// Held while a read, a git of a programme load, or a
     /// [`super::run_interruptible`] run supervises a child: a second signal then
     /// does not kill this process, which must first kill the child (the whole
-    /// group of a read or of such a run, a load fetch's git alone).
+    /// group of a read or of such a run, a load fetch's git alone). That signal also
+    /// ends the runner's wait for the pipes of a child it killed.
     #[must_use]
     pub fn reading() -> Reading {
         READS.fetch_add(1, Ordering::SeqCst);
