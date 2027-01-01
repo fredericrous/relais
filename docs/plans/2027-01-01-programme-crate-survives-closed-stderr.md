@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/bright-fiord-programme-crate-eprintln-calls-left-panic-on-a-c
 repos: [relais]
 adrs: []
@@ -106,22 +106,15 @@ Observed on 2027-01-01, rebased on 9738cb1f2a:
 - relais run `run-663fa01708e43-13f89`, verifying the same candidate:
   `budget_exhausted` in the same way; its retry was cut in the `greenlift-verify`
   unit tests, with no failed test before that.
+- `cargo test --workspace --no-fail-fast` run directly, rebased on 76f1f7f12f: exit 0,
+  6102 tests passed, none failed, in about 40 min on a busy host.
 
 ## Implementation review
 
-- implementation-review: approve-with-changes (109k, 56 s); the test now names its two files, and the full gate is still owed.
+- implementation-review: approve-with-changes (109k, 56 s); the test now names its two files; the full suite has since passed.
 - backend: approve (53k, 29 s); unix: approve (46k, 19 s).
 - lang:rust: approve-with-changes (48k, 18 s); `say` in a `reap.rs` test is deliberate: the ticket wants no `eprintln!` in `src`.
-- Delta: lang:rust approve; implementation-review approve-with-changes, open only on the gate result and this status.
-
-## Handoff
-
-2027-01-01, held, no PR opened: both relais runs ended `budget_exhausted`, and a
-ticket session reports a run that is not accepted as held. The change is
-complete, reviewed and pushed, and the ticket is closed on this branch. Next:
-get one full `cargo test` pass on this tree (the gate needs more than its
-30 min limit while the host is busy; the pull request's CI runs it too), record
-it here with `status: done`, open the PR from this branch and merge on green.
+- Delta: lang:rust approve; implementation-review approve-with-changes, open only on the gate result and this status, both now recorded.
 
 ## Full reviews (reference)
 
