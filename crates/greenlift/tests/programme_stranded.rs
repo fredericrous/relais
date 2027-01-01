@@ -645,6 +645,15 @@ enum StepRead {
 /// asserts it exits 128 + `signal` within 5 s and every pid in `hung` is gone within
 /// 2 s more; greenlift's stderr.
 fn signal_once_hung(world: &World, signal: libc::c_int, before_signal: impl FnOnce()) -> String {
+    signal_hung(world, (signal, 1), before_signal)
+}
+
+/// [`signal_once_hung`] sending `signal` `times` times, 200 ms apart.
+fn signal_hung(
+    world: &World,
+    (signal, times): (libc::c_int, u32),
+    before_signal: impl FnOnce(),
+) -> String {
     use std::os::unix::process::CommandExt;
     use std::process::Stdio;
     use std::time::{Duration, Instant};
@@ -681,6 +690,11 @@ fn signal_once_hung(world: &World, signal: libc::c_int, before_signal: impl FnOn
     // SAFETY: `kill` takes plain integers and touches no memory.
     assert_eq!(unsafe { libc::kill(pid, signal) }, 0);
     let signalled = Instant::now();
+    for _ in 1..times {
+        std::thread::sleep(Duration::from_millis(200));
+        // SAFETY: as above; the process may already have ended.
+        unsafe { libc::kill(pid, signal) };
+    }
     let status = loop {
         if let Some(status) = child.try_wait().expect("wait") {
             break status;
@@ -913,6 +927,68 @@ fn a_sigint_while_the_board_fetch_holds_its_ref_locks_leaves_no_lock() {
 #[test]
 fn a_sigterm_while_the_board_fetch_holds_its_ref_locks_leaves_no_lock() {
     a_signal_while_the_board_fetch_holds_its_ref_locks_leaves_no_lock(libc::SIGTERM);
+}
+
+/// A `git` in the stub `PATH` whose board fetch takes the ref lock of
+/// `chore/green` and ignores SIGTERM and SIGINT, so only a SIGKILL ends it
+/// and git gets no chance to remove the lock.
+fn a_git_that_ignores_sigterm_in_its_fetch(world: &World, clone: &Path) -> PathBuf {
+    let real = std::env::var("PATH")
+        .unwrap_or_default()
+        .split(':')
+        .map(|dir| Path::new(dir).join("git"))
+        .find(|path| path.is_file())
+        .expect("git on PATH");
+    world.git(
+        clone,
+        &["update-ref", "-d", "refs/remotes/origin/chore/green"],
+    );
+    let hung = world.path("hung");
+    world.script(
+        "git",
+        &format!(
+            "#!/bin/sh\nif [ \"$1 $2 $3\" = 'fetch origin --prune' ]; then\n\
+             touch \"$('{real}' rev-parse --git-common-dir)/refs/remotes/origin/chore/green.lock\"\n\
+             trap '' TERM INT\necho $$ >> '{hung}'\nwhile :; do sleep 1; done\nfi\n\
+             exec '{real}' \"$@\"\n",
+            real = real.display(),
+            hung = hung.display()
+        ),
+    );
+    clone.join(".git")
+}
+
+/// `times` SIGINTs while a board fetch that ignores SIGTERM holds its ref lock:
+/// the pass kills it past its grace (or at the second signal), and clears the
+/// lock that leaves, so the next fetch works.
+fn a_killed_board_fetch_leaves_no_lock(times: u32) {
+    let world = World::new();
+    let clone = world.widget();
+    let git_dir = a_git_that_ignores_sigterm_in_its_fetch(&world, &clone);
+    let said = signal_hung(&world, (libc::SIGINT, times), || {
+        let held = locks_under(&git_dir);
+        assert!(
+            held.iter().any(|lock| lock.ends_with("chore/green.lock")),
+            "the fetch holds the ref's lock: {held:?}"
+        );
+    });
+    assert!(
+        said.contains("greenlift: interrupted; no further step was started"),
+        "{said}"
+    );
+    assert_eq!(locks_under(&git_dir), Vec::<PathBuf>::new(), "{said}");
+    std::fs::remove_file(world.path("bin/git")).expect("wrapper removed");
+    world.git(&clone, &["fetch", "-q", "origin"]);
+}
+
+#[test]
+fn a_fetch_that_outlasts_the_grace_leaves_no_lock() {
+    a_killed_board_fetch_leaves_no_lock(1);
+}
+
+#[test]
+fn a_second_signal_during_the_grace_leaves_no_lock() {
+    a_killed_board_fetch_leaves_no_lock(2);
 }
 
 #[test]

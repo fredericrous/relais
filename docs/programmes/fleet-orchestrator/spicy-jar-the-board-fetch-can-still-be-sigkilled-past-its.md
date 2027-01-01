@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -19,3 +19,9 @@ Filed from the answer of [keen-silo](keen-silo-programme-load-and-stranded-git-c
 ## Answer looks like
 
 Either each path is shown to leave no lock that the next fetch trips on, or the change removes the stale lock (for example, clearing a lock the killed fetch left) with a test for each path.
+
+## Resolution
+
+gist: the board fetch removes the ref locks a killed fetch left, with a test for each of the three SIGKILL paths.
+
+Each path does leave a lock (shown by the tests failing without the change): a stub `git` that takes the ref lock and ignores SIGTERM stands for git outlasting the grace; two SIGINTs cover the second signal; a 3 s wall covers the wall. `fetch_board` in `stranded/repository.rs` now, when the fetch ended without an exit and its group is dead, removes the `*.lock` files modified since 2 s before its start under `refs/remotes/origin`, `refs/tags`, and `packed-refs.lock` and `packed-refs.new`. Plan: `docs/plans/2027-01-01-board-fetch-clears-its-own-stale-lock.md`.

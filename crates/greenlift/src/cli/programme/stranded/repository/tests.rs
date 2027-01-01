@@ -316,3 +316,61 @@ fn lines_that_print_alike_are_told_apart() {
     }
     assert_eq!(lines(&said), ["a\nb", "a\\nb"]);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_fetch_past_its_wall_leaves_no_ref_lock() {
+    use std::os::unix::fs::PermissionsExt;
+    let scratch = greenlift_core::test_support::short_temp_dir("board-fetch-wall");
+    let repo = scratch.join("repo");
+    std::fs::create_dir_all(&repo).expect("dir");
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args(args)
+            .current_dir(&repo)
+            .output()
+            .expect("git");
+        assert!(out.status.success(), "{args:?}");
+    };
+    git(&["init", "-q"]);
+    let locks = repo.join(".git/refs/remotes/origin");
+    std::fs::create_dir_all(&locks).expect("refs");
+    // A lock from before the fetch is not the fetch's: it stays.
+    let old = std::fs::File::create(locks.join("old.lock")).expect("old lock");
+    old.set_modified(std::time::SystemTime::now() - Duration::from_secs(3600))
+        .expect("backdated");
+    // The command is a stub, passed by path, that takes a lock and ignores
+    // SIGTERM: only the wall's kill ends it.
+    let bin = scratch.join("bin");
+    std::fs::create_dir_all(&bin).expect("bin");
+    let stub = bin.join("git");
+    std::fs::write(
+        &stub,
+        format!(
+            "#!/bin/sh\ntouch '{}'\necho taken > '{}'\ntrap '' TERM\nwhile :; do sleep 1; done\n",
+            locks.join("chore.lock").display(),
+            scratch.join("taken").display()
+        ),
+    )
+    .expect("stub");
+    std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    let started = std::time::Instant::now();
+    let error = fetch_board(
+        &context(),
+        &Selected {
+            dir: repo.clone(),
+            ..selected()
+        },
+        (
+            Box::leak(stub.display().to_string().into_boxed_str()),
+            &["fetch"],
+        ),
+        Duration::from_secs(3),
+    )
+    .expect_err("it hangs");
+    assert!(matches!(error.end, CommandEnd::NotRun(_)), "{error}");
+    assert!(started.elapsed() < Duration::from_secs(10));
+    assert!(scratch.join("taken").exists(), "the stub took the lock");
+    assert!(!locks.join("chore.lock").exists());
+    assert!(locks.join("old.lock").exists());
+}
