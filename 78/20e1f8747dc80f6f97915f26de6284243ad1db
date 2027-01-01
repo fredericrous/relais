@@ -1,0 +1,20 @@
+greengate-provenance-v1
+commit 7820e1f8747dc80f6f97915f26de6284243ad1db
+tree 7c30ea100b1174d2459f19b722af67774872a46a
+canon 6c4895825df5d7441a3f1cbef2627aaad247732d
+patch 847a08ef8be1d3302b0069821275a9ecea38e7e8
+plan docs/plans/2027-01-01-reclaim-keeps-pnpm-store.md e896015e84ebb9a3c8c1ddeb41becd7545613cf13c01dde908b4b8e0a737a5ae
+review reviewed 8d8f2b043f86c0b6e63f9680c25c3f32062d3392b8b796c25bc3554ec0b21a07
+code-review backend reviewed 8d8f2b043f86c0b6e63f9680c25c3f32062d3392b8b796c25bc3554ec0b21a07
+code-review lang:rust reviewed 8d8f2b043f86c0b6e63f9680c25c3f32062d3392b8b796c25bc3554ec0b21a07
+code-review unix reviewed 8d8f2b043f86c0b6e63f9680c25c3f32062d3392b8b796c25bc3554ec0b21a07
+code-review tui reviewed 8d8f2b043f86c0b6e63f9680c25c3f32062d3392b8b796c25bc3554ec0b21a07
+preview not-required
+producer greenbelay 6.40.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAo0bCgDiQoBsUqUq02OnPnX06otuGtSAIE1WT8aEYi6
+aylYWTVgUQHTnbdBLjbu0wSdzjAaBDJOOC6zBjDR33Bw==
+-----END SSH SIGNATURE-----
