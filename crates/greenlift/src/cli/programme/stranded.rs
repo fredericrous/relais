@@ -248,7 +248,7 @@ fn say_at_first_signal() {
             std::thread::sleep(std::time::Duration::from_millis(200));
         }
         crate::cli::ctx::say(
-            "greenlift: stranded: stopping after this step; repeat quits once git ends and its ref locks are cleared",
+            "greenlift: stranded: stopping after this step; repeat quits once git ends and its locks are cleared",
         );
     });
 }

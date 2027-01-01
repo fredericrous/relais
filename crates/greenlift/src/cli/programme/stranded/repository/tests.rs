@@ -341,38 +341,49 @@ fn lines_that_print_alike_are_told_apart() {
     assert_eq!(lines(&said), ["a\nb", "a\\nb"]);
 }
 
+/// A scratch directory with an empty repository at `repo` in it.
 #[cfg(unix)]
-#[test]
-fn a_fetch_past_its_wall_leaves_no_ref_lock() {
-    use std::os::unix::fs::PermissionsExt;
-    let scratch = greenlift_core::test_support::short_temp_dir("board-fetch-wall");
+fn scratch_repo(name: &str) -> (greenlift_core::test_support::TempDir, std::path::PathBuf) {
+    let scratch = greenlift_core::test_support::short_temp_dir(name);
     let repo = scratch.join("repo");
     std::fs::create_dir_all(&repo).expect("dir");
-    let git = |args: &[&str]| {
-        let out = std::process::Command::new("git")
-            .args(args)
-            .current_dir(&repo)
-            .output()
-            .expect("git");
-        assert!(out.status.success(), "{args:?}");
-    };
-    git(&["init", "-q"]);
-    let locks = repo.join(".git/refs/remotes/origin");
-    std::fs::create_dir_all(&locks).expect("refs");
-    // A lock from before the fetch is not the fetch's: it stays.
-    let old = std::fs::File::create(locks.join("old.lock")).expect("old lock");
+    let out = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(&repo)
+        .output()
+        .expect("git");
+    assert!(out.status.success(), "git init");
+    (scratch, repo)
+}
+
+/// A lock from before the fetch.
+#[cfg(unix)]
+fn old_lock(path: &std::path::Path) {
+    let old = std::fs::File::create(path).expect("old lock");
     old.set_modified(std::time::SystemTime::now() - Duration::from_secs(3600))
         .expect("backdated");
-    // The command is a stub, passed by path, that takes a lock and ignores
-    // SIGTERM: only the wall's kill ends it.
+}
+
+/// Runs a board fetch that takes `lock`, if any, and ignores SIGTERM: only the
+/// wall's kill ends it.
+#[cfg(unix)]
+fn fetch_past_its_wall(
+    scratch: &std::path::Path,
+    repo: &std::path::Path,
+    lock: Option<&std::path::Path>,
+) {
+    use std::os::unix::fs::PermissionsExt;
+    // The command is a stub, passed by path.
     let bin = scratch.join("bin");
     std::fs::create_dir_all(&bin).expect("bin");
     let stub = bin.join("git");
+    let take = lock.map_or(String::new(), |lock| {
+        format!("touch '{}'\n", lock.display())
+    });
     std::fs::write(
         &stub,
         format!(
-            "#!/bin/sh\ntouch '{}'\necho taken > '{}'\ntrap '' TERM\nwhile :; do sleep 1; done\n",
-            locks.join("chore.lock").display(),
+            "#!/bin/sh\n{take}echo taken > '{}'\ntrap '' TERM\nwhile :; do sleep 1; done\n",
             scratch.join("taken").display()
         ),
     )
@@ -382,7 +393,7 @@ fn a_fetch_past_its_wall_leaves_no_ref_lock() {
     let error = fetch_board(
         &context(),
         &Selected {
-            dir: repo.clone(),
+            dir: repo.to_path_buf(),
             ..selected()
         },
         (
@@ -394,7 +405,50 @@ fn a_fetch_past_its_wall_leaves_no_ref_lock() {
     .expect_err("it hangs");
     assert!(matches!(error.end, CommandEnd::NotRun(_)), "{error}");
     assert!(started.elapsed() < Duration::from_secs(10));
-    assert!(scratch.join("taken").exists(), "the stub took the lock");
+    assert!(scratch.join("taken").exists(), "the stub ran to its wait");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_fetch_past_its_wall_leaves_no_ref_lock() {
+    let (scratch, repo) = scratch_repo("board-fetch-wall");
+    let locks = repo.join(".git/refs/remotes/origin");
+    std::fs::create_dir_all(&locks).expect("refs");
+    // A lock from before the fetch is not the fetch's: it stays.
+    old_lock(&locks.join("old.lock"));
+    fetch_past_its_wall(&scratch, &repo, Some(&locks.join("chore.lock")));
     assert!(!locks.join("chore.lock").exists());
     assert!(locks.join("old.lock").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_fetch_past_its_wall_leaves_no_reftable_lock() {
+    let (scratch, repo) = scratch_repo("board-fetch-reftable");
+    let reftable = repo.join(".git/reftable");
+    std::fs::create_dir_all(&reftable).expect("reftable");
+    old_lock(&reftable.join("old.lock"));
+    let lock = reftable.join("tables.list.lock");
+    fetch_past_its_wall(&scratch, &repo, Some(&lock));
+    assert!(!lock.exists());
+    assert!(reftable.join("old.lock").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_fetch_past_its_wall_leaves_no_shallow_lock() {
+    let (scratch, repo) = scratch_repo("board-fetch-shallow");
+    let lock = repo.join(".git/shallow.lock");
+    fetch_past_its_wall(&scratch, &repo, Some(&lock));
+    assert!(!lock.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_shallow_lock_from_before_the_fetch_stays() {
+    let (scratch, repo) = scratch_repo("board-fetch-old-shallow");
+    let lock = repo.join(".git/shallow.lock");
+    old_lock(&lock);
+    fetch_past_its_wall(&scratch, &repo, None);
+    assert!(lock.exists());
 }

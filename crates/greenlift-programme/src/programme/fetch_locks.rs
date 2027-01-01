@@ -6,7 +6,7 @@
 //! ("cannot lock ref"). Once the fetch's group is dead, [`clear`] removes the
 //! ref locks modified since the fetch started.
 //!
-//! holds-until: the board fetch's sibling tickets land (hidden-bean, limber-cork, the reftable and shallow locks plan) — `stranded`'s board fetch keeps its own copy of this sweep in `crates/greenlift/src/cli/programme/stranded/repository.rs` (`clear_fetch_locks`) while they edit it; a fix here belongs there too until that copy moves onto this module.
+//! holds-until: the board fetch's sibling tickets land (hidden-bean, limber-cork) — `stranded`'s board fetch keeps its own copy of this sweep in `crates/greenlift/src/cli/programme/stranded/repository.rs` (`clear_fetch_locks`) while they edit it; a fix here belongs there too until that copy moves onto this module.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
