@@ -551,11 +551,32 @@ fn a_pending_key_with_no_process_is_retried_once() {
         }
     }});
     std::fs::write(drive_dir.join("events.json"), store.to_string()).expect("seed");
+    // The pass asks `pgrep` whether the seeded run lives, and reads no answer
+    // within its 2 s budget as "running". A loaded runner's `pgrep` can miss
+    // it, so this one answers "no match" for the seeded id itself.
+    let real = std::env::split_paths(&std::env::var_os("PATH").expect("PATH"))
+        .map(|dir| dir.join("pgrep"))
+        .find(|pgrep| pgrep.is_file())
+        .expect("pgrep on PATH");
+    world.script(
+        "pgrep",
+        &format!(
+            "case \"$3\" in\n\
+             00000000-0000-4000-8000-000000000001) : > \"$FAKE_DIR/asked-seeded\"; exit 1 ;;\n\
+             esac\n\
+             exec '{}' \"$@\"\n",
+            real.display()
+        ),
+    );
     let out = world.drive(&[]);
     assert!(
         text(&out.stdout).contains("event done t1"),
         "{}",
         text(&out.stdout)
+    );
+    assert!(
+        world.out.join("asked-seeded").exists(),
+        "the stub answered for the seeded run"
     );
     world.wait_for_runs(1);
     let log = std::fs::read_to_string(drive_dir.join("pass.log")).expect("pass.log");
