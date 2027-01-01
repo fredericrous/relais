@@ -28,9 +28,9 @@ The report is harmless: `left: #1887 is not in line on main` is what
 leaving, not a check of the merge.
 
 - `leave()` in `merge_turn.py` prints that line and exits 0 both when it has
-  just removed the PR's entry and when there was none. Its one other ending
-  with a normal message is exit 10, another worktree's live entry. It never
-  reads the PR or its merge commit.
+  just removed the PR's entry and when there was none. The command's other
+  stdout endings are exit 10 (another worktree's live entry) and exit 75 (ref
+  busy); errors exit 1 on stderr. It never reads the PR or its merge commit.
 - The script is not relais code. It belongs to the `merge-when-green` skill:
   `parts/gate/skills/merge-when-green/merge_turn.py` in greenharness/skills
   (the installed copy is identical to its `origin/main`).
@@ -39,6 +39,7 @@ leaving, not a check of the merge.
   line as a failure.
 - `refs/merge-turn/main` on greenharness/greenlift held an empty line when
   read at 19:06Z the same day.
-- The behaviour is already tested: `python3 -m unittest
-  tests.test_merge_turn` passes in greenharness/skills, including a `leave`
-  of an absent entry that exits 0.
+- The exit status is already tested: `python3 -m unittest
+  tests.test_merge_turn` passes in greenharness/skills, including `leave`
+  exiting 0 for a present and an absent entry. The message text is not
+  asserted.
