@@ -808,6 +808,8 @@ pub fn mark_held(
     }
     let lease = match lease_of(state, &row, session)? {
         Some(lease) => lease,
+        // Another holder's, lapsed or not: a claim would take a lapsed one.
+        None if row.hold.is_some() => return Ok(false),
         // `write_held` reads the row again under the grant.
         None => match claim_for(state, ticket, session)? {
             TicketAnswer::Granted(lease) => lease,

@@ -797,7 +797,7 @@ impl Pass<'_> {
     }
 
     /// Whether this node recorded that `session`'s ticket ended held: its
-    /// event, or a later one of the ticket (a stranded or finish run), was
+    /// event, or a later one of the ticket (a stranded run), was
     /// paged as held or given up, or its dirty worktree holds it.
     fn hold_on_record(&self, id: &str, session: &str) -> bool {
         let launched_at = self

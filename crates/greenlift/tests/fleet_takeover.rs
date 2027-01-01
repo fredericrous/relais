@@ -385,7 +385,10 @@ fn a_hold_is_marked_only_on_the_sessions_own_running_row() {
         .expect("answered");
     assert!(matches!(other, TicketAnswer::Granted(_)));
     assert!(!mark("mac", &session), "another holder's hold");
+    state.advance(LEASE_TTL_SECS + 1);
+    assert!(!mark("mac", &session), "another holder's lapsed hold");
     assert_eq!(record(&state).state, RowState::Running);
+    assert!(row_at(&state).0.expect("a row").hold.is_some());
 }
 
 #[test]
