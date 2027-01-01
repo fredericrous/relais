@@ -60,18 +60,19 @@ The probe signals a command while it writes, not at every point of its run: the 
 
 ## Phases
 
-- [ ] Phase 1: the probe and the third part of `case_logout`: `scripts/greenlift_cutover_scratch.py`.
+- [x] Phase 1: the probe and the third part of `case_logout`: `scripts/greenlift_cutover_scratch.py`.
 
 ## Verification
 
-- `python3 -I scripts/greenlift_cutover_scratch.py --release <v0.129.0 assets> logout` passes, with one line naming the commands probed.
-- The probe goes red on a command that traps: the same function, run once by hand against a Python child that handles `SIGTERM` with `os._exit(1)` and then `os.write(1, b"x")`, fails naming return code 1; against one whose handler only returns, it fails as still running.
-- The `logout` case also passes under `nohup`.
-- `python3 scripts/test_greenlift_cutover.py` still passes.
+- `python3 -I scripts/greenlift_cutover_scratch.py --release <v0.129.0 assets> logout` passes, with one line per command probed. Actual: passes; six lines, old `relais 0.125.0+fabric.1`, new `greenlift 0.129.0`.
+- The probe goes red on a command that traps: the same function, run once by hand against a Python child that handles `SIGTERM` with `os._exit(1)` and then `os.write(1, b"x")`, fails naming return code 1; against one whose handler only returns, it fails as still running. Actual: return code 1; still running.
+- The `logout` case also passes under `nohup`. Actual: passes.
+- `python3 scripts/test_greenlift_cutover.py` still passes. Actual: 52 of 52.
 
 ## Decision log
 
 - 2027-01-01: decided-by: agent (ADR-0080): record and pin, no job change. Reading a non-zero exit as an interruption would hide real failures, and no command on these paths traps.
+- 2027-01-01: the settle is three times the command's unblocked run, at least 2 s, not a fixed 2 s: `doctor --json` took about 6 s on the loaded host, so 2 s signalled it before it wrote (backend review).
 
 ## Full reviews (reference)
 
@@ -81,10 +82,8 @@ The probe signals a command while it writes, not at every point of its run: the 
 
 ## Outcome
 
-Held on 2027-01-01, not reviewed or merged. The relais run `run-6640300493aa4-ac8c` ended `budget_exhausted`: its `pre-commit-cargo-test` stamp ran 3285 s (load average about 25 to 37). The change here is its candidate, applied unchanged.
+Held on 2027-01-01, not merged. The relais run `run-6640300493aa4-ac8c` ended `budget_exhausted`: its `pre-commit-cargo-test` stamp ran 3285 s (load average about 25 to 37). The change is its candidate plus the review fixes, made by hand; the Verification actuals are from that result.
 
-Observed on it: scratch `logout` passes with v0.125.0 and v0.129.0, also under `nohup`; all 18 command and signal pairs die of the signal; both controls go red (return code 1, still running); 52 of 52 unit tests pass.
-
-Left to do: implementation review, tick the phase, the ticket's Resolution, PR and merge.
+Left to do: the ticket's Resolution, PR and merge.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:python,tui,unix body-sha=198183b77839 -->

@@ -673,13 +673,13 @@ def full_pipe():
         try:
             while True:
                 os.write(writer, chunk)
-        except BlockingIOError:
+        except BlockingIOError:  # full at this write size
             pass
     os.set_blocking(writer, True)
     return reader, writer
 
 
-def probe(argv, signum, env, cwd):
+def probe(argv, signum, env, cwd, settle=2):
     """`argv`, blocked on its output, must die of `signum`."""
     argv = [str(a) for a in argv]
     name = signal.Signals(signum).name
@@ -689,21 +689,30 @@ def probe(argv, signum, env, cwd):
                                    stdout=writer, stderr=writer,
                                    preexec_fn=reset_logout_signals)
         try:
-            time.sleep(2)  # past startup: the signal lands on the command itself
+            time.sleep(settle)  # past startup: the signal lands on the command itself
             code = process.poll()
             assert code is None, f"{argv}: {name}: exited by itself, return code {code}"
             process.send_signal(signum)
             try:
                 code = process.wait(timeout=10)
             except subprocess.TimeoutExpired:
-                raise AssertionError(f"{argv}: {name}: still running")
+                raise AssertionError(f"{argv}: {name}: still running") from None
             assert code == -signum, f"{argv}: {name}: return code {code}"
         finally:
             process.kill()
-            process.wait()
+            process.wait(timeout=10)
     finally:
         os.close(reader)
         os.close(writer)
+
+
+def settle_for(argv, env, cwd):
+    """How long `argv` gets to reach its write: well past what it takes
+    unblocked, so that a loaded Mac does not turn the probe into a pass."""
+    began = time.monotonic()
+    subprocess.run([str(a) for a in argv], env=env, cwd=cwd, stdin=subprocess.DEVNULL,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
+    return max(2.0, 3 * (time.monotonic() - began))
 
 
 def check_probed_binaries(scratch, old, new):
@@ -735,9 +744,10 @@ def logout_of_each_command(scratch):
         scratch.sh(old, "coordinator", "stop", check=False)
         if daemon:
             daemon.wait(timeout=30)
-        daemon = subprocess.Popen([str(old), "coordinator", "daemon"], env=scratch.env,
-                                  cwd=scratch.home, stdin=subprocess.DEVNULL,
-                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        with open(scratch.root / "coordinator-daemon.log", "ab") as log:
+            daemon = subprocess.Popen([str(old), "coordinator", "daemon"], env=scratch.env,
+                                      cwd=scratch.home, stdin=subprocess.DEVNULL,
+                                      stdout=log, stderr=log)
         scratch.wait(serving, "the scratch coordinator", 30)
 
     commands = (
@@ -749,17 +759,21 @@ def logout_of_each_command(scratch):
         ([new, "migrate", "--dry-run"], None),
     )
     try:
+        names = ", ".join(signum.name for signum in PROBED_SIGNALS)
         for argv, restore in commands:
+            if restore:
+                restore()
+            settle = settle_for(argv, scratch.env, scratch.home)
             for signum in PROBED_SIGNALS:
                 if restore:
                     restore()
-                probe(argv, signum, scratch.env, scratch.home)
-            print(f"    dies of SIGTERM, SIGHUP and SIGINT: {argv[0].name} "
+                probe(argv, signum, scratch.env, scratch.home, settle)
+            print(f"    dies of {names} (settle {settle:.1f} s): {argv[0].name} "
                   f"{' '.join(argv[1:])}", flush=True)
     finally:
         if daemon:
             daemon.kill()
-            daemon.wait()
+            daemon.wait(timeout=10)
 
 
 def in_another_home(name, label, scratch, part):
