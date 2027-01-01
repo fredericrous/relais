@@ -126,7 +126,7 @@ Observed on 2027-01-01:
 
 - implementation-review: approve-with-changes; results recorded, Phase 1 ticked, waivers name the limit (123k, 75 s).
 - backend, lang:rust: approve-with-changes, waiver comments fixed; unix: approve (281k, 305 s).
-- Delta: implementation-review, backend and lang:rust approve (70k, 45 s).
+- Delta: implementation-review, backend and lang:rust approve; after the ticket closure, approve again (145k, 105 s).
 
 ## Full reviews (reference)
 
