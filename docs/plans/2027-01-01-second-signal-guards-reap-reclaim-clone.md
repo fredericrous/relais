@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/ample-magnet-a-second-signal-during-reap-reclaim-or-clone-git
 repos: [greenlift]
 adrs: []
@@ -36,8 +36,10 @@ ticket ample-magnet of the fleet-orchestrator map, from brisk-lens's leftovers.
 ## Non-goals
 - The first signal's handling: each of these `git` calls is already killed at
   once by it (`OnCancel::Kill`); that does not change.
-- `programme reap`'s runs other than its `git fetch` (already a guarded read):
-  all go through `Real`, cancel `None`, its `git` probes included.
+- `programme reap`'s own `git` runs other than its `git fetch` (already a
+  guarded read): all go through `Real`, cancel `None`, its probes included.
+  Its map loads are already guarded. Its launches probe (a `greenlift` child,
+  flag-cancelled, no guard) is left for a follow-up.
 - `reap`'s uncancelled removals (`Real`: `git worktree remove` and the cleaners,
   cancel `None`). A removal is meant to finish, never be left half done; a
   guard there would make a second Ctrl-C wait up to an hour. They stay
@@ -73,11 +75,11 @@ ticket ample-magnet of the fleet-orchestrator map, from brisk-lens's leftovers.
 - The feature file's second-signal rules and both second-signal scenarios name
   these calls, and `feature_map.rs` gains rows for the new guard sites. The
   Rules also say that a child that left the group and holds a pipe can delay
-  the exit by up to 5 s (the pipe drain), during which repeated signals of that
+  the exit by about 10 s, 15 s with stdin (the pipe drain), during which repeated signals of that
   kind are ignored.
 
 ## Phases
-- [ ] Phase 1: add `run_interruptible` in
+- [x] Phase 1: add `run_interruptible` in
   `crates/greenlift-core/src/procs.rs`; use it in
   `crates/greenlift-programme/src/programme/reap.rs` (`run_process`),
   `crates/greenlift-programme/src/programme/repos/clone.rs` (`quiet_git`) and
@@ -100,13 +102,18 @@ ticket ample-magnet of the fleet-orchestrator map, from brisk-lens's leftovers.
 ## Verification
 | Check | Expected | Actual |
 |---|---|---|
-| the three new tests, each 20 times, with the guard removed (today's code) | each fails at least 15 of 20 (git left running) | |
-| the three new tests, each 20 times, with the guard | 20 pass | |
-| `cargo test -p greenlift --test programme_repos` | pass | |
-| `cargo test -p greenlift --test programme_drive a_second_ctrl_c` | pass | |
-| `cargo test -p greenlift --test it feature_map` | pass | |
-| `cargo test -p greenlift-core -p greenlift-programme` | pass | |
-| `make lint-windows` | pass | |
+| the three new tests, each 20 times, with the guard removed (today's code) | each fails at least 15 of 20 (git left running) | 11, 14, 15 of 20 (probe, fed, clone): two below 15; the 2 ms second Ctrl-C lands inside the wait's 20 ms pace only most of the time |
+| the three new tests, each 20 times, with the guard | 20 pass | 20 of 20 each; 10 of 10 each again after the review fixes |
+| `cargo test -p greenlift --test programme_repos` | pass | passed (worker; relais verify run-663f9f827d80c-e3f0 accepted) |
+| `cargo test -p greenlift --test programme_drive a_second_ctrl_c` | pass | passed, after the review fixes |
+| `cargo test -p greenlift --test it feature_map` | pass | passed, after the review fixes |
+| `cargo test -p greenlift-core -p greenlift-programme` | pass | passed in the relais verify run (one unrelated `outage` test flaked once for the worker, passed on rerun) |
+| `make lint-windows` | pass | passed (worker run) |
+
+## Implementation review
+- implementation-review (opus): approve-with-changes, then Delta approve-with-changes; doc, Rule list and reap wording fixed, plan recorded here; ~128k + 50k tokens, 62 s + 37 s.
+- backend: approve-with-changes, Delta approve; exit assertion tightened; deliberate: the 2 ms window stays (as brisk-lens's read test), a deterministic drain-window test is a follow-up.
+- lang:rust: approve-with-changes, Delta approve; `reading()` doc and SIGINT assertion fixed. unix: approve.
 
 ## Decision log
 - 2027-01-01: the guard sits in one `procs` helper, used by the three places
@@ -116,5 +123,9 @@ ticket ample-magnet of the fleet-orchestrator map, from brisk-lens's leftovers.
   (its CLI runs on `Real`, and its fetch is a guarded read), so the ticket's
   reap case is answered by that reading, not a test (decided-by: agent
   (ADR-0080)).
+- 2027-01-01: implementation by relais run-663f8f81c984a-167c8 (budget_exhausted: its
+  verification ran out of wall time), verified by run-663f9f827d80c-e3f0 (accepted).
+  Its early reclaim test drafts ran the host's real `brew cleanup -s`; the landed
+  tests stub every cleaner and `find` and use a scratch `TMPDIR`.
 
 <!-- panel: repos=greenlift adds= reviewers=backend,lang:rust,tui,unix body-sha=8bbad0331fc0 -->
