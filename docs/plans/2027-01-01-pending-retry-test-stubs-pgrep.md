@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/stark-trout-repair-red-main-test-macos-15-intel-since-ce6fdd
 repos: [relais]
 adrs: []
@@ -74,9 +74,9 @@ exists after the second pass.
 
 ## Phases
 
-- [ ] Phase 1: stub `pgrep` for the seeded session in
+- [x] Phase 1: stub `pgrep` for the seeded session in
   `crates/greenlift/tests/programme_drive.rs`
-- [ ] Phase 2: write the Resolution and close the ticket in
+- [x] Phase 2: write the Resolution and close the ticket in
   `docs/programmes/follow-ups/stark-trout-repair-red-main-test-macos-15-intel-since-ce6fdd.md`
 
 ## Decision log
@@ -89,12 +89,23 @@ exists after the second pass.
 ## Verification
 
 - Phase 1: run the test with an outer `pgrep` that gives no answer for the
-  seeded id: red before the change, green after.
+  seeded id: red before the change, green after. Observed: a `pgrep`
+  sleeping 3 s for that id gave rc 101, no `event done t1`, panic at
+  `programme_drive.rs:555`; after the change the same run passed.
 - Phase 1: run the test 50 times in a row with one `yes >/dev/null` per
-  CPU running: 50 passes.
-- After the merge: the `test (macos-15-intel)` log on main shows
-  `a_pending_key_with_no_process_is_retried_once ... ok`. If the job is red on
-  another test, name that test in the Resolution.
+  CPU running: 50 passes. Observed: 12 CPUs, 36 then 14 runs, 50 passes,
+  0 failures.
+## Implementation review
+
+- implementation-review: approve-with-changes; 3 plan-record findings fixed here (94k, 36 s).
+- backend: approve (65k, 42 s).
+- lang:rust: approve; deliberate: id typed twice and lossy path display, the marker assertion catches drift (60k, 22 s).
+
+## Outcome
+
+The test stubs `pgrep` for its seeded run. The `test (macos-15-intel)` result
+on main is read from CI after the merge and reported on the pull request; a red
+on another test goes to a follow-ups ticket.
 
 ## Full reviews (reference)
 
