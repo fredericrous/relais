@@ -150,6 +150,83 @@ fn output(
     Ok(out.stdout)
 }
 
+/// The board's fetch. When it ended without an exit (a signal's kill, its
+/// wall, a death by a signal), git did not remove its own ref locks: SIGKILL
+/// gives it no chance, and the group is dead by now. The locks that fetch's
+/// run made are removed, so the next fetch does not trip on them.
+fn fetch_board(
+    context: &Context,
+    selected: &Selected,
+    command: (&'static str, &[&str]),
+    wall: Duration,
+) -> Result<(), CommandError> {
+    let started = std::time::SystemTime::now();
+    let result = output(selected, command, wall);
+    if matches!(
+        result,
+        Err(CommandError {
+            end: CommandEnd::NotRun(_),
+            ..
+        })
+    ) {
+        let cleared = clear_fetch_locks(&selected.dir, started);
+        if cleared > 0 {
+            let name = &selected.name;
+            context.say(&format!(
+                "{name}: removed {cleared} ref lock(s) the stopped fetch left"
+            ));
+        }
+    }
+    result.map(|_| ())
+}
+
+/// Removes the `*.lock` files a fetch takes (under `refs/remotes/origin` and
+/// `refs/tags`, and `packed-refs.lock`) that were modified since `started`;
+/// how many went. Only for a fetch whose process group is dead.
+fn clear_fetch_locks(dir: &std::path::Path, started: std::time::SystemTime) -> usize {
+    let Ok(out) = Real.run(
+        "git",
+        &["rev-parse", "--git-common-dir"],
+        dir,
+        Duration::from_secs(20),
+    ) else {
+        return 0;
+    };
+    if out.code != 0 {
+        return 0;
+    }
+    let git_dir = dir.join(out.stdout.trim());
+    let mut pending = vec![
+        git_dir.join("refs/remotes/origin"),
+        git_dir.join("refs/tags"),
+    ];
+    let mut locks = vec![git_dir.join("packed-refs.lock")];
+    while let Some(directory) = pending.pop() {
+        for entry in std::fs::read_dir(&directory)
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let path = entry.path();
+            if path.is_dir() {
+                pending.push(path);
+            } else if path.extension().is_some_and(|e| e == "lock") {
+                locks.push(path);
+            }
+        }
+    }
+    let mut removed = 0;
+    for lock in locks {
+        let fresh = std::fs::metadata(&lock)
+            .and_then(|meta| meta.modified())
+            .is_ok_and(|modified| modified >= started);
+        if fresh && std::fs::remove_file(&lock).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
 fn board(context: &Context, selected: &Selected) -> Result<Vec<BoardBranch>, ReadError<'static>> {
     let name = &selected.name;
     context.say(&format!("{name}: fetching origin"));
@@ -159,7 +236,7 @@ fn board(context: &Context, selected: &Selected) -> Result<Vec<BoardBranch>, Rea
         Effects::Write => &["fetch", "origin", "--prune"],
         Effects::DryRun => &["fetch", "origin", "--no-prune"],
     };
-    output(selected, ("git", fetch), FETCH_WALL).map_err(ReadError::Fetch)?;
+    fetch_board(context, selected, ("git", fetch), FETCH_WALL).map_err(ReadError::Fetch)?;
     context.say(&format!("{name}: reading the board"));
     run_board(&selected.dir, BOARD_WALL).map_err(ReadError::Board)
 }
