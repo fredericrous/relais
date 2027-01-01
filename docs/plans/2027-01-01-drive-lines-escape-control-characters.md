@@ -17,7 +17,7 @@ Other printers of the drive; the `\n` and `\r` splits stay as they are.
 
 ## Code review
 
-- relais: backend, lang:rust (tui, unix left out: a one-function escape)
+- relais: none — a one-function escape, covered by implementation-review and a test
 
 ## Behaviour
 
