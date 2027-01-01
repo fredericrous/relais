@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/cedar-rose-drive-helpers-outside-drive-print-unprefixed-con
 repos: [relais]
 adrs: []
@@ -52,7 +52,7 @@ it is no longer one paste: accepted, the head is what the ticket asks.
 
 ## Phases
 
-- [ ] Phase 1 — `crates/greenlift/src/cli/programme/drive/pass.rs` keeps the
+- [x] Phase 1 — `crates/greenlift/src/cli/programme/drive/pass.rs` keeps the
   only head functions; `tell_drive` and `tell_headed` become visible to
   `cli/programme` (re-exported by `crates/greenlift/src/cli/programme/drive.rs`)
   with `drive_lines`, and a `tell_warning(text)` is added. `headed_lines` strips the head it re-applies from every line that already carries it, not only the first (`host_launches` in `crates/greenlift/src/cli/host_slots.rs` joins already-headed lines with newlines), with a unit test in `pass.rs`.
@@ -83,13 +83,28 @@ it is no longer one paste: accepted, the head is what the ticket asks.
 - Phase 1: the `no_slots_lines` unit test fails if the lines are not split.
 - Phase 1: `cargo test -p greenlift` → pass.
 
+### Results
+
+Observed 2027-01-01 on the branch rebased onto eed99a6fd3:
+
+- `greenlift programme capacity` by hand with a `machine.toml` of `not toml [` → exit 0, stdout `5`; the parser's six stderr lines all start with `greenlift: warning: ` (`greenlift: warning: 1 | not toml [`), ending `; reading the default host slots and no cluster pool`. The installed relais prints five of those six lines bare.
+- Unreadable want record under a path with a newline, `programme capacity` → exit 0, every stderr line headed (`every_line_of_an_unreadable_want_warning_is_headed`).
+- Event-place tally in a drive → every line headed; with a raw `say` put back in `HostNow::count`, the test and the source test both fail.
+- Unreadable want record in a drive's queue → the three lines start with `greenlift: warning: ` (`the_queue_heads_every_line_of_an_unreadable_want_warning`).
+- Two unread launch records → two lines, one head each.
+- `no_slots_lines` of `a\nb` → `greenlift: no host slots (a`, `greenlift: b)`.
+- `cargo test -p greenlift`, by target: `programme_capacity` 34 passed, `programme_drive` 137 passed, `programme::` unit tests 575 passed, feature map 3 passed; the other targets were not run. Clippy, fmt and `make lint-windows` pass.
+
+## Decision log
+
+- 2027-01-01: the rebase met main's closed-stderr-safe `say` in `capacity.rs`; the head functions print through the same `say`, so both hold.
+- 2027-01-01: the source test stays beside `deny(clippy::print_stderr)`: clippy does not see a raw `say`.
+
 ## Implementation review
 
-- implementation-review, backend, lang:rust, unix: all approve-with-changes (111k/81k/53k/57k tokens); findings open, the ticket is held.
-- Open: narrow the release note (a failed run's final error stays unheaded); record Verification results, tick Phase 1.
-- Open: add the capacity head Rule to the feature map; `#![deny(clippy::print_stderr)]` or keep the source test.
-- Checked before the rebase: capacity 34, drive 122, unit 531, clippy, fmt, all passing. Supersedes the ticket Handoff's review line.
-- Follow-up to file: `host_place.rs` prints the multi-line `machine.toml` warning raw during a ticket launch.
+- Round 1 (2027-01-01, rebased tree): implementation-review approve-with-changes (102k, 43 s), backend approve-with-changes (71k, 57 s), lang:rust approve-with-changes (69k, 47 s), unix approve (68k, 28 s).
+- Fixed: the source test also catches a path-qualified `say(`; results recorded, phase ticked. The 2026-12-31 findings (release note, feature Rule) are fixed too.
+- deliberate: `host_place.rs` stays a non-goal; listed as a leftover of the ticket.
 
 ## Full reviews (reference)
 
