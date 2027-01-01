@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -28,14 +28,16 @@ and make it say what the real pass would do, with a test.
 A PR whose test holds that a dry run which prints `salvage <ticket>` does not
 also report that ticket as held on the primary.
 
-## Handoff
+## Resolution
 
-2027-01-01, held. The fix and its test are committed on this branch (the
-candidate of `run-663f5f5c46f0a-27eb`, which ended `blocked (env_missing)`):
-the repository gate failed on
-`closing_the_terminal_ends_the_viewer_within_a_second`
-(`crates/greenlift/tests/programme_graph_tty.rs`), a one-second timing test
-this change does not touch, on a loaded host. Observed by hand:
-`cargo test -p greenlift --bin greenlift drive::fleet` passed 64 of 64, and
-the new test failed with the fix disabled. Next: implementation review,
-Resolution, push, PR.
+gist: a dry run reads an ended session's hold as given back, so it says what the real pass would do
+
+A real pass releases an ended launch's hold on the primary and clears it from
+the row it read. A dry run skipped both, so the row kept the live hold,
+`start_bar` answered `Held`, and the walk waited the salvaged ticket as
+`held on the primary`. `read_launches` now clears the hold from the dry run's
+own row and releases nothing. The test
+`a_dry_run_starts_a_salvaged_ticket_whose_ended_session_holds_it`
+(`drive/fleet/tests.rs`) failed with the fix disabled and passes with it.
+A dry run cannot predict a release the primary would refuse.
+Plan: `docs/plans/2026-12-31-dry-run-salvaged-hold.md`.

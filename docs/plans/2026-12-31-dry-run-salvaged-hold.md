@@ -70,7 +70,7 @@ dry run the row keeps the hold, `tick::start_bar` answers `Bar::Held`, and
 
 ## Phases
 
-- [ ] Phase 1 — fix, test, PR: `crates/greenlift/src/cli/programme/drive/read.rs`,
+- [x] Phase 1 — fix, test, PR: `crates/greenlift/src/cli/programme/drive/read.rs`,
   `crates/greenlift/src/cli/programme/drive/fleet/tests.rs`,
   `features/share-state-between-nodes.md`, `changes/dry-run-salvaged-hold.md`
 
@@ -81,6 +81,14 @@ dry run the row keeps the hold, `tick::start_bar` answers `Bar::Held`, and
 | `cargo test -p greenlift --bin greenlift drive::fleet` | passes, new test included |
 | the new test with change 1 reverted | fails on `held on the primary` or a missing `would launch t1` |
 | `make check` | passes |
+
+## Outcome
+
+| check | observed |
+|---|---|
+| `cargo test -p greenlift --bin greenlift drive::fleet` | 64 passed, 0 failed, new test included |
+| the new test with change 1 disabled | failed on its `would launch t1` assertion |
+| `make check` | not run whole: relais' gate run (`run-663f5f5c46f0a-27eb`) failed on `closing_the_terminal_ends_the_viewer_within_a_second`, a 1 s timing test this change does not touch; that file alone then passed 6 of 6; CI runs the full suite |
 
 ## Full reviews (reference)
 
