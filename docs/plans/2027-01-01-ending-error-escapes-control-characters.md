@@ -59,26 +59,28 @@ to the terminal.
 ## Phases
 
 ### Phase 1: escape the two prints
-- [ ] `crates/greenlift/tests/it/programme_cli.rs`: a test runs
+- [x] `crates/greenlift/tests/it/programme_cli.rs`: a test runs
   `programme reap --all --root` on a missing path holding an ESC and finds no
   raw ESC on stderr, and the escaped form there. Seen red first.
-- [ ] `crates/greenlift/src/cli/ctx.rs` and
+- [x] `crates/greenlift/src/cli/ctx.rs` and
   `crates/greenlift/src/cli/programme/holders.rs`: `escaped` moves to `ctx`, beside `say`,
   and `holders` re-exports it; the per-line function and its unit test live in `ctx` too.
-- [ ] `crates/greenlift/src/cli/mod.rs`: both `greenlift: {e}` prints escape
+- [x] `crates/greenlift/src/cli/mod.rs`: both `greenlift: {e}` prints escape
   each line, through one small function with a unit test (control characters,
   kept line breaks and tabs, `\r\n`, unchanged plain text).
-- [ ] `crates/greenlift/src/cli/programme/reclaim.rs`: a `failed_lines(error)`
+- [x] `crates/greenlift/src/cli/programme/reclaim.rs`: a `failed_lines(error)`
   function built on `headed_lines`, which the `Err` arm calls, with a unit test of `failed_lines`
   (ESC and a second line).
-- [ ] `changes/ending-error-escapes-control-characters.md`: release note.
+- [x] `changes/ending-error-escapes-control-characters.md`: release note.
 
 ## Verification
 | input | expected | actual |
 |---|---|---|
-| `greenlift programme reap --all --root <missing, ESC>` | no raw ESC on stderr | |
-| reclaim failure text `a\u{1b}b\nc` (unit test) | `greenlift: reclaim failed: a\u{1b}b` and `greenlift: reclaim failed: c` | |
-| ending-error text `a\nb` (unit test) | unchanged, no head added | |
+| `greenlift programme reap --all --root <missing, ESC>` | no raw ESC on stderr |exit 2, zero ESC bytes, `\u{1b}` in the path |
+| reclaim failure text `a\u{1b}b\nc` (unit test) | `greenlift: reclaim failed: a\u{1b}b` and `greenlift: reclaim failed: c` |as expected (unit test) |
+| ending-error text `a\nb` (unit test) | unchanged, no head added |as expected (unit test) |
+
+Tests: every `greenlift` test binary passed. One `programme_drive` test failed once under a load average near 700 from another session's processes, and passed alone. Clippy and fmt are clean.
 
 ## Full reviews (reference)
 Round 1: backend, lang:rust, tui and unix each approve-with-changes (52k, 49k, 45k, 54k tokens).
