@@ -86,6 +86,13 @@ still holds its output.
 | `cargo test -p greenlift --test it feature_map` | pass | 3 pass |
 | `make lint-windows` | pass | passed |
 
+## Implementation review
+- implementation-review (opus): approve-with-changes; round 1 discards and `Partial` doc fixed. 108k + 101k, 46 s + 32 s.
+- backend, lang:rust (sonnet): approve after the finished-pipe test was made to wait for its reader. unix: approve twice.
+- open: Phase 1 is ticked and the plan closed only after a whole `pre-commit-cargo-test` pass.
+- deliberate: no `## Features` section, since Phase 1 names the feature file.
+- deliberate: a doubled SIGTERM (exit 143) has no terminal test; both signals share `second_asked()`.
+
 ## Decision log
 - 2027-01-01: the drain ends on the second signal, not on the kill: after one
   signal the killed child's last output may still be named in an error.
