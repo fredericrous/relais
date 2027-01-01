@@ -306,6 +306,11 @@ impl Pass<'_> {
         for head in &parked {
             let key = drive::stranded_key(&head.ticket, &head.tip);
             self.listed.insert(key.clone());
+            // The frontier never lists a parked ticket: a hold on another
+            // node is said here.
+            if self.is_elsewhere(&head.ticket) && self.says_held(&head.ticket) {
+                self.say_barred(&head.ticket);
+            }
             if self.running.contains(&head.ticket)
                 || self.api.interrupted.contains(&head.ticket)
                 || self.evented.contains(&head.ticket)

@@ -10,13 +10,13 @@ use std::collections::BTreeSet;
 use greenlift::shared_state::fake::FakeState;
 use greenlift::shared_state::node::claim_ticket;
 use greenlift::shared_state::tick::{
-    hand_over, open_to_takeover, placement, read_row_at, release, renew, Abandon, HandOver, Handed,
-    HostKind, NodeSession, PeerSeats, Placement, Release, Renewal, RowChange, StartQuestion,
-    TicketRef, HAND_CLAIM_SECS, LEASE_TTL_SECS,
+    hand_over, mark_held, open_to_takeover, placement, read_row_at, release, renew, Abandon,
+    HandOver, Handed, HostKind, NodeSession, PeerSeats, Placement, Release, Renewal, RowChange,
+    StartQuestion, TicketRef, HAND_CLAIM_SECS, LEASE_TTL_SECS,
 };
 use greenlift::shared_state::{
     FleetRecord, FleetRow, Launched, NodeBeat, Principal, RowState, Shared, SharedState,
-    SharedStateError, TicketClaim, TicketGrant, UtcDay,
+    SharedStateError, TicketAnswer, TicketClaim, TicketGrant, TicketRequest, UtcDay,
 };
 use greenlift_core::test_support::{temp_dir, TempDir};
 use greenlift_programme::programme::claim::{ClaimKey, Contest, Store, Taken};
@@ -355,4 +355,64 @@ fn an_ended_session_whose_hold_lapsed_is_released_and_not_taken() {
     let (row, now) = row_at(&state);
     assert!(!open_to_takeover(row.as_ref().expect("a row"), now));
     assert_eq!(cluster.tick(&state, 1), None, "its report is on the mac");
+}
+
+#[test]
+fn a_hold_is_marked_only_on_the_sessions_own_running_row() {
+    let state = FakeState::new();
+    let mac = Node::mac("mark");
+    let session = mac.tick(&state, 1).expect("started");
+    let mark =
+        |node: &str, session: &str| mark_held(&state, &shared(), node, session).expect("answered");
+    assert!(!mark("homelab", &session), "another node's row");
+    assert!(!mark("mac", "other"), "another session");
+
+    assert!(mark("mac", &session), "the session's own hold is kept");
+    assert_eq!(record(&state).state, RowState::Held);
+    assert!(row_at(&state).0.expect("a row").hold.is_none());
+
+    // Running again on the row, then held by another.
+    assert_eq!(mac.renew(&state, &session), Renewal::Claimed);
+    release(&state, &shared(), "mac", &session, RowChange::Keep).expect("released");
+    let other = state
+        .claim_ticket(&TicketRequest {
+            repo_key: SHARED_KEY.into(),
+            slug: SLUG.into(),
+            id: ID.into(),
+            holder: Principal::operator("other"),
+            contest: Contest::Refuse,
+        })
+        .expect("answered");
+    assert!(matches!(other, TicketAnswer::Granted(_)));
+    assert!(!mark("mac", &session), "another holder's hold");
+    assert_eq!(record(&state).state, RowState::Running);
+}
+
+#[test]
+fn a_held_row_renewed_by_its_session_reads_running_again() {
+    let state = FakeState::new();
+    let mac = Node::mac("again");
+    let session = mac
+        .tick_with(&state, 1, Launched::Hand, Launch::Starts)
+        .expect("started by hand");
+    let (row, _) = row_at(&state);
+    let row = row.expect("a row");
+    let lease = greenlift::shared_state::LeaseToken {
+        resource: row.resource.clone(),
+        holder: Principal::operator(session.as_str()),
+        epoch: row.epoch,
+        expires_at: row.hold.as_ref().map(|hold| hold.expires_at),
+    };
+    let held = FleetRecord {
+        state: RowState::Held,
+        report: Some("HELD needs sudo".into()),
+        ..record(&state)
+    };
+    state.write_fleet_row(&lease, &held).expect("written");
+
+    assert_eq!(mac.renew(&state, &session), Renewal::Renewed);
+    let written = record(&state);
+    assert_eq!(written.state, RowState::Running);
+    assert_eq!(written.launched, Launched::Hand);
+    assert_eq!(written.report.as_deref(), Some("HELD needs sudo"));
 }

@@ -2863,3 +2863,104 @@ fn a_refused_marker_that_fails_warns_and_the_line_is_said_again() {
         }
     }
 }
+
+/// `b` launched `t1` as `s1`, and the session ended: its hold was given back.
+fn ended_on_b(fake: &FakeState) -> Node {
+    let b = Node::new(fake, "b", HostKind::Mac, &["t1"]);
+    b.scene.launched("t1", "b", "s1");
+    release_claim(&b.site(), "t1", "s1", RowChange::Keep, now_unix());
+    b
+}
+
+/// One pass of `b` that settles, its events as `seed` leaves them.
+fn settling_pass(b: &Node, seed: impl FnOnce(&mut Pass<'_>)) {
+    let fleet = b.fleet();
+    b.scene.pass(&fleet, &Calls::default(), &["t1"], |pass| {
+        seed(pass);
+        pass.settle().expect("settles");
+    });
+}
+
+/// The event entry of `s1`'s hold, its run over.
+fn held_entry(emitted: bool) -> drive::Entry {
+    drive::Entry {
+        state: drive::RunState::Started,
+        emitted,
+        ..drive::Entry::pending("run".into(), EventKind::Held, Some("t1".into()), now_unix())
+    }
+}
+
+fn state_of_t1(node: &Node) -> RowState {
+    let row = node.scene.row("t1").expect("a row");
+    row.written.expect("written").record.state
+}
+
+const HELD_ON_B: [&str; 2] = [
+    "greenlift: p t1 is held on b",
+    "next: on b, fix what held it, then greenlift programme rearm p --held --ticket t1",
+];
+
+#[test]
+fn a_ticket_held_on_a_gone_node_is_said_held_there_and_not_started() {
+    for pushed in [false, true] {
+        let fake = FakeState::new();
+        let b = ended_on_b(&fake);
+        settling_pass(&b, |pass| {
+            pass.events.events.insert("s1".into(), held_entry(false));
+        });
+        assert_eq!(b.scene.events(), ["ticket_held"]);
+        fake.advance(LAPSE_SECS);
+
+        let a = Node::new(&fake, "a", HostKind::Mac, &["t1"]);
+        if pushed {
+            let fleet = a.fleet();
+            let calls = Calls {
+                frontier: "[]".to_string(),
+                ..Calls::default()
+            };
+            a.scene.pass(&fleet, &calls, &["t1"], |pass| {
+                pass.parked = vec![RefHead {
+                    ticket: "t1".into(),
+                    tip: "abc".into(),
+                    committed_unix: 1,
+                    merged: false,
+                }];
+                pass.join_elsewhere();
+                pass.read_stranded();
+                pass.read_frontier().expect("reads");
+                assert!(pass.ready.is_empty() && pass.pending.is_empty());
+            });
+            assert_eq!(said(&fleet), HELD_ON_B, "pushed");
+        } else {
+            assert_eq!(a.tick(), HELD_ON_B, "not pushed");
+        }
+        assert!(a.launched().is_empty());
+    }
+}
+
+#[test]
+fn a_hold_already_on_record_is_written_by_the_next_pass() {
+    let fake = FakeState::new();
+    let b = ended_on_b(&fake);
+    assert_eq!(state_of_t1(&b), RowState::Running);
+    settling_pass(&b, |pass| {
+        pass.events.events.insert("s1".into(), held_entry(true));
+    });
+    assert_eq!(state_of_t1(&b), RowState::Held);
+    assert_eq!(b.scene.row("t1").expect("a row").hold, None);
+}
+
+#[test]
+fn a_dirty_held_marker_alone_marks_the_row() {
+    let fake = FakeState::new();
+    let b = ended_on_b(&fake);
+    let markers = b.scene.dir.join("own").join("dirty-held");
+    std::fs::create_dir_all(&markers).expect("markers");
+    std::fs::write(markers.join("s1"), "HELD dirty worktree").expect("marker");
+    settling_pass(&b, |pass| {
+        // The known limit: `rearm --held` refuses a ticket with neither, and
+        // a fold's dirty hold leaves neither.
+        assert!(!pass.events.holds_ticket("t1") && !pass.events.holds.contains_key("t1"));
+    });
+    assert_eq!(state_of_t1(&b), RowState::Held);
+}

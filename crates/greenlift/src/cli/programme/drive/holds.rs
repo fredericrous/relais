@@ -252,7 +252,7 @@ impl Pass<'_> {
         }
     }
 
-    fn rearm_command(&self, ticket: &str) -> String {
+    pub(super) fn rearm_command(&self, ticket: &str) -> String {
         let repo_key = self.disk.repo_key.as_deref().unwrap_or_default();
         rearm::held_command(&self.state_dir, repo_key, self.slug, ticket)
     }

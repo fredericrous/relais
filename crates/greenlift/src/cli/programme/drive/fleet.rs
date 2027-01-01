@@ -15,7 +15,7 @@ use greenlift::shared_state::tick::{
     TicketRef, Unstartable,
 };
 use greenlift::shared_state::{
-    FleetRow, Launched, NodeBeat, Principal, ResourceId, Selection, Shared, SharedState,
+    FleetRow, Launched, NodeBeat, Principal, ResourceId, RowState, Selection, Shared, SharedState,
     SharedStateError, UtcDay,
 };
 use greenlift_core::procs::{SignalError, SignalFailure};
@@ -708,6 +708,15 @@ impl Pass<'_> {
     pub(super) fn say_barred(&self, id: &str) {
         let slug = self.slug;
         match self.bar_of(id) {
+            // Before the live hold: under a task scope it is not released.
+            Some(Bar::OnNode(launch)) if self.says_held(id) => {
+                let node = launch.node;
+                let command = self.rearm_command(id);
+                self.fleet
+                    .say_drive(&format!("{slug} {id} is held on {node}"));
+                self.fleet
+                    .say(format!("next: on {node}, fix what held it, then {command}"));
+            }
             Some(Bar::OnNode(launch)) if self.has_live_hold(id) => {
                 let node = launch.node;
                 self.fleet
@@ -728,6 +737,73 @@ impl Pass<'_> {
             }
             None => {}
         }
+    }
+
+    /// Whether the ticket's row says its session ended held.
+    pub(super) fn says_held(&self, id: &str) -> bool {
+        self.fleet_rows
+            .row(id)
+            .and_then(|row| row.written.as_ref())
+            .is_some_and(|written| written.record.state == RowState::Held)
+    }
+
+    /// Puts the holds on record here on their rows (ADR-0122), so that a peer
+    /// reports them with this node gone. The local record is read each pass,
+    /// so a write that failed is made by a later one.
+    pub(super) fn mark_held_rows(&mut self) {
+        let Some(repo_key) = self.fleet_rows.repo_key.clone() else {
+            return;
+        };
+        let unmarked: Vec<(String, String)> = self
+            .fleet_rows
+            .read
+            .iter()
+            .filter_map(|row| {
+                let ResourceId::Ticket { id, .. } = &row.resource else {
+                    return None;
+                };
+                let record = &row.written.as_ref()?.record;
+                let session = record.session.as_deref()?;
+                let stale = record.node == self.fleet.setup.node
+                    && record.state == RowState::Running
+                    && row
+                        .hold
+                        .as_ref()
+                        .is_none_or(|hold| hold.holder == self.holder_of(session));
+                let waits = self.open.contains(id)
+                    && !self.running.contains(id)
+                    && !self.events.released.contains_key(id);
+                (stale && waits && self.hold_on_record(session))
+                    .then(|| (id.clone(), session.to_string()))
+            })
+            .collect();
+        for (id, session) in unmarked {
+            let ticket = TicketRef {
+                repo_key: repo_key.clone(),
+                slug: self.slug.to_string(),
+                id: id.clone(),
+            };
+            let node = self.fleet.setup.node.clone();
+            let marked = self.fleet.call(move |state| {
+                match tick::mark_held(state, &ticket, &node, &session) {
+                    Err(error @ SharedStateError::Unreachable { .. }) => Err(error),
+                    marked => Ok(marked),
+                }
+            });
+            if let Some(Err(error)) = marked {
+                self.warn(format!("could not mark {id} held on the primary: {error}"));
+            }
+        }
+    }
+
+    /// Whether this node recorded that `session` ended held: its event was
+    /// paged as held or given up, or its dirty worktree holds it.
+    fn hold_on_record(&self, session: &str) -> bool {
+        self.events
+            .events
+            .get(session)
+            .is_some_and(|entry| entry.emitted || entry.failed_said)
+            || self.own_dir.join("dirty-held").join(session).exists()
     }
 
     fn has_live_hold(&self, id: &str) -> bool {
