@@ -66,7 +66,7 @@ struct CommandError {
 enum CommandEnd {
     /// The spawn or timeout text.
     NotRun(String),
-    /// A deferred signal ended it.
+    /// A deferred signal ended it, or kept it from starting.
     Interrupted,
     Exit {
         code: i32,
@@ -79,6 +79,16 @@ impl From<ReadFailure> for CommandEnd {
         match failure {
             ReadFailure::Interrupted => Self::Interrupted,
             ReadFailure::Failed(cause) => Self::NotRun(cause),
+        }
+    }
+}
+
+impl CommandError {
+    fn new((program, args): (&'static str, &[&str]), end: CommandEnd) -> Self {
+        Self {
+            program,
+            argument: args.first().copied().unwrap_or_default().to_string(),
+            end,
         }
     }
 }
@@ -146,14 +156,11 @@ impl std::error::Error for ReadError<'_> {
 /// of leaving them to fail the next fetch.
 fn output(
     selected: &Selected,
-    (program, args): (&'static str, &[&str]),
+    command: (&'static str, &[&str]),
     wall: Duration,
 ) -> Result<String, CommandError> {
-    let failed = |end| CommandError {
-        program,
-        argument: args.first().copied().unwrap_or_default().to_string(),
-        end,
-    };
+    let (program, args) = command;
+    let failed = |end| CommandError::new(command, end);
     let out = RealProbes
         .read(program, args, &selected.dir, wall)
         .map_err(|failure| failed(failure.into()))?;
@@ -190,6 +197,11 @@ fn fetch_board(
     wall: Duration,
 ) -> Result<(), CommandError> {
     let git_dir = common_git_dir(&selected.dir);
+    // A signal that cancelled the `rev-parse`, or landed since, stops the run
+    // here: no fetch starts.
+    if interrupt::pending().is_some() {
+        return Err(CommandError::new(command, CommandEnd::Interrupted));
+    }
     let since = std::time::SystemTime::now()
         .checked_sub(CLOCK_SLACK)
         .unwrap_or(std::time::UNIX_EPOCH);
