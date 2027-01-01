@@ -155,8 +155,8 @@ fn output(
 const CLOCK_SLACK: Duration = Duration::from_secs(2);
 
 /// The board's fetch. When it ended without git's own exit (a signal's kill,
-/// its wall, a death by a signal; a git that exited on its own with a signal
-/// pending reads the same), git may not have removed its ref locks: SIGKILL
+/// its wall, a death by a signal; a git that exited non-zero on its own with
+/// a signal pending reads the same), git may not have removed its ref locks: SIGKILL
 /// gives it no chance, and the group is dead by now. The ref locks modified
 /// since the fetch started (a concurrent git's in the same checkout included)
 /// are removed, so the next fetch does not trip on them. A second signal

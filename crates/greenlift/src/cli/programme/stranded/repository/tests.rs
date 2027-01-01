@@ -338,8 +338,8 @@ fn a_fetch_past_its_wall_leaves_no_ref_lock() {
     let old = std::fs::File::create(locks.join("old.lock")).expect("old lock");
     old.set_modified(std::time::SystemTime::now() - Duration::from_secs(3600))
         .expect("backdated");
-    // `git` in the repository's own `PATH` is a stub that takes a lock and
-    // ignores SIGTERM: only the wall's kill ends it.
+    // The command is a stub, passed by path, that takes a lock and ignores
+    // SIGTERM: only the wall's kill ends it.
     let bin = scratch.join("bin");
     std::fs::create_dir_all(&bin).expect("bin");
     let stub = bin.join("git");
