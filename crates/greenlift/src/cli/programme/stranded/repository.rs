@@ -150,8 +150,8 @@ fn output(
     Ok(out.stdout)
 }
 
-/// Files a fetch's timestamps may trail `SystemTime::now()` by, and a lock of a
-/// concurrent git taken this long before the start that is cleared with it.
+/// How far file timestamps may trail `SystemTime::now()`; a concurrent git's
+/// lock taken this recently before the start is cleared too.
 const CLOCK_SLACK: Duration = Duration::from_secs(2);
 
 /// The board's fetch. When it ended without git's own exit (a signal's kill,
@@ -167,8 +167,8 @@ fn fetch_board(
     command: (&'static str, &[&str]),
     wall: Duration,
 ) -> Result<(), CommandError> {
-    let _reading = greenlift_core::procs::interrupt::reading();
     let git_dir = common_git_dir(&selected.dir);
+    let _reading = greenlift_core::procs::interrupt::reading();
     let since = std::time::SystemTime::now()
         .checked_sub(CLOCK_SLACK)
         .unwrap_or(std::time::UNIX_EPOCH);
@@ -182,10 +182,10 @@ fn fetch_board(
     ) {
         let name = &selected.name;
         match &git_dir {
-            None => context.say(&format!(
-                "{name}: the git directory was not found; a ref lock the stopped fetch left stays"
+            Err(cause) => context.say(&format!(
+                "{name}: a ref lock the stopped fetch left stays: {cause}"
             )),
-            Some(git_dir) => {
+            Ok(git_dir) => {
                 let (removed, failures) = clear_fetch_locks(git_dir, since);
                 if removed > 0 {
                     context.say(&format!(
@@ -203,16 +203,18 @@ fn fetch_board(
 
 /// The common git directory of the checkout at `dir`, where refs live for
 /// every worktree.
-fn common_git_dir(dir: &std::path::Path) -> Option<PathBuf> {
-    let out = Real
-        .run(
-            "git",
-            &["rev-parse", "--git-common-dir"],
-            dir,
-            Duration::from_secs(20),
-        )
-        .ok()?;
-    (out.code == 0).then(|| dir.join(out.stdout.trim()))
+fn common_git_dir(dir: &std::path::Path) -> Result<PathBuf, String> {
+    let out = RealProbes.run(
+        "git",
+        &["rev-parse", "--git-common-dir"],
+        dir,
+        Duration::from_secs(20),
+    )?;
+    if out.code == 0 {
+        Ok(dir.join(out.stdout.trim()))
+    } else {
+        Err(format!("git rev-parse exit {}", out.code))
+    }
 }
 
 /// Removes the `*.lock` files a fetch takes (under `refs/remotes/origin` and
@@ -240,12 +242,23 @@ fn clear_fetch_locks(
                 continue;
             }
         };
-        for entry in entries.flatten() {
+        for entry in entries {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    failures.push(format!("{}: {error}", directory.display()));
+                    continue;
+                }
+            };
             let path = entry.path();
             match entry.file_type() {
                 Ok(kind) if kind.is_dir() => pending.push(path),
-                Ok(_) if path.extension().is_some_and(|e| e == "lock") => files.push(path),
-                _ => {}
+                Ok(_) => {
+                    if path.extension().is_some_and(|e| e == "lock") {
+                        files.push(path);
+                    }
+                }
+                Err(error) => failures.push(format!("{}: {error}", path.display())),
             }
         }
     }

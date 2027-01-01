@@ -56,10 +56,10 @@ board fetch ends without git's own cleanup (grace out | 2nd signal | wall)
 
 ## Verification
 
-- Results (2027-01-01): with the sweep stubbed out the two signal tests fail
-  (lock left); with it all pass, the wall unit test too; `programme_stranded`
+- Results (2027-01-01): with the sweep stubbed out the three tests fail
+  (lock left), the wall test included; with it all pass, the wall unit test too; `programme_stranded`
   25 tests and the stranded unit tests pass.
-- The three tests fail before step 1 (lock left) and pass after.
+- The three tests fail without the sweep and pass with it.
 - `cargo test -p greenlift`, `cargo clippy -p greenlift --all-targets -- -D warnings`, `cargo fmt --all --check`.
 
 ## Code review

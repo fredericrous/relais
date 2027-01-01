@@ -364,7 +364,7 @@ fn a_fetch_past_its_wall_leaves_no_ref_lock() {
             Box::leak(stub.display().to_string().into_boxed_str()),
             &["fetch"],
         ),
-        Duration::from_secs(1),
+        Duration::from_secs(3),
     )
     .expect_err("it hangs");
     assert!(matches!(error.end, CommandEnd::NotRun(_)), "{error}");
