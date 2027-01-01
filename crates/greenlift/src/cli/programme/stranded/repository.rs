@@ -150,81 +150,125 @@ fn output(
     Ok(out.stdout)
 }
 
-/// The board's fetch. When it ended without an exit (a signal's kill, its
-/// wall, a death by a signal), git did not remove its own ref locks: SIGKILL
-/// gives it no chance, and the group is dead by now. The locks that fetch's
-/// run made are removed, so the next fetch does not trip on them.
+/// Files a fetch's timestamps may trail `SystemTime::now()` by, and a lock of a
+/// concurrent git taken this long before the start that is cleared with it.
+const CLOCK_SLACK: Duration = Duration::from_secs(2);
+
+/// The board's fetch. When it ended without git's own exit (a signal's kill,
+/// its wall, a death by a signal; a git that exited on its own with a signal
+/// pending reads the same), git may not have removed its ref locks: SIGKILL
+/// gives it no chance, and the group is dead by now. The ref locks modified
+/// since the fetch started (a concurrent git's in the same checkout included)
+/// are removed, so the next fetch does not trip on them. A second signal
+/// during the removal is held back, as during the fetch.
 fn fetch_board(
     context: &Context,
     selected: &Selected,
     command: (&'static str, &[&str]),
     wall: Duration,
 ) -> Result<(), CommandError> {
-    let started = std::time::SystemTime::now();
-    let result = output(selected, command, wall);
+    let _reading = greenlift_core::procs::interrupt::reading();
+    let git_dir = common_git_dir(&selected.dir);
+    let since = std::time::SystemTime::now()
+        .checked_sub(CLOCK_SLACK)
+        .unwrap_or(std::time::UNIX_EPOCH);
+    let fetched = output(selected, command, wall);
     if matches!(
-        result,
+        fetched,
         Err(CommandError {
             end: CommandEnd::NotRun(_),
             ..
         })
     ) {
-        let cleared = clear_fetch_locks(&selected.dir, started);
-        if cleared > 0 {
-            let name = &selected.name;
-            context.say(&format!(
-                "{name}: removed {cleared} ref lock(s) the stopped fetch left"
-            ));
+        let name = &selected.name;
+        match &git_dir {
+            None => context.say(&format!(
+                "{name}: the git directory was not found; a ref lock the stopped fetch left stays"
+            )),
+            Some(git_dir) => {
+                let (removed, failures) = clear_fetch_locks(git_dir, since);
+                if removed > 0 {
+                    context.say(&format!(
+                        "{name}: removed {removed} ref lock(s) the stopped fetch left"
+                    ));
+                }
+                for failure in failures {
+                    context.say(&format!("{name}: a ref lock stays: {failure}"));
+                }
+            }
         }
     }
-    result.map(|_| ())
+    fetched.map(|_| ())
+}
+
+/// The common git directory of the checkout at `dir`, where refs live for
+/// every worktree.
+fn common_git_dir(dir: &std::path::Path) -> Option<PathBuf> {
+    let out = Real
+        .run(
+            "git",
+            &["rev-parse", "--git-common-dir"],
+            dir,
+            Duration::from_secs(20),
+        )
+        .ok()?;
+    (out.code == 0).then(|| dir.join(out.stdout.trim()))
 }
 
 /// Removes the `*.lock` files a fetch takes (under `refs/remotes/origin` and
-/// `refs/tags`, and `packed-refs.lock`) that were modified since `started`;
-/// how many went. Only for a fetch whose process group is dead.
-fn clear_fetch_locks(dir: &std::path::Path, started: std::time::SystemTime) -> usize {
-    let Ok(out) = Real.run(
-        "git",
-        &["rev-parse", "--git-common-dir"],
-        dir,
-        Duration::from_secs(20),
-    ) else {
-        return 0;
-    };
-    if out.code != 0 {
-        return 0;
-    }
-    let git_dir = dir.join(out.stdout.trim());
+/// `refs/tags`, and `packed-refs.lock` and `packed-refs.new`) that were
+/// modified since `since`: how many went, and why each that stays does.
+fn clear_fetch_locks(
+    git_dir: &std::path::Path,
+    since: std::time::SystemTime,
+) -> (usize, Vec<String>) {
     let mut pending = vec![
         git_dir.join("refs/remotes/origin"),
         git_dir.join("refs/tags"),
     ];
-    let mut locks = vec![git_dir.join("packed-refs.lock")];
+    let mut files = vec![
+        git_dir.join("packed-refs.lock"),
+        git_dir.join("packed-refs.new"),
+    ];
+    let mut failures = Vec::new();
     while let Some(directory) = pending.pop() {
-        for entry in std::fs::read_dir(&directory)
-            .into_iter()
-            .flatten()
-            .flatten()
-        {
+        let entries = match std::fs::read_dir(&directory) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                failures.push(format!("{}: {error}", directory.display()));
+                continue;
+            }
+        };
+        for entry in entries.flatten() {
             let path = entry.path();
-            if path.is_dir() {
-                pending.push(path);
-            } else if path.extension().is_some_and(|e| e == "lock") {
-                locks.push(path);
+            match entry.file_type() {
+                Ok(kind) if kind.is_dir() => pending.push(path),
+                Ok(_) if path.extension().is_some_and(|e| e == "lock") => files.push(path),
+                _ => {}
             }
         }
     }
     let mut removed = 0;
-    for lock in locks {
-        let fresh = std::fs::metadata(&lock)
-            .and_then(|meta| meta.modified())
-            .is_ok_and(|modified| modified >= started);
-        if fresh && std::fs::remove_file(&lock).is_ok() {
-            removed += 1;
+    for file in files {
+        let fresh = match std::fs::metadata(&file).and_then(|meta| meta.modified()) {
+            Ok(modified) => modified >= since,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                failures.push(format!("{}: {error}", file.display()));
+                continue;
+            }
+        };
+        if !fresh {
+            continue;
+        }
+        match std::fs::remove_file(&file) {
+            Ok(()) => removed += 1,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => failures.push(format!("{}: {error}", file.display())),
         }
     }
-    removed
+    (removed, failures)
 }
 
 fn board(context: &Context, selected: &Selected) -> Result<Vec<BoardBranch>, ReadError<'static>> {

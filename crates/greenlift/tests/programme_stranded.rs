@@ -965,7 +965,13 @@ fn a_killed_board_fetch_leaves_no_lock(times: u32) {
     let world = World::new();
     let clone = world.widget();
     let git_dir = a_git_that_ignores_sigterm_in_its_fetch(&world, &clone);
-    let said = signal_hung(&world, (libc::SIGINT, times), || {});
+    let said = signal_hung(&world, (libc::SIGINT, times), || {
+        let held = locks_under(&git_dir);
+        assert!(
+            held.iter().any(|lock| lock.ends_with("chore/green.lock")),
+            "the fetch holds the ref's lock: {held:?}"
+        );
+    });
     assert!(
         said.contains("greenlift: interrupted; no further step was started"),
         "{said}"

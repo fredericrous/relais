@@ -335,8 +335,9 @@ fn a_fetch_past_its_wall_leaves_no_ref_lock() {
     let locks = repo.join(".git/refs/remotes/origin");
     std::fs::create_dir_all(&locks).expect("refs");
     // A lock from before the fetch is not the fetch's: it stays.
-    std::fs::write(locks.join("old.lock"), "").expect("old lock");
-    std::thread::sleep(Duration::from_millis(1100));
+    let old = std::fs::File::create(locks.join("old.lock")).expect("old lock");
+    old.set_modified(std::time::SystemTime::now() - Duration::from_secs(3600))
+        .expect("backdated");
     // `git` in the repository's own `PATH` is a stub that takes a lock and
     // ignores SIGTERM: only the wall's kill ends it.
     let bin = scratch.join("bin");
@@ -345,8 +346,9 @@ fn a_fetch_past_its_wall_leaves_no_ref_lock() {
     std::fs::write(
         &stub,
         format!(
-            "#!/bin/sh\ntouch '{}'\ntrap '' TERM\nwhile :; do sleep 1; done\n",
-            locks.join("chore.lock").display()
+            "#!/bin/sh\ntouch '{}'\necho taken > '{}'\ntrap '' TERM\nwhile :; do sleep 1; done\n",
+            locks.join("chore.lock").display(),
+            scratch.join("taken").display()
         ),
     )
     .expect("stub");
@@ -367,6 +369,7 @@ fn a_fetch_past_its_wall_leaves_no_ref_lock() {
     .expect_err("it hangs");
     assert!(matches!(error.end, CommandEnd::NotRun(_)), "{error}");
     assert!(started.elapsed() < Duration::from_secs(10));
+    assert!(scratch.join("taken").exists(), "the stub took the lock");
     assert!(!locks.join("chore.lock").exists());
     assert!(locks.join("old.lock").exists());
 }

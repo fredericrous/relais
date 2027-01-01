@@ -32,8 +32,13 @@ board fetch ends without git's own cleanup (grace out | 2nd signal | wall)
    `*.lock` files under `<git dir>/refs/remotes/origin`, `refs/tags` and
    `packed-refs.lock` modified since the start. The process group is already
    dead then, so the locks are not a running git's. A lock a concurrent git in
-   the same checkout took after the start could be removed too; that git then
-   fails its rename and reports it, it is never corrupted.
+   the same checkout took after the start could be removed too (a risk the
+   review named: that git's rename could publish an unfinished file). The
+   sweep also runs for a git that exited cleanly with a signal pending; it
+   removes nothing of git's own then. It starts 2 s before the fetch (file
+   times trail the clock), resolves the git directory first, holds a second
+   signal during the removal, also clears `packed-refs.new`, does not follow
+   symlinks and says every lock it could not remove.
 2. `crates/greenlift/src/cli/programme/stranded/repository/tests.rs`: a unit
    test for the wall: a fake `git` takes a ref lock and ignores SIGTERM; with a
    1 s wall `fetch_board` times out and the lock is gone.
@@ -47,10 +52,13 @@ board fetch ends without git's own cleanup (grace out | 2nd signal | wall)
    cleared when it was killed.
 
 ## Phases
-- [ ] Phase 1: steps 1 to 4.
+- [x] Phase 1: steps 1 to 4.
 
 ## Verification
 
+- Results (2027-01-01): with the sweep stubbed out the two signal tests fail
+  (lock left); with it all pass, the wall unit test too; `programme_stranded`
+  25 tests and the stranded unit tests pass.
 - The three tests fail before step 1 (lock left) and pass after.
 - `cargo test -p greenlift`, `cargo clippy -p greenlift --all-targets -- -D warnings`, `cargo fmt --all --check`.
 
