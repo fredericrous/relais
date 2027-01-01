@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/dusty-saddle-a-third-signal-during-the-lock-sweep-can-leave-t
 repos: [relais]
 adrs: []
@@ -92,7 +92,7 @@ process before the lock is gone.
    `changes/lock-sweep-survives-third-signal.md`.
 
 ## Phases
-- [ ] Phase 1: steps 1 to 5 —
+- [x] Phase 1: steps 1 to 5 —
   `crates/greenlift/src/cli/programme/stranded/repository.rs`,
   `crates/greenlift/tests/programme_stranded.rs`,
   `crates/greenlift/tests/it/feature_map.rs`,

@@ -654,6 +654,17 @@ fn signal_hung(
     (signal, times): (libc::c_int, u32),
     before_signal: impl FnOnce(),
 ) -> String {
+    signal_hung_with(world, (signal, times), |_| {}, before_signal)
+}
+
+/// [`signal_hung`] with `configure` adding arguments or environment to the
+/// command first.
+fn signal_hung_with(
+    world: &World,
+    (signal, times): (libc::c_int, u32),
+    configure: impl FnOnce(&mut std::process::Command),
+    before_signal: impl FnOnce(),
+) -> String {
     use std::os::unix::process::CommandExt;
     use std::process::Stdio;
     use std::time::{Duration, Instant};
@@ -666,6 +677,7 @@ fn signal_hung(
         .stdin(Stdio::null())
         .stdout(file("stdout"))
         .stderr(file("stderr"));
+    configure(&mut command);
     // SAFETY: `signal` is async-signal-safe, and nothing else runs between
     // the fork and the exec.
     unsafe {
@@ -989,6 +1001,75 @@ fn a_fetch_that_outlasts_the_grace_leaves_no_lock() {
 #[test]
 fn a_second_signal_during_the_grace_leaves_no_lock() {
     a_killed_board_fetch_leaves_no_lock(2);
+}
+
+/// Two SIGINTs kill the board fetch, and the test seam sends a third as the
+/// lock sweep starts: the pass still removes the lock, exits 130, and says
+/// that the sweep runs and that a repeat waits for it.
+#[test]
+fn a_third_signal_during_the_lock_sweep_leaves_no_lock() {
+    let world = World::new();
+    let clone = world.widget();
+    let git_dir = a_git_that_ignores_sigterm_in_its_fetch(&world, &clone);
+    let said = signal_hung_with(
+        &world,
+        (libc::SIGINT, 2),
+        |command| {
+            command.env("GREENLIFT_TEST_SIGNAL_IN_LOCK_SWEEP", "INT");
+        },
+        || {},
+    );
+    assert!(
+        said.contains(
+            "greenlift: stranded: widget: looking for ref locks the stopped fetch left; \
+             a repeated signal waits until this ends"
+        ),
+        "{said}"
+    );
+    assert!(
+        said.contains("greenlift: interrupted; no further step was started"),
+        "{said}"
+    );
+    assert_eq!(locks_under(&git_dir), Vec::<PathBuf>::new(), "{said}");
+    std::fs::remove_file(world.path("bin/git")).expect("wrapper removed");
+    world.git(&clone, &["fetch", "-q", "origin"]);
+}
+
+/// Under `--quiet`, a ref lock the sweep cannot remove is still said, with
+/// what to do about it. The lock is a directory named `packed-refs.lock`,
+/// which `remove_file` refuses whoever runs it, root included.
+#[test]
+fn a_lock_that_stays_is_said_under_quiet() {
+    let world = World::new();
+    let clone = world.widget();
+    let git_dir = a_git_that_ignores_sigterm_in_its_fetch(&world, &clone);
+    let stuck = git_dir.join("packed-refs.lock");
+    let said = signal_hung_with(
+        &world,
+        (libc::SIGINT, 1),
+        |command| {
+            command.arg("--quiet");
+        },
+        || std::fs::create_dir(&stuck).expect("a lock that cannot be removed"),
+    );
+    let sweep = said
+        .find("greenlift: stranded: widget: looking for ref locks the stopped fetch left")
+        .unwrap_or_else(|| panic!("the sweep line under --quiet: {said}"));
+    let stays = said
+        .find("greenlift: stranded: widget: a ref lock stays: ")
+        .unwrap_or_else(|| panic!("the warning under --quiet: {said}"));
+    let hint = "greenlift: stranded: widget: if the next fetch fails with \"cannot lock ref\"";
+    let hinted = said
+        .find(hint)
+        .unwrap_or_else(|| panic!("the hint under --quiet: {said}"));
+    assert!(sweep < stays && stays < hinted, "{said}");
+    assert_eq!(said.matches(hint).count(), 1, "{said}");
+    assert!(
+        !said.contains("fetching origin"),
+        "--quiet is in force: {said}"
+    );
+    assert!(stuck.is_dir(), "{said}");
+    assert_eq!(locks_under(&git_dir), Vec::<PathBuf>::new(), "{said}");
 }
 
 #[test]

@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -18,3 +18,22 @@ A third signal during the board-fetch lock sweep ends the process and can leave 
 
 ## Answer looks like
 A test shows that a third signal during the sweep leaves no lock the next fetch trips on. The sweep prints its running line, and a warning still prints under `--quiet`, each with a test.
+
+## Resolution
+
+gist: the board fetch holds a read guard across its lock sweep, so a repeated signal there is only recorded and no lock stays; the sweep's line and warnings print under `--quiet`.
+
+`fetch_board` (`crates/greenlift/src/cli/programme/stranded/repository.rs`)
+takes `interrupt::reading()` before the fetch and drops it right after
+`clear_fetch_locks`, before anything else is written. The sweep's running line
+(`looking for ref locks the stopped fetch left; a repeated signal waits until
+this ends`) is written from a helper thread joined after the guard drops, so a
+blocked stderr never keeps repeats deferred. The warnings and a hint
+(`if the next fetch fails with "cannot lock ref", remove the .lock file it
+names …`) print whatever `--quiet` says. The search deadline is now checked
+before each directory too. Tests in `crates/greenlift/tests/programme_stranded.rs`:
+`a_third_signal_during_the_lock_sweep_leaves_no_lock` (a test seam,
+`GREENLIFT_TEST_SIGNAL_IN_LOCK_SWEEP`, sends the third SIGINT inside the sweep;
+red with the guard removed, the process dies by the signal) and
+`a_lock_that_stays_is_said_under_quiet`. Plan:
+`docs/plans/2027-01-01-lock-sweep-survives-third-signal.md`.
