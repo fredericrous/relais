@@ -83,6 +83,7 @@ code:
 - A hand-over whose row cannot be written starts nothing and tries once to give the session's lease back; a lease it cannot give back ends by itself.
 - An abandoned hand-over writes no further record on the row, though it may still give its own hold back.
 - Withdrawing an abandoned hand-over leaves no row naming the session, or says that the row may still name it.
+- A drive pass writes a hold on its own record onto the node's own row, and a peer then says the ticket is held on that node; a renewal that finds the session running again writes the row as running.
 - A withdrawal leaves another holder's ticket alone.
 - Renewal takes back a hold that lapsed with no taker, and claims a row nobody holds.
 - Renewal never takes a live hold from another holder: it reports the ticket as lost to that holder or, when the row names another node's session, to that session.

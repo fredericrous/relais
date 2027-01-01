@@ -787,6 +787,72 @@ fn lease_to_change(
     })
 }
 
+/// Say on the row that `node`'s `session` ended held, so that a peer reports
+/// it with `node` gone. Written only when the row names both, says running and
+/// has no hold or the session's own; false when nothing was written. The lease
+/// is given back on every path after its grant.
+// holds-until: a process killed between grant and write, on a node that never
+// runs again, leaves a hold that lapses and opens the row to takeover; closing
+// it needs a new primary operation.
+pub fn mark_held(
+    state: &dyn SharedState,
+    ticket: &TicketRef,
+    node: &str,
+    session: &str,
+) -> Result<bool, SharedStateError> {
+    let Shared::Shared(Some(row)) = read_row(state, ticket)? else {
+        return Ok(false);
+    };
+    if running_as(&row, node, session).is_none() {
+        return Ok(false);
+    }
+    let lease = match lease_of(state, &row, session)? {
+        Some(lease) => lease,
+        // Another holder's, lapsed or not: a claim would take a lapsed one.
+        None if row.hold.is_some() => return Ok(false),
+        // `write_held` reads the row again under the grant.
+        None => match claim_for(state, ticket, session)? {
+            TicketAnswer::Granted(lease) => lease,
+            TicketAnswer::NodeDecides | TicketAnswer::Held { .. } => return Ok(false),
+        },
+    };
+    let written = write_held(state, ticket, &lease, node, session);
+    give_back_lease(state, &lease);
+    written
+}
+
+/// The row's record, when it says `node` runs `session`.
+fn running_as<'a>(row: &'a FleetRow, node: &str, session: &str) -> Option<&'a FleetRecord> {
+    let record = &row.written.as_ref()?.record;
+    (record.node == node
+        && record.session.as_deref() == Some(session)
+        && record.state == RowState::Running)
+        .then_some(record)
+}
+
+/// Under `lease`: the row read after the grant, written as held when it still
+/// says `node` runs `session`.
+fn write_held(
+    state: &dyn SharedState,
+    ticket: &TicketRef,
+    lease: &LeaseToken,
+    node: &str,
+    session: &str,
+) -> Result<bool, SharedStateError> {
+    let Shared::Shared(Some(row)) = read_row(state, ticket)? else {
+        return Ok(false);
+    };
+    let Some(record) = running_as(&row, node, session) else {
+        return Ok(false);
+    };
+    let held = FleetRecord {
+        state: RowState::Held,
+        ..record.clone()
+    };
+    state.write_fleet_row(lease, &held)?;
+    Ok(true)
+}
+
 /// The record `change` leaves, `None` when it writes nothing.
 fn changed_record(
     row: &FleetRow,
@@ -903,11 +969,21 @@ fn write_missing(
 ) -> Result<(), SharedStateError> {
     let named = row
         .and_then(|row| row.written.as_ref())
-        .is_some_and(|written| {
-            written.record.node == node && written.record.session.as_deref() == Some(session)
-        });
-    if !named {
-        state.write_fleet_row(lease, &running_record(row, node, session, launched))?;
+        .map(|written| &written.record)
+        .filter(|record| record.node == node && record.session.as_deref() == Some(session));
+    let missing = match named {
+        None => Some(running_record(row, node, session, launched)),
+        Some(record) => match record.state {
+            // Found running again after its hold was written.
+            RowState::Held => Some(FleetRecord {
+                state: RowState::Running,
+                ..record.clone()
+            }),
+            RowState::Running | RowState::Reported | RowState::Folding | RowState::Folded => None,
+        },
+    };
+    if let Some(record) = missing {
+        state.write_fleet_row(lease, &record)?;
     }
     Ok(())
 }

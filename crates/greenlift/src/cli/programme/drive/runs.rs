@@ -346,6 +346,7 @@ impl Pass<'_> {
         for warning in warnings {
             self.warn(warning);
         }
+        self.mark_held_rows();
         for line in unpushed {
             pass::tell_map(self.slug, &line);
             self.report.say(line);

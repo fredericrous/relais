@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -33,3 +33,24 @@ offline node should open to takeover; implement the choice with a test.
 A PR whose test holds that, after a node holds a ticket, a peer either reports
 it held or can take it over once the holding node is gone; or a Resolution that
 shows, with a test, that the ticket does not wait on an offline node.
+
+## Resolution
+
+gist: a hold now reaches the primary's row, so every peer says "is held on <node>" even with that node gone
+decided-by: agent (ADR-0080); reopen: set status = "open" in docs/programmes/fleet-orchestrator/zesty-ladder-a-hold-recorded-on-one-node-leaves-the-row-runni.md
+
+The reading was right: a released row has no hold, so `open_to_takeover` never
+opens it and `start_bar` answered `OnNode` for good. The ticket waited on the
+holding node, and the peer could not see that it was held.
+
+The hold reaches the row (`tick::mark_held`, called by the holding node's drive
+pass), rather than a released `running` row opening to takeover: that session
+ended and its report is on its node, so a takeover would redo the work. A peer
+says `<slug> <id> is held on <node>` and how to release it. Tests:
+`a_ticket_held_on_a_gone_node_is_said_held_there_and_not_started` and its
+neighbours in `drive/fleet/tests.rs`; with the call in `settle` removed, that
+test and `a_dirty_held_marker_alone_marks_the_row` fail. Plan: `docs/plans/2027-01-01-held-ticket-reaches-the-primary-row.md`.
+
+Limits, stated in that plan and `docs/cli.md`: with the holding node gone the
+ticket stays held; `rearm --held` refuses a ticket whose only hold is a `Done`
+fold's or a dirty worktree's with no held or ended event.
