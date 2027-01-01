@@ -22,17 +22,17 @@ use crate::programme::say::{say, shown, shown_path};
 type Say<'a> = &'a (dyn Fn(String) + Sync);
 
 /// One guarded fetch: what runs, and the signal state it reads.
-pub(super) struct Fetch<'a> {
-    pub program: &'a str,
-    pub args: &'a [&'a str],
-    pub cwd: &'a Path,
-    pub wall: Duration,
+struct Fetch<'a> {
+    program: &'a str,
+    args: &'a [&'a str],
+    cwd: &'a Path,
+    wall: Duration,
     /// The cancel of the read: raised by a deferred signal.
-    pub cancel: &'a AtomicBool,
+    cancel: &'a AtomicBool,
     /// The deferred signal, if one came; asked after the git directory is
     /// resolved and again once the fetch ended.
-    pub pending: &'a dyn Fn() -> Option<Interrupt>,
-    pub say: Say<'a>,
+    pending: &'a dyn Fn() -> Option<Interrupt>,
+    say: Say<'a>,
 }
 
 /// `git <args>` in `cwd` as a guarded read of the real process, with the
@@ -51,7 +51,7 @@ pub(super) fn fetch_process(args: &[&str], cwd: &Path, wall: Duration) -> Result
 
 /// What a fetch's end asks of its ref locks.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum After {
+enum After {
     /// Git ran to its own end, or never started: its locks are its own
     /// business.
     Nothing,
@@ -62,10 +62,12 @@ pub(super) enum After {
 }
 
 /// What the fetch's `end` asks for, with the signal `pending` after it.
-pub(super) fn after(end: &Result<ProcessEnd, RunError>, pending: Option<Interrupt>) -> After {
+fn after(end: &Result<ProcessEnd, RunError>, pending: Option<Interrupt>) -> After {
     let end = match end {
         Err(RunError::Spawn(_)) => return After::Nothing,
-        Err(other) => return After::Keep(other.to_string()),
+        Err(
+            other @ (RunError::Wait(_) | RunError::ReaderPanicked(_) | RunError::PromptWrite(_)),
+        ) => return After::Keep(other.to_string()),
         Ok(end) => end,
     };
     let stopped = match end.ended {
@@ -83,7 +85,7 @@ pub(super) fn after(end: &Result<ProcessEnd, RunError>, pending: Option<Interrup
 }
 
 /// [`fetch_process`] for any program and signal state.
-pub(super) fn fetch_with(fetch: &Fetch<'_>) -> Result<Out, ReadFailure> {
+fn fetch_with(fetch: &Fetch<'_>) -> Result<Out, ReadFailure> {
     let git_dir = common_git_dir(fetch.cwd);
     // A signal that cancelled the `rev-parse`, or landed since, starts no
     // fetch.

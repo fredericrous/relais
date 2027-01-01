@@ -1,3 +1,6 @@
+//! Unix only: the stubs are shell scripts and the real fetch hangs in `sleep`.
+#![cfg(unix)]
+
 use super::*;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
@@ -58,7 +61,7 @@ impl World {
         std::fs::write(
             &stub,
             format!(
-                "#!/bin/sh\ntouch '{}'\necho taken > '{}'\n{rest}\n",
+                "#!/bin/sh\ntrap '' TERM INT\ntouch '{}'\necho taken > '{}'\n{rest}\n",
                 self.refs.join("chore.lock").display(),
                 self.taken.display()
             ),
@@ -77,8 +80,9 @@ impl World {
     }
 }
 
-/// Ignores SIGTERM, so only a SIGKILL ends it.
-const HANGS: &str = "trap '' TERM INT\nwhile :; do sleep 1; done";
+/// Hangs; the stub ignores SIGTERM and SIGINT from its first line, so only
+/// a SIGKILL ends it.
+const HANGS: &str = "while :; do sleep 1; done";
 
 /// Runs `program fetch` in `world` with its own cancel and signal state;
 /// what it returned and the lines it said.
@@ -91,7 +95,7 @@ fn run(
 ) -> (Result<Out, ReadFailure>, Vec<String>) {
     let said = Mutex::new(Vec::new());
     let say = |line: String| said.lock().expect("said").push(line);
-    let result = fetch_with(&Fetch {
+    let fetched = fetch_with(&Fetch {
         program,
         args: &["fetch", "origin"],
         cwd: &world.repo,
@@ -100,7 +104,7 @@ fn run(
         pending,
         say: &say,
     });
-    (result, said.into_inner().expect("said"))
+    (fetched, said.into_inner().expect("said"))
 }
 
 #[cfg(unix)]
@@ -109,7 +113,7 @@ fn a_fetch_past_its_wall_leaves_no_ref_lock() {
     let world = world("fetch-wall");
     let stub = world.stub(HANGS);
     let started = Instant::now();
-    let (result, said) = run(
+    let (fetched, said) = run(
         &world,
         &stub,
         Duration::from_secs(2),
@@ -117,9 +121,9 @@ fn a_fetch_past_its_wall_leaves_no_ref_lock() {
         &|| None,
     );
     assert!(
-        matches!(result, Err(ReadFailure::Failed(_))),
+        matches!(fetched, Err(ReadFailure::Failed(_))),
         "{:?}",
-        result.err()
+        fetched.err()
     );
     assert!(started.elapsed() < Duration::from_secs(10));
     assert!(world.taken.exists(), "the stub took the lock");
@@ -144,7 +148,7 @@ fn a_fetch_that_outlasts_the_grace_leaves_no_ref_lock() {
     let cancel = AtomicBool::new(false);
     let raised = AtomicBool::new(false);
     let pending = || raised.load(Ordering::SeqCst).then_some(Interrupt::Int);
-    let (result, said) = std::thread::scope(|scope| {
+    let (fetched, said) = std::thread::scope(|scope| {
         scope.spawn(|| {
             let deadline = Instant::now() + Duration::from_secs(20);
             while !world.taken.exists() && Instant::now() < deadline {
@@ -155,7 +159,7 @@ fn a_fetch_that_outlasts_the_grace_leaves_no_ref_lock() {
         });
         run(&world, &stub, Duration::from_secs(60), &cancel, &pending)
     });
-    assert_eq!(result.err(), Some(ReadFailure::Interrupted));
+    assert_eq!(fetched.err(), Some(ReadFailure::Interrupted));
     assert!(!world.lock(), "{said:?}");
     assert!(world.old_lock());
     assert!(
@@ -169,14 +173,14 @@ fn a_fetch_that_outlasts_the_grace_leaves_no_ref_lock() {
 fn a_fetch_that_exits_by_itself_keeps_its_locks_and_says_nothing() {
     let world = world("fetch-own-exit");
     let stub = world.stub("exit 1");
-    let (result, said) = run(
+    let (fetched, said) = run(
         &world,
         &stub,
         Duration::from_secs(20),
         &AtomicBool::new(false),
         &|| None,
     );
-    assert_eq!(result.map(|out| out.code).ok(), Some(1));
+    assert_eq!(fetched.map(|out| out.code).ok(), Some(1));
     assert!(world.lock(), "git owns the cleanup of its own exit");
     assert!(said.is_empty(), "{said:?}");
 }
@@ -189,14 +193,14 @@ fn a_signal_pending_once_the_fetch_exited_sweeps_it() {
     let asked = AtomicUsize::new(0);
     // None before the fetch, the signal after it.
     let pending = || (asked.fetch_add(1, Ordering::SeqCst) > 0).then_some(Interrupt::Term);
-    let (result, said) = run(
+    let (fetched, said) = run(
         &world,
         &stub,
         Duration::from_secs(20),
         &AtomicBool::new(false),
         &pending,
     );
-    assert_eq!(result.err(), Some(ReadFailure::Interrupted));
+    assert_eq!(fetched.err(), Some(ReadFailure::Interrupted));
     assert!(!world.lock(), "{said:?}");
 }
 
@@ -205,14 +209,14 @@ fn a_signal_pending_once_the_fetch_exited_sweeps_it() {
 fn a_signal_pending_before_the_fetch_starts_none() {
     let world = world("fetch-early-signal");
     let stub = world.stub("exit 0");
-    let (result, said) = run(
+    let (fetched, said) = run(
         &world,
         &stub,
         Duration::from_secs(20),
         &AtomicBool::new(false),
         &|| Some(Interrupt::Int),
     );
-    assert_eq!(result.err(), Some(ReadFailure::Interrupted));
+    assert_eq!(fetched.err(), Some(ReadFailure::Interrupted));
     assert!(!world.taken.exists(), "the fetch never ran");
     assert!(said.is_empty(), "{said:?}");
 }
@@ -222,14 +226,14 @@ fn a_fetch_that_cannot_start_sweeps_nothing() {
     let world = world("fetch-spawn");
     std::fs::File::create(world.refs.join("chore.lock")).expect("a concurrent lock");
     let missing = world.bin.join("no-such-git").display().to_string();
-    let (result, said) = run(
+    let (fetched, said) = run(
         &world,
         &missing,
         Duration::from_secs(20),
         &AtomicBool::new(false),
         &|| None,
     );
-    assert!(matches!(result, Err(ReadFailure::Failed(_))));
+    assert!(matches!(fetched, Err(ReadFailure::Failed(_))));
     assert!(world.lock(), "a lock no fetch of ours took stays");
     assert!(said.is_empty(), "{said:?}");
 }

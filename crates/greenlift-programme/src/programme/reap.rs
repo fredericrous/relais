@@ -75,7 +75,9 @@ pub trait Runner {
 
     /// [`Runner::read`] of `git <args>`, a `git fetch`: on the real
     /// processes, a fetch stopped by SIGKILL has the ref locks it left
-    /// removed ([`fetch::fetch_process`]).
+    /// removed ([`fetch::fetch_process`]). A runner that wraps another
+    /// forwards this method too: the default reaches the inner `read` and
+    /// skips the sweep.
     fn fetch(&self, args: &[&str], cwd: &Path, wall: Duration) -> Result<Out, ReadFailure> {
         self.read("git", args, cwd, wall)
     }
