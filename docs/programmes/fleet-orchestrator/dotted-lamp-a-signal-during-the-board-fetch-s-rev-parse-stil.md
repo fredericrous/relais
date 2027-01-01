@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -18,12 +18,13 @@ A signal that cancels the board fetch's `git rev-parse` does not stop the fetch 
 ## Answer looks like
 A signal during `rev-parse` returns interrupted with no fetch process started; a test with a signalled stub `rev-parse` asserts that no fetch ran.
 
-## Handoff
-2027-01-01. Held on `run-66406df333541-139e` (`budget_exhausted`): its check
-`pre-commit-cargo-test` was still queued for a host slot when the run's wall
-time ended. The run's candidate is committed on this branch. By hand,
-`cargo test -p greenlift --test programme_stranded` gave 29 passed with the
-fix on main at `ebc01d5782`; with `repository.rs` from before the fix, both
-new tests failed on `could not look for ref locks` (run before the rebase).
-Left: this ticket's Resolution, the pull request and the merge, on the plan
+## Resolution
+gist: a signal before `stranded`'s board fetch now returns interrupted and starts no fetch
+
+`fetch_board` checks for a pending deferred signal after `git rev-parse
+--git-common-dir` and before it spawns the fetch. Two tests through the binary
+(SIGINT, SIGTERM) hang a stub `rev-parse` and assert that no fetch ran; both
+fail without the check. Run `run-66406df333541-139e` wrote the candidate and
+ended `budget_exhausted` with its cargo test check still queued; the session
+verified and landed it by hand. Plan:
 `docs/plans/2027-01-01-signal-during-fetch-rev-parse.md`.

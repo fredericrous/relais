@@ -51,7 +51,7 @@ The check reads `interrupt::pending()`, so it also covers a signal that lands af
 - The same test run against the unfixed `repository.rs` fails on the `could not look for ref locks` line. The fetch log alone proves nothing: the unfixed fetch is spawned with the cancel already raised and may get SIGTERM before the stub logs it.
 - `cargo test -p greenlift --test programme_stranded` and the repository's gates pass.
 
-Observed 2027-01-01: the new SIGINT and SIGTERM tests pass; with `repository.rs` from before the fix both fail on `could not look for ref locks` (run before the rebase). On main at `ebc01d5782` plus the fix, 29 of 29 tests pass. The relais run `run-66406df333541-139e` ended `budget_exhausted` with `pre-commit-cargo-test` still queued, so the ticket is held.
+Observed 2027-01-01: the new SIGINT and SIGTERM tests pass; with `repository.rs` from before the fix both fail on `could not look for ref locks` (run before the rebase). On main at `ebc01d5782` plus the fix, 29 of 29 tests pass. The relais run `run-66406df333541-139e` ended `budget_exhausted` with `pre-commit-cargo-test` still queued, so the session that held it left the landing to a relaunch, which reran the file (pass) and landed the candidate by hand.
 
 ## Implementation review
 - implementation-review: approve-with-changes, then Delta approve-with-changes; count, wording and path fixed; plan record added here. 97k + 35k.
