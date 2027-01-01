@@ -102,13 +102,33 @@ process before the lock is gone.
 
 ## Verification
 
-- Test (a) fails with step 1 reverted (exit by signal, lock left) and passes
-  with it; test (b) fails with the warnings on `Context::say` and passes
-  after.
-- `cargo test -p greenlift --test programme_stranded`, the stranded unit
-  tests, `cargo test -p greenlift --test it` (feature map),
-  `cargo clippy -p greenlift --all-targets -- -D warnings` and
-  `cargo fmt --all --check` exit 0. The rest is left to CI.
+- `cargo test -p greenlift --test programme_stranded` (2027-01-01): 27 passed,
+  the two new tests included.
+- Test (a) with the `interrupt::reading()` line replaced by `()`: observed
+  exit by signal (`status.code()` None) at the third SIGINT, the sweep line
+  printed and nothing after it; restored: passes, lock gone, exit 130.
+- Test (b) with the warnings sent through `Context::say`: observed the
+  sweep-line assertion failing under `--quiet`; restored: passes.
+- `cargo test -p greenlift --test it feature_map` (3 passed),
+  `cargo test -p greenlift --bin greenlift stranded` (28 passed),
+  `cargo clippy -p greenlift -p greenlift-core --all-targets -- -D warnings`
+  and `cargo fmt --all --check` exit 0. The rest is left to CI.
+
+## Decision log
+
+- 2027-01-01: test (b) makes the lock that stays a directory named
+  `packed-refs.lock`, which `remove_file` refuses whoever runs it, root
+  included, instead of a read-only directory with a root skip: the
+  ban-terms gate refuses that skip, and the test now holds everywhere.
+- 2027-01-01: after implementation review, the sweep line reads
+  `<name>: clearing the stopped fetch's ref locks` plus `; a repeated
+  signal waits` only when a signal stopped the fetch; the hint reads `if
+  the next fetch fails with "cannot lock ref", remove the .lock file it
+  names once no git runs there` and also follows `could not look …`; the
+  first-signal line says a repeat quits once git ends and its ref locks are
+  cleared; a failed helper spawn says the line after the guard drops; the
+  test seam accepts only `INT` and `TERM`; `clear_fetch_locks` checks the
+  search deadline before each directory (Codex's carried finding).
 
 ## Non-goals
 

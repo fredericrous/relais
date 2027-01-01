@@ -204,8 +204,15 @@ fn fetch_board(
     }
     let name = &selected.name;
     // Said whatever `--quiet` says: the first signal's line promised that a
-    // repeat quits once git ends, and a lock that stays fails the next fetch.
+    // repeat quits once git ends and its ref locks are cleared, and a lock
+    // that stays fails the next fetch.
     let warn = |line: String| crate::cli::ctx::say(said_line(&line));
+    let hint = || {
+        warn(format!(
+            "{name}: if the next fetch fails with \"cannot lock ref\", \
+             remove the .lock file it names once no git runs there"
+        ));
+    };
     let git_dir = match git_dir {
         Ok(git_dir) => git_dir,
         Err(cause) => {
@@ -213,23 +220,37 @@ fn fetch_board(
             warn(format!(
                 "{name}: could not look for ref locks the stopped fetch left: {cause}"
             ));
+            hint();
             return fetched.map(|_| ());
         }
+    };
+    // A repeat waits only when a signal stopped the fetch (not its wall).
+    let waits = if interrupt::pending().is_some() {
+        "; a repeated signal waits"
+    } else {
+        ""
     };
     // Written from a thread the sweep does not wait for: a stderr that blocks
     // must not keep a repeated signal deferred. Joined once the guard is
     // gone, so the lines keep their order.
     let announce = said_line(&format!(
-        "{name}: looking for ref locks the stopped fetch left; a repeated signal waits until this ends"
+        "{name}: clearing the stopped fetch's ref locks{waits}"
     ));
-    let announced = std::thread::Builder::new()
+    let spawned = std::thread::Builder::new()
         .name("stranded-lock-sweep".into())
-        .spawn(move || crate::cli::ctx::say(announce));
+        .spawn({
+            let announce = announce.clone();
+            move || crate::cli::ctx::say(announce)
+        });
     signal_in_sweep_for_test();
     let (removed, failures) = clear_fetch_locks(&git_dir, since);
     drop(reading);
-    if let Ok(announced) = announced {
-        let _ = announced.join();
+    match spawned {
+        // `ctx::say` ignores write errors, so a failed join is a panic there,
+        // which the panic hook has already reported; the pass goes on.
+        Ok(handle) => drop(handle.join()),
+        // No thread: the line is said now that repeats are no longer held.
+        Err(_) => crate::cli::ctx::say(announce),
     }
     if removed > 0 {
         context.say(&format!(
@@ -240,10 +261,7 @@ fn fetch_board(
         warn(format!("{name}: a ref lock stays: {failure}"));
     }
     if !failures.is_empty() {
-        warn(format!(
-            "{name}: if the next fetch fails with \"cannot lock ref\", \
-             remove the .lock file it names once no git runs there"
-        ));
+        hint();
     }
     fetched.map(|_| ())
 }
@@ -252,11 +270,13 @@ fn fetch_board(
 /// sends this process that signal as the sweep starts, and gives the handler
 /// 200 ms to record it, so a test lands a repeat signal inside the sweep.
 fn signal_in_sweep_for_test() {
-    let Ok(signal) = std::env::var("GREENLIFT_TEST_SIGNAL_IN_LOCK_SWEEP") else {
-        return;
+    let flag = match std::env::var("GREENLIFT_TEST_SIGNAL_IN_LOCK_SWEEP").as_deref() {
+        Ok("INT") => "-INT",
+        Ok("TERM") => "-TERM",
+        _ => return,
     };
     let sent = std::process::Command::new("kill")
-        .arg(format!("-{signal}"))
+        .arg(flag)
         .arg(std::process::id().to_string())
         .status()
         .is_ok_and(|status| status.success());

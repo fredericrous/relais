@@ -1021,8 +1021,8 @@ fn a_third_signal_during_the_lock_sweep_leaves_no_lock() {
     );
     assert!(
         said.contains(
-            "greenlift: stranded: widget: looking for ref locks the stopped fetch left; \
-             a repeated signal waits until this ends"
+            "greenlift: stranded: widget: clearing the stopped fetch's ref locks; \
+             a repeated signal waits\n"
         ),
         "{said}"
     );
@@ -1053,7 +1053,7 @@ fn a_lock_that_stays_is_said_under_quiet() {
         || std::fs::create_dir(&stuck).expect("a lock that cannot be removed"),
     );
     let sweep = said
-        .find("greenlift: stranded: widget: looking for ref locks the stopped fetch left")
+        .find("greenlift: stranded: widget: clearing the stopped fetch's ref locks")
         .unwrap_or_else(|| panic!("the sweep line under --quiet: {said}"));
     let stays = said
         .find("greenlift: stranded: widget: a ref lock stays: ")
