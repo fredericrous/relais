@@ -575,6 +575,8 @@ continued on the existing `prog/` branches.
 
 2027-01-01: folded sage-lion (PR #1870, merged; the ticket on origin/main reads closed). After the build reuse, 51% of `cli-probe` runs hold their slot under 30 s, against 0.3% before; the median fell from 219 s to 30 s. Filed normal-boot (record why each `cli-probe` run built cold, and count the causes behind the 49% of runs of 30 s or more, `afk`). Nothing in Not yet specified or Out of scope changed.
 
+2027-01-01: folded stark-trout (PR #1898, merged as 45d38b8466; the ticket on origin/main reads closed). The Intel red was the test, not #1841: `a_pending_key_with_no_process_is_retried_once` read a slow `pgrep` as a live process; the test now stubs `pgrep` for its one session id, and `test (macos-15-intel)` is green on main's run 53123741045. The leftover to close or fold glib-mango is folded into glib-mango (open), reused rather than refiled: its note names #1898 as the likely fix. The worktree removal is left to the drive. Nothing in Not yet specified or Out of scope changed.
+
 ## Not yet specified
 
 None.
