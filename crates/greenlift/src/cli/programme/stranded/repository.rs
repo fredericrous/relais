@@ -82,6 +82,16 @@ impl From<ReadFailure> for CommandEnd {
     }
 }
 
+impl CommandEnd {
+    /// Ended without the command's own exit status.
+    fn without_exit(&self) -> bool {
+        match self {
+            Self::NotRun(_) | Self::Interrupted => true,
+            Self::Exit { .. } => false,
+        }
+    }
+}
+
 impl fmt::Display for CommandError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let program = self.program;
@@ -183,13 +193,7 @@ fn fetch_board(
         .checked_sub(CLOCK_SLACK)
         .unwrap_or(std::time::UNIX_EPOCH);
     let fetched = output(selected, command, wall);
-    if matches!(
-        fetched,
-        Err(CommandError {
-            end: CommandEnd::NotRun(_) | CommandEnd::Interrupted,
-            ..
-        })
-    ) {
+    if matches!(&fetched, Err(error) if error.end.without_exit()) {
         let name = &selected.name;
         match &git_dir {
             Err(cause) => context.say(&format!(
