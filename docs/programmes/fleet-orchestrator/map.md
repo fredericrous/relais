@@ -91,6 +91,8 @@ actor.
 
 2026-12-31: folded pearly-magnet (greenlift PR #1855, merged as daad95404a; the ticket on origin/main reads closed). The full suite on greenlift main at 4ebb1cac48 is green: CI run 52958940868 ended `conclusion: success`, all 14 jobs passed, no job left unstarted; no code changed. Its leftovers: none. Nothing in Not yet specified or Out of scope changed. Its worktree is the drive's reap, not a fold step.
 
+2027-01-01: folded lush-monk (greenlift PR #1864, merged as 795454109190; the ticket on origin/main reads closed). Launch-side lines written while only the driver holds the claim now drop a closed-stderr write error: `repos.rs`, `host_place.rs`, `capacity.rs`, the `claim`, `release` and `wait` commands, `relaunch` and `exit_status`, under `clippy::print_stderr` denies on those modules and on `resolve_ticket_id`, with seven closed-stderr tests in `programme_launch.rs`. `disk_floor.rs`'s remaining `eprintln!` lines sit in `tick`, which runs before a pass claims, so they are not reachable under a claim; they stay with the open [bright-fiord](bright-fiord-programme-crate-eprintln-calls-left-panic-on-a-c.md), reused, not refiled. Nothing in Not yet specified or Out of scope changed.
+
 ## Not yet specified`
     until homelab agents-many-nodes an-t41 and homelab-offload t02 and t16
     landed; on 2026-12-17 the session path was charted as t55 to t58 (see
