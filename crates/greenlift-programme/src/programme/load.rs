@@ -34,6 +34,8 @@ pub use git::*;
 pub use origins::*;
 pub use source::*;
 
+pub use super::say::shown_path;
+
 /// Why a programme could not be read at all.
 #[derive(Debug)]
 pub enum ProgrammeError {

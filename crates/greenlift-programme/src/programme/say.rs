@@ -22,3 +22,14 @@ pub fn shown_path(path: &Path) -> String {
     }
     shown
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_control_characters_are_escaped_in_a_shown_path() {
+        assert_eq!(shown_path(Path::new("/r/a\nb\u{1b}c")), r"/r/a\nb\u{1b}c");
+        assert_eq!(shown_path(Path::new(r"/r/é '\")), r"/r/é '\");
+    }
+}
