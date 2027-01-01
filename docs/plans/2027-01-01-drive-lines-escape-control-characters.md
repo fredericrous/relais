@@ -33,4 +33,8 @@ Other printers of the drive; the `\n` and `\r` splits stay as they are.
 
 ## Observed
 
-`cargo test -p greenlift pass::` green, including the new test: ESC and tab escaped on every line of the five printers.
+`cargo test -p greenlift pass::` green, including the new test: ESC and tab escaped on every line of the five printers; a slug head with ESC escaped; the unheaded fallback stays one line (rerun after the review fixes, green).
+
+## Implementation review
+
+- implementation-review: round 1 approve-with-changes, 4 fixed (head escaped, fallback one line, test, comment); Delta approve-with-changes, feature rule and change note added.
