@@ -1233,6 +1233,36 @@ fn a_json_hand_launch_at_the_cap_prints_the_refusal_facts() {
 }
 
 #[test]
+fn every_line_a_hand_launch_says_about_a_bad_machine_toml_is_headed() {
+    let world = World::new("headed-toml");
+    world.claim("t2", DRIVER);
+    world.result("DONE https://example.com/pull/7", false);
+    std::fs::create_dir_all(world.root.join("config")).expect("config");
+    std::fs::write(world.root.join("config/machine.toml"), "not toml [").expect("machine.toml");
+    let out = world.launch_by_hand(&[]).output().expect("greenlift runs");
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(world.fake_ran());
+    let warnings = stderr
+        .lines()
+        .filter(|line| line.starts_with("greenlift: warning: "))
+        .count();
+    assert!(warnings >= 2, "{stderr}");
+    for line in stderr.lines() {
+        assert!(line.starts_with("greenlift: "), "{line:?} in {stderr}");
+    }
+}
+
+/// `host_place.rs` prints on stderr only through the drive's head functions.
+#[test]
+fn host_place_writes_stderr_only_through_the_head_functions() {
+    let source = include_str!("../src/cli/programme/host_place.rs");
+    for raw in ["eprintln!", "eprint!", "stderr()", "say("] {
+        assert!(!source.contains(raw), "host_place.rs holds {raw}");
+    }
+}
+
+#[test]
 fn a_launch_inside_a_pass_takes_no_second_place() {
     let world = World::new("pass-full");
     world.claim("t2", DRIVER);
