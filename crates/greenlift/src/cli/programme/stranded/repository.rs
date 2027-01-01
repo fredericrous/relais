@@ -221,8 +221,8 @@ fn fetch_board(
     let warn = |line: String| crate::cli::ctx::say(said_line(&line));
     let hint = || {
         warn(format!(
-            "{name}: if the next fetch fails with \"cannot lock ref\", \
-             remove the .lock file it names once no git runs there"
+            "{name}: if the next fetch fails with \"cannot lock ref\" or \
+             \".lock': File exists\", remove that .lock file once no git runs there"
         ));
     };
     let git_dir = match git_dir {

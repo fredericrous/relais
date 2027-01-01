@@ -68,7 +68,7 @@ killed fetch; no repository found on the Mac host uses reftable.
 
 ## Phases
 
-- [ ] Phase 1: add the two lock places to `clear_fetch_locks` in
+- [x] Phase 1: add the two lock places to `clear_fetch_locks` in
   `crates/greenlift/src/cli/programme/stranded/repository.rs` and its doc
   comments and messages; one wall test per new lock in
   `crates/greenlift/src/cli/programme/stranded/repository/tests.rs` (a stub
@@ -89,5 +89,19 @@ killed fetch; no repository found on the Mac host uses reftable.
   `shallow.lock` and ignores SIGTERM; then real `git fetch --deepen=1` exits 0.
   Without the change it fails with `shallow.lock': File exists`. The same with
   a reftable clone and `reftable/tables.list.lock`, then a real `git fetch`.
+
+Observed on 2027-01-01, on the tree rebased onto d190c75575:
+
+- New unit tests: with the sweep change, `stranded::repository` 18 passed;
+  with the two new places removed, the reftable and shallow tests fail.
+- `programme_stranded` 29 passed, `--test it feature_map` passed, clippy with
+  `-D warnings` and `cargo fmt --all --check` exit 0.
+- Real input, by a temporary test that was not committed (the built binary,
+  real git 2.56.1, a `git` stub holding the lock in the board fetch, one SIGINT;
+  the ref the fetch must write was deleted first, in place of an upstream
+  commit): both passes said `removed 1 lock(s)`, then `git fetch origin`
+  (reftable) and `git fetch --deepen=1 origin` (shallow) exited 0. Without the
+  change they failed with `cannot lock references` and
+  `shallow.lock': File exists`.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=1d4af44609a5 -->

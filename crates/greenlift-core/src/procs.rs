@@ -3159,7 +3159,7 @@ pub mod interrupt {
     /// Held while a read, a git of a programme load, a
     /// [`super::run_interruptible`] run, or reap's `programme launches` probe
     /// supervises a child, and while `stranded`'s board fetch, `reap`'s fetch or
-    /// `stranded`'s base fetch and its ref-lock sweep run: a second signal then
+    /// `stranded`'s base fetch and its lock sweep run: a second signal then
     /// does not kill this process,
     /// which must first kill the child (the whole group of a read or of such a
     /// run, a load fetch's git alone, the probe's session). That signal also
