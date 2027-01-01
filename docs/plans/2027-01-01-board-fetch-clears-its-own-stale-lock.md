@@ -33,7 +33,10 @@ board fetch ends without git's own cleanup (grace out | 2nd signal | wall)
    `packed-refs.lock` modified since the start. The process group is already
    dead then, so the locks are not a running git's. A lock a concurrent git in
    the same checkout took after the start could be removed too (a risk the
-   review named: that git's rename could publish an unfinished file). The
+   review named: that git's rename could publish an unfinished file). A
+   git that could not be spawned is swept too (any lock removed then is
+   another process's; filed as a follow-up to tell it apart, with the typed
+   `CommandEnd` zen-canyon adds). The
    sweep also runs for a git that exited non-zero with a signal pending; it
    removes nothing of git's own then. It starts 2 s before the fetch (file
    times trail the clock), resolves the git directory first, also clears `packed-refs.new`, does not follow
