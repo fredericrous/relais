@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f561-greengate-land-esbuild-tarball-pruned
 repos: [relais, decisions]
 adrs: []
@@ -59,7 +59,7 @@ From the build that carries this change, the programme's disk reclaim no longer 
 ## Verification
 
 - Phase 1: after `keep_off_the_machine` (its `find` stub is required: `/private/tmp` is a tmp root whatever `HOME` and `TMPDIR` say), with its `npm` and `pnpm` stubs overwritten to record their calls, `pgrep` stubbed to exit 1, and a temporary `HOME` and `TMPDIR`, `reclaim --yes` under an unreachable floor runs `npm` (positive control: the source was reached) and never `pnpm`, and prints no `pnpm store prune`. It fails before the change and passes after; the push gates pass. → 2027-01-01: fails with `host.rs` at the plan commit (rc 101), passes with the change; commit gate 33 checks passed, its `cargo test` skipped by mode rnd.
-- Acceptance: in greenrack-lexical, two lands in a row run its offline `snapshotPrepare` with no `ERR_PNPM_NO_OFFLINE_TARBALL` → to observe. This shows the store is whole, not that the installed build stopped pruning; that check (no `pnpm store prune` in `reclaimed.jsonl` after the install) is a follow-up ticket.
+- Acceptance: in greenrack-lexical, two lands in a row run its offline `snapshotPrepare` with no `ERR_PNPM_NO_OFFLINE_TARBALL` → 2027-01-01: observed in a throwaway clone with a local bare remote (in `rnd` mode a land on the repository runs no test gate, so builds no snapshot): two `greengate land` in a row each ran `pnpm install --offline --frozen-lockfile` against the host store, 730 reused, 0 downloaded, no miss; `reclaimed.jsonl` held 216 `pnpm store prune` lines before and after. This shows the store is whole, not that the installed build stopped pruning; that check (no `pnpm store prune` in `reclaimed.jsonl` after the install) is a follow-up ticket.
 
 
 ## Implementation review
