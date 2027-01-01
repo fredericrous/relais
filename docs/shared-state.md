@@ -377,7 +377,7 @@ Diagnostics go to stderr, so `--format json` stays one document.
   - the report of a fenced session, or of one whose row names another node's
     session, makes no event, and its branch is not pushed: `report of <session>
     refused: <id> is on <node>; its commits stay unpushed on local branch
-    prog/<slug>/<id>`. The tick and a drive run by hand each say it once per
+    prog/<slug>/<id>`, or, when the checkout lacks that branch, `this checkout holds no local branch for it, so nothing is left unpushed here`, or, when git cannot say, `this checkout could not be read (<why>), so any commits on local branch prog/<slug>/<id> may stay unpushed`. The tick and a drive run by hand each say it once per
     session, and once more when another node is first named; a drive run by hand
     still shows, once, a line the tick already printed, and the tick does not
     repeat a line a hand drive showed. The stranded pass holds that branch too;

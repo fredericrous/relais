@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -27,3 +27,11 @@ holds it, and say otherwise that nothing is left unpushed, with a test.
 
 A PR whose test holds that a refused report for a ticket with no local `prog/`
 branch does not claim commits stay unpushed on one.
+
+## Resolution
+
+gist: a refused report names the local `prog/` branch only when the checkout holds it, else says nothing is left unpushed here.
+
+`say_refused` checks `refs/heads/prog/<slug>/<id>` in the map checkout
+(`Pass::holds_local_branch`); a checkout that cannot be read is said to be unread, and that commits may stay unpushed.
+Test: `a_refused_report_names_the_local_branch_only_when_the_checkout_holds_it`.

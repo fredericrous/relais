@@ -1040,6 +1040,20 @@ impl Pass<'_> {
         }
     }
 
+    /// Whether the map repository's checkout holds the local branch
+    /// `branch`: `Err` carries why the checkout could not say.
+    fn holds_local_branch(&self, branch: &str) -> Result<bool, String> {
+        use greenlift_programme::programme::reap::{Real, Runner};
+        let full = format!("refs/heads/{branch}");
+        let args = ["rev-parse", "--verify", "-q", full.as_str()];
+        let out = Real.run("git", &args, &self.disk.repo_dir, Duration::from_secs(30))?;
+        match out.code {
+            0 => Ok(true),
+            1 => Ok(false),
+            code => Err(format!("git rev-parse exit {code}")),
+        }
+    }
+
     /// Says a refused report: no event is made of it and its branch is not
     /// pushed. The tick and a hand drive each say it once per session, and
     /// once more when another node is first named ([`Pass::said_markers`]);
@@ -1069,10 +1083,22 @@ impl Pass<'_> {
             "report of"
         };
         let end = if self.dry_run { "" } else { " refused" };
-        self.fleet.say_drive(&format!(
-            "{verb} {session}{end}: {id} is on {on}; its commits stay unpushed \
-             on local branch prog/{slug}/{id}"
-        ));
+        // The branch is named only when this checkout holds it; a checkout
+        // that cannot say is reported as unread, not as empty.
+        let branch = format!("prog/{slug}/{id}");
+        let left = match self.holds_local_branch(&branch) {
+            Ok(true) => format!("its commits stay unpushed on local branch {branch}"),
+            Ok(false) => {
+                "this checkout holds no local branch for it, so nothing is left unpushed here"
+                    .to_string()
+            }
+            Err(why) => format!(
+                "this checkout could not be read ({why}), so any commits on local branch \
+                 {branch} may stay unpushed"
+            ),
+        };
+        self.fleet
+            .say_drive(&format!("{verb} {session}{end}: {id} is on {on}; {left}"));
         if let Some(error) = unread {
             self.warn(format!("could not read {}: {error}", marker.display()));
             return;
