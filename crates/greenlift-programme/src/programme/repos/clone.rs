@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use greenlift_core::disk::DiskProbe;
-use greenlift_core::procs::{interrupt, run_with_timeout, Ended};
+use greenlift_core::procs::{interrupt, run_interruptible, Ended};
 
 use super::{beside, Absent, Entry, Held, Removed, Repos, CLONING, LEFTOVER, REMOVING};
 use crate::programme::disk_floor::{human, tightest, FLOOR_ENV};
@@ -112,8 +112,7 @@ pub(crate) fn quiet_git(dir: &Path, args: &[&str], wall: Duration) -> Result<Str
     // A server packing a large repository sends nothing for a while.
     command.env("GIT_HTTP_LOW_SPEED_TIME", "60");
     command.args(args);
-    let end = run_with_timeout(command, wall, None, Some(interrupt::flag()))
-        .map_err(|error| error.to_string())?;
+    let end = run_interruptible(command, wall, None).map_err(|error| error.to_string())?;
     match end.ended {
         Ended::Exited(0) => Ok(end.stdout),
         Ended::Exited(_) => Err(telling_line(&end.stderr).unwrap_or_else(|| end.ended.describe())),
