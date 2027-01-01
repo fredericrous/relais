@@ -23,6 +23,7 @@ use super::{
     PROBE_WALL,
 };
 use crate::programme::disk_floor::human;
+use crate::programme::say::say;
 use crate::programme::worktree_budget::{MeasureSource, NewMeasure};
 use crate::programme::Effects;
 
@@ -181,10 +182,10 @@ fn clear_leftovers(git_dir: &Path) {
     for entry in entries.flatten() {
         if entry.file_name().to_string_lossy().starts_with(LEFTOVER) {
             if let Err(error) = std::fs::remove_dir_all(entry.path()) {
-                eprintln!(
+                say(format_args!(
                     "greenlift: give back: could not delete {}: {error}",
                     entry.path().display()
-                );
+                ));
             }
         }
     }

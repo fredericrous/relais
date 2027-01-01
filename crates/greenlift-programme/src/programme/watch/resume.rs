@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use super::super::say::say;
 pub use super::roots::utc_stamp;
 
 /// A driver is resumed at most once in this many seconds (t17).
@@ -512,11 +513,11 @@ fn take(path: &Path, session: &str, text: &str) -> Option<Ended> {
         Err(error) => {
             // Said each tick until it is fixed; the file stays for a retry.
             let dir = path.parent().unwrap_or(path);
-            eprintln!(
+            say(format_args!(
                 "greenlift: could not mark {} read: {error}; its failed line waits until {} is writable (check its owner and permissions)",
                 path.display(),
                 dir.display()
-            );
+            ));
             return None;
         }
     }

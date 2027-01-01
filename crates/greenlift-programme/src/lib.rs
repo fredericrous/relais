@@ -3,6 +3,9 @@
 //!
 //! It sits on `greenlift-core` alone and names nothing above it.
 
+// `eprintln!` panics when stderr is closed: print through `programme::say`.
+#![deny(clippy::print_stderr)]
+
 pub mod programme;
 
 /// Crate version, which is the workspace's.

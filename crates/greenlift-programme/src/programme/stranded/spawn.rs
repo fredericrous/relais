@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, SecondsFormat, Utc};
 
+use crate::programme::say::say;
 use crate::programme::{orchestrator, sweep_spawn};
 
 /// The time between two starts.
@@ -62,7 +63,10 @@ pub fn start(request: &Request<'_>) -> Started {
     }
     let log = log_path(state_dir);
     if let Err(cause) = sweep_spawn::rotate_log(&log) {
-        eprintln!("greenlift: could not rotate {}: {cause}", log.display());
+        say(format_args!(
+            "greenlift: could not rotate {}: {cause}",
+            log.display()
+        ));
     }
     if let Err(cause) = head(&log, request.now) {
         return Started::Skipped(format!("could not open {}: {cause}", log.display()));

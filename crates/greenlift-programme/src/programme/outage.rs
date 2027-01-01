@@ -18,6 +18,7 @@ use greenlift_core::rng::SplitMix64;
 use serde::{Deserialize, Serialize};
 
 use super::orchestrator;
+use super::say::say;
 
 /// The variable that names the probe target (`host:port`), or `off`.
 pub const PROBE_ENV: &str = "GREENLIFT_API_PROBE";
@@ -190,10 +191,10 @@ impl Gate {
         match read {
             Ok(outage) => (outage, false),
             Err(error) => {
-                eprintln!(
+                say(format_args!(
                     "greenlift: {}: {error}; the API gate reads as clear",
                     path.display()
-                );
+                ));
                 (Outage::default(), true)
             }
         }
