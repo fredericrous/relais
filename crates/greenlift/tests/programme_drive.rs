@@ -4736,6 +4736,34 @@ esac
 exec "$REAL_GIT" "$@"
 "#;
 
+/// A `git` whose command matching `$FAKE_STUCK` leaves a process that holds
+/// its stdout and stderr from a group of its own, at most 30 s, its pid in
+/// `holder`. Then it writes its own pid to `hung` and stays, at most 60 s.
+const ESCAPING_GIT: &str = r#"case "$*" in
+  $FAKE_STUCK)
+    if mkdir "$FAKE_DIR/taken" 2>/dev/null; then
+      trap '' HUP INT
+      perl -e '$SIG{HUP} = $SIG{INT} = "IGNORE"; setpgrp(0, 0) or die;
+        open my $file, ">", "$ARGV[0].new" or die; print $file "$$\n"; close $file;
+        rename "$ARGV[0].new", $ARGV[0] or die; sleep 30' "$FAKE_DIR/holder" &
+      tries=0
+      while [ ! -e "$FAKE_DIR/holder" ] && [ -d "$FAKE_DIR" ] && [ "$tries" -lt 600 ]; do
+        tries=$((tries + 1))
+        sleep 0.05
+      done
+      [ -e "$FAKE_DIR/holder" ] || exit 1
+      echo $$ > "$FAKE_DIR/hung"
+      tries=0
+      while [ -d "$FAKE_DIR" ] && [ "$tries" -lt 600 ]; do
+        tries=$((tries + 1))
+        sleep 0.1
+      done
+      exit 1
+    fi ;;
+esac
+exec "$REAL_GIT" "$@"
+"#;
+
 /// Types a Ctrl-C at a drive's terminal while its `git` matching `stuck` hangs
 /// under `script`, then, once `between` returns, a second one. The drive
 /// must end and leave that `git` dead.
@@ -4815,6 +4843,37 @@ fn a_second_ctrl_c_during_a_load_read_leaves_no_git() {
     a_second_ctrl_c_leaves_no_git("tty-twice-read", STUCK_GIT, "*for-each-ref*", |_, _| {
         std::thread::sleep(Duration::from_millis(2));
     });
+}
+
+/// A load read whose output a process outside its group still holds once the
+/// read is killed: the second Ctrl-C ends the wait for that output, and the
+/// drive ends while the holder lives on.
+#[test]
+fn a_second_ctrl_c_ends_the_wait_for_a_killed_read_s_output() {
+    let mut holder = None;
+    let (status, took, seen) = a_second_ctrl_c_leaves_no_git(
+        "tty-twice-holder",
+        ESCAPING_GIT,
+        "*for-each-ref*",
+        |terminal, out| {
+            let pid = |name: &str| {
+                std::fs::read_to_string(out.join(name))
+                    .ok()
+                    .and_then(|pid| pid.trim().parse::<i32>().ok())
+            };
+            holder = pid("holder").map(StuckGit);
+            let git = pid("hung").expect("the git hung");
+            terminal.wait_for("death of the git", Duration::from_secs(5), |_| !alive(git));
+        },
+    );
+    let holder = holder.expect("a holder of the output");
+    assert_eq!(status.code(), Some(130), "{status:?}: {seen:?}");
+    eprintln!("from the second Ctrl-C to the exit: {took:?}");
+    assert!(took < Duration::from_millis(1500), "{took:?}: {seen:?}");
+    assert!(
+        alive(holder.0),
+        "the holder ended before the drive: {seen:?}"
+    );
 }
 
 /// A Ctrl-C typed at the drive's terminal while its `git fetch` talks to an

@@ -5,6 +5,7 @@ code:
   - crates/greenlift-core/src/procs.rs:fn run_interruptible(
   - crates/greenlift-core/src/procs.rs:fn terminate_and_wait(
   - crates/greenlift-core/src/procs.rs:const CANCEL_GRACE
+  - crates/greenlift-core/src/procs.rs:fn receive_unless_stopped
   - crates/greenlift-core/src/procs.rs:static READS
   - crates/greenlift-core/src/procs.rs:fn second_asked(
   - crates/greenlift-core/src/procs.rs:fn stop_deferring(
@@ -45,7 +46,7 @@ code:
 - A second signal of the same kind during a guarded read kills the read's group without waiting out the 1 s.
 - A second signal of the same kind during a `git` call of the programme load does not end the process before that `git` is killed; the fetch's 2 s are cut short.
 - A second signal of the same kind during a guarded run does not end the process before that child's process group is killed.
-- A survivor that holds the pipes of a killed load `git` call or guarded run can delay the exit by about 10 s (15 s when stdin was given), during which repeated signals of that kind are ignored.
+- After greenlift killed a child of its shared runner (a cancel or the wall), a second signal of the same kind ends each wait for its stdout, stderr and stdin within 50 ms, about 150 ms in all, and an output cut that way reads as partial. Without one, each wait lasts at most 5 s. A child that ended by itself keeps the 5 s.
 - A second signal of the same kind with no guarded read, load `git` call or guarded run supervised and no launch under way ends the process by that signal, even while another child runs.
 - From a launch's record to its session's start, a repeated signal does not end the process, guarded read or not.
 - One SIGINT and one SIGTERM are two first signals, not a repeat.
