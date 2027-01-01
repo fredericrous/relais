@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/zen-canyon-stranded-fetch-gives-an-interrupted-stop-its-own
 repos: [relais]
 adrs: []
@@ -63,20 +63,35 @@ match `CommandEnd::NotRun(_) | CommandEnd::Interrupted`; its tests in
 
 ## Phases
 
-- [ ] Phase 1 — add `CommandEnd::Interrupted`, map it in `output`, print it,
+- [x] Phase 1 — add `CommandEnd::Interrupted`, map it in `output`, print it,
   and test the mapping and the printed line: `crates/greenlift/src/cli/programme/stranded/repository.rs`,
   `crates/greenlift/src/cli/programme/stranded/repository/tests.rs`
 
 ## Verification
 
-| input | expected |
-|---|---|
-| `cargo test -p greenlift --bin greenlift stranded` | passes, and the output names the new `Display` test |
-| `cargo test -p greenlift --test programme_stranded` | passes, SIGINT and SIGTERM cases included |
-| `grep -c '"interrupted"' crates/greenlift/src/cli/programme/stranded/repository.rs` | `0`: no bare literal and no compare |
-| `cargo clippy -p greenlift --all-targets` | no warning |
+| input | expected | observed |
+|---|---|---|
+| `cargo test -p greenlift --bin greenlift stranded` | passes, and the output names the new `Display` test | passed; lists `an_interrupted_fetch_is_its_own_end_and_is_run_again_as_git` and `a_failed_read_keeps_its_cause` |
+| `cargo test -p greenlift --test programme_stranded` | passes, SIGINT and SIGTERM cases included | 25 passed, SIGINT and SIGTERM included |
+| `grep -c '"interrupted"' crates/greenlift/src/cli/programme/stranded/repository.rs` | `0`: no bare literal and no compare | 0 |
+| `cargo clippy -p greenlift --all-targets` | no warning | clean with `-D warnings` |
 
 No release note: nothing a user sees changes.
+
+Mutation check: with `Interrupted` left out of the sweep,
+`a_fetch_that_outlasts_the_grace_leaves_no_lock` and
+`a_second_signal_during_the_grace_leaves_no_lock` failed.
+
+## Decision log
+
+- spicy-jar merged first (#1887); the branch was rebased on it before the edit.
+- Implemented by hand, not through a relais run: about 20 lines and two tests.
+
+## Implementation review
+
+- implementation-review: approve-with-changes; plan closed here (medium). Delta: same item only. 117k, 45 s.
+- backend: approve; Delta approve. 72k, 30 s.
+- lang:rust: approve-with-changes; exhaustive `without_exit` applied (low). Delta approve. 61k, 20 s.
 
 ## Full reviews (reference)
 
