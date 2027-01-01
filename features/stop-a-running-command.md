@@ -2,6 +2,7 @@
 id: stop-a-running-command
 code:
   - crates/greenlift-core/src/procs.rs:fn run_read_with_timeout(
+  - crates/greenlift-core/src/procs.rs:fn run_interruptible(
   - crates/greenlift-core/src/procs.rs:fn terminate_and_wait(
   - crates/greenlift-core/src/procs.rs:const CANCEL_GRACE
   - crates/greenlift-core/src/procs.rs:static READS
@@ -10,6 +11,9 @@ code:
   - crates/greenlift/src/cli/programme/launch/signals.rs:interrupt::reading()
   - crates/greenlift-programme/src/programme/load/git.rs:interrupt::reading()
   - crates/greenlift-programme/src/programme/load/fetch.rs:interrupt::reading()
+  - crates/greenlift-programme/src/programme/reap.rs:run_interruptible(
+  - crates/greenlift-programme/src/programme/repos/clone.rs:run_interruptible(
+  - crates/greenlift-programme/src/programme/reclaim/repository/git.rs:run_interruptible(
 ---
 # Stop a running command
 
@@ -22,24 +26,27 @@ code:
 
 ### second-stop-signal-during-a-git-read
 
-**Trigger.** The same signal comes again while a cancelled guarded read, or a git call of the programme load, has not ended yet.
-**Outcome.** It is killed at once (a read's whole process group, the load's fetch's `git` alone), and the command lives on to stop.
+**Trigger.** The same signal comes again while a cancelled guarded read, a git call of the programme load, or a guarded run of `reclaim` or `repos clone` (`quiet_git`, `git_fed`, every run of the probe runner) has not ended yet.
+**Outcome.** It is killed at once (the process group of a read or of a guarded run, the load's fetch's `git` alone), and the command lives on to stop.
 
 ### second-stop-signal-with-no-git-read
 
-**Trigger.** The same signal comes again while no guarded read or load git call is supervised and no launch is under way.
+**Trigger.** The same signal comes again while no guarded read, load git call or guarded run (`quiet_git`, `git_fed`, a probe runner's run) is supervised and no launch is under way.
 **Outcome.** The process ends by that signal.
 
 ## Rules
 
 - The first SIGINT or SIGTERM does not end a command that defers signals; a command that stops for it exits 130 (SIGINT) or 143 (SIGTERM).
-- A guarded read is a `git fetch` or `git ls-remote` that `reap`, or `stranded` while it acts on a branch, makes to be ended by a signal, `stranded`'s opening `git fetch`, a merge-line or forge client read (the drive's included), or a launch's catch-up call to the remote: its process group gets SIGTERM first, and what still runs 1 s later is killed, so a `git fetch` holding its ref locks can remove them before it ends. `stranded`'s board read and the commands its probes run themselves are not guarded reads; the forge client's reads during a probe are. The forge client's wait for a pull request's checks (`greengate ci wait`) is no guarded read either: it is killed at once.
+- A guarded read is a `git fetch` or `git ls-remote` that `reap`, or `stranded` while it acts on a branch, makes to be ended by a signal, `stranded`'s opening `git fetch`, a merge-line or forge client read (the drive's included), or a launch's catch-up call to the remote: its process group gets SIGTERM first, and what still runs 1 s later is killed, so a `git fetch` holding its ref locks can remove them before it ends. `stranded`'s board read and the commands its probes run themselves are not guarded reads (they are guarded runs, below); the forge client's reads during a probe are guarded reads. The forge client's wait for a pull request's checks (`greengate ci wait`) is no guarded read either: it is killed at once.
 - The programme load's fetch gets SIGTERM, sent to `git` alone, and is killed if it still runs 2 s later.
 - Every other child that watches the signal, the programme load's other `git` calls included, gets no SIGTERM and no grace: it is killed at once. So are a session probe and what runs in its process group; on Linux and macOS, what else runs in the probe's session gets SIGTERM, and what still runs 500 ms after the probe is stopped is killed.
 - A child that does not watch the signal is not ended by it.
+- A guarded run is one of these, which the first signal kills at once: `quiet_git` (`repos clone`'s clone, config and bundle put-back and `ls-remote`, and `reclaim`'s fetch and `ls-remote`), `git_fed` (`reclaim`'s `rev-list`, `cat-file` and `bundle create`), and every run of the probe runner (`RealProbes`: `reclaim`'s probes, `stranded`'s board read and probe commands, the drive intake's `branch_tips`). `reclaim`'s removals and tool cleaners are not guarded runs.
 - A second signal of the same kind during a guarded read kills the read's group without waiting out the 1 s.
 - A second signal of the same kind during a `git` call of the programme load does not end the process before that `git` is killed; the fetch's 2 s are cut short.
-- A second signal of the same kind with no guarded read or load `git` call supervised and no launch under way ends the process by that signal, even while another child runs.
+- A second signal of the same kind during a guarded run does not end the process before that child's process group is killed.
+- A survivor that holds the pipes of a killed load `git` call or guarded run can delay the exit by about 10 s (15 s when stdin was given), during which repeated signals of that kind are ignored.
+- A second signal of the same kind with no guarded read, load `git` call or guarded run supervised and no launch under way ends the process by that signal, even while another child runs.
 - From a launch's record to its session's start, a repeated signal does not end the process, guarded read or not.
 - One SIGINT and one SIGTERM are two first signals, not a repeat.
 - A signal the process inherited as ignored stays ignored.

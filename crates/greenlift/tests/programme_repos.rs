@@ -9,8 +9,10 @@ use std::process::{Command, Output};
 
 use greenlift_core::git::git_command;
 use greenlift_core::procs::LockFile;
-use greenlift_core::test_support::{short_temp_dir, TempDir};
+use greenlift_core::test_support::{shell_script, short_temp_dir, TempDir};
 use greenlift_programme::programme::repos::{Entry, Removed, Repos};
+
+mod pty;
 
 const BIN: &str = env!("CARGO_BIN_EXE_greenlift");
 const APPROVED: &str =
@@ -1133,4 +1135,82 @@ fn a_ticket_closed_during_the_wait_starts_nothing() {
     assert_eq!(code, 2, "{stdout}{stderr}");
     assert!(stderr.contains("t1: no open ticket"), "{stderr}");
     assert_no_session(&world, &stderr);
+}
+
+/// Types two Ctrl-C, 2 ms apart, at `command` while its `git` whose arguments
+/// match `stuck` hangs. 2 ms is under the wait's 20 ms pace, so most runs type
+/// the second one before the wait has killed that `git`. A run that misses
+/// that window may end by the signal, with no exit code.
+fn a_second_ctrl_c_leaves_no_git(world: &World, mut command: Command, stuck: &str) {
+    let real = std::env::split_paths(&std::env::var_os("PATH").expect("PATH"))
+        .map(|dir| dir.join("git"))
+        .find(|git| git.is_file())
+        .expect("git on PATH");
+    shell_script(&world.base.join("bin/git"), pty::STUCK_GIT);
+    command
+        .env("HOME", &world.base)
+        .env("REAL_GIT", real)
+        .env("FAKE_DIR", &world.base)
+        .env("FAKE_STUCK", stuck)
+        .stdout(std::fs::File::create(world.base.join("stdout")).expect("output"));
+    let (status, _, seen) = pty::second_ctrl_c(command, &world.base, |_, _| {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    });
+    if let Some(code) = status.code() {
+        assert_eq!(code, 130, "{status:?}: {seen:?}");
+    }
+}
+
+/// Stands in, on `PATH`, for what `reclaim --yes` would do to the machine
+/// running the test: each tool cleaner does nothing, and `find` answers for
+/// every entry of `/private/tmp` that it holds a `.git`, so none is removed.
+fn keep_off_the_machine(world: &World) {
+    let bin = world.base.join("bin");
+    for tool in ["brew", "cargo", "npm", "go", "uv", "pnpm"] {
+        shell_script(&bin.join(tool), "exit 0\n");
+    }
+    shell_script(&bin.join("find"), "echo \"$1\"\n");
+    std::fs::create_dir_all(world.base.join("tmp")).expect("dir");
+}
+
+/// `reclaim --yes` of `alpha`, idle long enough for `reclaim` to check whether
+/// it can go, stuck in its `git` whose arguments match `stuck`.
+fn a_second_ctrl_c_during_reclaim_leaves_no_git(tag: &str, stuck: &str) {
+    let world = World::new(tag);
+    let alpha = world.repository("alpha", &[]);
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3 * 24 * 60 * 60);
+    for name in ["logs/HEAD", "HEAD"] {
+        let file = std::fs::File::options()
+            .append(true)
+            .open(alpha.join(".git").join(name))
+            .expect("open");
+        file.set_modified(old).expect("age");
+    }
+    keep_off_the_machine(&world);
+    let mut command = world.command(&["reclaim", "--yes"]);
+    command
+        .env("GREENLIFT_DISK_FLOOR_GIB", "1000000")
+        .env("TMPDIR", world.base.join("tmp"));
+    a_second_ctrl_c_leaves_no_git(&world, command, stuck);
+}
+
+/// A probe of `reclaim`, run by its probe runner.
+#[test]
+fn a_second_ctrl_c_during_a_reclaim_probe_leaves_no_git() {
+    a_second_ctrl_c_during_reclaim_leaves_no_git("tty-probe", "*status --porcelain*");
+}
+
+/// A `git` of `reclaim` that reads its stdin.
+#[test]
+fn a_second_ctrl_c_during_reclaim_s_fed_git_leaves_no_git() {
+    a_second_ctrl_c_during_reclaim_leaves_no_git("tty-fed", "*rev-list --stdin*");
+}
+
+#[test]
+fn a_second_ctrl_c_during_a_clone_leaves_no_git() {
+    let world = World::new("tty-clone");
+    world.repository("alpha", &[]);
+    world.remove("alpha", &[]);
+    let command = world.command(&["repos", "clone", "alpha"]);
+    a_second_ctrl_c_leaves_no_git(&world, command, "*clone -q -- *");
 }

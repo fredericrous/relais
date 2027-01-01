@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use greenlift_core::procs::{run_with_timeout, Ended};
+use greenlift_core::procs::{run_interruptible, Ended};
 
 use super::{gates, Checkouts, KeptAside, Stay, PROBE_WALL};
 use crate::programme::reap;
@@ -110,13 +110,8 @@ impl Checkouts<'_> {
         let mut command = greenlift_core::git::git_command(path);
         command.arg("--git-dir=.git").args(args);
         let name = args.first().copied().unwrap_or_default();
-        let end = run_with_timeout(
-            command,
-            PROBE_WALL,
-            Some(input.into_bytes()),
-            Some(greenlift_core::procs::interrupt::flag()),
-        )
-        .map_err(|error| Stay::Unknown(format!("git {name}: {error}")))?;
+        let end = run_interruptible(command, PROBE_WALL, Some(input.into_bytes()))
+            .map_err(|error| Stay::Unknown(format!("git {name}: {error}")))?;
         match end.ended {
             Ended::Exited(0) => Ok(end.stdout),
             other => Err(Stay::Unknown(format!("git {name}: {}", other.describe()))),

@@ -1014,6 +1014,19 @@ pub fn run_with_timeout(
     .map(|(end, _polls)| end)
 }
 
+/// [`run_with_timeout`] cancelled by [`interrupt::flag`], for a `git` or a
+/// probe the signal ends at once. A second signal of the same kind is only
+/// recorded until the run ends, its pipe drain included: ending this process
+/// then would leave the child, in a group of its own, running.
+pub fn run_interruptible(
+    command: Command,
+    wall_timeout: Duration,
+    stdin_bytes: Option<Vec<u8>>,
+) -> Result<ProcessEnd, RunError> {
+    let _reading = interrupt::reading();
+    run_with_timeout(command, wall_timeout, stdin_bytes, Some(interrupt::flag()))
+}
+
 /// [`run_with_timeout`] for a command that only reads: a cancel asks its
 /// process group to end first (SIGTERM), so git removes its own lock files,
 /// and kills what is left [`CANCEL_GRACE`] later, or at once on a second

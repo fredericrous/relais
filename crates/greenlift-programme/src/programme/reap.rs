@@ -16,11 +16,12 @@
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use greenlift_core::procs::interrupt::Interrupt;
-use greenlift_core::procs::{interrupt, run_read_with_timeout, run_with_timeout, Ended};
+use greenlift_core::procs::{
+    interrupt, run_interruptible, run_read_with_timeout, run_with_timeout, Ended,
+};
 use serde_json::json;
 
 use super::say::say;
@@ -77,7 +78,7 @@ pub struct Real;
 
 impl Runner for Real {
     fn run(&self, program: &str, args: &[&str], cwd: &Path, wall: Duration) -> Result<Out, String> {
-        run_process((program, args), cwd, wall, None, None)
+        run_process((program, args), cwd, wall, Cancel::Never, None)
     }
 
     fn read(
@@ -96,7 +97,7 @@ pub struct RealProbes;
 
 impl Runner for RealProbes {
     fn run(&self, program: &str, args: &[&str], cwd: &Path, wall: Duration) -> Result<Out, String> {
-        run_process((program, args), cwd, wall, Some(interrupt::flag()), None)
+        run_process((program, args), cwd, wall, Cancel::OnSignal, None)
     }
 
     fn read(
@@ -119,15 +120,23 @@ impl RealProbes {
         wall: Duration,
         variable: (&str, &OsStr),
     ) -> Result<Out, String> {
-        run_process(command, cwd, wall, Some(interrupt::flag()), Some(variable))
+        run_process(command, cwd, wall, Cancel::OnSignal, Some(variable))
     }
+}
+
+/// Whether a deferred signal ends a [`run_process`] child.
+#[derive(Debug, Clone, Copy)]
+enum Cancel {
+    /// The child runs to its end, and no second signal is held back for it.
+    Never,
+    OnSignal,
 }
 
 fn run_process(
     (program, args): (&str, &[&str]),
     cwd: &Path,
     wall: Duration,
-    cancel: Option<&AtomicBool>,
+    cancel: Cancel,
     variable: Option<(&str, &OsStr)>,
 ) -> Result<Out, String> {
     let mut command = std::process::Command::new(program);
@@ -135,7 +144,11 @@ fn run_process(
     if let Some((key, value)) = variable {
         command.env(key, value);
     }
-    let end = run_with_timeout(command, wall, None, cancel).map_err(|e| e.to_string())?;
+    let end = match cancel {
+        Cancel::Never => run_with_timeout(command, wall, None, None),
+        Cancel::OnSignal => run_interruptible(command, wall, None),
+    }
+    .map_err(|e| e.to_string())?;
     match end.ended {
         Ended::Exited(code) => Ok(Out {
             code,

@@ -18,6 +18,10 @@ use greenlift_programme::programme::stranded::ledger::{Judged, Ledger};
 use greenlift_programme::programme::stranded::Class;
 use serde_json::Value;
 
+mod pty;
+
+use pty::{alive, GroupOnFailure, StuckGit, Transcript, STUCK_GIT};
+
 const BIN: &str = env!("CARGO_BIN_EXE_greenlift");
 
 const MAP: &str = "+++\nstatus = \"approved\"\napproved = \"2026-12-06\"\n+++\n# Demo\n\n## Destination\n\nShip it.\n\n## Notes\n\nNone.\n\n## Decisions so far\n\nNone.\n\n## Not yet specified\n\nNone.\n\n## Out of scope\n\nNone.\n";
@@ -4486,13 +4490,6 @@ fn hung_checkouts_cost_one_origin_wall_in_a_round_and_are_named() {
     }
 }
 
-/// Whether a process `pid`, or a member of the group it leads, still runs.
-fn alive(pid: i32) -> bool {
-    // SAFETY: `kill` with signal 0 takes plain integers, touches no memory
-    // and sends nothing.
-    unsafe { libc::kill(pid, 0) == 0 || libc::kill(-pid, 0) == 0 }
-}
-
 /// Which drive's `remote get-url origin` hangs.
 #[derive(Clone, Copy)]
 enum OriginRead {
@@ -4724,113 +4721,6 @@ sh -c 'echo $PPID > "$FAKE_DIR/hung"; exec sleep 30'
 exit 1
 "#;
 
-/// The master of a pseudo-terminal, and everything read from it.
-struct Transcript {
-    master: std::fs::File,
-    read: Vec<u8>,
-}
-
-impl Transcript {
-    fn new(master: std::os::fd::OwnedFd) -> Self {
-        use std::os::fd::AsRawFd;
-        // SAFETY: flag changes on a descriptor this value owns.
-        unsafe {
-            assert_ne!(
-                libc::fcntl(master.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC),
-                -1
-            );
-            let flags = libc::fcntl(master.as_raw_fd(), libc::F_GETFL);
-            assert_ne!(flags, -1);
-            assert_ne!(
-                libc::fcntl(master.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK),
-                -1
-            );
-        }
-        Self {
-            master: master.into(),
-            read: Vec::new(),
-        }
-    }
-
-    /// Reads what is there now, then returns all that was ever read.
-    fn drain(&mut self) -> String {
-        use std::io::{ErrorKind, Read};
-        let mut buffer = [0u8; 4096];
-        loop {
-            match self.master.read(&mut buffer) {
-                Ok(0) => break,
-                Ok(count) => self.read.extend_from_slice(&buffer[..count]),
-                // Nothing there now, or (EIO, Linux) the slave is closed.
-                Err(error)
-                    if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted)
-                        || error.raw_os_error() == Some(libc::EIO) =>
-                {
-                    break
-                }
-                Err(error) => panic!("read of the terminal: {error}"),
-            }
-        }
-        text(&self.read)
-    }
-
-    /// Drains until `done` answers, or panics with the transcript.
-    fn wait_for(&mut self, what: &str, limit: Duration, mut done: impl FnMut(&str) -> bool) {
-        let deadline = Instant::now() + limit;
-        loop {
-            let seen = self.drain();
-            if done(&seen) {
-                return;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "no {what} after {limit:?}: {seen:?}"
-            );
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    }
-
-    fn type_byte(&mut self, byte: u8) {
-        use std::io::Write;
-        if let Err(error) = self.master.write_all(&[byte]) {
-            panic!("typed {byte:#x}: {error}: {:?}", self.drain());
-        }
-    }
-}
-
-/// Kills the group a session leader leads when the test fails, so that no
-/// `git`, `ssh` or `sleep` of it is left.
-struct GroupOnFailure(i32);
-
-impl Drop for GroupOnFailure {
-    fn drop(&mut self) {
-        if std::thread::panicking() {
-            // SAFETY: `kill` takes plain integers and touches no memory.
-            unsafe { libc::kill(-self.0, libc::SIGKILL) };
-        }
-    }
-}
-
-/// A `git` whose command matching `$FAKE_STUCK` writes its pid to `hung` and
-/// stays, at most 60 s. It ignores SIGINT, and SIGHUP, which the drive, its
-/// session's leader, may bring on the group by exiting; it answers a SIGTERM
-/// only with the marker `asked`. So only a SIGKILL ends it.
-const STUCK_GIT: &str = r#"case "$*" in
-  $FAKE_STUCK)
-    if mkdir "$FAKE_DIR/taken" 2>/dev/null; then
-      trap '' HUP INT
-      trap ': > "$FAKE_DIR/asked"' TERM
-      echo $$ > "$FAKE_DIR/hung"
-      tries=0
-      while [ -d "$FAKE_DIR" ] && [ "$tries" -lt 600 ]; do
-        tries=$((tries + 1))
-        sleep 0.1
-      done
-      exit 1
-    fi ;;
-esac
-exec "$REAL_GIT" "$@"
-"#;
-
 /// A `git` whose command matching `$FAKE_STUCK` fails at once and leaves a
 /// child that holds its stderr, at most 30 s, its pid in `holder`.
 const LEAKING_GIT: &str = r#"case "$*" in
@@ -4846,18 +4736,6 @@ esac
 exec "$REAL_GIT" "$@"
 "#;
 
-/// Kills the stuck `git` when dropped, so a failed test leaves none behind.
-struct StuckGit(i32);
-
-impl Drop for StuckGit {
-    fn drop(&mut self) {
-        if alive(self.0) {
-            // SAFETY: `kill` takes plain integers and touches no memory.
-            unsafe { libc::kill(self.0, libc::SIGKILL) };
-        }
-    }
-}
-
 /// Types a Ctrl-C at a drive's terminal while its `git` matching `stuck` hangs
 /// under `script`, then, once `between` returns, a second one. The drive
 /// must end and leave that `git` dead.
@@ -4867,7 +4745,6 @@ fn a_second_ctrl_c_leaves_no_git(
     stuck: &str,
     between: impl FnOnce(&mut Transcript, &Path),
 ) -> (std::process::ExitStatus, Duration, String) {
-    use std::os::unix::process::CommandExt;
     let world = World::new(tag);
     let real = std::env::split_paths(&std::env::var_os("PATH").expect("PATH"))
         .map(|dir| dir.join("git"))
@@ -4875,62 +4752,14 @@ fn a_second_ctrl_c_leaves_no_git(
         .expect("git on PATH");
     shell_script(&world.bin_dir.join("git"), script);
 
-    let (master, slave) = greenlift_core::procs::open_test_pty();
-    let mut terminal = Transcript::new(master);
     let mut command = world.command(&["drive", "--all", "--root"]);
     command
         .arg(&world.root)
         .env("HOME", &world.root)
         .env("REAL_GIT", real)
         .env("FAKE_STUCK", stuck)
-        .stdin(Stdio::from(slave.try_clone().expect("dup")))
-        .stdout(std::fs::File::create(world.out.join("stdout")).expect("output"))
-        .stderr(Stdio::from(slave));
-    // SAFETY: `signal` is async-signal-safe.
-    unsafe {
-        command.pre_exec(|| {
-            libc::signal(libc::SIGINT, libc::SIG_DFL);
-            libc::signal(libc::SIGTERM, libc::SIG_DFL);
-            Ok(())
-        });
-    }
-    let mut command = greenlift_core::procs::take_terminal_on_spawn(command);
-    let mut drive = Held {
-        child: command.spawn().expect("greenlift runs"),
-        out: world.out.clone(),
-    };
-    let _group = GroupOnFailure(i32::try_from(drive.child.id()).expect("pid"));
-    drop(command); // the test's ends of the slave
-
-    let mut git_pid = None;
-    terminal.wait_for("hung git", Duration::from_secs(60), |_| {
-        git_pid = std::fs::read_to_string(world.out.join("hung"))
-            .ok()
-            .and_then(|pid| pid.strip_suffix('\n')?.parse::<i32>().ok());
-        git_pid.is_some()
-    });
-    let git_pid = git_pid.expect("waited for");
-    let _git = StuckGit(git_pid);
-    // Past the first polls of the wait, so it is at its slowest pace.
-    std::thread::sleep(Duration::from_millis(200));
-
-    terminal.type_byte(0x03);
-    between(&mut terminal, &world.out);
-    terminal.type_byte(0x03);
-    let repeated = Instant::now();
-
-    let mut status = None;
-    terminal.wait_for("exit of the drive", Duration::from_secs(10), |_| {
-        status = drive.child.try_wait().expect("wait");
-        status.is_some()
-    });
-    let status = status.expect("waited for");
-    let took = repeated.elapsed();
-    let seen = terminal.drain();
-    terminal.wait_for("end of the git", Duration::from_secs(5), |_| {
-        !alive(git_pid)
-    });
-    (status, took, seen)
+        .stdout(std::fs::File::create(world.out.join("stdout")).expect("output"));
+    pty::second_ctrl_c(command, &world.out, between)
 }
 
 /// The load's fetch, asked with SIGTERM by the first Ctrl-C and still running:
