@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/lush-monk-launch-lines-before-a-claim-release-survive-a-cl
 repos: [relais]
 adrs: []
@@ -79,7 +79,7 @@ are lost.
 
 ## Phases
 
-- [ ] Phase 1: in `crates/greenlift/src/cli/programme/`, replace every
+- [x] Phase 1: in `crates/greenlift/src/cli/programme/`, replace every
   `eprintln!` of `repos.rs`, `host_place.rs`, `capacity.rs`, `claim_cli.rs`,
   `take.rs`, `session.rs`, `launches.rs`, `launches/wait.rs`, `relaunch.rs` with `ctx::say`,
   and put `#[deny(clippy::print_stderr)]` on each of those `mod` declarations
@@ -107,6 +107,25 @@ are lost.
   open-stderr code and claim state).
 - `cargo clippy -p greenlift --all-targets -- -D warnings` passes, and fails
   with an `eprintln!` put back into `repos.rs`.
+
+## Outcome
+
+Observed on 2027-01-01:
+
+- `cargo test -p greenlift --test programme_launch closed`, old sources of
+  `crates/greenlift/src` with the new tests: 7 new tests failed, each with
+  `left: Some(101)`, 9 passed.
+- Same command, new sources: 16 passed.
+- `cargo clippy -p greenlift --all-targets -- -D warnings`: passed. With an
+  `eprintln!` put into `repos.rs`: exit 101, `use of eprintln!` at
+  `repos.rs:478`.
+- relais run `run-663f614de3d6d-1fc7`: accepted, its verification ran the
+  repository's `cargo test` gate.
+
+## Implementation review
+
+- implementation-review: approve-with-changes; results recorded, Phase 1 ticked, waivers name the limit (123k, 75 s).
+- backend, lang:rust: approve-with-changes, waiver comments fixed; unix: approve (281k, 305 s).
 
 ## Full reviews (reference)
 
