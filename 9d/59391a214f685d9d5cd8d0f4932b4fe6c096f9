@@ -1,0 +1,20 @@
+greengate-provenance-v1
+commit 9d59391a214f685d9d5cd8d0f4932b4fe6c096f9
+tree 1b1e051828b1317a051c40894a9698e8ac179c07
+canon d5918d37c943f56f4f64a369a0b5b29cb750424d
+patch 7048182542b790f7077120786b09266f12f8a137
+plan docs/plans/2027-01-01-lock-sweep-survives-third-signal.md f55a4f557b419739553d2dbf72528f8bb9596ed9fa70864b656d961fe1897213
+review reviewed 67bb09eb080ab7f52adb048717e1a0147164688daaa15a5019e17251ad6fab82
+code-review backend reviewed 67bb09eb080ab7f52adb048717e1a0147164688daaa15a5019e17251ad6fab82
+code-review lang:rust reviewed 67bb09eb080ab7f52adb048717e1a0147164688daaa15a5019e17251ad6fab82
+code-review unix reviewed 67bb09eb080ab7f52adb048717e1a0147164688daaa15a5019e17251ad6fab82
+code-review tui reviewed 67bb09eb080ab7f52adb048717e1a0147164688daaa15a5019e17251ad6fab82
+preview not-required
+producer greenbelay 6.40.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAr/y6V5W9wp/Uq6cbHibDFH0oRgXINBRarWF53uqqSw
+iSIvr3biUAMYlW33sKUb/g1w939U1gLQ7JECcd+x7qBQ==
+-----END SSH SIGNATURE-----
