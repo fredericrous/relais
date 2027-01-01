@@ -422,14 +422,16 @@ fn listed_lines(notes: &[String]) -> Vec<String> {
 /// Each line of each note under `head`, by the rule of `listed_lines`: a
 /// later line of a note keeps the whole head, so a line read alone still
 /// names its command. A head can carry a directory's name, so its control
-/// characters are escaped: a line break there would leave the rest bare.
+/// characters are escaped: a line break there would leave the rest bare. Each
+/// line's are escaped after the split: a note can quote a path or git's
+/// stderr, and an ESC there would reach the terminal.
 pub(super) fn headed_lines<S: AsRef<str>>(head: &str, notes: &[S]) -> Vec<String> {
     let head = escaped(head);
     notes
         .iter()
         .flat_map(|note| note.as_ref().split(['\n', '\r']))
         .filter(|line| !line.trim().is_empty())
-        .map(|line| format!("{head}{line}"))
+        .map(|line| format!("{head}{}", escaped(line)))
         .collect()
 }
 
@@ -475,6 +477,29 @@ mod listed_tests {
                 [format!("{shown}x"), format!("{shown}y")]
             );
         }
+    }
+
+    #[test]
+    fn control_characters_of_a_note_line_are_escaped() {
+        let notes = ["p\u{1b}[2J\nq\tr\r\u{7}s".to_string()];
+        let shown = [r"p\u{1b}[2J", r"q\tr", r"\u{7}s"];
+        assert_eq!(
+            headed_lines("reap a: ", &notes),
+            shown.map(|line| format!("reap a: {line}"))
+        );
+        assert_eq!(
+            listed_lines(&notes),
+            shown.map(|line| format!("greenlift: {line}"))
+        );
+    }
+
+    #[test]
+    fn a_note_without_control_characters_is_kept_as_is() {
+        let note = r"é\n \u{1b} b";
+        assert_eq!(
+            headed_lines("reap a: ", &[note]),
+            [format!("reap a: {note}")]
+        );
     }
 
     #[test]
