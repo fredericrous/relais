@@ -86,4 +86,10 @@ Held on 2027-01-01, not merged. The relais run `run-6640300493aa4-ac8c` ended `b
 
 Left to do: the ticket's Resolution, PR and merge.
 
+## Implementation review
+
+- implementation-review: approve-with-changes, then Delta the same, 4 fixed; 97k 80 s, 42k 100 s.
+- deliberate: Behaviour keeps "2 s" (Decision log has the change); the timing run's exit status is unread: the binary's signal disposition is the same on an error path.
+- backend: approve-with-changes, then approve; lang:python the same; unix approve. All findings fixed.
+
 <!-- panel: repos=relais adds= reviewers=backend,lang:python,tui,unix body-sha=198183b77839 -->
