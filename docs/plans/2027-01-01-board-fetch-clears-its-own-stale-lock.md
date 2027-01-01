@@ -38,8 +38,8 @@ board fetch ends without git's own cleanup (grace out | 2nd signal | wall)
    removes nothing of git's own then. It starts 2 s before the fetch (file
    times trail the clock), resolves the git directory first, also clears `packed-refs.new`, does not follow
    symlinks and says every lock it could not remove. The search and the removal each
-   get 5 s (`SWEEP_WALL`), so a stalled filesystem holds the pass 10 s at most; the
-   limits are untested, and what stays after them is said.
+   get 5 s (`SWEEP_WALL`), so no new filesystem call starts after 10 s (one that blocks is not cut
+   short); the limits are untested, and what stays after them is said.
 2. `crates/greenlift/src/cli/programme/stranded/repository/tests.rs`: a unit
    test for the wall: a fake `git` takes a ref lock and ignores SIGTERM; with a
    3 s wall `fetch_board` times out and the lock is gone.

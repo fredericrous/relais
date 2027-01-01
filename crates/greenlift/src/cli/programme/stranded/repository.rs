@@ -155,7 +155,8 @@ fn output(
 const CLOCK_SLACK: Duration = Duration::from_secs(2);
 
 /// How long each of the search for a stopped fetch's locks and their removal
-/// may take, so a stalled filesystem does not hold the pass.
+/// may take; the limit is checked between filesystem calls and does not cut
+/// short one that blocks.
 const SWEEP_WALL: Duration = Duration::from_secs(5);
 
 /// The board's fetch. When it ended without git's own exit (a signal's kill,
