@@ -431,7 +431,11 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   [sparse-daisy](sparse-daisy-a-takeover-whose-session-dies-at-once-on-the-pri.md)
   (closed, greenlift PR #1828; on the deployed primary a takeover whose session
   dies at once is salvaged from its branch by the next pass, once; its leftovers:
-  [mighty-elder](mighty-elder-a-drive-dry-run-says-held-on-the-primary-for-a-t.md) and
+  [mighty-elder](mighty-elder-a-drive-dry-run-says-held-on-the-primary-for-a-t.md)
+  (closed, greenlift PR #1875; a dry run reads an ended session's hold as given
+  back, as the real pass does; its leftovers:
+  [lavish-cactus](lavish-cactus-a-dry-run-on-the-deployed-primary-says-would-lau.md) and
+  [tender-beam](tender-beam-the-dry-run-salvage-test-asserts-the-claim-of-t1.md)) and
   [dapper-bell](dapper-bell-a-takeover-with-no-pushed-branch-whose-session-d.md)
   (closed, greenlift PR #1859; with no pushed branch the next pass releases the
   claim and starts a judgement run, held after 3 failed runs; its leftovers:
@@ -694,3 +698,4 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
 
 2027-01-01: folded chalky-lodge (greenlift PR #1865, merged as eed99a6fd3; the ticket on origin/main reads closed). Every `stranded:` line that names a repository, branch or slug, and the `reap` prints that bypassed `headed_lines`, now escape the control characters of the name; a `next:` command that escaping changed ends with `# escaped, not runnable as pasted`. Filed from its leftovers, afk: [plucky-jar](plucky-jar-reap-path-prints-escape-control-characters.md) (the two path prints, "could not clear the attempt" and "could not delete", still print the raw path). Nothing in Not yet specified or Out of scope changed.
 
+2027-01-01: folded mighty-elder (greenlift PR #1875, merged as 639ec7c574; the ticket on origin/main reads closed). A dry run clears an ended session's hold from its own in-memory row, releases nothing, and so says `would launch` where the real pass starts the ticket. Its session ended held because `run-663f5f5c46f0a-27eb` was blocked by a load-sensitive viewer test the change does not touch; the work was complete and the push gate green, so the held event's run merged it. Filed from its leftovers, afk: [lavish-cactus](lavish-cactus-a-dry-run-on-the-deployed-primary-says-would-lau.md) (the dry run on the deployed primary), [tender-beam](tender-beam-the-dry-run-salvage-test-asserts-the-claim-of-t1.md) (the test's claim check names `t1`) and follow-ups [twin-peach](../follow-ups/twin-peach-the-tailrows-2000-character-plugin-test-times-ou.md) (the `tailRows` test times out under load). Already open: dainty-foal, cheery-mouse and eerie-magpie in follow-ups. Out of scope is unchanged.

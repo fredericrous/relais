@@ -13,6 +13,9 @@ repos = ["relais"]
 limit. The `greenspotter-size` gate warns on both. Should `read_launches` be
 split and `launch.rs` cut below the limit, with behaviour unchanged?
 
+Measured again on 2027-01-01 by fleet-orchestrator's mighty-elder:
+`read_launches` is 144 lines.
+
 ## Look at
 
 - `crates/relais/src/cli/programme/launch.rs`: run `greenspotter-size` on it
