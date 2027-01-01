@@ -573,6 +573,8 @@ continued on the existing `prog/` branches.
 
 2026-12-31: filed pale-ladder from decisions f493 (`afk`): 14 keys that greencrag's P6 surface list marks `| unmapped:` at relais `f51297b7c8` need Scenarios. Nothing in Not yet specified or Out of scope changed.
 
+2027-01-01: folded sage-lion (PR #1870, merged; the ticket on origin/main reads closed). After the build reuse, 51% of `cli-probe` runs hold their slot under 30 s, against 0.3% before; the median fell from 219 s to 30 s. Filed normal-boot (record why each `cli-probe` run built cold, and count the causes behind the 49% of runs of 30 s or more, `afk`). Nothing in Not yet specified or Out of scope changed.
+
 ## Not yet specified
 
 None.
