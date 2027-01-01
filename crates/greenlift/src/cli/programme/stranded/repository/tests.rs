@@ -317,6 +317,7 @@ fn lines_that_print_alike_are_told_apart() {
     assert_eq!(lines(&said), ["a\nb", "a\\nb"]);
 }
 
+#[cfg(unix)]
 #[test]
 fn a_fetch_past_its_wall_leaves_no_ref_lock() {
     use std::os::unix::fs::PermissionsExt;

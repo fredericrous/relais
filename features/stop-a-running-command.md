@@ -14,6 +14,7 @@ code:
   - crates/greenlift-programme/src/programme/reap.rs:run_interruptible(
   - crates/greenlift-programme/src/programme/repos/clone.rs:run_interruptible(
   - crates/greenlift-programme/src/programme/reclaim/repository/git.rs:run_interruptible(
+  - crates/greenlift/src/cli/programme/stranded/repository.rs:fn fetch_board(
 ---
 # Stop a running command
 
