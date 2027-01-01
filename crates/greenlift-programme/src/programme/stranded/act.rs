@@ -153,7 +153,7 @@ impl Actor<'_> {
     fn read_out(&self, args: &[&str], read: Result<Out, ReadFailure>) -> Result<String, Halt> {
         let out = read.map_err(|failure| match failure {
             ReadFailure::Interrupted => Halt::Interrupted,
-            ReadFailure::Failed(cause) => {
+            ReadFailure::Failed(cause) | ReadFailure::Unstarted(cause) => {
                 let command = args.first().copied().unwrap_or("");
                 Halt::Failed(plain(&format!("git {command}: {cause}")))
             }

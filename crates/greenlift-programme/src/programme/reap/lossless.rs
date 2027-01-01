@@ -633,7 +633,7 @@ pub fn lossless(request: &Request<'_>, runner: &dyn Runner) -> Reaped {
                 reaped.entries = keep_all(|_| Verdict::Deferred, "");
                 return reaped;
             }
-            Err(ReadFailure::Failed(cause)) => {
+            Err(ReadFailure::Failed(cause) | ReadFailure::Unstarted(cause)) => {
                 // The wording `git` gives its own failures.
                 let cause = format!("git fetch: {cause}");
                 reaped.entries = keep_all(Verdict::Unknown, &format!("fetch failed: {cause}"));

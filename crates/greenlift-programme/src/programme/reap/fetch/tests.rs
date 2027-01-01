@@ -227,7 +227,7 @@ fn a_fetch_that_cannot_start_sweeps_nothing() {
         &AtomicBool::new(false),
         &|| None,
     );
-    assert!(matches!(fetched, Err(ReadFailure::Failed(_))));
+    assert!(matches!(fetched, Err(ReadFailure::Unstarted(_))));
     assert!(world.lock(), "a lock no fetch of ours took stays");
     assert!(said.is_empty(), "{said:?}");
 }

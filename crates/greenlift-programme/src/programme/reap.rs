@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use greenlift_core::procs::interrupt::Interrupt;
 use greenlift_core::procs::{
-    interrupt, run_interruptible, run_read_with_timeout, run_with_timeout, Ended,
+    interrupt, run_interruptible, run_read_with_timeout, run_with_timeout, Ended, RunError,
 };
 use serde_json::json;
 
@@ -48,9 +48,23 @@ pub struct Out {
 pub enum ReadFailure {
     /// A deferred signal ended it: nothing is known and nothing failed.
     Interrupted,
-    /// A spawn or wait failure, lost output, a timeout, or a death by a
-    /// signal nobody deferred.
+    /// The process could not be spawned: it did nothing.
+    Unstarted(String),
+    /// A wait failure, lost output, a timeout, or a death by a signal nobody
+    /// deferred.
     Failed(String),
+}
+
+impl From<RunError> for ReadFailure {
+    fn from(error: RunError) -> Self {
+        let cause = error.to_string();
+        match error {
+            RunError::Spawn(_) => Self::Unstarted(cause),
+            RunError::Wait(_) | RunError::ReaderPanicked(_) | RunError::PromptWrite(_) => {
+                Self::Failed(cause)
+            }
+        }
+    }
 }
 
 /// Runs one external command with a wall timeout; `Err` is a spawn or wait
@@ -185,8 +199,7 @@ fn read_process(
 ) -> Result<Out, ReadFailure> {
     let mut command = std::process::Command::new(program);
     command.args(args).current_dir(cwd);
-    let end = run_read_with_timeout(command, wall, interrupt::flag())
-        .map_err(|e| ReadFailure::Failed(e.to_string()))?;
+    let end = run_read_with_timeout(command, wall, interrupt::flag())?;
     let code = read_code(end.ended, interrupt::pending())?;
     Ok(Out {
         code,
@@ -596,7 +609,7 @@ pub fn reap(request: &Request<'_>, runner: &dyn Runner) -> Reaped {
             reaped.entries = kept_all(&mine, |_| Verdict::Deferred, "");
             return reaped;
         }
-        Ok(_) | Err(ReadFailure::Failed(_)) => {
+        Ok(_) | Err(ReadFailure::Failed(_) | ReadFailure::Unstarted(_)) => {
             reaped.entries = kept_all(&mine, Verdict::Unknown, "fetch failed");
             return reaped;
         }
@@ -849,7 +862,8 @@ mod tests {
         let run = Real.run(missing, &[], &cwd, wall).err().expect("no run");
         assert!(run.starts_with("spawn: "), "{run}");
         match Real.read(missing, &[], &cwd, wall).err().expect("no read") {
-            ReadFailure::Failed(why) => assert!(why.starts_with("spawn: "), "{why}"),
+            ReadFailure::Unstarted(why) => assert!(why.starts_with("spawn: "), "{why}"),
+            ReadFailure::Failed(why) => panic!("nothing was spawned: {why}"),
             ReadFailure::Interrupted => panic!("no signal was sent"),
         }
     }

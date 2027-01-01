@@ -1,0 +1,1 @@
+`greenlift programme stranded` removes no lock when its board fetch could not be spawned: it locked nothing, so the fresh locks there are another git's. A `--dry-run` pass fetches with `--no-prune --no-auto-maintenance`, so it leaves `packed-refs.lock` and `packed-refs.new` alone after a stopped fetch, and the `next:` line of a failed fetch now carries the fetch's own arguments.

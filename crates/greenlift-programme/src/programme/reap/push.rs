@@ -189,7 +189,7 @@ fn land(
                 Ok(out) if out.code == 0 => {
                     out.stdout.split_whitespace().next().map(str::to_string)
                 }
-                Ok(_) | Err(ReadFailure::Failed(_)) => None,
+                Ok(_) | Err(ReadFailure::Failed(_) | ReadFailure::Unstarted(_)) => None,
             };
             if on_origin.as_deref() == Some(head.as_str()) {
                 clear_marker(marker_dir, slug, id);
