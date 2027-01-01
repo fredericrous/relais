@@ -849,7 +849,7 @@ fn two_unread_launch_records_are_two_lines_with_one_head_each() {
 #[test]
 fn capacity_writes_stderr_only_through_the_head_functions() {
     let source = include_str!("../src/cli/programme/capacity.rs");
-    for raw in ["eprintln!", "eprint!", "stderr()"] {
+    for raw in ["eprintln!", "eprint!", "stderr()", " say("] {
         assert!(!source.contains(raw), "capacity.rs holds {raw}");
     }
 }

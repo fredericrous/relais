@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -23,18 +23,12 @@ The drive's own stderr sites now head every line through `cli/programme/drive/pa
 
 A test through the binary with a multi-line text from each helper reads the printed lines: every one starts with `greenlift: `, or the ticket shows by test that the text is one line on that path.
 
-## Handoff
+## Resolution
 
-2026-12-31, held. relais run `run-663e18f57f1b1-6ddb` ended
-`budget_exhausted`: its 855 s of work left too little wall time, and the
-4007 s of verification was spent mostly queued for a host slot. Its candidate
-is committed on this branch.
+gist: every stderr line of `programme/capacity.rs`, `warn_unreadable_want` included, carries the `greenlift: ` head, also when its text spans lines
 
-Checked by hand on that candidate, all passing: `cargo fmt --all --check`;
-`cargo test -p greenlift` for `--test programme_capacity` (34),
-`--test programme_drive` (122) and `--bin greenlift -- programme::` (531);
-`cargo clippy -p greenlift --all-targets -- -D warnings`.
+Plan `docs/plans/2026-12-30-capacity-stderr-lines-prefixed.md`.
+`capacity.rs` prints only through the drive's head functions in `crates/greenlift/src/cli/programme/drive/pass.rs`, which keep the closed-stderr-safe `say`; a text whose later lines already hold the head gets it once.
+Tests through the binary, for `programme capacity` and for a drive pass, feed a `machine.toml` that does not parse and an unreadable want record under a path holding a newline: every printed line is headed.
 
-Not done: the full `cargo test`, `make lint-windows`, implementation-review and
-the declared profiles (backend, lang:rust, unix), the Resolution, the PR and
-the merge. Next: continue at worktree-task F2 in this branch's worktree.
+Not covered: `crates/greenlift/src/cli/programme/host_place.rs` prints the same `machine.toml` warning with its later lines bare during a ticket launch.
