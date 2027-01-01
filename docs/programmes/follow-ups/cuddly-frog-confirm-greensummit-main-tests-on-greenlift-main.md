@@ -26,3 +26,7 @@ ticket names the failing job and its sha.
 
 Also reused by the fleet-orchestrator still-chalk fold (2027-01-01): confirm the
 `main-tests` run on 7758d28059 (greenlift PR #1869) the same way.
+
+Also reused by the fleet-orchestrator bright-fiord fold (2027-01-01): confirm the
+`main-tests` run on b81dcb12c4 (greenlift PR #1883, CI run 53102284337, still in
+progress at the fold) the same way.
