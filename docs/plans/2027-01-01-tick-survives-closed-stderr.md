@@ -133,6 +133,36 @@ every line is unchanged, byte for byte.
 - The existing suites `programme_drive`, `programme_watch` and
   `programme_claims` pass: lines with stderr open are unchanged.
 
+## Observed
+
+2027-01-01, by hand on the committed sources:
+
+- The two tick tests pass. They fail with 101 when every converted source is
+  reverted, the rotation test with only `spawn.rs` reverted, the budget test
+  with only the `daily_warnings` line of `orchestrator.rs` reverted.
+- Clippy passes for both crates, all targets, and fails on `print_stderr` with
+  an `eprintln!` put back in `orchestrator.rs`. `drive/tick.rs` was not tried.
+- `drive --all --dry-run --json` over a due removed repository writes
+  `would clone alpha` and one newline on stderr, no blank line, and keeps it
+  off stdout (`programme_repos.rs`, a file the phase did not name).
+- In full: `programme_drive` 139, `programme_watch` 39, `programme_claims` 58,
+  `programme_repos` 37 and `programme_stranded` 23 tests pass.
+
+## Handoff
+
+2027-01-01, held after Phase 1's code:
+
+- Held because relais run `run-663fb76bfa7b2-178ef` ended `budget_exhausted`
+  (wall clock, in its `plugin-test` gate); a run that does not end accepted
+  holds the ticket. Its candidate was applied by hand, with one change: the
+  `OutOfFiles` summary in `check.rs` is never dropped for a missing newline.
+- Not done: the `plugin-test` gate has no verdict, the implementation review
+  and the backend, lang:rust and unix profiles have not run, and the ticket has
+  no Resolution.
+- Next: rebase on main, run worktree-task F4b, write the Resolution with
+  `status = "closed"` and the lines left to bright-fiord (Non-goals), tick the
+  phase, set `status: done`, land and merge.
+
 ## Full reviews (reference)
 
 - backend (sonnet): round 1 approve-with-changes (3 findings, applied; 96k, 157 s); round 2 approve-with-changes (1 low, carried: also remove `stranded.pid` before each run of the second test; 34k, 31 s).
