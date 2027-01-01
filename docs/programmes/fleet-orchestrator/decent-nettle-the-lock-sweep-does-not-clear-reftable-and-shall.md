@@ -21,13 +21,17 @@ Either the sweep clears reftable and `shallow.lock` files modified since the fet
 
 ## Handoff
 
-2027-01-01: held. The change is implemented and committed on this branch; no PR.
-Relais run `run-66406dd718005-eeb9` ended `blocked (baseline_unrunnable)`: its
-`cargo-test` check failed one timing test under load
+2027-01-01: held. The change is implemented, reviewed and pushed on this
+branch; no PR is open and the ticket is not closed.
+
+Relais run `run-66406dd718005-eeb9` ended `blocked (baseline_unrunnable)`: on
+the candidate, `cargo-test` failed one timing test under load
 (`programme_graph_tty::closing_the_terminal_ends_the_viewer_within_a_second`,
 untouched by the change), and the same check on the base hit the 1800 s limit.
-Passed by hand afterwards: fmt, clippy, the stranded unit tests (the two new
-ones fail without the fix), `programme_stranded`, `it`, `programme_graph_tty`.
+A run that ends unaccepted holds the ticket.
 
-Left: the plan's real-git check, the implementation review, the PR and merge,
-and the Resolution.
+Passed by hand afterwards: fmt, clippy, the stranded unit tests,
+`programme_stranded`, `it`, `programme_graph_tty`, and the plan's real-git
+check. Implementation review and the three profiles approve.
+
+Left: rebase, PR, merge, and the Resolution.
