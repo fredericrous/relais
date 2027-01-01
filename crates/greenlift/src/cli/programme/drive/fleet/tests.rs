@@ -2513,6 +2513,82 @@ fn a_release_under_a_task_scope_clears_the_passs_hold() {
     assert_eq!(hold.holder, Principal::task("scope-1"));
 }
 
+/// A node whose commands are recorded and run as the node runs them.
+struct Recorded<'a> {
+    node: &'a Node,
+    made: RefCell<Vec<Vec<String>>>,
+}
+
+impl Greenlift for Recorded<'_> {
+    fn run(&self, args: &[String]) -> std::io::Result<Ran> {
+        self.made.borrow_mut().push(args.to_vec());
+        self.node.run(args)
+    }
+}
+
+/// The real pass gives an ended session's hold back and starts the salvaged
+/// ticket: a dry run says the same, and writes nothing.
+#[test]
+fn a_dry_run_starts_a_salvaged_ticket_whose_ended_session_holds_it() {
+    let fake = FakeState::new();
+    let mac = Node::new(&fake, "mac", HostKind::Mac, &["t1"]);
+    assert_eq!(mac.claim("t1", "s1").code, 0);
+    mac.sessions
+        .borrow_mut()
+        .push(("t1".to_string(), "s1".to_string(), true));
+    let mut fleet = mac.fleet();
+    fleet.setup.dry_run = true;
+    let recorded = Recorded {
+        node: &mac,
+        made: RefCell::new(Vec::new()),
+    };
+
+    let (lines, summary, events_written) = mac.scene.pass(&fleet, &recorded, &["t1"], |pass| {
+        pass.parked = vec![RefHead {
+            ticket: "t1".into(),
+            tip: "abc".into(),
+            committed_unix: 1,
+            merged: false,
+        }];
+        assert!(mac.prepare_and_start(pass).is_empty());
+        (
+            pass.report.lines.clone(),
+            pass.report.summary(),
+            pass.store_path.exists(),
+        )
+    });
+
+    assert!(
+        lines.iter().any(|line| line.starts_with("salvage t1:")),
+        "{lines:?}"
+    );
+    assert!(
+        lines.iter().any(|line| line.starts_with("would launch t1")),
+        "{lines:?}"
+    );
+    assert!(!summary.contains("held on the primary"), "{summary}");
+    assert!(
+        !lines
+            .iter()
+            .any(|line| line.contains("held on the primary")),
+        "{lines:?}"
+    );
+    let made = recorded.made.borrow();
+    assert!(
+        !made.iter().any(|args| args[1] == "release"),
+        "no release: {made:?}"
+    );
+    let hold = mac.scene.row("t1").and_then(|row| row.hold).expect("held");
+    assert_eq!(hold.holder, Principal::operator("s1"));
+    let claims = mac
+        .scene
+        .store
+        .holds(&mac.scene.programme.key, now_unix())
+        .expect("holds");
+    assert!(!claims.is_empty(), "the claim file of s1 remains");
+    assert!(!events_written, "no events.json");
+}
+
 /// A walk of the Mac's map over the frontier alone, with its first ticket
 /// bumped: the summary, and what the bump says it waits for.
 fn walked_summary(mac: &Node, tickets: &[&str]) -> (String, Vec<String>) {

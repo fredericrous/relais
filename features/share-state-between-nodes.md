@@ -107,6 +107,7 @@ code:
 - A release leaves a hold that its own session claimed again while the release ran, and answers that the lease was lost.
 - A drive pass whose release of an ended session failed keeps the ticket as held, says so, and tries again at the next pass, without extending a live hold.
 - A dry run names the takeover it would make and the report it would refuse, and does neither.
+- A dry run reads an ended session's hold as the real pass would give it back, and leaves the hold on the primary.
 - When the node's own write is refused after a shared grant, one attempt is made to give the shared hold back.
 - A failed give-back is reported beside the local answer and never replaces it.
 - Under a task grant every hold is the task's, and no give-back above releases a ticket hold: the launcher or the TTL ends it.
