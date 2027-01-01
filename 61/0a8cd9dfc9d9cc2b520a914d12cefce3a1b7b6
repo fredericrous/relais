@@ -1,0 +1,16 @@
+greengate-provenance-v1
+commit 610a8cd9dfc9d9cc2b520a914d12cefce3a1b7b6
+tree d0ec117a67334e08937e0d3ecd2ed92791189767
+canon 6dfac3c7175fae48328a275223a03856b17dd13f
+patch e0855417ea319e37ce016f7e01a3d2e6a482fb9e
+plan docs/plans/2027-01-01-second-signal-ends-output-drain.md 4a8399bc8142bc5d7c38fd6c40c9e0795c48edccf046a960729531a3aba807ed
+review by-patch ad32dea5379ec843bad35534bf2cd160d57258e2d829b853077417253e98fb9a
+preview not-required
+producer greenbelay 6.40.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABASI8tHtpBMzJU3YJnOUNMT/Lt56YH8lbPMfbG4XOwBz
+hzlMSMdaFh5Q3q+3wX0YPafurkrab4q74Az84/eMP8BQ==
+-----END SSH SIGNATURE-----
