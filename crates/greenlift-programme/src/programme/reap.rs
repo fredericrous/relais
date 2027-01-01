@@ -731,7 +731,6 @@ fn remove(request: &Request<'_>, runner: &dyn Runner, wt: &Worktree, bytes: u64)
     remove_recorded(&who, runner, wt, bytes)
 }
 
-#[deny(clippy::print_stderr)]
 pub(crate) fn remove_recorded(
     request: &Removal<'_>,
     runner: &dyn Runner,
@@ -1412,7 +1411,7 @@ mod tests {
     #[test]
     fn a_line_written_here_loads_in_sweep_py() {
         let Some(script) = super::super::sweep_spawn::script() else {
-            eprintln!("not run: HOME is not set");
+            say(format_args!("not run: HOME is not set"));
             return;
         };
         if !script.is_file()
@@ -1421,7 +1420,10 @@ mod tests {
                 .output()
                 .is_err()
         {
-            eprintln!("not run: python3 or {} is absent", script.display());
+            say(format_args!(
+                "not run: python3 or {} is absent",
+                script.display()
+            ));
             return;
         }
         let fixture = world("sweeppy");

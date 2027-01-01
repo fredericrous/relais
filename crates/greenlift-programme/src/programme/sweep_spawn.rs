@@ -14,6 +14,8 @@ use std::time::Duration;
 
 use greenlift_core::fsutil::write_atomic_with_mode;
 
+use super::say::say;
+
 /// How often a sweep is due.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Cadence {
@@ -109,7 +111,10 @@ fn write_stamp(state_dir: &Path, stamp: &Path, now: i64) {
     let written = super::orchestrator::ensure_dir(state_dir)
         .and_then(|_| write_atomic_with_mode(stamp, &now.to_string(), Some(0o600)));
     if let Err(cause) = written {
-        eprintln!("greenlift: could not write {}: {cause}", stamp.display());
+        say(format_args!(
+            "greenlift: could not write {}: {cause}",
+            stamp.display()
+        ));
     }
 }
 
@@ -188,16 +193,14 @@ pub(crate) fn record_pid(pid_file: &Path, pid: u32) {
             if let Err(cause) =
                 write_atomic_with_mode(pid_file, &format!("{pid} {start}"), Some(0o600))
             {
-                eprintln!(
+                say(format_args!(
                     "greenlift: could not write {name}: {cause}; pid {pid} will not count as running"
-                );
+                ));
             }
         }
-        None => {
-            eprintln!(
-                "greenlift: could not read the start time of pid {pid}; {name} is not written"
-            )
-        }
+        None => say(format_args!(
+            "greenlift: could not read the start time of pid {pid}; {name} is not written"
+        )),
     }
 }
 

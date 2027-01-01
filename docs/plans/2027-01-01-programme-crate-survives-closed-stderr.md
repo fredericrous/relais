@@ -51,7 +51,7 @@ crate's own `eprintln!` calls can still end it with 101 (see Non-goals).
 
 ## Phases
 
-- [ ] Phase 1: in `crates/greenlift-programme/src/programme/`, print through
+- [x] Phase 1: in `crates/greenlift-programme/src/programme/`, print through
   `say::say` at every `eprintln!`: `disk_floor.rs` (3), `main_ci.rs` (1),
   `outage.rs` (1), `reap.rs` (2, in a test), `reap/give_back.rs` (1),
   `stranded/spawn.rs` (1), `sweep_spawn.rs` (3), `watch/resume.rs` (1). Put
@@ -88,6 +88,20 @@ the gate lints test targets.
 - 2027-01-01: `stranded/spawn.rs` is converted here although shy-walrus also
   names it: a crate-wide deny cannot land with it left. decided-by: agent
   (ADR-0080).
+
+## Outcome
+
+Observed on 2027-01-01, rebased on 9738cb1f2a:
+
+- `cargo test -p greenlift --test programme_drive closed_stderr`, new test on
+  the old sources: failed, `left: Some(101)`, `right: Some(0)`, with both
+  warnings shown. On the new sources: 5 passed.
+- `cargo clippy -p greenlift-programme --all-targets -- -D warnings`: passed.
+  With an `eprintln!` put into `outage.rs`: refused at `outage.rs:194`.
+- The `grep` finds only the comments of `lib.rs` and `say.rs`.
+- relais run `run-663f8d896ccb4-e539`: `budget_exhausted`. fmt, clippy and the
+  cycle checks passed; the `cargo test` gate reached its 30 min limit on a busy
+  host with no failed test, and its retry was cut by the run's wall clock.
 
 ## Full reviews (reference)
 

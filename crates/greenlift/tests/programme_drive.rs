@@ -6808,6 +6808,47 @@ fn a_tick_that_notes_a_reclaim_exits_the_same_with_a_closed_stderr() {
     assert_eq!(closed.status.code(), open.status.code(), "{said}");
 }
 
+/// The warnings of the `greenlift-programme` crate on the tick's path: with
+/// the reader of stderr gone the tick exits and reports as with it open. The
+/// stubs are those of the reclaim test above, for a host low on disk.
+#[test]
+fn a_tick_that_warns_from_the_programme_crate_exits_the_same_with_a_closed_stderr() {
+    let world = World::new("programme-warn-epipe");
+    world.script("find", "exit 1\n");
+    world.script("pgrep", "exit 0\n");
+    world.script("lsof", "exit 1\n");
+    world.script("greenbelay", "exit 1\n");
+    let dir = world.state.join("orchestrator");
+    std::fs::create_dir_all(&dir).expect("state");
+    std::fs::write(dir.join("stop.json"), "stop").expect("stop");
+    // Directories where files go: the stamp cannot be written, and the
+    // episode a free disk closes cannot be removed.
+    std::fs::create_dir(dir.join("sweep.stamp")).expect("stamp");
+    std::fs::create_dir(dir.join("disk-low.json")).expect("episode");
+    let root = world.root.to_str().expect("utf8");
+    let command = || {
+        let mut command = world.command(&["tick", "--root", root, "--quiet"]);
+        command
+            .env("HOME", world.root.join("no-home"))
+            .env("GREENLIFT_SWEEP_SCRIPT", world.root.join("no-sweep.py"))
+            // The episode closes only with floor plus margin free: 2 GiB.
+            .env("GREENLIFT_DISK_FLOOR_GIB", "1");
+        command
+    };
+    // The first run does what only happens once: compare the ones after it.
+    command().output().expect("greenlift runs");
+    let open = command().output().expect("greenlift runs");
+    let said = text(&open.stderr);
+    assert!(said.contains("greenlift: could not write "), "{said}");
+    assert!(said.contains("greenlift: could not remove "), "{said}");
+    let closed = command()
+        .stderr(closed_pipe())
+        .output()
+        .expect("greenlift runs");
+    assert_eq!(closed.status.code(), open.status.code(), "{said}");
+    assert_eq!(text(&closed.stdout), text(&open.stdout), "{said}");
+}
+
 /// A hand-run `reap` of `world` held in `git worktree remove`, in a process
 /// group of its own, and the worktree it is removing. The fake removes it
 /// once `$FAKE_DIR/release` exists; unreleased, it fails after 180 s without

@@ -7,6 +7,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+use super::say::say;
+
 /// The environment variable that overrides the main-red guard.
 pub const GUARD_ENV: &str = "GREENLIFT_MAIN_RED_GUARD";
 
@@ -426,10 +428,10 @@ pub enum CacheWrites {
 fn warn_cache_unwritable(path: &Path, error: &std::io::Error) {
     static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-        eprintln!(
+        say(format_args!(
             "greenlift: main CI cache {} is not writable ({error}); reads will not be cached",
             path.display()
-        );
+        ));
     }
 }
 

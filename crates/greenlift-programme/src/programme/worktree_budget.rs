@@ -164,7 +164,6 @@ impl Footprints {
 
     /// The store for reading the budget: one that cannot be read is empty,
     /// said on stderr. The budget is then off, and the floor still stands.
-    #[deny(clippy::print_stderr)]
     pub fn read(state_dir: &Path) -> Self {
         Self::read_checked(state_dir).unwrap_or_else(|error| {
             let file = path(state_dir);
@@ -229,7 +228,6 @@ impl Footprints {
 /// that finds it unseen. A file that does not parse is moved aside to
 /// `footprints.json.corrupt` first; one a newer greenlift wrote is never
 /// overwritten.
-#[deny(clippy::print_stderr)]
 pub fn record(
     state_dir: &Path,
     repo_key: &str,
