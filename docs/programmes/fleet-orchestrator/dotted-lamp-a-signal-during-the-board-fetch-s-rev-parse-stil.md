@@ -22,8 +22,8 @@ A signal during `rev-parse` returns interrupted with no fetch process started; a
 2027-01-01. Held on `run-66406df333541-139e` (`budget_exhausted`): its check
 `pre-commit-cargo-test` was still queued for a host slot when the run's wall
 time ended. The run's candidate is committed on this branch. By hand,
-`cargo test -p greenlift --test programme_stranded` gave 27 passed with the
-fix; with `repository.rs` from before the fix, both new tests failed on
-`could not look for ref locks`. Left: the implementation review of the plan
-`docs/plans/2027-01-01-signal-during-fetch-rev-parse.md`, this ticket's
-Resolution, the push gate, the pull request and the merge.
+`cargo test -p greenlift --test programme_stranded` gave 29 passed with the
+fix on main at `ebc01d5782`; with `repository.rs` from before the fix, both
+new tests failed on `could not look for ref locks` (run before the rebase).
+Left: this ticket's Resolution, the pull request and the merge, on the plan
+`docs/plans/2027-01-01-signal-during-fetch-rev-parse.md`.

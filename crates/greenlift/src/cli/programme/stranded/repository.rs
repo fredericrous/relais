@@ -192,10 +192,11 @@ fn fetch_board(
     let git_dir = common_git_dir(&selected.dir);
     // A signal that cancelled the `rev-parse`, or landed since, stops the run
     // here: no fetch starts.
-    if greenlift_core::procs::interrupt::pending().is_some() {
+    if interrupt::pending().is_some() {
+        let (program, args) = command;
         return Err(CommandError {
-            program: "git",
-            argument: "fetch".to_string(),
+            program,
+            argument: args.first().copied().unwrap_or_default().to_string(),
             end: CommandEnd::Interrupted,
         });
     }
