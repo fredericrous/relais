@@ -183,7 +183,7 @@ fn fetch_board(
         let name = &selected.name;
         match &git_dir {
             Err(cause) => context.say(&format!(
-                "{name}: a ref lock the stopped fetch left stays: {cause}"
+                "{name}: could not look for ref locks the stopped fetch left: {cause}"
             )),
             Ok(git_dir) => {
                 let (removed, failures) = clear_fetch_locks(git_dir, since);

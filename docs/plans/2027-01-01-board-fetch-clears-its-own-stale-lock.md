@@ -63,7 +63,7 @@ board fetch ends without git's own cleanup (grace out | 2nd signal | wall)
   (lock left), the wall test included; with it all pass, the wall unit test too; `programme_stranded`
   25 tests and the stranded unit tests pass.
 - The three tests fail without the sweep and pass with it.
-- `cargo test -p greenlift`, `cargo clippy -p greenlift --all-targets -- -D warnings`, `cargo fmt --all --check`.
+- `cargo clippy -p greenlift --all-targets -- -D warnings` and `cargo fmt --all --check` exit 0; `cargo test -p greenlift --test it` (the feature map) passes. The rest of `cargo test -p greenlift` is left to CI.
 
 ## Code review
 - relais: backend, lang:rust, unix
