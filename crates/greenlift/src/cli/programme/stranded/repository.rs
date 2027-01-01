@@ -11,6 +11,7 @@ use std::time::Duration;
 use greenlift::shared_state::node::within;
 use greenlift::shared_state::tick::{self, TicketRef as SharedTicket};
 use greenlift::shared_state::{Selection, Shared, SharedState};
+use greenlift_core::procs::interrupt;
 
 use greenlift_programme::programme::claim::{ClaimKey, Store};
 use greenlift_programme::programme::disk_floor;
@@ -192,27 +193,96 @@ fn fetch_board(
     let since = std::time::SystemTime::now()
         .checked_sub(CLOCK_SLACK)
         .unwrap_or(std::time::UNIX_EPOCH);
+    // Held across the fetch and its sweep: the fetch's own guard is gone once
+    // a second signal killed it, and a repeated signal must not end the
+    // process before the sweep removed the locks. The sweep is bounded by its
+    // walls (a filesystem call that blocks is not cut short).
+    let reading = interrupt::reading();
     let fetched = output(selected, command, wall);
-    if matches!(&fetched, Err(error) if error.end.without_exit()) {
-        let name = &selected.name;
-        match &git_dir {
-            Err(cause) => context.say(&format!(
+    if !matches!(&fetched, Err(error) if error.end.without_exit()) {
+        return fetched.map(|_| ());
+    }
+    let name = &selected.name;
+    // Said whatever `--quiet` says: the first signal's line promised that a
+    // repeat quits once git ends and its ref locks are cleared, and a lock
+    // that stays fails the next fetch.
+    let warn = |line: String| crate::cli::ctx::say(said_line(&line));
+    let hint = || {
+        warn(format!(
+            "{name}: if the next fetch fails with \"cannot lock ref\", \
+             remove the .lock file it names once no git runs there"
+        ));
+    };
+    let git_dir = match git_dir {
+        Ok(git_dir) => git_dir,
+        Err(cause) => {
+            drop(reading);
+            warn(format!(
                 "{name}: could not look for ref locks the stopped fetch left: {cause}"
-            )),
-            Ok(git_dir) => {
-                let (removed, failures) = clear_fetch_locks(git_dir, since);
-                if removed > 0 {
-                    context.say(&format!(
-                        "{name}: removed {removed} ref lock(s) the stopped fetch left"
-                    ));
-                }
-                for failure in failures {
-                    context.say(&format!("{name}: a ref lock stays: {failure}"));
-                }
-            }
+            ));
+            hint();
+            return fetched.map(|_| ());
         }
+    };
+    // A repeat waits only when a signal stopped the fetch (not its wall).
+    let waits = if interrupt::pending().is_some() {
+        "; a repeated signal waits"
+    } else {
+        ""
+    };
+    // Written from a thread the sweep does not wait for: a stderr that blocks
+    // must not keep a repeated signal deferred. Joined once the guard is
+    // gone, so the lines keep their order.
+    let announce = said_line(&format!(
+        "{name}: clearing the stopped fetch's ref locks{waits}"
+    ));
+    let spawned = std::thread::Builder::new()
+        .name("stranded-lock-sweep".into())
+        .spawn({
+            let announce = announce.clone();
+            move || crate::cli::ctx::say(announce)
+        });
+    signal_in_sweep_for_test();
+    let (removed, failures) = clear_fetch_locks(&git_dir, since);
+    drop(reading);
+    match spawned {
+        Ok(handle) => drop(handle.join()), // a panic there: the panic hook already reported it
+        // No thread: the line is said now that repeats are no longer held.
+        Err(_) => crate::cli::ctx::say(announce),
+    }
+    if removed > 0 {
+        context.say(&format!(
+            "{name}: removed {removed} ref lock(s) the stopped fetch left"
+        ));
+    }
+    for failure in &failures {
+        warn(format!("{name}: a ref lock stays: {failure}"));
+    }
+    if !failures.is_empty() {
+        hint();
     }
     fetched.map(|_| ())
+}
+
+/// The test seam `GREENLIFT_TEST_SIGNAL_IN_LOCK_SWEEP` (`INT` or `TERM`):
+/// sends this process that signal as the sweep starts, and gives the handler
+/// 200 ms to record it, so a test lands a repeat signal inside the sweep.
+fn signal_in_sweep_for_test() {
+    let flag = match std::env::var("GREENLIFT_TEST_SIGNAL_IN_LOCK_SWEEP").as_deref() {
+        Ok("INT") => "-INT",
+        Ok("TERM") => "-TERM",
+        _ => return,
+    };
+    let sent = std::process::Command::new("kill")
+        .arg(flag)
+        .arg(std::process::id().to_string())
+        .status()
+        .is_ok_and(|status| status.success());
+    if !sent {
+        crate::cli::ctx::say("greenlift: the test signal could not be sent");
+        return;
+    }
+    std::thread::sleep(Duration::from_millis(200));
 }
 
 /// The common git directory of the checkout at `dir`, where refs live for
@@ -254,6 +324,12 @@ fn clear_fetch_locks(
     let deadline = std::time::Instant::now() + SWEEP_WALL;
     let mut searched_out = false;
     'search: while let Some(directory) = pending.pop() {
+        // Checked before each directory too: empty or unreadable ones never
+        // reach the entry loop's check.
+        if std::time::Instant::now() >= deadline {
+            searched_out = true;
+            break;
+        }
         let entries = match std::fs::read_dir(&directory) {
             Ok(entries) => entries,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
