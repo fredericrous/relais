@@ -23,3 +23,6 @@ fix was checked on the PR's head only. Check that the `main-tests` run for
 
 The `main-tests` run for 1ac4ce4b69 reads `conclusion: success` explicitly, or a
 ticket names the failing job and its sha.
+
+Also reused by the fleet-orchestrator still-chalk fold (2027-01-01): confirm the
+`main-tests` run on 7758d28059 (greenlift PR #1869) the same way.
