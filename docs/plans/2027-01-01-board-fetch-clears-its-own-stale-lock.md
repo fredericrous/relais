@@ -1,0 +1,58 @@
+---
+status: approved
+branch: prog/fleet-orchestrator/spicy-jar-the-board-fetch-can-still-be-sigkilled-past-its
+repos: [relais]
+adrs: []
+ticket: relais:fleet-orchestrator/spicy-jar-the-board-fetch-can-still-be-sigkilled-past-its
+---
+# The board fetch clears the ref locks a killed fetch left
+
+## Goal
+
+`stranded`'s board fetch (`git fetch origin --prune`) is ended by SIGKILL on
+three paths: git outlasting the 1 s grace, a second signal during it, and the
+2-minute wall. Git removes its lock files only on SIGTERM and SIGINT, so each
+path can leave `refs/remotes/origin/<branch>.lock`, which the next fetch trips
+on ("cannot lock ref"). After this change no path leaves a lock.
+
+## Picture
+
+```
+board fetch ends without git's own cleanup (grace out | 2nd signal | wall)
+  today: <ref>.lock stays ──▶ next fetch fails
+  after: the group is dead ──▶ pass removes locks newer than the fetch's start
+         (refs/remotes/origin, refs/tags, packed-refs.lock) ──▶ next fetch works
+```
+
+## Steps
+
+1. `crates/greenlift/src/cli/programme/stranded/repository.rs`: `board` calls
+   `fetch_board`, which notes the start time, runs `output`, and when the
+   command ended without an exit (interrupted, timed out, killed) removes the
+   `*.lock` files under `<git dir>/refs/remotes/origin`, `refs/tags` and
+   `packed-refs.lock` modified since the start. The process group is already
+   dead then, so the locks are not a running git's. A lock a concurrent git in
+   the same checkout took after the start could be removed too; that git then
+   fails its rename and reports it, it is never corrupted.
+2. `crates/greenlift/src/cli/programme/stranded/repository/tests.rs`: a unit
+   test for the wall: a fake `git` takes a ref lock and ignores SIGTERM; with a
+   1 s wall `fetch_board` times out and the lock is gone.
+3. `crates/greenlift/tests/programme_stranded.rs`: two tests with a `git`
+   wrapper in the stub `PATH` that, for `fetch`, takes the ref lock and ignores
+   SIGTERM: (a) one SIGINT, git outlasts the grace; (b) two SIGINTs, the
+   second in the grace. Each asserts exit 130, the hung processes gone, no
+   `*.lock`, and a plain fetch exits 0.
+4. `features/stop-a-running-command.md` and
+   `changes/board-fetch-clears-stale-lock.md`: say the board fetch's locks are
+   cleared when it was killed.
+
+## Phases
+- [ ] Phase 1: steps 1 to 4.
+
+## Verification
+
+- The three tests fail before step 1 (lock left) and pass after.
+- `cargo test -p greenlift`, `cargo clippy -p greenlift --all-targets -- -D warnings`, `cargo fmt --all --check`.
+
+## Code review
+- relais: backend, lang:rust, unix
