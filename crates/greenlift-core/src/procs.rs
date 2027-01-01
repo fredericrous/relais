@@ -3002,9 +3002,10 @@ pub mod interrupt {
         COUNT.iter().any(|seen| seen.load(Ordering::SeqCst) >= 2)
     }
 
-    /// Held while a read, or a git of a programme load, supervises a child: a
-    /// second signal then does not kill this process, which must first kill the
-    /// child (a read's whole group, a load fetch's git alone).
+    /// Held while a read, a git of a programme load, or a
+    /// [`super::run_interruptible`] run supervises a child: a second signal then
+    /// does not kill this process, which must first kill the child (the whole
+    /// group of a read or of such a run, a load fetch's git alone).
     #[must_use]
     pub fn reading() -> Reading {
         READS.fetch_add(1, Ordering::SeqCst);

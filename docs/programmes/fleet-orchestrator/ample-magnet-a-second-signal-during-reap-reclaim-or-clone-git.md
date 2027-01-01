@@ -45,7 +45,10 @@ deferred-signal flag under an `interrupt::reading()` guard, used by
 `reap.rs`'s `run_process` for the `RealProbes` runner, by `quiet_git` and by
 `git_fed`. The probe runner's other callers (`stranded`'s board read and
 probes, the drive intake's `branch_tips`) are guarded too, and
-`features/stop-a-running-command.md` says so. `programme reap` itself runs on
-`Real`, whose runs no signal cancels, and its fetch was already a guarded read,
-so the ticket's reap case had no call to guard. Plan:
+`features/stop-a-running-command.md` says so. `programme reap` has no
+unguarded flag-cancelled `git`: its `git` runs go through `Real`, which no
+signal cancels, its fetch was already a guarded read and its map loads are
+guarded. Its `programme launches` probe (a `greenlift` child, flag-cancelled
+through `run_session_with_timeout`) has no guard yet; it is left for a
+follow-up. Plan:
 `docs/plans/2027-01-01-second-signal-guards-reap-reclaim-clone.md`.

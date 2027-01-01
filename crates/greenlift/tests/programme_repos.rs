@@ -1156,9 +1156,14 @@ fn a_second_ctrl_c_leaves_no_git(world: &World, mut command: Command, stuck: &st
     let (status, _, seen) = pty::second_ctrl_c(command, &world.base, |_, _| {
         std::thread::sleep(std::time::Duration::from_millis(2));
     });
-    if let Some(code) = status.code() {
-        assert_eq!(code, 130, "{status:?}: {seen:?}");
-    }
+    use std::os::unix::process::ExitStatusExt;
+    assert!(
+        matches!(
+            (status.code(), status.signal()),
+            (Some(130), _) | (None, Some(libc::SIGINT))
+        ),
+        "{status:?}: {seen:?}"
+    );
 }
 
 /// Stands in, on `PATH`, for what `reclaim --yes` would do to the machine
