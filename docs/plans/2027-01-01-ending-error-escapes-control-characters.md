@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/upbeat-yarn-an-error-that-ends-a-command-escapes-control-cha
 repos: [relais]
 adrs: []
@@ -76,11 +76,17 @@ to the terminal.
 ## Verification
 | input | expected | actual |
 |---|---|---|
-| `greenlift programme reap --all --root <missing, ESC>` | no raw ESC on stderr |exit 2, zero ESC bytes, `\u{1b}` in the path |
+| `greenlift programme reap --all --root <missing, ESC>` | no raw ESC on stderr, and `\u{1b}` shown in the path | exit 2, zero ESC bytes, `\u{1b}` in the path |
 | reclaim failure text `a\u{1b}b\nc` (unit test) | `greenlift: reclaim failed: a\u{1b}b` and `greenlift: reclaim failed: c` |as expected (unit test) |
-| ending-error text `a\nb` (unit test) | unchanged, no head added |as expected (unit test) |
+| ending-error text `é \n is invalid:⏎⏎  one⏎`, no control character but line breaks (unit test) | `greenlift: ` then the text byte for byte | as expected (unit test) |
 
 Tests: every `greenlift` test binary passed. One `programme_drive` test failed once under a load average near 700 from another session's processes, and passed alone. Clippy and fmt are clean.
+
+## Implementation review
+- implementation-review: approve-with-changes, both Verification rows and status fixed here (82k, 22 s).
+- lang:rust: approve-with-changes (51k, 26 s). deliberate: tests stay in the one trailing module, which `module-cycles` requires.
+- lang:rust: deliberate: `holders` keeps re-exporting `escaped`, as Phase 1 says.
+- unix: approve (44k, 19 s). Its raw `{error}` prints in `claim_cli.rs`, `waits.rs` are a leftover.
 
 ## Full reviews (reference)
 Round 1: backend, lang:rust, tui and unix each approve-with-changes (52k, 49k, 45k, 54k tokens).
