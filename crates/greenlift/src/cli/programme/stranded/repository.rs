@@ -154,8 +154,8 @@ fn output(
 /// lock taken this recently before the start is cleared too.
 const CLOCK_SLACK: Duration = Duration::from_secs(2);
 
-/// How long the removal of a stopped fetch's locks may take: a repeated signal
-/// waits for it.
+/// How long each of the search for a stopped fetch's locks and their removal
+/// may take: a repeated signal waits for them.
 const SWEEP_WALL: Duration = Duration::from_secs(5);
 
 /// The board's fetch. When it ended without git's own exit (a signal's kill,
@@ -238,11 +238,8 @@ fn clear_fetch_locks(
     ];
     let mut failures = Vec::new();
     let deadline = std::time::Instant::now() + SWEEP_WALL;
-    while let Some(directory) = pending.pop() {
-        if std::time::Instant::now() >= deadline {
-            failures.push("the search for ref locks ran out of time".to_string());
-            return (0, failures);
-        }
+    let mut searched_out = false;
+    'search: while let Some(directory) = pending.pop() {
         let entries = match std::fs::read_dir(&directory) {
             Ok(entries) => entries,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
@@ -252,6 +249,10 @@ fn clear_fetch_locks(
             }
         };
         for entry in entries {
+            if std::time::Instant::now() >= deadline {
+                searched_out = true;
+                break 'search;
+            }
             let entry = match entry {
                 Ok(entry) => entry,
                 Err(error) => {
@@ -271,6 +272,10 @@ fn clear_fetch_locks(
             }
         }
     }
+    if searched_out {
+        failures.push("the search for ref locks ran out of time".to_string());
+    }
+    let deadline = std::time::Instant::now() + SWEEP_WALL;
     let mut removed = 0;
     for file in files {
         if std::time::Instant::now() >= deadline {

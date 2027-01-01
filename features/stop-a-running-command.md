@@ -33,7 +33,7 @@ code:
 ### second-stop-signal-with-no-git-read
 
 **Trigger.** The same signal comes again while no guarded read, load git call or guarded run (`quiet_git`, `git_fed`, a probe runner's run) is supervised and no launch is under way.
-**Outcome.** The process ends by that signal, except during `stranded`'s removal of a stopped board fetch's ref locks, which a repeated signal waits out for at most 5 s.
+**Outcome.** The process ends by that signal, except during `stranded`'s removal of a stopped board fetch's ref locks, which a repeated signal waits out for at most 10 s.
 
 ## Rules
 
@@ -48,7 +48,7 @@ code:
 - A second signal of the same kind during a `git` call of the programme load does not end the process before that `git` is killed; the fetch's 2 s are cut short.
 - A second signal of the same kind during a guarded run does not end the process before that child's process group is killed.
 - A survivor that holds the pipes of a killed load `git` call or guarded run can delay the exit by about 10 s (15 s when stdin was given), during which repeated signals of that kind are ignored.
-- A second signal of the same kind with no guarded read, load `git` call or guarded run supervised and no launch under way ends the process by that signal, even while another child runs, except during `stranded`'s removal of a stopped board fetch's ref locks, which a repeated signal waits out for at most 5 s.
+- A second signal of the same kind with no guarded read, load `git` call or guarded run supervised and no launch under way ends the process by that signal, even while another child runs, except during `stranded`'s removal of a stopped board fetch's ref locks, which a repeated signal waits out for at most 10 s.
 - From a launch's record to its session's start, a repeated signal does not end the process, guarded read or not.
 - One SIGINT and one SIGTERM are two first signals, not a repeat.
 - A signal the process inherited as ignored stays ignored.
