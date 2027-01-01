@@ -246,9 +246,7 @@ fn fetch_board(
     let (removed, failures) = clear_fetch_locks(&git_dir, since);
     drop(reading);
     match spawned {
-        // `ctx::say` ignores write errors, so a failed join is a panic there,
-        // which the panic hook has already reported; the pass goes on.
-        Ok(handle) => drop(handle.join()),
+        Ok(handle) => drop(handle.join()), // a panic there: the panic hook already reported it
         // No thread: the line is said now that repeats are no longer held.
         Err(_) => crate::cli::ctx::say(announce),
     }

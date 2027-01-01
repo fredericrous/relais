@@ -26,8 +26,8 @@ gist: the board fetch holds a read guard across its lock sweep, so a repeated si
 `fetch_board` (`crates/greenlift/src/cli/programme/stranded/repository.rs`)
 takes `interrupt::reading()` before the fetch and drops it right after
 `clear_fetch_locks`, before anything else is written. The sweep's running line
-(`looking for ref locks the stopped fetch left; a repeated signal waits until
-this ends`) is written from a helper thread joined after the guard drops, so a
+(`<name>: clearing the stopped fetch's ref locks`, plus `; a repeated signal
+waits` when a signal stopped the fetch) is written from a helper thread joined after the guard drops, so a
 blocked stderr never keeps repeats deferred. The warnings and a hint
 (`if the next fetch fails with "cannot lock ref", remove the .lock file it
 names …`) print whatever `--quiet` says. The search deadline is now checked

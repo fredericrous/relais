@@ -107,8 +107,9 @@ process before the lock is gone.
 - Test (a) with the `interrupt::reading()` line replaced by `()`: observed
   exit by signal (`status.code()` None) at the third SIGINT, the sweep line
   printed and nothing after it; restored: passes, lock gone, exit 130.
-- Test (b) with the warnings sent through `Context::say`: observed the
-  sweep-line assertion failing under `--quiet`; restored: passes.
+- Test (b) with only the `warn` closure sent through `Context::say` (the
+  sweep line unchanged): observed the assertion "the warning under --quiet"
+  failing; restored: passes.
 - `cargo test -p greenlift --test it feature_map` (3 passed),
   `cargo test -p greenlift --bin greenlift stranded` (28 passed),
   `cargo clippy -p greenlift -p greenlift-core --all-targets -- -D warnings`
@@ -129,6 +130,13 @@ process before the lock is gone.
   cleared; a failed helper spawn says the line after the guard drops; the
   test seam accepts only `INT` and `TERM`; `clear_fetch_locks` checks the
   search deadline before each directory (Codex's carried finding).
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes, then delta; fixed: join reason on its line, spawn fallback, Verification results, Decision log, feature rule split.
+- backend, lang:rust, unix (sonnet): approve after the delta; fixed: hint on could-not-look, seam only INT/TERM, first-signal line names the lock clearing.
+- tui (sonnet): approve-with-changes; fixed: conditional repeat clause, hint; deliberate: line widths over 80 (stranded lines carry paths already), `a ref lock stays` wording.
+- Codex's carried plan finding fixed: the search deadline is checked before each directory.
 
 ## Non-goals
 
