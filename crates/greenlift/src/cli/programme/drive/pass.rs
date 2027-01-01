@@ -29,7 +29,7 @@ fn under(head: &str, text: &str) -> Vec<String> {
 }
 
 /// The stderr lines of the drive for `text`.
-pub(super) fn drive_lines(text: &str) -> Vec<String> {
+pub(in crate::cli::programme) fn drive_lines(text: &str) -> Vec<String> {
     under("greenlift: ", text)
 }
 
@@ -56,7 +56,7 @@ pub(super) fn tell(lines: &[String]) {
     }
 }
 
-pub(super) fn tell_drive(text: &str) {
+pub(in crate::cli::programme) fn tell_drive(text: &str) {
     tell(&drive_lines(text));
 }
 
@@ -64,21 +64,29 @@ pub(super) fn tell_map(slug: &str, text: &str) {
     tell(&map_lines(slug, text));
 }
 
+/// Prints a warning of the drive.
+pub(in crate::cli::programme) fn tell_warning(text: &str) {
+    tell(&drive_warning_lines(text));
+}
+
 /// The stderr lines of a text built elsewhere: one that opens with the drive's
-/// head, or its warning head, carries it on every line; any other is kept as it
-/// is.
+/// head, or its warning head, carries it on every line, once, also where later
+/// lines already had it; any other is kept as it is.
 fn headed_lines(text: &str) -> Vec<String> {
-    if let Some(rest) = text.strip_prefix("greenlift: warning: ") {
-        drive_warning_lines(rest)
-    } else if let Some(rest) = text.strip_prefix("greenlift: ") {
-        drive_lines(rest)
-    } else {
-        vec![text.to_string()]
+    for head in ["greenlift: warning: ", "greenlift: "] {
+        if text.starts_with(head) {
+            let bare: Vec<&str> = text
+                .split(['\n', '\r'])
+                .map(|line| line.strip_prefix(head).unwrap_or(line))
+                .collect();
+            return under(head, &bare.join("\n"));
+        }
     }
+    vec![text.to_string()]
 }
 
 /// Prints a text built elsewhere, see `headed_lines`.
-pub(super) fn tell_headed(text: &str) {
+pub(in crate::cli::programme) fn tell_headed(text: &str) {
     tell(&headed_lines(text));
 }
 
@@ -375,6 +383,22 @@ pub(super) fn read_parked(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_line_that_already_has_the_head_does_not_get_it_twice() {
+        assert_eq!(
+            super::headed_lines("greenlift: warning: a\ngreenlift: warning: b\nc"),
+            [
+                "greenlift: warning: a",
+                "greenlift: warning: b",
+                "greenlift: warning: c"
+            ]
+        );
+        assert_eq!(
+            super::headed_lines("greenlift: a\ngreenlift: b"),
+            ["greenlift: a", "greenlift: b"]
+        );
+    }
+
     #[test]
     fn a_text_built_elsewhere_keeps_its_head_on_every_line() {
         assert_eq!(

@@ -779,6 +779,81 @@ fn a_corrupt_young_record_warns_even_with_json() {
     assert_eq!(answer["demand"], 1);
 }
 
+#[track_caller]
+fn assert_every_line_is_headed(stderr: &str) {
+    for line in stderr.lines() {
+        assert!(line.starts_with("greenlift: "), "{line:?} in {stderr}");
+    }
+}
+
+#[test]
+fn every_line_of_a_machine_toml_parse_error_is_headed() {
+    let world = World::new("headedtoml");
+    std::fs::write(world.root.join("config/machine.toml"), "not toml [").expect("machine.toml");
+    let out = world.capacity(&[]);
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert_eq!(text(&out.stdout), "5\n");
+    let warnings = stderr
+        .lines()
+        .filter(|line| line.starts_with("greenlift: warning: "))
+        .count();
+    assert!(warnings >= 2, "{stderr}");
+    assert!(
+        stderr.contains("reading the default host slots"),
+        "{stderr}"
+    );
+    assert_every_line_is_headed(&stderr);
+}
+
+#[test]
+fn every_line_of_an_unreadable_want_warning_is_headed() {
+    let world = World::new("headedwant");
+    let standing = world.add_programme("f", STANDING);
+    let state = world.root.join("st\nate");
+    std::fs::create_dir_all(state.join("programme-wants")).expect("dir");
+    std::fs::write(state.join("programme-wants/x-broken.json"), "{").expect("record");
+    let out = output(
+        world
+            .command(&["capacity", "--dir", standing.to_str().expect("utf8")])
+            .env("GREENLIFT_STATE_DIR", &state),
+    );
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(stderr.contains("unreadable want record"), "{stderr}");
+    assert_every_line_is_headed(&stderr);
+}
+
+#[test]
+fn two_unread_launch_records_are_two_lines_with_one_head_each() {
+    let world = World::new("headedlaunches");
+    let launches = record::launches_dir(&world.root.join("state"));
+    std::fs::create_dir_all(&launches).expect("dir");
+    for name in ["a.launch.json", "b.launch.json"] {
+        std::fs::write(launches.join(name), "{").expect("record");
+    }
+    let out = world.capacity(&[]);
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    let unread: Vec<&str> = stderr
+        .lines()
+        .filter(|line| line.contains("launch record not read"))
+        .collect();
+    assert_eq!(unread.len(), 2, "{stderr}");
+    for line in unread {
+        assert_eq!(line.matches("greenlift: ").count(), 1, "{stderr}");
+    }
+}
+
+/// `capacity.rs` prints on stderr only through the drive's head functions.
+#[test]
+fn capacity_writes_stderr_only_through_the_head_functions() {
+    let source = include_str!("../src/cli/programme/capacity.rs");
+    for raw in ["eprintln!", "eprint!", "stderr()", "say("] {
+        assert!(!source.contains(raw), "capacity.rs holds {raw}");
+    }
+}
+
 /// A stub `kubectl-ate` that lists `rows` actors and a header.
 fn stub_kate(world: &World, rows: &[&str]) -> PathBuf {
     let path = world.root.join("kate");

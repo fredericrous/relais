@@ -8,7 +8,6 @@
 //! `--ready <n>`: a ticket map's want record, which a standing map's answer
 //! reads ([`greenlift_programme::programme::wants`]).
 
-use crate::cli::ctx::say;
 use std::path::Path;
 
 use crate::cli::event_runs::{read_event_runs, uncounted_warnings};
@@ -25,6 +24,7 @@ use greenlift_programme::programme::launch::record;
 use greenlift_programme::programme::model::{MapDoc, MapStatus, Status};
 use greenlift_programme::programme::wants::Wants;
 
+use super::drive::{drive_lines, tell_drive, tell_headed, tell_warning};
 use super::{
     claim_io, claim_store, now_unix, print_stdout, programme_error, resolve_dir, CliError,
     CliOutcome, Fetch, Format,
@@ -62,13 +62,13 @@ fn judge_load(settings: &SlotSettings) -> Result<LoadGate, SlotsReadError> {
 }
 
 fn unjudged(error: &SlotsReadError) -> String {
-    format!("greenlift: warning: {error}; not judging the load")
+    format!("{error}; not judging the load")
 }
 
 /// [`judge_load`], a pool that cannot be read being unknown, with a warning.
 pub(super) fn read_load_gate(settings: &SlotSettings) -> LoadGate {
     judge_load(settings).unwrap_or_else(|error| {
-        say(unjudged(&error));
+        tell_warning(&unjudged(&error));
         LoadGate::Unknown
     })
 }
@@ -95,18 +95,18 @@ impl EventHost for HostNow {
             read_slots(settings).map(|slots| slots.cap)
         });
         for line in now.settings_warning.iter().chain(&now.headroom_warning) {
-            say(line);
+            tell_headed(line);
         }
         let cap = now.cap.unwrap_or_else(|no_slots| {
-            say(format_args!(
-                "greenlift: no host slots ({}); at most {} event run at once",
+            tell_drive(&format!(
+                "no host slots ({}); at most {} event run at once",
                 no_slots.why(),
                 capacity::FALLBACK_CAP
             ));
             capacity::FALLBACK_CAP
         });
         for line in uncounted_warnings(&now.live) {
-            say(line);
+            tell_headed(&line);
         }
         HostCount {
             cap,
@@ -117,7 +117,7 @@ impl EventHost for HostNow {
     fn load_gate(&self) -> LoadGate {
         judge_load(&slot_settings().0).unwrap_or_else(|error| {
             if !self.load_warned.replace(true) {
-                say(unjudged(&error));
+                tell_warning(&unjudged(&error));
             }
             LoadGate::Unknown
         })
@@ -312,14 +312,15 @@ fn yielding_lines(answer: &Capacity) -> Vec<String> {
     lines
 }
 
-/// Why the slot pool gives no cap, and how to size the host when that is off.
+/// Why the slot pool gives no cap, and how to size the host when that is off,
+/// as stderr lines, each headed.
 pub(super) fn no_slots_lines(no_slots: &NoSlots) -> Vec<String> {
-    let mut lines = vec![format!("greenlift: no host slots ({})", no_slots.why())];
+    let mut lines = drive_lines(&format!("no host slots ({})", no_slots.why()));
     if matches!(no_slots, NoSlots::SizingOff(_)) {
-        lines.push(format!(
-            "greenlift: set {}=<n> to size the host",
+        lines.extend(drive_lines(&format!(
+            "set {}=<n> to size the host",
             greenharness_slots::host::SLOTS_ENV
-        ));
+        )));
     }
     lines
 }
@@ -368,9 +369,7 @@ fn read_demand(key: &ClaimKey) -> Demand {
     let wants = match want_store() {
         Ok(wants) => wants,
         Err(error) => {
-            say(format_args!(
-                "greenlift: warning: {error}; leaving no places for ticket demand"
-            ));
+            tell_warning(&format!("{error}; leaving no places for ticket demand"));
             return Demand::default();
         }
     };
@@ -385,9 +384,7 @@ fn read_demand(key: &ClaimKey) -> Demand {
             }
         }
         Err(error) => {
-            say(format_args!(
-                "greenlift: warning: {error}; leaving no places for ticket demand"
-            ));
+            tell_warning(&format!("{error}; leaving no places for ticket demand"));
             Demand::default()
         }
     }
@@ -395,8 +392,8 @@ fn read_demand(key: &ClaimKey) -> Demand {
 
 /// Names a want record that does not parse, and how to remove it.
 pub(super) fn warn_unreadable_want(path: &std::path::Path) {
-    say(format_args!(
-        "greenlift: warning: {}: unreadable want record; delete it with: rm '{}'",
+    tell_warning(&format!(
+        "{}: unreadable want record; delete it with: rm '{}'",
         path.display(),
         path.display()
     ));
@@ -420,25 +417,21 @@ fn record_want(key: &ClaimKey, ready: u32) {
         Err(error) => Err(error),
     };
     if let Err(error) = outcome {
-        say(format_args!(
-            "greenlift: warning: --ready: {error}; ticket demand not recorded"
-        ));
+        tell_warning(&format!("--ready: {error}; ticket demand not recorded"));
     }
 }
 
 /// A map that may not run records no demand: warn, and delete any record
 /// it had while it was runnable.
 fn refuse_want(key: &ClaimKey, status: &str, ready: u32) {
-    say(format_args!(
-        "greenlift: warning: --ready {ready}: map `{}` has status {status}, so it records no demand",
+    tell_warning(&format!(
+        "--ready {ready}: map `{}` has status {status}, so it records no demand",
         key.slug
     ));
     let cleared =
         want_store().and_then(|wants| wants.clear(key).map_err(|error| error.to_string()));
     if let Err(error) = cleared {
-        say(format_args!(
-            "greenlift: warning: --ready: {error}; its old record may remain"
-        ));
+        tell_warning(&format!("--ready: {error}; its old record may remain"));
     }
 }
 
@@ -478,8 +471,8 @@ fn priority_and_demand(
     let demand = match priority {
         Priority::Standing => {
             if let Some(ready) = ready {
-                say(format_args!(
-                    "greenlift: warning: --ready {ready}: map `{}` is standing and records no demand; omit --ready",
+                tell_warning(&format!(
+                    "--ready {ready}: map `{}` is standing and records no demand; omit --ready",
                     key.slug
                 ));
             }
@@ -568,16 +561,16 @@ fn print_answer(
     // fallback, a machine.toml that could not be read, a bad headroom and a
     // cluster that could not be listed.
     for line in warnings.into_iter().flatten() {
-        say(line);
+        tell_headed(&line);
     }
     if format == Format::Text || no_slots.is_some() {
         for line in explain(answer, no_slots) {
-            say(line);
+            tell_headed(&line);
         }
     }
     if let Some(cluster) = &answer.cluster {
         if format == Format::Text || cluster.unread.is_some() {
-            say(cluster_line(cluster));
+            tell_headed(&cluster_line(cluster));
         }
     }
     let out = match format {
@@ -592,5 +585,18 @@ fn json_error(cause: serde_json::Error) -> CliError {
     CliError::Operational {
         operation: "programme capacity: encoding the answer",
         cause: Box::new(cause),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reason_of_two_lines_gives_two_headed_lines() {
+        assert_eq!(
+            no_slots_lines(&NoSlots::Unusable("a\nb".into())),
+            ["greenlift: no host slots (a", "greenlift: b)"]
+        );
     }
 }

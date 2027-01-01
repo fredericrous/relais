@@ -1,0 +1,1 @@
+Every line of a warning or note `greenlift programme capacity` writes to stderr now carries its `greenlift: ` or `greenlift: warning: ` head, also when the message holds newlines, as a `machine.toml` parse error or a path with a newline does; the drive's warnings from the same code do too. The error of a run that fails is printed as before.
