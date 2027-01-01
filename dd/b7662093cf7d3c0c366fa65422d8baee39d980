@@ -1,0 +1,16 @@
+greengate-provenance-v1
+commit 11b3eb27af0ba5119e63682ec4b7a2ee909f9d07
+tree ddb7662093cf7d3c0c366fa65422d8baee39d980
+canon 1c9b95ecac51961f326bafc995b29b53b1a6afbe
+patch 99187925f33c2b627f206bea30a7656d8653515e
+plan docs/plans/2027-01-01-second-signal-guards-reap-reclaim-clone.md 307acd98c24aba675e145cb1c6db4157df00a97e55d21ee71ca55e8ac41d1d3d
+review reviewed 2f25897821ef1da91abec5d6e48e20065046f985ef4ff1cbd69dc062f7f62a2c
+preview not-required
+producer greenbelay 6.40.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABA/5pNHh3MY1bCFXg3Pos9rq8NCFMKpjE58arHWla9Nv
+psOlsPRokQrNgNzs9jllAnzrjrn9dK5aBu3FI+lL1FCQ==
+-----END SSH SIGNATURE-----
