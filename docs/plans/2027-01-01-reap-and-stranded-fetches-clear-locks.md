@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/russet-cart-reap-and-the-forge-reads-guarded-fetches-keep-th
 repos: [relais]
 adrs: []
@@ -122,8 +122,8 @@ fetch start the sweep, and that a repeated signal waits until it is done.
      `stranded`'s pass override `fetch` to record it, and one test each
      asserts its site went through `fetch`;
    - the overrides: for `Real` and `RealProbes`, real git in a repository
-     whose `remote.origin.uploadpack` is `sleep 30;`, a fresh ref lock written
-     by the test and a 2 s wall: `fetch` removes the lock.
+     whose `remote.origin.uploadpack` takes the ref lock and then runs
+     `sleep 30`, and a 5 s wall: `fetch` removes the lock.
 6. `features/stop-a-running-command.md`: the rule names the three fetches
    beside the board fetch, and the `code:` rows (and the feature map test's
    copy) name `fn fetch_process(`; the `second-stop-signal-with-no-git-read`
@@ -133,15 +133,19 @@ fetch start the sweep, and that a repeated signal waits until it is done.
    becomes "repeat quits once git ends and its ref locks are cleared".
 
 ## Phases
-- [ ] Phase 1: steps 1 to 6 (`crates/greenlift-programme/src/programme/fetch_locks.rs`, `crates/greenlift-programme/src/programme/say.rs`, `crates/greenlift-programme/src/programme/reap.rs`, `crates/greenlift-programme/src/programme/reap/lossless.rs`, `crates/greenlift-programme/src/programme/stranded/act.rs`, `crates/greenlift/src/cli/programme/reap.rs`, `features/stop-a-running-command.md`, `crates/greenlift/tests/it/feature_map.rs`, `crates/greenlift-core/src/procs.rs`, `changes/reap-fetch-clears-stale-lock.md`).
+- [x] Phase 1: steps 1 to 6 (`crates/greenlift-programme/src/programme/fetch_locks.rs`, `crates/greenlift-programme/src/programme/say.rs`, `crates/greenlift-programme/src/programme/reap.rs`, `crates/greenlift-programme/src/programme/reap/lossless.rs`, `crates/greenlift-programme/src/programme/stranded/act.rs`, `crates/greenlift/src/cli/programme/reap.rs`, `features/stop-a-running-command.md`, `crates/greenlift/tests/it/feature_map.rs`, `crates/greenlift-core/src/procs.rs`, `changes/reap-fetch-clears-stale-lock.md`).
 
 ## Verification
 
-- `cargo test -p greenlift-programme fetch` : the five tests pass; with the
-  sweep call removed from `fetch_process`, the wall and grace tests fail (lock
-  left).
-- `cargo test -p greenlift-programme` and `cargo test -p greenlift --test it feature_map` pass.
-- `cargo clippy -p greenlift-programme -p greenlift --all-targets -- -D warnings` and `cargo fmt --all --check` exit 0.
+Results, 2027-01-02, input → expected → actual:
+
+- Real run: a real `git fetch origin` against a real bare origin. Its configured upload-pack takes `refs/remotes/origin/chore.lock`, then sleeps. It is killed at a 5 s wall through `Real` and through `RealProbes` (`the_real_runners_fetch_through_the_sweep`). Expected: the fetch fails, the lock is gone, and a backdated `old.lock` stays. Actual: as expected, for both runners.
+- `cargo test -p greenlift-programme --lib -- reap::fetch` (8 tests: wall, grace, own exit, late signal, early signal, spawn failure, the keep decision, the real runners). Expected: all pass. Actual: 8 passed on 3c02a883b.
+- The same tests with the sweep call removed from `fetch_with`. Expected: the sweep-dependent tests fail. Actual: 4 failed (wall, grace, late signal, real runners) and 4 passed. The file was restored byte for byte (`cmp`).
+- `cargo test -p greenlift-programme --lib`. Expected: all pass. Actual: 1010 passed before the review fixes. After them, the `reap::`, `fetch_locks` and `stranded::pass` subset (the routing tests included) passed, 121 tests.
+- `cargo test -p greenlift --test it feature_map`. Expected: pass. Actual: 3 passed.
+- `cargo clippy -p greenlift-programme -p greenlift --all-targets -- -D warnings` and `cargo fmt`. Expected: clean. Actual: clean, and the commit gate's clippy passed on each commit.
+- The routing tests were not checked by reverting a call site. By construction, a site left on `read` makes its `fetched` count 0.
 
 ## Non-goals
 
@@ -154,5 +158,19 @@ fetch start the sweep, and that a repeated signal waits until it is done.
 
 ## Code review
 - relais: backend, lang:rust, unix (tui left out: two new stderr lines, no view or prompt change)
+
+## Decision log
+
+- The core lives in `reap/fetch.rs`, not in `reap.rs`: `reap.rs` was already about 1,470 lines. `reap.rs` holds only the trait method and the overrides.
+- `Runner::fetch` keeps its default (`read`). Removing it would need a `fetch` in about ten test stubs across two crates. The trait doc says that a wrapper forwards it, and the one production wrapper (`LockFree`) does. decided-by: agent (ADR-0080).
+- Codex's ownership finding is kept as the board fetch's rule (see Non-goals). decided-by: agent (ADR-0080).
+- The tui seat's carried finding on the kept-lock lines is done. A spawn error and an own exit say nothing. A wait or reader error and a refused group kill say "ref locks not cleared: <why> (git may still be running)" plus the hint. The tui seat's carried finding on the symlink wording is done as "a ref lock may stay: <path>: a symlink; not searched for ref locks".
+
+## Implementation review
+
+- implementation-review (opus): round 1 approve-with-changes, 3 blocking. `result` renamed and the duplicated sweep's `holds-until` added; feature wording fixed; closing here. Delta: the real-runner observation, fixed in 3c02a883b. Confirming Delta: approve-with-changes, one low plan-text finding, fixed here. 119k + 75k + 50k, 86 s + 50 s + 44 s.
+- backend (sonnet): round 1 approve-with-changes. Test timing fixed in 3c02a883b after a missed replace; trap order fixed; the `fetch` default is deliberate. Confirming Delta: approve. 83k + 30k + 21k.
+- lang:rust (sonnet): round 1 approve-with-changes. Exhaustive `RunError` match, private items and a unix-only test file, all fixed; the `fetch` default is deliberate. Delta: approve. 81k + 24k.
+- unix (sonnet): round 1 approve, no findings, 83k, 40 s.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=882d66ee9b9b -->
