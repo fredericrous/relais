@@ -107,7 +107,10 @@ pub(super) fn tick(pass: &RootTick<'_>) -> Vec<Action> {
     let would = roots_watch_dir(pass.state_dir).join("would.txt");
     match std::fs::remove_file(&would) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-            eprintln!("greenlift: could not remove {}: {error}", would.display());
+            crate::cli::ctx::say(format_args!(
+                "greenlift: could not remove {}: {error}",
+                would.display()
+            ));
         }
         Ok(()) | Err(_) => {}
     }
@@ -336,7 +339,9 @@ struct Relay {
 /// id the relay's `/clear` left the process under, is not either.
 fn stuck_relays(pass: &RootTick<'_>, judged: &[Judged]) -> Vec<Relay> {
     let Ok(home) = greenlift_core::paths::home_dir() else {
-        eprintln!("greenlift: no home directory: the clear-relay logs are not read");
+        crate::cli::ctx::say(format_args!(
+            "greenlift: no home directory: the clear-relay logs are not read"
+        ));
         return Vec::new();
     };
     let env = |name: &str| std::env::var(name).ok();
@@ -345,7 +350,10 @@ fn stuck_relays(pass: &RootTick<'_>, judged: &[Judged]) -> Vec<Relay> {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
         Err(error) => {
-            eprintln!("greenlift: could not read {}: {error}", dir.display());
+            crate::cli::ctx::say(format_args!(
+                "greenlift: could not read {}: {error}",
+                dir.display()
+            ));
             return Vec::new();
         }
     };
@@ -445,11 +453,14 @@ fn say_once(state_dir: &Path, file: &str, lines: &[String], suffix: &str) {
     let before = std::fs::read_to_string(&path).unwrap_or_default();
     let said: BTreeSet<&str> = before.lines().collect();
     for line in lines.iter().filter(|line| !said.contains(line.as_str())) {
-        eprintln!("{line}{suffix}");
+        crate::cli::ctx::say(format_args!("{line}{suffix}"));
     }
     let written = std::fs::create_dir_all(roots_watch_dir(state_dir))
         .and_then(|()| write_atomic(&path, &lines.join("\n")));
     if let Err(error) = written {
-        eprintln!("greenlift: could not write {}: {error}", path.display());
+        crate::cli::ctx::say(format_args!(
+            "greenlift: could not write {}: {error}",
+            path.display()
+        ));
     }
 }

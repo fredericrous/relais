@@ -222,7 +222,9 @@ impl Poster for Curl {
         let posted = self.run_curl(&path);
         if let Err(error) = std::fs::remove_file(&path) {
             // The next run clears it (`clear_stale_bodies`).
-            eprintln!("notify: could not remove a body file: {error}");
+            crate::cli::ctx::say(format_args!(
+                "notify: could not remove a body file: {error}"
+            ));
         }
         posted
     }
@@ -420,7 +422,7 @@ fn run(
 
 fn say(args: &NotifyArgs<'_>, line: &str) {
     if !args.quiet {
-        eprintln!("{line}");
+        crate::cli::ctx::say(line);
     }
 }
 
@@ -431,10 +433,10 @@ fn clear_stale_bodies(dir: &Path) {
     };
     for entry in entries.flatten() {
         if let Err(error) = std::fs::remove_file(entry.path()) {
-            eprintln!(
+            crate::cli::ctx::say(format_args!(
                 "notify: could not remove {}: {error}",
                 entry.path().display()
-            );
+            ));
         }
     }
 }

@@ -203,7 +203,7 @@ fn log_pass(report: &Report, failure: Option<&CliError>, prefix: &str) {
         (None, None) => format!("pass {counts}"),
     };
     if let Err(error) = pass_log(own, &line) {
-        eprintln!("{prefix}could not write pass.log: {error}");
+        crate::cli::ctx::say(format_args!("{prefix}could not write pass.log: {error}"));
     }
 }
 
@@ -364,7 +364,10 @@ fn opened(eligible: Eligible, format: Format) -> (Vec<Target>, Driven) {
     let out = match format {
         Format::Text => notes,
         Format::Json => {
-            eprint!("{notes}"); // stdout is one document
+            // stdout is one document; `say` adds the last newline back.
+            if let Some(text) = notes.strip_suffix('\n') {
+                crate::cli::ctx::say(text);
+            }
             String::new()
         }
     };
@@ -434,7 +437,10 @@ impl Driven {
     ) {
         if let Some(error) = failure {
             self.failed.push(target.label.clone());
-            eprintln!("{}", failure_text(prefix, error, &target.slug));
+            crate::cli::ctx::say(format_args!(
+                "{}",
+                failure_text(prefix, error, &target.slug)
+            ));
             return;
         }
         self.out
@@ -442,7 +448,7 @@ impl Driven {
         // A hand pass says why it skipped; the tick, every minute, leaves
         // routine skips to stdout and pass.log.
         if let (Some(reason), Format::Text, Some(_)) = (&report.skipped, args.format, args.slug) {
-            eprintln!("skipped: {reason}");
+            crate::cli::ctx::say(format_args!("skipped: {reason}"));
         }
         if report.failures > 0 {
             self.failed.push(target.label.clone());
@@ -505,7 +511,7 @@ fn finish(
     if failed.is_empty() {
         Ok(CliOutcome::Accepted)
     } else {
-        eprintln!("drive failed for: {}", failed.join(", "));
+        crate::cli::ctx::say(format_args!("drive failed for: {}", failed.join(", ")));
         Ok(CliOutcome::OperationalFailure)
     }
 }
@@ -565,7 +571,7 @@ pub(crate) fn tick_command(args: &TickArgs<'_>) -> Result<CliOutcome, CliError> 
     };
     if let Some(signal) = interrupt::pending() {
         if let Err(error) = &watched {
-            eprintln!("watch failed: {error}");
+            crate::cli::ctx::say(format_args!("watch failed: {error}"));
         }
         pass::tell_drive("interrupted; the drive did not run, and the next tick takes what the watch did not start");
         return Ok(signal_outcome(signal));
@@ -731,7 +737,7 @@ fn notify(args: &TickArgs<'_>) -> bool {
         Ok(CliOutcome::Accepted) => true,
         Ok(_) => false,
         Err(error) => {
-            eprintln!("notify failed: {error}");
+            crate::cli::ctx::say(format_args!("notify failed: {error}"));
             false
         }
     }
@@ -746,11 +752,11 @@ fn tick_outcome(
         (Ok(CliOutcome::Accepted), Ok(drive)) => Ok(drive),
         (watch, Ok(drive)) => {
             match &watch {
-                Err(error) => eprintln!("watch failed: {error}"),
-                Ok(outcome) => eprintln!(
+                Err(error) => crate::cli::ctx::say(format_args!("watch failed: {error}")),
+                Ok(outcome) => crate::cli::ctx::say(format_args!(
                     "watch ended with exit {}",
                     crate::cli::outcome::exit_code(outcome)
-                ),
+                )),
             }
             Ok(if drive == CliOutcome::Accepted {
                 CliOutcome::OperationalFailure
@@ -760,7 +766,7 @@ fn tick_outcome(
         }
         (watch, Err(error)) => {
             if let Err(first) = watch {
-                eprintln!("watch failed: {first}");
+                crate::cli::ctx::say(format_args!("watch failed: {first}"));
             }
             Err(error)
         }

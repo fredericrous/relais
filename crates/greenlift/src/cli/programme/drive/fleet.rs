@@ -219,7 +219,7 @@ impl Fleet {
     }
 
     pub(super) fn say(&self, line: String) {
-        eprintln!("{line}");
+        crate::cli::ctx::say(&line);
         #[cfg(test)]
         self.said.borrow_mut().push(line);
     }

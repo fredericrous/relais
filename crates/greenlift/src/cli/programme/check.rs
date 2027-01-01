@@ -30,7 +30,9 @@ fn id_allocation_warnings(
             match ids::fetch_reservations(&located.checkout, remote, &located.slug) {
                 Ok(()) => analysis::Fetch::Done,
                 Err(cause) => {
-                    eprintln!("greenlift: warning: cannot fetch the id refs of {remote}: {cause}");
+                    crate::cli::ctx::say(format_args!(
+                        "greenlift: warning: cannot fetch the id refs of {remote}: {cause}"
+                    ));
                     analysis::Fetch::NotDone
                 }
             }
@@ -122,19 +124,19 @@ pub(crate) fn check_command(
     };
     let print = |found: &[greenlift_programme::programme::model::Problem], tag: &str| {
         for problem in found {
-            eprintln!(
+            crate::cli::ctx::say(format_args!(
                 "{}:{}: {tag}{}",
                 dir.join(&problem.file).display(),
                 problem.line,
                 problem.message
-            );
+            ));
         }
     };
     print(&problems, &tag);
     print(&duplicates, duplicate_tag);
     problems.extend(duplicates);
     if !problems.is_empty() {
-        eprintln!("{} problems", problems.len());
+        crate::cli::ctx::say(format_args!("{} problems", problems.len()));
     }
     let mut warnings = analysis::warnings(&programme.map, &programme.tickets);
     // Report-only here: they print as warnings and leave the exit code
@@ -142,18 +144,18 @@ pub(crate) fn check_command(
     let allocation = id_allocation_warnings(gate, dir, fetch, with_ref)?;
     if allocation.unverified {
         // scripts/check-programmes.sh greps this line: keep its wording.
-        eprintln!(
+        crate::cli::ctx::say(format_args!(
             "unverified: id refs not fetched; run git fetch origin '+refs/programmes/ids/*:refs/programmes/ids/*'"
-        );
+        ));
     }
     warnings.extend(allocation.problems);
     for warning in &warnings {
-        eprintln!(
+        crate::cli::ctx::say(format_args!(
             "{}:{}: {tag}warning: {}",
             dir.join(&warning.file).display(),
             warning.line,
             warning.message
-        );
+        ));
     }
     note_missing_attributes(&found.checkout);
     if format == Format::Json {
@@ -196,12 +198,12 @@ fn note_missing_attributes(checkout: &Path) {
         return;
     };
     if driver::attribute_in(&root) == driver::Attribute::Absent {
-        eprintln!(
+        crate::cli::ctx::say(format_args!(
             "greenlift: note: {} has no `{}` line in .gitattributes, so a rebase conflict on a map is not merged by the programme-map driver; run: {}",
             root.display(),
             driver::ATTRIBUTES_LINE,
             driver::FIX_COMMAND
-        );
+        ));
     }
 }
 
@@ -265,13 +267,12 @@ impl OutOfFiles {
     /// The summary, once, when anything was skipped.
     pub(super) fn report(&self) {
         if self.any() {
-            eprint!(
-                "{}",
-                greenlift_programme::programme::gitgate::skipped_summary(
-                    &self.0,
-                    greenlift_programme::programme::gitgate::soft_limit()
-                )
+            let summary = greenlift_programme::programme::gitgate::skipped_summary(
+                &self.0,
+                greenlift_programme::programme::gitgate::soft_limit(),
             );
+            // `say` adds the last newline back.
+            crate::cli::ctx::say(summary.strip_suffix('\n').unwrap_or(&summary));
         }
     }
 }
@@ -307,7 +308,9 @@ pub(super) fn fetch_all(gate: &greenlift_programme::programme::gitgate::Gate, re
             ),
             many => format!("{} repositories", many.len()),
         };
-        eprintln!("greenlift: fetching {what} (--no-fetch skips)");
+        crate::cli::ctx::say(format_args!(
+            "greenlift: fetching {what} (--no-fetch skips)"
+        ));
     }
     let failures: Vec<(usize, load::FetchFailure)> = par_map(&with_origin, |repo| {
         load::fetch_origin(gate, repo, load::FETCH_BACKSTOP)
@@ -340,21 +343,23 @@ pub(super) fn fetch_all(gate: &greenlift_programme::programme::gitgate::Gate, re
             say_locks_left(with_origin[*index], &failure.locks, "cut short");
             continue;
         }
-        eprintln!(
+        crate::cli::ctx::say(format_args!(
             "greenlift: {}: fetch failed ({failure}){reading}",
             with_origin[*index].display()
-        );
+        ));
     }
     // Out of file descriptors is one cause for them all: one line.
     if out_of_files > 0 {
-        eprintln!(
+        crate::cli::ctx::say(format_args!(
             "greenlift: {out_of_files} of {} fetches failed: too many open files \
              (raise ulimit -n){reading}",
             with_origin.len()
-        );
+        ));
     }
     if !stopping && failures.len() > cut + stopped {
-        eprintln!("greenlift: run with --no-fetch to skip fetching");
+        crate::cli::ctx::say(format_args!(
+            "greenlift: run with --no-fetch to skip fetching"
+        ));
     }
 }
 
@@ -367,11 +372,11 @@ fn say_locks_left(repo: &Path, locks: &[PathBuf], how: &str) {
         .iter()
         .map(|lock| lock.display().to_string())
         .collect();
-    eprintln!(
+    crate::cli::ctx::say(format_args!(
         "greenlift: {}: fetch {how}; lock left: {} (remove it if no git is running)",
         repo.display(),
         named.join(", ")
-    );
+    ));
 }
 
 /// Locates `dir`, fetches its repository unless told not to, resolves
@@ -405,7 +410,6 @@ pub(super) fn load_listed(
 }
 
 /// Names each of `notes` on stderr, every line of it headed `greenlift: `.
-#[deny(clippy::print_stderr)]
 pub(super) fn say_notes(notes: &[String]) {
     for line in listed_lines(notes) {
         crate::cli::ctx::say(line);

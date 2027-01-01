@@ -204,7 +204,12 @@ pub(super) fn prepare<'a>(
     }
     if let Some(problem) = loaded.map_lane_problem() {
         let file = programme_dir.join(&problem.file);
-        eprintln!("{}:{}: {}", file.display(), problem.line, problem.message);
+        crate::cli::ctx::say(format_args!(
+            "{}:{}: {}",
+            file.display(),
+            problem.line,
+            problem.message
+        ));
     }
     let tripwire = Tripwire::of(&loaded.map, loaded.tickets.len());
     report.tripwire = tripwire.as_ref().map(Tripwire::line);
@@ -284,7 +289,7 @@ pub(super) fn prepare<'a>(
         // report carries what the pass did, and an early error below would
         // drop a line held for it.
         for line in releases::refresh_stale([&loaded], &state_dir, release_source, now) {
-            eprintln!("{line}");
+            crate::cli::ctx::say(line);
         }
     }
     let Awaiting {

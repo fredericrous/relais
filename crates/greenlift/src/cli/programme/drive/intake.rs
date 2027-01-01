@@ -199,7 +199,7 @@ impl Pass<'_> {
     fn driven_slugs(&self) -> Option<BTreeSet<String>> {
         let (driven, lines) = self.driven_maps();
         for line in lines {
-            eprintln!("{line}");
+            crate::cli::ctx::say(line);
         }
         driven
     }

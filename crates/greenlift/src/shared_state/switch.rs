@@ -718,11 +718,14 @@ fn mirror_lift(state_dir: &Path, settings: &ControlSettings) -> io::Result<()> {
     }
 }
 
+#[deny(clippy::print_stderr)]
 fn append_trip(state_dir: &Path, stop: &Stop) {
+    use std::io::Write as _;
     if let Err(error) = orch::append_event(state_dir, Source::Ceiling, &stop.reason) {
-        eprintln!(
+        let line = format!(
             "greenlift: could not append the kill-switch event ({error}): the kill-switch watcher will not see this trip"
         );
+        let _ = writeln!(std::io::stderr(), "{line}"); // stderr closed: nobody to tell
     }
 }
 
