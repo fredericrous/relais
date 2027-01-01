@@ -35,14 +35,14 @@ The picture shows a reader that closes early: today the first line written after
 
 When the stderr reader has gone, no line converted here ends `programme tick`
 with a panic: it runs its later steps and exits with the status its work
-earned. The lines under Non-goals can still end it with 101. Every `eprintln!` the `greenlift`
+earned. (Lifted exception: bright-fiord converted the lines under Non-goals.) Every `eprintln!` the `greenlift`
 crate can reach from `tick`, and the one in the programme crate's
 `stranded/spawn.rs`, goes through a helper that drops a failed write.
 
 ## Non-goals
 
 - The `eprintln!` calls of `greenlift-programme` outside `stranded/spawn.rs`.
-  The open ticket bright-fiord owns them, and a tick can still panic on them:
+  The ticket bright-fiord owned them and has landed; when planned, these were:
   `disk_floor.rs` (`tick`), `sweep_spawn.rs` (the stamp and the two lines of
   `record_pid`), `reap/give_back.rs`, `outage.rs`, `main_ci.rs` and
   `watch/resume.rs`.
@@ -59,14 +59,14 @@ crate can reach from `tick`, and the one in the programme crate's
 With stderr a pipe whose read end is closed, `programme tick` loses only its
 stderr lines: stdout carries the same kind of report, no converted line panics,
 the later steps still run, and the exit status is the one with stderr open. The
-Non-goals lines are the exception, and the changelog fragment says so. `programme
+Non-goals lines were the exception until bright-fiord landed. `programme
 drive`, `watch`, `notify`, `check` and `greenlift orchestrator` share those
 modules, so the same holds for the lines they write there. With stderr open,
 every line is unchanged, byte for byte.
 
 ## Phases
 
-- [ ] Phase 1: failing tests first, then the conversion.
+- [x] Phase 1: failing tests first, then the conversion.
   - Every `eprintln!` and `eprint!` in these files goes through
     `crate::cli::ctx::say`. `eprint!` sites hold text that ends in a newline:
     they are said without adding a second one, and nothing is said when the
@@ -89,7 +89,7 @@ every line is unchanged, byte for byte.
     library and out of reach of `ctx::say`, drops the error of a `writeln!` as
     `stopped` beside it does.
   - `crates/greenlift-programme/src/programme/stranded/spawn.rs` uses the
-    crate's `programme::say`.
+    crate's `programme::say` (landed by bright-fiord, with a crate-wide deny).
   - `#[deny(clippy::print_stderr)]` on `mod drive`, `mod watch`, `mod notify`
     and `mod check` in `crates/greenlift/src/cli/programme.rs`, on
     `mod orchestrator` in `crates/greenlift/src/cli/mod.rs`, on `append_trip`,
@@ -146,27 +146,34 @@ every line is unchanged, byte for byte.
   reverted, the rotation test with only `spawn.rs` reverted, the budget test
   with only the `daily_warnings` line of `orchestrator.rs` reverted.
 - Clippy passes for both crates, all targets, and fails on `print_stderr` with
-  an `eprintln!` put back in `orchestrator.rs`. `drive/tick.rs` was not tried.
+  an `eprintln!` put back in `orchestrator.rs`, and in `drive/tick.rs`.
 - `drive --all --dry-run --json` over a due removed repository writes
   `would clone alpha` and one newline on stderr, no blank line, and keeps it
   off stdout (`programme_repos.rs`, a file the phase did not name).
-- In full: `programme_drive` 139, `programme_watch` 39, `programme_claims` 58,
-  `programme_repos` 37 and `programme_stranded` 23 tests pass.
+- In full, before the rebase on bright-fiord: `programme_drive` 139,
+  `programme_watch` 39, `programme_claims` 58, `programme_repos` 37 and
+  `programme_stranded` 23 tests pass. After the rebase and the review fixes:
+  clippy, the 7 closed-stderr tests, the notes test and the 411 unit tests of
+  orchestrator, watch, notify and drive pass.
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes, then its delta the same; test helper, feature map and clippy trial fixed, plan corrected here (152k + 61k).
+- backend (sonnet): approve-with-changes twice; `deliberate:` a once-only line lost to a closed stderr counts as said, left to a follow-up ticket (112k + 55k).
+- lang:rust (sonnet): approve-with-changes, both fixed, delta approve (108k + 27k). unix (sonnet): approve (98k, 103 s).
 
 ## Handoff
 
-2027-01-01, held after Phase 1's code:
+2027-01-01, held with Phase 1 implemented and reviewed:
 
 - Held because relais run `run-663fb76bfa7b2-178ef` ended `budget_exhausted`
-  (wall clock, in its `plugin-test` gate); a run that does not end accepted
-  holds the ticket. Its candidate was applied by hand, with one change: the
-  `OutOfFiles` summary in `check.rs` is never dropped for a missing newline.
-- Not done: the `plugin-test` gate has no verdict, the implementation review
-  and the backend, lang:rust and unix profiles have not run, and the ticket has
-  no Resolution.
-- Next: write the Resolution with
-  `status = "closed"`, tick the
-  phase, set `status: done`, land and merge.
+  (wall clock, in its `plugin-test` gate), and a run that does not end accepted
+  holds the ticket. Its candidate was applied by hand, then changed by the
+  rebase and the review.
+- Not done: no verdict from `plugin-test`, no Resolution, no pull request.
+- Next: write the ticket's Resolution with `status = "closed"` and the leftover
+  named under Implementation review, set `status: done` here, run the delta the
+  ticket edit makes due, land, open the pull request and merge on green.
 
 ## Full reviews (reference)
 
