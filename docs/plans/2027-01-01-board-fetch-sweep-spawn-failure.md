@@ -55,6 +55,11 @@ A `--dry-run` pass, whose fetch is `--no-prune`, no longer removes `packed-refs.
 - Unit test of the fetch arguments: `DryRun` has `--no-prune` and `--no-auto-maintenance`; `Write` has `--prune`.
 - `cargo test` for both touched modules and `programme_stranded`, and `cargo clippy --all-targets -- -D warnings` for both crates; the workspace suite is the push gate's and CI's.
 
+## Implementation review
+- implementation-review: approve-with-changes on `ce7a2c851` plus the handoff. Open: record observed results and tick Phase 1; correct the two `next:` lines of this plan (dry run adds both flags, a write pass prints `--prune`); add `## Features`.
+- backend, unix: approve. lang:rust: approve-with-changes, 2 low, open: `stopped_after_spawn` doc sentence on `Interrupted`; the fetch `next:` test should iterate `NotRun` and `Unstarted`.
+- The ticket is held (`run-664095630fe7f-dcf8`, `budget_exhausted`): these are for the relaunch.
+
 ## Full reviews (reference)
 - backend: round 1 approve-with-changes (3 findings, applied), round 2 approve. 57k + 40k tokens, 57s + 41s.
 - lang:rust: round 1 approve-with-changes (2, applied), round 2 approve-with-changes (1 low: update the DryRun `next:` assertions; carried). 54k + 48k.
