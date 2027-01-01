@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/plucky-jar-reap-path-prints-escape-control-characters
 repos: [relais]
 adrs: []
@@ -73,10 +73,10 @@ Observed on 2027-01-01, on f99004359 (after the rebase onto 8717aec509), path `/
 - `display()` search: no hit is the path of one of the four messages.
 
 ## Implementation review
-- implementation-review: approve-with-changes on tree a2f71b097eac, open: close the plan; record observed input and output on the final tree (89k, 46 s).
-- open: limit the changelog's line-break claim (`parse_worktrees` cuts such a path); add a Rule to `features/work-programme-tickets.md` for these messages.
-- lang:rust: approve-with-changes, open: re-export `shown_path` from `load.rs`; move its direct test to `say.rs` (46k, 23 s).
-- unix: approve (56k, 26 s).
+- Round 1 (tree a2f71b097eac): implementation-review and lang:rust approve-with-changes, unix approve; all five findings fixed in f99004359.
+- implementation-review, Delta (tree ae7b2e9d4aba): approve, no new finding (80k, 20 s).
+- lang:rust, Delta: approve, both findings resolved (45k, 13 s).
+- unix, Delta: approve, no finding (49k, 12 s).
 
 ## Full reviews (reference)
 
