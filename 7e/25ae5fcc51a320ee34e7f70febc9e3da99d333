@@ -1,0 +1,18 @@
+greengate-provenance-v1
+commit 288dc109240978c245235776e9d64dae0b40aaf9
+tree 7e25ae5fcc51a320ee34e7f70febc9e3da99d333
+canon d40e248a47e9e2dfd5f0f3ab9caa6dfccaf97cd6
+patch 960ef1c9ccaa24263b6da5e2b35e0d4b6ea49d10
+plan docs/plans/2027-01-01-reap-path-prints-escape.md 4babe3a564f3877511db6c7129441cb387bde51445fef70448f43359c2a08931
+review reviewed e7e3344500fee2cbeb2a985f8c6f2e5eb3a770b48e23296888196e569b88c6f6
+code-review lang:rust reviewed e7e3344500fee2cbeb2a985f8c6f2e5eb3a770b48e23296888196e569b88c6f6
+code-review unix reviewed e7e3344500fee2cbeb2a985f8c6f2e5eb3a770b48e23296888196e569b88c6f6
+preview not-required
+producer greenbelay 6.40.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABArk0is0azd10t38syAXEJqPWoCZcXN4BFw1W8kQmMMs
+CLQbAJtoe/iod9mhHL8PEamfcavAHx9vlZAPjQAGgzBw==
+-----END SSH SIGNATURE-----
