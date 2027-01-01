@@ -98,6 +98,13 @@ dry run the row keeps the hold, `tick::start_bar` answers `Bar::Held`, and
 - delta after rebase (opus): approve-with-changes, wording and citations, applied here.
 - backend (sonnet): approve; 65k, 34 s. lang:rust (sonnet): approve; 67k, 74 s.
 
+## Handoff
+
+2027-01-01, held, no PR opened: `run-663f5f5c46f0a-27eb` ended
+`blocked (env_missing)` on the terminal-close timing test, and a ticket
+session reports a run that is not accepted as held. The change is complete,
+reviewed and pushed. Next: open the PR from this branch and merge on green.
+
 ## Full reviews (reference)
 
 Round 1: backend approve-with-changes (51k, 67 s), one medium: the test could
