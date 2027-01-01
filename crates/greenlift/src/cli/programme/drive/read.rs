@@ -138,6 +138,10 @@ impl Pass<'_> {
                     }
                     self.note_released(&row.ticket);
                 }
+            } else if held_on_primary && self.dry_run && !unstarted {
+                // As the real pass would leave it once released; only this
+                // pass's row changes.
+                self.note_released(&row.ticket);
             }
             // Rule 5 (ADR-0122): the report of a session whose lease was
             // taken over is refused: no event, no push of its branch.

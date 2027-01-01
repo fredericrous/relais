@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -27,3 +27,17 @@ and make it say what the real pass would do, with a test.
 
 A PR whose test holds that a dry run which prints `salvage <ticket>` does not
 also report that ticket as held on the primary.
+
+## Resolution
+
+gist: a dry run reads an ended session's hold as given back, so it says what the real pass would do
+
+A real pass releases an ended launch's hold on the primary and clears it from
+the row it read. A dry run skipped both, so the row kept the live hold,
+`start_bar` answered `Held`, and the walk waited the salvaged ticket as
+`held on the primary`. `read_launches` now clears the hold from the dry run's
+own row and releases nothing. The test
+`a_dry_run_starts_a_salvaged_ticket_whose_ended_session_holds_it`
+(`drive/fleet/tests.rs`) failed with the fix disabled and passes with it.
+A dry run cannot predict a release the primary would refuse.
+Plan: `docs/plans/2026-12-31-dry-run-salvaged-hold.md`.
