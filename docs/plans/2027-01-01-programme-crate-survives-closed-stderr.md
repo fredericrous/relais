@@ -103,6 +103,26 @@ Observed on 2027-01-01, rebased on 9738cb1f2a:
   cycle checks passed; the `cargo test` gate reached its 30 min limit on a busy
   host with no failed test, and its retry was cut by the run's wall clock.
 
+- relais run `run-663fa01708e43-13f89`, verifying the same candidate:
+  `budget_exhausted` in the same way; its retry was cut in the `greenlift-verify`
+  unit tests, with no failed test before that.
+
+## Implementation review
+
+- implementation-review: approve-with-changes (109k, 56 s); the test now names its two files, and the full gate is still owed.
+- backend: approve (53k, 29 s); unix: approve (46k, 19 s).
+- lang:rust: approve-with-changes (48k, 18 s); `say` in a `reap.rs` test is deliberate: the ticket wants no `eprintln!` in `src`.
+- Delta: lang:rust approve; implementation-review approve-with-changes, open only on the gate result and this status.
+
+## Handoff
+
+2027-01-01, held, no PR opened: both relais runs ended `budget_exhausted`, and a
+ticket session reports a run that is not accepted as held. The change is
+complete, reviewed and pushed, and the ticket is closed on this branch. Next:
+get one full `cargo test` pass on this tree (the gate needs more than its
+30 min limit while the host is busy; the pull request's CI runs it too), record
+it here with `status: done`, open the PR from this branch and merge on green.
+
 ## Full reviews (reference)
 
 - backend: round 1 approve-with-changes (2, applied; 51k, 90 s); round 2 approve (36k, 27 s).
