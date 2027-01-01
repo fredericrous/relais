@@ -95,8 +95,8 @@ Tests and gates run on this tree (macOS): `programme_repos` 39 passed,
   (decided-by: agent (ADR-0080)).
 - 2027-01-01: relais run-664050ab2fb34-16f2f ended budget_exhausted during
   `pre-commit-cargo-test` (no check had failed). Its candidate was applied by
-  hand and checked as above. The ticket is held by the driver's rule; what is
-  left is the implementation review, the push gates, the PR and the merge.
+  hand and checked as above. When this was written,
+  the driver's rule held the ticket: the PR and the merge were still to do.
 
 ## Implementation review
 - implementation-review (opus): approve-with-changes; phase ticked, suite rows moved, Features section added; 98k, 77 s.
