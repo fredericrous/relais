@@ -106,6 +106,11 @@ every line is unchanged, byte for byte.
 - 2027-01-01: `orchestrator.rs` and `check.rs` are included: the tick runs
   `tick_budget` and `fetch_all` from them.
 
+- 2027-01-01: bright-fiord landed first (PR on main before this rebase) and
+  converted the whole programme crate, `stranded/spawn.rs` included, under a
+  crate-wide deny. The exception under Non-goals no longer holds, this branch
+  changes nothing in that crate, and the rotation test stays.
+
 ## Verification
 
 - `tick`, not quiet, over a root with a map that does not load and a budget
@@ -159,8 +164,8 @@ every line is unchanged, byte for byte.
 - Not done: the `plugin-test` gate has no verdict, the implementation review
   and the backend, lang:rust and unix profiles have not run, and the ticket has
   no Resolution.
-- Next: rebase on main, run worktree-task F4b, write the Resolution with
-  `status = "closed"` and the lines left to bright-fiord (Non-goals), tick the
+- Next: write the Resolution with
+  `status = "closed"`, tick the
   phase, set `status: done`, land and merge.
 
 ## Full reviews (reference)
