@@ -1,0 +1,19 @@
+greengate-provenance-v1
+commit c6a122cb93a5627295395365ac6387ff16e11925
+tree b65919b666b6a8c76a17f28959b2ce517d69fa0d
+canon 6e2aab6ce98979571515294d16f1cfcdb3a1f5ea
+patch ceec1ab7f30606be6727f2468653ca9f7fb62676
+plan docs/plans/2027-01-01-held-ticket-reaches-the-primary-row.md be0385b35acc23a3f1515658f27aba356161150713933c6868d9db25514a6f3c
+review reviewed b518d9caa0c3e8af9017be21197692b790b2d2ac26a56ff8778b1b71d009177f
+code-review backend reviewed b518d9caa0c3e8af9017be21197692b790b2d2ac26a56ff8778b1b71d009177f
+code-review lang:rust reviewed b518d9caa0c3e8af9017be21197692b790b2d2ac26a56ff8778b1b71d009177f
+code-review unix carried d5b21a9ecb4116e9acbd77b89e94a1d138a837bc64cfb8cf366862bf9bbd89b8
+preview not-required
+producer greenbelay 6.40.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAjh5+0bhdQJBUqz5re3/uk9GK2MMXGhFax7t8vNAZ1l
+VDWAfferdQgdqQAmjkcDn3Gf9zb3JkV5Mx97hpdq0EDQ==
+-----END SSH SIGNATURE-----
