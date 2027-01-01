@@ -89,12 +89,13 @@ dry run the row keeps the hold, `tick::start_bar` answers `Bar::Held`, and
 | `cargo test -p greenlift --bin greenlift drive::fleet` | 64 passed, 0 failed, new test included |
 | the new test with change 1 disabled | failed on its `would launch t1` assertion |
 | `make check` (with `GREENSPOTTER_VERSION` set to the installed 0.25.0; the Makefile pins 0.24.0) | Rust tests: no failure; msrv built; one plugin test (`tailRows`, 5 s timeout) failed under load, which stopped the run |
-| `make plugin` alone, then `make lint` alone | 682 passed, 0 failed; lint exit 0 |
+| `make plugin` alone, then `make lint GREENSPOTTER_VERSION="greenspotter 0.25.0"` alone, before the last rebase | 682 passed, 0 failed; lint exit 0 |
 
 ## Implementation review
 
 - implementation-review (opus): approve-with-changes, 3 findings; 113k, 49 s. Fixed: `make check` recorded; status done.
-- deliberate: no run of the real command; the public binary has no primary client, so it needs a private build writing test rows to the deployed primary. The test drives the real `read_launches` and walk; the live run is left to file.
+- deliberate: no run of the real command; the public binary has no primary client, so it needs a private build writing test rows to the deployed primary. The test drives the real `read_launches` and walk; the live run, and the `tailRows` and terminal-close timing flakes under load, are listed as leftovers in the session report: a ticket session files no ticket, the fold does.
+- delta after rebase (opus): approve-with-changes, wording and citations, applied here.
 - backend (sonnet): approve; 65k, 34 s. lang:rust (sonnet): approve; 67k, 74 s.
 
 ## Full reviews (reference)
