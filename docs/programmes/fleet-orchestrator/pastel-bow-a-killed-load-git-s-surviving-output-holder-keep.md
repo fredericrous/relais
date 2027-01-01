@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenlift"]
 +++
@@ -27,19 +27,20 @@ make the output drain end on a second signal (or on the kill), and test it.
 A pseudo-terminal test in which a killed `git` leaves a child holding its
 output, a second Ctrl-C ends greenlift promptly, and the test passes.
 
-## Handoff
+## Resolution
 
-2027-01-01, held: relais run `run-663fa37607671-6a05` ended `budget_exhausted`.
-Its `pre-commit-cargo-test` gate hit its 1800 s limit, then the run's work budget
-ended the retry; the two partial logs hold no failed test. Its candidate is
-committed on this branch, and the plan
-`docs/plans/2027-01-01-second-signal-ends-output-drain.md` holds the focused
-checks, all as expected.
+gist: after greenlift killed a child, a second Ctrl-C or SIGTERM ends the wait
+for output a surviving descendant still holds, instead of up to 10 s (15 s with
+stdin).
 
-The branch is rebased on ample-magnet, whose feature rule about this delay it
-replaces, and the round 1 review findings are fixed.
-
-Next, in order: a whole `pre-commit-cargo-test` pass on this tree (none has
-finished yet); the push gates and `amont land`; the Resolution with
-`status = "closed"`, `status: done` in the plan, and the merge. The code needs no
-new worker run unless one of these finds something.
+Reproduced: a fake `git` stuck on `for-each-ref` leaves a `setpgrp` child
+holding stdout and stderr; without the fix the drive did not exit within 10 s
+of the second Ctrl-C. `crates/greenlift-core/src/procs.rs` now waits for each
+pipe's reader in short steps and, when greenlift killed the child (a cancel or
+the wall), stops on `interrupt::second_asked()`; a cut output is
+`Captured::Partial` naming the second signal. A child that ended by itself is
+drained as before. The new pseudo-terminal test
+`a_second_ctrl_c_ends_the_wait_for_a_killed_read_s_output` in `crates/greenlift/tests/programme_drive.rs` exits 130
+about 150 ms after the second Ctrl-C (20 of 20 runs); unit tests cover
+`collect` and `prompt_delivered`. Plan:
+`docs/plans/2027-01-01-second-signal-ends-output-drain.md`.

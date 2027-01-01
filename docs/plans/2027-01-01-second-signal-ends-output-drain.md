@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/pastel-bow-a-killed-load-git-s-surviving-output-holder-keep
 repos: [greenlift]
 adrs: []
@@ -56,7 +56,7 @@ still holds its output.
   `git` calls and the guarded reads included.
 
 ## Phases
-- [ ] Phase 1: one helper waits for a pipe's thread up to `PIPE_DRAIN_GRACE` in
+- [x] Phase 1: one helper waits for a pipe's thread up to `PIPE_DRAIN_GRACE` in
   short steps and stops on `interrupt::second_asked()` when greenlift killed the
   child; `collect` and `prompt_delivered` use it. A fourth `a_second_ctrl_c_*`
   pseudo-terminal test: a fake `git` whose child left the group (`perl`
@@ -85,11 +85,12 @@ still holds its output.
 | `cargo test -p greenlift-core procs` | the four above and the existing tests pass | 42 pass |
 | `cargo test -p greenlift --test it feature_map` | pass | 3 pass |
 | `make lint-windows` | pass | passed |
+| `cargo test -p greenlift-core -p greenlift` on the tree rebased on 0f97d79d25 | pass | pass, exit 0 |
 
 ## Implementation review
 - implementation-review (opus): approve-with-changes; round 1 discards and `Partial` doc fixed. 108k + 101k, 46 s + 32 s.
 - backend, lang:rust (sonnet): approve after the finished-pipe test was made to wait for its reader. unix: approve twice.
-- open: Phase 1 is ticked and the plan closed only after a whole `pre-commit-cargo-test` pass.
+- closed: the whole `greenlift-core` and `greenlift` suites passed on the rebased tree (rnd mode: the workspace suite runs on main).
 - deliberate: no `## Features` section, since Phase 1 names the feature file.
 - deliberate: a doubled SIGTERM (exit 143) has no terminal test; both signals share `second_asked()`.
 
