@@ -4,6 +4,7 @@
 //! own, and it never steals a claim. It takes one of the host's places for
 //! the session it starts ([`super::host_place`]).
 
+use crate::cli::ctx::say;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -85,6 +86,7 @@ fn held_by_another(
     }))
 }
 
+// holds-until: 2027-03-01 — `relaunch_command` is over the 100-line function limit; its reads, claim, launch and release are split before this date
 pub(crate) fn relaunch_command(args: &RelaunchArgs<'_>) -> Result<CliOutcome, CliError> {
     let gate = &greenlift_programme::programme::gitgate::Gate::for_open_files();
     let session = writing_session(args.session)?;
@@ -127,12 +129,12 @@ pub(crate) fn relaunch_command(args: &RelaunchArgs<'_>) -> Result<CliOutcome, Cl
                 return Ok(super::drive::signal_outcome(signal))
             }
             host_place::Asked::Refused(refused) => {
-                eprintln!(
+                say(format_args!(
                     "greenlift: {} {slug} {id}: {}",
                     state.repo,
                     refused.reason()
-                );
-                eprintln!("next: {}", retry_line(args, id));
+                ));
+                say(format_args!("next: {}", retry_line(args, id)));
                 return stop(&refused.facts(&state.repo, slug, id));
             }
         }
@@ -198,7 +200,9 @@ pub(crate) fn relaunch_command(args: &RelaunchArgs<'_>) -> Result<CliOutcome, Cl
         // The launch's own outcome is the answer: a failed write of this
         // line must not replace it.
         if let Err(error) = print_stdout(&format!("{facts}\n")) {
-            eprintln!("greenlift: warning: could not print the launch failure: {error}");
+            say(format_args!(
+                "greenlift: warning: could not print the launch failure: {error}"
+            ));
         }
     }
     launched

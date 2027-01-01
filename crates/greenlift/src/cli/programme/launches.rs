@@ -3,6 +3,7 @@
 //! before it launched, from their launch records, and waits on them as if
 //! it had launched them. Neither claims or starts anything.
 
+use crate::cli::ctx::say;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
@@ -461,7 +462,7 @@ pub(crate) fn launches_command(args: &LaunchesArgs<'_>) -> Result<CliOutcome, Cl
         caller.as_deref(),
     );
     for line in &skipped {
-        eprintln!("{line}");
+        say(line);
     }
     let mut listing = read?;
     with_heartbeats(&mut listing.seen);
@@ -471,7 +472,7 @@ pub(crate) fn launches_command(args: &LaunchesArgs<'_>) -> Result<CliOutcome, Cl
         Format::Text => rows.values().map(|row| row_text(row, now)).collect(),
     };
     if rows.is_empty() && matches!(args.format, Format::Text) {
-        eprintln!("no launches for {}", state.slug);
+        say(format_args!("no launches for {}", state.slug));
     }
     print_stdout(&out)?;
     if args.prune && prune(&listing.seen, &launches, &state.open, now) > 0 {
@@ -494,21 +495,21 @@ fn prune(seen: &[Seen], launches: &Path, open: &BTreeMap<String, String>, now: i
             Ok(()) => pruned.push(&one.record.ticket),
             Err(error) => {
                 failed += 1;
-                eprintln!(
+                say(format_args!(
                     "greenlift: could not prune the launch {}: {error}",
                     one.record.session
-                );
+                ));
             }
         }
     }
     if pruned.is_empty() {
-        eprintln!("greenlift: pruned 0 launches");
+        say("greenlift: pruned 0 launches");
     } else {
-        eprintln!(
+        say(format_args!(
             "greenlift: pruned {} launches: {}",
             pruned.len(),
             pruned.join(" ")
-        );
+        ));
     }
     failed
 }
@@ -530,10 +531,10 @@ fn exit_status(
         record::ExitWait::within(settle_bound),
         now_unix(),
         || {
-            eprintln!(
+            say(format_args!(
                 "greenlift: {id} {session} ended; waiting up to {} s for its exit status",
                 settle_bound.as_secs()
-            );
+            ));
         },
     );
     if read.is_unchecked() && report.is_some() && interrupt::pending().is_none() {
@@ -545,9 +546,9 @@ fn exit_status(
             // `NoShell` is silent (no shell here writes a status).
             record::ExitRead::Status(_) | record::ExitRead::NoShell => return read.status(),
         };
-        eprintln!(
+        say(format_args!(
             "greenlift: warning: no exit status for session {session} ({why}); its report is unchecked"
-        );
+        ));
     }
     read.status()
 }

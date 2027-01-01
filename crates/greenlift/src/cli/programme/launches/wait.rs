@@ -9,6 +9,7 @@ use super::super::{
     claim_store, claim_target, now_unix, print_stdout, CliError, CliOutcome, Format, Loaded,
 };
 use super::{ended_session, exit_status, observe, Observed, EXIT_SETTLE};
+use crate::cli::ctx::say;
 use greenlift::shared_state::tick::RowChange;
 use greenlift_core::procs::interrupt;
 use greenlift_programme::programme::claim;
@@ -79,7 +80,7 @@ fn finish_wait(
         print_stdout(&format!("{line}\n"))?;
     }
     if let Some(rerun) = stop.rerun {
-        eprintln!("rerun: {rerun}");
+        say(format_args!("rerun: {rerun}"));
     }
     Ok(stop.outcome)
 }
@@ -100,13 +101,13 @@ fn stopped(
     };
     let ended = session == Session::Ended;
     if ended {
-        eprintln!(
+        say(format_args!(
             "greenlift: stopped waiting on {name}; session {session_id} has ended: run the rerun line to read its result"
-        );
+        ));
     } else {
-        eprintln!(
+        say(format_args!(
             "greenlift: stopped waiting on {name}; session {session_id} keeps running and holds its claim"
-        );
+        ));
     }
     let detail = json!({"session": session_id, "signal": name, "ended": ended});
     let stop = WaitStop {
@@ -141,7 +142,9 @@ pub(super) fn lost_sight(
     format: Format,
     stats: &WaitStats,
 ) -> Result<CliOutcome, CliError> {
-    eprintln!("greenlift: lost sight of session {session_id}; it may still run and hold the claim");
+    say(format_args!(
+        "greenlift: lost sight of session {session_id}; it may still run and hold the claim"
+    ));
     let detail = json!({
         "session": session_id,
         "cause": cause,
@@ -150,10 +153,12 @@ pub(super) fn lost_sight(
     let (state, outcome) = if earlier == Earlier::Read {
         ("blocked", CliOutcome::WaitBlocked)
     } else {
-        eprintln!("greenlift: programme wait: reading the launch: {cause}");
+        say(format_args!(
+            "greenlift: programme wait: reading the launch: {cause}"
+        ));
         ("error", CliOutcome::OperationalFailure)
     };
-    eprintln!("next: claude --resume {session_id}");
+    say(format_args!("next: claude --resume {session_id}"));
     finish_wait(
         who,
         format,
@@ -175,10 +180,10 @@ fn still_pending(
     format: Format,
     stats: &WaitStats,
 ) -> Result<CliOutcome, CliError> {
-    eprintln!(
+    say(format_args!(
         "greenlift: {} {} still running after {} s; it keeps running and holds its claim",
         who.1, record.session, stats.elapsed_s
-    );
+    ));
     let detail = json!({"session": record.session, "driver": record.driver});
     let stop = WaitStop {
         state: "pending",
@@ -260,12 +265,12 @@ impl Waiter<'_> {
                 if self.polls == 1 {
                     // The first sight of the session: one line, so a
                     // background output file shows the wait began.
-                    eprintln!(
+                    say(format_args!(
                         "greenlift: waiting for {} (session {}, up to {} s)",
                         self.who.1,
                         self.record.session,
                         self.cap.as_secs()
-                    );
+                    ));
                 }
             }
             Err(cause) => {
@@ -333,9 +338,9 @@ impl Waiter<'_> {
 /// The ticket has no launch record: exit 3, and what to run.
 fn no_launch(who: (&str, &str), format: Format, stats: &WaitStats) -> Result<CliOutcome, CliError> {
     let (slug, id) = who;
-    eprintln!(
+    say(format_args!(
         "greenlift: no launch record for {id} in {slug}; run: greenlift programme launches {slug}"
-    );
+    ));
     let detail = json!({"reason": "no launch record"});
     let stop = WaitStop {
         state: "unknown",
@@ -360,7 +365,9 @@ fn newest_record(
         }
     })?;
     for skipped in &found.skipped {
-        eprintln!("greenlift: warning: skipped launch record {skipped}");
+        say(format_args!(
+            "greenlift: warning: skipped launch record {skipped}"
+        ));
     }
     Ok(found
         .records
@@ -377,6 +384,7 @@ fn signalled_or(error: CliError) -> Result<CliOutcome, CliError> {
     }
 }
 
+// holds-until: 2027-03-01 — `wait_command` is over the 100-line function limit; its reads and its release are split before this date
 pub(crate) fn wait_command(
     slug: &str,
     id: &str,
@@ -458,7 +466,9 @@ pub(crate) fn wait_command(
     if let Some(signal) = interrupt::pending() {
         // The session ended: free what it left, as the end path does.
         if release_claim(&site, id, &session_id, RowChange::Keep, now_unix()) {
-            eprintln!("greenlift: released leftover claim {session_id}");
+            say(format_args!(
+                "greenlift: released leftover claim {session_id}"
+            ));
         }
         return stopped(
             (signal, Session::Ended),
@@ -471,7 +481,9 @@ pub(crate) fn wait_command(
     }
     let ending = settle(ending, exit);
     if release_claim(&site, id, &session_id, RowChange::Keep, now_unix()) {
-        eprintln!("greenlift: released leftover claim {session_id}");
+        say(format_args!(
+            "greenlift: released leftover claim {session_id}"
+        ));
     }
     print_end(
         &Ending {

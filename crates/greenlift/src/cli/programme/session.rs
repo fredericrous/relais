@@ -1,5 +1,6 @@
 //! `greenlift programme session` and `release`: the session's view of its claims.
 
+use crate::cli::ctx::say;
 use crate::cli::outcome::{CliError, CliOutcome};
 use greenlift::shared_state::node::TASK_HOLDER_PREFIX;
 use greenlift::shared_state::tick::RowChange;
@@ -319,8 +320,8 @@ pub(crate) fn session_command(
     let session = match writing_session(session) {
         Ok(session) => session,
         Err(CliError::Usage { .. }) => {
-            eprintln!("greenlift: no session id");
-            eprintln!("next: pass --session <id>");
+            say("greenlift: no session id");
+            say("next: pass --session <id>");
             return Ok(CliOutcome::InvalidInput);
         }
         Err(other) => return Err(other),
@@ -382,7 +383,7 @@ pub(crate) fn session_command(
                 }
                 Format::Text => {
                     print_stdout(&format!("{slug} {ticket} ({})\n", kind.as_str()))?;
-                    eprintln!("greenlift: {repo} {slug}: {failure}");
+                    say(format_args!("greenlift: {repo} {slug}: {failure}"));
                     // The session is named, so the hint releases this
                     // session's claim whatever the shell's environment holds.
                     let release = format!(
@@ -396,14 +397,14 @@ pub(crate) fn session_command(
                     match &failure {
                         // `release` finds the map through `--dir` too, so both
                         // choices need a checkout of the repository.
-                        MapFailure::RepoGone => eprintln!(
+                        MapFailure::RepoGone => say(format_args!(
                             "next: rerun with --dir <a checkout of {repo}>, or {release} --dir <a checkout of {repo}>"
-                        ),
+                        )),
                         MapFailure::NotInMap { .. } => {
-                            eprintln!("next: fix the map at {map_dir}, or {release}")
+                            say(format_args!("next: fix the map at {map_dir}, or {release}"))
                         }
                         MapFailure::Programme(_) => {
-                            eprintln!("next: greenlift programme show {map_dir}")
+                            say(format_args!("next: greenlift programme show {map_dir}"))
                         }
                     }
                     Ok(CliOutcome::OperationalFailure)
@@ -461,15 +462,15 @@ pub(crate) fn release_command(
                      launcher or the TTL ends it)"
                 )
             });
-            eprintln!("greenlift: released {repo} {slug} {id}{kept}");
+            say(format_args!("greenlift: released {repo} {slug} {id}{kept}"));
             Ok(CliOutcome::Accepted)
         }
         Ok(claim::Released::Absent) => Ok(CliOutcome::Accepted),
         Ok(claim::Released::NotHolder { holder }) => {
-            eprintln!(
+            say(format_args!(
                 "greenlift: {repo} {slug} {id} is held by {}, not this session",
                 holder.short()
-            );
+            ));
             let ends = match &holder {
                 claim::Holder::Session {
                     kind: claim::Kind::Work,
@@ -483,7 +484,7 @@ pub(crate) fn release_command(
                     claim::UNPARSEABLE_HOLD_SECS
                 ),
             };
-            eprintln!("next: nothing to release; it ends {ends}");
+            say(format_args!("next: nothing to release; it ends {ends}"));
             Ok(CliOutcome::Blocked)
         }
     }

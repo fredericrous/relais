@@ -3,6 +3,7 @@
 //! claims, the cap and the load gate `programme capacity` reads against the
 //! live claims beside the ticket's own.
 
+use crate::cli::ctx::say;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -146,10 +147,10 @@ pub(super) fn ask(
         .and_then(|()| {
             lock_starts(&dir.join("starts.lock"), STARTS_WAIT, &mut || {
                 waited = true;
-                eprintln!(
+                say(format_args!(
                     "greenlift: {BUSY}; waiting up to {} s",
                     STARTS_WAIT.as_secs()
-                );
+                ));
             })
         })
         .map_err(|cause| CliError::Operational {
@@ -172,7 +173,7 @@ pub(super) fn ask(
         .into_iter()
         .flatten()
     {
-        eprintln!("{line}");
+        say(line);
     }
     let host = HostReading {
         sessions,
@@ -183,7 +184,7 @@ pub(super) fn ask(
     if let (Some(Refusal::HostFull { .. }), Err(no_slots)) = (refused, &slots) {
         // The cap is the fallback, not the host's size: say so.
         for line in no_slots_lines(no_slots) {
-            eprintln!("{line}");
+            say(line);
         }
     }
     Ok(match refused {

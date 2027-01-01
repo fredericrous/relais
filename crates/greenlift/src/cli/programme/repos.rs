@@ -2,6 +2,7 @@
 //! make room and clones back; and the clones a drive or a launch makes
 //! before it starts what needs them.
 
+use crate::cli::ctx::say;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -208,10 +209,10 @@ impl<'a> Cloner<'a> {
             let unread = |error: std::io::Error| Unmet::Unread(path.clone(), error.to_string());
             let turn = hold_waiting(&self.repos, &path, left, &mut |left| {
                 waited = true;
-                eprintln!(
+                say(format_args!(
                     "greenlift: {name} is in use by a removal or another start; waiting up to {} s",
                     left.as_millis().div_ceil(1000)
-                );
+                ));
             })
             .map_err(unread)?;
             left = turn.left;
@@ -244,15 +245,15 @@ impl<'a> Cloner<'a> {
         if interrupt::pending().is_some() {
             return Err(Unmet::Later(absent.path.clone(), "interrupted".into()));
         }
-        eprintln!("greenlift: cloning {}", absent.name);
+        say(format_args!("greenlift: cloning {}", absent.name));
         let started = std::time::Instant::now();
         match clone::clone_back(&self.repos, held, absent, self.disk) {
             Ok(()) => {
-                eprintln!(
+                say(format_args!(
                     "greenlift: cloned {} in {}s",
                     absent.name,
                     started.elapsed().as_secs()
-                );
+                ));
                 Ok(())
             }
             Err(error) => {
@@ -301,10 +302,10 @@ impl<'a> Cloner<'a> {
                 .and_then(|()| self.repos.paged(&absent.path)),
             });
         if let Err(error) = recorded {
-            eprintln!(
+            say(format_args!(
                 "greenlift: could not record the failed clone of {}: {error}",
                 absent.name
-            );
+            ));
         }
     }
 
@@ -315,7 +316,7 @@ impl<'a> Cloner<'a> {
     /// of the pass's own origin reads.
     pub(super) fn sync(&self, gate: &Gate, fetch: Fetch) -> Vec<String> {
         for line in clone::recover(&self.repos, &self.root) {
-            eprintln!("greenlift: {line}");
+            say(format_args!("greenlift: {line}"));
         }
         // `None` when a signal left the list unwritten.
         let listed = load::repositories(&self.root)
@@ -344,7 +345,7 @@ impl<'a> Cloner<'a> {
             // A signal is no failure: nothing more starts, and nothing is said.
             Ok(None) => return Vec::new(),
             Err(why) => {
-                eprintln!("greenlift: repositories not listed: {why}");
+                say(format_args!("greenlift: repositories not listed: {why}"));
                 return vec!["the list of repositories".to_string()];
             }
         };
@@ -405,7 +406,7 @@ impl<'a> Cloner<'a> {
                 }
             });
             if let Err(error) = marked {
-                eprintln!("greenlift: repositories not listed: {error}");
+                say(format_args!("greenlift: repositories not listed: {error}"));
             }
             for (one, head) in asked.into_iter().zip(heads) {
                 match head {
@@ -414,7 +415,10 @@ impl<'a> Cloner<'a> {
                     // Asked to stop: origin did not fail.
                     Err(_) if interrupt::pending().is_some() => {}
                     Err(why) => {
-                        eprintln!("greenlift: could not ask the origin of {}: {why}", one.name);
+                        say(format_args!(
+                            "greenlift: could not ask the origin of {}: {why}",
+                            one.name
+                        ));
                         self.record_failure(one, (Tried::Question, &why), now);
                         failed.push(format!("the origin of {}", one.name));
                     }
@@ -429,7 +433,7 @@ impl<'a> Cloner<'a> {
     /// was tried, once said.
     pub(super) fn bring_back_or_say(&self, name: &str) -> Option<String> {
         let unmet = self.bring_back(&[name.to_string()]).err()?;
-        eprintln!("greenlift: {}", unmet.line());
+        say(format_args!("greenlift: {}", unmet.line()));
         match unmet {
             Unmet::InUse(_) | Unmet::Later(..) | Unmet::Waits(..) => None,
             Unmet::Unread(..) => Some(format!("the check of {name}")),
@@ -451,7 +455,9 @@ impl<'a> Cloner<'a> {
     /// The removed repositories; none, once said, when the list is unread.
     fn absent_or_say(&self) -> Vec<Absent> {
         self.repos.absent(&self.root).unwrap_or_else(|error| {
-            eprintln!("greenlift: removed repositories not listed: {error}");
+            say(format_args!(
+                "greenlift: removed repositories not listed: {error}"
+            ));
             Vec::new()
         })
     }
@@ -478,15 +484,17 @@ pub(super) fn say_absent(root: &Path) {
                 .iter()
                 .filter(|one| !one.removed.programmes.is_empty())
             {
-                eprintln!(
+                say(format_args!(
                     "greenlift: {} is not on disk (programmes: {}); bring it back: {}",
                     one.name,
                     one.removed.programmes.join(", "),
                     clone_command(&one.path)
-                );
+                ));
             }
         }
-        Err(error) => eprintln!("greenlift: removed repositories not listed: {error}"),
+        Err(error) => say(format_args!(
+            "greenlift: removed repositories not listed: {error}"
+        )),
     }
 }
 
@@ -639,10 +647,10 @@ pub(crate) fn repos_command(root: Option<&Path>, format: Format) -> Result<CliOu
             .collect(),
     };
     if entries.is_empty() {
-        eprintln!(
+        say(format_args!(
             "greenlift: no repository of {} is listed yet; the next tick lists them",
             root.display()
-        );
+        ));
     }
     print_stdout(&out)?;
     Ok(CliOutcome::Accepted)
@@ -675,7 +683,7 @@ pub(crate) fn repos_clone_command(root: Option<&Path>, name: &str) -> Result<Cli
     listed()?;
     // A removal cut short may still hold the only copy of it.
     for line in clone::recover(&cloner.repos, &root) {
-        eprintln!("greenlift: {line}");
+        say(format_args!("greenlift: {line}"));
     }
     if path.join(".git").exists() {
         print_stdout(&format!("{name} is already there\n"))?;
@@ -703,10 +711,12 @@ pub(crate) fn repos_clone_command(root: Option<&Path>, name: &str) -> Result<Cli
         }
         Err(unmet) => {
             if let Some(signal) = interrupt::pending() {
-                eprintln!("greenlift: interrupted; {name} was not cloned");
+                say(format_args!(
+                    "greenlift: interrupted; {name} was not cloned"
+                ));
                 return Ok(super::drive::signal_outcome(signal));
             }
-            eprintln!("greenlift: {}", unmet.line());
+            say(format_args!("greenlift: {}", unmet.line()));
             Ok(CliOutcome::OperationalFailure)
         }
     }

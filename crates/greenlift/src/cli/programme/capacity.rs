@@ -8,6 +8,7 @@
 //! `--ready <n>`: a ticket map's want record, which a standing map's answer
 //! reads ([`greenlift_programme::programme::wants`]).
 
+use crate::cli::ctx::say;
 use std::path::Path;
 
 use crate::cli::event_runs::{read_event_runs, uncounted_warnings};
@@ -67,7 +68,7 @@ fn unjudged(error: &SlotsReadError) -> String {
 /// [`judge_load`], a pool that cannot be read being unknown, with a warning.
 pub(super) fn read_load_gate(settings: &SlotSettings) -> LoadGate {
     judge_load(settings).unwrap_or_else(|error| {
-        eprintln!("{}", unjudged(&error));
+        say(unjudged(&error));
         LoadGate::Unknown
     })
 }
@@ -94,18 +95,18 @@ impl EventHost for HostNow {
             read_slots(settings).map(|slots| slots.cap)
         });
         for line in now.settings_warning.iter().chain(&now.headroom_warning) {
-            eprintln!("{line}");
+            say(line);
         }
         let cap = now.cap.unwrap_or_else(|no_slots| {
-            eprintln!(
+            say(format_args!(
                 "greenlift: no host slots ({}); at most {} event run at once",
                 no_slots.why(),
                 capacity::FALLBACK_CAP
-            );
+            ));
             capacity::FALLBACK_CAP
         });
         for line in uncounted_warnings(&now.live) {
-            eprintln!("{line}");
+            say(line);
         }
         HostCount {
             cap,
@@ -116,7 +117,7 @@ impl EventHost for HostNow {
     fn load_gate(&self) -> LoadGate {
         judge_load(&slot_settings().0).unwrap_or_else(|error| {
             if !self.load_warned.replace(true) {
-                eprintln!("{}", unjudged(&error));
+                say(unjudged(&error));
             }
             LoadGate::Unknown
         })
@@ -367,7 +368,9 @@ fn read_demand(key: &ClaimKey) -> Demand {
     let wants = match want_store() {
         Ok(wants) => wants,
         Err(error) => {
-            eprintln!("greenlift: warning: {error}; leaving no places for ticket demand");
+            say(format_args!(
+                "greenlift: warning: {error}; leaving no places for ticket demand"
+            ));
             return Demand::default();
         }
     };
@@ -382,7 +385,9 @@ fn read_demand(key: &ClaimKey) -> Demand {
             }
         }
         Err(error) => {
-            eprintln!("greenlift: warning: {error}; leaving no places for ticket demand");
+            say(format_args!(
+                "greenlift: warning: {error}; leaving no places for ticket demand"
+            ));
             Demand::default()
         }
     }
@@ -390,11 +395,11 @@ fn read_demand(key: &ClaimKey) -> Demand {
 
 /// Names a want record that does not parse, and how to remove it.
 pub(super) fn warn_unreadable_want(path: &std::path::Path) {
-    eprintln!(
+    say(format_args!(
         "greenlift: warning: {}: unreadable want record; delete it with: rm '{}'",
         path.display(),
         path.display()
-    );
+    ));
 }
 
 fn want_store() -> Result<Wants, String> {
@@ -415,21 +420,25 @@ fn record_want(key: &ClaimKey, ready: u32) {
         Err(error) => Err(error),
     };
     if let Err(error) = outcome {
-        eprintln!("greenlift: warning: --ready: {error}; ticket demand not recorded");
+        say(format_args!(
+            "greenlift: warning: --ready: {error}; ticket demand not recorded"
+        ));
     }
 }
 
 /// A map that may not run records no demand: warn, and delete any record
 /// it had while it was runnable.
 fn refuse_want(key: &ClaimKey, status: &str, ready: u32) {
-    eprintln!(
+    say(format_args!(
         "greenlift: warning: --ready {ready}: map `{}` has status {status}, so it records no demand",
         key.slug
-    );
+    ));
     let cleared =
         want_store().and_then(|wants| wants.clear(key).map_err(|error| error.to_string()));
     if let Err(error) = cleared {
-        eprintln!("greenlift: warning: --ready: {error}; its old record may remain");
+        say(format_args!(
+            "greenlift: warning: --ready: {error}; its old record may remain"
+        ));
     }
 }
 
@@ -469,10 +478,10 @@ fn priority_and_demand(
     let demand = match priority {
         Priority::Standing => {
             if let Some(ready) = ready {
-                eprintln!(
+                say(format_args!(
                     "greenlift: warning: --ready {ready}: map `{}` is standing and records no demand; omit --ready",
                     key.slug
-                );
+                ));
             }
             read_demand(key)
         }
@@ -559,16 +568,16 @@ fn print_answer(
     // fallback, a machine.toml that could not be read, a bad headroom and a
     // cluster that could not be listed.
     for line in warnings.into_iter().flatten() {
-        eprintln!("{line}");
+        say(line);
     }
     if format == Format::Text || no_slots.is_some() {
         for line in explain(answer, no_slots) {
-            eprintln!("{line}");
+            say(line);
         }
     }
     if let Some(cluster) = &answer.cluster {
         if format == Format::Text || cluster.unread.is_some() {
-            eprintln!("{}", cluster_line(cluster));
+            say(cluster_line(cluster));
         }
     }
     let out = match format {

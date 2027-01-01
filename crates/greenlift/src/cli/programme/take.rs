@@ -1,5 +1,6 @@
 //! `greenlift programme claim` and taking one ticket from a map.
 
+use crate::cli::ctx::say;
 use crate::cli::outcome::{CliError, CliOutcome};
 use greenlift::shared_state::tick::NodeSession;
 use greenlift::shared_state::{Selection, SharedState};
@@ -67,10 +68,7 @@ pub(super) fn claim_on(
     let id = id.as_str();
     heal_merge_driver(&programme_dir);
     if let Some(refusal) = map.claim_refusal() {
-        eprintln!(
-            "{}",
-            claim_refusal_line(slug, refusal, &programme_dir, &source)
-        );
+        say(claim_refusal_line(slug, refusal, &programme_dir, &source));
         return Ok(CliOutcome::NeedsDecision);
     }
     if let Some(held) = paused {
@@ -83,9 +81,9 @@ pub(super) fn claim_on(
         // while the pause holds. Accepted as a one-command window (t29 Decision
         // log), until the check and the write share one lock.
         if !holds_live_work_claim(&store, &state, id, &session, now)? {
-            eprintln!("{}", paused_line(slug, &held));
+            say(paused_line(slug, &held));
             for line in unmigrated_state_lines().into_iter().flatten() {
-                eprintln!("{line}");
+                say(line);
             }
             return Ok(CliOutcome::NeedsDecision);
         }
@@ -143,21 +141,21 @@ pub(super) fn claim_on(
                 Err(error) => return claim_outcome(error, &retry),
             };
             if !own_now {
-                eprintln!(
+                say(format_args!(
                     "greenlift: {} {slug} {id} is held by {}",
                     state.repo,
                     holder_name(&holder)
-                );
-                eprintln!("{}", holder_details(&holder));
-                eprintln!(
+                ));
+                say(holder_details(&holder));
+                say(format_args!(
                     "next: greenlift programme next --from {}:{slug}",
                     state.repo
-                );
-                eprintln!("to take it over (only when the person says so):");
-                eprintln!(
+                ));
+                say("to take it over (only when the person says so):");
+                say(format_args!(
                     "greenlift programme claim {slug} {id}{} --steal",
                     dir_argument(dir)
-                );
+                ));
                 return Ok(CliOutcome::Blocked);
             }
         }
@@ -176,7 +174,10 @@ pub(super) fn claim_on(
     };
     match grant.taken {
         claim::Taken::Claimed { how, from } => {
-            eprintln!("greenlift: {}", claimed_line(&state, slug, id, how, from));
+            say(format_args!(
+                "greenlift: {}",
+                claimed_line(&state, slug, id, how, from)
+            ));
             refresh_session_best_effort(&shared, &store, &session, now);
             record_owner_best_effort(&state.repo, slug, id, &session);
             Ok(CliOutcome::Accepted)
@@ -191,7 +192,7 @@ pub(super) fn claim_on(
                 age_secs,
                 grant.launched_by.as_ref(),
             ) {
-                eprintln!("{line}");
+                say(line);
             }
             Ok(CliOutcome::Blocked)
         }
@@ -253,7 +254,7 @@ fn record_owner_best_effort(repo: &str, slug: &str, id: &str, session: &str) {
     let key = owner_record::ticket_key(repo, slug, id);
     let outcome = owner_record::record_ticket(&key, owner_record::OWNER_CLAIM_TIMEOUT);
     if let Some(warning) = outcome.warning(&key) {
-        eprintln!("greenlift: warning: {warning}");
+        say(format_args!("greenlift: warning: {warning}"));
     }
 }
 
@@ -320,12 +321,14 @@ fn ask_plan_holders(
     let setting = std::env::var("GREENLIFT_BOARD_TIMEOUT").ok();
     let (timeout, warning) = plan_holder::board_timeout(setting.as_deref());
     if let Some(warning) = warning {
-        eprintln!("greenlift: {warning}");
+        say(format_args!("greenlift: {warning}"));
     }
     match plan_holder::ask_board(repos, keys, timeout) {
         Ok(entries) => Some(entries),
         Err(why) => {
-            eprintln!("greenlift: could not ask greenbelay board who holds {label}: {why}");
+            say(format_args!(
+                "greenlift: could not ask greenbelay board who holds {label}: {why}"
+            ));
             None
         }
     }

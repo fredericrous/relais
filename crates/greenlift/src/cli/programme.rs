@@ -12,9 +12,11 @@ use greenlift_programme::programme::claim;
 use greenlift_programme::programme::load::{self, ProgrammeError};
 use greenlift_programme::programme::waits::Waits;
 
+use super::ctx::say;
 use super::outcome::{CliError, CliOutcome};
 
 mod bump;
+#[deny(clippy::print_stderr)]
 mod capacity;
 mod ci_gh;
 mod drift;
@@ -24,10 +26,12 @@ mod follow;
 mod graph;
 pub(crate) mod hold;
 mod holders;
+#[deny(clippy::print_stderr)]
 mod host_place;
 mod inbox;
 #[deny(clippy::print_stderr)]
 mod launch;
+#[deny(clippy::print_stderr)]
 mod launches;
 mod list;
 mod merge_map;
@@ -39,9 +43,11 @@ mod reap;
 mod rearm;
 #[deny(clippy::print_stderr)]
 mod reclaim;
+#[deny(clippy::print_stderr)]
 mod relaunch;
 mod rename_ticket;
 mod replay;
+#[deny(clippy::print_stderr)]
 mod repos;
 mod reservations;
 mod signals;
@@ -70,10 +76,13 @@ pub(crate) use repos::{repos_clone_command, repos_command};
 pub(crate) use reservations::{ids_command, IdsArgs};
 pub(crate) use stranded::{stranded_command, StrandedArgs};
 mod check;
+#[deny(clippy::print_stderr)]
 mod claim_cli;
 mod next;
 mod render;
+#[deny(clippy::print_stderr)]
 mod session;
+#[deny(clippy::print_stderr)]
 mod take;
 mod waits;
 mod watch;
@@ -163,13 +172,17 @@ pub(crate) fn unresolved_message(slug: &str, pair: &str, unresolved: &load::Unre
 /// `id` as a ticket stem of the map: a full stem unchanged, a bare word pair
 /// resolved to the one ticket it starts. A pair that names none, or several,
 /// is reported on stderr and ends the verb with [`CliOutcome::NoSuchTicket`].
+#[deny(clippy::print_stderr)]
 pub(crate) fn resolve_ticket_id<'a>(
     slug: &str,
     id: &str,
     stems: impl IntoIterator<Item = &'a str>,
 ) -> Result<String, CliOutcome> {
     load::resolve_ticket(id, stems).map_err(|unresolved| {
-        eprintln!("greenlift: {}", unresolved_message(slug, id, &unresolved));
+        say(format_args!(
+            "greenlift: {}",
+            unresolved_message(slug, id, &unresolved)
+        ));
         CliOutcome::NoSuchTicket
     })
 }
