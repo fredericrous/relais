@@ -1,0 +1,19 @@
+greengate-provenance-v1
+commit eadf4f1255a7ea541da5e7fc21085378e63a12be
+tree 75c31f6a5b9c3cb6069210b6ee2dc6a4f5c6a085
+canon 1bd29be9cd01eeae0e31b96ff2b8253d031d37f2
+patch e601a0c009f548631630f14ce3f7b97205b55332
+plan docs/plans/2027-01-01-signal-during-fetch-rev-parse.md c97bcac794efd5cb6fb8375bca76bcfb52520f0e70a725276fd19f08b2d519b5
+review reviewed 86c6d3fdc79ccc4f68be78216a35af4203f3c2263b3f0f66bca95494144d4f4e
+code-review backend reviewed 86c6d3fdc79ccc4f68be78216a35af4203f3c2263b3f0f66bca95494144d4f4e
+code-review lang:rust reviewed 86c6d3fdc79ccc4f68be78216a35af4203f3c2263b3f0f66bca95494144d4f4e
+code-review unix reviewed 86c6d3fdc79ccc4f68be78216a35af4203f3c2263b3f0f66bca95494144d4f4e
+preview not-required
+producer greenbelay 6.40.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAS4sj13KFmdfEc6pGtIsMa/3xTGd1YVONYoopfRIMFp
+a4+grTF2MH51Vo3tlFAESC+bpl9ySY3y9UDrrtofUHAw==
+-----END SSH SIGNATURE-----
