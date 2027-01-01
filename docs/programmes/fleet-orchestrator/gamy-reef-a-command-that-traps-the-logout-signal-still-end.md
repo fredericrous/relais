@@ -15,7 +15,7 @@ After still-chalk (greenlift PR #1869, merged as 7758d28059), a logout during th
 
 gist: no `relais` or `greenlift` command the cutover job runs in stop, drain or freeze traps a logout signal, so the job needs no change; a scratch probe pins it.
 
-Read from source at relais v0.125.0, greenlift v0.129.0 and main: handlers come only from `interrupt::defer` (`programme` verbs, `wait`) and `on_stop_signals` (interactive `slots`). `orchestrator stop` and `start`, `slots --once`, `coordinator stop`, `doctor` and `migrate` install none, so each dies of SIGTERM, SIGHUP or SIGINT and the job reads it as a signal and resumes. Reading a non-zero exit as an interruption would hide real failures, so the job is unchanged.
+Read from source at relais v0.125.0, greenlift v0.129.0 and main: handlers come only from `interrupt::defer` (`programme` verbs, `wait`) and `on_stop_signals` (interactive `slots`, `programme waits`). `orchestrator stop` and `start`, `slots --once`, `coordinator stop`, `doctor` and `migrate` install none, so each dies of SIGTERM, SIGHUP or SIGINT and the job reads it as a signal and resumes. (The job does not check how `coordinator stop` ended: `freeze` goes on either way.) Reading a non-zero exit as an interruption would hide real failures, so the job is unchanged.
 
 The `logout` scenario in `scripts/greenlift_cutover_scratch.py` gains a third part that signals each of those commands and requires it to end by the signal. Plan: `docs/plans/2027-01-01-cutover-commands-do-not-trap.md`.
 

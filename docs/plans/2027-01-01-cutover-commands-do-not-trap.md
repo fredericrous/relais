@@ -84,7 +84,7 @@ The probe signals a command while it writes, not at every point of its run: the 
 
 Held on 2027-01-01, not merged. The relais run `run-6640300493aa4-ac8c` ended `budget_exhausted`: its `pre-commit-cargo-test` stamp ran 3285 s (load average about 25 to 37). The change is its candidate plus the review fixes, made by hand; the Verification actuals are from that result.
 
-Left to do: the ticket's Resolution, PR and merge.
+Left to do: the PR and merge.
 
 ## Implementation review
 
