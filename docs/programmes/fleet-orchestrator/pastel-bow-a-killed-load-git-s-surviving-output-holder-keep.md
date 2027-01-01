@@ -26,3 +26,17 @@ make the output drain end on a second signal (or on the kill), and test it.
 
 A pseudo-terminal test in which a killed `git` leaves a child holding its
 output, a second Ctrl-C ends greenlift promptly, and the test passes.
+
+## Handoff
+
+2027-01-01, held: relais run `run-663fa37607671-6a05` ended `budget_exhausted`.
+Its `pre-commit-cargo-test` gate hit its 1800 s limit, then the run's work budget
+ended the retry; the two partial logs hold no failed test. Its candidate is
+committed on this branch, and the plan
+`docs/plans/2027-01-01-second-signal-ends-output-drain.md` holds the focused
+checks, all as expected.
+
+Next, in order: a whole `pre-commit-cargo-test` pass on this tree (none has
+finished yet); the implementation review with the backend, lang:rust and unix
+profiles; the Resolution with `status = "closed"`; the land and the merge. The
+code needs no new worker run unless one of these finds something.

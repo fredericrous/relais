@@ -75,19 +75,21 @@ still holds its output.
 ## Verification
 | Check | Expected | Actual |
 |---|---|---|
-| the new pseudo-terminal test without the fix | fails: the drive waits about 10 s | |
-| `cargo test -p greenlift --test programme_drive a_second_ctrl_c` | 4 pass; exit 130 under 1.5 s after the second Ctrl-C | |
-| the new test 20 times | 20 pass | |
-| unit: result already sent, stop true | `Complete`, all bytes | |
-| unit: pipe never ends, child killed, stop true | returns under 1 s, `Partial` naming the second signal, bytes read so far kept | |
-| unit: pipe never ends, child ended by itself, stop true | waits the full 5 s grace, today's message | |
-| unit: stdin never read, child killed, stop true | `prompt_delivered` returns `Ok` under 1 s | |
-| `cargo test -p greenlift-core procs` | the four above and the existing tests pass | |
-| `cargo test -p greenlift --test it feature_map` | pass | |
-| `make lint-windows` | pass | |
+| the new pseudo-terminal test without the fix | fails: the drive waits about 10 s | failed: no exit 10 s after the second Ctrl-C; no holder left |
+| `cargo test -p greenlift --test programme_drive a_second_ctrl_c` | 4 pass; exit 130 under 1.5 s after the second Ctrl-C | 4 pass; 142 ms |
+| the new test 20 times | 20 pass | 20 pass; at most 150 ms |
+| unit: result already sent, stop true | `Complete`, all bytes | as expected |
+| unit: pipe never ends, child killed, stop true | returns under 1 s, `Partial` naming the second signal, bytes read so far kept | as expected |
+| unit: pipe never ends, child ended by itself, stop true | waits the full 5 s grace, today's message | as expected |
+| unit: stdin never read, child killed, stop true | `prompt_delivered` returns `Ok` under 1 s | as expected |
+| `cargo test -p greenlift-core procs` | the four above and the existing tests pass | 42 pass |
+| `cargo test -p greenlift --test it feature_map` | pass | 3 pass |
+| `make lint-windows` | pass | passed |
 
 ## Decision log
 - 2027-01-01: the drain ends on the second signal, not on the kill: after one
   signal the killed child's last output may still be named in an error.
+- 2027-01-01: implemented by relais run `run-663fa37607671-6a05`, which ended
+  `budget_exhausted` in the full test gate; its candidate was applied unchanged.
 
 <!-- panel: repos=greenlift adds= reviewers=backend,lang:rust,tui,unix body-sha=02b92c2f3ddd -->
