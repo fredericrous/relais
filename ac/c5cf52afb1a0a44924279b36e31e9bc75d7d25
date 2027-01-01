@@ -1,0 +1,18 @@
+greengate-provenance-v1
+commit acc5cf52afb1a0a44924279b36e31e9bc75d7d25
+tree 98a8e2de9e77a4d6c254773dd3fab18eb9287912
+canon 94debf1f1696a4b6a34e5fc766258288d132dbec
+patch 64de9cab912938d06d3e937613e69904928cb527
+plan docs/plans/2027-01-01-stranded-fetch-interrupted-variant.md 0cce5c7cb4c3893ac485620a6dcfa56701546c484c9fc426ee76afae07272978
+review reviewed 79a35f2c551c455e6af54be0873cfa85317bec3e51396f04cf34759b0ed08f6d
+code-review backend reviewed 79a35f2c551c455e6af54be0873cfa85317bec3e51396f04cf34759b0ed08f6d
+code-review lang:rust reviewed 79a35f2c551c455e6af54be0873cfa85317bec3e51396f04cf34759b0ed08f6d
+preview not-required
+producer greenbelay 6.40.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABA3hGks+Y6LpqIK0Fr23A9bxAd80fen5KeX3gIS41EFR
+wWsEdjg2R22jj1bYD9Hq6/UhNHCTw/PfMEnRsR404yBA==
+-----END SSH SIGNATURE-----
