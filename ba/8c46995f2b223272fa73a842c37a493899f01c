@@ -1,0 +1,18 @@
+greengate-provenance-v1
+commit 7bf6eaf067e3b983073b1462f2beb2cc2b5cb92e
+tree ba8c46995f2b223272fa73a842c37a493899f01c
+canon 3138feb7a40fef1c7924215c0ba223fc59bc5d3f
+patch 5f96caba6234f81e4d8d7bbd0f3f6f65f322b0d7
+plan docs/plans/2027-01-01-reap-stranded-escape-names.md 4c8df9bf9805d98cd016f5592908e98ca2ba906867abf466a9e2a4f280bb49cc
+review reviewed c148a42acbcfa85d541dc17d04bbc50c10fdccbc7ce07a81ea43ee496600f077
+code-review lang:rust reviewed c148a42acbcfa85d541dc17d04bbc50c10fdccbc7ce07a81ea43ee496600f077
+code-review unix carried 5dedf55693c7f9a71870bbf8e4ea2999d0d51df7bc8d8fb1c7def0bfcaaf2681
+preview not-required
+producer greenbelay 6.40.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAE4+1OmPF04WOPa1Fr9cxq++TUy4UrG1wNaXt6/Tu+W
+HMm9nAbzY6LC7lMjjtLAtJpmEoA7bPJMBlnh9W1QbcDg==
+-----END SSH SIGNATURE-----
