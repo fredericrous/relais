@@ -6839,8 +6839,13 @@ fn a_tick_that_warns_from_the_programme_crate_exits_the_same_with_a_closed_stder
     command().output().expect("greenlift runs");
     let open = command().output().expect("greenlift runs");
     let said = text(&open.stderr);
-    assert!(said.contains("greenlift: could not write "), "{said}");
-    assert!(said.contains("greenlift: could not remove "), "{said}");
+    for (warning, path) in [
+        ("greenlift: could not write ", "/sweep.stamp: "),
+        ("greenlift: could not remove ", "/disk-low.json: "),
+    ] {
+        let warned = |line: &str| line.starts_with(warning) && line.contains(path);
+        assert!(said.lines().any(warned), "{said}");
+    }
     let closed = command()
         .stderr(closed_pipe())
         .output()
