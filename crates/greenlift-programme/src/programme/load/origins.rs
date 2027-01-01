@@ -3,6 +3,7 @@ use super::super::merge_driver::shell_quote;
 use super::super::model::MAP_FILE;
 use super::super::par::par_map;
 use super::super::repos::{self, Absent, Repos};
+pub use super::super::say::shown_path;
 use super::{
     checkout_state, choose, git_failed, git_stdout, is_removed, linked_worktrees, local_slugs,
     main_checkout, may_hold_programmes, origin_view, programme_path, programme_rel, read_error,
@@ -258,20 +259,6 @@ fn ask_origin(
             }),
         }),
     }
-}
-
-/// `path` for a message of one line: each control character is escaped, and
-/// every other character is printed as it is.
-pub fn shown_path(path: &Path) -> String {
-    let mut shown = String::new();
-    for c in path.display().to_string().chars() {
-        if c.is_control() {
-            shown.extend(c.escape_default());
-        } else {
-            shown.push(c);
-        }
-    }
-    shown
 }
 
 /// The checkout whose origin a message offers to read: the first timed-out one

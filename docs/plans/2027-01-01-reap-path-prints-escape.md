@@ -53,6 +53,8 @@ A path that reaches these messages holding a line break, a carriage return or an
 - 2027-01-01 — use `shown_path` instead of moving `holders::escaped` into the crate, because the two apply the same rule. decided-by: agent (ADR-0080).
 - 2027-01-01 — test the line builders rather than provoke each failure, as chalky-lodge did: making `append` or `remove_dir_all` fail mid-reap needs a fault the harness does not have. decided-by: agent (ADR-0080).
 
+- 2027-01-01 — `shown_path` moves from `load/origins.rs` to `say.rs`, re-exported under its old name, because `reap` importing `load` closes a module cycle (`pre-commit-child-cycles-programme`). The Behaviour's `programme::load::shown_path` is that same function. decided-by: agent (ADR-0080).
+
 ## Verification
 - `cargo test -p greenlift-programme --lib programme::reap`: each builder, given a path holding `\n`, `\r` and ESC, returns exactly one line with `\n`, `\r`, `\u{1b}` spelled out, compared whole. The same run keeps the existing reap and give-back tests green.
 - `pre-commit-clippy` passes on the commit.
