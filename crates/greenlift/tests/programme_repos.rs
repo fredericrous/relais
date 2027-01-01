@@ -1142,22 +1142,62 @@ fn a_ticket_closed_during_the_wait_starts_nothing() {
     assert_no_session(&world, &stderr);
 }
 
-/// Types two Ctrl-C, 2 ms apart, at `command` while its `git` whose arguments
-/// match `stuck` hangs. 2 ms is under the wait's 20 ms pace, so most runs type
-/// the second one before the wait has killed that `git`. A run that misses
-/// that window may end by the signal, with no exit code.
-fn a_second_ctrl_c_leaves_no_git(world: &World, mut command: Command, stuck: &str) {
+/// Puts `script`, a `git` that sticks on arguments matching `stuck`, on
+/// `command`'s `PATH`, and sends the command's stdout to a file.
+fn stick_git(world: &World, command: &mut Command, script: &str, stuck: &str) {
     let real = std::env::split_paths(&std::env::var_os("PATH").expect("PATH"))
         .map(|dir| dir.join("git"))
         .find(|git| git.is_file())
         .expect("git on PATH");
-    shell_script(&world.base.join("bin/git"), pty::STUCK_GIT);
+    shell_script(&world.base.join("bin/git"), script);
     command
         .env("HOME", &world.base)
         .env("REAL_GIT", real)
         .env("FAKE_DIR", &world.base)
         .env("FAKE_STUCK", stuck)
         .stdout(std::fs::File::create(world.base.join("stdout")).expect("output"));
+}
+
+/// The second Ctrl-C comes inside the 500 ms the launches probe's `git` has
+/// between its SIGTERM and its SIGKILL.
+#[test]
+fn a_second_ctrl_c_during_reap_s_launches_probe_leaves_no_git() {
+    let world = World::new("tty-launches");
+    let closed = ticket("").replace("\"open\"", "\"closed\"") + "\n## Resolution\n\nDone.\n";
+    let alpha = world.repository("alpha", &[("map", APPROVED), ("t1", &closed)]);
+    let mut command = world.command(&["reap", "p"]);
+    command.current_dir(&alpha);
+    // Only a `git` of the probe sticks, never one of the reap that runs it.
+    // Its stderr is a pipe the killed probe leaves with no reader, and the
+    // shell reports there the `sleep` a SIGTERM ended: SIGPIPE would end it.
+    let script = format!(
+        "case \"$(ps -o command= -p $PPID)\" in\n  *\"programme launches\"*) exec 2>/dev/null ;;\n  *) exec \"$REAL_GIT\" \"$@\" ;;\nesac\n{}",
+        pty::STUCK_GIT
+    );
+    stick_git(&world, &mut command, &script, "*");
+    let (status, _, seen) = pty::second_ctrl_c(command, &world.base, |terminal, out| {
+        terminal.wait_for(
+            "SIGTERM of the git",
+            std::time::Duration::from_secs(10),
+            |_| out.join("asked").exists(),
+        );
+        let pid = std::fs::read_to_string(out.join("hung")).expect("pid");
+        let pid = pid.trim().parse().expect("pid");
+        assert!(pty::alive(pid), "the grace ended before the second Ctrl-C");
+    });
+    assert_eq!(status.code(), Some(130), "{status:?}: {seen:?}");
+    assert!(
+        seen.contains("this report is partial, run the same command again"),
+        "{seen:?}"
+    );
+}
+
+/// Types two Ctrl-C, 2 ms apart, at `command` while its `git` whose arguments
+/// match `stuck` hangs. 2 ms is under the wait's 20 ms pace, so most runs type
+/// the second one before the wait has killed that `git`. A run that misses
+/// that window may end by the signal, with no exit code.
+fn a_second_ctrl_c_leaves_no_git(world: &World, mut command: Command, stuck: &str) {
+    stick_git(world, &mut command, pty::STUCK_GIT, stuck);
     let (status, _, seen) = pty::second_ctrl_c(command, &world.base, |_, _| {
         std::thread::sleep(std::time::Duration::from_millis(2));
     });

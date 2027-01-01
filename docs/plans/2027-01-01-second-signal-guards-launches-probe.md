@@ -78,15 +78,19 @@ fleet-orchestrator map, from ample-magnet's leftovers.
 ## Verification
 | Check | Expected | Actual |
 |---|---|---|
-| the new test, 20 times, with the guard removed | fails every time (the `git` is left running) | |
-| the new test, 20 times, with the guard | 20 pass | |
-| `cargo test -p greenlift --test programme_repos` | pass | |
-| `cargo test -p greenlift --test it feature_map` | pass | |
-| `make lint-windows` | pass | |
+| the new test, 20 times, with the guard removed | fails every time (the `git` is left running) | macOS: 20 of 20 failed, "no end of the git after 5s" |
+| the new test, 20 times, with the guard | 20 pass | macOS: 20 of 20 passed; Linux not run |
+| `cargo test -p greenlift --test programme_repos` | pass | 39 passed |
+| `cargo test -p greenlift --test it feature_map` | pass | 3 passed |
+| `make lint-windows` | pass | passed; fmt and clippy on greenlift and greenlift-core too |
 
 ## Decision log
 - 2027-01-01: the guard is one line at the probe's call site, not a new
   `procs` helper: this is the one session-runner caller the ticket names
   (decided-by: agent (ADR-0080)).
+- 2027-01-01: relais run-664050ab2fb34-16f2f ended budget_exhausted during
+  `pre-commit-cargo-test` (no check had failed). Its candidate was applied by
+  hand and checked as above. The ticket is held by the driver's rule; what is
+  left is the implementation review, the push gates, the PR and the merge.
 
 <!-- panel: repos=greenlift adds= reviewers=backend,lang:rust,tui,unix body-sha=6bd89629558d -->

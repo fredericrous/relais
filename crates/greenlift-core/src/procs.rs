@@ -3156,10 +3156,11 @@ pub mod interrupt {
         COUNT.iter().any(|seen| seen.load(Ordering::SeqCst) >= 2)
     }
 
-    /// Held while a read, a git of a programme load, or a
-    /// [`super::run_interruptible`] run supervises a child: a second signal then
-    /// does not kill this process, which must first kill the child (the whole
-    /// group of a read or of such a run, a load fetch's git alone). That signal also
+    /// Held while a read, a git of a programme load, a
+    /// [`super::run_interruptible`] run, or reap's `programme launches` probe
+    /// supervises a child: a second signal then does not kill this process,
+    /// which must first kill the child (the whole group of a read or of such a
+    /// run, a load fetch's git alone, the probe's session). That signal also
     /// ends the runner's wait for the pipes of a child it killed.
     #[must_use]
     pub fn reading() -> Reading {
