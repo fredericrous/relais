@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/dotted-lamp-a-signal-during-the-board-fetch-s-rev-parse-stil
 repos: [relais]
 adrs: []
@@ -49,13 +49,17 @@ The check reads `interrupt::pending()`, so it also covers a signal that lands af
 ## Verification
 - New test in `programme_stranded.rs` (SIGINT and SIGTERM): a stub `git` on `PATH` hangs when its arguments are exactly `rev-parse --git-common-dir` and logs every `fetch` call to a file before passing it on; greenlift is signalled by its pid alone (`signal_once_hung`). Expected: exit 130 / 143, the hung stub gone, `widget: fetching origin` (so the hung call is the one before the board fetch), the `interrupted` line, no `failed`, no `next:`, no `could not look for ref locks` line, no fetch logged, `assert_nothing_mutated`.
 - The same test run against the unfixed `repository.rs` fails on the `could not look for ref locks` line. The fetch log alone proves nothing: the unfixed fetch is spawned with the cancel already raised and may get SIGTERM before the stub logs it.
-- `cargo test -p greenlift --test programme_stranded` and the repository's gates pass.
+- `cargo test -p greenlift --test programme_stranded` and clippy pass; the workspace suite is the push gate's and CI's.
 
 Observed 2027-01-01: the new SIGINT and SIGTERM tests pass; with `repository.rs` from before the fix both fail on `could not look for ref locks` (run before the rebase). On main at `ebc01d5782` plus the fix, 29 of 29 tests pass. The relais run `run-66406df333541-139e` ended `budget_exhausted` with `pre-commit-cargo-test` still queued, so the session that held it left the landing to a relaunch, which reran the file (pass) and landed the candidate by hand.
+
+Observed on `f907f81bc6`: `programme_stranded` 29 of 29; `cargo clippy -p greenlift --all-targets -- -D warnings` clean; the commit gate passed 30 checks. With the pending-signal check disabled on the rebased `11e86f695b` plus the constructor change, both new tests fail on `could not look for ref locks`.
 
 ## Implementation review
 - implementation-review: approve-with-changes, then Delta approve-with-changes; count, wording and path fixed; plan record added here. 97k + 35k.
 - backend, lang:rust, unix: approve-with-changes (low wording and naming), then Delta approve. 174k + 61k.
+- Relaunch, final tree: implementation-review approve-with-changes, Delta the same; comment fixed, plan closed, gate results recorded. 134k, 71s.
+- Relaunch: backend, unix approve; lang:rust approve-with-changes (one constructor), fixed, Delta approve. 178k, 81s.
 
 ## Full reviews (reference)
 - backend round 1: approve-with-changes (test did not discriminate; prove the hang point). Round 2: approve. 54k + 40k tokens.
