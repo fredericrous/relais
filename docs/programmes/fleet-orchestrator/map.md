@@ -246,6 +246,8 @@ not checked by hand); in relais follow-ups
 [novel-drawer](../follow-ups/novel-drawer-programme-watch-tests-fail-locally-pass-on-ci.md)
 (`programme_watch` tests fail locally, pass on CI). All afk.
 
+2027-01-01: folded placid-cheese (greenlift PR #1904, merged as 12616f6f6c; the ticket on origin/main reads closed). Every stderr line of `host_place.rs` goes through `tell_headed`, the later lines of a `machine.toml` parse error included. A binary test launches a ticket with such a file, and a source guard forbids raw stderr writes in that file. `relaunch` has no test of its own: it shares `host_place::ask`. Its leftover is filed in follow-ups as [fair-newt](../follow-ups/fair-newt-drive-head-functions-print-raw-control-character.md) (the drive's head functions do not escape other control characters; it predates the change, and the Rust and Unix reviewers raised it). Nothing in Not yet specified or Out of scope changed.
+
 2026-12-24: bare-farm closed (PR #1360, merged as e54600c3): a drive pass
 gives its programme the main checkout, so a worktree removed mid-pass no
 longer fails the pass. Filed from its answer: [noble-dingo](noble-dingo-reap-all-exit-code-has-no-test-for-a-failed-list.md)
