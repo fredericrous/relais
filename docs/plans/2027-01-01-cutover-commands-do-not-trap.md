@@ -79,4 +79,12 @@ The probe signals a command while it writes, not at every point of its run: the 
 - Round 2: backend, lang:python, unix approve; tui approve-with-changes (1 low: print a line per command, carried).
 - Codex: approve-with-changes, 2 medium, carried: check both binaries' versions; restore each command's preconditions (stop in force, coordinator up) before each trial.
 
+## Outcome
+
+Held on 2027-01-01, not reviewed or merged. The relais run `run-6640300493aa4-ac8c` ended `budget_exhausted`: its `pre-commit-cargo-test` stamp ran 3285 s (load average about 25 to 37). The change here is its candidate, applied unchanged.
+
+Observed on it: scratch `logout` passes with v0.125.0 and v0.129.0, also under `nohup`; all 18 command and signal pairs die of the signal; both controls go red (return code 1, still running); 52 of 52 unit tests pass.
+
+Left to do: implementation review, tick the phase, the ticket's Resolution, PR and merge.
+
 <!-- panel: repos=relais adds= reviewers=backend,lang:python,tui,unix body-sha=198183b77839 -->
