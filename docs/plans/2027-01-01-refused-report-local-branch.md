@@ -29,9 +29,11 @@ as unread: the line says so and that commits may stay unpushed, never that none 
 
 ## Verification
 
-`cargo test -p greenlift refus` (fleet tests, all with a real checkout): a checkout
-without `prog/p/t1` says no local branch is held; with the branch it names it; a
-missing checkout says it could not be read and commits may stay unpushed.
+Ran `cargo test -p greenlift --bin greenlift programme::drive` on the final tree: green.
+
+- No `prog/p/t1` in the checkout: expected the no-branch line; actual `... this checkout holds no local branch for it, so nothing is left unpushed here`.
+- Branch present: expected `its commits stay unpushed on local branch prog/p/t1`; actual the same.
+- Checkout missing: expected `this checkout could not be read`; actual the line contains it and `may stay unpushed`.
 
 ## Code review
 

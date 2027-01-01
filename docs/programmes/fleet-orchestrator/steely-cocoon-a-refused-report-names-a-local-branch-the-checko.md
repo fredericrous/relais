@@ -33,5 +33,5 @@ branch does not claim commits stay unpushed on one.
 gist: a refused report names the local `prog/` branch only when the checkout holds it, else says nothing is left unpushed here.
 
 `say_refused` checks `refs/heads/prog/<slug>/<id>` in the map checkout
-(`Pass::holds_local_branch`); an unreadable checkout counts as holding none.
+(`Pass::holds_local_branch`); a checkout that cannot be read is said to be unread, and that commits may stay unpushed.
 Test: `a_refused_report_names_the_local_branch_only_when_the_checkout_holds_it`.
