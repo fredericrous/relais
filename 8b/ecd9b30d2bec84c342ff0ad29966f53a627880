@@ -1,0 +1,18 @@
+greengate-provenance-v1
+commit 8becd9b30d2bec84c342ff0ad29966f53a627880
+tree 713ad972f0ab88ca901967821a4505ffdb3b6e2f
+canon 30866a324b8cc83447a5a83dfe9fea52346cbe87
+patch 048eb7e790a765a3ec9804f00cbeda98b0a6228c
+plan docs/plans/2027-01-01-ending-error-escapes-control-characters.md 46042e0b08c790b30e5a2c10cb2c1dcf0be69e356e8cc7b701f672a89c65c31d
+review reviewed eca6a43b007c113bd541403e41362734eee2adae0ee0414cfa9dbd56159f0652
+code-review lang:rust reviewed eca6a43b007c113bd541403e41362734eee2adae0ee0414cfa9dbd56159f0652
+code-review unix reviewed eca6a43b007c113bd541403e41362734eee2adae0ee0414cfa9dbd56159f0652
+preview not-required
+producer greenbelay 6.40.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAHJQl8IxmEM8QJKoCuAImhAX2wujh0fNTcNBfTYormK
+O+R+ggXiJSMD4/Q9U0nFZBE3O4qM50XZ3pRxxm3TLJDA==
+-----END SSH SIGNATURE-----
