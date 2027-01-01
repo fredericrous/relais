@@ -1,0 +1,19 @@
+greengate-provenance-v1
+commit a1ff5801b3bd9d32556c396edbaa2ade4710bd9d
+tree ef8d6c8d780b14bb7d4d85ea33a33e5c3b5dd23a
+canon 6d217ffe1dd6854b744d2ddfbd918ff4cfb8c5dc
+patch 9c906a3bebe99a14b3d68acebcf9df51596f2083
+plan docs/plans/2026-12-30-capacity-stderr-lines-prefixed.md 7134bccadeb6a151135dacf6274bc6bf2e59e8342fb26846c92a0b84d0930ced
+review reviewed bef8ce48363cbb0ec83d5bf10432245b5a47d811f02598e71ddf03dc740ec402
+code-review backend reviewed bef8ce48363cbb0ec83d5bf10432245b5a47d811f02598e71ddf03dc740ec402
+code-review lang:rust reviewed bef8ce48363cbb0ec83d5bf10432245b5a47d811f02598e71ddf03dc740ec402
+code-review unix carried 3f1bbff63f0c5c8c7ecf14b59d5d113f2f26f0ecc79abdf07fec310261a328ab
+preview not-required
+producer greenbelay 6.40.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAnli2dLaQ3ab122AKKz9m2U5u3f4h4ya4NhRU99xj/u
+S9rsGWwu2Nvnvq8D9iAswXPm/tbRwO2eiLp8/bCv08Dw==
+-----END SSH SIGNATURE-----
