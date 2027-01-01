@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -22,3 +22,9 @@ Filed from the leftovers of [nutmeg-bison](nutmeg-bison-note-bodies-escape-contr
 ## Answer looks like
 
 A test with a note body holding an ESC and a tab finds both escaped in every line the drive pass prints, while the `\n` and `\r` splits still head each line.
+
+## Resolution
+
+gist: `under` and the unheaded fallback of `headed_lines` in the drive pass escape control characters through `holders::escaped`; test `control_characters_of_a_body_are_escaped_in_every_line`.
+
+The head of each line is a fixed string or a map slug and stays unescaped.

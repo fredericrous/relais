@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/steely-badger-drive-pass-lines-escape-control-characters-in-no
 repos: [relais]
 adrs: []
@@ -25,8 +25,12 @@ Other printers of the drive; the `\n` and `\r` splits stay as they are.
 
 ## Phases
 
-- [ ] Phase 1 — escape in `under` and `headed_lines`, with a test: `crates/greenlift/src/cli/programme/drive/pass.rs`
+- [x] Phase 1 — escape in `under` and `headed_lines`, with a test: `crates/greenlift/src/cli/programme/drive/pass.rs`
 
 ## Verification
 
 `cargo test -p greenlift` on the pass tests: a body holding ESC and a tab finds both escaped in every line of `drive_lines`, `drive_warning_lines`, `map_lines`, `map_warning_lines` and `headed_lines`.
+
+## Observed
+
+`cargo test -p greenlift pass::` green, including the new test: ESC and tab escaped on every line of the five printers.
